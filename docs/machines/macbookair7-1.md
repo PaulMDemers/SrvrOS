@@ -5840,3 +5840,28 @@ status from post-reset presence, re-identify CS4208, inventory changes
 and restore only verified safe codec settings. No firmware DMA replay,
 stream start, output enable, D3 or Home changes. Include installer,
 fault models and return checks.
+
+### Air7,1 v15 CRST rehearsal
+
+Dedicated --intel-gt-vcs1-crst-air71 image only. Repeat v14, require
+the native power and muted speaker converter baseline and disabled
+event reporting, then inhibit bus mastering until reboot. Verify
+GCTL.CRST low before acknowledging only captured STATESTS bit 0.
+Require clear readback, release reset and verify fresh SDIN0 presence
+with interrupts and wake enables off. Leave that new latch pending.
+Same-bit events coalesced before acknowledgement cannot be counted.
+See Intel HD Audio 1.0a sections 3.3.7 through 3.3.9.
+
+Recheck identity, 24 power rows and two GPIO/35-widget images.
+Only allow SET_CONVERTER_FORMAT 0x4011 on disconnected stream 0
+of muted DAC 03 after a sole format loss and fresh GETs. Any other
+inventory change blocks acceptance. Preserve differences for review.
+Do not restore old ring addresses, enable output or attempt D3.
+Uncertain transactions halt. This is terminal recovery for a reboot,
+not an active audio driver handoff.
+
+508 focused host tests passed, including retained and lost format,
+reset edge, stale status, conflicting presence, DMA activity, changed
+routes, identity, timeout, failed restore and pre-reset refusal.
+Both BCS startup replays, RTC/PCH and handoff checks passed. Native
+reset and post-reset state remain unproven.

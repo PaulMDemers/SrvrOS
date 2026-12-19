@@ -13,7 +13,37 @@ static bool intel_vcs1_rtc_complete(void){return mode!=23;}
 #endif
 static unsigned issued;
 static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
+#ifdef SRVROS_AIR71_CRST
+static unsigned edges,acks,format;
+static void mock_edge(unsigned value){
+    assert(command==2 && value==edges && mock_mmio[14]==1-value);
+    edges++;
+    if(!value){
+        if(mode==62)return;
+        memset(mock_mmio+8,0,0x178);
+        mock_mmio[14]=mode==63?3:1;
+        if(mode!=68)format=0;
+    }else{
+        if(mode==65)return;
+        word(8,1);
+        mock_mmio[14]=mode==66?0:mode==67?3:1;
+        if(mode==69)mock_mmio[0x80]=2;
+        if(mode==70)mock_mmio[12]=1;
+        if(mode==71)mock_mmio[0x40]=1;
+    }
+}
+static void mock_ack(void){
+    assert(!acks && edges==1 && !mock_mmio[8] && mock_mmio[14]==1 && command==2);
+    acks++;
+    if(mode!=64)mock_mmio[14]=0;
+}
+#endif
 static void mock_status(unsigned v){
+#ifdef SRVROS_AIR71_CRST
+    if(edges)assert(writable && mapped && edges==2 && acks==1 && command==2 &&
+                    mock_mmio[14]==1 && !mock_mmio[0x5d]);
+    else
+#endif
     assert(writable && mapped && command==6 && mock_mmio[0xe]==1 && mock_mmio[0x5d]==1);
     if(v==2){
         assert(mock_mmio[0x68]==2);
@@ -26,6 +56,18 @@ static void mock_status(unsigned v){
     if(mode==25){mock_mmio[0x68]=1;return;}
     if(mode==26)mock_mmio[0xe]=3;
     if(mode==27)clock_us+=5000;
+#ifdef SRVROS_AIR71_CRST
+    if((cmd&0xfffff)==0xf0500)reply=n==3?51:0;
+    else if(n==3 && (cmd&0xfffff)==0xa0000)reply=format;
+    else if(n==3 && (cmd&0xfffff)==0x24011){
+        assert(edges==2 && !format && command==2);
+        if(mode!=72)format=0x4011;
+    }else if(n==3 && ((cmd&0xfffff)==0xba000 || (cmd&0xfffff)==0xb8000))reply=128;
+    else if(edges && mode==73 && cmd==0xf0000)reply=0;
+    else if(edges && mode==74 && cmd==0x12f0700)reply=0;
+    else if(edges && mode==75){mock_mmio[0x68]=1;return;}
+    else
+#endif
     switch(cmd&0xfffff){
     case 0xf0000:assert(!n);reply=mode==28?0:0x10134208;break;
     case 0xf0002:assert(!n);reply=0x100300;break;
@@ -55,6 +97,12 @@ static void mock_status(unsigned v){
 static unsigned writes;
 void pci_write_config16(const struct pci_device *d,uint8_t off,uint16_t value){
     static const unsigned seq[]={6,2,0,2,6};
+#ifdef SRVROS_AIR71_CRST
+    if(writes==4){
+        assert(mapped && writable && d==&mock_pch && off==4 && command==6 && value==2 && !tag);
+        writes++;command=2;return;
+    }
+#endif
     assert(mapped && writable && d==&mock_pch && off==4 && writes<4);
     assert(command==seq[writes] && value==seq[writes+1] && (tag==62 || (mode==61 && writes>=2)));
     if(mode==49+(writes++))return;
@@ -76,7 +124,14 @@ void pci_write_config16(const struct pci_device *d,uint8_t off,uint16_t value){
 int main(void){
 #ifdef SRVROS_AIR71_ROUTES
 #ifdef SRVROS_AIR71_RESTART
+#ifdef SRVROS_AIR71_CRST
+    for(mode=20;mode<=76;mode++){
+        if(mode>20 && mode<62)continue;
+        memset(&crst,0,sizeof crst);
+        edges=acks=0;format=mode==76?0:0x4011;link_live=false;
+#else
     for(mode=20;mode<=61;mode++){
+#endif
         memset(&restart71,0,sizeof restart71);
         writes=0;command=6;
 #else
@@ -101,6 +156,18 @@ int main(void){
         assert(air71_audio_audit() && !mapped);
         if(mode==31)mock_mmio[0x4c]=2;
         bool ok=air71_codec_query();
+#ifdef SRVROS_AIR71_CRST
+        if(mode==76){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
+        assert(writes==5 && command==2 && !tag && edges);
+        assert(acks==(mode==62 || mode==63?0u:1u));
+        assert(crst.sets==(mode==20 || mode==72?1u:0u));
+        if(mode==20 || mode==68 || mode==74){
+            assert(ok && !mapped && crst.stage==8 && mock_mmio[14]==1);
+            assert(link_changes(&crst.image[1],false)==(mode==74?2u:0u));
+        }else if(mode==72 || mode==73)assert(ok && !mapped && crst.stage<8);
+        else assert(!ok && mapped);
+        continue;
+#endif
         if(mode>=24 && mode<=27){assert(!ok && mapped && cs71.uncertain);continue;}
 #ifdef SRVROS_AIR71_ROUTES
 #ifdef SRVROS_AIR71_RESTART

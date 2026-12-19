@@ -140,6 +140,37 @@ class CodecTest(unittest.TestCase):
 
 
 class RoutesTest(unittest.TestCase):
+    def test_link_reset(self):
+        from air71_audio import crst_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "routes"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DTEST_CODEC", "-DSRVROS_AIR71_PCH",
+                            "-DSRVROS_AIR71_CRST", "-DSRVROS_AIR71_RESTART", "-DSRVROS_AIR71_CODEC", "-DSRVROS_AIR71_ROUTES", "tools/test_air71_audio.c",
+                            "-o", exe], cwd=root, check=True)
+            logs = re.split(rb"case=[0-9]+\n", subprocess.check_output([exe]))[1:]
+
+        def check(log, other=None):
+            return crst_result({"boot.log": log, "exit.log": log if other is None else other})
+
+        good = logs[0]
+        self.assertEqual(check(good)["format_writes"], 1)
+        self.assertEqual(check(logs[7])["format_writes"], 0)
+        for i, log in enumerate(logs):
+            if i not in (0, 7):
+                with self.assertRaises(ValueError):
+                    check(log)
+        for old, new in [(b"state=1,0,1", b"state=1,1,1"), (b"low=1100", b"low=1099"),
+                         (b"settle=2000", b"settle=1999"), (b"cmd=2 ", b"cmd=6 "),
+                         (b"field=10", b"field=11"), (b"final=51", b"final=0"),
+                         (b"commands=514", b"commands=513"), (b"after=0", b"after=1")]:
+            self.assertIn(old, good)
+            with self.assertRaises(ValueError):
+                check(good.replace(old, new))
+        with self.assertRaises(ValueError):
+            check(good, good.replace(b"low=1100", b"low=1101"))
+
     def test_restart(self):
         from air71_audio import restart_result
         root = Path(__file__).resolve().parents[1]

@@ -735,7 +735,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                       observation_complete=False, scanout_ownership=False, physical_tearfree=False)
         if wake_trace or any(line.startswith("ap-wake:") for line in final):
             from hardware_ap_owner import air71_wake_trace
-            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
+            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
             def evidence(log):
                 return [line for line in log if line.startswith(("ap-", "air71-vcs1:"))]
             require(evidence(startup) == evidence(final), "Conflicting wake traces")
@@ -745,7 +745,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH))
+            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH))
             depth = c7s or profile.startswith(boot.AIR_VCS1_DEPTH)
             rtc = depth or profile.startswith(boot.AIR_VCS1_RTC)
             paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
@@ -754,7 +754,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
             vcs1 = profile.startswith(boot.AIR_VCS1)
             require(writes == ("9" if vcs1 else "3") and len(later) == len(rows), "Wrong forcewake write or report count")
             source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
-            if profile.startswith((boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)):
+            if profile.startswith((boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)):
                 result["blitter"] = air71_bcs_result(startup, final, len(rows), handoff=True)["transition"]
             if vcs1:
                 traffic = idle = True
@@ -780,7 +780,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                         from hardware_ap_owner import air71_latency_result
                         result["latency"] = c7s and air71_latency_result(final, cpu)
                         require(result["latency"], "Missing or inconsistent device latency snapshots")
-                    if profile.startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)):
+                    if profile.startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)):
                         from air71_audio import pch_comparison
                         require(result.get("latency") and result.get("wake_trace"), "Missing PCH prerequisites")
                         result["pch_comparison"] = pch_comparison(final, cpu, result["latency"])
@@ -885,7 +885,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))
@@ -976,7 +976,7 @@ def collect(run_dir, archive):
         complete = complete and report["intel_display"]["observation_complete"]
     if "ap-pci-prep:" in run.get("expected_receipts", []):
         try:
-            require(efi and run["profile"].startswith((boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong PCI preparation profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong PCI preparation profile")
             report["air71_pci_prep"] = air71_pci_prep_result(data)
             complete = complete and report["air71_pci_prep"]["complete"]
         except ValueError as exc:
@@ -984,7 +984,7 @@ def collect(run_dir, archive):
             complete = False
     if "ap-ready:" in run.get("expected_receipts", []):
         try:
-            require(efi and run["profile"].startswith((boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong RTC readiness profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong RTC readiness profile")
             report["air71_ready"] = air71_ready_result(data)
             complete = complete and report["air71_ready"]["admitted"]
         except ValueError as exc:
@@ -992,21 +992,21 @@ def collect(run_dir, archive):
             complete = False
     if "air71-bcs:" in run.get("expected_receipts", []):
         try:
-            require(efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong BCS observer profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong BCS observer profile")
             logs = [data[name].decode(errors="replace").splitlines() for name in ("boot.log", "exit.log")]
             copies = sum(s.startswith("intel-handoff-check:") for s in logs[0])
-            report["air71_bcs"] = air71_bcs_result(*logs, copies, handoff=run["profile"].startswith((boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)))
+            report["air71_bcs"] = air71_bcs_result(*logs, copies, handoff=run["profile"].startswith((boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)))
         except ValueError as exc:
             report["air71_bcs"] = dict(error=str(exc))
             complete = False
-    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS))):
+    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS))):
         from air71_audio import audio_result
         try:
-            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong audio profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong audio profile")
             report["air71_audio"] = audio_result(data)
             if "air71-link:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
                 from air71_audio import link_result
-                require(run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong link profile")
+                require(run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC, boot.AIR_VCS1_BCS)), "Wrong link profile")
                 report["air71_audio"]["link"] = link_result(data, report["air71_audio"]["pch"])
             if "air71-response:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
                 from air71_audio import response_result
@@ -1017,7 +1017,7 @@ def collect(run_dir, archive):
         except ValueError as exc:
             report["air71_audio"] = dict(complete=False, error=str(exc))
         complete = complete and report["air71_audio"]["complete"]
-    if efi and run["profile"].startswith((boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC)):
+    if efi and run["profile"].startswith((boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES, boot.AIR_VCS1_CODEC)):
         from air71_audio import codec_result
         try:
             audio = report["air71_audio"]
@@ -1026,14 +1026,17 @@ def collect(run_dir, archive):
         except ValueError as exc:
             report["air71_codec"] = dict(error=str(exc), d3_authorized=False)
             complete = False
-    if efi and run["profile"].startswith((boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES)):
+    if efi and run["profile"].startswith((boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART, boot.AIR_VCS1_ROUTES)):
         from air71_audio import route_result, restart_result
         try:
             require("afg" in report["air71_codec"], "Missing v12 power handback")
-            restart = run["profile"].startswith(boot.AIR_VCS1_RESTART)
+            restart = run["profile"].startswith((boot.AIR_VCS1_CRST, boot.AIR_VCS1_RESTART))
             report["air71_routes"] = route_result(data, restart=restart)
             if restart:
                 report["air71_restart"] = restart_result(data)
+                if run["profile"].startswith(boot.AIR_VCS1_CRST):
+                    from air71_audio import crst_result
+                    report["air71_crst"] = crst_result(data)
             if run.get("inactive_pin_trial"):
                 require("rechecks" in report["air71_routes"], "Missing inactive pin recheck evidence")
             complete = complete and report["air71_routes"]["restored"]

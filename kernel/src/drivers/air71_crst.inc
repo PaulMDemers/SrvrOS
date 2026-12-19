@@ -1,0 +1,193 @@
+/* Terminal v15 observer. No other HDA consumer until machine reset.
+ * HDA 1.0a 3.3.7-9. Only the old SDIN0 latch is acknowledged, while
+ * RESET# is asserted. Never clear the new presence bit or enable DMA. */
+static struct {
+    uint64_t start,low,settle;
+    unsigned commands,last,reply,stage,sets,power[25],final[25];
+    struct cs71_image image[2];
+    bool uncertain;
+} crst;
+
+static bool link_owner(void) {
+    return air_audio_command_guard_mode(pch.dev,pch.root,true,2,true) &&
+           bootstrap_smi_count(BOOT_SMI_START)==air_boot.seed_smi &&
+           timer_monotonic_us()-crst.start<500000;
+}
+
+static bool link_quiet(void) {
+    struct air_audio_point a={0};
+    return link_owner() && air_audio_sample(&a) && a.cap==0x4401 && a.ctrl==1 &&
+           a.streams==8 && !a.wake && !a.irq && !a.corb && !a.rirb && !a.run &&
+           !a.position && !a.reset && !a.interrupts && air_audio_read(14,2)==1 &&
+           !air_audio_read(0x24,4) && !air_audio_read(0x4d,1) && !air_audio_read(0x5d,1) &&
+           !air_audio_read(0x40,4) && !air_audio_read(0x44,4) &&
+           !air_audio_read(0x50,4) && !air_audio_read(0x54,4) &&
+           !air_audio_read(0x74,4) && link_owner();
+}
+
+static bool link_command(unsigned n,unsigned op,unsigned *reply) {
+    if(!link_live || n>36 || op>0xfffff || crst.uncertain || !link_quiet())return false;
+    if(!(op&0x80000) && !(n==3 && op==0x24011 && crst.stage==6 &&
+        !crst.sets && crst.last==0x3a0000 && !crst.reply))return false;
+    if(crst.commands){
+        if(air_audio_read(0x68,2)!=2 || air_audio_read(0x60,4)!=crst.last ||
+           air_audio_read(0x64,4)!=crst.reply)return false;
+        cs71_status(2);
+    }
+    if(air_audio_read(0x68,2) || !link_owner())return false;
+    crst.uncertain=true;
+    crst.last=(n<<20)|op;
+    *(volatile uint32_t *)(AIR_PCH_VA+0x60)=crst.last;
+    if(air_audio_read(0x60,4)!=crst.last || air_audio_read(0x68,2) || !link_owner())return false;
+    if(!(op&0x80000))crst.sets++;
+    cs71_status(1);
+    crst.commands++;
+    uint64_t begin=timer_monotonic_us();
+    for(unsigned i=0;i<100000;i++){
+        unsigned status=air_audio_read(0x68,2);
+        if(status>2 || timer_monotonic_us()-begin>=5000)return false;
+        if(status==2){
+            *reply=crst.reply=air_audio_read(0x64,4);
+            if(!link_quiet())return false;
+            crst.uncertain=false;
+            return true;
+        }
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+
+static bool link_expect(unsigned n,unsigned op,unsigned value) {
+    unsigned v;
+    return link_command(n,op,&v) && v==value;
+}
+
+static bool link_image(struct cs71_image *s) {
+    static const unsigned gpio[]={0xf0011,0xf1500,0xf1600,0xf1700,0xf1800,0xf1900,0xf1a00,0xf0800};
+    for(unsigned i=0;i<8;i++)if(!route_read(1,gpio[i],&s->gpio[i]))return false;
+    for(unsigned n=2;n<=36;n++)if(!route_node(n,s->node[n]))return false;
+    return true;
+}
+
+static unsigned link_changes(const struct cs71_image *s,bool report) {
+    unsigned changed=0;
+    for(unsigned n=1;n<=36;n++){
+        const unsigned *a=n==1?routes[0].gpio:routes[0].node[n];
+        const unsigned *b=n==1?s->gpio:s->node[n];
+        for(unsigned i=0;i<(n==1?8:R_WORDS);i++)if(a[i]!=b[i]){
+            changed++;
+            if(report)console_printf("air71-crst-diff: n=%u field=%u old=%u new=%u\n",
+                (uint64_t)n,(uint64_t)i,(uint64_t)a[i],(uint64_t)b[i]);
+        }
+    }
+    return changed;
+}
+
+static bool link_recover(void) {
+    crst.stage=4;
+    if(!link_expect(0,0xf0000,0x10134208) || !link_expect(0,0xf0002,0x100300) ||
+       !link_expect(0,0xf0004,0x10001) || !link_expect(1,0xf0004,0x20023) ||
+       !link_expect(1,0xf2000,0x106b7d00))return false;
+    crst.stage=5;
+    bool power_same=true;
+    for(unsigned n=1;n<=24;n++){
+        if(!link_command(n,0xf0500,&crst.power[n]) || (crst.power[n]&~0x4ffu))return false;
+        if((crst.power[n]&255)!=cs71.power[1][n])power_same=false;
+    }
+    if(!link_image(&crst.image[0]))return false;
+    crst.stage=6;
+    /* Only replay the exact muted, unassigned speaker converter format
+     * if it is the sole loss. Never write pins, gain, GPIO or power. */
+    const unsigned *dac=routes[0].node[3];
+    if(power_same && link_changes(&crst.image[0],false)==1 && dac[R_CAP]==0xd043d &&
+       dac[R_FORMAT]==0x4011 && !dac[R_STREAM] && dac[R_OUT]==0x8080 &&
+       !crst.image[0].node[3][R_FORMAT] && routes[0].node[18][R_LIST]==3){
+        if(!link_expect(3,0xf0600,0) || !link_expect(3,0xba000,128) ||
+           !link_expect(3,0xb8000,128) || !link_expect(3,0xa0000,0) ||
+           !link_expect(3,0x24011,0) || !link_expect(3,0xa0000,0x4011))return false;
+    }
+    crst.stage=7;
+    for(unsigned n=1;n<=24;n++)
+        if(!link_command(n,0xf0500,&crst.final[n]) || (crst.final[n]&~0x4ffu))return false;
+    if(!link_image(&crst.image[1]) || !link_expect(0,0xf0002,0x100300))return false;
+    crst.stage=8;
+    return true;
+}
+
+static bool link_edge(unsigned value) {
+    if(!link_owner() || air_audio_read(8,4)!=(value^1u) ||
+       air_audio_read(12,2) || air_audio_read(14,2)!=(value^1u))return false;
+#ifdef TEST_CODEC
+    mock_edge(value);
+#else
+    *(volatile uint32_t *)(AIR_PCH_VA+8)=value;
+#endif
+    uint64_t begin=timer_monotonic_us();
+    for(unsigned i=0;i<100000;i++){
+        unsigned read=air_audio_read(8,4);
+        if(read>1 || timer_monotonic_us()-begin>=10000)return false;
+        if(read==value)return link_owner();
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+
+static bool link_baseline(void) {
+    const unsigned *dac=routes[0].node[3];
+    if(dac[R_CAP]!=0xd043d || dac[R_FORMAT]!=0x4011 || dac[R_OUT]!=0x8080 ||
+       routes[0].gpio[4] || routes[0].gpio[5] || routes[0].gpio[7])return false;
+    for(unsigned n=2;n<=36;n++)
+        if(routes[0].node[n][R_STREAM] || routes[0].node[n][R_UNSOL])return false;
+    for(unsigned n=1;n<=24;n++){
+        unsigned expected=n==3?0x33:0;
+        if(cs71.power[1][n]!=expected || (cs71.power[0][n]&~0x400u)!=expected)return false;
+    }
+    return true;
+}
+
+__attribute__((noinline)) static bool air71_link_reset(void) {
+    uint64_t pa;
+    if(crst.stage || cs71.uncertain || tag_owed || !pch.complete || pch.owed ||
+       pch.uncertain || batches!=10 || restart71.checks!=5 || restart71.writes!=4 ||
+       cs71.last!=0xf0002 || cs71.reply!=0x100300 ||
+       !air_audio_guard(pch.dev,pch.root,false) || vmm_virt_to_phys(AIR_PCH_VA,&pa) ||
+       !vmm_map_page(AIR_PCH_VA,AIR_PCH_PA,VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE))
+        return false;
+    cs71.start=restart71.start=crst.start=timer_monotonic_us();
+    crst.stage=1;
+    if(!restart_snapshot(6) || !restart_command(6,2) || !restart_snapshot(2) ||
+       !timer_delay_us(1000) || !restart_snapshot(2) || !link_edge(0))return false;
+    uint64_t begin=timer_monotonic_us();
+    crst.stage=2;
+    if(!timer_delay_us(1000) || !link_owner() || air_audio_read(8,4) ||
+       air_audio_read(12,2) || air_audio_read(14,2)!=1)return false;
+#ifdef TEST_CODEC
+    mock_ack();
+#else
+    *(volatile uint16_t *)(AIR_PCH_VA+14)=1;
+#endif
+    if(air_audio_read(14,2) || !timer_delay_us(100))return false;
+    crst.low=timer_monotonic_us()-begin;
+    if(crst.low<1100 || crst.low>=10000 || !link_edge(1))return false;
+    crst.stage=3;
+    begin=timer_monotonic_us();
+    if(!timer_delay_us(2000) || !link_owner())return false;
+    crst.settle=timer_monotonic_us()-begin;
+    unsigned presence=air_audio_read(14,2);
+    if(crst.settle<2000 || crst.settle>=10000 || !link_quiet() || air_audio_read(0x68,2))
+        return false;
+    link_live=true;
+    bool completed=link_recover();
+    link_live=false;
+    if(crst.uncertain || !link_quiet() || !vmm_virt_to_phys(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA ||
+       !vmm_unmap_page(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA || vmm_virt_to_phys(AIR_PCH_VA,&pa) ||
+       !air_audio_command_guard_mode(pch.dev,pch.root,false,2,false))return false;
+    unsigned before=crst.stage>=6?link_changes(&crst.image[0],true):0;
+    unsigned after=completed?link_changes(&crst.image[1],false):0;
+    if(crst.stage>=6)for(unsigned n=1;n<=24;n++)
+        console_printf("air71-crst-power: n=%u raw=%u final=%u\n",(uint64_t)n,(uint64_t)crst.power[n],(uint64_t)crst.final[n]);
+    console_printf("air71-crst: v=1 stage=%u cmd=2 low=%u settle=%u state=1,0,%u commands=%u sets=%u before=%u after=%u last=%u reply=%u\n",
+        (uint64_t)crst.stage,crst.low,crst.settle,(uint64_t)presence,(uint64_t)crst.commands,
+        (uint64_t)crst.sets,(uint64_t)before,(uint64_t)after,(uint64_t)crst.last,(uint64_t)crst.reply);
+    return true;
+}

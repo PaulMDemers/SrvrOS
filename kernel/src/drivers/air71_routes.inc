@@ -7,6 +7,10 @@ static struct cs71_image routes[3];
 static unsigned batches,sets,temporary,returned;
 static bool tag_owed;
 
+#ifdef SRVROS_AIR71_CRST
+static bool link_live;
+static bool link_command(unsigned n,unsigned op,unsigned *reply);
+#endif
 static bool route_read(unsigned n,unsigned op,unsigned *v) {
     switch(op){
     case 0xf0009: case 0xf000c: case 0xf000e: case 0xf0011:
@@ -15,6 +19,9 @@ static bool route_read(unsigned n,unsigned op,unsigned *v) {
     case 0xf1900: case 0xf1a00: case 0xf1c00: case 0xa0000:
     case 0xb8000: case 0xba000: case 0xb0000: case 0xb2000:
     case 0xb0001: case 0xb2001: case 0xb0002: case 0xb2002:
+#ifdef SRVROS_AIR71_CRST
+        if(link_live)return n && n<=36 && link_command(n,op,v) && *v!=UINT32_MAX;
+#endif
         return n && n<=36 && cs71_transfer(n,op,v) && *v!=UINT32_MAX;
     default:return false;
     }
@@ -174,6 +181,9 @@ static void route_report(unsigned pass) {
     }
 }
 
+#ifdef SRVROS_AIR71_CRST
+#include "air71_crst.inc"
+#endif
 __attribute__((noinline)) bool air71_route_query(void) {
     if(batches || cs71.stage!=4 || cs71.commands!=90 || cs71.stores!=270)return false;
     unsigned passes=0;
@@ -197,6 +207,19 @@ __attribute__((noinline)) bool air71_route_query(void) {
 #ifdef SRVROS_AIR71_RESTART
     if(tested)console_printf("air71-restart: v=1 cmd=6,2,0,2,6 writes=%u checks=%u us=%u retained=%u\n",
         (uint64_t)restart71.writes,(uint64_t)restart71.checks,restart71.elapsed,(uint64_t)restart71.tag);
+#ifdef SRVROS_AIR71_CRST
+    if(same && tested){
+        if(!link_baseline()){
+            console_write("air71-crst: refused native baseline mismatch\n");
+            return true;
+        }
+        if(!air71_link_reset()){
+            console_printf("air71-crst: HALTED stage=%u commands=%u low=%u settle=%u last=%u\n",
+                (uint64_t)crst.stage,(uint64_t)crst.commands,crst.low,crst.settle,(uint64_t)crst.last);
+            return false;
+        }
+    }
+#endif
 #endif
     return true;
 }

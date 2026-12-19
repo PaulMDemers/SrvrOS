@@ -309,3 +309,47 @@ def restart_result(data):
         raise ValueError("Missing verified native tag restoration")
     return dict(command=[6, 2, 0, 2, 6], elapsed_us=int(match[1]), tag_retained=62,
                 restored=True, d3_authorized=False)
+
+
+def crst_result(data):
+    """Accept only a complete terminal reset with two verified inventories."""
+    restart_result(data)
+    def capture(name):
+        return [s for s in data[name].splitlines()
+                if s.startswith((b"air71-crst", b"air71-power:", b"air71-routes:"))]
+    rows = capture("boot.log")
+    if rows != capture("exit.log") or len(rows) not in (50, 51):
+        raise ValueError("Incomplete or conflicting link reset evidence")
+    receipt = re.fullmatch(
+        rb"air71-crst: v=1 stage=8 cmd=2 low=(\d{4}) settle=(\d{4}) state=1,0,1 "
+        rb"commands=(\d{1,4}) sets=([01]) before=([01]) after=0 last=983042 reply=1049344", rows[-1])
+    if not receipt:
+        raise ValueError("Unverified reset, wake reconciliation or route restoration")
+    low, settle, commands, sets, before = map(int, receipt.groups())
+    # The v14 count includes 54 bracket/GPIO reads and 34 tag operations.
+    # v15 performs 54 power/identity reads, two GPIO and widget scans
+    # and six optional commands for the single format restoration.
+    prior = re.search(rb" commands=(\d+) ", rows[24])
+    if (not prior or low < 1100 or settle < 2000 or before != sets or
+            (commands-70-6*sets)*3 != 2*(int(prior[1])-88)):
+        raise ValueError("Invalid reset timing or command count")
+    expected = [b"air71-crst-diff: n=3 field=10 old=16401 new=0"] if sets else []
+    if rows[25:-25] != expected:
+        raise ValueError("Unexpected codec settings loss")
+    if sets:
+        dac = route_result(data, restart=True)["baseline"]["nodes"][1]
+        if (dac["caps"], dac["stream"], dac["format"], dac["output_amp"]) != (0xd043d, 0, 0x4011, 0x8080):
+            raise ValueError("Unverified speaker converter")
+    reset_flags = []
+    for n, line in enumerate(rows[-25:-1], 1):
+        base = re.fullmatch(b"air71-power: node=%d first=\\d+ second=(\\d+)" % n, rows[n-1])
+        m = re.fullmatch(b"air71-crst-power: n=%d raw=(\\d+) final=(\\d+)" % n, line)
+        if not base or not m:
+            raise ValueError("Missing link power comparison")
+        raw, final = map(int, m.groups())
+        if raw & ~0x4ff or (raw & 255) != final or final != int(base[1]):
+            raise ValueError("Power state changed after link reset")
+        if raw & 1024:
+            reset_flags.append(n)
+    return dict(low_us=low, settle_us=settle, sdin0=[1, 0, 1], bus_master=False,
+                settings_reset=reset_flags, format_writes=sets, restored=True, d3_authorized=False)
