@@ -6456,3 +6456,26 @@ display power prerequisites before changing policy. Keep L1 unchanged.
 Exit verified and replayed from both archives. All 335 prior files
 unchanged, USB clean, used ticket cleared, recovery and Ubuntu default
 verified. No further boot armed.
+
+### Air7,1 inherited panel and watermark audit
+
+Use the existing v11 constraints run, with no new mappings, AUX
+transactions in SrvrOS or changes to display or PCIe policy. Decode
+the four requestors in [i915 order](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c)
+as BIOS, driver, KVMR and debug. The previous snapshots had only the
+BIOS request set. Preserve it. Require WM0 A/B/C, sprite LP1..3 and
+WM_MISC to agree around PSR and between the two post-handback reads.
+See [register fields](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/i9xx_wm_regs.h).
+
+The internal EDID describes 1366x768 at 72000 kHz with 1500x800
+totals, matching the inherited geometry. For the unscaled 32-bit
+primary plane, [i915 watermark arithmetic](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/i9xx_wm.c)
+uses 64-byte blocks plus two guard entries. WM0 uses pixel demand
+over the latency interval. Low-power levels use the smaller of
+that estimate and whole lines including one extra line. Require
+valid platform latencies, active plane and FIFO limits, cursor and
+sprite accounting and safe update sequencing before considering
+writes. Zero LP registers do not provide latency values. Check
+the panel's [DPCD PSR support](https://github.com/torvalds/linux/blob/master/include/drm/display/drm_dp.h)
+separately from source enablement. Neither EDID nor PSR control
+alone establishes sink support.

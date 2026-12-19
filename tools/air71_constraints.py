@@ -60,15 +60,16 @@ def pair(ports, ends):
                              and a["active"] is not False))
 
 
-def constraints_result(data, latency):
-    tags = ("air71-pcie:", "air71-pipe:", "air71-panel-power:", "ap-latency:")
+def constraints_result(data, latency, require_wm=False):
+    tags = ("air71-pcie:", "air71-pipe:", "air71-panel-power:", "air71-wm:", "ap-latency:")
     def capture(name):
         return [s for s in data[name].decode(errors="replace").splitlines() if s.startswith(tags)]
     rows = capture("boot.log")
     if rows != capture("exit.log"):
         raise ValueError("Conflicting Air7,1 constraint evidence")
     rows = [s for s in rows if not s.startswith("ap-latency:")]
-    if len(rows) != 66 or not latency or len(latency["points"]) != 4:
+    wm = require_wm or any(s.startswith("air71-wm:") for s in rows)
+    if len(rows) != (68 if wm else 66) or not latency or len(latency["points"]) != 4:
         raise ValueError("Incomplete Air7,1 constraint samples")
     points = []
     for i, sample in enumerate(latency["points"]):
@@ -83,7 +84,7 @@ def constraints_result(data, latency):
         points.append(dict(after=sample["after"], us=sample["us"], frame=frame, frame_delta=delta,
                            ports=list(ports.values()), links=links))
     panel = []
-    for n, line in enumerate(rows[64:]):
+    for n, line in enumerate(rows[64::2 if wm else 1]):
         values = numbers(rf"air71-panel-power: n={n} us=(\d{{1,5}}) wells=" +
                          r"(\d+),(\d+),(\d+),(\d+) lp=(\d+),(\d+),(\d+) psr=(\d+),(\d+) retired=3", line)
         us, wells, lp, ctl, status = values[0], values[1:5], values[5:8], values[8], values[9]
@@ -93,4 +94,14 @@ def constraints_result(data, latency):
                           watermarks=lp, enabled=[bool(w >> 31) for w in lp],
                           psr_control=ctl, psr_status=status, psr_enabled=bool(ctl >> 31),
                           psr_state=status >> 29))
+        if wm:
+            values = numbers(rf"air71-wm: n={n} wm0=(\d+),(\d+),(\d+) sprite=(\d+),(\d+),(\d+) misc=(\d+)",
+                             rows[65+2*n])
+            panel[-1]["watermark_config"] = dict(
+                wm0=[dict(primary=v >> 16, sprite=(v >> 8) & 255, cursor=v & 255) for v in values[:3]],
+                lp_sprite=[v & 2047 for v in values[3:6]], misc=values[6],
+                partition_5_6=bool(values[6] & 1), raw=values,
+                well_requests=dict(zip(("bios", "driver", "kvmr", "debug"), panel[-1]["requests"])))
+    if wm and panel[0]["watermark_config"] != panel[1]["watermark_config"]:
+        raise ValueError("Unstable Air7,1 watermark configuration")
     return dict(boundaries=points, post_handback=panel, live_ltr="unknown", link_residency="unknown")

@@ -935,7 +935,8 @@ def collect(run_dir, archive):
             if run.get("constraint_scan") or b"air71-pcie:" in data["boot.log"] or b"air71-pcie:" in data["exit.log"]:
                 from air71_constraints import constraints_result
                 require(run["profile"].startswith(boot.AIR_VCS1_BCS), "Wrong constraint profile")
-                report["air71_constraints"] = constraints_result(data, report["intel_display"].get("latency"))
+                report["air71_constraints"] = constraints_result(
+                    data, report["intel_display"].get("latency"), "air71-wm:" in run.get("expected_receipts", []))
         except ValueError as exc:
             report["intel_display"] = {"observation_complete": False, "error": str(exc)}
     if run["model"] == "MacBookAir7,1" and kind:

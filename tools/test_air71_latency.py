@@ -127,7 +127,17 @@ class ConstraintTests(unittest.TestCase):
         self.assertTrue(links["wifi"]["l1_enabled"])
         self.assertEqual(result["post_handback"][0]["enabled"], [True, False, False])
         self.assertFalse(result["post_handback"][0]["psr_enabled"])
-        for old, new in [(b"after=24", b"after=8"), (b"bdf=512", b"bdf=768"),
+        cfg = result["post_handback"][0]["watermark_config"]
+        self.assertEqual(cfg["wm0"][0], dict(primary=18, sprite=3, cursor=4))
+        self.assertEqual(cfg["wm0"][2]["primary"], 2)
+        self.assertTrue(cfg["partition_5_6"] and cfg["well_requests"]["bios"])
+        self.assertEqual(cfg["lp_sprite"], [12, 13, 14])
+        legacy = b"\n".join(s for s in log.splitlines() if not s.startswith(b"air71-wm:"))
+        self.assertNotIn("watermark_config", check(legacy, legacy)["post_handback"][0])
+        with self.assertRaises(ValueError):
+            constraints_result(dict.fromkeys(["boot.log", "exit.log"], legacy), dict(points=points), True)
+        for old, new in [(b"wm: n=1", b"wm: n=0"), (b"wm: n=1 wm0=1180420", b"wm: n=1 wm0=0"),
+                         (b"misc=1", b"misc=4294967295"), (b"after=24", b"after=8"), (b"bdf=512", b"bdf=768"),
                          (b"buses=131584", b"buses=65792"), (b"retired=3", b"retired=2"),
                          (b"cap=36846610", b"cap=4294967295"), (b"us=20002", b"us=19999")]:
             bad = log.replace(old, new)

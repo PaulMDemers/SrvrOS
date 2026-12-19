@@ -63,6 +63,13 @@ static bool map_page(struct adapter *a,unsigned i,uint64_t pa){
     }else{
         assert(pa==0xc0045000);
         for(unsigned n=0;n<4;n++)mock_page[256+n]=result.sample[1].well_after[n];
+        mock_page[0x100/4]=0x00120304;
+        mock_page[0x104/4]=mode==16?UINT32_MAX:0;
+        mock_page[0x200/4]=0x20000;
+        mock_page[0x120/4]=12;
+        mock_page[0x124/4]=13;
+        mock_page[0x128/4]=14;
+        mock_page[0x260/4]=mode==17 && maps==3?0:1;
         if(mode==11)mock_page[256]=0;
         mock_page[0x108/4]=mode==12 && maps==3?0:0x80000000;
     }
@@ -91,14 +98,14 @@ int main(void){
     wake.mapped[10]=true;pipe_page[0x180/4]=air_boot.plane;
     result.mmio_base=0xc0000000;
     for(unsigned i=0;i<4;i++)result.sample[1].well_after[i]=i?0x40000000:0xc0000000;
-    for(mode=0;mode<=15;mode++){
+    for(mode=0;mode<=17;mode++){
         bool pass=true;mapped=false;maps=reports=0;
         uint32_t f,p;
         assert(air71_pipe_sample(&f,&p)==(mode!=1 && mode!=2));
         bool safe=air71_display_power(&pass);
         assert(safe==(mode!=9 && mode!=14) && safe==!mapped);
         assert(pass==(mode<3));
-        if(pass)assert(maps==6 && reports==2);
+        if(pass)assert(maps==6 && reports==4);
         if(mode>=3 && mode<=8 && mode!=6)assert(!maps);
     }
 }
