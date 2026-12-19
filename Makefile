@@ -5589,9 +5589,9 @@ $(P121_EFI)/return-test$(HOST_EXE): tools/test_pro121_efi_return.c kernel/diagno
 $(P121_EFI)/snapshot-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
-$(P121_EFI)/import-test$(HOST_EXE): tools/test_pro121_efi_import.c kernel/diagnostics/pro121_efi_import.c kernel/diagnostics/pro121_efi_import.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+$(P121_EFI)/import-test$(HOST_EXE): tools/test_pro121_efi_import.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_import.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< -o $@
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
 $(P121_EFI)/vm.o $(P121_EFI)/native.o $(P121_EFI)/return.o: kernel/diagnostics/pro121_efi_return.h
 $(P121_EFI)/vm.o: kernel/diagnostics/pro121_efi_fixture.h
 $(P121_EFI)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_snapshot.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

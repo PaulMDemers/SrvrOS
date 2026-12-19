@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../kernel/diagnostics/pro121_efi_import.c"
+#include "../kernel/diagnostics/pro121_efi_fixture.h"
 
 enum { BASE=0x200000, NVS=BASE+3*4096 };
 static _Alignas(4096) unsigned char ram[5*4096];
@@ -78,6 +79,63 @@ static void reset(void) {
     bad_translation=0;
     race=false;
 }
+/* Sequential views of a simulated, concurrently updated table. Two
+ * ordinary fixture slots outside the display and ring can refer to the
+ * same spare page. The overlap during replacement never releases it.
+ * Only fixture RAM is accessed. No writes to the reader or to hardware. */
+enum view { FIXED_LEFT, FIXED_RIGHT, OVERLAP };
+static enum view scenario;
+static unsigned left, right, target, blocks, changes;
+
+static bool concurrent_words(unsigned offset,unsigned count,uint32_t *out) {
+    if (!model_words(offset,count,out)) return false;
+    if (offset<0x800000) return true;
+    unsigned block=(offset-0x800000)/4096;
+    assert(block==blocks%2048 && count==1024 && (left || right));
+    ++blocks;
+    if (block==10 && left) out[0]=left;
+    if (block==14 && right) out[0]=right;
+    if (scenario==OVERLAP && (block==12 || block==16)) {
+        /* Alternate two states with a shared intermediate state. */
+        left=right=target;
+        if (block==12) right=0;
+        else left=0;
+        ++changes;
+    }
+    assert(left || right);
+    return true;
+}
+
+static void continuity(void) {
+    reset();
+    x.synthetic=true;
+    assert(model.cpu(&x.cpu,&x.smi));
+    assert(pro121_collect(&model,&x));
+    p->initial=p->final=(struct record){FORMAT,1,44,NVS,1,x.cpu,x.smi,x.live};
+    struct pro121_reader reader=model;
+    reader.words=concurrent_words;
+    /* First/last pages of image, fetch tail and padding. */
+    const unsigned offsets[]={0,3999,4000,4127,4128,4159};
+    for (unsigned i=0;i<sizeof(offsets)/sizeof(*offsets);i++) {
+        target=model_config(0x5c)+4096*(8704+1+offsets[i])+1;
+        for (scenario=FIXED_LEFT;scenario<=OVERLAP;scenario++) {
+            left=scenario==FIXED_LEFT ? target : 0;
+            right=left ? 0 : target;
+            blocks=changes=0;
+            struct pro121_efi_expected sample={.synthetic=true,.cpu=x.cpu,.smi=x.smi};
+            assert(pro121_efi_begin(&sample,60)==PRO121_EFI_READY);
+            bool collected=pro121_collect(&reader,&sample);
+            if (scenario!=OVERLAP) {
+                assert(!collected && blocks==(scenario==FIXED_LEFT ? 11u : 15u));
+                continue;
+            }
+            assert(collected && blocks==4096 && changes==4 && right==target);
+            assert(pro121_efi_import(&sample,61)==PRO121_EFI_CONSISTENT);
+        }
+    }
+    puts("Pro EFI RAM continuity PASS fixed aliases rejected=12 overlapping views consistent=6 grants=0");
+}
+
 int main(void) {
     unsigned cases=0;
 #define CHECK(code,...) do { reset(); __VA_ARGS__; assert(pro121_efi_import(&x,60)==PRO121_EFI_##code); cases++; } while(0)
@@ -136,5 +194,6 @@ int main(void) {
     CHECK(LIVE,x.live.registers[31]++);
     CHECK(LIVE,x.live.ggtt[0]++);
     CHECK(CONSISTENT,(void)0);
+    continuity();
     printf("Pro EFI import PASS cases=%u grants=0\n",cases);
 }

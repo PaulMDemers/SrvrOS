@@ -5128,9 +5128,52 @@ retirement and safe page flipping remain unproved.
 
 The local launcher used a separate, one-shot-only GRUB custom entry.
 Ubuntu returned with a changed boot ID and empty next_entry. The installed
-desktop and recovery still matched their backups. The exit snapshot
-precedes unmount and reset, so these results alone cannot distinguish
-an automatic restart from a manual one. The dormant custom entry and
+desktop and recovery still matched their backups. The operator confirmed automatic return.
+The exit snapshot alone precedes unmount and reset. The dormant custom entry and
 trial directory remain installed. Only the three log files were added.
 The exFAT metadata sidecar changed and validated against all 424 paths.
 All other pre-existing file hashes matched the baseline.
+
+### Continuous ownership assessment · 2026-12-19
+
+Keep the 4,160-page spare closed. The verified handoff establishes
+agreement between observations. It supplies no mechanism for preventing
+a competing access during or after those observations.
+
+Run `python3 tools/pro121_efi_continuity.py RUN_DIRECTORY` on the archived
+trial above. The [offline replay](../../tools/pro121_efi_continuity.py)
+checks the launch and return, recorded file hashes, cumulative logs and
+native result. It uses only that session for engine and remapper evidence.
+The candidate spans GPU pages [8704,12864) and data stolen pages
+[8705,12865), relative to their respective bases. The log contains
+digests, not a recoverable PTE vector or framebuffer contents.
+
+| Required assurance | Evidence limit in this boot |
+| --- | --- |
+| Firmware | Boot services exited. No continuing exclusion of runtime firmware or SMM was supplied. |
+| Engines | The SrvrOS submission port stayed sealed. Inherited execution and pending work were not retired. |
+| DMA | Both shared-unit samples showed translation off. The count of 23 other bus masters does not establish traffic. SSD list and receive engines were running. USB started after the graphics survey. |
+| Readers | The sampled primary remained at zero. No independent completion or retirement fence covered all spare readers. |
+| Cache | UC CPU windows accessed registers and the GGTT. No controlled framebuffer alias or data visibility test occurred. |
+
+`make test-pro121-efi-import` now exercises the real collector and
+importer with a simulated concurrent table. It tests both endpoints
+of the 4,000 image pages, 128 fetch-tail pages and 32 padding pages.
+Both fixed extra mappings were detected at each endpoint. With two
+overlapping mapping lifetimes, each table scan could instead assemble
+the clean reference while a second mapping existed continuously.
+All six such cases returned consistent with zero grants. This is a
+counterexample in RAM, not evidence of a competing mapping on this Mac.
+
+The existing single-lease test independently shows that silent data
+writes need not change translations. Repeating the EFI survey, extending
+the digest or pinning the CPU allocator cannot close these gaps. A
+future lease could start **after** exit if a provider first prevents
+new conflicting accesses, drains prior work and establishes a fresh
+baseline under protection. Bind all five assurances to that same
+lifetime through restore and release. A generation number can report
+loss only when coupled to actual enforcement. The stock observer
+provides no such provider. Do not combine earlier boots' queue or
+cache checks with this session to justify access. For work within the
+current hardware limits, use the inherited framebuffer presentation
+path and keep the spare inaccessible.
