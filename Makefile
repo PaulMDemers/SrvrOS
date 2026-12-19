@@ -11330,3 +11330,24 @@ $(P121_RTC)/vm.elf: $(P121_RTC_BASE) $(P121_CPU)/vm.o $(P121_RTC)/fixture.o kern
 .PHONY: vm-pro121-cpu-rtc
 vm-pro121-cpu-rtc: $(P121_RTC)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-rtc
+
+P121_ALL := build/pro121-cpu-all
+P121_ALL_BASE := $(filter-out $(P121_PAIR)/entry.o,$(P121_RTC_BASE)) build/air72-peer/entry.o
+$(P121_ALL)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_ALL)/fixture.o $(P121_ALL)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_all.inc kernel/diagnostics/pro121_peer_c3.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_PEER_C3 -DPRO121_ALL $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_ALL)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_PEER_C3 -DPRO121_ALL -Wframe-larger-than=2048 -c $< -o $@
+$(P121_ALL)/native.elf: $(P121_ALL_BASE) $(P121_ALL)/native.o $(P121_ALL)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_ALL)/vm.elf: $(P121_ALL_BASE) $(P121_CPU)/vm.o $(P121_ALL)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_ALL)/native.d $(P121_ALL)/cpu.d $(P121_ALL)/fixture.d
+.PHONY: vm-pro121-cpu-all
+vm-pro121-cpu-all: $(P121_ALL)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-all
+.PHONY: test-pro121-cpu-all
+test-pro121-cpu-all: test-pro121-peer test-ioapic
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_all test_pro121_cpu_wake

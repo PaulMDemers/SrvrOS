@@ -85,7 +85,7 @@ def _replay(session, logs, release, synthetic, profile, validate):
     status = verify(session, logs, release, synthetic=synthetic, park=True, wake=profile)
 
     def rows(name):
-        return [s for s in logs[name].decode().splitlines() if s.startswith(('pro121-cpu-wake', 'pro121-rtc'))]
+        return [s for s in logs[name].decode().splitlines() if s.startswith(('pro121-cpu-wake', 'pro121-rtc', 'pro121-all'))]
 
     first = rows('boot.log')
     if first != rows('exit.log') or (status != 'consistent' and first):

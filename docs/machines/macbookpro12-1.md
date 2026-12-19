@@ -5704,3 +5704,35 @@ private timer and IRQ8 helpers in a separate Pro image. Measure core
 C3 and package C2/C3/C6/C7 during four aligned waits. Rehearse loss
 of the primary timer only in Q35. Keep standard scheduling, USB timing,
 GPU and VT-d blocks, SSD operation, Wi-Fi fencing and pins unchanged.
+
+Build with `make test-pro121-cpu-all`, then
+`make build/pro121-cpu-all/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-all`. Use the dedicated
+`srvros.pro121-cpu-wake=all4` option in place of the RTC option.
+Prove a local timer delivery and two RTC edges while awake. For each
+of four waits, align the AP start to 984 ms after the last edge and
+require all three monitored mailboxes armed within 1.5 ms. Only then
+arm the private 10 ms timer. All threads request hint 0x10. CPU0
+breaks on pending interrupts with IF clear and releases all peers
+before evaluating the result. Require vector 240 alone at 9–11 ms,
+the next update edge after it and peer completion within 20 ms.
+An early, ambiguous or backup wake stops the native sequence. No
+processor stays awake as a guard. If both hardware sources fail,
+a manual restart may be needed. Restore IRQ8 and LAPIC before USB.
+
+Replay all three snapshots with `pro121_all.replay`. Columns are
+sequence, age since RTC, wait time, pending high vector bits (1 timer,
+2 RTC), RTC gap and peer completion time in µs, then TSC and core C3
+deltas per APIC 0–3, and package C2, C3, C6 and C7 deltas. Use the
+CPU0 bracket for package ratios. APIC 0/1 and 2/3 are overlapping
+readings of the two cores. Do not sum siblings. Percentages cover the
+measured windows only. This test excludes sustained power estimates.
+
+Eleven Python tests and the mailbox fault and I/O APIC suites passed.
+The first Q35 run cancelled late setup at 986,867 µs, restored timers
+and parked all peers. The unchanged retry (session 000663010d4bdc8d-00)
+with ChatGPT minimized passed four primary waits at 10,083–10,086 µs
+and a VM-only fifth wait with the timer stopped. IRQ8 arrived after
+15,923 µs and all peers completed by 15,961 µs. The VM polls without
+residency counters. Replay, default return, missing EFI and absent USB
+controls passed. Native pending.

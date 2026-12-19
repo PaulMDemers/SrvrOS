@@ -21,6 +21,7 @@ static bool peer_profile(void) {
     return true;
 }
 
+#ifndef PRO121_ALL
 static bool peer_hold(uint64_t start) {
     uint64_t begin=timer_monotonic_us();
     if (begin<start || begin-start>AP_PROBE_LIMIT_US-3000) return false;
@@ -80,3 +81,4 @@ static void peer_report(void) {
     console_printf("pro121-c3: v=1 synthetic=%u bsp=active hint=16 hold_us=3000 rounds=%u fault=%u policy_writes=0\n",
                    (uint64_t)(PEER_MODE==2),(uint64_t)coord_rounds,(uint64_t)coord_fault);
 }
+#endif

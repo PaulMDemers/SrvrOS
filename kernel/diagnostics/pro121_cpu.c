@@ -25,6 +25,10 @@ static uint64_t terminal[4], faults[4];
 #define PRO_SLOT(id) slots[id]
 #endif
 
+#ifdef PRO121_ALL
+#include "pro121_all.inc"
+#endif
+
 static bool inventory(void) {
     unsigned a,b,c,d;
     cpuid(0,&a,&b,&c,&d);
@@ -63,7 +67,7 @@ static bool inventory(void) {
  * can be recorded as a refusal. An unaccounted processor blocks USB. */
 bool pro121_cpu_safe(void) {
     if (!attempted) return false;
-#ifdef PRO121_CPU_WAKE
+#if defined(PRO121_CPU_WAKE) || defined(PRO121_ALL)
     if (!timer_clean) return false;
 #endif
     if (!published) return true;
@@ -116,7 +120,9 @@ void pro121_cpu_run(bool correlated) {
             rounds[i]++;
         }
     }
-#ifdef PRO121_PEER_C3
+#ifdef PRO121_ALL
+    if (ok) ok=all_run();
+#elif defined(PRO121_PEER_C3)
     if (ok) ok=peer_run();
 #elif defined(PRO121_CPU_WAKE)
     if (ok) ok=wake_run();
@@ -131,7 +137,7 @@ void pro121_cpu_run(bool correlated) {
     complete=timer_delay_us(1000);
     ok=ok && pro121_cpu_safe();
     qualified=ok;
-#ifdef PRO121_PEER_C3
+#if defined(PRO121_PEER_C3) && !defined(PRO121_ALL)
     peer_report();
 #endif
     for (unsigned i=1;i<4;i++) {
