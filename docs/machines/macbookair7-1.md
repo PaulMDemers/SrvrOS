@@ -7303,3 +7303,31 @@ seven retired HDA mappings and normal PCI handback. The earlier
 Report separate TSC, package C2 and C3 deltas during OFF. The BSP
 stays active after peer retirement, so a zero C3 delta in this short
 window cannot establish whether the well blocks coordinated idle.
+
+### Air7,1 physical display well pulse return — 26c3dec16d90b1d6
+
+Source `2e5a80b7f`, session `session-0006630530ccdedb-00`.
+One matching boot, verified exit snapshot and two matching archive
+replays. The operator saw the marker without flicker until the planned
+clear at C and confirmed automatic Ubuntu return.
+
+The request sequence was 1,3,2,0,2,3,1. OFF verified in 7 us and
+ON in 6 us. The sample between OFF checks lasted 503 us. Both route
+checks passed and frames advanced from 1807 to 1809. All four codec
+snapshots agreed, the new presence event survived, seven HDA mappings
+retired and PCI command returned to 6. Reset admission at 40842 us
+plus 33872 us estimated recovery left 286 us of admission margin.
+Observed recovery finished at 71895 us and handback at 75838 us.
+
+The 32 powered coordinated waits recorded 510371408 package C2 ticks
+out of 513344240 TSC ticks (99.42%) and zero C3. With the well off
+and BSP active, C2 and C3 both recorded zero over 804016 TSC ticks.
+This qualifies one physical pulse and restoration on this unit.
+Whether the well limits package C3 during coordinated idle remains open.
+A matched powered and unpowered idle comparison needs an independent
+wake safeguard and a budget that still guarantees the handback reserve.
+Do not append an idle wait to this tightly timed reset path.
+
+All 320 prior workspace files matched. Offline inspection found no
+allocation errors. Used request cleared, recovery and Ubuntu default
+verified. No boot armed.
