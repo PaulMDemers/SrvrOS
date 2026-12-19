@@ -5765,3 +5765,20 @@ fixture produced 708 route commands including both simulated SETs,
 former Linux pin layout, active pin, live route changes, slow checks,
 busy commands and failed readback. 504 focused tests passed.
 Native restoration is pending.
+
+### Inactive tag native return — verified
+
+Release `b9b89fce5328b067`, session `session-000662f41b1fc0a5-00`.
+Both USB logs and archived replay confirm 29 live rechecks, two SETs
+and disabled tag 0 to 62 to 0 on disconnected pin 0x11. All ten
+batches retired with 708 route commands and 2124 stores. All three
+35-widget snapshots and wake rows matched each other and the prior
+native baseline. Reporting stayed disabled. STATESTS and RIRBSTS
+remained 1. This verifies restoration of the inactive tag alone.
+Wake reconciliation, audio restart and restoration across controller
+power loss are still unproven. D3hot remains blocked.
+
+All 32 waits passed, with admission at 380327 us and deeper-phase
+package C2 at 99.30%, C3/C6/C7 zero. VCS1, PCH command and timers
+restored, APs retired. Exit verified, 354 prior files intact, USB
+clean, service verified Ubuntu default and recovery, ticket cleared.
