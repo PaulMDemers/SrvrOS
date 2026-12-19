@@ -69,7 +69,7 @@ static bool ssd_session, ssd_auto, ssd_general, ssd_regular, ssd_integrated;
 static uint64_t ssd_doc_entries;
 static uint64_t ssd_desktop_us, ssd_listing_files;
 static uint64_t ssd_console_bytes, ssd_desktop_bytes;
-static bool ssd_desktop_exit, ssd_standard;
+static bool ssd_desktop_exit, ssd_standard, ssd_health;
 static uint64_t ssd_launches, ssd_exits;
 
 int64_t monitor_poweroff_control(uint64_t operation) {
@@ -1447,6 +1447,7 @@ static bool ssd_finish(bool verified) {
         }
         if (ssd_regular && ssd_auto)
             console_printf("air62-ssd-desktop: doc_entries=%u\n",ssd_doc_entries);
+        if (ssd_health) ahci_air62_health();
         if (ssd_standard) {
             console_printf("air62-ssd-standard: launches=%u exits=%u desktop_us=%u\n",
                 ssd_launches, ssd_exits, ssd_desktop_us);
@@ -1475,23 +1476,33 @@ static bool ssd_finish(bool verified) {
 
 bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic, bool general, bool desktop, enum air62_desktop_mode mode) {
     bool integrated = mode != AIR62_CAPTURE;
-    if (mode == AIR62_STANDARD && automatic) return false;
+    if ((mode == AIR62_STANDARD || mode == AIR62_HEALTH) && automatic) return false;
     if (integrated && (!desktop || !general)) return false;
     char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
     for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
     if (!workspace_active() || !fs_is_writable("/work") || !ssd_select_output(integrated && !automatic)) return false;
     uint64_t start = bootlog_total();
     console_printf("air62-ssd: profile %s\n", cmdline);
-    enum ahci_probe_result result = ahci_air62_probe(true, AIR62_EXT4_BROWSE, air62_ext4_mount);
+    ssd_health = mode == AIR62_HEALTH;
+    enum ahci_probe_result result = ssd_health ?
+        ahci_air62_probe(true, AIR62_EXT4_LAZY, air62_ext4_lazy) :
+        ahci_air62_probe(true, AIR62_EXT4_BROWSE, air62_ext4_mount);
     if (result == AHCI_PROBE_UNSAFE) return false;
-    bool verified = result == AHCI_PROBE_PASS && air62_ext4_verify_mount();
-    if (verified) console_write("air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no\n");
-    if (verified && general) {
-        verified = ahci_air62_enable_partition_reads() &&
-                   (desktop ? ext4_enable_desktop("/ssd") : ext4_enable_browsing("/ssd")) &&
-                   air62_ext4_verify_general() && (!desktop || air62_ext4_verify_links());
-        if (verified) console_printf("air62-ssd-general: public=yes writable=no links=%s replay=no\n",
-            desktop ? "confined" : "no");
+    bool verified = result == AHCI_PROBE_PASS;
+    if (ssd_health && verified) {
+        verified = ext4_enable_desktop("/ssd") && vfs_lookup("/ssd") && !fs_is_writable("/ssd");
+        if (verified) console_write("air62-ssd-mounted: path=/ssd type=ext4 lazy=yes writable=no replay=no\n"
+                                    "air62-ssd-general: public=yes writable=no links=confined replay=no\n");
+    } else if (!ssd_health) {
+        verified = verified && air62_ext4_verify_mount();
+        if (verified) console_write("air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no\n");
+        if (verified && general) {
+            verified = ahci_air62_enable_partition_reads() &&
+                       (desktop ? ext4_enable_desktop("/ssd") : ext4_enable_browsing("/ssd")) &&
+                       air62_ext4_verify_general() && (!desktop || air62_ext4_verify_links());
+            if (verified) console_printf("air62-ssd-general: public=yes writable=no links=%s replay=no\n",
+                desktop ? "confined" : "no");
+        }
     }
     if (verified && integrated) {
         verified = ahci_air62_browsing() && vfs_lookup("/ssd") && !fs_is_writable("/ssd");
@@ -1504,7 +1515,7 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
     ssd_auto = automatic;
     ssd_regular = desktop;
     ssd_integrated = integrated;
-    ssd_standard = mode == AIR62_STANDARD;
+    ssd_standard = mode == AIR62_STANDARD || ssd_health;
     ssd_general = general;
     ssd_session = true;
     return true;
@@ -1512,6 +1523,7 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
 
 static void ssd_checklist(void) {
     if (ssd_integrated) {
+        if (ssd_health) console_write("Type ssd health for SMART at boot and current read statistics.\n");
         console_write("Internal SSD is read-only at /ssd. Type desktop to return to Files.\n"
                       "Keep USB connected. Type reboot to save diagnostics and return to Ubuntu.\n");
         return;
@@ -1556,6 +1568,10 @@ static bool ssd_open_desktop(bool automatic) {
 }
 
 static void ssd_command(const char *args) {
+    if (ssd_health && streq(args,"health")) {
+        ahci_air62_health();
+        return;
+    }
     if (streq(args, "desktop") && ahci_air62_browsing()) {
         ssd_launches++;
         ssd_desktop_exit = ssd_open_desktop(false);

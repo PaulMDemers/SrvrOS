@@ -777,10 +777,10 @@ static bool select_entry(struct volume *v,const struct ext4_selection *item,
     return false;
 }
 
-bool ext4_mount_selected(const char *path,struct block_device *d,
+static bool mount_subset(const char *path,struct block_device *d,
                          const struct ext4_selection *items,unsigned count) {
     if(!path || length(path)>=sizeof mounts[0].path || !d || d->write || d->flush ||
-       !items || !count || count>NODE_LIMIT) return false;
+       (count && !items) || count>NODE_LIMIT) return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
     bool ok=false;
@@ -789,11 +789,11 @@ bool ext4_mount_selected(const char *path,struct block_device *d,
         if(v->device) continue;
         v->device=d;v->ext4=true;v->selected=true;copy(v->path,path);
         v->claim=block_claim_mount(d);
-        uint8_t *buf=kmalloc(4096);
-        struct dir_scan scan={.entries=kcalloc(INSPECT_ENTRIES,sizeof(struct ext4_dirent))};
+        uint8_t *buf=count?kmalloc(4096):NULL;
+        struct dir_scan scan={.entries=count?kcalloc(INSPECT_ENTRIES,sizeof(struct ext4_dirent)):NULL};
         v->inspect_mode=VFS_MODE_IFDIR;
-        ok=v->claim && buf && scan.entries && ext4_geometry(d,v)==FS_MATCH &&
-           v->metadata_csum && add(v,NULL,2,2,NULL,0);
+        ok=v->claim && (!count || (buf && scan.entries)) && ext4_geometry(d,v)==FS_MATCH &&
+           v->metadata_csum && !v->recover && !v->pending && add(v,NULL,2,2,NULL,0);
         for(unsigned k=0;ok && k<count;k++) ok=select_entry(v,items+k,buf,&scan);
         kfree(scan.entries);kfree(buf);
         if(ok) ok=block_device_online(d) && publish(v);
@@ -802,6 +802,15 @@ bool ext4_mount_selected(const char *path,struct block_device *d,
     }
     fs_scope_leave(&scope);
     return ok;
+}
+
+bool ext4_mount_selected(const char *path,struct block_device *d,
+                         const struct ext4_selection *items,unsigned count) {
+    return count && mount_subset(path,d,items,count);
+}
+
+bool ext4_mount_root(const char *path,struct block_device *d) {
+    return mount_subset(path,d,NULL,0);
 }
 
 #include "ext4_browse.inc"

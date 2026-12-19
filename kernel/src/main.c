@@ -1125,7 +1125,8 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         if (scratch_hex(*p) >= 16) return false;
         release[i] = *p++;
     }
-    if (standard) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges && !*p;
+    if (standard) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
+        (!*p || (scratch_take(&p, " srvros.ssd-health=read") && !*p));
     if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
         (scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
@@ -4793,7 +4794,8 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
         if (!init_ready || !timer_running ||
             !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop,
-                standard_desktop ? AIR62_STANDARD : ssd_session ? AIR62_SESSION : AIR62_CAPTURE)) {
+                standard_desktop ? (cmdline_has_token(cmdline,"srvros.ssd-health=read") ? AIR62_HEALTH : AIR62_STANDARD)
+                                 : ssd_session ? AIR62_SESSION : AIR62_CAPTURE)) {
             console_write("SSD startup refused. Photograph screen and restart manually.\n");
             console_sync();
             halt_forever();

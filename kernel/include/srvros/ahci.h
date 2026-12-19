@@ -12,11 +12,12 @@ struct block_device;
 bool ahci_run_polled(struct block_device *device,bool (*work)(void *),void *context);
 enum ahci_probe_result { AHCI_PROBE_REFUSED, AHCI_PROBE_FAILED, AHCI_PROBE_PASS, AHCI_PROBE_UNSAFE };
 typedef enum ahci_probe_result (*ahci_view_check_fn)(struct block_device *view);
-enum air62_view { AIR62_EFI, AIR62_EXT4_SUPER, AIR62_EXT4_WALK, AIR62_EXT4_FILES, AIR62_EXT4_RANGES, AIR62_EXT4_BROWSE };
+enum air62_view { AIR62_EFI, AIR62_EXT4_SUPER, AIR62_EXT4_WALK, AIR62_EXT4_FILES, AIR62_EXT4_RANGES, AIR62_EXT4_BROWSE, AIR62_EXT4_LAZY };
 /* A successful browse admission keeps the read-only port until unmount. */
 bool ahci_air62_browsing(void);
 bool ahci_air62_enable_partition_reads(void);
 uint64_t ahci_air62_reads(void);
+void ahci_air62_health(void);
 /* FAILED means stopped with a fault. UNSAFE forbids further shutdown I/O. */
 enum ahci_probe_result ahci_air62_stop(void);
 enum ahci_probe_result ahci_air62_probe(bool partition, enum air62_view view, ahci_view_check_fn check);

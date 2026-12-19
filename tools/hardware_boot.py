@@ -542,7 +542,7 @@ AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})
 # Numbered v14 runs change the release and receipt name only. Keep
 # group 1 as the volume for the boot recipe and the VM refusal check.
 AIR62_SSD_RE = re.compile(
-    r"ram-usb-(?:v(?:[1-9]|1[0-7])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
+    r"ram-usb-(?:v(?:[1-9]|1[0-8])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -1071,13 +1071,15 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                    f"srvros.workspace-volume={air61_work[1]} srvros.ssd-fixture={air61_work[2]}")
     elif air62_ssd := AIR62_SSD_RE.fullmatch(version):
         revision = int(version.split("-")[2][1:])
-        mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17)
+        mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18)
                 else "srvros.capture=air62-ssd-read-only")
         cmdline = (f"srvros.storage=ram {mode} "
                    f"srvros.workspace-volume={air62_ssd[1]} srvros.ssd-release={release}")
-        if revision == 17:
+        if revision in (17, 18):
             # The regular Air6,2 session has no capture or trial selector.
             cmdline = cmdline.replace("srvros.ssd-release=", "srvros.desktop-release=")
+            if revision == 18:
+                cmdline += " srvros.ssd-health=read"
         elif revision in (13, 14, 15, 16):
             cmdline += " srvros.ssd-browse=files" if revision in (14, 16) else " srvros.ssd-browse=desktop"
         elif revision in (11, 12):
@@ -2825,7 +2827,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                     5 if air62_ssd_ext4_walk else 4 if air62_ssd_ext4_super else
                     3 if air62_ssd_efi_fat32 else 2 if air62_ssd_partition_read else 1)
         if air62_desktop_volume is not None:
-            revision = 17
+            revision = 18
         elif air62_ssd_session:
             revision = 16 if air62_ssd_auto else 15
         version62 = air62_ssd_version(revision, air62_ssd_probe_volume, air62_ssd_run)

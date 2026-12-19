@@ -85,6 +85,8 @@ class Probe(unittest.TestCase):
         cmd = next(line.split("cmdline: ")[1] for line in cfg.splitlines() if "cmdline: " in line)
         self.assertEqual(cmd, f"srvros.storage=ram srvros.desktop=session srvros.ssd=read-only "
                               f"srvros.workspace-volume={VOLUME} srvros.desktop-release={RELEASE}")
+        health = boot.limine_config(RELEASE, boot.air62_ssd_version(18, VOLUME))
+        self.assertEqual(health, cfg.replace(cmd, cmd+" srvros.ssd-health=read"))
         for options in (dict(air62_ssd_auto=True), dict(air62_ssd_probe_volume=VOLUME),
                         dict(air62_ssd_run=2), dict(air62_ssd_session=True), dict(air62_ssd_partition_read=True)):
             with self.assertRaises(ValueError):
@@ -466,6 +468,28 @@ class Probe(unittest.TestCase):
         visits = "air62-ssd-standard: launches=2 exits=2 desktop_us=95000000"
         standard = standard.replace("air62-ssd-session:", visits + "\nair62-ssd-session:")
         self.assertEqual(check_desktop(standard, standard=True)["exits"], 2)
+        rows = standard.splitlines(True)
+        smart = ("air62-ssd-smart: snapshot=boot status=ok attributes=1\n"
+                 "air62-ssd-attr: id=194 current=95 worst=82 raw=32\n"
+                 "air62-ssd-perf: reads=1300 bytes=1331200 total_us=19000 max_us=123 errors=0\n")
+        lazy = "".join(line for line in rows if not line.startswith(("air62-ssd-vfs:", "air62-ssd-demand:")))
+        lazy = lazy.replace("files=6 writable=no","lazy=yes writable=no").replace(visits,smart+visits)
+        lazy = lazy.replace("2100 latest=2100","1781 latest=1781").replace("desktop-release="+RELEASE,
+                        "desktop-release="+RELEASE+" srvros.ssd-health=read")
+        def verify_lazy(data):
+            return air62.compare_receipt(data, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True,
+                                         general=True, desktop_trial=True, standard=True, health=True)
+        self.assertEqual(verify_lazy(lazy)["smart"]["temperature_c"], 32)
+        warning = lazy.replace("status=ok", "status=threshold-exceeded")
+        self.assertEqual(verify_lazy(warning)["smart"]["status"], "threshold-exceeded")
+        disabled = lazy.replace(smart, "air62-ssd-smart: snapshot=boot status=disabled attributes=0\n" +
+                                smart.splitlines(True)[-1]).replace("1781 latest=1781", "1779 latest=1779")
+        self.assertEqual(verify_lazy(disabled)["smart"], dict(status="disabled", attributes={}))
+        for bad in ("errors=1", "reads=1299", "max_us=19001", "id=256", "status=disabled", "attributes=2"):
+            key, _ = bad.split("=")
+            value = next(tok for tok in smart.split() if tok.startswith(key+"="))
+            with self.assertRaises(ValueError):
+                verify_lazy(lazy.replace(value,bad))
         for invalid in (session, standard.replace("exits=2", "exits=1"), standard.replace(visits, ""),
                         standard.replace("desktop-release=", "ssd-release="), standard.replace("result=PASS", "result=CLOSED"),
                         standard.replace("prior_is=", "missing="), standard.replace("ata_writes=0", "ata_writes=1")):

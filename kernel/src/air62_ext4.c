@@ -38,6 +38,9 @@ static enum ahci_probe_result check_root(struct block_device *root, bool browse)
     char hash[65];
     format_digest(digest, hash);
     if (browse) {
+        if (field(s+4,4)!=29544951 || field(s+24,4)!=2 || field(s+336,4) ||
+            field(s+32,4)!=32768 || field(s+40,4)!=8192 || field(s+88,2)!=256 ||
+            field(s+254,2)!=64 || field(s+58,2)!=1) return AHCI_PROBE_REFUSED;
         static const char expected[] = "4927818b365035c5c1d05c85ee78de5402cfb3db3032fdde58bdf5b3b1e2bd71";
         for (unsigned i=0; i<64; i++) if (hash[i]!=expected[i]) return AHCI_PROBE_REFUSED;
     }
@@ -214,6 +217,11 @@ static const struct air62_file *selected_target(unsigned i) {
 
 static bool selected_map(const struct ext4_file_view *file, void *context) {
     return approved_map(file, selected_target(*(unsigned *)context));
+}
+
+enum ahci_probe_result air62_ext4_lazy(struct block_device *root) {
+    if (check_root(root, true) != AHCI_PROBE_PASS) return AHCI_PROBE_FAILED;
+    return ext4_mount_root("/ssd",root) ? AHCI_PROBE_PASS : AHCI_PROBE_FAILED;
 }
 
 enum ahci_probe_result air62_ext4_mount(struct block_device *root) {

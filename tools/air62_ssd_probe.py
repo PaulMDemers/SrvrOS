@@ -432,10 +432,41 @@ def shutdown_samples(receipt):
     return result
 
 
+def read_health(rows):
+    data = [line for line in rows if line.startswith(("air62-ssd-smart:", "air62-ssd-attr:", "air62-ssd-perf:"))]
+    require(len(data) >= 2, "Missing SMART or read counters")
+    head = re.fullmatch(r"air62-ssd-smart: snapshot=boot status=(unknown|disabled|unsupported|ok|threshold-exceeded) attributes=(\d{1,2})", data[0])
+    require(head, "Invalid SMART snapshot")
+    status, n = head[1], int(head[2])
+    require(n == len(data)-2 and n <= 30 and (n > 0) == (status in ("ok", "threshold-exceeded")),
+            "Inconsistent SMART attributes")
+    attrs = {}
+    for row in data[1:-1]:
+        item = re.fullmatch(r"air62-ssd-attr: id=(\d{1,3}) current=(\d{1,3}) worst=(\d{1,3}) raw=(\d{1,15})", row)
+        require(item, "Malformed attribute")
+        key, current, worst, raw = map(int, item.groups())
+        require(0 < key <= 255 and key not in attrs and max(current,worst) <= 255 and raw < 2**48,
+                "Invalid or duplicate attribute")
+        attrs[key] = dict(current=current, worst=worst, raw=raw)
+    perf = re.fullmatch(r"air62-ssd-perf: reads=(\d{1,10}) bytes=(\d{1,20}) total_us=(\d{1,20}) max_us=(\d{1,20}) errors=0", data[-1])
+    require(perf, "Missing or failed live reads")
+    count, size, total, longest = map(int, perf.groups())
+    require(0 < count < 2**32 and count*512 <= size <= count*4096 and not size%512 and
+            0 < longest <= total <= longest*count and longest <= 5000000, "Invalid read statistics")
+    smart = dict(status=status, attributes=attrs)
+    for key, name, mask in ((9, "power_on_hours", 0xffffffff), (12, "power_cycles", 0xffffffff),
+                            (194, "temperature_c", 0xff)):
+        if key in attrs:
+            smart[name] = attrs[key]["raw"] & mask
+    return data, smart, dict(reads=count, bytes=size, total_us=total,
+        max_us=longest, mean_us=round(total/count,2), mib_per_s=round(size*1e6/total/1048576,2))
+
+
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
                     require_readiness=False, require_snapshot=False, require_completion=False, require_baseline=False,
-                    session=False, standard=False):
+                    session=False, standard=False, health=False):
+    require(not health or standard, "Health evidence requires a standard desktop")
     require(not standard or not automatic, "Standard desktop cannot use automatic evidence")
     session = session or standard
     require(not session or desktop_trial, "SSD session requires the regular desktop")
@@ -462,6 +493,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
     if standard:
         profile = profile.replace("srvros.ssd-release=", "srvros.desktop-release=")
+        if health:
+            profile += " srvros.ssd-health=read"
     elif browse:
         mode = ("explore" if automatic else "general") if general else ("auto" if automatic else "1")
         if desktop_trial:
@@ -538,31 +571,35 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         if not walk and not browse:
             expected.append("air62-ssd-super: lba=618498 sectors=2 commands=1")
     if browse:
-        require(baseline.get("licenses") == FILES and baseline.get("regular_files") == RANGE_FILES,
-                "Missing selected files")
         counts = re.findall(r"(?m)^air62-ssd-walk-io: super=1 metadata=([0-9]{1,4})$", receipt)
-        require(len(counts) == 1 and 121 <= int(counts[0]) <= 3000, "Invalid metadata count")
+        require(len(counts) == 1 and (1 if health else 121) <= int(counts[0]) <= 3000, "Invalid metadata count")
         expected.append(f"air62-ssd-walk-io: super=1 metadata={int(counts[0])}")
-        for directory, targets in [(FILE_PATHS[-1], FILES), (RANGE_PATHS[-1], RANGE_FILES)]:
-            expected.extend((f"air62-ssd-vfs: path=/ssd{directory}/" +
-                             "{name} bytes={size} sha256={sha256}").format(**f) for f in targets)
-        expected.append("air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no")
-        if general:
-            demand = baseline.get("demand", [])
-            require(tuple(f["path"] for f in demand) == DEMAND_PATHS and
-                    [f["size"] for f in demand[1:]] == [468, 6111] and
-                    all(0 < f["size"] <= 65536 and re.fullmatch("[0-9a-f]{64}", f["sha256"]) for f in demand),
-                    "Invalid general read references")
-            expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in demand)
-            if desktop_trial:
-                links = baseline.get("links", [])
-                docs = baseline.get("doc_entries", 0)
-                require(256 < docs <= 8192 and len(links) == 2 and
-                        all(f["path"] == name and f["size"] == size and re.fullmatch("[0-9a-f]{64}", f["sha256"])
-                            for f, (name, _, size) in zip(links, DESKTOP_LINKS)), "Invalid desktop reference")
-                expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links)
-            policy = "confined" if desktop_trial else "no"
-            expected.append(f"air62-ssd-general: public=yes writable=no links={policy} replay=no")
+        if health:
+            expected.extend(["air62-ssd-mounted: path=/ssd type=ext4 lazy=yes writable=no replay=no",
+                             "air62-ssd-general: public=yes writable=no links=confined replay=no"])
+        else:
+            require(baseline.get("licenses") == FILES and baseline.get("regular_files") == RANGE_FILES,
+                    "Missing selected files")
+            for directory, targets in [(FILE_PATHS[-1], FILES), (RANGE_PATHS[-1], RANGE_FILES)]:
+                expected.extend((f"air62-ssd-vfs: path=/ssd{directory}/" +
+                                 "{name} bytes={size} sha256={sha256}").format(**f) for f in targets)
+            expected.append("air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no")
+            if general:
+                demand = baseline.get("demand", [])
+                require(tuple(f["path"] for f in demand) == DEMAND_PATHS and
+                        [f["size"] for f in demand[1:]] == [468, 6111] and
+                        all(0 < f["size"] <= 65536 and re.fullmatch("[0-9a-f]{64}", f["sha256"]) for f in demand),
+                        "Invalid general read references")
+                expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in demand)
+                if desktop_trial:
+                    links = baseline.get("links", [])
+                    docs = baseline.get("doc_entries", 0)
+                    require(256 < docs <= 8192 and len(links) == 2 and
+                            all(f["path"] == name and f["size"] == size and re.fullmatch("[0-9a-f]{64}", f["sha256"])
+                                for f, (name, _, size) in zip(links, DESKTOP_LINKS)), "Invalid desktop reference")
+                    expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links)
+                policy = "confined" if desktop_trial else "no"
+                expected.append(f"air62-ssd-general: public=yes writable=no links={policy} replay=no")
         if session:
             expected.append("air62-ssd-volume: desktop=session path=/ssd mode=ro places=yes")
         # Older browse releases have only the final stopped-port snapshot.
@@ -613,6 +650,13 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                 readiness.update(evidence)
                 expected.extend(diagnostics)
             expected.append(timing[0])
+        if health:
+            lines, smart, perf = read_health(rows)
+            expected.extend(lines)
+            # IDENTIFY, 68 GPT/ESP sectors, 4 partition reads, 1 superblock.
+            overhead = 74 + int(counts[0]) + (2 if smart["attributes"] else 0)
+            require(completion["command"] == overhead + perf["reads"] and
+                    completion["sequence"] == perf["reads"], "Unaccounted command or read count")
         if standard:
             visits = re.findall(r"(?m)^air62-ssd-standard: launches=([1-9][0-9]{0,18}) "
                                 r"exits=([1-9][0-9]{0,18}) desktop_us=([1-9][0-9]{0,18})$", receipt)
@@ -621,7 +665,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             expected.append(f"air62-ssd-standard: launches={launches} exits={exits} desktop_us={elapsed_us}")
         sessions = re.findall(r"(?m)^air62-ssd-session: console_bytes=([1-9][0-9]{0,18}) "
                               r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
-        require(len(sessions) == 1 and int(sessions[0][2]) >= 1270, "Missing interactive reads")
+        require(len(sessions) == 1 and int(sessions[0][2]) >= (1 if health else 1270), "Missing interactive reads")
         console, desktop, commands = map(int, sessions[0])
         if completion:
             require(completion["sequence"] == commands, "Stale final read sequence")
@@ -694,16 +738,18 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             result.update(launches=launches, exits=exits, desktop_us=elapsed_us)
         if automatic:
             result.update(desktop_us=int(durations[0]), listed=listed)
-        if general:
+        if health:
+            result.update(smart=smart, performance=perf)
+        elif general:
             result.update(demand=demand)
-        if desktop_trial:
+        if desktop_trial and not health:
             result.update(links=links)
             if automatic:
                 result.update(doc_entries=docs)
         if readiness is not None:
             result.update(readiness=readiness)
         result.update(idle_notification=idle, console_bytes=console, desktop_bytes=desktop, file_commands=commands,
-                      metadata_commands=int(counts[0]), files=FILES + RANGE_FILES)
+                      metadata_commands=int(counts[0]), files=[] if health else FILES + RANGE_FILES)
     if walk:
         result.update(directories=dirs, groups=902, metadata_commands=int(counts[0]))
     if regular:
@@ -728,6 +774,7 @@ def main():
     check.add_argument("release")
     check.add_argument("volume")
     for command in (reference, check):
+        command.add_argument("--health", action="store_true", help="use lazy desktop references and SMART/read evidence")
         command.add_argument("--partition", action="store_true", help="require the v2 GPT and EFI partition proof")
         command.add_argument("--fat32", action="store_true", help="require the v3 EFI directory and file proof")
         command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
@@ -739,6 +786,8 @@ def main():
         command.add_argument("--browse", action="store_true", help="require console and desktop VFS reads")
         command.add_argument("--ranges", action="store_true", help="require the v7 extent and hole proof")
     args = parser.parse_args()
+    if args.health and (not args.desktop or args.auto or (args.action=="check" and not args.standard)):
+        parser.error("--health requires the attended desktop and --standard when checking")
     if args.desktop and not args.general:
         parser.error("--desktop requires --general")
     if args.general and not args.browse:
@@ -763,7 +812,7 @@ def main():
             result["efi_files"] = efi_reference()
         if args.ext4:
             result["ext4"] = ext4_reference(args.disk)
-        if args.browse:
+        if args.browse and not args.health:
             if args.general:
                 result["demand"] = demand_reference()
             if args.desktop:
@@ -780,7 +829,7 @@ def main():
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
                                  desktop_trial=args.desktop, require_readiness=args.require_readiness,
                                  require_snapshot=args.require_snapshot, require_completion=args.require_completion,
-                                 require_baseline=args.require_baseline, session=args.session, standard=args.standard)
+                                 require_baseline=args.require_baseline, session=args.session, standard=args.standard, health=args.health)
     print(json.dumps(result, indent=2))
 
 

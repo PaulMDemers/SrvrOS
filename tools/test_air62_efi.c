@@ -96,10 +96,19 @@ int main(int argc, char **argv) {
         assert(vfs_count()==1 && !writes && !flushes && live_bytes==baseline && block_claim_available(&d,NULL));
         close(fd);return 0;
     }
-    if (!strcmp(argv[2], "desktop")) {
-        struct ext4_selection item={"/seed",accept,NULL};
-        d.write=NULL;d.flush=NULL;
-        assert(ext4_mount_selected("/ssd",&d,&item,1) && ext4_enable_desktop("/ssd"));
+    if (!strcmp(argv[2], "desktop") || !strcmp(argv[2], "lazy")) {
+        assert(!ext4_mount_root("/ssd",&d));
+        d.write=NULL;
+        assert(!ext4_mount_root("/ssd",&d));
+        d.flush=NULL;
+        assert(!ext4_mount_selected("/ssd",&d,NULL,0));
+        if (!strcmp(argv[2], "lazy")) {
+            assert(ext4_mount_root("/ssd",&d) && !vfs_lookup("/ssd/seed"));
+        } else {
+            struct ext4_selection item={"/seed",accept,NULL};
+            assert(ext4_mount_selected("/ssd",&d,&item,1));
+        }
+        assert(ext4_enable_desktop("/ssd"));
         assert(vfs_lookup("/ssd") && !fs_is_writable("/ssd") && vfs_prepare_directory("/ssd"));
         assert(vfs_lookup("/ssd/absolute") && vfs_lookup("/ssd/absolute")==vfs_lookup("/ssd/docs/row4199"));
         assert(vfs_link_node("/ssd/relative") && vfs_lookup("/ssd/slow")==vfs_lookup("/ssd/seed"));

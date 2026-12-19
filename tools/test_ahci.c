@@ -192,6 +192,25 @@ uint64_t timer_monotonic_us(void) {
     polls++;
     if(behavior==14 && model.tfd && polls==2) { model.tfd=0;now+=AHCI_COMMAND_TIMEOUT_US; }
     if(model.ci) {
+        if (behavior>=101 && behavior<=105) {
+            assert(table.cfis[2]==ATA_CMD_SMART && table.cfis[5]==0x4f && table.cfis[6]==0xc2);
+            assert(!(header.flags & (1u<<6)) && !table.cfis[4] && !table.cfis[7]);
+            uint32_t *fis=pmm_phys_to_virt(model.fb);
+            fis[16]=0x00504034;
+            if (table.cfis[3]==SMART_RETURN_STATUS) {
+                assert(commands_issued==1 && !table.cfis[12] && !header.prdt_length);
+                fis[17]=behavior==102?0x2cf400:behavior==103?0:0xc24f00;
+            } else {
+                assert(commands_issued==2 && table.cfis[3]==SMART_READ_DATA && table.cfis[12]==1);
+                assert(header.prdt_length==1 && table.prdt[0].dbc_i==0x800001ff);
+                memset(buffer,0,512);
+                buffer[0]=1;buffer[2]=194;buffer[5]=99;buffer[6]=91;buffer[7]=38;buffer[12]=1;
+                for(unsigned i=0;i<511;i++) buffer[511]-=buffer[i];
+                if(behavior==104) buffer[511]++;
+                header.prdbc=behavior==105?511:512;
+            }
+            model.is=1;model.ci=0;
+        }
         if (behavior == 22) {
             uint8_t opcode = table.cfis[2];
             unsigned count = table.cfis[12];
@@ -927,6 +946,43 @@ static void air62_recovery_contract(struct ahci_disk *disk) {
     puts("air62-recovery: PASS refusal, single response, short pulse, fault, ownership, stale FIS and stalled clock");
 }
 
+static void health_contract(void) {
+    struct ahci_read_window w={0};
+    struct block_device view={.block_size=512,.backing_offset=17*512,.block_count=27};
+    assert(!bind_read_window(&w,&view,4,4096) && !bind_read_window(&w,&view,UINT64_MAX,4096));
+    assert(!bind_read_window(&w,&view,1,4097) && bind_read_window(&w,&view,3,4096));
+    assert(read_window_allows(w,17,8) && read_window_allows(w,40,1));
+    assert(!read_window_allows(w,16,1) && !read_window_allows(w,24,2) && !read_window_allows(w,40,2));
+    w.first=UINT64_MAX-10;
+    assert(!read_window_allows(w,w.first,1));
+    for(unsigned n=101;n<=105;n++) {
+        struct ahci_disk d=setup(n);
+        d.air62_read_only=d.probe_partition=true; d.air62_view=AIR62_EXT4_LAZY;
+        d.command_list_phys=model.clb=4096; d.fis_phys=model.fb=8192;
+        model.sig=SATA_SIG_ATA;model.tfd=0x50;
+        assert(!issue_command(&d,ATA_CMD_SMART,0,1,false));
+        memset(buffer,0,512);
+        assert(ata_health_snapshot(&d) && !strcmp(d.health.status,"unknown"));
+        buffer[167]=0x40;
+        assert(ata_health_snapshot(&d) && !strcmp(d.health.status,"unsupported"));
+        buffer[164]=1;buffer[175]=0x40;
+        assert(ata_health_snapshot(&d) && !strcmp(d.health.status,"disabled") && !commands_issued);
+        buffer[170]=1;
+        assert(ata_health_snapshot(&d)==(n<=102));
+        assert(!d.health.pending && commands_issued==(n==103?1:2));
+        if(n<=102) {
+            assert(!strcmp(d.health.status,n==101?"ok":"threshold-exceeded"));
+            assert(d.health.count==1 && d.health.attributes[0].id==194 &&
+                   d.health.attributes[0].raw==((1ull<<40)+38));
+        }
+        d.health.pending=SMART_READ_DATA;
+        assert(!smart_allowed(&d,0,1,true) && !smart_allowed(&d,0,2,false) && !smart_allowed(&d,1,1,false));
+        d.air62_live=true;
+        assert(!smart_allowed(&d,0,1,false));
+    }
+    puts("AHCI: SMART status, raw attributes, invalid signature, checksum, short DMA and write refusal passed");
+}
+
 static void air62_last_read_contract(void) {
     static struct hba_memory controller;
     hba = &controller;
@@ -937,7 +993,8 @@ static void air62_last_read_contract(void) {
         disk->block = &dev;
         disk->sectors = AIR6_SSD_SECTORS;
         disk->air62_live = disk->air62_read_only = disk->probe_partition = disk->air62_partition_reads = true;
-        disk->air62_view = AIR62_EXT4_BROWSE;
+        disk->air62_view = test%2 ? AIR62_EXT4_BROWSE : AIR62_EXT4_LAZY;
+        disk->window = (struct ahci_read_window){618496,29544951ull*8,8};
         disk->command_list_phys = model.clb = 4096;
         disk->fis_phys = model.fb = 8192;
         model.cmd = HBA_PORT_CMD_ST | HBA_PORT_CMD_FRE;
@@ -946,6 +1003,9 @@ static void air62_last_read_contract(void) {
         model.ssts = 0x133;
         uint8_t out[4096];
         assert(ahci_read(&dev, 618496ull*512, out, sizeof(out)));
+        if (disk->air62_view == AIR62_EXT4_LAZY)
+            assert(disk->stats.bytes==4096 && disk->stats.commands==1 && disk->stats.max_us &&
+                   disk->stats.max_us==disk->stats.total_us && !disk->stats.errors);
         if (test >= 23) {
             model.serr = 0x50000;
             model.is |= HBA_PORT_IS_PRCS;
@@ -1271,6 +1331,7 @@ int main(void) {
     air62_stop_contract();
     air62_shutdown_timing();
     air62_snapshot_contract();
+    health_contract();
     air62_last_read_contract();
     air61_port_trace_contract();
     air61_reset_contract();

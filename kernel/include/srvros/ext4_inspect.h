@@ -50,6 +50,8 @@ struct ext4_selection {
     bool (*accept)(const struct ext4_file_view *, void *);
     void *context;
 };
+/* Publish just the verified root without a file or extent allowlist. */
+bool ext4_mount_root(const char *path, struct block_device *device);
 bool ext4_mount_selected(const char *mountpoint, struct block_device *device,
                          const struct ext4_selection *items, unsigned count);
 /* After boot verification, opt a selected read-only mount into lazy

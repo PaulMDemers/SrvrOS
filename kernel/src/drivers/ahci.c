@@ -46,6 +46,9 @@
 
 #define SATA_SIG_ATA 0x00000101u
 #define FIS_TYPE_REG_H2D 0x27
+#define ATA_CMD_SMART 0xb0
+#define SMART_RETURN_STATUS 0xda
+#define SMART_READ_DATA 0xd0
 #define ATA_CMD_IDENTIFY 0xec
 #define ATA_CMD_READ_DMA_EXT 0x25
 #define ATA_CMD_WRITE_DMA_EXT 0x35
@@ -133,7 +136,21 @@ struct air62_completion {
     bool complete;
 };
 
+/* A read capability covers whole filesystem blocks inside one validated
+ * partition. A request must fit one block and one DMA page. */
+struct ahci_read_window { uint64_t first, count; unsigned unit; };
+struct ahci_read_stats { uint64_t commands, bytes, total_us, max_us, errors; };
+struct ata_health {
+    const char *status;
+    uint8_t pending;
+    unsigned count;
+    struct { uint64_t raw; uint8_t id, current, worst; } attributes[30];
+};
+
 struct ahci_disk {
+    struct ahci_read_window window;
+    struct ahci_read_stats stats;
+    struct ata_health health;
     struct block_device *block;
     bool probe_partition;
     bool air62_read_only, air62_live, air62_partition_reads;
@@ -496,18 +513,55 @@ static bool air62_browse_read(uint64_t lba, uint16_t sectors) {
     return false;
 }
 
-/* The wider profile is admitted only after the exact GPT, ext4 identity
- * and selected-file checks. Keep every DMA inside one Ubuntu fs block. */
+static bool read_window_allows(struct ahci_read_window w, uint64_t lba, uint16_t sectors) {
+    return w.unit && w.unit <= AHCI_IO_PAGE_BYTES / AHCI_SECTOR_SIZE &&
+        w.count && w.count % w.unit == 0 && w.first <= UINT64_MAX - w.count &&
+        sectors && sectors <= w.unit && lba >= w.first && lba - w.first <= w.count - sectors &&
+        (lba - w.first) % w.unit + sectors <= w.unit;
+}
+
+static bool bind_read_window(struct ahci_read_window *w, const struct block_device *view,
+                             uint64_t blocks, unsigned block_bytes) {
+    if (!view || view->write || view->flush || view->block_size != AHCI_SECTOR_SIZE ||
+        view->backing_offset % AHCI_SECTOR_SIZE || !blocks || !block_bytes ||
+        block_bytes % AHCI_SECTOR_SIZE || block_bytes > AHCI_IO_PAGE_BYTES) return false;
+    unsigned unit = block_bytes / AHCI_SECTOR_SIZE;
+    if (blocks > view->block_count / unit) return false;
+    struct ahci_read_window candidate = {view->backing_offset / AHCI_SECTOR_SIZE,blocks*unit,unit};
+    if (!read_window_allows(candidate,candidate.first,unit)) return false;
+    *w = candidate;
+    return true;
+}
+
 static bool air62_partition_read(uint64_t lba,uint16_t sectors) {
-    const uint64_t first=618496, end=first+29544951ull*8; /* Exclude partition padding. */
-    return sectors && sectors<=8 && lba>=first && lba<end &&
-           sectors<=end-lba && (lba-first)%8+sectors<=8;
+    return read_window_allows((struct ahci_read_window){618496,29544951ull*8,8},lba,sectors);
+}
+
+static bool live_read_allowed(const struct ahci_disk *d, uint64_t lba, uint16_t sectors) {
+    if (d->air62_view == AIR62_EXT4_LAZY)
+        return read_window_allows(d->window,lba,sectors);
+    return air62_partition_read(lba,sectors);
+}
+
+static bool browse_view(enum air62_view view) {
+    return view == AIR62_EXT4_BROWSE || view == AIR62_EXT4_LAZY;
+}
+
+static bool smart_allowed(const struct ahci_disk *d, uint64_t lba, uint16_t sectors, bool write) {
+    return d->air62_read_only && d->air62_view == AIR62_EXT4_LAZY && d->probe_partition &&
+        !d->air62_live && !d->air62_fs_active && !d->air62_efi_reads && !d->block &&
+        !d->scratch_armed && !write && !lba &&
+        ((d->health.pending == SMART_RETURN_STATUS && !sectors) ||
+         (d->health.pending == SMART_READ_DATA && sectors == 1));
 }
 
 static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64_t lba,
     uint16_t sectors, bool write, const struct ahci_request *request) {
     if (disk->air62_partition_reads) disk->last_read = (struct air62_completion){0};
-    if (disk->air62_read_only) {
+    bool smart = command == ATA_CMD_SMART;
+    if (smart) {
+        if (!smart_allowed(disk,lba,sectors,write)) return false;
+    } else if (disk->air62_read_only) {
         bool identify = command == ATA_CMD_IDENTIFY && !sectors && !lba;
         bool raw = sectors == 1 && (lba < 34 ||
             (lba >= AIR6_SSD_SECTORS - 33 && lba < AIR6_SSD_SECTORS) || lba == 4096);
@@ -515,7 +569,7 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
             (lba == 4096 || lba == 4128 || lba == 4136 || lba == 618488);
         if (disk->air62_live) {
             if (write || command != ATA_CMD_READ_DMA_EXT ||
-                !(disk->air62_partition_reads ? air62_partition_read(lba,sectors) :
+                !(disk->air62_partition_reads ? live_read_allowed(disk,lba,sectors) :
                                                 air62_browse_read(lba,sectors))) return false;
             disk->file_commands++;
         } else if (disk->air62_fs_active && disk->air62_view != AIR62_EFI) {
@@ -525,10 +579,13 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
                 disk->air62_super_read = true;
             } else {
                 bool files = disk->air62_view == AIR62_EXT4_FILES || disk->air62_view == AIR62_EXT4_RANGES;
-                bool browse = disk->air62_view == AIR62_EXT4_BROWSE;
+                bool browse = browse_view(disk->air62_view);
                 if ((!files && !browse && disk->air62_view != AIR62_EXT4_WALK) ||
                     disk->walk_commands + disk->file_commands >= 3000) return false;
-                if (browse ? air62_browse_metadata(lba, sectors) :
+                if (disk->air62_view == AIR62_EXT4_LAZY) {
+                    if (!read_window_allows(disk->window,lba,sectors)) return false;
+                    disk->walk_commands++;
+                } else if (browse ? air62_browse_metadata(lba, sectors) :
                              air62_metadata_read(lba, sectors, disk->air62_view)) disk->walk_commands++;
                 else if (!files || !air62_file_read(disk, lba, sectors)) return false;
             }
@@ -540,7 +597,7 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
                 lba < 4096 || lba >= 618496 || sectors > 618496 - lba) return false;
         } else if (write || !(identify || (command == ATA_CMD_READ_DMA_EXT && (raw || efi)))) return false;
     }
-    bool scratch_operation = disk->probe_partition &&
+    bool scratch_operation = !smart && disk->probe_partition &&
         (write || (command != ATA_CMD_IDENTIFY && command != ATA_CMD_READ_DMA_EXT));
     if (scratch_operation) {
         if (!disk->scratch_armed || (disk->scratch_lba != AIR61_SCRATCH_LBA &&
@@ -563,7 +620,7 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
     bool switched_address_space = previous_address_space != kernel_address_space;
     bool success = false;
     const char *phase = "ready", *reason = "task-file";
-    uint64_t elapsed_us = 0;
+    uint64_t elapsed_us = 0, spins = 0, windows = 0;
 
     if (switched_address_space) {
         vmm_switch_address_space(kernel_address_space);
@@ -603,6 +660,19 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
     fis[10] = (uint8_t)(lba >> 40);
     fis[12] = (uint8_t)sectors;
     fis[13] = (uint8_t)(sectors >> 8);
+    if (smart) {
+        fis[3] = disk->health.pending;
+        fis[5] = 0x4f;
+        fis[6] = 0xc2;
+        fis[7] = 0;
+        if (!disk->fis_phys || !disk->command_list_phys || port->ci || port->sact || (port->tfd & ATA_STATUS_NOT_READY) ||
+            port->is & HBA_PORT_IS_TFES || port->serr || port->sig != SATA_SIG_ATA ||
+            (port->fb | ((uint64_t)port->fbu << 32)) != disk->fis_phys ||
+            (port->clb | ((uint64_t)port->clbu << 32)) != disk->command_list_phys) {
+            reason = "smart-state";
+            goto failed;
+        }
+    }
 
     /* Preserve diagnostics on both sides of the existing PxIS acknowledgement.
      * The PHY change can remain asserted while its SERR bits are latched. */
@@ -616,8 +686,7 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
         disk->last_read.prior_is & HBA_PORT_IS_PRCS : 0;
 #endif
     uint64_t start = timer_monotonic_us();
-    uint64_t spins = 0;
-    uint64_t windows = 0, window_progress_us = start;
+    uint64_t window_progress_us = start;
     while ((port->tfd & 0x88) != 0) {
         if (++spins >= AHCI_POLL_LIMIT) { reason = "poll-limit"; goto ready_bound; }
         if ((elapsed_us = timer_monotonic_us() - start) >= AHCI_COMMAND_TIMEOUT_US) {
@@ -693,6 +762,11 @@ completion_bound:
     }
     __asm__ volatile ("mfence" : : : "memory");
     if (port->is & HBA_PORT_IS_TFES) { reason = "task-file"; goto failed; }
+    if (smart && (port->ci || port->sact || port->serr || (port->tfd & ATA_STATUS_NOT_READY) ||
+                  ((volatile struct hba_command_header *)header)->prdbc != byte_count)) {
+        reason = "smart-completion";
+        goto failed;
+    }
     if (disk->air62_partition_reads && disk->air62_live && disk->air62_read_only &&
         command == ATA_CMD_READ_DMA_EXT && !write) {
         struct air62_completion *r = &disk->last_read;
@@ -782,7 +856,10 @@ static bool ahci_read(struct block_device *device, uint64_t offset, void *buffer
             else if (!sector_offset && remaining >= AHCI_SECTOR_SIZE)
                 sectors = remaining / AHCI_SECTOR_SIZE;
         }
+        bool measure = disk->air62_live && disk->air62_view == AIR62_EXT4_LAZY;
+        uint64_t began = measure ? timer_monotonic_us() : 0;
         if (!issue_command_locked(disk, ATA_CMD_READ_DMA_EXT, lba, sectors, false, &request)) {
+            if (measure) disk->stats.errors++;
             goto out;
         }
 
@@ -790,7 +867,15 @@ static bool ahci_read(struct block_device *device, uint64_t offset, void *buffer
         if (disk->probe_partition &&
             (((volatile struct hba_command_header *)disk->command_list)->prdbc != transferred ||
              timer_monotonic_us() - disk->probe_start_us >= AIR61_SSD_PROBE_US)) {
+            if (measure) disk->stats.errors++;
             goto out;
+        }
+        if (measure) {
+            uint64_t elapsed = timer_monotonic_us() - began;
+            disk->stats.commands++;
+            disk->stats.bytes += transferred;
+            disk->stats.total_us += elapsed;
+            if (elapsed > disk->stats.max_us) disk->stats.max_us = elapsed;
         }
         uint64_t chunk = transferred - sector_offset;
         if (chunk > remaining) chunk = remaining;
@@ -1082,6 +1167,87 @@ static const struct { uint64_t lba; unsigned sectors; } air61_samples[] = {
     {2048, 1},                       /* EFI partition boot sector, read raw. */
 };
 
+/* ATA SMART is sampled once, before partition discovery. No caller-supplied
+ * feature registers, output payloads, enable operations or self-tests. */
+static bool ata_attributes(struct ata_health *health, const uint8_t *page) {
+    uint8_t sum = 0;
+    for (unsigned i=0;i<512;i++) sum += page[i];
+    if (sum || !read_u16(page) || read_u16(page)==0xffff) return false;
+    unsigned count = 0;
+    for (unsigned i=0;i<30;i++) {
+        const uint8_t *a = page + 2 + 12*i;
+        if (!a[0]) continue;
+        for (unsigned j=0;j<count;j++) if (health->attributes[j].id==a[0]) return false;
+        health->attributes[count].id=a[0];
+        health->attributes[count].current=a[3];
+        health->attributes[count].worst=a[4];
+        uint64_t raw=0;
+        for (unsigned j=0;j<6;j++) raw |= (uint64_t)a[5+j] << (8*j);
+        health->attributes[count++].raw=raw;
+    }
+    health->count=count;
+    return count!=0;
+}
+
+static bool ata_health_snapshot(struct ahci_disk *d) {
+    const uint8_t *id=d->io_buffer;
+    struct ata_health *h=&d->health;
+    *h=(struct ata_health){.status="unknown"};
+    if ((read_u16(id+166)&0xc000)!=0x4000) return true;
+    if (!(read_u16(id+164)&1)) { h->status="unsupported"; return true; }
+    if ((read_u16(id+174)&0xc000)!=0x4000) return true;
+    if (!(read_u16(id+170)&1)) { h->status="disabled"; return true; }
+    h->pending=SMART_RETURN_STATUS;
+    bool ok=issue_command(d,ATA_CMD_SMART,0,0,false);
+    h->pending=0;
+    if (!ok) return false;
+    const volatile uint32_t *fis=pmm_phys_to_virt(d->fis_phys);
+    if (!(d->port->is & 1) || fis[16]!=0x00504034) {
+        console_write("ahci: missing SMART status FIS\n");
+        return false;
+    }
+    unsigned sig=(fis[17]>>8)&0xffff;
+    if (sig!=0xc24f && sig!=0x2cf4) {
+        console_write("ahci: unrecognized SMART return signature\n");
+        return false;
+    }
+    h->status=sig==0xc24f?"ok":"threshold-exceeded";
+    h->pending=SMART_READ_DATA;
+    ok=issue_command(d,ATA_CMD_SMART,0,1,false);
+    h->pending=0;
+    if (!ok) return false;
+    if (!ata_attributes(h,d->io_buffer)) {
+        console_write("ahci: invalid SMART attribute page or checksum\n");
+        return false;
+    }
+    return true;
+}
+
+void ahci_air62_health(void) {
+    const struct ahci_disk *d=&disks[0];
+    const struct ata_health *h=&d->health;
+    const struct ahci_read_stats *s=&d->stats;
+    console_printf("air62-ssd-smart: snapshot=boot status=%s attributes=%u\n",
+        h->status?h->status:"unknown",(uint64_t)h->count);
+    for (unsigned i=0;i<h->count;i++)
+        console_printf("air62-ssd-attr: id=%u current=%u worst=%u raw=%u\n",
+            (uint64_t)h->attributes[i].id,(uint64_t)h->attributes[i].current,
+            (uint64_t)h->attributes[i].worst,h->attributes[i].raw);
+    /* Interpret only fields corroborated for the matched SD0128F.
+     * The USB verifier recomputes the summary from the original values. */
+    for (unsigned i=0;i<h->count;i++) {
+        uint64_t raw=h->attributes[i].raw;
+        switch (h->attributes[i].id) {
+        case 9: console_printf("SSD power-on hours (boot): %u\n",raw & 0xffffffffu); break;
+        case 12: console_printf("SSD power cycles (boot): %u\n",raw & 0xffffffffu); break;
+        case 194: console_printf("SSD temperature (boot): %u C\n",raw & 0xffu); break;
+        }
+    }
+    if (s->commands) console_printf("SSD mean read time: %u us\n",s->total_us/s->commands);
+    console_printf("air62-ssd-perf: reads=%u bytes=%u total_us=%u max_us=%u errors=%u\n",
+        s->commands,s->bytes,s->total_us,s->max_us,s->errors);
+}
+
 static bool air61_read_sector(struct ahci_disk *disk, uint8_t opcode, uint64_t lba) {
     uint16_t count = opcode == ATA_CMD_IDENTIFY ? 0 : 1;
     return (opcode == ATA_CMD_IDENTIFY || opcode == ATA_CMD_READ_DMA_EXT) &&
@@ -1308,6 +1474,12 @@ static bool air62_partition_samples(struct ahci_disk *disk, uint64_t start,
     /* No other clients run during this terminal probe. Discard the scan
      * cache before switching the parent to the actual DMA transport. */
     disk->probe_primary = NULL;
+    if (disk->air62_view == AIR62_EXT4_LAZY) {
+        const struct block_device *root = map.partitions[1].view;
+        /* Exact geometry is checked again on the clean superblock before
+         * group or inode reads. Never include GPT partition padding. */
+        if (!bind_read_window(&disk->window,root,29544951,4096)) return false;
+    }
     disk->block->max_transfer_bytes = AHCI_IO_PAGE_BYTES;
     disk->air62_efi_reads = true;
     bool ok = air6_efi_samples(disk, map.partitions[0].view, start, "air62", esp);
@@ -1320,7 +1492,7 @@ static bool air62_partition_samples(struct ahci_disk *disk, uint64_t start,
         disk->air62_unsafe = result == AHCI_PROBE_UNSAFE;
         ok = result == AHCI_PROBE_PASS && timer_monotonic_us() - start < AIR61_SSD_PROBE_US;
         bool files = disk->air62_view == AIR62_EXT4_FILES || disk->air62_view == AIR62_EXT4_RANGES;
-        if (disk->air62_view == AIR62_EXT4_BROWSE) {
+        if (browse_view(disk->air62_view)) {
             ok = ok && disk->air62_super_read && disk->walk_commands &&
                 commands_issued - before == 1 + disk->walk_commands;
             console_printf("air62-ssd-walk-io: super=1 metadata=%u\n", (uint64_t)disk->walk_commands);
@@ -1434,6 +1606,7 @@ static enum ahci_probe_result air6_probe(struct ahci_port_trace *trace, bool res
             if (read_u16(disk->io_buffer + 106 * 2) != 0x6003) result = AHCI_PROBE_REFUSED;
             else {
                 console_write("air62-ssd-device: pci=1b4b:9183 revision=14 bdf=04:00.0 sectors=236978176 block_size=512\n");
+                if (view == AIR62_EXT4_LAZY && !ata_health_snapshot(disk)) goto retire;
                 if (air62_samples(disk, begin)) result = AHCI_PROBE_PASS;
                 if (disk->air62_unsafe) result = AHCI_PROBE_UNSAFE;
             }
@@ -1444,8 +1617,9 @@ static enum ahci_probe_result air6_probe(struct ahci_port_trace *trace, bool res
         }
     }
 retire:
-    if (air62 && view == AIR62_EXT4_BROWSE && result == AHCI_PROBE_PASS) {
+    if (air62 && browse_view(view) && result == AHCI_PROBE_PASS) {
         block_forget(disk->block);
+        disk->air62_partition_reads = view == AIR62_EXT4_LAZY;
         disk->air62_live = true;
         return result;
     }
@@ -1522,10 +1696,10 @@ static bool air62_read_baseline(const struct air62_completion *r) {
 static bool air62_matches_read(const struct ahci_disk *disk, const struct ahci_port_state *s) {
     const struct air62_completion *r = &disk->last_read;
     if (!disk->air62_live || !disk->air62_read_only || !disk->air62_partition_reads ||
-        disk->air62_view != AIR62_EXT4_BROWSE || !disk->probe_partition || disk->failed ||
+        !browse_view(disk->air62_view) || !disk->probe_partition || disk->failed ||
         disk->busy || disk->port_index || !disk->command_list || !r->complete || !r->sequence ||
         r->sequence != disk->file_commands || r->command != commands_issued ||
-        !r->us || r->us > s->us || !air62_partition_read(r->lba, r->sectors) ||
+        !r->us || r->us > s->us || !live_read_allowed(disk,r->lba,r->sectors) ||
         !air62_read_baseline(r) || r->ci || r->sact ||
         (r->before_is && (!(s->is & HBA_PORT_IS_PRCS) || s->serr != r->serr)) ||
         r->tfd != 0x50 || r->d2h != 0x00504034 || r->prdbc != r->sectors * AHCI_SECTOR_SIZE ||
@@ -1887,10 +2061,10 @@ enum ahci_probe_result ahci_air62_stop(void) {
 }
 
 enum ahci_probe_result ahci_air62_probe(bool partition, enum air62_view view, ahci_view_check_fn check) {
-    if ((check && !partition) || (view != AIR62_EFI && !check) || view > AIR62_EXT4_BROWSE) return AHCI_PROBE_REFUSED;
+    if ((check && !partition) || (view != AIR62_EFI && !check) || view > AIR62_EXT4_LAZY) return AHCI_PROBE_REFUSED;
     struct ahci_port_trace trace = {0};
     enum ahci_probe_result result = air6_probe(&trace, true, partition, true, view, check);
-    if (view == AIR62_EXT4_BROWSE && result == AHCI_PROBE_PASS) browse_trace = trace;
+    if (browse_view(view) && result == AHCI_PROBE_PASS) browse_trace = trace;
     else air6_print_trace(&trace, "air62");
     return result;
 }

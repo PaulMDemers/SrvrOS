@@ -2101,3 +2101,63 @@ GPT, filesystem and shutdown safeguards and the older capture profiles.
 Scope includes AHCI, ext4 lazy mount, boot, monitor and evidence tools.
 Checked main 2b3ce19ba and open device work including #671 and #669.
 Pins remain Apps d184b64, UI 4c05fc0 and ports a38f4d5.
+
+### Standard desktop with read-only SMART and live read statistics (v18)
+
+Use the same standalone stage command with the matched Air6,2 and its
+approved SanDisk workspace.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
+python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0
+```
+
+The v18 command line adds `srvros.ssd-health=read`. The read window is
+bound to the verified GPT view. Each DMA must fit one filesystem block
+and exclude trailing partition padding. The clean ext4 identity, block
+geometry, descriptor checks, root inode, public access and confined
+link rules remain required. The new path publishes just the root and
+loads files on demand. The six file fixtures, their extent locations
+and the five additional content probes are no longer prerequisites.
+Older profiles keep their original file proofs. The controller,
+board, drive model and Ubuntu disk layout remain specific to this unit.
+
+When IDENTIFY confirms SMART support and enablement, the driver issues
+only RETURN STATUS and READ DATA before GPT discovery. It verifies the
+returned signature, DMA length, page checksum and attribute IDs. No
+enable command, diagnostic self-test, data-out transfer or cache flush
+is permitted on this path. Unsupported, disabled and unknown are
+distinct from a passing status. A threshold warning concerns the drive
+even if the read and shutdown tests pass.
+
+At Console, `ssd health` displays the cached boot status and raw,
+normalized and worst values, plus the matched drive's temperature,
+power-on hours and power cycles when available. Other vendor fields
+stay raw. Live read timing covers successful host transfers including
+controller waits and service time. It excludes desktop idle time, cache
+hits and startup inspection. The return checker derives mean latency
+and MiB/s over those transfers. Treat this as a workload observation,
+not a peak throughput benchmark. No health commands run at shutdown.
+
+For the attended trial follow the v17 reopen checklist and run
+`ssd health` on both Console visits. Use `cat /ssd/etc/os-release`
+on the first visit. On the second, run `reboot` after reading the
+summary. Keep AC and USB connected. Photograph a warning or stall.
+The receipt must include two successful exits for this trial, positive
+desktop and Console reads, the health snapshot, consistent command
+counts, and the same final DMA, baseline, readiness and retirement
+proof as before. The boot SMART snapshot may differ slightly from the
+cached Ubuntu readings. Use the following options on the reference
+and check commands, adding `--standard` on check only.
+
+```sh
+--partition --ext4 --browse --general --desktop --health
+```
+
+The preflight passed 408 boot and SSD tests. Host tests exercised both
+mount paths, command bounds, SMART disabled and unsupported states,
+threshold warning, bad signature, checksum and short transfer, final
+read correlation and terminal recovery refusals. The disposable QEMU
+desktop test confirmed two opens and exits, paging, a linked document
+and an unchanged ext4 image. These checks do not establish the physical
+SMART result or exercise a real controller timeout.

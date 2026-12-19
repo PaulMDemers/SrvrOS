@@ -200,6 +200,7 @@ def exercise_desktop(driver, folder):
     subprocess.run(["mkfs.ext4", "-F", "-q", "-b4096", "-N8192", "-d", root, disk, "64M"], check=True)
     subprocess.run(["e2fsck", "-fyD", disk], check=True, stdout=subprocess.DEVNULL)
     subprocess.run([driver, disk, "desktop"], check=True)
+    subprocess.run([driver, disk, "lazy"], check=True)
 
 
 def exercise(driver):
