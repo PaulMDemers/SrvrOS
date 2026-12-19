@@ -25,7 +25,11 @@ static inline void desktop_timing_drag(struct desktop_input_timing *s,uint64_t e
  * original adjacent-loop metric, but must not hide a missed refresh while
  * the button remains down. Sequence numbers count fenced requests only. */
 enum { DRAG_RANGES=32, DRAG_STALLS=64, AIR61_STALLS=256 };
-struct drag_range { uint64_t first,last,moves,first_us,last_us; };
+struct drag_range {
+    uint64_t first,last,moves,first_us,last_us;
+    uint64_t slow,peak_us,samples,draw_us,upload_us,present_us;
+    unsigned wifi_first,wifi_changed;
+};
 struct drag_stall { uint64_t seq,previous,poll,draw,upload,submit,end; unsigned snap_from,snap_to; };
 struct drag_wait {
     uint64_t start,end,ready,blocked,dispatches,exclusions;
@@ -60,7 +64,7 @@ static inline void drag_poll_wait(struct drag_poll_gap *g,int gui,long begin,lon
 struct drag_trace {
     uint64_t requests,ranges,stalls,last_move;
     struct drag_range range[DRAG_RANGES];
-    unsigned extended;
+    unsigned extended,wifi_flags;
     struct drag_stall stall[AIR61_STALLS];
 };
 static inline void desktop_trace_drag(struct drag_trace *t,int presented,int held,
@@ -73,6 +77,23 @@ static inline void desktop_trace_drag(struct drag_trace *t,int presented,int hel
             struct drag_range *r=&t->range[t->ranges-1];
             if (!t->last_move) { r->first=t->requests; r->first_us=end; }
             r->last=t->requests; r->last_us=end;
+            /* Keep totals even after the detailed stall buffer fills.
+             * The first frame has no preceding interval within this drag. */
+            if(t->extended) {
+                if(!r->moves)r->wifi_first=t->wifi_flags;
+                if(r->wifi_first!=t->wifi_flags)r->wifi_changed=1;
+                if(t->last_move && end>t->last_move) {
+                    uint64_t gap=end-t->last_move;
+                    r->slow+=gap>25000;
+                    if(gap>r->peak_us)r->peak_us=gap;
+                    if(draw>=t->last_move && draw<=upload && upload<=submit && submit<=end) {
+                        r->samples++;
+                        r->draw_us+=upload-draw;
+                        r->upload_us+=submit-upload;
+                        r->present_us+=end-submit;
+                    }
+                }
+            }
             ++r->moves;
         }
         if (t->last_move && (end<=t->last_move || end-t->last_move>25000)) {

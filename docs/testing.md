@@ -181,6 +181,38 @@ A single pair can vary with motion. Inspect the JSON per drag and use
 `tools/air61_submit.py` for individual timestamps. Keep using the native
 collector for release, workspace and recovery checks.
 
+For the Air6,1 Wi-Fi comparison use AC and the same overlapping windows.
+Drag Settings continuously left and right for eight seconds with the
+radio idle after discovery. Release, connect, wait at least 15 seconds,
+verify Connected and repeat. Disconnect, reconnect and repeat after the same
+settling time. Leave Wi-Fi connected and idle for 30 seconds before
+Ctrl+Alt+Esc. Review `python3 tools/air61_frames.py --drag-costs EXIT_LOG`.
+Each summary counts movement intervals after the first frame, gaps over
+25 ms and elapsed draw, upload and presentation time in microseconds.
+The Wi-Fi flags come from the cached status bar sample. Exclude ranges
+with changed flags from steady-state comparisons. Movement frequency
+depends on pointer input. It is distinct from panel refresh rate.
+These totals survive saturation of the individual stall records.
+The stricter two-run comparison still requires complete stall evidence.
+
+For the Air6,1 sustained traffic comparison, use the private Wi-Fi Home
+image. Connect once and leave Settings open. After Connected, drag for
+eight seconds and release. Press Ctrl+Alt+G once. While the menu bar
+says Pinging, drag for ten seconds, release for five seconds and repeat
+the ten-second drag. Wait for Ping OK or failure (allow 90 seconds).
+Drag for eight seconds, release, idle 30 seconds and press Ctrl+Alt+Esc.
+The child sends at most one echo every 50 ms to the private DHCP gateway,
+with a target of 1,040 replies. It stops after four consecutive misses,
+a lease address change, 1,060 attempts or an 80-second window. This
+measures packet processing during movement, not bulk throughput.
+
+Run `python3 tools/air61_frames.py --gateway EXIT_LOG` alongside the
+native collector. Require a successful child and stable connected flags
+for all sustained ranges (at least five seconds and 30 intervals), with
+one before traffic, two within the request timestamps and one after
+completion. Inspect peak request spacing and movement gaps separately.
+Run `make test-air-http` for the simulated lease and gateway cases.
+
 ## Current native desktop
 
 `make test-desktop` now covers the shared widget models/controllers, client
@@ -1579,6 +1611,15 @@ when no device has yet been successfully addressed.
 
 ### Air BCM4360 attach
 
+On MacBookAir6,1 build `make build/air61-home/initramfs.tar` as well.
+Staging selects the compact image on the exact board. Use the local
+workspace UUID. Run attach first and accept the native receipts below
+before staging prepare. After a clean preparation and Ubuntu recovery,
+use `--air-bcm4360-receive` for the bounded passive check below.
+Air6,1 permits a single directed probe after the held transmit trial.
+After a verified reply, the association trial can connect and disconnect
+without keys. The separate WPA2 trial on this unit requires local input.
+
 Run `make test-air72-bcm4360 test-display-profile` for the synthetic
 controller, platform callbacks, board identity and boot option checks.
 These run without Broadcom software. The separate local target uses the
@@ -1660,6 +1701,13 @@ fill does not establish device consumption. A blocked bus access or a stall with
 interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
+
+For Air6,1 DMA trials inspect `pcie_entry`, `isolated`, `ack`,
+`baseline` and `detached` in the attach checkpoint. Only identical
+0x12 or 0x13 entry and isolated values allow ack=2. Verify exact
+readback and require bits 0x2e clear from baseline through `pcie_final`,
+including `pcie_reclaim`, `pre_listen` and `pcie_status`. Keep the
+last successful release on a retry with `--keep-previous`.
 
 The receive, held TX, single-probe and association profiles request PCI bus
 mastering. Select `--air-bcm4360-receive` for passive discovery.
@@ -1895,6 +1943,9 @@ This profile returns automatically without launching Home.
 #### Air BCM4360 held transmit request
 
 Use `--air-bcm4360-tx-hold` alone with the private desktop volume.
+On Air6,1 require a successful passive trial with a live peer matching
+the configured Home network on this unit. Preserve that release for
+recovery.
 Both Q35 paths must identify the held trial, refuse the missing board,
 save the result and return. On the Air require the same attach, scan,
 station, live peer, replay and restoration checks as the receive trial.
@@ -1920,6 +1971,8 @@ A held request proves neither transmission nor association.
 #### Air BCM4360 single directed probe
 
 Stage `--air-bcm4360-probe-once` with the private desktop volume.
+On Air6,1 require the successful held trial and confirm the active Ubuntu
+network and channel still match the Home configuration before launch.
 Verify the single-probe banner, missing-board refusal and saved return
 on both Q35 paths. On the Air, keep the workspace drive attached and
 stay near the configured Home network. This trial transmits its SSID
@@ -1956,6 +2009,8 @@ the expected peer and station. Only aggregate evidence is logged.
 #### Air BCM4360 association and disconnect
 
 Stage the private desktop volume with `--air-bcm4360-associate`.
+For Air6,1 require a successful single probe and the same configured
+network and channel. Preserve that release as recovery.
 Require the association banner and missing-board refusal on both VM
 paths. Ordinary Home must reject the token. Keep the Air near the
 configured Home AP on channel 161. This unattended trial can transmit
@@ -2055,7 +2110,49 @@ unsupported board before reading any Wi-Fi input. On the Air, keep AC
 and the workspace connected. Expect an automatic return to Ubuntu.
 Never put credentials in chat, a launch command, a serial monitor or logs.
 
-For unattended trials the local Ubuntu launcher uses
+On Air6,1 use the local keyboard prompt only. Confirm the displayed
+network is yours before typing. Use the US layout and press Return.
+Empty Return or two minutes without completion skips the check. This
+profile bypasses automatic file input and runs one handshake without
+IP traffic. Require `phase=handshake-complete retired=1 ready=1` and
+check key removal, erasure and disconnect. Keep the association release
+as recovery. After acceptance, the Air6,1 `--air-bcm4360-check` trial reuses the
+hidden local prompt with the configured Home network. Bypass automatic
+file input. Verify `boot_framebuffer=1`, three lease cycles, two client
+exits, the gateway echo workload and all eight USB files. The client
+issues eight HTTP GETs to example.com. Keep AC and USB connected and
+allow the three-minute Home deadline plus time for shutdown. Require
+at least two completed framebuffer uploads per connection and
+`boot_framebuffer_closed=1`. These uploads do not measure scanout.
+
+After the automated check, use `--air-bcm4360-home` for interactive
+Settings on Air6,1. Keep AC and USB attached. Enter the password only at
+the hidden SrvrOS prompt using the US keyboard layout. This profile uses
+the configured network and does not save credentials. In Settings,
+connect while moving the pointer, disconnect, wait for Disconnected and
+reconnect while dragging Settings. Once Connected, leave Wi-Fi on and
+choose **SrvrOS > Return to console**. Verify two cleared and scrubbed
+lease epochs on the same worker, `exit_connected=1 epoch=2 stopped=1
+cleared=1 retired=1`, display closure, clean controller return and Ubuntu
+driver recovery. A second explicit Disconnect tests manual cleanup and
+leaves the exit-while-connected check outstanding. This profile runs
+without automated HTTP requests or USB test samples. Network selection
+beyond the configured peer remains disabled on Air6,1.
+
+For an opt-in Air6,1 session with the native Haswell presenter, battery
+supervisor and normal services, build `make air61-wifi test-air61-wifi`
+using the local STA dependency. Stage with `--desktop-volume UUID
+--air-bcm4360-desktop`. Verify the v6 Home image in the same sustained
+drag and missing-workspace fixtures used for v5. A VM must never reach
+the password prompt or attach the card. On hardware, empty Return
+continues offline. Otherwise open Wi-Fi in Settings, connect, drag the
+window, check the brightness and volume keys and inspect Sensors.
+Disconnect and reconnect, idle for 30 seconds, drag again, then exit
+with Ctrl+Alt+Esc while connected. Require both the radio exit receipts
+above and native Home service retirement, adaptive wake and full display
+handback. Keep the proprietary image and logs local.
+
+For unattended Air7,2 trials the local Ubuntu launcher uses
 `tools/air_bcm4360_key.py` with the verified private proof image.
 Run `make test-air72-bcm4360-input` with Python cryptography installed
 to exercise the writer and kernel reader together using synthetic data.

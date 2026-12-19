@@ -12,13 +12,36 @@
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 
-enum { MEM=2, MASTER=4, INTX_OFF=1024, RAM=0xc1000000u, REG=0xc1200000u,
+enum { MEM=2, MASTER=4, INTX_OFF=1024,
        PAGES=520, ARENA=1024, WINDOW=0x80, COMMON=0x18000000 };
 #ifdef SRVROS_BCM4360_MODEL
 static uint64_t aperture;
 #else
 static const uint64_t aperture=0xffffc001f0000000ull;
 #endif
+/* Each board has a contiguous 2 MiB RAM BAR followed by 32 KiB of
+ * registers. Never derive an MMIO address from an unverified device. */
+static const struct air_layout { uint32_t ram,regs; }
+    air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
+static const struct air_layout *layout;
+/* Air6,1 permissions are tied to the exact boot recipe. The attach
+ * profile has no second claim. Ordinary desktop has no entry. */
+static const struct air61_profile {
+    const char *name;
+    enum sta_mode mode;
+    bool dma, hold, probe, associate, wpa, network;
+} air61_profiles[]={
+    [AIR_BCM_ATTACH]  ={.name="attach-only"},
+    [AIR_BCM_PREPARE] ={.name="prepare",.mode=STA_PREPARE},
+    [AIR_BCM_PASSIVE] ={.name="passive",.mode=STA_PASSIVE,.dma=true},
+    [AIR_BCM_HOLD]    ={.name="tx-hold",.mode=STA_TX_HOLD,.dma=true,.hold=true},
+    [AIR_BCM_PROBE]   ={.name="probe-once",.mode=STA_PROBE_ONCE,.dma=true,.hold=true,.probe=true},
+    [AIR_BCM_ASSOC]   ={.name="associate",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true},
+    [AIR_BCM_WPA]     ={.name="wpa-proof",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true},
+    [AIR_BCM_CHECK]   ={.name="check",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
+    [AIR_BCM_HOME]    ={.name="home",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
+};
+static const struct air61_profile *air61_trial;
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
 static struct sta_scan scan,focused;
@@ -123,14 +146,14 @@ static bool cfg_write(unsigned offset,unsigned value) {
 
 static bool identity(const struct pci_device *p) {
     return p && p->bus==3 && !p->device && !p->function && !p->header_type && !p->prog_if &&
-        p->bar[0]==(REG|4) && !p->bar[1] && p->bar[2]==(RAM|4) && !p->bar[3] &&
+        p->bar[0]==(layout->regs|4) && !p->bar[1] && p->bar[2]==(layout->ram|4) && !p->bar[3] &&
         !pci_read_config8(p,0x0e) &&
         p->vendor_id==0x14e4 && p->device_id==0x43a0 && p->revision==3 &&
         p->class_code==2 && p->subclass==0x80 &&
         pci_read_config32(p,0)==0x43a014e4 && pci_read_config32(p,8)==0x02800003 &&
         pci_read_config32(p,0x2c)==0x0117106b &&
-        pci_read_config32(p,0x10)==(REG|4) && !pci_read_config32(p,0x14) &&
-        pci_read_config32(p,0x18)==(RAM|4) && !pci_read_config32(p,0x1c);
+        pci_read_config32(p,0x10)==(layout->regs|4) && !pci_read_config32(p,0x14) &&
+        pci_read_config32(p,0x18)==(layout->ram|4) && !pci_read_config32(p,0x1c);
 }
 static bool capabilities(void) {
     if(!(pci_read_config16(card,6)&16))return false;
@@ -198,7 +221,7 @@ static bool home_dma_valid(void) {
         a.pat_index==0;
     if(!dma_owner.alias)return false;
     for(unsigned i=0;i<PAGES;i++) {
-        if(!vmm_kernel_mmio_pat3_matches(dma_owner.root,aperture+i*4096,RAM+i*4096,39,true))
+        if(!vmm_kernel_mmio_pat3_matches(dma_owner.root,aperture+i*4096,layout->ram+i*4096,39,true))
             return false;
         ++dma_owner.bar_pages;
     }
@@ -211,6 +234,41 @@ static bool dma_admitted(void) {
     return dma_owner.passes==1 && home_dma_valid();
 }
 
+/* Only a one-shot Air6,1 DMA trial may acknowledge a nonfatal
+ * latch already present before ownership. Do not clear a new error or
+ * retry a failed write. Device Status is W1C, adjacent to Device Control. */
+static struct {
+    unsigned entry, isolated, ack, baseline, detached, reclaim, listen, final;
+} air61_pcie;
+static bool air61_dma_trial(void) {
+    return layout==&air61 && air61_trial && air61_trial->dma;
+}
+static unsigned device_status(void) { return pci_read_config16(card,cap_pcie+10); }
+static bool air61_baseline(void) {
+    if(preparing) {
+        air61_pcie.reclaim=device_status();
+        return !(air61_pcie.reclaim&0x2e);
+    }
+    unsigned status=device_status();
+    air61_pcie.isolated=status;
+    if(air61_pcie.entry&0x2e) {
+        if((status!=0x12 && status!=0x13) || status!=air61_pcie.entry ||
+           !identity(card) || cfg_read(cap_pcie)!=cap_header ||
+           pci_read_config16(card,4)!=(MEM|INTX_OFF) || device_status()!=status)return false;
+        air61_pcie.ack=2;
+        pci_write_config16(card,cap_pcie+10,2);
+        air61_pcie.baseline=device_status();
+        return air61_pcie.baseline==(status&~2u);
+    }
+    air61_pcie.baseline=status;
+    return !(status&0x2e);
+}
+static bool air61_before_listen(void) {
+    air61_pcie.listen=device_status();
+    radio_result.pcie_status=air61_pcie.listen;
+    return !(air61_pcie.listen&0x2e);
+}
+
 /* This is private to the PCI owner. STA configuration writes cannot
  * reach the command register. A pool ever exposed to the device stays
  * reserved until reboot, including on failed command readback. */
@@ -220,6 +278,9 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
+    if(layout==&air61 && (!air61_dma_trial() || !passive ||
+       association_mode!=air61_trial->associate || probe_once_mode!=air61_trial->probe ||
+       tx_hold!=air61_trial->hold))return false;
     if(!receiving || !preparing || !probe_passed || exposed || !retired ||
        !identity(card) || rejected || cfg_read(cap_pcie)!=cap_header ||
        pci_read_config16(card,4)!=(MEM|INTX_OFF) || (pci_read_config16(card,cap_pm+4)&3) ||
@@ -411,11 +472,12 @@ static void attach(uint64_t root) {
     }
     if(pool<=(1ull<<32)-ARENA*4096) {
         const struct sta_bus ops={
-            .regs=(volatile void *)(aperture+REG-RAM),.ram=(volatile void *)aperture,
-            .base=REG,.ram_base=RAM,.pool=reuse?rejoin.alias:pmm_phys_to_virt(pool),
+            .regs=(volatile void *)(aperture+layout->regs-layout->ram),.ram=(volatile void *)aperture,
+            .base=layout->regs,.ram_base=layout->ram,.pool=reuse?rejoin.alias:pmm_phys_to_virt(pool),
             .physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
+            .before_listen=air61_dma_trial() && receiving?air61_before_listen:NULL,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
             .proof=prove_mode && !rejoin.surveying?&secret.wire:NULL,
             .link=association_mode && !rejoin.surveying?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
@@ -425,6 +487,7 @@ static void attach(uint64_t root) {
             .connect_turn=client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=(const char *)target_name(),.personal=personal.enabled,
+            .retry_empty_focus=layout==&air61 && rejoin.surveying && !personal.enabled,
             .target_size=target_size(),.target_channel=target_channel(),
             .beacon=receiving && !passive?observe_beacon:NULL
         };
@@ -470,7 +533,8 @@ static void run_stage(void) {
     passed=false;
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
-    if(!matched || !display_profile_is_air72_board())return;
+    if(!matched || !layout)return;
+    if(layout==&air61 && !preparing)console_printf("air-bcm4360: board=air61 mode=%s\n",air61_trial->name);
     phase="pci";
     for(uint64_t i=0;i<pci_device_count();i++) {
         const struct pci_device *p=pci_device_at(i);
@@ -488,23 +552,28 @@ static void run_stage(void) {
        !vmm_diagnostic_sole_kernel_root(root))return;
     if(preparing && (command&(MASTER|INTX_OFF))!=INTX_OFF)return;
     unsigned leave=command&~MASTER;
+    if(air61_dma_trial() && !preparing)air61_pcie.entry=device_status();
     phase="fence";
     retired=fence(leave|INTX_OFF|MEM);
     if(!retired) { (void)fence(leave|INTX_OFF);return; }
+    if(air61_dma_trial()) {
+        phase="pcie-baseline";
+        if(!air61_baseline())return;
+    }
     phase="mapping";
     unsigned count=0;
     const uint64_t flags=VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH|VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE;
     for(;count<PAGES;count++) {
         uint64_t va=aperture+count*4096,pa;
         if(vmm_virt_to_phys_in_space(root,va,&pa) ||
-           !vmm_map_page_in_space(root,va,RAM+count*4096,flags))break;
+           !vmm_map_page_in_space(root,va,layout->ram+count*4096,flags))break;
     }
     if(count==PAGES) {
         progress(1,"Reading chip and PCIe layout");
         for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)original[i]=cfg_read(windows[i]);
         phase="selector";
         if(original[0]!=UINT32_MAX && cfg_write(WINDOW,COMMON)) {
-            volatile uint32_t *cc=(void *)(aperture+REG-RAM);
+            volatile uint32_t *cc=(void *)(aperture+layout->regs-layout->ram);
             chip=cc[0];erom=cc[0xfc/4];
             phase="silicon";
             if(chip==0x15034360 && erom==0x1810a000 && cfg_write(WINDOW,erom) &&
@@ -519,22 +588,37 @@ static void run_stage(void) {
     while(count) {
         uint64_t pa=0;
         count--;
-        if(!vmm_unmap_page_in_space(root,aperture+count*4096,&pa) || pa!=RAM+count*4096)retired=false;
+        if(!vmm_unmap_page_in_space(root,aperture+count*4096,&pa) || pa!=layout->ram+count*4096)retired=false;
     }
     /* Retain INTx masking after touching the core. No SrvrOS interrupt
      * handler is registered for this card. Do not restore inherited BME. */
     if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
+    if(air61_dma_trial()) {
+        unsigned status=device_status();
+        if(preparing)air61_pcie.final=status;
+        else air61_pcie.detached=status;
+        if(status&0x2e) { passed=false;phase="pcie-status"; }
+    }
 }
 
-bool air_bcm4360_probe(void) {
+bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
+    bool a=display_profile_is_air72_board(), b=display_profile_is_air61_wifi_board();
+    if(a && !b)layout=&air72;
+    if(b && !a && (unsigned)scope<sizeof air61_profiles/sizeof *air61_profiles && air61_profiles[scope].name) {
+        layout=&air61;
+        air61_trial=&air61_profiles[scope];
+    }
     phase="watchdog";
     console_write("air-bcm4360: rx_publish=deferred\n");
     bool tested=bcm4360_watch_test();
     console_printf("air-bcm4360: timer_escape=%u\n",(uint64_t)tested);
     if(!tested)return false;
     run_stage();
+    if(air61_dma_trial())console_printf("air-bcm4360: pcie_entry=%x isolated=%x ack=%x baseline=%x detached=%x\n",
+        (uint64_t)air61_pcie.entry,(uint64_t)air61_pcie.isolated,(uint64_t)air61_pcie.ack,
+        (uint64_t)air61_pcie.baseline,(uint64_t)air61_pcie.detached);
     probe_passed=passed && retired;
     console_printf("air-bcm4360-checkpoint: phase=%s clean=%u retired=%u translated=%u reclaimed=%u refused=%u allocated=%u\n",
         phase,(uint64_t)probe_passed,(uint64_t)retired,(uint64_t)translated,(uint64_t)air_result.reclaimed,
@@ -840,6 +924,7 @@ static void park_survey(uint64_t root) {
     console_printf("air-bcm4360: parked_scan=1 tx=%u consumed=%u unmaps=%u active=%u scrubbed=1 wait_us=%u\n",
         (uint64_t)radio_result.tx_maps,(uint64_t)radio_result.consumed,(uint64_t)radio_result.unmaps,
         (uint64_t)radio_result.active,timer_monotonic_us()-start);
+    if(scan.focus_retried)console_write("air-bcm4360: empty_focus_retry=1\n");
     /* A manual credential is supplied only after the survey has retired. */
     reset_generation();
     if(personal.enabled && !personal.automatic) {
@@ -893,6 +978,12 @@ static void restart_radio(uint64_t root) {
 
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
+    if(layout==&air61) {
+        if(personal.enabled || !air61_trial || prove_mode!=air61_trial->wpa ||
+           (air61_trial==&air61_profiles[AIR_BCM_HOME])!=air_bcm4360_interactive() ||
+           lease.requested!=air61_trial->network || client_mode!=air61_trial->network ||
+           air61_trial==&air61_profiles[AIR_BCM_ATTACH] || mode!=air61_trial->mode)return;
+    } else if(layout!=&air72)return;
     preparing=true;receiving=mode!=STA_PREPARE;
     association_mode=mode==STA_ASSOCIATE;
     probe_once_mode=association_mode || mode==STA_PROBE_ONCE;
@@ -955,7 +1046,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
 }
 
 void air_bcm4360_personal(bool automatic) {
-    if(!probe_passed || preparing || prove_mode)return;
+    if(layout!=&air72 || !probe_passed || preparing || prove_mode)return;
     personal.enabled=true;
     personal.automatic=automatic;
     if(automatic)return;
@@ -964,7 +1055,9 @@ void air_bcm4360_personal(bool automatic) {
 }
 
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client) {
-    bool ready=probe_passed && !preparing && !prove_mode;
+    bool local=layout==&air61 && air61_trial && air61_trial->wpa &&
+        dhcp==air61_trial->network && (next_nonce!=NULL)==dhcp && client==dhcp;
+    bool ready=(layout==&air72 || local) && probe_passed && !preparing && !prove_mode;
     if(next_nonce) {
         ready=ready && dhcp && !bytes_equal(nonce,next_nonce,32);
         if(ready) {
@@ -992,6 +1085,8 @@ static void report_step(const char *session,const struct sta_result *r) {
         session,U(r->step),U(r->timed_out),U(r->callbacks),U(r->last_reg),U(r->last_delay),U(r->reads),U(r->writes));
 }
 void air_bcm4360_result(void) {
+    if(air61_dma_trial())console_printf("air-bcm4360: pcie_reclaim=%x pre_listen=%x pcie_final=%x\n",
+        U(air61_pcie.reclaim),U(air61_pcie.listen),U(air61_pcie.final));
     report_step("attach",&air_result);
     if(preparing)report_step("radio",&radio_result);
     if(home.attempted)
@@ -1075,6 +1170,7 @@ void air_bcm4360_result(void) {
                     U(scan.policy_step),U(scan.policy_error),U(scan.policy_verified),U(scan.restore_error),U(scan.policy_restored));
                 console_printf("air-bcm4360: tx_empty_before=%x tx_empty_after=%x tx_min_bytes=%u\n",
                     U(scan.tx_empty_before),U(scan.tx_empty_after),U(scan.tx_min_bytes));
+                if(scan.focus_retried)console_write("air-bcm4360: empty_focus_retry=1\n");
                 console_printf("air-bcm4360: focus_complete=%u passive=%u polls=%u visits=%u events=%u partials=%u status=%x home_reads=%u\n",
                     U(focused.complete),U(focused.passive),U(focused.polls),U(focused.visits),U(focused.events),
                     U(focused.partials),U(focused.status),U(focused.home_reads));

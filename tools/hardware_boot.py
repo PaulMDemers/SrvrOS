@@ -75,7 +75,7 @@ AIR_BCM4360_MODES = {
     "idle": (AIR_BCM4360_IDLE, "Compare boot core HLT and C3 in connected Home on the reference Air7,2"),
     "park": (AIR_BCM4360_PARK, "Compare secondary core C1 and C3 in connected Home on the reference Air7,2"),
     "power": (AIR_BCM4360_POWER, "Compare connected Home idle intervals using a saved network"),
-    "desktop": (AIR_BCM4360_DESKTOP, "Start ordinary Air Home with Wi-Fi configured from Settings"),
+    "desktop": (AIR_BCM4360_DESKTOP, "Start Air Home with internal Wi-Fi (Air6,1 uses a local password prompt)"),
     "check": (AIR_BCM4360_CHECK, "Check Air Home discovery, selection, traffic and reconnect"),
     "attach": (AIR_BCM4360, "Attach and detach without DMA or credentials"),
     "prepare": (AIR_BCM4360_PREPARE, "Initialize the radio and check rings with bus mastering disabled"),
@@ -83,11 +83,25 @@ AIR_BCM4360_MODES = {
     "tx-hold": (AIR_BCM4360_HOLD, "Begin a Home join with the transmit producer held"),
     "probe-once": (AIR_BCM4360_PROBE, "Check a single directed Home probe and response"),
     "associate": (AIR_BCM4360_ASSOC, "Associate with the configured peer and disconnect"),
-    "wpa-proof": (AIR_BCM4360_PROOF, "Run automated Home WPA2, DHCP, traffic and reconnect checks"),
+    "wpa-proof": (AIR_BCM4360_PROOF, "Check WPA2 (Air6,1 local prompt only, Air7,2 includes DHCP, traffic and reconnect)"),
     "home": (AIR_BCM4360_HOME, "Open interactive Air Home with the private BCM4360 provider"),
 }
 AIR71_HOME = "ram-usb-air71-"
-AIR_HOME_PREFIXES = (AIR_HOME, AIR71_HOME)
+AIR61_BCM4360 = "ram-usb-air61-bcm4360-attach-"
+AIR61_BCM4360_PREPARE = "ram-usb-air61-bcm4360-prepare-"
+AIR61_BCM4360_RECEIVE = "ram-usb-air61-bcm4360-receive-"
+AIR61_BCM4360_HOLD = "ram-usb-air61-bcm4360-tx-hold-"
+AIR61_BCM4360_PROBE = "ram-usb-air61-bcm4360-probe-once-"
+AIR61_BCM4360_ASSOC = "ram-usb-air61-bcm4360-associate-"
+AIR61_BCM4360_WPA = "ram-usb-air61-bcm4360-wpa-proof-"
+AIR61_BCM4360_CHECK = "ram-usb-air61-bcm4360-check-"
+AIR61_BCM4360_HOME = "ram-usb-air61-bcm4360-home-"
+AIR61_RADIO = {"attach": AIR61_BCM4360, "prepare": AIR61_BCM4360_PREPARE,
+               "receive": AIR61_BCM4360_RECEIVE, "tx-hold": AIR61_BCM4360_HOLD,
+               "probe-once": AIR61_BCM4360_PROBE, "associate": AIR61_BCM4360_ASSOC,
+               "wpa-proof": AIR61_BCM4360_WPA, "check": AIR61_BCM4360_CHECK,
+               "home": AIR61_BCM4360_HOME}
+AIR_HOME_PREFIXES = (AIR_HOME, AIR71_HOME, *AIR61_RADIO.values())
 AIR_EDIMAX = AIR_HOME + "edimax-"
 AIR_EDIMAX_AUTO = AIR_EDIMAX + "auto-"
 AIR_EDIMAX_REPLUG = AIR_EDIMAX + "replug-"
@@ -633,7 +647,7 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-AIR61_HOME_RE = re.compile(r"ram-usb-v[12345]-air61-home-([0-9a-f]{8})")
+AIR61_HOME_RE = re.compile(r"ram-usb-v[123456]-air61-home-([0-9a-f]{8})")
 
 
 def pro112_desktop_host(dmi=Path("/sys/class/dmi/id")):
@@ -710,6 +724,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                            legacy_wifi_calibration=legacy_wifi_calibration)
         return base.replace("srvros.smc=pro121-keys","srvros.smc=pro121-keys srvros.pro121-wait=events")
 
+    if version.startswith("ram-usb-v6-air61-home-") and AIR61_HOME_RE.fullmatch(version):
+        base = limine_config(release, version.replace("-v6-", "-v5-", 1))
+        return base.replace("srvros.air61-services=home", "srvros.air61-services=home srvros.air61-wifi=home")
     if version.startswith(("ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-")) and AIR61_HOME_RE.fullmatch(version):
         base = limine_config(release, "ram-usb-v2-air61-home-" + version[-8:])
         if version.startswith("ram-usb-v5-"):
@@ -965,6 +982,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         return config.replace("srvros.wifi-scan-batch=1","srvros.wifi-scan-batch=1 srvros.wifi-desktop-trial=1")
     if legacy_wifi_calibration and not version.startswith(("ram-usb-v43-","ram-usb-v44-")):
         raise ValueError("Legacy calibration applies only to collided v43/v44")
+    for mode, prefix in AIR61_RADIO.items():
+        if version.startswith(prefix):
+            return limine_config(release, version.replace(prefix, AIR_BCM4360_MODES[mode][0], 1))
     for mode, (prefix, _) in AIR_BCM4360_MODES.items():
         if version.startswith(prefix):
             if not re.fullmatch(r"v22-desktop-[0-9a-f]{8}", version[len(prefix):]):
@@ -3275,8 +3295,12 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
-    if air_bcm4360 and home != AIR_HOME:
-        raise ValueError("BCM4360 requires MacBookAir7,2")
+    air61_wifi = air_bcm4360 == "desktop" and not home and air61_desktop_host()
+    if air_bcm4360 and home != AIR_HOME and not air61_wifi:
+        if (home or air_bcm4360 not in AIR61_RADIO or not air61_desktop_host()
+                or version != f"ram-usb-v22-desktop-{desktop_volume}"):
+            raise ValueError("BCM4360 requires MacBookAir7,2 or MacBookAir6,1 attach/prepare/receive/tx-hold/probe-once/associate/wpa-proof/check/home")
+        home = AIR61_RADIO[air_bcm4360]
     if air_edimax_package and home != AIR_HOME:
         raise ValueError("Edimax Home requires MacBookAir7,2")
     if air61_idle_trial:
@@ -3287,9 +3311,14 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"ram-usb-v{4 if air61_idle_trial == 'adaptive' else 3}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+    elif home in AIR61_RADIO.values():
+        sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+        version = version.replace("ram-usb-", home, 1)
+        sources["srvros.elf"] = ROOT / "build/air72-bcm4360/srvros.elf"
+        sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
-        version = f"ram-usb-v5-air61-home-{desktop_volume}"
-        sources["srvros.elf"] = ROOT / "build/air61-services/srvros.elf"
+        version = f"ram-usb-v{6 if air61_wifi else 5}-air61-home-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / ("build/air61-wifi/srvros.elf" if air61_wifi else "build/air61-services/srvros.elf")
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and pro112_desktop_host():
         # Use the same kernel and command as the qualified offline Home trial.

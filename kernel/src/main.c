@@ -1,4 +1,4 @@
-#ifdef SRVROS_AIR_BCM4360
+#if defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR61_WIFI)
 #include "../diagnostics/bcm4360_sta.h"
 #endif
 #include <srvros/filesystem.h>
@@ -1733,7 +1733,15 @@ static bool air61_run_desktop(const char *args) {
     __asm__ volatile("cli" ::: "memory");
     return ok && (air61_home || !status);
 }
-bool air61_desktop_client(void) {return air61_run_desktop(air61_sustained?"--air61-sustained":air61_drag_trial?"--air61-drag":"--air61-window");}
+#ifdef SRVROS_AIR61_WIFI
+#include "air_bcm4360_prompt.inc"
+#include "air61_wifi.inc"
+#endif
+bool air61_desktop_client(void) {
+#ifdef SRVROS_AIR61_WIFI
+    if(air61_radio.armed)return air61_wifi_session();
+#endif
+    return air61_run_desktop(air61_sustained?"--air61-sustained":air61_drag_trial?"--air61-drag":"--air61-window");}
 #include "../diagnostics/air61_client_fixture.inc"
 #endif
 
@@ -3919,10 +3927,16 @@ void kmain(void) {
     console_write(vfs_namespace_system_activate()?
         "namespace: /bin /usr /var /home active; /fat /work retained\n":
         "namespace: activation refused; legacy storage paths retained\n");
+#ifdef SRVROS_AIR61_WIFI
+    bool air61_wifi=display_profile_is_air61_wifi_board() && !display_profile_is_air72_board() &&
+        cmdline_tokens_unique(cmdline) && cmdline_has_token(cmdline,"srvros.air61-wifi=home");
+#else
+    const bool air61_wifi=false;
+#endif
     bool ordinary_bcm_wifi = !ehci_display && !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
         !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
     bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
-    if (!ehci_display && !ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
+    if (!air61_wifi && !ehci_display && !ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
     if(virtio_baseline) {
         virtio_net_init();
         virtio_net_print_status();
@@ -3975,6 +3989,7 @@ void kmain(void) {
 #ifdef SRVROS_AIR_BCM4360
     else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
 #endif
+    else if(air61_wifi)console_write("air61-wifi: network deferred to Home\n");
     else if(air_wifi)console_write("air-edimax: network selection deferred to Home\n");
     else if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
     else if(ehci_display)console_write("pro81-desktop: networking inactive\n");
@@ -4226,7 +4241,17 @@ void kmain(void) {
         if(logging) {
 #endif
             __asm__ volatile("cli" ::: "memory");
-            bool clean=air_bcm4360_probe();
+            bool handshake_only=bcm_proof && !bcm_check && !bcm_interactive;
+            bool local_home=bcm_interactive && !bcm_ordinary && display_profile_is_air61_wifi_board();
+            bool local_check=bcm_check && display_profile_is_air61_wifi_board();
+            bool clean=air_bcm4360_probe(local_home ? AIR_BCM_HOME :
+                local_check ? AIR_BCM_CHECK : handshake_only ? AIR_BCM_WPA :
+                bcm_proof ? AIR_BCM_TRANSFER :
+                bcm_assoc ? AIR_BCM_ASSOC :
+                bcm_probe ? AIR_BCM_PROBE :
+                bcm_hold ? AIR_BCM_HOLD :
+                bcm_receive ? AIR_BCM_PASSIVE :
+                bcm_prepare ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
             __asm__ volatile("sti" ::: "memory");
             if(clean && bcm_prepare) {
                 console_write("BCM4360  20  Saving clean attach before radio startup.\n");
@@ -4238,17 +4263,26 @@ void kmain(void) {
                     if(!bcm_power && !bcm_battery_finish())bcm_home_safe=false;
                     if(bcm_discharge && !discharge_finish())bcm_home_safe=false;
                     if(bcm_power)connected_report();
+                } else if(logging && handshake_only && display_profile_is_air61_wifi_board()) {
+                    uint8_t pmk[32],nonce[32];
+                    if(bcm_local_prompt(pmk,nonce,true,false)) {
+                        console_write("BCM4360  Checking WPA2 and disconnecting. No IP traffic.\n");
+                        console_sync();
+                        __asm__ volatile("cli" ::: "memory");
+                        air_bcm4360_prove(pmk,nonce,false,NULL,false);
+                        __asm__ volatile("sti" ::: "memory");
+                    } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
                 } else if(logging && bcm_proof) {
                     uint8_t pmk[32],nonce[32];
-                    enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
+                    enum bcm_input input=(local_check || local_home) ? BCM_MANUAL : bcm_auto_input(cmdline,pmk,nonce);
                     if(input==BCM_AUTOMATIC)
                         console_write(bcm_interactive?"BCM4360  Automatic Wi-Fi input consumed. Opening interactive Home.\n":
                             "BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
-                    if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
+                    if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce,false,local_home))) {
                         uint8_t next_nonce[32];
                         if(wpa2_nonce_generate(next_nonce)) {
                             console_printf("air-bcm4360: interactive=%u\n",(uint64_t)bcm_interactive);
-                            if(bcm_check)air_bcm4360_personal(true);
+                            if(bcm_check && !local_check)air_bcm4360_personal(true);
                             bcm_controller_run(pmk,nonce,next_nonce,true);
                         } else {
                             bcm_forget(pmk,sizeof pmk);
@@ -5044,6 +5078,10 @@ void kmain(void) {
 #endif
         if(automatic_hsw && started && hsw_ready && timer_running) {
 #ifdef SRVROS_AP_PROBE
+#ifdef SRVROS_AIR61_WIFI
+            if(air61_wifi && air61_laptop_services && cmdline_has_token(cmdline,"srvros.hsw-wake=home-adaptive"))
+                air61_wifi_prepare();
+#endif
             sampled=platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"),
                 cmdline_has_token(cmdline,"srvros.hsw-slots=observe"),
                 cmdline_has_token(cmdline,"srvros.hsw-table=observe"),cmdline_has_token(cmdline,"srvros.hsw-route=observe"),
@@ -5136,6 +5174,9 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
 #endif
                 cmdline_has_token(cmdline,"srvros.capture-failure=reboot") && air61_wake_once();
+#ifdef SRVROS_AIR61_WIFI
+            bcm_forget(&air61_radio,sizeof air61_radio);
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
             if(air61_drag_trial && display_profile_is_air61_board()) {
                 struct xhci_trackpad_capture pad;

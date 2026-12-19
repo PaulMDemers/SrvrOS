@@ -92,6 +92,9 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
         if(bcm_state()==BCM_OPEN_HOME) {
             bcm_job.started=bcm_desktop_start();
             bcm_notify(&bcm_job.radio,BCM_RUNNING);
+#ifdef SRVROS_AIR61_WIFI
+            if(bcm_job.started)air61_wifi_foreground();
+#endif
             bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);
         }
         if(bcm_state()==BCM_CLOSE_HOME) {

@@ -20,6 +20,8 @@ static unsigned allocations;
 static bool manual_case,profile_case,beacon_loss,lease_loss,endurance;
 static unsigned extensions,group_acks,wildcards;
 static bool empty_confirm,absent_confirm;
+static bool retry_focus,miss_twice;
+static unsigned startup_filters;
 static uint8_t profile_media[PROFILE_BYTES];
 static bool profile_written,profile_write_failure;
 static int profile_disk_read(uint8_t *out) {
@@ -34,6 +36,7 @@ static bool profile_disk_write(void) {
     return true;
 }
 #define WIRE(name) (epoch>1?lease_again_##name:lease_##name)
+enum { REG=0xc1200000u, RAM=0xc1000000u };
 static struct pci_device dev={.bus=3,.vendor_id=0x14e4,.device_id=0x43a0,.revision=3,
     .class_code=2,.subclass=0x80,.bar={REG|4,0,RAM|4,0}};
 static uint32_t cfg[64];
@@ -45,6 +48,8 @@ static uint32_t rom[]={
 };
 static unsigned maps, frees, calls, detaches, writes, delays;
 static const char *scenario;
+static bool air61_rx,sticky_status,late_status,startup_status;
+static unsigned status_writes;
 static bool rx_mode;
 static unsigned grants;
 static bool user_roots;
@@ -52,13 +57,23 @@ static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
-bool display_profile_is_air72_board(void) { return !IS("profile"); }
+bool display_profile_is_air61_wifi_board(void) { return air61_rx || !strncmp(scenario,"air61",5); }
+bool display_profile_is_air72_board(void) {
+    return !IS("profile") && (!display_profile_is_air61_wifi_board() || IS("air61both"));
+}
 uint64_t pci_device_count(void) { return 1; }
 const struct pci_device *pci_device_at(uint64_t i) { assert(!i);return &dev; }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) { assert(p==&dev);return cfg[off/4]; }
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 uint8_t pci_read_config8(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
+    if(off==0xb6) {
+        assert(p==&dev && air61_rx && !preparing && !maps && !calls && !status_writes);
+        assert(v==2 && (cfg[1]&0xffff)==0x402 && !grants);
+        status_writes++;
+        if(!sticky_status)cfg[0xb4/4]&=~(2u<<16);
+        return;
+    }
     assert(p==&dev && off==4);
     if(v&MASTER) {
         assert(rx_mode && grants==epoch-1+rejoin.surveyed+rejoin.retries && v==0x406 && maps==PAGES && radio_result.verified==256);
@@ -809,20 +824,20 @@ bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
 }
 bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
     unsigned offset=4096*dma_owner.bar_pages;
-    assert(user_roots && root==1 && va==aperture+offset && pa==RAM+offset && bits==39 && writable);
+    assert(user_roots && root==1 && va==aperture+offset && pa==(dev.bar[2]&~15u)+offset && bits==39 && writable);
     assert(maps==PAGES && !(cfg[1]&MASTER));
-    return !(dma_owner.passes && ((PROOF("pairbarleasedmaram") && pa==REG-4096) ||
-        (PROOF("pairbarleasedmaregs") && pa==REG+7*4096)));
+    return !(dma_owner.passes && ((PROOF("pairbarleasedmaram") && pa==(dev.bar[0]&~15u)-4096) ||
+        (PROOF("pairbarleasedmaregs") && pa==(dev.bar[0]&~15u)+7*4096)));
 }
 bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa) { return false; }
 bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t flags) {
-    assert(va==aperture+4096*maps && pa==RAM+4096*maps && !(cfg[1]&MASTER));
+    assert(va==aperture+4096*maps && pa==(dev.bar[2]&~15u)+4096*maps && !(cfg[1]&MASTER));
     if(IS("partial") && maps==17)return false;
     maps++;return true;
 }
 bool vmm_unmap_page_in_space(uint64_t root,uint64_t va,uint64_t *pa) {
     assert(maps && va==aperture+(maps-1)*4096);
-    *pa=RAM+(--maps)*4096;return true;
+    *pa=(dev.bar[2]&~15u)+(--maps)*4096;return true;
 }
 uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag) {
     assert(n==ARENA && tag==PMM_FRAME_DMA);
@@ -1733,6 +1748,13 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         if(cmd==49) { assert(n==4 && *v==1);return IS("rxscandenied")?-1:0; }
         if(cmd==48) { assert(n==4);*v=!IS("rxscanactive");return 0; }
         if(cmd==50) {
+            if(retry_focus && rejoin.surveying && !focused.complete) {
+                assert(++startup_filters<=2 && !radio_result.tx_maps);
+                if(startup_filters==2) {
+                    assert(scan.focus_retried && scans==1 && !scan.count && !scan.polls);
+                    scans=0; /* Replay the filtered pass in the two-pass fixture. */
+                }
+            }
             assert(scan.passive==1 && n==36 && scans<1u+focus_case());
             if(personal.enabled && scans) {
                 assert((empty_confirm || absent_confirm) && !rejoin.surveying && focused.complete &&
@@ -1863,7 +1885,9 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             wl_event(core,NULL,event);
         }
         if(IS("rxscanfocusdirty"))((uint32_t *)tx_mem[3])[7]=1;
-        if((empty_confirm || absent_confirm) && !rejoin.surveying && epoch==1 && !home.rejections) {
+        if(retry_focus && rejoin.surveying && scans==1 && (startup_filters==1 || miss_twice)) {
+            v[0]=12;v[1]=109;v[2]=0;
+        } else if((empty_confirm || absent_confirm) && !rejoin.surveying && epoch==1 && !home.rejections) {
             if(scans==1 || absent_confirm) {
                 v[0]=12;v[1]=109;v[2]=0;
             } else test_home_results(v);
@@ -2260,6 +2284,7 @@ void wlc_init(void *core) {
         head[1]=head[2]&0xffff;
         head[4]=0x20000000|head[1];
     }
+    if(startup_status)cfg[0xb4/4]=0x13u<<16;
     if(IS("rxholedrift"))regs[0x2e8/4]=0;
     if(IS("drift"))regs[0x224/4]=ptr;
     if(IS("corrupt") || IS("rxcorrupt"))descriptors[2]++;
@@ -2646,6 +2671,16 @@ int main(int argc,char **argv) {
     }
     if(IS("joinwire")) { test_join_wire();puts("PASS BCM4360 joinwire");return 0; }
     if(IS("rank")) { scenario="rxscandense";test_rank();puts("PASS BCM4360 rank");return 0; }
+    miss_twice=IS("air61-focus-absent");
+    retry_focus=miss_twice || IS("air61-focus-retry");
+    if(retry_focus)scenario="air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide";
+    air61_rx=!strncmp(scenario,"air61-rxscan",12);
+    bool inherited=IS("air61-rxscan-stale"),fatal=IS("air61-rxscan-fatal");
+    sticky_status=IS("air61-rxscan-sticky");
+    late_status=IS("air61-rxscan-late");
+    startup_status=IS("air61-rxscan-startup");
+    if(inherited || fatal || sticky_status || late_status || startup_status)scenario="rxscan";
+    else if(air61_rx)scenario+=6;
     rx_mode=strncmp(scenario,"rx",2)==0;
     aperture=(uintptr_t)bars;
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
@@ -2665,7 +2700,79 @@ int main(int argc,char **argv) {
         scan_case()?STA_PASSIVE:rx_mode?STA_RECEIVE:STA_PREPARE;
     air_bcm4360_prepare(mode);
     assert(!calls && !writes);
-    bool clean=air_bcm4360_probe();
+    bool air61_test=display_profile_is_air61_wifi_board();
+    if(air61_test && !IS("air61wrong")) {
+        cfg[4]=dev.bar[0]=0xb0600004;
+        cfg[6]=dev.bar[2]=0xb0400004;
+        if(IS("air61live"))cfg[6]^=0x400000;
+        if(IS("air61sub"))cfg[11]++;
+    }
+    if(inherited || sticky_status || late_status || fatal)
+        cfg[0xb4/4]=(fatal?0x16u:0x13u)<<16;
+    bool air61_hold=air61_rx && tx_case();
+    bool air61_probe=air61_rx && probe_case();
+    bool air61_assoc=air61_rx && link_case();
+    bool air61_wpa=air61_rx && proof_case();
+    bool air61_check=air61_wpa && lease_case();
+    bool clean=air_bcm4360_probe(air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
+        air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
+        air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
+        air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
+        IS("air61tx") ? AIR_BCM_TRANSFER :
+        IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
+    if(air61_rx) {
+        assert(status_writes==(unsigned)(inherited || sticky_status || late_status));
+        if(fatal || sticky_status) {
+            assert(!clean && retired && !grants && !calls && !maps && !(cfg[1]&MASTER));
+            assert(!strcmp(phase,"pcie-baseline"));return 0;
+        }
+        assert(clean && layout==&air61);
+        if(inherited || late_status)assert(air61_pcie.baseline==0x11);
+        if(startup_status) {
+            air_bcm4360_prepare(STA_PASSIVE);
+            assert(!passed && retired && !grants && !status_writes && air61_pcie.listen==0x13);
+            assert(!radio_result.attempted && !maps && detaches==2 && !radio_result.allocated);return 0;
+        }
+        if(late_status) {
+            cfg[0xb4/4]|=2u<<16;
+            air_bcm4360_prepare(STA_PASSIVE);
+            assert(!passed && retired && !grants && calls==1 && status_writes==1);
+            assert(air61_pcie.reclaim==0x13 && !maps && !(cfg[1]&MASTER));return 0;
+        }
+        air_bcm4360_prepare(STA_RECEIVE);
+        air_bcm4360_prepare(air61_hold ? STA_PASSIVE : STA_TX_HOLD);
+        air_bcm4360_prepare(air61_probe ? STA_TX_HOLD : STA_PROBE_ONCE);
+        air_bcm4360_prepare(air61_assoc ? STA_PROBE_ONCE : STA_ASSOCIATE);
+        if(air61_wpa) {
+            uint8_t key[32]={1},challenge[32]={2};
+            air_bcm4360_prepare(STA_ASSOCIATE);
+            air_bcm4360_prove(key,challenge,true,NULL,false);
+            for(unsigned i=0;i<32;i++)assert(!key[i] && !challenge[i]);
+        }
+        air_bcm4360_personal(false);
+        assert(!preparing && !personal.enabled && !prove_mode && !grants && calls==1);
+    } else if(air61_test) {
+        assert(!maps && !bus && !controller && !timers && retired);
+        if(IS("air61prepare")) {
+            assert(clean && calls==1 && detaches==1 && frees==1 && !(cfg[1]&MASTER));
+            air_bcm4360_prepare(STA_RECEIVE);
+            air_bcm4360_prepare(STA_PASSIVE);
+            air_bcm4360_prepare(STA_ASSOCIATE);
+            assert(!preparing && !grants && calls==1);
+            air_bcm4360_prepare(STA_PREPARE);
+            assert(passed && retired && !strcmp(phase,"prepared") && calls==2 && detaches==2);
+            assert(radio_result.powered && radio_result.held && radio_result.verified==1);
+            assert(!grants && !exposed && !(cfg[1]&MASTER) && !maps && !bus && !controller && !timers);
+            assert(frees==2 && radio_result.rx_maps==1 && radio_result.unmaps==1);
+        } else if(IS("air61attach")) {
+            assert(clean && calls==1 && detaches==1 && frees==1 && !(cfg[1]&MASTER));
+            assert(cfg[WINDOW/4]==COMMON+4096 && !strcmp(phase,"detached"));
+            air_bcm4360_prepare(STA_PREPARE);
+            air_bcm4360_personal(true);
+            assert(!preparing && !personal.enabled && !grants && calls==1);
+        } else assert(!clean && !calls && !writes);
+        return 0;
+    }
     assert(!maps && !bus && !controller && !timers);
     if(clean)assert(frees==1 && !(cfg[1]&MASTER) && retired && cfg[WINDOW/4]==COMMON+4096);
     if(IS("changed"))cfg[11]++;
@@ -2693,6 +2800,13 @@ int main(int argc,char **argv) {
             if(manual_case)bcm_controller_run(NULL,NULL,NULL,true);
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
+            if(retry_focus)assert(startup_filters==2);
+            if(miss_twice) {
+                assert(!passed && retired && !binding.ready && !home.owner && !radio_result.tx_maps);
+                assert(!maps && !(cfg[1]&MASTER) && !provider_live && pool_blank());
+                puts("PASS BCM4360 air61-focus-absent");
+                return 0;
+            }
             if(endurance) {
                 assert(home.closed && home.exited && home.removed && home.exit_connected);
                 assert(rejoin.complete && passed && retired && epoch==1 && !provider_live);
@@ -2843,7 +2957,7 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(mode);
         air_bcm4360_prepare(mode);
     }
-    assert(!air_bcm4360_probe());
+    assert(!air_bcm4360_probe(AIR_BCM_TRANSFER));
     assert(!dma_owner.root && !dma_owner.physical && !dma_owner.pool);
     if(lease_case() && retired) {
         struct srv_wifi_snapshot snapshot;

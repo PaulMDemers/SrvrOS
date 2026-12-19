@@ -1,5 +1,276 @@
 # MacBookAir6,1 — local bring-up
 
+## Internal BCM4360 attach
+
+Start from SrvrOS `448791bf4` and the matched pins. Reuse the private
+Air BCM4360 kernel for a separate attach-only test. The Ubuntu capture
+on Mac-35C1E88140C3E6CF shows 03:00.0, 14e4:43a0 rev 03, 106b:0117,
+BAR0 b0600000 (32 KiB), BAR2 b0400000 (2 MiB), PM 48 and PCIe ac.
+Require matching SMBIOS entries, PCI snapshot and live resources.
+Keep packet DMA disabled for attach and preparation.
+The attach trial must save and return to Ubuntu on its own. No
+credentials, external adapter or changes to ordinary Home.
+
+Release `00c08199bce266f9` at `3dc0d8d42` passed on this unit in
+`session-000662f475f26fa6-00`. The attach took 30,710 µs and identified
+BCM4360 rev 3, D11 42, PHY 11 rev 1, radio 42069000 and board 0117
+rev 2205. Detach reclaimed one timer and left zero allocations, pending
+callbacks or refused operations. Ubuntu returned with wl bound.
+
+The separate prepare profile requires another clean attach and saved
+checkpoint before radio startup. Bus mastering stays disabled. Verify
+the held receive queue and teardown as described in docs/testing.md.
+Release `21e91fd1f21d658b` at `2ccfe04c2` passed preparation in
+`session-000662f494957dc2-00`. Both bands initialized with 38 listed
+channels. The producer stayed unchanged. All 256 staged buffers were
+verified and unmapped with no TX mappings or outstanding callbacks.
+Ubuntu reclaimed the device with wl.
+
+The separate receive trial permits bus mastering for passive discovery
+only. Check the RX completions, empty TX queues, restored MAC control,
+PCI fence and reserved pool before accepting reception. Transmission and
+association are disabled in this profile.
+
+Passive release `b7e9a6e7a4b61bcc` at `434ef2a89` failed in
+`session-000662f4aff1549c-00`. Device Status 0x13 blocked bus mastering
+after the beacon filter changed. No RX producer or TX mapping was
+published. The second attach escaped without filter restoration or
+vendor teardown (256 active buffers, 21 timers). The PCI owner retired
+and Ubuntu rebound wl. Preserve the preparation release as recovery.
+
+The initial Ubuntu inventory also showed NonFatalErr+. Its origin is
+unknown. For the DMA trials, sample Device Status before the
+first PCI command change and again after masking INTx and draining with
+bus mastering off. Only matching 0x12 or 0x13 permits a single halfword
+write of 2 to Device Status. Require exact readback with that bit cleared.
+Check after detach, on reclaim, before the beacon filter, at the DMA
+grant and on exit. A persistent or recurrent nonfatal error blocks
+acceptance. Fatal errors and unsupported requests are never acknowledged.
+
+Passive release `a68bff78f10ebf2a` at `11a35538f` passed in
+`session-000662f4c8153358-00`. Device Status was 0x12 at entry and
+after isolation, 0x10 after acknowledgement and detach, and 0x11
+at DMA admission and exit. The nonfatal bit did not return. The
+correctable bit appeared during startup. Both surveys completed.
+The driver processed and refilled 208 packets, unmapped all 464 RX
+mappings, mapped no TX packets, restored MAC and policy, stopped RX
+and fenced PCI. The network service published and removed a 64-row
+snapshot across both bands. Ubuntu returned with wl bound.
+
+Held TX release `81e4c0622b9f4b74` at `63f8e523b` passed in
+`session-000662f4e371076f-00`. A single 269-byte queue 3 probe with a
+128-byte header requested a 16-byte advance. The driver verified the
+descriptor and kept the queue parked. Cancellation returned zero.
+All 460 receive mappings and the single TX mapping were released,
+policy was restored and Ubuntu rebound wl.
+
+The separate single-probe profile permits that frame to be sent once
+to the configured Home network on channel 161. Require a matching
+reply and clean shutdown as specified in docs/testing.md. No connection,
+credentials or ordinary desktop networking are enabled by this trial.
+
+Single-probe release `2f373d8b1c8c5472` at `67cbb51cc` passed in
+`session-000662f500b5286b-00`. Queue 3 advanced from 0x2000 to 0x2010
+on channel 161. The driver received one addressed, matching reply,
+cancelled cleanly and restored policy. All 475 receive mappings and one
+transmit mapping were released. Ubuntu rebound wl.
+
+Association release `1cfa556acd70cc72` at `d7a60e35f` passed in
+`session-000662f519bde186-00`. The AP accepted the station on primary
+161, width 80 MHz. All five management transmissions completed. The
+local disassociation used reason 8 with both peer checks and release
+confirmed. All 476 mappings were retired. Ubuntu rebound wl. The
+collector initially flagged the routine leave reason. A strict
+receipt check and replay confirmed the result.
+
+The Air6,1 WPA2 trial uses only the local hidden keyboard prompt and
+the existing Air handshake path. No automatic file input, DHCP, DNS,
+HTTP, reconnect or desktop integration is enabled. Preserve the
+successful association release. Require verified key installation,
+removal, disconnect and clean retirement before enabling IP traffic.
+
+WPA2 release `5d8536ff196de90e` at `dfe9c88f8` passed in
+`session-000662f585ecaae4-00`. The handshake completed at step 11,
+CCMP became active, the keys were removed and temporary material was
+erased. All 509 receive and nine transmit mappings were released.
+Ubuntu rebound wl. The generic reason check flagged an otherwise clean
+station report with reason zero. The strict receipt replay passed.
+
+The separate `--air-bcm4360-check` profile uses the hidden guest prompt
+and the fixed configured network for an automated Home check. It uses
+the boot framebuffer with no Broadwell graphics attachment. Require
+three lease cycles, DNS and HTTP, the gateway echo workload, independent
+USB file readback and clean controller shutdown. This does not enable
+networking in ordinary Air6,1 Home.
+
+Release `6565cfbc7fe2feb8` at `4380e5100` reached three connections in
+`session-000662f5a288f0e6-00`. Eight HTTP responses returned 200, all
+1,040 gateway echoes returned and Ubuntu independently verified all eight
+4 KiB samples. The desktop skipped motion timing on the boot framebuffer
+and failed its fenced flip check. Exit status 1 prevented the final
+disconnect receipt. The radio stopped and Ubuntu rebound wl. Treat this
+as incomplete and retain the WPA2 release for recovery.
+
+For the Air6,1 check require at least two successful nonempty framebuffer
+uploads with increasing completion times per connection, an idle display
+handoff and all three lease retirement receipts. Upload timing excludes
+scanout. Air7,2 continues to require fenced presentation.
+
+Release `501094fd4b2fd4fa` at `0ebbc2a7c` stopped before connection in
+`session-000662f5c6c656f0-00`. The passive filter completed with a valid
+12-byte empty list. The wildcard pass found 64 records. No peer was
+published, no frames were transmitted and all 453 RX mappings retired.
+The framebuffer closed and Ubuntu rebound wl. Motion and network checks
+remain outstanding.
+
+Only the fixed Air6,1 Home startup check may repeat a valid empty passive
+filter once within the original 15-second receive deadline. The second
+pass must independently qualify the configured network. Keep the wildcard
+cross-check and refuse connection on a second miss or conflicting data.
+
+Release `f4209e59e1660663` at `a9b390173` passed the automated Home check
+in `session-000662f5e8bfeabb-00`. The first passive filter succeeded, so
+the extra pass remains host-tested only. All three leases retired on the
+same worker. All 1,040 gateway echoes returned and eight HTTP 200
+responses passed guest readback and independent USB sample verification.
+The framebuffer recorded 922, 909 and 942 uploads, with peak gaps of
+60–66 ms. The desktop exited successfully while connected. The controller
+cleared the address, scrubbed the pool four times, released the display
+and returned. Ubuntu rebound wl. Retain this image for recovery.
+
+Interactive Home release `d3baae09145faf8c` at `5d56c53c3` passed on
+this unit using `--air-bcm4360-home`. Both sessions used the configured
+WPA2 network, local hidden input and the inherited boot framebuffer.
+
+- In `session-000662f670783ec0-00`, Settings connected and disconnected
+  twice. The operator confirmed both manual disconnects and good movement.
+  The original check expected exit while connected. A separate review
+  verified the two explicit disconnect commands and both lease retirements.
+- In `session-000662f688d92741-00`, Settings connected, disconnected and
+  reconnected. The connections took 9.59 and 9.27 seconds, including 9.18
+  and 8.88 seconds of passive discovery. Home exited with the second
+  connection active. The controller issued the final disconnect, cleared
+  the address and retired both leases on the same worker. The final
+  733 RX and 11 TX mappings were released. The pool was scrubbed three
+  times and no packets, allocations or timers remained.
+
+Both runs closed the display, exited with status zero and returned to
+Ubuntu with wl bound. Keep `f4209e59e1660663` as the recovery entry.
+These two sessions exercised the boot framebuffer only.
+
+### Combined Home trial
+
+Keep the tested isolated Home payload as recovery. Stage v6 explicitly
+with `--air-bcm4360-desktop`. The private kernel uses the v5 Home
+service bundle and Haswell adaptive wake path. Radio attachment precedes
+the GPU handoff. The controller maps both BARs before the foreground
+starts init, then waits for the normal supervisor to retire its children.
+The ordinary v5 image stays available without the proprietary object.
+
+Require the v6 fixture with and without a workspace, followed by a
+native Settings connect, disconnect, reconnect and exit while connected.
+Collect both lease receipts, controller return, battery and input status,
+display latches, GPU wake and mapping restoration. Check actual panel
+motion, brightness, sound and sensor readings with the operator.
+
+Release `3260e961cc1f17b4` at `c70401622` passed native functional
+coexistence in `session-00066300cd2d7d74-00`. The operator reported that
+everything worked nicely. Settings connected in 10.24 seconds, disconnected
+and reconnected in 9.50 seconds. Passive discovery accounted for 9.74 and
+9.01 seconds respectively. Home exited connected. Both leases retired,
+the pool was scrubbed three times and Ubuntu reclaimed the adapter with
+wl. This session did not repeat the automated HTTP workload.
+
+In 122 seconds Home presented 2,085 frames with zero late latches,
+completed 1,699 adaptive wake cycles and restored all 2,112 mappings.
+Brightness controls responded, audio playback completed, fan and thermal
+samples updated and all 27 battery attempts succeeded. The collector
+flagged one stationary 209,997 µs contact above the 200 ms tap limit.
+There were zero input errors or overflows. Preserve this warning.
+
+Drag pacing remains open. Of 334 successive drag intervals, 304 exceeded
+25 ms and the maximum was 84.7 ms. The first 256 retained slow submissions
+had a median interval of 33.36 ms. Their median time before drawing was
+0.12 ms, drawing 9.58 ms, uploading 1.63 ms and presenting 20.99 ms.
+The trace dropped 49 additional records. These selected samples cannot
+establish a Wi-Fi regression. Compare the same window and motion with
+the radio offline and online before assigning a cause.
+
+### Wi-Fi drag comparison
+
+The desktop now copies equal-density client rows directly and skips
+lower layers behind the opaque body of a large front window. Translucent
+titles, shadows and overlays retain their normal composition. On Ubuntu
+the 1366×768 host fixture with three overlapping windows reduced median
+1× paint time from 13.4 ms to 2.8 ms and pixel writes from 57,620,730
+to 12,109,468 over 15 moves. Full-buffer comparison passed at both
+densities and with mixed densities.
+
+Private v6 release `954a506cf566a6d1` at `e3ebc5d02` retains
+`3260e961cc1f17b4` as recovery. Session `session-000663034e39d4b9-00`
+passed teardown but failed the connected comparison. The second drag
+started while joining and the third was disconnected. Keep the physical
+click suppression warning. For a repeat, wait at least 15 seconds after
+each Connect and verify Connected before dragging.
+
+The repeat `session-0006630371ceeea8-00` passed with stable Wi-Fi
+flags throughout each sustained Settings drag. Exclude the separate
+250 ms movement (11 intervals) from the sustained comparison.
+These are movement intervals, including time without input.
+
+| Wi-Fi state | Movement Hz | Over 25 ms | Mean draw | Maximum interval |
+| --- | ---: | ---: | ---: | ---: |
+| Before Connect | 59.12 | 5/408 | 1.28 ms | 42.46 ms |
+| Connected | 58.35 | 11/458 | 1.35 ms | 68.21 ms |
+| Reconnected | 59.84 | 1/390 | 1.31 ms | 33.57 ms |
+
+All 19 slow intervals were retained across four ranges. At sequence
+1559 near the end of the first connected drag, five GUI waits with
+zero events accounted for 47.275 ms before polling. Drawing took
+1.076 ms and upload took 1.468 ms. The trace cannot establish continuous
+finger motion at that point. Both connections obtained addresses and
+retired cleanly. All 2,357 latches were on time, all 2,112 mappings
+were restored and input reported zero errors or overflows. No consistent
+connected penalty appeared in this sample. The operator reported smooth
+motion with no noticeable stuttering.
+
+### Connected drag pacing under gateway traffic
+
+Private release `9eb5d3ccd9ef6eaf` at `3b4b69c5c` retains
+`954a506cf566a6d1` for recovery. The [gateway test](../testing.md)
+uses Ctrl+Alt+G once on the connected desktop. It tests sustained
+small packets to the local router. Bulk throughput remains unmeasured.
+
+In `session-00066303fbf95085-00` the operator reported correct behavior
+and a long wait for Ping OK. All 1,040 requests succeeded in 58.34 s.
+The two sustained drags under traffic averaged 58.51 updates/s. The
+post-traffic drag lasted only 2.58 s, so the full comparison failed.
+Preserve three duration rejections and one physical-click suppression.
+
+Repeat `session-0006630520b148c6-00` passed the gateway comparison.
+All four drags met the duration and connection checks. There were
+1,040 replies in 1,041 attempts over 58.98 s, with a maximum gap of
+542.83 ms between requests. The test intentionally spaces requests
+at least 50 ms apart. The maximum gap does not measure round-trip time.
+
+| Phase | Movement Hz | Intervals over 25 ms | Peak interval |
+| --- | ---: | ---: | ---: |
+| Before | 59.51 | 4/489 | 33.69 ms |
+| During, first | 58.73 | 11/509 | 40.55 ms |
+| During, second | 58.34 | 14/494 | 47.80 ms |
+| After | 57.57 | 19/451 | 33.97 ms |
+
+All 25 slow movement intervals during traffic spent over 20 ms
+in presentation. None spent over 10 ms before polling. After traffic,
+11 of 19 slow intervals spent over 10 ms before polling. No workspace
+save overlapped a drag. Timing alone cannot attribute delays to Wi-Fi.
+All 2,655 latches were on time, all 2,112 mappings were restored and
+the radio retired cleanly. The input driver reported zero errors and
+overflows. The full collector flagged two stationary contacts over
+the 200 ms tap threshold (maximum 201.946 ms) and one suppression
+during a physical click. The operator reported smooth motion throughout
+and did not notice any missed taps.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.

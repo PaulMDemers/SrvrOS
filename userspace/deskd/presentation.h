@@ -68,4 +68,9 @@ static inline int desktop_present(const struct desk_damage *damage,unsigned scal
     }
     return failed;
 }
+/* Called only after successful upload and, for a fenced session, present. */
+static inline int desktop_motion_progress(int framebuffer,int fenced,uint64_t before,
+    uint64_t after,uint64_t previous,long end) {
+    return end>0 && (uint64_t)end>previous && after>before && (framebuffer?!fenced:fenced);
+}
 #endif

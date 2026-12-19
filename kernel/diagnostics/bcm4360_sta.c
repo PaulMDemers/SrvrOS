@@ -1539,6 +1539,9 @@ static void receive_batch(void *iface) {
         if(*(const volatile uint16_t *)samples[i])return;
     }
     if(r->refused || r->timed_out)return;
+    /* Refuse before touching the MAC filter, while normal teardown is
+     * still possible. The owner checks status again at the DMA grant. */
+    if(bus->before_listen && !bus->before_listen())return;
     r->rx_gate=4;
     step(21,bus->scan?"Starting passive network discovery":"Listening for beacons and servicing the live queue");
     r->mac_before=d[MAC_CTL];

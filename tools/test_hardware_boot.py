@@ -688,6 +688,60 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             run.assert_not_called()
 
+    def test_air61_bcm4360_attach(self):
+        self.air61_host.return_value = True
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "air72-bcm4360/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        (self.root / "build/air61-home").mkdir()
+        with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
+            pass
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 10):
+            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check", "home", "desktop"}:
+                with self.assertRaisesRegex(ValueError, "attach/prepare"):
+                    boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
+            trial = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="attach")
+            radio = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="prepare")
+            rx = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="receive")
+            held = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="tx-hold")
+            probe = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="probe-once")
+            assoc = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="associate")
+            wpa = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="wpa-proof")
+            check = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
+            home = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="home")
+            kernel = self.root / "build/air61-wifi/srvros.elf"
+            kernel.parent.mkdir()
+            kernel.write_text("private combined kernel")
+            combined = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop")
+        self.assertEqual(boot.verify(combined)["config_version"], "ram-usb-v6-air61-home-37d8c5d0")
+        self.assertEqual((combined / "srvros.elf").read_text(), kernel.read_text())
+        cfg = (combined / "limine.conf").read_text()
+        self.assertIn("srvros.air61-wifi=home", cfg)
+        self.assertEqual(cfg.replace(" srvros.air61-wifi=home", ""),
+                         boot.limine_config(combined.name, "ram-usb-v5-air61-home-37d8c5d0"))
+        self.assertEqual(boot.verify(home)["config_version"], boot.AIR61_BCM4360_HOME+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=home", (home / "limine.conf").read_text())
+        self.assertEqual(boot.verify(check)["config_version"], boot.AIR61_BCM4360_CHECK+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=check", (check / "limine.conf").read_text())
+        self.assertEqual(boot.verify(wpa)["config_version"], boot.AIR61_BCM4360_WPA+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=wpa-proof", (wpa / "limine.conf").read_text())
+        self.assertEqual(boot.verify(assoc)["config_version"], boot.AIR61_BCM4360_ASSOC+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=associate", (assoc / "limine.conf").read_text())
+        self.assertEqual(boot.verify(probe)["config_version"], boot.AIR61_BCM4360_PROBE+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=probe-once", (probe / "limine.conf").read_text())
+        self.assertEqual(boot.verify(held)["config_version"], boot.AIR61_BCM4360_HOLD+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=tx-hold", (held / "limine.conf").read_text())
+        self.assertEqual(boot.verify(rx)["config_version"], boot.AIR61_BCM4360_RECEIVE+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=receive", (rx / "limine.conf").read_text())
+        self.assertEqual(boot.verify(radio)["config_version"], boot.AIR61_BCM4360_PREPARE+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=prepare", (radio / "limine.conf").read_text())
+        self.assertEqual(boot.verify(trial)["config_version"], boot.AIR61_BCM4360+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=attach", (trial / "limine.conf").read_text())
+        self.assertEqual((trial / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
+
     def test_air_bcm4360(self):
         opts = dict(desktop_volume="37d8c5d0", air_bcm4360=True)
         for other in (dict(air_edimax_package=self.root), dict(air_edimax_auto=True),
