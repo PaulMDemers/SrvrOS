@@ -7140,6 +7140,15 @@ and both archive replays found no new session. All 318 prior files
 matched. USB inspection passed. Used selection cleared and Ubuntu
 default and recovery verified. No next boot armed.
 
-No H04 timings, reset edges or controller recovery are established
-by the EFI receipts. Obtain the last visible code, time and value
-before attributing the stop to a specific check.
+The operator photo archived as `return-evidence/H04T.jpg` shows
+`H04T Deadline 57352us +03813us`. The six dependency comparisons,
+remap and post-remap quiet check completed. The 57352 us sample
+exceeds the 45000 us admission limit by 12352 us. The first CRST
+write was unreachable. The prior H04A–S markers accounted for
+3813 us within that elapsed time. Even excluding that measured cost
+leaves 53539 us. This arithmetic does not predict an uninstrumented
+run or establish the cost of any individual check.
+
+Profile the earlier codec, guard and mapping work before changing
+the reset budget. Retain the recovery time reserved by the 75 ms
+widget cutoff and 100 ms lease. Powered link recovery remains untested.
