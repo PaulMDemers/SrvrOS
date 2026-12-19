@@ -1,6 +1,6 @@
-/* Terminal v15 observer. No other HDA consumer until machine reset.
+/* Terminal v15/v16 observer. No other HDA consumer until machine reset.
  * HDA 1.0a 3.3.7-9. Only the old SDIN0 latch is acknowledged, while
- * RESET# is asserted. Never clear the new presence bit or enable DMA. */
+ * RESET# is asserted in v15 or before assertion in v16. Never clear the new presence bit or enable DMA. */
 extern bool air71_audio_step(const char *);
 extern void air71_audio_halt(void);
 static struct {
@@ -9,6 +9,10 @@ static struct {
     struct cs71_image image[2];
     bool uncertain;
     unsigned failure,pre,post,release_state;
+#ifdef SRVROS_AIR71_PREACK
+    unsigned high,held;
+    bool read_high,read_held;
+#endif
     bool read_pre,ack,read_post,read_release;
     uint64_t observed;
     unsigned samples;
@@ -39,7 +43,7 @@ static bool link_owner(void) {return link_owner_at(0);}
  * nothing is inserted between the W1C store and that read. */
 static bool s2_sample_guard(uint64_t begin) {
     return link_owner() && timer_monotonic_us()-begin<10000 &&
-           !air_audio_read(8,4) && !air_audio_read(12,2);
+           air_audio_read(8,4)==(crst.stage==1?1u:0u) && !air_audio_read(12,2);
 }
 
 static const char *s2_samples(uint64_t begin) {
@@ -84,6 +88,13 @@ static void s2_report(void) {
     console_write(" release=");
     s2_value(crst.read_release,crst.release_state);
     console_write("\n");
+#ifdef SRVROS_AIR71_PREACK
+    console_write("air71-preack: high=");
+    s2_value(crst.read_high,crst.high);
+    console_write(" held=");
+    s2_value(crst.read_held,crst.held);
+    console_write("\n");
+#endif
     if(crst.sample_stop){
         console_write("SDIN0 samples after readback: ");
         console_write(crst.sample_stop);
@@ -198,6 +209,47 @@ static bool link_recover(void) {
     return true;
 }
 
+static bool ack_sdin0(uint64_t begin) {
+    if(crst.ack)return false;
+    crst.pre=air_audio_read(14,2);
+    crst.read_pre=true;
+    if(crst.pre!=1)return s2_fail(207,crst.pre);
+#ifdef TEST_CODEC
+    mock_ack();
+#else
+    *(volatile uint16_t *)(AIR_PCH_VA+14)=1;
+#endif
+    crst.ack=true;
+    crst.post=air_audio_read(14,2);
+    crst.read_post=true;
+    if(crst.post){
+        s2_fail(208,crst.post);
+        if(crst.post==1)crst.sample_stop=s2_samples(begin);
+        return false; /* No retry, release or recovery even if SDIN0 clears. */
+    }
+    return true;
+}
+
+#ifdef SRVROS_AIR71_PREACK
+/* Intel 9 Series PCH 17.1.2.6 note 3: GCTL is the only writable
+ * MMIO register under reset. Clear just the captured flag while up.
+ * Revalidate the full quiet signature with STATESTS now exactly zero. */
+__attribute__((noinline)) static bool air71_pre_ack(void) {
+    if(crst.stage!=1 || !restart_owner(2) || !link_owner())return s2_fail(101,0);
+    unsigned control=air_audio_read(8,4);
+    if(control!=1)return s2_fail(102,control);
+    unsigned wake=air_audio_read(12,2);
+    if(wake)return s2_fail(103,wake);
+    if(!ack_sdin0(crst.start))return false;
+    if(!timer_delay_us(100) || !link_owner())return s2_fail(104,0);
+    crst.high=air_audio_read(14,2);
+    crst.read_high=true;
+    if(crst.high)return s2_fail(105,crst.high);
+    if(!restart_snapshot_state(2,0))return s2_fail(106,0);
+    return true;
+}
+#endif
+
 static bool link_edge(unsigned value) {
     if(!link_owner_at(value?213:0))return false;
     unsigned v=air_audio_read(8,4);
@@ -206,7 +258,11 @@ static bool link_edge(unsigned value) {
     if(v)return s2_fail(value?217:0,v);
     v=air_audio_read(14,2);
     if(value){crst.release_state=v;crst.read_release=true;}
+#ifdef SRVROS_AIR71_PREACK
+    if(v)return s2_fail(value?218:107,v);
+#else
     if(v!=(value^1u))return s2_fail(value?218:0,v);
+#endif
 #ifdef TEST_CODEC
     mock_edge(value);
 #else
@@ -248,7 +304,11 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
     cs71.start=restart71.start=crst.start=timer_monotonic_us();
     crst.stage=1;
     if(!restart_snapshot(6) || !restart_command(6,2) || !restart_snapshot(2) ||
-       !timer_delay_us(1000) || !restart_snapshot(2) || !link_edge(0))return false;
+       !timer_delay_us(1000) || !restart_snapshot(2))return false;
+#ifdef SRVROS_AIR71_PREACK
+    if(!air71_pre_ack())return false;
+#endif
+    if(!link_edge(0))return false;
     uint64_t begin=timer_monotonic_us();
     crst.stage=2;
     if(!timer_delay_us(1000))return s2_fail(201,0);
@@ -257,22 +317,13 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
     if(control)return s2_fail(205,control);
     unsigned wake=air_audio_read(12,2);
     if(wake)return s2_fail(206,wake);
-    crst.pre=air_audio_read(14,2);
-    crst.read_pre=true;
-    if(crst.pre!=1)return s2_fail(207,crst.pre);
-#ifdef TEST_CODEC
-    mock_ack();
+#ifdef SRVROS_AIR71_PREACK
+    crst.held=air_audio_read(14,2);
+    crst.read_held=true;
+    if(crst.held)return s2_fail(207,crst.held);
 #else
-    *(volatile uint16_t *)(AIR_PCH_VA+14)=1;
+    if(!ack_sdin0(begin))return false;
 #endif
-    crst.ack=true;
-    crst.post=air_audio_read(14,2);
-    crst.read_post=true;
-    if(crst.post){
-        s2_fail(208,crst.post);
-        if(crst.post==1)crst.sample_stop=s2_samples(begin);
-        return false; /* No retry, release or recovery even if SDIN0 clears. */
-    }
     if(!timer_delay_us(100))return s2_fail(209,0);
     crst.low=timer_monotonic_us()-begin;
     if(crst.low<1100)return s2_fail(210,crst.low);

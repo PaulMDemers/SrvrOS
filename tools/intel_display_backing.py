@@ -94,6 +94,7 @@ def backing_result(text):
         # capture_result has already matched the entire Air7,1 observer recipe.
         paired_preflight = ('air71_layout' in capture and len(boot)==1
                             and boot[0].endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1',
+                                ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-preack-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-crst-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1',

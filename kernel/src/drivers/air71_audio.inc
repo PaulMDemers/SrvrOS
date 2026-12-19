@@ -147,10 +147,10 @@ static void air_link_report(unsigned n,const struct air_link *s) {
 #ifdef SRVROS_AIR71_CODEC
 static const struct pci_device *codec_candidate;
 static bool codec_signature(const struct air_audio_point *a,const struct air_link *l,
-                            unsigned command,unsigned reply) {
+                            unsigned command,unsigned reply,unsigned state) {
     return a->cap==0x4401 && a->ctrl==1 && a->streams==8 && !a->wake && !a->irq &&
            !a->corb && !a->rirb && !a->run && !a->position && !a->reset && !a->interrupts &&
-           l->pmc==51267 && l->pmcsr==8 && l->state==1 && !l->intsts &&
+           l->pmc==51267 && l->pmcsr==8 && l->state==state && !l->intsts &&
            l->icis==2 && !l->corbsts && l->rirbsts==1 &&
            l->wp==186 && l->rp==186 && l->rwp==186 && !l->ssync && l->bases==3 &&
            !l->tags && !l->formats && !l->buffers && !l->status &&
@@ -202,8 +202,8 @@ bool air71_audio_audit(void) {
        vmm_virt_to_phys(AIR_PCH_VA,&pa))return false;
     if(!ok || !air_audio_guard(d,root,false))goto refused;
 #ifdef SRVROS_AIR71_CODEC
-    if(codec_signature(&s[0],&link[0],0xf0002,0x100300) &&
-       codec_signature(&s[1],&link[1],0xf0002,0x100300))codec_candidate=d;
+    if(codec_signature(&s[0],&link[0],0xf0002,0x100300,1) &&
+       codec_signature(&s[1],&link[1],0xf0002,0x100300,1))codec_candidate=d;
 #endif
     console_write("air71-audio: v=1 pch=216 command=6 pm=8 pcm=0 samples=2 retired=1 writes=0\n");
     for(unsigned i=0;i<2;i++) {

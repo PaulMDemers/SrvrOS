@@ -6052,3 +6052,34 @@ Require clear readback before assertion, during reset and before
 release. Preserve the wake, timing, ownership and recovery guards,
 timed failure observations and prior evidence. Test and collect
 the new ordering separately. No D3 or active audio changes.
+
+### Air7,1 v16 pre-reset acknowledgement rehearsal
+
+[Intel 9 Series PCH datasheet](https://www.intel.com.tw/content/dam/www/public/us/en/documents/datasheets/9-series-chipset-pch-datasheet.pdf#page=638)
+17.1.2.6 note 3 restricts MMIO writes during reset to GCTL.
+Section 17.1.2.8 defines the SDIN flags as write-one-to-clear.
+The docking example in 5.24.1.2 describes clearing before release,
+but the register restriction and native check 208 argue against an
+in-reset write here. The device table lists 8CA0, while this Air
+has Wildcat Point-LP 9CA0 rev 03. Direct confirmation is pending.
+[Linux v6.12 HDA reset](https://github.com/torvalds/linux/blob/v6.12/sound/hda/hdac_controller.c#L499-L529)
+checks CRST before clearing status and entering link reset.
+
+The isolated --intel-gt-vcs1-preack-air71 image only acknowledges
+captured SDIN0 with GCTL 1, WAKEEN 0, engines idle and command 2.
+Require immediate zero, another zero after 100 us, full quiet DMA
+and controller revalidation, and a final zero at assertion. Check
+again while held and immediately before release. Preserve the fresh
+presence event, leave mastering disabled and require v15 identity,
+power and route checks. No D3, broad mask, retry or in-reset clear.
+A mismatch at check 208 still halts after read-only samples.
+On the new air71-preack line, high is the delayed pre-assertion
+sample and held is the in-reset sample. Both must be zero.
+Photograph all halt lines. Checks 101–106 cover ownership, GCTL,
+WAKEEN, delay/ownership, reassertion and full quiet revalidation.
+107 is the last status check before assertion. 207 in stage 2
+now means an unexpected nonzero status while reset is asserted.
+
+510 focused tests passed. The host model enforces the order and
+single write, including delayed clear, reassertion, engine and DMA
+address drift, SMI and lost presence. Compiled reset path reviewed.

@@ -22,6 +22,23 @@ static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
 static unsigned sample_delays;
 static bool mock_delay(uint64_t delay){
     clock_us+=delay;
+#ifdef SRVROS_AIR71_PREACK
+    if(!edges && acks){
+        assert(command==2 && acks==1 && mock_mmio[8]==1);
+        if(mode==64 || mode==225){
+            sample_delays++;
+            if(mode==225 && sample_delays==2)mock_mmio[14]=0;
+        }else{
+            assert(delay==100);
+            if(mode==78)mock_mmio[14]=1;
+            if(mode==79)mock_mmio[0x80]=2;
+            if(mode==80)mock_mmio[0x40]=2;
+            if(mode==81)air_boot.seed_smi=1;
+            if(mode==82)return false;
+        }
+        return true;
+    }
+#endif
     if(edges!=1)return true;
     if(acks && (mode==64 || mode>=225)){
         assert(command==2 && acks==1 && !mock_mmio[8]);
@@ -63,12 +80,20 @@ static bool mock_delay(uint64_t delay){
 }
 #include "test_air71_panel.inc"
 static void mock_edge(unsigned value){
+#ifdef SRVROS_AIR71_PREACK
+    assert(command==2 && value==edges && acks==1 && !mock_mmio[14]);
+#else
     assert(command==2 && value==edges && mock_mmio[14]==1-value);
+#endif
     edges++;
     if(!value){
         if(mode==62)return;
         memset(mock_mmio+8,0,0x178);
+#ifdef SRVROS_AIR71_PREACK
+        mock_mmio[14]=mode==63?3:0;
+#else
         mock_mmio[14]=mode==63?3:1;
+#endif
         if(mode!=68)format=0;
     }else{
         if(mode==65 || mode==221)return;
@@ -84,7 +109,11 @@ static void mock_edge(unsigned value){
     }
 }
 static void mock_ack(void){
+#ifdef SRVROS_AIR71_PREACK
+    assert(!acks && !edges && mock_mmio[8]==1 && mock_mmio[14]==1 && command==2);
+#else
     assert(!acks && edges==1 && !mock_mmio[8] && mock_mmio[14]==1 && command==2);
+#endif
     acks++;
     if(mode!=64 && mode<225)mock_mmio[14]=mode==208?3:0;
 }
@@ -178,7 +207,11 @@ int main(void){
 #ifdef SRVROS_AIR71_CRST
     for(mode=20;mode<=234;mode++){
         if(mode>20 && mode<62)continue;
+#ifdef SRVROS_AIR71_PREACK
+        if(mode>82 && mode!=208 && mode!=218 && mode!=225)continue;
+#else
         if((mode>77 && mode<201) || mode==212)continue;
+#endif
         mock_pch.device=27;air_boot.seed_smi=0;
         memset(&crst,0,sizeof crst);
         sample_delays=edges=acks=0;format=mode==76?0:0x4011;link_live=false;
@@ -214,6 +247,24 @@ int main(void){
         bool ok=air71_codec_query();
 #ifdef SRVROS_AIR71_CRST
         if(mode==76 || mode==77){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
+#ifdef SRVROS_AIR71_PREACK
+        assert(writes==5 && command==2 && !tag && acks==1 && crst.pre==1);
+        if(mode==64 || mode==208 || mode==225 || (mode>=78 && mode<=82)){
+            assert(!ok && mapped && !edges && crst.stage==1 && !crst.commands && !muted);
+            assert(crst.failure==(mode==78?105u:mode==79 || mode==80?106u:
+                                 mode==81 || mode==82?104u:208u));
+            assert(crst.samples==(mode==64 || mode==225?6u:0u));
+            if(mode==225)assert(!crst.sample[5].status);
+            continue;
+        }
+        assert(crst.read_high && !crst.high && !crst.post && edges);
+        if(mode==63 || mode==218){
+            assert(!ok && edges==1 && mapped && !crst.commands && !muted);
+            assert(crst.failure==(mode==63?207u:218u));
+            continue;
+        }
+        if(mode!=62)assert(crst.read_held && !crst.held && crst.read_release && !crst.release_state);
+#else
         assert(writes==5 && command==2 && !tag && edges);
         if(mode==64 || mode>=225){
             assert(!ok && mapped && crst.stage==2 && crst.failure==208 && crst.observed==1);
@@ -244,6 +295,7 @@ int main(void){
         if(mode==63)assert(crst.failure==207 && crst.pre==3 && !crst.read_post);
         if(mode==65)assert(crst.failure==221 && crst.read_release);
         assert(acks==(mode==62 || mode==63?0u:1u));
+#endif
         assert(crst.sets==(mode==20 || mode==72?1u:0u));
         if(mode==20 || mode==68 || mode==74){
             assert(ok && !mapped && crst.stage==8 && mock_mmio[14]==1);

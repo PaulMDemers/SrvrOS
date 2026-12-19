@@ -140,6 +140,36 @@ class CodecTest(unittest.TestCase):
 
 
 class RoutesTest(unittest.TestCase):
+    def test_pre_reset_ack(self):
+        from air71_audio import crst_result, preack_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "routes"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DTEST_CODEC", "-DSRVROS_AIR71_PCH",
+                            "-DSRVROS_AIR71_PREACK", "-DSRVROS_AIR71_CRST", "-DSRVROS_AIR71_RESTART", "-DSRVROS_AIR71_CODEC", "-DSRVROS_AIR71_ROUTES", "tools/test_air71_audio.c",
+                            "-o", exe], cwd=root, check=True)
+            logs = re.split(rb"case=[0-9]+\n", subprocess.check_output([exe]))[1:]
+
+        def check(log, other=None):
+            pair = {"boot.log": log, "exit.log": log if other is None else other}
+            return preack_result(pair, crst_result(pair)["low_us"])
+
+        for i, log in enumerate(logs):
+            if i in (0, 7):
+                self.assertEqual(check(log)["during_reset"], 0)
+            else:
+                with self.assertRaises(ValueError):
+                    check(log)
+        good = logs[0]
+        for old, new in [(b"high=0", b"high=1"), (b"held=0", b"held=unread"),
+                         (b"air71-preack:", b"old:"), (b"ack=1 after", b"ack=0 after")]:
+            bad = good.replace(old, new)
+            with self.assertRaises(ValueError):
+                check(bad)
+            with self.assertRaises(ValueError):
+                check(good, bad)
+
     def test_link_reset(self):
         from air71_audio import crst_result
         root = Path(__file__).resolve().parents[1]

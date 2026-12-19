@@ -12,8 +12,8 @@ static bool restart_owner(unsigned cmd) {
            timer_monotonic_us()-restart71.start<10000;
 }
 
-static bool restart_snapshot(unsigned cmd) {
-    if(!(cmd&2) || !restart_owner(cmd) || !cs71_quiet_at(cmd))return false;
+static bool restart_snapshot_state(unsigned cmd,unsigned state) {
+    if(!(cmd&2) || !restart_owner(cmd) || !cs71_quiet_state(cmd,state))return false;
     for(unsigned i=0;i<4;i++){
         unsigned base=air_audio_read(0x40+16*(i/2)+4*(i%2),4);
         if(!restart71.checks)restart71.bases[i]=base;
@@ -22,6 +22,8 @@ static bool restart_snapshot(unsigned cmd) {
     restart71.checks++;
     return restart_owner(cmd);
 }
+
+static bool restart_snapshot(unsigned cmd) {return restart_snapshot_state(cmd,1);}
 
 static bool restart_command(unsigned from,unsigned to) {
     if(!restart_owner(from))return false;

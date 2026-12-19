@@ -377,3 +377,13 @@ def reset_stage2(data, low_us):
         if rows != expected or not 1100 <= low_us < 10000:
             raise ValueError("Incomplete or conflicting stage 2 checks")
     return dict(before=1, acknowledged=True, after=0, before_release=0, low_us=low_us)
+
+
+def preack_result(data, low_us):
+    """v16 must prove the cleared latch on both sides of reset assertion."""
+    result = reset_stage2(data, low_us)
+    for name in ("boot.log", "exit.log"):
+        rows = [s for s in data[name].splitlines() if s.startswith(b"air71-preack")]
+        if rows != [b"air71-preack: high=0 held=0"]:
+            raise ValueError("Missing pre-reset or reset-low SDIN0 clearance")
+    return dict(**result, before_assertion=0, during_reset=0)
