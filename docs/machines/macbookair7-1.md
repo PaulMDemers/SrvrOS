@@ -5528,3 +5528,22 @@ verdict. Require the prior restoration and retirement checks on refusal.
 Host coverage includes 17 individual failures, 399999 and 400000 us,
 no extra hardware reads after refusal and both simulated BCS states.
 Native gate timing remains pending.
+
+### Air7,1 v11 RTC readiness return
+
+Release `a2eedb616aa00431`, session `session-000662f352f86e8a-00`.
+Both logs and archive replay show blitter admission at 236315 us
+and VCS1 admission at 384780 us after RTC edge two. The final wait
+check refused on age at 403109 us. The intervening 18329 us exceeded
+the remaining 15220 us by 3109 us. Later predicates were skipped.
+This identifies the cause on this boot only. Preserve the strict
+400000 us limit and investigate reducing work after the RTC edge.
+
+The blitter started disabled, ownership returned without a store and
+all 92 census words matched. Enabled shutdown remains untested on v11.
+No coordinated idle rounds, latency snapshots or PCH stores. VCS1
+returned from 10 to 64, both timers restored, three APs retired and
+15 mappings retired. No reset, GGTT writes or flip. The wake report
+remains incomplete as expected. Exit verified, 346 prior files intact,
+USB allocation clean, service verified Ubuntu default and recovery.
+One-shot cleared.
