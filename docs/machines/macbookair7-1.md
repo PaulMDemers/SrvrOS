@@ -6323,3 +6323,25 @@ PMCSR and stage followed by a restart into Ubuntu.
 deadline and counter failures, SMI, PME, identity, reset and wake
 drift. Both SDIN0 cases and both blitter entry states replayed.
 PCH, RTC and handoff checks passed. Native validation pending.
+
+#### v17 native D3hot round trip
+
+Release 596c2a540542b1aa at 15ddb55f2, session
+session-000662f68a2c9a22-00 on 6ADA-85BB. Both logs show phase 6,
+two PMCSR stores, readbacks 0008/000B/0008, 12001 us quiet time
+each way, 56071 us total reset hold. SDIN0 cleared immediately and
+returned after release. Command ended at 2 with DMA inhibited.
+Stage 8 completed with 499 commands, zero recovery SETs, matching
+power and route inventories and three all-D0 confirmations by
+15029 us after release, identical to the prior D0 reset trial.
+
+Package C2 and C3 each recorded zero ticks in the 10002/10004/10004 us
+active-BSP windows. All 32 coordinated waits passed with zero package
+C3 before the power cycle. This verifies one isolated round trip with
+the boot processor awake. Measuring the effect on idle requires
+separate coordinated D0/D3hot/D0 waits with independent wake protection
+and guarded restoration. No runtime audio or DMA restart is qualified.
+
+Exit verified and both archives replayed. All 331 prior workspace
+files unchanged, USB clean, Ubuntu default and recovery verified,
+one-time request cleared.
