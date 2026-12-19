@@ -4499,7 +4499,7 @@ the 108 chunks, validates the result and rejects ambiguous readbacks.
 | VM | Surface yields | Minimum trigger (us) | Maximum checkpoint elapsed (us) | Longest interval between service boundaries (us) |
 | --- | ---: | ---: | ---: | ---: |
 | Exact release | 37 | 250 | 457 | 516 |
-| Separate six-level startup fixture | 33 | 253 | 439 | 510 |
+| Separate six-level startup fixture | 33 | 253 | 439 | 512 |
 
 Both runs verified four cumulative receipts, the 267-checkpoint first
 frame, 16 repeat copies, 12 workspace requests and clean resets. These
