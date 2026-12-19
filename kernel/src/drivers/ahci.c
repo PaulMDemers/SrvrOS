@@ -38,6 +38,7 @@
 #define HBA_PORT_CMD_FRE (1u << 4)
 #define HBA_PORT_CMD_FR (1u << 14)
 #define HBA_PORT_CMD_CR (1u << 15)
+#define HBA_PORT_IS_PRCS (1u << 22)
 #define HBA_PORT_IS_TFES (1u << 30)
 #define HBA_PORT_DET_MASK 0xfu
 #define HBA_PORT_DET_RESET 1u
@@ -1406,7 +1407,9 @@ uint64_t ahci_air62_reads(void) { return disks[0].file_commands; }
  * diagnostics in the trace. Never resume I/O based on this observation. */
 static bool air62_idle_notification(const struct ahci_port_state *s) {
     return s->serr == ((1u << 16) | (1u << 18)) && s->ssts == 0x630 &&
-           s->sig == SATA_SIG_ATA && s->tfd == 0x50 && !s->is;
+           s->sig == SATA_SIG_ATA && s->tfd == 0x50 &&
+           /* The PHYRDY change may also be latched in PxIS. */
+           (s->is == 0 || s->is == HBA_PORT_IS_PRCS);
 }
 
 enum ahci_probe_result ahci_air62_stop(void) {

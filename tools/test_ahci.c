@@ -752,7 +752,7 @@ static void air62_raw_contract(void) {
 static void air62_stop_contract(void) {
     static struct hba_memory controller;
     hba = &controller;
-    for (unsigned i=0;i<12;i++) {
+    for (unsigned i=0;i<14;i++) {
         struct block_device dev={.used=true,.block_size=512,.block_count=8};
         disks[0]=setup(1); /* Leave any outstanding CI bit set. */
         disks[0].block=&dev;
@@ -765,7 +765,9 @@ static void air62_stop_contract(void) {
         uint64_t claim=0;
         switch(i) {
             case 0: model.ssts=0x133; model.serr=0; break;
-            case 1: break; /* Captured idle link after desktop exit. */
+            case 1: model.is=0x00400000; break; /* Physical idle link at reboot. */
+            case 12: break; /* No pending notification. */
+            case 13: model.is=0x00400001; break; /* Extra interrupt. */
             case 2: model.serr|=1; break;
             case 3: model.ssts=0x133; break;
             case 4: disks[0].failed=true; break;
@@ -777,12 +779,13 @@ static void air62_stop_contract(void) {
             case 10: disks[0].busy=true; break;
             case 11: claim=block_claim_mount(&dev); assert(claim); break;
         }
-        enum ahci_probe_result expected=i<2?AHCI_PROBE_PASS:i<8?AHCI_PROBE_FAILED:AHCI_PROBE_UNSAFE;
+        enum ahci_probe_result expected=(i<2 || i==12)?AHCI_PROBE_PASS:
+            (i<8 || i==13)?AHCI_PROBE_FAILED:AHCI_PROBE_UNSAFE;
         assert(ahci_air62_stop()==expected && !commands_issued);
         assert(ahci_air62_browsing()==(expected==AHCI_PROBE_UNSAFE));
-        if (i<8) {
+        if (expected!=AHCI_PROBE_UNSAFE) {
             const struct ahci_port_state *s=&browse_trace.states[AHCI_TRACE_RETIRED];
-            assert(dev.offline && s->valid && !s->cmd && s->serr==model.serr);
+            assert(dev.offline && s->valid && !s->cmd && s->serr==model.serr && s->is==model.is);
         }
         if (claim) assert(block_claim_release(claim));
     }

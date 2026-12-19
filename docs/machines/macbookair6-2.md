@@ -1225,7 +1225,8 @@ return. Physical acceptance is limited to the pinned read-only probe.
 
 ### Ubuntu ext4 console and desktop trial
 
-Physical acceptance pending. Build the compact desktop with
+Selected reads verified. Shutdown classification still needs confirmation.
+Build the compact desktop with
 `make build/air62-ssd-image/initramfs.tar`. Text opens the SSD checklist
 when entering the desktop. Stage the attended v9 profile with
 `python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-browse`.
@@ -1345,3 +1346,26 @@ produces a failed session report. An unproved stop still blocks shutdown.
 Repeat the same checklist and leave the desktop idle for about a minute
 after opening BSD before returning to Console and issuing `reboot`.
 Verify the matching receipt and Ubuntu return before accepting shutdown.
+
+### 2026-12-18 — selected SSD reads verified, idle interrupt reported as failure
+
+Release `9df5d8646a0246e1` from `44a5913ca` recorded 1,499 bytes read
+by the console and 1,499 by the desktop, a normal desktop exit and zero
+ATA writes. The operator reported success. The six VFS SHA-256 hashes
+matched the launch and post-return Ubuntu files, covering 13,548,705
+logical bytes. The session used 686 metadata and 1,277 file commands.
+The internal filesystem was unmounted, both engines stopped, CI and SACT
+were clear, and the USB received the complete report. Ubuntu returned with
+the one-shot cleared. Ubuntu EFI and both SrvrOS payloads matched their
+archives. Only the receipt and USB metadata changed. No offline USB check
+was performed on return.
+
+The recorded result remains `FAIL`. The stopped SATA link showed SSTS
+`0x630`, SERR `0x50000`, TFD `0x50`, signature `0x101` and PxIS
+`0x00400000`. The previous check required PxIS zero. Bit 22 reports
+[PHY ready change](https://github.com/torvalds/linux/blob/master/drivers/ata/ahci.h),
+consistent with the link event already present in SERR. The revised
+terminal check allows only this bit or zero for that exact idle case.
+The collector still rejects a failed receipt. See the release's
+`browse-return` archive for the original report and independent checks.
+Repeat the idle checklist to confirm the corrected shutdown result.

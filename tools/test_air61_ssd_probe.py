@@ -280,7 +280,13 @@ class Probe(unittest.TestCase):
         idle = final.replace("ssts=0x0000000000000133", "ssts=0x0000000000000630").replace(
             "serr=0x0000000000000000", "serr=0x0000000000050000")
         self.assertTrue(check_browse(text.replace(final, idle))["idle_notification"])
-        for invalid in (idle.replace("50000 ", "50001 "), idle.replace("0630 ", "0133 "),
+        prcs = idle.replace("is=0x0000000000000000", "is=0x0000000000400000")
+        observed = text.replace(final, prcs)
+        self.assertTrue(check_browse(observed)["idle_notification"])
+        with self.assertRaises(ValueError):
+            check_browse(observed.replace("result=PASS", "result=FAIL"))
+        for invalid in (prcs.replace("400000 ", "400001 "), prcs.replace("0630 ", "0133 "),
+                        idle.replace("50000 ", "50001 "), idle.replace("0630 ", "0133 "),
                         idle.replace("0050 ", "0051 "), idle.replace("ci=0x0000000000000000", "ci=0x0000000000000001")):
             with self.assertRaises(ValueError):
                 check_browse(text.replace(final, invalid))
