@@ -1,5 +1,20 @@
 # MacBookAir6,1 — local bring-up
 
+## Automated drag regression
+
+SrvrPorts PR #26 merged the four scoped changes at `746502d`.
+The matched pin `d1868d11259b5c72c0c93de617ab3ff37a00906a` includes
+that merge and preserves the existing charger refresh and device work.
+Its source tree matches `bec28fd`. Apps and Widgets pins are unchanged.
+
+[Slow-frame tests](../testing.md#air61-slow-frame-tests) cover drawing,
+submission, a held-input pause and comparison of archived native runs.
+The two timed drags gave 170/2,151, 111/2,287 and 66/2,289 slow movement
+intervals on `8fcf70559f508b7a`, `395d9068f7f621fc` and
+`cc6fbe1e9f9a29e1` respectively. Reversing the first and last reports
+raised the regression flag. These are individual runs. The final query
+and trackpad observations have host and VM coverage only.
+
 ## Query and trackpad delivery timing
 
 On SrvrOS `69410d71a` and SrvrPorts `9a2b67d`, observe ACPI query

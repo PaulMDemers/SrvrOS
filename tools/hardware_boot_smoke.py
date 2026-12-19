@@ -931,6 +931,10 @@ def main():
                             pointer_event("btn", button="left", down=True)
                             cycles = 16 if args.air61_sustained_drag else 8 if home_trial else 1
                             for step, delta in enumerate(([9]*12 + [-9]*12)*cycles):
+                                # Exercise the retained slow-frame prefix before it fills.
+                                if (args.air61_sustained_drag and step == 24 and
+                                        manifest["config_version"].startswith("ram-usb-v5-air61-home-")):
+                                    time.sleep(0.5)
                                 # Hold still beyond Home's quiet interval while a save
                                 # is due. Resuming must remain in the same drag range.
                                 if (args.air61_sustained_drag and step == 288 and
@@ -1189,6 +1193,10 @@ def main():
                                 stats=re.search(r"workspace-home: deferred_checks=(\d+) periodic_attempts=(\d+)",exit_log)
                                 assert stats and int(stats[1])>40 and int(stats[2])==len(saves)
                                 assert "forced=1" not in exit_log
+                                if manifest["config_version"].startswith("ram-usb-v5-air61-home-"):
+                                    from air61_frames import check_vm
+                                    report = check_vm(exit_log)
+                                    (logs / "air61-slow-frames.json").write_text(json.dumps(report, indent=2)+"\n")
                             assert re.search(r"air61-fixture: prepared=1 frames=[1-9]\d* exited=1 clean=1", exit_log)
                             assert re.search(r"air61-system-end: services=\d+ retired=1", exit_log)
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2

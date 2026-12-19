@@ -1,6 +1,7 @@
 import unittest
 
 from air61_submit import analyze
+from air61_frames import check_vm, compare
 
 
 LOG = """desktop-drag-trace: requests=8 ranges=2 stalls=2 dropped=0
@@ -17,6 +18,41 @@ hsw-desktop: frames=8
 
 
 class SubmitTests(unittest.TestCase):
+    def test_vm_injected_pause(self):
+        log = """desktop-drag-trace: requests=3 ranges=1 stalls=1 dropped=0
+desktop-drag-range: first=1 last=3 moves=3 first_us=100 last_us=600000
+desktop-drag-stall: seq=2 prev_us=100 poll_us=500100 draw_us=500200 upload_us=501000 submit_us=502000 end_us=510000
+"""
+        self.assertEqual(check_vm(log)["pauses"][0]["pre_poll_us"], 500000)
+        for bad in ("poll_us=200", "poll_us=600000"):
+            with self.assertRaises(ValueError):
+                check_vm(log.replace("poll_us=500100", bad))
+        with self.assertRaises(ValueError):
+            check_vm(log.replace("dropped=0", "dropped=1"))
+
+    def test_native_regression(self):
+        log = """laptop-capture: completed=yes
+desktop-drag-trace: requests=2000 ranges=2 stalls=0 dropped=0
+desktop-drag-range: first=1 last=1000 moves=1000 first_us=1000 last_us=20001000
+desktop-drag-range: first=1001 last=2000 moves=1000 first_us=30001000 last_us=50001000
+hsw-phases: v=2 over_20ms=0 dropped=0 invalid=0
+hsw-session: latches=2001 late=0
+hsw-desktop: frames=2000 clean=1
+air61-input-end: ready=1 errors=0 malformed=0 overflows=0
+air61-services: pwm_lease=1
+air61-services: completed=1 error=0 attempts=41 rejected=0
+workspace-home: periodic_attempts=1
+workspace-cost: version=3 name=session-a.log start_us=21000000 end_us=21100000
+"""
+        slow = log.replace("stalls=0", "stalls=1") + LOG.splitlines()[3] + "\n"
+        self.assertTrue(compare(log, slow)["gap_rate_increased"])
+        self.assertFalse(compare(slow, log)["gap_rate_increased"])
+        for bad in (log.replace("late=0", "late=1"), log.replace("21000000", "19000000"),
+                    log.replace("50001000", "31001000"), log.replace("clean=1", "clean=0"),
+                    log.replace("overflows=0", "overflows=1"), log.replace("rejected=0", "rejected=1")):
+            with self.assertRaises(ValueError):
+                compare(log, bad)
+
     def test_nested_and_short_backend(self):
         a, b = analyze(LOG)["stalls"]
         self.assertEqual((a["drag"], b["drag"]), (1, 2))

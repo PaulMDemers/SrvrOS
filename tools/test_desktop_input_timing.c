@@ -1,7 +1,27 @@
 #include <assert.h>
 #include <stdio.h>
 #include "../userspace/deskd/input_timing.h"
+/* Drive the desktop's actual movement accounting at 60 Hz. A long draw
+ * and a long submission each miss one refresh. No wall clock needed. */
+static void slow_frames(void) {
+    static struct drag_trace trace={.extended=1};
+    struct desktop_input_timing timing={0};
+    uint64_t end=1000000;
+    for(unsigned i=0;i<1200;i++) {
+        uint64_t poll=end+100, draw=poll+100;
+        uint64_t upload=draw+4000+(i==300?16667:0), submit=upload+1500;
+        end+=16667+(i==300 || i==900?16667:0);
+        desktop_timing_drag(&timing,end);
+        desktop_trace_drag(&trace,1,1,poll,draw,upload,submit,end,0,0);
+    }
+    assert(timing.drag_gaps==1199 && timing.drag_late==2 && timing.drag_max==33334);
+    assert(trace.ranges==1 && trace.stalls==2 && trace.range[0].moves==1200);
+    const struct drag_stall *draw=&trace.stall[0],*submit=&trace.stall[1];
+    assert(draw->seq==301 && draw->upload-draw->draw==20667 && draw->end-draw->submit==10967);
+    assert(submit->seq==901 && submit->upload-submit->draw==4000 && submit->end-submit->submit==27634);
+}
 int main(void) {
+    slow_frames();
     struct drag_poll_gap gap={0};
     drag_poll_loop(&gap,0,0);drag_poll_loop(&gap,3,1);
     drag_poll_wait(&gap,1,300,900);drag_poll_wait(&gap,0,910,1020);
