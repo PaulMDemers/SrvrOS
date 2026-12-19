@@ -1,0 +1,57 @@
+# MacBookAir7,2 sleep and wake audit
+
+The reference 2017 Air runs firmware 489.0.0.0.0. The connected idle
+test in [Home](machines/macbookair7-2-current.md#sleep-and-wake-on-air72)
+preserves the running kernel. Firmware suspend needs a separate wake path.
+
+## Firmware evidence
+
+The December 19 capture contains FACP, FACS, DSDT, ECDT, eight static
+SSDTs and three dynamically loaded processor tables. All ten immutable
+DSDT, FACP and static SSDT hashes agree with the Ubuntu lid observation.
+Use `iasl -e SSDT[1-8] -d DSDT` on a private copy. Disassemble dynamic
+processor tables separately to avoid duplicate namespace definitions.
+The local capture stays outside the repository.
+
+| Observed on this Air | Consequence |
+| --- | --- |
+| SSDT3 Apple SsdtS3 declares types 5 and 5 | The sleep types match the Pro. The control ports differ. |
+| FACP legacy and extended FACS pointers both 0x8ad06000 | Resolve both again at boot. Require alignment, ACPI NVS, a mapped 64-byte FACS, clear wake vectors and a free global lock. |
+| PM1 events 0x1800, control 0x1804, SCI 9 | The native Pro assembly reads different wake ports. It cannot serve this Air unchanged. |
+| GPE0 at 0x1880, 16 status and 16 enable bytes | LID0._PRW returns GPE 0x70 in both OS branches. Its status and enable bits are bit 0 of 0x188e and 0x189e. |
+| EC query GPE 0x4e | EC query delivery uses bit 6 of 0x1899. _Q20 and _LID read ELSW. _PSW writes EWLO when ECOK is set. |
+
+The DSDT selects the Darwin path through OSYS 0x2710. _TTS records
+SLTP. _PTS touches P80D, P8XH, GN28, GN46 and ECSS. For S3 the
+non-Darwin branch also writes EWDK, polls camera DPST and calls CMPE.
+_WAK clears ECSS, reads lid and AC state, applies OS-specific GPIO and
+camera actions, then calls PNOT and DSPI. One CMPE link-state loop
+waits on PSTA with no local retry limit. The inventory never dispatches
+these methods. Preserve timeouts and cancellation when rehearsing them
+with modeled devices. See the ACPI specification for the
+[sleep sequence](https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html)
+and [firmware control structure](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html).
+
+## Awake inventory
+
+Run `make test-laptop-resources test-air72-power-report air72-home-wifi`.
+With the captured files named DSDT.dat, ECDT.dat and FACP.dat run
+`build/tests/laptop-resources-host DIRECTORY air72-s3`. This checks
+the local capture and altered firmware fields. The separate
+`tools/s3_fixture_smoke.py` exercises actual S3 in a disposable Q35 VM.
+
+Stage with `tools/hardware_boot.py stage --air72-s3-preflight --desktop-volume "$SRVROS_USB_UUID"`.
+Check both exact-stage EFI paths with `tools/test_intel_gt_early_q35.py --release RELEASE`.
+Both Q35 boots must refuse the board, save the refusal and unmount.
+Use the [one-shot procedure](ubuntu-device-agent-setup.md#7-test-return-and-collect).
+Keep the lid open, AC and USB attached. No input is required in SrvrOS.
+Read the resulting log with `tools/air72_power.py --s3-inventory EXIT_LOG`
+using Python 3. A context value of zero is a recorded blocker. A one
+indicates only that the sampled CPU, root, FACS and low memory checks passed.
+The firmware vector and low page remain untouched.
+
+Before any real S3 request, verify reversible wake-page placement and
+identity mapping, bounded ACPI/EC ownership and lid arming, interrupt
+restoration, a clean USB workspace boundary and device quiescence and
+resume for xHCI, HDA, Broadwell and BCM4360. Keep this independent of the
+Pro8,1 firmware implementation and of the ordinary connected idle path.

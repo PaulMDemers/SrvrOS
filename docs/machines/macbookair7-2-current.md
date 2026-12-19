@@ -37,7 +37,18 @@ were left unchanged.
 The operator confirmed that the lights, trackpad and sound worked on
 both returns. That first image used a 30-second recovery limit.
 
-**Sustained connected idle in ordinary Wi-Fi Home awaits hardware.**
+**Sustained connected idle verified in ordinary Wi-Fi Home.**
+On release `2521eee6347b15fd` from `fb5aa74f0` the same Home process
+resumed after 8.150 seconds on AC and 64.698 seconds on battery.
+Both lid opens restored the panel and keyboard level 96 without Escape.
+Wi-Fi remained connected at both wake checks. The desktop saw both
+power changes. The battery worker accepted 96 of 97 samples and reported
+no fault. The operator confirmed normal operation. A test tone completed,
+898 frames were presented, and the workspace, radio, audio and graphics
+shut down cleanly. Ubuntu returned with its original radio driver.
+The [battery reading](../power-telemetry.md#air72-connected-idle-with-the-lid-closed)
+remains near awake power. Do not rely on this for closed-bag use.
+
 The same lid policy runs with or without the optional
 `--air-bcm4360-desktop-sleep` checklist in RAM. The shared SMC service checks the key's
 type and samples between battery transactions. A stable open arms one
@@ -56,6 +67,16 @@ The trial leaves the GPU, radio and USB powered. It neither enters
 firmware S3 nor measures deep sleep residency. Keep the Air on a desk.
 Default staging omits the guide. See the
 [testing guide](../testing.md) for checks and return evidence.
+
+### Firmware suspend inventory
+
+The observed Air tables differ from the Pro8,1 resource profile. This
+branch adds an opt-in, awake inventory with `--air72-s3-preflight`.
+It reuses the exact Wi-Fi Home image and exits before STA attachment,
+SMC startup or desktop launch. No native S3 transition is authorized
+by a successful inventory. See the [Air sleep audit](../air72-sleep.md).
+The test prints progress and returns automatically after saving the
+USB log. Preserve the existing Pro and Q35 gates.
 
 ## Unified Home on Air7,2
 

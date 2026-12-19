@@ -4,6 +4,7 @@
 #include <srvros/arch.h>
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
+#include <srvros/laptop_probe.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/pro81_sleep_aml.h>
@@ -385,6 +386,74 @@ static bool s3_cpu_has_pat(void) {
     uint32_t eax = 1, ebx, ecx, edx;
     __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
     return (edx & ((1u << 16) | (1u << 5))) == ((1u << 16) | (1u << 5));
+}
+
+/* This inventory never installs a wake vector, allocates a frame, executes
+ * AML, switches ACPI mode or changes an event mask. It runs before Home. */
+static const struct acpi_table_info *air72_single_table(uint32_t signature) {
+    const struct acpi_table_info *found = NULL;
+    for (uint64_t i = 0; i < acpi_table_count(); ++i) {
+        const struct acpi_table_info *t = acpi_table_at(i);
+        if (load_le((const uint8_t *)t->signature, 4) != signature) continue;
+        if (found) return NULL;
+        found = t;
+    }
+    return found;
+}
+
+void s3_air72_preflight(const struct limine_memmap_response *map) {
+    if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
+        console_write("air72-s3: refused=board sleep=0\n");
+        return;
+    }
+    const struct pci_device *gpu = NULL;
+    for (uint64_t i = 0; i < pci_device_count(); ++i) {
+        const struct pci_device *dev = pci_device_at(i);
+        if (!dev->bus && dev->device == 2 && !dev->function && dev->vendor_id == 0x8086)
+            gpu = dev;
+    }
+    const struct acpi_table_info *d = air72_single_table(0x54445344); /* DSDT */
+    const struct acpi_table_info *e = air72_single_table(0x54444345); /* ECDT */
+    const struct acpi_table_info *f = air72_single_table(0x50434146); /* FACP */
+    uint64_t facs = 0;
+    if (gpu && d && e && f && apple_s3_table() && hhdm_matches(f->physical_address)) {
+        const uint8_t *fa = pmm_phys_to_virt(f->physical_address);
+        if (f->length == 244 && load_le(fa + 40, 4) == d->physical_address)
+            facs = laptop_air72_sleep_resources(gpu->device_id, 0x9cc3, pci_read_config32(gpu, 0x2c),
+                pmm_phys_to_virt(d->physical_address), d->length,
+                pmm_phys_to_virt(e->physical_address), e->length, fa, f->length);
+    }
+    if (!facs) {
+        console_printf("air72-s3: refused=tables gpu=%u dsdt=%u ecdt=%u fadt=%u s3=%u sleep=0\n",
+            (uint64_t)!!gpu, (uint64_t)!!d, (uint64_t)!!e, (uint64_t)!!f, (uint64_t)apple_s3_table());
+        return;
+    }
+    bool nvs = contains_nvs(map, facs), mapped = nvs && hhdm_matches(facs);
+    const uint8_t *data = mapped ? pmm_phys_to_virt(facs) : NULL;
+    bool layout = data && load_le(data, 4) == 0x53434146 && load_le(data + 4, 4) == 64 && data[32] == 1;
+    bool clear = layout && !load_le(data + 12, 4) && !(load_le(data + 16, 4) & 3) &&
+        !load_le(data + 24, 8) && !load_le(data + 36, 4);
+    uint64_t root = vmm_kernel_address_space(), cr4, low = 0, alias;
+    __asm__ volatile ("mov %%cr4,%0" : "=r"(cr4));
+    for (uint64_t page = PMM_FRAME_SIZE; page < 0xa0000; page += PMM_FRAME_SIZE) {
+        if (pmm_frame_has_tag(page, PMM_FRAME_FREE) && hhdm_matches(page) && !vmm_virt_to_phys(page, &alias)) {
+            low = page;
+            break;
+        }
+    }
+    bool cpu = s3_cpu_has_pat() && !(cr4 & ((1u << 12) | (1u << 17)));
+    bool sole = s3_root_admitted(root, false);
+    /* LID0._PRW returns GPE 0x70 under both OS branches. GPE0 has
+     * 16 status and 16 enable bytes. EC query delivery uses 0x4e. */
+    uint16_t pm1 = inw(0x1804);
+    uint8_t lid_status = inb(0x188e), lid_enable = inb(0x189e), ec_enable = inb(0x1899);
+    console_printf("air72-s3-memory: facs=%x nvs=%u mapped=%u layout=%u clear=%u low=%x root=%x sole=%u cpu=%u\n",
+        facs, (uint64_t)nvs, (uint64_t)mapped, (uint64_t)layout, (uint64_t)clear, low, root,
+        (uint64_t)sole, (uint64_t)cpu);
+    console_printf("air72-s3-events: pm1=%x lid_status=%u lid_enable=%u ec_enable=%u\n",
+        (uint64_t)pm1, (uint64_t)(lid_status & 1), (uint64_t)(lid_enable & 1), (uint64_t)((ec_enable >> 6) & 1));
+    console_printf("air72-s3: inventory=1 context=%u sleep=0\n",
+        (uint64_t)(clear && low && cpu && sole && root && root <= UINT32_MAX));
 }
 
 static uint64_t s3_read_pat(void) {
