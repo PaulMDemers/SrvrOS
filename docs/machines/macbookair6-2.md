@@ -1733,3 +1733,13 @@ or journal replay were reported. Ubuntu EFI, installed release and
 recovery verified with GRUB one-shot cleared. Only the new receipt
 and workspace metadata changed on USB. No offline USB filesystem check
 ran on return. Evidence is archived under the release's `browse-return`.
+
+### Completion baseline and busy-state scope
+
+From `1e1cc7163` against main `6c8d5ff62`, retain the link state and
+sticky diagnostics around the last Air6,2 live partition read. Compare
+the completion delta against a narrowly validated pre-command state
+and measure busy transitions during the existing shutdown wait. Scope
+is the AHCI reader, report verifier and tests. Preserve read-only
+admission, queue and DMA checks, the shared readiness bounds, the
+independent retired-port checks and the matched desktop pins.
