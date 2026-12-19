@@ -6868,3 +6868,29 @@ vendor response zero, balanced GET and acknowledgement counts,
 verified PCI restoration and five retired display audio mappings.
 Compare passes and review any drift or missing capabilities before
 planning a separate link reset. Native evidence is pending.
+
+### Air7,1 HDMI widget capture refusal
+
+Release a9394f79cb3c243d at aa8b554c3, session-00066303198cce37-00.
+The two logs agree. GET 0xf81 returned zero before and after
+the survey. Codec ID 0x80862808, revision 0x100000, root range
+0x10001 and AFG type 1 matched. AFG node 1 GET_PARAMETER 4
+returned 0x00020002, advertising only nodes 2 and 3. The v21
+minimum of four nodes stopped the first pass here. No widget
+power states, pin settings or event configuration were obtained.
+Do not infer the type of node 3 from Ubuntu's expanded layout.
+
+Seven GETs and seven immediate acknowledgements, maximum 10 us.
+PCI command 6/2/6, five mappings retired, valid closing reply,
+STATESTS 1 and WAKEEN 0 preserved. Firmware request restored.
+No SET, link reset or power removal. The refusal after marker 4
+skipped the planned C sequence. All 32 raw idle rows passed,
+package C2 99.4216%, C3 zero. The combined collector requires
+step 90 PASS, so its CPU/GPU error reflects the later refusal.
+Retain the incomplete result. Both archives replayed it. Exit
+verified, 359 prior files intact, USB clean, ticket
+cleared, Ubuntu default and recovery verified.
+
+Next qualify the exact two-node range with capability reads
+for nodes 2 and 3 before dispatching type-specific queries.
+Keep the vendor value zero and leave hidden outputs disabled.
