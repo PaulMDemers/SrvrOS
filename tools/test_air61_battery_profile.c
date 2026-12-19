@@ -2,7 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef SRVROS_BATTERY_AIR71
 #define SRVROS_BATTERY_AIR61
+#endif
 #include "../ports/srvros/uacpi/runtime/battery_native_platform.c"
 static struct acpi_table_info captured[8];
 static uint8_t *blobs[8];
@@ -34,8 +36,15 @@ int main(int argc,char **argv){
  }
  for(unsigned bits=0;bits<=128;bits++)if(bits!=32)
   assert(!battery_platform_memory((void *)(HPTC_VA+0x404),bits,false,&value));
+#ifdef SRVROS_BATTERY_AIR71
+ assert(battery_platform_io_map(0x800,0x400));
+ assert(!battery_platform_io_map(0x800,0x401));
+ assert(!battery_platform_io_map(0x801,0x400));
+ assert(!strcmp(NATIVE_NAME,"Air7,1"));
+#else
  assert(!battery_platform_io_map(0x800,0x400));uint32_t v=8;
  assert(!battery_platform_io(0xb90,8,true,&v));assert(!battery_platform_io(0xa74,8,false,&v));
+#endif
  bool air62 = argc==3 && !strcmp(argv[2],"air62");
  assert(argc==1 || argc==2 || air62);
  if(argc==2 || air62){
@@ -56,5 +65,5 @@ int main(int argc,char **argv){
   uint64_t original=captured[7].physical_address;captured[7]=captured[6];assert(!aml_tables_match());captured[7].physical_address=original;
   for(unsigned i=0;i<8;i++)free(blobs[i]);
  }
- puts("air61-battery-profile: PASS SSDT refusal, exact RCRB/HPTC bounds and no GPIO admission; optional actual capture fingerprint checks");
+ puts(NATIVE_NAME " battery profile: PASS SSDT refusal, RCRB/HPTC bounds and GPIO map policy");
 }

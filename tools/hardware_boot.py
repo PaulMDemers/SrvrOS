@@ -29,10 +29,49 @@ AIR_HANDOFF = "loader/AIRBOOT.EFI"
 AIR_RING_CHECK = "ram-usb-v1-intel-gt-bootstrap-ring-check-"
 AIR_ENTRY_CHECK = "ram-usb-v1-intel-gt-bootstrap-entry-check-"
 AIR_WAKE_CHECK = "ram-usb-v1-intel-gt-bootstrap-wake-check-"
+AIR_VCS1 = AIR_WAKE_CHECK + "vcs1-"
+AIR_VCS1_PCH = AIR_VCS1 + "pch-"
+AIR_VCS1_C7S = AIR_VCS1 + "c7s-"
+AIR_VCS1_DEPTH = AIR_VCS1 + "depth-"
+AIR_VCS1_RTC = AIR_VCS1 + "rtc-"
+AIR_RC6_IDLE = AIR_WAKE_CHECK + "rc6-idle-"
+AIR_VCS1_C3 = AIR_VCS1 + "c3-"
 AIR_OBSERVER = "ram-usb-v1-intel-gt-bootstrap-handoff-"
 AIR_PROGRESS = "ram-usb-v1-intel-gt-bootstrap-progress-"
 AIR_PRESENT = "ram-usb-v1-intel-gt-bootstrap-present-"
 AIR_HOME = "ram-usb-air72-"
+AIR_BCM4360 = AIR_HOME + "bcm4360-attach-"
+AIR_BCM4360_HOME = AIR_HOME + "bcm4360-home-"
+AIR_BCM4360_PROOF = AIR_HOME + "bcm4360-wpa-proof-"
+AIR_BCM4360_ASSOC = AIR_HOME + "bcm4360-associate-"
+AIR_BCM4360_PROBE = AIR_HOME + "bcm4360-probe-once-"
+AIR_BCM4360_HOLD = AIR_HOME + "bcm4360-tx-hold-"
+AIR_BCM4360_RECEIVE = AIR_HOME + "bcm4360-receive-"
+AIR_BCM4360_PREPARE = AIR_HOME + "bcm4360-prepare-"
+AIR_BCM4360_DISCHARGE = AIR_HOME + "bcm4360-discharge-"
+AIR_BCM4360_RC6 = AIR_HOME + "bcm4360-rc6-"
+AIR_BCM4360_IDLE = AIR_HOME + "bcm4360-idle-"
+AIR_BCM4360_PARK = AIR_HOME + "bcm4360-park-"
+AIR_BCM4360_POWER = AIR_HOME + "bcm4360-power-"
+AIR_BCM4360_DESKTOP = AIR_HOME + "bcm4360-desktop-"
+AIR_BCM4360_CHECK = AIR_HOME + "bcm4360-check-"
+AIR_BCM4360_MODES = {
+    "discharge": (AIR_BCM4360_DISCHARGE, "Measure battery and package power with saved Wi-Fi on the reference Air7,2"),
+    "rc6": (AIR_BCM4360_RC6, "Measure GPU RC6 alongside boot core idle in connected Home on the reference Air7,2"),
+    "idle": (AIR_BCM4360_IDLE, "Compare boot core HLT and C3 in connected Home on the reference Air7,2"),
+    "park": (AIR_BCM4360_PARK, "Compare secondary core C1 and C3 in connected Home on the reference Air7,2"),
+    "power": (AIR_BCM4360_POWER, "Compare connected Home idle intervals using a saved network"),
+    "desktop": (AIR_BCM4360_DESKTOP, "Start ordinary Air Home with Wi-Fi configured from Settings"),
+    "check": (AIR_BCM4360_CHECK, "Check Air Home discovery, selection, traffic and reconnect"),
+    "attach": (AIR_BCM4360, "Attach and detach without DMA or credentials"),
+    "prepare": (AIR_BCM4360_PREPARE, "Initialize the radio and check rings with bus mastering disabled"),
+    "receive": (AIR_BCM4360_RECEIVE, "Check a single receive DMA batch"),
+    "tx-hold": (AIR_BCM4360_HOLD, "Begin a Home join with the transmit producer held"),
+    "probe-once": (AIR_BCM4360_PROBE, "Check a single directed Home probe and response"),
+    "associate": (AIR_BCM4360_ASSOC, "Associate with the configured peer and disconnect"),
+    "wpa-proof": (AIR_BCM4360_PROOF, "Run automated Home WPA2, DHCP, traffic and reconnect checks"),
+    "home": (AIR_BCM4360_HOME, "Open interactive Air Home with the private BCM4360 provider"),
+}
 AIR71_HOME = "ram-usb-air71-"
 AIR_HOME_PREFIXES = (AIR_HOME, AIR71_HOME)
 AIR_EDIMAX = AIR_HOME + "edimax-"
@@ -376,13 +415,44 @@ If the pointer fails, press Control+Alt+Escape to finish.
 If the display or both inputs fail, allow 90 seconds for automatic exit.
 Leave the flash drive attached until Ubuntu returns.
 """
-EHCI_LID_REGULAR_CHECKLIST = b"""MacBook regular desktop lid sleep
+EHCI_LID_REGULAR_V1_CHECKLIST = b"""MacBook regular desktop lid sleep
 
 Keep the charger and USB attached. Leave this Text window open.
 Close the lid for 25 seconds, reopen it, and check that Text returns.
 When the desktop says Awake, repeat the close and reopen once more.
 
 After the second wake, move the pointer horizontally and vertically.
+Press Control+F, type Ehci-42, then press Escape to close Find.
+Click maximize, lift, then click again to restore this Text window.
+Click SrvrOS at the top left and choose Return to console.
+
+If the pointer fails, press Control+Alt+Escape to finish.
+Allow 90 seconds for automatic exit after the second wake.
+Leave the flash drive attached until Ubuntu returns.
+"""
+EHCI_LID_REGULAR_V2_CHECKLIST = b"""MacBook regular desktop lid sleep
+
+Keep AC, Ethernet and USB attached. Leave the SD slot empty.
+Leave Text open. Wait 8 seconds, close the lid for 25s, then reopen.
+When Awake appears, move Text. Wait 8 seconds and repeat once.
+
+After the second wake, move the pointer horizontally and vertically.
+Press Control+F, type Ehci-42, then press Escape to close Find.
+Click maximize, lift, then click again to restore this Text window.
+Click SrvrOS at the top left and choose Return to console.
+
+If the pointer fails, press Control+Alt+Escape to finish.
+Allow 90 seconds for automatic exit after the second wake.
+Leave the flash drive attached until Ubuntu returns.
+"""
+EHCI_LID_REGULAR_CHECKLIST = b"""MacBook desktop sleep and speaker check
+
+Keep AC, Ethernet and USB attached. Leave the SD slot empty.
+Leave Text open. Wait 8 seconds, close the lid for 25s, then reopen.
+Listen for speaker cues at 25% after each wake. Wait 8 seconds.
+At Awake 1 of 2, move Text and repeat the 25-second close once.
+
+At Awake 2 of 2, move the pointer left, right, up and down.
 Press Control+F, type Ehci-42, then press Escape to close Find.
 Click maximize, lift, then click again to restore this Text window.
 Click SrvrOS at the top left and choose Return to console.
@@ -512,7 +582,8 @@ AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|ring-check|entry-check|wake-check|handoff|progress(?:-desktop(?:-input(?:-paced)?)?)?|present|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+AIR72_PEER = "ram-usb-v1-ap-owner-air72-laptop-probe-0ef50236-auto-return"
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|ring-check|entry-check|wake-check(?:-rc6-idle|-vcs1(?:-c3|-rtc|-depth|-pch|-c7s)?)?|handoff|progress(?:-desktop(?:-input(?:-paced)?)?)?|present|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|16-hsw-stationary|16-hsw-stationary-three|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|1-air71-battery|1-air71-smbus|1-air71-ac|1-air71-monitor|1-air71-home-ac|1-air71-power|1-ap-timer|1-ap-single|1-ap-cycles|1-ap-allidle|1-ap-owner|1-ap-owner-air72|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-telemetry|1-pro121-power|1-pro121-brightness|1-pro121-audio|1-pro121-wifi-inventory|1-pro121-wifi-layout|1-pro121-wifi-halted|1-pro121-wifi-start|1-pro121-wifi-copy|1-pro121-wifi-rings|1-pro121-wifi-control|1-pro121-wifi-isolation|1-pro121-wifi-requesters|1-pro121-wifi-engines|1-pro121-display|1-pro121-ggtt|1-pro121-fences|1-pro121-events|1-pro121-keys|1-pro121-illumination|1-pro121-auto|1-pro121-wake|1-pro121-private|1-retina|1-retina-shot|1-sound|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50|150|151|152|153|154|155|156)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
@@ -535,7 +606,7 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-AIR61_HOME_RE = re.compile(r"ram-usb-v1-air61-home-([0-9a-f]{8})")
+AIR61_HOME_RE = re.compile(r"ram-usb-v[12345]-air61-home-([0-9a-f]{8})")
 
 
 def air61_desktop_host():
@@ -545,6 +616,10 @@ def air61_desktop_host():
                 (dmi / "board_name").read_text().strip() == "Mac-35C1E88140C3E6CF")
     except OSError:
         return False
+
+
+def bcm4360_option(mode):
+    return "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
 
 
 def air_desktop_host():
@@ -561,16 +636,31 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                            legacy_wifi_calibration=legacy_wifi_calibration)
         return base.replace("srvros.pro121-wake=cooperative-efi",
                             "srvros.pro121-wake=cooperative-efi srvros.pro121-cycle=auto")
+    if re.fullmatch(r"ram-usb-v16-hsw-stationary-three-laptop-probe-[0-9a-f]{8}-auto-return", version):
+        base = limine_config(release, version.replace("stationary-three-", "stationary-"))
+        return base.replace("srvros.hsw-wake=stationary-cycle", "srvros.hsw-wake=stationary-three")
+    if re.fullmatch(r"ram-usb-v16-hsw-stationary-laptop-probe-[0-9a-f]{8}-auto-return", version):
+        base = limine_config(release, version.replace("hsw-stationary-", "hsw-"))
+        return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=stationary-cycle")
     if version.startswith("ram-usb-v1-pro121-events-"):
         base=limine_config(release,version.replace("pro121-events-","pro121-keys-",1),
                            legacy_wifi_calibration=legacy_wifi_calibration)
         return base.replace("srvros.smc=pro121-keys","srvros.smc=pro121-keys srvros.pro121-wait=events")
 
+    if version.startswith(("ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-")) and AIR61_HOME_RE.fullmatch(version):
+        base = limine_config(release, "ram-usb-v2-air61-home-" + version[-8:])
+        if version.startswith("ram-usb-v5-"):
+            return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-adaptive")
+        if version.startswith("ram-usb-v4-"):
+            return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-adaptive-trial")
+        return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-idle-trial")
     if air61 := AIR61_HOME_RE.fullmatch(version):
         # Share v21's admission and orderly one-shot return, without its timed client.
         base = limine_config(release, f"ram-usb-v21-hsw-laptop-probe-{air61[1]}-auto-return")
-        return base.replace(" srvros.hsw-client=drag", "").replace(
-            "srvros.hsw-session=home", "srvros.desktop=session")
+        session = "srvros.desktop=session"
+        if version.startswith("ram-usb-v2-air61-home-"):
+            session += " srvros.air61-services=home"
+        return base.replace(" srvros.hsw-client=drag", "").replace("srvros.hsw-session=home", session)
     if version.startswith("ram-usb-wifi-fw-v156-"):
         base=limine_config(release,version.replace("v156-","v152-",1),
                            legacy_wifi_calibration=legacy_wifi_calibration)
@@ -812,6 +902,14 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         return config.replace("srvros.wifi-scan-batch=1","srvros.wifi-scan-batch=1 srvros.wifi-desktop-trial=1")
     if legacy_wifi_calibration and not version.startswith(("ram-usb-v43-","ram-usb-v44-")):
         raise ValueError("Legacy calibration applies only to collided v43/v44")
+    for mode, (prefix, _) in AIR_BCM4360_MODES.items():
+        if version.startswith(prefix):
+            if not re.fullmatch(r"v22-desktop-[0-9a-f]{8}", version[len(prefix):]):
+                raise ValueError("Invalid Air BCM4360 profile")
+            if mode in ("park", "idle", "rc6", "discharge") and version[len(prefix):] != "v22-desktop-0ef50236":
+                raise ValueError("Power measurement requires the reference Air7,2 workspace")
+            config = limine_config(release, version.replace(prefix, AIR_HOME, 1))
+            return config.replace("srvros.usb-network=ecm", "srvros.bcm4360=" + mode)
     if version.startswith(AIR_EDIMAX):
         auto = version.startswith(AIR_EDIMAX_AUTO)
         replug = version.startswith(AIR_EDIMAX_REPLUG)
@@ -866,6 +964,42 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     if version.startswith(AIR_ENTRY_CHECK):
         parent = version.replace(AIR_ENTRY_CHECK, AIR_SCANOUT, 1)
         return limine_config(release, parent).replace("gt-bootstrap-scanout-v1", "gt-bootstrap-entry-check-v1")
+    if version.startswith("ram-usb-v1-ap-allidle-"):
+        if version != "ram-usb-v1-ap-allidle-laptop-probe-6ada85bb-auto-return":
+            raise ValueError("Unexpected allidle wake recipe")
+        return limine_config(release, version.replace("ap-allidle-", "ap-timer-")).replace(
+            "srvros.ap-timer=poll-v1", "srvros.ap-timer=allidle-v1")
+    if version.startswith("ram-usb-v1-ap-cycles-"):
+        if version != "ram-usb-v1-ap-cycles-laptop-probe-6ada85bb-auto-return":
+            raise ValueError("Unexpected cycles wake recipe")
+        return limine_config(release, version.replace("ap-cycles-", "ap-timer-")).replace(
+            "srvros.ap-timer=poll-v1", "srvros.ap-timer=cycles-v1")
+    if version.startswith("ram-usb-v1-ap-single-"):
+        if version != "ram-usb-v1-ap-single-laptop-probe-6ada85bb-auto-return":
+            raise ValueError("Unexpected single wake recipe")
+        return limine_config(release, version.replace("ap-single-", "ap-timer-")).replace(
+            "srvros.ap-timer=poll-v1", "srvros.ap-timer=single-v1")
+    if version.startswith(AIR_VCS1_PCH):
+        parent = version.replace(AIR_VCS1_PCH, AIR_WAKE_CHECK, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-vcs1-pch-v1")
+    if version.startswith(AIR_VCS1_C7S):
+        parent = version.replace(AIR_VCS1_C7S, AIR_WAKE_CHECK, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-vcs1-c7s-v1")
+    if version.startswith(AIR_VCS1_DEPTH):
+        parent = version.replace(AIR_VCS1_DEPTH, AIR_WAKE_CHECK, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-vcs1-depth-v1")
+    if version.startswith(AIR_VCS1_RTC):
+        parent = version.replace(AIR_VCS1_RTC, AIR_WAKE_CHECK, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-vcs1-rtc-v1")
+    if version.startswith(AIR_RC6_IDLE):
+        parent = version.replace(AIR_RC6_IDLE, AIR_WAKE_CHECK, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-rc6-idle-v1")
+    if version.startswith(AIR_VCS1_C3):
+        parent = version.replace(AIR_VCS1_C3, AIR_VCS1, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-vcs1-v1", "gt-bootstrap-wake-check-vcs1-c3-v1")
+    if version.startswith(AIR_VCS1):
+        parent = version.replace(AIR_VCS1, AIR_WAKE_CHECK, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-vcs1-v1")
     if version.startswith(AIR_WAKE_CHECK):
         parent = version.replace(AIR_WAKE_CHECK, AIR_SCANOUT, 1)
         return limine_config(release, parent).replace("gt-bootstrap-scanout-v1", "gt-bootstrap-wake-check-v1")
@@ -971,6 +1105,18 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         base="74" if version.startswith("ram-usb-v1-capture-write-air61-") else "80"
         return limine_config(release,f"ram-usb-v{base}-desktop-{desktop[1]}").replace(
             "srvros.desktop-audio-io=on","srvros.desktop-audio-io=on srvros.capture-write-timing=on")
+    if probe and version.startswith(("ram-usb-v1-air71-battery-", "ram-usb-v1-air71-smbus-", "ram-usb-v1-air71-ac-", "ram-usb-v1-air71-monitor-", "ram-usb-v1-air71-home-ac-")):
+        if not probe[2]:
+            raise ValueError("Air7,1 battery capture requires automatic return")
+        if version.startswith("ram-usb-v1-air71-home-ac-"):
+            return limine_config(release,version.replace("v1-air71-home-ac-", "v68-",1))
+        if version.startswith("ram-usb-v1-air71-monitor-"):
+            return limine_config(release,version.replace("v1-air71-monitor-", "v67-",1))
+        if version.startswith("ram-usb-v1-air71-ac-"):
+            return limine_config(release,version.replace("v1-air71-ac-", "v63-",1))
+        if version.startswith("ram-usb-v1-air71-smbus-"):
+            return limine_config(release,version.replace("v1-air71-smbus-", "v46-",1))
+        return limine_config(release,version.replace("v1-air71-battery-", "v31-",1))
     if probe and version.startswith(EDP_CONFIGS):
         prefix = next(prefix for prefix in EDP_CONFIGS if version.startswith(prefix))
         base = version.replace(prefix, "ram-usb-v1-intel-backing-", 1)
@@ -1274,9 +1420,18 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         if version.startswith(("ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")): cmdline = cmdline.replace("hsw-bind=rehearse-one","hsw-bind=two-private") + " srvros.hsw-flip=desktop-and-return srvros.hsw-client=drag srvros.trackpad=gestures"
         if version.startswith(("ram-usb-v20-hsw-","ram-usb-v21-hsw-")): cmdline += " srvros.hsw-services=system"
         if version.startswith("ram-usb-v21-hsw-"): cmdline += " srvros.hsw-session=home"
-        if version.startswith("ram-usb-v1-ap-owner-"):
+        if version.startswith(("ram-usb-v1-ap-owner-", "ram-usb-v1-ap-timer-")):
             cmdline=(f"srvros.storage=ram srvros.workspace-volume={probe[1]} "
                      f"srvros.desktop-release={release} srvros.capture=ap-ownership")
+            if version.startswith("ram-usb-v1-ap-owner-air72-"):
+                if version != AIR72_PEER:
+                    raise ValueError("Unexpected Air7,2 secondary core profile")
+                cmdline += " srvros.ap-peer=air72-c3-v1"
+            if version.startswith("ram-usb-v1-ap-timer-"):
+                if version != "ram-usb-v1-ap-timer-laptop-probe-6ada85bb-auto-return":
+                    raise ValueError("Unexpected Air7,1 timer recipe")
+                cmdline += " srvros.ap-timer=poll-v1"
+        if version.startswith("ram-usb-v1-air71-power-"): cmdline += " srvros.battery-preflight=air71"
         if version.startswith("ram-usb-v60-"): cmdline += " srvros.battery-preflight=air61"
         if version.startswith("ram-usb-v1-storage-wait-"): cmdline += " srvros.capture=storage-wait"
         if version.startswith("ram-usb-v1-posix-"):
@@ -1518,6 +1673,18 @@ def verify_files(directory, expected_release=None):
         version = manifest["config_version"]
         census = next((n for n, prefix in enumerate((AIR_WAKE_CHECK, AIR_ENTRY_CHECK, AIR_RING_CHECK), 1)
                        if version.startswith(prefix)), None)
+        if version.startswith(AIR_VCS1_PCH):
+            census = 10
+        elif version.startswith(AIR_VCS1_C7S):
+            census = 9
+        elif version.startswith(AIR_VCS1_DEPTH):
+            census = 8
+        elif version.startswith(AIR_VCS1_RTC):
+            census = 7
+        elif version.startswith(AIR_RC6_IDLE):
+            census = 6
+        elif version.startswith(AIR_VCS1):
+            census = 5 if version.startswith(AIR_VCS1_C3) else 4
         if manifest.get("wake_census_version") != census:
             raise ValueError("Mismatched wake census profile")
     if manifest.get("config_version", "").startswith(AIR_DESKTOP):
@@ -1778,7 +1945,10 @@ def verify(directory, expected_release=None):
                 checklist = EHCI_DESKTOP_V2_CHECKLIST
             else:
                 checklist = EHCI_DESKTOP_V1_CHECKLIST
-            if checklist is not None and image.extractfile(files[-1]).read() != checklist:
+            accepted = (checklist,)
+            if lid_desktop and lid[2] == "-regular":
+                accepted += (EHCI_LID_REGULAR_V1_CHECKLIST, EHCI_LID_REGULAR_V2_CHECKLIST)
+            if checklist is not None and image.extractfile(files[-1]).read() not in accepted:
                 raise ValueError("Missing EHCI desktop checklist")
     if AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"
@@ -1835,9 +2005,15 @@ def verify(directory, expected_release=None):
     return manifest
 
 
-def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=None, repeat=1, trackpad_run=None, pointer=False, gestures=False, desktop_io=False, desktop_volume=None, laptop_probe_volume=None, idle_capture=False, aml_capture=False, desktop_idle_capture=False, power_telemetry=False, battery_capture=False, battery_transitions=False, battery_service=False, hold_on_failure=False, battery_usb_read=False, battery_usb_write=False, battery_filesystem=False, keyboard_capture=False, cpu_load_capture=False, desktop_scale=1, desktop_brightness=False, desktop_audio=False, desktop_sensors=False, desktop_network=False, battery_desktop=False, battery_text=False, battery_load=False, battery_app_files=False, battery_controls=False, battery_query=False, battery_smbus=False, battery_smbus_files=False, battery_home=False, battery_home_session=False, wifi_capture=False, wifi_calibration=False, wifi_firmware_package=None, wifi_mac_startup=False, wifi_mcu_probe=False, wifi_radio_reset=False, wifi_write_probe=False, wifi_pair_probe=False, wifi_timing_probe=False, wifi_mac_basics=False, wifi_mac_format=False, wifi_bbp_ready=False, wifi_bbp_core=False, wifi_bbp_front=False, wifi_bbp_agc=False, wifi_bbp_batch=False, wifi_compact=False, wifi_agc_more=False, wifi_agc_next=False, wifi_agc_tail=False, wifi_rxc_start=False, wifi_rxc_tail=False, wifi_txbe_start=False, wifi_txbe_next=False, wifi_txbe_observe=False, wifi_txbe_first=False, wifi_txbe_second=False, wifi_txbe_access=False, wifi_txbe_direct=False, wifi_clock=False, wifi_clock_direct=False, wifi_clock_pair=False, wifi_bbp_table=False, wifi_mac_snapshot=False, wifi_mac_raw=False, wifi_mac_route=False, wifi_mac_policy=False, wifi_mac_policy_observe=False, wifi_mac_policy_validate=False, wifi_mac_protect=False, wifi_mac_contention=False, wifi_mac_txsw=False, wifi_mac_beacon=False, wifi_mac_vht=False, wifi_mac_buffer=False, wifi_mac_fce_observe=False, wifi_mac_fce_validate=False, wifi_mac_ampdu=False, wifi_bbp_after_mac=False, wifi_bbp_switch=False, wifi_dcoc=False, wifi_skey=False, wifi_wcid=False, wifi_mac_tail=False, wifi_mac_fixed=False, wifi_efuse_map=False, wifi_mac_address=False, wifi_mac_address_validate=False, wifi_mac_board=False, wifi_ant_snapshot=False, wifi_ant_init=False, wifi_rf_probe=False, wifi_rf_central=False, wifi_rf_six=False, wifi_rf_csr=False, wifi_rf_write=False, wifi_rf_state=False, wifi_rf_table=False, wifi_rf_bank5=False, wifi_rf_bank6=False, wifi_rf_vga=False, wifi_rf_g20=False, wifi_rf_trim=False, wifi_rf_cal=False, wifi_rf_wait=False, wifi_path=False, wifi_channel_state=False, wifi_channel_observe=False, wifi_vco_ready=False, wifi_usb_cycle=False, wifi_bw_observe=False, wifi_bbp20=False, wifi_channel_probe=False, wifi_band2g=False, wifi_synth1=False, wifi_post=False, wifi_gain=False, wifi_channel_bbp=False, wifi_post_vco=False, wifi_agc_state=False, wifi_rx_lifecycle=False, wifi_mac_cycle=False, wifi_cal_probe=False, wifi_poweron=False, wifi_passive=False, wifi_window=False, wifi_window_long=False, wifi_discovery=False, wifi_channel_preview=False, wifi_channel_tune=False, wifi_channel_receive=False, wifi_scan=False, wifi_scan_retry=False, wifi_scan_batch=False, wifi_desktop_trial=False, wifi_log_isolation=False, wifi_desktop_input=False, wifi_desktop_empty=False, wifi_channel_diagnosis=False, battery_home_desktop=False, battery_home_transitions=False, battery_home_work=False, tap_typing=False, desktop_basic=False, desktop_battery=False, desktop_services=False, desktop_device_checks=False, battery_preflight=False, battery_air61=False, storage_wait_capture=False, desktop_reopen_test=False, posix_capture=False, desktop_capacity_test=False, desktop_lifecycle_trial=False, desktop_audio_io_test=False, desktop_audio_io_attended=False, desktop_navigation_trial=False, desktop_power_test=False, mwait_wakeup_test=False, mwait_deep_test=False, ap_ownership_test=False, ap_coordinated_c3=False, ap_package_audit=False, ap_platform_audit=False, wifi_5ghz_prereq=False, wifi_5ghz_band=False, wifi_5ghz_channel=False, wifi_a20_inventory=False, wifi_a20_cycle=False, wifi_frontend=False, wifi_pa5_cycle=False, wifi_bbp5_cycle=False, wifi_held_channel=False, wifi_trim5_channel=False, haswell_backing_capture=False, wifi_dac5=False, wifi_vco5=False, haswell_tilectl=False, wifi_channel_vco5=False, wifi_cal5=False, wifi_discovery5=False, haswell_home=False, haswell_sustained=False, haswell_drag=False, haswell_desktop=False, haswell_motion=False, haswell_flip_once=False, haswell_rehearse=False, haswell_park_once=False, haswell_wake_once=False, haswell_opregion=False, haswell_gt=False, haswell_flush=False, haswell_copy=False, haswell_ram=False, haswell_physical=False, haswell_route=False, haswell_table=False, haswell_slots=False, haswell_linux_fences=False, haswell_firmware_capture=False, wifi_power5=False, haswell_cache_context=False, wifi_handoff5=False, haswell_alias_context=False, haswell_alias_preinit=False, wifi_peer5=False, wifi_tx5_owner=False, wifi_join5=False, wifi_eapol5=False, haswell_ecam_boot=False, haswell_window=False, wifi_wpa5=False, wifi_wpa5_pmk=None, wifi_data5=False, wifi_provider5=False, wifi_reuse5=False, wifi_nop5=False, haswell_read_qualification=False, haswell_register_sample=False, audio_listen=False, desktop_capture_write_timing=False, wifi_stream5=False, wifi_stream5_dhcp=False, wifi_stack5=False, wifi_cal5_cleanup=False, wifi_http5=False, wifi_reconnect5=False, startup_journal=None, wifi_reconnect5_journal=False, wifi_reconnect5_http=False, wifi_early5=False, wifi_early5_timing=None, wifi_cal5_prime=False, storage_only_capture=False, storage_command_trace=False, wifi_survey5=False, wifi_first_auth5=False, storage_metadata_trace=False, wifi_desktop_owner=False, wifi_desktop_reconnect=False, wifi_desktop_auto_http=False, wifi_desktop_reattach=False, wifi_desktop_replug=False, wifi_desktop_active_remove=False, desktop_retina=False, desktop_retina_screenshot=False, desktop_sound_trial=False, rtl8188cu_identity=False, rtl8188cu_firmware=None, rtl8188cu_passive=None, rtl8188cu_wpa2=None, rtl8188cu_ip=False, rtl8188cu_desktop=False, rtl8822bu_identity=False, rtl8822bu_firmware=None, rtl8822bu_board=False, rtl8822bu_phy=None, rtl8822bu_passive=False, rtl8822bu_wpa2=None, rtl8822bu_desktop=False, rtl8822bu_auto=False, rtl8822bu_replug=False, rtl8822bu_replug_check=False, air61_ssd_probe_volume=None, air61_ssd_port_state=False, air61_ssd_reset=False, air61_ssd_partition_read=False, air61_ssd_discovery=False, air61_work_proof=None, *, ehci_bcm4331_volume=None, ehci_bcm4331_firmware=False, ehci_bcm4331_profile=None, ehci_bcm4331_station=False, ehci_bcm4331_station_key=None, ehci_bcm4331_reconnect=False, ehci_ethernet_volume=None, ehci_ethernet_dhcp=False, ehci_sdxc_volume=None, ehci_sdxc_run=None, ehci_sdxc_read=False, ehci_sdxc_mount=False, ehci_sdxc_write=False, ehci_sdxc_desktop=False, ehci_sdxc_auto=False, ehci_lid_volume=None, ehci_lid_run=None, ehci_lid_s3=False, ehci_lid_sleep=False, ehci_lid_desktop=False, ehci_lid_regular=False, ehci_lid_wired=False, ehci_lid_wifi=False, pro81_wifi_desktop=False, ehci_split_trial=False, ehci_keyboard_trial=False, ehci_keyboard_monitor=False, ehci_trackpad_trial=False, ehci_trackpad_log_volume=None, ehci_desktop_volume=None, ehci_desktop_run=None, ehci_desktop_cursor=False, ehci_desktop_file=False, ehci_desktop_brightness=False, ehci_desktop_audio=False, ehci_desktop_telemetry=False, ehci_desktop_battery=False, ehci_desktop_ethernet=False, ehci_desktop_wired=None, ehci_desktop_wifi=False, ehci_desktop_wifi_loss=False, ehci_desktop_wifi_gap=False, ehci_desktop_wifi_range=False, ehci_desktop_wifi_startup=False, intel_display_capture=False, intel_edp_baseline=False, intel_edp_cycle=False, intel_edp_flr_preflight=False, intel_edp_dark_well=False, intel_edp_pci_hold=False, intel_edp_dark_pwm=False, intel_edp_dark_pps=False, intel_edp_span_handoff=False, intel_backing_capture=False, intel_lifetime_capture=False, intel_lifetime_fixture=False, intel_dma_capture=False, intel_cache_capture=False, intel_window_capture=False, intel_handoff_capture=False, intel_gt_preflight_capture=False, intel_gt_firmware_capture=False, intel_requester=False, intel_engine_prepare=False, intel_takeover_preflight=False, intel_bcs_shutdown_trial=False, intel_shutdown_trial=False, intel_bcs_reset_trial=False, intel_reset_ready_trial=False, intel_completion_audit=False, intel_reader_audit=False, intel_hda_lease_trial=False, intel_hda_owner_trial=False, intel_hda_capture=False, intel_blitter_trial=False, intel_engine_capture=False, intel_wake_trial=False, intel_held_requester=False, intel_held_reset=False, intel_memory_capture=False, intel_memory_fixture=False, intel_held_interval=False, intel_rehold=False, intel_joint=False, intel_gpu_hold=False, intel_hda_shutdown=False, intel_joint_admit=False, intel_ring_transition=False, intel_gt_bootstrap=False, intel_ring_entry=False, intel_ring_reset=False, intel_entry_requester=False, intel_nonzero_reset=False, intel_nonzero_source=False, intel_startup_source=False, intel_startup_buffers=False, intel_startup_transfer=False, intel_source_requester=False, intel_source_engines=False, intel_source_audit=False, intel_vtd_drain=False, intel_ggtt_invalidate=False, intel_command_memory=False, intel_command_ownership=False, intel_gt_seconds=False, intel_gt_memory=False, intel_gt_range=False, intel_gt_primary=False, intel_gt_aux=False, intel_gt_flush=False, intel_gt_practical=False, intel_gt_arena=False, intel_bcs_context=False, intel_stolen_capture=False, air_edimax_package=None, air_edimax_auto=False, air_edimax_replug=False, air_edimax_surprise=False,
+def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=None, repeat=1, trackpad_run=None, pointer=False, gestures=False, desktop_io=False, desktop_volume=None, air61_idle_trial=False, laptop_probe_volume=None, idle_capture=False, aml_capture=False, desktop_idle_capture=False, power_telemetry=False, battery_capture=False, battery_transitions=False, battery_service=False, hold_on_failure=False, battery_usb_read=False, battery_usb_write=False, battery_filesystem=False, keyboard_capture=False, cpu_load_capture=False, desktop_scale=1, desktop_brightness=False, desktop_audio=False, desktop_sensors=False, desktop_network=False, battery_desktop=False, battery_text=False, battery_load=False, battery_app_files=False, battery_controls=False, battery_query=False, battery_smbus=False, battery_smbus_files=False, battery_home=False, battery_home_session=False, wifi_capture=False, wifi_calibration=False, wifi_firmware_package=None, wifi_mac_startup=False, wifi_mcu_probe=False, wifi_radio_reset=False, wifi_write_probe=False, wifi_pair_probe=False, wifi_timing_probe=False, wifi_mac_basics=False, wifi_mac_format=False, wifi_bbp_ready=False, wifi_bbp_core=False, wifi_bbp_front=False, wifi_bbp_agc=False, wifi_bbp_batch=False, wifi_compact=False, wifi_agc_more=False, wifi_agc_next=False, wifi_agc_tail=False, wifi_rxc_start=False, wifi_rxc_tail=False, wifi_txbe_start=False, wifi_txbe_next=False, wifi_txbe_observe=False, wifi_txbe_first=False, wifi_txbe_second=False, wifi_txbe_access=False, wifi_txbe_direct=False, wifi_clock=False, wifi_clock_direct=False, wifi_clock_pair=False, wifi_bbp_table=False, wifi_mac_snapshot=False, wifi_mac_raw=False, wifi_mac_route=False, wifi_mac_policy=False, wifi_mac_policy_observe=False, wifi_mac_policy_validate=False, wifi_mac_protect=False, wifi_mac_contention=False, wifi_mac_txsw=False, wifi_mac_beacon=False, wifi_mac_vht=False, wifi_mac_buffer=False, wifi_mac_fce_observe=False, wifi_mac_fce_validate=False, wifi_mac_ampdu=False, wifi_bbp_after_mac=False, wifi_bbp_switch=False, wifi_dcoc=False, wifi_skey=False, wifi_wcid=False, wifi_mac_tail=False, wifi_mac_fixed=False, wifi_efuse_map=False, wifi_mac_address=False, wifi_mac_address_validate=False, wifi_mac_board=False, wifi_ant_snapshot=False, wifi_ant_init=False, wifi_rf_probe=False, wifi_rf_central=False, wifi_rf_six=False, wifi_rf_csr=False, wifi_rf_write=False, wifi_rf_state=False, wifi_rf_table=False, wifi_rf_bank5=False, wifi_rf_bank6=False, wifi_rf_vga=False, wifi_rf_g20=False, wifi_rf_trim=False, wifi_rf_cal=False, wifi_rf_wait=False, wifi_path=False, wifi_channel_state=False, wifi_channel_observe=False, wifi_vco_ready=False, wifi_usb_cycle=False, wifi_bw_observe=False, wifi_bbp20=False, wifi_channel_probe=False, wifi_band2g=False, wifi_synth1=False, wifi_post=False, wifi_gain=False, wifi_channel_bbp=False, wifi_post_vco=False, wifi_agc_state=False, wifi_rx_lifecycle=False, wifi_mac_cycle=False, wifi_cal_probe=False, wifi_poweron=False, wifi_passive=False, wifi_window=False, wifi_window_long=False, wifi_discovery=False, wifi_channel_preview=False, wifi_channel_tune=False, wifi_channel_receive=False, wifi_scan=False, wifi_scan_retry=False, wifi_scan_batch=False, wifi_desktop_trial=False, wifi_log_isolation=False, wifi_desktop_input=False, wifi_desktop_empty=False, wifi_channel_diagnosis=False, battery_home_desktop=False, battery_home_transitions=False, battery_home_work=False, tap_typing=False, desktop_basic=False, desktop_battery=False, desktop_services=False, desktop_device_checks=False, battery_preflight=False, battery_air61=False, storage_wait_capture=False, desktop_reopen_test=False, posix_capture=False, desktop_capacity_test=False, desktop_lifecycle_trial=False, desktop_audio_io_test=False, desktop_audio_io_attended=False, desktop_navigation_trial=False, desktop_power_test=False, mwait_wakeup_test=False, mwait_deep_test=False, ap_ownership_test=False, air72_peer_idle=False, ap_timer_test=False, ap_coordinated_c3=False, ap_package_audit=False, ap_platform_audit=False, wifi_5ghz_prereq=False, wifi_5ghz_band=False, wifi_5ghz_channel=False, wifi_a20_inventory=False, wifi_a20_cycle=False, wifi_frontend=False, wifi_pa5_cycle=False, wifi_bbp5_cycle=False, wifi_held_channel=False, wifi_trim5_channel=False, haswell_backing_capture=False, wifi_dac5=False, wifi_vco5=False, haswell_tilectl=False, wifi_channel_vco5=False, wifi_cal5=False, wifi_discovery5=False, haswell_home=False, haswell_sustained=False, haswell_drag=False, haswell_desktop=False, haswell_motion=False, haswell_flip_once=False, haswell_stationary=False, haswell_rehearse=False, haswell_park_once=False, haswell_wake_once=False, haswell_opregion=False, haswell_gt=False, haswell_flush=False, haswell_copy=False, haswell_ram=False, haswell_physical=False, haswell_route=False, haswell_table=False, haswell_slots=False, haswell_linux_fences=False, haswell_firmware_capture=False, wifi_power5=False, haswell_cache_context=False, wifi_handoff5=False, haswell_alias_context=False, haswell_alias_preinit=False, wifi_peer5=False, wifi_tx5_owner=False, wifi_join5=False, wifi_eapol5=False, haswell_ecam_boot=False, haswell_window=False, wifi_wpa5=False, wifi_wpa5_pmk=None, wifi_data5=False, wifi_provider5=False, wifi_reuse5=False, wifi_nop5=False, haswell_read_qualification=False, haswell_register_sample=False, audio_listen=False, desktop_capture_write_timing=False, wifi_stream5=False, wifi_stream5_dhcp=False, wifi_stack5=False, wifi_cal5_cleanup=False, wifi_http5=False, wifi_reconnect5=False, startup_journal=None, wifi_reconnect5_journal=False, wifi_reconnect5_http=False, wifi_early5=False, wifi_early5_timing=None, wifi_cal5_prime=False, storage_only_capture=False, storage_command_trace=False, wifi_survey5=False, wifi_first_auth5=False, storage_metadata_trace=False, wifi_desktop_owner=False, wifi_desktop_reconnect=False, wifi_desktop_auto_http=False, wifi_desktop_reattach=False, wifi_desktop_replug=False, wifi_desktop_active_remove=False, desktop_retina=False, desktop_retina_screenshot=False, desktop_sound_trial=False, rtl8188cu_identity=False, rtl8188cu_firmware=None, rtl8188cu_passive=None, rtl8188cu_wpa2=None, rtl8188cu_ip=False, rtl8188cu_desktop=False, rtl8822bu_identity=False, rtl8822bu_firmware=None, rtl8822bu_board=False, rtl8822bu_phy=None, rtl8822bu_passive=False, rtl8822bu_wpa2=None, rtl8822bu_desktop=False, rtl8822bu_auto=False, rtl8822bu_replug=False, rtl8822bu_replug_check=False, air61_ssd_probe_volume=None, air61_ssd_port_state=False, air61_ssd_reset=False, air61_ssd_partition_read=False, air61_ssd_discovery=False, air61_work_proof=None, *, ehci_bcm4331_volume=None, ehci_bcm4331_firmware=False, ehci_bcm4331_profile=None, ehci_bcm4331_station=False, ehci_bcm4331_station_key=None, ehci_bcm4331_reconnect=False, ehci_ethernet_volume=None, ehci_ethernet_dhcp=False, ehci_sdxc_volume=None, ehci_sdxc_run=None, ehci_sdxc_read=False, ehci_sdxc_mount=False, ehci_sdxc_write=False, ehci_sdxc_desktop=False, ehci_sdxc_auto=False, ehci_lid_volume=None, ehci_lid_run=None, ehci_lid_s3=False, ehci_lid_sleep=False, ehci_lid_desktop=False, ehci_lid_regular=False, ehci_lid_wired=False, ehci_lid_wifi=False, pro81_wifi_desktop=False, ehci_split_trial=False, ehci_keyboard_trial=False, ehci_keyboard_monitor=False, ehci_trackpad_trial=False, ehci_trackpad_log_volume=None, ehci_desktop_volume=None, ehci_desktop_run=None, ehci_desktop_cursor=False, ehci_desktop_file=False, ehci_desktop_brightness=False, ehci_desktop_audio=False, ehci_desktop_telemetry=False, ehci_desktop_battery=False, ehci_desktop_ethernet=False, ehci_desktop_wired=None, ehci_desktop_wifi=False, ehci_desktop_wifi_loss=False, ehci_desktop_wifi_gap=False, ehci_desktop_wifi_range=False, ehci_desktop_wifi_startup=False, intel_display_capture=False, intel_edp_baseline=False, intel_edp_cycle=False, intel_edp_flr_preflight=False, intel_edp_dark_well=False, intel_edp_pci_hold=False, intel_edp_dark_pwm=False, intel_edp_dark_pps=False, intel_edp_span_handoff=False, intel_backing_capture=False, intel_lifetime_capture=False, intel_lifetime_fixture=False, intel_dma_capture=False, intel_cache_capture=False, intel_window_capture=False, intel_handoff_capture=False, intel_gt_preflight_capture=False, intel_gt_firmware_capture=False, intel_requester=False, intel_engine_prepare=False, intel_takeover_preflight=False, intel_bcs_shutdown_trial=False, intel_shutdown_trial=False, intel_bcs_reset_trial=False, intel_reset_ready_trial=False, intel_completion_audit=False, intel_reader_audit=False, intel_hda_lease_trial=False, intel_hda_owner_trial=False, intel_hda_capture=False, intel_blitter_trial=False, intel_engine_capture=False, intel_wake_trial=False, intel_held_requester=False, intel_held_reset=False, intel_memory_capture=False, intel_memory_fixture=False, intel_held_interval=False, intel_rehold=False, intel_joint=False, intel_gpu_hold=False, intel_hda_shutdown=False, intel_joint_admit=False, intel_ring_transition=False, intel_gt_bootstrap=False, intel_ring_entry=False, intel_ring_reset=False, intel_entry_requester=False, intel_nonzero_reset=False, intel_nonzero_source=False, intel_startup_source=False, intel_startup_buffers=False, intel_startup_transfer=False, intel_source_requester=False, intel_source_engines=False, intel_source_audit=False, intel_vtd_drain=False, intel_ggtt_invalidate=False, intel_command_memory=False, intel_command_ownership=False, intel_gt_seconds=False, intel_gt_memory=False, intel_gt_range=False, intel_gt_primary=False, intel_gt_aux=False, intel_gt_flush=False, intel_gt_practical=False, intel_gt_arena=False, intel_bcs_context=False, intel_stolen_capture=False, air_edimax_package=None, air_bcm4360=False, air_edimax_auto=False, air_edimax_replug=False, air_edimax_surprise=False,
           ehci_display_volume=None, ehci_display_run=None, ehci_display_mode=None, compact_trackpad=False, regular_trackpad=False, air62_light=False, air62_power=False, air62_sensors=False, air62_keys=False, air62_range=False, air62_audio=False,
-          pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False):
+          pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False,
+          air71_cpu_wake=False):
+    if air71_cpu_wake:
+        allowed = {"air71_cpu_wake", "mwait_deep_test", "cpu_load_capture", "laptop_probe_volume", "repeat", "desktop_scale"}
+        if (not cpu_load_capture or not laptop_probe_volume or repeat != 1 or desktop_scale != 1 or
+                any(v for k, v in locals().copy().items() if k not in allowed and k != "allowed")):
+            raise ValueError("Air7,1 wake tracing requires a standalone CPU load capture (v35 or C3)")
     if pro121_power or pro121_brightness or pro121_audio or pro121_wifi_inventory or pro121_wifi_layout or pro121_wifi_halted or pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control or pro121_wifi_isolation or pro121_wifi_requesters or pro121_wifi_engines or pro121_display or pro121_ggtt or pro121_fences or pro121_events or pro121_keys or pro121_illumination or pro121_private or pro121_wake or pro121_auto:
         if sum((pro121_power,pro121_brightness,pro121_audio,pro121_wifi_inventory,pro121_wifi_layout,pro121_wifi_halted,pro121_wifi_start,pro121_wifi_copy,pro121_wifi_rings,pro121_wifi_control,pro121_wifi_isolation,pro121_wifi_requesters,pro121_wifi_engines,pro121_display,pro121_ggtt,pro121_fences,pro121_events,pro121_keys,pro121_illumination,pro121_private,pro121_wake,pro121_auto))!=1:
             raise ValueError("Choose one Pro12,1 desktop trial")
@@ -1845,6 +2021,14 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if not desktop_volume or repeat != 1 or desktop_scale != 1 or any(
                 value for key, value in locals().copy().items() if key not in allowed and key != "allowed"):
             raise ValueError("Pro12,1 trial requires its own desktop volume")
+    if air_bcm4360 is True:
+        air_bcm4360 = "attach"
+    if air_bcm4360 and air_bcm4360 not in AIR_BCM4360_MODES:
+        raise ValueError("Invalid BCM4360 mode")
+    if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
+            any(v for k, v in locals().copy().items()
+                if k not in ("desktop_volume", "air_bcm4360", "repeat", "desktop_scale"))):
+        raise ValueError("BCM4360 requires a separate Air desktop volume trial")
     if sum((air_edimax_auto, air_edimax_replug, air_edimax_surprise))>1:
         raise ValueError("Choose one Air Edimax test")
     if air_edimax_auto or air_edimax_replug or air_edimax_surprise or air_edimax_package is not None:
@@ -2086,6 +2270,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         raise ValueError("Sustained services require the attended drag profile")
     if haswell_drag and not haswell_desktop:
         raise ValueError("Air trackpad drag requires the desktop trial")
+    if haswell_stationary is not False and haswell_stationary is not True and haswell_stationary != "three":
+        raise ValueError("Invalid stationary cycle selection")
+    if haswell_stationary and not haswell_flip_once:
+        raise ValueError("Stationary cycle requires the single flip profile")
     if sum((haswell_desktop,haswell_motion,haswell_flip_once))>1:
         raise ValueError("Air desktop, motion and single flip are separate trials")
     if (haswell_desktop or haswell_motion or haswell_flip_once) and not haswell_rehearse:
@@ -2123,7 +2311,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if not laptop_probe_volume or repeat!=1 or desktop_scale!=1 or any(v for k,v in locals().copy().items() if k not in allowed and k!="allowed"):
             raise ValueError("Intel display observation requires its own unattended workspace profile")
     if haswell_backing_capture:
-        allowed={"haswell_home","haswell_sustained","haswell_drag","haswell_desktop","haswell_motion","haswell_flip_once","haswell_rehearse","haswell_park_once","haswell_wake_once","haswell_opregion","haswell_gt","haswell_flush","haswell_copy","haswell_ram","haswell_physical","haswell_route","haswell_table","haswell_slots","haswell_linux_fences","haswell_tilectl","haswell_backing_capture","laptop_probe_volume","hold_on_failure","repeat","desktop_scale"}
+        allowed={"haswell_home","haswell_sustained","haswell_drag","haswell_desktop","haswell_motion","haswell_flip_once","haswell_stationary","haswell_rehearse","haswell_park_once","haswell_wake_once","haswell_opregion","haswell_gt","haswell_flush","haswell_copy","haswell_ram","haswell_physical","haswell_route","haswell_table","haswell_slots","haswell_linux_fences","haswell_tilectl","haswell_backing_capture","laptop_probe_volume","hold_on_failure","repeat","desktop_scale"}
         if not laptop_probe_volume or repeat!=1 or desktop_scale!=1 or any(v for k,v in locals().copy().items() if k not in allowed and k!="allowed"):
             raise ValueError("Haswell backing capture requires its own explicit workspace profile")
     if ap_platform_audit and not ap_package_audit:
@@ -2134,8 +2322,17 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         allowed={"ap_platform_audit","ap_package_audit","ap_coordinated_c3","laptop_probe_volume","cpu_load_capture","hold_on_failure","repeat","desktop_scale"}
         if not laptop_probe_volume or not cpu_load_capture or repeat!=1 or desktop_scale!=1 or any(v for k,v in locals().copy().items() if k not in allowed and k!="allowed"):
             raise ValueError("Coordinated C3 requires its own explicit CPU-load workspace profile")
-    if ap_ownership_test:
-        allowed={"ap_ownership_test","laptop_probe_volume","hold_on_failure","repeat","desktop_scale"}
+    if air72_peer_idle:
+        if (air_desktop_host() != AIR_HOME or
+                (laptop_probe_volume or "").replace("-", "").lower() != "0ef50236" or
+                repeat != 1 or desktop_scale != 1 or any(v for k,v in locals().copy().items()
+                if k not in {"air72_peer_idle", "laptop_probe_volume", "repeat", "desktop_scale"})):
+            raise ValueError("Secondary idle requires a separate returning MacBookAir7,2 workspace profile")
+    if ap_ownership_test or ap_timer_test:
+        if ap_timer_test and (ap_ownership_test or hold_on_failure or
+                              (laptop_probe_volume or "").replace("-", "").lower() != "6ada85bb"):
+            raise ValueError("Air7,1 timer requires its own returning workspace profile")
+        allowed={"ap_ownership_test","ap_timer_test","laptop_probe_volume","hold_on_failure","repeat","desktop_scale"}
         if not laptop_probe_volume or repeat!=1 or desktop_scale!=1 or any(v for k,v in locals().copy().items() if k not in allowed and k!="allowed"):
             raise ValueError("AP ownership requires its own explicit workspace profile")
     if mwait_deep_test and mwait_wakeup_test:
@@ -2181,7 +2378,13 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         allowed={"laptop_probe_volume", "battery_air61", "battery_smbus", "battery_transitions", "battery_smbus_files", "battery_home", "battery_home_session", "battery_home_desktop", "battery_home_transitions", "battery_home_work", "repeat", "desktop_scale"}
         if not laptop_probe_volume or repeat!=1 or desktop_scale!=1 or any(v for k,v in locals().copy().items() if k not in allowed and k!="allowed"):
             raise ValueError("Air6,1 battery requires its own automatic sampling or bounded SMBus profile")
+    if battery_capture in ("air71", "air71-smbus", "air71-ac", "air71-monitor", "air71-home-ac"):
+        allowed={"laptop_probe_volume","battery_capture","repeat","desktop_scale"}
+        if not laptop_probe_volume or repeat!=1 or desktop_scale!=1 or any(v for k,v in locals().copy().items() if k not in allowed and k!="allowed"):
+            raise ValueError("Air7,1 requires an isolated automatic battery capture")
     if battery_preflight:
+        if battery_preflight not in (True, "air71") or (battery_preflight == "air71" and hold_on_failure):
+            raise ValueError("Unknown preflight or missing Air7,1 automatic return")
         allowed={"laptop_probe_volume", "battery_preflight", "hold_on_failure", "repeat", "desktop_scale"}
         if not laptop_probe_volume or repeat!=1 or desktop_scale!=1 or any(v for k,v in locals().copy().items() if k not in allowed and k!="allowed"):
             raise ValueError("Battery preflight requires its own unscaled laptop-probe profile")
@@ -2443,6 +2646,12 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Invalid or conflicting native desktop profile")
     if laptop_probe_volume is not None:
         version=f"ram-usb-v{69 if battery_air61 and battery_home_work else 68 if battery_air61 and battery_home_transitions else 67 if battery_air61 and battery_home_desktop else 66 if battery_air61 and battery_home_session else 65 if battery_air61 and battery_home else 64 if battery_air61 and battery_smbus_files else 63 if battery_air61 and battery_transitions else 62 if battery_air61 and battery_smbus else 61 if battery_air61 else 60 if battery_preflight else 52 if battery_home_transitions else 51 if battery_home_desktop else 49 if battery_home_session else 48 if battery_home else 47 if battery_smbus_files else 46 if battery_smbus else 45 if battery_query else 44 if battery_controls else 43 if battery_app_files else 42 if battery_load else 41 if battery_text else 40 if battery_desktop else 38 if battery_filesystem else 35 if cpu_load_capture else 28 if keyboard_capture else 36 if battery_usb_write else 34 if battery_usb_read else 33 if battery_service else 32 if battery_transitions else 31 if battery_capture else 26 if power_telemetry else 25 if desktop_idle_capture else 24 if aml_capture else 23 if idle_capture else 19}-laptop-probe-{laptop_probe_volume}"
+        if battery_capture == "air71": version=f"ram-usb-v1-air71-battery-laptop-probe-{laptop_probe_volume}"
+        if battery_capture == "air71-smbus": version=f"ram-usb-v1-air71-smbus-laptop-probe-{laptop_probe_volume}"
+        if battery_capture == "air71-ac": version=f"ram-usb-v1-air71-ac-laptop-probe-{laptop_probe_volume}"
+        if battery_capture == "air71-monitor": version=f"ram-usb-v1-air71-monitor-laptop-probe-{laptop_probe_volume}"
+        if battery_capture == "air71-home-ac": version=f"ram-usb-v1-air71-home-ac-laptop-probe-{laptop_probe_volume}"
+        if battery_preflight == "air71": version=f"ram-usb-v1-air71-power-laptop-probe-{laptop_probe_volume}"
         if intel_display_capture: version=f"ram-usb-v1-intel-display-laptop-probe-{laptop_probe_volume}"
         if intel_ring_transition:version=f"ram-usb-v1-intel-ring-transition-laptop-probe-{laptop_probe_volume}"
         elif intel_joint_admit:version=f"ram-usb-v1-intel-joint-admit-laptop-probe-{laptop_probe_volume}"
@@ -2490,6 +2699,12 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if ap_platform_audit: version=f"ram-usb-v1-ap-platform-laptop-probe-{laptop_probe_volume}"
         if haswell_firmware_capture: version=f"ram-usb-v{8 if haswell_register_sample else 7 if haswell_read_qualification else 6 if haswell_window else 5 if haswell_ecam_boot else 4 if haswell_alias_preinit else 3 if haswell_alias_context else 2 if haswell_cache_context else 1}-hfw-laptop-probe-{laptop_probe_volume}"
         if haswell_backing_capture: version=f"ram-usb-v{21 if haswell_home else 20 if haswell_sustained else 19 if haswell_drag else 18 if haswell_desktop else 17 if haswell_motion else 16 if haswell_flip_once else 15 if haswell_rehearse else 14 if haswell_park_once else 13 if haswell_wake_once else 12 if haswell_opregion else 11 if haswell_gt else 10 if haswell_flush else 9 if haswell_copy else 8 if haswell_ram else 7 if haswell_physical else 6 if haswell_route else 5 if haswell_table else 4 if haswell_slots else 3 if haswell_linux_fences else 2 if haswell_tilectl else 1}-hsw-laptop-probe-{laptop_probe_volume}"
+        if ap_timer_test:
+            test = ap_timer_test if ap_timer_test in ("single", "cycles", "allidle") else "timer"
+            version=f"ram-usb-v1-ap-{test}-laptop-probe-{laptop_probe_volume}"
+        if haswell_stationary == "three": version=f"ram-usb-v16-hsw-stationary-three-laptop-probe-{laptop_probe_volume}"
+        elif haswell_stationary: version=f"ram-usb-v16-hsw-stationary-laptop-probe-{laptop_probe_volume}"
+        if air72_peer_idle: version=AIR72_PEER.removesuffix("-auto-return")
         if ap_ownership_test: version=f"ram-usb-v1-ap-owner-laptop-probe-{laptop_probe_volume}"
         if posix_capture: version=f"ram-usb-v1-posix-laptop-probe-{laptop_probe_volume}"
         if storage_wait_capture: version=f"ram-usb-v1-storage-wait-laptop-probe-{laptop_probe_volume}"
@@ -2512,13 +2727,13 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if mwait_wakeup_test: version=f"ram-usb-v1-mwait-laptop-probe-{laptop_probe_volume}"
         if mwait_deep_test: version=f"ram-usb-v1-mwait-c3-laptop-probe-{laptop_probe_volume}"
         if intel_ring_entry:version=f"ram-usb-v1-intel-ring-entry-laptop-probe-{laptop_probe_volume}"
-        air71_helper = intel_gt_flush in ("desktop-air71", "scanout-air71", "handoff-air71", "wake-check-air71", "ring-check-air71")
+        air71_helper = intel_gt_flush in ("desktop-air71", "scanout-air71", "handoff-air71", "wake-check-air71", "wake-check-vcs1-air71", "wake-check-vcs1-pch-air71", "wake-check-vcs1-c7s-air71", "wake-check-vcs1-depth-air71", "wake-check-vcs1-rtc-air71", "wake-check-rc6-idle-air71", "wake-check-vcs1-c3-air71", "ring-check-air71")
         if air71_helper:
             intel_gt_flush = intel_gt_flush.removesuffix("-air71")
-        if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "entry-check", "ring-check"):
+        if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-pch", "wake-check-vcs1-c7s", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
             if hold_on_failure:
                 raise ValueError("The early GPU kernel requires the auto-return recipe")
-            prefix = {"desktop": AIR_DESKTOP_PACED, "scanout": AIR_PROGRESS, "handoff": AIR_OBSERVER, "wake-check": AIR_WAKE_CHECK,
+            prefix = {"desktop": AIR_DESKTOP_PACED, "scanout": AIR_PROGRESS, "handoff": AIR_OBSERVER, "wake-check": AIR_WAKE_CHECK, "wake-check-vcs1": AIR_VCS1, "wake-check-vcs1-pch": AIR_VCS1_PCH, "wake-check-vcs1-c7s": AIR_VCS1_C7S, "wake-check-vcs1-depth": AIR_VCS1_DEPTH, "wake-check-vcs1-rtc": AIR_VCS1_RTC, "wake-check-rc6-idle": AIR_RC6_IDLE, "wake-check-vcs1-c3": AIR_VCS1_C3,
                       "entry-check": AIR_ENTRY_CHECK, "ring-check": AIR_RING_CHECK}[intel_gt_flush]
             version = f"{prefix}laptop-probe-{laptop_probe_volume}"
         elif intel_gt_bootstrap:version=f"ram-usb-v1-intel-gt-bootstrap-{'context-' if intel_bcs_context else 'arena-' if intel_gt_arena else f'flush-{intel_gt_flush}-' if isinstance(intel_gt_flush,str) else 'flush-' if intel_gt_flush else 'aux-' if intel_gt_aux else 'primary-' if intel_gt_primary else 'range-' if intel_gt_range else 'memory-' if intel_gt_memory else 'practical-' if intel_gt_practical else 'seconds-' if intel_gt_seconds else ''}laptop-probe-{laptop_probe_volume}"
@@ -2698,7 +2913,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = PRO81_WIFI_DESKTOP_VERSION
     sources = {
         "loader/BOOTX64.EFI": ROOT / "build/limine-binary/BOOTX64.EFI",
-        "srvros.elf": ROOT / ("build/intel-edp-peer-dma/srvros.elf" if intel_edp_span_handoff in PEER_EDP_MODES else "build/intel-edp-alias-flip/srvros.elf" if intel_edp_span_handoff == "flip" else "build/intel-edp-span-drain/srvros.elf" if intel_edp_span_handoff == "drain" else "build/intel-edp-baseline/srvros.elf" if intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff else "build/intel-stolen/srvros.elf" if intel_stolen_capture else "build/intel-bcs-context/srvros.elf" if intel_bcs_context else "build/intel-gt-arena/srvros.elf" if intel_gt_arena else "build/intel-gt-flush/srvros.elf" if intel_gt_flush else "build/intel-gt-aux/srvros.elf" if intel_gt_aux else "build/intel-gt-primary/srvros.elf" if intel_gt_primary else "build/intel-gt-range/srvros.elf" if intel_gt_range else "build/intel-gt-memory/srvros.elf" if intel_gt_memory else "build/intel-gt-practical/srvros.elf" if intel_gt_practical else "build/intel-gt-seconds/srvros.elf" if intel_gt_seconds else "build/intel-gt-bootstrap/srvros.elf" if intel_gt_bootstrap else "build/intel-command-ownership/srvros.elf" if intel_command_ownership else "build/intel-command-memory/srvros.elf" if intel_command_memory else "build/intel-ggtt-native/srvros.elf" if intel_ggtt_invalidate else "build/intel-vtd-drain/srvros.elf" if intel_vtd_drain else "build/intel-source-audit/srvros.elf" if intel_source_audit else "build/intel-source-engines/srvros.elf" if intel_source_engines else "build/intel-source-requester/srvros.elf" if intel_source_requester else "build/intel-startup-transfer/srvros.elf" if intel_startup_transfer else "build/intel-startup-buffers/srvros.elf" if intel_startup_buffers else "build/intel-startup-source/srvros.elf" if intel_startup_source else "build/intel-nonzero-source/srvros.elf" if intel_nonzero_source else "build/intel-nonzero-reset/srvros.elf" if intel_nonzero_reset else "build/intel-entry-requester/srvros.elf" if intel_entry_requester else "build/intel-ring-reset/srvros.elf" if intel_ring_reset else "build/intel-ring-entry/srvros.elf" if intel_ring_entry else "build/intel-ring-transition/srvros.elf" if intel_ring_transition else "build/intel-joint-admit/srvros.elf" if intel_joint_admit else "build/intel-hda-shutdown/srvros.elf" if intel_hda_shutdown else "build/intel-memory/srvros.elf" if (intel_memory_capture or intel_memory_fixture) else "build/intel-gpu-hold/srvros.elf" if intel_gpu_hold else "build/intel-joint/srvros.elf" if intel_joint else "build/intel-rehold/srvros.elf" if intel_rehold else "build/intel-held-interval/srvros.elf" if intel_held_interval else "build/intel-held-reset/srvros.elf" if intel_held_reset else "build/intel-held-requester/srvros.elf" if intel_held_requester else "build/intel-requester/srvros.elf" if intel_requester else "build/intel-engine-prepare/srvros.elf" if intel_engine_prepare else "build/intel-takeover/srvros.elf" if intel_takeover_preflight else "build/intel-bcs-shutdown/srvros.elf" if intel_bcs_shutdown_trial else "build/intel-shutdown/srvros.elf" if intel_shutdown_trial else "build/air61-register-sample/srvros.elf" if haswell_register_sample else "build/air61-read-window/srvros.elf" if haswell_read_qualification else "build/intel-bcs-reset/srvros.elf" if intel_bcs_reset_trial else "build/intel-reset-ready/srvros.elf" if intel_reset_ready_trial else "build/intel-completion/srvros.elf" if intel_completion_audit else "build/intel-readers/srvros.elf" if intel_reader_audit else "build/intel-hda-lease/srvros.elf" if intel_hda_lease_trial else "build/intel-hda-owner/srvros.elf" if intel_hda_owner_trial else "build/intel-hda/srvros.elf" if intel_hda_capture else "build/intel-blitter/srvros.elf" if intel_blitter_trial else "build/intel-engines/srvros.elf" if intel_engine_capture else "build/intel-wake/srvros.elf" if intel_wake_trial else "build/ap-probe/srvros.elf" if (haswell_firmware_capture or haswell_backing_capture or ap_ownership_test or ap_coordinated_c3) else "build/acpi-air61-battery/srvros.elf" if battery_air61 else "build/acpi-battery/srvros.elf" if (desktop_battery or battery_capture or battery_transitions or battery_service or battery_usb_read or battery_usb_write or battery_filesystem or battery_desktop or battery_text or battery_load or battery_app_files or battery_controls or battery_query or battery_smbus or battery_smbus_files or battery_home or battery_home_session or battery_home_desktop or battery_home_transitions or battery_home_work) else "build/kernel/srvros.elf"),
+        "srvros.elf": ROOT / ("build/intel-edp-peer-dma/srvros.elf" if intel_edp_span_handoff in PEER_EDP_MODES else "build/intel-edp-alias-flip/srvros.elf" if intel_edp_span_handoff == "flip" else "build/intel-edp-span-drain/srvros.elf" if intel_edp_span_handoff == "drain" else "build/intel-edp-baseline/srvros.elf" if intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff else "build/intel-stolen/srvros.elf" if intel_stolen_capture else "build/intel-bcs-context/srvros.elf" if intel_bcs_context else "build/intel-gt-arena/srvros.elf" if intel_gt_arena else "build/intel-gt-flush/srvros.elf" if intel_gt_flush else "build/intel-gt-aux/srvros.elf" if intel_gt_aux else "build/intel-gt-primary/srvros.elf" if intel_gt_primary else "build/intel-gt-range/srvros.elf" if intel_gt_range else "build/intel-gt-memory/srvros.elf" if intel_gt_memory else "build/intel-gt-practical/srvros.elf" if intel_gt_practical else "build/intel-gt-seconds/srvros.elf" if intel_gt_seconds else "build/intel-gt-bootstrap/srvros.elf" if intel_gt_bootstrap else "build/intel-command-ownership/srvros.elf" if intel_command_ownership else "build/intel-command-memory/srvros.elf" if intel_command_memory else "build/intel-ggtt-native/srvros.elf" if intel_ggtt_invalidate else "build/intel-vtd-drain/srvros.elf" if intel_vtd_drain else "build/intel-source-audit/srvros.elf" if intel_source_audit else "build/intel-source-engines/srvros.elf" if intel_source_engines else "build/intel-source-requester/srvros.elf" if intel_source_requester else "build/intel-startup-transfer/srvros.elf" if intel_startup_transfer else "build/intel-startup-buffers/srvros.elf" if intel_startup_buffers else "build/intel-startup-source/srvros.elf" if intel_startup_source else "build/intel-nonzero-source/srvros.elf" if intel_nonzero_source else "build/intel-nonzero-reset/srvros.elf" if intel_nonzero_reset else "build/intel-entry-requester/srvros.elf" if intel_entry_requester else "build/intel-ring-reset/srvros.elf" if intel_ring_reset else "build/intel-ring-entry/srvros.elf" if intel_ring_entry else "build/intel-ring-transition/srvros.elf" if intel_ring_transition else "build/intel-joint-admit/srvros.elf" if intel_joint_admit else "build/intel-hda-shutdown/srvros.elf" if intel_hda_shutdown else "build/intel-memory/srvros.elf" if (intel_memory_capture or intel_memory_fixture) else "build/intel-gpu-hold/srvros.elf" if intel_gpu_hold else "build/intel-joint/srvros.elf" if intel_joint else "build/intel-rehold/srvros.elf" if intel_rehold else "build/intel-held-interval/srvros.elf" if intel_held_interval else "build/intel-held-reset/srvros.elf" if intel_held_reset else "build/intel-held-requester/srvros.elf" if intel_held_requester else "build/intel-requester/srvros.elf" if intel_requester else "build/intel-engine-prepare/srvros.elf" if intel_engine_prepare else "build/intel-takeover/srvros.elf" if intel_takeover_preflight else "build/intel-bcs-shutdown/srvros.elf" if intel_bcs_shutdown_trial else "build/intel-shutdown/srvros.elf" if intel_shutdown_trial else "build/air61-register-sample/srvros.elf" if haswell_register_sample else "build/air61-read-window/srvros.elf" if haswell_read_qualification else "build/intel-bcs-reset/srvros.elf" if intel_bcs_reset_trial else "build/intel-reset-ready/srvros.elf" if intel_reset_ready_trial else "build/intel-completion/srvros.elf" if intel_completion_audit else "build/intel-readers/srvros.elf" if intel_reader_audit else "build/intel-hda-lease/srvros.elf" if intel_hda_lease_trial else "build/intel-hda-owner/srvros.elf" if intel_hda_owner_trial else "build/intel-hda/srvros.elf" if intel_hda_capture else "build/intel-blitter/srvros.elf" if intel_blitter_trial else "build/intel-engines/srvros.elf" if intel_engine_capture else "build/intel-wake/srvros.elf" if intel_wake_trial else "build/ap-probe/srvros.elf" if (haswell_firmware_capture or haswell_backing_capture or ap_ownership_test or ap_timer_test or ap_coordinated_c3) else "build/acpi-air71-battery/srvros.elf" if battery_capture in ("air71", "air71-smbus", "air71-ac", "air71-monitor", "air71-home-ac") else "build/acpi-air61-battery/srvros.elf" if battery_air61 else "build/acpi-battery/srvros.elf" if (desktop_battery or battery_capture or battery_transitions or battery_service or battery_usb_read or battery_usb_write or battery_filesystem or battery_desktop or battery_text or battery_load or battery_app_files or battery_controls or battery_query or battery_smbus or battery_smbus_files or battery_home or battery_home_session or battery_home_desktop or battery_home_transitions or battery_home_work) else "build/kernel/srvros.elf"),
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     if pro121_wake or pro121_auto:
@@ -2708,10 +2923,44 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             sources["initramfs.tar"] = image / "initramfs.tar"
         if digest(sources["loader/BOOTX64.EFI"]) != PRO121_WAKE_LOADER:
             raise ValueError("Unexpected Pro wake EFI loader")
-    if haswell_desktop:
+    elif ap_platform_audit and version == "ram-usb-v1-ap-platform-laptop-probe-6ada85bb":
+        sources["srvros.elf"] = ROOT / "build/air71-platform/srvros.elf"
+    elif ap_package_audit and version == "ram-usb-v1-ap-package-laptop-probe-6ada85bb":
+        sources["srvros.elf"] = ROOT / "build/air71-package/srvros.elf"
+    elif ap_coordinated_c3 and version == "ram-usb-v1-ap-c3-laptop-probe-6ada85bb":
+        sources["srvros.elf"] = ROOT / "build/air71-c3/srvros.elf"
+    elif ap_timer_test == "allidle":
+        if version != "ram-usb-v1-ap-allidle-laptop-probe-6ada85bb-auto-return":
+            raise ValueError("Wrong Air7,1 allidle wake profile")
+        sources["srvros.elf"] = ROOT / "build/air71-allidle/srvros.elf"
+    elif ap_timer_test == "cycles":
+        if version != "ram-usb-v1-ap-cycles-laptop-probe-6ada85bb-auto-return":
+            raise ValueError("Wrong Air7,1 cycles wake profile")
+        sources["srvros.elf"] = ROOT / "build/air71-cycles/srvros.elf"
+    elif ap_timer_test == "single":
+        if version != "ram-usb-v1-ap-single-laptop-probe-6ada85bb-auto-return":
+            raise ValueError("Wrong Air7,1 single wake profile")
+        sources["srvros.elf"] = ROOT / "build/air71-single/srvros.elf"
+    elif ap_timer_test:
+        if version != "ram-usb-v1-ap-timer-laptop-probe-6ada85bb-auto-return":
+            raise ValueError("Wrong Air7,1 timer profile")
+        sources["srvros.elf"] = ROOT / "build/air71-ap-timer/srvros.elf"
+    elif air72_peer_idle:
+        if version != AIR72_PEER:
+            raise ValueError("Wrong Air7,2 secondary core profile")
+        sources["srvros.elf"] = ROOT / "build/air72-peer/srvros.elf"
+    elif ap_ownership_test and version == "ram-usb-v1-ap-owner-laptop-probe-6ada85bb-auto-return":
+        sources["srvros.elf"] = ROOT / "build/air71-ap/srvros.elf"
+    elif air71_cpu_wake:
+        if version != ("ram-usb-v1-mwait-c3-laptop-probe-6ada85bb" if mwait_deep_test else "ram-usb-v35-laptop-probe-6ada85bb"):
+            raise ValueError("Wrong Air7,1 wake capture profile")
+        sources["srvros.elf"] = ROOT / "build/air71-cpu-wake/srvros.elf"
+    elif haswell_desktop:
         sources["srvros.elf"] = ROOT / "build/air61-desktop/srvros.elf"
     elif haswell_motion:
         sources["srvros.elf"] = ROOT / "build/air61-motion/srvros.elf"
+    elif haswell_stationary:
+        sources["srvros.elf"] = ROOT / "build/air61-stationary/srvros.elf"
     elif haswell_flip_once:
         sources["srvros.elf"] = ROOT / "build/air61-flip/srvros.elf"
     elif haswell_rehearse:
@@ -2739,21 +2988,45 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
+    if air_bcm4360 and home != AIR_HOME:
+        raise ValueError("BCM4360 requires MacBookAir7,2")
     if air_edimax_package and home != AIR_HOME:
         raise ValueError("Edimax Home requires MacBookAir7,2")
-    if desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
-        version = f"ram-usb-v1-air61-home-{desktop_volume}"
-        sources["srvros.elf"] = ROOT / "build/air61-desktop/srvros.elf"
+    if air61_idle_trial:
+        if not desktop_volume or version != f"ram-usb-v22-desktop-{desktop_volume}" or not air61_desktop_host():
+            raise ValueError("Idle wake trial requires ordinary Air6,1 Home")
+        if air61_idle_trial is not True and air61_idle_trial != "adaptive":
+            raise ValueError("Unknown Air6,1 idle policy")
+        version = f"ram-usb-v{4 if air61_idle_trial == 'adaptive' else 3}-air61-home-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
+        sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+    elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
+        version = f"ram-usb-v5-air61-home-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / "build/air61-services/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)
         sources["srvros.elf"] = ROOT / "build/air71-desktop/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-air71/AIRBOOT.EFI"
     elif home == AIR_HOME:
-        version = version.replace("ram-usb-", AIR_EDIMAX_SURPRISE if air_edimax_surprise else AIR_EDIMAX_REPLUG if air_edimax_replug else AIR_EDIMAX_AUTO if air_edimax_auto else AIR_EDIMAX if air_edimax_package else AIR_HOME, 1)
-        sources["srvros.elf"] = ROOT / "build/air72-desktop/srvros.elf"
+        # Only an explicit local package selection opts ordinary Home into
+        # the private image. Never infer consent from a leftover test ELF.
+        if (not air_bcm4360 and not air_edimax_package and version.startswith("ram-usb-v22-desktop-")
+                and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
+            air_bcm4360 = "desktop"
+        if air_bcm4360:
+            prefix = AIR_BCM4360_MODES[air_bcm4360][0]
+            kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
+            sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
+        else:
+            prefix = (AIR_EDIMAX_SURPRISE if air_edimax_surprise else
+                      AIR_EDIMAX_REPLUG if air_edimax_replug else
+                      AIR_EDIMAX_AUTO if air_edimax_auto else
+                      AIR_EDIMAX if air_edimax_package else AIR_HOME)
+            sources["srvros.elf"] = ROOT / "build/air72-desktop/srvros.elf"
+        version = version.replace("ram-usb-", prefix, 1)
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
-    elif intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "entry-check", "ring-check"):
+    elif intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-pch", "wake-check-vcs1-c7s", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
         if intel_gt_flush != "desktop":
             sources["initramfs.tar"] = ROOT / "build/intel-gt-scanout/initramfs.tar"
         sources["srvros.elf"] = ROOT / f"build/intel-gt-{intel_gt_flush}/srvros.elf"
@@ -2891,9 +3164,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["air_peer_lifetime_version"] = 1
             manifest["air_peer_clone_version"] = 1
             manifest["air_peer_graphics_transition_version"] = 1
-        if intel_gt_flush in ("handoff", "wake-check", "entry-check", "ring-check"):
-            if intel_gt_flush in ("wake-check", "entry-check", "ring-check"):
-                manifest["wake_census_version"] = {"wake-check": 1, "entry-check": 2, "ring-check": 3}[intel_gt_flush]
+        if intel_gt_flush in ("handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-pch", "wake-check-vcs1-c7s", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+            if intel_gt_flush in ("wake-check", "wake-check-vcs1", "wake-check-vcs1-pch", "wake-check-vcs1-c7s", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+                manifest["wake_census_version"] = {"wake-check": 1, "wake-check-vcs1": 4, "wake-check-vcs1-pch": 10, "wake-check-vcs1-c7s": 9, "wake-check-vcs1-depth": 8, "wake-check-vcs1-rtc": 7, "wake-check-rc6-idle": 6, "wake-check-vcs1-c3": 5, "entry-check": 2, "ring-check": 3}[intel_gt_flush]
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush in ("desktop", "scanout"):
@@ -2937,10 +3210,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             verify(destination)
         else:
             target.rename(destination)
-    if intel_gt_flush not in ("desktop", "scanout", "handoff", "wake-check", "entry-check", "ring-check"):
+    if intel_gt_flush not in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-pch", "wake-check-vcs1-c7s", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
         atomic_write(STAGE / "latest", (release + "\n").encode(), 0o644)
     print(f"Staged {release}: {destination}")
-    if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "entry-check", "ring-check"):
+    if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-pch", "wake-check-vcs1-c7s", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
         print(f"Verify the exact stage with python3 tools/test_intel_gt_early_q35.py --release {release}")
     elif "srvros.wifi-band2g=1" in (destination/"limine.conf").read_text().split():
         print("Offline regression only: captured EW-7711MAC is 5GHz-only; this 2.4GHz profile cannot be installed")
@@ -3031,6 +3304,8 @@ def install(release=None, keep_previous=False, *, validate_menu=None):
         raise ValueError("Invalid staged release")
     source = STAGE / release
     manifest = verify(source, release)
+    if manifest.get("config_version") == AIR72_PEER and air_desktop_host() != AIR_HOME:
+        raise ValueError("Air7,2 secondary core test requires MacBookAir7,2")
     if manifest.get("config_version", "").startswith(("ram-usb-rtl8188cu-v4-","ram-usb-rtl8188cu-v5-","ram-usb-rtl8188cu-v6-")) and ESP.stat().st_mode & 0o077:
         raise ValueError("The Realtek WPA2 profile requires a root-only EFI mount")
     if manifest.get("config_version", "").startswith(("ram-usb-rtl8822bu-v6-", "ram-usb-rtl8822bu-v7-", "ram-usb-rtl8822bu-v8-", "ram-usb-rtl8822bu-v9-", "ram-usb-rtl8822bu-v10-")) and ESP.stat().st_mode & 0o077:
@@ -3329,8 +3604,18 @@ def main():
     parser.add_argument("--desktop-scale",type=int,choices=(1,2),default=1,help="explicit desktop integer scale")
     parser.add_argument("--air-edimax-surprise", action="store_true", help="Air live unplug and automatic recovery test")
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
+    bcm_group = parser.add_mutually_exclusive_group()
+    for mode, (_, description) in AIR_BCM4360_MODES.items():
+        bcm_group.add_argument(bcm4360_option(mode), dest="air_bcm4360", action="store_const",
+                               const=mode, default=False, help=description)
     parser.add_argument("--air-edimax-auto", action="store_true", help="test the Air Edimax Settings provider once and return without a password")
     parser.add_argument("--air-edimax-package", help="verified MT7610 firmware directory for Air Home (no credentials)")
+    idle_group = parser.add_mutually_exclusive_group()
+    idle_group.add_argument("--air61-adaptive-trial", dest="air61_idle_trial",
+                            action="store_const", const="adaptive", default=False,
+                            help="Air6,1 Home battery comparison with drag-aware wake release")
+    idle_group.add_argument("--air61-idle-trial", action="store_true",
+                        help="Air6,1 isolated Home trial with bounded forcewake releases between frames")
     parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air6,1 and Air7,2)")
     parser.add_argument("--laptop-probe-volume", type=compact_volume_uuid, help="stage unattended laptop diagnostics on this prepared USB UUID")
     parser.add_argument("--desktop-power-test",action="store_true",help="automatic Air battery desktop idle/app/recovery power capture")
@@ -3504,6 +3789,11 @@ def main():
     parser.add_argument("--haswell-drag",action="store_true",help="Air6,1 attended trackpad drag in the desktop trial")
     parser.add_argument("--haswell-desktop",action="store_true",help="Air6,1 bounded deskd cursor sweep and return")
     parser.add_argument("--haswell-motion",action="store_true",help="Air6,1 two-buffer motion and return")
+    stationary_group = parser.add_mutually_exclusive_group()
+    stationary_group.add_argument("--haswell-stationary-three", dest="haswell_stationary",
+                                  action="store_const", const="three", default=False,
+                                  help="Air6,1 three bounded wake cycles during one stationary pattern")
+    stationary_group.add_argument("--haswell-stationary",action="store_true",help="Air6,1 release and reacquire wake during one stationary pattern")
     parser.add_argument("--haswell-flip-once",action="store_true",help="Air6,1 one visible pattern and return")
     parser.add_argument("--haswell-rehearse",action="store_true",help="Air6,1 one off-screen bind and restore, no flip")
     parser.add_argument("--haswell-park-once",action="store_true",help="Separate Air6,1 idle BCS disable until reset")
@@ -3522,9 +3812,20 @@ def main():
     parser.add_argument("--haswell-backing-capture",action="store_true",help="Isolated exact Air6,1 read-only GGTT vector pilot")
     parser.add_argument("--ap-platform-audit",action="store_true",help="Read-only graphics and latency diagnostics; requires package audit")
     parser.add_argument("--ap-package-audit",action="store_true",help="Read-only package/PCI diagnostics during coordinated C3")
+    timer_group=parser.add_mutually_exclusive_group()
+    timer_group.add_argument("--ap-allidle-test",dest="ap_timer_test",action="store_const",const="allidle",
+                             help="Air7,1 RTC-backed four-thread core and package idle measurements after timer proof")
+    timer_group.add_argument("--ap-cycles-test",dest="ap_timer_test",action="store_const",const="cycles",
+                             help="Air7,1 32 guarded waits and core C3 measurements after timer proof")
+    timer_group.add_argument("--ap-single-test",dest="ap_timer_test",action="store_const",const="single",
+                             help="Air7,1 one guarded BSP MWAIT after timer proof")
+    timer_group.add_argument("--ap-timer-test",action="store_true",help="Air7,1 early processor startup and polled timer delivery")
+    parser.add_argument("--air72-peer-idle", action="store_true",
+                        help="Air7,2 isolated C1 mailboxes followed by secondary-only C3 with active BSP")
     parser.add_argument("--ap-ownership-test",action="store_true",help="separate MP diagnostic kernel with bounded secondary-CPU mailboxes")
-    parser.add_argument("--mwait-deep-test",action="store_true",help="explicit bounded Haswell C3 hint trial; requires --cpu-load-capture")
+    parser.add_argument("--mwait-deep-test",action="store_true",help="explicit bounded Haswell or Air7,1 C3 hint trial; requires --cpu-load-capture")
     parser.add_argument("--mwait-wakeup-test",action="store_true",help="explicit native shallow wakeup trial; requires --cpu-load-capture")
+    parser.add_argument("--air71-cpu-wake", action="store_true", help="instrument v35 or explicit C3 capture on Air7,1")
     capture.add_argument("--cpu-load-capture",action="store_true",help="bounded idle/load/recovery diagnostic; save and return on handled failure")
     capture.add_argument("--keyboard-capture",action="store_true",help="guided typing test, save results and return automatically")
     capture.add_argument("--desktop-idle-capture",action="store_true",help="measure the desktop for 60 seconds, save screenshot/logs, unmount and return")
@@ -3546,6 +3847,16 @@ def main():
     capture.add_argument("--battery-usb-read",action="store_true",help="automatic battery sampling with write-revoked real USB reads")
     capture.add_argument("--battery-service",action="store_true",help="unattended cached-reader and service start/stop diagnostic; checkpoint and return even on failure")
     capture.add_argument("--battery-transitions",action="store_true",help="guided AC unplug/replug diagnostic; persistent instructions and bounded waits")
+    capture.add_argument("--air71-battery-home-transitions",dest="battery_capture",action="store_const",const="air71-home-ac",
+                         help="Air7,1 guided Home AC, discharge and reconnect test with three screenshots")
+    capture.add_argument("--air71-battery-home-desktop",dest="battery_capture",action="store_const",const="air71-monitor",
+                         help="Air7,1 three-minute Home battery monitor, screenshot and clean automatic return")
+    capture.add_argument("--air71-battery-transitions",dest="battery_capture",action="store_const",const="air71-ac",
+                         help="Air7,1 parked AC disconnect/discharge/reconnect with prompts and automatic return")
+    capture.add_argument("--air71-battery-smbus",dest="battery_capture",action="store_const",const="air71-smbus",
+                         help="Air7,1 short parked SMBus event capture with automatic return")
+    capture.add_argument("--air71-battery-capture",dest="battery_capture",action="store_const",const="air71",
+                         help="isolated Air7,1 five-sample battery trial with automatic return")
     capture.add_argument("--battery-capture",action="store_true",help="explicit native battery diagnostic kernel; save and return only after clean teardown")
     capture.add_argument("--aml-capture",action="store_true",help="run the isolated snapshot-only AML diagnostic with workspace logging; return only after clean completion")
     capture.add_argument("--intel-memory-capture",action="store_true",help="Air7,2 full padded private backing/ownership qualification; no GPU writer")
@@ -3591,6 +3902,20 @@ def main():
                          help="Air7,1 only, early GT reset and one scanout round trip")
     capture.add_argument("--intel-gt-ring-check-air71", dest="intel_gt_flush", action="store_const", const="ring-check-air71",
                          help="Air7,1 EFI helper and state-aware ring check before reset")
+    capture.add_argument("--intel-gt-vcs1-pch-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-pch-air71",
+                         help="Air7,1 temporary onboard HDA bus-master inhibit under C7s")
+    capture.add_argument("--intel-gt-vcs1-c7s-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-c7s-air71",
+                         help="Air7,1 RTC-protected C3/C7s/C3 comparison with temporary VCS1 10")
+    capture.add_argument("--intel-gt-vcs1-depth-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-depth-air71",
+                         help="Air7,1 RTC-protected C3/C6/C3 comparison with temporary VCS1 10")
+    capture.add_argument("--intel-gt-vcs1-rtc-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-rtc-air71",
+                         help="Air7,1 temporary VCS1 10 with RTC-protected idle and rollback")
+    capture.add_argument("--intel-gt-rc6-idle-air71", dest="intel_gt_flush", action="store_const", const="wake-check-rc6-idle-air71",
+                         help="Air7,1 inherited VCS1, RC6 and RTC-backed CPU idle capture")
+    capture.add_argument("--intel-gt-vcs1-c3-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-c3-air71",
+                         help="Air7,1 VCS1 64/10/64 with coordinated C3 and package counters")
+    capture.add_argument("--intel-gt-vcs1-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-air71",
+                         help="Air7,1 only, temporary VCS1 MAX_IDLE 64/10/64 RC6 comparison")
     capture.add_argument("--intel-gt-wake-check-air71", dest="intel_gt_flush", action="store_const", const="wake-check-air71",
                          help="Air7,1 EFI helper and temporary forcewake census")
     capture.add_argument("--intel-gt-handoff-air71", dest="intel_gt_flush", action="store_const", const="handoff-air71",
@@ -3660,7 +3985,10 @@ def main():
     capture.add_argument("--idle-capture", action="store_true", help="sample idle scheduling and cached devices for 60 seconds, save, unmount and return")
     parser.add_argument("--desktop-battery",action="store_true",help="ordinary Home session with explicit battery monitoring; Ctrl+Alt+Esc exits")
     parser.add_argument("--desktop-services",action="store_true",help="add existing brightness, HDA, read-only sensors and ECM discovery to --desktop-battery")
-    parser.add_argument("--battery-preflight",action="store_true",help="passive Air6,1 PM1/GPE/EC-status capture; no live battery sampling")
+    passive = parser.add_mutually_exclusive_group()
+    passive.add_argument("--air71-battery-preflight", dest="battery_preflight", action="store_const", const="air71",
+                         help="automatic passive Air7,1 PM1/GPE/EC status check")
+    passive.add_argument("--battery-preflight",action="store_true",help="passive Air6,1 PM1/GPE/EC-status capture; no live battery sampling")
     parser.add_argument("--battery-air61",action="store_true",help="exact Air6,1 battery kernel; use a capture or --desktop-battery --desktop-volume")
     parser.add_argument("--storage-wait-capture",action="store_true",help="counterbalanced fixed-file USB polling/wait comparison; saves and returns automatically")
     parser.add_argument("--wifi-reuse5",action="store_true",help="bounded native reusable DMA page binding")
@@ -3693,6 +4021,10 @@ def main():
     parser.add_argument("--storage-command-trace",action="store_true",help="attribute existing filesystem commands; requires --storage-only-capture")
     parser.add_argument("--air61-work-proof", help="pin both GPT hashes for the internal work partition")
     args = parser.parse_args()
+    if args.air_bcm4360:
+        option = bcm4360_option(args.air_bcm4360)
+        if not args.desktop_volume or args != parser.parse_args(["stage", "--desktop-volume", args.desktop_volume, option]):
+            parser.error(f"{option} requires stage --desktop-volume without other options")
     if args.air_edimax_surprise and (args.air_edimax_replug or args.air_edimax_auto or not args.air_edimax_package):
         parser.error("--air-edimax-surprise requires the Air firmware package and a separate test")
     if args.air_edimax_replug and (args.air_edimax_auto or not args.air_edimax_package):
@@ -3948,9 +4280,14 @@ def main():
         parser.error("Platform audit requires package audit staging")
     if args.ap_package_audit and (args.action!="stage" or not args.ap_coordinated_c3):
         parser.error("Package audit requires explicit coordinated C3 staging")
+    if args.air71_cpu_wake and (args.action != "stage" or not args.cpu_load_capture):
+        parser.error("--air71-cpu-wake requires stage --cpu-load-capture")
     if args.ap_coordinated_c3 and (args.action!="stage" or not args.laptop_probe_volume or not args.cpu_load_capture):
         parser.error("--ap-coordinated-c3 requires stage --laptop-probe-volume --cpu-load-capture")
-    if args.ap_ownership_test and (args.action!="stage" or not args.laptop_probe_volume):
+    if args.air72_peer_idle and (args.action!="stage" or not args.laptop_probe_volume or
+            args != parser.parse_args(["stage","--laptop-probe-volume",args.laptop_probe_volume,"--air72-peer-idle"])):
+        parser.error("--air72-peer-idle requires stage --laptop-probe-volume alone")
+    if (args.ap_timer_test or args.ap_ownership_test) and (args.action!="stage" or not args.laptop_probe_volume):
         parser.error("--ap-ownership-test requires stage --laptop-probe-volume")
     if (args.mwait_wakeup_test or args.mwait_deep_test) and (args.action!="stage" or not args.cpu_load_capture):
         parser.error("--mwait-wakeup-test requires stage --cpu-load-capture")
@@ -4068,6 +4405,8 @@ def main():
         parser.error("--desktop-audio applies only to stage")
     if args.desktop_brightness and args.action != "stage":
         parser.error("--desktop-brightness applies only to stage")
+    if args.air61_idle_trial and (args.action != "stage" or not args.desktop_volume):
+        parser.error("Air6,1 idle trials require stage --desktop-volume")
     if args.desktop_volume and args.action != "stage":
         parser.error("--desktop-volume applies only to stage")
     if (args.rtl8822bu_firmware is not None or args.rtl8822bu_identity or args.rtl8822bu_board or args.rtl8822bu_phy is not None or args.rtl8822bu_passive or args.rtl8822bu_wpa2 is not None or args.rtl8822bu_desktop or args.rtl8822bu_auto or args.rtl8822bu_replug or args.rtl8822bu_replug_check or args.rtl8188cu_identity or args.rtl8188cu_firmware is not None or args.rtl8188cu_passive is not None or args.rtl8188cu_wpa2 is not None or args.rtl8188cu_ip or args.rtl8188cu_desktop) and args.action != "stage":
@@ -4134,8 +4473,9 @@ def main():
     try:
         if args.action == "stage":
             stage(args.diagnostic, pro121_events=args.pro121_events, pro121_keys=args.pro121_keys, pro121_illumination=args.pro121_illumination, pro121_private=args.pro121_private, pro121_wake=args.pro121_wake, pro121_auto=args.pro121_auto, pro121_fences=args.pro121_fences, pro121_ggtt=args.pro121_ggtt, pro121_display=args.pro121_display, pro121_wifi_engines=args.pro121_wifi_engines, pro121_wifi_requesters=args.pro121_wifi_requesters, pro121_wifi_isolation=args.pro121_wifi_isolation, pro121_wifi_control=args.pro121_wifi_control, pro121_wifi_rings=args.pro121_wifi_rings, pro121_wifi_copy=args.pro121_wifi_copy, pro121_wifi_start=args.pro121_wifi_start, pro121_wifi_halted=args.pro121_wifi_halted, pro121_wifi_layout=args.pro121_wifi_layout, pro121_wifi_inventory=args.pro121_wifi_inventory, pro121_audio=args.pro121_audio, pro121_brightness=args.pro121_brightness, pro121_power=args.pro121_power,
+                  air71_cpu_wake=args.air71_cpu_wake,
                   ehci_display_volume=display_volume, ehci_display_mode=display_mode, ehci_display_run=args.ehci_display_run,
-                  desktop_retina=args.desktop_retina, desktop_retina_screenshot=args.desktop_retina_screenshot, desktop_sound_trial=args.desktop_sound_trial, wifi_desktop_active_remove=args.wifi_desktop_active_remove, wifi_desktop_replug=args.wifi_desktop_replug, wifi_desktop_reattach=args.wifi_desktop_reattach, wifi_desktop_reconnect=args.wifi_desktop_reconnect, wifi_desktop_auto_http=args.wifi_desktop_auto_http, wifi_desktop_owner=args.wifi_desktop_owner, wifi_first_auth5=args.wifi_first_auth5, wifi_survey5=args.wifi_survey5, storage_only_capture=args.storage_only_capture, storage_command_trace=args.storage_command_trace, storage_metadata_trace=args.storage_metadata_trace, desktop_volume=args.desktop_volume, laptop_probe_volume=args.laptop_probe_volume, idle_capture=args.idle_capture, aml_capture=args.aml_capture, desktop_idle_capture=args.desktop_idle_capture, power_telemetry=args.power_telemetry, battery_capture=args.battery_capture, battery_transitions=args.battery_transitions, battery_service=args.battery_service, hold_on_failure=args.hold_on_failure, battery_usb_read=args.battery_usb_read, battery_usb_write=args.battery_usb_write, battery_filesystem=args.battery_filesystem, battery_desktop=args.battery_desktop, battery_text=args.battery_text, battery_load=args.battery_load, battery_app_files=args.battery_app_files, battery_controls=args.battery_controls, battery_query=args.battery_query, battery_smbus=args.battery_smbus, battery_smbus_files=args.battery_smbus_files, battery_home=args.battery_home, battery_home_session=args.battery_home_session, battery_home_desktop=args.battery_home_desktop, battery_home_transitions=args.battery_home_transitions, battery_home_work=args.battery_home_work, keyboard_capture=args.keyboard_capture, cpu_load_capture=args.cpu_load_capture, desktop_scale=args.desktop_scale, desktop_brightness=args.desktop_brightness, desktop_audio=args.desktop_audio, desktop_sensors=args.desktop_sensors, desktop_network=args.desktop_network, desktop_basic=args.desktop_basic, desktop_battery=args.desktop_battery, desktop_services=args.desktop_services, desktop_device_checks=args.desktop_device_checks, battery_preflight=args.battery_preflight, battery_air61=args.battery_air61, storage_wait_capture=args.storage_wait_capture, wifi_capture=args.wifi_capture, rtl8822bu_identity=args.rtl8822bu_identity, rtl8822bu_firmware=args.rtl8822bu_firmware, rtl8822bu_board=args.rtl8822bu_board, rtl8822bu_phy=args.rtl8822bu_phy, rtl8822bu_passive=args.rtl8822bu_passive, rtl8822bu_wpa2=args.rtl8822bu_wpa2, rtl8822bu_desktop=args.rtl8822bu_desktop, rtl8822bu_auto=args.rtl8822bu_auto, rtl8822bu_replug=args.rtl8822bu_replug, rtl8822bu_replug_check=args.rtl8822bu_replug_check, rtl8188cu_identity=args.rtl8188cu_identity, rtl8188cu_firmware=args.rtl8188cu_firmware, rtl8188cu_passive=args.rtl8188cu_passive, rtl8188cu_wpa2=args.rtl8188cu_wpa2, rtl8188cu_ip=args.rtl8188cu_ip, rtl8188cu_desktop=args.rtl8188cu_desktop, wifi_calibration=args.wifi_calibration, air_edimax_package=args.air_edimax_package, air_edimax_auto=args.air_edimax_auto, air_edimax_replug=args.air_edimax_replug, air_edimax_surprise=args.air_edimax_surprise, wifi_firmware_package=args.wifi_firmware_package, wifi_mac_startup=args.wifi_mac_startup, wifi_mcu_probe=args.wifi_mcu_probe, wifi_radio_reset=args.wifi_radio_reset, wifi_write_probe=args.wifi_write_probe, wifi_pair_probe=args.wifi_pair_probe, wifi_timing_probe=args.wifi_timing_probe, wifi_mac_basics=args.wifi_mac_basics, wifi_mac_format=args.wifi_mac_format, wifi_bbp_ready=args.wifi_bbp_ready, wifi_bbp_core=args.wifi_bbp_core, wifi_bbp_front=args.wifi_bbp_front, wifi_bbp_agc=args.wifi_bbp_agc, wifi_bbp_batch=args.wifi_bbp_batch, wifi_compact=args.wifi_compact, wifi_agc_more=args.wifi_agc_more, wifi_agc_next=args.wifi_agc_next, wifi_agc_tail=args.wifi_agc_tail, wifi_rxc_start=args.wifi_rxc_start, wifi_rxc_tail=args.wifi_rxc_tail, wifi_txbe_start=args.wifi_txbe_start, wifi_txbe_next=args.wifi_txbe_next, wifi_txbe_observe=args.wifi_txbe_observe, wifi_txbe_first=args.wifi_txbe_first, wifi_txbe_second=args.wifi_txbe_second, wifi_txbe_access=args.wifi_txbe_access, wifi_txbe_direct=args.wifi_txbe_direct, wifi_clock=args.wifi_clock, wifi_clock_direct=args.wifi_clock_direct, wifi_clock_pair=args.wifi_clock_pair, wifi_bbp_table=args.wifi_bbp_table, wifi_mac_snapshot=args.wifi_mac_snapshot, wifi_mac_raw=args.wifi_mac_raw, wifi_mac_route=args.wifi_mac_route, wifi_mac_policy=args.wifi_mac_policy, wifi_mac_policy_observe=args.wifi_mac_policy_observe, wifi_mac_policy_validate=args.wifi_mac_policy_validate, wifi_mac_protect=args.wifi_mac_protect, wifi_mac_contention=args.wifi_mac_contention, wifi_mac_txsw=args.wifi_mac_txsw, wifi_mac_beacon=args.wifi_mac_beacon, wifi_mac_vht=args.wifi_mac_vht, wifi_mac_buffer=args.wifi_mac_buffer, wifi_mac_fce_observe=args.wifi_mac_fce_observe, wifi_mac_fce_validate=args.wifi_mac_fce_validate, wifi_mac_ampdu=args.wifi_mac_ampdu, wifi_bbp_after_mac=args.wifi_bbp_after_mac, wifi_bbp_switch=args.wifi_bbp_switch, wifi_dcoc=args.wifi_dcoc, wifi_skey=args.wifi_skey, wifi_wcid=args.wifi_wcid, wifi_mac_tail=args.wifi_mac_tail, wifi_mac_fixed=args.wifi_mac_fixed, wifi_efuse_map=args.wifi_efuse_map, wifi_mac_address=args.wifi_mac_address, wifi_mac_address_validate=args.wifi_mac_address_validate, wifi_mac_board=args.wifi_mac_board, wifi_ant_snapshot=args.wifi_ant_snapshot, wifi_ant_init=args.wifi_ant_init, wifi_rf_probe=args.wifi_rf_probe, wifi_rf_central=args.wifi_rf_central, wifi_rf_six=args.wifi_rf_six, wifi_rf_csr=args.wifi_rf_csr, wifi_rf_write=args.wifi_rf_write, wifi_rf_state=args.wifi_rf_state, wifi_rf_table=args.wifi_rf_table, wifi_rf_bank5=args.wifi_rf_bank5, wifi_rf_bank6=args.wifi_rf_bank6, wifi_rf_vga=args.wifi_rf_vga, wifi_rf_g20=args.wifi_rf_g20, wifi_rf_trim=args.wifi_rf_trim, wifi_rf_cal=args.wifi_rf_cal, wifi_rf_wait=args.wifi_rf_wait, wifi_path=args.wifi_path, wifi_channel_state=args.wifi_channel_state, wifi_channel_observe=args.wifi_channel_observe, wifi_vco_ready=args.wifi_vco_ready, wifi_usb_cycle=args.wifi_usb_cycle, wifi_bw_observe=args.wifi_bw_observe, wifi_bbp20=args.wifi_bbp20, wifi_channel_probe=args.wifi_channel_probe, wifi_band2g=args.wifi_band2g, wifi_synth1=args.wifi_synth1, wifi_post=args.wifi_post, wifi_gain=args.wifi_gain, wifi_channel_bbp=args.wifi_channel_bbp, wifi_post_vco=args.wifi_post_vco, wifi_agc_state=args.wifi_agc_state, wifi_rx_lifecycle=args.wifi_rx_lifecycle, wifi_mac_cycle=args.wifi_mac_cycle, wifi_cal_probe=args.wifi_cal_probe, wifi_poweron=args.wifi_poweron, wifi_passive=args.wifi_passive, wifi_window=args.wifi_window, wifi_window_long=args.wifi_window_long, wifi_discovery=args.wifi_discovery, wifi_channel_preview=args.wifi_channel_preview, wifi_channel_tune=args.wifi_channel_tune, wifi_channel_receive=args.wifi_channel_receive, wifi_scan=args.wifi_scan, wifi_scan_retry=args.wifi_scan_retry, wifi_scan_batch=args.wifi_scan_batch, wifi_desktop_trial=args.wifi_desktop_trial, wifi_log_isolation=args.wifi_log_isolation, wifi_desktop_input=args.wifi_desktop_input, wifi_desktop_empty=args.wifi_desktop_empty, wifi_channel_diagnosis=args.wifi_channel_diagnosis, desktop_reopen_test=args.desktop_reopen_test, posix_capture=args.posix_capture, desktop_capacity_test=args.desktop_capacity_test, desktop_lifecycle_trial=args.desktop_lifecycle_trial, desktop_audio_io_test=args.desktop_audio_io_test, desktop_audio_io_attended=args.desktop_audio_io_attended, desktop_navigation_trial=args.desktop_navigation_trial, desktop_power_test=args.desktop_power_test, mwait_wakeup_test=args.mwait_wakeup_test, mwait_deep_test=args.mwait_deep_test, ap_ownership_test=args.ap_ownership_test, ap_coordinated_c3=args.ap_coordinated_c3, ap_package_audit=args.ap_package_audit, ap_platform_audit=args.ap_platform_audit, wifi_5ghz_prereq=args.wifi_5ghz_prereq, wifi_5ghz_band=args.wifi_5ghz_band, wifi_5ghz_channel=args.wifi_5ghz_channel, wifi_a20_inventory=args.wifi_a20_inventory, wifi_a20_cycle=args.wifi_a20_cycle, wifi_frontend=args.wifi_frontend, wifi_pa5_cycle=args.wifi_pa5_cycle, wifi_bbp5_cycle=args.wifi_bbp5_cycle, wifi_held_channel=args.wifi_held_channel, wifi_trim5_channel=args.wifi_trim5_channel, haswell_backing_capture=args.haswell_backing_capture, wifi_dac5=args.wifi_dac5, wifi_vco5=args.wifi_vco5, haswell_tilectl=args.haswell_tilectl, wifi_channel_vco5=args.wifi_channel_vco5, wifi_cal5=args.wifi_cal5, wifi_discovery5=args.wifi_discovery5, haswell_home=args.haswell_home, haswell_sustained=args.haswell_sustained, haswell_drag=args.haswell_drag, haswell_desktop=args.haswell_desktop, haswell_motion=args.haswell_motion, haswell_flip_once=args.haswell_flip_once, haswell_rehearse=args.haswell_rehearse, haswell_park_once=args.haswell_park_once, haswell_wake_once=args.haswell_wake_once, haswell_opregion=args.haswell_opregion, haswell_gt=args.haswell_gt, haswell_flush=args.haswell_flush, haswell_copy=args.haswell_copy, haswell_ram=args.haswell_ram, haswell_physical=args.haswell_physical, haswell_route=args.haswell_route, haswell_table=args.haswell_table, haswell_slots=args.haswell_slots, haswell_linux_fences=args.haswell_linux_fences, haswell_firmware_capture=args.haswell_firmware_capture, wifi_power5=args.wifi_power5, haswell_cache_context=args.haswell_cache_context, wifi_handoff5=args.wifi_handoff5, haswell_alias_context=args.haswell_alias_context, haswell_alias_preinit=args.haswell_alias_preinit, wifi_peer5=args.wifi_peer5, wifi_tx5_owner=args.wifi_tx5_owner, wifi_join5=args.wifi_join5, wifi_eapol5=args.wifi_eapol5, wifi_wpa5=args.wifi_wpa5, wifi_wpa5_pmk=args.wifi_wpa5_pmk, wifi_data5=args.wifi_data5, wifi_provider5=args.wifi_provider5, wifi_reuse5=args.wifi_reuse5, wifi_nop5=args.wifi_nop5, wifi_stream5=args.wifi_stream5, wifi_stream5_dhcp=args.wifi_stream5_dhcp, wifi_stack5=args.wifi_stack5, wifi_cal5_cleanup=args.wifi_cal5_cleanup, wifi_http5=args.wifi_http5, wifi_reconnect5=args.wifi_reconnect5, startup_journal=args.startup_journal, wifi_reconnect5_journal=args.wifi_reconnect5_journal, wifi_reconnect5_http=args.wifi_reconnect5_http, wifi_early5=args.wifi_early5, wifi_early5_timing=args.wifi_early5_timing, wifi_cal5_prime=args.wifi_cal5_prime, haswell_ecam_boot=args.haswell_ecam_boot, haswell_window=args.haswell_window, haswell_read_qualification=args.haswell_read_qualification, haswell_register_sample=args.haswell_register_sample, audio_listen=args.audio_listen, desktop_capture_write_timing=args.capture_write_timing, ehci_bcm4331_volume=args.ehci_bcm4331_probe or args.ehci_bcm4331_firmware or bcm4331_radio, ehci_bcm4331_firmware=bool(args.ehci_bcm4331_firmware or bcm4331_radio), ehci_bcm4331_profile=args.bcm4331_radio_profile, ehci_bcm4331_station=bool(args.ehci_bcm4331_station or bcm4331_private), ehci_bcm4331_station_key=args.bcm4331_station_key, ehci_bcm4331_reconnect=bool(args.ehci_bcm4331_reconnect), ehci_ethernet_volume=args.ehci_ethernet_probe or args.ehci_ethernet_dhcp, ehci_ethernet_dhcp=args.ehci_ethernet_dhcp is not None, ehci_sdxc_volume=args.ehci_sdxc_probe or args.ehci_sdxc_read or args.ehci_sdxc_mount or args.ehci_sdxc_write or args.ehci_sdxc_desktop or args.ehci_sdxc_auto, ehci_sdxc_run=args.ehci_sdxc_run, ehci_sdxc_read=bool(args.ehci_sdxc_read), ehci_sdxc_mount=bool(args.ehci_sdxc_mount), ehci_sdxc_write=bool(args.ehci_sdxc_write), ehci_sdxc_desktop=bool(args.ehci_sdxc_desktop), ehci_sdxc_auto=bool(args.ehci_sdxc_auto), ehci_lid_volume=args.ehci_lid_probe or args.ehci_s3_preflight or args.ehci_s3_lid_sleep or args.ehci_s3_desktop or args.ehci_s3_regular or args.ehci_s3_wired or args.ehci_s3_wifi, ehci_lid_run=args.ehci_lid_run, ehci_lid_s3=bool(args.ehci_s3_preflight), ehci_lid_sleep=bool(args.ehci_s3_lid_sleep), ehci_lid_desktop=bool(args.ehci_s3_desktop), ehci_lid_regular=bool(args.ehci_s3_regular), ehci_lid_wired=bool(args.ehci_s3_wired), ehci_lid_wifi=bool(args.ehci_s3_wifi), pro81_wifi_desktop=args.pro81_wifi_desktop, ehci_desktop_wifi=args.ehci_desktop_wifi, ehci_desktop_wifi_loss=args.ehci_desktop_wifi_loss, ehci_desktop_wifi_gap=args.ehci_desktop_wifi_gap, ehci_desktop_wifi_range=args.ehci_desktop_wifi_range, ehci_desktop_wifi_startup=args.ehci_desktop_wifi_startup, ehci_desktop_ethernet=args.ehci_desktop_ethernet, ehci_desktop_wired=args.ehci_desktop_wired, ehci_desktop_battery=args.ehci_desktop_battery, ehci_desktop_telemetry=args.ehci_desktop_telemetry, ehci_desktop_audio=args.ehci_desktop_audio, ehci_desktop_brightness=args.ehci_desktop_brightness, ehci_desktop_cursor=args.ehci_desktop_cursor, ehci_desktop_file=args.ehci_desktop_file, ehci_desktop_run=args.ehci_desktop_run, ehci_desktop_volume=args.ehci_desktop_trial.lower().replace("-", "") if args.ehci_desktop_trial is not None else None, ehci_split_trial=args.ehci_split_trial, ehci_keyboard_trial=args.ehci_keyboard_trial, ehci_keyboard_monitor=args.ehci_keyboard_monitor, ehci_trackpad_trial=args.ehci_trackpad_trial, ehci_trackpad_log_volume=args.ehci_trackpad_log_volume.lower().replace("-", "") if args.ehci_trackpad_log_volume is not None else None, intel_edp_baseline=args.intel_edp_baseline, intel_edp_cycle=args.intel_edp_cycle, intel_edp_flr_preflight=args.intel_edp_flr_preflight, intel_edp_dark_well=args.intel_edp_dark_well, intel_edp_pci_hold=args.intel_edp_pci_hold, intel_edp_dark_pwm=args.intel_edp_dark_pwm, intel_edp_dark_pps=args.intel_edp_dark_pps, intel_edp_span_handoff=args.intel_edp_span_handoff, intel_stolen_capture=args.intel_stolen_capture, intel_bcs_context=args.intel_bcs_context, intel_gt_arena=args.intel_gt_arena, intel_gt_seconds=args.intel_gt_seconds, intel_gt_memory=args.intel_gt_memory, intel_gt_range=args.intel_gt_range, intel_gt_primary=args.intel_gt_primary, intel_gt_aux=args.intel_gt_aux, intel_gt_flush=args.intel_gt_flush, intel_gt_practical=args.intel_gt_practical, intel_display_capture=args.intel_display_capture, intel_backing_capture=args.intel_backing_capture, intel_lifetime_capture=args.intel_lifetime_capture, intel_lifetime_fixture=args.intel_lifetime_fixture, intel_dma_capture=args.intel_dma_capture, intel_cache_capture=args.intel_cache_capture, intel_window_capture=args.intel_window_capture, intel_handoff_capture=args.intel_handoff_capture, intel_gt_preflight_capture=args.intel_gt_preflight_capture, intel_gt_firmware_capture=args.intel_gt_firmware_capture, intel_memory_capture=args.intel_memory_capture, intel_memory_fixture=args.intel_memory_fixture, intel_held_reset=args.intel_held_reset, intel_held_interval=args.intel_held_interval, intel_rehold=args.intel_rehold, intel_joint=args.intel_joint, intel_gpu_hold=args.intel_gpu_hold, intel_hda_shutdown=args.intel_hda_shutdown, intel_gt_bootstrap=args.intel_gt_bootstrap, intel_ring_entry=args.intel_ring_entry, intel_ring_reset=args.intel_ring_reset, intel_entry_requester=args.intel_entry_requester, intel_nonzero_reset=args.intel_nonzero_reset, intel_nonzero_source=args.intel_nonzero_source, intel_startup_source=args.intel_startup_source, intel_startup_buffers=args.intel_startup_buffers, intel_command_ownership=args.intel_command_ownership, intel_command_memory=args.intel_command_memory, intel_ggtt_invalidate=args.intel_ggtt_invalidate, intel_vtd_drain=args.intel_vtd_drain, intel_source_audit=args.intel_source_audit, intel_source_engines=args.intel_source_engines, intel_source_requester=args.intel_source_requester, intel_startup_transfer=args.intel_startup_transfer, intel_ring_transition=args.intel_ring_transition, intel_joint_admit=args.intel_joint_admit, intel_held_requester=args.intel_held_requester, intel_requester=args.intel_requester, intel_engine_prepare=args.intel_engine_prepare, intel_takeover_preflight=args.intel_takeover_preflight, intel_bcs_shutdown_trial=args.intel_bcs_shutdown_trial, intel_shutdown_trial=args.intel_shutdown_trial, intel_bcs_reset_trial=args.intel_bcs_reset_trial, intel_reset_ready_trial=args.intel_reset_ready_trial, intel_completion_audit=args.intel_completion_audit, intel_reader_audit=args.intel_reader_audit, intel_hda_lease_trial=args.intel_hda_lease_trial, intel_hda_owner_trial=args.intel_hda_owner_trial, intel_hda_capture=args.intel_hda_capture, intel_blitter_trial=args.intel_blitter_trial, intel_engine_capture=args.intel_engine_capture, intel_wake_trial=args.intel_wake_trial)
+                  desktop_retina=args.desktop_retina, desktop_retina_screenshot=args.desktop_retina_screenshot, desktop_sound_trial=args.desktop_sound_trial, wifi_desktop_active_remove=args.wifi_desktop_active_remove, wifi_desktop_replug=args.wifi_desktop_replug, wifi_desktop_reattach=args.wifi_desktop_reattach, wifi_desktop_reconnect=args.wifi_desktop_reconnect, wifi_desktop_auto_http=args.wifi_desktop_auto_http, wifi_desktop_owner=args.wifi_desktop_owner, wifi_first_auth5=args.wifi_first_auth5, wifi_survey5=args.wifi_survey5, storage_only_capture=args.storage_only_capture, storage_command_trace=args.storage_command_trace, storage_metadata_trace=args.storage_metadata_trace, desktop_volume=args.desktop_volume, air61_idle_trial=args.air61_idle_trial, laptop_probe_volume=args.laptop_probe_volume, idle_capture=args.idle_capture, aml_capture=args.aml_capture, desktop_idle_capture=args.desktop_idle_capture, power_telemetry=args.power_telemetry, battery_capture=args.battery_capture, battery_transitions=args.battery_transitions, battery_service=args.battery_service, hold_on_failure=args.hold_on_failure, battery_usb_read=args.battery_usb_read, battery_usb_write=args.battery_usb_write, battery_filesystem=args.battery_filesystem, battery_desktop=args.battery_desktop, battery_text=args.battery_text, battery_load=args.battery_load, battery_app_files=args.battery_app_files, battery_controls=args.battery_controls, battery_query=args.battery_query, battery_smbus=args.battery_smbus, battery_smbus_files=args.battery_smbus_files, battery_home=args.battery_home, battery_home_session=args.battery_home_session, battery_home_desktop=args.battery_home_desktop, battery_home_transitions=args.battery_home_transitions, battery_home_work=args.battery_home_work, keyboard_capture=args.keyboard_capture, cpu_load_capture=args.cpu_load_capture, desktop_scale=args.desktop_scale, desktop_brightness=args.desktop_brightness, desktop_audio=args.desktop_audio, desktop_sensors=args.desktop_sensors, desktop_network=args.desktop_network, desktop_basic=args.desktop_basic, desktop_battery=args.desktop_battery, desktop_services=args.desktop_services, desktop_device_checks=args.desktop_device_checks, battery_preflight=args.battery_preflight, battery_air61=args.battery_air61, storage_wait_capture=args.storage_wait_capture, wifi_capture=args.wifi_capture, rtl8822bu_identity=args.rtl8822bu_identity, rtl8822bu_firmware=args.rtl8822bu_firmware, rtl8822bu_board=args.rtl8822bu_board, rtl8822bu_phy=args.rtl8822bu_phy, rtl8822bu_passive=args.rtl8822bu_passive, rtl8822bu_wpa2=args.rtl8822bu_wpa2, rtl8822bu_desktop=args.rtl8822bu_desktop, rtl8822bu_auto=args.rtl8822bu_auto, rtl8822bu_replug=args.rtl8822bu_replug, rtl8822bu_replug_check=args.rtl8822bu_replug_check, rtl8188cu_identity=args.rtl8188cu_identity, rtl8188cu_firmware=args.rtl8188cu_firmware, rtl8188cu_passive=args.rtl8188cu_passive, rtl8188cu_wpa2=args.rtl8188cu_wpa2, rtl8188cu_ip=args.rtl8188cu_ip, rtl8188cu_desktop=args.rtl8188cu_desktop, wifi_calibration=args.wifi_calibration, air_edimax_package=args.air_edimax_package, air_bcm4360=args.air_bcm4360, air_edimax_auto=args.air_edimax_auto, air_edimax_replug=args.air_edimax_replug, air_edimax_surprise=args.air_edimax_surprise, wifi_firmware_package=args.wifi_firmware_package, wifi_mac_startup=args.wifi_mac_startup, wifi_mcu_probe=args.wifi_mcu_probe, wifi_radio_reset=args.wifi_radio_reset, wifi_write_probe=args.wifi_write_probe, wifi_pair_probe=args.wifi_pair_probe, wifi_timing_probe=args.wifi_timing_probe, wifi_mac_basics=args.wifi_mac_basics, wifi_mac_format=args.wifi_mac_format, wifi_bbp_ready=args.wifi_bbp_ready, wifi_bbp_core=args.wifi_bbp_core, wifi_bbp_front=args.wifi_bbp_front, wifi_bbp_agc=args.wifi_bbp_agc, wifi_bbp_batch=args.wifi_bbp_batch, wifi_compact=args.wifi_compact, wifi_agc_more=args.wifi_agc_more, wifi_agc_next=args.wifi_agc_next, wifi_agc_tail=args.wifi_agc_tail, wifi_rxc_start=args.wifi_rxc_start, wifi_rxc_tail=args.wifi_rxc_tail, wifi_txbe_start=args.wifi_txbe_start, wifi_txbe_next=args.wifi_txbe_next, wifi_txbe_observe=args.wifi_txbe_observe, wifi_txbe_first=args.wifi_txbe_first, wifi_txbe_second=args.wifi_txbe_second, wifi_txbe_access=args.wifi_txbe_access, wifi_txbe_direct=args.wifi_txbe_direct, wifi_clock=args.wifi_clock, wifi_clock_direct=args.wifi_clock_direct, wifi_clock_pair=args.wifi_clock_pair, wifi_bbp_table=args.wifi_bbp_table, wifi_mac_snapshot=args.wifi_mac_snapshot, wifi_mac_raw=args.wifi_mac_raw, wifi_mac_route=args.wifi_mac_route, wifi_mac_policy=args.wifi_mac_policy, wifi_mac_policy_observe=args.wifi_mac_policy_observe, wifi_mac_policy_validate=args.wifi_mac_policy_validate, wifi_mac_protect=args.wifi_mac_protect, wifi_mac_contention=args.wifi_mac_contention, wifi_mac_txsw=args.wifi_mac_txsw, wifi_mac_beacon=args.wifi_mac_beacon, wifi_mac_vht=args.wifi_mac_vht, wifi_mac_buffer=args.wifi_mac_buffer, wifi_mac_fce_observe=args.wifi_mac_fce_observe, wifi_mac_fce_validate=args.wifi_mac_fce_validate, wifi_mac_ampdu=args.wifi_mac_ampdu, wifi_bbp_after_mac=args.wifi_bbp_after_mac, wifi_bbp_switch=args.wifi_bbp_switch, wifi_dcoc=args.wifi_dcoc, wifi_skey=args.wifi_skey, wifi_wcid=args.wifi_wcid, wifi_mac_tail=args.wifi_mac_tail, wifi_mac_fixed=args.wifi_mac_fixed, wifi_efuse_map=args.wifi_efuse_map, wifi_mac_address=args.wifi_mac_address, wifi_mac_address_validate=args.wifi_mac_address_validate, wifi_mac_board=args.wifi_mac_board, wifi_ant_snapshot=args.wifi_ant_snapshot, wifi_ant_init=args.wifi_ant_init, wifi_rf_probe=args.wifi_rf_probe, wifi_rf_central=args.wifi_rf_central, wifi_rf_six=args.wifi_rf_six, wifi_rf_csr=args.wifi_rf_csr, wifi_rf_write=args.wifi_rf_write, wifi_rf_state=args.wifi_rf_state, wifi_rf_table=args.wifi_rf_table, wifi_rf_bank5=args.wifi_rf_bank5, wifi_rf_bank6=args.wifi_rf_bank6, wifi_rf_vga=args.wifi_rf_vga, wifi_rf_g20=args.wifi_rf_g20, wifi_rf_trim=args.wifi_rf_trim, wifi_rf_cal=args.wifi_rf_cal, wifi_rf_wait=args.wifi_rf_wait, wifi_path=args.wifi_path, wifi_channel_state=args.wifi_channel_state, wifi_channel_observe=args.wifi_channel_observe, wifi_vco_ready=args.wifi_vco_ready, wifi_usb_cycle=args.wifi_usb_cycle, wifi_bw_observe=args.wifi_bw_observe, wifi_bbp20=args.wifi_bbp20, wifi_channel_probe=args.wifi_channel_probe, wifi_band2g=args.wifi_band2g, wifi_synth1=args.wifi_synth1, wifi_post=args.wifi_post, wifi_gain=args.wifi_gain, wifi_channel_bbp=args.wifi_channel_bbp, wifi_post_vco=args.wifi_post_vco, wifi_agc_state=args.wifi_agc_state, wifi_rx_lifecycle=args.wifi_rx_lifecycle, wifi_mac_cycle=args.wifi_mac_cycle, wifi_cal_probe=args.wifi_cal_probe, wifi_poweron=args.wifi_poweron, wifi_passive=args.wifi_passive, wifi_window=args.wifi_window, wifi_window_long=args.wifi_window_long, wifi_discovery=args.wifi_discovery, wifi_channel_preview=args.wifi_channel_preview, wifi_channel_tune=args.wifi_channel_tune, wifi_channel_receive=args.wifi_channel_receive, wifi_scan=args.wifi_scan, wifi_scan_retry=args.wifi_scan_retry, wifi_scan_batch=args.wifi_scan_batch, wifi_desktop_trial=args.wifi_desktop_trial, wifi_log_isolation=args.wifi_log_isolation, wifi_desktop_input=args.wifi_desktop_input, wifi_desktop_empty=args.wifi_desktop_empty, wifi_channel_diagnosis=args.wifi_channel_diagnosis, desktop_reopen_test=args.desktop_reopen_test, posix_capture=args.posix_capture, desktop_capacity_test=args.desktop_capacity_test, desktop_lifecycle_trial=args.desktop_lifecycle_trial, desktop_audio_io_test=args.desktop_audio_io_test, desktop_audio_io_attended=args.desktop_audio_io_attended, desktop_navigation_trial=args.desktop_navigation_trial, desktop_power_test=args.desktop_power_test, mwait_wakeup_test=args.mwait_wakeup_test, mwait_deep_test=args.mwait_deep_test, ap_ownership_test=args.ap_ownership_test, air72_peer_idle=args.air72_peer_idle, ap_timer_test=args.ap_timer_test, ap_coordinated_c3=args.ap_coordinated_c3, ap_package_audit=args.ap_package_audit, ap_platform_audit=args.ap_platform_audit, wifi_5ghz_prereq=args.wifi_5ghz_prereq, wifi_5ghz_band=args.wifi_5ghz_band, wifi_5ghz_channel=args.wifi_5ghz_channel, wifi_a20_inventory=args.wifi_a20_inventory, wifi_a20_cycle=args.wifi_a20_cycle, wifi_frontend=args.wifi_frontend, wifi_pa5_cycle=args.wifi_pa5_cycle, wifi_bbp5_cycle=args.wifi_bbp5_cycle, wifi_held_channel=args.wifi_held_channel, wifi_trim5_channel=args.wifi_trim5_channel, haswell_backing_capture=args.haswell_backing_capture, wifi_dac5=args.wifi_dac5, wifi_vco5=args.wifi_vco5, haswell_tilectl=args.haswell_tilectl, wifi_channel_vco5=args.wifi_channel_vco5, wifi_cal5=args.wifi_cal5, wifi_discovery5=args.wifi_discovery5, haswell_home=args.haswell_home, haswell_sustained=args.haswell_sustained, haswell_drag=args.haswell_drag, haswell_desktop=args.haswell_desktop, haswell_motion=args.haswell_motion, haswell_flip_once=args.haswell_flip_once, haswell_stationary=args.haswell_stationary, haswell_rehearse=args.haswell_rehearse, haswell_park_once=args.haswell_park_once, haswell_wake_once=args.haswell_wake_once, haswell_opregion=args.haswell_opregion, haswell_gt=args.haswell_gt, haswell_flush=args.haswell_flush, haswell_copy=args.haswell_copy, haswell_ram=args.haswell_ram, haswell_physical=args.haswell_physical, haswell_route=args.haswell_route, haswell_table=args.haswell_table, haswell_slots=args.haswell_slots, haswell_linux_fences=args.haswell_linux_fences, haswell_firmware_capture=args.haswell_firmware_capture, wifi_power5=args.wifi_power5, haswell_cache_context=args.haswell_cache_context, wifi_handoff5=args.wifi_handoff5, haswell_alias_context=args.haswell_alias_context, haswell_alias_preinit=args.haswell_alias_preinit, wifi_peer5=args.wifi_peer5, wifi_tx5_owner=args.wifi_tx5_owner, wifi_join5=args.wifi_join5, wifi_eapol5=args.wifi_eapol5, wifi_wpa5=args.wifi_wpa5, wifi_wpa5_pmk=args.wifi_wpa5_pmk, wifi_data5=args.wifi_data5, wifi_provider5=args.wifi_provider5, wifi_reuse5=args.wifi_reuse5, wifi_nop5=args.wifi_nop5, wifi_stream5=args.wifi_stream5, wifi_stream5_dhcp=args.wifi_stream5_dhcp, wifi_stack5=args.wifi_stack5, wifi_cal5_cleanup=args.wifi_cal5_cleanup, wifi_http5=args.wifi_http5, wifi_reconnect5=args.wifi_reconnect5, startup_journal=args.startup_journal, wifi_reconnect5_journal=args.wifi_reconnect5_journal, wifi_reconnect5_http=args.wifi_reconnect5_http, wifi_early5=args.wifi_early5, wifi_early5_timing=args.wifi_early5_timing, wifi_cal5_prime=args.wifi_cal5_prime, haswell_ecam_boot=args.haswell_ecam_boot, haswell_window=args.haswell_window, haswell_read_qualification=args.haswell_read_qualification, haswell_register_sample=args.haswell_register_sample, audio_listen=args.audio_listen, desktop_capture_write_timing=args.capture_write_timing, ehci_bcm4331_volume=args.ehci_bcm4331_probe or args.ehci_bcm4331_firmware or bcm4331_radio, ehci_bcm4331_firmware=bool(args.ehci_bcm4331_firmware or bcm4331_radio), ehci_bcm4331_profile=args.bcm4331_radio_profile, ehci_bcm4331_station=bool(args.ehci_bcm4331_station or bcm4331_private), ehci_bcm4331_station_key=args.bcm4331_station_key, ehci_bcm4331_reconnect=bool(args.ehci_bcm4331_reconnect), ehci_ethernet_volume=args.ehci_ethernet_probe or args.ehci_ethernet_dhcp, ehci_ethernet_dhcp=args.ehci_ethernet_dhcp is not None, ehci_sdxc_volume=args.ehci_sdxc_probe or args.ehci_sdxc_read or args.ehci_sdxc_mount or args.ehci_sdxc_write or args.ehci_sdxc_desktop or args.ehci_sdxc_auto, ehci_sdxc_run=args.ehci_sdxc_run, ehci_sdxc_read=bool(args.ehci_sdxc_read), ehci_sdxc_mount=bool(args.ehci_sdxc_mount), ehci_sdxc_write=bool(args.ehci_sdxc_write), ehci_sdxc_desktop=bool(args.ehci_sdxc_desktop), ehci_sdxc_auto=bool(args.ehci_sdxc_auto), ehci_lid_volume=args.ehci_lid_probe or args.ehci_s3_preflight or args.ehci_s3_lid_sleep or args.ehci_s3_desktop or args.ehci_s3_regular or args.ehci_s3_wired or args.ehci_s3_wifi, ehci_lid_run=args.ehci_lid_run, ehci_lid_s3=bool(args.ehci_s3_preflight), ehci_lid_sleep=bool(args.ehci_s3_lid_sleep), ehci_lid_desktop=bool(args.ehci_s3_desktop), ehci_lid_regular=bool(args.ehci_s3_regular), ehci_lid_wired=bool(args.ehci_s3_wired), ehci_lid_wifi=bool(args.ehci_s3_wifi), pro81_wifi_desktop=args.pro81_wifi_desktop, ehci_desktop_wifi=args.ehci_desktop_wifi, ehci_desktop_wifi_loss=args.ehci_desktop_wifi_loss, ehci_desktop_wifi_gap=args.ehci_desktop_wifi_gap, ehci_desktop_wifi_range=args.ehci_desktop_wifi_range, ehci_desktop_wifi_startup=args.ehci_desktop_wifi_startup, ehci_desktop_ethernet=args.ehci_desktop_ethernet, ehci_desktop_wired=args.ehci_desktop_wired, ehci_desktop_battery=args.ehci_desktop_battery, ehci_desktop_telemetry=args.ehci_desktop_telemetry, ehci_desktop_audio=args.ehci_desktop_audio, ehci_desktop_brightness=args.ehci_desktop_brightness, ehci_desktop_cursor=args.ehci_desktop_cursor, ehci_desktop_file=args.ehci_desktop_file, ehci_desktop_run=args.ehci_desktop_run, ehci_desktop_volume=args.ehci_desktop_trial.lower().replace("-", "") if args.ehci_desktop_trial is not None else None, ehci_split_trial=args.ehci_split_trial, ehci_keyboard_trial=args.ehci_keyboard_trial, ehci_keyboard_monitor=args.ehci_keyboard_monitor, ehci_trackpad_trial=args.ehci_trackpad_trial, ehci_trackpad_log_volume=args.ehci_trackpad_log_volume.lower().replace("-", "") if args.ehci_trackpad_log_volume is not None else None, intel_edp_baseline=args.intel_edp_baseline, intel_edp_cycle=args.intel_edp_cycle, intel_edp_flr_preflight=args.intel_edp_flr_preflight, intel_edp_dark_well=args.intel_edp_dark_well, intel_edp_pci_hold=args.intel_edp_pci_hold, intel_edp_dark_pwm=args.intel_edp_dark_pwm, intel_edp_dark_pps=args.intel_edp_dark_pps, intel_edp_span_handoff=args.intel_edp_span_handoff, intel_stolen_capture=args.intel_stolen_capture, intel_bcs_context=args.intel_bcs_context, intel_gt_arena=args.intel_gt_arena, intel_gt_seconds=args.intel_gt_seconds, intel_gt_memory=args.intel_gt_memory, intel_gt_range=args.intel_gt_range, intel_gt_primary=args.intel_gt_primary, intel_gt_aux=args.intel_gt_aux, intel_gt_flush=args.intel_gt_flush, intel_gt_practical=args.intel_gt_practical, intel_display_capture=args.intel_display_capture, intel_backing_capture=args.intel_backing_capture, intel_lifetime_capture=args.intel_lifetime_capture, intel_lifetime_fixture=args.intel_lifetime_fixture, intel_dma_capture=args.intel_dma_capture, intel_cache_capture=args.intel_cache_capture, intel_window_capture=args.intel_window_capture, intel_handoff_capture=args.intel_handoff_capture, intel_gt_preflight_capture=args.intel_gt_preflight_capture, intel_gt_firmware_capture=args.intel_gt_firmware_capture, intel_memory_capture=args.intel_memory_capture, intel_memory_fixture=args.intel_memory_fixture, intel_held_reset=args.intel_held_reset, intel_held_interval=args.intel_held_interval, intel_rehold=args.intel_rehold, intel_joint=args.intel_joint, intel_gpu_hold=args.intel_gpu_hold, intel_hda_shutdown=args.intel_hda_shutdown, intel_gt_bootstrap=args.intel_gt_bootstrap, intel_ring_entry=args.intel_ring_entry, intel_ring_reset=args.intel_ring_reset, intel_entry_requester=args.intel_entry_requester, intel_nonzero_reset=args.intel_nonzero_reset, intel_nonzero_source=args.intel_nonzero_source, intel_startup_source=args.intel_startup_source, intel_startup_buffers=args.intel_startup_buffers, intel_command_ownership=args.intel_command_ownership, intel_command_memory=args.intel_command_memory, intel_ggtt_invalidate=args.intel_ggtt_invalidate, intel_vtd_drain=args.intel_vtd_drain, intel_source_audit=args.intel_source_audit, intel_source_engines=args.intel_source_engines, intel_source_requester=args.intel_source_requester, intel_startup_transfer=args.intel_startup_transfer, intel_ring_transition=args.intel_ring_transition, intel_joint_admit=args.intel_joint_admit, intel_held_requester=args.intel_held_requester, intel_requester=args.intel_requester, intel_engine_prepare=args.intel_engine_prepare, intel_takeover_preflight=args.intel_takeover_preflight, intel_bcs_shutdown_trial=args.intel_bcs_shutdown_trial, intel_shutdown_trial=args.intel_shutdown_trial, intel_bcs_reset_trial=args.intel_bcs_reset_trial, intel_reset_ready_trial=args.intel_reset_ready_trial, intel_completion_audit=args.intel_completion_audit, intel_reader_audit=args.intel_reader_audit, intel_hda_lease_trial=args.intel_hda_lease_trial, intel_hda_owner_trial=args.intel_hda_owner_trial, intel_hda_capture=args.intel_hda_capture, intel_blitter_trial=args.intel_blitter_trial, intel_engine_capture=args.intel_engine_capture, intel_wake_trial=args.intel_wake_trial)
 
         else:
             install(args.release, keep_previous=args.keep_previous)

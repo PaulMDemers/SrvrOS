@@ -34,6 +34,7 @@ void pmm_free_frame_range(uint64_t p, uint64_t count) {
 }
 void pro81_test_write(uint32_t reg, uint32_t value) {
     assert(!display_access_allowed() && writable[reg/4096] && aliases[reg/4096] && !freed);
+    if (reg == 0x48254) { regs[reg/4] = value; return; }
     writes++;
 #if SRVROS_PRO81_PRIVATE >= 4
     if (reg == 0x2203c) {
@@ -193,6 +194,12 @@ static void simulate(enum fault which) {
     if (which == SWIZZLED) regs[0x45000/4] = 8192;
 #endif
 #ifdef SRVROS_PRO81_NORMAL
+    if (which == S3_WAKE) {
+        regs[0x48250/4] = regs[0xc8250/4] = 0x80000000u;
+        regs[0xc8254/4] = 1808u << 16;
+        regs[0x48254/4] = 904;
+        pro81_display_request_pwm(MMIO);
+    }
     enum pro81_display_result result = pro81_display_init(&fb, &map);
     if (which >= S3_WAKE) {
         assert(result == PRO81_CAPTURED);

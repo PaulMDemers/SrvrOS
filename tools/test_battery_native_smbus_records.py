@@ -13,6 +13,20 @@ PROOF=(b'laptop-capture: battery media parked=yes fault-reset=armed\n'+
        b'laptop-capture: completed=yes\n')
 
 class Proof(unittest.TestCase):
+    def test_air71_cache_and_binding(self):
+        from hardware_desktop import air71_smbus_result
+        sample='battery-air71: generation=3 ac=1 soc=95 voltage_uv=8300000 current_ua=-10 capacity=3600 full=3800 design=5100 unit=1 temp_mc=31000 valid=255\n'
+        identity='battery-native: matched Air7,1 EC=0x62/0x66 SCI=9 GPE=0x4e IGDM=0x8ad03190 mode=0; foreign GPE66/GPE72 retained\n'
+        proof_text=PROOF.decode().replace('0000062f','0000189c').replace('0000062e','0000189e')
+        head,rest=proof_text.split('\n',1)
+        text=('laptop-capture: boot options=srvros.capture=battery-smbus\n'+head+'\n'+identity+
+              rest.replace('battery-smbus-capture:',sample+'battery-smbus-capture:'))
+        self.assertEqual(air71_smbus_result(text)['sample']['current_ua'],-10)
+        for original,replacement in ((identity,''),('Air7,1','Air7,2'),(sample,''),(sample,sample*2),
+                                     ('generation=3 ac=1','generation=4 ac=1'),('ac=1','ac=0'),
+                                     ('voltage_uv=8300000','voltage_uv=0'),('soc=95','soc=104')):
+            self.assertIsNone(air71_smbus_result(text.replace(original,replacement)))
+
     def test_profile(self):
         self.assertEqual(check(PROOF,vm=True)['events'],3)
         native=PROOF.replace(b'0000062f',b'0000189c').replace(b'0000062e',b'0000189e')

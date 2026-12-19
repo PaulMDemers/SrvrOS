@@ -32,7 +32,8 @@ static const char *check_sensors(long now, struct srv_thermal_status *t,
     return NULL;
 }
 
-int cpu_load_capture(void) {
+static int capture(unsigned recovery_ticks) {
+    uint64_t sleeps[3]={0};
     const char *names[]={"idle","load","recovery"};
     struct {long start,end;uint64_t chunks,checksum;} completed[3]={0};
     volatile uint64_t work=1;
@@ -67,7 +68,10 @@ int cpu_load_capture(void) {
             if(phase==1) {
                 for(unsigned i=0;i<16384;i++) work=work*6364136223846793005ULL+1;
                 chunks++;
-            } else if(srv_sleep_ticks(1)<0) return reject("sleep");
+            } else {
+                if(srv_sleep_ticks(phase==2 ? recovery_ticks : 1)<0) return reject("sleep");
+                sleeps[phase]++;
+            }
         }
         if(phase==1 && !chunks) return reject("no-load-work");
         completed[phase].start=start;completed[phase].end=previous;
@@ -84,6 +88,12 @@ int cpu_load_capture(void) {
             names[phase],completed[phase].end-completed[phase].start,
             completed[phase].start,completed[phase].end,
             (unsigned long long)completed[phase].chunks,(unsigned long long)completed[phase].checksum);
+    if(recovery_ticks==5)
+        printf("cpu-sleeps: v=1 idle_ticks=1 recovery_ticks=5 calls=%llu,%llu,%llu\n",
+               (unsigned long long)sleeps[0],(unsigned long long)sleeps[1],(unsigned long long)sleeps[2]);
     printf("cpu-load: completed=yes\n");
     return 0;
 }
+
+int cpu_load_capture(void) { return capture(1); }
+int air71_idle_waits(void) { return capture(5); }

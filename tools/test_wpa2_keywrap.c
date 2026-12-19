@@ -11,7 +11,12 @@ int main(void){
  wpa2_aes128_expand(key,rk);wpa2_aes128_decrypt(rk,block);assert(!memcmp(block,plain,16));wpa2_aes128_encrypt(rk,block);assert(!memcmp(block,(const uint8_t[]){0x69,0xc4,0xe0,0xd8,0x6a,0x7b,0x04,0x30,0xd8,0xcd,0xb7,0x80,0x70,0xb4,0xc5,0x5a},16));
  for(unsigned i=0;i<256;i++)assert(invsub(sub((uint8_t)i))==i);
  const uint8_t wrapped[]={0x1f,0xa6,0x8b,0x0a,0x81,0x12,0xb4,0x47,0xae,0xf3,0x4b,0xd8,0xfb,0x5a,0x7b,0x82,0x9d,0x3e,0x86,0x23,0x71,0xd2,0xcf,0xe5};
- uint8_t out[1016];assert(wpa2_key_unwrap(key,wrapped,24,out,sizeof out)==16);assert(!memcmp(out,plain,16));zeros(out+16,1000);
+ uint8_t out[1016];
+ assert(wpa2_key_wrap(key,plain,16,out,sizeof out)==24 && !memcmp(out,wrapped,24));
+ assert(!wpa2_key_wrap(key,plain,16,out,23));
+ assert(!wpa2_key_wrap(key,plain,16,plain,16));
+ assert(!wpa2_key_wrap(key,plain,15,out,24));
+ assert(wpa2_key_unwrap(key,wrapped,24,out,sizeof out)==16);assert(!memcmp(out,plain,16));zeros(out+16,1000);
  for(unsigned i=0;i<24;i++)for(unsigned bit=0;bit<8;bit++){
   uint8_t copy[24];memcpy(copy,wrapped,24);copy[i]^=1u<<bit;memset(out,0xa5,sizeof out);assert(!wpa2_key_unwrap(key,copy,24,out,sizeof out));zeros(out,sizeof out);
  }

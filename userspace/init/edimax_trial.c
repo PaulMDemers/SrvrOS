@@ -127,7 +127,7 @@ enum { AIR_REQUESTS = 7, AIR_INTERVAL_US = 5000000, AIR_FILE_BYTES = 4096 };
 struct air_file {
     const char *directory;
     unsigned index;
-    bool created, verified;
+    bool created, verified, internal;
 };
 
 static bool session_directory(const char *dir) {
@@ -148,7 +148,8 @@ static void air_file_roundtrip(void *context) {
     struct air_file *sample = context;
     static unsigned char data[AIR_FILE_BYTES];
     char path[112];
-    int n = snprintf(path, sizeof path, "%s/edimax-%u.bin", sample->directory, sample->index);
+    int n = snprintf(path, sizeof path, "%s/%s-%u.bin", sample->directory,
+                     sample->internal?"bcm4360":"edimax", sample->index);
     if (n<=0 || (size_t)n>=sizeof path) return;
     for (unsigned i=0; i<sizeof data; i++) data[i]=(unsigned char)(i*31 + (i>>8) + sample->index*17);
     int fd = open(path, O_WRONLY|O_CREAT|O_EXCL, 0600);
@@ -167,19 +168,66 @@ static void air_file_roundtrip(void *context) {
     sample->verified = true;
 }
 
-static bool air_http_series(const char *directory, unsigned cycle) {
+/* Keep the automatic probe away from local services. This policy belongs
+ * to the test client so other applications can use the LAN normally. */
+static bool air_probe_destination(uint32_t ip) {
+    struct srv_net_status_info net;
+    unsigned first=ip>>24, second=(ip>>16)&255;
+    if (!first || first==10 || first==127 || first>=224 || (first==169 && second==254) ||
+        (first==100 && second>=64 && second<=127) || (first==172 && second>=16 && second<=31) ||
+        (first==192 && second==168)) return false;
+    return !srv_net_status_info(&net) && ip!=net.local_ip && ip!=net.router_ip;
+}
+
+/* Exercise the local link between the sixth and seventh requests.
+ * One small echo at a time, never catch up with a burst after a delay.
+ * Only use this lease's private gateway. Stop on a silent gateway. */
+static bool air_gateway_run(void) {
+    enum { TARGET=1040, LIMIT=1060, GAP_US=50000, WINDOW_US=80000000 };
+    struct srv_net_status_info net;
+    if (srv_net_status_info(&net) || !net.worker_started || !net.dhcp_configured ||
+        !net.local_ip || net.local_ip==net.router_ip) return false;
+    uint32_t router=net.router_ip, local=net.local_ip;
+    if (router>>24!=10 && router>>20!=0xac1 && router>>16!=0xc0a8) return false;
+    long start=srv_monotonic_us(),due=start;
+    if (start<0 || start>INT64_MAX-WINDOW_US-GAP_US) return false;
+    unsigned attempts=0,replies=0,misses=0;
+    while (attempts<LIMIT && replies<TARGET && misses<4) {
+        long now;
+        while ((now=srv_monotonic_us())>=0 && now<due)
+            if (srv_sleep_ticks(1)) return false;
+        if (now<start || now-start>=WINDOW_US || srv_net_status_info(&net) ||
+            !net.worker_started || !net.dhcp_configured || net.router_ip!=router ||
+            net.local_ip!=local) break;
+        due=now+GAP_US;
+        ++attempts;
+        if (!srv_net_ping(router,(uint16_t)(0x5100+attempts),25,NULL)) {
+            ++replies;
+            misses=0;
+        } else ++misses;
+    }
+    long end=srv_monotonic_us();
+    if (end<start) return false;
+    printf("air-gateway: attempts=%u replies=%u span_us=%llu\n",
+           attempts,replies,(unsigned long long)(end-start));
+    fflush(stdout);
+    return replies==TARGET && end-start>=GAP_US*(TARGET-1) && end-start<=WINDOW_US;
+}
+
+static bool air_http_series(const char *directory, unsigned cycle, bool internal) {
     uint32_t ip = 0;
-    if (srv_net_dns("example.com", &ip)!=0 || !ip) return false;
+    if (srv_net_dns("example.com", &ip)!=0 || !air_probe_destination(ip)) return false;
     long start = srv_monotonic_us();
     if (start<0 || start>INT64_MAX-AIR_REQUESTS*AIR_INTERVAL_US) return false;
     unsigned count = cycle==1 ? AIR_REQUESTS : 1;
     for (unsigned i=0; i<count; i++) {
+        if (internal && i==AIR_REQUESTS-1 && !air_gateway_run()) return false;
         long due = start + (long)i*AIR_INTERVAL_US;
         long now;
         while ((now=srv_monotonic_us())>=0 && now<due)
             if (srv_sleep_ticks(1)!=0) return false;
         if (now<0) return false;
-        struct air_file sample = {.directory=directory, .index=cycle==1?i+1:AIR_REQUESTS+1};
+        struct air_file sample = {.directory=directory, .internal=internal, .index=cycle==1?i+1:AIR_REQUESTS+1};
         unsigned status = trial_http_get(ip, air_file_roundtrip, &sample);
         bool retired = wait_tcp_retired();
         long end = srv_monotonic_us();
@@ -190,6 +238,11 @@ static bool air_http_series(const char *directory, unsigned cycle) {
         if (end<now || status!=200 || !sample.verified || !retired) return false;
     }
     return true;
+}
+
+int air_home_http_main(const char *directory, unsigned cycle) {
+    if (!session_directory(directory) || (cycle!=1 && cycle!=2)) return 2;
+    return air_http_series(directory,cycle,true)?0:3;
 }
 
 static bool wait_replacement(struct srv_wifi_snapshot *s, uint64_t old) {
@@ -220,7 +273,7 @@ int air_edimax_replug_main(const char *directory, bool surprise) {
             if (!wait_replacement(&s,req.owner)) return 1;
             continue;
         }
-        bool passed = air_http_series(directory,cycle);
+        bool passed = air_http_series(directory,cycle,false);
         /* A failed first workload closes through process exit. Only a
          * completed series may request the interactive replacement. */
         if (!passed) return 1;

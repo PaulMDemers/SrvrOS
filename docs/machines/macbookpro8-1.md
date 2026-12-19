@@ -1,6 +1,6 @@
 # MacBookPro8,1 bring-up record
 
-Updated December 15, 2026. **Earlier native trials verified console output,
+Updated December 16, 2026. **Earlier native trials verified console output,
 EHCI enumeration of the built-in topcase and workspace flash drive, and
 return to Ubuntu. Both controllers completed their scans and released DMA in the
 enumeration trial. The operator verified built-in keyboard input, command
@@ -16,7 +16,10 @@ with gateway traffic on `Demers2.4`. The native desktop then verified
 Connect, Disconnect, and reconnect from Settings with both USB reports.
 The regular desktop passed two consecutive lid suspend/resume cycles in
 one session with tear-free presentation enabled and networking inactive.
-All 937 flips latched and the console handback passed.**
+All 937 flips latched and the console handback passed. The unified
+Ethernet desktop passed two lid cycles on December 16. The CS4206
+recovered from reset defaults and completed playback after each wake.
+All 1,133 flips latched.**
 
 ## Identity and baseline
 
@@ -43,6 +46,179 @@ All 937 flips latched and the console handback passed.**
   tool check, baseline build and QEMU xHCI UEFI USB smoke passed on `61111819`.
 
 ## Active scope
+
+### December 15 unified desktop hardware profile
+
+Branch `device/macbookpro8-1/unified-desktop` starts at `ef378a198` with
+SrvrApps `c2cc1dcbc`, SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`.
+The exact board and normal RAM or authenticated EHCI desktop command
+line select one boot-scoped profile. Other diagnostic, recovery and
+foreign boots keep their own policies. The RAM desktop starts topcase
+input without a separate trackpad flag. The installed desktop retains
+lid locking with its system drive online. Its sign-in broker shares the
+providers across user changes and retires them at shutdown.
+
+The Sandy Bridge presenter maps the two brightness pages with its
+registers and releases them before S3. One SMC worker alternates fan
+and battery reads and yields between transactions for the lid sensor.
+CPU telemetry uses the existing thermal service. Sleep parks idle HDA
+and removes bus mastering. Wake verifies the controller and mapping,
+then reinitializes the muted CS4206 before enabling DMA. Audio in use
+and mounted cards defer sleep. Provisioned BCM4331 or ordinary BCM57765
+owns the network. Its PCI resume path restores the idle SDXC reader
+with DMA disabled and rechecks the slot before polling resumes.
+
+Use `make test-pro81-profile test-smc test-pro81-private test-audio-service
+test-bcm57765-packet` for the main host regressions. The attended
+check uses `--ehci-s3-regular` with Ethernet and an empty SD slot. Require
+the profile startup and final checks, two cycles in one desktop session,
+complete provider retirement and both workspace reports. See the
+[device guide](../ubuntu-device-agent-setup.md) for the procedure.
+
+#### Unified Ethernet desktop return
+
+Release `1986b7dfe20fef75` returned **INCOMPLETE**. The operator reported
+that the desktop generally worked well. The report records one lid close
+and one same-session wake out of two required cycles. All 1,011 display
+flips latched. The presenter restored the original surface and released
+its lease. Both topcase retirements were clean, with zero malformed
+reports. The keyboard checklist matched, both pointer axes moved and
+both maximize/restore clicks registered.
+
+The workspace remounted after wake. Ethernet regained gigabit link and
+a second DHCP lease. The empty SDXC reader resumed. Brightness read 94%
+at both checks. CPU, fan and battery readings were fresh at entry and
+exit. The CS4206 was ready before sleep. Wake logged
+`pro81-audio: resumed=0 woke=1`, and audio alone failed the final
+readiness and retirement checks. Playback was outside this trial.
+The report does not identify the failed audio restore step. The driver
+marks the codec unavailable on failure, which prevents a subsequent
+audio park. Capture controller identity and BAR readback, power and
+command state, reset, codec discovery and mute verification separately
+before changing the resume policy. Keep the two-cycle requirement.
+
+Ubuntu returned with the one-shot selection cleared, RTC alarm restored
+and recovery release `c1a8e397a41363dc` verified. Both new reports were
+archived. Of 1,156 prior files, only `.srvros/meta` changed. The pre-boot
+offline allocation check passed. The post-return offline check is pending.
+
+#### Audio resume follow-up
+
+The previous image rejected any HDA address mismatch before entering D0.
+It did not record the waking PCI state, so the hardware cause is still
+unconfirmed. The revised path checks the controller, revision, class and
+subsystem, blocks DMA and memory decoding and verifies D0. It restores
+only a cleared 64-bit BAR (low word `4`, high word `0`) to the retained
+`0xa0900000` window. A different assigned address is refused. After
+readback the driver resets the link with bus mastering off, waits up to
+20 additional milliseconds for codec zero, checks the CS4206 speaker
+route and verifies mute before restoring DMA. A failed wake records the
+stage and leaves audio unavailable. Subsequent retirement verifies the
+PCI fence independently of codec readiness.
+
+Starting with `d089dbf889459e42`, the `--ehci-s3-regular` trial requests
+one test sequence at 25% after each verified audio restore using the
+ordinary audio worker. Normal desktop boots never queue these tests.
+The previously reported broken left speaker limits coverage. The host
+audio service test covers two cleared BAR wakes, delayed analog codec
+presence, playback, cancellation, mismatched hardware, failed readback
+and safe retirement.
+
+#### Two-cycle return and analog discovery
+
+On `d089dbf889459e42` the operator confirmed sleep and wake but heard
+no audio. The desktop checklist passed with two S3 cycles in one
+session. All 1,331 flips latched and the console handback passed. Both
+wakes restored input, Ethernet, the idle SDXC reader and the workspace.
+Ethernet acquired three leases in total. Battery, CPU and fan readings
+were fresh on exit. All services retired safely. Ubuntu returned with
+the one-shot selection cleared, RTC alarm restored and recovery payload
+verified. The two reports were added. Only `.srvros/meta` changed among
+1,158 prior workspace files. The post-return offline check is pending.
+
+The overall result is **INCOMPLETE**. On the first wake the Intel HDA
+command was zero and the BAR read back as `4`. The driver restored
+`0xa0900004` and saw the presence mask `0x9`. Discovery failed. The
+last verb was `0x301f2000` on codec three, the Intel HDMI device
+`8086:2805`. That response replaced the analog discovery evidence.
+It does not establish what codec zero returned. The driver disabled DMA
+and kept audio isolated through the second wake. Neither test queued,
+and zero streams started or completed.
+
+The follow-up image `7539ad03a454cfee` limits this board's analog
+discovery to address zero. It samples the boot-verified CS4206 identity
+up to five times at 5 ms intervals before any route changes. A transport
+error stops the probe immediately. A persistent subsystem mismatch on a matching CS4206
+revision and audio function group records the pin defaults without
+programming the codec. The expected subsystem and pin checks remain
+unchanged. Require an exact match on both wakes, two completed streams,
+quiet retirement and separate confirmation of right-speaker sound.
+
+#### Native CS4206 reset evidence
+
+Release `7539ad03a454cfee` returned **INCOMPLETE**. The operator
+confirmed sleep and wake and heard no audio. Both cycles in one session
+passed the display and input checklist. All 1,329 flips latched. Ethernet
+acquired three leases, and the empty SDXC reader and USB workspace
+resumed twice. All services retired, Ubuntu returned, the one-shot
+selection cleared and the RTC alarm was restored. The only change to
+the 1,160 existing files was `.srvros/meta`. Both reports were added and
+archived. Post-return offline allocation remains unchecked.
+
+On the first wake the driver restored the cleared controller BAR.
+Codec zero reported vendor/device `1013:4206`, revision `0x100302`,
+function group `0x10001` and type `1`. Both the first and fifth samples
+returned subsystem `1013:4206`. Waiting did not restore the Apple
+identity. The driver fenced audio through the second wake and queued
+neither cue. The final state showed zero streams started or completed.
+
+| Observed CS4206 configuration | Subsystem | Main pin 0x0b | Headphone pin 0x09 | Bass pin 0x0a |
+| --- | --- | --- | --- | --- |
+| Boot with firmware configuration | `106b:1c00` | `0x90100120` | `0x0e2b4030` | `0x90100121` |
+| Reset after S3 | `1013:4206` | `0x901700f0` | `0x022140f0` | `0x010140f0` |
+
+Image `b19baccd1fb8ad72` keeps boot discovery restricted to the firmware row. A
+parked, muted codec can resume using either complete row. Discovery
+rechecks the live identity against the wake sample, validates all pins,
+widgets, connections and PCM capabilities before programming the existing
+speaker route, and verifies mute before DMA. The driver leaves subsystem
+and pin defaults unchanged. Host tests passed two consecutive resets,
+a return to firmware settings, rejection of mixed rows and playback
+after each wake.
+
+#### December 16 unified desktop and speaker return
+
+Release `b19baccd1fb8ad72` returned **PASS**. The operator reported a
+successful trial. The controller lost its BAR on both sleeps. Each time,
+the driver restored the saved mapping, recognized the reset configuration
+on the first probe and verified mute before enabling DMA. Both 25%
+speaker tests started and completed. The final audio state was quiet
+with no error.
+
+Both wakes returned to the same desktop session. All 1,133 flips latched,
+the input checklist passed with zero malformed reports, and the console
+regained the original display. Ethernet acquired three leases with no
+losses. The USB workspace and empty SDXC reader resumed twice. Brightness
+remained at 94%. CPU, fan and battery samples were fresh at startup and
+exit. All four services retired cleanly.
+
+Ubuntu returned with the one-shot selection cleared, the RTC alarm
+restored and recovery release `c1a8e397a41363dc` verified. Both reports
+were archived. Of 1,162 prior workspace files, only `.srvros/meta`
+changed. Pre-boot filesystem and allocation checks passed. Post-return
+offline allocation remains unchecked.
+
+#### December 16 integration
+
+The hardware result above applies to the code in `b131379a7`. Integration
+commit `bd47ed82e` includes main through `500dbcc54`, SrvrApps `9515e4cdb`,
+SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. It preserves the other Macs'
+codec and panel checks, coordinates the lid reader with the updated SMC
+worker and uses the shared filesystem unmount path. The integrated image
+`0bd6b13cb6b8e808` passed QEMU boot and return, two UI sessions and the
+same-kernel Q35 suspend/resume fixture. The physical trial covered
+the Ethernet RAM desktop with an empty SD slot. The operator reported
+overall success without specifying audibility separately for each wake.
 
 ### December 15 trackpad drag investigation
 

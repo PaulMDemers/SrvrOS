@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <time.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -593,10 +594,14 @@ static void test_wait_trace(void) {
     threads[1]=(struct thread){.state=THREAD_READY};
     assert(scheduler_trace(SRV_SCHED_TRACE_BEGIN,&out));
     assert(!scheduler_trace(SRV_SCHED_TRACE_BEGIN,&out));
+    io_observed.enabled=true;
     struct scheduler_wait_queue q={0};trace_test=1;
     assert(scheduler_wait_timeout(&q,trace_false,NULL,1));trace_test=0;
     assert(!q.waiters && scheduler_trace(SRV_SCHED_TRACE_END,&out));
     assert(out.version==1 && out.start_us==1000 && out.end_us==531000);
+    assert(runqueue.by_kind[2].worst==out.max_ready_us && runqueue.by_kind[2].excluded==1);
+    io_observed.enabled=false;
+    threads[1].ready_kind=0;
     assert(out.blocked_us==10000 && out.ready_us==520000 && out.max_ready_us==520000);
     assert(out.blocks==1 && out.timeouts==1 && !out.signals && out.dispatches==1);
     assert(out.exclusions==2 && out.ready_exclusions==2 && out.reason==2 && !out.invalid);
@@ -1014,7 +1019,7 @@ static void test_idle_audit(void) {
 
 /* Observation must retain the outer owner identity across nesting, foreign
  * attempts and slot reuse, without changing admission or emitting in a scope. */
-static unsigned owner_prints;
+static unsigned owner_prints,runqueue_prints;
 static unsigned launch_prints;
 static bool launch_wire;
 void console_printf(const char *format,...) {
@@ -1031,6 +1036,9 @@ void console_printf(const char *format,...) {
         }
         return;
     }
+    if(!strncmp(format,"scheduler-ready:",16) || !strncmp(format,"scheduler-scan:",15)) {
+        runqueue_prints++;return;
+    }
     assert(!strncmp(format,"io-owner",8) || !strncmp(format,"io-gate",7));owner_prints++;
 }
 uint64_t process_pid(const struct process *p) { return (uint64_t)(uintptr_t)p; }
@@ -1041,6 +1049,19 @@ static void test_io_observation(void) {
     threads[0]=(struct thread){.identity=99,.name="owner name\n",.state=THREAD_RUNNING,.user_context=(void *)42};
     assert(scheduler_io_begin());clock_us+=200000;scheduler_io_end();
     assert(!io_observed.scopes); /* Ordinary scheduling has no diagnostic history. */
+    struct scheduler_peer_turn peer;
+    assert(!scheduler_peer_begin() && scheduler_io_begin());
+    assert(scheduler_peer_begin() && !scheduler_peer_begin());
+    threads[1].identity=101;threads[2].identity=102;
+    peer_switch(0,100);current_thread=1;
+    assert(!scheduler_peer_end(&peer));
+    peer_switch(1,130);peer_switch(2,200);peer_switch(1,210);
+    current_thread=0;
+    assert(scheduler_peer_end(&peer) && peer.identity==102 && peer.start_us==130 && peer.elapsed_us==70);
+    assert(scheduler_peer_begin() && scheduler_peer_end(&peer) && !peer.identity);
+    assert(scheduler_peer_begin());peer_switch(0,200);peer_switch(1,190);
+    assert(!scheduler_peer_end(&peer));
+    assert(scheduler_peer_begin());scheduler_io_end();assert(!peer_watch.active);
     initialized=false;assert(!scheduler_io_observe_reset());initialized=true;
     reference=false;assert(!scheduler_io_observe_reset());reference=true;
     assert(scheduler_io_observe_reset());
@@ -1769,7 +1790,152 @@ static void test_launch_gate_trace(void) {
     puts("launch-trace-host: PASS disabled hooks, fixed retention, request/atomic reasons, scalar redaction, stable identity, reset epoch and overflow; no owner/eligibility changes");
 }
 
+static void test_runqueue(void) {
+    memset(threads,0,sizeof(threads));
+    initialized=reference=true;
+    current_thread=0;io_depth=0;switching=false;clock_us=100;
+    threads[0]=(struct thread){.state=THREAD_RUNNING,.identity=1};
+    struct scheduler_wait_queue q={.waiters=1};
+    threads[1]=(struct thread){.state=THREAD_BLOCKED,.identity=2,.blocked_queue=&q};
+    assert(scheduler_io_observe_reset());
+    scheduler_wake_all(&q);
+    io_depth=1;io_owner=0;
+    assert(next_ready_thread(0)==0);
+    io_depth=0;
+    assert(next_ready_thread(0)==1);
+    assert(runqueue.searches==2 && runqueue.misses==1 && runqueue.slots==thread_capacity+1);
+    ready_finish(&threads[1],16101);
+    ready_finish(&threads[1],17000);
+    struct ready_summary v=runqueue.by_kind[1];
+    assert(v.count==1 && v.excluded==1 && v.worst_excluded && v.identity==2);
+    assert(v.over_4ms==1 && v.over_16ms==1 && v.worst==16001 && v.end==16101);
+    trace_ready(&threads[1],2);ready_finish(&threads[1],4100);
+    assert(runqueue.by_kind[2].total==4000 && !runqueue.by_kind[2].over_4ms);
+    ready_start(&threads[1],0,900);ready_finish(&threads[1],899);
+    assert(runqueue.by_kind[0].invalid==1 && !runqueue.by_kind[0].count);
+    ready_start(&threads[1],0,100);
+    assert(scheduler_io_observe_reset() && !threads[1].ready_kind && !runqueue.searches);
+    assert(!runqueue.by_kind[1].count);
+    runqueue_prints=0;scheduler_print_io_owners();assert(runqueue_prints==4);
+    /* Exercise every wrap point, including return to the original slot. */
+    for(uint64_t old=0;old<thread_capacity;old++) {
+        memset(threads,0,sizeof(threads));
+        threads[old].state=THREAD_RUNNING;
+        for(uint64_t step=1;step<thread_capacity;step++) {
+            uint64_t slot=(old+step)%thread_capacity;
+            threads[slot].state=THREAD_READY;
+            assert(next_ready_thread(old)==slot);
+            threads[slot].state=THREAD_UNUSED;
+        }
+        assert(next_ready_thread(old)==old);
+    }
+    puts("scheduler-ready: PASS latency, gate overlap, reset, scan accounting");
+}
+
+/* Optional host comparison. Never use elapsed time as a pass criterion. */
+static void benchmark_search(void) {
+    initialized=reference=true;
+    threads[0].state=THREAD_RUNNING;
+    for(unsigned distance=1;distance<=32;distance*=2) {
+        assert(scheduler_io_observe_reset());
+        if(distance<32)threads[distance].state=THREAD_READY;
+        clock_t start=clock();
+        uint64_t sum=0;
+        for(unsigned i=0;i<1000000;i++)sum+=next_ready_thread(0);
+        clock_t elapsed=clock()-start;
+        assert(sum==(distance%32)*1000000ull && runqueue.slots==distance*1000000ull);
+        printf("slots/search=%u ns/search=%.2f\n",distance,1000.0*elapsed/CLOCKS_PER_SEC);
+        if(distance<32)threads[distance].state=THREAD_UNUSED;
+    }
+}
+
+#ifdef SRVROS_AIR71_CPU_WAKE
+struct wake_counts air71_wakes;
+struct timer_probe air71_program;
+bool air71_usb_wait(bool (*condition)(void *)) { (void)condition; return false; }
+bool air71_counting;
+bool air71_short_sleep(bool (*condition)(void *),void *arg) {
+    (void)condition;(void)arg;return false;
+}
+static void test_tick_attribution(void) {
+    initialized=true;idle_thread=current_thread=1;
+    threads[1].state=THREAD_RUNNING;
+    clock_us=100000;
+    threads[2].state=THREAD_BLOCKED;
+    threads[2].blocked_deadline_ticks=10;
+    threads[2].one_tick_sleep=true;
+    threads[3].state=THREAD_BLOCKED;
+    threads[3].blocked_deadline_ticks=13;
+    air71_tick=(struct tick_observation){.timer=true};
+    preempt_tick(false);
+    assert(!air71_tick.timer && threads[2].state==THREAD_READY);
+    assert(threads[3].state==THREAD_BLOCKED && air71_wakes.ticks.sleep_only==1);
+    assert(!air71_wakes.ticks.sleep_long && !air71_wakes.ticks.clear);
+    assert(air71_wakes.waits.short_due==1);
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.net=true};
+    preempt_tick(false);
+    assert(air71_wakes.ticks.veto==1 && air71_wakes.ticks.ready==1 && air71_wakes.ticks.net==1);
+    assert(threads[3].blocked_deadline_ticks==13);
+    preempt_tick_accumulator=0;
+    threads[2].state=THREAD_BLOCKED;threads[2].usb_wait=true;
+    threads[2].one_tick_sleep=false;threads[2].blocked_deadline_ticks=10;
+    air71_tick=(struct tick_observation){.timer=true};
+    preempt_tick(false);
+    assert(air71_wakes.usb.due==1 && air71_wakes.usb.alone==1);
+    threads[2].state=THREAD_BLOCKED;
+    threads[2].identity=22;
+    threads[2].blocked_deadline_ticks=15;
+    threads[3].identity=33;
+    for (unsigned tick=11;tick<=13;tick++) {
+        preempt_tick_accumulator=0;
+        clock_us=tick*10000;
+        air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+        preempt_tick(false);
+        if (tick<13) assert(air71_wakes.forecast.owner==33 && air71_wakes.forecast.target==13);
+    }
+    assert(threads[3].state==THREAD_READY && threads[2].state==THREAD_BLOCKED);
+    assert(air71_wakes.forecast.issued==1 && air71_wakes.forecast.matched==1);
+    assert(air71_wakes.forecast.timed==1 && !air71_wakes.forecast.error_sum);
+    struct preidle_counts *p=&air71_wakes.preidle;
+    air71_counting=true;
+    p->tick=13;
+    p->tick_us=130000;
+    clock_us=130210;
+    assert(!p->issued);
+    preidle_predict(); /* Thread 3 is runnable. */
+    assert(!p->issued);
+    threads[3].state=THREAD_BLOCKED;
+    threads[3].blocked_deadline_ticks=14;
+    idle_step(); /* Earlier deadline prevents a two-tick prediction. */
+    assert(!p->issued);
+    threads[3].blocked_deadline_ticks=17;
+    idle_step();
+    assert(p->issued==1 && p->phase==PRE_FIRST && p->owner==22 && p->target==15);
+    clock_us=140000;
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+    preempt_tick(false);
+    assert(p->clear==1 && p->phase==PRE_RECHECK && threads[2].state==THREAD_BLOCKED);
+    idle_step();
+    assert(p->reentered==1 && p->phase==PRE_SECOND);
+    clock_us=150001;
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+    preempt_tick(false);
+    assert(p->matched==1 && p->timed==1 && p->phase==PRE_NONE && p->span_error==1);
+    assert(p->shortest==19791 && p->longest==19791 && p->under_20ms==1 && !p->under_19ms);
+    assert(threads[2].state==THREAD_READY);
+    puts("PASS pre-HLT readiness, intermediate recheck, timed expiry and remaining budget");
+    puts("PASS timer observation preserves due and pending waits and predicts the nearest expiry");
+}
+#endif
 int main(void) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    test_tick_attribution();
+    return 0;
+#endif
+    if(getenv("SRVROS_BENCH_SEARCH")) {benchmark_search();return 0;}
     test_initial_blit_wait();
     test_blit_cancellation();
     test_startup_competition();
@@ -1979,6 +2145,7 @@ int main(void) {
     test_ready_edge_admission();
     test_growth();
     test_launch_gate_trace();
+    test_runqueue();
 #ifndef SRVROS_GATE_SYNC_INTEGRATION
     assert(commit_owner_begins && commit_owner_ends);
 #endif

@@ -112,6 +112,123 @@ class TrialTest(unittest.TestCase):
     def report(self):
         return trial.collect(self.root, True)
 
+    def test_air71_samples_require_more_than_receipt_prefixes(self):
+        folder = self.session()
+        self.run.update(model="MacBookAir7,1",
+                        profile="ram-usb-v1-air71-battery-laptop-probe-abcd0123-auto-return",
+                        expected_receipts=["battery-native:", "battery:", "battery-capture:", "exit.log"])
+        write_json(self.root / "run.json", self.run)
+        body = (b"battery-native: REFUSED check=pci-gpu\n"
+                b"battery: REFUSED platform/resource ownership preflight\n"
+                b"battery-capture: returned=yes clean=NO; physical accuracy NOT_TESTED\n")
+        (folder / "exit.log").write_bytes(framed("exit.log", body))
+        report, data, complete = self.report()
+        self.assertTrue(all(report["observed_receipts"].values()))
+        self.assertEqual(report["exit_snapshot"], "verified")
+        self.assertIsNone(report["air71_battery"])
+        self.assertFalse(complete)
+
+    def test_air71_smbus_require_more_than_receipt_prefixes(self):
+        folder = self.session()
+        self.run.update(model="MacBookAir7,1",
+                        profile="ram-usb-v1-air71-smbus-laptop-probe-abcd0123-auto-return",
+                        expected_receipts=["battery-native:", "battery:", "battery-smbus-capture:", "exit.log"])
+        write_json(self.root / "run.json", self.run)
+        body = (b"battery-native: REFUSED check=pci-gpu\n"
+                b"battery: REFUSED platform/resource ownership preflight\n"
+                b"battery-smbus-capture: returned=yes clean=NO; physical accuracy NOT_TESTED\n")
+        (folder / "exit.log").write_bytes(framed("exit.log", body))
+        report, data, complete = self.report()
+        self.assertTrue(all(report["observed_receipts"].values()))
+        self.assertEqual(report["exit_snapshot"], "verified")
+        self.assertIsNone(report["air71_smbus"])
+        self.assertFalse(complete)
+
+    def test_air71_ac_require_more_than_receipt_prefixes(self):
+        folder = self.session()
+        self.run.update(model="MacBookAir7,1",
+                        profile="ram-usb-v1-air71-ac-laptop-probe-abcd0123-auto-return",
+                        expected_receipts=["battery-native:", "battery:", "battery-smbus-transitions-capture:", "exit.log"])
+        write_json(self.root / "run.json", self.run)
+        body = (b"battery-native: REFUSED check=pci-gpu\n"
+                b"battery: REFUSED platform/resource ownership preflight\n"
+                b"battery-smbus-transitions-capture: returned=yes clean=NO; physical accuracy NOT_TESTED\n")
+        (folder / "exit.log").write_bytes(framed("exit.log", body))
+        report, data, complete = self.report()
+        self.assertTrue(all(report["observed_receipts"].values()))
+        self.assertEqual(report["exit_snapshot"], "verified")
+        self.assertIsNone(report["air71_ac"])
+        self.assertFalse(complete)
+
+    def test_air71_home_ac_panel_sequence(self):
+        import struct
+        from test_battery_home_desktop_records import transitions_fixture
+
+        folder = self.session()
+        shots = folder / "Screenshots"
+        shots.mkdir()
+        identity = ("battery-native: matched Air7,1 EC=0x62/0x66 SCI=9 GPE=0x4e "
+                    "IGDM=0x8ad03190 mode=0; foreign GPE66/GPE72 retained\n")
+        text = "laptop-capture: boot options=srvros.capture=battery-home-transitions\n" + transitions_fixture().decode()
+        text = text.replace("0x62f", "0x189c").replace("0x62e", "0x189e").replace("queries=2100", "queries=2104")
+        text = text.replace("battery-home-return:", identity+"battery-home-return:")
+        text = text.replace("width=2 height=2", "width=1366 height=768").replace("tail_limit=65536", "tail_limit=524288")
+        data = dict.fromkeys(("boot.log", "session-a.log", "session-b.log"), b"snapshot")
+        data["exit.log"] = text.encode()
+        raw = bytearray(54+1366*768*4)
+        struct.pack_into("<2sI4xIIiiHHI", raw, 0, b"BM", len(raw), 54, 40, 1366, 768, 1, 32, 0)
+        for i in range(3):
+            self.assertIsNone(trial.monitor_evidence(folder, data, transitions=True))
+            raw[54] = i
+            (shots / f"Screen-{i}.bmp").write_bytes(raw)
+        result = trial.monitor_evidence(folder, data, transitions=True)
+        self.assertEqual([p["label"] for p in result["phases"]], ["AC · 86%", "86%", "AC · 86%"])
+        with patch.object(trial.boot, "ROOT", self.root):
+            saved = trial.save(dict(release=RELEASE, air71_home_ac=result), data)
+        self.assertEqual(trial.monitor_evidence(saved, data, transitions=True), result)
+        (shots / "Screen-0.bmp").write_bytes(raw)
+        self.assertIsNone(trial.monitor_evidence(folder, data, transitions=True))
+
+    def test_air71_monitor_saves_exact_panel_screenshot(self):
+        import struct
+        folder = self.session()
+        name = "Screen-11-1.bmp"
+        text = (f"deskd: screenshot captured path=/work/srvros-work/Screenshots/{name} width=1366 height=768\n"
+                f"deskd: screenshot saved status=0 path=/work/srvros-work/Screenshots/{name}\n")
+        data = dict.fromkeys(("boot.log", "session-a.log", "session-b.log"), b"snapshot")
+        data["exit.log"] = text.encode()
+        raw = bytearray(54+1366*768*4)
+        struct.pack_into("<2sI4xIIiiHHI", raw, 0, b"BM", len(raw), 54, 40, 1366, 768, 1, 32, 0)
+        shot = folder / "Screenshots" / name
+        shot.parent.mkdir()
+        with patch.object(trial.desktop, "air71_monitor_result", return_value={"last_generation": 76}):
+            self.assertIsNone(trial.monitor_evidence(folder, data))
+            shot.write_bytes(raw)
+            result = trial.monitor_evidence(folder, data)
+            self.assertEqual(result["screenshot"]["sha256"], hashlib.sha256(raw).hexdigest())
+            with patch.object(trial.boot, "ROOT", self.root):
+                saved = trial.save(dict(release=RELEASE, air71_monitor=result), data)
+            self.assertEqual((saved / "Screenshots" / name).read_bytes(), raw)
+            self.assertEqual(trial.monitor_evidence(saved, data), result)
+            shot.write_bytes(raw[:-1])
+            self.assertIsNone(trial.monitor_evidence(folder, data))
+
+    def test_air71_monitor_require_more_than_receipt_prefixes(self):
+        folder = self.session()
+        self.run.update(model="MacBookAir7,1",
+                        profile="ram-usb-v1-air71-monitor-laptop-probe-abcd0123-auto-return",
+                        expected_receipts=["battery-native:", "battery:", "battery-home-desktop-capture:", "exit.log"])
+        write_json(self.root / "run.json", self.run)
+        body = (b"battery-native: REFUSED check=pci-gpu\n"
+                b"battery: REFUSED platform/resource ownership preflight\n"
+                b"battery-home-desktop-capture: returned=yes clean=NO; physical accuracy NOT_TESTED\n")
+        (folder / "exit.log").write_bytes(framed("exit.log", body))
+        report, data, complete = self.report()
+        self.assertTrue(all(report["observed_receipts"].values()))
+        self.assertEqual(report["exit_snapshot"], "verified")
+        self.assertIsNone(report["air71_monitor"])
+        self.assertFalse(complete)
+
     def test_air71_observer(self):
         import air_efi_trace as trace
         profile = trial.boot.AIR_OBSERVER + "laptop-probe-abcd0123-auto-return"

@@ -118,7 +118,12 @@ def main():
                 shortcut("ctrl-o");ready_modal(b"picker ready mode=1");shot("open-picker")
                 type_text("desktop-smoke");qmp.key("ret");wait(b"file-result role=text op=1 status=0");shortcut("ctrl-end")
                 # Close with unsaved changes, then Escape must preserve the window.
-                type_text(" More.");shortcut("ctrl-w");shot("unsaved-dialog")
+                type_text(" More.");shortcut("ctrl-w")
+                # The previous picker's retirement may follow its file result.
+                # Consume the new dialog's first frame before waiting for its
+                # own retirement and the editor's return to keyboard focus.
+                wait(b"deskd: commit pid="+text_pid+b" generation=1 ")
+                shot("unsaved-dialog")
                 qmp.key("esc");modal_closed();type_text(" Kept.");shortcut("ctrl-s")
                 wait(b"file-result role=text op=2 status=0")
                 # Files lists asynchronously; open a saved file using its location field.

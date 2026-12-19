@@ -134,7 +134,13 @@ bool air61_wake_once(void) {
  else if(air61_drag_trial)console_write("hsw-power-progress: wait for the window before dragging\n");
  else
 #endif
+#ifdef SRVROS_AIR61_STATIONARY
+ console_write(air61_stationary_three?
+  "hsw-power-progress: three stationary wake cycles, no input required\n":
+  "hsw-power-progress: stationary wake cycle, no input required\n");
+#else
  console_write("hsw-power-progress: one temporary kernel wake request, no input required\n");
+#endif
 #ifdef SRVROS_AIR61_PARK_ONCE
  stage="command-pages";
  if(!hsw_park_pages())goto report;
@@ -230,7 +236,39 @@ cleanup:
 report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
  uint64_t display_writes=flip_arms;
+#ifdef SRVROS_AIR61_STATIONARY
+ for(unsigned i=0;i<stationary_count;i++) {
+  const struct stationary_sample *sample=&stationary_samples[i];
+  if(air61_stationary_three)
+   console_printf("hsw-stationary: n=%u gap_us=%u off_polls=%u on_polls=%u before=%u after=%u\n",
+    (uint64_t)i,sample->us,(uint64_t)sample->off,(uint64_t)sample->on,
+    (uint64_t)sample->before,(uint64_t)sample->after);
+  else
+   console_printf("hsw-stationary: gap_us=%u off_polls=%u on_polls=%u before=%u after=%u\n",
+    sample->us,(uint64_t)sample->off,(uint64_t)sample->on,
+    (uint64_t)sample->before,(uint64_t)sample->after);
+ }
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ if(air61_laptop_services && desk_clean && restored && ok && !uncertain)
+  console_printf("air61-rc6: samples=%u start=%u end=%u client_us=%u\n",
+      (uint64_t)desk_rc6_count,(uint64_t)desk_rc6[0],(uint64_t)desk_rc6[1],r.client_us);
+#endif
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(air61_adaptive_home)
+  console_printf("hsw-home-adaptive: held_frames=%u last_drop_us=%u last_latch=%u\n",
+   home_idle.held,home_idle.completed?home_idle.off_at-home_idle.begin:0,home_idle.latch);
+ if(air61_adaptive_trial)
+  console_printf("hsw-adaptive: begin_us=%u control_us=%u end_us=%u held_frames=%u\n",
+   home_idle.begin,(uint64_t)HOME_CONTROL_US,(uint64_t)HOME_ADAPTIVE_END_US,(uint64_t)home_idle.held);
+ console_printf("hsw-home-idle: gaps=%u total_us=%u longest_us=%u max_resume_us=%u off_polls=%u on_polls=%u pending=%u failed=%u\n",
+  (uint64_t)home_idle.completed,home_idle.total,home_idle.longest,home_idle.max_resume,
+  (uint64_t)home_idle.off_polls,(uint64_t)home_idle.on_polls,(uint64_t)home_idle.pending,(uint64_t)home_idle.failed);
+#endif
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(air61_adaptive_home)phase_report();
+#endif
  if(air61_session)console_printf("hsw-session: client_us=%u latches=%u late=%u checkpoints=%u\n",
     r.client_us,flip_latches,flip_late,desk_checkpoints);
  console_printf("air61-service: checkpoints=%u\n",(uint64_t)desk_checkpoints);

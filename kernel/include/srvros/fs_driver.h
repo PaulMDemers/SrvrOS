@@ -32,6 +32,7 @@ struct fs_driver {
     const char *name;
     uint32_t filesystem; /* Stable SRV_MOUNT_* snapshot ID. */
     unsigned slots;
+    bool replace_empty_directory;
     bool removable_writes; /* Explicit opt-in before USB write enablement. */
     bool (*volume)(unsigned slot,struct fs_volume *out);
     enum fs_probe_result (*probe)(struct block_device *);
@@ -47,6 +48,7 @@ struct fs_driver {
      * operation's own storage window, including after any device I/O. */
     bool (*write)(const char *,const uint8_t *,uint64_t,uint64_t mode,uint64_t uid,uint64_t gid,bool *retryable);
     bool (*mkdir)(const char *,uint64_t mode,uint64_t uid,uint64_t gid);
+    bool (*symlink)(const char *,const char *);
     bool (*unlink)(const char *);
     bool (*rmdir)(const char *);
     bool (*rename)(const char *,const char *);

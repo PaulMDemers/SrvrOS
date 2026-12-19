@@ -14,12 +14,15 @@ home, trial, parser = sys.argv[1:4]
 release = sys.argv[4] if len(sys.argv) == 5 else '0123456789abcdef'
 desktop = boot.AIR_DESKTOP_PACED + 'laptop-probe-6ada85bb-auto-return'
 diagnostic = boot.limine_config(release, desktop).split('cmdline: ')[1].splitlines()[0]
+staged = None
+if len(sys.argv) == 5:
+    staged = boot.verify(boot.STAGE / release, release)['config_version']
+    assert staged in (boot.AIR71_HOME + f'v{v}-desktop-6ada85bb' for v in (22, 54))
 for version in (22, 53, 54, 55):
     profile = boot.AIR71_HOME + f'v{version}-desktop-6ada85bb'
     config = boot.limine_config(release, profile)
-    if version == 22 and len(sys.argv) == 5:
+    if profile == staged:
         root = boot.STAGE / release
-        assert boot.verify(root, release)['config_version'] == profile
         for name in ('limine.conf', 'loader/limine.conf'):
             assert (root / name).read_text() == config
         assert boot.digest(root / boot.AIR_HANDOFF) == boot.digest(boot.ROOT / 'build/intel-gt-air71/AIRBOOT.EFI')

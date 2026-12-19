@@ -1,4 +1,5 @@
 #include <srvros/mouse.h>
+#include "air61_delivery.h"
 #include <limits.h>
 #include <srvros/scheduler.h>
 #include <srvros/process.h>
@@ -37,6 +38,52 @@ static void unlock(uint64_t flags) {
     (void)flags;
 #endif
 }
+static bool observing;
+static struct air61_delivery pending_delivery;
+static struct air61_deliveries deliveries;
+static uint64_t prior_report;
+
+void air61_delivery_begin(void) {
+    uint64_t flags=lock();
+    pending_delivery=(struct air61_delivery){0};
+    deliveries.total=prior_report=0;
+    observing=true;
+    unlock(flags);
+}
+const struct air61_deliveries *air61_delivery_end(void) {
+    uint64_t flags=lock();
+    observing=false;
+    unlock(flags);
+    return &deliveries;
+}
+void air61_delivery_report(uint64_t dispatch,bool changed) {
+    if(!observing)return;
+    uint64_t flags=lock();
+    struct air61_delivery *p=&pending_delivery;
+    if(p->previous) {
+        if(!p->reports++)p->first_report=dispatch;
+        p->last_report=dispatch;
+        p->changed+=changed;
+        if(prior_report && dispatch>=prior_report && dispatch-prior_report>p->max_gap)
+            p->max_gap=dispatch-prior_report;
+    }
+    prior_report=dispatch;
+    unlock(flags);
+}
+/* A normal scan drains to one empty read. Retain additional empty
+ * scans or a long delivery interval, including a delayed desktop. */
+static void delivery_scan(uint64_t now) {
+    struct air61_delivery *p=&pending_delivery;
+    if(p->previous && now>=p->previous && (p->empty>1 || now-p->previous>=24000)) {
+        p->scan=now;
+        p->oldest=queued_first[head];
+        p->newest=queued_last[head];
+        uint64_t i=deliveries.total++;
+        if(i<AIR61_DELIVERIES)deliveries.rows[i]=*p;
+    }
+    *p=(struct air61_delivery){.previous=(queue[head].buttons&1)?now:0};
+}
+
 static int32_t sum(int32_t a,int32_t b) {
     int64_t n=(int64_t)a+b;
     return n>INT32_MAX?INT32_MAX:n<INT32_MIN?INT32_MIN:(int32_t)n;
@@ -98,25 +145,37 @@ static void inject(unsigned source,int32_t dx,int32_t dy,int32_t wx,int32_t wy,u
 }
 void mouse_inject_event(int32_t dx,int32_t dy,uint8_t buttons) { inject(0,dx,dy,0,0,buttons); }
 void mouse_inject_trackpad(int32_t dx,int32_t dy,uint8_t buttons) { inject(1,dx,dy,0,0,buttons); }
+bool mouse_primary_held(void) {
+    uint64_t flags=lock();
+    bool held=(combined_buttons()&1)!=0;
+    unlock(flags);
+    return held;
+}
 bool mouse_pending(void) {
     uint64_t flags=lock();bool pending=count!=0;unlock(flags);return pending;
 }
 void mouse_discard_pending(void) {
     uint64_t flags=lock();
     head=count=0;
+    pending_delivery=(struct air61_delivery){0};
     for(unsigned i=0;i<MOUSE_SOURCES;i++) blocked[i]=source_buttons[i];
     unlock(flags);
 }
 bool mouse_scan(struct mouse_event *out) {
     if (!out) return false;
     uint64_t flags=lock();
-    if (!count) { unlock(flags); return false; }
+    if (!count) {
+        if(observing && pending_delivery.previous)pending_delivery.empty++;
+        unlock(flags); return false;
+    }
     *out=queue[head]; out->reserved=0;
     if(queued_first[head]) {
         uint64_t now=timer_monotonic_us();
+        if(observing)delivery_scan(now);
         input_timing_add(&queue_oldest,queued_first[head],now);
         input_timing_add(&queue_latest,queued_last[head],now);
     }
+    if(observing && !queued_first[head])pending_delivery=(struct air61_delivery){0};
     head=(head+1)%MOUSE_QUEUE_SIZE; count--;
     unlock(flags); return true;
 }

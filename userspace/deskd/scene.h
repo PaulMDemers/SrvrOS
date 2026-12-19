@@ -37,8 +37,9 @@ struct desktop_scene {
     int calendar_open;
     char calendar_date[64],calendar_zone[32];
     uint64_t stack_serial;
-    char notice[96],clock[64],battery[32];
+    char notice[96],clock[64],battery[32],wifi[24];
     int automatic_test;
+    unsigned connection_frame;
     int wallpaper;
     const uint32_t *wallpaper_pixels;
     unsigned wallpaper_width,wallpaper_height,wallpaper_layout,wallpaper_output_scale;
@@ -65,12 +66,16 @@ int desktop_drag_restore(int width,int height,struct desk_rect placed,struct des
  * below the menu and above the dock; do not resize or allocate a surface. */
 int desktop_window_drag(int width,int height,struct desk_rect original,
     int64_t x,int64_t y,struct desk_rect *result);
+struct desk_rect desktop_wifi_rect(int width,const char *clock);
 struct desk_rect desktop_battery_rect(int width,const char *clock);
 struct desk_rect desktop_sound_rect(int width,const char *clock);
 struct desk_rect desktop_alert_rect(int width,const char *clock);
 struct desk_rect desktop_clock_rect(int width,const char *clock);
 struct desk_rect desktop_cursor_bounds(const struct desktop_scene *s);
 void desktop_cursor_draw(struct desk_canvas *c,int x,int y,unsigned icon,unsigned scale,unsigned resize_edges);
+static inline struct desk_rect desktop_connection_track(int width,int height) {
+    return (struct desk_rect){width-192,height-96,160,4};
+}
 void desktop_draw(struct desk_canvas *c,const struct desktop_scene *s);
 /* Borrow one desktop_stack() result for an immutable frame's damage clips.
  * Occlusion=0 retains the unculled pixel oracle; neither path allocates or

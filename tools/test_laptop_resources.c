@@ -112,6 +112,22 @@ int main(int argc,char **argv) {
         assert(!laptop_pro81_firmware_match(0x0126,0x1c49,d,n));free(d);
         puts("laptop-resources: Pro8,1 captured SMC firmware identity and refusal gates verified");
     }
+    if(argc==3 && !strcmp(argv[2],"air71")) {
+        size_t dn,en,fn;
+        unsigned char *d=load(argv[1],"DSDT",&dn),*e=load(argv[1],"ECDT",&en),*f=load(argv[1],"FACP",&fn);
+        assert(laptop_air71_power_resources(0x1626,0x9cc3,0x011a106b,d,dn,e,en,f,fn));
+        assert(!laptop_air71_power_resources(0x1626,0x9cc3,0x011b106b,d,dn,e,en,f,fn));
+        assert(!laptop_air71_power_resources(0x1626,0x9c43,0x011a106b,d,dn,e,en,f,fn));
+        assert(!laptop_air71_power_resources(0x0a26,0x9cc3,0x011a106b,d,dn,e,en,f,fn));
+        unsigned char *fields[]={d+100,e+64,f+56,f+152,f+224};
+        for(size_t i=0;i<sizeof(fields)/sizeof(*fields);i++) {
+            *fields[i]^=1;checksum(d,dn);checksum(e,en);checksum(f,fn);
+            assert(!laptop_air71_power_resources(0x1626,0x9cc3,0x011a106b,d,dn,e,en,f,fn));
+            *fields[i]^=1;checksum(d,dn);checksum(e,en);checksum(f,fn);
+        }
+        free(d);free(e);free(f);
+        puts("Air7,1 passive power resources and mismatch refusals passed");
+    }
     if(argc==2) {
         size_t en,fn,dn;unsigned char *e=load(argv[1],"ECDT",&en),*f=load(argv[1],"FACP",&fn),*d=load(argv[1],"DSDT",&dn);
         assert(laptop_resources_parse(&r,e,en,f,fn) && laptop_firmware_match(d,dn));free(e);free(f);free(d);

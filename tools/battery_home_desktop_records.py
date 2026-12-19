@@ -53,7 +53,8 @@ def check_capture(raw, vm=False, transitions=False, work=False):
     mount=one(rb'battery-workspace-hold: released token=[1-9]\d*')
     returned=one((b'battery-home-work-capture' if work else b'battery-home-transitions-capture' if transitions else b'battery-home-desktop-capture')+rb': returned=yes clean=yes; physical accuracy NOT_TESTED')
     outer=one(rb'laptop-capture: completed=yes')
-    final=one(rb'workspace-log: snapshot=exit.log monotonic_us=\d+ total_before=\d+ tail_limit=65536')
+    limit=rb'65536' if work else rb'(?:65536|524288)' if transitions else rb'(?:65536|262144)'
+    final=one(rb'workspace-log: snapshot=exit.log monotonic_us=\d+ total_before=\d+ tail_limit='+limit)
     ordered=[begin,a,idle,shot,sample,d,retired,r,logger,complete,mount,returned,outer,final]
     assert all(x.end()<y.start() for x,y in zip(ordered,ordered[1:]))
     for name in (b'boot',b'session-a',b'session-b'):

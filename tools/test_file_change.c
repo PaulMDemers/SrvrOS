@@ -12,12 +12,16 @@ int64_t process_resolve_storage_path(const char *path,char *out,uint64_t capacit
     strcpy(out,path);return 0;
 }
 int64_t process_path_context(uint64_t operation,const char *path,char *out,uint64_t capacity) {
-    assert(operation==SRV_PATH_RESOLVE_DIRECTORY);
+    assert(operation==SRV_PATH_RESOLVE_DIRECTORY || operation==SRV_PATH_RESOLVE);
     return process_resolve_storage_path(path,out,capacity);
 }
 int64_t vfs_namespace_system_path(const char *path,char *out,size_t capacity) {
     return process_resolve_storage_path(path,out,capacity);
 }
+int64_t vfs_namespace_nofollow(const char *path,char *out,size_t capacity) {
+    return process_resolve_storage_path(path,out,capacity);
+}
+const struct vfs_node *vfs_link_node(const char *path) { (void)path;return NULL; }
 bool vfs_namespace_system_protects(const char *path) { (void)path;return false; }
 struct process_file *process_file_at(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return NULL; }
 uint64_t process_fd_generation(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return UINT64_MAX; }

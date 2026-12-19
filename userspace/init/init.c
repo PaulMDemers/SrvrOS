@@ -1,5 +1,6 @@
 #include <srvros/syscall_numbers.h>
 #include "network_probe.h"
+#include "http_trial.h"
 #include "netgear_trial.h"
 #include "edimax_trial.h"
 #include <stddef.h>
@@ -555,6 +556,10 @@ static int system_main(void) {
 int main(int argc, char **argv) {
     char line[LINE_MAX];
 
+    if (argc > 1 && streq(argv[1], "--air-home-http")) {
+        if (argc != 4 || (!streq(argv[2], "1") && !streq(argv[2], "2"))) return 2;
+        return air_home_http_main(argv[3], argv[2][0]-'0');
+    }
     if (argc > 1 && streq(argv[1], "--network-probe")) return argc==2?init_network_probe_main():2;
     if (argc > 1 && streq(argv[1], "--netgear-trial")) return argc==2?netgear_trial_main():2;
     if (argc > 1 && streq(argv[1], "--air-edimax-replug")) return argc==3?air_edimax_replug_main(argv[2],false):2;

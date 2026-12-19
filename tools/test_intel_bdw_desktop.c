@@ -46,6 +46,17 @@ static void desk_event_post(uint32_t reg,uint32_t value) {
     }
 }
 
+static unsigned claim_turns,release_turn;
+static bool claim_ready=true;
+static bool revoke_ready;
+bool scheduler_io_active(void) { return held; }
+void scheduler_yield(void) {
+    assert(!held && interrupts && display_access_allowed());
+    if (++claim_turns==release_turn) {
+        display_access_leave();
+        if (revoke_ready) claim_ready=false;
+    }
+}
 bool scheduler_io_begin(void) { if (held) return false; return held=true; }
 void scheduler_io_end(void) { assert(held);held=false; }
 void scheduler_io_checkpoint(void) {
@@ -143,7 +154,39 @@ static void check_image(uint32_t *pixels) {
     for (unsigned i=DESK_TILES*1024;i<DESK_BYTES/4;i++) assert(!images[desk.front][i]);
 }
 
+static bool claim(void) {
+    bool prior=interrupts;
+    struct service_window window=service_window_begin();
+    bool ok=desk_claim_display(&window,&claim_ready);
+    assert(held && !interrupts);
+    service_window_end(window);
+    assert(!held && interrupts==prior);
+    return ok;
+}
+
+static void check_claim(void) {
+    struct display_access_token other;
+    assert(display_access_acquire(123,&other));
+    assert(!claim() && !claim_turns && display_access_held(&other));
+    assert(display_access_release(&other,true));
+    assert(display_access_enter());
+    interrupts=false;
+    assert(!claim() && !claim_turns);
+    interrupts=true;
+    assert(!claim() && claim_turns==64 && !display_access_held(&desk.token));
+    release_turn=claim_turns+1;
+    revoke_ready=true;
+    assert(!claim() && !claim_ready && desk.claim_yields==1);
+    claim_ready=true;
+    revoke_ready=false;
+    assert(display_access_enter());
+    release_turn=claim_turns+2;
+    assert(claim() && desk.claim_yields==2 && display_access_held(&desk.token));
+    assert(display_access_release(&desk.token,true));
+}
+
 int main(int argc,char **argv) {
+    check_claim();
     desk.previous_rotation=true;desk.previous_frame=UINT32_MAX;desk.last_latch=100000;
     desk_count_run(0,116667);
     assert(desk.streak==1 && desk.longest==1 && desk.longest_us==16667);
@@ -161,7 +204,7 @@ int main(int argc,char **argv) {
         for (unsigned i=0;i<DESK_PAGES;i++) table[b][i]=desk_entry(b,i,false);
     }
     interrupts=false;
-    assert(display_access_acquire(1,&desk.token) && display_access_pin(&desk.token));
+    assert(claim() && !desk.claim_yields && display_access_pin(&desk.token));
     assert(display_present_prepare_owned(&fb,&desk_backend,&desk.token));
     interrupts=true;root=0x2000;
     unsigned mode=argc>1?(unsigned)atoi(argv[1]):NORMAL;

@@ -28,7 +28,7 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     sources = ['tools/exfat_host_driver.c', 'tools/test_process_writeback.c',
-               'kernel/src/fs/exfat.c', 'kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/fs/fat.c', 'kernel/src/vfs.c', 'kernel/src/vfs_namespace.c',
+               'kernel/src/fs/exfat.c', 'kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/fs/fat.c', 'kernel/src/fs/ext2.c', 'kernel/src/vfs.c', 'kernel/src/vfs_namespace.c',
                'kernel/src/autotest_storage.c']
     dependencies = sources + ['tools/test_sync_content_bridge.inc', 'kernel/src/process.c',
                               'kernel/src/sync_timing.c', 'kernel/include/srvros/sync_timing.h',

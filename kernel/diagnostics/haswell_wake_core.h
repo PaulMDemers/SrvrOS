@@ -2,8 +2,8 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Air6,1 only. All reads and both masked stores are confined to one
- * interrupt-excluded boot CPU transaction. No generic write callback. */
+/* Air6,1 only. Wake transitions are serialized with interrupts
+ * excluded on the boot CPU. No generic write callback. */
 enum { HSW_REQ=0xa188, HSW_ACK=0x130044, HSW_THREAD=0x13805c, HSW_ARB=0x4030,
        HSW_POLL_LIMIT=4096, HSW_WAIT_US=5000 };
 static const unsigned hsw_engines[4]={0x2000,0x12000,0x1a000,0x22000};
@@ -19,7 +19,8 @@ struct hsw_wake_io {
 struct hsw_wake_result {
  uint32_t words[2][HSW_WORDS],req,ack,thread;
  uint32_t first_req,first_ack,on_req,on_ack,on_thread;
- unsigned writes,samples,polls[2];
+ uint64_t writes;
+ unsigned samples,polls[2];
  bool acknowledged,released,stable;
  uint64_t start,last;
 #ifdef SRVROS_AIR61_DESKTOP

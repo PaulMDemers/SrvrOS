@@ -15,6 +15,17 @@ source=(root/'kernel/src/arch/x86_64/syscall.c').read_text()
 helpers=source[source.index('static bool syscall_directory_try_read_info('):source.index('static int64_t syscall_path_context(')]
 outer_source=a.dispatcher_source.read_text() if a.dispatcher_source else source
 outer=outer_source[outer_source.index('static bool namespace_syscall('):]
+# The root-only fixture must never invoke isolated desktop policy. Keep
+# the namespace classifier and public wrapper verbatim, including the guard.
+policy='static bool isolated_syscall_allowed('
+if policy in outer:
+    start=outer.index(policy)
+    end=outer.index('\n}',start)+2
+    outer=outer[:start]+r"""
+static bool isolated_syscall_allowed(const struct isr_frame *frame) {
+    (void)frame;assert(!"the fixture dispatches as root");return false;
+}
+"""+outer[end:]
 prefix=r'''
 #include <assert.h>
 #include <stdbool.h>

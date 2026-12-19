@@ -169,15 +169,19 @@ static void install_staging(const struct limine_framebuffer *next,
     staging = &switched;
     if (!inherited_exclusion.epoch) console_set_graphics_framebuffer(staging);
 }
-static bool operation_inner(uint64_t pid, unsigned op, bool terminal) {
+enum present_operation {
+    PRESENT_BEGIN, PRESENT_FRAME, PRESENT_END, PRESENT_DIM, PRESENT_RESTORE
+};
+
+static bool operation_inner(uint64_t pid, enum present_operation op, bool terminal) {
     struct present_service service = {.window=service_window_begin()};
     bool ok = false;
-    if (terminal && (op != 2 || (service.window.flags & (1u<<9)))) goto done;
-    if (!pid || !staging || busy || poisoned || (op == 0 ? owner != 0 : owner != pid)) goto done;
+    if (terminal && (op != PRESENT_END || (service.window.flags & (1u<<9)))) goto done;
+    if (!pid || !staging || busy || poisoned || (op == PRESENT_BEGIN ? owner != 0 : owner != pid)) goto done;
     service.previous = vmm_current_address_space();
     service.kernel = vmm_kernel_address_space();
     if (!service.kernel) goto done;
-    if (session_token && !op) {
+    if (session_token && op == PRESENT_BEGIN) {
         if (inherited_exclusion.epoch || !display_access_acquire(session_owner, session_token)) goto done;
         inherited_exclusion = *session_token;
         if (!display_access_pin(session_token)) { poisoned = true; goto done; }
@@ -190,7 +194,7 @@ static bool operation_inner(uint64_t pid, unsigned op, bool terminal) {
         if (terminal) backend->set_checkpoint(NULL, NULL);
         else backend->set_checkpoint(checkpoint, &service);
     }
-    if (op == 0) {
+    if (op == PRESENT_BEGIN) {
         struct limine_framebuffer next = *inherited;
         uint64_t physical = 0, frames = 0;
         if (backend->use_inherited_staging || allocate_staging(&service, &next,
@@ -204,7 +208,7 @@ static bool operation_inner(uint64_t pid, unsigned op, bool terminal) {
                 if (!backend_scope_live() || !backend->available()) poisoned = true;
             }
         }
-    } else if (op == 1) {
+    } else if (op == PRESENT_FRAME) {
         if (backend->use_inherited_staging || staging != inherited) {
             ok = backend->frame(staging->address, staging->pitch);
             if (!ok) {
@@ -212,6 +216,9 @@ static bool operation_inner(uint64_t pid, unsigned op, bool terminal) {
                 else restore_staging();
             }
         }
+    } else if (op == PRESENT_DIM || op == PRESENT_RESTORE) {
+        ok = backend->idle_dim && backend->active() && backend_scope_live() &&
+             backend->idle_dim(op == PRESENT_DIM);
     } else {
         ok = backend->end();
         if (ok && backend_scope_live()) { restore_staging(); owner = 0;
@@ -278,8 +285,8 @@ done:
     service_window_end(service.window);
     return ok;
 }
-static bool operation(uint64_t pid, unsigned op) {
-    if (session_token && !op) return operation_inner(pid, op, false);
+static bool operation(uint64_t pid, enum present_operation op) {
+    if (session_token && op == PRESENT_BEGIN) return operation_inner(pid, op, false);
     if (inherited_exclusion.epoch) return owned_backend_held() && operation_inner(pid, op, false);
     if (!display_access_enter()) return false;
     bool ok=operation_inner(pid,op,false);
@@ -295,18 +302,19 @@ bool display_mode_set(uint64_t pid,uint64_t index) {
     return ok;
 }
 bool display_present_handoff_idle(void) {return !inherited_exclusion.epoch && !owner && !busy && !poisoned;}
-bool display_present_begin(uint64_t pid) { return operation(pid, 0); }
-bool display_present_frame(uint64_t pid) { return operation(pid, 1); }
+bool display_present_begin(uint64_t pid) { return operation(pid, PRESENT_BEGIN); }
+bool display_present_frame(uint64_t pid) { return operation(pid, PRESENT_FRAME); }
+bool display_present_idle_dim(uint64_t pid, bool dim) { return operation(pid, dim ? PRESENT_DIM : PRESENT_RESTORE); }
 bool display_present_end(uint64_t pid) {
     if (!pid || owner != pid || busy) return false;
-    bool ok = operation(pid, 2);
+    bool ok = operation(pid, PRESENT_END);
     if (backend->report_end) backend->report_end(ok);
     return ok;
 }
 bool display_present_end_terminal(uint64_t pid) {
     if (!pid || busy || poisoned || !owned_backend_held()) return false;
     if (!owner) return !backend->active();
-    return operation_inner(pid,2,true);
+    return operation_inner(pid,PRESENT_END,true);
 }
 void display_present_release(uint64_t pid) { if (pid && owner == pid) (void)display_present_end(pid); }
 

@@ -14,6 +14,10 @@
 #include <srvros/scheduler.h>
 #include <srvros/commit_wait_timing.h>
 #include <srvros/idle_audit.h>
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_cpu_wake.h"
+struct tick_observation air71_tick;
+#endif
 #include <srvros/scheduler_abi.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
@@ -54,6 +58,9 @@ struct thread {
     scheduler_thread_fn entry;
     scheduler_wait_condition_fn io_eligible;
     bool process_entry_pending;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    bool one_tick_sleep, usb_wait;
+#endif
     void *arg;
     void *user_context;
     uint64_t io_syscall;
@@ -87,6 +94,9 @@ struct thread {
     uint64_t switches;
     uint64_t sampled_ticks;
     uint64_t account_at;
+    uint64_t ready_at;
+    unsigned ready_kind;
+    bool ready_excluded;
     bool account_user;
     uint64_t timeout_wakes, signal_wakes;
     struct {
@@ -310,6 +320,43 @@ static void irq_restore(uint64_t flags) {
 
 #include "launch_gate_trace.inc"
 
+/* CPU0, IRQs masked. Track completed READY intervals across all workers
+ * during workspace observation. First dispatch and idle are not samples.
+ * A gate rejection marks overlap only, never the duration of the exclusion. */
+struct ready_summary {
+    uint64_t count,total,over_4ms,over_16ms,excluded,invalid;
+    uint64_t worst,identity,end,worst_excluded;
+};
+static struct {
+    struct ready_summary by_kind[3]; /* reschedule, signal, timeout */
+    uint64_t searches,slots,misses;
+} runqueue;
+
+static void ready_start(struct thread *t,unsigned kind,uint64_t at) {
+    t->ready_kind=kind+1;
+    t->ready_at=at;
+    t->ready_excluded=false;
+}
+
+static void ready_finish(struct thread *t,uint64_t now) {
+    if(!t->ready_kind)return;
+    struct ready_summary *v=&runqueue.by_kind[t->ready_kind-1];
+    t->ready_kind=0;
+    if(now<t->ready_at) {v->invalid++;return;}
+    uint64_t elapsed=now-t->ready_at;
+    v->count++;
+    v->total+=elapsed;
+    v->excluded+=t->ready_excluded;
+    v->over_4ms+=elapsed>4000;
+    v->over_16ms+=elapsed>16000;
+    if(v->count==1 || elapsed>v->worst) {
+        v->worst=elapsed;
+        v->identity=t->identity;
+        v->end=now;
+        v->worst_excluded=t->ready_excluded;
+    }
+}
+
 bool scheduler_io_observe_reset(void) {
     uint64_t flags=irq_save();
     if(!initialized || switching || io_depth || !timer_reference_ready()) {
@@ -317,6 +364,8 @@ bool scheduler_io_observe_reset(void) {
     }
     io_observed=(__typeof__(io_observed)){.enabled=true};
     io_gates=(__typeof__(io_gates)){0};
+    runqueue=(__typeof__(runqueue)){0};
+    for(uint64_t i=0;i<thread_capacity;i++)thread_at(i)->ready_kind=0;
     launch_trace_reset();
     irq_restore(flags);return true;
 }
@@ -334,7 +383,39 @@ static void io_observe_begin(void) {
     v->name[i]=0;
     sync_commit_owner_begin(v->seq,v->identity,v->pid,t->io_syscall,v->start,v->name);
 }
+/* No retained caller pointers or extra clock reads. A peer turn runs from
+ * dispatch until the next real context switch, even across no-op yields. */
+static struct {
+    bool active,invalid;
+    uint64_t since;
+    struct scheduler_peer_turn longest;
+} peer_watch;
+
+bool scheduler_peer_begin(void) {
+    if(!io_depth || io_owner!=current_thread || peer_watch.active || switching)return false;
+    peer_watch=(__typeof__(peer_watch)){.active=true};
+    return true;
+}
+
+static void peer_switch(uint64_t old,uint64_t now) {
+    if(old!=io_owner) {
+        if(!peer_watch.since || now<peer_watch.since)peer_watch.invalid=true;
+        else if(now-peer_watch.since>peer_watch.longest.elapsed_us)
+            peer_watch.longest=(struct scheduler_peer_turn){
+                thread_at(old)->identity,peer_watch.since,now-peer_watch.since};
+    }
+    peer_watch.since=now;
+}
+
+bool scheduler_peer_end(struct scheduler_peer_turn *out) {
+    if(!out || !io_depth || io_owner!=current_thread || !peer_watch.active || switching)return false;
+    peer_watch.active=false;
+    *out=peer_watch.longest;
+    return !peer_watch.invalid;
+}
+
 static void io_observe_end(void) {
+    peer_watch.active=false;
     if(!io_observed.enabled || !io_observed.active.seq)return;
     struct io_owner_sample *v=&io_observed.active;
     v->end=timer_monotonic_us();
@@ -351,6 +432,8 @@ void scheduler_print_io_owners(void) {
     struct io_gate_sample gates[IO_OBSERVE_ROWS+1];
     uint64_t flags=irq_save();
     if(!io_observed.enabled || io_depth) {irq_restore(flags);return;}
+    const __typeof__(runqueue) rq=runqueue;
+    uint64_t capacity=thread_capacity;
     uint64_t at=timer_monotonic_us(),scopes=io_observed.scopes,
         total=io_observed.long_scopes,invalid=io_observed.invalid;
     unsigned count=total<IO_OBSERVE_ROWS?(unsigned)total:IO_OBSERVE_ROWS;
@@ -363,6 +446,15 @@ void scheduler_print_io_owners(void) {
     if(io_gates.exit_worst.end && !exit_retained)gates[gate_count++]=io_gates.exit_worst;
     irq_restore(flags);
     /* No allocation, console output or device operations occur in recording. */
+    console_printf("scheduler-scan: version=1 at_us=%u searches=%u slots=%u misses=%u capacity=%u\n",
+        at,rq.searches,rq.slots,rq.misses,capacity);
+    static const char *const kind[]={"reschedule","signal","timeout"};
+    for(unsigned i=0;i<3;i++) {
+        const struct ready_summary *v=&rq.by_kind[i];
+        console_printf("scheduler-ready: version=1 at_us=%u kind=%s count=%u total_us=%u over_4ms=%u over_16ms=%u excluded=%u invalid=%u max_us=%u thread=%u end_us=%u max_excluded=%u\n",
+            at,kind[i],v->count,v->total,v->over_4ms,v->over_16ms,v->excluded,v->invalid,
+            v->worst,v->identity,v->end,v->worst_excluded);
+    }
     console_printf("io-owner-snapshot: version=1 at_us=%u scopes=%u long_scopes=%u retained=%u overwritten=%u invalid=%u min_us=%u\n",
         at,scopes,total,(uint64_t)count,total-count,invalid,(uint64_t)IO_OBSERVE_MIN_US);
     for(unsigned i=0;i<count;i++) {
@@ -388,8 +480,11 @@ static void trace_ready(struct thread *t,uint64_t reason) {
     }
 #endif
     capture_gate_state(t,2);
-    if(!t->trace.active)return;
+    bool observe=reason && io_observed.enabled;
+    if(!observe && !t->trace.active)return;
     uint64_t now=timer_monotonic_us();
+    if(observe)ready_start(t,(unsigned)reason,now);
+    if(!t->trace.active)return;
     if(now<t->trace.since) {t->trace.out.invalid++;return;}
     if(t->trace.state==1)t->trace.out.blocked_us+=now-t->trace.since;
     else if(t->trace.state!=0) {t->trace.out.invalid++;return;}
@@ -519,6 +614,7 @@ static bool io_thread_allowed(uint64_t index) {
     if(!allowed && thread->state==THREAD_READY) {
         io_gate_request(thread);
         capture_gate_exclusion(thread);
+        if(thread->ready_kind)thread->ready_excluded=true;
         if(io_observed.enabled && io_observed.active.seq)io_observed.active.exclusions++;
         if(thread->trace.active) {thread->trace.out.exclusions++;thread->trace.exclusions++;}
     }
@@ -1172,13 +1268,20 @@ bool scheduler_spawn_prepared_process(const char *name,scheduler_thread_fn entry
 }
 
 static uint64_t next_ready_thread(uint64_t old_index) {
+    /* Capacity grows in chunks and need not be a power of two. Walk one
+     * rotation without a variable divisor on every skipped slot. */
+    uint64_t candidate=old_index;
     for (uint64_t i = 1; i <= thread_capacity; i++) {
-        uint64_t candidate = (old_index + i) % thread_capacity;
-        if (candidate != old_index && thread_at(candidate)->state == THREAD_RUNNING) {
-            thread_at(candidate)->state = THREAD_READY;
-        }
-        if (candidate!=idle_thread && thread_at(candidate)->state == THREAD_READY && io_thread_allowed(candidate))
+        if(++candidate==thread_capacity)candidate=0;
+        struct thread *t=thread_at(candidate);
+        if(candidate!=old_index && t->state==THREAD_RUNNING)t->state=THREAD_READY;
+        if(candidate!=idle_thread && t->state==THREAD_READY && io_thread_allowed(candidate)) {
+            if(io_observed.enabled) {runqueue.searches++;runqueue.slots+=i;}
             return candidate;
+        }
+    }
+    if(io_observed.enabled) {
+        runqueue.searches++;runqueue.slots+=thread_capacity;runqueue.misses++;
     }
     /* Idle is a fallback, never a peer that steals a runnable worker's turn. */
     if(old_index!=idle_thread && thread_at(old_index)->state==THREAD_RUNNING) return old_index;
@@ -1254,6 +1357,7 @@ static void yield_to(uint64_t preferred) {
     }
 
     if (next_index == old_index) {
+        if(thread_at(old_index)->ready_kind)ready_finish(thread_at(old_index),timer_monotonic_us());
         thread_at(old_index)->memory_park_queue=NULL;
         capture_gate_state(thread_at(old_index),0);
         if(thread_at(old_index)->trace.active)trace_run(thread_at(old_index),timer_monotonic_us());
@@ -1268,6 +1372,7 @@ static void yield_to(uint64_t preferred) {
     window_event(WIN_SWITCH);
 #endif
     uint64_t account_now=timer_monotonic_us();
+    if(peer_watch.active)peer_switch(old_index,account_now);
     account_current_at(account_now);
     switching = true;
     struct thread *old = thread_at(old_index);
@@ -1278,10 +1383,12 @@ static void yield_to(uint64_t preferred) {
     }
 
     if (old->state == THREAD_RUNNING) {
+        if(io_observed.enabled && old_index!=idle_thread)ready_start(old,0,account_now);
         trace_ready(old,0);
         old->state = THREAD_READY;
         io_ready_request(old);
     }
+    ready_finish(next,account_now);
     capture_gate_state(next,0);
     if(next->trace.active)trace_run(next,timer_monotonic_us());
     next->memory_park_queue=NULL;
@@ -1289,6 +1396,9 @@ static void yield_to(uint64_t preferred) {
     next->switches++;
     context_switches++;
     next->account_at=account_now;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_counting) preidle_cancel(&air71_wakes.preidle,&air71_wakes.preidle.switched);
+#endif
     current_thread = next_index;
 
     /* A kernel continuation can temporarily use the kernel CR3 while still
@@ -1401,6 +1511,11 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
     thread->blocked_queue = queue;
     thread->memory_park_queue = queue;
     thread->blocked_deadline_ticks = deadline_ticks;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    thread->usb_wait = air71_usb_wait(condition);
+    thread->one_tick_sleep = air71_counting && air71_short_sleep(condition,arg);
+    if (thread->one_tick_sleep) air71_wakes.waits.short_blocks++;
+#endif
     queue->waiters++;
     irq_restore(flags);
 
@@ -1444,13 +1559,43 @@ void scheduler_wake_all(struct scheduler_wait_queue *queue) {
 
 static void wake_expired_waits(void) {
     uint64_t now = timer_ticks();
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_tick.timer) air71_tick.now=now;
+#endif
     for (uint64_t i = 0; i < thread_capacity; i++) {
         struct thread *thread = thread_at(i);
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if (air71_tick.timer) {
+            if (thread->state==THREAD_BLOCKED) {
+                uint64_t deadline=thread->blocked_deadline_ticks;
+                tick_deadline(&air71_tick, now, deadline, thread->one_tick_sleep);
+                if (deadline>now && (!air71_tick.nearest || deadline<air71_tick.nearest)) {
+                    air71_tick.nearest=deadline;
+                    air71_tick.owner=thread->identity;
+                }
+                if (deadline && deadline<=now) {
+                    if (thread->one_tick_sleep) air71_wakes.waits.short_due++;
+                    if (thread->usb_wait) air71_tick.usb_due=true;
+                    else if (!thread->one_tick_sleep || deadline<now) air71_tick.other_wait=true;
+                }
+            }
+            /* No extra eligibility calls: those can change gate accounting. */
+            if (i!=idle_thread && (thread->state==THREAD_READY || thread->state==THREAD_RUNNING))
+                air71_tick.ready=true;
+        }
+#endif
         if (thread->state != THREAD_BLOCKED ||
             thread->blocked_deadline_ticks == 0 ||
             now < thread->blocked_deadline_ticks) {
             continue;
         }
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if (air71_tick.timer && thread->blocked_deadline_ticks==air71_wakes.preidle.target &&
+            thread->identity==air71_wakes.preidle.owner) air71_tick.preidle_expired=true;
+        /* Only count the actual timeout path, not a matching tick alone. */
+        if (air71_tick.timer && thread->blocked_deadline_ticks==air71_wakes.forecast.target &&
+            thread->identity==air71_wakes.forecast.owner) air71_tick.target_expired=true;
+#endif
         trace_ready(thread,2);detach_wait(thread);
         thread->state = THREAD_READY;
         thread->timeout_wakes++;
@@ -1467,6 +1612,23 @@ static void preempt_tick(bool user_return) {
     thread_at(current_thread)->sampled_ticks++;
 
     wake_expired_waits();
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_tick.timer) {
+        air71_tick.io=io_depth!=0 || current_thread!=idle_thread;
+#if !defined(SRVROS_SCHEDULER_HOST_TEST) || defined(SRVROS_AIR71_REPEAT_TEST)
+        if (air71_tick.paired) {
+            air71_repeat_expiry(air71_tick.now,air71_tick.preidle_expired &&
+                !air71_tick.io && !air71_tick.net && !air71_tick.ready && !preempt_tick_accumulator);
+            preempt_tick_accumulator++;
+        }
+#endif
+        tick_classify(&air71_wakes.ticks,&air71_tick);
+        usb_deadline_record(&air71_wakes.usb,&air71_tick);
+        forecast_tick(&air71_wakes.forecast,&air71_tick);
+        preidle_tick(&air71_wakes.preidle,&air71_tick);
+        air71_tick.timer=false;
+    }
+#endif
 
     if (io_depth == 0 && process_should_exit_current()) {
         process_exit(process_current_kill_status());
@@ -1763,7 +1925,7 @@ void scheduler_mwait_test_stop(struct scheduler_mwait_test *out) {
     uint64_t flags=irq_save();mwait_active=false;*out=mwait_test;irq_restore(flags);
 }
 /* These fixed read-only registers are reachable only after the power service's
- * exact 06_45/invariant-TSC gate. No inferred wrap or residency on invalid data. */
+ * admitted Haswell or Air7,1 invariant-TSC gate. No inferred wrap or residency on invalid data. */
 static uint64_t mwait_read(unsigned reg) {
 #if defined(SRVROS_MWAIT_HOST_TEST)
     extern uint64_t scheduler_test_mwait_read(unsigned);
@@ -1781,6 +1943,9 @@ static bool mwait_step(void) {
         if(mwait_test.hlt<SCHEDULER_MWAIT_ATTEMPTS)mwait_test.hlt++;
         return false;
     }
+#if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
+    if (!air71_backup_ready()) { mwait_test.fault=4;return false; }
+#endif
 #if defined(SRVROS_MWAIT_HOST_TEST)
     extern void scheduler_test_monitor(void *);
     scheduler_test_monitor((void *)mwait_line);
@@ -1808,7 +1973,7 @@ static bool mwait_step(void) {
     extern void scheduler_test_mwait(uint32_t);
     scheduler_test_mwait((uint32_t)mwait_test.hint);
 #elif !defined(SRVROS_SCHEDULER_HOST_TEST)
-    __asm__ volatile("mwait"::"a"((uint32_t)mwait_test.hint),"c"(1):"memory"); /* Exact gated C1 or Haswell C3. */
+    __asm__ volatile("mwait"::"a"((uint32_t)mwait_test.hint),"c"(1):"memory"); /* Gated C1 or C3 hint. */
 #endif
     uint64_t after=timer_monotonic_us();mwait_test.returns++;
     mwait_test.tick_end=timer_ticks();
@@ -1837,17 +2002,82 @@ static bool mwait_step(void) {
 #endif
     return true;
 }
+#if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
+/* One unique resume address. CLI remains immediately after HLT. */
+__attribute__((noinline)) static void wake_halt(void) {
+    __asm__ volatile("sti; hlt; .globl air71_after_hlt\nair71_after_hlt: cli":::"memory");
+}
+#endif
+#ifdef SRVROS_AIR71_CPU_WAKE
+/* IRQs already masked. Recheck every blocked deadline without invoking
+ * service eligibility callbacks or retaining a thread pointer. */
+static void preidle_predict(void) {
+    struct preidle_counts *p=&air71_wakes.preidle;
+    if (io_depth || current_thread!=idle_thread || switching || s3_parked) {
+        preidle_cancel(p,&p->busy);
+        return;
+    }
+    uint64_t now=timer_ticks(),nearest=0,owner=0;
+    for (uint64_t i=0;i<thread_capacity;i++) {
+        struct thread *t=thread_at(i);
+        if (i!=idle_thread && (t->state==THREAD_READY || t->state==THREAD_RUNNING)) {
+            preidle_cancel(p,&p->busy);
+            return;
+        }
+        uint64_t due=t->blocked_deadline_ticks;
+        if (t->state==THREAD_BLOCKED && due && (!nearest || due<nearest)) {
+            nearest=due;
+            owner=t->identity;
+        }
+    }
+    if (p->phase!=PRE_NONE) {
+        if (p->phase!=PRE_RECHECK || now!=p->target-1 || nearest!=p->target || owner!=p->owner) {
+            preidle_cancel(p,&p->changed);
+            return;
+        }
+        p->reentered++;
+        p->phase=PRE_SECOND;
+        return;
+    }
+    if (nearest<=now || nearest-now!=2 || !owner || p->tick!=now || !p->tick_us) return;
+#if !defined(SRVROS_SCHEDULER_HOST_TEST) || defined(SRVROS_AIR71_REPEAT_TEST)
+    if (!preempt_tick_accumulator && io_services_enabled && air71_repeat_arm(now)) {
+        p->target=nearest;
+        p->owner=owner;
+        return;
+    }
+#endif
+    p->issued++;
+    p->target=nearest;
+    p->owner=owner;
+    p->start_us=p->tick_us;
+    p->phase=PRE_FIRST;
+    /* Only the diagnostic samples entry time, once per candidate. */
+    p->entry_us=timer_monotonic_us();
+    air71_plan(&p->plan,&air71_program,p->start_us,p->entry_us);
+}
+#endif
+#ifdef SRVROS_AIR72_IDLE
+#include "air72_idle.inc"
+#endif
 static void idle_step(void) {
     uint64_t flags=irq_save();
     if(has_ready_thread_except(current_thread)) {
         if(idle_audit_active) idle_audit.ready++;
         irq_restore(flags);scheduler_yield();return;
     }
+#ifdef SRVROS_AIR72_IDLE
+    if(boot_idle_step()) { irq_restore(flags);return; }
+#endif
     if(mwait_step()) { irq_restore(flags);return; }
-    /* The default/fallback diagnostic does not change the readiness check or STI shadow.
-     * Only the Pro timing trial brackets the intact sequence with TSC samples. */
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_counting) preidle_predict();
+#endif
+    /* Keep the original STI shadow and idle accounting boundary. */
     uint64_t epoch=idle_audit_enter();
-#ifndef SRVROS_SCHEDULER_HOST_TEST
+#if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
+    wake_halt();
+#elif !defined(SRVROS_SCHEDULER_HOST_TEST)
 #ifdef SRVROS_PRO121_JITTER
     window_event(WIN_HALT);
 #endif
@@ -1879,3 +2109,7 @@ uint64_t scheduler_current_thread_id(void) {
     uint64_t id=initialized?thread_at(current_thread)->identity:0;
     irq_restore(flags);return id;
 }
+
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_pair.inc"
+#endif

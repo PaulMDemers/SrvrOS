@@ -1,0 +1,55 @@
+/* Local-only credential input after the board and attach checkpoints.
+ * Never poll the serial monitor or expose text to the boot logger. */
+#include <srvros/air_home_network.h>
+#include <srvros/wpa2_crypto.h>
+#include <srvros/wpa2_nonce.h>
+
+static void bcm_forget(void *p,size_t size) {
+    volatile uint8_t *v=p;
+    while(size--)*v++=0;
+}
+
+static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32]) {
+    bcm_forget(pmk,32);bcm_forget(nonce,32);
+    if(!xhci_keyboard_count())return false;
+    char c=0;
+    while(keyboard_try_read_char(&c)) {}
+    console_clear();
+    console_write("SrvrOS   |   Built-in Wi-Fi   |   WPA2 peer check\n\n"
+                  "Enter the password for " AIR_HOME_SSID " and press Return.\n"
+                  "Input is hidden. Use the US keyboard layout. The password is never saved.\n"
+                  "An empty Return skips this test. The prompt closes after two minutes.\n\n"
+                  "1. Leave power and the workspace drive connected.\n"
+                  "2. The Air tests WPA2, DHCP, DNS and HTTP, disconnects and restarts.\n"
+                  "3. Sign in to Ubuntu for the result. If it stops after the prompt,\n"
+                  "   photograph the last test line and restart manually.\n\nPassword: ");
+    console_sync();
+    uint64_t start=timer_monotonic_us(),drops=keyboard_dropped_count();
+    uint8_t pass[63]={0};
+    unsigned n=0;
+    bool invalid=false,ok=false;
+    while(timer_monotonic_us()-start<120000000) {
+        if(!keyboard_try_read_char(&c)) { scheduler_yield();continue; }
+        if(c=='\r' || c=='\n') {
+            if(drops!=keyboard_dropped_count())invalid=true;
+            if(!invalid && !n)break;
+            if(!invalid && n>=8) {
+                ok=wpa2_nonce_generate(nonce) &&
+                   wpa2_psk_pmk(pass,n,(const uint8_t *)AIR_HOME_SSID,AIR_HOME_SSID_SIZE,pmk);
+                break;
+            }
+            bcm_forget(pass,sizeof pass);
+            n=0;invalid=false;drops=keyboard_dropped_count();
+            console_write("\nUse 8 to 63 printable characters. Empty Return skips.\nPassword: ");
+            console_sync();
+        } else if(c==8 || c==127) {
+            if(n)pass[--n]=0;
+        } else if(c>=32 && c<=126 && n<sizeof pass)pass[n++]=(uint8_t)c;
+        else invalid=true;
+    }
+    bcm_forget(&c,sizeof c);
+    bcm_forget(pass,sizeof pass);
+    if(!ok) { bcm_forget(pmk,32);bcm_forget(nonce,32); }
+    console_clear();
+    return ok;
+}

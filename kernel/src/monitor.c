@@ -718,6 +718,12 @@ static void command_ls(const char *args) {
         directory[--directory_length] = '\0';
     }
 
+    const char *target=vfs_follow_links(directory);
+    if(!target || cstrlen(target)>=sizeof(directory)) {
+        console_write("ls: not found\n");
+        return;
+    }
+    if(target!=directory) for(unsigned i=0;(directory[i]=target[i]);i++) {}
     if (streq(directory, "/")) {
         prefix[0] = '/';
         prefix[1] = '\0';
@@ -777,6 +783,9 @@ static void command_ls(const char *args) {
                 remember_child(children, &child_count, child);
             }
             found = true;
+        } else if(node->type==VFS_NODE_SYMLINK) {
+            console_printf("%s@\n",child);
+            found=true;
         } else if(node->type==VFS_NODE_DIRECTORY) {
             if(!child_seen(children,child_count,child)) {
                 console_printf("%s/\n",child);

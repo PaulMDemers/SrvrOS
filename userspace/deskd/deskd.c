@@ -2,6 +2,7 @@
 #include "trial_wait.h"
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
+#include "battery_dim.h"
 #include <srvros/desk_log.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_image_job.h>
@@ -282,6 +283,7 @@ struct session {
     int parked,park_requested;
     unsigned idle_lock_minutes;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
+    unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     struct srv_battery_status battery_status;
     int battery_result;
     struct desk_battery_alert battery_alert;
@@ -1102,17 +1104,54 @@ static void global_menu_damage(struct session *s) {
         s->menu_visible.w+=3;s->menu_visible.h+=4;desk_damage_add(&s->damage,s->menu_visible);
     }
 }
+static const char *wifi_label(const struct srv_wifi_snapshot *v) {
+    if(!v->owner)return "";
+    if(v->flags&SRV_WIFI_SCANNING)return "Scanning…";
+    if(v->flags&SRV_WIFI_CONNECTING)return "Joining…";
+    if(v->flags&SRV_WIFI_DISCONNECTING)return "Leaving…";
+    if(v->flags&SRV_WIFI_CONNECTED) {
+        if(v->selected<v->count && v->count<=SRV_WIFI_ROWS &&
+           v->row[v->selected].link==SRV_WIFI_LINK_QUIET)return "Checking…";
+        return "Wi-Fi linked";
+    }
+    if(v->flags&SRV_WIFI_FAILED)return "Join failed";
+    return "Wi-Fi idle";
+}
+static void wifi_update(struct session *s) {
+    if(!s->scene.apps || s->damage.width<800)return;
+    struct srv_wifi_snapshot v;
+    const char *label=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK?wifi_label(&v):"";
+    if(!strcmp(label,s->scene.wifi))return;
+    int layout=!s->scene.wifi[0]!=!label[0];
+    strcpy(s->scene.wifi,label);
+    if(layout && s->scene.menu.font)global_menu_rebuild(s);
+    desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,44});
+}
+static uint64_t home_panel_clock(void) { return (uint64_t)srv_monotonic_us(); }
+
+static bool home_idle_dim(bool dim) {
+    return gui_brightness(dim?SRV_LIGHT_IDLE_DIM:SRV_LIGHT_RESTORE)==0;
+}
+
 static void battery_update(struct session *s,int force) {
     uint64_t now=srv_ticks();
     if(!force && now-s->battery_tick<100)return;
     s->battery_tick=now;
+    wifi_update(s);
     struct srv_battery_status value={0};
     long result=srv_battery_status(&value);
     s->battery_status=value;s->battery_result=(int)result;
     struct desk_battery_view view=desk_battery_view(result?NULL:&value);
     if(view.fresh) {
         s->battery_reads++;
-        if(!s->battery_first)s->battery_first=value.generation;
+        unsigned ac=!!(value.flags&SRV_BATTERY_AC_PRESENT);
+        if(!s->battery_first) {
+            s->battery_first=value.generation;
+            s->battery_initial_ac=ac;
+        } else if(value.generation>s->battery_last && ac!=s->battery_latest_ac) {
+            s->battery_changes++;
+        }
+        s->battery_latest_ac=ac;
         s->battery_last=value.generation;
     }
     unsigned warning=desk_battery_alert_update(&s->battery_alert,result?NULL:&value);
@@ -1140,6 +1179,10 @@ static int menu_bar_width(const struct session *s) {
         int edge=desktop_sound_rect(s->damage.width,s->scene.clock).x-10;
         if(edge<width)width=edge;
     }
+    if(s->scene.wifi[0]) {
+        int edge=desktop_wifi_rect(s->damage.width,s->scene.clock).x-10;
+        if(edge<width)width=edge;
+    }
     return width;
 }
 static void clock_update(struct session *s,int force) {
@@ -1155,8 +1198,8 @@ static void clock_update(struct session *s,int force) {
     if(strcmp(clock,s->scene.clock)) {
         strcpy(s->scene.clock,clock);
         int reserve=s->damage.width<1000?428:578;
-        if(s->scene.sound_visible) {
-            int sound_x=desktop_sound_rect(s->damage.width,clock).x;
+        if(s->scene.sound_visible || s->scene.wifi[0]) {
+            int sound_x=s->scene.wifi[0]?desktop_wifi_rect(s->damage.width,clock).x:desktop_sound_rect(s->damage.width,clock).x;
             if(s->scene.menu.font && menu_bar_width(s)!=s->scene.menu.bar.w)global_menu_rebuild(s);
             if(s->damage.width-sound_x>reserve)reserve=s->damage.width-sound_x;
         }
@@ -2780,6 +2823,9 @@ static int dock_activate(struct session *s,unsigned app) {
 }
 static int global_click(struct session *s,int x,int y) {
     if(!s->scene.apps) return 0;
+    if(s->scene.wifi[0] && desk_widget_contains(desktop_wifi_rect(s->damage.width,s->scene.clock),x,y)) {
+        spawn_app(s,DESK_APP_SETTINGS,"--wifi");return 1;
+    }
     if(s->scene.sound_visible && desk_widget_contains(desktop_sound_rect(s->damage.width,s->scene.clock),x,y)) {
         sound_open(s,0);return 1;
     }
@@ -2918,6 +2964,22 @@ static void timing_print(const char *name,const struct perf_sample *p) {
         name,(unsigned long long)p->count,(unsigned long long)(p->count?p->total/p->count:0),
         (unsigned long long)p->max,(unsigned long long)perf_percentile(p,95),(unsigned long long)perf_percentile(p,99));
 }
+/* The unattended desktop owns its test process separately from GUI
+ * windows. Client completion triggers Disconnect. */
+static long home_http_start(char *directory,unsigned cycle) {
+    char *args[]={"/init","--air-home-http",cycle==1?"1":"2",directory,NULL};
+    struct srv_exec_request request={.path=args[0],.argv=args,.flags=SRV_EXEC_BACKGROUND,
+        .stdin_fd=0,.stdout_fd=1,.stderr_fd=2};
+    return srv_exec(&request);
+}
+
+static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
+    desk_log("air-home-wifi: http_client=1 exited=1 status=%llu\n",(unsigned long long)status);
+    desk_log("air-home-wifi: file_cycle=%u verified=%u span_us=%llu\n",cycle,
+        status?0u:cycle==1?7u:1u,(unsigned long long)elapsed);
+}
+#include "wifi_check.h"
+
 int main(int argc,char **argv) {
     const char *account_home=NULL;
     if(argc==7 && !strcmp(argv[1],DESKTOP_SESSION_CHILD_ARG) && !strcmp(argv[2],"--apps-trace") &&
@@ -3109,10 +3171,19 @@ int main(int argc,char **argv) {
     int audio_io_attended=argc==2 && (!strcmp(argv[1],"--audio-io-attended") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io_smoke=argc==2 && (!strcmp(argv[1],"--audio-io-smoke") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io=audio_io_attended || audio_io_smoke || (argc==2 && !strcmp(argv[1],"--audio-io-stress"));
-    int home_wifi=argc==2 && !strcmp(argv[1],"--home-wifi");
+    bool home_check=argc==3 && !strcmp(argv[1],"--home-wifi-check") && argv[2][0];
+    bool internal_home=argc==3 && !strcmp(argv[1],"--home-wifi") && !strcmp(argv[2],"--internal");
+    int home_wifi=internal_home || home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
-    int ordinary_home=home_wifi || wifi_radio_failed || wifi_discovery_failed ||
+    bool discharge=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-discharge");
+    bool connected_power=discharge || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power"));
+    unsigned power_countdown=0;
+    uint64_t power_start=connected_power?(uint64_t)srv_monotonic_us():0;
+    uint64_t power_exit=power_start+180000000;
+    bool wifi_ready=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool home_notify=connected_power || wifi_ready;
+    int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
     int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
     int pool_wait=argc==2 && !strcmp(argv[1],"--file-pool-wait-smoke");
@@ -3174,6 +3245,7 @@ int main(int argc,char **argv) {
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
+    bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
@@ -3186,7 +3258,7 @@ int main(int argc,char **argv) {
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
-    s.light_keys=s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.light_keys=air61_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
@@ -3238,6 +3310,8 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
     else if(home_wifi) {
         s.wifi_input_budget=32;
+        if(home_check)s.scene.automatic_test=1;
+        if(internal_home)strcpy(s.scene.notice,"Choose Connect in Settings. Exit Home to return to Ubuntu.");
         spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
     }
     else if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
@@ -3293,7 +3367,8 @@ int main(int argc,char **argv) {
         "Waiting for Demers2.4 before the first lid close.");
     else if(regular_lid_trial)strcpy(s.scene.notice,"Sleep 1 of 2. Close the lid for 25 seconds, then reopen it.");
     else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
-    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)s.scene.automatic_test=1;
+    if(connected_power || ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)
+        s.scene.automatic_test=1;
     if(gpu_cycle) {
         s.scene.automatic_test=1;
         strcpy(s.scene.notice,"GPU diagnostics. Help will close automatically after 15 seconds. No input needed.");
@@ -3391,6 +3466,13 @@ int main(int argc,char **argv) {
     unsigned lid_cycles=0;
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
+    struct connect_progress {
+        uint64_t previous,peak,start,presented,peak_gap,peak_at;
+        unsigned samples,late,flips,slow;
+    } progress[3]={0};
+    struct home_wifi_check wifi_check={.directory=home_check?argv[2]:NULL};
+    uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+180000000:0;
+    bool settings_ready=false;
     bool wifi_lid_link_ready=false;
     bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
@@ -3410,8 +3492,15 @@ int main(int argc,char **argv) {
     int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
+    static struct drag_wait drag_waits[AIR61_STALLS];
+    static struct drag_poll_gap drag_polls[AIR61_STALLS];
+    struct drag_poll_gap gap={0};
+    drags.extended=air61_keys && paced && ordinary_home;
+    unsigned stall_limit=drags.extended?AIR61_STALLS:DRAG_STALLS;
     uint64_t key_pid=0,key_since=0,key_serial=0;
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
+    struct desk_dim_timer dim_timer={0};
+    struct desk_panel_trial panel_trial={0};
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
     uint8_t buttons=0;
     bool resume_frame=false;
@@ -3470,6 +3559,88 @@ int main(int argc,char **argv) {
             else if(lid==1 && s.park_requested!=SRV_SCOPE_DESKTOP_LOCK) {
                 desk_log("desktop-lock: lid closed\n");
                 s.park_requested=SRV_SCOPE_DESKTOP_LOCK;
+            }
+        }
+        /* Measure the actual event loop independently of the 50 ms
+         * Settings check. Include the first gap after submitting Connect. */
+        if(home_check && wifi_check.phase==1 && wifi_check.cycles<3) {
+            struct connect_progress *c=&progress[wifi_check.cycles];
+            uint64_t gap=loop_now-c->previous;
+            if(gap>c->peak)c->peak=gap;
+            if(gap>50000)++c->late;
+            ++c->samples;
+            c->previous=loop_now;
+        }
+        /* Ordinary Home can start discovery after its first completed
+         * presentation. Settings may open or close independently. */
+        if(connected_power && loop_now<power_exit && !s.exiting) {
+            unsigned remaining=(unsigned)((power_exit-loop_now+4999999)/5000000)*5;
+            if(remaining!=power_countdown) {
+                power_countdown=remaining;
+                snprintf(s.scene.notice,sizeof s.scene.notice,
+                    discharge ? (remaining>160 ?
+                        "Unplug the charger now. Keep USB connected. Ubuntu in %u seconds" :
+                        "Stay on battery. Screen dims then restores. Keep USB attached. Ubuntu in %u seconds") :
+                    "Power test    Leave Home idle    Returning to Ubuntu in about %u seconds",remaining);
+                desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-112,canvas.width,36});
+            }
+        }
+        if(connected_power && loop_now>=power_exit && !s.exiting) {
+            connected_power=false;
+            desk_log("air72-power-ui: timed_exit=1\n");
+            global_menu_action(&s,GLOBAL_EXIT);
+        }
+        if(home_notify && frames && !s.exiting && srv_syscall0(SYS_PROC_READY)==0)home_notify=false;
+        bool wifi_due=(home_check || (internal_home && !settings_ready)) && !s.exiting && loop_now>=home_next;
+        bool visible=false;
+        if(wifi_due) {
+            home_next=loop_now+50000;
+            for(int i=0;i<session_capacity(&s);i++) {
+                const struct client *client=session_client(&s,i);
+                const struct desktop_window *window=desktop_window_at(&s.scene,i);
+                if(client->pid && !client->closing && window->application==DESK_APP_SETTINGS &&
+                   window->visible && !window->minimized && window->pixels &&
+                   (settings_ready || (!client->configure && !client->awaiting)))visible=true;
+            }
+            if(!settings_ready && visible && frames && srv_syscall0(SYS_PROC_READY)==0)
+                settings_ready=true;
+        }
+        if(home_check && wifi_due) {
+            int result=loop_now>=home_deadline || s.child_errors || (settings_ready && !visible)?
+                -1:settings_ready?home_wifi_check_step(&wifi_check,loop_now):0;
+            if(!result && wifi_check.phase==1 && wifi_check.cycles<3) {
+                struct connect_progress *c=&progress[wifi_check.cycles];
+                if(!c->start) {
+                    c->start=c->previous=c->presented=loop_now;
+                    snprintf(s.scene.notice,sizeof s.scene.notice,"Connecting to Wi-Fi    %u of 3",wifi_check.cycles+1);
+                    desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-112,canvas.width,36});
+                }
+            } else if(!result && !wifi_check.phase && wifi_check.owner) {
+                const char *notice="Wi-Fi ready. Connecting in a moment.";
+                if(strcmp(s.scene.notice,notice)) {
+                    strcpy(s.scene.notice,notice);
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+                }
+            } else if(!result && wifi_check.phase==2 && !wifi_check.cycles) {
+                unsigned seconds=(unsigned)((loop_now-wifi_check.connected_at)/1000000);
+                static unsigned shown;
+                if(shown!=seconds+1) {
+                    shown=seconds+1;
+                    snprintf(s.scene.notice,sizeof s.scene.notice,
+                             seconds<26?"Checking Wi-Fi and files   %u seconds":"Checking sustained Wi-Fi   %u seconds",
+                             seconds);
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+                }
+            } else if(wifi_check.cycles && !result) {
+                const char *notice=wifi_check.cycles==1?"Checking idle Wi-Fi connection":"Checking Wi-Fi after reconnect";
+                if(strcmp(s.scene.notice,notice)) {
+                    strcpy(s.scene.notice,notice);
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+                }
+            }
+            if(result) {
+                if(result<0)failed=1;
+                global_menu_action(&s,GLOBAL_EXIT);
             }
         }
         if((ehci_wifi_range || ehci_wifi_startup) && !s.exiting && loop_now>=wifi_range_next) {
@@ -3888,7 +4059,7 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
-            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || (s.speaker_keys && key.usage>=SRV_KEY_F10)) &&
+            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
                key.usage<=SRV_KEY_F12 &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
@@ -3907,9 +4078,12 @@ int main(int argc,char **argv) {
                     if(level) s.sound_last_volume=level;
                     if(fn==10) level=level?0:(s.sound_last_volume?s.sound_last_volume:10);
                     if(fn==11) level=level>5?level-5:0;
-                    if(fn==12) level=level<20?level+5:25;
+                    if(fn==12) {
+                        unsigned limit=air61_keys?100:25;
+                        level=level+5<limit?level+5:limit;
+                    }
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
-                    desk_log("air62-audio: F%u volume=%u result=%d\n",fn,level,result);
+                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":"air62-audio",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
                     else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
                         audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
@@ -3921,7 +4095,7 @@ int main(int argc,char **argv) {
                !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
                (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && !s.audio_trial && key.usage==SRV_KEY_F12) ||
-                ((pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
+                ((air61_keys || pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
                 bool repeating_light=(s.keyboard_range || pro121_keys) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F12) {
@@ -3931,9 +4105,9 @@ int main(int argc,char **argv) {
                 if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
                     bool down=key.usage==SRV_KEY_F5;
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
-                    if(pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
+                    if(air61_keys || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
                         const char *key_name=down?"F5":"F6";
-                        desk_log("%s: received %s result=%d\n",pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        desk_log("%s: received %s result=%d\n",air61_keys?"air61-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -3953,7 +4127,7 @@ int main(int argc,char **argv) {
                 }
                 bool dim=key.usage==SRV_KEY_F1;
                 int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
-                desk_log("air62-light: key=%s percent=%d\n",dim?"F1":"F2",percent);
+                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":"air62-light",dim?"F1":"F2",percent);
                 if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                     "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 else snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -4379,6 +4553,17 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
+        if(wifi_ready || (discharge && connected_power)) {
+            /* An SMC refresh can finish between loop entry and battery_update. */
+            uint64_t now=loop_now;
+            if(s.battery_status.sampled_us>now) now=(uint64_t)srv_monotonic_us();
+            bool stop=s.exiting || buttons || s.parked || s.park_requested;
+            const struct srv_battery_status *battery=s.battery_result?NULL:&s.battery_status;
+            if(discharge)
+                desk_panel_tick(&panel_trial,battery,power_start,now,last_activity,
+                                stop,home_idle_dim,home_panel_clock);
+            else desk_dim_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim);
+        }
         if(s.account_session && !s.exiting && !s.parked && !s.park_requested &&
            loop_now>=last_activity && loop_now-last_activity>=(uint64_t)s.idle_lock_minutes*60000000) {
             desk_log("desktop-lock: idle timeout\n");
@@ -4409,6 +4594,13 @@ int main(int argc,char **argv) {
                 strcpy(s.scene.notice,operation==SRV_SCOPE_DESKTOP_LOCK?"Could not lock the desktop.":"Could not switch users.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
             }
+        }
+        /* Continuously present a small moving indicator during the
+         * unattended check. Idle GUI waits would hide actual frame cadence. */
+        bool connecting=home_check && wifi_check.phase==1 && wifi_check.cycles<3 && !s.exiting;
+        if(connecting || s.scene.connection_frame) {
+            s.scene.connection_frame=connecting?progress[wifi_check.cycles].flips+1:0;
+            desk_damage_add(&s.damage,desktop_connection_track(canvas.width,canvas.height));
         }
         /* Clients and workers continue updating the private scene. The next
          * foreground turn paints it in full, without uploading while parked. */
@@ -4517,9 +4709,13 @@ int main(int argc,char **argv) {
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
+        struct srv_sched_trace submit_trace;
+        int measuring=drags.extended && !render && submit && !failed && s.damage.count &&
+            fenced_present && !srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&submit_trace);
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
             ui_puts("deskd: gfx-present frame failed\n");failed=1;
         }
+        if(measuring && srv_sched_trace(SRV_SCHED_TRACE_END,&submit_trace))measuring=0;
         if(paced && !failed && fenced_present && s.damage.count) {
             cursor_frames+=cursor_changed;
             drag_frames+=window_moved;
@@ -4527,11 +4723,34 @@ int main(int argc,char **argv) {
         if(render)render_record_mark(render,3,(uint64_t)srv_monotonic_us());
         if(timed) {
             long end=s.damage.count?srv_monotonic_us():0;
+            if(connecting && !failed) {
+                struct connect_progress *c=&progress[wifi_check.cycles];
+                if(!fenced_present || end<=0 || (uint64_t)end<=c->presented)failed=1;
+                else {
+                    uint64_t gap=(uint64_t)end-c->presented;
+                    if(gap>c->peak_gap) {
+                        c->peak_gap=gap;
+                        c->peak_at=c->presented-c->start;
+                    }
+                    if(gap>50000)++c->slow;
+                    ++c->flips;
+                    c->presented=(uint64_t)end;
+                }
+            }
             if(paced) {
                 uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
                 desktop_timing_drag(&timing,moved);
+                uint64_t before=drags.stalls;
                 desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
                     poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
+                if(drags.extended && before<stall_limit && drags.stalls>before) {
+                    drag_waits[before]=drag_wait_sample(measuring?&submit_trace:NULL,submit,moved);
+                    drag_polls[before]=gap;
+                }
+                if(drags.extended) {
+                    if(moved || !drags.last_move)gap=(struct drag_poll_gap){0};
+                    else drag_poll_loop(&gap,timing.events,!!end);
+                }
             }
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
@@ -4619,7 +4838,7 @@ int main(int argc,char **argv) {
                     strcpy(s.scene.notice,lid_cycles==1?"Awake. Test Find with Ehci-41 and let Wi-Fi reconnect.":
                         "Awake. Test Find with Ehci-42 and let Wi-Fi reconnect.");
                 } else if(regular_lid_trial)
-                    strcpy(s.scene.notice,lid_cycles==1?"Awake 1 of 2. Close the lid again for 25 seconds, then reopen it.":
+                    strcpy(s.scene.notice,lid_cycles==1?"Awake 1 of 2. Follow Text, then close the lid again for 25 seconds.":
                         "Awake 2 of 2. Press Ctrl+F, type Ehci-42, then press Escape.");
                 else strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
@@ -4901,6 +5120,7 @@ int main(int argc,char **argv) {
             if(srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&wait->scheduler))loop_trace.invalid++;
             else wait->valid=1;
         }
+        int track_gap=drags.extended && drags.last_move;
         int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial || ehci_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         /* A successful synchronous present already waited for the panel.
@@ -4911,7 +5131,9 @@ int main(int argc,char **argv) {
              * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
             /* Drain the worker's bounded pixel chunks promptly during a swap. */
+            long gap_start=track_gap?srv_monotonic_us():0;
             int result=gui_server_wait((sleep || s.wallpaper_job.busy)?1:10);
+            if(track_gap)drag_poll_wait(&gap,1,gap_start,srv_monotonic_us());
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
@@ -4931,7 +5153,9 @@ int main(int argc,char **argv) {
                 trial_sleeps++;
                 if(quiet)quiet_sleeps++;
             }
+            long gap_start=track_gap?srv_monotonic_us():0;
             long result=srv_sleep_ticks(1);
+            if(track_gap)drag_poll_wait(&gap,0,gap_start,srv_monotonic_us());
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
         }
         if(wait) {
@@ -5053,15 +5277,34 @@ int main(int argc,char **argv) {
         desk_log("desktop-drag-trace: requests=%llu ranges=%llu stalls=%llu dropped=%llu\n",
             (unsigned long long)drags.requests,(unsigned long long)drags.ranges,(unsigned long long)drags.stalls,
             (unsigned long long)((drags.ranges>DRAG_RANGES?drags.ranges-DRAG_RANGES:0)+
-                                 (drags.stalls>DRAG_STALLS?drags.stalls-DRAG_STALLS:0)));
+                                 (drags.stalls>stall_limit?drags.stalls-stall_limit:0)));
         for(unsigned i=0;i<drags.ranges && i<DRAG_RANGES;i++) {
             const struct drag_range *r=&drags.range[i];
             desk_log("desktop-drag-range: first=%llu last=%llu moves=%llu first_us=%llu last_us=%llu\n",
                 (unsigned long long)r->first,(unsigned long long)r->last,(unsigned long long)r->moves,
                 (unsigned long long)r->first_us,(unsigned long long)r->last_us);
         }
-        for(unsigned i=0;i<drags.stalls && i<DRAG_STALLS;i++) {
+        if(drags.extended)desk_log("air61-poll-profile: threshold_us=10000\n");
+        for(unsigned i=0;i<drags.stalls && i<stall_limit;i++) {
             const struct drag_stall *g=&drags.stall[i];
+            /* Compact exit records keep two sustained drags in the rolling log.
+             * Column order is checked by tools/air61_submit.py. */
+            if(drags.extended) {
+                if(g->poll>g->previous && g->poll-g->previous>10000) {
+                    const struct drag_poll_gap *p=&drag_polls[i];
+                    desk_log("air61-poll: v1 %llu %u %u %u %u %u %llu %llu\n",
+                        (unsigned long long)g->seq,p->loops,p->events,p->paints,p->gui,p->sleeps,
+                        (unsigned long long)p->gui_us,(unsigned long long)p->sleep_us);
+                }
+                const struct drag_wait *w=&drag_waits[i];
+                desk_log("air61-submit: v1 %llu %llu %llu %llu %llu %llu %llu %u %u %llu %llu %llu %llu %llu %llu\n",
+                    (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,
+                    (unsigned long long)g->draw,(unsigned long long)g->upload,(unsigned long long)g->submit,
+                    (unsigned long long)g->end,g->snap_from,g->snap_to,(unsigned long long)w->start,
+                    (unsigned long long)w->end,(unsigned long long)w->ready,(unsigned long long)w->blocked,
+                    (unsigned long long)w->dispatches,(unsigned long long)w->exclusions);
+                continue;
+            }
             desk_log("desktop-drag-stall: seq=%llu prev_us=%llu poll_us=%llu draw_us=%llu upload_us=%llu submit_us=%llu end_us=%llu snap_from=%u snap_to=%u\n",
                 (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,
                 (unsigned long long)g->draw,(unsigned long long)g->upload,(unsigned long long)g->submit,
@@ -5102,6 +5345,31 @@ int main(int argc,char **argv) {
     }
     }
     for(int i=0;i<session_capacity(&s);i++)if(session_client(&s,i)->pid)forget(&s,i);
+    if(home_check) {
+        if(wifi_check.http_pid) {
+            uint64_t status;
+            srv_kill(wifi_check.http_pid);
+            while(srv_wait(wifi_check.http_pid,&status,0)==SRV_ERR_INTR) {}
+            failed=1;
+        }
+        for(unsigned i=0;i<3;i++)
+            desk_log("air-home-wifi: connecting=%u samples=%u peak_us=%llu over_50ms=%u\n",
+                i+1,progress[i].samples,(unsigned long long)progress[i].peak,progress[i].late);
+        for(unsigned i=0;i<3;i++) {
+            const struct connect_progress *c=&progress[i];
+            if(c->flips<2)failed=1;
+            desk_log("air-home-wifi: motion=%u flips=%u span_us=%llu peak_us=%llu at_us=%llu over_50ms=%u\n",
+                i+1,c->flips,(unsigned long long)(c->presented-c->start),
+                (unsigned long long)c->peak_gap,(unsigned long long)c->peak_at,c->slow);
+        }
+        desk_log("air-home-wifi: idle_lease_us=%llu\n",(unsigned long long)wifi_check.idle_us);
+        desk_log("air-home-wifi: desktop_clients=%u\n",wifi_check.completed);
+        if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=5 || wifi_check.cycles!=3 || wifi_check.idle_us<2000000 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        desk_log("air-home-wifi: cycles=%u\n",wifi_check.cycles);
+        desk_log("air-home-wifi: scan_samples=%u\n",wifi_check.scan_samples);
+        desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",
+            settings_ready,wifi_check.phase,s.child_reaped,s.child_errors);
+    }
     if(air_drag) {
         /* No input still permits a clean hardware return. Score the
          * operator exercise separately from the presentation lease. */
@@ -5134,6 +5402,17 @@ int main(int argc,char **argv) {
     }
     if(control_capture)desk_log("desktop-controls: completed=%s reaped=%u errors=%u cached_reads=%llu\n",!failed && s.child_reaped==1 && !s.child_errors?"yes":"NO",s.child_reaped,s.child_errors,(unsigned long long)s.battery_reads);
     if(coexist && (s.child_reaped!=1 || s.child_errors)) failed=1;
+    if(discharge)
+        desk_log("desktop-panel-trial: start=%llu dim_begin=%llu dim_end=%llu restore_begin=%llu restore_end=%llu invalid=%u\n",
+            (unsigned long long)power_start,(unsigned long long)panel_trial.before[0],
+            (unsigned long long)panel_trial.after[0],(unsigned long long)panel_trial.before[1],
+            (unsigned long long)panel_trial.after[1],(unsigned)(panel_trial.invalid || panel_trial.lowered));
+    if(wifi_ready && dim_timer.dims)
+        desk_log("desktop-battery-dim: dims=%u shortest_us=%llu input_restores=%u\n",
+            dim_timer.dims,(unsigned long long)dim_timer.shortest_us,dim_timer.input_restores);
+    if(wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
+        (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
+        s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);
     if(coexist)desk_log("desktop-battery: reads=%llu first_gen=%llu last_gen=%llu cached=yes\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last);
     if(coexist_text) desk_log("desktop-text: generated=%llu presented=%llu keyboard_sent=%llu keyboard_presented=%llu storage=%s\n",

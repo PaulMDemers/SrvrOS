@@ -65,6 +65,20 @@ static bool recipe(const char *p,unsigned mode) {
  "srvros.intel-ring=gt-bootstrap-ring-check-v1":
 #elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
  "srvros.intel-ring=gt-bootstrap-entry-check-v1":
+#elif defined(SRVROS_AIR71_PCH)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1":
+#elif defined(SRVROS_AIR71_C7S)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1":
+#elif defined(SRVROS_AIR71_DEPTH)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1":
+#elif defined(SRVROS_AIR71_VCS1_RTC)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1":
+#elif defined(SRVROS_AIR71_RC6_IDLE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1":
+#elif defined(SRVROS_AIR71_JOINT_IDLE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1":
+#elif defined(SRVROS_AIR71_VCS1)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1":
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
  "srvros.intel-ring=gt-bootstrap-wake-check-v1":
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY)
@@ -201,7 +215,7 @@ bool intel_gt_boot_vtd_drain_recipe(const char *p){return recipe(p,35);}
 #ifdef SRVROS_AIR_DESKTOP
 /* Only the mounted Home session can request early graphics ownership in
  * this kernel. No capture, auto-return, partial service set or duplicates. */
-bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
+static bool desktop_recipe(const char *p, bool home_idle) {
     static const char *const names[]={
         "srvros.storage=ram","srvros.desktop=session","srvros.trackpad=gestures",
         "srvros.laptop-services=brightness","srvros.audio=hda","srvros.sensors=cpu",
@@ -219,16 +233,42 @@ bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
             if (equal(start,n,names[i])) bit=1u<<i;
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
+#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR72_RC6
+        if (equal(start,n,"srvros.bcm4360=rc6")) bit=1u<<12;
+#elif defined(SRVROS_AIR72_IDLE)
+        if (equal(start,n,"srvros.bcm4360=idle")) bit=1u<<12;
+#elif defined(SRVROS_AIR72_PARK)
+        if (equal(start,n,"srvros.bcm4360=park")) bit=1u<<12;
+#else
+        if (equal(start,n,"srvros.bcm4360=attach") || equal(start,n,"srvros.bcm4360=prepare") ||
+            equal(start,n,"srvros.bcm4360=receive") || equal(start,n,"srvros.bcm4360=tx-hold") ||
+            equal(start,n,"srvros.bcm4360=probe-once") || equal(start,n,"srvros.bcm4360=associate") ||
+            equal(start,n,"srvros.bcm4360=discharge") || equal(start,n,"srvros.bcm4360=power") || equal(start,n,"srvros.bcm4360=desktop") || equal(start,n,"srvros.bcm4360=check") ||
+            equal(start,n,"srvros.bcm4360=wpa-proof") || equal(start,n,"srvros.bcm4360=home")) bit=1u<<12;
+#endif
+#endif
         if (equal(start,n,"srvros.usb-network=edimax5") || equal(start,n,"srvros.usb-network=edimax5-auto") ||
             equal(start,n,"srvros.usb-network=edimax5-replug") || equal(start,n,"srvros.usb-network=edimax5-surprise")) bit=1u<<11;
         if (!bit || (seen&bit)) return false;
+        /* Edimax and the radio experiments share the Home display object.
+         * The discharge measurement uses the regular desktop GPU policy. */
+        if (home_idle && (bit==(1u<<11) || (bit==(1u<<12) &&
+            !equal(start,n,"srvros.bcm4360=desktop") && !equal(start,n,"srvros.bcm4360=discharge"))))
+            return false;
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
+#ifdef SRVROS_AIR_BCM4360
+    return seen==(base|(services&~(1u<<7))|(1u<<12));
+#else
     if (seen&(1u<<11)) return seen==(base|(services&~(1u<<7))|(1u<<11));
     seen&=~(1u<<8);
     return seen==base || seen==(base|services);
+#endif
 }
+bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {return desktop_recipe(p,false);}
+bool intel_gt_boot_home_idle(const char *p) {return desktop_recipe(p,true);}
 #else
 bool intel_gt_boot_gt_bootstrap_recipe(const char *p){return recipe(p,36);}
 #endif

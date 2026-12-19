@@ -1,5 +1,730 @@
 # MacBookAir6,1 — local bring-up
 
+## Automated drag regression
+
+SrvrPorts PR #26 merged the four scoped changes at `746502d`.
+The matched pin `d1868d11259b5c72c0c93de617ab3ff37a00906a` includes
+that merge and preserves the existing charger refresh and device work.
+Its source tree matches `bec28fd`. Apps and Widgets pins are unchanged.
+
+[Slow-frame tests](../testing.md#air61-slow-frame-tests) cover drawing,
+submission, a held-input pause and comparison of archived native runs.
+The two timed drags gave 170/2,151, 111/2,287 and 66/2,289 slow movement
+intervals on `8fcf70559f508b7a`, `395d9068f7f621fc` and
+`cc6fbe1e9f9a29e1` respectively. Reversing the first and last reports
+raised the regression flag. These are individual runs. The final query
+and trackpad observations have host and VM coverage only.
+
+## Query and trackpad delivery timing
+
+On SrvrOS `69410d71a` and SrvrPorts `9a2b67d`, observe ACPI query
+batches and held trackpad delivery on Air6,1 Home. Preserve EC pacing,
+queue coalescing, scheduler policy and input ABI. Join the bounded
+records to slow desktop submissions and pre-poll gaps on return.
+
+Pin SrvrPorts `bec28fd4fde6fb5952f3aafe7888b3b9641996a5`, with
+Apps `fd2ec078` and Widgets `4c05fc09` unchanged. Host checks covered
+EC, worker, battery transfer, mouse queue, pointer, input ABI and
+desktop joins. Replayed the previous three returns. The general xHCI
+suite was stopped in unrelated radio tests. The focused run
+`build/tests/xhci-host --air61-delivery tools/fixtures/apple-05ac-0291-config.bin`
+passed capture, pointer and gesture cases. Two automatic Home VM
+lifetimes each retained 41 batches covering 328 queries with no
+drops or rejected samples. Physical delivery still needs a native run.
+
+Check `battery-batches` and `air61-deliveries` for dropped records
+before using `tools/air61_submit.py`. The analyzer joins one-based batch
+IDs to overlapping pre-poll, submission and peer intervals in µs.
+Batch times include descheduling. A query can overlap multiple turns.
+Delivery IDs match dequeue times between poll and draw. After a
+trackpad primary-button dequeue, keep subsequent intervals of at least
+24 ms or with more than one empty scan. Mixed-source dequeues break
+the chain. Each row reports previous and current dequeue, oldest and
+newest enqueue, first and last decoded report dispatch since previous
+dequeue, maximum report spacing (including the preceding report),
+report and pointer-change counts, and empty scans. Dispatch begins in
+the xHCI driver. Device-side arrival time is unknown. Missing rows do
+not imply lost input. Both traces retain at most 160 rows apiece.
+
+## Fallback and input timing
+
+Rebase the scheduler draft onto SrvrOS `981944a06` with the matched
+Apps `fd2ec078`, Widgets `4c05fc09` and cooperative SrvrPorts base
+`00c1af4`. Split controller backoff from scheduler refusal, correlate
+their intervals with ACPI peer turns and count intervening desktop
+polls, events and waits. Preserve controller and desktop wait policy.
+
+Pin SrvrPorts `9a2b67de8886594f3bc3ef88d6c18c846720ffb4`. The
+scheduler, desktop, Haswell backing, workspace log, battery and EC
+host checks passed, including the Air7,1 wake variant. All three
+dedicated backing captures retained their receipts with the extra
+scheduler rows and both power init gates accounted for. Both
+automatic Air6,1 GPT desktop VM lifetimes with audio and services
+reported 150 waits and no fallback. Replay also accepted the two
+earlier native logs without the new fields.
+
+For AC comparisons use `tools/air61_submit.py`. Confirm
+`poll_profile` and zero dropped backoffs. For movement gaps over
+25 ms, `pre_poll_us` includes intervening loops. Above 10 ms,
+`poll_gap` reports those loops and their mouse events and paints,
+plus GUI and sleep calls with elapsed time including redispatch.
+The current moving scan is excluded. A gap alone cannot establish
+trackpad latency. Compare overlap with the first 160 battery
+backoffs separately for pre-poll, submission and the longest peer
+turn. These intervals can nest and must not be summed.
+
+### Native fallback timing return
+
+Release `cc6fbe1e9f9a29e1` on `d03e41df1`, session
+`session-000662f3c0ee2ff9-00`, ran 183.856 s on AC. Both installed
+payloads matched staging and all 144 earlier workspace files verified.
+All 3,253 flips latched on time. Neither drag overlapped a periodic
+save. Four button transitions, no input errors, malformed packets or
+overflows. The collector flagged two suppressed taps during physical
+clicks. One further touch was classified as movement.
+
+All 41 service attempts succeeded. Of 1,148 accepted waits and 154
+fallbacks, every fallback was a pending EC byte, none a scheduler
+refusal. All 154 records retained, median 9.205 ms including interrupts
+and redispatch. 27 started during the two drags. Across 66 movement
+gaps over 25 ms, 18 submissions overlapped backoffs. Only 10 of the
+29 longest ACPI peer turns overlapped a backoff (69.090 ms overlap
+out of 259.494 ms). Overlap alone does not establish CPU ownership.
+
+The two drags had 26 and 40 movement gaps over 25 ms, down from 48
+and 63 in the previous timed drags. Aggregate submission READY time
+in these gaps increased from 284.832 to 354.123 ms. The adjacent-loop
+metric was 42 of 2,246 intervals. Its 43.559 ms maximum at 150.472 s
+included an 18.647 ms ACPI turn with no sample backoff. The latest
+battery sample timestamp was 150.422 s. Trace EC query and SMBus event
+work after sampling before changing controller timing.
+
+All 12 pre-poll gaps over 10 ms in the slow movement records occurred
+in drag two. Of 201.123 ms total, 198.353 ms elapsed in 28 GUI waits
+including redispatch. Intervening scans reported no mouse events,
+paints or explicit sleeps. None of these gaps overlapped a sample
+backoff. Distinguishing stationary input from delayed delivery needs
+HID report and mouse queue timestamps.
+
+## Cooperative battery waits
+
+On scheduler draft base `eb3acb43b`, advance SrvrPorts from
+`a38f4d527` to `00c1af4610d0fdecdc5f2f1ab73a3b22af23cf83`.
+The display-owned Air6,1 Home battery worker can now sleep until
+the next tick between EC transfers while retaining the lease.
+Event handling, query and transport deadlines, cache policy,
+scheduler eligibility and graphics are unchanged.
+
+The shared 15-word host fixture recorded 15 cooperative waits and
+zero tick halts versus 44 tick halts before. Refused waits, stalled
+transfers and overdue samples are covered. The automatic Air6,1
+Home VM with audio, services and GPT workspace passed both lifetimes.
+Each reported 150 waits, no fallback and 9 service attempts with no
+rejections. Wait durations include time until the worker runs again.
+
+### Native comparison
+
+Release `395d9068f7f621fc` on `014a1b6c9`, session
+`session-000662f346ccd2c7-00`, ran 186.623 s on AC. The operator
+reported good performance with no missed click or pause reported.
+Collection flagged two tap suppressions during physical clicks. Six
+button transitions and three drag ranges were recorded, including
+a 14.93 s range in the initial pointer exercise. No input errors,
+malformed packets, overflows or overlapping periodic saves. All 140
+prior files and the current and previous installed payloads verified.
+
+Compare only the last two ranges (20.07 and 20.20 s) with the two
+drags below. Movement gaps over 25 ms fell from 170 to 111. Of those,
+slow backend matches fell from 157 to 28, with `acpi-work` the longest
+peer on 21 (7 and 14) versus 156. Aggregate submission READY time
+over these gaps fell from 3.339 s to 0.285 s. Phase coverage was
+complete. Across all three ranges 44 of 3,048 adjacent intervals
+exceeded 25 ms. This denominator includes the extra exercise.
+
+All 3,236 flips latched on time. The longest adjacent gap was still
+60.027 ms at 79.669 s, with 38.783 ms READY and a 19.951 ms ACPI
+turn. A separate 200.019 ms movement gap at 85.731 s included
+178.233 ms before the current loop's poll. Intervening loops and
+stationary input are possible. This does not establish input latency.
+
+All 42 service attempts succeeded with 41 extended intervals, no
+refreshes and clean retirement. The worker recorded 1,207 accepted
+waits and 122 fallbacks. To attribute the remaining ACPI turns,
+separate pending-byte backoffs from scheduler refusals and correlate
+their timestamps with long turns before changing controller timing.
+
+## Home peer timing return
+
+Release `8fcf70559f508b7a` on `27f30506b`, session
+`session-000662de0ee8c1f0-00`, ran 184.869 s on AC. The operator
+reported generally good motion with possible slower frames around
+the 28-second mark. Both drags registered. Four button transitions,
+zero input errors, zero malformed packets and zero overflows. The
+collector stopped on two suppressed taps marked physical. No missed
+click was reported. All 136 previous workspace files and both boot
+payloads verified. All 3,019 latches were on time and neither drag
+overlapped a periodic save.
+
+The strict report retained all 227 backend calls over 20 ms. Of 170
+movement gaps over 25 ms, 157 matched slow backend calls. The longest
+competing turn belonged to `acpi-work` (identity 17) on 81 of 82 such
+calls in drag one and all 75 in drag two. One belonged to `xhci-hid`.
+The median longest ACPI turn was 11.264 ms. Across the 170 gaps the
+desktop spent 3.339 s READY during submission. The recorded ACPI turns
+accounted for 1.915 s of that time, including interrupts and switching.
+The adjacent-only metric was 160 of 2,132 intervals, maximum 59.898 ms.
+
+Grouping the ACPI matches separated by at most 300 ms gives four
+clusters per drag. The last clusters were 17.29–18.10 s and
+17.98–18.71 s after drag start. The intervening quiet periods were
+4.068–4.117 s. The first checkpoint after each drag reported a battery
+sample timestamp within the last cluster (93.629 and 154.308 s from
+boot). All 39 samples succeeded, with 38 extended intervals and no
+refresh events.
+
+The leading hypothesis is battery sampling on the ACPI worker. At
+the pinned SrvrPorts revision, `home_sample_interval` selects four
+seconds after a healthy sample, and `sample_work` uses `pace` during
+controller polling. Every sixteenth pending poll can wait for a timer
+tick with HLT while the thread stays current. The trace identifies the
+worker but cannot distinguish callbacks or HLT from execution. Next
+measure sample boundaries and tick waits before changing the wait
+strategy. Preserve query deadlines, cache freshness and power events.
+
+## Native submission return and peer timing
+
+Release `8cc1d6dd688af880` on `3abc93598`, session
+`session-000662ddd2b52b77-00`, ran 184.185 s on AC. Both drags
+felt generally good with some slower frames near the end. All 3,121
+latches were on time. Neither drag overlapped a periodic workspace
+save. Four button transitions were recorded, with one tap suppressed
+during a physical click or blocked state. Input errors, malformed
+packets and overflows were zero. All 132 prior files verified.
+
+The strict report rejected overflow. Replay with
+`python3 tools/air61_submit.py --allow-phase-prefix EXIT_LOG`.
+All 217 movement gaps over 25 ms have scheduler records. Of 266 slow
+backend calls, only 256 were retained, covering through request 3109.
+Nine movement gaps lack backend coverage. The median READY wait was
+18.639 ms. In the last three seconds of each drag combined, 38 of
+44 slow frames had more than 10 ms of READY wait. On request 908,
+41.739 of 69.649 ms was READY wait, with at least 20.249 ms inside
+service checkpoints. No gate rejection occurred on these submissions.
+This measures software timing after polling, not physical input latency.
+
+The v2 follow-up records the longest peer turn between real context
+switches inside each slow Home backend call. It includes interrupts and
+switch overhead, and excludes any later wait after the backend returns.
+Use the boot-local worker identity and offset from backend start to
+locate the turn. The longest turn is a subset of waiting, not a sum of
+all turns. A missing name means no matching worker snapshot was retained.
+The v2 limit is 384 backend calls. Scheduler eligibility and quantum
+are unchanged. Next compare both drags on AC under the same workload.
+
+## Submission timing investigation
+
+Base `3be4e1b77` with return record `4b89723c4`. On the scheduler draft,
+measure deskd waits around presentation and the Air6,1 Home backend
+phases. Scope includes deskd input timing, Haswell diagnostics, tests
+and an offline report. Keep the matched pins and scheduling policy.
+On normal Air6,1 Home, two extra scheduler trace syscalls bracket each
+moving-window submission. Other render traces retain their own scope.
+The original 256 gaps over 25 ms and 256 backend calls over 20 ms were retained
+independently, with output only on exit. Match one-based request numbers
+with `python3 tools/air61_submit.py EXIT_LOG`. A missing backend row
+means the call did not exceed 20 ms only when the trace is complete.
+The final handback is excluded. A missing wait observation, overflow,
+bad clock or inconsistent match invalidates the report.
+
+Backend wall times cover preparation through copy and flush, pre-arm
+service, flip and latch verification, post-latch service, then final
+checks and wake policy. These include any time off CPU. The report
+subtracts READY and blocked time once from the scheduler span. The
+remainder includes IRQs, driver work, latch waits and syscall overhead.
+The minimum checkpoint wait is a lower bound on overlap, not another
+duration to add. Tracing may itself perturb pacing. Compare both drags
+and the slower clusters with the previous instrumented Home run.
+
+## Normal Home startup comparison
+
+Release `08bbd0427c8a959c` on `3be4e1b77`, session
+`session-000662db4c1de7ca-00`, ran for 183.997 s on AC. The operator
+reported generally responsive movement with a few subtle slowdowns
+during large movements. The collector reported no attention records.
+All 128 previous workspace files and both recovery copies verified.
+All 2,981 latches were on time. Input errors, malformed packets and
+overflows were zero. All 39 battery polls succeeded.
+
+Across the first 1,000 scheduler ticks between workspace checkpoints,
+unsuccessful searches fell from 5,683,420 to 467 and idle ticks rose
+from 0 to 436. Services became ready 0.887 s after the first checkpoint,
+down from 6.067 s. The first checkpoint itself moved from 5.994 to
+1.806 s after boot, so the full boot-time difference cannot be
+attributed to skipping the five-second countdown.
+
+During the two drags (75.108–94.175 and 135.092–154.326 s from boot),
+161 of 2,051 adjacent movement intervals exceeded 25 ms (7.85% versus
+8.13% before). The longest grew from 59.899 to 70.407 ms. Neither
+drag overlapped a periodic save. The detailed trace retained only the
+first 64 of 165 stalls, all from the first drag. In 60 of those, submit
+to completion exceeded 25 ms, including 64.283 ms in the longest
+interval. Clusters began about 4.8–4.9 s apart. The cause remains
+open. Next measurement should retain both drags and separate time
+waiting to run from display work within individual submissions.
+
+## First scheduler return and startup follow-up
+
+Release `227f8d6de89d7ff2` on `6a7b2b797`, session
+`session-000662ce11de3891-00`, ran 184.212 s on AC. All 3,027 latches
+were on time. No periodic save overlapped either drag (84.226–104.349 s
+and 144.059–163.777 s from boot). Of 2,116 adjacent movement intervals,
+172 exceeded 25 ms, maximum 59.899 ms. Only 64 of 180 stall records
+fit, all in the first drag. In 61, submit to completion exceeded 25 ms.
+All 60,740 completed READY observations had valid clocks. The two
+checkpoint windows containing the drags saw 380 and 298 waits over
+16 ms across all workers. These totals cannot attribute a frame delay
+to a worker. Input reported four button transitions and zero errors,
+malformed packets or overflows. The collector flagged one suppressed
+tap marked physical. All 124 prior files and both boot payloads verified.
+
+Between 5.994 and 16.120 s, 5,683,420 of 5,685,545 searches found no
+eligible peer. No idle ticks accrued. The normal Home path shares a
+five-second yield loop with timed drag tests even though it has no
+countdown. Next change is limited to normal Air6,1 Home startup in
+`kernel/src/main.c`. Preserve the timed trials and all readiness checks.
+Compare startup misses and service readiness (baseline 12.061 s from
+boot) on hardware because the VM bypasses the physical display path.
+
+## Scheduler latency investigation
+
+Base `3ecd8488b`, shared CPU0 scheduler and host tests. No pin changes.
+In the extended Home return below, 56 of 62 retained drag stall records
+had more than 25 ms from submit to end (median across all 62 was
+33.777 ms). The stall trace and the adjacent movement summary have
+different sample sets. Neither isolates scheduling from display work.
+
+Workspace checkpoints now include cumulative `scheduler-ready` rows
+for reschedule (including preemption), signal and timeout. Count only
+completed READY intervals since observation reset, excluding idle and
+initial admission. Time begins at the READY transition, so timeout
+latency before wakeup is outside the measure. `excluded` counts waits
+with at least one I/O gate rejection. `max_us`, `thread`, `end_us` and
+`max_excluded` describe the longest wait in each class. `invalid` counts
+clock regressions. `scheduler-scan` counts round-robin searches, slots
+examined and unsuccessful searches before fallback. Direct preferred
+handoffs skip that scan. Difference consecutive counters within one
+session to compare busy and idle periods. Maxima are cumulative.
+
+For a host comparison, build `test-io-scheduler` and run
+`SRVROS_BENCH_SEARCH=1 taskset -c 1 build/tests/io-scheduler-host`.
+Compare the instrumented parent (`66fb513b3`) with the increment and
+wrap loop. Seven alternating pairs after one warmup pair, one million
+searches per case, gave these median CPU times on this Ubuntu host.
+
+| Slots inspected | Prior ns/search | Revised ns/search |
+| ---: | ---: | ---: |
+| 1 | 17.84 | 7.23 |
+| 8 | 104.23 | 21.20 |
+| 32 (fallback) | 427.77 | 68.24 |
+
+The sub-microsecond savings cannot explain the observed stalls by
+themselves. Selection order, eligibility and time slices are unchanged.
+Next checkpoint is guest and native validation with matching drag and
+idle periods before considering any scheduling policy changes.
+
+## Normal Home adaptive wake (extended native return verified)
+
+Ordinary v5 release `07fd2c892af89730` on `9bb0b4199`, session
+`session-000662cb88d576c4-00`, ran for 1,207.759 s. The operator
+reported immediate and smooth movement throughout. The broker
+completed 2,398 releases totaling 1,146.995 s. The last started
+at 1,205.378 s on frame 3,288, beyond both former trial limits.
+Maximum wake and verification took 871 µs. RC6 advanced 894,193,884
+ticks, nominally 1,144.568 s or 94.8% of the client session.
+
+Across 64 complete 8–12 s battery intervals within 160–720 s and
+790–890 s of boot, sampled pack draw averaged 10.570 W and package
+power averaged 3.958 W. The two windows exclude the drag, pointer
+exercise and power transitions. The first and last fresh on-battery
+checkpoints reported 96% and 87%. Package power averaged 3.990 W
+in three quiet AC intervals before the first pointer exercise and
+4.062 W in five quiet AC intervals after reconnection.
+
+All 3,289 flips latched on time. Wake stayed held for 889 frames.
+During the 16.283 s drag, 59 of 878 adjacent software intervals
+exceeded 25 ms, maximum 68.004 ms. The rolling log retained only
+later periodic save timings, so USB overlap during this drag is
+unknown. Input errors, malformed packets and overflows were zero.
+
+All 259 battery polls succeeded. Services retired cleanly and both
+buffers were restored. All 2,112 bindings and 16 CPU mappings were
+retired, all 4,798 wake writes accounted for and both wake bits
+clear. The collector flagged no attention records and verified
+all 120 prior workspace files. The release was archived for recovery.
+
+### Normal policy and repeat validation
+
+On this board `make air61-services` and ordinary `--desktop-volume`
+staging select v5 Home with `srvros.hsw-wake=home-adaptive`.
+After the second verified private frame the broker can release
+forcewake after each unheld frame. It reacquires and verifies before
+the next frame or handback. It keeps wake during primary-button
+drags and resumes releases on the next unheld frame. If no frame
+follows button release, wake can remain held until the next update.
+No timer or service callback changes GPU state.
+
+Normal Home has no baseline delay, release count cap or time window.
+The two trial profiles retain their original limits. Normal Home
+keeps 64-bit counters and last-release evidence without retaining a
+per-gap history. Acknowledgement, latch, mapping and retirement
+checks remain mandatory. The first 96 quiet power checkpoints and
+the one-hour RC6 reporting bound limit telemetry only.
+
+Validate for 20 minutes, including unheld pointer motion and a drag
+after minute 12. Verify more than 256 completed releases and a final
+release after 540 s, held frames, RC6 advance and clean handback.
+Compare battery and AC intervals separately. Keep a verified prior
+payload for recovery.
+
+## Sustained Home battery comparison (first native return)
+
+Release `ca118e16e15fa3d2` on `6c4fc4f86`, session
+`session-000662cb19226936-00`, ran Home for 514.236 s. The
+operator reported immediate and smooth movement and no missed tap.
+All 699 flips latched on time. The broker completed 146 gaps totaling
+264.918 s. The longest gap was 55.010 s and the slowest reacquisition
+including verification took 869 µs. RC6 advanced 206,743,028 ticks
+(nominally 264.631 s). All 294 wake writes completed. Request and
+acknowledgement ended clear. Both buffers, all 2,112 bindings and
+16 CPU mappings were retired.
+
+| Battery phase | Intervals | Wake released | Mean pack sample | Mean package | Mean package temperature |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Held | 13 | 0% | 11.864 W | 5.242 W | 56.4 °C |
+| Adaptive | 16 | 99.97% | 10.576 W | 3.979 W | 54.2 °C |
+
+Sampled whole-laptop draw fell about 1.29 W (10.9%) and package
+power fell 1.26 W (24.1%). Both phases ran on battery in a fixed
+order. This measures quiet periods in one session, not runtime.
+
+The broker skipped release on 539 frames with the button held.
+The 10.061 s drag had 45 of 535 software intervals over 25 ms,
+maximum 60.043 ms. No recorded periodic USB save overlapped it.
+Long intervals persisted while wake was held. All 109 battery polls
+succeeded and all 116 prior workspace files matched. The collector
+flagged one stationary 220.005 ms touch rejected for duration. The
+input counters showed zero errors, malformed packets or overflows.
+The operator did not notice a missed tap. Keep the attention record
+for input review. At the time of this test ordinary Home still held wake.
+
+### Trial scope and reproduction
+
+Build `make air61-idle` and stage on this board with
+`--desktop-volume <uuid> --air61-adaptive-trial`. This selects v4,
+with its own wake token. Ordinary Home and the v3 trial retain their
+existing policies. The first 210 s of client time hold GPU wake.
+Until 540 s, a verified frame can release it when the primary
+button is up. A held button suppresses new releases during a drag.
+The same 256-gap cap, reacquisition checks and exit path apply.
+Quiet periods require no extra polling. After the client returns,
+the kernel reconstructs cumulative release time at each power
+checkpoint from completed release intervals.
+
+Keep brightness constant. Start the timer at Home. Unplug AC at
+30 s if charge is fresh and above 40%. At 4 minutes briefly move the
+pointer to present an unheld frame. At 7 min 30 s drag a window for
+10 s, release, then move the pointer slightly. Reconnect at 8 minutes
+and exit at 8 min 30 s. Keep USB connected throughout.
+
+Use `air61_idle.adaptive_comparison` on the exit snapshot. It compares
+fresh discharge samples in complete 8–12 s intervals at 60–200 s
+with zero release and 260–430 s with at least 95% release. Each
+window needs at least eight samples. Pack watts are instantaneous
+voltage times discharge current. Package watts come from energy
+deltas. Order, temperature and battery state can affect these means.
+
+## Isolated Home idle trial (first native return)
+
+Release `7a789007b3727ecf` on `049aaee62`, session
+`session-000662c8595287d6-00`, ran for 154.608 s on AC. The operator
+reported immediate, smooth movement after idle with no flicker or
+blanking. All 621 latches were on time, including handback. The
+broker completed 256 gaps totaling 89.929 s (longest 48.624 s).
+Maximum reacquisition with verification took 871 µs. The RC6
+counter advanced 69,225,443 ticks, nominally 88.609 s across Home.
+All 514 wake writes completed. Both buffers, all 2,112 bindings and
+16 CPU mappings were retired, and request and acknowledgement cleared.
+All 33 battery polls succeeded, the input counters showed no errors,
+and all 112 pre-existing workspace files matched.
+
+Mean package power across seven complete AC intervals around
+22–92 s was 4.015 W versus 5.363 W over the corresponding intervals
+of `ce60b5dfdbc13486`. CPU0 activity was 1.87% versus 1.80%.
+After reaching the gap cap, three quiet intervals around 121–151 s
+averaged 5.290 W. The earlier run was warmer. These observations
+do not quantify whole-machine energy savings or battery life.
+
+The ten-second drag had 44 of 524 adjacent software intervals over
+25 ms (maximum 67.045 ms). The held-button trace recorded 47 gaps
+over 25 ms (maximum 83.347 ms, including 66.281 ms before polling).
+Two clusters around requests 160–180 and 421–443 straddled the gap
+cap. No logged periodic workspace save overlapped the drag. A longer
+trial should separate service checkpoint time from flip submission
+and compare sustained motion with wake held and released.
+
+### Trial scope and reproduction
+
+Build `make air61-idle` and stage with `--desktop-volume <uuid>
+--air61-idle-trial` on this board. The v3 trial kernel requires
+`srvros.hsw-wake=home-idle-trial` and the Home services profile.
+The historical v2 Home build held wake. Both use the same Home
+RAM image and run the normal input, battery, sensor, audio and
+background workspace services.
+
+After two verified private latches the broker can release wake at
+the end of a frame. It starts at most 256 gaps in the first 120 s
+of client time. No timer wakes the GPU. A gap can extend beyond
+that window until the next frame or exit. The broker checks device
+identity and CPU mappings before reacquisition and checks the live
+surface, engine and graphics mappings before writing another frame
+or restoring the inherited surface. An uncertain transition stops
+the trial and requires a power cycle. No fallback or retry.
+
+Use `make test-air61-idle` for host coverage. On return, check
+`air61_idle.wake_gaps` against the exit log, including 2 + 2 × gaps
+wake writes. Compare RC6 and quiet package power with the earlier
+Home baseline. The reported maximum resume time includes wake and
+verification and excludes rendering. The VM exercises services and
+unsupported-device refusal only.
+
+## Three stationary wake cycles verified
+
+Release `fb1e22c29720f556` on `6de811ca8`, session
+`session-000662c7c4120faf-00`, completed all three gaps during
+one 60-frame hold. The operator saw no flicker or blanking.
+
+| Gap | Released (µs) | RC6 ticks gained | Release polls | Reacquire polls |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 200,047 | 156,153 | 1 | 59 |
+| 2 | 200,066 | 156,168 | 1 | 60 |
+| 3 | 200,051 | 156,161 | 1 | 60 |
+
+The 468,482 ticks represent nominally 599.657 ms across 600.164 ms
+of released time. Counter reads bracket the handshakes. Both flips
+latched on the next frame. All eight wake writes completed, all
+1,056 entries were restored and all 14 CPU mappings retired.
+Request and acknowledgement ended clear. The collector matched all
+110 prior workspace files and flagged no attention records.
+
+This verifies repeated releases on a stationary private surface.
+The probe kept interrupts masked. It does not establish desktop
+responsiveness, safe interaction with services or battery savings.
+
+## Single stationary wake return and repeated test
+
+Release `fd68a1f0ae20c3ee` on `a6c05ed52`, session
+`session-000662c7abdee706-00`, released wake for 200,043 µs.
+RC6 advanced from 11,791,883 to 11,948,000 (156,117 ticks,
+nominally 199.830 ms). The reads bracket the handshakes. This
+demonstrates residency during stationary scanout. Desktop energy
+savings still need measurement. Release took one poll and reacquisition
+took 60. Both flips latched on the next frame. The operator saw no
+flicker or blanking. All 1,056 entries were restored, 14 mappings
+retired, and request and acknowledgement ended clear. All 108 prior
+workspace files matched and the collector flagged no attention records.
+
+The three-cycle test uses `--haswell-stationary-three` in place
+of `--haswell-stationary`. It requires a separate boot token, keeps
+the same 60-frame hold and 1.5 s budget, and verifies the stationary
+surface, engines and bindings between three 200 ms gaps. Validate
+eight wake writes and three ordered samples with
+`wake_observation(text, stationary="three")`. Home is unchanged.
+
+## Idle residency and stationary wake experiment
+
+Release `ce60b5dfdbc13486`, session `session-000662c768fed2c0-00`,
+on `895c455f4` ran Home for 408.32 seconds. All 590 latches were
+on time. Both buffers were restored and forcewake released. All 93
+battery polls succeeded, with 87 extended intervals and five refreshes.
+The only attention record was a 212.486 ms tap rejected for duration.
+All 104 pre-existing workspace files matched.
+
+Across twelve complete battery intervals (about 132–252 s), CPU0
+averaged 2.13% active, package power averaged 5.36 W and sampled
+battery discharge averaged 12.08 W. The ten sampled core and package
+deep-state counters stayed flat. Graphics RC6 read 17,773,777 at
+both ends of Home. This does not isolate a cause of the power draw.
+
+The separate `air61-stationary-probe` build requires the v16 single
+pattern profile plus `--haswell-stationary` and its own wake token.
+After confirming the private latch it drops kernel forcewake once
+for 200 ms during the 60-frame hold. It checks identity, reacquires,
+checks engine, display and mapping state, then follows the usual
+restore path. An uncertain transition requires a power cycle.
+Use `wake_observation(text, stationary=True)` to check the four
+masked writes and both poll pairs. A flat RC6 count is a valid
+observation. The experiment does not enable RC6 or change Home.
+
+## Stable polling and idle power (native return)
+
+Release `5cbe78dbce985a61`, session `session-000662c727405d47-00`,
+on `5cf94ffb0` with SrvrPorts `6e82a2f`, ran for 390.62 seconds.
+All 87 samples were accepted. The monitor used 81 extended intervals,
+acknowledged five alarms and handled five refreshes. All 648 latches
+were on time. Input had no errors or overflows. All 2,112 bindings
+were restored and all 100 previous file hashes matched.
+
+| Source | Seconds | Package W | Idle ticks | Switches/s | Package °C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AC | 170 | 5.367 | 87.51% | 283.4 | 62.1 |
+| Battery | 170 | 5.327 | 84.64% | 281.1 | 62.2 |
+
+Only intervals with fresh endpoints on the same power source are included.
+One battery checkpoint at each transition was stale. The previous run
+included key activity. Polling fell from 22.6 to 13.4 attempts/minute,
+but package energy does not demonstrate a saving. HLT waits in the ACPI
+worker count toward its scheduler ticks. CPU0 MPERF advanced by about
+2.1% of nominal during the retained 245–355 second battery window.
+
+### Next read-only measurements
+
+Keep display ownership, GT wake, interrupt policy and idle instructions
+unchanged. Record the existing power sampler's raw TSC, core and package
+residency counters, MPERF and cached pack voltage at quiet checkpoints.
+Use `tools/air61_idle.py` to examine idle-state percentages separately
+from scheduler ticks. Battery watts are instantaneous discharge samples.
+Bracket the desktop with two reads of the existing graphics RC6 counter
+under the pinned display owner and checked kernel mapping. Report only
+the raw modular delta for short runs. A stationary counter cannot by
+itself identify the cause or establish that releasing wake would be safe.
+
+## Top-row keys and light-use power (native return)
+
+Release `e4a2ea14fedb2810`, session `session-000662c6eeecb03b-00`,
+ran for 408.18 seconds. The operator tested all seven hotkeys during
+each stage and confirmed them. The first AC stage was about three
+minutes. Checkpoint flags identify the power source. Two transition
+intervals and the short final AC segment are excluded. The averages
+below are time-weighted, with key activity in both stages.
+
+| Source | Intervals | Seconds | Package W | Idle ticks | Switches/s | Package °C |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial AC | 18 | 183.7 | 5.305 | 77.47% | 279.7 | 58.4 |
+| Battery | 18 | 181.9 | 5.289 | 74.79% | 276.2 | 60.0 |
+
+The brightness provider applied all 37 steps. The keyboard controller
+matched LKSB attributes 0x50, reached 64 and stopped at zero without
+errors. All 539 latches were on time and 2,112 mappings were restored.
+All 96 previous files matched. The strict zero-rejection check failed
+with one rejected battery poll out of 154. Both alarms were acknowledged
+and generation 154 superseded invalidation through 150. The final
+status was clean. The rejected sample's cause is unknown.
+
+The ACPI worker accumulated 9,379 scheduled ticks, including time in
+halted waits. That count cannot establish actual CPU consumption. Compare
+the next build using package energy, polling attempts and fresh readings.
+Keep USB input polling and display ownership unchanged for comparison.
+
+## Merged desktop endurance and idle baseline
+
+Release `723d60c3e7d7c70c` has the same tree as merge `60b6bb883`.
+Session `session-000662c5ff7e0305-00` ran for 615.09 seconds. The operator
+disconnected AC at three minutes, reconnected at six and reported normal
+operation. All 230 battery readings were accepted. Both SMBus alarms
+were acknowledged. The display recorded 1,081 on-time changes including
+handback and 2,112 mappings restored. Input had no malformed reports,
+errors or overflows. Two taps were suppressed as physical. The final
+snapshot records no PCM playback and only 0.94 s of dragging. All 92
+prior files matched. The installed image is archived for rollback.
+
+The 256 KiB log tails lost the first idle window. In session-a.log from
+302.356 to 352.355 seconds, 3,607 of 5,000 scheduler ticks were idle
+(72.14%) and there were 13,438 switches. These counters cannot establish
+watts or battery endurance. No AC comparison survived.
+
+## Air6,1 Home measurement procedure
+
+Measure package energy using the existing read-only Haswell sampler.
+Record up to 96 quiet-time checkpoints for exit, including scheduler,
+energy, battery freshness, fan and temperature readings. Use
+`python3 tools/air61_idle.py PATH/exit.log` for adjacent intervals.
+Keep brightness fixed during idle and discard intervals spanning power
+transitions, user activity or missing energy. Measure before changing
+the idle policy. Package watts exclude the panel and other peripherals.
+
+Test F1/F2, F10 twice, then F11/F12 with playback stopped. The first
+keyboard-light check requires a dark keyboard and exact two-byte LKSB
+metadata with attributes 0x50. F5 establishes off. F6 raises by 32 up
+to 64 of 255. F5 lowers by 32. Verify visible response and off at exit.
+The slider stays disabled and fan speed remains firmware-controlled.
+The first attended return is recorded above.
+
+## Integrated Home with battery monitoring (native return, 2026-12-16)
+
+Release `867daf00b0a87b9a` at `6d5697e24`, session
+`session-000662c59e56135a-00`, passed HPTC admission. The operator
+reported plausible readings with brief stale indications at startup and
+during AC disconnect and reconnect. The strict zero-rejection check
+failed. The cache accepted 35 of 36 attempts. One SMBus alarm was
+acknowledged, invalidating through generation 8. The final accepted
+generation was 36. The log does not identify the rejected poll's cause.
+Controls drained and the battery service detached with no outstanding
+heap, errors or denied accesses. Thermal and SMC each logged 106 samples.
+
+All 1,121 display changes including handback latched on time. The kernel
+restored 2,112 mappings and released GPU wake. None of nine periodic saves
+overlapped the single 1.11 s recorded drag. Its longest interval was
+59.129 ms. This short drag does not verify the longer stationary hold
+tested in the VM. Two taps were filtered by duration. There were no
+malformed input reports or overflows. All 88 previous file hashes matched.
+Ubuntu returned and the installed image was verified and archived.
+Audio was idle on this run. See the first integrated return for playback.
+
+## Held pointer during quiet-time saves
+
+The v2 VM run `f58a0dcd6f38f35b` exposed a save at 23.558 s before the
+drag ended at 24.308 s. A gap in presentation alone cannot establish
+that the user released the button. Untimed Air6,1 Home now defers a
+pending periodic save while the primary button is held, even when the
+input queue is empty. Cancellation and overflow use the input driver's
+existing button suppression. The sustained v2 VM check pauses movement
+for 1.5 s with the button down after the first save becomes due.
+
+## First integrated Home return (2026-12-16)
+
+Release `c7c3d35dc8899684` at `a3186e8c9`, session
+`session-000662c5547c583e-00`, ran for 150.58 s. The operator confirmed
+brightness, speakers, sensors and dragging. Thermal and SMC each logged
+145 samples. PCM logged zero underruns. All 2,635 latches including
+handback were on time and 2,112 bindings were restored. No periodic
+save overlapped the four drag ranges. The longest drag interval was
+35.620 ms. One physical tap suppression was flagged, with no input
+errors or malformed packets. All 84 previous workspace hashes matched.
+
+Battery startup refused at `hptc-map` before sampling. The graphics audit
+already occupied the platform's HPTC virtual page. Move the graphics
+mapping to `0xffffc001f3202000` while keeping its backing, access flags
+and ownership checks intact. Native battery sampling and retirement
+still need confirmation. The previous release is archived for rollback.
+
+## Integrated laptop services
+
+Build with `tools/host-env.sh make air61-services` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume 839F-12D0` on
+this board. Home v5 uses the untimed session and the supervised
+battery monitor from the pinned SrvrPorts revision.
+The monitor borrows the Home logger. Its controls must retire before
+display handback and the final USB save. Only the pinned Air6,1 display
+owner can lend PWM access to the desktop during presentation.
+
+Keep AC and the USB workspace attached for the first check. Verify a
+fresh battery sample, temperature and fan readings, a modest brightness
+change and restoration, and low-volume speaker playback during dragging.
+Fan control remains with firmware. Exit with Ctrl+Alt+Esc and inspect
+the saved log for service retirement, display restoration and save
+timing. A virtual session only checks the software path. Keep the v1
+release `02a24f5498427370` available for rollback.
+
 ## Quiet-time USB saves (native return, 2026-12-16)
 
 Release `02a24f5498427370` on `4129985a6`, session
@@ -56,7 +781,7 @@ survive, input has no errors and the original scanout is restored.
 
 * Exercise tear-free Home with the separately tested battery, AC,
   brightness, audio and sensor services. Check idle power, temperature
-  and battery endurance while GPU wake is held. Qualify lid sleep,
+  and battery endurance with adaptive GPU wake. Qualify lid sleep,
   resume and subsequent display ownership independently.
 * Qualify networking on this unit, especially the internal Broadcom
   14e4:43a0. Bluetooth and camera operation also lack unit evidence.
@@ -93,7 +818,7 @@ shows 82,029, 82,006 and 82,742 µs gaps overlapping the three forced
 USB saves. A next-refresh latch only accounts for time after arming.
 These runs do not establish uninterrupted 60 Hz or all-day stability.
 
-On this unit, build with `make air61-home-probe` and stage with
+On this unit, build with `make air61-services` and stage with
 `python3 tools/hardware_boot.py stage --desktop-volume UUID`. The
 ordinary desktop selector checks the local model and board. The
 kernel independently checks the board, panel, inherited graphics
@@ -105,8 +830,9 @@ Home starts init, svscan and ordinary deskd with the USB workspace.
 The display lease spans the session. There is no frame or wall-clock
 limit on the client. Acquisition, each latch and handback remain
 bounded. The driver keeps the last eight flip receipts for exit and
-leaves the blitter disabled until reset. GPU wake is held even at
-idle. Power, long-duration thermal behavior and suspend are untested.
+leaves the blitter disabled until reset. The broker releases GPU wake
+between eligible frames. Long-duration thermal behavior and suspend
+need separate qualification.
 Keep AC and USB connected. Save work, then press Ctrl+Alt+Esc to
 close Home, retire services, restore the display, save logs, unmount
 and return to Ubuntu. A failed hardware handback halts for recovery.

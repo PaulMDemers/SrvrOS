@@ -8,6 +8,7 @@
 #include <srvros/irq_handlers.h>
 #define SRVROS_BATTERY_TRANSFER_HOST_TEST
 #include "../ports/srvros/uacpi/runtime/battery_runtime.c"
+#include "sbs_fixture.h"
 uint64_t battery_transfer_test_flags=1ull<<9;
 static uint64_t identity=15,now=1000;
 static unsigned command_calls,data_calls,status_calls,mode;
@@ -46,7 +47,20 @@ bool lapic_vector_snapshot(uint8_t v,struct lapic_vector_state *s){(void)v;(void
 uint64_t irq_handler_register_observed(uint8_t l,irq_handler_fn h,irq_completion_fn c,void *p){(void)l;(void)h;(void)c;(void)p;assert(false);return 0;}
 uint64_t timer_monotonic_us(void){return now++;}
 bool timer_delay_us(uint64_t n){now+=n;return true;}
-void timer_wait_ticks(uint64_t n){now+=10000*n;}
+static unsigned parks,halts;
+static bool refuse_park;
+static uint64_t delayed;
+uint64_t timer_ticks(void){return now/10000;}
+void timer_wait_ticks(uint64_t n){halts++;now+=10000*n;}
+bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
+    scheduler_wait_condition_fn due,void *arg,uint64_t deadline) {
+    assert(runtime.lease && runtime.worker.identity==identity && !queue->waiters);
+    assert(!runtime.sampler.transaction.pending && !due(arg) && deadline==timer_ticks()+1);
+    assert(runtime.transport.phase==EC_DONE || runtime.transport.phase==EC_IDLE);
+    if(refuse_park)return false;
+    parks++;now=deadline*10000+delayed;
+    assert(due(arg));return true;
+}
 static void reset(void) {
     memset(&runtime,0,sizeof(runtime));transfer_failure=(struct battery_transfer_diagnostic){0};
     first_protocol_failure=(struct battery_protocol_diagnostic){0};report_size=0;report[0]=0;
@@ -89,9 +103,87 @@ static void protocol_tests(void) {
     assert(!command_calls&&!data_calls&&!status_calls);
     assert(battery_transfer_test_flags==(1ull<<9));
 }
+static void home_intervals(void) {
+    struct battery_cache c={.last_attempt_ok=true};
+    c.value.state=BATTERY_SERVICE_ACTIVE;
+    c.value.flags=BATTERY_CACHE_VALID;
+    c.value.sample.relative_soc=90;
+    assert(home_sample_interval(true,false,true,false,&c)==4000000);
+    assert(home_sample_interval(false,false,true,false,&c)==2000000);
+    assert(home_sample_interval(true,true,true,false,&c)==2000000);
+    assert(home_sample_interval(true,false,false,false,&c)==2000000);
+    c.value.flags|=BATTERY_CACHE_AC_PRESENT;
+    assert(home_sample_interval(true,false,true,false,&c)==2000000);
+    assert(home_sample_interval(true,false,true,true,&c)==4000000);
+    c.value.sample.relative_soc=25;
+    assert(home_sample_interval(true,false,true,true,&c)==2000000);
+    c.value.sample.relative_soc=26;
+    c.last_attempt_ok=false;
+    assert(home_sample_interval(true,false,true,true,&c)==2000000);
+    c.last_attempt_ok=true;
+    c.value.state=BATTERY_SERVICE_STOPPING;
+    assert(home_sample_interval(true,false,true,true,&c)==2000000);
+}
+static int sample_fixture(bool logged,bool service_mode,enum battery_query_policy profile,
+                          bool reject,uint64_t delay,bool stuck) {
+    reset();parks=halts=0;refuse_park=reject;delayed=delay;
+    struct battery battery;
+    setup(&runtime.sampler,&runtime.transport,&battery);
+    battery.stall=stuck;
+    runtime.service_mode=service_mode;outer_home_log=logged;
+    runtime.platform.query_policy=profile;runtime.lease=true;
+    assert(sbs_sample_begin(&runtime.sampler,&runtime.transport,0x20,now));
+    int result=sample_read_words();
+    if(result==1) {
+        assert(battery.transactions==SBS_WORD_COUNT && runtime.sampler.sample.relative_soc==86);
+        assert(runtime.sampler.sample.generation==1 && !runtime.transport.poisoned);
+    }
+    assert(runtime.lease && runtime.sample_pacing.waits==parks);
+    outer_home_log=false;
+    return result;
+}
+static void sample_tests(void) {
+    assert(sample_fixture(false,true,BATTERY_QUERY_AIR61,false,0,false)==1 && !parks && halts);
+    unsigned baseline=halts;
+    assert(sample_fixture(true,false,BATTERY_QUERY_AIR61,false,0,false)==1 && !parks && halts==baseline);
+    assert(sample_fixture(true,true,BATTERY_QUERY_AIR72,false,0,false)==1 && !parks && halts==baseline);
+    assert(sample_fixture(true,true,BATTERY_QUERY_AIR61,false,0,false)==1 && parks && !halts);
+    assert(!runtime.sample_pacing.fallback && runtime.sample_pacing.max_us<=10000);
+    printf("battery sample fixture: prior halts=%u cooperative waits=%u halts=%u\n",baseline,parks,halts);
+    assert(sample_fixture(true,true,BATTERY_QUERY_AIR61,true,0,false)==1 && !parks && halts);
+    assert(runtime.sample_pacing.fallback==halts && !runtime.sample_pacing.pending);
+    assert(!sample_backoffs[0].pending && sample_backoffs[0].end>sample_backoffs[0].start);
+    assert(sample_fixture(true,true,BATTERY_QUERY_AIR61,false,0,true)<0 && !parks && halts);
+    assert(runtime.transport.poisoned && runtime.transport.error==EC_TIMEOUT);
+    assert(runtime.sample_pacing.pending==halts && sample_backoffs[0].pending);
+    while(runtime.sample_pacing.fallback<SAMPLE_BACKOFF_LIMIT)sample_backoff(now,true,true);
+    uint64_t last=sample_backoffs[SAMPLE_BACKOFF_LIMIT-1].end;
+    sample_backoff(now,false,false);
+    assert(sample_backoffs[SAMPLE_BACKOFF_LIMIT-1].end==last);
+    assert(runtime.sample_pacing.fallback==SAMPLE_BACKOFF_LIMIT+1);
+    assert(sample_fixture(true,true,BATTERY_QUERY_AIR61,false,2100000,false)<0 && parks);
+    assert(runtime.transport.poisoned && !runtime.sampler.current);
+}
 int main(int argc,char **argv) {
+    home_intervals();
     if(argc==2&&!strcmp(argv[1],"--protocol-clean")){reset();protocol_failure_report("retired",1);fputs(report,stdout);return 0;}
     if(argc==2&&!strcmp(argv[1],"--protocol-failure")){protocol_tests();fputs(report,stdout);return 0;}
+    reset();
+    struct query_batch b={.queued=100,.start=150};
+    query_step(&b,150,220,320,true,true);
+    query_step(&b,330,360,410,false,true);
+    query_step(&b,420,440,450,false,false);
+    pace(16);query_record(&b);
+    assert(b.reads==3 && b.events==1 && b.methods==1 && b.end==450);
+    assert(b.read_us==120 && b.event_us==100 && b.method_us==50 && b.ticks==1);
+    for(unsigned i=1;i<=QUERY_BATCH_LIMIT;i++) {
+        struct query_batch next={.start=500+i,.ticks=runtime.pace_ticks};
+        query_record(&next);
+    }
+    assert(runtime.query_batches==QUERY_BATCH_LIMIT+1 && query_batches[0].start==150);
+    assert(query_batches[QUERY_BATCH_LIMIT-1].start==499+QUERY_BATCH_LIMIT);
+    reset();assert(!runtime.query_batches && !runtime.pace_ticks);
+    sample_tests();
     reset();uint8_t value=0;
     assert(transfer(false,0,&value,true)&&value==0x10);
     assert(command_calls==1&&data_calls==1&&status_calls==2&&!runtime.lease&&!transfer_failure.valid);

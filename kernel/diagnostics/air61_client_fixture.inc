@@ -48,6 +48,13 @@ static void air61_client_fixture(void) {
     fixture_fb.width=AIR_WIDTH;
     fixture_fb.height=AIR_HEIGHT;
     fixture_fb.pitch=AIR_STRIDE*4;
+    /* A deferred console flush can still hold shared display access.
+     * Drain it with IRQs enabled before the exclusive RAM handoff. */
+    if(!console_sync()) {
+        pmm_free_frame_range(fixture_pa,pages);
+        console_write("air61-fixture: console did not drain\n");
+        return;
+    }
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
     console_set_graphics_framebuffer(&fixture_fb);

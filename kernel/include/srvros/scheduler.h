@@ -77,6 +77,11 @@ void scheduler_io_end(void);
  * reference clock. Printing copies bounded history with IRQs masked, then emits
  * outside ownership; never changes admission or releases an I/O scope. */
 bool scheduler_io_observe_reset(void);
+/* CPU0 I/O owner only. The longest peer scheduling turn includes interrupt
+ * time. Call with IRQs masked, inside one service window. */
+struct scheduler_peer_turn { uint64_t identity,start_us,elapsed_us; };
+bool scheduler_peer_begin(void);
+bool scheduler_peer_end(struct scheduler_peer_turn *out);
 void scheduler_print_io_owners(void);
 bool scheduler_io_yield(void);
 /* IRQ-masked I/O owner only, recorded address space restored. Retains the I/O

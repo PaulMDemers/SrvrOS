@@ -2707,3 +2707,2605 @@ staged Home options. Archive replay matched. All 175 earlier files were
 unchanged. Offline inspection found 286 files, 457 clusters and no errors.
 The one-time request was consumed and Ubuntu remained the default.
 The two previously observed hub child enumeration failures persist.
+
+### Passive battery and power investigation
+
+Base `cd4a62e46` on `device/macbookair7-1/power`. The first checkpoint
+is an automatic status capture on AC through the laptop probe, staging
+tools, restricted installer and collector. The captured GPU subsystem
+`011a:106b` distinguishes this unit from Air7,2 with the same 35,034-byte
+DSDT digest. Require GPU 1626, LPC 9cc3 and the captured ECDT/FADT read
+domains before reading PM1, EC status and GPE status/enable. No EC data
+access, battery transaction, AML execution, event acknowledgement or
+ACPI mode change is authorized by this check. Ordinary Home stays unchanged.
+
+Host replay of the December 14 DSDT, ECDT and FACP passed. Substituting
+a different PCI subsystem, CPU graphics device or LPC, or changing
+checksummed firmware and power register fields refused admission. Stage
+with `python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-preflight`.
+Expect 36 passive status reads, 16 ordered GPE rows, zero writes and
+automatic return. A missing completion marker or a refusal on this unit
+leaves physical qualification pending. The Linux baseline on AC reported
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design capacity.
+The reported 72% is distinct from remaining divided by learned full capacity.
+
+### First live battery capture
+
+Passive release `208845b26f7dce78` passed on AC. The saved 16 rows showed
+only enable byte 12 mask 40 and byte 14 mask 04 (hex). PM1 control and
+enable and EC status were zero. The 36 reads made no writes. Both copies
+replayed identically and offline inspection passed for all 288 files.
+
+The next checkpoint on `device/macbookair7-1/power` at `ae4747c39` is
+an isolated five-sample diagnostic. Scope includes the uACPI native
+adapter in SrvrPorts, kernel build selection, capture staging, VM refusal,
+the installer allowlist and evidence checks. Keep Home, sustained service,
+charger transitions and CPU policy changes outside this trial.
+
+The runtime uses SrvrPorts `33e9789a7a926f8a6c27d20ef908f2db7f156651`.
+The Air7,1 DSDT matches the Air7,2 digest. Seven SSDT fingerprints
+match. Cpu0Ist (SSDT7) has FNV-1a
+`0fd16d4f28752315` on this unit. Its CPU performance packages introduce
+no EC operation region. GNVS is `8ad28a90/282`, PNVS is `8ad2af90/53`
+and the captured ASLS is `8ad03190` (hex). PCI identities 1626, 160c,
+9cc3 and 9ca2 match. Linux exported an 8 KiB IntelGraphicsMem OpRegion
+with version 2 and mailbox 1. Native admission must independently verify
+the live NVS ranges and ASLB, FACS lock, interrupt route and event state.
+
+The offline uACPI replay used this unit's AML, PCI configuration and
+OpRegion snapshots with modeled NVS, GPIO, HPTC and EC data. Zeroed PNVS
+left IO_D and IO_P empty, so the model supplied nonempty synthetic
+descriptors without backing I/O permissions. EC byte 60 values 0–3 each
+passed connection, initialization, and disconnect with and without the
+seven allowed queries. All eight runs reported zero errors, denials or
+outstanding allocations. The 14 initialization writes and six additional
+query writes stayed within the modeled GNVS and CLID fields. GPIO writes
+set the captured-profile bits only. These are model results.
+
+Build `acpi-air71-battery-kernel` and stage with
+`python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-capture`.
+This opt-in command parks the workspace before hardware ownership. The
+trial requires AC throughout, five fresh samples, restoration of both
+foreign event enables, balanced detach and saved exit evidence. A refused
+or incomplete capture is not a pass. Compare charge, voltage, current and
+temperature to the independent Ubuntu baseline. Relative state of charge
+and the Linux capacity field can have different denominators.
+
+### Live sampling attempt, December 16
+
+Release `fcc81c50d7e6feea` from `9393344c9` returned automatically
+to Ubuntu. The USB contains one new session, `session-000662c50c1f2ad4-00`.
+The boot and session-a snapshots are intact. The final checkpoint at
+1.948 seconds records preparation for pausing workspace logging. No
+controller admission, sample, teardown or exit receipt survived. Treat
+the trial as incomplete. Automatic return alone cannot identify a failure
+stage or prove a clean controller shutdown. All 185 prior files remained
+unchanged. Offline exFAT inspection passed for 290 files and 463 clusters.
+
+Ubuntu measured 8.338 V before and 8.339 V after, with AC connected,
+zero current and unchanged 3,661 mAh remaining. There is no SrvrOS
+measurement to compare yet. The operator photo shows setup completed,
+then one active SCI and a refused query (policy 2, decimal 16, class 5)
+during sampling. The contained reset kept USB parked.
+
+### Next objective, parked SMBus event capture
+
+Exercise a short automatic host-event capture using the existing native
+handler. Changes cover the uACPI adapter and VM, stage, installer allowlist
+and trial proof. The local DSDT defines ACPI0001 with _EC 0x2010,
+ACPI0002 with _SBS 1, protocol/status at 0x20/21 and alarm address/data
+at 0x45–47. _Q10 checks alarm bit 0x40 and clears status with zero.
+Keep AML _Q10 refused. Require exact platform checks, idle parked storage,
+automatic return and the strict SMBus exit record. No Home, transition,
+file or charge-control work is in scope.
+
+Use `--air71-battery-smbus` with the unit's laptop-probe volume.
+SrvrPorts `34d99a04173cf06ca98a7e6531f3af0be3a320cc` requires
+the parked owner and limits the event window to 30 seconds and 128
+events. Collect the copied fresh AC reading after service retirement.
+Compare the voltage, temperature, current and capacities against Ubuntu.
+An absent event, failed retirement or missing sample is incomplete.
+
+Host checks and the captured ACPI resource replay passed. Disposable
+Air7,1 tests covered completion, two alarm paths, unknown sender,
+unmatched hardware, refusal outside the short capture and acknowledgement
+timeout. The final alarm model recorded generation 3 with simulated AC
+absent. Only the physical AC-connected run can establish native values.
+Keep AC, lid and USB unchanged. No interactive steps. Photograph a fault
+before its 30-second reset. If stalled for 90 seconds, restart into Ubuntu.
+
+### Parked SMBus result, December 16
+
+Release `ce0e0d99617b2646` from `f2c8f3148` passed the short AC-connected
+trial in session `session-000662c547b9feca-00`. All three attempts succeeded.
+The worker handled 45 serialized host events without AML _Q10, alarms or
+acknowledgements. Generation 3 was fresh. Event enables were restored,
+the worker retired with zero errors and the exit snapshot verified.
+The archived replay matched. The previous 187 files were unchanged.
+Offline exFAT checks passed for 293 files and 467 clusters. The used
+request was cleared and the service confirmed Ubuntu as default.
+
+SrvrOS and both Ubuntu readings agree on AC present, 8.338 V, 0 mA,
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design. SrvrOS
+reported 31.35 °C between Ubuntu readings of 31.1 and 31.4 °C.
+The gauge reported 97% relative charge. Remaining divided by learned
+full is 96.16%, while remaining divided by design is 71.78%, consistent
+with Ubuntu's 72%. Preserve both denominators for display decisions.
+
+This establishes a short AC-connected sample only. Natural alarm handling,
+discharge and AC reconnection still need hardware evidence before continuous
+Home monitoring. The next bounded test should cover AC, battery, then AC.
+
+### Attended AC transition objective
+
+Extend only the parked battery service to the three-phase charger test.
+Reuse the bounded transition consumer, with its own Air7,1 staging profile,
+installer allowlist, disposable VM and saved evidence checks. Keep files,
+mounted Home, charger control and additional AML permissions excluded.
+
+The `--air71-battery-transitions` laptop probe uses SrvrPorts
+`eab9bab3cf38e7aa7ca3bec617ccd27fb824b99f`. In the captured DSDT,
+_Q21 reads EACP, updates PWRS, notifies ADP1 and calls PNOT. Offline
+replay of initialization and the allowed queries with both lid and AC
+bits varied returned _PSR 0, 0, 1, 1 without denials, leaks or errors.
+The disposable Air7,1 VM showed all prompts in order, required replacement
+of an incoherent reading and handled a simulated alarm.
+
+Start on AC, keep USB attached and leave the lid open. At phase 2 unplug
+the charger only. At phase 3 reconnect it and leave it connected. Allow
+both boot menus to expire. Each phase needs three consecutive coherent
+samples within 120 seconds. Require negative current during discharge
+and nonnegative current on AC. Save the aggregate event and retirement
+receipts. A timeout is incomplete. Photograph any fault immediately.
+If stuck for three minutes in one phase, restore AC and restart into Ubuntu.
+
+### Transition receipt review
+
+The first Air7,1 transition receipt reached generation 12 with 11 cache
+publication attempts. Review the collector against the runtime's
+pre-publication alarm invalidation path. Keep the phase and retirement
+requirements unchanged and preserve the original collection locally.
+
+Release `d40a49c09d23c9db`, session `session-000662c57e3493f9-00`,
+passed on replay of the same three snapshot hashes. The collector now
+accepts one missing generation only with a recognized alarm, a matching
+invalidation boundary, no rejected publications and complete fresh progress
+for every other generation. Generation 8 was absent and invalid_through
+was 8. The aggregate counters cannot identify individual alarm senders.
+
+The accepted triplets were 1–3 (AC, 8.338 V, 0 A), 5–7 (battery,
+7.977 V, −1.401 A) and 10–12 (AC, 8.316 V, 0 A). The service handled
+181 events and acknowledged two alarms, with no unknown senders, denials
+or errors. Both foreign enables were restored. All 190 prior files were
+unchanged. Offline checks passed for 296 files and 471 clusters. The
+used ticket was cleared and the service verified Ubuntu as default.
+
+The gauge reported 97% throughout. Its remaining/full estimates changed
+from 3661/3807 to 3767/3921 mAh, matching Ubuntu before and after.
+This confirms discharge and AC detection. Positive charging current,
+capacity accuracy and continuous monitoring in Home remain unverified.
+
+### Continuous Home monitoring objective
+
+Bind the existing Home battery monitor and indicator to this unit's
+firmware gate for a timed three-minute Home/Text session with a held
+workspace. Review the uACPI owner, disposable Home model, staging,
+installer and return checks. Keep normal startup unchanged until the
+mounted runtime and desktop have demonstrated clean retirement.
+
+Use `--air71-battery-home-desktop` with the unit's laptop-probe volume.
+Home opens Text and starts the monitor without input. Keep the lid open
+and AC and the workspace USB attached throughout. Allow both menus to
+expire. The desktop stays open for 180 seconds. It captures the panel,
+retires clients, stops monitoring and releases the filesystem before
+returning. A mounted fault must halt without attempting a reset or
+unmount. Photograph a halt or a stall past five minutes, then restart
+into Ubuntu without removing the USB.
+
+The first VM run logged 104,744 bytes before the final snapshot footer.
+The ordinary 64 KiB tail lost the startup and hold receipts. Timed idle
+Home battery captures now request the existing non-rolling 256 KiB
+snapshot capacity. Historical complete 64 KiB receipts remain readable.
+Ordinary desktop logging, attended AC and work captures are unchanged.
+
+For collection, use `tools/trial collect build/trials/air71-home-power --save`.
+Require an exact matching session, boot, session-a, session-b and exit
+snapshots, a complete monitor receipt, and the 1366×768 screenshot.
+Inspect the battery label against the AC baseline. Preserve the saved
+Screenshots directory alongside the session logs for archive replay.
+Verify prior-file hashes, offline allocation, Ubuntu default and recovery.
+
+SrvrPorts `dd7d3d1d583c20abb33500399b9876f2fda1e06c` passed the disposable
+Air7,1 model. The repeated idle run reached generation 77 and 2,472 events.
+The screenshot displayed AC · 86% for the model. The final log retained
+the hold, monitor, client and logger lifecycle. Profile and query refusals
+retired cleanly. An uncertain acknowledgement halted without releasing the
+mounted volume. Native results remain pending.
+
+### Continuous Home capture passed on AC, December 16
+
+Release `35ca009417090890` from `8d0fb7376` recorded one session,
+`session-000662c5b462ee4d-00`. Text stayed open through 180.057 seconds
+of idle desktop monitoring. The battery service reached generation 68
+with 68 attempts, zero rejected readings, 1,019 host events and no alarms.
+All 69 active SCI deliveries were handled. The 1366×768 screenshot shows
+`AC · 97%` in the menu bar. Ubuntu reported AC, zero current and
+3,767 of 3,921 mAh learned full capacity before and after the trial.
+
+The client lifetime drained, the worker retired with zero errors and
+denials, and the logger stopped before the workspace hold was released.
+All four snapshots and the screenshot replayed against the archived
+hashes. The exit log retained 151,381 bytes. All 193 prior files were
+unchanged. Offline checks passed for 301 files and 510 clusters. The
+service verified Ubuntu as default, recovery intact and no request armed.
+
+This accepts the timed idle session on AC. Next verify the Home indicator
+during unplug, discharge and reconnect before enabling ordinary startup.
+
+### Home charger transition objective
+
+Extend the held desktop monitor to the guided AC, battery and AC
+capture. Verify three fresh readings and a separate screenshot per
+phase, enforce the existing current and label checks and preserve
+the mount through retirement. Scope includes the uACPI owner, log
+capacity, VM, staging, installer and trial collector. Ordinary startup,
+interactive workloads and charge control remain outside this trial.
+
+Use `--air71-battery-home-transitions` with the exact workspace UUID.
+Start on AC with the lid open and USB attached. Watch the notice above
+the Dock. At 2/3 disconnect only the charger. Wait for 3/3 to reconnect
+it, then leave it attached. No keyboard or pointer input is needed.
+Let GRUB select both boots. Photograph a halt or a stall lasting over
+three minutes within one phase, restore AC and restart into Ubuntu.
+
+Three fresh readings per phase must show AC with nonnegative current,
+battery with negative current and AC with nonnegative current again.
+Home saves one screenshot per phase. Review the labels against the
+logged charge and power state. Preserve the four snapshots and the
+Screenshots directory in the session archive. Require successful client,
+monitor, logger and mount retirement, unchanged prior files and clean
+offline allocation. A partial set of screenshots is incomplete.
+
+The guided test uses the existing 512 KiB non-rolling log to cover
+three possible two-minute phases. The complete VM run needed 67,310
+bytes before the last footer, already beyond the previous 64 KiB budget.
+Older complete guided logs remain readable. The monitor is limited to
+4,096 events and retains the eight-minute watchdog. Uncertain mounted
+failures must halt without releasing the workspace or resetting.
+
+SrvrPorts `af0051b9c532ff75d6ae2c0bdd733537d4e90d54` passed the guided
+Air7,1 disposable model. The screenshots showed AC · 86%, 86%, AC · 86%
+with current 0, −250 and +250 mA. Profile and query refusals retired
+cleanly. Uncertain acknowledgement halted with the mount held. The
+no-disconnect VM case was interrupted on its first run. A complete rerun
+timed out in phase two, saved one image and returned as incomplete.
+These are synthetic results. Native Home indicator changes remain pending.
+
+### Native Home charger transitions passed, December 16
+
+Release `9c81bae0ab01ff2f` from `dc36ea573` produced a single session,
+`session-000662c628244677-00`. Each 1366×768 screenshot matched its
+accepted phase and the indicator changed with the power source.
+
+| Phase | Generations | Menu bar | Voltage | Current |
+| --- | --- | --- | --- | --- |
+| Connected | 1–3 | AC · 97% | 8.336 V | 0 mA |
+| Discharging | 6–8 | 97% | 8.072 V | −1,004 mA |
+| Reconnected | 13–15 | AC · 97% | 8.313 V | 0 mA |
+
+All 15 readings passed. The service handled 227 events including two
+acknowledged alarms and two cache invalidations. All 20 active SCI
+deliveries were handled. Clients, monitor and logger retired cleanly
+before the workspace hold was released. Four snapshots and three images
+matched on archive replay. All 198 prior files were unchanged. Offline
+checks passed for 308 files and 614 clusters. The used request was
+cleared and the service verified Ubuntu as default and recovery intact.
+
+This accepts the guided indicator transitions. Reconnection at zero
+current leaves active charging untested. The displayed percentage stayed
+at 97% throughout. Ordinary Home startup remains unchanged.
+
+### Normal Home with battery and tear-free presentation
+
+Combine the qualified Air7,1 display provider with the unit's native
+battery adapter in ordinary v54 Home. Cover startup and monitor reopen
+on the same mount, retaining the fallback framebuffer and disabled
+charger control. Scope includes Home session and log ownership, uACPI,
+the Air7,1 build, EFI service allowlist and VM tests.
+
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --desktop-battery`.
+The unit service admits this v54 profile and v22 basic Home. The battery
+option persists across `desktop home` entries. Each entry brackets the
+battery lifetime with the normal display provider and saves the exit
+snapshot after display handback. No timed capture, charger control or
+extra network profile is selected.
+
+SrvrPorts 7f70a16 supplies the owned entry and a VM-only fixture for EFI.
+After building `air71-desktop build/air71-desktop/vm.elf`, run
+`tools/test_intel_gt_early_q35.py --air71-battery-model` under OVMF.
+Both VM epochs sampled six times with clean retirement and saved exits.
+Use `--release RELEASE` separately for the native adapter's refusal on
+Q35, including the missing-helper path. Hardware acceptance needs two
+logged display sessions with independent battery epochs on the same boot.
+
+#### Native combined startup, 2026-12-16
+
+Release `ac1e8b1330f36b8d` (33ca27380) produced one recorded Home
+session, `session-000662c6f4e0fa49-00`. The internal panel restored and
+the Air7,1 battery profile matched. The screenshot showed **AC · 97%**.
+Epoch 1 completed 25 samples with no rejections, drained 375 events and
+handled all 25 active SCI deliveries. Retirement reported no heap use,
+errors or denied accesses. The display presented 2,519 frames and logged
+2,520 acknowledgements including handback, no polling, fallback or fault,
+and a released display. The exit snapshot recorded a complete return.
+
+The generic collector matched the session but did not recognize the
+free-text receipt markers. The archived `single.py` checked those lines
+against the reconstructed stream, including the two rotating snapshots
+in timestamp order, and verified the EFI nonce. Archive replay matched.
+The 205 earlier workspace files were unchanged. Offline USB inspection
+found 313 files, 652 allocated clusters and no errors. The one-time
+request was consumed and cleared. Ubuntu remains the default.
+The operator confirmed the AC indicator looked correct and went straight
+to `reboot` after exiting Home, explaining the single recorded session.
+This first run did not exercise same-boot reopen.
+The two existing USB hub enumeration failures on ports 1 and 2 persist.
+
+#### Native same-boot reopen, 2026-12-16
+
+The operator reran installed release `ac1e8b1330f36b8d` and confirmed
+the desktop and AC indicator returned correctly after switching to the
+console. Sessions `session-000662c7102d9077-00` and
+`session-000662c7122edf17-00` form one continuous log with an explicit
+`desktop home` command between them. The archived `reopen/reopen.py`
+verified all eight overlapping snapshots, the staged options and EFI
+handoff. The installed release reused its nonce. Archive replay matched.
+
+The two battery epochs completed 10 and 7 samples with no rejections.
+Each acknowledged two alarms, drained its event queue and retired with
+no errors, denied operations or heap use. The panel presented 537 and
+392 frames. Both exits released the display without faults, polling or
+fallback. This verifies monitored Home startup and same-boot reopen on
+this Air7,1. All 210 previous workspace files were unchanged. Offline
+inspection found 321 files, 662 allocated clusters and no errors.
+Ubuntu is the default and no one-shot request remains.
+
+### CPU package power baseline
+
+Starting from merged main `2fa55e9ba`, measure the i5-5250U under the
+existing v35 console workload. Scope covers this unit's installer,
+`tools/trial` and the CPU log parser and fixtures. Use the existing
+read-only power, temperature and SMC services with the workspace USB
+and AC attached. No changes to idle entry, CPU limits, fan settings,
+charging or sleep. The next checkpoint is a verified 30-second idle,
+30-second single-worker load and 30-second recovery capture, or a
+saved refusal identifying the missing prerequisite. Require package
+energy, active CPU0 frequency and all seven supported Broadwell idle
+counters in each phase. These measure CPU behavior, not battery life.
+
+#### First CPU capture with a charger change
+
+Release `c0567a16c37f6f58` from `d076d911c` produced one session,
+`session-000662c759508615-00`. The operator started on AC, unplugged
+during the run and saw an automatic reboot before reconnecting. The
+diagnostic uses elapsed time and does not wait for AC changes. The exit
+log records 90.008 seconds across all three phases and a successful
+worker return. No thermal or fan stop was reported. The v35 capture
+does not timestamp charger changes, so treat this as mixed supply.
+
+| Phase | Package mean | Active CPU0 | Observed package temperature |
+| --- | ---: | ---: | ---: |
+| Idle | 3.569 W | 1469 MHz | 58–63 °C |
+| Load | 4.974 W | 1499 MHz | 58–61 °C |
+| Recovery | 3.565 W | 1470 MHz | 57–60 °C |
+
+Each 30-second phase had about 24 seconds of power coverage.
+All seven supported idle counters stayed unchanged across 15 retained
+readings. The measurements establish working telemetry. Repeat on
+continuous AC before drawing workload comparisons or changing idle
+policy. Archive replay matched. All 218 prior files were unchanged.
+Offline USB checks found 325 files, 667 clusters and no errors.
+The consumed selection was cleared and Ubuntu remained the default.
+
+#### Repeat of the CPU baseline
+
+The same installed release `c0567a16c37f6f58` completed all phases in
+90.012 seconds in session `session-000662c7738a7297-00`. Ubuntu showed
+AC online before and after the reboot. The v35 logs do not track the
+charger continuously. The operator confirmed uninterrupted AC power.
+
+| Phase | Package mean | Coverage | Active CPU0 | Package temperature |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 6.256 W | 21 s | 1420 MHz | 68 °C |
+| Load | 7.483 W | 27 s | 1500 MHz | 68–72 °C |
+| Recovery | 6.375 W | 26 s | 1428 MHz | 70–72 °C |
+
+The load added 1.227 W over idle. Recovery averaged 0.119 W above idle.
+The earlier mixed-supply capture started cooler with a faster fan.
+These two runs do not isolate the effect of AC power. All seven idle
+counters stayed unchanged across 16 retained readings. CPU0 recorded
+2,064 matched HLT entries and returns in the idle window. That count
+does not establish sleep duration. The other logical CPUs' states remain
+unknown. Investigate wake sources and CPU activity before changing
+idle policy. Archive replay matched. All 222 existing files were intact.
+Offline USB inspection found 329 files and 672 clusters with no errors.
+The request was consumed and cleared. Ubuntu remains the default.
+
+### Wake-source and processor inventory objective
+
+Continue PR #640 from `69b3ec397` with the same workspace, v35 workload
+and power policy. Fetched main `5900c25cf` adds unrelated ext3 work.
+Keep the tested baseline and its pins for this comparison. Ubuntu lists
+four online logical CPUs on two cores. The saved APIC table has enabled
+local APIC IDs 0, 2, 1, 3 and four disabled placeholders. The ordinary
+kernel requests no Limine AP startup. Instrument the scheduler HLT return
+site, x86 interrupt entry and retained CPU power checkpoints only in
+the dedicated ELF. Check timer vs other vectors, firmware inventory and
+the limits of CPU0-only observations in the trial collector. No AP launch,
+MSR writes, idle hints or interrupt routing changes.
+
+Build `build/air71-cpu-wake/srvros.elf` and `build/initramfs.tar`.
+Stage with `tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --cpu-load-capture --air71-cpu-wake`.
+The command line stays v35. Only the separate kernel records the legacy
+IRQ slots and vector 255 at the exact HLT return address. Include
+`cpu-wake:` and `cpu-inventory:` in the recorded expected receipts so
+the collector requires wake evidence for each phase. A shared vector
+does not identify an individual device. Do not infer the state of
+unmanaged CPUs from enabled MADT entries. Keep AC connected throughout.
+
+#### Native wake attribution
+
+Release `3b75719021bcb0fd` (c78ebba88), session
+`session-000662c7a96c8a2e-00`, completed all three 30-second phases.
+The local APIC timer used vector 32 at a calibrated target of 100 Hz.
+The firmware inventory matched enabled APIC IDs 0 through 3 and four
+disabled placeholders. Only CPU0 was managed. No MP startup was requested
+and the live states of the other logical processors remain unknown.
+
+| Phase | Covered time | Timer wakes | Other recorded wakes | Package mean | Prior AC mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 24 s | 2361 | 0 | 6.413 W | 6.256 W |
+| Load | 24 s | 0 | 0 | 7.609 W | 7.483 W |
+| Recovery | 24 s | 2361 | 0 | 6.453 W | 6.375 W |
+
+The idle and recovery windows each averaged 98.4 timer wakes per second.
+Zero load wakes refers to HLT resumes only. All 5,826 wakes counted
+through the last checkpoint were timer interrupts. The final scheduler
+summary had 5,893 entries and returns, leaving 67 later entries outside
+the vector trace. The seven deeper idle counters did not advance across
+15 readings. Timer attribution alone cannot establish the reason for
+zero residency. A useful next check is which deadlines require the
+periodic tick and which interrupts actually make work runnable.
+
+Archive replay matched. The 226 prior files were unchanged. Offline
+checks found 333 files, 677 clusters and no allocation errors. The used
+request was cleared and Ubuntu remained the default.
+
+### Timer deadline investigation
+
+Continue the isolated PR #640 diagnostic at `c1f864186` after inspecting
+main `de38b2f4e` (unrelated ext3 work). The v35 worker itself calls
+`srv_sleep_ticks(1)` between sensor checks outside load. Observe the
+existing HLT timer path, timeout scan, sleep predicate and network tick
+in the separate kernel. Compare actual deadline pressure with a model
+that excludes only one-tick sleep calls. Keep the 100 Hz timer, time
+accounting, preemption, workload and original USB image contents intact.
+The checkpoint is an attributed per-phase measurement before considering
+any one-shot timer or workload experiment.
+
+Build and stage as for wake attribution. Add `cpu-tick:` to the expected
+receipts as well as `cpu-wake:`. Every IRQ0 return from idle must fall
+into exactly one of four buckets at each retained checkpoint.
+
+- Veto covers ready threads, active I/O or network processing. The reason
+  counts overlap. A ready thread may still be excluded by an I/O gate.
+- Other due includes simultaneous waits and overdue one-tick sleeps.
+- Sleep only means only on-time one-tick sleep calls expired.
+- Clear means no observed deadline or veto required immediate service.
+
+The long subsets of clear and sleep only indicate no other known wait
+deadline within the next three ticks. A five-tick interval from the
+preceding tick is a comparison horizon, not a scheduling guarantee.
+Account for the 24-bit reference clock extension, latency sampling,
+preemption quantum, driver polling and interrupt races before suppressing
+any ticks. No timer programming changes are part of this trial.
+
+#### Native deadline attribution
+
+Release `ec3991355e0de450` (16dec4a10) completed all three phases in
+session `session-000662c7feb7fd53-00`. The last retained checkpoint
+classified all 5,878 IRQ0 HLT returns as other due. No clear, sleep-only
+or veto cases appeared. This includes simultaneous or overdue waits.
+These buckets do not identify individual owners.
+
+| Phase | Coverage | Timer HLT returns | Other due | Package mean |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 24 s | 2,385 | 2,385 | 5.980 W |
+| Load | 24 s | 0 | 0 | 7.173 W |
+| Recovery | 24 s | 2,384 | 2,384 | 6.076 W |
+
+All seven deeper idle counters again showed zero residency in the
+covered intervals. No ticks were suppressed. The worker snapshots
+bracketing idle (2.017–32.009 s) show xhci-hid timeouts rising from
+65 to 3,065 and usb-hotplug from 0 to 596. During recovery (62.018–92.018 s)
+xhci-hid rose from 4,568 to 7,565. The xHCI polling worker requests a
+one-tick deadline and also drains transfer completions. Hotplug requests
+five ticks. These counts strongly implicate input polling but do not
+prove that every wake serviced USB or that a poll was empty. Next measure
+deadline ownership, empty passes, events, transfers and key repeat before
+considering longer waits. Retain input and storage completion coverage.
+
+Archive replay matched. The 230 prior files were unchanged. Offline
+inspection reported 337 files and 682 clusters with no errors. The used
+request was cleared and Ubuntu remains the default.
+
+#### USB polling attribution objective
+
+On the same v35 wake image path, measure the xHCI worker deadline at
+CPU0 timer returns and count worker passes with no events or observed
+maintenance. Compare HID, trackpad, storage, hub and key repeat work
+over idle, load and recovery. Limit scheduler and xHCI instrumentation
+to the Air7,1 wake build. Preserve all timer, USB, power and input
+policies and the matched userspace. Require a new cpu-usb receipt for
+this trial only. No changes to the shared USB Wi-Fi paths or other units.
+
+Use the previous wake build and staging commands. Add `cpu-usb:` to
+the existing wake and tick receipts. The v1 row follows each retained
+power sample index. Counters are cumulative, with phase deltas computed
+between the same in-phase samples as the timer diagnostic.
+
+- Due counts IRQ0 idle returns with the xHCI worker deadline expired.
+  Alone excludes any other due wait and all vetoes. With sleep permits
+  only simultaneous on-time one-tick sleep calls and no veto.
+- Passes count completed worker turns independently of IRQ0. Quiet
+  excludes ring events, new HID or pad submissions, hub status requests,
+  armed repeats, observed disconnects and guarded service activity
+  (network, synchronous users, storage owner, pending command or stop).
+- HID, pad, tracked storage and hub are matched transfer paths, including
+  failures. Repeat due counts advances of the repeat deadline. None of
+  these guarantees visible input. Other consumers can also drain events.
+
+Keep AC connected and leave input untouched for all three 30-second
+phases. Compare quiet turns and isolated deadlines as separate bounds.
+Neither proves a particular timer interrupt was dispensable. A device
+can need prompt service even after many quiet turns.
+
+Host coverage uses `test-xhci` plus the same host compile and link
+command with `tools/test_air71_usb_poll.c` as the translation unit in
+place of `tools/test_xhci.c`, a separate output binary and no arguments.
+The diagnostic fixture includes the original MMIO model. Run the
+scheduler fixture with `-DSRVROS_AIR71_CPU_WAKE` and the CPU load
+parser tests as for the previous trial.
+
+#### Native USB polling attribution
+
+Release `a681ac7abcace667` (f67ee3f52) completed three 30-second phases
+in `session-000662c848a0e77e-00`. Each row covers about 24 seconds
+between the first and last retained samples in that phase.
+
+| Phase | Passes | Hub requests | Hub transfers | Tracked storage | USB due at IRQ0 HLT return | With sleep only | Package mean |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 2400 | 2390 | 2386 | 2 | 2383 | 2262 | 5.969 W |
+| Load | 1200 | 1162 | 1037 | 38 | 0 | 0 | 7.207 W |
+| Recovery | 2400 | 2388 | 2384 | 2 | 2384 | 2261 | 6.088 W |
+
+No quiet passes, HID or pad transfers, input submissions or armed
+repeats appeared in these intervals. All seven deep residency counters
+remained zero. Every observed IRQ0 idle return had a USB deadline due.
+None had USB alone. In 4523 of 4767 cases only on-time one-tick sleeps
+coincided with USB. Load kept CPU0 out of HLT while polling continued.
+
+The driver rotates through ports and queues a status request on each
+eligible worker turn. The receipts measure activity, not actual port
+changes. Next distinguish unchanged replies from hotplug, errors and
+pending requests. Test a bounded hub cadence independently of HID and
+storage service. Reducing hub traffic alone leaves both the one-tick
+worker deadline and the workload's short sleeps in place.
+
+Both archives replayed identically. All 234 prior files were unchanged.
+Offline checks passed for 341 files and 687 clusters. The used request
+was cleared and the service verified recovery and Ubuntu as default.
+
+#### Internal hub cadence objective
+
+Continue #640 on the pinned Air7,1 branch. Main 6fd6a369d adds unrelated
+ext3 work. Limit this experiment to the wake diagnostic, xHCI status
+requests and CPU receipts. Linux reports 0a5c:4500 on root port 3 with
+three ports. The prior native boot confirms the topology. Input is on
+root port 5 and the workspace is directly connected on USB 3. Compare
+the original idle and load cadence with a five-tick recovery interval.
+Retain worker timing, timeouts, hotplug and completion handling. Keep
+other machines, production builds and Wi-Fi support unchanged.
+
+Use the same v35 staging command and add `cpu-hub:` to the USB trial
+receipts. During the first 60 seconds of capture, observe the original
+cadence. After observing all three ports, space new asynchronous worker
+requests by at least five 100 Hz ticks until capture ends or 95 seconds
+elapse. This normally scans three ports in about 150 ms. The first
+reply per port seeds its history. Compare subsequent full 32-bit
+status words against the last reply for that port. Count connection
+bit transitions separately. Count replies carrying change flags even
+when those flags stay set. A changed word, error or timeout disables
+the slowdown for the rest of capture. Pending insertion bypasses it.
+
+Each retained row includes cumulative requests, requests under the
+slower policy, deferred opportunities, valid replies, changed words,
+connection transitions, flagged replies, failed completions and timeouts.
+The port mask and three latest words follow. Replies include other
+event consumers, unlike worker-only USB receipts. Accept a comparison
+only with stable status and a measured lower recovery request rate.
+Idle and post-load recovery differ thermally. This comparison cannot
+establish energy savings or justify skipping the worker deadline.
+
+Leave the charger and workspace attached, lid open, with no input or
+device changes during the 90-second unattended diagnostic. Use the
+existing USB host fixture and the ordinary xHCI integration lifecycle
+check for removal, transfer errors and timeout containment.
+
+#### Native internal hub comparison
+
+Release `8625360ae99ecddb` (548f8be60) completed the three 30-second
+phases in `session-000662c89702443a-00`. The retained intervals each
+cover about 24 seconds. All three ports ended at 0x0103. Across 5,026
+retained replies there were no observed status changes, connection
+transitions, change flags, failed completions or timeouts. The final
+checkpoint had one more request than reply, consistent with an
+asynchronous transaction still in flight.
+
+| Phase | Requests | Requests/s | Quiet turns / passes | IRQ0 idle returns | Package mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 2390 | 99.6 | 0 / 2400 | 2383 | 5.984 W |
+| Load | 1162 | 48.4 | 0 / 1200 | 0 | 7.213 W |
+| Recovery | 480 | 20.0 | 1431 / 2400 | 2382 | 6.097 W |
+
+All 480 recovery requests used the slower policy. The driver deferred
+1,908 opportunities. Compared with the prior recovery window (2,388
+requests, 2,384 idle timer returns and 6.088 W), hub traffic fell about
+80% while timer returns barely moved. No deep residency or power saving
+was demonstrated. No physical hotplug or input latency test was performed.
+
+USB was due on every recovery timer return, never alone. On 2,270 returns
+only short sleeps coincided with it. Next isolate the workload's one-tick
+sleep and model longer worker deadlines with explicit bounds for input,
+repeat and pending transfers before suppressing ticks.
+
+Both archives replayed identically. All 238 prior files were unchanged.
+Offline checks passed for 345 files and 692 clusters. The service cleared
+the used request and verified recovery and Ubuntu as default.
+
+#### Isolating idle waits
+
+Continue #640 on the pinned Air7,1 branch. Main cf5e97b5e adds unrelated
+ext3 metadata work. Compare original idle with longer recovery waits
+in the diagnostic kernel and an explicit threadstress capture mode.
+Measure requested sleeps, scheduler deadlines, USB intervals and the
+existing hub counters. Keep the periodic timer, normal applications,
+ordinary CPU workload, firmware and service permissions unchanged.
+
+Build the wake ELF and matched threadstress in both initramfs and
+its embedded exFAT volume. The wake kernel passes `--air71-idle-waits`
+to threadstress. Ordinary `--cpu-load-capture` retains its original
+one-tick sleeps. Use the existing v35 wake staging and collection flow
+with `cpu-sleeps:` and `cpu-waits:` added to the hub run's receipts.
+
+The diagnostic sleeps one tick during idle and five during recovery.
+Load work, clock and sensor checks and the three 30-second phases stay
+in place. The sleep receipt counts completed calls by phase. At each
+power checkpoint the wait row counts system-wide one-tick sleep blocks,
+those due on IRQ0 idle returns, two-tick USB waits requested, and their
+on-time, late and early returns. A snapshot can straddle one worker wait.
+
+After a quiet pass under the reduced internal hub cadence, the worker
+can request two ticks if the next hub check allows it. Pending control
+or bulk transfers, contacts, key repeat, network or synchronous work
+keep the short interval. Storage callers retain their independent
+one-tick recheck. Newly arriving input could wait one extra tick plus
+scheduling latency. Do not infer desktop latency from an unattended run.
+
+Use the same AC-only, no-input procedure as the hub trial. Compare
+recovery against that trial as well as the current idle window. Report
+worker passes, quiet turns, timer deadlines and power separately.
+The two recovery changes can interact. No periodic interrupts are
+suppressed. Clear classifications are candidates for further analysis.
+
+#### Native idle wait comparison
+
+Release `9a1e40decc0f2fb3` (5a67ae92a) completed all three 30-second
+phases in `session-000662cafa22bf71-00`. The workload completed 3,000
+one-tick sleeps in idle and 601 five-tick sleeps in recovery. The rows
+below cover about 24 seconds per phase. Sleep blocks are system-wide.
+
+| Phase | One-tick blocks | USB passes | IRQ0 idle returns | Clear | Package mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 2413 | 2400 | 2383 | 0 | 3.554 W |
+| Load | 0 | 1200 | 0 | 0 | 4.854 W |
+| Recovery | 0 | 1921 | 2383 | 278 | 3.557 W |
+
+All 478 extended worker waits in recovery returned on the requested
+tick. No hub change, timeout or transfer error appeared in the hub
+receipts. The prior hub-only recovery had 2,400 passes, 2,382 returns
+and zero clear. USB was still due on 1,907 returns, alone on 1,519.
+Of 2,383 returns, 278 (11.7%) had no observed due deadline or veto.
+None met the long-gap threshold. The timer remained periodic and all
+seven deep residency counters stayed zero. This unattended run did
+not measure physical input latency.
+
+Power was lower than the previous run even during baseline idle
+(3.554 versus 5.984 W). The last logged recovery package temperature
+was 52 versus 63 degrees C. No causal power saving can be assigned to
+the changed waits. Next measure the exact distance to the next deadline
+and cross-check predicted wake times against actual interrupts before
+changing timer programming.
+
+Both archives replayed identically and all 242 prior files were
+unchanged. Offline checks passed for 349 files and 697 clusters.
+The service cleared the used request and verified Ubuntu and recovery.
+
+#### Idle deadline forecast objective
+
+Continue #640 on the same Air7,1 CPU wake branch and matched userspace.
+Main b7d1f9cfd adds unrelated ext4 work. Use the existing scheduler scan
+and PIT reference sample to measure the nearest future deadline at
+clear idle returns. Validate predictions against actual timer returns,
+wait expiry and elapsed reference time. Limit changes to the diagnostic
+ELF, receipts, collector and tests. No interrupt suppression, timer
+programming, USB policy or application changes.
+
+Use the previous v35 idle wait procedure and add `cpu-forecast:` to the
+required receipts. Leave the charger and workspace connected and avoid
+input for all three 30-second phases. The wake kernel now also builds
+the PIT translation unit to reuse the existing latency timestamp.
+
+For every clear IRQ0 idle return, measure from that tick to the earliest
+future blocked deadline. Distances are in scheduler ticks, one less
+than the interval from the preceding tick. A gap of one means that the
+next tick is needed. Count gaps 1 through 5 individually, larger gaps
+together, missing deadlines separately and retain the exact maximum.
+Keep one prediction across intermediate clear ticks. Resolve it when
+the same thread identity reaches the scheduler timeout path on the
+target tick. Count other interrupts or non-idle returns, service vetoes,
+changed waits and late ticks separately. A checkpoint may straddle a
+prediction. No thread pointers are retained.
+
+The v1 row contains the seven gap counts and peak, issued, matched,
+interrupted, busy, changed, late, timed matches, total absolute error
+in microseconds, peak early and late error and errors over 1 ms.
+The last threshold describes the error distribution. It is not an
+acceptance limit. Peaks are cumulative. Compare elapsed PM reference
+time with 10,000 us per tick only for matches. Reconcile gap counts
+against the previous clear and long-clear classifications. A timed
+comparison needs at least one timed match. Even exact matches with
+periodic interrupts cannot establish safe suppression or wake latency
+under one-shot hardware.
+
+#### Native forecast validation
+
+Release `6154c8485b8f9ac8` (c92594af6) completed the three 30-second
+phases in `session-000662cb3899f450-00`. All 363 retained forecasts
+matched the expected thread expiry on the next tick. None were
+interrupted, busy, changed, late or pending. Reference intervals were
+9,999 or 10,000 us, with 95 us total absolute error (0.26 us mean).
+The peak was 1 us early. This measures periodic IRQ-to-IRQ spacing.
+
+The first recovery checkpoint already included 97 forecasts. Between
+the first and last recovery checkpoints (24 seconds), 266 of 2,362
+IRQ0 idle returns were clear (11.3%, previously 278 of 2,383). All
+266 matched. All 477 extended worker waits returned on time. The hub
+reported no changes, errors or timeouts. Idle, load and recovery package
+means were 6.035, 7.347 and 6.194 W. All seven deeper residency counters
+remained zero. No ticks were suppressed.
+
+A clear tick was already delivered when the prediction began. The next
+test should predict before HLT whether a two-tick interval is possible,
+then check the intermediate tick and actual expiry under periodic IRQ0.
+This run alone does not validate skipping the intermediate interrupt.
+
+Both archives replayed identically. All 246 prior files were unchanged.
+Offline inspection passed for 353 files and 702 clusters. The service
+cleared the used request and verified recovery and Ubuntu as default.
+
+#### Pre-idle two-tick objective
+
+Continue #640 with the same Air7,1 diagnostic workload and USB policy.
+Main b43929236 adds unrelated ext4 work. Predict two-tick deadlines
+before HLT in the diagnostic scheduler. Compare against the intervening
+interrupt, scheduler activity and actual expiry. Measure tick spacing
+and remaining time at idle entry separately. Keep IRQ0 periodic, preserve
+the STI shadow and make no changes to production idle or timer setup.
+
+Use the same v35 wake staging, matched idle-waits userspace and AC-only
+90-second procedure. Add `cpu-preidle:` to the forecast receipts. The
+unchanged 100 Hz interrupt lets us check each intermediate tick.
+
+After readiness checks and before the original STI/HLT sequence, the
+diagnostic scans for a nearest blocked deadline exactly two ticks away.
+It rejects ready peers and active I/O, saves the waiter's lifetime ID
+and reads the reference clock once per new candidate. The first IRQ0
+must be a clear HLT return with that waiter still nearest. The scheduler
+must re-enter idle without switching threads and independently confirm
+the same deadline and identity. The second IRQ0 must return from HLT
+and expire that wait. A competing interrupt, context switch, service
+veto, change or unexpected tick ends the prediction.
+
+The v1 counts are issued, clear intermediate ticks, confirmed re-entries,
+matches, interrupt cancellations, switches, vetoes, changes, unexpected
+ticks, timed matches, sum and peak absolute two-tick timing error,
+sum, minimum and maximum remaining time and counts below 20 and 19 ms.
+All times are in microseconds. Extrema cover the whole retained capture.
+A snapshot can straddle one prediction. Compare the two-tick reference
+span with 20,000 us separately from the shorter entry-to-expiry budget.
+A timed comparison records evidence, not permission to sleep for a
+fixed 20 ms from entry. No interrupt is skipped and the measured budget
+includes intermediate interrupt handling and a second idle entry.
+
+#### Native pre-idle validation
+
+Release `bfb90f9c4afa7005` (8717a3132) completed all three phases in
+`session-000662cb6bdc921c-00`. All 354 retained two-tick predictions
+had a clear intermediate return, re-entered idle and matched the same
+worker's expiry. None were cancelled or pending. The independent
+post-interrupt forecast also matched 354 times. Absolute two-tick
+spacing error totaled 136 us with a 1 us maximum.
+
+From the entry sample to the target IRQ, the measured interval averaged
+19,943.55 us (range 19,639–19,974 us). A fixed 20 ms delay beginning
+at that sample would have overshot all 354 observed targets by 26–361 us.
+Keep the original absolute tick deadline. Next validate the remaining
+interval including timer programming overhead and a guard for short
+budgets before considering suppression. These observations include
+the intermediate IRQ and a second HLT, with no actual tick skipped.
+
+Within the 24-second recovery window, 256 of 2,362 IRQ0 idle returns
+were clear (10.8%). The worker requested 477 longer waits, with 476
+on-time returns, none early or late and one outstanding at the last
+checkpoint. All 4,984 retained hub replies were stable and error free.
+Package means were 6.054, 7.375 and 6.215 W for idle, load and recovery.
+All seven deeper residency counters remained zero.
+
+Both archives replayed identically and all 250 prior files were
+unchanged. Offline checks passed for 357 files and 707 clusters.
+The service cleared the used ticket and verified recovery and Ubuntu
+as default.
+
+#### Deadline programming objective
+
+Continue #640 with the same v35 Air7,1 wake diagnostic. Main f705df140
+adds unrelated ext4 journal work. Exercise calibrated local APIC initial
+counts only inside the existing masked startup calibration window. Check
+absolute deadlines, programming cost and refusal paths, then verify
+ordinary periodic service. During pre-idle validation project counts
+without touching the running timer. No suppression or production policy
+changes. Retain the previous workload, USB guards and reference clock.
+
+Use the preceding AC-only v35 wake procedure with `cpu-program:` and
+`cpu-plan:` added to expected receipts. The diagnostic includes its
+own lapic.c. During existing vector 32 calibration, after measuring
+counts per 10 ms and before starting periodic IRQs, it checks masked
+one-shot mode and divide-by-16. Two ineligible requests (expired and
+499 us left) must refuse. Eight 20 ms absolute targets have setup delays
+of 25 to 3,200 us. Compute the remaining count with a 200 us lead and
+round down. Cost brackets conversion, initial-count write, initial and
+current readback with the PM reference. Poll for zero without halting.
+The deadline and independent spin cap bound the loop. Abort on mismatch,
+cost above 50 us or observed lead outside 50–250 us. Always proceed to
+standard periodic initialization. Verify mode, count, divisor, progress
+and later live timer readiness. These are trial bounds only.
+
+The programming receipt gives calibrated period counts, refusal, write
+and expiry totals, summed and maximum cost, min/max lead (all times in
+us), fault, periodic setup and final readiness. Faults 1–9 denote
+configuration, refusal test, delay/configuration, invalid budget,
+count readback, reference regression, cost, deadline/timeout and lead.
+Run tools/test_air71_timer.c with the LAPIC snapshot include paths,
+function/data sections and linker garbage collection. Exercise clock,
+register, timing and fallback failures before the exact EFI rehearsal.
+
+At each live two-tick prediction, compute a count against the original
+absolute target. Charge 50 us and round the projected duration up.
+Compare that estimate with observed expiry only for timed matches.
+The plan rows retain admitted, fallback, checked, unsafe and min/max
+positive margins in us. Failed startup checks disable projections.
+The live timer keeps running at 100 Hz. Masked countdown costs exclude
+interrupt delivery, changing timer mode and subsequent periodic rearm.
+No evidence from this test alone qualifies live tick suppression.
+
+#### Native deadline programming validation
+
+Release `c6277ca612c2b761` (191af207a) completed the three 30-second
+phases in `session-000662cbb885deb5-00`. CPU0 calibrated at 62,499
+counts per 10 ms. Both expired and short-budget requests refused before
+writing. All eight masked countdowns expired 199–200 us ahead of their
+absolute targets. Programming and readback totaled 5 us with a 1 us
+peak at microsecond resolution. Periodic setup and final readiness
+passed. The exact EFI rehearsal had instead recorded a 196 us first
+attempt, cost fault 7 and successful periodic fallback.
+
+All 571 retained pre-idle candidates passed both HLT checks and matched
+the expected expiry. Entry-to-expiry budgets ranged from 19,750 to
+19,973 us. After charging 50 us for programming, all 571 projections
+had 149–150 us left before the observed target. No fallback or unsafe
+projection occurred. IRQ0 remained periodic. Interrupt delivery latency,
+mode switching and rearm overhead remain unmeasured. Next test a
+bounded delivered one-shot with periodic restoration and an independent
+timeout before considering skipped ticks.
+
+The 24-second recovery window had 470 clear returns out of 2,362
+(19.9%, previously 10.8%). All 476 extended USB waits returned on time.
+The hub recorded 5,028 stable replies without errors. Package means
+were 3.559, 4.899 and 3.560 W. The lower baseline and unchanged zero
+deep residency preclude attributing a power saving to the projections.
+
+Both archives replayed identically and all 254 prior files were
+unchanged. Offline inspection passed for 361 files and 712 clusters.
+The service cleared the used request and verified Ubuntu and recovery.
+
+#### One-shot interrupt delivery objective
+
+Continue #640 from ad1e79988 on the same v35 Air7,1 CPU wake kernel.
+Main f705df140 remains the integration baseline. Replace one upcoming
+periodic interrupt during startup after the five-tick check. Require
+calibration, masked programming qualification and a quiet vector 32.
+Validate delivery, restore periodic operation and check subsequent
+interrupts before I/O service admission. Use independent reference and
+iteration limits, retain the workload and avoid tick suppression.
+
+The Air7,1 CPU wake capture alone tries one unmasked countdown with
+5–10 ms left in the current tick. It subtracts 200 µs and verifies the
+count, vector and pending state before enabling interrupts. The handler
+checks vector 32 in service, a zero countdown and the next tick number,
+then restores the calibrated periodic timer before EOI. Both programming
+and restoration have a 50 µs limit. Delivery must precede the original
+expiry by 50–250 µs. All three subsequent intervals must be 9–11 ms.
+
+The bootstrap thread polls with interrupts enabled for at most 12 ms
+for delivery and 45 ms for periodic progress, each capped at one million
+iterations. Missing delivery triggers periodic restoration. Failure to
+verify progress triggers another restore attempt and unattended reset.
+A refused or failed probe cannot pass collection even if capture proceeds.
+
+The required cpu-delivery v1 fields are count, remaining budget, arm cost,
+delivery flag, elapsed time, restoration cost, periodic readback, subsequent
+tick count, first and last periodic intervals, and fault. Times are µs.
+Faults 1–9 denote qualification, remaining budget, programming, timeout,
+interrupt identity, arrival time, restoration, periodic interval and lost
+progress respectively. The fake-register test in tools/test_air71_delivery.c
+covers these paths including loss of the reference clock.
+
+Keep AC and the workspace USB connected and the lid open for the same
+unattended 30 s idle, 30 s load and 30 s recovery capture. No tick is
+skipped. This test cannot establish a tickless power saving.
+
+#### One-shot interrupt delivery result
+
+Release ac3b0a24cd77fbc9 (0e30c5d0a), session-000662cc10faa99e-00,
+passed the single startup substitution and all three 30-second phases.
+All eight masked probes expired. Programming the live count of 61,123
+took 1 µs. Vector 32 arrived after 9,781 of the remaining 9,980 µs,
+199 µs ahead of the original expiry. Periodic restoration took 1 µs.
+All three subsequent intervals passed, with first and last intervals
+of 10,001 and 10,000 µs. The periodic timer was still running at capture.
+
+All 382 recovery predictions matched, with 149–152 µs of projected
+margin. The window counted 478 extended USB waits started and 477
+on-time returns, with no early or late returns recorded. Package means
+were 3.557, 4.867 and 3.559 W. The startup poll did not exercise HLT
+on a one-shot timer or suppress any ticks.
+
+Both archives replayed identically. All 258 prior files were unchanged.
+Offline inspection passed for 365 files and 717 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
+
+#### Guarded one-shot HLT objective
+
+Continue #640 from 983d9151b with unchanged pins. Inspected main
+3ecd8488b and active device scopes. Limit changes to the Air7,1 CPU
+wake image, its x86 interrupt observations, host fixtures and collector.
+Qualify an independent RTC update interrupt on IRQ8 before replacing
+the startup spin with one HLT. Require the saved kernel return address
+at the instruction after HLT, restore the RTC and masked route, and
+preserve periodic recovery and the 90-second workload. No tick skipping.
+
+The diagnostic checks for a valid RTC, no competing IRQ enable or SET
+bits, a masked PIC line, an unused masked GSI 8 and quiet vector 40.
+With the periodic LAPIC still running, it temporarily enables only RTC
+update-ended interrupts. Require two IRQ8 deliveries with IRQF and UF
+set, 990–1010 ms apart, within 2.2 s or 30 million polls. Enter the
+test within 15 ms of the second edge after observing a fresh timer tick.
+No clock, rate or alarm values are programmed.
+
+The test executes STI, HLT, CLI once. The first saved kernel interrupt
+frame must name vector 32 and the CLI address. Require the prior delivery
+checks and return within 500 µs of the handler timestamp. A missing local
+interrupt should wake on the next RTC update (about one second). Any
+other wake fails the test and an outstanding countdown is replaced with
+periodic mode. If both interrupts fail, HLT has no software timeout.
+Restore register B, acknowledge RTC status, mask and restore the route,
+and remove the handler. Unverified cleanup or loss of periodic progress
+requires a reset. The temporary source is gone before the workload.
+
+The cpu-halt v1 fields are RTC edges, edge interval and age in µs, entry,
+first vector, exact resume flag, elapsed µs through return, invalid IRQ,
+cleanup and fault. Faults 1–6 indicate masked calibration, guard setup,
+qualification, wrong wake or return timing, cleanup and skipped entry.
+The collector also requires cpu-delivery and cpu-program to pass.
+The usual unattended AC and USB procedure applies. If startup stays
+stuck for a minute, photograph the screen and restart into Ubuntu.
+
+#### Guarded one-shot HLT result
+
+Release 23e2b689ecb9dfd1 (7192d9b8a), session-000662cc3d5d7a49-00,
+passed one guarded startup HLT. The two RTC updates were 1,000,095 µs
+apart and the second was 8,093 µs old at qualification. Vector 32 woke
+the kernel at the exact post-HLT address. The handler timestamp was
+9,786 µs into a 9,983 µs budget and execution returned at 9,820 µs.
+Programming took 1 µs and periodic restoration took 2 µs. All three
+follow-up ticks and RTC cleanup passed. The RTC fallback did not fire
+during HLT. Its missing-timer path remains simulated only.
+
+All three 30-second phases completed. The full projection checked 344
+deadlines with 149–151 µs margin. The recovery comparison matched 316
+of 316 predictions. Of 519 extended waits started in that window, 518
+returns were recorded on time and none early or late. Package means
+were 6.657, 7.798 and 6.599 W over 20, 28 and 28 seconds. The first idle
+sample was already 78 °C versus 54 °C on the previous run. Both the
+starting temperature and sample windows differed. No power saving or
+causal attribution follows from this single substitution.
+
+Both archives replayed identically. All 262 prior files were unchanged.
+Offline inspection passed for 369 files and 722 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
+
+#### Single skipped tick objective
+
+Continue #640 from b0fd82cbd on main baseline 3ecd8488b with the same
+pins. PR #652 also touches scheduler.c and tools/test_io_scheduler.c.
+Keep the Air7,1 scheduler changes in an isolated diagnostic include and
+a separate fixture. Qualify one bootstrap quantum with an explicit
+two-tick xHCI wait, RTC backup and no intervening deadline. Replace the
+pair with one interrupt. Verify elapsed time, logical ticks, quantum,
+actual USB wake and periodic restoration. Limit this to v35 CPU wake.
+
+The second valid RTC update requests a single two-tick timeout from
+the startup USB polling worker. Do not change a wait already in progress.
+The request expires after qualification. Require a fresh bootstrap
+quantum, no runnable non-idle peer, no earlier deadline, the blocked USB
+owner at start+2 and a 19–20 ms remaining budget. The wider 25 ms RTC
+age limit accommodates one two-tick scheduling turn. Keep the previous
+RTC identity, cadence, HLT resume, programming and cleanup checks.
+
+Vector 32 must arrive 50–250 µs early. Wait for the second boundary
+with interrupts masked for up to 50,000 polls and permit at most 50 µs
+of overshoot. Only a verified wake credits the omitted quantum step and
+one extra logical timer tick. Measure rearm from the aligned boundary.
+The usual EOI, expiry scan, sample and preemption run once. Check the
+USB thread identity and timeout counter on return. Require the third
+subsequent periodic interrupt at start+5. A failed or skipped attempt
+cannot pass collection even if the periodic workload completes.
+
+The cpu-pair v1 fields are start tick, USB target, extra credit, aligned
+elapsed µs, actual USB wake tick, scheduler sample and preemption deltas,
+verified expiry and third follow-up tick. The collector selects paired
+timing only for this receipt in the run record. Replay of the prior
+single-tick capture retains its original limits. No recurring suppression
+is enabled. The unattended AC, USB and 90-second procedure is unchanged.
+
+#### Single skipped tick result
+
+Release 5121820425b8cc4a (7dc937e48), session-000662cca31c02d0-00,
+passed the guarded startup pair. From logical tick 170 the CPU woke on
+vector 32 after 19,772 µs. The handler aligned to the 19,968 µs deadline
+before crediting one omitted tick. The USB owner resumed by timeout at
+tick 172 with one scheduler sample and one preemption. Programming and
+periodic restoration each took 1 µs. The third periodic follow-up was
+tick 175. Both RTC qualification and cleanup passed.
+
+All three 30-second phases completed. Package temperatures ranged from
+59 to 65 °C. Package means were 5.989, 7.191 and 6.093 W over 21, 27 and
+26 seconds. All 498 extended recovery waits returned on time and all 496
+recovery predictions matched. The full projection checked 562 deadlines
+with 149–152 µs margin. Only the startup pair suppressed a physical tick.
+The workload retained periodic timing and cannot establish power savings.
+
+Both archives replayed identically. All 266 prior files were unchanged.
+Offline inspection passed for 373 files and 727 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
+
+#### Repeated idle suppression objective
+
+Continue #640 from 5a2991a9d, unchanged pins, inspected main bc3ecb7f0.
+Keep #652 scheduler overlap confined to Air7,1 diagnostic hooks. Use
+four recovery windows with periodic timing bracketing two guarded
+suppression windows. Measure physical timer interrupts, HLT wakeups,
+logical ticks and package energy. Require fresh RTC backup, verified
+startup pair, no earlier deadlines, actual expiry and periodic readback.
+Keep ordinary kernels and the workload unchanged.
+
+The Air7,1 CPU wake diagnostic retains the startup pair. After 60 s
+the power worker checks its result and reacquires the RTC update guard.
+Sample five boundaries at or just after 63, 69, 75, 81 and 87 s from
+capture start. Require all five to fall within recovery. The outer
+intervals use periodic timing. Only the middle two permit suppression,
+for at most 12 seconds or 512 attempts. All four share the same worker
+cadence and RTC traffic. Capture stop restores the original RTC state.
+
+Before HLT require a fresh idle quantum, no other runnable thread or I/O
+owner, an identified nearest timeout exactly two ticks away, at least
+8 ms left in the current tick, two recent RTC edges, a quiet vector
+and a verified periodic timer. Keep at least 50 ms clear of the next
+nominal RTC edge. On wake require the idle HLT return address, the
+expired local timer, 50–250 µs lead, alignment to the second boundary
+within 50 µs, and the original thread's actual timeout. Restore periodic
+timing before EOI and verify a subsequent 9–11 ms tick before another
+attempt. An unexpected wake or failed attempt disables further skips.
+An unverified timer restore after retry or failed guard cleanup resets
+the machine. Simultaneous loss of both wake sources can still hang HLT.
+
+The cpu-repeat v1 fields are boundary count, attempts, skipped ticks,
+verified expiries, RTC edges, maximum arm, rearm and alignment costs
+in µs, cleanup and fault. Faults 1–9 cover startup, guard, programming,
+wake identity or timing, alignment, restoration, next tick, expiry and
+incomplete cleanup state. Each cpu-window record retains time in µs,
+raw package energy, logical ticks, timer IRQs, total and timer HLT wakes,
+skipped ticks, expiries and RTC edges. Compare duration-weighted IRQ
+and wake rates and package mW using unsigned 32-bit energy deltas at
+2^-14 J per unit. A timing pass requires skips in both middle windows
+and none outside. Power savings require separate interpretation.
+
+Keep AC and the workspace USB attached, lid open, no input during the
+usual 90-second workload. Photograph a stuck screen and restart into
+Ubuntu if startup stalls for a minute or the workload stops progressing.
+
+#### Repeated idle suppression result
+
+Release 5d43a5cb1ece6f14 (7b8492121), session-000662cd94e93589-00,
+completed all three 30-second phases. All 119 repeated attempts skipped
+one physical interrupt each and verified the original timeout owner.
+Maximum programming and restoration costs were 2 and 1 µs. No alignment
+overshoot was measured. Periodic recovery and RTC cleanup passed.
+
+| Recovery window | Logical ticks | Timer IRQs | HLT wakes | Skips | Package mW |
+|---|---:|---:|---:|---:|---:|
+| Periodic 1 | 600 | 600 | 600 | 0 | 6015.6 |
+| Paired 1 | 600 | 540 | 533 | 60 | 6022.7 |
+| Paired 2 | 600 | 541 | 534 | 59 | 6020.0 |
+| Periodic 2 | 600 | 600 | 600 | 0 | 6007.1 |
+
+Each window covered about six seconds with six RTC edges. Timer IRQs
+fell from 100.002 to 90.085/s and HLT wakes from 100.002 to 88.918/s.
+Package means were 6.011 W periodic and 6.021 W paired. This short run
+shows no measurable saving. Recovery temperatures were 61–62 °C and
+all seven measured deeper residency ratios remained zero. Four of 312
+separate periodic recovery predictions were interrupted. The other 308
+matched. The last retained USB checkpoint had 593 extended waits and
+593 on-time returns with no early or late returns.
+
+Both archives replayed identically. All 270 prior files were unchanged.
+Offline inspection passed for 377 files and 732 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
+
+#### CPU0 MONITOR/MWAIT and inactive processor investigation
+
+Continue #640 from 18a241b07, inspected main 87056bfbc and #652. Keep
+the same pins. Use the explicit C3 capture profile with the Air7,1 kernel
+and this USB only. Touch the diagnostic timer, scheduler and power capture,
+staging, service and evidence checks. Require shallow wake proof before
+32 CPU0 C3 requests. Compare core and package counters with Ubuntu.
+No MP request, AP startup, IPIs, policy writes or inferred remote state.
+
+Ubuntu identifies a 0x306d4 i5-5250U. Linux CPU 0/2 share physical
+core 0 (APIC 0/1), CPU 1/3 share core 1 (APIC 2/3). intel_idle exposes
+MWAIT 0x00 for C1 and 0x10 for C3. A 15-second sysfs sample recorded
+853, 3227, 1196 and 247 C3 uses respectively. These are driver statistics,
+not hardware package residency. The previous native audit reported
+CPUID.5 64/64/3/0x11142120, E2 0x408 and zero deeper residency.
+
+Use --cpu-load-capture --air71-cpu-wake --mwait-deep-test with volume
+6ADA-85BB. The service adds only ram-usb-v1-mwait-c3-laptop-probe-6ada85bb.
+The explicit CPU0 trial retains the guarded startup pair. It disables
+repeated suppression during measurement. Require exact Broadwell identity,
+valid topology, masked interrupt break, ARAT, periodic timer progress,
+the prior pair checks and independent RTC backup. The power worker checks
+the RTC and firmware near 3, 5 and 7 seconds. First request 32 C1 waits,
+then require 32 subsequent HLT entries, advancing ticks and no fault
+before requesting 32 C3 waits. Require another 32 HLT entries. The 20 ms
+wait limit is evaluated on return. Simultaneous loss of both wake sources
+can still hang the test. No CPU power-policy writes are made.
+
+cpu-air71-mwait v1 retains stage, fault, RTC count, epoch, C1 attempts,
+returns, fallback HLT count, peak µs, first and last tick and C1 fault.
+cpu-mwait v2 and cpu-mwait-deep retain C3 execution and per-wait TSC,
+core and package counters. Zero residency is a valid measurement. Only
+the bootstrap processor is managed. A missing MP request gives no evidence
+of remote live state. In the Air6,1 comparison, coordinated waits enabled
+core C3 while package C3 stayed zero. This motivates independent tests
+of the sibling and package hypotheses here, without transferring that
+unit's acceptance or its Haswell-specific AP ownership code.
+
+Keep AC and workspace USB connected, lid open, no input during the same
+90-second test. Photograph any halt and restart into Ubuntu if necessary.
+
+#### CPU0 MONITOR/MWAIT result
+
+Release 296b564a9afe70fc (301a57ce2), session-000662cdfa739e66-00,
+completed the 90-second capture. All 32 C1 requests and 32 C3 requests
+returned, with maximum masked waits of 9,952 and 9,949 µs respectively.
+Both stages recorded 32 subsequent HLT entries, advancing ticks and
+zero faults. Eight RTC edges were observed. Configuration was unchanged.
+
+The C3 brackets covered 508,317,660 TSC ticks with exactly zero core
+C3 ticks and zero package C3 ticks. This verifies bounded wakeup only.
+The seven measured deeper residency ratios were zero in all three phases.
+Package means were 6.142, 7.336 and 6.195 W over approximately 24 seconds
+each. Recorded package temperatures spanned 64–67 °C.
+
+The independent 15-second Ubuntu hardware sample showed 94.714% and
+94.210% core C7 residency, 70.270% package C2 and 21.591% package C3.
+The platform can reach package C3. The workloads and requests differ.
+With one managed processor and no MP request, the state of the SMT
+sibling and second physical core is unknown. Test secondary processor
+ownership, rendezvous and retirement separately before comparing CPU0-only
+and coordinated waits. Track shared core counters once per physical core.
+
+Both archives replayed identically. All 274 prior files were unchanged.
+Offline inspection passed for 381 files and 737 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
+
+### AP ownership trial scope
+
+PR #640 continues from 28661f349 with origin/main at 81286f990 and unchanged
+ports, apps and widgets pins. Reuse the Limine MP diagnostic in a separate
+Air7,1 image for workspace 6ADA-85BB. Check the three AP identities, bounded
+C1 mailbox exchanges and terminal retirement before reset. Scope includes
+the diagnostic build, staging, local installer and receipt validation.
+No AP scheduling, coordinated C3, policy changes or normal boot changes.
+
+Build `make build/air71-ap/srvros.elf` for the exact auto-return
+`--laptop-probe-volume 6ADA-85BB --ap-ownership-test` stage. Ubuntu CPUID
+on CPUs 0–3 reported APIC IDs 0, 2, 1, 3, signature 0x306d4 and leaf B
+levels 1/2/0x100 and 4/4/0x201. Require BSP 0, mask 15, matching MONITOR
+geometry and three unique native receipts with 32 exchanges each. Each
+startup, exchange and stop has a 20 ms limit. State 2 acknowledges the
+terminal halt path with storage retained until reset. A VM pass exercises
+the protocol only. Native acceptance and package residency remain open.
+
+### Native secondary processor ownership — 2026-12-17
+
+Release `1c979a4256c81138` from `a1306e140` produced one matching session
+`session-000662ce3423815c-00`. BSP 0 and mask 15 matched. Each secondary
+processor reported its expected APIC ID and signature 0x306d4, entered
+33 monitored C1 waits, completed all 32 mailbox rounds and acknowledged
+terminal state 2 without faults. Storage stayed pinned until reset.
+
+| APIC ID | Ready (µs) | Slowest exchange (µs) | Retirement (µs) |
+| --- | ---: | ---: | ---: |
+| 1 | 4 | 2 | 1 |
+| 2 | 5 | 2 | 2 |
+| 3 | 4 | 2 | 1 |
+
+Both archives replayed the same verified exit snapshot. All 278 prior
+files were unchanged. Offline checks passed for 383 files and 740 clusters.
+The used request was cleared and Ubuntu default and recovery verified.
+
+This passes isolated startup, C1 communication and retirement. No C3
+request or power policy write occurred. Next compare CPU0-only waits
+with coordinated waits under matched conditions, counting each physical
+core once and measuring package residency separately.
+
+### Coordinated C3 trial scope
+
+PR #640 continues from 499308b9d against origin/main e4b6889e5 with
+unchanged pins. Isolate the existing coordinated AP and power capture
+in a dedicated Air7,1 diagnostic ELF and USB profile. Validate all four
+participants, report separate physical core and package C3 counters,
+and exercise timeout and fault cleanup. Scope includes staging, local
+installer and collection. No platform audit, policy writes, scheduler
+changes or normal Home changes.
+
+Build `make build/air71-c3/srvros.elf` and stage with
+`--laptop-probe-volume 6ADA-85BB --cpu-load-capture --ap-coordinated-c3`.
+The dedicated gate requires the previous topology, C3 capabilities, ARAT,
+invariant TSC, timer wake readiness, enabled MONITOR and xAPIC, and E2
+0x408. Keep AC connected for the standard 30/30/30 s workload. This
+uses the standard CPU load worker and excludes the Air7,1 timer experiments.
+
+Require 32 bounded rounds with three peers armed before the BSP wait,
+no early returns, unchanged configuration, retirement and complete power
+capture. For the coordinated intervals use APIC 0 and 2 with their own
+TSC brackets for the two physical cores and the BSP bracket for package
+C3. Do not add sibling counters. The CPU0 scheduler audit covers only the
+boot processor. The AP records establish coordination separately. Zero
+residency remains a valid measurement. VM simulation cannot establish
+physical residency. Native results pending.
+
+### Coordinated C3 first return — failed on the first wait
+
+Release `ee5783cc4bae54f4` from `070461b00`, session
+`session-000662ce6e132b4b-00`. All three peers completed 32 C1 exchanges,
+armed and attempted the first C3 wait. APIC 2 returned while its command
+still held the arm value (early=1). The finish check rejected the round
+(coordination fault 7, scheduler fault 4). Zero of 32 rounds qualified.
+All three peers retired in state 2 without processor faults. E2 stayed
+0x408. All three 30-second workload phases finished, but the combined
+capture correctly failed.
+
+The one CPU0 wait lasted 2,957 µs. Its bracket recorded 4,698,864 core C3
+ticks in 4,735,828 TSC ticks (99.22%) and zero package C3 ticks. The prior
+CPU0-only run recorded zero core and package C3 ticks. The partial interval
+shows core C3 activity only. The failed round has no saved peer deltas,
+so the second core's residency and the reason for early return are unknown.
+Next retain per-peer timing and deltas on the failed path, including BSP
+release timing, without relaxing early-return rejection or the 20 ms bound.
+
+Both archived copies reproduced the failure with matching verified snapshots.
+All 280 prior files were unchanged. Offline checks passed for 387 files and
+745 clusters. The used request was cleared, Ubuntu default and recovery verified.
+
+### Early C3 return investigation scope
+
+PR #640 continues from 58d7b5fe8 against origin/main 1e95d4b6d with
+unchanged pins. Add last-attempt diagnostics to the Air7,1 coordinated
+image, AP assembly and trial collector. Retain same-round core counters,
+command observations and release timing even on rejection. Preserve
+the 20 ms deadline, early-return rejection, retirement, existing installer
+profile and ordinary boot. No automatic retries or policy changes.
+
+The same coordinated profile now saves `air71-c3-last:` and three
+`air71-c3-wake:` records after retirement. The BSP bracket spans dispatch
+through release or cancellation, wider than the scheduler's MWAIT bracket.
+Each retiring peer must publish done for the current attempt. Use APIC 2,
+or 3 if 2 has no completed sample, for the second physical core. Missing
+samples are unavailable, never zero residency. The first command read
+after MWAIT precedes the original early-return check. Compare it with
+the later check and the BSP release window. Cross-CPU TSC offsets and
+counter read overhead limit timing inference. Neither timing nor the
+command identifies the hardware wake source by itself. Keep rejected
+attempts separate from the 32-round totals. No change to the installer.
+
+### Coordinated C3 with wake tracing — native pass
+
+Release `3ecb780344c14246` from `2f7d56e7c` produced one matching
+session `session-000662cf2847a71d-00`. All 32 coordinated rounds passed
+in 301,954 µs summed round time, maximum 9,998 µs. Every peer completed
+32 waits with zero early returns and retired in state 2 without faults.
+All three final wake samples saw resume. The earlier APIC 2 failure did
+not recur. Its cause and native failed-round capture remain unverified.
+
+| Counter | C3 ticks | Bracket TSC ticks | Residency |
+| --- | ---: | ---: | ---: |
+| Core represented by APIC 0 | 479,452,160 | 480,921,216 | 99.69% |
+| Core represented by APIC 2 | 480,452,688 | 482,949,452 | 99.48% |
+| Package via BSP | 0 | 480,921,216 | 0% |
+
+Round 1 lasted 20 µs with no C3 ticks. Both cores recorded C3 in each
+of rounds 2–32. These ratios cover only the coordinated brackets. The
+later idle, load and recovery windows each covered about 24 seconds,
+averaging 5.833, 7.072 and 5.987 W with zero measured deeper residency.
+No sustained power savings established. Next repeat with read-only
+package C2 deltas inside each coordinated round to distinguish package
+C2 activity from no observed package entry.
+
+Both archives replayed identically. All 284 prior files were unchanged.
+Offline checks passed for 391 files and 750 clusters. The used request
+was cleared and Ubuntu default and recovery verified.
+
+### Coordinated package C2 investigation scope
+
+PR #640 continues from f14026f52 with origin/main at 066b7539a and
+unchanged pins. Reuse the read-only per-round C2 bracket, interrupt
+response time limit and conventional PCI snapshots in a separate Air7,1
+image. Compare with Ubuntu configuration and retain the existing C3
+and last-attempt checks. Scope includes staging, installer and collection.
+No Haswell platform backend activation, policy writes or Home changes.
+
+Build `make build/air71-package/srvros.elf` and stage with
+`--laptop-probe-volume 6ADA-85BB --cpu-load-capture --ap-coordinated-c3 --ap-package-audit`.
+Keep the coordinated C3 profile separate. Require 32 paired C2 brackets
+enclosing the BSP C3 brackets, matching epochs, stable package C3 interrupt
+response time limit, matching device identities and clean AP retirement.
+Compare conventional PCI power, bus mastering, link power management and
+latency tolerance controls with Ubuntu. Configuration reads can wake
+devices. These snapshots do not measure live latency requests, GPU RC6
+or platform permission. A difference is a lead for a separate test.
+Native results pending.
+
+### Native package C2 and PCI observation — 2026-12-17
+
+Release `412c28fc82861da2` from `3ff9993d8` produced one matching
+session `session-000662db19487b2a-00`. All 32 coordinated rounds and
+retirement passed. Summed round time was 311,125 µs with a 9,995 µs
+maximum. Core C3 recorded 494,307,408 / 495,720,836 ticks on APIC 0
+(99.71%) and 495,333,312 / 497,635,464 on APIC 2 (99.54%). Package C2
+recorded 0 / 495,912,888 ticks across the wider brackets, and package C3
+recorded 0 / 495,720,836. These ratios only cover the coordinated test.
+The later idle, load and recovery windows averaged 6.104, 7.222 and
+6.070 W respectively. All seven deeper counters were zero in those windows.
+
+All 26 PCI identities matched Ubuntu. The C3 interrupt response time
+limit matched at 0x8842 (67,584 ns). Decoded ASPM and LTR enable settings
+matched where available. Seven functions showed D0 at both SrvrOS snapshots
+and D3 in Ubuntu, with Linux runtime status suspended before and after reads.
+
+- Broadwell display audio 00:03.0 and PCH audio 00:1b.0
+- PCIe root port 00:1c.0
+- Thunderbolt bridges 06:03.0 through 06:06.0
+
+The snapshots cannot isolate a cause. Ubuntu's earlier idle run also
+spent most core time in C7, unlike these explicit C3 requests. Next
+measure GPU RC6 and live latency constraints with the same waits before
+changing device policy. Preserve the different workload and core depth
+as possible explanations.
+
+Both archived copies replayed identically and all 288 prior files were
+unchanged. Offline inspection passed for 395 files and 755 clusters.
+The service cleared the used request and verified Ubuntu default and recovery.
+
+### GPU RC6 and latency observation scope
+
+PR #640 continues from f199afae5 with origin/main 066b7539a and unchanged
+pins. Add an isolated Broadwell read-only backend for the platform profile,
+the existing retained power checkpoints, staging, collection and local
+installer. Limit GPU access to the status and RC6 counters. Use ECAM
+for PCIe latency tolerance registers. Keep the Haswell backend separate.
+No power policy, forcewake, device state or ordinary boot changes.
+
+Build `make build/air71-platform/srvros.elf` and stage with
+`--laptop-probe-volume 6ADA-85BB --cpu-load-capture --ap-coordinated-c3 --ap-package-audit --ap-platform-audit`.
+Require 8086:1604, 8086:9cc3 and D0 8086:1626 with memory decode and
+BAR0 0xc0000000. Use a single read-only uncached NX mapping for GT status
+0x138060 and RC6 residency 0x138108. Retain two endpoints and the existing
+five-second power checkpoints. Check 32-bit wrap and nominal 1,280 ns
+ticks against elapsed bounds, retaining clock discrepancies without
+clamping. The counter covers the full diagnostic, including the workload.
+The Linux [i915 RC6 implementation](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/gt/intel_rc6.c)
+documents the counter units.
+
+The Ubuntu baseline observed 43,590 ms of RC6 in about 90 seconds
+with i915 enabled. All five PCIe LTR capabilities at 02:00.0, 03:00.0,
+04:00.0, 05:00.0 and 07:00.0 held 0x10031003. Compare the sampled
+snoop and no-snoop limits with those configured values. These reads
+cannot identify transient LTR messages or platform sleep permission.
+The measurements are observational and the two workloads differ.
+
+### Native GPU RC6 and PCIe latency observations
+
+Release `6c1bd445567499b3` from `7f1234cae` produced one matched session
+`session-000662dba8b12b8c-00`. All 32 coordinated rounds passed in
+305,417 µs summed round time with a maximum of 9,996 µs. Core C3 was
+99.71% and 99.54% on APIC 0 and 2 during those brackets. Package C2
+and C3 both recorded zero ticks. The later idle, load and recovery windows
+averaged 5.808, 6.979 and 5.940 W package power.
+
+All 17 samples over 90.055 seconds showed the same nonzero GPU RC6
+counter, 0x1934fa, while GT status varied between 0x00800000 and
+0x40800000. No RC6 time accrued during this diagnostic. Ubuntu i915
+recorded 43.590 seconds in roughly 90 seconds (48.44%) in a separate
+workload. This comparison does not establish causation or Home behavior.
+
+All 26 PCI identities matched. The same five LTR registers were enabled
+at both snapshots and held 0x10031003 throughout sampling, matching Ubuntu
+(3,145,728 ns for both snoop and no-snoop limits). The C3 interrupt
+response limit matched at 67,584 ns. Actual transient requests remain
+unknown. The seven D0 versus D3 differences from the prior run persisted.
+Next investigate inherited GPU idle controls and outstanding forcewake
+requests before considering policy changes. Keep device power states
+and the different CPU idle depths as alternative explanations.
+
+Both archives replayed identically. All 292 prior files were unchanged.
+Offline inspection passed for 399 files and 760 clusters. The used
+request was cleared and Ubuntu default and recovery were verified.
+
+### Scope for the inherited GPU idle configuration check
+
+Extend the Air7,1 EFI wake census and its host checks and collection
+to record inherited RC6 policy under existing GT ownership and compare
+requesters before, during and after ownership. No new writes, idle policy
+changes, Home changes or submodule updates. Compared with origin/main
+63604478e, pins remain ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
+
+The Air7,1 EFI wake check now includes an `air71-idle:` receipt.
+Capture both preflight requester/ACK pairs. Only after the engine census
+succeeds, bracket three reads on the existing requester page with live
+ownership checks. Read RC_CTRL0 (0xa090), RC_CTRL1 (0xa094) and the RC6
+threshold (0xa0b8). Replay the saved owner check and release handshake.
+Bits 15:0 of the request register identify requests. The high write mask
+in 0x00010000 does not request wake. Require low bits 0, 0, 1, 0 and
+corresponding ACKs, three existing writes, audio restoration and identical
+receipts in both logs. Treat disabled policy as a measurement. A refusal
+or incomplete sample cannot establish idle policy.
+
+Compare with the Air7,2 reference in the completion prerequisites
+(0x90040000, 0x40000, 625 ticks). This early measurement cannot exclude
+transient requests later in the 90-second coordinated idle diagnostic.
+
+### Native inherited GPU idle configuration
+
+Release `284335e019d4a8d4` (source `8b117390d`) returned one session
+`session-000662dbd6867966-00`. EFI import and the after-wake stop
+were verified. All 92 engine census reads completed with stable samples,
+15 mappings retired and audio restored. No reset, GGTT write or flip.
+
+| Phase | Request DWORD | Active low bits | ACK |
+| --- | --- | --- | --- |
+| Both preflight samples | 0x00010000 | 0 | 0 |
+| SrvrOS owner | 0xffff0001 | 1 | 1 |
+| Release | 0xffff0000 | 0 | 0 |
+
+RC_CTRL0 was 0x90040000, RC_CTRL1 was 0x00040000 and the threshold
+was 625 (800 µs). All match the Air7,2 reference. Neither disabled
+RC6 nor a persistent foreign forcewake request was evident at handoff.
+The readings do not prove actual RC6 entry. Next correlate unforced
+residency with release timing and inspect context backing, engine idle
+and outstanding graphics memory traffic under ownership before changing
+policy. Keep the separate 90-second run distinct from this early sample.
+
+Both archived reports replayed identically. Hub slot 1 ports 1 and 2
+failed child enumeration. The workspace saved a verified exit snapshot
+with all 296 previous files intact. Offline checks passed for 401 files
+and 763 clusters. The service cleared the used ticket and verified
+Ubuntu as default and the recovery image.
+
+### Scope for GPU context and traffic observations
+
+Extend only the Air7,1 EFI wake diagnostic, host fixture and trial
+collector. Compare inherited context configuration and engine timers
+with local memory arbiter status and media queue counts under the same
+GT ownership. No policy writes, resets, submissions, additional wake
+cycles or Home changes. Baseline origin/main 63604478e, unchanged pins
+ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
+
+The wake-only build uses its unused bootstrap slot for a read-only UC
+mapping of 0x8000. The total stays at 15 mappings. Two guarded 18-word
+samples bracket the existing 92 engine reads. Require both phases and
+identical replays in boot and exit logs. Keep policy drift and busy queues
+as observations. A failed read must still allow normal owner cleanup.
+
+* Interpret BOOTMSG (0x8504) using the Broadwell boot vector layout.
+  Retain the raw message, slice mode, selection and restore bit. This
+  describes firmware configuration and cannot validate the saved image.
+  Do not apply the Broxton DRAM pointer test or dereference the vector.
+* Compare four GT timers and MAX_IDLE for RCS, VCS0, VECS, VCS1 and BCS
+  with the Air7,2 pre-reset comparison (release 611f57c3cf89ae16).
+  Use the existing engine census for parser, pending and TLB masks.
+* Report clear GAM and GAMT done bits, arbiter permissions and idle,
+  and outstanding reference and prefetch reads on both video engines.
+  GAMT can legitimately return all ones. Sequential samples under
+  forcewake cannot prove a global drain or directly measure RC6 entry.
+
+See [Broadwell PRM 2c](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+pp. 202, 403–405, 528, 532, 587–588, 994 and 1034, and the
+[earlier traffic observations](../intel-completion-prerequisites.md#graphics-memory-arbitration-observations).
+
+The traffic regression run also exposed a stale one-argument call in
+the shared bootstrap receipt parser. Include a host-only correction and
+a mismatched-subsystem regression. Use the same independent display
+layout selection as the projected v25 ring entry. No driver change.
+
+### Native GPU context and traffic observations
+
+Release `a2fa0d62276a942f` (source `663a4e25e`) saved one session
+`session-000662dc6f87c8f5-00`. Both 18-word samples agreed across the
+92-read engine census. BOOTMSG was 0x0fc004c1 (dual slice, selections
+0 and 1, restore bit set). The saved context contents remain unverified.
+The four timers read 0x280000, 125000, 25 and 0. Hardware RC6 and the
+800 µs threshold persisted. The request and ACK cleared on release.
+
+All five ring enable and pending masks were clear, both checked parsers
+reported idle and there were no sampled flip waits or pending TLB
+invalidations. GAM reported idle with admission 0x7f. All four video
+reference and prefetch counts were zero. DONE_REG 0x07ffffff leaves
+bits 31–27 clear, while GAMT_DONE was 0xffffffff. This pair matches
+seven of eight Air7,2 i915 samples under forcewake and both brackets
+of release `bbf8071e043619b2`. It does not prove a global drain.
+
+MAX_IDLE was 10 for RCS, VCS0, VECS and BCS, but 64 for VCS1.
+This matches Air7,2 before reset. Its park trial `ca0caeabad167f12`
+observed 1,676 RC6 ticks with VCS1 temporarily at 10. Next compare
+matched wake-released intervals at the inherited setting and with only
+VCS1 changed, verifying restoration and unchanged scanout. This run
+sampled under forcewake and cannot establish that VCS1 blocked RC6.
+
+Both archives replayed identically. The two hub child descriptor failures
+recurred on ports 1 and 2. The workspace exit snapshot verified, all
+298 previous files matched and offline checks passed for 403 files and
+766 clusters. The service cleared the used request and verified Ubuntu
+default and recovery.
+
+### Scope for the reversible VCS1 MAX_IDLE experiment
+
+Add a separate Air7,1-only early EFI recipe, build, service allowlist,
+collector and tests for matched wake-released RC6 intervals at inherited
+64, temporary 10 and restored 64. Keep audio and display exclusion
+through restoration. No GT reset, submissions, other engine changes,
+RC policy programming or Home changes. Baseline origin/main 63604478e.
+Pins unchanged at ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
+
+Stage with `--intel-gt-vcs1-air71` after building
+`build/intel-gt-wake-check-vcs1/srvros.elf` and running
+`test-air71-vcs1` and `test-intel-gt-wake-check`. The new kernel accepts
+the VCS1 command only. The service binds census version 4 to the Air7,1
+EFI helper and the unit workspace. The earlier wake-only image stays
+read-only on the engine pages.
+
+The two original pre-audio points stay outside the comparison. Under
+one display and audio exclusion, require two complete traffic snapshots,
+stable inactive rings, idle render and blitter parsers and matching
+RC6 settings. Release forcewake and measure at 64. Reacquire, recheck
+the five engine timers and write only VCS1 MAX_IDLE (0x1c054) from 64
+to 10. Verify 10, release and measure. Reacquire, check persistence,
+restore and verify 64 before the final released pair. Each pair checks
+clear ACK and stable scanout around two reads separated by a 2 ms
+delay. Record time bounds and modulo-32-bit residency deltas in ticks
+(1,280 ns nominal). A flat counter is a valid observation. This short
+comparison does not establish sustained power savings.
+
+A missed sample or bad apply readback still takes the guarded rollback
+path. If ownership or restoration cannot be verified, retain exclusion
+and block normal startup. Do not overwrite an unexpected third value.
+The host adapter exercises refusal, rollback, lost readback, clock and
+counter validation, and handback failures. Require nine wake writes,
+two timer stores, three completed leases, all mappings retired and
+matching reports in both logs for a successful native comparison.
+
+### VCS1 comparison refused before the first timer store
+
+Release `0df82fc847c9b9f6` at `b33cf1e81` returned one session
+`session-000662dce54f35ff-00`. Both traffic packets showed MAX_IDLE
+10,10,10,64,10. Both engine samples showed only BCS enabled (mask 16,
+start 0x03eef000, control 0xf001, head and tail zero). Pending, flip
+and TLB masks were zero and both parsers reported idle. The two
+preceding observations had zeroed BCS state. The timer profile requires
+all engines disabled and refused this entry. No timer stores occurred.
+The zero original/applied fields are unexecuted steps. The two RC6
+points predate audio exclusion and supply no timer comparison.
+
+The sole forcewake lease closed, all 15 mappings retired and audio
+was restored. Both archives replayed the same refusal (collector exit 1)
+and verified the exit snapshot. Hub child enumeration again failed on
+ports 1 and 2. All 300 prior files matched. Offline checks passed for
+405 files and 769 clusters. The service cleared the used request and
+verified Ubuntu default and recovery.
+
+Prefer one repeat of the unchanged image to isolate the timer variable.
+If the enabled entry persists, evaluate the separately qualified
+state-aware blitter path with a fresh post-disable census before
+considering a timer store. Do not treat an idle parser as disabled.
+
+### Native VCS1 repeat with verified RC6 entry and restoration
+
+Release `1abe9325161c161e` at `af7ceab24` saved one session
+`session-000662dd0219419f-00`. Kernel, initramfs and both EFI binaries
+matched the refused trial byte for byte. Only the release ID changed in
+the boot configuration. This time both engine samples showed all rings
+disabled. The existing admission checks passed without a blitter write.
+
+| VCS1 MAX_IDLE | RC6 counter pair | Delta (ticks) | Nominal residency |
+| --- | --- | ---: | ---: |
+| Inherited 64 | 1698099 → 1698099 | 0 | 0 ms |
+| Temporary 10 | 1704671 → 1708442 | 3771 | 4.827 ms |
+| Restored 64 | 1723801 → 1723801 | 0 | 0 ms |
+
+Both samples at 10 reported core status 0x10800303. The 2 ms delay
+excluded register access and guard time. The temporary pair bounds
+elapsed time to 2.000–7.633 ms. Do not infer a percentage or attribute
+between-pair ticks to a setting. The driver reread 10 before restoring
+and verifying 64. Three wake leases closed, all 15 mappings retired,
+audio returned and scanout stayed stable. No resets or flips occurred.
+
+This supports VCS1 as a barrier to RC6 under the measured conditions.
+Next compare longer matched windows with the same reversible change and
+measure package C2/C3 alongside RC6 before considering a persistent
+policy. No package residency or battery savings were measured here.
+
+Both archives replayed identically. The two hub child enumeration
+failures recurred. All 302 prior workspace files matched, the exit
+snapshot verified and offline inspection passed for 407 files and
+772 clusters. The service cleared the used request and verified
+Ubuntu as default and the recovery image.
+
+### Scope for joint RC6 and package C2/C3 comparison
+
+On the Air7,1 device branch, add an isolated EFI profile for the same
+64/10/64 VCS1 rollback with longer, matched wake-released windows.
+Reuse the four-processor C3 protocol and measure package and core
+residency alongside RC6. Keep the other processors confined to the
+static AP mailboxes. Only a private local timer wake may be serviced
+in a released interval. No scheduler, device drivers or shared IRQ
+workers may run. Include dedicated boot, installer, host fixture and
+collector checks. Keep the earlier timer experiment and Home unchanged.
+Baseline origin/main 63604478e. Matched revisions remain ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c.
+
+### Air7,1 extended timer diagnostic
+
+Use the isolated `--intel-gt-vcs1-c3-air71` image with AC connected,
+lid open and workspace 6ADA-85BB attached. It returns automatically.
+The firmware handoff and original disabled-engine gates still apply.
+Before the first timer store, require the exact four-thread topology,
+mailbox startup and exchanges, a calibrated private 10 ms LAPIC tick
+with proven delivery, two practice waits and a complete baseline.
+Only the private tick is serviced with the regular interrupt workers
+excluded. Restore the masked LAPIC configuration and retire all three
+peers before normal device startup. A masked periodic timer resumes
+with its original period, without preserving its phase.
+
+Each 64, 10 and restored 64 pair encloses ten coordinated C3 requests.
+Package C2, package C3 and core 0 C3 use the full enclosed TSC interval.
+Core 2 C3 uses the sum of the peer's ten TSC intervals. RC6 uses the
+slightly wider GPU sample bounds. Zero is a valid residency result.
+The CPU and GPU deltas show how much time accrued during the same
+window. They cannot prove simultaneous entry or quantify watts saved.
+Require 32 rounds, 33 timer deliveries including the proof, three
+retirements, six stable cold reads, three matched CPU windows and
+verified rollback. A refusal, early wake or missing log is inconclusive.
+No automatic retry or Home policy change.
+
+### Extended timer trial stopped with a black screen
+
+Release `fd47cbf9b20ace2d` from `98a711585` produced no visible SrvrOS
+text. The operator restarted manually into Ubuntu. The used ticket,
+matching EFI nonce and loaded GRUB trace establish helper execution.
+The helper reported capture and successful installation of its handoff.
+All EFI trace fields except release and nonce matched the successful
+short run. There is no proof of kernel entry, processor startup, timer
+delivery, a VCS1 store or rollback. Neither GPU nor CPU residency can
+be inferred. The early console defers framebuffer output until handback.
+
+The collector found no matching session. All 304 files and 98 sessions
+matched the baseline. Offline inspection passed for 407 files and 772
+clusters. The service cleared the used request and verified Ubuntu as
+default and recovery `b01bbc5db9b59bd4`. Preserve the incomplete return
+under the release record. Do not repeat this image unchanged. First
+isolate early processor startup, private timer delivery and retirement
+with visible checkpoints, without deep waits or VCS1 writes. Prove a
+bounded wake separately before combining the experiments again.
+
+### Scope for the early AP and interrupt isolation trial
+
+Use a dedicated processor-only Air7,1 image with the ordinary Limine
+framebuffer console and workspace 6ADA-85BB. Check early AP startup,
+mailbox exchange, private LAPIC timer delivery by bounded polling and
+retirement before driver startup. Keep the controller in active polling,
+peers in the ownership protocol and all deep waits and GPU experiments
+disabled. Add visible checkpoints, a pinned installer profile and
+separate native receipt checks. The direct boot path omits AIRBOOT and
+cannot establish where the combined image stopped. Work stays on the
+device branch with origin/main 63604478e and unchanged matched pins.
+
+### Native early processor and private interrupt result
+
+Release `ee3854c550ec0b16` from `0ad2d7cdb`, session
+`session-000662dde2b18f14-00`, reached checkpoint 90 PASS.
+All four logical processors were present. APIC IDs 2, 1 and 3
+started in 3–4 µs, each completed 32 mailbox rounds with maximum
+latency 2 µs, and retired in 1–2 µs without a fault. The BSP polled
+while the peers used MONITOR/C1. The private LAPIC timer delivered
+33 of 33 interrupts at count 62498. Restoration passed, followed by
+normal 100 Hz calibration at 62499. No C3 request or GPU experiment
+was part of this test.
+
+The exit snapshot verified. Both archives replayed identically.
+All 304 prior files were unchanged. Offline inspection passed for
+409 files and 775 clusters. The used request was cleared, Ubuntu was
+verified as default and the recovery release was verified.
+
+The next isolation step is one independently bounded wake from MWAIT
+on this console path. Keep graphics changes disabled and distinguish
+a timer wake from an early return before retrying coordinated idle.
+
+### Scope for a single bounded BSP MWAIT
+
+Isolate one C3 hint on the bootstrap processor after the proven
+Air7,1 polled LAPIC checks. Keep APIC 2 active as a timed store
+backstop on the other physical core, with a separate dry run before
+arming MWAIT. Record pending vector, elapsed time, guard evidence,
+restoration and retirement. Keep IF clear during the wait. No GPU
+experiment, coordinated deep idle, power policy or Home change.
+Use a distinct returning image for workspace 6ADA-85BB, host checks
+and VM polling rehearsal. Device branch, origin/main 63604478e and
+matched pins unchanged.
+
+### Single guarded BSP MWAIT passed on Air7,1
+
+Release `9ac6d8aa14a64ecf` from `3d63dd798`, session
+`session-000662de29ebe99c-00`, reached checkpoint 90 PASS.
+After 33 polled deliveries, the BSP issued one MWAIT with hint 0x10
+and interrupt break enabled. The measured interval was 10,001 µs.
+Vector 240 was pending on return and was serviced successfully.
+APIC 2's monitored store had not yet fired. Its dry run and live
+backstop each took 16,002 µs. The private timer delivered 34 of 34
+interrupts at count 62495 and restoration passed. All three peers
+completed 32 mailbox exchanges and retired without fault.
+
+The C3 hint applies only to the BSP. APIC 2 stayed active to supply
+the backstop. This establishes a timely wake on the direct console
+path. Actual C3 residency, package savings and the cause of the earlier
+combined black screen remain unverified. Next isolate repeated bounded
+waits with per-round timing and core residency before adding GPU work.
+
+The exit snapshot verified and both archives replayed identically.
+All 306 prior files were unchanged. Offline inspection passed for
+411 files and 778 clusters. The service cleared the used request and
+verified Ubuntu as default and the installed recovery image.
+
+### Scope for repeated guarded core C3 measurements
+
+On the Air7,1 device branch, measure core 0 C3 and TSC across 32
+bounded BSP waits. Compare 16 with APIC 1 in the existing C1 mailbox
+loop and 16 with that sibling requesting C3. Keep APIC 2 awake as the
+timed store backstop, poll the private timer first and refuse after
+a failed round. This is a core measurement only. Keep GPU experiments,
+package policy and Home unchanged. Use a separate returning image for
+6ADA-85BB with visible progress, recorded per-round counters, strict
+collection and VM rehearsal. Base origin/main 63604478e, pins unchanged.
+
+### Repeated guarded core C3 trial passed
+
+Release `f82b48fcea3ad191` from `f2b5169ce`, session
+`session-000662de91ee8155-00`, reached checkpoint 90 PASS. All 32
+bounded waits had the private interrupt pending before the backup
+store. The guard completed at 15,998–15,999 µs. All 65 interrupts
+including the 33 preliminary checks were serviced, the timer was
+restored and all three peers retired without faults.
+
+| Core 0 sibling behavior | Rounds | Elapsed per wait | Core C3 ticks / TSC ticks | Residency |
+| --- | ---: | ---: | ---: | ---: |
+| APIC 1 in C1 mailbox loop | 1–16 | 10,001–10,002 µs | 0 / 255,987,016 | 0% |
+| Both threads requesting C3 | 17–32 | 10,009–10,011 µs | 255,709,328 / 256,216,424 | 99.8021% |
+
+Every paired round measured 99.79–99.81% core C3. The percentages
+cover the sampled waits only. APIC 2 stayed active as a backstop,
+so this run cannot establish package sleep or power savings. Before
+combining with GPU changes, validate coordinated waits on both cores
+on the same console path with a wake backstop independent of active
+processor polling.
+
+The exit snapshot verified and both evidence copies replayed identically.
+All 308 prior workspace files were unchanged. Offline inspection passed
+for 413 files and 781 clusters. The service cleared the used request
+and verified Ubuntu as default and the recovery release.
+
+### Scope for early four-thread idle with an independent RTC safeguard
+
+On the Air7,1 branch, replace the active APIC 2 store guard in a
+separate diagnostic with proven RTC update-ended interrupts. Use
+the early console, private LAPIC timer, a dedicated RTC vector and
+the existing coordinated mailboxes. Check both core C3 counters
+and package C2/C3 for 32 waits, retain failed-round evidence and
+verify timer, RTC and peer cleanup. No GPU or CPU policy changes.
+Use an exact returning image on 6ADA-85BB with host and VM checks.
+Base origin/main 63604478e and matched pins unchanged.
+
+### Four-thread RTC-backed idle passed with zero package C2/C3
+
+Release `bb0e4114abd27a5b` from `99059f500`, session
+`session-000662deef830215-00`, reached checkpoint 90 PASS. All four
+logical processors participated in 32 coordinated waits of 10,012–10,014
+µs. All 65 local timer deliveries completed, including 33 preliminary
+checks. The RTC interrupts were 999,918 and 999,944 µs apart. No round
+needed a backup wake. RTC and local timer restoration passed and all
+three secondary processors retired without faults.
+
+| Counter | Residency ticks | Reference ticks | Residency |
+| --- | ---: | ---: | ---: |
+| Core C3, APIC 0 | 511407808 | 512580676 | 99.7712% |
+| Core C3, APIC 2 | 512215216 | 514119688 | 99.6296% |
+| Package C2 | 0 | 512580676 | 0% |
+| Package C3 | 0 | 512580676 | 0% |
+
+These are wait-window totals. Each physical core uses its own TSC
+bracket. Both package counters stayed flat in all 32 rounds even with
+the active backup processor removed. This run did not measure GPU RC6,
+other package states or watts. Next check RC6 alongside these counters
+on the firmware handoff path with visible progress and the RTC safeguard,
+first with the inherited VCS1 timer before trying reversible changes.
+
+The exit snapshot verified and both archives replayed identically.
+All 310 prior files were unchanged. Offline inspection passed for 415
+files and 784 clusters. The service cleared the used request and verified
+Ubuntu as default and the recovery image.
+
+### Planned paired RC6 baseline
+
+From 86d8320ab on PR #640 (main reviewed through 5e6c62d06, ports
+538c1b9f3, apps 9515e4cdb, widgets 4c05fc09c), scope the change to a
+dedicated Air7,1 EFI capture, its build, service allowlist, collector
+and tests. Require two inherited VCS1 MAX_IDLE readings of 64 and clean
+graphics handback before the RTC-backed four-thread diagnostic. Bracket
+each wait with read-only RC6 samples. No idle timer writes, reset,
+submission, desktop changes or new dependency pins.
+
+The v6 observer uses `--intel-gt-rc6-idle-air71`. After EFI import, it
+requires the existing three forcewake control writes, two valid 18-word
+snapshots with VCS1 at 64, and release of graphics and display audio.
+A failed admission skips the waits. The timer-changing code is excluded.
+The console starts after graphics handback, before AP startup.
+
+Each pair of status and RC6 reads brackets a full round including AP
+coordination. The four timestamps are microseconds relative to RTC edge
+two. Compare the 32-bit tick deltas (nominal 1280 ns each) with summed
+outer intervals, excluding gaps. Core and package TSC brackets are
+narrower. A zero delta is valid. Do not infer exact simultaneity, watts
+or causality. Require both logs, three RTC edges, all 65 local timer
+interrupts, mapping removal, timer restoration and AP retirement.
+Q35 exercises refusal only. Native measurements remain pending.
+
+### Paired baseline result at VCS1 64
+
+Release `275bc595ec405939` from `937211662` returned one matching session,
+`session-000662df62300bad-00`. EFI import and graphics handback completed.
+Both powered VCS1 samples read 64. The diagnostic made no timer stores.
+All 64 cold RC6 samples read 1,463,208 across 32 brackets totaling
+321,821 µs. The CPU waits lasted 10,012–10,014 µs.
+
+| Counter | Residency ticks | Reference ticks | Residency |
+|---|---:|---:|---:|
+| Core C3, APIC 0 | 511379152 | 512577964 | 99.7661% |
+| Core C3, APIC 2 | 512215968 | 514139432 | 99.6259% |
+| Package C2 | 0 | 512577964 | 0% |
+| Package C3 | 0 | 512577964 | 0% |
+
+All 65 timer deliveries, three RTC edges, restoration and AP retirement
+passed. Both archives replayed identically. All 312 previous files were
+unchanged. The same USB hub ports 1 and 2 failed child enumeration as in
+the CPU-only run. The workspace saved correctly and offline checks passed
+for 417 files and 787 clusters. The service cleared the used request and
+verified Ubuntu default and recovery.
+
+These measurements alone cannot establish whether RC6 blocks package
+sleep. Next compare the same RTC-protected sequence with a temporary
+VCS1 value of 10, verifying restoration to 64 before USB startup.
+
+### Planned RTC-protected VCS1 comparison
+
+From 17d4dd040 on PR #640 with main 5e6c62d06 and unchanged ports
+538c1b9f3, apps 9515e4cdb, widgets 4c05fc09c, limit scope to a new
+EFI diagnostic, its installer profile, collector and tests. Keep the
+same four-thread, 32-round RTC-backed brackets at temporary MAX_IDLE
+10. Require inherited 64 and verify rollback before releasing graphics.
+No change to ordinary Home or CPU policy.
+
+The v7 observer (`--intel-gt-vcs1-rtc-air71`) runs mailbox checks, 33
+private timer deliveries and two RTC edges before GPU observation. The
+existing disabled-engine, display, audio, SMI and policy checks still
+apply. An enabled blitter refuses the comparison. Only a verified RTC
+context less than 400 ms past edge two admits the store and waits.
+
+The original VCS1 transaction retains its display/audio exclusion and
+loans its read-only RC6 page during the middle, forcewake-released pair.
+No graphics mapping is added during the waits. Each of 32 rounds keeps
+its own RC6 and CPU brackets. The outer pair also measures gaps. Compare
+the per-round totals with the v6 baseline, remembering that v6 measured
+after graphics handback. The short before and restored pairs do not
+measure CPU residency. An interrupted wait still goes through guarded
+rollback. Unsafe handback blocks device startup. Require original 64,
+applied and persisted 10, restored 64, two stores, three closed leases,
+the third RTC edge and full CPU retirement.
+
+Early steps stay in RAM until graphics handback. Expect a brief dark
+screen before the result and USB progress. A refusal or missing receipt
+is not a successful comparison. Q35 checks the refusal and return paths.
+
+### RTC VCS1 return and display-audio deadline mismatch
+
+Release `4a713e56e16396eb` from `f64fc0fde` stayed black until a manual
+restart. The request was consumed. The matched EFI trace differed from
+the successful v6 trace only by release and nonce. All 314 USB files and
+103 sessions were unchanged. There is no evidence of kernel progress,
+VCS1 application or restoration, or CPU/GPU residency. The two archived
+copies of the EFI receipts replayed identically. Offline checks passed
+for 417 files and 787 clusters. Ubuntu default and recovery were verified
+and the used request cleared. Do not repeat the installed release.
+
+The v7 image linked the standalone Air display-audio owner. Its
+`clock_ok` rejects elapsed times above 400,000 µs, whereas the host
+adapter and the joint GPU/audio code use the seconds profile. The earlier
+short timer run spent 121,056 µs from the first cold sample through the
+last, including a 2,000 µs middle gap. Substituting the v6 wait brackets
+alone (321,821 µs) estimates 440,877 µs within the lease. This can cause
+an ownership fault before logging. It does not establish the halt site.
+
+Build the v7 audio owner with the same flags as its observer and the Air
+endpoint check. The aggregate audio deadline is now 5 seconds. Individual
+hardware timeouts, CPU wake safeguards and rollback rules are unchanged.
+Verify the linked deadline and test refusal and rollback before retrying.
+
+### Corrected RTC VCS1 run stopped on the round 15 RC6 bound
+
+Release `b282a80972544f35` from `ad78bbe13` produced one session,
+`session-000662e0c2de7172-00`. Both logs show original 64, applied 10,
+persisted 10 and restored 64 with two stores and three closed wake
+leases. Audio returned, all 15 mappings retired, RTC and LAPIC were
+restored and all three APs retired. The exit snapshot verified, but the
+comparison was refused. Both archived copies replayed that refusal.
+
+The first 14 matching brackets totaled 140,762 µs and 108,809 RC6 ticks
+(98.9440% nominal). During those waits core C3 was 99.7337% and 99.6719%
+and package C2/C3 was 99.5887% / 0%. In v6 at 64, RC6 and both package
+counters were flat. The display-audio exclusion differed between runs.
+These partial observations support a connection between GPU idle and
+package C2. They do not establish causality, energy savings or a full pass.
+
+All 15 CPU rows passed with 48 timer deliveries including 33 proofs.
+The last GPU delta was 7,858 ticks, nominally 10,058.24 µs across
+10,055 µs. This exceeds the one-tick allowance by 1.96 µs. The diagnostic
+rolled back before the final RTC edge or restored RC6 pair. The cause
+of the timing discrepancy is unverified. Next measure counter update
+granularity and compare consecutive and cumulative bounds before changing
+acceptance. Keep the refusal on record.
+
+All 314 previous files matched. Hub ports 1 and 2 again failed child
+enumeration. Offline checks passed for 419 files and 790 clusters. The
+service cleared the used request and verified recovery and Ubuntu default.
+
+### Scope for RC6 cadence measurement
+
+From 7836d52ad on PR #640, main 5e6c62d06, ports 538c1b9f3, apps
+9515e4cdb and widgets 4c05fc09c unchanged. Keep the v7 hardware
+transaction, IRQ safeguards and rollback. Limit changes to measurement
+and evidence validation. Record short-window discrepancies, measure
+successive RC6 updates between waits, and check the complete elapsed
+interval independently. Keep legacy receipts strict.
+
+In the partial run, 116,667 ticks across the first to last samples
+represent 149,333.76 µs in 150,823 µs. Only round 15 exceeded the local
+bound. A short-window excess can coexist with a valid continuous delta.
+Neither the PM timer's microsecond timestamps nor the nominal RC6 tick
+conversion alone establishes when the device publishes a new count.
+
+Keep the v7 EFI command and writes. The new `ap-rc6: v=3` record pairs
+each wait with a bracket TSC delta, an explicit one-tick excess flag and
+eight additional residency reads after releasing the peers. Each
+`ap-cadence:` pair contains the PM timestamp offset in µs from the end
+of that bracket and the raw 32-bit count. No extra wait or forcewake
+is requested. Repeated counts and jumps are observations, not proof
+of a specific hardware update period.
+
+Preserve short excesses as anomalies instead of ending the capture at
+the first one. Do not treat those rounds as individually accurate.
+Check total modular movement from the first read through the final burst,
+including gaps, against the continuous elapsed time plus one tick. Also
+require containment within the separate forcewake-released GPU pair.
+Keep invalid-read, time-order, RTC, processor, timer and rollback checks.
+Use the continuous percentage for this diagnostic. Earlier v1 and v2
+records retain their per-window checks.
+
+`make test-air71-cadence` exercises the kernel sampler with synthetic
+clocks, including the 7,858-tick round 15 case and failed full intervals.
+The evidence collector also checks all 256 burst reads and their order.
+The previously archived trial remains incomplete.
+
+### Native RC6 cadence and coordinated idle pass
+
+Release `32106fb9727f8b91` from `0086a140a` produced one session,
+`session-000662e0e542b84c-00`. All 32 four-thread waits completed in
+10,015–10,017 µs each. All 65 private timer interrupts and three RTC
+edges arrived. Both timers returned to their original configurations
+and the three secondary processors retired. VCS1 read 64, then 10 at
+application and readback, then 64 after restoration. The two short
+64 intervals showed no RC6 movement. Three wake leases closed.
+
+| Counter | Baseline at 64 | Temporary 10 |
+|---|---:|---:|
+| GPU RC6, continuous at 10 | 0% | 99.0157% |
+| Core C3, APIC 0 | 99.7661% | 99.7351% |
+| Core C3, APIC 2 | 99.6259% | 99.6710% |
+| Package C2 | 0% | 99.5901% |
+| Package C3 | 0% | 0% |
+
+The continuous delta was 249,077 ticks across 321,988 µs. Individual
+brackets contributed 248,832 ticks across 321,761 µs (98.9881%).
+None exceeded the local bound. Of 256 trailing reads, 250 repeated
+the prior count. Rounds 1, 4, 8, 20, 23 and 29 showed steps of 41, 40,
+41, 42, 40 and 41 ticks respectively within 2–6 µs of the bracket end.
+These 245 ticks account for the entire difference. Steps representing
+51.2–53.76 µs of nominal residency within such short bursts support
+batched counter updates as an explanation for the earlier local excess.
+The exact publication period and cause of that individual excess remain
+unknown. The enclosing temporary pair advanced 251,307 ticks. The
+baseline released audio before measurement, so avoid attributing all
+package changes to the timer alone. Next isolate package C3 constraints
+while keeping CPU policy unchanged. No change to Home.
+
+Both archives replayed identically and the exit snapshot verified. All
+316 prior files matched. USB hub child enumeration still failed on ports
+1 and 2. Offline checks passed for 421 files and 793 clusters. The used
+request was cleared and Ubuntu default and recovery were verified.
+
+### Scope for package C3 isolation by core depth
+
+From a60d19163 on PR #640, reviewed main 725cb8c14, ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c unchanged. Isolate one variable on
+the existing RTC-backed RC6 trial. Compare the four logical CPUs requesting
+C3, then C6, then C3 again, with measured residency on both physical cores
+and package counters. Add an isolated EFI recipe, its build and service
+allowlist, CPU probe, collector and tests. No CPU policy register writes,
+device power changes or Home changes.
+
+The v8 observer uses `--intel-gt-vcs1-depth-air71`. Require the known
+Broadwell identity, MONITOR capabilities on all four processors and
+unchanged E2. Keep the same VCS1 64/10/64 transaction, RTC proof,
+10 ms timer, guarded rollback and retirement. During the temporary
+window all four logical processors request MWAIT 0x10 for rounds 1–8,
+0x20 for 9–24 and 0x10 again for 25–32. Each AP reports its hint and
+the BSP checks all three before accepting a round. No C-state control
+register is programmed. The comparison is isolated from Home.
+
+Collect per-phase core C3/C6 and package C2/C3/C6/C7 ticks against
+the corresponding TSC brackets, plus the continuous GPU RC6 delta
+within each phase. CPU hints do not guarantee residency. Check actual
+core C6 and RC6 before interpreting flat package counters. If deeper
+package residency appears only in the middle phase, core depth is
+implicated under this device configuration. If both cores reach C6
+without it, C6 alone was insufficient. This test cannot identify a
+specific device veto. Guest paths check refusal only. Native results
+remain pending.
+
+### Native core depth comparison passed
+
+Release `f2d72cb6a9dec48b` from `0e00033be` returned one matching session,
+`session-000662e8ae524071-00`. Each of the four logical processors used
+the scheduled hint. Both physical cores recorded C6 in all 16 middle
+waits and none in either C3 phase. Package C2 advanced every round.
+Package C3, C6 and C7 stayed at zero throughout.
+
+| Requested core state | Waits | Core 0 in requested state | Core 2 in requested state | Package C2 | GPU RC6 |
+|---|---:|---:|---:|---:|---:|
+| C3 before | 8 | 99.7018% | 99.6780% | 99.5535% | 99.0060% |
+| C6 | 16 | 99.4750% | 99.6629% | 99.3248% | 99.0710% |
+| C3 after | 8 | 99.6973% | 99.6842% | 99.5545% | 98.9867% |
+
+Waits measured 10,018–10,019 µs in C3 and 10,037–10,039 µs in C6.
+RC6 had no local excesses. Core C6 alone was insufficient under this
+configuration. The run does not identify a device veto. Ubuntu previously
+recorded core C7 and package C3. Next isolate core C7s with the same
+controls before changing any device power state.
+
+All 65 private timer interrupts and three RTC edges arrived. Both
+timers were restored and all three secondary processors retired.
+VCS1 read 64, 10, 10 and 64. The exit snapshot verified and both
+archives replayed identically. Hub ports 1 and 2 again failed child
+enumeration. All 318 prior files matched. Offline checks passed for
+423 files and 796 clusters. The used request was cleared and the
+service verified Ubuntu default and recovery.
+
+### Scope for coordinated C7s and package C3
+
+From 9196401ff on PR #640, reviewed main 725cb8c14. Keep ports
+538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c pinned. Add an isolated
+EFI profile, its build and service checks, AP and BSP measurements,
+collector and tests. Compare 8 C3, 16 C7s and 8 C3 requests with the
+same GPU transaction and RTC safeguards as v8. Check actual core C7
+and C6 fallback against package residency. No Home or policy changes.
+
+The v9 observer uses `--intel-gt-vcs1-c7s-air71`. Ubuntu lists C7s
+as MWAIT 0x32 (166 µs exit latency) on all four logical processors.
+The exact CPUID.5 gate includes four C7 substates. The BSP checks
+each secondary processor's issued hint against the schedule. Rounds
+1–8 and 25–32 retain 0x10. Rounds 9–24 use 0x32. The same 10 ms
+private timer, RTC guard, 256 trailing RC6 reads and VCS1 64/10/64
+transaction apply. Keep AC and USB connected, lid open. Expect a
+brief dark screen before the result and automatic return to Ubuntu.
+
+Require mode mwait-c7s and the C7 delta from MSR 0x3fe on each
+physical core alongside C3 and C6. The counter measures the C7 family.
+It does not distinguish C7s from other C7 substates. Check per-phase
+package C2, C3, C6 and C7 independently. Preserve zero results, including
+a shallower outcome despite a C7s request. Inspect actual core and GPU
+residency before drawing conclusions about package constraints.
+No CPU power policy writes. VM boot paths exercise refusal only.
+
+### Native coordinated C7s comparison passed
+
+Release `e8ec51483a721fcc` from 58e438231 produced one new session
+`session-000662e9da220664-00`. All 32 rounds completed. Percentages
+below use the measured intervals. Core columns report the requested
+family on the physical cores represented by APIC IDs 0 and 2.
+
+| Request | Rounds | Wait (µs) | Core 0 | Core 2 | Package C2 | Package C3 | GPU RC6 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C3 | 1–8 | 10019–10020 | 99.68% | 99.69% | 99.54% | 0% | 98.96% |
+| C7s | 9–24 | 10038–10039 | 99.49% | 99.65% | 99.31% | 0% | 99.18% |
+| C3 | 25–32 | 10018–10020 | 99.69% | 99.67% | 99.54% | 0% | 98.98% |
+
+Both cores recorded C7 in all 16 middle rounds after all four threads
+issued 0x32. Package C2 advanced every round. Package C3, C6 and C7
+never advanced. As in the C6 comparison, deeper core idle alone did
+not unlock package C3. Next compare audio and PCIe device power states
+and latency requests read-only during the same waits. No device has
+been established as the cause.
+
+Continuous RC6 was 99.09%. VCS1 returned from 10 to 64. All 65 timer
+interrupts and three RTC edges arrived, both timers were restored and
+the secondary processors retired. Hub ports 1 and 2 again failed child
+enumeration. Both archived evidence replays matched and the workspace
+USB passed offline checks with 425 files and 799 clusters. The service
+verified current and recovery images, Ubuntu default and no pending
+request after clearing the used ticket.
+
+### Scope for coordinated device and latency observations
+
+From 31949cd46 on PR #640 against main 725cb8c14, retain ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c. Extend the isolated C7s observer
+and collector with read-only audio and PCIe snapshots at the boundaries
+of the three phases. Preserve the existing timers, graphics transaction,
+boot profile and recovery. No Home, service or device policy changes.
+
+Use the same guarded C7s recipe and require `ap-latency:` in the new
+run record. Match the 17 functions and capability offsets from this
+Air's Ubuntu capture. Sample before round 1 and after the last RC6
+read of rounds 8, 24 and 32. Bound each scan to 5 ms and check the
+timestamps against the adjacent RC6 brackets. Configuration reads can
+wake links. Compare with the prior run without these reads.
+
+Observe both audio functions, five root ports and ten downstream PCIe
+functions. Collect PMCSR state, PME status/enable, bus mastering,
+Transactions Pending where supported, ASPM controls, LTR enable,
+five snoop/no-snoop maximum pairs and the package C3 interrupt response
+limit. These are boundary snapshots. Pending transactions do not
+identify outstanding latency requests. The [Intel PCH datasheet,
+section 5.2.3.5](https://www.intel.cn/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
+describes separate dynamic messages. No validated aggregate request
+register was identified for this chipset. Report live LTR as unknown.
+
+The saved Ubuntu configuration replay passed all four scans and rejected
+altered identities and capability headers. The joined synthetic collector
+rehearsal and 480 focused tests passed. Native result pending.
+
+### Coordinated device check refused before first scan
+
+Release `464fdf948b19d53a` from 18ab7d36e, matched session
+`session-000662ea133bf783-00`, verified exit. Both snapshots of BCS
+showed start 0x03eef000 and control 0xf001, the previously observed
+enabled branch. Enabled mask 16 fails vcs1_profile even with no pending
+work. The preceding C7s trial had mask zero. VCS1 read 64 in both
+traffic samples and received no stores. No GPU reset or flip occurred.
+Zero coordinated waits and zero latency snapshots ran. This gives no
+evidence about the cause of package C3 exclusion.
+
+The 33 preliminary timer interrupts and two RTC edges arrived. Both
+timers were restored, all three APs retired and all 15 graphics mappings
+were released. Hub ports 1 and 2 again failed enumeration. Both archives
+replayed the refusal. All 322 prior files were unchanged and offline
+checks passed with 427 files and 802 clusters. Cleared the used ticket
+and verified Ubuntu default and recovery. Repeat unchanged with fresh
+admission. Do not clear an enabled ring to force the measurement.
+
+### Unchanged device repeat stopped in the second C3 round
+
+Release `592e66d62dcafddf`, session `session-000662eb95d473c2-00`.
+Kernel, ramdisk and EFI binaries matched 464fdf948b19d53a. Both engine
+samples showed enabled mask zero. The initial 256 µs scan found all
+17 devices in D0. Both audio functions, 00:1c.0 and 06:03.0–06:06.0
+were D3 in the earlier Ubuntu capture. No sampled Transactions Pending
+bit was set. Five enabled LTR pairs were 0x10031003 (3,145,728 ns each
+way), with C3 interrupt response limit 67,584 ns. Live requests remain
+unknown. Only the opening snapshot was captured.
+
+Round 1 completed in 10,018 µs with core C3 99.68% and 99.67%, package
+C2 99.53% and package C3 zero. In round 2 the BSP timer arrived at
+10,013 µs but APIC 2 measured only 9,112 TSC ticks and zero C3.
+Coordination fault 7 is consistent with an early return. Its trigger
+is unknown. No C7s comparison qualified. Next retain per-peer early,
+command and acknowledgement data on failure and bracket the failed
+round with a device snapshot after releasing peers and restoring VCS1.
+Keep the existing rejection criteria.
+
+VCS1 read back 64 after temporary 10. Both timers were restored, all
+three APs retired and all 15 mappings were released. The exit snapshot
+verified and both archives reproduced the incomplete result. The two
+hub enumeration errors persisted. All 324 prior files were unchanged.
+Offline checks passed for 429 files and 805 clusters. Cleared the used
+request and verified Ubuntu default and recovery.
+
+### Scope for premature wake evidence
+
+From 73b381965 on PR #640, reviewed main 725cb8c14. Retain ports
+538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c. Instrument the isolated
+C7s AP mailbox and failure collector. Capture a follow-up device scan
+only after verified graphics, timer and processor handback. Preserve
+the existing boot recipe, rejection criteria and device policy.
+
+The C7s build samples each AP's command as the first instruction after
+MWAIT. The existing later comparison still decides early return. Save
+the AP's TSC bracket, the BSP timestamp preceding release stores and
+the last acknowledgement before STOP retirement. Compare the command
+with 256+n (arm), 512+n (resume) and the stop sentinel. Do not infer
+a hardware wake source from timing alone. Print counters only for a
+matching done sequence. Preserve armed and done even on cancellation.
+
+Require the new `ap-wake:` receipt for this run. For a failed RC6/CPU
+round, keep three `ap-peer:` rows and, after verified timer restoration,
+AP retirement, graphics handback and VCS1 rollback, an `ap-post:`
+snapshot. Compare the 17 devices with the last phase boundary. The
+post scan includes cleanup effects and cannot identify transient LTR
+requests. Never count a refusal as a complete comparison.
+
+485 focused tests passed. A host replay of the prior refusal with
+synthetic peer data and saved Ubuntu PCI configuration exercised
+post-scan decoding, withheld graphics return and missing rollback.
+The existing VCS1 adapter passed interrupted waits and cleanup tests.
+Native checks use the same AC, USB, open lid and automatic Ubuntu return.
+
+### Wake trace trial refused before coordinated idle
+
+Release `260f9f8a9912fdb8` from 4512e3bfd matched one session,
+`session-000662ebea68b704-00`. Both engine samples showed BCS enabled
+(mask 16, start 0x03eef000, control 0xf001), as on 464fdf948b19d53a.
+Both traffic samples showed VCS1 at 64. Admission refused before any
+VCS1 store, coordinated wait or device scan. The new wake header
+reported failed=0 because no round started. The per-peer and post-scan
+paths remain untested on hardware. Retry with fresh admission, keeping
+the enabled-ring guard intact.
+
+All 33 preliminary timer interrupts and two RTC edges arrived. Both
+timers were restored, all three APs retired and all 15 mappings were
+released. The same two hub enumeration failures persisted. The exit
+snapshot verified and both archives reproduced the refusal. All 326
+prior files were unchanged. Offline checks passed for 431 files and
+808 clusters. Cleared the used request and verified Ubuntu default
+and recovery.
+
+### Unchanged wake trace repeat completed all phases
+
+Release `0e89644351483cfa` from b6a9ca97a matched one session,
+`session-000662ec6cb47a7d-00`. The binaries matched 260f9f8a9912fdb8.
+All 32 rounds passed without a reported early wake. This leaves the
+intermittent failure unexplained and the failure-only scan unexercised
+on hardware.
+
+| Request | Rounds | Core 0 | Core 2 | Package C2 | Package C3 | GPU RC6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| C3 | 1–8 | 99.68% | 99.67% | 99.54% | 0% | 99.06% |
+| C7s | 9–24 | 99.50% | 99.66% | 99.31% | 0% | 99.12% |
+| C3 | 25–32 | 99.68% | 99.67% | 99.54% | 0% | 98.98% |
+
+Core columns show C3 or C7-family residency. Package C6/C7 also
+remained zero. The four scans took 256–257 µs each. All 17 devices
+reported D0 with identical sampled fields at every boundary. No
+Transactions Pending bit was set. Five enabled LTR pairs stayed at
+0x10031003 and C3 IRTL at 67,584 ns. Live requests remain unknown.
+The earlier Ubuntu comparison still differs for both audio functions,
+00:1c.0 and 06:03.0–06:06.0. Investigate audio controller activity
+and ownership before testing a D-state transition. The snapshots
+alone cannot establish which device limits package residency.
+
+All 65 timer interrupts and three RTC edges arrived. Both timers were
+restored, APs retired, VCS1 returned to 64 and all mappings retired.
+Both hub enumeration errors persisted. Exit verified, both archives
+replayed and all 328 prior files were unchanged. Offline checks passed
+for 433 files and 811 clusters. Cleared the used request and verified
+Ubuntu default and recovery.
+
+### Scope for audio activity and D3 eligibility
+
+From d2fd5cdd8 on PR #640, reviewed main 1975dca58 and the Wi-Fi
+and Broadwell branches. Retain ports 538c1b9f3, apps 9515e4cdb and
+widgets 4c05fc09c. Reuse the C7s diagnostic's display-audio lease
+evidence. Check PCH HDA activity after verified handback and before
+ordinary drivers start. Include a software ownership check and collect
+both endpoints even on a clean enabled-blitter refusal. No new device
+writes, codec commands, D-state changes or Home policy changes.
+
+Ubuntu showed both 00:03.0 and 00:1b.0 suspended in D3hot under
+snd_hda_intel, with 16 KiB BARs at 0xc1610000 and 0xc1614000.
+On the last successful native trial the display HDA phases showed
+PCI commands 6, 2, 2, 6, a released temporary lease, three quiet
+streams and no DMA enables. Neither this lease nor the absence of
+an SrvrOS PCM client establishes permanent ownership.
+
+Require `air71-audio:` for this C7s image. After AP retirement, timer
+restoration and verified graphics return, validate the exact PCH
+identity, BAR, D0 controls, software audio state, root and cache type.
+Map one read-only NX page. Sample control fields twice at least 1 ms
+apart before driver startup. Include WAKEEN, interrupt enables, stream
+RUN/reset/interrupt masks, CORB/RIRB and position-buffer DMA enables.
+With reset asserted, activity is unknown. Retire the alias and halt on
+uncertain teardown. Require matching boot and exit records plus the
+four display lease phases. Keep the audio result separate from the
+idle result, including after a clean blitter refusal.
+
+D3hot remains unapproved for both endpoints. The graphics trial needs
+display HDA in D0 during exclusion. PCH bus mastering is enabled in the
+prior snapshot. Before attempting a transition, establish exclusive
+control, codec and wake handling, DMA quiescence and a tested restore
+path for each controller. Quiet samples alone cannot supply those
+guarantees. No codec commands or new controller writes in this trial.
+See the [Linux Intel HDA suspend implementation](https://linux.googlesource.com/linux/kernel/git/bpf/bpf-next/+/refs/heads/master/sound/hda/controllers/intel.c)
+for a comparison of driver-managed wake handling.
+
+489 focused tests passed, including simulated ownership, DMA, reset,
+mismatched BAR, cache, mapping and teardown cases. Replayed three
+archived display handbacks with synthetic PCH samples. Keep AC and USB
+connected with lid open. Automatic return, no audio interaction.
+
+### Native audio activity and ownership observations passed
+
+Release `d431ccb6fe1cfc6d` from dcd57f110 matched one session,
+`session-000662eccd5309a8-00`. The four display HDA phases were
+quiet with PCI command 6, 2, 2, 6 and verified lease release. At all
+four idle boundaries both audio functions were D0. Display bus mastering
+was inhibited and PCH bus mastering remained enabled. Neither had PME
+enabled. Display Transactions Pending was clear. That field is
+unavailable for PCH HDA.
+
+After handback, PCH had no SrvrOS PCM owner. Two reads 1,125 µs apart
+matched (GCAP 0x4401, GCTL 1). All eight streams were stopped, with
+no stream resets or interrupt enables. WAKEEN, INTCTL, CORBCTL, RIRBCTL
+and the position buffer low register were zero. The read-only mapping
+retired. These samples cannot establish continuous inactivity during the
+waits or exclusive control. Neither D3hot transition was attempted or
+qualified. Next isolate PCH requester ownership, verify quiescence on
+both sides of a reversible bus-master inhibit and test restoration in
+D0 before considering codec and controller power transitions.
+
+All 32 rounds passed. During C7s requests the cores recorded 99.50%
+and 99.65% C7-family residency, GPU RC6 99.19% and package C2 99.30%.
+Package C3/C6/C7 stayed zero throughout. No audio cause was established.
+All 65 timer interrupts and three RTC edges arrived. APs retired, both
+timers were restored and VCS1 returned to 64. Hub ports 1 and 2 again
+failed enumeration. Exit verified, both archives replayed and all 330
+prior files were unchanged. Offline checks passed for 435 files and
+814 clusters. Cleared the used request and verified Ubuntu default
+and recovery.
+
+### Scope for PCH audio bus mastering
+
+From 25e78ebb9 on PR #640 against main 1975dca58. Keep ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c. Isolate the early Air7,1 PCH
+command experiment in a new EFI image and service profile. Preserve
+the existing C7s and Home paths. Compare four enabled, eight inhibited
+and four restored C7s requests inside the same coordinated 32 rounds.
+Require early CPU exclusion, no audio client, exact quiet HDA controls
+and verified rollback. No D-state or codec changes. Keep the existing
+display lease, VCS1 transaction, SMI checks and RTC backstop.
+
+The v10 `--intel-gt-vcs1-pch-air71` diagnostic is limited to the
+onboard HDA function 00:1b.0. Before driver startup the BSP owns the
+sole kernel root with IRQs masked. The other processors only exchange
+static mailbox commands. Require the active display exclusion, no PCM
+owner, disabled SrvrOS audio, the exact PCI identity, subsystem,
+BAR and PMCSR, a read-only uncached mapping and unchanged SMI count.
+This assumes cooperative EFI. It cannot exclude arbitrary firmware.
+
+Require GCAP 0x4401, GCTL 1, all eight streams stopped and no reset,
+interrupt, wake or DMA enables. Check twice at entry and around each
+wait. Use only 16-bit PCI Command stores, 6 to 2 before wait 13 and
+2 to 6 after wait 20, with immediate readback. Keep the controller in
+D0. Reconcile the command on an interrupted wait before GPU handback.
+If ownership or quiescence is lost, never blindly re-enable DMA.
+An uncertain command or mapping halts before ordinary device startup.
+
+Require matching ap-pch records in both logs, bracket each RC6 and CPU
+interval and check the four phase snapshots. Sum package C2/C3/C6/C7
+deltas against TSC separately for rounds 9–12, 13–20 and 21–24. Do
+not attribute a difference to D3. No D-state transition is tested.
+
+493 focused tests passed. Host cases cover interruption in each of the
+16 waits, busy streams, active DMA, lost writes, SMI changes and failed
+teardown. The synthetic collector rejected the Ubuntu D3 snapshot and
+accepted the previous native D0 fields. The VM checks exercise refusal
+and return paths only. Keep AC and workspace USB connected, lid open.
+Allow automatic return. Photograph a halt and restart into Ubuntu.
+
+### Native PCH audio bus-master comparison passed
+
+Release `014689d464c4baf0` from 97e3f4988 matched session
+`session-000662ed1ca87a73-00`. All 32 waits passed. Two command
+stores changed 00:1b.0 from 6 to 2 and back to 6. The inhibited interval
+was 83,053 µs. All 16 C7s command brackets matched the planned sequence.
+
+| Bus mastering | Rounds | Core 0 C7 | Core 2 C7 | Package C2 | Package C3 |
+| --- | --- | --- | --- | --- | --- |
+| Enabled | 9–12 | 99.494% | 99.655% | 99.306% | 0% |
+| Disabled | 13–20 | 99.495% | 99.652% | 99.303% | 0% |
+| Restored | 21–24 | 99.500% | 99.654% | 99.309% | 0% |
+
+Package C6 and C7 also recorded zero in all three windows. Disabling
+onboard audio bus mastering alone did not unlock package C3 in D0.
+Continuous GPU RC6 was 99.10%. Both post-return PCH samples were
+quiet, with eight stopped streams, DMA disabled and bus mastering
+enabled. The display lease returned. This validates temporary command
+control under the early-boot guards. D3hot and runtime ownership remain
+untested. Review codec state, wake handling and restore requirements
+before any power-state change.
+
+All 65 local interrupts and three RTC edges arrived. Timers, VCS1 and
+graphics mappings were restored or released and the APs retired.
+The two hub enumeration errors persisted. Exit verified and both
+archives replayed. All 332 prior files were unchanged. Offline checks
+passed for 437 files and 817 clusters. Cleared the used ticket and
+verified Ubuntu default and recovery.
+
+### Air7,1 codec and wake preflight scope
+
+Use the existing v10 PCH comparison on the 4 GB Air7,1 only. After
+handback, extend the read-only D0 observer to sample wake and interrupt
+latches, immediate-command readiness, ring configuration and stopped
+stream programming twice. Cross-check against the local CS4208 Linux
+runtime and codec evidence. Require matching records in both logs for
+this trial. No new writes, codec commands, reset, wake acknowledgement,
+D3 transition, display endpoint changes or Home changes. Preserve all
+existing refusal paths. Record what a future resume would have to
+restore and which codec questions remain open.
+
+#### Preflight evidence and restoration gates
+
+Ubuntu reported 00:1b.0 suspended in D3hot and hdaudioC0D0 suspended.
+Reading card0/codec#0 woke the controller to D0. Five seconds later it
+was suspended in D3hot again. Codec 0 is CS4208 1013:4208, subsystem
+106b:7d00. AFG 01 advertises D0, D3, D3cold, S3D3cold, CLKSTOP and
+EPSS. During the read the AFG and input 07 reported requested and
+actual D0, and 22 widgets reported D3. Pins 10 and 18 (hex) had
+unsolicited tags 1 and 2 enabled. The PCI wakeup policy said disabled
+throughout. These observations describe Linux with its driver loaded.
+The probe disturbed power and cannot establish the native AFG state.
+
+The [HDA specification, sections 3 and 7](https://www.intel.com.br/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=34)
+distinguishes latched link events from codec power. STATESTS can reflect
+reset enumeration or wake. Writing ones clears events. The
+[Linux Intel driver](https://codebrowser.dev/linux/linux/sound/hda/controllers/intel.c.html#1109)
+arms WAKEEN around runtime shutdown and resume. System wake policy alone
+does not establish the link mask. SrvrOS hda_core_verb clears response
+valid before issuing a command. Calling it now could discard a response.
+
+Require two air71-link records after the existing bus-master rollback.
+Base mask bits 0/1/2 denote CORB, RIRB and position programming.
+Per-stream masks record nonzero tags, formats, buffer programming and
+latched completion/errors. A stable nonzero event still needs handling.
+The PMCSR guard continues to refuse anything except 0008. This capture
+inventories state and cannot serve as a restore image.
+
+Before D3hot, establish an idle command path and query identity, AFG
+and widget requested/actual power under a separate bounded lease.
+Resolve pending events and jack handling with the owner. Require a tested
+stop and restart path with full owned PCI, link, stream, DMA, codec
+route, pin and interrupt settings. On return verify D0 and BAR decode
+before MMIO, re-establish link and codec identity, validate rings and
+buffer ownership before enabling bus mastering, reconcile wake events
+before unmasking interrupts, and verify the original command and wake
+policy. Never replay status bits or stale DMA pointers. A timeout or
+uncertain handback must prevent further use. No D3 authorization follows
+from this preflight.
+
+#### Passive link result and integration
+
+Release `4f13eed430a5304a` at 52b4f9ea1 returned in
+`session-000662ed7a5b4c9f-00`. Both logs match. All 32 rounds finished,
+bus mastering returned, and package C3 stayed zero. The two D0 samples
+1,221 µs apart match. PME from D3hot is advertised, PME disabled and
+clear. WAKEEN and INTSTS were zero. STATESTS was 1, ICIS was 2 (valid
+response), RIRBSTS was 1. Both ring bases were programmed with CORB
+write/read and RIRB write pointers at 186. Neither ring was running.
+Eight streams were stopped with zero masks. Do not issue a verb or
+clear these retained events. Their owner and age remain unknown.
+
+The two hub enumeration failures persisted. Exit verified. Both archive
+replays matched. All 334 prior files survived. Offline checks passed
+for 439 files and 820 clusters. The used ticket was cleared and Ubuntu
+default and recovery verified.
+
+Integrated origin/main 8e38c641f with ports a38f4d527, apps fd2ec0782
+and widgets 4c05fc09c. Kept the other machines' stationary, idle and
+wireless profiles alongside the Air7,1 diagnostics. All 497 focused
+tests passed. Native observations above apply to the pre-merge build.
+
+#### Retained HDA response scope
+
+Start from merged main 2928137d3 with its matched pins. In the Air7,1
+PCH v10 post-return D0 observer and collector only, sample the retained
+immediate command and response under stable idle status and inspect
+ring sizes and response threshold. Require two paired receipts. Keep the
+existing bus-master comparison, timer guards and rollback unchanged.
+No acknowledgement, command submission, ring memory access, controller
+reset or D3 transition. No change to other machines or normal startup.
+
+[9 Series PCH registers 17.1.2.30–33](https://www.intel.cn/content/dam/www/public/us/en/documents/datasheets/9-series-chipset-pch-datasheet.pdf#page=648)
+define the command latch, read-only response and write-one-to-clear
+valid bit. Only inspect the words at ICIS 2 with streams stopped, rings
+off, position DMA disabled and GCTL 1. Check status around duplicate
+reads. Sample the ring configuration without following either address.
+Compare both pairs and both logs. Decode the stored command's codec,
+node and raw 12/8-bit fields only. A matching pair cannot prove the
+issuer, command-response association, age or live codec state. Preserve
+an incomplete result if unavailable or changing. Never clear a pending
+response to make this check pass.

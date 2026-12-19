@@ -10,7 +10,9 @@
 #include <srvros/power.h>
 #include <stddef.h>
 #include <srvros/display_resource_audit.h>
-#define GFX_VA 0xffffc001f3200000ull
+/* Home also maps the battery platform's HPTC at 0xffffc001f3200000.
+ * Keep both display pages outside its read-only RCBA window. */
+#define GFX_VA 0xffffc001f3202000ull
 #define WELL_VA 0xffffc001f3201000ull
 static struct package_ltr latency[2][PCI_MAX_DEVICES];
 static uint32_t bdfs[PCI_MAX_DEVICES],ids[PCI_MAX_DEVICES];

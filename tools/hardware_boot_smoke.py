@@ -349,7 +349,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ap-c3-sim",action="store_true",help="VM-only coordination rehearsal; no C3 or residency MSRs")
     parser.add_argument("--ap-cpus",type=int,choices=(1,2,4,6),default=4)
-    parser.add_argument("--ap-inject",choices=("missing","fault","c3-missing","c3-early","c3-fault"))
+    parser.add_argument("--ap-inject",choices=("rtc-missing","missing","fault","c3-missing","c3-early","c3-fault"))
     parser.add_argument("--efi-probe-fault", choices=("missing-helper", "missing-acpi", "missing-acpi-vector"), help="exercise boot handoff variants only in the disposable VM image")
     parser.add_argument("--ubuntu-efi", type=Path, help="boot this Ubuntu shimx64.efi and grubx64.efi pair in OVMF")
     parser.add_argument("--boot-wait", type=float, default=180)
@@ -494,11 +494,18 @@ def main():
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
     hsw_capture=bool(air61_session) or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
-    ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
+    ap_single=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-single-"))
+    ap_cycles=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-cycles-"))
+    ap_allidle=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-allidle-"))
+    ap_timer=ap_allidle or ap_cycles or ap_single or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
+    air72_peer=manifest.get("config_version")==boot.AIR72_PEER
+    ap_capture=ap_timer or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
+    if args.ap_inject=="rtc-missing" and not (ap_allidle and args.ap_cpus==4):
+        parser.error("RTC injection requires the four-processor RTC diagnostic")
     if args.ap_inject and not (ap_capture or (coord_capture and args.ap_c3_sim)): parser.error("AP injection requires AP diagnostic/simulation")
-    if args.ap_inject and args.ap_inject.startswith("c3-") and not args.ap_c3_sim: parser.error("C3 injections require simulation")
+    if args.ap_inject and args.ap_inject.startswith("c3-") and not (args.ap_c3_sim or air72_peer): parser.error("C3 injections require simulation")
     cpu_load_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v35-","ram-usb-v1-mwait-","ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     audio_listen=bool(probe and manifest["config_version"].startswith("ram-usb-v1-audio-listen-"))
     idle_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v23-"))
@@ -543,19 +550,19 @@ def main():
     storage_only_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-storage-only-","ram-usb-v2-storage-only-","ram-usb-v3-storage-only-")))
     storage_wait_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-storage-wait-"))
     desktop_idle_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v25-","ram-usb-v26-")))
-    battery_preflight=bool(probe and manifest["config_version"].startswith("ram-usb-v60-"))
+    battery_preflight=bool(probe and manifest["config_version"].startswith(("ram-usb-v60-", "ram-usb-v1-air71-power-")))
     power_telemetry=bool(probe and manifest["config_version"].startswith(("ram-usb-v26-","ram-usb-v35-","ram-usb-v1-mwait-")))
     if args.probe_network and not (desktop_idle_capture and power_telemetry):
         parser.error("--probe-network requires the v26 desktop idle/power stage")
     auto_return=bool(air61_session) or manifest["config_version"].endswith("-auto-return")
     battery_home_work=bool(probe and manifest["config_version"].startswith("ram-usb-v69-"))
-    battery_home_transitions=bool(probe and manifest["config_version"].startswith(("ram-usb-v52-","ram-usb-v68-")))
-    battery_home_desktop=bool(probe and manifest["config_version"].startswith(("ram-usb-v51-","ram-usb-v67-")))
+    battery_home_transitions=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-home-ac-","ram-usb-v52-","ram-usb-v68-")))
+    battery_home_desktop=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-monitor-","ram-usb-v51-","ram-usb-v67-")))
     battery_home_session=bool(probe and manifest["config_version"].startswith(("ram-usb-v49-","ram-usb-v66-")))
     battery_home=bool(probe and manifest["config_version"].startswith(("ram-usb-v48-","ram-usb-v65-")))
-    battery_smbus_transitions=bool(probe and manifest["config_version"].startswith("ram-usb-v63-"))
+    battery_smbus_transitions=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-ac-","ram-usb-v63-")))
     battery_smbus_files=bool(probe and manifest["config_version"].startswith(("ram-usb-v47-","ram-usb-v64-")))
-    battery_smbus=bool(probe and manifest["config_version"].startswith(("ram-usb-v46-","ram-usb-v62-")))
+    battery_smbus=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-smbus-","ram-usb-v46-","ram-usb-v62-")))
     battery_query=bool(probe and manifest["config_version"].startswith("ram-usb-v45-"))
     battery_controls=bool(probe and not wifi_calibration and manifest["config_version"].startswith("ram-usb-v44-"))
     battery_app_files=bool(probe and "srvros.capture=battery-app-files" in (source/"limine.conf").read_text())
@@ -564,7 +571,7 @@ def main():
     battery_desktop=bool(probe and manifest["config_version"].startswith("ram-usb-v40-"))
     battery_service=bool(probe and manifest["config_version"].startswith(("ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-")))
     battery_transitions=bool(probe and manifest["config_version"].startswith("ram-usb-v32-"))
-    battery_capture=bool(probe and not wifi_calibration and manifest["config_version"].startswith(("ram-usb-v31-","ram-usb-v32-","ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-","ram-usb-v40-","ram-usb-v41-","ram-usb-v42-","ram-usb-v43-","ram-usb-v44-","ram-usb-v45-","ram-usb-v46-","ram-usb-v47-","ram-usb-v48-","ram-usb-v49-","ram-usb-v51-","ram-usb-v52-","ram-usb-v61-","ram-usb-v62-","ram-usb-v63-","ram-usb-v64-","ram-usb-v65-","ram-usb-v66-","ram-usb-v67-","ram-usb-v68-","ram-usb-v69-")))
+    battery_capture=bool(probe and not wifi_calibration and manifest["config_version"].startswith(("ram-usb-v1-air71-home-ac-","ram-usb-v1-air71-monitor-","ram-usb-v1-air71-ac-","ram-usb-v1-air71-smbus-","ram-usb-v1-air71-battery-","ram-usb-v31-","ram-usb-v32-","ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-","ram-usb-v40-","ram-usb-v41-","ram-usb-v42-","ram-usb-v43-","ram-usb-v44-","ram-usb-v45-","ram-usb-v46-","ram-usb-v47-","ram-usb-v48-","ram-usb-v49-","ram-usb-v51-","ram-usb-v52-","ram-usb-v61-","ram-usb-v62-","ram-usb-v63-","ram-usb-v64-","ram-usb-v65-","ram-usb-v66-","ram-usb-v67-","ram-usb-v68-","ram-usb-v69-")))
     battery_filesystem=battery_smbus_files or battery_app_files or battery_load or bool(probe and manifest["config_version"].startswith("ram-usb-v38-"))
     battery_usb_write=bool(probe and manifest["config_version"].startswith("ram-usb-v36-"))
     battery_marker="battery-smbus-transitions-capture" if battery_smbus_transitions else "battery-home-work-capture" if battery_home_work else "battery-home-transitions-capture" if battery_home_transitions else "battery-home-desktop-capture" if battery_home_desktop else "battery-home-session-capture" if battery_home_session else "battery-home-capture" if battery_home else "battery-smbus-files-capture" if battery_smbus_files else "battery-smbus-capture" if battery_smbus else "battery-query-capture" if battery_query else "battery-controls-capture" if battery_controls else "battery-app-files-capture" if battery_app_files else "battery-load-capture" if battery_load else "battery-text-capture" if battery_text else "battery-desktop-capture" if battery_desktop else "battery-service-capture" if battery_service else "battery-transition-capture" if battery_transitions else "battery-capture"
@@ -924,7 +931,16 @@ def main():
                                         distance-=step
                             pointer_event("btn", button="left", down=True)
                             cycles = 16 if args.air61_sustained_drag else 8 if home_trial else 1
-                            for delta in ([9]*12 + [-9]*12)*cycles:
+                            for step, delta in enumerate(([9]*12 + [-9]*12)*cycles):
+                                # Exercise the retained slow-frame prefix before it fills.
+                                if (args.air61_sustained_drag and step == 24 and
+                                        manifest["config_version"].startswith("ram-usb-v5-air61-home-")):
+                                    time.sleep(0.5)
+                                # Hold still beyond Home's quiet interval while a save
+                                # is due. Resuming must remain in the same drag range.
+                                if (args.air61_sustained_drag and step == 288 and
+                                        manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-"))):
+                                    time.sleep(1.5)
                                 pointer_event("rel", axis="x", value=delta)
                             pointer_event("btn", button="left", down=False)
                             if args.air61_sustained_drag:
@@ -1150,6 +1166,23 @@ def main():
                             assert "srvros.desktop=session" in exit_log
                             assert "deskd: gfx-present end" in exit_log
                             assert "air61-home:" not in exit_log
+                            if manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-")):
+                                trial = manifest["config_version"].startswith("ram-usb-v3-air61-home-")
+                                assert ("srvros.hsw-wake=home-idle-trial" in exit_log) == trial
+                                adaptive = manifest["config_version"].startswith("ram-usb-v4-air61-home-")
+                                assert ("srvros.hsw-wake=home-adaptive-trial" in exit_log) == adaptive
+                                ordinary = manifest["config_version"].startswith("ram-usb-v5-air61-home-")
+                                assert ("srvros.hsw-wake=home-adaptive " in exit_log) == ordinary
+                                assert ("srvros.hsw-wake=kernel-bit-once" in exit_log) == (not trial and not adaptive and not ordinary)
+                                assert "hsw-home-adaptive:" not in exit_log
+                                assert "hsw-adaptive:" not in exit_log
+                                assert "hsw-home-idle:" not in exit_log
+                                assert "srvros.air61-services=home" in exit_log
+                                assert "battery-monitor: auto_start=1 native=explicit-session" in exit_log
+                                assert "battery-workspace-controls: complete=yes" in exit_log
+                                assert "revoked=yes retired=yes mounted=yes native=explicit" in exit_log
+                                assert "air61-services: completed=1" in exit_log
+                                assert "air61-services: pwm_lease=" not in exit_log
                             if args.air61_sustained_drag:
                                 intervals = [(int(a), int(b)) for a,b in re.findall(
                                     r"^desktop-drag-range: .* first_us=(\d+) last_us=(\d+)$", exit_log, re.M)]
@@ -1161,6 +1194,10 @@ def main():
                                 stats=re.search(r"workspace-home: deferred_checks=(\d+) periodic_attempts=(\d+)",exit_log)
                                 assert stats and int(stats[1])>40 and int(stats[2])==len(saves)
                                 assert "forced=1" not in exit_log
+                                if manifest["config_version"].startswith("ram-usb-v5-air61-home-"):
+                                    from air61_frames import check_vm
+                                    report = check_vm(exit_log)
+                                    (logs / "air61-slow-frames.json").write_text(json.dumps(report, indent=2)+"\n")
                             assert re.search(r"air61-fixture: prepared=1 frames=[1-9]\d* exited=1 clean=1", exit_log)
                             assert re.search(r"air61-system-end: services=\d+ retired=1", exit_log)
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
@@ -1197,7 +1234,13 @@ def main():
                         if manifest['config_version'].startswith(('ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
                             assert 'srvros.hsw-bcs=disable-idle-once' in exit_log and 'hsw-park' not in exit_log
                         if manifest['config_version'].startswith(('ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
-                            assert 'srvros.hsw-wake=kernel-bit-once' in exit_log
+                            if manifest['config_version'].startswith('ram-usb-v16-hsw-stationary-'):
+                                three = manifest['config_version'].startswith('ram-usb-v16-hsw-stationary-three-')
+                                assert ('srvros.hsw-wake=stationary-three' in exit_log) == three
+                                assert ('srvros.hsw-wake=stationary-cycle' in exit_log) != three
+                                assert 'hsw-stationary:' not in exit_log and 'srvros.hsw-wake=kernel-bit-once' not in exit_log
+                            else:
+                                assert 'srvros.hsw-wake=kernel-bit-once' in exit_log
                             assert not any(line.startswith(('hsw-power','hsw-engine','hsw-arb')) for line in exit_log.splitlines())
                         if manifest['config_version'].startswith(('ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
                             assert 'srvros.hsw-opregion=observe' in exit_log and 'hsw-opregion:' not in exit_log
@@ -1228,9 +1271,35 @@ def main():
                         from hardware_ap_owner import ap_owner_result
                         exit_log=shared_receipt(stored.read(folder+"/exit.log").decode())
                         result=ap_owner_result(exit_log)
-                        if args.ap_cpus in (1,6):
+                        if ap_timer:
+                            from hardware_ap_owner import air71_timer_result
+                            if args.ap_inject=="rtc-missing":
+                                assert "ap-step: 61 " in exit_log and "ap-step: 62 " not in exit_log
+                                assert "ap-rtc: mode=vm-poll edges=0 gap=0 post=0 restored=1 rounds=0 fault=0" in exit_log
+                                assert "ap-idle:" not in exit_log and "laptop-capture: completed=NO" in exit_log
+                                assert "delivered=33 irqs=33 restored=1 pass=0" in exit_log
+                            elif args.ap_inject or args.ap_cpus!=4:
+                                assert "ap-timer:" not in exit_log and "laptop-capture: completed=NO" in exit_log
+                            else:
+                                assert air71_timer_result(exit_log,vm=True,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) and "laptop-capture: completed=yes" in exit_log
+                                assert air71_timer_result(exit_log,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) is None
+                        if air72_peer:
+                            from hardware_ap_c3 import air72_peer_result
+                            peer_result=air72_peer_result(exit_log, vm=True)
+                            assert air72_peer_result(exit_log) is None
+                            if args.ap_cpus!=4 or args.ap_inject:
+                                assert peer_result is None and "laptop-capture: completed=NO" in exit_log
+                            else:
+                                assert peer_result and peer_result["secondary_core_c3_bp"] is None
+                        if args.ap_cpus in (1,6) or (air72_peer and args.ap_cpus!=4):
                             assert result is None and "ap-owner: v=1 admitted=0 reason=identity-topology" in exit_log
-                        elif args.ap_inject:
+                        elif air72_peer and args.ap_inject and args.ap_inject.startswith("c3-"):
+                            assert "ap-c3: v=1 mode=vm-simulation" in exit_log
+                            assert "completed=NO retained=yes" in exit_log
+                            retired=re.findall(r"^ap-owner-cpu: .* rounds=32 .* state=(\d+) fault=(\d+) waits=",exit_log,re.M)
+                            expected=[("2","0")]*2+[("3","1") if args.ap_inject=="c3-fault" else ("2","0")]
+                            assert sorted(retired)==expected
+                        elif args.ap_inject and args.ap_inject!="rtc-missing":
                             assert result is None and "ap-owner: completed=NO" in exit_log
                             assert ("state=3 fault=1" if args.ap_inject=="fault" else "rounds=0") in exit_log
                         else: assert result and result['mode']=='vm' and result['cpus']==args.ap_cpus

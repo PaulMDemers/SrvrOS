@@ -86,6 +86,7 @@ int main(void) {
     next(0,0,1); next(10,0,1); next(0,0,0); assert(!mouse_scan(&e));
     /* Device ownership: releasing the pad must not release another mouse. */
     mouse_inject_event(0,0,1); mouse_inject_trackpad(0,0,1); mouse_inject_trackpad(0,0,0);
+    assert(mouse_primary_held());
     next(0,0,1); assert(!mouse_scan(&e)); mouse_inject_event(0,0,0); next(0,0,0);
     mouse_inject_event(INT32_MAX,INT32_MIN,0); mouse_inject_event(1,-1,0);
     next(INT32_MAX,INT32_MIN,0);
@@ -93,6 +94,7 @@ int main(void) {
     assert(mouse_overflow_count()==1);
     e=next(0,0,0); assert(e.flags&MOUSE_CANCEL); assert(!mouse_scan(&e));
     mouse_inject_trackpad(0,0,1); assert(!mouse_scan(&e)); /* Suppress until released. */
+    assert(!mouse_primary_held());
     mouse_inject_trackpad(0,0,0); assert(!mouse_scan(&e));
     mouse_inject_trackpad(0,0,1); mouse_inject_trackpad(0,0,0);
     next(0,0,1); next(0,0,0);
@@ -108,7 +110,9 @@ int main(void) {
     mouse_inject_trackpad_tap(2);next(0,0,2);next(0,0,0);
     mouse_inject_event(0,0,1);next(0,0,1);mouse_inject_trackpad_tap(2);
     assert(!mouse_scan(&e));mouse_inject_event(0,0,0);next(0,0,0);
-    mouse_inject_trackpad(0,0,1);next(0,0,1);mouse_inject_trackpad_tap(1);
+    mouse_inject_trackpad(0,0,1);next(0,0,1);
+    assert(!mouse_pending() && mouse_primary_held());
+    mouse_inject_trackpad_tap(1);
     assert(!mouse_scan(&e));mouse_inject_trackpad(0,0,0);next(0,0,0);
     for(unsigned i=0;i<32;i++) mouse_inject_trackpad_tap(1);
     mouse_inject_trackpad_tap(2);e=next(0,0,0);
@@ -161,6 +165,26 @@ int main(void) {
     mouse_cancel_usb(1);e=next(0,0,4);assert(e.flags&MOUSE_CANCEL);
     mouse_inject_event(0,0,0);next(0,0,0);
     mouse_inject_usb(MOUSE_USB_SOURCES,1,1,48,48,7);mouse_cancel_usb(MOUSE_USB_SOURCES);assert(!mouse_pending());
+    air61_delivery_begin();
+    test_us=3000;air61_delivery_report(2990,true);
+    mouse_inject_trackpad(0,0,1);next(0,0,1);
+    assert(!mouse_scan(&e));air61_delivery_report(5000,false);
+    assert(!mouse_scan(&e));air61_delivery_report(17000,true);
+    test_us=17010;mouse_inject_trackpad(1,0,1);
+    air61_delivery_report(18000,true);
+    test_us=18010;mouse_inject_trackpad(2,0,1);
+    test_us=19500;next(3,0,1);
+    for(unsigned i=0;i<AIR61_DELIVERIES;i++) {
+        test_us+=25000;mouse_inject_trackpad(1,0,1);next(1,0,1);
+    }
+    const struct air61_deliveries *log=air61_delivery_end();
+    const struct air61_delivery *r=&log->rows[0];
+    assert(log->total==AIR61_DELIVERIES+1 && r->previous==3000 && r->scan==19500);
+    assert(r->reports==3 && r->changed==2 && r->empty==2 && r->max_gap==12000);
+    assert(r->oldest==17010 && r->newest==18010 && r->first_report==5000 && r->last_report==18000);
+    test_us+=25000;mouse_inject_trackpad(0,0,0);next(0,0,0);
+    assert(log->total==AIR61_DELIVERIES+1);
+    air61_delivery_begin();assert(!air61_delivery_end()->total);
     assert(wakes==poll_wakes); /* Enqueue, overflow and cancellation notify both paths. */
     puts("mouse-input: PASS ordered edges, click positions, coalescing, source buttons, saturation, overflow cancellation, wrap");
 }

@@ -1,7 +1,1122 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-15 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## Connected desktop power
+
+**Batch 7 result.** Ordinary Home on this Air uses the verified
+Broadwell engine idle limits with built-in Wi-Fi or offline services.
+The built-in Wi-Fi image also shows live battery status and dims the
+screen after a minute idle on battery. The dedicated comparisons for
+adaptive Wi-Fi polling and deeper CPU idle remain opt-in. Neither
+demonstrated a clear enough net benefit to change the default.
+[Measured power and limits](../power-telemetry.md#paired-backlight-comparison)
+cover connected idle operation. Suspend, fan control, charging policy
+and runtime estimates remain separate work.
+
+Batch 7 on `device/macbookair7-2/connected-power` starts at `981944a06`
+after #640 and #666. Measure scheduler activity and package energy in
+matched connected Home windows on the 13-inch Air. Bound idle BCM4360
+service without delaying active traffic or losing lease and link service.
+Keep Air7,1 diagnostic hardware gates separate. USB adapter selection
+in #590 is independent. Changes cover the network worker, Air owner,
+power sampling, desktop trial and checks. Require synthetic network
+and desktop checks, boot staging tests, both Q35 handoffs and native
+comparison with a retained link, responsive input and clean exit. Report
+wake counts and energy separately. No battery-life claim from AC trials.
+
+The opt-in [connected power comparison](../power-telemetry.md#air72-connected-home-comparison)
+uses the pinned Apps `fd2ec07`, UI `4c05fc09c` and Ports `a38f4d527`.
+It adds a saved-network startup with a three-minute unattended exit.
+The controller and packet worker test shorter and longer waits in one
+session. Local sends wake the worker without counting a hardware IRQ.
+The Ubuntu inventory matches the Air7,1 internal Bluetooth hub on port 3
+(`0a5c:4500`, three downstream ports), with the Air7,2 keyboard and trackpad
+on port 5 (`05ac:0291`). The comparison holds USB polling fixed. The
+Air7,1 hub experiment reduced requests without demonstrating lower power.
+Its GPU, audio and multiprocessor experiments remain model-specific.
+
+### First native comparison and secondary core scope
+
+Release `87ebea8737182536` from `0348eb8db` completed one automatic
+saved join, four windows and a timed exit. Session
+`session-000662eedc16402a-00` verified all six archived hashes, zero
+data drops or lease losses, 44 frames, clean retirement, the restored
+display, Ubuntu radio driver and recovery entry.
+
+| Policy | Polls/s | Switches/s | Delivered packets | Package mW |
+| --- | ---: | ---: | ---: | ---: |
+| Original, outside windows | 100.30 | 441.14 | 15 | 6438 |
+| Adaptive, inside windows | 51.91 | 312.80 | 4 | 6398 |
+
+The 40 mW difference is small against the traffic imbalance and drift.
+All four windows reported zero basis points for core C3 and deeper and
+package C2/C3. Leave the ordinary polling deadlines unchanged.
+
+Next on #667, isolate the secondary processors using the Limine MP
+diagnostic on the same base and pins. Ubuntu CPUID on all four logical
+CPUs returned signature `306d4`, APIC IDs 0, 2, 1, 3, leaf 5
+`40/40/3/11142120` and leaf B topology `1/2/100`, `4/4/201` in hex.
+Scope includes AP probe admission and entry, packaging, the VM harness,
+return checks and the local launcher. Require all three C1 mailbox checks
+before any deeper request, a bounded wake by an active boot processor,
+strict peer deltas, full retirement and automatic return. Test a
+four-CPU VM, refused topology and failed peers. No BSP deep waits, timer
+reprogramming, GPU changes or power-policy writes in this probe.
+
+### Native secondary core result and connected comparison
+
+Release `45ae6c8d7a524b71` from `c963ffc5a`, session
+`session-000662ef32ade3d5-00`, completed all 32 C1 exchanges and all
+32 secondary C3 requests per processor. The longest C3 round took
+3,031 us. Register E2 stayed at `0x408`, all three processors acknowledged
+terminal state 2 with no faults, and Ubuntu and recovery verified.
+APIC 2 recorded 99.35% core C3 residency during its short brackets.
+APIC 3 shares that core. The boot processor stayed active.
+
+Continue #667 on the same pinned dependencies with a separate Limine MP
+Home image, timed AP handoffs, desktop sampling, staging, VM and return
+checks. Compare monitored C1 and C3 only on the secondary processors
+while keeping the original Wi-Fi polling intervals. Require an automatic
+join, four matched energy windows, second-core counter deltas,
+unchanged configuration, bounded acknowledgements, clean desktop and
+radio teardown, and processor retirement. Ordinary Home and the Air7,1
+profiles remain independent. Check both Q35 loader paths and verify
+that simulated counters cannot be accepted as physical measurements.
+
+### Sustained secondary C3 and boot processor scope
+
+Release `5f0524bdfa0798aa` from `0ae9850b4`, session
+`session-000662f04a3c5ebd-00`, completed the four connected windows
+with one saved join, zero drops or lease losses, a timed Home exit,
+clean display and radio teardown, and verified Ubuntu recovery. All
+three secondary processors retired without faults. The slowest mailbox
+exchange took 20 us and E2 remained `0x408`. Second-core C3 reached
+99.98% in the middle windows. Boot-core C3 and deeper and package
+C2/C3 stayed at zero. With 100.34 and 100.12 polls/s respectively,
+mean package power was 6,181 mW in C1 and 6,114 mW in C3. The 67 mW
+difference is smaller than the variation within each pair. Packet counts
+were 17 and 6. This AC measurement does not establish battery savings.
+
+Continue #667 on `981944a06` with the same pins. Isolate the boot
+processor in a private Home image. Hold the peers in C3, prove timer
+wake with a secondary processor store as backup, then compare the
+existing HLT loop with interruptible C3 using the same Wi-Fi cadence.
+Scope covers the idle worker only, AP diagnostic, connected windows,
+staging, verification and host tests. Leave runnable selection, timer
+programming, ordinary Home and Air7,1 unchanged. Check failure fallback,
+both loader paths and native wake, residency and retirement receipts.
+
+### Boot core result and graphics idle scope
+
+Release `d8bfe4526c3ba65c` from `6b0ca0588`, session
+`session-000662f31a7fb301-00`, completed 64 guarded waits with no
+backup fires. All 5,011 measured MWAIT returns had the timer pending.
+The longest took 9,661 us. Boot-core C3 or deeper reached 95.05% and
+the second core recorded 99.99% C3 in the two middle windows. Package
+C2 and C3 stayed at zero. Package power averaged 6,147 mW with HLT
+and 6,123 mW with C3. This small difference does not establish savings.
+The saved network joined once, with zero drops and no lease loss.
+The display, radio and peers retired cleanly. Ubuntu recovery verified.
+
+The same trace showed RC6 enabled with a threshold of 625 and five
+engine MAX_IDLE values of 64 after GT reset. Earlier Air7,2 release
+`0de8f1147c7d3102` observed advancing RC6 residency at 10 on all five.
+Continue #667 with a private boot policy on the same base and pins.
+Use the existing early GT owner to check and initialize those five
+values once for this boot. Restore attempted writes on failure while
+ownership is valid. Never extend forcewake into Home. Add read-only
+counter sampling to the private display driver, keeping the same CPU
+comparison, Wi-Fi cadence and boot recovery. Scope includes the Air7,2
+boot recipe, staging, receipt checks, display adapter and both Q35
+paths. PR #627 concerns shared surface work. Leave its APIs and
+ordinary Home unchanged. Require native evidence before adoption.
+
+Release `cb0e7d7c0eef6050` from `a8c694d9d`, session
+`session-000662f35eafba90-00`, verified all five limits. Package power
+averaged 3,747 mW with HLT and 3,647 mW with C3. Compared with the prior
+boot that is 39% and 40% lower respectively. Packet counts differed.
+These AC runs measure the CPU package only. The nominal GPU counter
+ratio reached 100.39% in the outer windows, so withhold that residency
+percentage. In the middle pair it was 99.20%, with package C2 at
+94.67% and C3 at zero. All 5,002 measured waits returned with the
+timer pending. No loss, drops or display faults. Clean retirement and
+verified return to Ubuntu.
+
+Continue #667 on the same pins. Enable the five checked limits only
+in ordinary Air7,2 Home with built-in Wi-Fi or offline services. Keep
+the processor comparison, diagnostic profiles and peer startup separate.
+Cover recipe isolation, rollback, telemetry and both staged Q35 paths.
+Check saved Wi-Fi and interactive display under the ordinary scheduler
+on the Air before declaring this integration verified.
+
+Release `4ee6892f51531f30` from `a437e60f4` passed ordinary connected
+Home in `session-000662f3b0494517-00`. All five engine limits verified.
+The original CPU scheduler presented 1,178 frames with 659 drag frames,
+no fallback or display fault and a clean handback. The tester confirmed
+smooth movement without visible issues. The saved join, zero drops,
+zero lease losses, shutdown and Ubuntu recovery all verified.
+
+Continue #667 at the same main and dependency pins with a separate
+Air7,2 discharge profile. Measure battery voltage and signed current
+from the existing read-only SMC worker alongside package counters.
+Require the exact board, GPU, chipset, DSDT and key metadata. Keep
+ordinary Home, the older comparison profiles and the ACPI runtime
+independent. Scope covers the SMC service, connected controller,
+desktop countdown, staging, reporting, host fixtures and both Q35
+handoffs. No overlap with #652 scheduler or #627 surface work.
+Validate disconnected power, continuous Wi-Fi and a clean return
+before drawing conclusions about whole-machine idle power.
+
+Release `a4d69ef2b61a300f` from `892e384e3`, session
+`session-000662f3de4d292d-00`, completed the timed discharge run with
+the regular CPU and network policy and all five engine limits verified.
+71 consecutive discharging readings bracketed the four windows.
+Battery power averaged 9,258 mW and package power 3,814 mW. Individual
+battery windows measured 9,333, 9,264, 9,236 and 9,200 mW. The 115 SMC
+attempts had zero rejections. One saved join, zero packet drops, zero
+lease losses and clean display, SMC and radio retirement verified.
+This is a connected idle baseline on one machine. Battery charge
+reported by the SMC is relative state of charge. It can differ from
+Ubuntu's reading. No comparison to a previous discharge run is available.
+
+Continue #667 on the same pins. Connect the internal Wi-Fi Home image
+to the SMC battery cache using the existing status ABI and menu bar.
+Keep the ACPI battery runtime in its existing dedicated images and the
+offline desktop. Check that an unsupported machine never starts this
+worker, old comparison modes keep their policy, and the normal session
+quiesces it. Cover the desktop label and low-charge policy, both Q35
+handoffs and an attended AC to battery to AC cycle on the Air.
+No new register access, scheduler or shared graphics work.
+
+Release `27f84cf05699e8a8` from `45a56b871` passed ordinary Home in
+`session-000662f41fdde53a-00`. The SMC accepted 20 AC samples and 9
+battery samples without rejection. Home saw two changes in 44 fresh
+reads. The tester verified AC with a percentage, percentage alone,
+then AC again. The saved Wi-Fi link had no drops or lease losses.
+All 765 frames completed without display fault and Ubuntu recovery
+verified.
+
+Integrate main `448791bf4` (#652) into #667, including the scheduler
+and Ports `d1868d1` with unchanged Apps and UI pins. Retest the combined
+desktop. The next bounded change is battery-only idle dimming in
+ordinary Air7,2 Home with built-in Wi-Fi. Use the existing display
+owner, brightness syscall and compositor activity clock. Restore
+the exact inherited duty on input, AC, stale status or session end.
+Scope covers the Air7,2 display backend, presentation and GUI dispatch,
+desktop idle policy, native reporting and tests. No changes to the
+shared surface work in #627, panel timing or power sequencing. Require
+host checks for lost ownership, duty drift and restore, both Q35 routes
+and a reversible native check before accepting the feature.
+
+Release `fdce9c46f2e856d9` from `90067fbc2` passed the attended battery
+idle check in `session-000662f47b1f6687-00`. The desktop waited 60.008 s
+and the driver changed duty from 388 to 194 of 2777. Input restored 388
+on battery before handback. The tester confirmed the visible behavior.
+All 61 battery samples were accepted (8 AC and 53 on battery). Home
+saw both transitions and retired 281 frames plus handback without
+fault. The original collector flagged a missing connected Settings
+redraw. Only Text opened. A separate replay verified saved Wi-Fi startup,
+DHCP, traffic with zero drops or lease losses, radio retirement, display
+release and Ubuntu recovery. This run did not test Settings.
+
+Continue #667 on the same pins. Compare inherited and dimmed backlight
+power in a single three-minute discharge run on this Air. Scope covers
+the connected comparison's settling intervals, the timed desktop
+profile, reporting, tests and the local collector. Reuse the verified
+display owner and fixed Wi-Fi cadence. Reject samples spanning a duty
+change, input, charger changes during measurement or failed restores.
+Keep normal Home policy unchanged. Require both Q35 handoffs and the
+native record. Report whole-machine and package power separately.
+
+### Paired discharge result
+
+Release `2dfb26ff25e98871` from `471e1f5c6`, session
+`session-000662f4b3ce6f28-00`, completed the three-minute comparison.
+Both exact-stage Q35 handoffs passed before the native run. Under
+the regular scheduler the panel duty changed from 388 to 194 at
+64.097 s and back to 388 at 133.016 s. The nearest window boundary
+was 6.97 s away. There were 111 recorded pack samples, no rejected
+attempts and 88 consecutive discharging samples spanning the comparison.
+
+The original pair averaged 9.127 W at the battery and 3.699 W for the
+processor package. The dimmed pair averaged 8.939 W and 3.697 W.
+Each pair handled 11 packets at 100.22 polls/s. The 188 mW difference
+is about 2.1% of total draw in this run. Wi-Fi joined from the saved
+profile, received 431 data packets with zero drops and no lease loss,
+then retired cleanly. The display restored after 47 frames. All six
+archive hashes, the Ubuntu radio driver, recovery entry and independent
+payload copy verified. No further boot is pending.
+
+## Everyday network reliability
+
+Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
+`b761de932` with SrvrApps `fd2ec07`, SrvrUI `4c05fc09c` and SrvrPorts
+`a38f4d527`. USB adapter selection in #590 and accounts in #550 are separate.
+
+The desktop Wi-Fi status opens Settings. The table includes the latest
+passive scan strength in dBm. Recent peer traffic and a quiet link are
+reported separately. Release `4918a46af27b9b93` found networks during
+discovery but the last two-channel confirmation returned no records.
+The Air did not join. The driver now uses the full-channel passive request
+with the selected SSID. A valid empty result permits one unfiltered
+pass under the same deadline. Both paths still verify the original
+BSSID, channel and RSN information before transmitting. A second empty
+result leaves the network disconnected. Each retired attempt records
+aggregate scan and probe counts without identifying the peer.
+
+The connection worker owns the DHCP clock. It requests an extension at
+T1 and broadcasts at T2. Expiry or a valid negative reply blocks use of
+the address. The supervisor retires the connection before surveying again.
+Only saved profiles may reconnect automatically. The station handles
+protected WPA2 group-key changes with a single CCMP GTK element.
+It can acknowledge a repeated update without resetting packet counters.
+A fresh protected pairwise handshake request causes reassociation.
+In-place pairwise replacement and roaming remain out of scope.
+
+Host tests exercised seven HTTP connections, four renewals and a group
+key update in one simulated session spanning over two hours. Other runs
+covered rebinding, old replies, address expiry and beacon loss followed by
+recovery. These tests use synthetic traffic with accelerated idle time.
+
+Release `0fac5e8b6e53cb4f` passed [two ordinary Home boots](macbookair7-2.md#ordinary-home-network-reliability)
+on this Air. Save & join took 5.19 seconds. The same image then joined
+automatically in 5.98 seconds with no network commands or provisioned
+input. Each confirmation visited 38 channels and took 4.57 seconds.
+Neither needed a wildcard retry. Both sessions remained connected until
+exit and returned the display and adapter to Ubuntu.
+
+The physical checks cover association, DHCP, Settings status and teardown.
+Long-running traffic, renewal, forced loss and key changes have synthetic
+coverage for this revision. Keep the working full survey as the baseline
+for any further timing work. Use the [ordinary procedure](../testing.md#air-bcm4360-in-ordinary-home)
+and preserve the existing workspace and Ubuntu recovery.
+
+## Saved networks and live discovery
+
+Branch `device/macbookair7-2/wifi-profiles` starts at SrvrOS `725cb8c14`
+and SrvrApps `a8bfed7` after PRs #663 and SrvrApps #36. The app merge
+has the same tree as pin `24bec41`. Retain the SrvrUI and Ports pins.
+Scope includes the private BCM4360 image, a local encrypted profile
+store, Home radio ownership, the additive Wi-Fi API and Settings.
+Preserve the USB provider contract in #590 and keep this independent of
+the desktop login work in #550. Test new joins, rescans, loss, explicit
+disconnect and profile removal separately from the earlier baseline.
+
+Settings now offers Save & join, Forget and Rescan on the private Air
+image. Enter confirms the chosen action. Home ranks saved networks by
+save order, checks the visible peer again and starts a new lease for
+each connection. Manual Disconnect pauses automatic joining. A lost
+peer triggers a fresh survey after the old lease and DMA mappings retire.
+
+Host coverage includes simulated signal loss, rejoin, explicit disconnect,
+a full list with an absent favorite, stale requests, storage errors and
+Forget. The exFAT fixture checks a real remount.
+
+On December 18, the Air ran SrvrOS 9d07c15b8 with SrvrApps 9413af8.
+The operator confirmed a mistyped password on the first attempt. Two
+subsequent one-time joins completed DHCP and two explicit Disconnect
+commands retired both leases. Rescan changed the list from nine rows
+to ten. The exit snapshot, display shutdown, radio teardown and Ubuntu
+driver recovery passed. The saved-profile check failed because both joins
+used Connect or Enter. No save was requested and no profile was stored.
+
+Two subsequent ordinary Home boots on the same 2017 Air passed with
+SrvrOS 0ca86814e, SrvrApps 681506a, SrvrUI 4c05fc09c and Ports a38f4d527.
+The revised Settings lets the operator choose Save & join before typing.
+
+- On the first boot Home saved one profile. Settings issued Disconnect
+  and Rescan. The list changed from 14 rows to 11. The saved row then
+  connected without another password. Settings issued another Disconnect
+  before exit. Both leases retired and the workspace held one committed
+  544-byte store with no temporary file.
+- On the next boot the same image selected the saved network automatically
+  from 13 compatible rows. No Wi-Fi input was provisioned and Settings
+  issued no network commands. From join acceptance to DHCP completion took
+  6.03 seconds, including 4.57 seconds of surveys and 1.23 seconds for DHCP.
+  Home exited while connected. The worker stopped, the lease and keys
+  were cleared, the display was restored and Ubuntu recovered the adapter.
+
+Neither boot recorded a link loss or a storage error. The automatic
+startup run verified a lease and connected UI. It did not measure Internet
+throughput. The workspace store is shared across users. Protect both the
+image and workspace as described in the [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home).
+
+The automated radio model covers beacon loss, missing and returning
+networks, explicit Disconnect and Forget. It exercises the receive parser,
+the eight-second silence threshold and two failed discovery passes before
+a fresh lease. Recovery from a physical access point outage and Forget
+on the Air remain unverified. The access point and saved profile were
+left in place.
+
+## Ordinary Home Wi-Fi integration
+
+Branch `device/macbookair7-2/home-wifi` starts at `5e6c62d06` after
+SrvrOS #614 and SrvrApps #35. SrvrApps starts from `afaa9e656`, with
+the same files as pin `861e6ebfb`. Retain SrvrUI `4c05fc09c` and
+SrvrPorts `a38f4d527`. Scope includes private Air image selection,
+Home startup, BCM4360 discovery and link ownership, the Wi-Fi service,
+Settings connection input and lifecycle tests. Preserve the USB provider
+contract used by #590 and leave shared display ownership unchanged.
+Keep credentials, raw identifiers and STA bytes out of Git and evidence.
+The previous one-peer proof remains the regression baseline. New
+acceptance requires a matched image and its own Air return.
+
+The [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home)
+adds a private build selection, passive catalog and per-attempt password
+entry in Settings. Host fixtures cover selecting a second row, three
+leases, rejecting an incorrect key and accepting a fresh user command
+after retirement. The model uses a synthetic peer and recorded handshake.
+The [two physical returns](macbookair7-2.md#ordinary-home-wi-fi-on-the-bcm4360)
+passed on the 2017 Air at SrvrOS `ada2f698e` with SrvrApps `24bec41`.
+The automated run selected a network from 10 compatible rows, completed
+three leases, verified HTTP and USB file operations and exited connected.
+Ordinary Home listed 12 compatible networks. The operator connected and
+disconnected twice from Settings, then exited while disconnected.
+Both runs restored the display, retired the radio and returned to Ubuntu
+with the built-in adapter available.
+
+The catalog reflects the startup scan. Each Connect rechecks the chosen
+access point and requires the password again. These results cover the
+tested network, with no claim of roaming, saved profiles or automatic
+recovery after a lost link. The STA object stays local to the Air build.
+
+## Internal Wi-Fi on the 2017 Air
+
+The earlier single-peer Air kernel passed a manual Settings connection and
+disconnect, plus a separate unattended run covering reconnect, idle,
+network traffic, USB file checks and exit while connected. The operator
+reported smooth interaction during Connect. That image used one configured
+WPA2 peer and a locally supplied Broadcom STA object. The generic image
+does not include the object. See the [Home test instructions](../testing.md#air-bcm4360-interactive-home-and-connected-exit)
+and [integration scope](#integration-scope) for the revision boundaries.
+
+### Bring-up history
+
+Branch `device/macbookair7-2/bcm4360` starts at `a00f1e526` with the
+Batch 2 app pin. Ubuntu reports Broadcom BCM4360 at 03:00.0, PCI
+`14e4:43a0` revision 03, subsystem `106b:0117`. BAR0 spans 32 KiB at
+`c1200000` and BAR2 spans 2 MiB at `c1000000`. Ubuntu uses wl
+6.30.223.271 (r587334). Its private revision ioctl returned EOPNOTSUPP.
+
+The first checkpoint is an opt-in Air kernel and automated return with
+device identity, PCI ownership, a local Broadcom STA platform adapter
+and a bounded attach test. Keep the live Ubuntu interface up, exclude
+vendor bytes from Git and default builds, and verify bus mastering stays
+off before proceeding to DMA. Reuse Pro8,1's PCI retirement checks and
+Pro12,1's inventory experience. Their BCM4331 and BCM43602 radios have
+different programming interfaces. PR #590 covers USB adapter selection.
+The local AMD64 object matched this PCI ID through its public
+`wlc_chipmatch` entry point. Its attach routine returned error 1 and
+released all 2,024 allocated bytes on a simulated absent device. The
+separate [BCM4360 test](../testing.md#air-bcm4360-attach) passed the
+host model, including partial mappings, command filtering, pending
+transactions, outstanding callbacks, failed cleanup and mismatched
+silicon. The boot installer suite passed 363 cases after preserving old
+manifest verification. The initial VM stopped at the early recipe gate.
+Both VM paths subsequently refused the missing Air board, saved one log
+and returned.
+
+On the Air, release `c9178d43d19d4967` attached in the first test and
+read chip 4360 rev 3, D11 rev 42, PHY 11 rev 1, radio 0x42069000 and
+board 0x117 rev 0x2205. The PCI owner retired and Ubuntu reconnected.
+Acceptance failed because STA left a 24-byte timer and requested a
+wrapper selector at 0xac, the PCIe capability header. SrvrOS refused
+that write. The follow-up frees platform timers after detach and checks
+the interconnect ROM before using the Gen2 selector at 0x70. A clean
+first detach gates the second attach, radio startup and receive descriptor
+checks. Bus mastering stays off.
+
+Release `3b8ccbc3c11d4ac5` returned without a new session, including
+after the operator reported a retry and a stop at two adapter lines.
+Both read-only collections found the same 66 sessions and EFI trace.
+The old sequence started logging after the entire test, so neither
+attach nor radio startup can be accepted from those lines. Ubuntu
+recovered with wl connected. The revised trial saves the startup log
+before touching the card, saves a clean detach before radio startup,
+and bounds driver polling.
+
+On release `fd51feb4c2de0eda`, the Air saved one startup log and a
+verified clean detach in `session-a.log`. Six window selections were
+translated, one timer reclaimed, zero requests refused and zero bytes
+left allocated. The operator saw step 29 after the second attach and
+reset. No final log was saved. That step preceded `wlc_init` but had no
+matching return marker. Ubuntu reconnected. The next trial checks a
+timer escape before probing the card and reports operations within step
+29.
+
+Release `0050ef712602d074` passed the timer self-test and saved another
+clean attach. The operator saw step 297 on the Air. That marker follows
+validation of the first packet mapping, before the rest of the receive
+queue is built. No exit log was saved. Ubuntu recovered with wl connected.
+The next trial holds the receive producer update inside the adapter,
+checks the queue twice and leaves PCI bus mastering disabled. Whether
+the controller stalled on queue publication remains unconfirmed. Radio
+startup, packet transfers, association and IP remain open.
+
+Release `fdc34130eeb17452` completed radio initialization, reported
+power on, two bands and 38 valid channels, shut down and returned. All
+256 RX mappings were released. The queue remained unpublished. The
+driver requested 0x011f9000 while the card showed producer 0x8000
+and idle status 0x20008000. The previous empty-queue check rejected this
+combination. A 4096-byte batch implies a base of 0x011f8000. Verify
+that inference against the actual base register before allowing DMA.
+
+Release `9402f2086f23ce6e` confirmed the base at 0x011f8000, the idle
+position at 0x8000 and all 256 distinct RX buffers on channel 161.
+TX queues 0 through 3 were idle. The enable-bit test also flagged RX
+positions 2 through 5 (`other_rx=0x3c`). The log did not contain the
+full register values. The PCI owner kept mastering off and released
+all 256 mappings. Ubuntu reconnected after the automatic return.
+The next trial samples the secondary registers twice to distinguish
+a uniform all-ones pattern from real activity or inconsistent reads.
+
+Release `146fe8f9c26593c5` confirmed RX1 disabled (control 0x40) and
+two identical all-ones readings across all 24 words of RX2 through RX5
+without STA writes. PCIe status was 0x11. The Air opened one receive
+window on channel 161 and accepted producer 0x9000. The reader went
+from idle to active at 0x8000 without advancing (0x10008000), so no
+packet reached a completed descriptor. RX reported no error, stopped,
+and the PCI owner fenced the card and reserved the exposed pool. All
+256 mappings retired and Ubuntu reconnected. The next test requests
+beacons while unassociated and checks for valid frame checksums after
+the fence. Filtering as the cause of the quiet window is unconfirmed.
+
+Release `c020631f6ca233f0` (source `d1374cebe`, session
+`session-000662b4469c3319-00`) received eight broadcast infrastructure
+beacons on channel 161. All eight passed independent FCS checks.
+MAC control went from 0x40020403 to 0x40120403 and back. RX advanced
+to 0x8080 in 2065 polls, MAC interrupt status was 0x8000 and RX interrupt
+status was 0x10000. RX stopped without errors, PCI was fenced, the
+exposed pool was retained and all 256 mappings retired. Ubuntu returned
+with wl connected. This confirms the first physical packet reception.
+
+Release `a600036cabb883bb` (source `498cd2c4f`, session
+`session-000662b46f87c7d3-00`) decoded eight of eight verified beacons
+on channel 161. Three access points advertised RSN and two visible
+ones matched the WPA2 PSK/CCMP policy. None conflicted. The read-only
+Wi-Fi service snapshot and removal passed before returning to Ubuntu,
+where wl reconnected. Home did not run. The interrupt handler claimed
+the event and requested deferred work. Stopping RX reset the hardware
+reader from 0xa080 to 0xa000, so processing after stop would lose the
+live completion position.
+
+Release `8d81ad8b4f4a19b4` (source `34d00315c`, session
+`session-000662b4958ef91f-00`) completed two live interrupt and deferred
+processing rounds on channel 161. The card advanced from 0xa000 to
+0xa100. The owner verified both eight-packet replenishments and the
+producer advanced from 0xb000 to 0xb100. All 272 mappings retired,
+with zero transmit mappings and no pending callbacks. Eight of eight
+sampled beacons passed FCS and three access points reached the read-only
+service snapshot. Ubuntu reconnected after the automatic return.
+
+Release `df18bd916d3f760d` (source `ec026e94e`, session
+`session-000662b4bebee50f-00`) completed three live rounds, replenished
+24 packets and reused 16. The reader reached 27 completions and the
+producer read back 0xb180. At 0.97 seconds the first timer requested
+a write to the RX producer at 0x224. The owner blocked the write and
+withheld the service snapshot. All 280 mappings retired and Ubuntu
+reconnected. This build did not record the requested value.
+
+Release `76caad959d6eb22e` (source `c76592e65`, session
+`session-000662b512e77997-00`) processed 40 frames across five rounds
+and reused 32 packets. The first timer repeated the published producer
+0x0120b280 exactly (readback 0xb280). The owner suppressed the write.
+MAC control returned to its original 0x40020403 from 0x40120403,
+clearing only the beacon filter. The trial stopped at 0.97 seconds
+before wrap. All 296 mappings retired, with no TX mappings or pending
+callbacks. Ubuntu reconnected.
+
+Release `80ecf4071a220f9c` (source `c9827ad0d`, session
+`session-000662b5c838cdcf-00`) completed a full 1,024-slot receive
+circuit and 16 more packets in 32.47 seconds. Across 130 rounds it
+reused 1,032 buffers. The driver suppressed all 32 repeated producer
+requests and verified 32 beacon filter refreshes. Eight sampled beacons
+passed FCS. The service snapshot contained three access points including
+two visible WPA2 PSK/CCMP candidates. The provider withdrew, all 1,296
+mappings retired with no TX, and Ubuntu reconnected.
+
+Release `b1e37e95695f0198` (source `56305f362`, session
+`session-000662b62aed9c59-00`) began on channel 1. Passive mode read
+back as enabled and the scan request returned zero. The control word
+changed from 0xc0120403 to 0xc4020403, setting WAKE and dropping the
+temporary beacon filter. The fixed-channel check rejected this before
+the first channel poll. RX stopped and PCI mastering was fenced. The
+owner skipped vendor teardown because MAC restoration was unconfirmed,
+leaving all 256 mappings in the reserved pool until reboot. No TX
+buffers were mapped. Ubuntu reconnected.
+
+Release `aad1843ba451874f` (source `41792e803`, session
+`session-000662b64f1bca3e-00`) preserved the wake override, validated
+eight individual beacons on channel 1 and reused seven buffers. At
+119 ms the second timer encountered a blocked write at TX1 control
+(0x240). This image did not record the value. The scan stopped after
+one channel. RX stopped, PCI mastering was fenced and the owner removed
+its filter while leaving WAKE to STA. All 264 mappings retired with
+zero TX mappings. Ubuntu reconnected. Full MAC restoration and passive
+discovery did not pass.
+
+Release `51c374672e1982bd` (source `af9e9d7b4`, session
+`session-000662b66c5095c7-00`) visited 19 channels in 2.18 seconds.
+The first and last observed channels were 1 and 157. STA repeated
+77 existing TX control words, with zero suspends or resumes. The
+owner processed 93 frames, reused 92 buffers and verified eight beacon
+checksums. The scan event reported status 8 (PARTIAL). The old error
+check stopped before another channel poll or result retrieval. MAC
+control returned to its original value and all 349 mappings retired
+without TX. Ubuntu reconnected. No scan list or return to channel 1
+was verified.
+
+Release `514a6f6e6174a64c` from `2c1e5fbff` returned to channel 1
+after visiting 11 low-band and eight high-band channels. The partial
+list held 64 records in 25,480 bytes after one buffer expansion. All 64
+passed input checks. The service kept the first 24, all on 2.4 GHz,
+including nine visible WPA2 PSK/CCMP candidates. Readback and removal
+passed. Both WSEC and wpa_auth were readable. The sup_wpa query returned
+-23 (unsupported). The owner released all 369 mappings without TX and
+Ubuntu reconnected.
+
+Release `7acf3d4a69caa361` from `93c5b5532` retrieved a partial list
+after 20 channel visits. All 64 APs survived readback over three pages,
+27 on 2.4 GHz and 37 on 5 GHz. The first page held 13 and 11 respectively,
+including all 18 WPA2 PSK/CCMP candidates. The radio confirmed that it
+was unassociated before and after applying, reading and restoring WPA2
+PSK and AES. All 344 mappings retired, with no TX. Ubuntu reconnected
+on its built-in wl interface.
+
+Release `450efac76ddc784c` from `b71bc5b50` integrates main
+`4c6372139` with SrvrApps `1de274664`, SrvrUI `4c05fc09c` and
+SrvrPorts `6c30b9a75`. The filtered passive scan found one eligible
+Home AP after 38 channel visits. The partial wildcard list held 32
+APs per band. Both checks of the four empty TX queue heads passed
+with at least 16 KiB of descriptor storage per queue. The station
+check returned -23 and did not build a join. Its single error field
+cannot identify which getter was unsupported. The WPA2 policy and
+rollback passed. All 480 RX mappings retired without TX and Ubuntu
+reconnected.
+
+Release `019dc0c87d72ef9b` from `2881792cc` identified the unsupported
+getter as `cur_etheraddr` (-23). The local STA public interface provided
+the same valid station address on all three reads. Infrastructure and
+open system authentication read back correctly. The filtered pass made
+38 channel visits and found one eligible Home AP. The partial wildcard
+pass visited 19 channels and returned 36 APs on 2.4 GHz and 28 on 5 GHz,
+including 17 WPA2 PSK/CCMP candidates. The peer and 50-byte join request
+matched before and after shutdown. All 464 RX mappings retired, the four
+TX queues stayed empty and Ubuntu recovered the built-in interface.
+
+Release `47d589166ea2539e` from `fb57d7b24` passed the held TX trial.
+The local STA accepted SET_SSID and immediately proposed a 269-byte
+directed probe with a 128-byte hardware header on queue 3. The single
+16-byte producer request was intercepted and the hardware stayed idle.
+The masked TX head readback was 0x7. Cancellation returned success,
+channel 1 and the original security policy were restored and Ubuntu
+recovered wl. All 461 RX mappings and the single TX mapping retired.
+No outgoing frame was released. The two passive surveys found one
+eligible Home peer and a partial list of 64 APs with 15 WPA2 candidates.
+
+Release `9f033c4ca5f882c3` from `c1e998ef7` completed the first native
+two-way exchange on the Air. The radio was on channel 161. Queue 3
+advanced from 0x4000 to 0x4010 and the reader reached 0x20004010.
+Two RX descriptors completed in the reply window. One held an FCS-valid
+probe response addressed to this station from the selected AP with the
+matching network name and RSN element. The driver cancelled, returned
+to channel 1, restored policy and retired all 473 RX and one TX mapping.
+Ubuntu recovered wl. No association or key exchange was attempted.
+
+Release `db591ca4e0a81765` from `bd1e473c5` received a matching Home
+probe reply. Two probes were published and consumed on queue 3, including
+a separate TX completion interrupt. At poll 80 the guarded timer proposed
+a 169-byte authentication request. The owner rejected it at frame check
+5 before publication (refusal 12 at 0x2c4). Its 128-byte hardware header
+left 41 bytes where the validator required exactly 30. The log does not
+identify the extra bytes. No authentication or association request was
+sent. Cancellation and policy rollback were incomplete and MAC control
+still differed by WAKE and GMODE. RX stopped, PCI was fenced, all 475 RX
+and three TX mappings retired, and Ubuntu recovered wl.
+
+Release `6854865c02ce723c` from `2def7978d` confirmed the 11-byte
+Broadcom v2 element at poll 80. After two completed probes and one
+matching response, the channel check blocked authentication before TX.
+The idle radio reported 155 after probing on 161. The center alone
+cannot distinguish the four possible 80 MHz primary channels. Policy
+restoration was incomplete. RX stopped, PCI was fenced, all 480 RX and
+three TX mappings retired, and Ubuntu recovered wl.
+
+Release `5bfbe2ccccbd1e13` from `b13fc03b7` stopped at receive gate
+1 before PCI bus mastering. All 256 staged buffers verified, the idle
+reader matched the producer at 0xc000 and the four TX engines were
+enabled. The STA allocator reported six coherent allocations. The gate
+required seven, counting even allocations subsequently freed. This log
+cannot distinguish live allocations from retries. All 256 mappings
+retired, no TX was mapped and Ubuntu recovered wl.
+
+Release `e324346f83ed49d9` from `ec3d50a6d` verified six live coherent
+allocations, zero prior frees, four independent empty TX heads and six
+final frees. The scan and both directed probes ran. The selected peer
+reported `0xe39b` in the survey and primary 161 with center 155 in the
+matching reply. At poll 80 the idle radio reported 155, but the STA
+chanspec query returned `0x1001`, consistent with startup channel 1.
+The authentication request stayed held. Cancellation and policy
+restoration succeeded, RX stopped, PCI was fenced and all 468 RX and
+three TX mappings retired. Ubuntu recovered wl.
+
+Release `fe1e14349ffa1e00` from `f0bde3eb0` reached the first
+verified Air association. The initial probe header reported `0xd0a1`
+and 145 bytes. Two probes, one open system authentication request and
+one association request completed. Both responses had status zero,
+and GET_BSSID matched the selected peer. Both wide transmissions
+passed the channel checks with the STA setting still at `0x1001`.
+
+At poll 97 STA proposed a 154-byte disassociation on queue 3. Frame
+check 5 refused the proposal at 0x2c4 before publication. This build
+required reason 3 even for disassociation. The log does not distinguish
+a reason mismatch from a peer address mismatch. Disconnected readback
+and policy and MAC restoration were incomplete. No EAPOL was delivered
+before cancellation. RX stopped, PCI was fenced, all 457 RX and five
+TX mappings retired and Ubuntu recovered wl.
+
+Release `79120218b86f4a12` from `7295dbfde` passed association and
+disconnect. The Air found 64 networks in a partial scan, including 14
+WPA2 candidates. Two probes, open system authentication, association
+and disassociation all completed. The peer sent a well-formed first
+WPA2 message at listen poll 40. The Air sent no WPA2 response.
+Disassociation used reason 8 with both peer addresses verified. STA
+released the packet at drain poll 44 before retuning. The BSSID cleared,
+the station address, policy and channel 1 returned, and all 479 RX and
+five TX mappings retired. Ubuntu recovered the built-in radio.
+
+Release `cab56e525173488f` from `481c0dd1a` exercised the local password
+prompt and SrvrOS supplicant. STA reports unsupported for `sup_wpa`.
+The Air associated, accepted message 1 and built message 2. During
+submission STA queued a 33-byte action frame (0xd0) on queue 3 first.
+The gate rejected it at stage 8. The next 283-byte mapping was refused
+with the previous descriptor still held. Only the four earlier management
+frames reached the radio. This run cannot establish password validity.
+Disconnect and policy restoration were unconfirmed. SrvrOS cleared the
+proof state, stopped RX, fenced PCI and retired 491 RX and five TX
+mappings. Ubuntu recovered wl on 5805 MHz.
+
+Release `b81a19e182009b55` from `c48610c6c` tried to suppress automatic
+block-ack setup. Both `ampdu_tx` and `ampdu_manual_mode` returned
+unsupported (-23) on the Air. Startup stopped before radio up or PCI
+bus mastering. There were zero mappings, zero transmissions and a
+clean detach. SrvrOS cleared the proof state. Ubuntu recovered wl on
+5805 MHz. This run did not test the password.
+
+Release `ca552a32653bf149` from `58b60da42` confirmed the extra
+action frame was an immediate ADDBA request. The Air associated,
+received WPA2 message 1 and transmitted the ADDBA request and the
+155-byte QoS message 2 on queue 3. Both used traffic identifier 7.
+The requested block-ack window was 64. The hardware reader advanced
+over all six transmissions. The first interrupt after message 2
+triggered a 148-byte mapping request, refused before publication.
+The length fits a Block Ack Request (BAR). The log cannot establish
+its contents. WPA2 message 3, in-session release, disconnect and
+policy restoration remain unconfirmed. The driver cleared the proof
+state, stopped RX, fenced PCI and retired all 482 RX and six TX
+mappings. Ubuntu recovered wl on 5805 MHz.
+
+Release `1a168006ff50b42a` from `7d7fd4299` verified the peer's
+ADDBA response with a 64-frame window. The following request was a
+compressed BAR advancing by one. All seven frames completed and were
+released, including the QoS WPA2 message 2 and the BAR. In 7,717 polls
+the STA Ethernet callback delivered no message 3. The earlier build
+cannot distinguish a missing response from one filtered by STA or
+establish password validity. The Air confirmed disconnected state
+without transmitting a departure. Policy, station and channel were
+restored. RX stopped, PCI was fenced and 777 RX and seven TX mappings
+retired with no refusals. Ubuntu recovered wl on 5805 MHz.
+
+Release `00eb07efd9ede937` from `dbd4bd53a` verified WPA2 message 3
+on the Air. The station RSNE was 22 bytes but differed from the old
+default. Message 2 used the actual association RSNE. Both the native
+receive path and STA delivered the same third message within two polls.
+The supplicant verified its MIC, replay counter, nonce and wrapped key
+data. All eight transmissions were released, including one BAR and a
+reason 8 disassociation. The policy was restored, all 473 RX and eight
+TX mappings retired and Ubuntu recovered wl. This build erased its
+handshake state without exporting keys or sending message 4.
+
+Release `78317b86da92d14c` from `5872d5b09` completed the local
+four-way handshake on the Air. The 133-byte QoS message 4 used queue 3
+and was released before software CCMP activation. The Air observed no
+protected frame in 4,000 polls and no repeat of message 3. Encrypted
+traffic and acceptance by the AP remain unverified. The driver removed
+the keys, disconnected with reason 8, restored policy and retired 640
+RX and nine TX mappings. Ubuntu returned with wl present.
+
+Release `708242dbb8cb1aef` from `164e7a310` deferred network selection
+until CCMP activation. The two-minute input window elapsed after clean
+attach. The Air returned to Ubuntu before WPA2 or DHCP started.
+
+Release `6ab9b2edac7730ad` from `ee77140fb` passed the isolated
+[automatic input](../testing.md#air-bcm4360-wpa2-peer-verification) and
+encrypted DHCP trial. The Air consumed the wrapped input before radio
+startup. The read-only return mount confirmed removal. WPA2 completed,
+then the SrvrOS DHCP client sent two Discovers, accepted an Offer, sent
+one Request and accepted the ACK. Six protected frames decrypted and two
+were delivered to DHCP. The driver released all three data transmissions,
+cleared the IPv4 configuration, retired the provider, erased the keys
+and disconnected. All 723 RX and 12 TX mappings were released. Ubuntu
+recovered the wl interface. This trial did not exercise DNS or HTTP.
+
+Release `6f891ff67f68ccd2` from `f40f5fe84` repeated automatic input,
+WPA2 and encrypted DHCP. The client sent one Discover and one Request.
+The radio released the protected ARP request for the gateway. Before
+an ARP reply reached the stack, STA proposed another transmission during
+receive service. The queue guard refused it with code 12 and detail 161.
+No DNS query went out. The provider retired and keys were removed, but
+local IPv4 cleanup and disconnect were unconfirmed. The radio was fenced
+with two packets still charged. All 553 RX and 11 TX mappings were
+unmapped. Ubuntu regained the wl interface. USB input removal and the
+single matching return session were verified.
+
+Release `6ae876bd17ecb571` from `afaaf6b22` identified a peer-initiated
+Block Ack request for TID 0 with a 64-frame limit and a 161-byte ADDBA
+response proposal. The proposal was mapped, but the queue guard refused
+the write at offset `0x244` (FIFO 1) before validating or publishing the
+response. This time it happened after one Discover, before any Offer.
+DNS never started. The IPv4 state was clear and the provider retired.
+There was no lease to clear, so hardware cleanup of a configured lease
+after a fault remains unverified. Disconnect was unconfirmed. All 687 RX
+and 10 TX mappings were retired, with one packet still charged at the
+fence. Ubuntu recovered the wl interface and confirmed removal of the
+wrapped input. Eight protected candidates were seen and four checked.
+These counts cannot identify the contents of the unchecked frames.
+
+Release `235084888b82bc33` from `f68db8bd9` completed the first protected
+DNS lookup on the Air. The AP requested immediate Block Ack on TID 0.
+The 161-byte response used FIFO 1, passed all six checks and was
+released with a window of 64. All four protected transmissions on queue
+3 were released. Six frames authenticated, four reached the stack, and
+the receive queue peaked at two with no drops or pending frames.
+
+One Discover and Request produced a matching Offer and ACK. The client
+configured IPv4, resolved the gateway MAC and received an answer for
+`example.com` on the first query. It cleared IPv4, retired the provider,
+erased keys and confirmed disconnect with reason 8. All 545 RX and 14 TX
+mappings were released with no outstanding packets or allocations.
+Ubuntu recovered wl and confirmed removal of the wrapped input.
+
+Release `62690e5383c4ee23` from `c04d923ff` received HTTP 200 from
+the first GET over the internal radio. The boot client completed WPA2,
+DHCP, gateway ARP and DNS, then sent a SYN, two ACKs, the GET and a
+final reset on a single TCP connection. Three TCP segments reached the
+stack. The AP requested immediate Block Ack on TID 0 and the response
+was released on FIFO 1. All nine protected transmissions completed.
+Of 12 protected candidates, 11 authenticated and seven reached the stack.
+The FIFO peaked at one with no drops. IPv4 was cleared, keys erased and
+disconnect confirmed. All 609 RX and 19 TX mappings were released, with
+no packets or allocations left. Ubuntu recovered wl and confirmed
+removal of the temporary credential record.
+
+Release `e746ab4c333f2801` from `3a7776e14` stopped during DNS before
+the scheduled network worker started. WPA2, DHCP and gateway ARP passed.
+All four protected transmissions were released. The driver rejected a
+receive update at service gate 2. The reader, consumption and refill
+counts all stood at 256 with 246 rounds, 247 refill requests and an
+unchanged full producer matching the hardware readback. The client
+cleared IPv4 and retired the provider. The radio was fenced with all
+512 RX and 13 TX mappings released. One packet and 538 allocated bytes
+remained charged at the fence. Disconnect was unconfirmed. Ubuntu
+recovered wl and confirmed removal of the wrapped input.
+
+A simulated TX completion with a repeated receive request before the
+DNS reply reproduced the stage 8 fault and refusal detail `0x505`.
+Release `db5557d0137ff212` from `076e50308` passed the
+[scheduled TCP trial](../testing.md#air-bcm4360-scheduled-tcp) on the Air.
+The card consumed and refilled 386 RX descriptors in 321 rounds with
+zero idle repeats. Suppression remains model-tested. WPA2, DHCP, gateway
+ARP and DNS succeeded. A separate worker delivered all three TCP
+segments in 35 turns and received HTTP 200 from one GET. All nine
+protected sends completed. The worker stopped, IPv4 cleared, the
+provider retired and the client erased the keys and confirmed disconnect.
+All 642 RX and 19 TX mappings were released with no packets or allocation
+left. Ubuntu recovered wl and the wrapped input was gone.
+
+Release `f780825caf7cb33d` from `57b195dfd` stopped before radio startup
+in the [automated Home cycle](../testing.md#air-bcm4360-home-cycle).
+The attach checkpoint passed and init became ready. The display reserved
+its backing but stopped at step 6 and fell back to the framebuffer. Home
+requires native presentation for this check. No Settings process, Wi-Fi
+provider, association or RX/TX mappings followed. The input was removed,
+the proof erased, the PCI owner retired and Ubuntu recovered wl.
+
+The display was idle and accessible after the refused claim. A shared
+reader such as a deferred console paint can produce that sequence. The
+log cannot identify the reader.
+
+Release `430c76454bb6a347` from `65092f91a` drained the console after
+init. Home opened Settings on the Air display with zero claim retries.
+Four frames and the return flip retired, the original surface was
+restored, and the display closed without a fault. Settings reached
+phase 0 only. The radio checked all 256 RX buffers but refused before
+bus mastering or queue publication. It reported code 12, detail
+`0x220` during cleanup. The failed STA session recorded 256 active
+software mappings, zero TX and zero unmaps. The outer PCI owner retired
+with no DMA grant. Ubuntu recovered wl and confirmed input removal.
+
+The grant repeated a sole-kernel-root assertion after Home created user
+roots. The host model had always returned true for that assertion.
+
+Release `3a1234021e91c4ff` from `1e12fb29d` passed the first automated
+[Home cycle](../testing.md#air-bcm4360-home-cycle). Both runtime DMA
+checks covered the tagged pool and all 520 BAR pages. Settings progressed
+from zero adapters to one selectable row. Home connected, received an
+address and resolved the HTTP target. The independent worker delivered
+three TCP segments in 147 turns and the GET returned HTTP 200. All nine
+protected TX frames completed. Home requested Disconnect and closed
+Settings. The driver stopped the worker, cleared IPv4 and retired the
+provider, erased the keys and confirmed disassociation. All 826 RX and
+19 TX mappings retired. The desktop presented 62 frames and restored the
+original surface. Ubuntu recovered wl and confirmed removal of the input.
+
+The operator saw a blank list until touching the trackpad. The log has
+130 contact reports, zero button reports and an 8.79 s receive window
+including both surveys and the network test. Settings read a row before
+the directed probe. These records do not time the first contact against
+the row. The radio polled both surveys with little scheduling time for
+Home and published no adapter until it had verified the peer.
+
+The scan progress change covers the Wi-Fi snapshot ABI, service, private radio, deskd
+check, SrvrApps Settings and return checks. Pair SrvrApps `861e6ebfb`
+with SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. The 640×400 and
+760×500 host fixtures and disposable 1024×768 and 1280×800 guests
+updated without input. Both guests used a synthetic adapter for the
+Settings check and redrew the scanning state 20 times before the row
+appeared.
+
+Release `3054c89f83dad7ce` from `f599a84f0` passed on the Air. Startup
+and both surveys took 9.29 seconds. Home got 113 scheduler turns and
+sampled the scanning adapter 66 times. Settings drew the scanning state
+31 times, received the verified row and drew Connected twice. The
+trackpad recorded zero contacts and zero button presses. The worker
+delivered four TCP segments in 247 turns and HTTP returned 200. All ten
+protected transmissions completed. The system disconnected, reaped
+Settings, removed the provider and retired 1,126 RX and 20 TX mappings.
+The native presenter submitted 35 frames and restored the display.
+Ubuntu recovered wl and confirmed input removal.
+
+Release `abd2dc0b8789b62a` from `6f80d512e` passed the
+[three-request check](../testing.md#air-bcm4360-repeated-http).
+Home started and scanned in 6.97 seconds with no trackpad reports.
+Settings drew the scanning state 23 times and Connected five times.
+One association and lease supported three TCP flows in 3.52 seconds.
+The final status was HTTP 200. The worker delivered ten segments in
+556 turns. All 20 protected transmissions completed. No RX frames
+were dropped and no redundant refill was requested. After Disconnect
+the driver released 1,638 RX and 30 TX mappings and restored the
+display after 30 frames. Ubuntu recovered wl and verified input removal.
+
+Release `b747645550b92a84` from `622a4768f` passed
+[two cycles in one Home session](../testing.md#air-bcm4360-reconnect).
+Home connected, disconnected, rejected the old selection and reconnected
+with a new station challenge and a fresh DMA pool. The same network
+worker served both leases. Each series completed three kernel requests,
+ended with HTTP 200 and transferred ten TCP segments. Both cycles
+released all 20 protected transmissions. The first retired 1,831 DMA
+mappings and the second retired 1,875. Settings recorded 24 scanning
+draws, ten connected draws and zero client errors. No trackpad reports
+were recorded. The display restored after 31 frames and Ubuntu recovered
+wl and verified input removal.
+
+Release `5cb1f85fce7043ff` from `c3d88554f` passed
+[userspace traffic](../testing.md#air-bcm4360-userspace-client) in both
+generations. Each client resolved example.com, saw HTTP 200, read body
+data through EOF and closed its socket. The worker delivered six packets
+per cycle. Both cycles released all 11 protected sends. On reconnect a
+sealed send queued behind its predecessor. No receive frames dropped
+in that cycle. The driver retired 1,752 mappings on the first disconnect
+and 1,848 on the second. Settings drew 22 scanning frames and ten
+connected frames without trackpad input. The display restored after
+31 frames. Ubuntu recovered wl and confirmed input removal.
+
+Release `a1e4449ffa4211cd` from `6bf53e5b7` passed
+[sustained application traffic and file operations](../testing.md#air-bcm4360-sustained-application-traffic).
+Seven GETs completed on one lease over 31.28 seconds and an eighth on
+reconnect. Each returned HTTP 200 with data, EOF, a closed TCP slot
+and a verified file. Ubuntu independently verified all eight 4 KiB
+files on remount. The same worker delivered 52 then seven Ethernet
+frames. The two sessions released 57 and 11 protected sends and retired
+6,611 and 1,493 DMA mappings. Settings showed scan progress and the
+display restored after 62 frames without trackpad input. Ubuntu recovered
+wl and verified input removal.
+
+Release `54050619d260c72d` from `108724b9e` passed
+[desktop supervision and DMA reuse](../testing.md#air-bcm4360-desktop-supervision-and-dma-reuse).
+Home launched and reaped both clients. All eight GETs returned HTTP
+200 with file readback. The first client ran for 31.35 seconds. One
+4 MiB allocation served both associations, with one reuse and two
+verified scrubs. The same worker delivered 40 then seven packets.
+The radio released 55 then 11 protected sends and retired 6,672 then
+793 mappings. The display restored after 62 frames without trackpad
+input. Ubuntu recovered wl, verified all eight samples and confirmed
+the temporary input was removed.
+
+Release `f60154db40e9d27c` completed six HTTP and file checks and
+353 of 354 gateway echoes. A 148-byte unsolicited STA proposal stopped
+the run after 401 completed data sends, before a transmit wrap. Its
+length fits a Block Ack Request but the old receipt cannot prove that.
+DMA was fenced with zero mappings left and two packets outstanding.
+
+Release `4bdbeb47568336ea` from `33f88784c` passed
+[transmit ring wrap](../testing.md#air-bcm4360-transmit-ring-wrap).
+All 1,040 gateway replies arrived in 58.57 seconds. Queue 3 completed
+1,110 descriptors on 1,024 slots with one wrap and 1,100 data buffer
+reuses. Both connections completed with the same worker, retiring
+22,457 and 874 DMA mappings. Seven HTTP 200 responses took 85.92 seconds
+and the eighth completed on reconnect. Ubuntu verified all eight files,
+wl recovery and temporary input removal. The display restored after 118
+frames. No live recovery BAR was needed on either connection. That path
+has host coverage only.
+
+Release `b38230ae73ee5f86` from `960f7ece1` ran the
+[radio controller](../testing.md#air-bcm4360-radio-controller) separately
+from the foreground and packet worker. It completed six GETs and files,
+622 of 623 gateway replies and one verified data-phase BAR on queue 3.
+A second 148-byte proposal arrived before the pump recorded that BAR's
+release. The driver refused it and did not reconnect. The worker stopped,
+network configuration cleared, and 16,896 DMA mappings retired, with
+two packet allocations outstanding. Home exited with status 1. Ubuntu
+verified all six files, input removal and wl recovery.
+
+Release `fcf60340888daada` from `755ba6858` passed both connections
+with the dedicated controller and a separate packet worker. The first
+lease sent and released a live data-phase BAR. Neither connection needed
+an overlapping retry. The host covers that timing case. All 1,040
+gateway replies arrived in 58.66 seconds, queue 3 wrapped once, and
+1,096 TX buffers were reused. The same worker delivered 1,096 then eight
+packets. All 21,961 and 878 DMA mappings retired, the pool was scrubbed
+twice, and Home restored the display after 119 frames. Ubuntu recovered
+wl and verified all eight files and temporary input removal.
+
+Release `c7dcda81bd5b6e3c` passed three connections on the same worker.
+Home ran seven HTTP transfers, disconnected, held a second connection
+idle for two seconds and reconnected for the eighth file. Ubuntu verified
+all eight files and recovered wl. The gateway answered 1,040 of 1,041
+requests. All 19,418, 882 and 719 DMA mappings retired across the three
+leases. The pool was scrubbed after each lease.
+
+Release `60dcbbb7e10bc45b` from `706a4e237` passed passive discovery
+and delayed Connect. The first scan used zero TX mappings, retired 410
+RX mappings and waited 3.143 seconds before Connect. The new attach
+associated and completed WPA2. DHCP expired after two Discovers and
+two seconds. Four protected frames decrypted but none reached DHCP.
+No Offer, worker or HTTP transfer followed. The cause of the missing
+Offer is unknown. The Air left the network, retired all 881 mappings,
+scrubbed the pool a second time, removed the row and restored the display.
+Ubuntu recovered wl and verified temporary input removal. This run failed.
+
+Release `fe1122183e708658` from `deb007200` passed. The passive survey
+retired 420 mappings and waited 3.012 seconds with TX disabled. All three
+connections received an address on the first attempt in 213, 140 and
+220 ms. This confirms the normal DHCP path. Backoff remains host-tested.
+All 1,040 gateway requests received replies and the eight HTTP samples
+matched on USB. The 1,024-slot TX queue wrapped and reused 1,095 buffers.
+The three leases retired 19,036, 929 and 847 DMA mappings. The display
+returned after 135 frames, the temporary input was removed and Ubuntu
+recovered wl.
+
+At 5c9271b11 the unattended Home run obtained three leases on the first
+attempt, received 1040 of 1040 replies over 58.33 seconds, matched eight
+4096-byte samples and exited connected. The worker stopped, keys cleared
+and display returned after 134 frames. Interactive Settings then connected
+and disconnected once. DHCP took 136726 us without retry. The display
+returned after 725 frames. The operator reported severe lag while connecting.
+
+At 41f037066 all three connections worked in one Home session. Verified
+1040 gateway replies in 1041 attempts, eight HTTP 200 responses and eight
+matching file samples. The last connected exit stopped the worker, scrubbed
+the pool and restored the display after 130 frames. Ubuntu recovered wl.
+Each Connect yielded 685 times while scanning with peak scan work of
+5.9 to 6.4 ms. Setup took 87 ms, scans 6.85 s and joining 151 to 157 ms.
+The first two leases retried Request once. DHCP took 1160, 1155 and 126 ms.
+Home loop gaps peaked at 234, 196 and 187 ms including idle GUI sleeps.
+
+At a0fbcd1a9 the first connection presented 544 frames in 9.261 s
+(58.7 fps, three gaps over 50 ms, maximum 79.6 ms). Guarded startup
+took 56.7 ms and the directed probe took 60.9 ms. Seven HTTP transfers
+and file checks completed. The second attempt presented 410 frames in
+6.973 s (58.8 fps, two gaps over 50 ms, maximum 92.9 ms). It captured
+two frames after probe TX with zero probe responses. No authentication
+or DHCP followed. This run failed. The radio stopped with 491 mappings
+retired, three pool scrubs and the display released. Ubuntu recovered wl.
+
+Release `d77c5f1c55dd863a` at `403e3a30d` passed all three unattended
+Home connections using the internal BCM4360. Each received an address
+on the first attempt. The probe finished in 8, 8 and 16 polls respectively.
+No silent probe occurred. Recovery from a lost reply remains host-tested.
+
+| Connect | Probe | Surveys | Total | Presented frames | Average fps | Longest interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | 2.55 ms | 6.72 s | 7.15 s | 422 | 58.9 | 78.5 ms |
+| Idle lease | 2.55 ms | 6.77 s | 7.24 s | 429 | 59.1 | 73.4 ms |
+| Final | 4.55 ms | 8.47 s | 8.95 s | 529 | 59.0 | 78.6 ms |
+
+Each connection still had two intervals over 50 ms. The longest began
+45 to 60 ms after the request, overlapping the 56.6 ms guarded radio
+startup. The moving indicator exercises presentation during Connect.
+
+The Air received 1040 gateway replies in 1043 attempts. All eight HTTP
+transfers returned 200 and all eight 4096-byte files matched on remount.
+The three leases retired 22516, 1030 and 950 DMA mappings. Exiting Home
+while connected stopped the worker, cleared the address, removed the
+provider and released the display after 1504 frames. Four pool scrubs,
+input removal, recovery hashes and Ubuntu wl recovery were verified.
+
+Interactive release `3e8e5e8c6dbb0150` at `3d8e41379` used the same
+kernel, initramfs and loader. In session `session-000662de2500ed52-00`
+the operator reported smooth desktop interaction while connecting in
+Settings and stopped after Disconnect. The single connection took 7.169 s,
+including 6.687 s for two surveys, 159 ms for the link and 204 ms for
+DHCP. The probe completed in eight polls without retry. Teardown retired
+928 mappings and scrubbed the pool twice. Home exited disconnected and
+restored the display after 887 frames. Input removal, recovery hashes
+and Ubuntu wl recovery passed. Reconnect and connected exit were tested
+in the unattended run above.
+
+### Integration scope
+
+The Air branch incorporated `main` at `63604478e` in `cb0d4b10f`.
+Staging rejects the Air7,1 and mixed radio options. The Air7,2 radio
+requires an exact board match from every supplied SMBIOS entry. The
+desktop suite also exposed a GCC warning in the shared getcwd syscall.
+Commit `14cf947d2` passes NULL for its unused input path.
+
+Tested `14cf947d2` with SrvrApps `861e6ebfb`, SrvrUI `4c05fc09c`
+and SrvrPorts `a38f4d527`. All 388 boot tests and 487 Broadcom cases
+passed, including sanitizer and Zig runs of the Broadcom cases. The
+desktop suite, process tests and both exact Q35 boot paths passed.
+
+Release `277e9ae843a6e778`, session `session-000662de965f7184-00`,
+passed the unattended Home test on the 2017 Air. All three connections
+received a probe reply in eight polls and a DHCP lease on the first
+attempt. Recovery from a silent probe still has host coverage only.
+
+| Connect | Surveys | Total | Presented frames | Average fps | Longest interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 6.75 s | 7.24 s | 432 | 59.1 | 73.6 ms |
+| Idle lease | 6.67 s | 7.12 s | 424 | 58.9 | 73.5 ms |
+| Final | 6.74 s | 7.24 s | 431 | 59.1 | 73.5 ms |
+
+Each connection had two frame intervals over 50 ms. The longest
+overlapped radio startup. These measurements cover the moving indicator.
+The manual smoothness report above belongs to the earlier build.
+
+The gateway answered 1040 of 1042 requests. Seven HTTP transfers before
+disconnect and one after reconnect returned 200. All eight 4096-byte
+files matched on USB remount. The middle connection stayed idle for
+2.01 s. The three leases retired 19224, 1028 and 918 DMA mappings.
+Home exited while connected, stopped the worker, cleared the address,
+retired the provider and restored the display after 1419 frames.
+The verifier confirmed four pool scrubs, removal of the automatic input,
+all 14 saved hashes and the recovery image. Ubuntu brought the internal
+wireless interface back up with wl.
+
+Acceptance covers the opt-in image and one configured WPA2 peer on
+this Air. The generic image does not include the private STA object.
 
 ## USB hot-plug and removable media
 

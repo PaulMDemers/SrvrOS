@@ -55,6 +55,13 @@ bool vfs_namespace_system_resolve(const char *path, char *out, size_t capacity);
 /* Syscall-facing result: zero on success, SRV_ERR_NAMETOOLONG for input or
  * backing-path overflow, SRV_ERR_FAULT for invalid buffers, otherwise NOENT.
  * Logical traversal/type checks remain the caller's responsibility. */
+/* Resolve driver-specific spelling before process caches and busy checks.
+ * Preserve the requested final spelling for a case-only rename. */
+typedef bool (*vfs_spelling_fn)(char *path,size_t capacity,const char *rename_from);
+void vfs_namespace_set_links(vfs_links_fn resolver);
+void vfs_namespace_set_spelling(vfs_spelling_fn resolver);
+int64_t vfs_namespace_rename_destination(const char *path,char *out,size_t capacity,const char *from);
+int64_t vfs_namespace_nofollow(const char *path,char *out,size_t capacity);
 int64_t vfs_namespace_system_path(const char *path, char *out, size_t capacity);
 const struct vfs_node *vfs_namespace_system_lookup(const char *path);
 /* True for a raw target or its ancestor while a binding is live. */

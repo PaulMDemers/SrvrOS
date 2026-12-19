@@ -5,6 +5,7 @@
 #include <string.h>
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
+#include <srvros/backlight.h>
 #include <srvros/pro81_display_probe.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
@@ -114,6 +115,9 @@ bool vmm_map_page_in_space(uint64_t root, uint64_t va, uint64_t pa, uint64_t fla
 #elif SRVROS_PRO81_PRIVATE >= 5
     unsigned offset = pa - MMIO;
     assert(!(flags & VMM_PAGE_WRITABLE) || offset == 0xa000 || offset == 0x22000 ||
+        #ifdef SRVROS_PRO81_NORMAL
+        offset == 0x48000 ||
+#endif
         offset == 0x70000 || offset == 0x101000 || offset == PTE || offset == PTE + 4096 ||
         (SRVROS_PRO81_PRIVATE >= 6 && (offset == PTE + 8192 || offset == PTE + 12288)));
 #endif
