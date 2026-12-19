@@ -5278,3 +5278,479 @@ preserve HID and avoid device resets. The 14e4:1570 camera at 02:00.0
 had no bound Linux driver. Keep its DMA disabled in SrvrOS. Linux offering
 deep sleep does not qualify SrvrOS resume. Controller restoration and
 inherited SSD continuity remain prerequisites.
+
+### Processor ownership and parking diagnostic
+
+Scope on 95159fd9b: isolated Pro12,1 VM guest and host validation using the
+existing secondary processor entry and private mailboxes. No production
+kernel, scheduler, USB, device ownership or boot profile changes. Verify
+APIC 0 as bootstrap processor and 1/2/3 as distinct secondary processors.
+Measure neither power nor idle residency from virtual HLT. The physical
+machine remains unqualified for secondary processor startup.
+
+The Ubuntu AC sample with ChatGPT minimized covered 36.014 s. CPU numbers
+0/1/2/3 mapped to APIC IDs 0/2/1/3, with all four enabled in MADT. Both
+core C7 counters advanced (95.979% and 97.064%). Package C2/C3 were
+42.102%/52.579%, C6/C7 zero, at 2.402 W. No throttle count increase in
+that interval. The older SrvrOS HLT sample at 5.919 W is a separate
+workload. These measurements do not isolate the effect of AP ownership.
+
+Run `make vm-pro121-park` on Linux x86-64 with KVM, QEMU, OVMF, mtools
+and mkfs.fat. Run `PYTHONPATH=tools python3 -m unittest test_pro121_park_vm`
+for register rejection tests. Matched Apps fd2ec0782, UI 4c05fc09c and
+Ports d1868d112. The guest links no runtime or companion payloads.
+
+The isolated guest requests Limine MP before kernel entry. **Never boot
+this ELF on hardware.** A kernel hypervisor check comes too late to gate
+Limine startup. Q35 uses two cores with two threads each. APIC 0 validates
+the complete inventory before handing out any entry point. The existing
+AP assembly uses private static slots, PAUSE mailboxes, and terminal
+interrupt-masked HLT. No MWAIT hint is requested. The VM spin and TSC
+bounds are uncalibrated for native use. A READY receipt alone is insufficient.
+
+The normal guest completed 32 rounds per secondary. Missing readiness
+on APIC 2 and an injected invalid opcode on APIC 2 both refused success
+and stopped all four vCPUs. Two-CPU and wrong-profile boots refused
+before guest mailbox publication. QEMU register snapshots 50 ms apart
+confirmed halt status, kernel privilege, interrupts masked and the exact
+post-HLT instruction on all four CPUs for each protocol case. Replay
+also checked private GDT, IDT, TSS, stack, slot and command state. The
+faulting CPU used its emergency stack. The missing-ready loop directly
+compares STOP in memory. Register tests rejected 14 corruptions.
+
+This is terminal parking in a disposable VM. It does not establish
+physical residency, wake safety or resumption. Before a physical test,
+design a separate guarded boot path with model, topology and reset checks
+before MP startup, protected boot memory including inherited SSD buffers,
+Wi-Fi fencing, calibrated timeouts, persistent receipts and return to
+Ubuntu. Keep the bootstrap processor available to save evidence and reset.
+
+Native follow-up on 6beab2d77: separate EFI CPU diagnostic and Q35
+persistence fixture only. Reuse Pro observation, DMA checks, USB logger
+and reset. Keep production images, Air recipes and the VM-only terminal
+guest separate. Require a one-shot guarded launcher before physical use.
+
+Build with `make test-pro121-cpu` and run `make vm-pro121-cpu`. Only
+the dedicated CPU ELFs add an MP request. Pair native.elf with the CPU
+PROBOOT.EFI and the observation loader configuration, inserting exactly
+`srvros.pro121-park=once` after `srvros.pro121-efi=observe`. Never launch
+the ELF directly. The EFI front end checks the boot CPU and CPUID topology
+before starting Limine. The Linux trial launcher must check this unit,
+MADT, Ubuntu default and consumed one-shot routing. Limine starts peers
+before entering the kernel. Kernel ownership starts later, after EFI
+correlation, board, inventory, SSD pins and Wi-Fi fence checks. No power
+policy, deep waits or programmable interrupt wake tests are included.
+
+APIC 0 uses the ACPI PM timer and a spin bound. APIC 1–3 receive private
+slots, 32 sequenced exchanges and a terminal STOP. Recheck parked state
+after a millisecond and at USB safety checks. A missing terminal state
+blocks persistence and reset. An accounted fault can be recorded as a
+refusal. Normal reset requires the existing USB checkpoint, final save,
+clean unmount and post-unmount guard. The last durable record precedes
+unmount and reset. After Ubuntu return verify the changed boot ID, empty
+next_entry, unchanged prior files, release and receipt chain via
+`pro121_efi_report.verify(..., park=True)`. The receipt cannot establish
+hardware HLT residency or power improvement.
+
+Four-vCPU OVMF with the synthetic EFI producer passed all 96 exchanges,
+three cumulative USB snapshots, unmount, reset and default boot. Missing
+handoff produced a refusal with no AP publication. Missing USB blocked
+reset. Host controls covered EFI identity, snapshot and reset checks,
+corrupt CPU records and missing DMA evidence. Physical acceptance pending.
+
+Native release 12378d7f0013d63c (f14a491ad), session 000662f69148af12-00,
+passed the processor protocol. Bootstrap APIC 0 received 32 replies each
+from APIC 1/2/3, signature 0x306d4, terminal state 2 and zero faults.
+Ready times were 3/3/2 µs, worst round times 2/1/2 µs, and STOP observations
+0/0/1 µs. Zero is within timer resolution. All three cumulative snapshots
+verified. EFI correlation matched with 4,123 balanced mappings and zero
+grants. Both AHCI samples showed running engines, SSD pins installed,
+Wi-Fi fenced and translation off. USB checkpoint and guards passed.
+Ubuntu boot ID changed, next_entry cleared and recovery verified. The
+receipt ends before final unmount and reset. Operator confirmation of
+unattended return is pending. This establishes mailbox ownership and
+terminal park acknowledgments only. No physical C-state residency or
+power savings were measured.
+
+The operator confirmed the automatic Ubuntu return for 12378d7f0013d63c.
+Next scope on the verified CPU branch: measure CPU0 core and package
+residency, RAPL package energy and scheduler HLT counts while all three
+peers remain terminally parked. Use a dedicated EFI receipt build and
+four-CPU VM. Preserve the tested USB and scheduler objects for comparison
+with the parking boot. Main through 4eaaa7dbf includes Air Home and USB
+changes outside this trial. No changes to power policy or native device gates.
+
+### Read-only parked residency trial
+
+Use `make build/pro121-residency/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-residency`. Use the CPU trial recipe with
+`srvros.pro121-residency=read-only` immediately after the parking option.
+The CPU0 measurement requires a successful three-peer protocol, the
+calibrated periodic timer, known Broadwell counters and the existing
+safety checks. The bootstrap task blocks on ordinary scheduler timeouts.
+After 200 settling ticks, ten RAM samples spaced 400 ticks apart bracket
+36 seconds. USB is initialized, the workspace is still unmounted and
+there is no desktop. No peer is woken to read the second physical core.
+
+Replay with `python3 tools/pro121_parked.py SESSION_DIRECTORY RELEASE`.
+Each row contains index, PM-clock microseconds, ticks, package energy
+(2^-14 J), E2, idle epoch, HLT entries/returns, ready bypasses, TSC
+brackets, core C3/6/7 and package C2/3/6/7. One HLT return may be
+pending when the bootstrap task is rescheduled. Use differences and
+preserve all intervals. Reject lost guards or invalid samples. Never
+attribute a change versus the desktop run solely to parking.
+
+The four-CPU VM completed 3,600 ticks in 36.039377 seconds. Replay
+recovered synthetic 3 W, 50% core C7 and 25% package C3. The three USB
+snapshots, default return and refusal controls passed. Scheduler and
+xHCI object hashes matched the prior build. Physical results pending.
+
+Native release d531d97144284cad (042e4e399), session 000662f81ca47e7a-00,
+passed all 96 mailbox exchanges. APIC 1/2/3 each acknowledged terminal
+state 2 without faults. Ten guarded samples covered 35.999425 s, 3,600
+ticks, 3,600 CPU0 HLT entries, 3,599 returns (one outstanding at the
+boundary) and 1,800 ready bypasses. Energy was 207.663 J or 5.7685 W
+(range 5.76401–5.77741 W across nine intervals). No measured core 0
+C3/C6/C7 or package C2/C3/C6/C7 residency. E2 remained 0x408. Core 1
+residency was not sampled. Explicit parking with ordinary HLT did not
+produce deep residency under these conditions. The 0.1505 W difference
+from the previous desktop run cannot be attributed to parking alone.
+
+EFI matched with zero grants. Both AHCI samples were running and idle,
+SSD pins installed, translation off and Wi-Fi fenced. USB receipts and
+recovery verified. Ubuntu boot ID changed and next_entry cleared. The
+operator has not yet confirmed whether the return was unattended.
+
+The operator confirmed unattended return from d531d97144284cad.
+Next isolate the first coordinated C3 test to the three secondary
+processors. Retain the tested Pro CPU base, dedicated EFI guard, stock
+scheduler and xHCI. Scope covers a separate AP probe build, USB receipts,
+replay and Q35 controls. CPU0 stays active throughout the bounded holds.
+No boot CPU MWAIT until independent backup wake is qualified on this Pro.
+
+### Secondary C3 qualification
+
+Run `make test-pro121-peer` and `make vm-pro121-peer`. The separate
+`build/pro121-peer/native.elf` uses the CPU EFI guard and requires
+`srvros.pro121-peer=c3` immediately after `srvros.pro121-park=once`.
+Keep the Pro CPU pins and standard recovery. This stage runs before
+USB driver startup. The APs use PAUSE for ordinary mailbox exchanges.
+The dedicated Broadwell entry checks each AP's signature, CPUID.5 and
+E2 before its monitored C3 waits. CPU0 stays active and uses the ACPI
+PM clock to hold for 3 ms per round. The original 20 ms protocol limit,
+independent spin bound, release stores and terminal checks still apply.
+No timer programming, BSP MWAIT, GPU or power policy changes.
+
+Each of 32 C3 rows records sequence, elapsed microseconds, BSP TSC,
+core C3 and package C3 deltas, followed by TSC/core C3 deltas for APIC
+1, 2 and 3. Replay with `pro121_peer.replay` using the three snapshots
+and expected release. The two readings on each physical core overlap.
+Never sum them. The AP brackets include coordination overhead. A pass
+proves the protocol completed. Check counter movement separately. This
+short trial cannot establish sustained power savings.
+
+The first low-priority VM rejected processor admission. The specific
+cause is unknown because the temporary serial file was removed. After
+adding serial retention, the same guest at normal priority passed all
+96 simulated waits (maximum 9,840 µs), three USB snapshots, default
+return and missing-record/USB controls. Simulation uses PAUSE without
+hardware counter reads. Host tests exercised missing, early, faulted,
+future, lost acknowledgment, late and frozen-clock cancellation. All
+sent STOP to every peer.
+
+Native release `b090d1b333f02450` (source `dab5db624`, session
+`000662fee416ac6e-00`) passed all 32 rounds in 3,013–3,034 µs each.
+All three APs completed 32 waits each without early returns or faults
+and parked again. E2 stayed at 0x408. Core 1 recorded C3 in every
+round. Its overlapping APIC 2 and 3 observations measured 99.42210%
+and 99.43474% residency respectively. CPU0 stayed active to release
+the APs. Core 0 and package C3 remained zero. This establishes short
+secondary core C3 entry and mailbox wake only. Qualify independent
+CPU0 timer wake with a bounded peer release fallback before testing
+simultaneous idle. Package power savings remain unmeasured.
+
+All three snapshots replayed consistently. Ubuntu boot ID changed,
+GRUB next_entry cleared and installed and recovery hashes matched.
+Operator confirmed automatic return to Ubuntu.
+
+### CPU0 wake qualification
+
+Scope on device/macbookpro12-1/cpu-park is a separate Pro diagnostic
+before USB startup. Reuse the private vector 240 timer, APIC 2 timed
+store assembly and existing EFI evidence path. No changes to normal
+timer, scheduling, USB, graphics, storage, wireless or companion pins.
+
+Build with `make test-pro121-cpu-wake`, then
+`make build/pro121-cpu-wake/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-wake`. Use the Pro parking recipe with
+`srvros.pro121-cpu-wake=once` immediately after `srvros.pro121-park=once`.
+This uses the same pins as the peer trial (branch base 95159fd9b,
+origin/main inspected at 4eaaa7dbf).
+
+The isolated boot first calibrates and drains a private 10 ms LAPIC
+interrupt while polling. APIC 2 then executes three bounded TSC loops
+with a separate iteration cap. Command 33 proves a 16 ms store while
+CPU0 polls. Command 34 targets a 3 ms monitored store before the 10 ms
+timer, then drains that timer. Command 35 requires vector 240 pending
+at 9–11 ms before the 16 ms store. Each store must complete even if the
+timer wins. The 20 ms protocol bound is checked on return. It cannot
+recover a processor if both wake sources fail. Only the native image
+uses MONITOR/MWAIT with IF clear and interrupt break enabled. APIC 1
+and 3 park before calibration. This does not measure C3 residency.
+
+Replay the three saved snapshots with `pro121_cpu_wake.replay` and
+the staged release ID. In each row elapsed is time to first observation
+after timer arm began (zero for the dry test), finish is total time
+including completion of both sources where applicable. IRQ counts
+include the initial polling delivery. Verify timer restoration before
+allowing the ordinary return path. A restoration failure blocks USB.
+First Q35 polling trial rejected a late 6,611 µs store observation.
+Keep the same bounds for subsequent runs.
+
+A later VM refused before the first row, with the timer restored.
+After moving APIC 1 and 3 parking ahead of calibration the Q35 polling
+fixture observed the dry store at 15,967 µs, the early store at 3,022 µs
+and the private timer at 10,016 µs with backup completion at 15,971 µs.
+Timer restoration, three terminal slots, USB replay, default reboot and
+missing-record and absent-USB controls passed. Six host tests passed.
+
+Native release `b3730d8ef41118ec` (source `2cf3bcfd6`, session
+`000662ffb9f35529-00`) passed the single CPU0 wake trial. The dry
+APIC 2 store completed at 15,999 µs. The deliberate store woke CPU0
+at 3,000 µs with no timer pending. The private timer then drained.
+In the timer trial CPU0 returned at 9,999 µs with vector 240 pending
+and no backup store yet. APIC 2 completed at 16,000 µs. All three
+interrupts drained, the timer restored and APs 1–3 parked without
+faults. The return path calibrated the standard 100 Hz tick.
+
+All three USB snapshots replayed. The EFI observation issued no grants,
+both SSD engines remained running in both samples, translation stayed
+off and Wi-Fi remained fenced. Ubuntu boot ID changed, next_entry was
+empty and recovery hashes matched. Operator confirmed automatic return.
+Repeat guarded wakes with core residency counters before
+drawing conclusions about sustained idle or power savings.
+
+### CPU0 repeated wake scope
+
+Extend only the Pro diagnostic build and EFI replay tools on the CPU
+parking branch. Use existing APIC 2 commands 33 (dry proof) and 34–65
+(32 timed wakes), with APIC 1 and 3 parked, and sample core 0 C3/TSC.
+Keep the single-wake build and companion pins unchanged. No production
+scheduling, USB, graphics, VT-d, SSD or Wi-Fi changes.
+
+Use `make test-pro121-cpu-wake`, then
+`make build/pro121-cpu-cycles/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-cycles`. Replace the single-wake option with
+`srvros.pro121-cpu-wake=cycles32` in this image only. The dry store
+must complete before the first wait. The earlier single test covered
+the deliberate 3 ms wake. Each of these 32 waits instead requires the
+timer first at 9–11 ms, followed by the independent store completing
+at 14.5–18 ms. Stop on the first failure. Restore the timer before
+printing the buffered rows. Keep the existing terminal AP checks.
+
+Use `pro121_cpu_wake.replay_cycles` on the three snapshots. The ratio
+of summed core 0 C3 deltas to summed TSC deltas covers only the native
+wait intervals, including monitor setup and wake source checks. It
+excludes waiting for the backup after the interrupt. A zero delta
+is valid evidence of no observed C3. The VM polls and supplies no
+residency readings. APIC 2 stays active, preventing an all-core test.
+
+Seven host tests passed. Old native single-wake logs replayed only
+under the single-wake profile. Q35 first refused the 18,909 µs backup
+completion on command 34 and restored the timer. The failed guest was
+stopped during firmware restart after saving the serial evidence.
+With guest CPUs 0–3 pinned to Ubuntu logical CPUs 2,0,3,1 respectively
+for this VM run, the same image passed all 32 waits, restored the timer,
+parked all APs and passed USB replay, default boot, missing EFI record
+and absent USB controls. No timing thresholds changed.
+
+Native release `a720aa54a3290923` (source `a5d2f200e`, session
+`000663009f30bf75-00`) passed 32 consecutive guarded timer wakes.
+Dry store took 16,000 µs. Each wake had vector 240 pending before the
+backup fired. Timer observations ranged from 10,001 to 10,002 µs and
+backup completion from 16,001 to 16,002 µs. All 33 IRQs including the
+initial proof drained. The timer restored, all APs parked without faults
+and the standard 100 Hz timer calibrated.
+
+Core 0 C3 increased by zero on all 32 rows across 863,979,464 TSC ticks.
+No C3 residency or power savings were demonstrated. APIC 1, the sibling
+of CPU0, was parked with HLT. A useful comparison would repeat these
+guarded waits with APIC 1 requesting C3 through its monitored mailbox
+while retaining APIC 2 as the independent backup.
+
+All three USB snapshots replayed. No EFI grants, translation off,
+Wi-Fi fenced and both SSD engines running in both samples. Ubuntu
+boot ID changed, GRUB next_entry cleared and recovery hashes matched.
+Operator confirmed automatic return.
+
+### Paired core 0 C3 trial
+
+Compare with a720aa54a3290923 on the same branch and pins. Add a
+separate Pro diagnostic build and replay profile. APIC 1 requests C3
+alongside CPU0, APIC 2 retains the backup and APIC 3 stays halted.
+No changes to production scheduling, USB timing, GPU, VT-d, SSD or Wi-Fi.
+
+Use `make test-pro121-cpu-wake`, then
+`make build/pro121-cpu-pair/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-pair`. Only the paired image accepts
+`srvros.pro121-cpu-wake=pair32` in place of the cycles32 option.
+It keeps the 16 ms dry proof, 9–11 ms private timer acceptance and
+14.5–18 ms backup completion bounds. Each round arms APIC 2 first,
+then APIC 1 on its own command line. CPU0 requests C3 after APIC 1
+reports armed. Release APIC 1 after observing the wake source, before
+draining the IRQ. Require its completion and resume acknowledgement
+before reusing the slot. Abort sends STOP even on pre-entry failure.
+
+Replay all three snapshots with `pro121_cpu_wake.replay_pair`. Compare
+CPU0's weighted core 0 C3 percentage against the previous zero result.
+APIC 1 brackets a longer interval including the mailbox exchange.
+Both threads sample the same core counter. Report both independently.
+A timer pass alone does not establish C3 residency. The VM polls with
+zero counter fields and the replay reports unavailable percentages.
+APIC 2 stays active during these waits, so package savings are untested.
+
+Eight host tests passed. The previous cycles32 session replayed and
+was rejected as paired evidence. Retained four VM refusals. Two
+stopped during setup after eight and zero paired waits respectively.
+The first guest was stopped during firmware return after log capture.
+Two observed late completions of 18,301 and 19,236 µs. All restored
+the timer. The same image passed Q35 polling in session
+`00066300c29c9491-00` with the desktop minimized, KVM threads 0–3
+pinned to 2,0,3,1 and the virtual ESP first in firmware boot order.
+All 32 paired waits, timer restoration, AP parking, USB replay, default
+return and missing EFI and USB controls passed.
+
+Native release `3316d963355e67d0` (source `a901e6453`, session
+`00066300c79a6d72-00`) passed all 32 paired waits. CPU0 measured
+99.81034% core 0 C3 compared with 0% in the replayed HLT sibling
+baseline. APIC 1 measured 99.77039% over its slightly longer windows.
+The shared C3 counter deltas matched exactly in all 32 rounds.
+APIC 1 had zero early returns. Timer observations were 10,008–10,028 µs
+versus 10,001–10,002 µs in the baseline. APIC 2 completed at
+15,997–15,999 µs after the timer won every round. These short windows
+do not measure sustained package power.
+
+The timer restored and the 100 Hz tick calibrated. All APs parked
+without faults. All three USB snapshots replayed. Both SSD engines
+remained running at both checks, translation stayed off, Wi-Fi stayed
+fenced and EFI granted no ownership. Ubuntu boot ID changed, GRUB
+next_entry cleared and recovery hashes matched. Automatic return
+awaits operator confirmation.
+
+### Independent wake source qualification
+
+On the Pro CPU parking branch, qualify the RTC update-ended edge
+with the private LAPIC countdown stopped and APIC 2 still active.
+Scope is a diagnostic build, shared early RTC helpers, mapping the
+I/O APIC without initializing other routes, and EFI evidence replay.
+Preserve production scheduling, USB timing, GPU and VT-d blocks, SSD
+operation, Wi-Fi fence and matched companion pins. No all-core wait.
+
+Use `make test-ioapic test-pro121-cpu-wake`, then
+`make build/pro121-cpu-rtc/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-rtc`. Replace the paired option with
+`srvros.pro121-cpu-wake=rtc`. Ubuntu reported a CMOS RTC, edge IRQ8,
+no HPET emulation and no enabled alarm, periodic or update interrupts.
+Recheck ownership in the diagnostic. Only accept a masked reset GSI8
+with no override, PIC IRQ8 masked, valid RTC and no SET or interrupt
+enable bits. Only the diagnostic maps the I/O APIC before ordinary
+initialization. The early probe routes IRQ8 alone to vector 241.
+Use the Air update-ended helpers without changing the clock, alarm or
+divider. Reading status C acknowledges pending RTC flags.
+
+After proving the local timer while polling, leave its countdown stopped
+and masked. Prove APIC 2's timed store awake, observe two RTC edges,
+then arm APIC 2 and the core 0 sibling about 992 ms after edge two.
+The third edge must arrive 4–12 ms into the wait before the backup,
+with vector 241 pending alone in its class and RTC status C confirming
+IRQ and update. Require a fourth edge, restore RTC B, the masked route
+and LAPIC state and verify terminal AP states before USB. A restoration
+failure blocks the normal save path. Replay with
+`pro121_cpu_wake.replay_rtc`. Inspect the two C3 readings separately.
+The 1 Hz update is a backup for an aligned interval only. It does not
+promise an 8 ms response at arbitrary times.
+
+Nine host tests and I/O APIC controls passed. Air all-idle probe and
+Pro single and paired images rebuilt. Q35 first declined the 18,866 µs
+dry store before RTC use. The unchanged retry passed the masked loss
+control, four edges and polling wake at 7,804 µs before the 16,232 µs
+store, restoration, USB replay, default boot and missing record and USB
+controls (session 00066300e1049817-00).
+
+Native release `036f229611dac3f5` (source `1b3f1da50`, session
+`00066300eb6d0b1e-00`) passed one aligned RTC wake with both threads
+on core 0 requesting C3 and APIC 2 active. The four IRQ8 edges were
+1,000,411, 1,000,082 and 1,000,083 µs apart. CPU0 began waiting
+992,011 µs after edge two. With the LAPIC countdown masked and stopped,
+vector 241 woke CPU0 after 8,071 µs. APIC 2 completed at 15,998 µs.
+The local timer IRQ count stayed at one from the polling proof.
+Both threads measured 21,720,096 core 0 C3 ticks, or 99.79% and
+99.65% over their respective overlapping windows. All APs parked
+without faults. RTC B, GSI8 and local timer restoration passed and
+the standard 100 Hz timer calibrated.
+
+The operator confirmed automatic return. Ubuntu initially timed out
+enumerating the USB device. After reconnecting, all three snapshots
+replayed and prior workspace files matched except for expected metadata.
+The boot ID changed, next_entry cleared and recovery hashes matched.
+Both SSD engines remained running at both samples, translation was off,
+Wi-Fi was fenced and EFI issued no grants. A simultaneous all-core
+wait and package power measurements remain untested.
+
+### Simultaneous C3 trial scope
+
+On the CPU parking branch, combine the verified three-peer mailbox,
+private timer and IRQ8 helpers in a separate Pro image. Measure core
+C3 and package C2/C3/C6/C7 during four aligned waits. Rehearse loss
+of the primary timer only in Q35. Keep standard scheduling, USB timing,
+GPU and VT-d blocks, SSD operation, Wi-Fi fencing and pins unchanged.
+
+Build with `make test-pro121-cpu-all`, then
+`make build/pro121-cpu-all/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-all`. Use the dedicated
+`srvros.pro121-cpu-wake=all4` option in place of the RTC option.
+Prove a local timer delivery and two RTC edges while awake. For each
+of four waits, align the AP start to 984 ms after the last edge and
+require all three monitored mailboxes armed within 1.5 ms. Only then
+arm the private 10 ms timer. All threads request hint 0x10. CPU0
+breaks on pending interrupts with IF clear and releases all peers
+before evaluating the result. Require vector 240 alone at 9–11 ms,
+the next update edge after it and peer completion within 20 ms.
+An early, ambiguous or backup wake stops the native sequence. No
+processor stays awake as a guard. If both hardware sources fail,
+a manual restart may be needed. Restore IRQ8 and LAPIC before USB.
+
+Replay all three snapshots with `pro121_all.replay`. Columns are
+sequence, age since RTC, wait time, pending high vector bits (1 timer,
+2 RTC), RTC gap and peer completion time in µs, then TSC and core C3
+deltas per APIC 0–3, and package C2, C3, C6 and C7 deltas. Use the
+CPU0 bracket for package ratios. APIC 0/1 and 2/3 are overlapping
+readings of the two cores. Do not sum siblings. Percentages cover the
+measured windows only. This test excludes sustained power estimates.
+
+Eleven Python tests and the mailbox fault and I/O APIC suites passed.
+The first Q35 run cancelled late setup at 986,867 µs, restored timers
+and parked all peers. The unchanged retry (session 000663010d4bdc8d-00)
+with ChatGPT minimized passed four primary waits at 10,083–10,086 µs
+and a VM-only fifth wait with the timer stopped. IRQ8 arrived after
+15,923 µs and all peers completed by 15,961 µs. The VM polls without
+residency counters. Replay, default return, missing EFI and absent USB
+controls passed.
+
+Native release `c7fadd34539a03bc` (source `e1e4ef46c`, session
+`000663011c6bdade-00`) passed all four waits. Local timer wakes
+took 10,040, 10,024, 10,027 and 10,024 µs. Six RTC edges were
+verified and no backup wake was needed. Both physical cores recorded
+C3 in every window. Each sibling pair reported identical C3 deltas.
+Core 0 measured 99.73% and 99.57% across the overlapping APIC 0/1
+brackets and core 1 measured 99.63% and 99.64% across APIC 2/3.
+Package C2, C3, C6 and C7 deltas were all zero in every wait. These
+40.115 ms of observations do not identify the package constraint
+or establish sustained power savings.
+
+Timer and IRQ8 restoration passed, all three APs parked without faults
+and the standard 100 Hz timer calibrated. Both SSD engines remained
+running in both samples, translation stayed off, Wi-Fi was fenced and
+EFI issued no grants. All three USB snapshots replayed. Ubuntu boot ID
+changed, next_entry cleared and installed and recovery hashes matched.
+Operator confirmed automatic return to Ubuntu.

@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import os
 from exfat_test_image import ExfatFixture, check_clean_image
 from trackpad_capture_smoke import workspace_disk
 import pro121_efi_report as report
@@ -38,7 +39,31 @@ def verify(folder, refusal=False):
                 raise ValueError('prior session changed')
     session, = sessions
     logs = {n: fs.read(f'{root}/{session}/{n}') for n in report.FILES}
-    result = report.verify(session, logs, '0000000000000001', synthetic=True)
+    if os.environ.get('PRO121_CPU_WAKE_TEST') == '1':
+        from pro121_cpu_wake import replay
+        if os.environ.get('PRO121_ALL_TEST') == '1':
+            from pro121_all import replay
+        elif os.environ.get('PRO121_RTC_TEST') == '1':
+            from pro121_cpu_wake import replay_rtc as replay
+        elif os.environ.get('PRO121_CPU_PAIR_TEST') == '1':
+            from pro121_cpu_wake import replay_pair as replay
+        elif os.environ.get('PRO121_CPU_CYCLES_TEST') == '1':
+            from pro121_cpu_wake import replay_cycles as replay
+        result = replay(session, logs, '0000000000000001', synthetic=True)['status']
+    elif os.environ.get('PRO121_PEER_TEST') == '1':
+        from pro121_peer import replay
+        result = replay(session, logs, '0000000000000001', synthetic=True)['status']
+    elif os.environ.get('PRO121_RESIDENCY_TEST') == '1':
+        from pro121_parked import replay
+        window = replay(session, logs, '0000000000000001', synthetic=True)
+        result = window['status']
+        if not refusal and (abs(window['package_W']-3) > .001 or
+                            window['residency_pct']['core0_c7'] != 50 or
+                            window['residency_pct']['package_c3'] != 25):
+            raise ValueError('synthetic counters not reproduced')
+    else:
+        result = report.verify(session, logs, '0000000000000001', synthetic=True,
+                               park=os.environ.get('PRO121_CPU_TEST') == '1')
     if result != ('missing' if refusal else 'consistent'):
         raise ValueError('wrong result')
     if not refusal:

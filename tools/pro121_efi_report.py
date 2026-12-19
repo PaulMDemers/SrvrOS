@@ -8,7 +8,7 @@ STATUS = ('system', 'exit', 'table', 'record', 'range', 'copy', 'binding',
           'live', 'changed', 'missing', 'consistent')
 
 
-def verify(session, snapshots, release, *, synthetic=False):
+def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False, wake=False):
     if not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session):
         raise ValueError('invalid session name')
     if not re.fullmatch('[0-9a-f]{16}', release) or not int(release, 16):
@@ -34,7 +34,23 @@ def verify(session, snapshots, release, *, synthetic=False):
         return match.groups()
 
     mode = 'synthetic' if synthetic else 'observe'
-    one('cmdline: ', re.escape(f'srvros.storage=ram srvros.pro121-efi={mode} '
+    option = 'srvros.pro121-park=once ' if park else ''
+    if wake:
+        if not park or peer or residency:
+            raise ValueError('invalid wake profile')
+        profile = 'once' if wake is True else wake
+        if profile not in ('once', 'cycles32', 'pair32', 'rtc', 'all4'):
+            raise ValueError('unknown wake recipe')
+        option += f'srvros.pro121-cpu-wake={profile} '
+    if peer:
+        if not park or residency:
+            raise ValueError('invalid peer profile')
+        option += 'srvros.pro121-peer=c3 '
+    if residency:
+        if not park:
+            raise ValueError('parked ownership required')
+        option += 'srvros.pro121-residency=read-only '
+    one('cmdline: ', re.escape(f'srvros.storage=ram srvros.pro121-efi={mode} {option}'
         f'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release={release}'))
     one('workspace-log: directory=', f'/work/srvros-work/Logs/{session} periodic_seconds=10')
     one('pro121-efi-return: ', 'checkpoint=1 guards=1 workspace=8adf57e0')
@@ -56,7 +72,39 @@ def verify(session, snapshots, release, *, synthetic=False):
             raise ValueError('inconsistent fingerprints')
     if sum(line.startswith('pro121-efi') for line in lines) != 3 + bool(start) + surveyed:
         raise ValueError('unexpected observation records')
+    if park:
+        check_park(snapshots['boot.log'].decode().splitlines(), lines, matched, synthetic)
     return STATUS[status]
+
+
+def check_park(first, lines, matched, synthetic):
+    def records(rows):
+        return [s for s in rows if s.startswith(('pro121-ap:', 'pro121-cpu:'))]
+    evidence = records(first)
+    if evidence != records(lines):
+        raise ValueError('late processor evidence')
+    if not matched:
+        if evidence != ['pro121-cpu: refused=1 correlated=0 published=0']:
+            raise ValueError('unexpected publication')
+        return
+    if len(evidence) != 4:
+        raise ValueError('processor evidence incomplete')
+    summary = re.fullmatch(r'pro121-cpu: v=1 bsp=0 signature=([0-9]+) mask=15 limit_us=20000 pass=1 policy_writes=0',
+                           evidence[-1])
+    if not summary or not int(summary[1]) or (not synthetic and int(summary[1]) != 0x306d4):
+        raise ValueError('processor admission failed')
+    for i, row in enumerate(evidence[:3], 1):
+        match = re.fullmatch(rf'pro121-ap: slot={i} id={i} signature={summary[1]} rounds=32 state=2 fault=0 '
+                             r'ready_us=([0-9]+) worst_us=([0-9]+) stop_us=([0-9]+)', row)
+        if not match or max(map(int, match.groups())) > 20000:
+            raise ValueError('invalid processor receipt')
+    if not synthetic:
+        for marker, count in [('bcm43602-pin: installed=1', 1),
+                              ('list_running=1 receive_running=1 issued_or_active=0', 2),
+                              ('translation=0 root_present=1', 2),
+                              ('observed=1 fenced=1 domain_verified=0 live_allowed=0', 1)]:
+            if sum(marker in line for line in first) != count:
+                raise ValueError('missing or inconsistent DMA guard')
 
 
 if __name__ == '__main__':

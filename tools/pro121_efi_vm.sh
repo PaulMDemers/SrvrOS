@@ -12,7 +12,34 @@ trap 'rm -rf "$tmp"' EXIT
 for name in observer vector child launcher default; do
     "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$src/$name.zig" -femit-bin="$out/$name.efi"
 done
+payload="$out/srvros.elf"
+cpu=()
+unset PRO121_ALL_TEST PRO121_RTC_TEST PRO121_CPU_PAIR_TEST PRO121_CPU_CYCLES_TEST PRO121_CPU_WAKE_TEST PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
 case ${1:-} in
+    --cpu-all) kernel=yes; payload=build/pro121-cpu-all/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 PRO121_ALL_TEST=1 ;;
+    --cpu-rtc) kernel=yes; payload=build/pro121-cpu-rtc/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 PRO121_RTC_TEST=1 ;;
+    --cpu-pair) kernel=yes; payload=build/pro121-cpu-pair/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 PRO121_CPU_PAIR_TEST=1 ;;
+    --cpu-cycles) kernel=yes; payload=build/pro121-cpu-cycles/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 PRO121_CPU_CYCLES_TEST=1 ;;
+    --cpu-wake) kernel=yes; payload=build/pro121-cpu-wake/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 ;;
+    --peer) kernel=yes; payload=build/pro121-peer/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_PEER_TEST=1 ;;
+    --residency) kernel=yes; payload=build/pro121-residency/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_RESIDENCY_TEST=1 ;;
+    --cpu) kernel=yes; payload=build/pro121-cpu/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 ;;
     --kernel) kernel=yes ;;
     '') kernel=no ;;
     *) exit 2 ;;
@@ -70,9 +97,26 @@ serial: yes
     path: boot():/EFI/srvros/0000000000000001/srvros.elf
     cmdline: srvros.storage=ram srvros.pro121-efi=synthetic srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0000000000000001
 CONF
+    if [[ ${PRO121_CPU_TEST:-} == 1 ]]; then
+        sed -i 's/srvros.pro121-efi=synthetic /srvros.pro121-efi=synthetic srvros.pro121-park=once /' "$tmp/limine.conf"
+    fi
+    if [[ ${1:-} == --residency ]]; then
+        sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-residency=read-only /' "$tmp/limine.conf"
+    fi
+    if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
+        profile=once
+        if [[ $1 == --cpu-all ]]; then profile=all4; fi
+        if [[ $1 == --cpu-rtc ]]; then profile=rtc; fi
+        if [[ $1 == --cpu-pair ]]; then profile=pair32; fi
+        if [[ $1 == --cpu-cycles ]]; then profile=cycles32; fi
+        sed -i "s/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-cpu-wake=$profile /" "$tmp/limine.conf"
+    fi
+    if [[ ${1:-} == --peer ]]; then
+        sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-peer=c3 /' "$tmp/limine.conf"
+    fi
     mcopy -i "$disk" build/limine-binary/BOOTX64.EFI "$loader/BOOTX64.EFI"
     mcopy -i "$disk" "$tmp/limine.conf" "$loader/limine.conf"
-    mcopy -i "$disk" "$out/srvros.elf" ::/EFI/srvros/0000000000000001/srvros.elf
+    mcopy -i "$disk" "$payload" ::/EFI/srvros/0000000000000001/srvros.elf
 else
     mcopy -i "$disk" "$out/child.efi" "$loader/BOOTX64.EFI"
 fi
@@ -84,7 +128,7 @@ run_guest() {
     local status=0 expected=$1
     rm -f "$tmp/result" "$tmp/serial"
     cp "$ovmf/OVMF_VARS_4M.fd" "$tmp/vars"
-    timeout 360 qemu-system-x86_64 -serial file:"$tmp/serial" -machine q35 "${accel[@]}" -m 512M -nodefaults "${extra[@]}" -display none -nic none "${reset[@]}" \
+    timeout 360 qemu-system-x86_64 -serial file:"$tmp/serial" -machine q35 "${cpu[@]}" "${accel[@]}" -m 512M -nodefaults "${extra[@]}" -display none -nic none "${reset[@]}" \
         -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE_4M.fd" \
         -drive if=pflash,format=raw,file="$tmp/vars" \
         -drive if=virtio,format=raw,snapshot=on,file="$disk" \
@@ -105,7 +149,24 @@ run_guest 33
 } | cmp - "$tmp/result"
 
 if [[ $kernel == yes ]]; then
+    if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
+        cp "$tmp/serial" "build/pro121-${1#--}/${tmp##*/}.serial"
+        grep -aE '^pro121-(cpu-wake:|cpu-wake-row:|cpu-wake-pair:|rtc:|all:|all-row:|cpu:|ap:)' "$tmp/serial" || true
+    fi
+    if [[ ${1:-} == --peer ]]; then
+        cp "$tmp/serial" "build/pro121-peer/${tmp##*/}.serial"
+        grep -aE '^pro121-(c3:|c3-peer:|cpu:|ap:)' "$tmp/serial" || true
+    fi
     python3 tools/pro121_efi_disk.py verify "$tmp"
+    if [[ ${1:-} == --residency ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/
+    fi
+    if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log "build/pro121-${1#--}/"
+    fi
+    if [[ ${1:-} == --peer ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log build/pro121-peer/
+    fi
     reset=(-no-reboot)
     # Control boot with fresh variables and the identical kernel, skipping the
     # synthetic EFI producer. The normal loader must leave the record absent.
