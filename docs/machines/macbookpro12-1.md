@@ -5803,3 +5803,13 @@ against integrated main `2b3ce19ba`. Limit the follow-up to host replay
 of the archived EFI observation, coverage tests and the machine DMA notes.
 Check the minimum graphics aperture, alternate register access paths and
 translation-page sharing. Keep all hardware and production code unchanged.
+
+The [hardware protection review](macbookpro12-1-vtd.md#continuous-protection-of-the-inherited-spare-after-the-transfer-expansion)
+found no qualifying provider. All 51 slots remain addressable through the
+minimum enabled aperture. Nine translation pages per slot do not exclude
+aliases created elsewhere. The indexed graphics I/O path also needs
+firmware exclusion. The archived EFI replay reproduced the prior result
+with zero grants. All 13 host checks passed. Six altered copies of the
+archived evidence were rejected, covering translation status, Wi-Fi fence,
+SSD receive state, alias count, permission claims and missing observations.
+No native change or reboot.
