@@ -1811,3 +1811,27 @@ automated desktop trials using the same kernel, initramfs and bootloader
 as `2391479272de552b`. Scope is the release naming in hardware boot
 tooling, tests and evidence comparison. Keep each USB report and all
 previous failure records. Preserve one-shot selection and Ubuntu recovery.
+
+Count the existing pass as boot 1. For boot 2 use the following stage
+command from the same clean build. For boot 3 change the run number to
+3 only after collecting and checking boot 2.
+
+```sh
+python3 -B tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 \
+  --air62-ssd-auto --air62-ssd-general --air62-ssd-desktop --air62-ssd-run 2
+```
+
+The optional run number (2 through 99) changes the v14 configuration
+identity and thus the release-specific report path. Reusing a number
+with identical inputs reproduces the same ID. Never remove an old
+report to make room for a repeat. Compare the kernel, initramfs and
+EFI loader byte for byte with boot 1 before installing each release.
+
+Use a fresh Ubuntu one-shot launch for each boot. Verify the report
+against that launch's references with the readiness, snapshot, completion
+and baseline checks enabled. Compare the workload, first decision, busy
+counts, polls and elapsed time at shutdown. Verify retirement, zero ATA
+writes, a distinct Ubuntu return boot ID, cleared one-shot and intact
+recovery before counting a pass. Record failures and stop the series on
+any mismatch. A series with zero busy samples leaves the busy retry
+path untested on hardware.

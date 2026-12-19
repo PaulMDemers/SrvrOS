@@ -56,6 +56,30 @@ def reset_trace(release, volume, ready=True):
 
 
 class Probe(unittest.TestCase):
+    def test_air62_repeat_receipts(self):
+        base = f"ram-usb-v14-air62-ssd-{VOLUME}"
+        self.assertEqual(boot.air62_ssd_version(14, VOLUME), base)
+        releases = set()
+        for run in (None, 2, 3, 99):
+            version = boot.air62_ssd_version(14, VOLUME, run)
+            self.assertEqual(boot.AIR62_SSD_RE.fullmatch(version)[1], VOLUME)
+            release = boot.release_id({}, version)
+            self.assertNotIn(release, releases)
+            releases.add(release)
+            self.assertEqual(boot.limine_config(release, version), boot.limine_config(release, base))
+        for bad in (0, 1, 100, "2", True, -1):
+            with self.assertRaises(ValueError):
+                boot.air62_ssd_version(14, VOLUME, bad)
+        for rev in (1, 12, 13):
+            with self.assertRaises(ValueError):
+                boot.air62_ssd_version(rev, VOLUME, 2)
+            self.assertIsNone(boot.AIR62_SSD_RE.fullmatch(f"ram-usb-v{rev}-air62-ssd-run-2-{VOLUME}"))
+        with self.assertRaises(ValueError):
+            boot.air62_ssd_version(14, "run-2-" + VOLUME)
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_run=2)
+
+
     def test_air62_raw_and_partition_profiles(self):
         mbr = fixture()[2]
         last = probe.SECTORS - 34
