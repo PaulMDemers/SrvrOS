@@ -486,6 +486,7 @@ static void attach(uint64_t root) {
             .connect_turn=client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=(const char *)target_name(),.personal=personal.enabled,
+            .retry_empty_focus=layout==&air61 && rejoin.surveying && !personal.enabled,
             .target_size=target_size(),.target_channel=target_channel(),
             .beacon=receiving && !passive?observe_beacon:NULL
         };
@@ -922,6 +923,7 @@ static void park_survey(uint64_t root) {
     console_printf("air-bcm4360: parked_scan=1 tx=%u consumed=%u unmaps=%u active=%u scrubbed=1 wait_us=%u\n",
         (uint64_t)radio_result.tx_maps,(uint64_t)radio_result.consumed,(uint64_t)radio_result.unmaps,
         (uint64_t)radio_result.active,timer_monotonic_us()-start);
+    if(scan.focus_retried)console_write("air-bcm4360: empty_focus_retry=1\n");
     /* A manual credential is supplied only after the survey has retired. */
     reset_generation();
     if(personal.enabled && !personal.automatic) {
@@ -1166,6 +1168,7 @@ void air_bcm4360_result(void) {
                     U(scan.policy_step),U(scan.policy_error),U(scan.policy_verified),U(scan.restore_error),U(scan.policy_restored));
                 console_printf("air-bcm4360: tx_empty_before=%x tx_empty_after=%x tx_min_bytes=%u\n",
                     U(scan.tx_empty_before),U(scan.tx_empty_after),U(scan.tx_min_bytes));
+                if(scan.focus_retried)console_write("air-bcm4360: empty_focus_retry=1\n");
                 console_printf("air-bcm4360: focus_complete=%u passive=%u polls=%u visits=%u events=%u partials=%u status=%x home_reads=%u\n",
                     U(focused.complete),U(focused.passive),U(focused.polls),U(focused.visits),U(focused.events),
                     U(focused.partials),U(focused.status),U(focused.home_reads));

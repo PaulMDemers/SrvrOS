@@ -116,7 +116,7 @@ struct sta_scan {
     unsigned tx_base[4],tx_control[4],tx_paused,tx_seen,tx_stops,tx_resumes,tx_repeats;
     unsigned tx_empty_before,tx_empty_after,tx_min_bytes;
     unsigned tx_offset,tx_width,tx_wanted,tx_before,tx_after,tx_state;
-    bool complete,query;
+    bool complete,query,focus_retried;
     unsigned infra,auth,station_ready,station_error;
     unsigned set_infra,set_auth,read_infra,read_auth,named_auth,read_addr,read_public;
     unsigned station_sources,station_samples;
@@ -149,6 +149,7 @@ struct sta_bus {
     struct sta_scan *scan,*focused;
     const char *target;
     unsigned target_size,target_channel;
+    bool retry_empty_focus;
     bool personal; /* One wildcard survey or one selected peer recheck. */
     bool (*scan_turn)(void);
     bool (*connect_turn)(void);

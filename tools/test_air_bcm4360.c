@@ -20,6 +20,8 @@ static unsigned allocations;
 static bool manual_case,profile_case,beacon_loss,lease_loss,endurance;
 static unsigned extensions,group_acks,wildcards;
 static bool empty_confirm,absent_confirm;
+static bool retry_focus,miss_twice;
+static unsigned startup_filters;
 static uint8_t profile_media[PROFILE_BYTES];
 static bool profile_written,profile_write_failure;
 static int profile_disk_read(uint8_t *out) {
@@ -1746,6 +1748,13 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         if(cmd==49) { assert(n==4 && *v==1);return IS("rxscandenied")?-1:0; }
         if(cmd==48) { assert(n==4);*v=!IS("rxscanactive");return 0; }
         if(cmd==50) {
+            if(retry_focus && rejoin.surveying && !focused.complete) {
+                assert(++startup_filters<=2 && !radio_result.tx_maps);
+                if(startup_filters==2) {
+                    assert(scan.focus_retried && scans==1 && !scan.count && !scan.polls);
+                    scans=0; /* Replay the filtered pass in the two-pass fixture. */
+                }
+            }
             assert(scan.passive==1 && n==36 && scans<1u+focus_case());
             if(personal.enabled && scans) {
                 assert((empty_confirm || absent_confirm) && !rejoin.surveying && focused.complete &&
@@ -1876,7 +1885,9 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             wl_event(core,NULL,event);
         }
         if(IS("rxscanfocusdirty"))((uint32_t *)tx_mem[3])[7]=1;
-        if((empty_confirm || absent_confirm) && !rejoin.surveying && epoch==1 && !home.rejections) {
+        if(retry_focus && rejoin.surveying && scans==1 && (startup_filters==1 || miss_twice)) {
+            v[0]=12;v[1]=109;v[2]=0;
+        } else if((empty_confirm || absent_confirm) && !rejoin.surveying && epoch==1 && !home.rejections) {
             if(scans==1 || absent_confirm) {
                 v[0]=12;v[1]=109;v[2]=0;
             } else test_home_results(v);
@@ -2660,6 +2671,9 @@ int main(int argc,char **argv) {
     }
     if(IS("joinwire")) { test_join_wire();puts("PASS BCM4360 joinwire");return 0; }
     if(IS("rank")) { scenario="rxscandense";test_rank();puts("PASS BCM4360 rank");return 0; }
+    miss_twice=IS("air61-focus-absent");
+    retry_focus=miss_twice || IS("air61-focus-retry");
+    if(retry_focus)scenario="air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide";
     air61_rx=!strncmp(scenario,"air61-rxscan",12);
     bool inherited=IS("air61-rxscan-stale"),fatal=IS("air61-rxscan-fatal");
     sticky_status=IS("air61-rxscan-sticky");
@@ -2785,6 +2799,13 @@ int main(int argc,char **argv) {
             if(manual_case)bcm_controller_run(NULL,NULL,NULL,true);
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
+            if(retry_focus)assert(startup_filters==2);
+            if(miss_twice) {
+                assert(!passed && retired && !binding.ready && !home.owner && !radio_result.tx_maps);
+                assert(!maps && !(cfg[1]&MASTER) && !provider_live && pool_blank());
+                puts("PASS BCM4360 air61-focus-absent");
+                return 0;
+            }
             if(endurance) {
                 assert(home.closed && home.exited && home.removed && home.exit_connected);
                 assert(rejoin.complete && passed && retired && epoch==1 && !provider_live);

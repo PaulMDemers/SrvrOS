@@ -116,6 +116,18 @@ uploads with increasing completion times per connection, an idle display
 handoff and all three lease retirement receipts. Upload timing excludes
 scanout. Air7,2 continues to require fenced presentation.
 
+Release `501094fd4b2fd4fa` at `0ebbc2a7c` stopped before connection in
+`session-000662f5c6c656f0-00`. The passive filter completed with a valid
+12-byte empty list. The wildcard pass found 64 records. No peer was
+published, no frames were transmitted and all 453 RX mappings retired.
+The framebuffer closed and Ubuntu rebound wl. Motion and network checks
+remain outstanding.
+
+Only the fixed Air6,1 Home startup check may repeat a valid empty passive
+filter once within the original 15-second receive deadline. The second
+pass must independently qualify the configured network. Keep the wildcard
+cross-check and refuse connection on a second miss or conflicting data.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.
