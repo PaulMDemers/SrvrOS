@@ -5753,4 +5753,4 @@ and the standard 100 Hz timer calibrated. Both SSD engines remained
 running in both samples, translation stayed off, Wi-Fi was fenced and
 EFI issued no grants. All three USB snapshots replayed. Ubuntu boot ID
 changed, next_entry cleared and installed and recovery hashes matched.
-Automatic return awaits operator confirmation.
+Operator confirmed automatic return to Ubuntu.
