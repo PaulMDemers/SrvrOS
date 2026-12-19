@@ -127,6 +127,12 @@ with tempfile.TemporaryDirectory() as tmp:
     from pro121_service import check_repeats
     paired['service']['repeats']=check_repeats(end.decode(),report['repeated']['repeat']['copies'],paired['trials'])
     print('Framebuffer service',paired['service'],flush=True)
+   if b'pro121-surface:' in elf.read_bytes():
+    from pro121_service import surface_service
+    surface=surface_service(end.decode(),report['repeated']['cost'])
+    paired['service']['surface_copy']=surface
+    (logs/'surface.json').write_text(json.dumps(surface,indent=2))
+    print('Surface service',surface,flush=True)
    print('Combined',paired['attempts'],paired['usb_overlap'],flush=True)
    (logs/'paired.json').write_text(json.dumps(paired,indent=2))
    from pro121_order import replay as order_replay

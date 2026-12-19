@@ -61,6 +61,9 @@ struct thread {
     uint64_t order_open_at,combined_ready,combined_selected,combined_acquired;
     uint64_t open_ready,open_selected;
     unsigned combined_request,combined_frame;
+#ifdef SRVROS_PRO121_SURFACE250
+    unsigned surface_token;
+#endif
 #endif
     struct launch_gate_context launch_context;
     bool io_user_safe;
@@ -940,8 +943,11 @@ void scheduler_io_checkpoint(void) {
     if(frame)combined.frames[frame-1].points++;
     window_checkpoint();
 #ifdef SRVROS_PRO121_FB250
-    if(frame && combined.frames[frame-1].active && io_depth==1 && io_owner==current_thread) {
-        struct combined_frame *f=&combined.frames[frame-1];
+    struct pro121_slice *f=frame ? &combined.frames[frame-1].slice : NULL;
+#ifdef SRVROS_PRO121_SURFACE250
+    if(!frame)f=surface_checkpoint(thread_at(current_thread));
+#endif
+    if(f && f->active && io_depth==1 && io_owner==current_thread) {
         uint64_t elapsed=timer_monotonic_us()-f->since;
         f->checks++;
         if(elapsed>=250) {

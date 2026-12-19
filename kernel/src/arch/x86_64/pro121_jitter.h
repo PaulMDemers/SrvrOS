@@ -29,6 +29,10 @@ void pro121_startup_report(void);
 struct combined_counts { uint64_t halts,wakes,switches,irqs; };
 struct combined_counts pro121_counts(void);
 void pro121_frame_ticks(unsigned index,uint64_t start,uint64_t end);
+#ifdef SRVROS_PRO121_SURFACE250
+unsigned pro121_surface_begin(unsigned held);
+void pro121_surface_end(unsigned token,int64_t result);
+#endif
 unsigned pro121_frame_begin(unsigned held);
 void pro121_frame_end(unsigned token,int64_t result);
 #endif

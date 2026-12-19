@@ -10345,14 +10345,14 @@ build/pro121-auto/capture.o: kernel/src/drivers/intel_display_capture.c kernel/s
 -include build/pro121-auto/capture.d
 build/pro121-auto/syscall.o: kernel/src/arch/x86_64/syscall.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_JITTER -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_SURFACE250 -c $< -o $@
 -include build/pro121-auto/syscall.d
 build/pro121-auto/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(KERNEL_HEADERS)
 build/pro121-auto/latency.o: kernel/src/latency.c $(ZIG) $(KERNEL_HEADERS)
 build/pro121-auto/scheduler.o: kernel/src/scheduler.c $(ZIG) $(KERNEL_HEADERS)
 build/pro121-auto/idt.o build/pro121-auto/latency.o build/pro121-auto/scheduler.o:
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -DSRVROS_PRO121_SURFACE250 -c $< -o $@
 -include build/pro121-auto/scheduler.d build/pro121-auto/idt.d build/pro121-auto/latency.d
 build/pro121-auto/irq.o: kernel/src/arch/x86_64/irq.c kernel/src/arch/x86_64/pro121_tick.inc $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -10368,7 +10368,7 @@ PRO121_AUTO_LINK := build/pro121-auto/bcs-port.o build/pro121-auto/order-process
 # Only the disposable VM test substitutes a synthetic RAM owner.
 build/pro121-vm/owner.o: tools/pro121_vm_owner.c kernel/src/scheduler.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -DSRVROS_PRO121_SURFACE250 -c $< -o $@
 -include build/pro121-vm/owner.d
 build/pro121-vm/srvros.elf: $(subst build/pro121-auto/scheduler.o,build/pro121-vm/owner.o,$(PRO121_AUTO_LINK))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@

@@ -1,11 +1,17 @@
 /* Diagnostic CPU0 snapshots. No user pointers, paths or process IDs retained.
  * Thread-local publication timestamps follow a worker through a gate wait. */
 enum { COMBINED_FRAMES=80, COMBINED_READS=16 };
+#ifdef SRVROS_PRO121_FB250
+struct pro121_slice { uint64_t active,since,checks,yields,minimum,maximum; };
+#endif
+#ifdef SRVROS_PRO121_SURFACE250
+#include "pro121_surface.inc"
+#endif
 struct combined_frame {
     uint64_t start,end,held,depth,foreign_open,owner_call,points,scopes;
     struct combined_counts counters;
 #ifdef SRVROS_PRO121_FB250
-    uint64_t active,since,checks,yields,minimum,maximum;
+    struct pro121_slice slice;
 #endif
 };
 struct combined_read {
@@ -68,8 +74,8 @@ unsigned pro121_frame_begin(unsigned held) {
     if(held && io_depth==1 && io_owner==current_thread && order.claim &&
        current_thread==order.slot && t->identity==order.identity &&
        t->io_syscall==SYS_GFX_BLIT_RECT && timer_reference_ready()) {
-        f->active=1;
-        f->since=timer_monotonic_us();
+        f->slice.active=1;
+        f->slice.since=timer_monotonic_us();
     }
 #endif
     t->combined_frame=combined.count;
@@ -84,6 +90,9 @@ void pro121_frame_end(unsigned token,int64_t result) {
     t->combined_frame=0;
 }
 static void combined_report(void) {
+#ifdef SRVROS_PRO121_SURFACE250
+    surface_report();
+#endif
     console_printf("pro121-combined: 1 %u %u %u\n",combined.count,combined.requests,combined.invalid);
 #ifdef SRVROS_PRO121_FB250
     console_printf("pro121-service: 1 250 4000 %u\n",combined.count);
@@ -101,7 +110,7 @@ static void combined_report(void) {
             f->points,f->scopes,f->counters.halts,f->counters.wakes,f->counters.switches,f->counters.irqs);
 #ifdef SRVROS_PRO121_FB250
         console_printf("pro121-slice: %u %u %u %u %u %u\n",(uint64_t)i,
-            f->active,f->checks,f->yields,f->minimum,f->maximum);
+            f->slice.active,f->slice.checks,f->slice.yields,f->slice.minimum,f->slice.maximum);
 #endif
         pro121_frame_ticks(i,f->start,f->end);
     }

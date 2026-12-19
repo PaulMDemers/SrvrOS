@@ -126,3 +126,42 @@ def check_repeats(text, copies, trials):
                 raise ValueError('unverified foreign fallback')
             fallback.append(i)
     return dict(serviced=16-len(fallback), worker_fallback=fallback)
+
+
+def surface_service(text, cost):
+    """Qualify the single Help surface readback against its actual yield sites."""
+    from pro121_callers import rows
+    samples = list(rows(text, 'pro121-readback:', 12))
+    if list(rows(text, 'pro121-surface:', 4)) != [[1, 250, 1, 0]] or len(samples) != 1:
+        raise ValueError('missing or ambiguous surface trial')
+    index, start, end, held, depth, points, failed, active, checks, n, low, high = samples[0]
+    refs = list(rows(text, 'pro121-ref:', 4))
+    if (not refs[0][3] < start < end < refs[-1][1] or
+            (index, held, depth, failed, active) != (0, 1, 1, 0, 1) or
+            checks != points or points != 108 or not 0 < n <= checks or
+            not 250 <= low <= high < 2**64):
+        raise ValueError('unqualified desktop surface window')
+    group = cost['graphics']['surface_copy']
+    if (group['points'], group['existing'], group['pieces']) != (points, n, n+1):
+        raise ValueError('surface window totals disagree')
+    mhz = cost['report']['tick']['tsc']['mhz']
+    gaps, durations = [], []
+    previous = start
+    for raw, sample in zip(unpack(text), cost['yields'], strict=True):
+        begin, finish = raw[3], raw[3]+raw[4]
+        inside = start < begin < finish < end
+        if inside != (sample['graphics'] == 'surface_copy'):
+            raise ValueError('yield attribution mismatch')
+        if inside:
+            if sample['caller'] != 'syscall_gui_surface_copy' or begin <= previous:
+                raise ValueError('unexpected surface checkpoint')
+            gaps.append((begin-previous)/mhz)
+            durations.append((finish-begin)/mhz)
+            previous = finish
+    if len(durations) != n:
+        raise ValueError('missing surface yields')
+    gaps.append((end-previous)/mhz)
+    return dict(budget_us=250, checks=checks, yields=n, min_trigger_us=low,
+                max_checkpoint_us=high, elapsed_us=(end-start)/mhz,
+                yield_us=sum(durations), longest_between_yields_us=max(gaps),
+                nominal_overlaps=group['overlaps'], max_remaining_us=group['max_remaining_us'])

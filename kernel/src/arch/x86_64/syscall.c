@@ -3160,11 +3160,17 @@ static int64_t syscall_gui_surface_copy_impl(const struct srv_gui_surface_rect *
 static int64_t syscall_gui_surface_copy(const struct srv_gui_surface_rect *user_request) {
     struct service_window window=service_window_begin();
 #ifdef SRVROS_PRO121_JITTER
+#ifdef SRVROS_PRO121_SURFACE250
+    unsigned surface=pro121_surface_begin(window.held);
+#endif
     window_begin(WIN_COPY);
 #endif
     int64_t result=syscall_gui_surface_copy_impl(user_request,&window);
 #ifdef SRVROS_PRO121_JITTER
     window_end();
+#ifdef SRVROS_PRO121_SURFACE250
+    pro121_surface_end(surface,result);
+#endif
 #endif
     service_window_end(window);return result;
 }
