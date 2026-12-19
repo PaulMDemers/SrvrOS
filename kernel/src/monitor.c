@@ -1392,9 +1392,14 @@ static bool ssd_finish(bool verified) {
                 console_write("SSD busy. Close files and retry.\n");
                 return false;
             }
-            if (!ahci_air62_stop()) {
-                console_write("SSD retirement failed. Photograph screen and restart manually.\n");
+            enum ahci_probe_result stop = ahci_air62_stop();
+            if (stop == AHCI_PROBE_UNSAFE) {
+                console_write("SSD stop unproved. Photograph screen and restart manually.\n");
                 return false;
+            }
+            if (stop != AHCI_PROBE_PASS) {
+                verified = false;
+                console_write("SSD stopped with a fault. Saving failure report to USB.\n");
             }
         }
         console_printf("air62-ssd-session: console_bytes=%u desktop_bytes=%u desktop_exit=%s commands=%u\n",

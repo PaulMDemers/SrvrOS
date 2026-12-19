@@ -283,6 +283,12 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     require((not reset or trace["reset"]["status"] == "ready") and retired["port"] == 0 and
             not retired["cmd"] & 0xc011 and not (retired["ci"] | retired["sact"]),
             "Unproved port retirement")
+    if browse:
+        # Match the final, stopped port only. Do not discard sticky errors.
+        idle = (retired["serr"] == 0x50000 and retired["ssts"] == 0x630 and
+                retired["sig"] == 0x101 and retired["tfd"] == 0x50 and not retired["is"])
+        require((not retired["serr"] or idle) and not retired["tfd"] & 0xa9 and
+                not retired["is"] & (1 << 30), "Unexpected SSD shutdown fault")
     expected = [profile, "air62-ssd-device: pci=1b4b:9183 revision=14 bdf=04:00.0 sectors=236978176 block_size=512"]
     expected.extend("air62-ssd-sample: lba={lba} sectors={sectors} sha256={sha256}".format(**s)
                     for s in baseline["samples"])
@@ -386,7 +392,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     if ext4:
         result.update(ext4=meta, superblock_compatible=True, mounted=False, replay=False)
     if browse:
-        result.update(console_bytes=console, desktop_bytes=desktop, file_commands=commands,
+        result.update(idle_notification=idle, console_bytes=console, desktop_bytes=desktop, file_commands=commands,
                       metadata_commands=int(counts[0]), files=FILES + RANGE_FILES)
     if walk:
         result.update(directories=dirs, groups=902, metadata_commands=int(counts[0]))

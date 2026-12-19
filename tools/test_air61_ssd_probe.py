@@ -275,6 +275,15 @@ class Probe(unittest.TestCase):
             return air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True)
         text = "\n".join(trial)
         self.assertEqual(check_browse(text)["desktop_bytes"], 1499)
+        self.assertFalse(check_browse(text)["idle_notification"])
+        final = next(line for line in trial if "phase=retire-return" in line)
+        idle = final.replace("ssts=0x0000000000000133", "ssts=0x0000000000000630").replace(
+            "serr=0x0000000000000000", "serr=0x0000000000050000")
+        self.assertTrue(check_browse(text.replace(final, idle))["idle_notification"])
+        for invalid in (idle.replace("50000 ", "50001 "), idle.replace("0630 ", "0133 "),
+                        idle.replace("0050 ", "0051 "), idle.replace("ci=0x0000000000000000", "ci=0x0000000000000001")):
+            with self.assertRaises(ValueError):
+                check_browse(text.replace(final, invalid))
         for bad in (text.replace(profile, profile + " srvros.ram-writable=on"),
                     text.replace("desktop_bytes=1499", "desktop_bytes=0"), text.replace("desktop_exit=yes", "desktop_exit=no"),
                     text.replace("console_bytes=1499", "console_bytes=0"), text.replace("writable=no", "writable=yes"),

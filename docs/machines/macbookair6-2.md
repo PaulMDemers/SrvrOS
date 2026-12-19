@@ -1318,3 +1318,30 @@ rules, terminal probes, data-only live phase and write refusal remain.
 Host replay completed at 684 metadata commands. This count depends on
 cache state and filesystem allocation. Physical file verification and
 console and desktop acceptance remain pending.
+
+### 2026-12-18 — SSD console and desktop reads observed, reboot incomplete
+
+Release `a731ddf68d7ef09a` from `083ca255c` reached the interactive
+checklist after the six VFS content checks. The operator confirmed console
+and desktop reads, including opening BSD in Text. The photograph shows
+`reboot` reached the controller trace after releasing `/ssd`. The last
+port snapshot shows stopped engines, no active commands, SSTS `0x630`
+and SERR `0x50000`. The stop routine rejected any nonzero SERR and
+returned before writing the receipt. No saved byte counts or final USB
+unmount proof are available. The trial remains incomplete.
+
+The launch reference and boot ID transition were verified, the USB tree
+matched its preboot copy, the one-shot cleared, and Ubuntu EFI and both
+SrvrOS releases matched their archives. No offline USB check ran on
+return. See the release's `browse-return` archive for the photograph
+and operator report.
+
+The retry checks for an idle port both before and after stopping it.
+Only the captured Slumber state with the PHY ready change and COMWAKE
+bits, ATA signature, ready task file and zero interrupt status qualifies
+for the nonzero SERR exception. This applies only at final retirement.
+The trace retains the original diagnostics. A stopped port with a fault
+produces a failed session report. An unproved stop still blocks shutdown.
+Repeat the same checklist and leave the desktop idle for about a minute
+after opening BSD before returning to Console and issuing `reboot`.
+Verify the matching receipt and Ubuntu return before accepting shutdown.

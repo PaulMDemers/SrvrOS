@@ -1401,16 +1401,31 @@ static struct ahci_port_trace browse_trace;
 bool ahci_air62_browsing(void) { return disks[0].air62_live; }
 uint64_t ahci_air62_reads(void) { return disks[0].file_commands; }
 
-bool ahci_air62_stop(void) {
+/* Terminal read-only session only. The Air can idle in Slumber between
+ * the final read and reboot. Preserve the sticky PHYRDY-change and COMWAKE
+ * diagnostics in the trace. Never resume I/O based on this observation. */
+static bool air62_idle_notification(const struct ahci_port_state *s) {
+    return s->serr == ((1u << 16) | (1u << 18)) && s->ssts == 0x630 &&
+           s->sig == SATA_SIG_ATA && s->tfd == 0x50 && !s->is;
+}
+
+enum ahci_probe_result ahci_air62_stop(void) {
     struct ahci_disk *disk = &disks[0];
-    if (!disk->air62_live || disk->busy || !block_claim_available(disk->block, NULL)) return false;
-    bool healthy = !disk->failed && !disk->port->serr;
-    enum ahci_probe_result result = air61_retire(disk, &browse_trace,
-        healthy ? AHCI_PROBE_PASS : AHCI_PROBE_FAILED);
+    if (!disk->air62_live || disk->busy || !block_claim_available(disk->block, NULL))
+        return AHCI_PROBE_UNSAFE;
+
+    /* Decide DMA safety independently of device health. A stopped port
+     * with a failed read can still save a failure report to the USB. */
+    enum ahci_probe_result result = air61_retire(disk, &browse_trace, AHCI_PROBE_PASS);
+    const struct ahci_port_state *s = &browse_trace.states[AHCI_TRACE_RETIRED];
     air6_print_trace(&browse_trace, "air62");
-    if (result != AHCI_PROBE_PASS) return false;
+    if (result != AHCI_PROBE_PASS || !s->valid || s->ci || s->sact ||
+        (s->cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR | HBA_PORT_CMD_FRE | HBA_PORT_CMD_FR)))
+        return AHCI_PROBE_UNSAFE;
     disk->air62_live = false;
-    return true;
+    if (disk->failed || (s->tfd & 0xa9) || (s->is & HBA_PORT_IS_TFES) ||
+        (s->serr && !air62_idle_notification(s))) return AHCI_PROBE_FAILED;
+    return AHCI_PROBE_PASS;
 }
 
 enum ahci_probe_result ahci_air62_probe(bool partition, enum air62_view view, ahci_view_check_fn check) {

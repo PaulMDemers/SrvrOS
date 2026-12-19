@@ -16,7 +16,8 @@ enum air62_view { AIR62_EFI, AIR62_EXT4_SUPER, AIR62_EXT4_WALK, AIR62_EXT4_FILES
 /* A successful browse admission keeps the read-only port until unmount. */
 bool ahci_air62_browsing(void);
 uint64_t ahci_air62_reads(void);
-bool ahci_air62_stop(void);
+/* FAILED means stopped with a fault. UNSAFE forbids further shutdown I/O. */
+enum ahci_probe_result ahci_air62_stop(void);
 enum ahci_probe_result ahci_air62_probe(bool partition, enum air62_view view, ahci_view_check_fn check);
 enum ahci_probe_result ahci_air61_probe(bool port_state, bool reset, bool partition);
 enum ahci_probe_result ahci_air61_discovery(void);

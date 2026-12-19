@@ -6,7 +6,8 @@ Read-only SSD trial
 3. In Files browse /ssd/var/tmp/srvros-air62-ranges.
    Check the sizes of large.bin, fragmented.bin and
    sparse.bin. Leave the binaries closed.
-4. Use the top menu to return to Console.
+4. Leave the desktop idle for about one minute.
+5. Use the top menu to return to Console.
    Check both read counts, then type reboot.
 
 Only these six files and their folders are visible.

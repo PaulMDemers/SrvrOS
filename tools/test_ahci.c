@@ -749,6 +749,48 @@ static void air62_raw_contract(void) {
     puts("air62-ahci: PASS raw-only command bounds, GPT mirrors, geometry, short DMA and deadline");
 }
 
+static void air62_stop_contract(void) {
+    static struct hba_memory controller;
+    hba = &controller;
+    for (unsigned i=0;i<12;i++) {
+        struct block_device dev={.used=true,.block_size=512,.block_count=8};
+        disks[0]=setup(1); /* Leave any outstanding CI bit set. */
+        disks[0].block=&dev;
+        disks[0].air62_live=true;
+        model.cmd=HBA_PORT_CMD_ST | HBA_PORT_CMD_FRE;
+        model.tfd=0x50;
+        model.sig=SATA_SIG_ATA;
+        model.ssts=0x630;
+        model.serr=0x50000;
+        uint64_t claim=0;
+        switch(i) {
+            case 0: model.ssts=0x133; model.serr=0; break;
+            case 1: break; /* Captured idle link after desktop exit. */
+            case 2: model.serr|=1; break;
+            case 3: model.ssts=0x133; break;
+            case 4: disks[0].failed=true; break;
+            case 5: model.tfd|=1; break;
+            case 6: model.is=HBA_PORT_IS_TFES; break;
+            case 7: model.sig=0; break;
+            case 8: model.ci=1; break;
+            case 9: model.sact=1; break;
+            case 10: disks[0].busy=true; break;
+            case 11: claim=block_claim_mount(&dev); assert(claim); break;
+        }
+        enum ahci_probe_result expected=i<2?AHCI_PROBE_PASS:i<8?AHCI_PROBE_FAILED:AHCI_PROBE_UNSAFE;
+        assert(ahci_air62_stop()==expected && !commands_issued);
+        assert(ahci_air62_browsing()==(expected==AHCI_PROBE_UNSAFE));
+        if (i<8) {
+            const struct ahci_port_state *s=&browse_trace.states[AHCI_TRACE_RETIRED];
+            assert(dev.offline && s->valid && !s->cmd && s->serr==model.serr);
+        }
+        if (claim) assert(block_claim_release(claim));
+    }
+    disks[0]=(struct ahci_disk){0};
+    hba=NULL;
+    puts("air62-stop: PASS idle notification, stopped faults, active DMA, busy and claim refusal");
+}
+
 static void air61_port_trace_contract(void) {
     static struct hba_memory controller;
     struct ahci_port_trace trace = {0};
@@ -882,6 +924,7 @@ int main(void) {
     air61_scratch_contract();
     air61_work_contract();
     air62_raw_contract();
+    air62_stop_contract();
     air61_port_trace_contract();
     air61_reset_contract();
     air61_normal_init_contract();
