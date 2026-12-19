@@ -6,7 +6,9 @@
  * observation. CPU0 serialized, not a hardware/IOMMU ownership mechanism.
  * No native provider supplies these assurances or clears the obligations.
  * Own this large object in static/heap storage, never a kernel stack. */
-#define SCANOUT_TRANSFER_PAGES 4096u
+/* One padded Broadwell Pro slot, including fetch tail and alignment.
+ * Capacity alone supplies no ownership assurances. */
+#define SCANOUT_TRANSFER_PAGES 4160u
 #define SCANOUT_TRANSFER_DEADLINE_US 100000u
 enum scanout_transfer_state {TRANSFER_EMPTY,TRANSFER_CAPTURING,TRANSFER_ACTIVE,TRANSFER_CLOSING,TRANSFER_CLOSED,TRANSFER_FAULT,TRANSFER_RESERVED};
 enum scanout_transfer_error {TRANSFER_OK,TRANSFER_INPUT,TRANSFER_ASSURANCE,TRANSFER_EXCLUSION,TRANSFER_CLOCK,TRANSFER_PROVIDER,TRANSFER_SPACE};

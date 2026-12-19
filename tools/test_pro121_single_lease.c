@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <srvros/intel_bdw_bcs_port.h>
-#include <srvros/scanout_handoff.h>
+#include <srvros/scanout_transfer.h>
 
 #define ENDPOINT 0xc0000000ull,0xb0000000ull,0x10000000ull,8704ull*4096
 enum { IMAGE=4000, FETCH=4128, PAGES=4160, FIRST=8704, RING=16111,
@@ -15,13 +15,18 @@ _Static_assert(FIRST%64==0 && FIRST+PAGES<RING && PAGES==FETCH+32,"Pro spare");
 static const struct scanout_space_range spare={FIRST,PAGES},ring={RING,16};
 static const uint64_t generation=73;
 static const unsigned owner=0x121;
-static struct scanout_interval firmware,range;
+static struct scanout_interval firmware;
 static struct scanout_space_pool pool;
-static struct scanout_space arena;
+static struct scanout_transfer transfer;
+static struct scanout_transfer_pool transfers;
+static struct scanout_transfer_token lease;
+static unsigned phases[3];
+static uint64_t clock_us;
+_Static_assert(PAGES==SCANOUT_TRANSFER_PAGES,"complete translation snapshot");
 static struct scanout_space_token token;
 static struct display_access_token display;
 static uint64_t gate,serial,ring_serial;
-static uint64_t baseline[PAGES];
+
 /* No original image pointer exists. Only its translation observations are
  * represented. Every image copy below has a fixed destination and extent. */
 static uint32_t image[PAGES * WORDS],saved[IMAGE * WORDS];
@@ -61,19 +66,34 @@ static bool provider(void) {
            source.previous_dma_complete && source.route && source.writers_blocked &&
            source.alias_count==(unsigned)trial.mapped && originals();
 }
+static uint64_t now(void *ctx) {
+    assert(ctx==&source);
+    return ++clock_us;
+}
+static bool revalidate(void *ctx,const struct scanout_transfer_manifest *m,
+                       enum scanout_transfer_phase phase) {
+    assert(ctx==&source && m->original==transfer.original && m->original!=source.spare);
+    assert(m->first==FIRST && m->pages==PAGES && m->source_epoch==generation);
+    assert(display_access_pinned(&display) && scanout_boot_gate_held(&transfer.interval,gate));
+    assert(scanout_interval_held(&transfer.interval,ENDPOINT,spare));
+    assert(scanout_interval_held(&firmware,ENDPOINT,ring) && intel_bdw_bcs_port_sealed());
+    ++phases[phase];
+    if(phase==TRANSFER_RETIRE && fault("retire-tail"))source.spare[PAGES-1]^=4096;
+    return provider() && !memcmp(m->original,source.spare,sizeof source.spare);
+}
 static bool software(void) {
     return display_access_pinned(&display) && display.owner==owner &&
-           scanout_boot_gate_held(&range,gate) && intel_bdw_bcs_port_sealed() &&
-           range.serial==serial && firmware.serial==ring_serial &&
+           scanout_boot_gate_held(&transfer.interval,gate) && intel_bdw_bcs_port_sealed() &&
+           transfer.interval.serial==serial && firmware.serial==ring_serial &&
            scanout_interval_boot_framebuffer_matches(ENDPOINT) &&
            scanout_interval_held(&firmware,ENDPOINT,ring) &&
-           scanout_interval_held(&range,ENDPOINT,spare) &&
-           arena.state==SPACE_ACTIVE && arena.owner==owner &&
-           arena.originals==baseline && arena.original_range.first==FIRST &&
-           arena.original_range.pages==PAGES && token.object==&arena &&
-           token.epoch==arena.epoch && token.pages==PAGES && token.first==FIRST &&
-           token.slot<SCANOUT_SPACE_LEASES && arena.leases[token.slot].use==SPACE_EXPOSED &&
-           scanout_space_verify_original(&arena,&token,PAGES-1,baseline[PAGES-1]);
+           scanout_interval_held(&transfer.interval,ENDPOINT,spare) &&
+           transfer.space.state==SPACE_ACTIVE && transfer.space.owner==owner &&
+           transfer.space.originals==transfer.original && transfer.space.original_range.first==FIRST &&
+           transfer.space.original_range.pages==PAGES && token.object==&transfer.space &&
+           token.epoch==transfer.space.epoch && token.pages==PAGES && token.first==FIRST &&
+           token.slot<SCANOUT_SPACE_LEASES && transfer.space.leases[token.slot].use==SPACE_EXPOSED &&
+           scanout_space_verify_original(&transfer.space,&token,PAGES-1,transfer.original[PAGES-1]);
 }
 static bool check(void) {
     if(trial.failed || trial.closed)return false;
@@ -89,7 +109,7 @@ static bool check(void) {
         ++source.epoch;
     }
     ++source.now;
-    if(!software() || !provider() || memcmp(baseline,source.spare,sizeof baseline) ||
+    if(!scanout_transfer_check(&transfer,&lease) || !software() ||
        source.now<=trial.previous_time || source.now>100000)
         return false;
     trial.previous_time=source.now;
@@ -100,30 +120,29 @@ static bool original_live(void) {
 }
 static bool open_lease(void) {
     if(trial.failed || trial.closed || gate || !provider() || !original_live())return false;
-    /* No external callbacks in this serialized acquisition. Only the RAM
-     * provider above supplies simulated rights. Never open a native transfer. */
     if(!display_access_acquire(owner,&display))return false;
-    if(!display_access_pin(&display))goto unlock;
-    gate=scanout_boot_gate_enter(&range,ENDPOINT);
-    if(!gate)goto unpin;
-    if(!scanout_interval_claim(&range,ENDPOINT,spare))goto leave;
-    serial=range.serial;
-    memcpy(baseline,source.spare,sizeof baseline);
-    if(!scanout_space_open_transferred(&arena,&pool,owner,SCANOUT_SPACE_PAGES,
-          spare,(struct scanout_space_range){0,FIRST},baseline))goto drop;
-    if(!scanout_space_reserve(&arena,owner,arena.epoch,PAGES,64,&token))goto close;
-    for(unsigned i=0;i<PAGES;i++)
-        assert(scanout_space_verify_original(&arena,&token,i,source.spare[i]));
-    if(scanout_space_expose(&arena,&token))return true;
-    assert(scanout_space_release(&arena,&token));
+    gate=scanout_boot_gate_enter(&transfer.interval,ENDPOINT);
+    if(!gate)goto unlock;
+    const struct scanout_transfer_manifest m={
+        .mmio=0xc0000000,.aperture=0xb0000000,.aperture_bytes=0x10000000,
+        .fence_end=FIRST*4096,.source_epoch=generation,.first=FIRST,.pages=PAGES,
+        .assurances=source.rights,.original=source.spare
+    };
+    struct scanout_transfer_io io={.ctx=&source,.now=now,.revalidate=revalidate};
+    if(!scanout_transfer_open(&transfer,&transfers,&pool,&display,&m,io,&lease))goto leave;
+    serial=transfer.interval.serial;
+    if(!scanout_space_reserve(&transfer.space,owner,transfer.arena_epoch,PAGES,64,&token))goto close;
+    for(unsigned i=0;i<PAGES;i++) {
+        uint64_t raw=0;
+        assert(scanout_transfer_original(&transfer,&lease,FIRST+i,&raw) && raw==source.spare[i]);
+        assert(scanout_space_verify_original(&transfer.space,&token,i,raw));
+    }
+    if(scanout_space_expose(&transfer.space,&token))return true;
+    assert(scanout_space_release(&transfer.space,&token));
 close:
-    assert(scanout_space_close(&arena,owner,arena.epoch));
-drop:
-    scanout_interval_release(&range);
+    assert(scanout_transfer_close(&transfer,&lease));
 leave:
-    assert(scanout_boot_gate_leave(&range,gate));gate=0;
-unpin:
-    assert(display_access_unpin(&display));
+    assert(scanout_boot_gate_leave(&transfer.interval,gate));gate=0;
 unlock:
     assert(display_access_release(&display,true));
     return false;
@@ -225,7 +244,7 @@ static bool round_trip(void) {
     if(fault("last-entry"))source.spare[PAGES-1]^=4096;
     if(fault("primary-entry"))source.original[0]^=4096;
     if(fault("primary-tail"))source.original[FETCH-1]^=4096;
-    if(fault("snapshot"))baseline[0]^=4096;
+    if(fault("snapshot"))transfer.original[0]^=4096;
     if(fault("clock"))source.now=0;
     if(!copy_image(PAINT) || !publish(false))return false;
     if(fault("route"))source.route=false;
@@ -257,14 +276,14 @@ static bool round_trip(void) {
     if(fault("close-reader"))source.spare_idle=false;
     if(fault("close-identity"))source.original[FETCH-1]^=4096;
     if(!check() || trial.mapped || !original_live() || trial.restored!=IMAGE)return false;
-    /* Serialized commit. No callback or observer transition between final
-     * validation and release. Unmodified PTEs and no simulated readers. */
-    assert(scanout_space_retire(&arena,&token,SCANOUT_SPACE_RETIRE_ALL));
-    assert(scanout_space_release(&arena,&token));
-    assert(scanout_space_close(&arena,owner,arena.epoch) && arena.state==SPACE_CLOSED);
-    scanout_interval_release(&range);
-    assert(scanout_boot_gate_leave(&range,gate));
-    assert(display_access_unpin(&display) && display_access_release(&display,true));
+    /* Retire the child before the provider's final complete-vector check.
+     * Keep the boot gate and display owner until that check succeeds. */
+    assert(scanout_space_retire(&transfer.space,&token,SCANOUT_SPACE_RETIRE_ALL));
+    assert(scanout_space_release(&transfer.space,&token));
+    if(!scanout_transfer_close(&transfer,&lease))return false;
+    assert(transfer.state==TRANSFER_CLOSED && !transfer.pinned);
+    assert(scanout_boot_gate_leave(&transfer.interval,gate));
+    assert(display_access_release(&display,true));
     trial.closed=true;
     return true;
 }
@@ -273,7 +292,9 @@ static bool run(void) {
     if(trial.failed || trial.closed)return false;
     if(round_trip())return true;
     trial.failed=true;
-    assert(scanout_space_quarantine(&arena,&token));
+    if(transfer.space.state!=SPACE_CLOSED)assert(scanout_space_quarantine(&transfer.space,&token));
+    assert(!scanout_transfer_close(&transfer,&lease));
+    assert(transfer.state==TRANSFER_FAULT && transfer.pinned);
     return false;
 }
 
@@ -299,7 +320,7 @@ static const struct scenario cases[]={
     REVERSE("reverse-mixed"),REVERSE("reverse-timeout"),REVERSE("reverse-reader"),
     REVERSE("reverse-drift"),REVERSE("late-backup"),REVERSE("late-translation"),
     {"restore-reader",IMAGE,IMAGE,2,CHUNK},END("verify"),END("restore-visibility"),
-    END("close-cache"),END("close-alias"),END("close-reader"),END("close-identity")
+    END("close-cache"),END("close-alias"),END("close-reader"),END("close-identity"),END("retire-tail")
 };
 #define COUNT (sizeof cases/sizeof cases[0])
 
@@ -336,10 +357,10 @@ int main(int argc,char **argv) {
     source.rights=HANDOFF_ALL;
     assert(open_lease() && software() && !open_lease());
     assert(!display_access_enter() && !display_access_release(&display,true));
-    assert(!scanout_space_release(&arena,&token));
+    assert(!scanout_space_release(&transfer.space,&token));
     struct scanout_space_token stale=token;
     ++stale.epoch;
-    assert(!scanout_space_verify_original(&arena,&stale,0,baseline[0]));
+    assert(!scanout_space_verify_original(&transfer.space,&stale,0,transfer.original[0]));
     struct scanout_interval other={0};
     assert(!scanout_interval_claim(&other,ENDPOINT,spare));
     bool ok=run();
@@ -357,9 +378,11 @@ int main(int argc,char **argv) {
         assert(trial.backed==s->backup && trial.painted==s->paint &&
                trial.posts==s->posts && trial.restored==s->restore);
     }
+    assert(phases[TRANSFER_ADMIT]==1 && phases[TRANSFER_LIVE]==trial.checks);
+    assert(phases[TRANSFER_RETIRE]==(unsigned)(ok || !strcmp(mode,"retire-tail")));
     if(ok) {
         assert(trial.closed && !trial.mapped && original_live() && originals());
-        assert(display_access_allowed() && !scanout_boot_gate_held(&range,gate));
+        assert(display_access_allowed() && !scanout_boot_gate_held(&transfer.interval,gate));
         assert(scanout_interval_claim(&other,ENDPOINT,spare));
         scanout_interval_release(&other);
         if(silent)printf("undetected %s checks=%u native=0\n",mode,trial.checks);
@@ -367,9 +390,10 @@ int main(int argc,char **argv) {
                PAGES,trial.checks,trial.posts,trial.restored,COUNT-1);
     } else {
         assert(trial.failed);
-        assert(arena.state==SPACE_FAULT && !scanout_space_release(&arena,&token));
+        assert(transfer.space.state==(!strcmp(mode,"retire-tail")?SPACE_CLOSED:SPACE_FAULT));
+        assert(!scanout_space_release(&transfer.space,&token));
         assert(!display_access_enter() && display_access_pinned(&display));
-        assert(scanout_boot_gate_held(&range,gate) && scanout_interval_held(&range,ENDPOINT,spare));
+        assert(scanout_boot_gate_held(&transfer.interval,gate) && scanout_interval_held(&transfer.interval,ENDPOINT,spare));
         assert(!scanout_interval_claim(&other,ENDPOINT,spare));
         assert(!run() && !open_lease() && !trial.closed);
     }

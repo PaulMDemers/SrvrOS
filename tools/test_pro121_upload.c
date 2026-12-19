@@ -7,6 +7,7 @@
 #include <srvros/intel_display_capture.h>
 #define SRVROS_INTEL_DISPLAY_HOST_TEST
 #define SRVROS_PRO121_UPLOAD
+#define SRVROS_PRO121_SCAN_PRESENT
 #define CAPTURE_VA 0xffffc001f5000000ull
 struct pci_device {unsigned bus,device,function,class_code,subclass;};
 struct adapter {
@@ -20,6 +21,7 @@ const uint32_t intel_capture_pages[INTEL_CAPTURE_PAGES]={[0]=0x45000,[5]=0x70000
 static unsigned fault,maps,unmaps,reads;
 static bool upload_boot_ok,live[9];
 static uint64_t clock_us;
+static unsigned stamp_delay;
 static bool timer_reference_ready(void){return true;}
 static bool p121_ring_held(void){return fault!=1;}
 static bool intel_bdw_bcs_port_sealed(void){return fault!=2;}
@@ -89,7 +91,10 @@ static bool read_word(struct adapter *a,unsigned reg,uint32_t *value){
     case 0x70180:*value=0x98000400;break;
     case 0x70188:*value=fault==7?0:10240;break;
     case 0x7019c:case 0x701a4:case 0x701ac:*value=0;break;
-    case 0x70000:*value=fault==8?1646:clock_us*537/5440%1646;break;
+    case 0x70000:
+        *value=fault==8?1646:clock_us*537/5440%1646;
+        clock_us+=stamp_delay;
+        break;
     case 0x70040:*value=(clock_us*537/5440+46)/1646;break;
     default:assert(false);
     }
@@ -140,5 +145,28 @@ int main(void) {
         if(fault==4)assert(upload.field==9);
         if(fault==5)assert(upload.field==UP_PIPE);
     }
+    memset(&upload,0,sizeof(upload));
+    memset(live,0,sizeof(live));
+    fault=0;
+    assert(pro121_current_line()==-1);
+    pro121_upload_open();
+    clock_us=0;
+    assert(pro121_current_line()==0);
+    clock_us=10000;
+    assert(pro121_current_line()==(int)(10001*537/5440));
+    clock_us=10000;
+    stamp_delay=5;
+    assert(pro121_current_line()==-1 && !upload.failed);
+    /* Frame counter advances at line 1600, separately from line wrap. */
+    clock_us=16206;
+    stamp_delay=3;
+    assert(pro121_current_line()==-1 && !upload.failed);
+    stamp_delay=0;
+    assert(pro121_current_line()==1600);
+    fault=7;
+    assert(pro121_current_line()==-1 && upload.failed);
+    fault=0;
+    assert(pro121_current_line()==-1);
+    assert(pro121_upload_close() && pro121_current_line()==-1);
     puts("Pro upload observer: PASS");
 }

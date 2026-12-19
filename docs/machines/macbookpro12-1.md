@@ -5754,3 +5754,151 @@ running in both samples, translation stayed off, Wi-Fi was fenced and
 EFI issued no grants. All three USB snapshots replayed. Ubuntu boot ID
 changed, next_entry cleared and installed and recovery hashes matched.
 Operator confirmed automatic return to Ubuntu.
+
+### 2026-12-19 · Full Pro transfer simulation
+
+Branch `device/macbookpro12-1/scanout-transfer` starts from main
+`2b3ce19bacb8d4f4b01c71b0bb1fe43b8b719952`, independent of Home PR #671.
+Scope covers the shared scanout transfer vector, the existing native
+probe limit, host transfer and Pro lease tests and documentation. Run
+the 4,160-page spare through one software transfer with synthetic
+provider checks. Preserve all native ownership, submission, mapping
+and DMA restrictions. No hardware trial.
+
+The transfer now captures 4,160 original entries in one 16.25 MiB slot.
+This adds 512 bytes of snapshot storage per transfer. The native
+stolen-memory observation remains limited to 4,096 pages. The host
+reservation test rejected 4,161 pages, each missing assurance and each
+open obligation. All 51 aligned starts fit individually. All 2,601
+overlapping transfer pairs refused the competing reservation, including
+when the requester already held the display token.
+
+The RAM lease used the shared transfer open, check and close operations.
+The clean run posted the spare and then the inherited surface, retired
+the spare reader and restored 4,000 pixel pages. All 160 non-image pages
+remained unchanged. The 47 failure cases retained exclusion, including
+a translation change at the last padding page during final validation.
+Separate runs revoked the provider generation at each of 400 checkpoints.
+Two deliberate transient writes escaped polling when the provider
+silently restored both bytes and rights. This proves software exclusion
+under the simulated provider contract only. The Pro still lacks a
+hardware provider that excludes firmware and DMA for the entire lease.
+No native flip, mapping change, GPU retirement or VT-d activation.
+
+Validation at `8e8400bcd` passed the transfer suite, Pro slot ownership,
+single lease, original-plus-one flip, post-exit baseline, Broadwell GGTT
+and boot-stolen tests. The native probe object also compiled. The
+stolen-memory fixture now models display pinning. Of ten probe tests,
+nine passed initially. Two controls in the remaining test targeted an
+unrelated deferral message and an obsolete preprocessor guard. After
+scoping them to the stolen-memory branch, the full dispatch-controls
+test passed separately. Address and undefined behavior sanitizers passed
+the clean lease, entry 4096, final entry, retirement-tail drift and
+checkpoint 400 cases.
+
+### 2026-12-19 · Continuous protection investigation
+
+Continue on `device/macbookpro12-1/scanout-transfer` at `304ff4d4e`
+against integrated main `2b3ce19ba`. Limit the follow-up to host replay
+of the archived EFI observation, coverage tests and the machine DMA notes.
+Check the minimum graphics aperture, alternate register access paths and
+translation-page sharing. Keep all hardware and production code unchanged.
+
+The [hardware protection review](macbookpro12-1-vtd.md#continuous-protection-of-the-inherited-spare-after-the-transfer-expansion)
+found no qualifying provider. All 51 slots remain addressable through the
+minimum enabled aperture. Nine translation pages per slot do not exclude
+aliases created elsewhere. The indexed graphics I/O path also needs
+firmware exclusion. The archived EFI replay reproduced the prior result
+with zero grants. All 13 host checks passed. Six altered copies of the
+archived evidence were rejected, covering translation status, Wi-Fi fence,
+SSD receive state, alias count, permission claims and missing observations.
+No native change or reboot.
+
+#### 2026-12-19 · Inherited scanline presentation scope
+
+Start at `1f0806d3f`, fetched main `2b3ce19ba`, draft #672.
+Use a separate diagnostic build of deskd, the graphics syscall and
+the Pro upload observer to sample after composition and retry partial
+damage once on the ordinary desktop pass. Reuse the inherited console
+blit and existing matched pins. Check RAM replay and diagnostic linkage
+before physical work. No change to production scheduling, USB, SSD,
+Wi-Fi fencing, retirement, translation or plane state.
+
+#### 2026-12-19 · One-pass retry on the inherited desktop
+
+`make pro121-scan` builds a separate kernel and deskd. Neither Unified
+Home nor the existing timing image enables the new path. Use the
+unchanged production scheduler, service windows, IRQ, process and xHCI
+objects. This image omits the timing worker and synthetic storage
+competitor. No new waits, polling loops, dedicated callbacks, GPU
+commands, remapping, plane writes or auxiliary framebuffer.
+
+After Help first displays, exercise 96 ordinary invalidations at different
+heights on the 1280 × 800 logical desktop. The existing compositor handles
+the current scene, including any real damage. Restrict decisions to the
+unfenced 2560 × 1600 inherited output at 2×. Compose the entire batch,
+then ask the paired diagnostic kernel for a Pipe A line using the otherwise
+invalid empty blit tagged `0x44534c31`. Only the current GUI writer with
+the muted console can request it. The boot observer, supervisor-only
+mappings, mode and sealed submission checks must pass. Discard a
+frame–line–frame bracket spanning a frame change or over 5 µs.
+An invalid leaf, mode or read stops sampling. A failed query or round
+trip over 50 µs falls back to the ordinary blit.
+
+Use the existing partial planner with 50 µs visibility allowance. If the
+vertical span conflicts, consider the ordinary nominal 10 ms pass only
+when both rounded endpoint predictions fit. Retain the entire damage
+list before any upload. Merge new damage, compose again and sample
+afresh. A second conflict falls back immediately. Never split a batch
+between passes or count deferred work as painted. Full-frame damage
+takes the ordinary path. No guaranteed dispatch, visibility or tear-free
+claim. The scan report counts predicted fits, deferrals, recovered and
+missed retries, fallback uploads, invalid samples and elapsed CPU
+overruns. A recovered retry means a fresh fit, not panel confirmation.
+
+Use `PYTHONPATH=tools python3 -m unittest test_pro121_partial test_pro121_upload test_pro121_scanline test_pro121_presenter test_pro121_ram`.
+The RAM adapter covers all 1,646 positions with a 5 µs sample for
+physical rows [320,640) at width 1,280. It defers 432 starts and
+immediately admits 1,214. A repeat at the same conflicting line
+uploads on the second pass. Additional cases cover merged damage,
+unavailable and stale observations, frame edges, mode loss, failed
+uploads and cleanup. Replay of session `000662dc6573df99-00`
+reproduced the 29/1,928/245 µs cost inputs. Pins are SrvrUI
+`4c05fc09c`, SrvrApps `0f24b0aac` and SrvrPorts `d1868d112`.
+
+All 26 host tests passed. `make -j2 test-pro121-scan-vm` built and
+verified disposable Q35 payload `423262a768d05a03` in temporary storage.
+Help displayed, all 96 probes ran and all 97 unavailable observations
+fell back without deferring. No damage remained pending. The saved
+exit receipt, clean exFAT check, unmount and guest reset passed.
+This VM checks the refusal path only. No native install or boot.
+Next measure real fit, recovery, missed retry and CPU overrun counts
+before considering a visual trial in Unified Home.
+
+#### 2026-12-19 · Native inherited scanline trial return
+
+Release `423262a768d05a03` from `636f7ad43`, session
+`00066304187a13f0-00`. Help ran for 15.004 seconds. Of 96 redraws,
+42 fit immediately and 54 (56.25%) conflicted with the predicted scan
+window. All 54 fit after one ordinary desktop pass and a fresh sample.
+The 150 decisions yielded 96 completed batches, zero fallback uploads,
+invalid readings, CPU budget overruns, missed retries or pending batches.
+The observer reported active, valid and clean. These unchanged-image
+probes measure scheduling opportunities. They cannot show visible tearing,
+panel visibility or the added latency of a retry under interactive load.
+
+Desktop exit and cleanup passed. Ubuntu returned with the one-shot
+consumed. The recovery release, Ubuntu loaders and three new session
+files verified. The original collector stopped on a changed
+`.srvros/meta` hash. The index contains the new session and all three
+log entries. All 365 other existing files matched their preboot hashes.
+Only an index hash was saved before boot, so a row-level comparison
+is unavailable. The local collector now checks the index separately.
+
+The blitter port stayed sealed with protected backing, no retirement or
+grant. Both shared remapper observations showed translation off. Wi-Fi
+remained fenced. Both AHCI observations showed running list and receive
+engines with no issued or active commands. SSD reservations held, with
+zero peer writes reported. Production scheduling and USB timing were
+unchanged. Next measure elapsed deferral and visible motion on an
+interactive workload before enabling this path in Unified Home.

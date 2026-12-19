@@ -801,3 +801,95 @@ Keep bus mastering disabled. This rehearsal cannot supply the missing
 continuous SSD handoff, validated prior transfer drain or an independent
 recovery path for the shared unit. The Air equivalent-root transition
 starts with translation already active. The Pro starts with it off.
+
+### Continuous protection of the inherited spare after the transfer expansion
+
+**Decision on 2026-12-19.** Keep the spare inaccessible. The larger
+software transfer holds all 4,160 entries. No documented hardware
+mechanism examined here provides selective, continuous protection with
+the inherited GPU state and shared remapper left in place.
+
+The [offline replay](../../tools/pro121_efi_continuity.py) uses only
+release `c52f5528e7050136`, session `000662f56b40d9bc-00` for this
+assessment. Its [EFI guards](../../boot/pro121-handoff/observer.zig) and
+[kernel collector](../../kernel/diagnostics/pro121_efi_snapshot.c)
+match that release's source at `cdedc9aa7`. Both require graphics PCI
+command 7 and fixed memory BARs. Neither captures the aperture size
+register (MSAC), the I/O BAR base or a continuing lock. The comparisons
+and fingerprints cover sampled state. The replay does not reconstruct
+the raw page table. The reserved blitter interval is an exclusion in
+the design, independent of whether the blitter ran during this boot.
+
+#### Could a smaller graphics aperture protect the spare?
+
+[Volume 2 of Intel's Broadwell mobile datasheet, MSAC](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=83)
+sets the smallest enabled aperture at 128 MiB, or 32,768 pages.
+The last possible slot ends at page 16,064 exclusive. All 51 choices
+overlap on [11904,12864). Every choice and the reserved blitter range
+are inside even the minimum aperture. At that size 16,385 linear
+entries from 16,383 onward still point to the first primary page.
+These are lower bounds while decode is enabled. No BAR was resized.
+
+[Intel §§2.11 and 2.14](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=32)
+describe linear aperture writes including DMI traffic. This is a
+possible route. It does not establish that any particular peer can
+use it or that an unobserved write occurred. A direct DRAM restriction
+alone does not demonstrate control of this route.
+
+#### Would protecting the spare's table pages suffice?
+
+The 4,160 eight-byte entries cover nine 4 KiB pages at every aligned
+start, including 448 adjacent entries. The selected block uses table
+pages [17,26). A hypothetical page-granular filter for starts 11,776,
+11,840 and 11,904 would also encompass the ring's 16 entries and the
+first repeated primary alias. This concerns table pages, independently
+of 1 MiB rounding of physical data pages. There is no claim that such
+a filter exists.
+
+The initial survey rules out additional references to the spare.
+An unprotected entry elsewhere could acquire a new reference without
+changing any of the nine pages. A solution based on translation
+integrity would have to cover all 2,048 global table pages or provide
+equivalent independent alias prevention, including cached translations.
+It must also cover the display registers and paths that can change
+the decode itself.
+
+#### Can the CPU display lock and PCI command bits close the remaining paths?
+
+* [Intel §3.2.3](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=73)
+  distinguishes graphics bus mastering from memory and I/O decode.
+  None of those bits expresses a per-writer policy for this slot.
+  Disabling memory decode would also remove the documented software
+  access path used by the observer. No safe handback is proved.
+* [Intel §2.9](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=31)
+  and [§§3.2.10–12](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=76)
+  describe the MMIO table alias and an indexed CPU I/O path to graphics
+  registers and translations. The command guard requires I/O enable.
+  Access also depends on device state. Treat this as a firmware/CPU
+  obligation, without assuming DMI peers can issue upstream I/O cycles.
+  Ordinary CPU page permissions alone do not govern port I/O.
+* The same datasheet lists trusted graphics ranges as unsupported.
+  The [protected audio/video register](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=51)
+  documents a configuration lock. It supplies no documented general
+  desktop policy allowing this CPU writer and the display while
+  excluding firmware, GPU work and peer traffic from this slot.
+  The previously assessed DPR and matched remapper regions leave the
+  same selectivity or placement gaps.
+
+**Next admission criterion.** Require a platform provider with a
+documented allowlist for the CPU and display, enforced against competing
+agents for the full interval. It must protect configuration and both
+control paths, prevent new writes, independently complete prior work,
+then capture a fresh baseline under protection. Keep that protection
+through reader retirement, restoration and verified release. No such
+provider was identified. Additional register samples might reject
+a configuration but cannot establish that lifetime. The shared unit
+still sampled translation off, and the SSD list and receive engines
+were running. No native transition or physical retry is indicated.
+
+Reproduce from the SrvrOS checkout with the archived run directory.
+
+```sh
+python3 tools/pro121_efi_continuity.py ../hardware-macbookpro12-1/efi-c52f5528e7050136
+PYTHONPATH=tools python3 -m unittest test_pro121_efi_continuity test_pro121_efi_report test_pro121_graphics_isolation test_pro121_exclusion
+```

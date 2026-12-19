@@ -8,6 +8,49 @@ from bcm43602_inventory import isolation_observation
 from pro121_efi_report import FILES, verify
 
 
+# Fixed by the matching v2 observer and importer. The boot log stores
+# fingerprints, not raw entries. Work in indices, never dereference a PTE.
+FIRST, RING, RUN_END = 8704, 16111, 16127
+SLOT, ALIGN = 4160, 64
+ALIAS = 16383
+PTE_PER_PAGE = 4096 // 8
+MIN_APERTURE = (128 << 20) // 4096  # Intel 330835-003, MSAC
+TABLE_ENTRIES = 1 << 20
+
+
+def slot_coverage(first):
+    """Half-open GPU page ranges and hypothetical 4 KiB GGTT protection."""
+    end = first + SLOT
+    if first < FIRST or first % ALIGN or end > RING:
+        raise ValueError('outside the aligned spare candidates')
+    lo = first // PTE_PER_PAGE
+    hi = (end + PTE_PER_PAGE - 1) // PTE_PER_PAGE
+    begin, limit = lo * PTE_PER_PAGE, hi * PTE_PER_PAGE
+    return dict(gpu=[first, end], stolen=[first + 1, end + 1],
+                table_pages=[lo, hi], extra_entries=limit - begin - SLOT,
+                ring_entries=max(0, min(limit, RUN_END) - max(begin, RING)),
+                primary_alias_entries=max(0, limit - max(begin, ALIAS)),
+                inside_min_aperture=end <= MIN_APERTURE)
+
+
+def decode_coverage():
+    """Lower bounds for this profile, independent of the unrecorded MSAC."""
+    slots = [slot_coverage(i) for i in range(FIRST, RING - SLOT + 1, ALIGN)]
+    return dict(
+        selected=slots[0], candidates=len(slots),
+        common_gpu_pages=[max(s['gpu'][0] for s in slots), min(s['gpu'][1] for s in slots)],
+        min_aperture_pages=MIN_APERTURE,
+        candidates_inside_min_aperture=sum(s['inside_min_aperture'] for s in slots),
+        linear_primary_aliases_at_minimum=MIN_APERTURE - ALIAS,
+        table_cover_with_ring=[s['gpu'][0] for s in slots if s['ring_entries']],
+        table_cover_with_primary_alias=[s['gpu'][0] for s in slots if s['primary_alias_entries']],
+        # A slot-only filter cannot prevent an outside entry from being
+        # redirected to the backing. This is a coverage gap, not a write.
+        ggtt_pages_requiring_integrity=TABLE_ENTRIES // PTE_PER_PAGE,
+        command_required_by_observer=7, iobar_base_observed=False,
+        aperture_size_observed=False, selective_protection_proven=False)
+
+
 def audit(run):
     launch = json.loads((run / 'launch.json').read_text())
     receipt = json.loads((run / 'return.json').read_text())
@@ -50,8 +93,9 @@ def audit(run):
         if expected and lines[cursor] != expected:
             raise ValueError(f'unexpected observation {prefix}')
     return dict(release=release, session=session, dma=dma, ssd_engines_running=True,
-                usb_start_after_survey=True, spare_gpu_pages=[8704, 12864],
-                spare_stolen_pages=[8705, 12865], end_exclusive=True,
+                usb_start_after_survey=True, spare_gpu_pages=[FIRST, FIRST + SLOT],
+                spare_stolen_pages=[FIRST + 1, FIRST + SLOT + 1], end_exclusive=True,
+                decode=decode_coverage(),
                 unproven=['firmware', 'engines', 'dma', 'readers', 'cache'], grants=0)
 
 
