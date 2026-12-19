@@ -5484,3 +5484,24 @@ The model refused busy, drifting or unreadable entry, SMI at the
 store, missing RTC, failed or uncertain writes, changed post-census
 and reader mismatch. The 498 focused tests passed. Native evidence
 remains pending.
+
+### Air7,1 v11 first native return
+
+Release `acf4bf8e052ac16e`, session `session-000662f317f638c9-00`,
+stopped at `wake-refused`. The collector rejected the incomplete wake
+report on both live and archived evidence. Separate comparison of the
+duplicated boot and exit records verified a zeroed blitter, two readers,
+four samples, zero attempted stores and epoch 0 returned. All 92 words
+matched across the two stable censuses. The second ended at 2115816 us
+before the first VCS1 baseline read at 2148289 us. Enabled-ring shutdown
+still needs native evidence.
+
+VCS1 went 64 to 10 and back to 64. Sample 4 succeeded, but checkpoint
+62 never appeared. The final air_vcs1_ready check before allidle_waits
+is the remaining gate. Its exact failing condition was not logged.
+Record elapsed time since the second RTC edge and individual predicates
+before and after the store without extending the 400 ms limit. No
+coordinated rounds, latency snapshots or PCH stores occurred. No D3
+authorization. RTC and local timer restored, three APs retired, all 15
+mappings retired. Exit snapshot and archive replay matched. USB clean,
+344 prior files intact, Ubuntu default and recovery verified, ticket cleared.
