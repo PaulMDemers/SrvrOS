@@ -146,12 +146,23 @@ def verify_s3_arm(log, rows):
     return dict(arm_cycles=2, workspace_generation=int(start[1]), reopened=True)
 
 
-def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False):
+def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
     rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
+    usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
+    if xhci:
+        if usb != ["xhci-sleep: idle=1 halted=1 master_off=1",
+                   "xhci-sleep: held=1 master_restored=1 running=1 noop=1"] or len(rows) != 12:
+            raise ValueError("Missing or failed xHCI halt and restart")
+        if not (log.index(rows[0]) < log.index(usb[0]) < log.index(rows[1]) and
+                log.index(rows[-2]) < log.index(usb[1]) < log.rfind("workspace: ready at /work/srvros-work")):
+            raise ValueError("USB controller did not stay halted across wake arming")
+        arm = True
+    elif usb:
+        raise ValueError("Unexpected xHCI test")
     if arm:
         arming = verify_s3_arm(log, rows)
         rows = rows[1:6] + rows[8:-1]
@@ -191,6 +202,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False):
         result["events"] = verify_s3_events(rows[4:], result, arm)
     if arm:
         result.update(arming)
+    if xhci:
+        result.update(xhci_restarted=True)
     return result
 
 
@@ -551,6 +564,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-xhci", action="store_true", help="verify USB halt and restart across lid arming")
     mode.add_argument("--s3-arm", action="store_true", help="verify lid arming cycles and workspace reopening")
     mode.add_argument("--s3-events", action="store_true", help="verify ACPI mode and lid event rollback")
     mode.add_argument("--s3-rehearse", action="store_true", help="verify the awake Air wake page rehearsal")
@@ -561,8 +575,8 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm:
-        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm)}
+    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

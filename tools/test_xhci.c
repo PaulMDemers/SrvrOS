@@ -146,7 +146,7 @@ static bool command_nested,event_flood,stop_on_doorbell;
 static void (*native_boundary_mmio_hook)(uint64_t,uint32_t);
 /* Model independent DMA event arrival at a clock sample; no production hook. */
 static void (*native_boundary_clock_hook)(void);
-static bool disable_auto,disable_wrong_slot,start_status_model;
+static bool disable_auto,disable_wrong_slot,start_status_model,sleep_model,sleep_drop_completion;
 static struct xhci_device *control_model;
 static const uint8_t *mouse_descriptor;
 static unsigned mouse_protocol;
@@ -177,6 +177,17 @@ static bool (*rtl_test_delay)(uint64_t);
 bool timer_delay_us(uint64_t us) { if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
 
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
+    if(sleep_model && offset==xhci.op_base+XHCI_OP_USBCMD && !reject_halt) {
+        assert((value&~XHCI_USBCMD_RUN)==0 && (pci_command&4));
+        *(uint32_t *)(registers+xhci.op_base+XHCI_OP_USBSTS)=value?0:XHCI_USBSTS_HCH;
+    }
+    if(sleep_model && offset==xhci.db_base) {
+        assert((pci_command&4) && op_read32(XHCI_OP_USBCMD)==1);
+        if(sleep_drop_completion)return;
+        uint64_t ptr=xhci.command_ring_phys+(xhci.command_enqueue-1)*sizeof(struct xhci_trb);
+        xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){.parameter_low=(uint32_t)ptr,
+            .parameter_high=ptr>>32,.status=1u<<24,.control=1u|(33u<<10)};
+    }
     if(native_boundary_mmio_hook)native_boundary_mmio_hook(offset,value);
 #ifdef SRVROS_XHCI_CAL5_MCU_TEST
     if(early5_test_active){early5_test_doorbell(offset,value);*(uint32_t *)(registers+offset)=value;return;}
@@ -9872,7 +9883,80 @@ static void test_wifi_root_reattach(void) {
     wifi_probe_enabled=wifi_firmware_enabled=test_io_gate_allowed=false;
     puts("xhci Wi-Fi root reattach: PASS exact slot retirement, fresh DMA, stale completion exclusion, USB2 reset bounce, transient speed, bounded reset failure, and storage isolation");
 }
+static unsigned sleep_callbacks;
+static void sleep_check(void) {
+    assert(!xhci.operational && pci_command==0x402 && op_read32(XHCI_OP_USBCMD)==0);
+    assert(op_read32(XHCI_OP_USBSTS)==XHCI_USBSTS_HCH);
+    sleep_callbacks++;
+}
+static void sleep_lost_port(void) {
+    sleep_check();
+    op_write32(port_offset(0),XHCI_PORTSC_CSC);
+}
+static void sleep_reject_restore(void) { sleep_check();reject_bus_master=true; }
+static void sleep_lost_context(void) { sleep_check();op_write32(XHCI_OP_DCBAAP,0); }
+static void sleep_missing_completion(void) { sleep_check();sleep_drop_completion=true; }
+
+static struct block_device *sleep_fixture(void) {
+    stop_fixture();halt_after=0;start_status_model=sleep_model=workspace_only=true;
+    xhci_poll_worker_started=hotplug_enabled=test_io_active=false;
+    sleep_callbacks=0;
+    static uint64_t dcbaa[256];static struct xhci_erst_entry erst;
+    static struct block_device parent={.used=true};
+    pci_command=0x406;
+    reclaim_pci=(struct pci_device){.vendor_id=0x8086,.device_id=0x9cb1,.device=20};
+    xhci.pci=&reclaim_pci;xhci.dcbaa=dcbaa;xhci.erst=&erst;
+    xhci.dcbaa_phys=0x100004000ull;xhci.erst_phys=0x100005000ull;
+    xhci.port_count=xhci.max_slots=1;
+    xhci.configured_devices=xhci.addressed_devices=xhci.enable_slot_completions=1;
+    xhci.devices[0]=(struct xhci_device){.present=true,.addressed=true,.configured=true,
+        .slot_id=1,.port_id=1,.output_context=pool,.output_context_phys=0x6000,
+        .ep0_ring=(void *)(pool+4096),.storage.block=&parent};
+    dcbaa[1]=0x6000;
+    program_rings();op_write32(port_offset(0),XHCI_PORTSC_CCS|XHCI_PORTSC_PED);
+    return &parent;
+}
+
+static void test_sleep_rehearsal(void) {
+    struct block_device *parent=sleep_fixture(),other={0};
+    struct xhci_device *d=&xhci.devices[0];
+    assert(!xhci_sleep_rehearse(&other,sleep_check) && !xhci.operational);
+    bool *busy[]={&parent->offline,&xhci_poll_worker_started,&hotplug_enabled,&test_io_active,&xhci.command_pending,
+        &d->storage.busy,&d->control_pending,&d->interrupt_pending,&d->bulk_pending,&d->trackpad.pending,
+        &d->ep0_quarantined,&d->hub_status_pending};
+    for(unsigned i=0;i<sizeof(busy)/sizeof(*busy);i++) {
+        sleep_fixture();
+        *busy[i]=true;
+        assert(!xhci_sleep_rehearse(parent,sleep_check) && !xhci.operational &&
+               !halt_writes && !sleep_callbacks && !xhci.command_enqueue);
+        *busy[i]=false;
+    }
+    sleep_fixture();workspace_only=false;
+    assert(!xhci_sleep_rehearse(parent,sleep_check) && !halt_writes && !sleep_callbacks &&
+           !xhci.command_enqueue && pci_command==0x406);
+    workspace_only=true;
+    assert(xhci_sleep_rehearse(parent,sleep_check) && sleep_callbacks==1 && xhci.operational);
+    assert(pci_command==0x406 && xhci.command_events==2 && halt_writes==2 && !freed);
+    sleep_fixture();reject_halt=true;
+    assert(!xhci_sleep_rehearse(parent,sleep_check) && pci_command==0x406 && !sleep_callbacks);
+    sleep_fixture();reject_bus_master=true;
+    assert(!xhci_sleep_rehearse(parent,sleep_check) && !sleep_callbacks && !xhci.operational);
+    void (*faults[])(void)={sleep_lost_port,sleep_lost_context,sleep_reject_restore};
+    for(unsigned i=0;i<sizeof(faults)/sizeof(*faults);i++) {
+        sleep_fixture();
+        assert(!xhci_sleep_rehearse(parent,faults[i]) && pci_command==0x402 && sleep_callbacks==1);
+        assert(!xhci.operational && !freed && halt_writes==1);
+    }
+    sleep_fixture();
+    assert(!xhci_sleep_rehearse(parent,sleep_missing_completion) && sleep_callbacks==1 && !xhci.operational);
+    assert(xhci.command_failed && xhci.command_pending && !freed && halt_writes==2);
+    workspace_only=sleep_model=sleep_drop_completion=false;
+    reclaim_pci=(struct pci_device){0};
+    puts("xhci-sleep: PASS idle, physical parent, halt, PCI restore, lost context, changed port and missing completion");
+}
+
 static void test_start_reset_boundaries(void) {
+    test_sleep_rehearsal();
     stop_fixture();halt_after=0;start_status_model=true;
     static uint64_t dcbaa[256];static struct xhci_erst_entry erst;
     xhci.dcbaa=dcbaa;xhci.erst=&erst;

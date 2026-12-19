@@ -77,7 +77,7 @@ def workspace(root, recipe):
         stream.write(fixture.data)
 
 
-def verify_saved(root, expected, desktop, battery=False, arm=False):
+def verify_saved(root, expected, desktop, battery=False, survey=None):
     volume = root / "volume.exfat"
     with (root / "stick.img").open("rb") as stream:
         stream.seek(2048*512)
@@ -96,7 +96,15 @@ def verify_saved(root, expected, desktop, battery=False, arm=False):
             assert b"Checking sleep resources" in start
             assert b"air72-s3:" not in start and final.count(b"air72-s3:") == 1
             assert b"air72-events" not in final and b"air72-arm:" not in final
-            if arm:
+            if survey == "s3-xhci":
+                assert final.count(b"xhci-sleep:") == 2
+                assert final.index(b"air72-s3-usb: revoked=1") < final.index(
+                    b"xhci-sleep: idle=1 halted=1 master_off=1") < final.index(expected.encode()) < final.index(
+                    b"xhci-sleep: held=1 master_restored=1 running=1 noop=1") < final.rindex(
+                    b"workspace: ready at /work/srvros-work") < final.index(b"air72-s3-usb: held=1")
+            else:
+                assert b"xhci-sleep:" not in final
+            if survey in ("s3-arm", "s3-xhci"):
                 assert final.count(b"air72-s3-usb:") == 2
                 assert final.index(b"workspace: unmounted; USB writes disabled") < final.index(
                     b"air72-s3-usb: revoked=1 generation=1") < final.index(expected.encode()) < final.index(
@@ -631,7 +639,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         else:
             assert result["grub"] == "load-failed" and not result["probe"], result
         if helper or home:
-            verify_saved(root, expected, "gt-desktop-v" in recipe, battery, arm=survey == "s3-arm")
+            verify_saved(root, expected, "gt-desktop-v" in recipe, battery, survey=survey)
         if stage:
             (review / ("efi-helper.json" if helper else "efi-fallback.json")).write_text(
                 json.dumps(result, indent=2) + "\n")
