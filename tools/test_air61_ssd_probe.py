@@ -365,6 +365,21 @@ class Probe(unittest.TestCase):
         self.assertEqual(check_desktop(captured, snapshot=True)["readiness"]["samples"][0]["tfd"], 128)
         failed = captured.replace(gate, "air62-ssd-gate: reason=interrupt-status").replace(
             "decision=wait", "decision=interrupt-status").replace(second, "")
+        recovery = ("air62-ssd-recovery: result=response hold_us=1003 wait_us=4200 polls=222 "
+                    "asserted_tfd=0x000000000000007f asserted_ssts=0x0000000000000100 "
+                    "tfd=0x0000000000000150 ssts=0x0000000000000133 serr=0x0000000004050002 "
+                    "is=0x0000000000400040 d2h=0x0000000001500034")
+        deadline = captured.replace(gate, "air62-ssd-gate: reason=deadline\n" + recovery)
+        self.assertEqual(air62.shutdown_samples(deadline)["recovery"]["result"], "response")
+        with self.assertRaisesRegex(ValueError, "deadline"):
+            check_desktop(deadline, snapshot=True)
+        for bad in (deadline.replace("hold_us=1003", "hold_us=999"),
+                    deadline.replace("0001500034", "0000504034"),
+                    deadline.replace("wait_us=4200", "wait_us=500000"),
+                    deadline.replace("0000400040", "0040400040"),
+                    deadline + "\n" + recovery, captured + "\n" + recovery):
+            with self.assertRaises(ValueError):
+                air62.shutdown_samples(bad)
         self.assertEqual(air62.shutdown_samples(failed)["reason"], "interrupt-status")
         with self.assertRaisesRegex(ValueError, "interrupt-status"):
             check_desktop(failed, snapshot=True)

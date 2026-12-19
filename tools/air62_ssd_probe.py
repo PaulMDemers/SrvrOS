@@ -365,6 +365,27 @@ def verify_busy(history, samples, retired, polls, elapsed):
             require(not (first or last or clear) and start["tfd"] != 0x80, "Missing busy interval")
 
 
+def read_recovery(line):
+    """Terminal COMRESET diagnostics never establish a clean shutdown."""
+    match = re.fullmatch(
+        r"air62-ssd-recovery: result=(refused|unsafe|pulse-unproved|timeout|fault|response) "
+        r"hold_us=([0-9]{1,20}) wait_us=([0-9]{1,20}) polls=([0-9]{1,6})" +
+        "".join(f" {key}=(0x00000000[0-9a-f]{{8}})" for key in
+                ("asserted_tfd", "asserted_ssts", "tfd", "ssts", "serr", "is", "d2h")), line)
+    require(match, "Malformed SATA recovery record")
+    keys = "hold_us wait_us polls asserted_tfd asserted_ssts tfd ssts serr is d2h".split()
+    row = dict(result=match[1], **{k: int(v, 0) for k, v in zip(keys, match.groups()[1:])})
+    require(row["polls"] <= 250000 and max(row["hold_us"], row["wait_us"]) < 2**64,
+            "Invalid SATA recovery bounds")
+    if row["result"] == "response":
+        require(1000 <= row["hold_us"] < 500000 and row["wait_us"] < 500000 and row["polls"] and
+                row["asserted_tfd"] == 0x7f and not row["asserted_ssts"] & 15 and
+                row["d2h"] == 0x01500034 and row["tfd"] == 0x150 and row["ssts"] == 0x133 and
+                not (row["serr"] & ~0x4050002 or row["is"] & ~0x400040),
+                "Unproved SATA reset response")
+    return row
+
+
 def shutdown_samples(receipt):
     """Decode diagnostic evidence even when the trial itself must fail."""
     fields = ("phase poll decision us port cmd tfd sig ssts sctl serr is ci sact clb fb ie sntf fbs "
@@ -397,6 +418,10 @@ def shutdown_samples(receipt):
     require(len(gates) == 1 and re.fullmatch("[a-z-]+", gates[0]) and len(rows) <= 3,
             "Missing or invalid shutdown decision")
     result = dict(reason=gates[0], samples=rows)
+    resets = [line for line in receipt.splitlines() if line.startswith("air62-ssd-recovery:")]
+    if resets:
+        require(len(resets) == 1 and gates == ["deadline"], "Unexpected terminal SATA recovery")
+        result["recovery"] = read_recovery(resets[0])
     history = [read_busy(line) for line in receipt.splitlines() if line.startswith("air62-ssd-busy:")]
     if history:
         result["busy_history"] = history
@@ -453,7 +478,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     rows = [line for line in receipt.splitlines() if line.startswith("air62-ssd")]
     reset = any(line.startswith("air62-ssd-reset:") for line in rows)
     trace = read_port_trace_for_profile(receipt, profile, reset=reset, prefix="air62-ssd")
-    diagnostics = [line for line in rows if line.startswith(("air62-ssd-read:", "air62-ssd-snapshot:", "air62-ssd-busy:", "air62-ssd-gate:"))]
+    diagnostics = [line for line in rows if line.startswith(("air62-ssd-read:", "air62-ssd-snapshot:", "air62-ssd-busy:", "air62-ssd-gate:", "air62-ssd-recovery:"))]
     evidence = shutdown_samples(receipt) if require_snapshot or diagnostics else None
     if evidence:
         require(evidence["reason"] == "ready", "SSD readiness rejected: " + evidence["reason"])

@@ -143,7 +143,7 @@ struct ahci_disk {
     unsigned walk_commands;
     unsigned file_index, file_run, file_offset, file_commands;
     bool air62_super_read;
-    bool air62_unsafe;
+    bool air62_unsafe, terminal_reset;
     struct air62_completion last_read;
     ahci_view_check_fn check_view;
     const uint8_t *probe_primary;
@@ -1576,7 +1576,7 @@ struct air62_shutdown {
     struct air62_busy phase[2];
     uint64_t start, elapsed, polls;
     struct air62_sample before, stopped, rejection;
-    bool matching_read;
+    bool matching_read, correlated_idle, link_changed;
     const char *reason;
 };
 
@@ -1691,6 +1691,11 @@ static enum ahci_probe_result air62_wait_ready(const struct ahci_disk *disk,
                 else if (wait->polls == AIR62_STOP_POLLS) reject = "poll-limit";
             }
         }
+        if (!stopped && wait->polls == 1 && ready && wait->matching_read)
+            wait->correlated_idle = true;
+        if (stopped && (s.tfd != 0x80 || s.ssts != 0x133 || s.cmd != 0x114016 ||
+                        s.serr != 0x50000 || s.is != HBA_PORT_IS_PRCS || s.sig != SATA_SIG_ATA))
+            wait->link_changed = true;
         if (!first->port.valid || reject)
             air62_capture(first->port.valid ? &wait->rejection : first, s, disk, wait->polls,
                           stopped, reject ? reject : wait->matching_read ?
@@ -1709,9 +1714,125 @@ static enum ahci_probe_result air62_wait_ready(const struct ahci_disk *disk,
     return AHCI_PROBE_FAILED;
 }
 
+/* AHCI 1.3.1 section 10.4.2. Terminal recovery, never a retry of I/O.
+ * Do not acknowledge SERR/PxIS, override BSY, edit the live receive page
+ * or restart the engine. Only a new reset D2H can prove a response. */
+struct air62_recovery {
+    const char *result;
+    bool unsafe;
+    uint64_t hold, elapsed, polls;
+    uint32_t asserted_tfd, asserted_ssts, tfd, ssts, serr, is, d2h;
+};
+
+static bool air62_reset_owned(const struct ahci_disk *disk) {
+    volatile struct hba_port *p = disk->port;
+    return hba->ghc == 0x80000002 && hba->pi == 1 && !p->ie &&
+        p->cmd == 0x114016 && air61_reset_idle(disk) &&
+        (p->clb | ((uint64_t)p->clbu << 32)) == disk->command_list_phys;
+}
+
+static bool air62_recovery_sample(const struct ahci_port_state *s,
+                                  const struct ahci_disk *disk, bool before) {
+    return s->valid && !s->port && !s->ci && !s->sact && !s->sctl &&
+        s->cmd == (before ? 0x11c017u : 0x114016u) &&
+        s->is == (before ? HBA_PORT_IS_PRCS | AIR62_READ_IRQS : HBA_PORT_IS_PRCS) &&
+        s->tfd == (before ? 0x50u : 0x80u) && s->ssts == (before ? 0x630u : 0x133u) &&
+        s->sig == SATA_SIG_ATA && s->serr == 0x50000 && s->ghc == 0x80000002 &&
+        s->fis_valid && s->d2h == disk->last_read.d2h &&
+        s->clb == disk->command_list_phys && s->fb == disk->fis_phys;
+}
+
+/* The original deadline is final. Only the specific, continuously busy
+ * Slumber -> Active transition seen on port 0 qualifies for one pulse. */
+static void air62_terminal_reset(struct ahci_disk *disk, const struct air62_shutdown *w,
+                                 struct air62_recovery *out) {
+    volatile struct hba_port *p = disk->port;
+    const struct air62_busy *b = &w->phase[1];
+    const struct ahci_port_state *end = &w->rejection.port;
+    out->result = "refused";
+    if (w->elapsed < AIR62_STOP_US || w->elapsed >= 2 * AIR62_STOP_US ||
+        w->phase[0].polls != 1 || b->polls < 2 || b->busy != b->polls ||
+        b->transitions || w->link_changed || !w->correlated_idle ||
+        !air62_recovery_sample(&w->before.port, disk, true) ||
+        !air62_recovery_sample(&w->stopped.port, disk, false) ||
+        !air62_recovery_sample(end, disk, false) ||
+        end->us < w->stopped.port.us || w->stopped.port.us < w->before.port.us ||
+        disk->last_read.before_is != HBA_PORT_IS_PRCS || disk->air62_unsafe ||
+        disk->terminal_reset || !disk->block || disk->block->write || disk->block->flush ||
+        !block_claim_available(disk->block, NULL) || !timer_reference_ready() ||
+        !air62_matches_read(disk, end) || p->sctl || p->tfd != 0x80 || p->ssts != 0x133 ||
+        p->is != HBA_PORT_IS_PRCS || p->serr != 0x50000 || p->sig != SATA_SIG_ATA ||
+        !air62_reset_owned(disk)) return;
+
+    /* Quarantine the disk even if the reset response is perfect. */
+    disk->failed = true;
+    disk->terminal_reset = true;
+    p->sctl = HBA_PORT_DET_RESET;
+    bool asserted = p->sctl == HBA_PORT_DET_RESET;
+    uint64_t start = timer_monotonic_us();
+    bool held = timer_delay_us(1000);
+    out->hold = timer_monotonic_us() - start;
+    out->asserted_tfd = p->tfd;
+    out->asserted_ssts = p->ssts;
+    out->unsafe = true;
+    out->result = "unsafe";
+    if ((p->cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR)) || p->ci || p->sact ||
+        p->sctl != HBA_PORT_DET_RESET) return;
+    if (!air62_reset_owned(disk)) return;
+    p->sctl = 0;
+    if (p->sctl || !air62_reset_owned(disk)) return;
+    out->unsafe = false;
+    if (!asserted || !held || out->hold < 1000 || out->hold >= AIR62_STOP_US ||
+        out->asserted_tfd != 0x7f || (out->asserted_ssts & HBA_PORT_DET_MASK)) {
+        out->result = "pulse-unproved";
+        return;
+    }
+
+    uint64_t begin = timer_monotonic_us();
+    out->result = "timeout";
+    while (out->polls < AIR62_STOP_POLLS) {
+        out->polls++;
+        out->elapsed = timer_monotonic_us() - begin;
+        if (p->sctl || !air62_reset_owned(disk)) {
+            out->unsafe = true;
+            out->result = "unsafe";
+            return;
+        }
+        if (out->elapsed >= AIR62_STOP_US) return;
+        struct ahci_port_state fis = {.fb = disk->fis_phys};
+        trace_owned_fis(&fis, disk);
+        out->d2h = fis.d2h;
+        out->tfd = p->tfd;
+        out->ssts = p->ssts;
+        out->serr = p->serr;
+        out->is = p->is;
+        /* Only the PHY and reset diagnostics seen at initial COMRESET.
+         * Keep all raw bits for the independent retirement decision. */
+        if ((out->serr & ~0x4050002u) || (out->is & ~0x400040u) ||
+            (out->d2h != disk->last_read.d2h && out->d2h != 0x01500034)) {
+            out->result = "fault";
+            return;
+        }
+        if (out->d2h == 0x01500034 && out->tfd == 0x150 && out->ssts == 0x133 &&
+            p->sig == SATA_SIG_ATA && !p->sctl && air62_reset_owned(disk)) {
+            out->result = "response";
+            return;
+        }
+        __asm__ volatile ("pause");
+    }
+}
+
+static void air62_print_recovery(const struct air62_recovery *r) {
+    console_printf("air62-ssd-recovery: result=%s hold_us=%u wait_us=%u polls=%u "
+        "asserted_tfd=%x asserted_ssts=%x tfd=%x ssts=%x serr=%x is=%x d2h=%x\n",
+        r->result, r->hold, r->elapsed, r->polls, (uint64_t)r->asserted_tfd,
+        (uint64_t)r->asserted_ssts, (uint64_t)r->tfd, (uint64_t)r->ssts,
+        (uint64_t)r->serr, (uint64_t)r->is, (uint64_t)r->d2h);
+}
+
 enum ahci_probe_result ahci_air62_stop(void) {
     struct ahci_disk *disk = &disks[0];
-    if (!disk->air62_live || disk->busy || !block_claim_available(disk->block, NULL))
+    if (!disk->air62_live || disk->terminal_reset || disk->busy || !block_claim_available(disk->block, NULL))
         return AHCI_PROBE_UNSAFE;
 
     /* Decide DMA safety independently of device health. A stopped port
@@ -1732,12 +1853,24 @@ enum ahci_probe_result ahci_air62_stop(void) {
         air62_print_shutdown(&wait);
         return AHCI_PROBE_UNSAFE;
     }
+    struct air62_recovery recovery = {0};
+    if (ready == AHCI_PROBE_FAILED && wait.elapsed >= AIR62_STOP_US && wait.stopped.port.valid) {
+        air62_terminal_reset(disk, &wait, &recovery);
+        if (recovery.unsafe || p->ci || p->sact || (p->cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR)) ||
+            (disk->terminal_reset && (p->sctl || !air62_reset_owned(disk)))) {
+            air62_print_read(disk);
+            air62_print_shutdown(&wait);
+            air62_print_recovery(&recovery);
+            return AHCI_PROBE_UNSAFE;
+        }
+    }
     bool stopped = stop_fis(p);
     if (disk->block) block_invalidate(disk->block);
     trace_port(&browse_trace, AHCI_TRACE_RETIRED, p, disk->port_index, disk);
     const struct ahci_port_state *s = &browse_trace.states[AHCI_TRACE_RETIRED];
     air62_print_read(disk);
     air62_print_shutdown(&wait);
+    if (recovery.result) air62_print_recovery(&recovery);
     console_printf("air62-ssd-ready: result=%s elapsed_us=%u polls=%u before_tfd=%u before_ssts=%u "
         "stopped_tfd=%u stopped_ssts=%u\n", ready == AHCI_PROBE_PASS ? "ready" : "failed",
         wait.elapsed, wait.polls, (uint64_t)wait.before.port.tfd, (uint64_t)wait.before.port.ssts,

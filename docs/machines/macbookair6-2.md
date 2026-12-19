@@ -1885,3 +1885,30 @@ Use a bounded terminal port reset only for the recorded busy timeout
 after a correlated read, with host fault tests and a new automated
 physical desktop release. Preserve all shutdown decisions, DMA safety
 checks and evidence. No change to the Air6,1 path or dependency pins.
+
+### Terminal link recovery trial
+
+The failed boot changed from Slumber (SSTS 0x630) to Active (0x133)
+between the two samples around clearing ST. Completion bits cleared
+and BSY appeared despite zero CI and SACT. The two passing boots stayed
+in Slumber. The trace cannot distinguish an autonomous wake from one
+triggered by stopping the engine.
+
+The automatic Files trial keeps the same idle interval and the original
+500 ms readiness deadline. After a failed deadline only, the Air6,2
+driver can attempt one port COMRESET using the sequence in
+[AHCI 1.3.1 §10.4.2](https://www.intel.la/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=106).
+Require the correlated final DMA read, matching port and FIS ownership,
+no active commands or claims, and the recorded continuously busy
+post-ST state. Quarantine the disk first. Keep ST and CR clear, retain
+FIS reception, assert DET for at least 1 ms, release and poll for up to
+500 ms or 250,000 polls. Keep raw error and interrupt bits for diagnosis.
+Never restart I/O, override BSY or issue an ATA command. Loss of reset
+control or DMA safety requires manual intervention.
+
+Inspect the archived `shutdown.json` and raw retirement trace on return.
+A new `air62-ssd-recovery` response requires the reset-specific D2H
+word, task file and active link. Even a response leaves the original
+deadline and FAIL intact. A clean pass without a timeout leaves reset
+recovery unexercised. Preserve both outcomes separately from the earlier
+three-boot series. Photograph a refusal or an unproved stop.

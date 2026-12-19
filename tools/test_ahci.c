@@ -89,7 +89,16 @@ void vmm_switch_address_space(uint64_t s) { current_space=s; }
 bool vmm_virt_to_phys(uint64_t v, uint64_t *p) { *p=v; return true; }
 bool vmm_map_page(uint64_t v, uint64_t p, uint64_t f) { (void)v;(void)p;(void)f; return true; }
 bool timer_reference_ready(void) { return true; }
+static unsigned terminal_case, terminal_pulses;
 bool timer_delay_us(uint64_t delay) {
+    if (terminal_case) {
+        assert(delay == 1000 && model.sctl == 1 && !terminal_pulses && model.cmd == 0x114016);
+        terminal_pulses++;
+        now += delay;
+        model.tfd = 0x7f;
+        model.ssts = 0x100;
+        return terminal_case != 12;
+    }
     assert(reset_port && delay == 1000 && reset_port->sctl == 0x301 && !reset_pulses);
     reset_pulses++;
     if (reset_case == RESET_SHORT_PULSE) return false;
@@ -110,6 +119,16 @@ enum shutdown_case {
 static enum shutdown_case shutdown_test;
 
 uint64_t timer_monotonic_us(void) {
+    if (terminal_case && terminal_pulses && !model.sctl) {
+        if (terminal_case != 16) now += 1000;
+        if (terminal_case == 14) model.sact = 1;
+        model.tfd = 0x150;
+        model.ssts = 0x133;
+        model.serr = 0x4050002;
+        model.is = terminal_case == 13 ? HBA_PORT_IS_TFES : 0x400040;
+        if (terminal_case < 15) ((uint32_t *)pmm_phys_to_virt(model.fb))[16] = 0x01500034;
+        return now;
+    }
     if (behavior == 25 && !(model.cmd & HBA_PORT_CMD_FRE)) model.is &= ~0x21u;
     if (shutdown_test) {
         polls++;
@@ -852,10 +871,66 @@ static void air62_shutdown_timing(void) {
     puts("air62-shutdown: PASS wake before/after ST, deadline, stalled clock, errors, DMA and late busy");
 }
 
+static void air62_recovery_contract(struct ahci_disk *disk) {
+    hba->ghc = 0x80000002;
+    hba->pi = 1;
+    model.cmd = 0x11c017;
+    struct air62_shutdown w = {.start = timer_monotonic_us()};
+    assert(air62_wait_ready(disk, &w, false) == AHCI_PROBE_PASS && w.correlated_idle);
+    model.cmd = 0x114016;
+    model.tfd = 0x80;
+    model.ssts = 0x133;
+    model.is = HBA_PORT_IS_PRCS;
+    assert(air62_wait_ready(disk, &w, true) == AHCI_PROBE_FAILED);
+    assert(!strcmp(w.reason, "deadline") && w.phase[1].busy == w.phase[1].polls);
+    for (unsigned i = 0; i <= 16; i++) {
+        struct air62_shutdown copy = w;
+        struct ahci_disk target = *disk;
+        struct air62_recovery result = {0};
+        model.sctl = model.ci = model.sact = 0;
+        model.fb = 8192;
+        model.cmd = 0x114016;
+        model.tfd = 0x80;
+        model.ssts = 0x133;
+        model.serr = 0x50000;
+        model.is = HBA_PORT_IS_PRCS;
+        uint32_t *fis = pmm_phys_to_virt(model.fb);
+        fis[16] = disk->last_read.d2h;
+        terminal_case = i;
+        terminal_pulses = 0;
+        switch (i) {
+            case 0: copy.correlated_idle = false; break;
+            case 1: copy.link_changed = true; break;
+            case 2: model.ci = 1; break;
+            case 3: model.sact = 1; break;
+            case 4: model.cmd |= HBA_PORT_CMD_ST; break;
+            case 5: model.fb = 4096; break;
+            case 6: model.serr |= 1; break;
+            case 7: target.last_read.command--; break;
+            case 8: model.tfd = 0x50; break;
+            case 9: copy.elapsed--; break;
+            case 10: model.sctl = 0x300; break;
+        }
+        air62_terminal_reset(&target, &copy, &result);
+        assert(!strcmp(w.reason, "deadline") && commands_issued == 2);
+        assert(target.failed == (i >= 11));
+        assert(terminal_pulses == (i >= 11) && target.terminal_reset == (i >= 11));
+        const char *expected = i < 11 ? "refused" : i == 11 ? "response" :
+            i == 12 ? "pulse-unproved" : i == 13 ? "fault" : i == 14 ? "unsafe" : "timeout";
+        assert(!strcmp(result.result, expected) && result.unsafe == (i == 14));
+        if (i >= 11) assert(!model.sctl && !(model.cmd & HBA_PORT_CMD_ST));
+        if (i == 11) assert(result.d2h == 0x01500034 && result.hold >= 1000);
+        if (i == 16) assert(result.polls == AIR62_STOP_POLLS);
+    }
+    terminal_case = terminal_pulses = 0;
+    hba->ghc = hba->pi = 0;
+    puts("air62-recovery: PASS refusal, single response, short pulse, fault, ownership, stale FIS and stalled clock");
+}
+
 static void air62_last_read_contract(void) {
     static struct hba_memory controller;
     hba = &controller;
-    for (unsigned test = 0; test < 38; test++) {
+    for (unsigned test = 0; test < 39; test++) {
         struct ahci_disk *disk = &disks[0];
         *disk = setup(23);
         struct block_device dev = {.used=true, .block_size=512, .block_count=AIR6_SSD_SECTORS, .private_data=disk};
@@ -894,6 +969,7 @@ static void air62_last_read_contract(void) {
         model.ssts = 0x630;
         model.serr = 0x50000;
         model.is = 0x400021;
+        if (test == 38) { air62_recovery_contract(disk); continue; }
         switch (test) {
             case 1: r->before_is = 1; break;
             case 2: r->is = 0x20; break;
