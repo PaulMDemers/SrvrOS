@@ -5662,3 +5662,15 @@ All 32 rounds passed at 379933 us admission. Deeper waits measured
 zero package C3/C6/C7. Blitter started disabled. PCH command, VCS1
 and timers restored, APs retired. Exit verified, 350 prior files
 intact, USB clean, Ubuntu default and recovery verified, ticket cleared.
+
+### Active scope — Air7,1 v13 CS4208 route and restoration test
+
+Use the current pins and a distinct hardware recipe, service profile,
+collector and host tests. After the v12 power and handback checks,
+capture links, selectors, converters, amps, pins, unsolicited controls
+and wake policy. Exercise only a disabled tag on node 11 hex, subject
+to live capability, identity, inactivity and ownership checks. Never
+enable reporting, change output, acknowledge wake or RIRB status,
+replay DMA addresses or change power. Require original readback and
+a second inventory. Remain contained on uncertain writes. D3hot
+stays unauthorized. No Home or other machine changes.
