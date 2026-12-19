@@ -52,7 +52,7 @@ void tool_launch(struct tool *p,int application,const char *path) { (void)p;asse
 void tool_clipboard_action(struct tool *p,struct desk_action a) { (void)p;clipboard_id=a.id; }
 int desk_file_job_start(struct desk_file_job *j,unsigned op,const char *path,const void *data,size_t length,unsigned flags,uint32_t crc) {
     (void)flags;(void)crc;if(j->busy || refuse_start) return -1;
-    j->request=(struct desk_file_request){.id=++j->next_id,.operation=op,.length=length};strcpy(j->request.path,path);if(length) memcpy(j->outgoing,data,length);
+    j->request=(struct desk_file_request){.id=++j->next_id,.operation=op,.length=length,.flags=flags,.expected_crc=crc};strcpy(j->request.path,path);if(length) memcpy(j->outgoing,data,length);
     j->busy=1;started++;return 0;
 }
 static void listing(int copied) {
@@ -327,7 +327,28 @@ static void usb_volumes(void) {
     puts("Files USB PASS insertion, narrow and wide layouts, selection, busy and stale eject, removal");
 }
 
+static void page_actions(void) {
+    init();
+    t.file_more=1;t.ssd_present=1;
+    for(int width=400;width<=720;width+=320) {
+        t.window.width=width;
+        tool_files_layout(&t);
+        assert(t.buttons[20].enabled && !t.buttons[19].enabled && t.buttons[18].enabled==(width>=640));
+        assert(t.buttons[20].frame.y+t.buttons[20].frame.h<=t.table.frame.y);
+    }
+    activate(TOOL_PAGE_NEXT);
+    assert(t.job.busy && t.job.request.flags==DESK_FILE_LIST_PAGE && t.job.request.list_offset==DESK_FILE_ENTRIES);
+    t.job.busy=0;tool_files_finish(&t,-1);
+    assert(!t.file_offset && t.file_more);
+    activate(TOOL_PAGE_NEXT);listing(0);
+    assert(t.file_offset==DESK_FILE_ENTRIES && !t.file_more && t.buttons[19].enabled);
+    activate(TOOL_SSD);assert(!strcmp(t.job.request.path,"/ssd"));listing(0);
+    activate(TOOL_BACK);assert(t.job.request.list_offset==DESK_FILE_ENTRIES);listing(0);
+    activate(TOOL_PAGE_BACK);assert(!t.job.request.list_offset);listing(0);
+    assert(!t.file_offset);
+}
 int main(int argc,char **argv) {
+    page_actions();
     if(argc==2) {
         if(!strcmp(argv[1],"selection")) {
             recovery_selection(0,DESK_FILE_RENAME);recovery_selection(1,DESK_FILE_RENAME);

@@ -264,8 +264,28 @@ def demand_reference():
     return samples
 
 
+DESKTOP_LINKS = (("/etc/os-release", "/usr/lib/os-release", 410),
+                 ("/usr/share/common-licenses/LGPL", "/usr/share/common-licenses/LGPL-3", 7652))
+
+
+def desktop_reference():
+    links = []
+    for name, target, size in DESKTOP_LINKS:
+        path = Path(name)
+        require(path.is_symlink() and path.resolve(strict=True) == Path(target), "SSD link changed")
+        st = path.stat()
+        require(stat.S_ISREG(st.st_mode) and st.st_mode & 4 and st.st_dev == Path("/").stat().st_dev and
+                st.st_size == size, "Unexpected SSD document")
+        links.append(dict(path=name, size=size, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    count = sum(1 for item in Path("/usr/share/doc").iterdir()
+                if item.is_symlink() or (item.lstat().st_mode & 5 == 5 and item.is_dir()))
+    require(256 < count <= 8192, "Expected a multi-page documentation folder")
+    return dict(links=links, doc_entries=count)
+
+
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
-                    ranges=False, browse=False, automatic=False, general=False):
+                    ranges=False, browse=False, automatic=False, general=False, desktop_trial=False):
+    require(not desktop_trial or general, "Regular desktop requires general browsing")
     require(not general or browse, "General reads require browsing")
     require(not automatic or browse, "Automatic trial requires browsing")
     require(not browse or (ext4 and not walk), "Browsing requires ext4 without a terminal walk")
@@ -280,6 +300,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
     if browse:
         mode = ("explore" if automatic else "general") if general else ("auto" if automatic else "1")
+        if desktop_trial:
+            mode = "files" if automatic else "desktop"
         profile += " srvros.ssd-browse=" + mode
     elif partition:
         profile += " srvros.ssd-partition-read=1"
@@ -362,7 +384,15 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                     all(0 < f["size"] <= 65536 and re.fullmatch("[0-9a-f]{64}", f["sha256"]) for f in demand),
                     "Invalid general read references")
             expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in demand)
-            expected.append("air62-ssd-general: public=yes writable=no links=no replay=no")
+            if desktop_trial:
+                links = baseline.get("links", [])
+                docs = baseline.get("doc_entries", 0)
+                require(256 < docs <= 8192 and len(links) == 2 and
+                        all(f["path"] == name and f["size"] == size and re.fullmatch("[0-9a-f]{64}", f["sha256"])
+                            for f, (name, _, size) in zip(links, DESKTOP_LINKS)), "Invalid desktop reference")
+                expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links)
+            policy = "confined" if desktop_trial else "no"
+            expected.append(f"air62-ssd-general: public=yes writable=no links={policy} replay=no")
         sessions = re.findall(r"(?m)^air62-ssd-session: console_bytes=([1-9][0-9]{0,18}) "
                               r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
         require(len(sessions) == 1 and int(sessions[0][2]) >= 1270, "Missing interactive reads")
@@ -371,9 +401,12 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             listed = 18 if general else 6
             durations = re.findall(r"(?m)^air62-ssd-auto: listed=" + str(listed) + r" desktop_us=([1-9][0-9]{0,18})$", receipt)
             require(len(durations) == 1 and int(durations[0]) >= 60_000_000 and
-                    ((console == 468 and desktop == 6111) if general else
+                    ((console == 410 and desktop == 7652) if desktop_trial else
+                     (console == 468 and desktop == 6111) if general else
                      (console == FILES[0]["size"] and desktop >= FILES[0]["size"])), "Incomplete automatic desktop trial")
             expected.append(f"air62-ssd-auto: listed={listed} desktop_us={durations[0]}")
+            if desktop_trial:
+                expected.append(f"air62-ssd-desktop: doc_entries={docs}")
         expected.append(f"air62-ssd-session: console_bytes={console} desktop_bytes={desktop} "
                         f"desktop_exit=yes commands={commands}")
     if walk:
@@ -433,6 +466,10 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             result.update(desktop_us=int(durations[0]), listed=listed)
         if general:
             result.update(demand=demand)
+        if desktop_trial:
+            result.update(links=links)
+            if automatic:
+                result.update(doc_entries=docs)
         result.update(idle_notification=idle, console_bytes=console, desktop_bytes=desktop, file_commands=commands,
                       metadata_commands=int(counts[0]), files=FILES + RANGE_FILES)
     if walk:
@@ -458,11 +495,14 @@ def main():
         command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
         command.add_argument("--walk", action="store_true", help="require the v5 directory walk")
         command.add_argument("--files", action="store_true", help="require the v6 regular file proof")
+        command.add_argument("--desktop", action="store_true", help="require regular SSD desktop and link resolution")
         command.add_argument("--general", action="store_true", help="require on-demand public ext4 reads")
         command.add_argument("--auto", action="store_true", help="require automatic desktop trial")
         command.add_argument("--browse", action="store_true", help="require console and desktop VFS reads")
         command.add_argument("--ranges", action="store_true", help="require the v7 extent and hole proof")
     args = parser.parse_args()
+    if args.desktop and not args.general:
+        parser.error("--desktop requires --general")
     if args.general and not args.browse:
         parser.error("--general requires --browse")
     if args.auto and not args.browse:
@@ -488,6 +528,8 @@ def main():
         if args.browse:
             if args.general:
                 result["demand"] = demand_reference()
+            if args.desktop:
+                result.update(desktop_reference())
             result.update(files_reference(True))
             result["licenses"] = files_reference(False)["regular_files"]
         elif args.files:
@@ -497,7 +539,8 @@ def main():
     else:
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
-                                 ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general)
+                                 ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
+                                 desktop_trial=args.desktop)
     print(json.dumps(result, indent=2))
 
 

@@ -126,6 +126,7 @@ static void perform(const struct desk_file_request *q,struct desk_file_response 
         else {
             struct desk_file_entry *entries=(struct desk_file_entry *)output;
             struct srv_dirent_info batch[SRV_DIRECTORY_BATCH_MAX];int done=0;
+            uint32_t skip=q->flags==DESK_FILE_LIST_PAGE?q->list_offset:0;
             while(!done) {
                 long count=srv_directory(SRV_DIRECTORY_READ_INFO,fd,batch,sizeof(batch));
                 if(count<0 || count>SRV_DIRECTORY_BATCH_MAX){r->status=DESK_FILE_IO;break;}
@@ -135,14 +136,26 @@ static void perform(const struct desk_file_request *q,struct desk_file_response 
                 done=count<SRV_DIRECTORY_BATCH_MAX;
                 for(long i=0;i<count;i++) {
                     const struct srv_dirent_info *info=&batch[i];const struct srv_dirent *entry=&info->entry;
-                    if(!memchr(entry->name,0,sizeof(entry->name)) || entry->type>1){r->status=DESK_FILE_IO;done=1;break;}
+                    if(!memchr(entry->name,0,sizeof(entry->name)) || entry->type>2){r->status=DESK_FILE_IO;done=1;break;}
                     if(!strcmp(entry->name,".") || !strcmp(entry->name,".."))continue;
-                    if(r->count==DESK_FILE_ENTRIES){r->truncated=1;done=1;break;}
                     char path[DESK_FILE_PATH];int n=snprintf(path,sizeof(path),"%s%s%s",q->path,!strcmp(q->path,"/")?"":"/",entry->name);
                     if(n<0 || (size_t)n>=sizeof(path)){r->truncated=1;continue;}
-                    struct desk_file_entry *out=&entries[r->count++];*out=(struct desk_file_entry){0};
-                    size_t len=strlen(entry->name);if(len>=sizeof(out->name)){r->status=DESK_FILE_INVALID;done=1;break;}
-                    memcpy(out->name,entry->name,len);out->directory=entry->type==1;out->size=info->size;out->inode=entry->inode;out->modified=info->modified;
+                    size_t len=strlen(entry->name);
+                    if(len>=sizeof(entries[0].name)){r->truncated=1;continue;}
+                    struct desk_file_entry item={.directory=entry->type==1,.size=info->size,
+                        .inode=entry->inode,.modified=info->modified};
+                    if(entry->type==2) {
+                        /* Only show links whose resolved target is accessible.
+                         * Preserve the name so opening it uses normal lookup. */
+                        struct stat st;
+                        if(stat(path,&st) || (!S_ISDIR(st.st_mode) && !S_ISREG(st.st_mode)))continue;
+                        item.directory=S_ISDIR(st.st_mode)?1:0;
+                        item.size=st.st_size;item.modified=st.st_mtime;
+                    }
+                    if(skip){skip--;continue;}
+                    if(r->count==DESK_FILE_ENTRIES){r->truncated=1;done=1;break;}
+                    memcpy(item.name,entry->name,len);
+                    entries[r->count++]=item;
                 }
             }
             if(close(fd))r->status=DESK_FILE_IO;

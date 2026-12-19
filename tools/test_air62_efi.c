@@ -96,6 +96,28 @@ int main(int argc, char **argv) {
         assert(vfs_count()==1 && !writes && !flushes && live_bytes==baseline && block_claim_available(&d,NULL));
         close(fd);return 0;
     }
+    if (!strcmp(argv[2], "desktop")) {
+        struct ext4_selection item={"/seed",accept,NULL};
+        d.write=NULL;d.flush=NULL;
+        assert(ext4_mount_selected("/ssd",&d,&item,1) && ext4_enable_desktop("/ssd"));
+        assert(vfs_lookup("/ssd/absolute") && vfs_lookup("/ssd/absolute")==vfs_lookup("/ssd/docs/row4199"));
+        assert(vfs_link_node("/ssd/relative") && vfs_lookup("/ssd/slow")==vfs_lookup("/ssd/seed"));
+        assert(vfs_lookup("/ssd/folder/back")==vfs_lookup("/ssd/seed"));
+        assert(!vfs_lookup("/ssd/escape") && !vfs_lookup("/ssd/loop") && !vfs_lookup("/ssd/missing"));
+        assert(!vfs_lookup("/ssd/denied") && !vfs_lookup("/ssd/private"));
+        assert(vfs_prepare_directory("/ssd/docs") && vfs_count()>4200 && vfs_lookup("/ssd/folder/row0000"));
+        uint64_t count=vfs_count();
+        assert(vfs_prepare_directory("/ssd/docs") && count==vfs_count());
+        const uint8_t *data;uint64_t size;
+        const struct vfs_node *seed=vfs_lookup("/ssd/folder/back");
+        assert(vfs_read_all(seed,&data,&size) && size==8 && !memcmp(data,"selected",8));
+        vfs_release_data(seed,data);
+        assert(!fs_write_file("/ssd/folder/back",(const uint8_t *)"x",1));
+        assert(fs_unmount("/ssd") && !vfs_lookup("/ssd/absolute") && vfs_count()==1);
+        assert(!writes && !flushes && !io_depth && block_claim_available(&d,NULL));
+        puts("air62-desktop: PASS large index, confined absolute, relative and slow links, loops and private targets");
+        close(fd);return 0;
+    }
     if (!strcmp(argv[2], "general")) {
         struct ext4_selection item={"/usr/local/bin/sample",accept,NULL};
         d.write=NULL;

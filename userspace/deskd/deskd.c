@@ -2918,7 +2918,7 @@ static void timing_print(const char *name,const struct perf_sample *p) {
 struct ssd_trial {
     uint64_t started, visible, pid;
     unsigned step;
-    int closing, done, general;
+    int closing, done, general, files;
 };
 
 static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now) {
@@ -2937,6 +2937,33 @@ static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now
     if(!now || now-trial->started>100000000 || s->child_errors)return -1;
     if(trial->done)return 0;
     if(s->exiting)return -1;
+    if(trial->files && !trial->step) {
+        if(spawn_app_request(s,DESK_APP_FILES,"--ssd-navigation",""))return -1;
+        strcpy(s->scene.notice,"SSD trial   Files will change pages and open LGPL. Leave USB connected.");
+        trial->step=1;
+        return 0;
+    }
+    if(trial->files) {
+        /* Only Files may launch Text. Begin the idle period after the
+         * document window publishes its first surface. */
+        for(int i=0;i<session_capacity(s);i++) {
+            if(!session_client(s,i)->pid || desktop_window_at(&s->scene,i)->application!=DESK_APP_TEXT ||
+               !desktop_window_at(&s->scene,i)->pixels || session_client(s,i)->awaiting)continue;
+            if(!trial->visible) {
+                trial->visible=now;
+                trial->pid=session_client(s,i)->pid;
+                strcpy(s->scene.notice,"SSD trial   Returning to Ubuntu after 60 seconds.");
+                desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
+            }
+            if(trial->pid!=session_client(s,i)->pid)return -1;
+            if(now-trial->visible>=60000000u) {
+                trial->done=1;
+                global_menu_action(s,GLOBAL_EXIT);
+            }
+            return 0;
+        }
+        return trial->visible?-1:0;
+    }
     if(trial->closing) {
         if(child_index(s,trial->pid)>=0)return 0;
         trial->step++;
@@ -3003,7 +3030,8 @@ int main(int argc,char **argv) {
         for(int j=i;j<argc;j++)argv[j]=argv[j+1];
         argc--;i--;
     }
-    for(int i=1;i<argc;i++)if(strcmp(argv[i],"--apps") && strcmp(argv[i],"--apps-trace") &&
+    int ssd_files=argc==2 && !strcmp(argv[1],"--ssd-files");
+    for(int i=1;i<argc;i++)if(!ssd_files && strcmp(argv[i],"--apps") && strcmp(argv[i],"--apps-trace") &&
         strcmp(argv[i],"--trace") && strcmp(argv[i],"--choose-profile") &&
         strncmp(argv[i],"--profile=",10) && strncmp(argv[i],"--scale=",8) &&
         strncmp(argv[i],"--profile-transfer-stop=",24))supervised_desktop=0;
@@ -3013,6 +3041,7 @@ int main(int argc,char **argv) {
         if(result!=DESKTOP_SESSION_NOTSUP)return result;
         srv_puts("deskd: scoped switching unavailable in this diagnostic lifetime\n");
     }
+    if(ssd_files)argv[1]="--apps";
     struct srv_profile_session selected_profile={0};char portable_path[160];const char *profile_home=NULL;
     const char *profile_transfer_stop=NULL;
     for(int i=1;i<argc;i++)if(!strncmp(argv[i],"--profile-transfer-stop=",24)) {
@@ -3170,8 +3199,8 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
-    struct ssd_trial ssd={.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
-    int ssd_auto=ssd.general || (argc==2 && !strcmp(argv[1],"--ssd-auto"));
+    struct ssd_trial ssd={.files=ssd_files,.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
+    int ssd_auto=ssd.files || ssd.general || (argc==2 && !strcmp(argv[1],"--ssd-auto"));
     int apps=ssd_auto || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
@@ -3304,6 +3333,8 @@ int main(int argc,char **argv) {
     else if(retina_trial) spawn_app(&s,DESK_APP_HELP,"retina-trial");
     else if(sound_trial) spawn_app(&s,DESK_APP_HELP,"sound-trial");
     else if(network_trial) spawn_app(&s,DESK_APP_TERMINAL,"network-trial");
+    else if(ordinary_desktop && !ssd_auto && !apps_trace && !access("/ssd",R_OK))
+        spawn_app(&s,DESK_APP_FILES,"/ssd");
     else if(pool_wait) spawn_app(&s,DESK_APP_TEXT,"--file-pool-wait-capture");
     else if(multiwindow) spawn_app(&s,DESK_APP_TEXT,growth?"--window-growth-capture":"--multi-window-capture");
     else if(audio_io_attended) spawn_app(&s,DESK_APP_HELP,"audio-io-attended");
@@ -5253,7 +5284,7 @@ int main(int argc,char **argv) {
     }
     desk_log("deskd: %s frames=%llu fb_bytes=%llu\n",failed?"FAIL":"exited",
         (unsigned long long)frames,(unsigned long long)bytes);
-    if(ssd_auto && (!ssd.done || !s.exiting || s.child_errors || s.child_reaped!=3))failed=1;
+    if(ssd_auto && (!ssd.done || !s.exiting || s.child_errors || s.child_reaped!=(ssd.files?2u:3u)))failed=1;
     if(ssd_auto)desk_log("desktop-ssd: result=%s reaped=%u errors=%u\n",failed?"FAIL":"PASS",s.child_reaped,s.child_errors);
     return failed?1:s.session_child && s.end_committed?s.end_action:0;
 }

@@ -252,13 +252,8 @@ bool air62_ext4_verify_mount(void) {
 
 /* These are trial assertions only. No inode, block or pathname list is
  * passed to the resolver. Compare the content with Ubuntu on return. */
-bool air62_ext4_verify_general(void) {
-    static const char *const probes[]={
-        "/ssd/etc/debian_version",
-        "/ssd/usr/share/distro-info/devuan.csv",
-        "/ssd/usr/share/common-licenses/Artistic"
-    };
-    for(unsigned i=0;i<sizeof(probes)/sizeof(*probes);i++) {
+static bool verify_paths(const char *const *probes,unsigned count) {
+    for(unsigned i=0;i<count;i++) {
         const struct vfs_node *node=vfs_lookup(probes[i]);
         const uint8_t *data;
         uint64_t size;
@@ -271,5 +266,21 @@ bool air62_ext4_verify_general(void) {
         format_digest(digest,hash);
         console_printf("air62-ssd-demand: path=%s bytes=%u sha256=%s\n",probes[i],size,hash);
     }
+    return true;
+}
+
+bool air62_ext4_verify_general(void) {
+    static const char *const probes[]={
+        "/ssd/etc/debian_version",
+        "/ssd/usr/share/distro-info/devuan.csv",
+        "/ssd/usr/share/common-licenses/Artistic"
+    };
+    return verify_paths(probes,sizeof(probes)/sizeof(*probes));
+}
+
+bool air62_ext4_verify_links(void) {
+    static const char *const probes[]={"/ssd/etc/os-release","/ssd/usr/share/common-licenses/LGPL"};
+    if(!verify_paths(probes,sizeof(probes)/sizeof(*probes))) return false;
+    for(unsigned i=0;i<2;i++) if(!vfs_link_node(probes[i])) return false;
     return true;
 }

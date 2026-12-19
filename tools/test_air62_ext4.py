@@ -182,8 +182,29 @@ def exercise_index_tail(driver, folder):
     print("Air6,2 indexed lookup: PASS retained leaf marker and checksum corruption refusal")
 
 
+def exercise_desktop(driver, folder):
+    root = folder / "public"
+    docs = root / "docs"
+    docs.mkdir(parents=True)
+    for n in range(4200):
+        (docs / f"row{n:04d}").touch(mode=0o644)
+    (root / "seed").write_bytes(b"selected")
+    (root / "private").write_bytes(b"private")
+    (root / "private").chmod(0o600)
+    for name, target in (("relative", "docs/row4199"), ("absolute", "/relative"),
+                         ("docs/back", "../seed"), ("folder", "/docs"), ("escape", "../seed"),
+                         ("slow", "./"*35+"seed"), ("loop", "cycle"), ("cycle", "loop"),
+                         ("missing", "none"), ("denied", "private")):
+        (root / name).symlink_to(target)
+    disk = folder / "desktop.img"
+    subprocess.run(["mkfs.ext4", "-F", "-q", "-b4096", "-N8192", "-d", root, disk, "64M"], check=True)
+    subprocess.run(["e2fsck", "-fyD", disk], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([driver, disk, "desktop"], check=True)
+
+
 def exercise(driver):
     with tempfile.TemporaryDirectory() as folder:
+        exercise_desktop(driver, Path(folder))
         image = Path(folder) / "ubuntu.img"
         with image.open("wb") as f:
             f.truncate(EXT4["blocks"] * EXT4["block_size"])

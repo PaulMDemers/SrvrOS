@@ -9,4 +9,5 @@ enum ahci_probe_result air62_ext4_ranges(struct block_device *root);
 enum ahci_probe_result air62_ext4_mount(struct block_device *root);
 bool air62_ext4_verify_mount(void);
 bool air62_ext4_verify_general(void);
+bool air62_ext4_verify_links(void);
 #endif

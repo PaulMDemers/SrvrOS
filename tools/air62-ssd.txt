@@ -10,5 +10,9 @@ Read-only SSD trial
 5. Use the top menu to return to Console.
    Check both read counts, then type reboot.
 
-Only these six files and their folders are visible.
+The original profile exposes only these six files.
+In the regular SSD desktop, choose Internal SSD in Files.
+Try Next page under usr > share > doc, then open LGPL
+under common-licenses. In Console, cat /ssd/etc/os-release
+before reboot. Automated trials require no input.
 Keep AC and USB attached. Photograph any error.

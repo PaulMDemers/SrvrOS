@@ -307,6 +307,23 @@ class Probe(unittest.TestCase):
         general = general.replace("browse=auto", "browse=explore").replace("listed=6", "listed=18").replace(
             "console_bytes=1499", "console_bytes=468").replace("desktop_bytes=1499", "desktop_bytes=6111")
         self.assertEqual(check_general(general)["listed"], 18)
+        for version, token in ((13, "desktop"), (14, "files")):
+            self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
+                             cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
+        links = [dict(path=p, size=n, sha256="b"*64) for p, _, n in air62.DESKTOP_LINKS]
+        def check_desktop(receipt):
+            return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples, links=links, doc_entries=1761),
+                                         partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True)
+        names = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links]
+        desktop = general.replace("air62-ssd-general:", "\n".join([*names,"air62-ssd-general:"])).replace(
+            "links=no", "links=confined").replace("browse=explore", "browse=files").replace(
+            "console_bytes=468", "console_bytes=410").replace("desktop_bytes=6111", "desktop_bytes=7652").replace(
+            "air62-ssd-session:", "air62-ssd-desktop: doc_entries=1761\nair62-ssd-session:")
+        self.assertEqual(check_desktop(desktop)["doc_entries"], 1761)
+        for bad in (general, desktop.replace(names[0], ""), desktop.replace("doc_entries=1761","doc_entries=256"),
+                    desktop.replace("links=confined", "links=no"), desktop.replace("desktop_bytes=7652", "desktop_bytes=6111")):
+            with self.assertRaises(ValueError):
+                check_desktop(bad)
         for bad in (auto, general.replace(new[1], ""), general.replace("e"*64, "a"*64),
                     general.replace("listed=18", "listed=6"), general.replace("desktop_bytes=6111", "desktop_bytes=1499"),
                     general.replace("ata_writes=0", "ata_writes=1"), general.replace("links=no", "links=yes")):

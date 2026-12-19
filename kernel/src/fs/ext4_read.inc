@@ -407,8 +407,8 @@ static uint8_t *ext4_index(struct volume *v,struct inode *f,uint8_t *buf) {
     return NULL;
 }
 
-/* Link targets are immutable. Traverse just this volume's validated entries
- * without I/O, recursive VFS calls, or crossing the root via "..". */
+/* Absolute links restart at this volume. Only the opt-in desktop mount
+ * can discover a missing component, without recursive VFS lookup. */
 static const char *ext4_follow(struct volume *v,const char *path,bool follow_final) {
     const char *suffix[40],*p=path+length(v->path);
     unsigned pending=0,followed=0,steps=0;
@@ -443,7 +443,8 @@ static const char *ext4_follow(struct volume *v,const char *path,bool follow_fin
             while(i<len && component[i]==name[i]) i++;
             if(i==len && !component[i]) break;
         }
-        if(!e) return followed?NULL:path;
+        if(!e && v->desktop) e=browse_component(v,dir,name,len);
+        if(!e) return followed || v->desktop?NULL:path;
         if(!e->inode->link) { dir=e;continue; }
         if(!follow_final && !*p && !pending) return e->path;
         if(++followed>40) return NULL;

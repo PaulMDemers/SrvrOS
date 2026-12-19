@@ -1500,3 +1500,45 @@ listings and Files document activation. Changes span the ext4 reader,
 desktop file service, deskd, SrvrApps Files and the Air6,2 trial tools.
 Keep the existing SSD partition and command bounds and the v12 recovery
 evidence. Check the combined guest before staging physical media.
+
+### Regular desktop SSD trial
+
+The two opt-in profiles use the regular desktop supervisor with SrvrApps
+`ff35230f4f63a6664e3bac7b23e6d38190c45d3b`. The existing Air6,2 hardware,
+clean ext4, partition and read-only command checks still apply. There is no
+journal replay, SSD write or automatic mount on an ordinary Ubuntu boot.
+
+For attended use, stage with `--air62-ssd-probe-volume YOUR_USB_UUID
+--air62-ssd-general --air62-ssd-desktop --air62-ssd-browse` (v13).
+Files opens at `/ssd`. Use Internal SSD in the wide sidebar or navigate
+from System root. Open a document in Files, return to Console from the
+top menu, read `cat /ssd/etc/os-release` and type `reboot` to save the
+report. Use `ssd desktop` to reenter the desktop.
+
+The reader retains up to 8,192 nodes per desktop mount and scans up to
+8,192 entries per directory. Previously visited folders share that node
+budget. Files pages through eligible names in groups of 256, sorts each
+page separately and remembers the page in navigation history. Existing
+path, name and application limits still apply, including the 64 KiB
+desktop document read limit. Absolute symlinks start at the Ubuntu
+partition root. Relative links start at their containing directory.
+Resolution stops at 40 links and refuses traversal above the mount.
+Files omits inaccessible targets. Console listings mark links with `@`.
+
+For the automated trial (v14), replace `--air62-ssd-browse` with
+`--air62-ssd-auto`. Use `--partition --ext4 --browse --auto --general
+--desktop` for both Ubuntu reference and report checks. Retain the nine
+existing file comparisons and compare the two linked documents against
+Ubuntu SHA-256 values. The console counts 14 regular licenses and four
+distro files and reads 410 bytes through `/etc/os-release`. Files must
+reach page two of `/usr/share/doc`, go up to `/usr/share`, enter
+`common-licenses` and activate `LGPL`. Text must read 7,652 bytes.
+The return check compares the discovered doc entry count with Ubuntu.
+Leave AC and the report USB connected. Allow a minute of idle time
+after Text appears, followed by desktop exit, SSD retirement, USB
+report and unmount, then automatic restart. Photograph any refusal.
+
+Host coverage includes a 4,200-file indexed directory, short and
+block-backed links, cycles, confinement, page changes and worker errors.
+The disposable ext4 VM exercises the regular supervised session and
+Files-to-Text dispatch. Physical validation of this profile is pending.

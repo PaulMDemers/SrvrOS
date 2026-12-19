@@ -1126,7 +1126,8 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
     if (browse) return !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
         (scratch_take(&p, "1") || scratch_take(&p, "auto") ||
-         scratch_take(&p, "general") || scratch_take(&p, "explore")) && !*p;
+         scratch_take(&p, "general") || scratch_take(&p, "explore") ||
+         scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
     if (partition && !scratch_take(&p, " srvros.ssd-partition-read=1")) return false;
     if (fat && (!partition || !scratch_take(&p, " srvros.ssd-efi-fat32=1"))) return false;
     if (ext4 && (!partition || fat || !scratch_take(&p, " srvros.ssd-ext4-super=1"))) return false;
@@ -2888,9 +2889,11 @@ void kmain(void) {
     if (mouse_ready) {
         ioapic_route_isa_irq(12, 44);
     }
+    bool ssd_files = cmdline_has_token(cmdline, "srvros.ssd-browse=files");
+    bool ssd_desktop = ssd_files || cmdline_has_token(cmdline, "srvros.ssd-browse=desktop");
     bool explore = cmdline_has_token(cmdline, "srvros.ssd-browse=explore");
-    bool ssd_general = explore || cmdline_has_token(cmdline, "srvros.ssd-browse=general");
-    bool ssd_auto = explore || cmdline_has_token(cmdline, "srvros.ssd-browse=auto");
+    bool ssd_general = ssd_desktop || explore || cmdline_has_token(cmdline, "srvros.ssd-browse=general");
+    bool ssd_auto = ssd_files || explore || cmdline_has_token(cmdline, "srvros.ssd-browse=auto");
     bool ssd_browse = ssd_general || ssd_auto || cmdline_has_token(cmdline, "srvros.ssd-browse=1");
     char ssd_release[16];
     if (ssd_browse) {
@@ -4899,7 +4902,7 @@ void kmain(void) {
     }
     if (ssd_browse) {
         boot_set_framebuffer_quiet(false);
-        if (!init_ready || !timer_running || !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general)) {
+        if (!init_ready || !timer_running || !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop)) {
             console_write("SSD trial refused. Photograph screen and restart manually.\n");
             console_sync();
             halt_forever();

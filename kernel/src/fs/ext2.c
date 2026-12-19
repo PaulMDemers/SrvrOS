@@ -16,6 +16,7 @@
 #include "guard.h"
 
 #define NODE_LIMIT 4096u
+#define DESKTOP_NODE_LIMIT 8192u
 #define GROUP_LIMIT 1024u
 #define MAP_LIMIT (1024u*1024u)
 #define STREAM_LIMIT (512u*1024u*1024u)
@@ -54,7 +55,7 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned inspect_mode;
-    bool selected,browsing;
+    bool selected,browsing,desktop;
     uint64_t selected_bytes;
     unsigned ext4_seed,orphan;
     unsigned orphan_head,orphan_count,trim_count,trim_slots;
@@ -302,6 +303,7 @@ static void inode_metadata(struct inode *f,const uint8_t *raw) {
         .atime=le32(raw+8),.mtime=le32(raw+16),.ctime=le32(raw+12)
     };
 }
+static struct entry *browse_component(struct volume *,struct entry *,const char *,unsigned);
 #include "ext4_read.inc"
 
 static struct inode *load_inode(struct volume *v,unsigned number,bool journal,unsigned *next) {
@@ -447,11 +449,11 @@ static int compare_name(const struct ext4_dirent *e,const uint8_t *name,unsigned
 }
 static bool scan_entry(struct volume *v,struct dir_scan *scan,unsigned ino,unsigned type,
                        const uint8_t *name,unsigned len) {
-    unsigned limit=v->browsing?NODE_LIMIT:INSPECT_ENTRIES;
+    unsigned limit=v->desktop?DESKTOP_NODE_LIMIT:v->browsing?NODE_LIMIT:INSPECT_ENTRIES;
     if(ino<11 || ino>v->inodes || ino==v->orphan || type>7 || scan->count>=limit ||
        !bit(v->group[(ino-1)/v->ipg].inodes,(ino-1)%v->ipg)) return false;
     unsigned pos=scan->count;
-    while(pos && compare_name(&scan->entries[pos-1],name,len)>0) {
+    while(!v->desktop && pos && compare_name(&scan->entries[pos-1],name,len)>0) {
         scan->entries[pos]=scan->entries[pos-1];
         pos--;
     }
