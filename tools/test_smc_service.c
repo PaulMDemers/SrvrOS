@@ -187,9 +187,38 @@ int main(void) {
                     assert(trial_power.value.sample.remaining_capacity==6298000 && trial_power.value.sample.full_capacity==6483000);
                     assert(trial_power.value.sample.voltage_uv==12634000 && !(battery.value.flags&BATTERY_CACHE_VALID));
                     assert(trial_power.value.error==(n==0?BATTERY_SERVICE_OK:n==1?BATTERY_SERVICE_AC_CHANGED:BATTERY_SERVICE_BAD_SAMPLE));
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+                    struct battery_service_status cache;
+                    battery_service_status(&cache);
+                    struct srv_battery_status ui=battery_snapshot(&cache);
+                    assert(desk_battery_view(&ui).fresh==(n==0));
+#endif
                     reply(fan,2);reply(fan,2);
                 }
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+                assert(stage==PRO112_VALUES && source_phase==1);
+                words[AC_BEGIN]=words[AC_END]=0;words[SOC]=98;
+                battery_sample(words);
+                struct battery_service_status cache;
+                battery_service_status(&cache);
+                struct srv_battery_status ui=battery_snapshot(&cache);
+                struct desk_battery_view label=desk_battery_view(&ui);
+                assert(label.fresh && !strcmp(label.label,"98%") && strstr(label.detail,"Discharging"));
+                assert(source_phase==2 && dc_reads==1);
+                reply(fan,2);reply(fan,2);
+                words[AC_BEGIN]=words[AC_END]=1;words[CURRENT]=0;
+                battery_sample(words);battery_service_status(&cache);
+                ui=battery_snapshot(&cache);label=desk_battery_view(&ui);
+                assert(label.fresh && !strcmp(label.label,"AC · 98%") && strstr(label.detail,"On AC power"));
+                assert(source_phase==3 && ac_reads==2 && fresh_reads==3);
+                clock_us+=BATTERY_SERVICE_FRESH_US+1;
+                battery_service_status(&cache);ui=battery_snapshot(&cache);
+                assert(!desk_battery_view(&ui).fresh);
+                assert(smc_quiesce());battery_service_status(&cache);
+                assert(cache.state==BATTERY_SERVICE_STOPPED && !(cache.flags&BATTERY_CACHE_FRESH));
+#else
                 assert(stage==4 && snapshot.samples==11 && snapshot.transactions==57 && !snapshot.failures);
+#endif
                 battery_generation=0;
             } else
 #endif

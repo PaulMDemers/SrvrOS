@@ -23,6 +23,15 @@ class BatteryInfo(unittest.TestCase):
             trial += (f"\npro112-power: n={i} fans={7+i} ac0=1 present=1 ma=-100 mv=12634 "
                       "remaining=6298 full=6483 soc=75 ac1=1 us=120000 ok=1 error=0")
         self.assertEqual(analyze(trial, values=True)["samples"][0]["current_ua"], -100000)
+        lines = trial.splitlines()
+        lines[-2] = lines[-2].replace("ac0=1", "ac0=0").replace("ac1=1", "ac1=0")
+        lines.append("pro112-power-end: phase=3 samples=3 rejected=0 reads=8 ac=5 dc=3 partial=0 fan_half=0 state=4")
+        live = "\n".join(lines)
+        self.assertEqual(analyze(live, desktop=True)["desktop"]["battery_reads"], 3)
+        for old, new in [("dc=3", "dc=0"), ("phase=3", "phase=1"), ("ac1=0", "ac1=1"),
+                         ("rejected=0", "rejected=1"), ("state=4", "state=2")]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                analyze(live.replace(old, new), desktop=True)
         for bad in ("ac1=0", "soc=101", "us=1000001", "ok=0", "n=4", "full=5000"):
             key = bad.split("=")[0]
             with self.subTest(bad=bad), self.assertRaises(ValueError):

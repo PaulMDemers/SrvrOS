@@ -36,6 +36,18 @@ static bool info_target;
 #ifdef SRVROS_PRO112_BATTERY_VALUES
 enum { PRO112_VALUES = 7, PRO112_SAMPLE_LIMIT = 3 };
 static struct battery_cache trial_power;
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+static unsigned source_phase;
+static uint64_t fresh_reads,ac_reads,dc_reads;
+static bool monitor112(void) { return info_target && expected_fans==2; }
+#endif
+static bool sample_due112(void) {
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    return true;
+#else
+    return trial_power.value.attempts<PRO112_SAMPLE_LIMIT;
+#endif
+}
 #endif
 #endif
 static bool battery_metadata,air62_power,air72_power;
@@ -225,6 +237,14 @@ static bool ready(void *arg) {
     return working && !desktop_held && ((stopping && transaction_boundary()) || timer_ticks()>=due);
 }
 static void fault(unsigned error) {
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    if(monitor112()) {
+        uint64_t irq=lock();
+        trial_power.value.state=BATTERY_SERVICE_FAULTED;
+        trial_power.value.error=BATTERY_SERVICE_CONTAINMENT;
+        unlock(irq);
+    }
+#endif
     if (desktop_shared) {
         /* A failed transaction cannot be handed to a different client. */
         lid_probe = false;
@@ -296,11 +316,22 @@ static void battery_reply(void) {
     }
 #ifdef SRVROS_PRO112_BATTERY_VALUES
     if(stage==PRO112_VALUES) {
-        /* Same decoder and cache policy, isolated from battery_service_status. */
+        /* The bounded sampler keeps this cache private. Desktop readers
+         * receive a locked copy and never own the SMC transport. */
+        uint64_t irq=lock();
         trial_power.value.state=BATTERY_SERVICE_ACTIVE;
         bool ok=battery_cache_publish(&trial_power,&sample,words[AC_BEGIN]!=0,
             words[AC_BEGIN]==words[AC_END],battery_began,now);
-        console_printf("pro112-power: n=%u fans=%u ac0=%u present=%u ma=%d mv=%u remaining=%u full=%u soc=%u ac1=%u us=%u ok=%u error=%u\n",
+        bool report=true;
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+        bool ac=words[AC_BEGIN]!=0;
+        bool transition=ok && source_phase<3 && ac==(source_phase!=1);
+        if(transition)source_phase++;
+        report=transition || sample.generation<=3 || !(sample.generation%30) ||
+               (!ok && trial_power.value.rejected<=3);
+#endif
+        unlock(irq);
+        if(report)console_printf("pro112-power: n=%u fans=%u ac0=%u present=%u ma=%d mv=%u remaining=%u full=%u soc=%u ac1=%u us=%u ok=%u error=%u\n",
             sample.generation,snapshot.samples,(uint64_t)words[AC_BEGIN],(uint64_t)words[PRESENT],
             (int64_t)(int16_t)words[CURRENT],(uint64_t)words[VOLTAGE],(uint64_t)words[REMAINING],
             (uint64_t)words[FULL],(uint64_t)words[SOC],(uint64_t)words[AC_END],
@@ -700,6 +731,10 @@ void smc_fan_trial_status(struct smc_fan_trial_status *out) {
 }
 /* Stop at a transaction boundary without reclassifying an in-flight reply. */
 static void stop_at_boundary(void) {
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    if(monitor112() && trial_power.value.state!=BATTERY_SERVICE_FAULTED)
+        trial_power.value.state=BATTERY_SERVICE_STOPPED;
+#endif
     if(probe.state==SMC_PROBE_PENDING)
         probe=(struct smc_probe_result){.kind=probe.kind,.state=SMC_PROBE_REFUSED};
     working=false;
@@ -772,7 +807,7 @@ static void service_transaction(void) {
 #ifdef SRVROS_PRO112_BATTERY_VALUES
         if(stage==PRO112_VALUES) {
             if(battery_key>AC_END || battery_metadata || battery_mode || sensor_phase ||
-               !info_target || info_matches!=(1u<<AC_END)-1 || battery_generation>=PRO112_SAMPLE_LIMIT) {
+               !info_target || info_matches!=(1u<<AC_END)-1 || !sample_due112()) {
                 fault(0x108);return;
             }
             key=battery_keys[battery_key].name;
@@ -817,6 +852,13 @@ static void service_transaction(void) {
         bool match=metadata(p,battery_keys[i].size,battery_keys[i].type);
         match=match && p[5]==(i==CURRENT?0x81:0x80);
         if(match)info_matches|=1u<<i;
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+        else {
+            uint64_t irq=lock();
+            trial_power.value.state=BATTERY_SERVICE_UNAVAILABLE;
+            unlock(irq);
+        }
+#endif
         uint32_t type=((uint32_t)p[1]<<24)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<8)|p[4];
         console_printf("pro112-smc-info: key=%s size=%u type=%x flags=%x match=%u fans=%u\n",
             battery_keys[i].name,(uint64_t)p[0],(uint64_t)type,(uint64_t)p[5],(uint64_t)match,snapshot.samples);
@@ -847,8 +889,10 @@ static void service_transaction(void) {
         if(info_target && expected_fans==2 && !combined && !desktop_shared && !stopping) {
             if(info_index<AC_END) { stage=PRO112_KEY_INFO;return; }
 #ifdef SRVROS_PRO112_BATTERY_VALUES
-            if(info_matches==(1u<<AC_END)-1 && battery_generation<PRO112_SAMPLE_LIMIT) {
+            if(info_matches==(1u<<AC_END)-1 && sample_due112()) {
+#ifndef SRVROS_PRO112_BATTERY_DESKTOP
                 if(!battery_generation)battery_cache_begin(&trial_power,1);
+#endif
                 stage=PRO112_VALUES;
                 return;
             }
@@ -954,10 +998,16 @@ static void smc_start(bool read_battery,bool with_power) {
     }
     if(air61_keys && air61_target && !battery_mode && !combined && expected_fans==1)
         light_enabled=require_off=true;
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    if(monitor112())battery_cache_begin(&trial_power,1);
+#endif
     smc_transport_init(&transport,io);
     working=true;due=timer_ticks();
     if(!scheduler_spawn_io_service("smc",worker,0,ready)) {
         working=false;
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+        if(monitor112())trial_power.value.state=BATTERY_SERVICE_UNAVAILABLE;
+#endif
         if(battery_mode || combined) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;battery.value.error=BATTERY_SERVICE_SPAWN; }
         if(!battery_mode) { snapshot.state=SRV_SMC_UNAVAILABLE;snapshot.error=0x103; }
     }
@@ -1028,7 +1078,19 @@ void smc_power_trace_read(struct smc_power_trace *out) {
     unlock(f);
 }
 void smc_battery_status(struct battery_service_status *out) {
-    if(out) { uint64_t f=lock();battery_cache_read(&battery,timer_monotonic_us(),out);unlock(f); }
+    if(!out)return;
+    uint64_t f=lock();
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    if(monitor112()) {
+        battery_cache_read(&trial_power,timer_monotonic_us(),out);
+        if(out->flags&BATTERY_CACHE_FRESH) {
+            fresh_reads++;
+            if(out->flags&BATTERY_CACHE_AC_PRESENT)ac_reads++;else dc_reads++;
+        }
+    } else
+#endif
+    battery_cache_read(&battery,timer_monotonic_us(),out);
+    unlock(f);
 }
 void smc_status(struct srv_smc_status *out) {
     if(!out)return;
@@ -1058,6 +1120,12 @@ bool smc_quiesce(void) {
 void smc_print_status(void) {
     struct srv_smc_status s;smc_status(&s);
 #ifdef SRVROS_PRO112_BATTERY_INFO
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+    if(monitor112() && stopping && !working)
+        console_printf("pro112-power-end: phase=%u samples=%u rejected=%u reads=%u ac=%u dc=%u partial=%u fan_half=%u state=%u\n",
+            (uint64_t)source_phase,trial_power.value.attempts,trial_power.value.rejected,fresh_reads,
+            ac_reads,dc_reads,(uint64_t)battery_key,(uint64_t)(stage==5),(uint64_t)trial_power.value.state);
+#endif
     if(stopping && !working)
         console_printf("pro112-smc-end: count=%u mask=%u fans=%u failures=%u\n",
             (uint64_t)info_index,(uint64_t)info_matches,s.samples,s.failures);
