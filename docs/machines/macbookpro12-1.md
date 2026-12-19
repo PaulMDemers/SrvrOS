@@ -5813,3 +5813,13 @@ with zero grants. All 13 host checks passed. Six altered copies of the
 archived evidence were rejected, covering translation status, Wi-Fi fence,
 SSD receive state, alias count, permission claims and missing observations.
 No native change or reboot.
+
+#### 2026-12-19 · Inherited scanline presentation scope
+
+Start at `1f0806d3f`, fetched main `2b3ce19ba`, draft #672.
+Use a separate diagnostic build of deskd, the graphics syscall and
+the Pro upload observer to sample after composition and retry partial
+damage once on the ordinary desktop pass. Reuse the inherited console
+blit and existing matched pins. Check RAM replay and diagnostic linkage
+before physical work. No change to production scheduling, USB, SSD,
+Wi-Fi fencing, retirement, translation or plane state.
