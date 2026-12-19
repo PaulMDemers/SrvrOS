@@ -6138,3 +6138,28 @@ observations within that reset only.
 510 focused tests passed with simulated staggered recovery, timeout,
 power regression, invalid response, late inventory drift, corrupted
 timing and mismatched logs. Native timing pending.
+
+### Air7,1 v16 timed widget native pass
+
+Release 7fe0f925f92c395d at 9c98919c8, session
+session-000662f5a74218e9-00 on 6ADA-85BB. Both logs and archive
+replays agree. GET intervals in microseconds after reset release
+bound the observations, not the exact transition times.
+
+| Node | Last actual D3, requested D0 | First D0 |
+| --- | --- | --- |
+| 02 | 4807–5216 | 7051–7466 |
+| 06 | 7467–7882 | 9716–10133 |
+| 07 | 7883–8299 | 10134–10549 |
+
+Five sweeps. All three reported D0 in the last three, ending at
+10549, 12800 and 15049 us. Both subsequent 24-node power inventories
+and both GPIO and route scans matched baseline. One acknowledgement,
+clear before and during reset, fresh SDIN0 after release. Low 1161 us,
+settle 2059 us, stage 8, command 2, 499 commands, zero recovery SETs.
+This confirms stability within one reset. Repeat unchanged to check
+independent recovery before considering D3hot. No D3hot attempted.
+
+32/32 coordinated waits passed, package C3 zero throughout. Verified
+exit snapshot, 360 previous files intact, USB clean. Service verified
+current and recovery images, Ubuntu default and used ticket cleared.
