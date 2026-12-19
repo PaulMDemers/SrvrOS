@@ -2327,6 +2327,10 @@ broker. Scope is pro112_broker.inc, deskd startup and presentation, Help
 timing, VM checks and return tools. Preserve model gates, process lifetime,
 rollback and continuous input. Persistent Home requires later workspace
 and service lifetime checks. Do not switch on writes in standard kernels.
+Expose the prepared broker through an additive gfx_info flag in display_present,
+the x86 syscall and user gfx header so the launch uses ordinary --apps.
+Bound draw and submit timing to Help and Text under that flag. The accelerated
+return check found clean exFAT, Ubuntu first and both one-shot fields empty.
 
 ### December 1 Wi-Fi handoff
 
