@@ -16,10 +16,36 @@ Home VM with audio, services and GPT workspace passed both lifetimes.
 Each reported 150 waits, no fallback and 9 service attempts with no
 rejections. Wait durations include time until the worker runs again.
 
-For the native comparison, repeat the same three-minute AC workload.
-Compare movement intervals and competing ACPI turns to the return
-below. Check `battery-home-waits`, sample freshness, service retirement
-and flip timing before attributing any change in motion to the waits.
+### Native comparison
+
+Release `395d9068f7f621fc` on `014a1b6c9`, session
+`session-000662f346ccd2c7-00`, ran 186.623 s on AC. The operator
+reported good performance with no missed click or pause reported.
+Collection flagged two tap suppressions during physical clicks. Six
+button transitions and three drag ranges were recorded, including
+a 14.93 s range in the initial pointer exercise. No input errors,
+malformed packets, overflows or overlapping periodic saves. All 140
+prior files and the current and previous installed payloads verified.
+
+Compare only the last two ranges (20.07 and 20.20 s) with the two
+drags below. Movement gaps over 25 ms fell from 170 to 111. Of those,
+slow backend matches fell from 157 to 28, with `acpi-work` the longest
+peer on 21 (7 and 14) versus 156. Aggregate submission READY time
+over these gaps fell from 3.339 s to 0.285 s. Phase coverage was
+complete. Across all three ranges 44 of 3,048 adjacent intervals
+exceeded 25 ms. This denominator includes the extra exercise.
+
+All 3,236 flips latched on time. The longest adjacent gap was still
+60.027 ms at 79.669 s, with 38.783 ms READY and a 19.951 ms ACPI
+turn. A separate 200.019 ms movement gap at 85.731 s included
+178.233 ms before the current loop's poll. Intervening loops and
+stationary input are possible. This does not establish input latency.
+
+All 42 service attempts succeeded with 41 extended intervals, no
+refreshes and clean retirement. The worker recorded 1,207 accepted
+waits and 122 fallbacks. To attribute the remaining ACPI turns,
+separate pending-byte backoffs from scheduler refusals and correlate
+their timestamps with long turns before changing controller timing.
 
 ## Home peer timing return
 
