@@ -10,6 +10,16 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Bounded SMC value inspection (pending)
+
+On the same device branch and pins, extend the SMC worker, isolated
+kernel target, staging and host tests to read three sets of values
+between dual-fan pairs after validating the seven descriptors. Compare
+AC, presence, current, voltage, capacities and charge percentage to
+Ubuntu before and after the boot. Keep readings private until validated.
+Ubuntu on AC reported Full and 75% with 6298 of 6483 mAh remaining.
+Record both percentage sources separately. No EC, charger or fan control.
+
 ### Battery key metadata verified on AC
 
 The opt-in kernel at `648e48c3d` on `device/macbookpro11-2/smc-battery`
