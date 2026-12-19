@@ -184,6 +184,286 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.intel-wake=trial", recipe)
         self.assertEqual(manifest["wake_census_version"], 4)
 
+    def test_air71_vcs1_wpulse_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-wpulse/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-wpulse-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-wpulse/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-wpulse-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 24)
+
+    def test_air71_vcs1_hreset_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-hreset/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-hreset-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-hreset/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hreset-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 23)
+
+    def test_air71_vcs1_hwake_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-hwake/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-hwake-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-hwake/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hwake-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 22)
+
+    def test_air71_vcs1_widget_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-widget/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-widget-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-widget/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-widget-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 21)
+
+    def test_air71_vcs1_vendor_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-vendor/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-vendor-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-vendor/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-vendor-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 20)
+
+    def test_air71_vcs1_transfer_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-transfer/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-transfer-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-transfer/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-transfer-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 19)
+
+    def test_air71_vcs1_d3idle_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-d3idle/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-d3idle-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-d3idle/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3idle-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 18)
+
+    def test_air71_vcs1_d3hot_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-d3hot/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-d3hot-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-d3hot/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 17)
+
+    def test_air71_vcs1_preack_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-preack/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-preack-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-preack/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-preack-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 16)
+
+    def test_air71_vcs1_crst_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-crst/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-crst-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-crst/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-crst-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 15)
+
+    def test_air71_vcs1_restart_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-restart/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-restart-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-restart/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 14)
+
+    def test_air71_vcs1_routes_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-routes/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-routes-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-routes/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 13)
+
+    def test_air71_vcs1_codec_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-codec/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-codec-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-codec/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 12)
+
+    def test_air71_vcs1_bcs_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check-vcs1-bcs/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-vcs1-bcs-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check-vcs1-bcs/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 11)
+
     def test_air71_vcs1_pch_stage(self):
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
                      "intel-gt-wake-check-vcs1-pch/srvros.elf", "intel-gt-scanout/initramfs.tar"):

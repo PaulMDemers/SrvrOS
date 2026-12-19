@@ -5309,3 +5309,2025 @@ node and raw 12/8-bit fields only. A matching pair cannot prove the
 issuer, command-response association, age or live codec state. Preserve
 an incomplete result if unavailable or changing. Never clear a pending
 response to make this check pass.
+
+#### Retained response captured, coordinated idle refused
+
+Release `cae55211bf229659` from 981944a06 returned in
+`session-000662ee03bee71c-00`. Two D0 observations 1,228 µs apart
+matched across both logs. IC held 0x000f0002 (codec 0, root node 0,
+Get Parameter, revision ID). IR held 0x00100300, matching Ubuntu's
+CS4208 revision. This is consistent with earlier codec enumeration.
+The issuer, age and actual codec power remain unknown. ICIS stayed 2,
+STATESTS and RIRBSTS stayed 1, both ring sizes were 0x42, threshold
+zero and all three pointers 186. All streams and rings were stopped.
+No event was cleared. No D3hot transition was attempted.
+
+Both GPU samples showed BCS enabled (mask 16). The VCS1 guard
+refused before the coordinated interval. Zero idle rounds, zero VCS1
+stores and zero PCH command stores. No residency comparison is valid.
+The APs retired, timers were restored, graphics mappings retired and
+the display audio lease closed. Keep this refusal in the record.
+An unchanged repeat can check whether the retained response persists
+after a full interval. Keep the existing admission guard.
+
+Both archive replays reproduced the incomplete run and successful
+audio capture. Exit verified and all 336 prior files survived. The two
+hub enumeration failures persisted. Offline checks passed for 441 files
+and 823 clusters. The service verified Ubuntu default and recovery
+after clearing the used ticket. No request remains armed.
+
+#### Unchanged response repeat
+
+Release `4e92a6fd28df592a` at 6b76c41b1 matched only
+`session-000662eee3712c08-00`. The kernel, ramdisk and EFI binaries
+matched the prior trial byte for byte. Both D0 samples, 1,228 µs
+apart, reproduced the same link status, pointers and retained revision
+query and response. Live codec power remains unknown.
+
+The blitter was again enabled in both GPU samples (mask 16, pending 0).
+The VCS1 guard refused before round one. No VCS1 or PCH command
+stores occurred. There is no coordinated residency measurement. APs
+retired, timers were restored, all 15 mappings retired and display
+audio returned. Compare inherited blitter state earlier in startup
+against the successful D0 preflight before changing the idle test.
+Keep the engine guard and leave D3 disabled.
+
+Exit verified. Both archive replays preserved the refusal. The two hub
+enumeration failures persisted. All 338 prior files were unchanged.
+Offline checks passed for 443 files and 826 clusters. The service
+cleared the used ticket and verified Ubuntu default and recovery.
+
+#### Air7,1 startup blitter investigation scope
+
+On the v10 PCH image only, bracket the existing engine census with
+read-only BCS observations at the first checked forcewake lease before
+traffic sampling and immediately before VCS1 admission. Reuse only the
+existing guarded mappings and approved register group. Cross-check
+both logs even on refusal. Require consistent observations in addition
+to every existing guard. No new hardware writes, blitter disable,
+firmware MMIO, reset, submission, ownership transfer or Home changes.
+Compare archived firmware evidence across both entry states. Keep the
+matched main 981944a06 pins. Scope is the Air7,1 adapter, host model,
+collector, tests and unit record.
+
+#### Startup comparison and next observation
+
+Compared both logs from latency through response-repeat (nine boots).
+The 20 intel-efi lines matched across all nine, as did the EFI trace
+apart from the release and nonce. Four first census passes had BCS
+start 0x03eef000 and control 0xf001. Five had both words zero.
+Head and tail were zero in both groups. This predates the retained
+response work and occurs with identical binaries. No recorded EFI route
+or marker separates the groups. These records cannot identify the writer.
+
+The first air71-bcs point follows checked GT acquisition before traffic
+sampling. The second follows both census passes and idle reads before
+the VCS1 decision. Each has eight BCS words and an SMI count delta
+from the boot seed. The collector compares both logs, duplicate reports
+and timestamps, including the clean enabled refusal. A missing point,
+drift or SMI delta blocks admission. The original enabled-engine veto
+still applies. Stable enable at all four observations would put the
+enable at or before first checked access. It cannot distinguish firmware
+from earlier startup or the effect of waking the GT. A changed count
+cannot identify the SMI handler or establish causation.
+
+The host adapter exercised enabled, disabled, changing and unreadable
+registers. Simulated observations around archived enabled and disabled
+censuses decoded, and conflicting reports failed. All 497 focused tests
+passed. Native verification pending.
+
+#### First guarded blitter history, disabled entry
+
+Release `1a2d06393f33ca29` at 2c31d6c55 matched only
+`session-000662ef0c087a50-00`. The first and last readings at
+2,194,801 and 2,227,332 µs and both intervening census samples were
+0,0,0,0,1,0,0,0. BCS was disabled at all four observations. Both
+SMI deltas were zero. All 20 EFI report lines, the normalized EFI
+trace and the retained codec revision result match both preceding
+enabled refusals. This establishes the disabled comparison only.
+Repeat the unchanged instrumented image to capture an enabled entry
+with the same guard. The earlier refusals lacked the outer readings.
+
+All 32 coordinated rounds completed with 65 timer interrupts, three
+RTC edges and clean AP retirement. Continuous RC6 was 99.121% with
+no excess rounds. VCS1 returned from 10 to 64. PCH bus mastering
+was inhibited for 83,050 µs and restored. Package C2 across enabled,
+inhibited and restored C7s windows was 99.3016%, 99.3035% and 99.3033%.
+Package C3/C6/C7 stayed zero. Live codec power remains unknown.
+
+The two hub enumeration failures persisted. Exit verified. Both
+archives replayed successfully. All 340 prior files were unchanged.
+Offline checks passed for 445 files and 829 clusters. The service
+cleared the used ticket and verified Ubuntu default and recovery.
+
+#### Same binaries, enabled at first guarded access
+
+Release `9468498e9bef8595` at 15d0df1c6 matched only
+`session-000662f049e79498-00`. The kernel, ramdisk and EFI binaries
+matched the disabled entry above. At 2,293,194 and 2,325,727 µs and
+both intermediate census passes, BCS showed start 0x03eef000 and
+control 0xf001. The other six words matched the disabled run.
+Both SMI deltas were zero, both parsers idle and pending mask zero.
+All non-BCS engine rows, context rows, 20 EFI lines, normalized EFI
+trace and retained codec response matched the disabled run.
+
+The difference was present by first checked access before traffic
+sampling. The 32,533 µs observation window showed no transition.
+These samples cannot identify the writer or distinguish pre-existing
+state from effects of first GT wake. Keep the enabled-engine veto.
+Investigate earlier handoff evidence or a separately guarded idle
+blitter handback before attempting this comparison on enabled entry.
+
+The guard refused before any coordinated rounds, VCS1 stores or PCH
+command stores. No residency comparison is available. Timers were
+restored, APs retired and all 15 mappings released. The two hub
+enumeration failures persisted. Exit verified, both archives replayed
+the refusal and all 342 prior files matched. Offline checks passed for
+447 files and 832 clusters. Cleared the used ticket and verified
+Ubuntu default and recovery.
+
+#### Guarded blitter handback before coordinated idle
+
+Scope a distinct Air7,1 v11 EFI diagnostic and installer allowlist,
+host adapter, tests and collector on the existing matched pins. Reuse
+the validated state-aware ring transition under the original checked
+GT/display/audio lease. Only the exact idle enabled entry may receive
+one disable write. Zero geometry gets no write. Leave a disabled
+blitter disabled until reset. Require fresh readers, a new complete
+engine census and the unchanged disabled-engine guard before VCS1
+and coordinated waits. Preserve refusal and containment. No submission,
+ring programming, GPU reset, GGTT write, D3 transition, Home change
+or change to the v10 hardware permissions.
+
+Use `--intel-gt-vcs1-bcs-air71` with workspace 6ADA-85BB. This v11
+image adds a writable BCS control page to the v10 diagnostic. The
+original blitter observations, source census and live ownership
+checks must agree. The ring entry core checks two reader snapshots,
+four blitter samples, the source epoch and a fresh paired census.
+Only the observed empty ring at 0x03eef000 with control 0xf001
+may change to 0xf000. A zeroed ring stays zero. No attempt to
+re-enable a firmware ring is permitted. No reset or new GPU work.
+
+Require matching air71-transition and air71-post records in both logs.
+The enabled case must return ownership with one write and epoch 0 to 1.
+The zeroed case must return with zero writes and epoch 0 unchanged.
+Compare all 92 post-census words with the source, allowing only the
+enable bit to clear, and check the interval precedes the first VCS1
+baseline sample. A clean refusal or uncertain return cannot admit idle.
+Uncertain state retains the existing containment path. After an admitted
+handback require all 32 RTC-backed waits, PCH command restoration,
+VCS1 restoration and the existing paired audio and GPU receipts.
+A zeroed native entry does not validate the physical disable path.
+
+Both modeled startup states passed the paired collector rehearsal.
+The model refused busy, drifting or unreadable entry, SMI at the
+store, missing RTC, failed or uncertain writes, changed post-census
+and reader mismatch. The 498 focused tests passed. Native evidence
+remains pending.
+
+### Air7,1 v11 first native return
+
+Release `acf4bf8e052ac16e`, session `session-000662f317f638c9-00`,
+stopped at `wake-refused`. The collector rejected the incomplete wake
+report on both live and archived evidence. Separate comparison of the
+duplicated boot and exit records verified a zeroed blitter, two readers,
+four samples, zero attempted stores and epoch 0 returned. All 92 words
+matched across the two stable censuses. The second ended at 2115816 us
+before the first VCS1 baseline read at 2148289 us. Enabled-ring shutdown
+still needs native evidence.
+
+VCS1 went 64 to 10 and back to 64. Sample 4 succeeded, but checkpoint
+62 never appeared. The final air_vcs1_ready check before allidle_waits
+is the remaining gate. Its exact failing condition was not logged.
+Record elapsed time since the second RTC edge and individual predicates
+before and after the store without extending the 400 ms limit. No
+coordinated rounds, latency snapshots or PCH stores occurred. No D3
+authorization. RTC and local timer restored, three APs retired, all 15
+mappings retired. Exit snapshot and archive replay matched. USB clean,
+344 prior files intact, Ubuntu default and recovery verified, ticket cleared.
+
+### Active scope — v11 RTC readiness
+
+On the same matched pins, instrument only the BCS diagnostic's three
+readiness calls (before handback, before VCS1, before waits). Preserve
+ordered refusal, the strict 400000 us limit, rollback and all hardware
+permissions. Buffer evidence until reporting. Test each refusal on the
+host and rehearse both EFI paths. No normal startup or policy changes.
+
+The v11 trace emits one `ap-ready:` row per reached gate after the
+timing-sensitive work. Check the ordered prefix blitter, vcs1, wait in
+both snapshots. Each row gives the first failed predicate and observed
+value (masked for PIC, LINT0, IRR and ISR). Route reports the result
+of the existing route check. No hardware predicate after a refusal
+is sampled. When timed=0 the check stopped before reading the clock.
+Otherwise age_us is unsigned time since RTC edge two, strictly below
+400000 for admission. A passing prefix alone cannot prove waits ran.
+The collector preserves this evidence independently of the full wake
+verdict. Require the prior restoration and retirement checks on refusal.
+
+Host coverage includes 17 individual failures, 399999 and 400000 us,
+no extra hardware reads after refusal and both simulated BCS states.
+Native gate timing remains pending.
+
+### Air7,1 v11 RTC readiness return
+
+Release `a2eedb616aa00431`, session `session-000662f352f86e8a-00`.
+Both logs and archive replay show blitter admission at 236315 us
+and VCS1 admission at 384780 us after RTC edge two. The final wait
+check refused on age at 403109 us. The intervening 18329 us exceeded
+the remaining 15220 us by 3109 us. Later predicates were skipped.
+This identifies the cause on this boot only. Preserve the strict
+400000 us limit and investigate reducing work after the RTC edge.
+
+The blitter started disabled, ownership returned without a store and
+all 92 census words matched. Enabled shutdown remains untested on v11.
+No coordinated idle rounds, latency snapshots or PCH stores. VCS1
+returned from 10 to 64, both timers restored, three APs retired and
+15 mappings retired. No reset, GGTT writes or flip. The wake report
+remains incomplete as expected. Exit verified, 346 prior files intact,
+USB allocation clean, service verified Ubuntu default and recovery.
+One-shot cleared.
+
+### Active scope — v11 PCI preparation
+
+Use the existing wait between RTC edges one and two for PCI enumeration
+on the Air7,1 BCS profile. Bound and record the scan, keep every live
+device check after edge two and preserve the 400000 us guard, the
+independent interrupt, all rollback paths and the 32-round schedule.
+Touch only diagnostic startup, its checks and this record on unchanged
+pins. No normal Home, installer or device permission changes.
+
+The BCS image schedules the existing PCI scan once at age 900000 to
+919999 us after RTC edge one. Require timer and RTC routes quiet before
+and after, end below 980000 us, then poll again for the independently
+verified second edge. No synthetic timestamp or change to the original
+990000 to 1010000 us gap check. Fallback cleanup enumerates only if
+the scan never ran. The paired `ap-pci-prep:` duration measures work
+moved out of the critical interval. Compare all three `ap-ready:`
+ages with the prior return and check the 32 wait and rollback receipts.
+Keep the strict 400000 us admission limit pending native timing evidence.
+
+Host tests passed for timing boundaries, lost ownership, IRQ changes,
+duplicate attempts, both simulated BCS paths and handoff cleanup.
+500 focused regressions passed. Native timing and acceptance are pending.
+
+### Air7,1 v11 PCI preparation return
+
+Release `2ba82f989b3dafbe`, session `session-000662f371219c51-00`,
+reached after-wake. PCI inventory ran from 900000 to 923007 us after
+edge one. Readiness ages after edge two were 213377, 361980 and 380322 us.
+Admission was 22787 us earlier than the previous boot, leaving 19678 us
+of margin. Keep the 400000 us limit. All 32 coordinated rounds passed,
+three RTC edges arrived and 65 local interrupts were delivered. Both
+timers restored and all three APs retired. Blitter already disabled,
+zero stores, fresh 92-word census passed. Enabled shutdown still untested
+on v11. VCS1 restored from 10 to 64 and all 15 mappings retired.
+
+During the 16 deeper waits core C7 was 99.50% and 99.65%, GPU RC6
+99.18% and package C2 99.30%. Package C3/C6/C7 stayed zero throughout.
+PCH command 6 to 2 to 6 restored after 83041 us of bus-master inhibition.
+That change alone did not unlock package C3. Retained codec response
+was stable but attribution and power state remain unknown. No D3 test.
+Live and archived evidence matched, exit verified, 348 prior files intact,
+USB clean, Ubuntu default and recovery verified, one-shot cleared.
+
+### Active scope — v12 post-retirement codec power
+
+Separate Air7,1 diagnostic, manifest, service allowlist and collector on
+the same pins. Preserve v11 and its idle checks. After successful
+processor, GPU and audio PCI handback, check the stopped controller
+and capture the exact retained revision reply twice. Only under
+exclusive cooperative post-EFI ownership may this new profile consume
+that completed immediate result, issue bounded CS4208 GETs and end
+with a fresh revision response. No codec SETs, ring or stream changes,
+wake or RIRB acknowledgement, PCI power transition, reset or playback.
+Refuse drift and contain uncertain completion. Measure live requested
+and actual power, keeping D3hot blocked pending wake and restart proof.
+
+### CS4208 live GET trial v12
+
+The dedicated `--intel-gt-vcs1-codec-air71` recipe adds a new command
+slot owner after all 32 waits, AP retirement, timer and PCI command
+rollback, graphics handback and the two passive audio samples. It is
+opt-in on workspace 6ADA-85BB. Normal startup and the v11 recipe
+cannot start the query. Cooperative post-EFI ownership assumes no
+remaining firmware client. A valid retained response alone proves
+neither ownership nor power.
+
+Require controller 00:1b.0 in D0, stopped rings and streams, the exact
+captured CS4208 revision transaction, matching link state, IRQ exclusion,
+no SMI and no audio driver or PCM owner. Map one uncached writable page
+for the separate lease. Acknowledge only the verified immediate response,
+write a fixed GET command and start it. Check the reply and owner before
+advancing. Reject unrecognized topology or power capability. Require
+90 GETs and 270 MMIO stores on success, ending with a newly queried
+revision left valid. Never overwrite a busy slot. A lost reply, timeout
+or uncertain release stops startup. No replay of saved controller state.
+
+Decode F05h per [Intel HDA 1.0a, Power State](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=153).
+Compare requested and actual power separately, including clock-stop
+and settings-reset flags. Require two samples each from AFG 01 and
+widgets 02 through 18 hex. The samples describe query time after idle.
+They cannot reconstruct power during the earlier CPU waits. Do not
+infer D3hot safety from an idle codec. STATESTS and RIRBSTS remain
+latched, ring bases remain programmed and full wake reconciliation and
+restart with verified DMA ownership remain untested. No D3 permission.
+
+502 focused host tests passed. The model exercised late and missing
+replies, changed link state, wrong identity, firmware response drift,
+busy rings, unverified retirement, command count and log pairing.
+Both modeled blitter paths passed and modeled codec receipts parsed
+with the previous native idle envelope. Native codec power is pending.
+
+### CS4208 live GET return
+
+Release `a12af5ccf0b2f6d6`, session `session-000662f3c456e523-00`.
+Both logs and offline replay agree. All 90 GETs completed, the fresh
+revision reply was verified and the mapping retired. AFG 01 returned
+0x400 then 0x000. Requested and actual power stayed D0. Only the
+settings-reset flag changed. The [Intel HDA power state definition](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=157)
+describes the flag as cleared by a GET. Preserve both raw readings.
+Clock-stop permission was absent. Widget 03 reported requested and
+actual D3 twice (0x33). All 22 other power-capable widgets reported
+D0 twice. These post-wait results cannot establish package causation.
+
+Do not enter controller D3hot yet. Inventory the live routes, pin
+controls, unsolicited tags and wake policy before any codec power SET.
+Prove event reconciliation and settings restoration under an owned
+stop and restart, including ring and DMA ownership. No wake event
+or RIRB acknowledgement was issued. No D3 transition was tested.
+
+All 32 rounds passed at 379933 us admission. Deeper waits measured
+99.50% and 99.65% core C7, 99.20% GPU RC6, 99.31% package C2 and
+zero package C3/C6/C7. Blitter started disabled. PCH command, VCS1
+and timers restored, APs retired. Exit verified, 350 prior files
+intact, USB clean, Ubuntu default and recovery verified, ticket cleared.
+
+### Active scope — Air7,1 v13 CS4208 route and restoration test
+
+Use the current pins and a distinct hardware recipe, service profile,
+collector and host tests. After the v12 power and handback checks,
+capture links, selectors, converters, amps, pins, unsolicited controls
+and wake policy. Exercise only a disabled tag on node 11 hex, subject
+to live capability, identity, inactivity and ownership checks. Never
+enable reporting, change output, acknowledge wake or RIRB status,
+replay DMA addresses or change power. Require original readback and
+a second inventory. Remain contained on uncertain writes. D3hot
+stays unauthorized. No Home or other machine changes.
+
+### Air7,1 route inventory and disabled tag test
+
+Use `--intel-gt-vcs1-routes-air71` on 6ADA-85BB. The v13 image
+retains all v12 prerequisites and its 90-command power phase. Each
+route batch reacquires the controller, validates the CS4208 and board,
+has its own 100 ms bound and ends with a fresh revision reply and
+mapping retirement. Three batches cover each snapshot. Two matching
+snapshots precede the optional tag operation and one follows it.
+
+The wake row records PMCSR, GCTL, WAKEEN, STATESTS, INTCTL, INTSTS
+and RIRBSTS plus AFG GPIO capability, data, enable, direction, wake,
+unsolicited, sticky and function unsolicited control. Each node row
+contains widget capabilities, connection count and packed short list,
+selector, pin capabilities, default configuration, pin control and sense,
+unsolicited control, converter stream and format, output and three
+input amplifier pairs (left in low byte). Skip unsupported fields.
+Distinguish event settings and retained status from new jack events.
+Neither ring starts. No event generation, FIFO drain, PME, STATESTS
+or RIRB status acknowledgement is part of the trial.
+
+Only on pin 0x11 with the expected capabilities, fixed connection,
+source 02, no presence indication and disabled zero tag is a temporary
+tag 62 allowed. Both [HDA 708h payloads](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=165)
+keep enable clear. Require immediate F08h reads before each SET and
+after restoration. A no-op, skipped change or any inventory difference
+does not prove restoration. If the command outcome is uncertain, stop
+before device startup. Never guess a recovery write. Compare all ten
+batch handbacks and both USB logs. D3hot, active unsolicited delivery,
+DMA restart and full route restoration remain outside this evidence.
+
+The model exercised successful readback, drift before and after,
+presence, active tag refusal, an ignored SET, unexpected SET reply,
+lost response and failed rollback. The collector rejected conflicting
+logs and incorrect counts. 504 focused tests passed. Native test pending.
+
+### Air7,1 route inventory return — native pin mismatch
+
+Release `3d2e75db08b2fde6`, session `session-000662f3f4618c37-00`.
+All 32 waits and 90 power GETs completed. All 35 widget records and
+the controller and GPIO wake rows matched across three passes and
+both logs. Ten route batches retired with 675 commands, zero SETs.
+Collector and archive replay correctly left restoration unverified.
+
+The v13 fixed-connection guard used the running Linux pin configuration.
+At native handoff 0x11 instead reports 0x400000f0 (disconnected),
+control 0, source 02, sense 0 and unsolicited control 0. The fixed
+speaker output is 0x12 (0x90100110), control 0x40, source 03. Its
+widget caps 0x400501 lack unsolicited support. Ubuntu hwC0D0
+init_pin_configs independently matches both firmware defaults.
+Do not redirect the tag test to the speaker. Model this exact inactive
+0x11 configuration separately before considering a new native test.
+
+All unsolicited controls, GPIO wake and unsolicited masks, WAKEEN,
+PME enable and INTCTL were off. STATESTS and RIRBSTS remained 1.
+No live event delivery, tag restoration or D3hot was established.
+PCH command and VCS1 restored, timers and APs returned, package C3
+remained zero. Exit verified, 352 prior files intact, USB clean,
+Ubuntu default and recovery verified, one-shot cleared. All 504
+focused tests passed including the native zero-SET regression.
+
+### Active scope — v13 inactive pin guard
+
+On the unchanged Air7,1 routes image profile and matched pins, replace
+the Linux fixed-pin assumption with the exact native 0x11 disconnected
+state and the observed DAC 02, headphone 10 and speaker 12 records.
+Recheck them inside the tag batch. Preserve every existing ownership,
+clock, rollback and wake guard. Limit writes to the same disabled-tag
+pair. Version the diagnostic evidence, preserve old archive replay
+and test drift and loss of handback. No D3hot or Home changes.
+
+### Inactive tag trial — routes evidence v2
+
+Keep the v13 hardware permissions and exact 708h payloads. Replace
+the prior fixed-speaker guard with native 0x400000f0 on pin 0x11.
+Require both full inventories to match, then re-read all fields for
+DAC 02, headphone 10, speaker 12 and pin 11 in that order. Require
+the observed muted source, inactive headphone and target controls,
+absent sense and zero tag, and unchanged speaker route. All 29 reads
+must finish within the original tag preparation deadline, with the
+target F08h as the last reply. Do not write the speaker. Verify the
+disabled tag 0 to 62 to 0 and compare a third inventory. Uncertain
+completion still stops startup. No power transition or event enable.
+
+The collector preserves v1 archive replay and checks v2 counts against
+the actual widget capabilities. The prior native 35-node and GPIO
+fixture produced 708 route commands including both simulated SETs,
+2124 stores and a matched final inventory. The model refused the
+former Linux pin layout, active pin, live route changes, slow checks,
+busy commands and failed readback. 504 focused tests passed.
+Native restoration is pending.
+
+### Inactive tag native return — verified
+
+Release `b9b89fce5328b067`, session `session-000662f41b1fc0a5-00`.
+Both USB logs and archived replay confirm 29 live rechecks, two SETs
+and disabled tag 0 to 62 to 0 on disconnected pin 0x11. All ten
+batches retired with 708 route commands and 2124 stores. All three
+35-widget snapshots and wake rows matched each other and the prior
+native baseline. Reporting stayed disabled. STATESTS and RIRBSTS
+remained 1. This verifies restoration of the inactive tag alone.
+Wake reconciliation, audio restart and restoration across controller
+power loss are still unproven. D3hot remains blocked.
+
+All 32 waits passed, with admission at 380327 us and deeper-phase
+package C2 at 99.30%, C3/C6/C7 zero. VCS1, PCH command and timers
+restored, APs retired. Exit verified, 354 prior files intact, USB
+clean, service verified Ubuntu default and recovery, ticket cleared.
+
+### Air7,1 controlled controller pause and restart objective
+
+On device/macbookair7-1/hda-verification at f41b8d511 (reviewed
+origin/main 448791bf4), isolate a D0 PCI stop and restart for the
+already stopped PCH audio engines. Preserve latched events, check
+ownership and DMA state before resuming, carry the verified inactive
+pin tag through the pause and restore it with full route comparisons.
+No link reset, stream start, wake acknowledgement, D3 or Home changes.
+Scope includes the dedicated image, installer, collector and fault tests.
+
+### Air7,1 v14 D0 audio restart rehearsal
+
+The isolated --intel-gt-vcs1-restart-air71 profile runs only after
+processor, timer, graphics and prior PCH handback. With the inactive
+pin reporting disabled and tag 62 confirmed, inhibit mastering, stop
+memory decode for 1 ms and restore decode. Compare two quiet snapshots
+before restoring mastering. Check command 6/2/0/2/6, four ring base
+words, stopped engines, IRQ, wake and retained PIO state. Read tag 62
+again before restoring zero. Require all three route images to agree.
+Leave STATESTS and RIRBSTS latched. Repeated assertions on the same
+sticky bit cannot be distinguished. Drift or an uncertain write during
+the cycle leaves an outstanding tag and forces containment. No firmware
+address replay, CRST, D3 or active stream support.
+
+506 focused tests passed. The host model exercised all four dropped
+config stores, altered flags, DMA base drift, stream activity, timeout
+and tag loss. Both blitter startup replays, PCH and handoff tests passed.
+Native confirmation remains pending.
+
+### Air7,1 v14 native D0 controller restart
+
+Release 4ff176c51f3cf324 at 4e7470ac7, session
+session-000662f44fa2db88-00 on 6ADA-85BB. Boot and exit agree.
+Command 6/2/0/2/6 completed in 2723 us with four writes and five
+quiet checks. Disabled pin 0x11 retained tag 62 across the pause
+and returned to zero. All three 35-widget inventories, GPIO and wake
+rows matched. STATESTS and RIRBSTS stayed 1. The pre-cycle AFG
+settings-reset flag cleared on read (1024 then 0), matching v13.
+All 23 sampled widgets were stable. No event acknowledgement,
+link reset, firmware DMA replay or power transition was attempted.
+Restoration after state loss and wake reconciliation remain unproven.
+D3hot remains blocked.
+
+All 32 waits passed with zero package C3 ticks. Exit verified,
+356 prior files intact, both archive replays matched, USB clean.
+Service verified current and recovery images and Ubuntu default.
+Used one-time request cleared.
+
+### Air7,1 isolated link reset objective
+
+From 6e89b880c on device/macbookair7-1/hda-verification, reviewed
+main 448791bf4. Add a terminal CRST profile after v14 verification.
+Inhibit bus mastering through reboot. Separate the captured SDIN0
+status from post-reset presence, re-identify CS4208, inventory changes
+and restore only verified safe codec settings. No firmware DMA replay,
+stream start, output enable, D3 or Home changes. Include installer,
+fault models and return checks.
+
+### Air7,1 v15 CRST rehearsal
+
+Dedicated --intel-gt-vcs1-crst-air71 image only. Repeat v14, require
+the native power and muted speaker converter baseline and disabled
+event reporting, then inhibit bus mastering until reboot. Verify
+GCTL.CRST low before acknowledging only captured STATESTS bit 0.
+Require clear readback, release reset and verify fresh SDIN0 presence
+with interrupts and wake enables off. Leave that new latch pending.
+Same-bit events coalesced before acknowledgement cannot be counted.
+See Intel HD Audio 1.0a sections 3.3.7 through 3.3.9.
+
+Recheck identity, 24 power rows and two GPIO/35-widget images.
+Only allow SET_CONVERTER_FORMAT 0x4011 on disconnected stream 0
+of muted DAC 03 after a sole format loss and fresh GETs. Any other
+inventory change blocks acceptance. Preserve differences for review.
+Do not restore old ring addresses, enable output or attempt D3.
+Uncertain transactions halt. This is terminal recovery for a reboot,
+not an active audio driver handoff.
+
+508 focused host tests passed, including retained and lost format,
+reset edge, stale status, conflicting presence, DMA activity, changed
+routes, identity, timeout, failed restore and pre-reset refusal.
+Both BCS startup replays, RTC/PCH and handoff checks passed. Native
+reset and post-reset state remain unproven.
+
+### Air7,1 v15 first native return incomplete
+
+Release 50ca18a73bc349a7 at 0dd0452b8. Operator reported a black
+screen and hard reboot. Matched EFI trace shows GRUB loaded the
+helper, entered 10, allocation and install returned zero. No new
+USB session or exit snapshot. Collector and both archive replays
+returned 1. All 358 prior files intact. USB check clean, current and
+recovery verified, Ubuntu default, used request cleared.
+
+The VCS1 RTC path can halt inside air_timer_early before the console
+is made visible or USB starts. No native proof of CRST entry, wake
+acknowledgement, restoration or automatic return. Keep D3 blocked.
+Next isolate the stop with visible checkpoints after verified graphics
+release and before and after reset. Preserve containment on uncertain
+ownership and retain the original EFI evidence.
+
+### Air7,1 v15 visible reset checkpoints objective
+
+On device/macbookair7-1/hda-verification at c79a16b67 (reviewed
+main 448791bf4), expose the existing terminal CRST diagnostic on the
+returned panel after verified graphics, timer and processor retirement.
+Keep reset and wake timing unchanged, show the last reached phase on
+containment, check progress evidence, and retain the black-screen
+attempt separately. No additional controller permissions.
+
+### Air7,1 v15 visible reset rehearsal
+
+The CRST image now attaches a double-size console only after verified
+graphics release, timer handback and AP retirement. Require painted
+cells before entering reset. Bulk logs remain in RAM. Screen updates
+are outside the reset pulse and wake acknowledgement interval.
+
+Audio 80 marks handback, 81 the audit and codec checks, 82 the DMA
+inhibit and reset attempt. On a contained halt, stage 1 covers inhibit
+and reset assertion, 2 the low interval and old SDIN0 acknowledgement,
+3 release readback completed and new presence being checked. Audio 83
+marks fresh presence, 84 power and routes, 85 comparison and optional
+format restore, 86 verification, 87 scan outcome and 89 return to
+device startup. Hold for two seconds before normal console attachment.
+An incomplete result can still return for USB logging. A blank panel
+before 80 gives no evidence of link reset. Photograph a halt or note
+the last line. Keep AC and USB connected and leave the jack empty.
+
+508 focused host tests passed including refused attachment, failed
+paint, no flush under reset, and conflicting or missing checkpoint
+records. Both blitter rehearsals and PCH/RTC/handoff checks passed.
+Native visibility and reset outcome remain pending.
+
+### Air7,1 visible CRST return halted during reset
+
+Release 5f343bb12a153997 at 394d631c7. Local photograph shows
+Audio 80, 81, 82, then air71-crst HALTED stage=2 commands=0 low=0
+settle=0 last=0 and ap-step 85. The display checkpoints worked.
+The BSP verified command 2, stopped engines and GCTL zero on entry
+to reset. No release or post-reset codec command was demonstrated.
+The low field is assigned only after the delay, ownership and control
+checks, SDIN0 acknowledgement, readback and second delay. Zero does
+not measure the pulse or prove that the acknowledgement was issued.
+Separate these checks and capture the existing reads on failure before
+considering any policy change. Keep D3 blocked.
+
+Matched EFI helper trace, no new USB session, no exit snapshot.
+Both replays reproduced the incomplete collection. Photo and receipts
+retained locally. All 358 prior files intact, USB clean, service verified
+current and recovery images and Ubuntu default. Used ticket cleared.
+
+### Air7,1 stage 2 instrumentation objective
+
+From 8e5a3a427 on device/macbookair7-1/hda-verification, reviewed
+main 6c8d5ff62. Identify each reset-low and release check in v15,
+including the two STATESTS reads bracketing the single SDIN0
+acknowledgement. Preserve the order, deadlines, ownership, event
+and DMA guards. Defer rendering until outside the timed sequence.
+Add fault tests and paired receipt checks. No new hardware permissions.
+
+### Air7,1 stage 2 trace key
+
+The v15 terminal profile saves the first failed comparison in RAM.
+On containment photograph both air71-s2 and STATESTS. No additional
+register reads, retries, display writes or log output occur inside
+the reset pulse. An unread sample is distinct from zero. The ack
+flag means the single write was issued. Check after for its effect.
+Release is the last STATESTS read before attempting to raise CRST,
+not the new codec presence event. The latter is checked in stage 3.
+
+| Check | Meaning |
+| --- | --- |
+| 0 | Stage 2 completed. Later stages may still fail. |
+| 201 | Initial 1000 us delay failed |
+| 202 / 203 / 204 | Ownership, SMI count or total deadline before wake checks |
+| 205 / 206 | GCTL or WAKEEN nonzero |
+| 207 | STATESTS before acknowledgement differs from 1 |
+| 208 | STATESTS after acknowledgement nonzero |
+| 209 | Following 100 us delay failed |
+| 210 / 211 | Measured low interval below 1100 us or at least 10000 us |
+| 213 / 214 / 215 | Ownership, SMI count or total deadline before release |
+| 216 / 217 / 218 | GCTL, WAKEEN or STATESTS nonzero before release |
+| 219 / 220 / 221 | Unexpected GCTL, release timeout or polling limit |
+| 222 / 223 / 224 | Ownership, SMI count or total deadline after release |
+
+Observed is the failed value, count or elapsed microseconds, with zero
+for a failed Boolean. Low duration stays zero until the second delay
+finishes. Successful paired logs must agree on the duration and show
+before=1 ack=1 after=0 release=0. Earlier archives use the original
+collector path. The host model injected all 23 failures, checked
+containment and acknowledgement counts, and passed 508 focused tests.
+Native outcome pending. Keep DMA inhibited through reboot and D3 blocked.
+
+### Air7,1 native halt at check 208
+
+Release dc3affe507759433 at 5c8ec72f2. The local photo shows
+Audio 80–82 followed by check=208 observed=1 low_us=0 and
+STATESTS before=1 ack=1 after=1 release=unread. Stage 2 halted
+with zero recovery commands. This matches host fault case 64.
+After verified reset assertion, the initial delay, owner, GCTL and
+WAKEEN checks passed. The single SDIN0 acknowledgement was issued.
+The immediate read still reported 1. The 100 us delay, low duration
+assignment and reset release were never reached. This observation
+cannot distinguish delayed clearing, a retained bit or reassertion.
+Next investigate with bounded read-only samples after that same write,
+retaining containment for the unexpected readback. No retry write,
+reset release on ambiguity or D3 transition.
+
+EFI helper loaded. No new USB session or exit snapshot. Both archive
+replays matched. Photo and receipts retained locally, 358 prior files
+unchanged, USB clean. Service verified current and recovery images and
+Ubuntu default. Used one-time request cleared.
+
+### Air7,1 timed SDIN0 readback objective
+
+On device/macbookair7-1/hda-verification from 41a6512c6, reviewed
+main 6c8d5ff62. Sample only the observed check 208 readback of 1
+while reset remains asserted. Retain the original failure, one
+acknowledgement and all guards. No release based on a later sample.
+Bound and timestamp the reads, report on the halted panel and test
+delayed clear, reassertion, persistence and interrupted observation.
+
+### Air7,1 v15 SDIN0 sampling rehearsal
+
+Only check 208 with the exact immediate readback 1 enters the sampler.
+The first readback remains adjacent to the one 16-bit acknowledgement.
+The sampler targets 100, 250, 500, 1000, 2000 and 4000 us from just
+after that readback. Each row on the halt screen shows the actual
+before/after time bounds in microseconds and decimal STATESTS.
+Photograph the whole screen, including the sample stop reason.
+Complete describes sampling only. Check 208 still halts with DMA
+inhibited and reset asserted, even if all later samples are zero.
+No USB session is expected on containment. A zero followed by a one
+would demonstrate reassertion. All ones cannot exclude transitions
+between reads.
+
+Ownership, timing, control or wake changes stop observation, as do
+other status bits. No new writes, reset release or acknowledgement
+retries. The 10 ms reset-low observation deadline remains in force.
+The host model covered persistent, late clear, reassertion, other
+bits, wake enable and reset drift, SMI, ownership loss, delay failure,
+clock stall and deadline overrun. All 508 focused tests passed.
+Native readings pending.
+
+### Air7,1 native timed SDIN0 return
+
+Release 85a895abfdea8ee5 at 91c4e933e. The local photograph shows
+check 208, before=1 ack=1 after=1 release=unread. Sampling completed.
+All six STATESTS reads returned 1 at 160–161, 310–311, 561–562,
+1060–1061, 2061–2062 and 4062–4063 us after immediate readback.
+No clear was observed. These discrete samples cannot distinguish
+continuous assertion from clearing and reasserting between reads.
+The single acknowledgement was not retried. Stage 2 halted as
+required with DMA inhibited, reset asserted and zero recovery
+commands. Link recovery and D3 remain blocked. Review the PCH
+acknowledgement rules during reset before changing the sequence.
+
+EFI helper loaded. No new USB session was expected on this halt.
+Photo and EFI evidence archived locally. Both replays matched,
+358 previous files unchanged, USB clean, current and recovery images
+verified, Ubuntu default and used request cleared.
+
+### Air7,1 pre-reset acknowledgement objective
+
+On device/macbookair7-1/hda-verification from c9814dd75, reviewed
+main 6c8d5ff62. Isolate a v16 terminal profile for one SDIN0
+acknowledgement with CRST high after confirmed DMA inhibition.
+Require clear readback before assertion, during reset and before
+release. Preserve the wake, timing, ownership and recovery guards,
+timed failure observations and prior evidence. Test and collect
+the new ordering separately. No D3 or active audio changes.
+
+### Air7,1 v16 pre-reset acknowledgement rehearsal
+
+[Intel 9 Series PCH datasheet](https://www.intel.com.tw/content/dam/www/public/us/en/documents/datasheets/9-series-chipset-pch-datasheet.pdf#page=638)
+17.1.2.6 note 3 restricts MMIO writes during reset to GCTL.
+Section 17.1.2.8 defines the SDIN flags as write-one-to-clear.
+The docking example in 5.24.1.2 describes clearing before release,
+but the register restriction and native check 208 argue against an
+in-reset write here. The device table lists 8CA0, while this Air
+has Wildcat Point-LP 9CA0 rev 03. Direct confirmation is pending.
+[Linux v6.12 HDA reset](https://github.com/torvalds/linux/blob/v6.12/sound/hda/hdac_controller.c#L499-L529)
+checks CRST before clearing status and entering link reset.
+
+The isolated --intel-gt-vcs1-preack-air71 image only acknowledges
+captured SDIN0 with GCTL 1, WAKEEN 0, engines idle and command 2.
+Require immediate zero, another zero after 100 us, full quiet DMA
+and controller revalidation, and a final zero at assertion. Check
+again while held and immediately before release. Preserve the fresh
+presence event, leave mastering disabled and require v15 identity,
+power and route checks. No D3, broad mask, retry or in-reset clear.
+A mismatch at check 208 still halts after read-only samples.
+On the new air71-preack line, high is the delayed pre-assertion
+sample and held is the in-reset sample. Both must be zero.
+Photograph all halt lines. Checks 101–106 cover ownership, GCTL,
+WAKEEN, delay/ownership, reassertion and full quiet revalidation.
+107 is the last status check before assertion. 207 in stage 2
+now means an unexpected nonzero status while reset is asserted.
+
+510 focused tests passed. The host model enforces the order and
+single write, including delayed clear, reassertion, engine and DMA
+address drift, SMI and lost presence. Compiled reset path reviewed.
+
+### Air7,1 v16 native pre-reset acknowledgement and recovery
+
+Release cd05575f8faf88c6 at f31b406ad, session
+session-000662f571f8b345-00 on 6ADA-85BB. Both logs verify
+check 0, one acknowledgement, before 1, after 0, high 0, held 0,
+release 0. Reset low 1161 us, settle 2058 us, fresh SDIN0 1.
+Audio 80–87 and 89 recorded. This order worked on 9CA0 rev 03.
+Stage 8 completed with command 2, 484 commands, zero recovery SETs
+and no GPIO or route differences in either inventory. Format replay
+was unnecessary and remains untested on hardware.
+
+Strict collection returned 1 because the first post-reset power
+sample on nodes 02, 06 and 07 was 0x30 (requested D0, actual D3).
+All three reached 0x00 by the second sample. All 24 final power
+readings matched the pre-reset baseline including 03 at 0x33.
+Both archive replays reproduced the strict rejection. Checked
+preack_result, audio_progress and both power inventories separately.
+Keep the rejection and D3 block. Next bound convergence with timed
+GETs before inventory and require stable final confirmation.
+
+Exit snapshot verified, prior 358 files intact, USB clean. Service
+verified current and recovery images and Ubuntu default. Used ticket
+cleared. No trial armed.
+
+### Air7,1 timed codec recovery objective
+
+On device/macbookair7-1/hda-verification from 7184f2e4b, reviewed
+main 6c8d5ff62. Extend v16 with bounded GET-only timing for nodes
+02, 06 and 07 following the same single reset and identity checks.
+Require consecutive D0 observations and both complete inventories.
+Keep prior evidence strict, no D3 or new device writes.
+
+### Air7,1 v16 timed widget rehearsal
+
+Same --intel-gt-vcs1-preack-air71 profile and one reset. Records
+marked widget_timing require identical air71-settle rows in both
+logs. The three triples are nodes 02, 06, 07 in order. Each gives
+GET start and finish in microseconds from the first confirmed
+CRST-high readback, then the raw decimal power response. Identity
+and display checkpoints precede polling. A first sample in D0
+provides an upper bound only. Otherwise retain the last observed
+D3 and first D0 intervals. Do not infer an exact transition time.
+
+Allow only 48 (requested D0, actual D3) followed by 0. Any regression
+or unexpected response fails. Require three consecutive all-zero
+sweeps separated by at least 1 ms, with at most 32 sweeps and a
+100 ms deadline from release. Both later 24-node power inventories
+and route comparisons remain mandatory. A transient disqualifies
+format replay. No power SETs or D3hot. One run establishes repeated
+observations within that reset only.
+
+510 focused tests passed with simulated staggered recovery, timeout,
+power regression, invalid response, late inventory drift, corrupted
+timing and mismatched logs. Native timing pending.
+
+### Air7,1 v16 timed widget native pass
+
+Release 7fe0f925f92c395d at 9c98919c8, session
+session-000662f5a74218e9-00 on 6ADA-85BB. Both logs and archive
+replays agree. GET intervals in microseconds after reset release
+bound the observations, not the exact transition times.
+
+| Node | Last actual D3, requested D0 | First D0 |
+| --- | --- | --- |
+| 02 | 4807–5216 | 7051–7466 |
+| 06 | 7467–7882 | 9716–10133 |
+| 07 | 7883–8299 | 10134–10549 |
+
+Five sweeps. All three reported D0 in the last three, ending at
+10549, 12800 and 15049 us. Both subsequent 24-node power inventories
+and both GPIO and route scans matched baseline. One acknowledgement,
+clear before and during reset, fresh SDIN0 after release. Low 1161 us,
+settle 2059 us, stage 8, command 2, 499 commands, zero recovery SETs.
+This confirms stability within one reset. Repeat unchanged to check
+independent recovery before considering D3hot. No D3hot attempted.
+
+32/32 coordinated waits passed, package C3 zero throughout. Verified
+exit snapshot, 360 previous files intact, USB clean. Service verified
+current and recovery images, Ubuntu default and used ticket cleared.
+
+### Air7,1 unchanged stabilization repeat stopped before reset
+
+Release b49f4d1e2a807fba used identical executable payloads to
+7fe0f925f92c395d with a distinct EFI trace. Operator reported a hard
+reset. The local photo shows Audio 80–82 and stage 1, check 208,
+before=1 ack=1 after=1, high/held/release unread, commands=0.
+The single SDIN0 acknowledgement was issued before reset. Unlike
+the previous successful immediate zero, the first read returned 1.
+All six subsequent samples were zero from 160–161 through 4061–4062 us
+after the immediate readback. This bounds the first observed clear
+without establishing its exact time or cause. The failure remained
+latched. No second acknowledgement or link reset was attempted.
+
+No repeat widget timing exists. The first archive still verifies
+15049 us for three confirmations. Independent replication remains
+pending. Investigate the immediate-to-clear interval under the same
+ownership and event checks before revising admission. No D3hot.
+
+The EFI helper loaded. Both replays confirmed no new USB session
+or exit snapshot. Photo, trace and comparison retained locally.
+362 prior files unchanged, USB clean. Service verified current and
+recovery images, Ubuntu default and used request cleared.
+
+### Air7,1 bounded SDIN0 settling objective
+
+On device/macbookair7-1/hda-verification from 1449a1419, reviewed
+main 6c8d5ff62. Reuse the v16 single pre-reset acknowledgement and
+guarded read-only samples. Test whether an initial 1 clears by the
+first delayed sample and stays clear across all six observations.
+Keep ownership, deadline, DMA, wake and full inventory checks, with
+no retry writes or D3hot. Require paired timing evidence.
+
+### Air7,1 v16 bounded SDIN0 acknowledgement rehearsal
+
+The v16 pre-reset profile still writes only the captured SDIN0 bit
+once with mastering inhibited. Immediate zero follows the original
+path. Only an immediate 1 before reset can enter delayed admission.
+Require the first delayed read to finish by 500 us and all six
+reads to be zero. Targets are 100, 250, 500, 1000, 2000 and 4000 us
+after immediate readback, with a 5000 us final limit. These bounds
+are trial choices based on the previous photo. The samples cannot
+rule out a transition between reads.
+
+Require both guards around every sample and the final ownership
+check. Preserve the 10 ms transaction guard, subsequent 100 us check,
+quiet controller and firmware DMA address comparison, zero at reset
+assertion and during reset, fresh presence after release, and all
+widget timing and inventory checks. A nonzero delayed sample remains
+terminal even if it clears later. No additional acknowledgement or
+power writes. D3hot remains blocked.
+
+Records marked ack_wait require paired immediate or delayed evidence
+including every time bound and value. Earlier records remain strict.
+510 focused tests passed. The model covered a first zero at 160 us,
+late clearance, reassertion, other bits, SMI, lost ownership, timing
+failures and DMA drift. Both modeled success paths replayed. The
+compiled pre-reset path contains a single 16-bit status write.
+Native outcome pending. Photograph any halt including all sample rows.
+
+### Air7,1 bounded profile native pass on immediate clearance
+
+Release 4dd597303e5bdb3f at d7dc69be6, session
+session-000662f5df2ae3b2-00. Both logs show a single acknowledgement,
+immediate zero, samples=0 settled=0, clear through reset and fresh
+SDIN0 after release. The delayed admission branch was not exercised.
+Low 1161 us, settle 2059 us. Stage 8, DMA inhibited, 499 commands,
+zero recovery SETs. Both 24-node power and route inventories matched.
+
+First D0 GET windows after release in microseconds were 7029–7446
+for 02, 9697–10112 for 06 and 10113–10529 for 07. Three all-zero
+sweeps ended at 10529, 12781 and 15029 us. Compared with independent
+release 7fe0f925f92c395d, both took five sweeps and the third
+confirmation ended 20 us earlier this time. The two completed
+resets show consistent recovery on immediate clearance only.
+Retain the intervening stage 1 halt as separate evidence. Repeat
+unchanged for a naturally delayed readback. D3hot remains blocked.
+
+All 32 waits passed with zero package C3 ticks. Verified exit,
+both replays and distinct EFI nonce. All 362 prior files unchanged,
+USB clean, current and recovery verified, Ubuntu default and ticket
+cleared.
+
+### Air7,1 unchanged bounded acknowledgement repeat
+
+Release 449cc3a37067455c at 9f908d5e1, session
+session-000662f6041004ea-00. Identical binaries and options, new
+release ID only. Both logs again recorded immediate clearance after
+one acknowledgement, zero wait samples, high=0 held=0 and fresh
+SDIN0 on release. Stage 8 completed in 499 commands with zero SETs.
+The third consecutive all-D0 confirmation ended at 15028 us after
+release, 1 us earlier than the preceding run. All 32 idle rounds
+passed with zero package C3 ticks. Verified exit and both archive
+replays. All 364 prior files unchanged, USB clean, recovery verified,
+Ubuntu default and one-time request cleared.
+
+Two bounded trials have now taken the immediate path. Native delayed
+clearance remains unverified. Keep D3hot blocked and preserve the
+single acknowledgement and ownership gates.
+
+### Air7,1 delayed acknowledgement confirmed on hardware
+
+Release a20a448a15291ac8 at fef0344ac, session
+session-000662f65f23b156-00. Same diagnostic binaries as
+449cc3a37067455c. Both logs recorded STATESTS=1 immediately after
+the single acknowledgement, then zero in six read-only windows
+at 160–161, 310–311, 561–562, 1060–1062, 2060–2061 and
+4060–4061 us. The exact clearance instant is unknown. Both logs
+reported samples=6 settled=1, high=0 held=0 and fresh SDIN0 on
+release. Keep the ownership gates and the full six-sample check.
+
+CRST low 1161 us, settle 2059 us. Stage 8 completed with DMA
+inhibited, 499 commands and no recovery SETs. Power and routes
+matched. Third consecutive all-D0 confirmation at 15029 us,
+1 us later than the preceding immediate-clearance run. This
+validates the delayed path for link reset in D0 only. Controller
+D3hot remains untested and requires separate qualification.
+
+All 32 waits passed with zero package C3 ticks. Exit verified,
+both archive replays passed. Before launch, 16 old sessions were
+archived to keep the active baseline within the 128-session guard.
+All 37 archived files match their local copies after return.
+All 329 prior workspace files unchanged, USB clean, Ubuntu default
+and recovery verified, one-time request cleared.
+
+### Air7,1 isolated controller D3hot qualification scope
+
+Base 1702be66f with main inspected at 95159fd9b. Separate v17
+diagnostic only, no Home change. Test a single 00:1b.0 PMCSR
+round trip with CRST asserted, DMA and decode inhibited, after the
+existing 32 coordinated waits and AP retirement. Record matched
+BSP-awake package counter windows around the transition. These
+windows cannot establish idle savings. Require verified D0, BAR,
+command, wake, link and codec recovery before declaring success.
+
+#### v17 procedure and evidence
+
+The isolated --intel-gt-vcs1-d3hot-air71 image requires the tested
+v16 ownership, quiet inventory and SDIN0 sequence. Hold link reset,
+verify PM capability C843 and PMCSR 0008, turn Command 2 to 0.
+Require PMCSR 0008/000B/0008 with two halfword stores, PME disabled
+and clear. Wait at least 12 ms after each PM store before examining
+configuration. A changed owner, SMI, BAR drift, unexpected PME or
+uncertain completion stops the transaction. No speculative retries.
+With verified ownership, return to D0 even on a bad middle counter
+sample. Require D0 and decode readback before accessing HDA MMIO.
+Leave bus mastering inhibited until machine reset. Retain the v16
+codec checks and the single constrained muted format repair.
+
+The existing low_us reports the pre-cycle reset hold. The new held
+field includes the three 10 ms active-BSP windows and both quiet
+times before link release. Both logs must match. No coordinated
+wait occurs in D3hot. Do not combine these readings with earlier
+AP samples to claim savings. A halt requires a photo of the phase,
+PMCSR and stage followed by a restart into Ubuntu.
+
+512 focused tests passed including dropped decode and power writes,
+deadline and counter failures, SMI, PME, identity, reset and wake
+drift. Both SDIN0 cases and both blitter entry states replayed.
+PCH, RTC and handoff checks passed. Native validation pending.
+
+#### v17 native D3hot round trip
+
+Release 596c2a540542b1aa at 15ddb55f2, session
+session-000662f68a2c9a22-00 on 6ADA-85BB. Both logs show phase 6,
+two PMCSR stores, readbacks 0008/000B/0008, 12001 us quiet time
+each way, 56071 us total reset hold. SDIN0 cleared immediately and
+returned after release. Command ended at 2 with DMA inhibited.
+Stage 8 completed with 499 commands, zero recovery SETs, matching
+power and route inventories and three all-D0 confirmations by
+15029 us after release, identical to the prior D0 reset trial.
+
+Package C2 and C3 each recorded zero ticks in the 10002/10004/10004 us
+active-BSP windows. All 32 coordinated waits passed with zero package
+C3 before the power cycle. This verifies one isolated round trip with
+the boot processor awake. Measuring the effect on idle requires
+separate coordinated D0/D3hot/D0 waits with independent wake protection
+and guarded restoration. No runtime audio or DMA restart is qualified.
+
+Exit verified and both archives replayed. All 331 prior workspace
+files unchanged, USB clean, Ubuntu default and recovery verified,
+one-time request cleared.
+
+### Air7,1 coordinated D3hot comparison scope
+
+Base 4fe688940, main inspected at 95159fd9b. Separate v18 diagnostic.
+Retain the first 32 waits, graphics rollback and timer handback.
+Keep the three peers in their dedicated command loops for three
+additional C7s requests under a separately proved LAPIC and RTC lease.
+Compare package C2/C3 within the D0, D3hot and restored D0 windows
+of one v17 controller cycle. Require peer retirement and timer and
+codec handback before starting devices. No Home changes.
+
+#### v18 bounded measurement protocol
+
+Use --intel-gt-vcs1-d3idle-air71 only on the Air7,1 trial USB.
+The first 32 waits and both GPU rollback checks remain mandatory.
+Before issuing more commands, verify all three peers acknowledge
+sequence 32 with matching configuration and no early return.
+After the route inventory and before the link reset, reprove the
+private timer with 33 deliveries and check two independent RTC
+edges. Require age below 400 ms and all three peers before a wait.
+
+Commands 33, 34 and 35 request C7s on all four logical processors.
+PMCSR must read 0008, 000B and 0008 respectively on both sides of
+each wait. The link stays in reset with DMA and memory decode off.
+The original two 12 ms transition quiet periods remain. No retry.
+A failed middle wait skips the final wait and still attempts guarded
+D0 recovery when ownership remains verified. Require the final RTC
+edge, timer restoration, codec evidence and terminal retirement of
+all three APs before acceptance.
+
+Use the nested air71-coord-row package counters divided by that
+row's TSC. The outer air71-d3-window counters include coordination
+overhead. This is one sample per state with the audio link held in
+reset. It cannot establish a normal Home power policy.
+
+514 focused tests passed including a simulated second timer lease
+with 12 failure cases, power transaction and mismatched log tests.
+Both blitter states and immediate and delayed SDIN0 replays passed.
+Physical validation pending.
+
+#### v18 native coordinated D0 / D3hot / D0 result
+
+Release bcf59c6c11f225a1 at a52e9bd50, session
+session-000662f7fd18226c-00. Both logs agree. All 32 preceding
+waits passed, followed by three 10038 us C7s waits with all peers,
+local timer wake and no backup wake. Both physical cores recorded
+over 99% core C7 residency in each interval.
+
+| Sequence | Controller | Package C2 ticks / TSC | Package C2 | Package C3 |
+| --- | --- | --- | --- | --- |
+| 33 | D0 | 15944976 / 16058048 | 99.296% | 0 |
+| 34 | D3hot | 15948176 / 16058308 | 99.314% | 0 |
+| 35 | D0 restored | 15947648 / 16058864 | 99.307% | 0 |
+
+Package C6 and C7 also stayed at zero. Changing 00:1b.0 alone
+with the link already held in reset did not enable package C3
+in this comparison. One interval per state cannot resolve a small
+effect or exclude another simultaneous constraint.
+
+Both PM waits took 12000 us, total reset hold 56392 us. D0 and
+decode restored with DMA inhibited. SDIN0 cleared immediately.
+All three widgets confirmed D0 by 15049 us, no recovery SETs,
+power and routes matched. Second timer delivered 36 of 36, RTC
+gaps 999970 and 999982 us, clean handback and all APs retired.
+Verified exit and both archive replays. All 333 prior workspace
+files unchanged, USB clean, Ubuntu default and recovery verified,
+one-time request cleared.
+
+### Air7,1 PCIe and panel constraints scope
+
+Base a52e9bd50 with main inspected at 4eaaa7dbf. Instrument the
+existing v11 BCS observer only. No new power, link, codec, display
+or wake writes. Read PCIe capabilities, negotiated links and bridge
+routing at the four existing scan boundaries. Pair with the active
+plane and frame counter. Inspect inherited power well requests,
+low-power watermarks and panel self refresh after graphics return.
+Keep live LTR and link residency distinct from configuration.
+
+The saved Ubuntu configuration suggests a Thunderbolt L1 constraint.
+For 00:1c.4 to 05:00.0 the advertised exit bound plus one switch
+hop is 17 us, above the 4 us tolerance of 07:00.0. Both Thunderbolt
+links have L1 off. Camera, Wi-Fi and NVMe have L1 on. See the
+[Linux latency calculation](https://github.com/torvalds/linux/blob/master/drivers/pci/pcie/aspm.c#L560-L620).
+Verify against native observations before drawing conclusions.
+
+Collect all 15 PCIe functions and pipe A at 0, 8, 24 and 32 waits.
+Check frame deltas alongside package residency. Two post-handback
+panel snapshots 20 ms apart describe the inherited configuration
+and cannot establish panel activity during a wait. Neither ASPM
+enablement nor a latency bound proves the cause of zero package C3.
+
+### Air7,1 PCIe and panel constraints return
+
+Release 215b8ce8974b449d at 93e8f8f67, session-000662fee440a64c-00.
+All 32 waits passed without backup wake. Package C2 by TSC was
+99.54%, 99.31%, 99.54% across the 8/16/8 blocks (99.42% overall).
+Package C3/C6/C7 stayed zero. RC6 advanced in every wait. PCH command
+6/2/6, VCS1 restored to 64, RTC and timer restored, all APs retired.
+
+All 15 PCIe records matched across four boundaries. Both Thunderbolt
+links had L1 disabled and the upstream bound and leaf tolerance
+matched the predicted 17 and 4 us. Camera, Wi-Fi and NVMe had L1
+enabled. Pipe A advanced 5/10/5 frames. Both samples after graphics
+return showed the first well request asserted, all three low-power
+watermarks zero and PSR control/status zero. Neither live LTR nor
+actual link residency was measured. Check panel capabilities and
+display power prerequisites before changing policy. Keep L1 unchanged.
+
+Exit verified and replayed from both archives. All 335 prior files
+unchanged, USB clean, used ticket cleared, recovery and Ubuntu default
+verified. No further boot armed.
+
+### Air7,1 inherited panel and watermark audit
+
+Use the existing v11 constraints run, with no new mappings, AUX
+transactions in SrvrOS or changes to display or PCIe policy. Decode
+the four requestors in [i915 order](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c)
+as BIOS, driver, KVMR and debug. The previous snapshots had only the
+BIOS request set. Preserve it. Require WM0 A/B/C, sprite LP1..3 and
+WM_MISC to agree around PSR and between the two post-handback reads.
+See [register fields](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/i9xx_wm_regs.h).
+
+The internal EDID describes 1366x768 at 72000 kHz with 1500x800
+totals, matching the inherited geometry. For the unscaled 32-bit
+primary plane, [i915 watermark arithmetic](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/i9xx_wm.c)
+uses 64-byte blocks plus two guard entries. WM0 uses pixel demand
+over the latency interval. Low-power levels use the smaller of
+that estimate and whole lines including one extra line. Require
+valid platform latencies, active plane and FIFO limits, cursor and
+sprite accounting and safe update sequencing before considering
+writes. Zero LP registers do not provide latency values. Check
+the panel's [DPCD PSR support](https://github.com/torvalds/linux/blob/master/include/drm/display/drm_dp.h)
+separately from source enablement. Neither EDID nor PSR control
+alone establishes sink support.
+
+### Air7,1 inherited panel and watermark return
+
+Release fbfc8dd97c8d43db at 8cffbed4d, session-000662ff9bd5de6b-00.
+Internal AUX A DPCD 0x70..71 and 0x170 were zero. The global status
+read returned ENODEV, but connector eDP-1 confirmed no PSR or panel
+replay. Exclude PSR on this sink. Ubuntu reported zero display-well
+users with pipe A active in the always-on domain. This count alone
+does not establish the physical well state.
+
+Both native post-handback samples showed the well on with only the
+BIOS request set. Each pipe had WM0 primary/sprite/cursor 120/120/56.
+All LP and sprite LP registers and WM_MISC were zero. Ubuntu reported
+2/25/45/65/80 us at WM0..4 for all three plane classes. The primary
+estimate above gives 11/115/205/295/344 blocks for the 72 MHz mode.
+These are arithmetic estimates, not approved register settings.
+Check well dependencies, alternate requestors and restoration before
+testing firmware request release. Keep watermark changes separate.
+
+All 32 waits passed, RC6 advanced throughout and package C2 was
+99.42% with no C3/C6/C7. Frame deltas 5/10/4. Thunderbolt unchanged.
+Timers and VCS1 restored, peers retired. Verified exit and both
+archive replays, 337 prior files unchanged, USB clean, used request
+cleared, recovery and Ubuntu default verified.
+
+### Air7,1 display well release prerequisites
+
+Keep the BIOS request asserted for the v11 comparison. No well,
+watermark, Thunderbolt or interrupt register writes in the added
+observer. Collect baseline package residency across 32 waits. After
+handoff, bracket VGA, DDI A-E, display audio pin and B/C ISR, IMR,
+IIR and IER observations with the existing well and watermark reads.
+Require six retired read-only aliases per sample. Preserve changes
+and pending interrupts in the evidence. No interrupt acknowledgement.
+
+[The Broadwell domain map](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_map.c)
+leaves pipe A and eDP outside the switchable well but includes
+display audio and pipes B/C. Display audio was quiet in D0, with
+bus mastering restored on handback. Its earlier lease does not
+cover a power cycle. [Interrupt handling](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_irq.c)
+also requires an account of B/C mask, enable and pending state.
+Stable post-handback readings cannot guarantee exclusive ownership
+during the waits.
+
+Before testing physical gating, verify a reversible request transfer
+while continuously powered. The [i915 transfer](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c)
+asserts the driver request before clearing BIOS. Separately prove
+that firmware request reassertion works before dropping driver cover.
+A future off interval needs exclusive display/audio access, suppression
+of accesses to powered-down blocks, bounded transition checks, and
+verification of interrupt, audio and display state after repower.
+No live transfer, off interval or restoration is qualified by this run.
+
+### Air7,1 display well dependency return
+
+Release e0faa571e0610ab8 at 8adb18fee, session-000662ffba88350b-00.
+Both post-handback snapshots (672 and 21353 us) agreed. Only DDI A
+enabled, VGA disabled, audio output bits zero. B/C ISR, IIR and IER
+zero, both IMRs all ones. Display audio quiet in D0, command 6/2/2/6
+and lease returned. BIOS alone requested the well throughout the
+snapshots. Six aliases retired per sample. Watermarks and all four
+PCIe link comparisons matched fbfc8dd97c8d43db.
+
+All 32 waits passed without backup. Package C2 99.42%, C3/C6/C7
+zero, RC6 advanced in every wait, frame deltas 5/10/5. Guarded idle
+blitter disable completed once. VCS1, timer and RTC restored and
+peers retired. Both archives replayed, exit verified, all 339 prior
+files unchanged, USB clean, ticket cleared, recovery and Ubuntu
+default verified.
+
+No request transfer or physical power cycle occurred. Next isolate
+a continuously powered transfer with overlapping requests and
+verified BIOS handback. Recheck dependencies under exclusive access
+before any transfer. Keep physical gating separate.
+
+### Air7,1 continuously powered request transfer
+
+Use the isolated v19 transfer profile after the v11 well dependency
+baseline e0faa571e0610ab8. The 32 idle waits finish before transfer.
+No physical gating or change to watermark or Thunderbolt policy.
+No transfer from Home, v11 or the PCH D3 profiles.
+
+Require two matching baseline captures, acquire exclusive display
+access and repeat the dependency checks. Use one temporary writable
+UC/NX alias of the control page. Only the request bits at 0x45404
+and 0x45400 may change. Follow the overlapping driver acquisition
+in [i915](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c)
+and test the reverse handback separately on this machine. Require
+four ON indications, no other requestors, and recheck the covering
+request immediately before either clear. Check driver-only ownership
+again after 100 us. Refuse to advance after 10 ms. On uncertain
+restoration retain cover and halt. Photograph step 84 or 85 and
+restart into Ubuntu if the trial stops.
+
+Require matching boot and exit transfer receipts with states
+1,3,2,3,1 (firmware, overlap, driver, overlap, firmware), four
+writes, restored=1, verified=1 and pass=1. Retirement of the writable
+alias and two more read-only checks separated by 20 ms precede
+release of display ownership. These samples cannot exclude an
+arbitrarily short hardware glitch. Check the panel visually as well.
+
+### Air7,1 powered transfer return
+
+Release 7ca10d43aff637e2 at 71a7ee15c, session-00066300a358e030-00.
+Boot and exit agreed on 1,3,2,3,1, four writes, restored=1,
+verified=1 and pass=1. Firmware handback and the two subsequent
+dependency checks passed. No physical gating attempted. Ubuntu
+returned automatically. The operator did not watch the panel,
+so visual continuity remains unconfirmed.
+
+All 32 pre-transfer waits passed without backup. Package C2 99.42%,
+C3/C6/C7 zero, RC6 advanced in each wait. PCIe link comparisons
+and watermarks matched the preceding well baseline. These waits
+cannot measure savings from transfer or physical gating.
+
+The original timer collector expected 80 then 90. Require the exact
+intermediate step 84 only for the transfer profile. Unchanged boot
+and exit digests verified, both archives and the prior v11 session
+replayed. USB clean with 341 prior files unchanged, used request
+cleared, Ubuntu default and recovery verified. Repeat attended to
+check the screen before investigating physical gating.
+
+### Air7,1 attended transfer repeat
+
+Manual repeat of 7ca10d43aff637e2, session-00066300bbe78a7b-00.
+The operator saw console text, a brief black screen, then console
+text and reboot. Visual continuity remains unresolved. Both logs
+showed 1,3,2,3,1 with four writes, restoration and verification.
+Both dependency samples matched. No physical power-down requested.
+The repeat reused the EFI nonce and trace. Identify it by its new
+USB session against the reconstructed first-return baseline. Both
+archives verified, 343 prior files unchanged, USB clean and no
+one-shot selection pending.
+
+The exact image calls air_timer_early (including step 84) before
+console_init and intel_observation_report. Console initialization
+clears the framebuffer. Step 84 in the logs cannot serve as a
+visible timing marker. A clear is a plausible explanation only.
+Before gating, isolate the transfer from console initialization
+with a persistent visual reference, distinct visible checkpoints
+and a matched no-transfer control.
+
+### Air7,1 attended blackout comparison
+
+Use the v19 transfer profile. After timer and graphics retirement
+and two baseline samples, start the scaled console once. The guest
+displays instructions for six seconds. Watch the two rows of # signs.
+Keep AC and the workspace USB connected. Record the last visible
+label if the bar disappears. A phone video can help locate a short
+blank. If stalled for a minute, photograph the screen and restart
+into Ubuntu.
+
+* A shows Before and After around a zero-write control with the
+  same display exclusion, mapping, 100 us hold and dependency checks.
+* B shows Before and After around one guarded 1,3,2,3,1 transfer.
+  All reading pauses are outside the transfer. Refuse B if the
+  marker or control checks fail.
+* C announces the normal console clear three seconds in advance.
+  The bar should disappear here. The new console confirms the clear
+  before USB save and automatic return.
+
+Require seven ordered paint and timing records in both logs, the
+five firmware-only control samples and the original transfer and
+handback evidence. The marker is never deliberately cleared between
+A and B. Console paint counts cannot establish physical continuity.
+Report early blanking, A, B, C or uncertain separately. No physical
+gating, watermark or Thunderbolt changes.
+
+### Air7,1 marked comparison return
+
+Release c51ca2f388889670 at f03bfd903, session-00066300df7d50aa-00.
+Both logs recorded all seven timed checkpoints. A held BIOS only,
+zero writes. B recorded 1,3,2,3,1 with four writes, restoration and
+dependency verification. Gaps between the end of Before and the
+start of After were 22.488 ms for A and 22.546 ms for B. The
+interval between the end of the warning and the post-clear marker
+was 9.395 ms. These are software timings, not blackout durations.
+
+All 32 prior waits passed. Package C2 99.42%, C3/C6/C7 zero and
+RC6 advanced in every round. Watermarks and PCIe link configurations
+matched the prior run. No physical gating attempted. Exit and both
+archive replays verified, all 345 prior files unchanged, USB clean,
+used request cleared, Ubuntu default and recovery verified.
+
+The operator confirmed that the marker stayed visible throughout A
+and B and disappeared only at the planned console clear in C.
+This confirms visual continuity during the powered transfer on this
+run. The earlier brief blackout is consistent with console startup.
+Physical power-down and recovery remain untested.
+
+### Air7,1 physical well qualification, display audio
+
+Keep the v19 well powered. The last four display audio snapshots
+showed PCI command 6, 2, 2, 6 and GCTL 1. The final state allows
+bus mastering and leaves the link out of reset. The onboard audio
+recovery test at 00:1b.0 does not establish recovery for 00:03.0.
+The [Broadwell domain map](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_map.c)
+places display audio in this well. Review the [HDA shutdown sequence](https://github.com/torvalds/linux/blob/master/sound/hda/controllers/intel.c)
+before testing link reset or removing the last request.
+
+Measure package C2/C3 and deeper counters in the existing 32
+coordinated waits. These provide a powered baseline only. Once the
+processors and graphics lease have retired, repeat the marked A/B/C
+test above. Under display exclusion, bracket A and B with separate
+read-only UC mappings of the original display audio endpoint.
+Require two complete idle samples per mapping and verify retirement.
+Read WAKEEN, STATESTS, GSTS, INTSTS, SSYNC, CORBSTS, RIRBSTS, ICIS
+and all three stream status bytes without acknowledging anything.
+Require matched values across all four records in both logs.
+Refuse on drift and retain exclusion on uncertain cleanup. Record
+pending events for review even when stable. No new controller,
+well, watermark or Thunderbolt writes.
+
+Before physical gating, establish how to preserve pending events,
+quiesce this link and restore it with the well still powered.
+Separately verify recovery of affected display state. A quiet
+status snapshot alone cannot qualify power removal. Keep watching
+the marker through C and report any flicker or blanking.
+
+### Air7,1 powered display audio qualification return
+
+Release 4fc1467c9174892a at 0249497be. Sessions
+session-000663012b7c6c0d-00 and session-0006630136dee5ba-00.
+Ubuntu started between runs. The operator selected the repeat
+manually and confirmed marker visibility until C. The two sessions
+share the last available EFI trace. Each boot and exit log pair
+independently verified the control, transfer, restoration and all
+seven checkpoints. Both archived replays matched. All 349 previous
+files were intact, USB check clean, used ticket cleared, Ubuntu
+default and recovery verified.
+
+Both runs completed 32 waits, package C2 99.4237% and 99.4238%,
+package C3 zero. The well remained powered. Across 16 display audio
+passes, command 6, PM 0, GCTL 1, STATESTS 1 and ICIS 2 held steady.
+WAKEEN, GSTS, INTSTS, SSYNC, CORBSTS, RIRBSTS and all three stream
+status bytes were zero. No events acknowledged. Next identify the
+retained immediate command and response without clearing status,
+then qualify event handling and link recovery with power held.
+Physical shutdown, restoration after power loss and its effect on
+package residency remain untested.
+
+### Air7,1 retained display audio transaction and link recovery baseline
+
+Use the powered v19 comparison on this unit only. The Ubuntu codec
+listing identifies the HDMI endpoint at address 0 as 0x80862808,
+revision 0x100000. These are independent comparison values. The
+analog codec at 00:1b.0 has different IDs and a separate reset path.
+
+At each of the four display audio snapshots, inspect IC and IR
+twice per census pass after checking the three streams, disabled
+rings, position DMA, interrupts, WAKEEN 0, STATESTS 1 and ICIS 2.
+Revalidate the read-only mapping, idle status and immediate status
+around the pair. Record ring size selections and interrupt count
+for the restoration comparison. Require all 16 pairs to match in
+both logs. Preserve unknown transactions verbatim. A matching root
+GET_PARAMETER does not establish the identity of the caller.
+
+Keep the well on. Use the existing in-guest A/B/C checklist and
+32 coordinated waits. No display HDA acknowledgement, command,
+reset, PCI write or power change in this new reader. Do not infer
+link recovery from the powered request handback.
+
+For a subsequent reset, first establish an exclusive display audio
+lease with bus mastering inhibited and a reproducible response.
+Verify codec settings and SDIN0 event handling under that lease.
+Preserve pending events if ownership or provenance is uncertain.
+Require an isolated reset profile, the same powered display checks,
+bounded reset and discovery waits, restoration of codec settings,
+reply, ring context and interrupt state, and a fresh idle census
+before returning PCI command ownership. Retain exclusion on
+uncertain recovery. Physical well removal remains out of scope.
+
+### Air7,1 retained display audio transaction return
+
+Release 5a101871697b1f59 at e5afd21ed, session-000663015b871cf6-00.
+All 16 IC/IR pairs matched across control and transfer. Both logs
+recorded 0x00878100 and response 0, ICIS 2, STATESTS 1, WAKEEN 0,
+CORBSIZE and RIRBSIZE 0x42, RINTCNT 0. The Ubuntu Broadwell HDMI
+codec lists node 8 as vendor defined. The [Intel HDMI codec driver](https://github.com/torvalds/linux/blob/077ab8985ee278c3d8618182d335b0f0cd919e16/sound/hda/codecs/hdmi/intelhdmi.c#L27-L64)
+identifies verb 0x781 as a vendor SET with corresponding GET 0xf81.
+The captured payload was zero. Bits 0 and 1 control additional
+pins/converters and DP 1.2 features. Neither the latched payload
+nor the zero response proves their current state or the caller.
+
+Do not replay the SET to reconstruct a command latch. Before link
+reset, qualify exclusive display audio ownership, pending event
+preservation and handling of the retained valid reply. Then read
+the live vendor parameter via codec 0, node 8, GET 0xf81 with
+payload 0. Preserve unknown bits. No verbs issued, status cleared,
+link reset or well power loss in this observation.
+
+All 32 waits completed. Package C2 99.4232%, C3 zero. The firmware
+request was restored with four stores. Both archive replays and
+the exit snapshot verified. All 353 earlier files unchanged, USB
+check clean, ticket cleared, Ubuntu default and recovery verified.
+
+### Air7,1 exclusive display audio vendor GET
+
+Isolated v20 Air7,1 EFI profile. Build the matched vendor image
+with the same pins as the v19 return. Use the A/B/C guest checklist
+with AC and the workspace USB attached. After B restores firmware
+ownership and displays the HDMI notice, keep watching the marker
+until C. Photograph a stall and restart into Ubuntu after a minute.
+
+After all APs, timers and GT leases retire, require the powered
+transfer, then take a fresh display exclusion token. Bind the same
+00:03.0 endpoint, PCI command 6, D0, original BAR and subsystem,
+unchanged SMI count, disabled rings, streams and interrupts.
+Require the inherited 0x00878100/0 pair, sizes 66/66, threshold
+zero, WAKEEN 0, STATESTS 1 and ICIS 2. Inhibit bus mastering with
+a PCI command halfword write and repeat the census at command 2.
+Under a single checked writable UC mapping, acknowledge only IRV,
+issue codec 0 node 8 GET 0xf81 with payload zero once and wait
+under 5 ms with a poll cap. Keep the new valid reply in place.
+Never issue the prior SET, acknowledge STATESTS, reset the link
+or remove the well request. Keep watermarks and Thunderbolt unchanged.
+
+Retire the writer and verify the new pair, full idle state and
+panel dependencies before restoring command 6. Recheck after
+restoration. Halt with exclusion retained on uncertainty after
+the first PCI write. Require both logs to agree on the original
+16 pairs, the new raw value, PCI 6/2/6, five retired HDA mappings
+and firmware handback. Decode bits 0 and 1 independently and keep
+all other bits. The live vendor value and link recovery remain
+unverified until their respective native trials.
+
+### Air7,1 exclusive display audio vendor GET return
+
+Release 515784dc54affe10 at b4256060c. Sessions
+session-0006630197ab4ae0-00 and session-00066302e3d853bf-00,
+with Ubuntu between them. Separate boot and exit pairs verified
+against their own snapshots. Only the latest EFI trace remained
+available for both replays.
+
+In both runs, all 16 inherited pairs matched 0x00878100/0.
+With bus mastering inhibited, GET 0x008f8100 returned 0 in 21 us.
+The additional pin/converter and DP 1.2 feature bits were clear,
+as were all other bits. Each run consumed one immediate reply,
+left the GET response valid, preserved STATESTS 1 and WAKEEN 0,
+retired five mappings and verified PCI command 6/2/6. No SET,
+link reset or physical power removal. Both powered transfers
+restored the firmware request. All seven software checkpoints
+completed in each session.
+
+Both runs completed 32 waits. Package C2 was 99.4217% and
+99.4235%, package C3 zero. All 355 earlier files were intact.
+Both external archive replays matched. USB check clean, used
+request cleared, Ubuntu default and recovery verified.
+
+Before a powered link reset, capture codec identity, active
+widget and pin settings, power states and unsolicited event
+configuration under the same exclusion. Establish how to handle
+the pending SDIN0 event. Use the observed vendor value for the
+post-reset comparison. Do not replay the inherited SET.
+
+### Air7,1 powered HDMI codec state capture
+
+Use the separate v21 widget profile on this unit. Keep the same
+matched sources and v20 powered transfer, display exclusion and
+PCI command 6/2/6 checks. Keep AC and workspace USB attached.
+Watch the A/B/C marker, including the HDMI power, pins and events
+notice after B. The planned clear is at C. Photograph a stall
+after a minute and restart into Ubuntu.
+
+Require the inherited transaction and opening vendor GET zero.
+Read codec 0 identity and function group topology before walking
+the advertised Broadwell output and pin nodes. The Ubuntu driver
+exposes converters 2–4 and pins 5–7. Firmware may expose fewer.
+Skip absent and vendor-defined slots. Do not enable hidden pins.
+Record two passes of supported, requested and actual power states,
+converter stream, format and digital control, pin capabilities,
+defaults, controls, sense, output amp and connection selection
+where supported, and unsolicited event enables and tags. Keep
+raw responses, including any differences. The first connection
+list word is a bounded sample. Do not trigger pin sensing.
+
+Allow only the specified GETs. Consume only the verified previous
+immediate response before each command. Preserve SDIN0 STATESTS
+and leave a final valid vendor GET. Require completion within
+5 ms per command and start no more widget reads at 75 ms, reserving
+time for handback inside the 100 ms lease. At most 144 command
+records. Stop on a disputed transfer without retries. Never
+issue a SET, reset the link or switch off the well.
+
+Require matching ordered transcripts in both logs, the closing
+vendor response zero, balanced GET and acknowledgement counts,
+verified PCI restoration and five retired display audio mappings.
+Compare passes and review any drift or missing capabilities before
+planning a separate link reset. Native evidence is pending.
+
+### Air7,1 HDMI widget capture refusal
+
+Release a9394f79cb3c243d at aa8b554c3, session-00066303198cce37-00.
+The two logs agree. GET 0xf81 returned zero before and after
+the survey. Codec ID 0x80862808, revision 0x100000, root range
+0x10001 and AFG type 1 matched. AFG node 1 GET_PARAMETER 4
+returned 0x00020002, advertising only nodes 2 and 3. The v21
+minimum of four nodes stopped the first pass here. No widget
+power states, pin settings or event configuration were obtained.
+Do not infer the type of node 3 from Ubuntu's expanded layout.
+
+Seven GETs and seven immediate acknowledgements, maximum 10 us.
+PCI command 6/2/6, five mappings retired, valid closing reply,
+STATESTS 1 and WAKEEN 0 preserved. Firmware request restored.
+No SET, link reset or power removal. The refusal after marker 4
+skipped the planned C sequence. All 32 raw idle rows passed,
+package C2 99.4216%, C3 zero. The combined collector requires
+step 90 PASS, so its CPU/GPU error reflects the later refusal.
+Retain the incomplete result. Both archives replayed it. Exit
+verified, 359 prior files intact, USB clean, ticket
+cleared, Ubuntu default and recovery verified.
+
+Next qualify the exact two-node range with capability reads
+for nodes 2 and 3 before dispatching type-specific queries.
+Keep the vendor value zero and leave hidden outputs disabled.
+
+### Air7,1 two-node HDMI capture
+
+The adapted v21 diagnostic requires the measured AFG range
+0x00020002. At the start of each pass read both widget capability
+words at nodes 2 and 3. Require one digital converter and one
+digital pin in either order before issuing type-specific GETs.
+Require identical capability words on the second pass. Preserve
+both readings of dynamic settings for comparison. Skip unsupported
+power, event, sense, amplifier and connection controls. No widget
+queries to nodes 4–7. Node 8 remains limited to the vendor GET
+bracketing the survey. Never enable additional outputs.
+
+Use the same powered v21 exclusion, timeout and handback checks.
+Keep AC and workspace USB attached and watch the marker through
+the HDMI notice after B. Expect the planned clear at C and an
+automatic return. Photograph a stall after a minute and restart
+into Ubuntu. Verify both transcripts, including the discovered
+roles, pin configuration and unsolicited events, power state,
+zero vendor parameter and PCI restoration. An incomplete pass
+does not qualify link reset.
+
+Simulated checks covered both orders, missing optional controls,
+invalid spans and roles, capability drift and changing power
+readings. Native roles and settings remain to be measured.
+
+### Air7,1 two-node HDMI capture return
+
+Release 9b70ddb8eee5c51b at f7668770c, session-000663033b5c7dad-00.
+One matching session, verified exit. Both passes matched, 56 GETs
+and 56 immediate acknowledgements, maximum 11 us. Opening and
+closing vendor parameters zero. Codec 0x80862808 revision 0x100000,
+subsystem 0x80860101, AFG type 1, node range 0x00020002.
+
+| Node | Role | Supported power | Power | Captured settings |
+| --- | --- | --- | --- | --- |
+| 1 | Function group | 0xc0000009 | 0x233 | Requested and actual D3, clock stop OK |
+| 2 | Converter 0x6611 | 0x80000009 | 0x33 | Stream/channel 0, format 0x31, digital 0x800001 |
+| 3 | Pin 0x40778d | 0x80000009 | 0x33 | Control 0x40, sense 0, unsolicited enable and tag zero |
+
+Pin capabilities 0x09000094, default 0x18560010. Connection 0
+selects the sole converter at node 2. Output amp left 0x00 and
+right 0x80, reproducible in both passes. Preserve the asymmetry
+and output enable when checking restoration. See the [HDA register definitions](https://github.com/torvalds/linux/blob/master/include/sound/hda_verbs.h).
+The codec reported D3 while the PCI controller remained in D0.
+STATESTS 1 persisted with WAKEEN 0. No wake acknowledgement,
+SET, reset or well shutdown. PCI command 6/2/6, five display
+audio mappings retired, firmware request restored. All seven
+software checkpoints completed.
+
+All 32 waits passed. Package C2 99.4212%, C3 zero. Both archive
+replays verified. All 314 prior workspace files and both copies
+of the 47 rotated files matched. USB clean, used request cleared,
+Ubuntu default and recovery verified. Before resetting the link,
+qualify SDIN0 event handling and ensure the captured settings can
+be verified or restored while the display well remains powered.
+
+### Powered HDMI wake and restoration qualification (v22)
+
+Use the marked transfer with the display well continuously powered.
+After firmware handback, require the same exclusive PCI 6/2/6 lease
+and the exact 27 command/reply pairs from 9b70ddb8eee5c51b. Recheck
+pin 3 reporting disabled and tag zero. Change only that disabled tag
+to 62, read it back, restore zero and verify it. Repeat the full
+snapshot including the unequal amp settings. Require a final zero
+vendor response. An ignored tag write does not qualify. Stop on
+uncertain ownership, transaction or restoration.
+
+Only then acknowledge the inherited SDIN0 bit once, with the link
+running and WAKEEN zero. This consumes an indication, which cannot
+be restored like a setting. Sample immediately and poll read-only
+at 25 us delays for at least 4 ms and under 10 ms. Reject any
+observed return or persistent assertion without another write.
+Verify both handback snapshots, all five mapping retirements and
+both USB logs (59 GETs, two SETs and 61 immediate status clears).
+The lease remains bounded at 100 ms, each command under 5 ms.
+
+Watch the marker through A and B until the planned C clear. Capture
+any halt. This checks one reversible codec setting and preservation
+of the rest. It does not qualify recovery from reset, physical well
+shutdown or package C3 entry. No hidden output, power, watermark
+or Thunderbolt changes.
+
+### v22 native return — powered HDMI qualification passed
+
+Release `ecffe26975e87023`, source `6ebcbfac2`, single session
+`session-00066303680cb71e-00`. Operator confirmed continuous marker
+visibility until the planned C clear and automatic Ubuntu return.
+Both logs and both archived replays agree. Firmware request restored,
+PCI command 6/2/6, all five mappings retired. The disabled pin 3 tag
+read back 0/62/0, both full snapshots matched the v21 baseline and
+the final vendor GET returned zero. 59 GETs, two SETs, 61 immediate
+status acknowledgements, longest command 17 us. The single SDIN0
+acknowledgement cleared immediately with no reassertion observed in
+4066 us. No wake enable or link reset.
+
+All 32 timer wakes passed without backup. Package C2 99.4221%, C3
+zero with the well powered. All 316 prior files unchanged, USB clean,
+used request cleared, Ubuntu default and recovery verified. Next
+qualify actual display audio link reset with the well held on.
+Reconcile any new event separately and verify codec and controller
+recovery against the captured configuration before considering
+physical well shutdown.
+
+### v23 powered display audio link reset trial
+
+Scope this profile to the Air7,1 diagnostic on 6ADA-85BB. Keep the
+firmware request asserted after the B transfer and keep display audio
+in PCI D0. Repeat the v22 exclusive lease, disabled-tag round trip,
+two exact codec snapshots and one SDIN0 acknowledgement. Require the
+full clear observation, retire the audio mapping, repeat the well
+dependency checks and remap with bus mastering still off. The 100 ms
+lease includes these checks and recovery.
+
+Write only GCTL.CRST once per edge. Check each transition within
+5 ms, hold low for at least 1100 us and allow at least 2000 us after
+release, each interval below 10 ms. See the
+[Linux HDA reset sequence](https://github.com/torvalds/linux/blob/master/sound/hda/core/controller.c)
+for the ordering. Require WAKEEN zero, no pending status while held,
+only SDIN0 after release and an empty immediate reply slot. Leave
+the new presence indication pending. Start with a vendor GET without
+acknowledging an empty reply. Require two more exact codec snapshots
+separated by a 1 ms delay and a final zero vendor reply. No codec
+writes after reset. Do not guess at changed output, amp, stream,
+power or hidden pin settings. Stop on drift or disputed ownership.
+
+Require 115 GETs, two pre-reset SETs, 116 immediate status clears,
+six retired audio mappings and agreement before and after restoring
+PCI command 6. Both logs must agree. Watch A and B through the
+planned C clear. Photograph HDMI HALTED lines and restart into Ubuntu
+if halted. The idle measurements precede the reset. Physical well
+shutdown, watermarks and Thunderbolt changes remain out of scope.
+
+### v23 native return — stopped at B, reset unverified
+
+Release `55f313728c406f8b`, source `1451f9927`. GRUB loaded the
+matching EFI helper and the host boot changed. The operator's photo
+shows the marker and B After with firmware restored and verified.
+The display stayed there. No C, visible fault code or new USB session.
+Both archived replays confirm no session. The photo and EFI records
+are retained in the local release archive.
+
+Marker 4 announces the test before the HDMI lease or reset. It mutes
+the framebuffer again before returning. The fault path prints while
+the display exclusion can still be held, so a guarded halt can leave
+the same screen as a stall. Neither CRST edge, codec recovery nor DMA
+handback is proved. Preserve the exclusion and capture the last phase
+independently of normal console output before retrying. No well-off
+trial until powered recovery is verified.
+
+All 318 prior files unchanged. USB inspection clean, used selection
+cleared, Ubuntu default and recovery verified. No next boot armed.
+
+### v23 repeat with visible HDMI checkpoints
+
+Repeat the powered reset with unchanged deadlines, event handling,
+ownership and recovery gates. Only the exclusive HDMI owner can
+paint the checkpoint strip at row 640 of the inherited 1366x768
+image. Revalidate the token, PCI and panel guards, backing and the
+writable supervisor alias. No new mapping, console unmute, display
+unlock, reset-pulse paint or fault-handler paint. Require all 13
+ordered updates in both saved logs for this repeat.
+
+A visible H code identifies the last painted checkpoint. It does
+not prove the next operation finished. The two words are hexadecimal.
+
+| Code | Observation |
+| --- | --- |
+| H01–H02 | Before disabling bus mastering, then before the original codec checks |
+| H03–H04 | Restored tag before acknowledgement, then immediate and final SDIN0 before the well recheck |
+| H05 | About to issue reset. Both edges and the initial settle wait share this code |
+| H06 | Link returned high. STATESTS and ICIS packed high/low, then RIRB and CORB size/status words |
+| H07–H08 | Retained command and response, then the first vendor GET and response |
+| H09–H10 | First and second snapshot. First differing transcript index and observed reply, or final pair if matched |
+| H11 | Closing vendor GET and response |
+| H12–H13 | Before PCI restoration, then final verified command and event state |
+
+Keep AC and USB connected. Watch the original bar through B and
+expect the planned C clear. If stuck for a minute, photograph the
+full screen including the H line and restart into Ubuntu. Losing
+ownership or mapping proof freezes the last safe output. A missing
+checkpoint or USB session remains incomplete evidence.
+
+### v23 checkpoint return — H04 before reset
+
+Release `a8aaa5931c828714`, source `a63d6f8da`. Matching EFI helper
+loaded, host boot changed. Photo archived as `return-evidence/H04.jpg`.
+The bar remained visible in the photo after firmware handback. The
+owner strip reads `H04 Well check 00000000 00000000`. These are the
+immediate and final SDIN0 reads. Both were clear. H04 requires the
+verified pre-reset snapshots, tag restoration and single acknowledgement
+with no observed reassertion.
+
+H05 must paint successfully before the first reset write. No H05
+was visible and neither reset edge nor recovery is verified. H04
+does not identify the well itself as the cause. Instrument the
+quiet check, HDA unmap and absence proof, individual well dependency
+comparisons, ownership, remap, second quiet check, elapsed lease
+time at the 45000 us gate and H05 admission. Keep both deadlines,
+display exclusion and the powered well unchanged.
+
+No USB session. Both archive replays agree. All 318 prior files
+were unchanged. USB inspection passed, used selection cleared,
+Ubuntu default and recovery verified. No next boot armed.
+
+### Powered HDMI repeat with H04 timing
+
+Keep the v23 reset profile, the verified firmware well request,
+the same six panel reads and the 45 ms preparation and 100 ms
+lease limits. The display owner paints a suffix on H04 before
+each operation. Each line shows decimal microseconds since the
+start of the HDMI lease. The plus field shows time spent in prior
+H04 markers, including their guards. A comparison mismatch replaces
+it with the hexadecimal page offset and observed register value.
+
+| Code | Check |
+| --- | --- |
+| H04A, B, C | Quiet controller, unmap HDA, verify the mapping is absent |
+| H04D, E | First power page read and comparison |
+| H04F, G | eDP read and comparison |
+| H04H, I | VGA read and comparison |
+| H04J, K | Display audio read and comparison |
+| H04L, M | Interrupt read and comparison |
+| H04N, O | Second power page read and comparison |
+| H04P, Q | Clean page retirement and controller ownership |
+| H04R, S | Remap HDA and verify quiet controller |
+| H04T, U | Deadline sample, final quiet and elapsed checks before H05 |
+
+The last painted code bounds the stop. The display itself requires
+ownership, valid mappings and time remaining. A failed prerequisite
+can leave the preceding code visible. H04U precedes the final clock
+read. All marker overhead counts toward admission. Do not subtract
+it or raise the limit. Require 21 ordered times, paint duration and
+a final gate time below 45000 us in both logs for a pass. No new
+display mapping or writes during the reset pulse. Keep the original
+A/B bar in view until C. Photograph the full H line if stuck for
+one minute, then restart into Ubuntu.
+
+### H04 timing return — no USB session
+
+Release `1a1ed96629c6d067`, source `0d2e49c14`. GRUB loaded the
+matching EFI helper and the Ubuntu boot ID changed. The live scan
+and both archive replays found no new session. All 318 prior files
+matched. USB inspection passed. Used selection cleared and Ubuntu
+default and recovery verified. No next boot armed.
+
+The operator photo archived as `return-evidence/H04T.jpg` shows
+`H04T Deadline 57352us +03813us`. The six dependency comparisons,
+remap and post-remap quiet check completed. The 57352 us sample
+exceeds the 45000 us admission limit by 12352 us. The first CRST
+write was unreachable. The prior H04A–S markers accounted for
+3813 us within that elapsed time. Even excluding that measured cost
+leaves 53539 us. This arithmetic does not predict an uninstrumented
+run or establish the cost of any individual check.
+
+Profile the earlier codec, guard and mapping work before changing
+the reset budget. Retain the recovery time reserved by the 75 ms
+widget cutoff and 100 ms lease. Powered link recovery remains untested.
+
+### Powered HDMI preparation and recovery budget
+
+Repeat v23 with the same 100 ms lease, 45 ms admission limit,
+75 ms widget cutoff and 5 ms command limit. Two adjacent GET reply
+observations now share one read-only ownership bracket. Both full
+controller scans and both command, status and reply samples remain.
+Check IRQ exclusion, SMI generation, both tokens and the UC mapping
+again between samples. Recheck ownership before any store. Never
+carry a check across a poll, write or marker. The inherited SET and
+tag writes keep their original checks. No new hardware operations.
+
+Host comparison with 0d2e49c14 counted 1431 versus 1195 mock HDA
+guard calls through reset entry, 61 codec commands and 61 immediate
+acknowledgements in each. This includes mock HDA census work. Native
+elapsed time remains to be measured. The new guard counter covers
+vendor ownership checks only. Its duration overlaps the phase totals.
+
+Keep AC and USB connected. Watch the bar through A and B. If stuck
+for a minute, photograph the whole H line and restart into Ubuntu.
+The strip shows five durations in microseconds, P for setup, A for
+the first 28 reads, T for the disabled tag round trip, B for the
+second 28 reads and W for the wake check including its marker.
+The USB profile records cumulative boundaries from lease acquisition.
+All 21 H04 checkpoints remain. At H04U, R shows the recovery estimate.
+
+Charge twice the slower measured batch plus an 8 ms allowance for
+the pulse, settle, inter-pass delay and checkpoints. This estimate
+can only refuse admission. Check again immediately before the first
+edge. Require projected and observed recovery below 75 ms to reserve
+25 ms for handback. A projection refusal before H05 takes the verified
+no-reset handback with DMA still inhibited until the readbacks match.
+Never accept that as a successful reset. Disputed state still halts.
+Require both logs to agree on timing, all four codec snapshots and
+the original event, mapping, power and ownership checks.
+
+### Powered HDMI profile return — H04T at 45498 us
+
+Release `17bc08b98c71aa95`, source `374ec16f7`. GRUB loaded the
+matching EFI helper. Ubuntu boot ID changed. The live collector and
+both archive replays found no new USB session. The operator photo
+archived as `return-evidence/H04T.jpg` shows the bar and firmware
+handback, followed by this timing line.
+
+`H04T Deadline 45498us +03835us P03309 A14692 T03271 B14583 W04624`
+
+H04T arrived 11854 us earlier than on 1a1ed96629c6d067 (20.7%).
+The 45000 us check still blocked the first reset write by 498 us.
+The two 28-read batches consumed 29275 us in total (64.3% of H04T).
+Setup, tag and wake phases took 3309, 3271 and 4624 us respectively.
+The remaining 5019 us includes 3835 us of prior H04 markers.
+
+The recovery check was never reached. Applying the estimate to
+the photo gives 37384 us of reserve and a projected finish no
+earlier than 82882 us. Even subtracting prior H04 painting alone
+would give 79047 us, beyond the 75000 us cutoff. These estimates
+are not measured recovery. Target the repeated codec read batches
+next, preserving both snapshots and the 25 ms handback reserve.
+All 318 prior files matched, USB inspection passed, used selection
+cleared, Ubuntu default and recovery verified. No boot armed.
+
+### Powered HDMI repeated reads — v23
+
+On Air7,1 only, group the two pairs of observations of the same
+completed GET between consecutive queries in a widget snapshot.
+The full ownership audit opens before the first controller scan
+and closes before acknowledgement. Keep four controller scans and
+four live reply reads. Across the topology decision, check the
+PCI command and both BAR halves directly, along with the root,
+mapping, tokens, IRQ exclusion, SMI generation and lease. Close
+the final reply separately, including on early topology refusal.
+No grouping across a write, poll, delay, marker or snapshot boundary.
+The disabled tag, vendor queries and SDIN0 write keep their own checks.
+
+Compared with 374ec16f7 the host fixture counted 1091 versus 1195
+full HDA guard calls through reset entry and 1630 versus 1838 overall.
+The direct PCI checks cost time too. Measure native timing before
+drawing conclusions. Require 226 reply pairs and 104 joined boundaries
+(26 per snapshot) in both logs, with 115 GETs, two tag SETs and 116
+immediate acknowledgements. Require both pre-reset snapshots and both
+post-reset snapshots, including the original inter-pass delay.
+
+Keep the well powered. Keep the 45 ms admission gate, projected and
+observed recovery below 75 ms, 25 ms handback reserve and 100 ms
+ownership limit. No change to the installer profile or ordinary Home.
+Leave AC and USB attached. Watch the bar through A and B until C
+clears it. If held for a minute, photograph the entire H line
+including P, A, T, B and W and restart into Ubuntu.
+
+### Powered HDMI reset return — 3949f4c160943fc9
+
+Source `9e613da42`, session `session-00066304f2742cde-00`.
+One matching session, verified exit snapshot, both archive replays
+matched the live result. A and B took 11450 and 11333 us, down from
+14692 and 14583 us. H04T reached 38992 us. Reset was admitted at
+40052 us with 30900 us projected recovery. The link stayed low
+1217 us and settled for 2117 us. Recovery completed at 68979 us
+with 31021 us left. Handback finished at 72134 us.
+
+All four snapshots matched, with 115 GETs, 226 pairs, 104 joined
+boundaries and 116 immediate acknowledgements. The disabled tag
+returned to zero. One SDIN0 acknowledgement cleared the inherited
+event. The fresh presence indication survived reset and restoration.
+PCI command returned to 6 and all six mappings retired. Both reset
+edges and all 13 checkpoints completed with the well held on.
+Firmware well ownership was restored. Physical shutdown remains
+untested. All 318 prior files matched, offline USB checks passed,
+the used selection was cleared and Ubuntu default and recovery
+were verified. No boot armed.
+
+### Air7,1 isolated physical well qualification — v24
+
+The operator confirmed automatic Ubuntu return for 3949f4c160943fc9
+but missed the marker. Visual continuity during the powered link reset
+is still unconfirmed. The separate wpulse profile uses only the Air7,1
+workspace and EFI helper. No ordinary boot or Home changes.
+
+Keep AC and USB connected. Watch the bar through A and B including
+the HDMI reset and well pulse, until C announces the planned clear.
+Report flicker or blackout and whether Ubuntu returned automatically.
+Photograph the full H line if held for a minute and restart into Ubuntu.
+
+Keep the powered control and covered transfer as prerequisites.
+Follow the [Broadwell power domains](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_map.c)
+and [power well and IRQ sequencing](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c).
+Under the exclusive HDMI lease check the original eDP timing, route,
+plane A, inactive A/B/C transcoders and inactive B/C planes against
+the Air7,1 capture. Require the same route and advancing frames before
+PCI handback. Keep the B/C interrupts disabled and masked, pending
+bits clear, other ports quiet, VGA disabled and original watermarks.
+No interrupt acknowledgements, display modeset or Thunderbolt changes.
+
+Use the v23 codec and wake sequence. Reserve another 3000 us in
+the admission estimate for the well and remapping work. Keep the
+45/75/100 ms limits. With DMA inhibited and CRST asserted, remove
+the HDA alias and check absence. Transfer BIOS to driver with
+overlap. Drop only the last driver request. Require two complete
+all-zero reads of all four controls on each side of a 500 us sample.
+A failed read or transition cannot establish OFF. Reassert driver,
+verify ON and return to BIOS with overlap. If a driver set is lost,
+only a fresh confirmed OFF and owned alias permit one emergency BIOS
+set. Emergency recovery cannot pass. On disputed restoration retain
+exclusion and stop. Never access a switched block during the pulse.
+
+After ON, check all dependencies before remapping HDA and releasing
+reset. Require the new presence event, all four codec snapshots,
+seven retired HDA mappings and normal PCI handback. The earlier
+32 RTC-backed coordinated waits give the powered package C3 baseline.
+Report separate TSC, package C2 and C3 deltas during OFF. The BSP
+stays active after peer retirement, so a zero C3 delta in this short
+window cannot establish whether the well blocks coordinated idle.
+
+### Air7,1 physical display well pulse return — 26c3dec16d90b1d6
+
+Source `2e5a80b7f`, session `session-0006630530ccdedb-00`.
+One matching boot, verified exit snapshot and two matching archive
+replays. The operator saw the marker without flicker until the planned
+clear at C and confirmed automatic Ubuntu return.
+
+The request sequence was 1,3,2,0,2,3,1. OFF verified in 7 us and
+ON in 6 us. The sample between OFF checks lasted 503 us. Both route
+checks passed and frames advanced from 1807 to 1809. All four codec
+snapshots agreed, the new presence event survived, seven HDA mappings
+retired and PCI command returned to 6. Reset admission at 40842 us
+plus 33872 us estimated recovery left 286 us of admission margin.
+Observed recovery finished at 71895 us and handback at 75838 us.
+
+The 32 powered coordinated waits recorded 510371408 package C2 ticks
+out of 513344240 TSC ticks (99.42%) and zero C3. With the well off
+and BSP active, C2 and C3 both recorded zero over 804016 TSC ticks.
+This qualifies one physical pulse and restoration on this unit.
+Whether the well limits package C3 during coordinated idle remains open.
+A matched powered and unpowered idle comparison needs an independent
+wake safeguard and a budget that still guarantees the handback reserve.
+Do not append an idle wait to this tightly timed reset path.
+
+All 320 prior workspace files matched. Offline inspection found no
+allocation errors. Used request cleared, recovery and Ubuntu default
+verified. No boot armed.

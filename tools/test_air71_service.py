@@ -136,11 +136,11 @@ class ServiceTests(unittest.TestCase):
                                 dict(config_version=service.EFI_DESKTOP_PROFILE.replace("paced-", ""))):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
-            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4), (service.EFI_VCS1_C3_PROFILE, 5), (service.EFI_RC6_IDLE_PROFILE, 6), (service.EFI_VCS1_RTC_PROFILE, 7), (service.EFI_VCS1_DEPTH_PROFILE, 8), (service.EFI_VCS1_C7S_PROFILE, 9), (service.EFI_VCS1_PCH_PROFILE, 10)):
+            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4), (service.EFI_VCS1_C3_PROFILE, 5), (service.EFI_RC6_IDLE_PROFILE, 6), (service.EFI_VCS1_RTC_PROFILE, 7), (service.EFI_VCS1_DEPTH_PROFILE, 8), (service.EFI_VCS1_C7S_PROFILE, 9), (service.EFI_VCS1_PCH_PROFILE, 10), (service.EFI_VCS1_PREACK_PROFILE, 16), (service.EFI_VCS1_D3HOT_PROFILE, 17), (service.EFI_VCS1_D3IDLE_PROFILE, 18), (service.EFI_VCS1_TRANSFER_PROFILE, 19), (service.EFI_VCS1_VENDOR_PROFILE, 20), (service.EFI_VCS1_WIDGET_PROFILE, 21), (service.EFI_VCS1_HWAKE_PROFILE, 22), (service.EFI_VCS1_HRESET_PROFILE, 23), (service.EFI_VCS1_WPULSE_PROFILE, 24), (service.EFI_VCS1_CRST_PROFILE, 15), (service.EFI_VCS1_RESTART_PROFILE, 14), (service.EFI_VCS1_ROUTES_PROFILE, 13), (service.EFI_VCS1_CODEC_PROFILE, 12), (service.EFI_VCS1_BCS_PROFILE, 11)):
                 with self.subTest(profile=profile), patch.dict(data, config_version=profile):
                     with self.assertRaises(ValueError):
                         receive()
-                    for wrong in {1, 2, 3, 4, 5} - {version}:
+                    for wrong in {1, 2, 3, 4, 5, 10, 11} - {version}:
                         with patch.dict(data, wake_census_version=wrong), self.assertRaises(ValueError):
                             receive()
                     with patch.dict(data, wake_census_version=version):

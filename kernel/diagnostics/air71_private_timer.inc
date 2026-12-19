@@ -44,6 +44,9 @@ static bool jt_poll(void) {
     }
     return false;
 }
+#ifdef SRVROS_AIR71_D3IDLE
+static bool second_timer;
+#endif
 static bool jt_prove(void) {
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0":"=r"(flags));
@@ -74,7 +77,10 @@ static bool jt_prove(void) {
     jt.period=elapsed*10000/us;
     if(jt.period<58000*scale || jt.period>67000*scale)return false;
 #ifdef SRVROS_AIR71_AP_TIMER
-    checkpoint("50 Waiting for private interrupt 240");
+#ifdef SRVROS_AIR71_D3IDLE
+    if(!second_timer)
+#endif
+        checkpoint("50 Waiting for private interrupt 240");
 #endif
     return jt_poll();
 }

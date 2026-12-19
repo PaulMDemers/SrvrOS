@@ -65,6 +65,34 @@ static bool recipe(const char *p,unsigned mode) {
  "srvros.intel-ring=gt-bootstrap-ring-check-v1":
 #elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
  "srvros.intel-ring=gt-bootstrap-entry-check-v1":
+#elif defined(SRVROS_AIR71_WPULSE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-wpulse-v1":
+#elif defined(SRVROS_AIR71_HRESET)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hreset-v1":
+#elif defined(SRVROS_AIR71_HWAKE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hwake-v1":
+#elif defined(SRVROS_AIR71_WIDGET)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-widget-v1":
+#elif defined(SRVROS_AIR71_VENDOR)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-vendor-v1":
+#elif defined(SRVROS_AIR71_TRANSFER)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-transfer-v1":
+#elif defined(SRVROS_AIR71_D3IDLE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3idle-v1":
+#elif defined(SRVROS_AIR71_D3HOT)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1":
+#elif defined(SRVROS_AIR71_PREACK)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-preack-v1":
+#elif defined(SRVROS_AIR71_CRST)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-crst-v1":
+#elif defined(SRVROS_AIR71_RESTART)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1":
+#elif defined(SRVROS_AIR71_ROUTES)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1":
+#elif defined(SRVROS_AIR71_CODEC)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1":
+#elif defined(SRVROS_AIR71_BCS_IDLE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1":
 #elif defined(SRVROS_AIR71_PCH)
  "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1":
 #elif defined(SRVROS_AIR71_C7S)

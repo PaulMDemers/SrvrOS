@@ -24,6 +24,10 @@ static const struct latency_target {
 #define LATENCY_COUNT (sizeof(targets)/sizeof(targets[0]))
 static struct latency_point {
     uint64_t start,end,irtl;
+#ifdef SRVROS_AIR71_CONSTRAINTS
+    uint32_t frame,plane;
+    struct {uint32_t device,cap,link,buses;} port[LATENCY_COUNT];
+#endif
     uint32_t flags[LATENCY_COUNT],limits[LATENCY_COUNT];
 } latency[4];
 static unsigned latency_count,latency_fault;
@@ -57,6 +61,22 @@ static bool latency_device(struct latency_point *point,unsigned i) {
             uint32_t cap=pci_read_config32(dev,e+36);
             if(((h>>16)&15)!=2 || link==0xffff || ctl==0xffff ||
                cap==UINT32_MAX || !(cap&2048))return false;
+#ifdef SRVROS_AIR71_CONSTRAINTS
+            /* Never infer residency from Link Status. Device Capabilities
+             * describes acceptable latency only for endpoints. */
+            unsigned type=(h>>20)&15;
+            unsigned role=i<=6?4:i==10?5:i>=11 && i<=15?6:0;
+            if(type!=role)return false;
+            uint32_t dc=pci_read_config32(dev,e+4),lc=pci_read_config32(dev,e+12);
+            uint16_t ls=pci_read_config16(dev,e+18);
+            uint32_t buses=role?pci_read_config32(dev,0x18):0;
+            if(dc==UINT32_MAX || lc==UINT32_MAX || ls==0xffff || buses==UINT32_MAX ||
+               pci_read_config32(dev,0)!=t->id)return false;
+            point->port[i].device=dc;
+            point->port[i].cap=lc;
+            point->port[i].link=link|((uint32_t)ls<<16);
+            point->port[i].buses=buses&0xffffff;
+#endif
             bits|=((link&3)<<6)|((ctl&1024)>>2);
         }
     }
@@ -78,6 +98,10 @@ static bool latency_scan(struct latency_point *p,bool post) {
     for(unsigned i=0;i<LATENCY_COUNT;i++) {
         if(!latency_device(p,i)){latency_fault=targets[i].bdf;return false;}
     }
+#ifdef SRVROS_AIR71_CONSTRAINTS
+    extern bool air71_pipe_sample(uint32_t *,uint32_t *);
+    if(!post && !air71_pipe_sample(&p->frame,&p->plane))return false;
+#endif
     p->end=timer_monotonic_us()-backstop.last;
     return (post || p->end<800000) && p->end>=p->start && p->end-p->start<=5000;
 }
@@ -89,6 +113,16 @@ static bool latency_snapshot(void) {
 }
 
 static void latency_print(const char *prefix,const struct latency_point *p,unsigned after) {
+#ifdef SRVROS_AIR71_CONSTRAINTS
+    if(p->plane){
+        console_printf("air71-pipe: after=%u frame=%u plane=%u\n",
+            (uint64_t)after,(uint64_t)p->frame,(uint64_t)p->plane);
+        for(unsigned i=2;i<LATENCY_COUNT;i++)
+            console_printf("air71-pcie: bdf=%u dev=%u cap=%u link=%u buses=%u\n",
+                (uint64_t)targets[i].bdf,(uint64_t)p->port[i].device,(uint64_t)p->port[i].cap,
+                (uint64_t)p->port[i].link,(uint64_t)p->port[i].buses);
+    }
+#endif
     console_printf("%s after=%u us=%u,%u irtl=%u\n",prefix,(uint64_t)after,p->start,p->end,p->irtl);
     for(unsigned i=0;i<LATENCY_COUNT;i++) {
         if(i%5==0)console_write(prefix);

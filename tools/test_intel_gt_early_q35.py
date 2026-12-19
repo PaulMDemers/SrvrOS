@@ -294,8 +294,40 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             assert "intel_observation_report" in symbols
         ring = "gt-bootstrap-ring-check-v1" in recipe
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
-        wake = entry or "gt-bootstrap-wake-check-v1" in recipe or "gt-bootstrap-wake-check-vcs1-v1" in recipe or "gt-bootstrap-wake-check-vcs1-pch-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c7s-v1" in recipe or "gt-bootstrap-wake-check-vcs1-depth-v1" in recipe or "gt-bootstrap-wake-check-vcs1-rtc-v1" in recipe or "gt-bootstrap-wake-check-rc6-idle-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c3-v1" in recipe
-        assert ("intel_ring_entry_run" in symbols) == (present or entry)
+        d3idle = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3idle-v1" in recipe.split()
+        assert ("air71_d3_idle_wait" in symbols) == d3idle
+        d3 = d3idle or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1" in recipe.split()
+        assert ("air71_d3_cycle" in symbols) == d3
+        preack = d3 or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-preack-v1" in recipe.split()
+        assert ("air71_pre_ack" in symbols) == preack
+        crst = preack or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-crst-v1" in recipe.split()
+        assert ("air71_link_reset" in symbols) == crst
+        if crst and "air71_audio_begin" in symbols:
+            assert "air71_audio_step" in symbols and "air71_audio_halt" in symbols
+        restart = crst or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1" in recipe.split()
+        assert ("air71_controller_cycle" in symbols) == restart
+        routes = restart or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1" in recipe.split()
+        assert ("air71_route_query" in symbols) == routes
+        codec = routes or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1" in recipe.split()
+        assert ("air71_codec_query" in symbols) == codec
+        wpulse = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-wpulse-v1" in recipe.split()
+        assert ("air71_well_pulse" in symbols) == wpulse
+        hreset = wpulse or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hreset-v1" in recipe.split()
+        assert ("air71_hdmi_reset" in symbols) == hreset
+        hwake = hreset or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-hwake-v1" in recipe.split()
+        assert ("air71_hdmi_wake" in symbols) == hwake
+        widget = hwake or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-widget-v1" in recipe.split()
+        assert ("air71_hdmi_widgets" in symbols) == widget
+        vendor = widget or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-vendor-v1" in recipe.split()
+        assert ("air71_display_vendor" in symbols) == vendor
+        transfer = vendor or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-transfer-v1" in recipe.split()
+        assert ("air71_well_transfer" in symbols) == transfer
+        bcs_idle = codec or transfer or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1" in recipe.split()
+        wake = entry or bcs_idle or "gt-bootstrap-wake-check-v1" in recipe or "gt-bootstrap-wake-check-vcs1-v1" in recipe or "gt-bootstrap-wake-check-vcs1-pch-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c7s-v1" in recipe or "gt-bootstrap-wake-check-vcs1-depth-v1" in recipe or "gt-bootstrap-wake-check-vcs1-rtc-v1" in recipe or "gt-bootstrap-wake-check-rc6-idle-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c3-v1" in recipe
+        assert ("intel_ring_entry_run" in symbols) == (present or entry or bcs_idle)
+        assert ("air_bcs_store_allowed" in symbols) == bcs_idle
+        if bcs_idle:
+            assert all(name in symbols for name in ("intel_blitter_disable", "intel_completion_observe", "ring_write"))
         assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
         assert ("intel_air_desktop_open" in symbols) == (home or "gt-desktop-v" in recipe)
         assert "intel_ring_transition_run" not in symbols
@@ -397,6 +429,9 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 assert "intel-native-return:" not in log
                 assert log.count("intel-entry-check: stage=0") == (2 if entry else 0)
                 assert log.count("intel-ring-check: attempts=0 writes=0") == (2 if ring else 0)
+                if bcs_idle:
+                    assert "air71-preack:" not in log and "Audio 80  " not in log and "air71-crst" not in log and "air71-restart:" not in log and "air71-route" not in log and "air71-codec:" not in log and "air71-power:" not in log
+                    assert "air71-transition:" not in log and "air71-post-" not in log
                 if wake:
                     assert log.count("intel-wake-check: grants=0 maps=0 retired=0") == 2
                     assert "intel-wake-census-row:" not in log
