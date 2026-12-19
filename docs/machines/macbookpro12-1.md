@@ -5371,3 +5371,11 @@ receipt ends before final unmount and reset. Operator confirmation of
 unattended return is pending. This establishes mailbox ownership and
 terminal park acknowledgments only. No physical C-state residency or
 power savings were measured.
+
+The operator confirmed the automatic Ubuntu return for 12378d7f0013d63c.
+Next scope on the verified CPU branch: measure CPU0 core and package
+residency, RAPL package energy and scheduler HLT counts while all three
+peers remain terminally parked. Use a dedicated EFI receipt build and
+four-CPU VM. Preserve the tested USB and scheduler objects for comparison
+with the parking boot. Main through 4eaaa7dbf includes Air Home and USB
+changes outside this trial. No changes to power policy or native device gates.
