@@ -264,7 +264,8 @@ void xhci_init(void);
  * with writes revoked, on CPU0. A failed rehearsal forbids reopening. */
 struct block_device;
 void xhci_init_workspace_only(void);
-bool xhci_sleep_rehearse(struct block_device *parent, void (*while_halted)(void));
+enum xhci_sleep_mode { XHCI_SLEEP_LINK, XHCI_SLEEP_AIR72, XHCI_SLEEP_Q35 };
+bool xhci_sleep_rehearse(struct block_device *parent, void (*while_halted)(void), enum xhci_sleep_mode mode);
 bool xhci_hotplug_start(void);
 bool xhci_hotplug_finish(void);
 /* Terminal CPU0/kernel-CR3 shutdown. Blocks admission immediately; retry false

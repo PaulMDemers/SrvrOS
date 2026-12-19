@@ -116,11 +116,16 @@ Release `d9783c31574e21c2` stopped with writes revoked before link
 suspend or either lid check. Port 13 showed `PORTSC=0x281203` with
 both reset completion flags set. Only the startup snapshot survived.
 
-The next awake test establishes a clean SuperSpeed port state before
-device addressing in the storage-only boot. Keep reset detection
-strict after binding. Repeat the USB halt, lid checks, link resume and
-physical sector comparison. Scope is xHCI and Q35 validation. Ordinary
-Home and Pro8,1 retain their existing startup. No S3 entry on the Air.
+Release `658dae8cbcfadc4f` passed the awake storage test. Ports 13
+and 14 went from `0x281203` and `0x201203` to `0x1203` before device
+addressing. The drive entered U3. Both lid checks passed without retry.
+The controller restarted, U0 returned, sector zero matched and the same
+workspace reopened. The exit log and Ubuntu recovery were verified.
+
+The next opt-in test adds controller save and restore with the Air awake,
+all direct endpoints stopped and all four root links suspended. Scope is
+xHCI, Air preflight, staging and Q35 validation. Keep power applied,
+retain the previous link test and leave ordinary Home and Pro8,1 unchanged.
 
 ## Unified Home on Air7,2
 

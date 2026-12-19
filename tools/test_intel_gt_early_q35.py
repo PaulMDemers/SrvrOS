@@ -96,7 +96,15 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             assert b"Checking sleep resources" in start
             assert b"air72-s3:" not in start and final.count(b"air72-s3:") == 1
             assert b"air72-events" not in final and b"air72-arm:" not in final
-            if survey == "s3-xhci":
+            if survey == "s3-state":
+                assert final.count(b"xhci-state:") == 2
+                assert final.index(b"air72-s3-usb: revoked=1") < final.index(
+                    b"xhci-state: ports=1 stopped=3 saved=1") < final.index(b"xhci-sleep: idle=1")
+                assert final.index(expected.encode()) < final.index(
+                    b"xhci-state: restored=0 command_ring=1 resumed=1") < final.index(b"xhci-sleep: held=1")
+            else:
+                assert b"xhci-state:" not in final
+            if survey in ("s3-xhci", "s3-state"):
                 for snapshot in (start, final):
                     assert snapshot.count(b"xhci: workspace-port=") == 1
                     port = snapshot.index(b"xhci: workspace-port=")
@@ -109,7 +117,7 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
                     b"workspace: ready at /work/srvros-work") < final.index(b"air72-s3-usb: held=1")
             else:
                 assert b"xhci-sleep:" not in final
-            if survey in ("s3-arm", "s3-xhci"):
+            if survey in ("s3-arm", "s3-xhci", "s3-state"):
                 assert final.count(b"air72-s3-usb:") == 2
                 assert final.index(b"workspace: unmounted; USB writes disabled") < final.index(
                     b"air72-s3-usb: revoked=1 generation=1") < final.index(expected.encode()) < final.index(

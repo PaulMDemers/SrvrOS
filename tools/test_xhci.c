@@ -128,7 +128,10 @@ static void model_update(void) {
 static bool reject_halt;static unsigned halt_reads,halt_after,halt_writes;
 static bool sleep_model,sleep_drop_completion;
 static unsigned sleep_ticks,sleep_stops,sleep_bells,sleep_reads;
-static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL,READ_CHANGED } sleep_fault;
+static unsigned sleep_saves,sleep_restores,sleep_peer_bells,sleep_resume_tick;
+static bool sleep_air;
+static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL,READ_CHANGED,
+              SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME } sleep_fault;
 static uint32_t xhci_test_read32(uint64_t offset) {
     if(sleep_model && offset==xhci.rt_base)return sleep_ticks++ & 0x3fff;
     if(halt_after && offset==xhci.op_base+XHCI_OP_USBSTS && ++halt_reads>=halt_after)
@@ -182,30 +185,62 @@ static bool (*rtl_test_delay)(uint64_t);
 bool timer_delay_us(uint64_t us) { if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
 
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
-    if(sleep_model && offset==xhci.op_base+XHCI_OP_PORTS && (value&XHCI_PORTSC_LWS)) {
+    bool link=sleep_model && offset>=xhci.op_base+XHCI_OP_PORTS &&
+        offset<xhci.op_base+XHCI_OP_PORTS+16*xhci.port_count && !(offset&15);
+    if(link && (value&XHCI_PORTSC_LWS)) {
         uint32_t *port=(uint32_t *)(registers+offset);
         assert(!(*port&XHCI_PORTSC_PLC) && !(value&(XHCI_PORTSC_PED|XHCI_PORTSC_PR|XHCI_PORTSC_CHANGE_MASK)));
-        assert(sleep_stops==3 && !sleep_bells && op_read32(XHCI_OP_USBCMD)==1);
-        if(value&XHCI_PORTSC_PLS) {
+        assert(sleep_stops==(sleep_air?6u:3u) && !sleep_bells && op_read32(XHCI_OP_USBCMD)==1);
+        bool usb2=port_speed(*port)<4;
+        if((value&XHCI_PORTSC_PLS)==XHCI_PORTSC_PLS) {
+            assert(usb2 && halt_writes==2 && (*port&XHCI_PORTSC_PLS)==XHCI_PORTSC_U3);
+            if(sleep_fault!=NO_USB2_RESUME)*port|=XHCI_PORTSC_PLS;
+            sleep_resume_tick=sleep_ticks;
+        } else if(value&XHCI_PORTSC_PLS) {
             assert(!(halt_writes || (*port&XHCI_PORTSC_PLS)) && (value&XHCI_PORTSC_PLS)==XHCI_PORTSC_U3);
             if(sleep_fault!=REJECT_U3)*port|=XHCI_PORTSC_U3;
         } else {
-            assert(halt_writes==2 && (*port&XHCI_PORTSC_PLS)==XHCI_PORTSC_U3);
+            assert(halt_writes==2 && (*port&XHCI_PORTSC_PLS)==(usb2?XHCI_PORTSC_PLS:XHCI_PORTSC_U3));
+            if(usb2)assert(sleep_ticks-sleep_resume_tick>=161);
             if(sleep_fault!=REJECT_U0)*port&=~XHCI_PORTSC_PLS;
             if(sleep_fault!=NO_PLC)*port|=XHCI_PORTSC_PLC;
         }
         return;
     }
-    if(sleep_model && offset==xhci.op_base+XHCI_OP_PORTS && (value&XHCI_PORTSC_PLC)) {
+    if(link && (value&XHCI_PORTSC_PLC)) {
         assert(!(value&(XHCI_PORTSC_PED|XHCI_PORTSC_PR)));
         *(uint32_t *)(registers+offset)&=~XHCI_PORTSC_PLC;
         return;
     }
+    if(sleep_air && offset>=xhci.db_base+8 && offset<=xhci.db_base+16) {
+        assert(value==1 && sleep_restores==1 && halt_writes==2);
+        sleep_peer_bells++;
+    }
     if(sleep_model && offset==xhci.db_base+4) {
-        assert(halt_writes==2 && sleep_port_at(port_offset(0),0) && (value==1 || value==4 || value==5));
+        assert(halt_writes==2 && sleep_port_at(port_offset(xhci.devices[0].port_id-1),0) && (value==1 || value==4 || value==5));
         sleep_bells|=1u<<value;
     }
     if(sleep_model && offset==xhci.op_base+XHCI_OP_USBCMD && !reject_halt) {
+        if(value==XHCI_USBCMD_CSS || value==XHCI_USBCMD_CRS) {
+            uint32_t *st=(uint32_t *)(registers+xhci.op_base+XHCI_OP_USBSTS);
+            assert(*st==XHCI_USBSTS_HCH && pci_command==0x406 && halt_writes==1);
+            if(value==XHCI_USBCMD_CSS) {
+                assert(sleep_saves++==0 && !sleep_restores);
+                if(sleep_fault==SAVE_ERROR)*st|=1u<<10;
+                if(sleep_fault==SAVE_TIMEOUT)*st|=XHCI_USBSTS_SSS;
+            } else {
+                assert(sleep_air && sleep_saves==1 && sleep_restores++==0);
+                if(sleep_fault==RESTORE_ERROR)*st|=1u<<10;
+                if(sleep_fault==RESTORE_TIMEOUT)*st|=XHCI_USBSTS_RSS;
+            }
+            return;
+        }
+        if(value && sleep_air) {
+            assert(sleep_restores==1 && !xhci.command_enqueue && xhci.command_cycle);
+            assert(!xhci.command_ring[0].control && !xhci.command_ring[6].control);
+            assert((xhci.command_ring[XHCI_TRB_COUNT-1].control&1)==1);
+            assert(sleep_read_pair(xhci.op_base+XHCI_OP_CRCR)==(xhci.command_ring_phys|1));
+        }
         assert((value&~XHCI_USBCMD_RUN)==0 && (pci_command&4));
         *(uint32_t *)(registers+xhci.op_base+XHCI_OP_USBSTS)=value?0:XHCI_USBSTS_HCH;
     }
@@ -215,11 +250,13 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         uint32_t control=xhci.command_ring[xhci.command_enqueue-1].control,slot=0;
         if(((control>>10)&63)==XHCI_TRB_TYPE_STOP_ENDPOINT) {
             unsigned dci=(control>>16)&31;
-            assert((control&XHCI_STOP_SUSPEND) && (control>>24)==1 && sleep_reads==1);
+            assert((control&XHCI_STOP_SUSPEND) && sleep_reads==1);
+            assert((control>>24)==(sleep_stops<3?1:sleep_stops-1));
             assert(dci==(sleep_stops==0?4:sleep_stops==1?5:1));
             sleep_stops++;
-            slot=sleep_fault==STOP_SLOT?2:1;
-            if(sleep_fault!=STOP_STATE)context_write32(xhci.devices[0].output_context,dci,0,3);
+            slot=control>>24;
+            if(sleep_fault!=STOP_STATE)context_write32(xhci.devices[slot-1].output_context,dci,0,3);
+            if(sleep_fault==STOP_SLOT)slot=2;
         }
         uint64_t ptr=xhci.command_ring_phys+(xhci.command_enqueue-1)*sizeof(struct xhci_trb);
         xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){.parameter_low=(uint32_t)ptr,
@@ -9928,7 +9965,7 @@ static void test_wifi_root_reattach(void) {
 static unsigned sleep_callbacks;
 static bool sleep_disk_read(struct block_device *dev,uint64_t offset,void *data,uint64_t size) {
     assert(!offset && size==512 && !dev->write && xhci.operational && pci_command==0x406);
-    assert(sleep_port_at(port_offset(0),0));
+    assert(sleep_port_at(port_offset(xhci.devices[0].port_id-1),0));
     if(sleep_reads++) {
         assert(sleep_reads==2 && halt_writes==2 && sleep_bells==0x32 && sleep_callbacks==1);
         if(sleep_fault==READ_FAIL)return false;
@@ -9940,7 +9977,10 @@ static bool sleep_disk_read(struct block_device *dev,uint64_t offset,void *data,
 static void sleep_check(void) {
     assert(!xhci.operational && pci_command==0x402 && op_read32(XHCI_OP_USBCMD)==0);
     assert(op_read32(XHCI_OP_USBSTS)==XHCI_USBSTS_HCH);
-    assert(sleep_stops==3 && sleep_port_at(port_offset(0),XHCI_PORTSC_U3));
+    if(sleep_air) {
+        assert(sleep_stops==6 && sleep_saves==1 && !sleep_restores);
+        assert(sleep_topology(&xhci.devices[0],XHCI_SLEEP_AIR72,XHCI_PORTSC_U3));
+    } else assert(sleep_stops==3 && sleep_port_at(port_offset(0),XHCI_PORTSC_U3));
     sleep_callbacks++;
 }
 static void sleep_lost_port(void) {
@@ -9958,6 +9998,8 @@ static void sleep_missing_completion(void) { sleep_check();sleep_drop_completion
 static struct block_device *sleep_fixture(void) {
     stop_fixture();halt_after=0;start_status_model=sleep_model=workspace_only=true;
     xhci_poll_worker_started=hotplug_enabled=test_io_active=false;
+    sleep_air=false;
+    sleep_saves=sleep_restores=sleep_peer_bells=0;
     sleep_callbacks=sleep_ticks=sleep_stops=sleep_bells=sleep_reads=0;
     sleep_fault=SLEEP_OK;
     static uint64_t dcbaa[256];static struct xhci_erst_entry erst;
@@ -9977,6 +10019,60 @@ static struct block_device *sleep_fixture(void) {
     dcbaa[1]=0x6000;
     program_rings();op_write32(port_offset(0),XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PP|(4u<<10));
     return &parent;
+}
+
+static struct block_device *sleep_air_fixture(void) {
+    struct block_device *disk=sleep_fixture();
+    sleep_air=true;
+    xhci.port_count=15;xhci.max_slots=32;xhci.hci_version=0x100;
+    xhci.scratchpad_count=xhci.scratchpads_allocated=16;
+    xhci.dcbaa[0]=xhci.scratchpad_array_phys=0x100007000ull;
+    xhci.event_ring_phys=0x100008000ull;
+    xhci.erst->ring_segment_base=xhci.event_ring_phys;
+    xhci.erst->ring_segment_size=XHCI_EVENT_TRB_COUNT;
+    xhci.command_ring_phys=0x100009000ull;
+    xhci.addressed_devices=xhci.enable_slot_completions=4;
+    op_write32(port_offset(0),0);
+    uint8_t ports[]={13,3,5,14};
+    uint16_t vendors[]={0x13fe,0x0a5c,0x05ac,0x05ac},products[]={0x6700,0x4500,0x0291,0x8406};
+    for(unsigned i=0;i<4;i++) {
+        struct xhci_device *d=&xhci.devices[i];
+        d->present=d->addressed=true;
+        d->port_id=ports[i];d->speed=ports[i]>11?4:1;d->slot_id=i+1;
+        d->vendor_id=vendors[i];d->product_id=products[i];
+        d->output_context=pool+i*8192;d->ep0_ring=(void *)(d->output_context+4096);
+        xhci.dcbaa[i+1]=d->output_context_phys=0x6000+8192*i;
+        op_write32(port_offset(ports[i]-1),XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PP|(d->speed<<10));
+    }
+    program_rings();
+    return disk;
+}
+
+static void sleep_lost_erdp(void) {
+    sleep_check();
+    rt_write64(XHCI_INTR0+XHCI_INTR_ERDP,0);
+}
+static void test_controller_image(void) {
+    struct block_device *disk=sleep_air_fixture();
+    assert(xhci_sleep_rehearse(disk,sleep_check,XHCI_SLEEP_AIR72));
+    assert(sleep_saves==1 && sleep_restores==1 && sleep_peer_bells==3 && sleep_reads==2);
+    assert(xhci.command_enqueue==1 && xhci.command_events==8 && xhci.operational && !freed);
+    for(unsigned f=SAVE_ERROR;f<=NO_USB2_RESUME;f++) {
+        sleep_air_fixture();sleep_fault=f;
+        assert(!xhci_sleep_rehearse(disk,sleep_check,XHCI_SLEEP_AIR72));
+        assert(!xhci.operational && !freed && sleep_reads==1 && !sleep_bells && sleep_saves==1);
+        assert(sleep_restores==(f>=RESTORE_ERROR) && sleep_callbacks==(f>=RESTORE_ERROR));
+    }
+    sleep_air_fixture();
+    assert(!xhci_sleep_rehearse(disk,sleep_lost_erdp,XHCI_SLEEP_AIR72) && !sleep_restores);
+    sleep_air_fixture();xhci.devices[3].product_id++;
+    assert(!xhci_sleep_rehearse(disk,sleep_check,XHCI_SLEEP_AIR72) && !sleep_reads);
+    sleep_air_fixture();xhci.scratchpads_allocated--;
+    assert(!xhci_sleep_rehearse(disk,sleep_check,XHCI_SLEEP_AIR72) && !sleep_reads);
+    sleep_air_fixture();
+    assert(!xhci_sleep_rehearse(disk,sleep_check,XHCI_SLEEP_Q35) && !sleep_reads);
+    sleep_air=sleep_model=workspace_only=false;
+    puts("xhci-state: PASS six endpoint stops, USB2 timing, CSS/CRS errors and timeouts, ring restart and stale image refusal");
 }
 
 static void test_workspace_port(void) {
@@ -10017,51 +10113,52 @@ static void test_workspace_port(void) {
 
 static void test_sleep_rehearsal(void) {
     test_workspace_port();
+    test_controller_image();
     struct block_device *parent=sleep_fixture(),other={0};
     struct xhci_device *d=&xhci.devices[0];
-    assert(!xhci_sleep_rehearse(&other,sleep_check) && !xhci.operational);
+    assert(!xhci_sleep_rehearse(&other,sleep_check,XHCI_SLEEP_LINK) && !xhci.operational);
     bool *busy[]={&parent->offline,&xhci_poll_worker_started,&hotplug_enabled,&test_io_active,&xhci.command_pending,
         &d->storage.busy,&d->control_pending,&d->interrupt_pending,&d->bulk_pending,&d->trackpad.pending,
         &d->ep0_quarantined,&d->hub_status_pending};
     for(unsigned i=0;i<sizeof(busy)/sizeof(*busy);i++) {
         sleep_fixture();
         *busy[i]=true;
-        assert(!xhci_sleep_rehearse(parent,sleep_check) && !xhci.operational &&
+        assert(!xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && !xhci.operational &&
                !halt_writes && !sleep_callbacks && !xhci.command_enqueue);
         *busy[i]=false;
     }
     sleep_fixture();workspace_only=false;
-    assert(!xhci_sleep_rehearse(parent,sleep_check) && !halt_writes && !sleep_callbacks &&
+    assert(!xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && !halt_writes && !sleep_callbacks &&
            !xhci.command_enqueue && pci_command==0x406);
     workspace_only=true;
-    assert(xhci_sleep_rehearse(parent,sleep_check) && sleep_callbacks==1 && xhci.operational);
+    assert(xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && sleep_callbacks==1 && xhci.operational);
     assert(pci_command==0x406 && xhci.command_events==5 && halt_writes==2 && !freed && sleep_reads==2);
     sleep_fixture();
     op_write32(port_offset(0),0x281203);
-    assert(!xhci_sleep_rehearse(parent,sleep_check) && !sleep_reads && !sleep_stops);
+    assert(!xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && !sleep_reads && !sleep_stops);
     assert(op_read32(port_offset(0))==0x281203 && device_removed(d) && d->storage.failed);
     sleep_fixture();d->speed=3;
-    assert(!xhci_sleep_rehearse(parent,sleep_check) && !sleep_stops && !sleep_reads);
+    assert(!xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && !sleep_stops && !sleep_reads);
     for(unsigned fault=STOP_SLOT;fault<=READ_CHANGED;fault++) {
         sleep_fixture();sleep_fault=fault;
-        assert(!xhci_sleep_rehearse(parent,sleep_check) && !xhci.operational && !freed);
+        assert(!xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && !xhci.operational && !freed);
         assert(pci_command==0x406 && sleep_callbacks==(fault>=REJECT_U0));
         assert(sleep_reads==(fault>=READ_FAIL?2:1));
         if(fault<=REJECT_U3)assert(!halt_writes);
         if(fault<READ_FAIL)assert(!sleep_bells);
     }
     sleep_fixture();reject_halt=true;
-    assert(!xhci_sleep_rehearse(parent,sleep_check) && pci_command==0x406 && !sleep_callbacks);
+    assert(!xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && pci_command==0x406 && !sleep_callbacks);
     sleep_fixture();reject_bus_master=true;
-    assert(!xhci_sleep_rehearse(parent,sleep_check) && !sleep_callbacks && !xhci.operational);
+    assert(!xhci_sleep_rehearse(parent,sleep_check,XHCI_SLEEP_LINK) && !sleep_callbacks && !xhci.operational);
     void (*faults[])(void)={sleep_lost_port,sleep_lost_context,sleep_reject_restore,sleep_new_reset};
     for(unsigned i=0;i<sizeof(faults)/sizeof(*faults);i++) {
         sleep_fixture();
-        assert(!xhci_sleep_rehearse(parent,faults[i]) && pci_command==0x402 && sleep_callbacks==1);
+        assert(!xhci_sleep_rehearse(parent,faults[i],XHCI_SLEEP_LINK) && pci_command==0x402 && sleep_callbacks==1);
         assert(!xhci.operational && !freed && halt_writes==1);
     }
     sleep_fixture();
-    assert(!xhci_sleep_rehearse(parent,sleep_missing_completion) && sleep_callbacks==1 && !xhci.operational);
+    assert(!xhci_sleep_rehearse(parent,sleep_missing_completion,XHCI_SLEEP_LINK) && sleep_callbacks==1 && !xhci.operational);
     assert(xhci.command_failed && xhci.command_pending && !freed && halt_writes==2);
     workspace_only=sleep_model=sleep_drop_completion=false;
     reclaim_pci=(struct pci_device){0};

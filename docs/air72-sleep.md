@@ -230,10 +230,56 @@ refusal. The separate Q35 suspend fixture initializes USB **after** wake
 and runs the halt and restart sequence there. Neither path removes power
 from a running USB controller.
 
+On release `658dae8cbcfadc4f` the Air recorded `0x281203` at discovery
+on port 13 and `0x201203` on port 14. Both read back `0x1203` before
+addressing. The workspace device completed all three endpoint stops,
+U3 entry and U0 recovery. Both lid cycles restored the original settings
+without retries. Sector zero matched, workspace generation 1 reopened
+and the saved exit log passed verification in Ubuntu.
+
+## Powered controller state rehearsal
+
+Use `make air72-home-wifi` and
+`tools/hardware_boot.py stage --air72-s3-state --desktop-volume "$SRVROS_USB_UUID"`.
+Keep the lid open and the charger connected. Use only the direct
+workspace drive. Input is unavailable while this automatic test runs.
+Photograph any stop message. The previous link test remains available.
+
+This mode checks the reference Air's Intel 9cb1 controller, 16 scratchpads
+and four addressed devices. It admits the workspace disk on either external
+SuperSpeed port, the SD reader, the internal USB hub and the combined
+keyboard and trackpad. Only the disk is configured. No interrupt transfers
+or hub child enumeration run. A different device or extra connection
+prevents the state test.
+
+Stop the disk's three endpoints and the default pipe of each other
+device. Verify all four links in U3 and command completion before halt.
+With the controller halted, capture the operational and interrupter
+registers and request Controller Save State (CSS). Keep the DMA pages
+pinned at their original addresses. Disable PCI bus mastering only once
+the save has finished. The two lid cycles run in this interval.
+
+Restore PCI bus mastering, verify the retained configuration, reprogram
+the saved registers and request Controller Restore State (CRS). Check for
+errors and timeouts before rebuilding the empty command ring. Require a
+fresh command completion, USB2 resume signaling for at least 20 ms, U0
+on all links and a matching physical sector read before reopening.
+The procedure follows [xHCI sections 4.15 and 4.23.2](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
+The controller remains powered. No S3 request, PCI power transition or
+controller reset occurs on the Air.
+
+Run `python3 tools/air72_power.py --s3-state EXIT_LOG` for hardware
+evidence. Require four root links, six endpoint stops, save, restore,
+command ring restart and all previous link and lid checks in order.
+[QEMU's xHCI model](https://github.com/qemu/qemu/blob/master/hw/usb/hcd-xhci.c)
+reports a save/restore error for CRS. The Q35 test exercises the
+powered restart after CSS, explicitly records `restored=0` and cannot
+qualify as Air evidence. The host model tests CRS and error handling.
+
 ## Remaining sleep work
 
-The awake USB rehearsal still needs physical validation. Before Air S3,
-verify firmware preparation and wake handling, interrupt restoration,
+The powered controller state test awaits physical verification. Before
+Air S3, verify firmware preparation and wake handling, interrupt restoration,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

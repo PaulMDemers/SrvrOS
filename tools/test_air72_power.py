@@ -50,6 +50,18 @@ class ConnectedPower(unittest.TestCase):
         resume = "xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1\n"
         usb = armed.replace(base + awake, halt + base + awake + resume)
         self.assertTrue(verify_s3_inventory(usb, xhci=True)["xhci_restarted"])
+        save = "xhci-state: ports=4 stopped=6 saved=1\n"
+        restore = "xhci-state: restored=1 command_ring=1 resumed=4\n"
+        state = usb.replace(halt, save + halt).replace(resume, restore + resume)
+        self.assertEqual(verify_s3_inventory(state, state=True)["endpoints_stopped"], 6)
+        for bad in (usb, state + save, state.replace("stopped=6", "stopped=5"),
+                    state.replace("restored=1 command_ring", "restored=0 command_ring"),
+                    state.replace("resumed=4", "resumed=1"), state.replace(save + halt, halt + save),
+                    state.replace(restore + resume, resume + restore)):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, state=True)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(state, xhci=True)
         for stale in (armed, usb + halt, usb.replace("noop=1", "noop=0"), usb.replace(halt, ""),
                       usb.replace(" stopped=3 u3=1", "").replace(" u0=1 sector_match=1", ""),
                       usb.replace("stopped=3", "stopped=2"), usb.replace("u3=1", "u3=0"),

@@ -684,6 +684,9 @@ class InstallTests(unittest.TestCase):
         with patch("sys.argv", stage + ["--air72-s3-preflight"]), patch.object(boot, "stage") as run:
             boot.main()
             self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-preflight")
+        with patch("sys.argv", stage + ["--air72-s3-state"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-state")
         with patch("sys.argv", stage + ["--air72-s3-xhci"]), patch.object(boot, "stage") as run:
             boot.main()
             self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-xhci")
@@ -1262,7 +1265,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*23):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*24):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -1303,7 +1306,11 @@ class InstallTests(unittest.TestCase):
             arm = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-arm")
             usb = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-xhci")
             self.assertEqual(boot.air72_preflight_mode(usb/"initramfs.tar"), "s3-xhci")
-            self.assertEqual(len({usb, arm, events, rehearsal, survey, ordinary}), 6)
+            state = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-state")
+            self.assertEqual(boot.air72_preflight_mode(state/"initramfs.tar"), "s3-state")
+            self.assertEqual(len({state, usb, arm, events, rehearsal, survey, ordinary}), 7)
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(state/"initramfs.tar", "s3-xhci")
             self.assertEqual(boot.verify(arm)["config_version"], boot.verify(ordinary)["config_version"])
             self.assertEqual(boot.air72_preflight_mode(arm/"initramfs.tar"), "s3-arm")
             with self.assertRaises(ValueError):

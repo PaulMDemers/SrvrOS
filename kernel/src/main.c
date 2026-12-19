@@ -3729,7 +3729,7 @@ void kmain(void) {
                 (uint64_t)checkpoint, (uint64_t)rejected);
             uint64_t ticket = rejected ? workspace_sleep_park() : 0;
             bool revoked = workspace_sleep_parked(ticket);
-            bool restarted = revoked && xhci_sleep_rehearse(block_parent(workspace_parked_device()),NULL);
+            bool restarted = revoked && xhci_sleep_rehearse(block_parent(workspace_parked_device()),NULL,XHCI_SLEEP_Q35);
             if(!restarted)halt_forever();
             bool reopened = workspace_sleep_reopen(ticket);
             console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
@@ -3913,8 +3913,10 @@ void kmain(void) {
         (void)xhci_uvc_probe_enable();
     bool storage_only=false;
 #ifdef SRVROS_AIR_BCM4360
-    const struct initramfs_file *usb_sleep=initramfs_find("/Air72-S3.xhci");
-    storage_only=bcm_ordinary && !bcm_power && usb_sleep && usb_sleep->size==1 &&
+    const struct initramfs_file *usb_link=initramfs_find("/Air72-S3.xhci");
+    const struct initramfs_file *usb_state=initramfs_find("/Air72-S3.state");
+    const struct initramfs_file *usb_sleep=usb_state ? usb_state : usb_link;
+    storage_only=bcm_ordinary && !bcm_power && (!!usb_link + !!usb_state)==1 && usb_sleep->size==1 &&
         usb_sleep->data[0]=='1' && !initramfs_find("/Air72-S3.readonly") &&
         !initramfs_find("/Air72-S3.rehearse") && !initramfs_find("/Air72-S3.events") &&
         !initramfs_find("/Air72-S3.arm");
@@ -4531,8 +4533,9 @@ void kmain(void) {
             bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
                 workspace_log_quiesce(5000);
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
-            if(logging && (!!survey + !!trial + !!events + !!arm + !!usb_sleep)==1 && marker->size==1 && marker->data[0]=='1') {
-                console_write(usb_sleep ? "Testing USB halt and restart. Keep the lid open. No sleep request.\n" :
+            if(logging && (!!survey + !!trial + !!events + !!arm + !!usb_link + !!usb_state)==1 && marker->size==1 && marker->data[0]=='1') {
+                console_write(usb_state ? "Testing USB controller state. Keep lid open. No sleep request.\n" :
+                    usb_sleep ? "Testing USB halt and restart. Keep the lid open. No sleep request.\n" :
                     arm ? "Testing lid wake settings twice. Keep the lid open. No sleep request.\n" :
                     events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :
                     trial ? "Testing a temporary wake page. No sleep request.\n" :
@@ -4543,8 +4546,10 @@ void kmain(void) {
                 bool revoked=parking && workspace_sleep_parked(ticket);
                 if(parking)console_printf("air72-s3-usb: revoked=%u generation=%u\n",(uint64_t)revoked,ticket);
                 if(usb_sleep) {
+                    enum xhci_sleep_mode mode=!usb_state ? XHCI_SLEEP_LINK :
+                        display_profile_is_air72_board() ? XHCI_SLEEP_AIR72 : XHCI_SLEEP_Q35;
                     if(!storage_only || !revoked || !xhci_sleep_rehearse(
-                            block_parent(workspace_parked_device()),air72_arm_with_usb_halted)) {
+                            block_parent(workspace_parked_device()),air72_arm_with_usb_halted,mode)) {
                         console_write("USB test incomplete. Photograph the screen and restart manually.\n");
                         console_sync();
                         halt_forever();
