@@ -18,7 +18,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def run(tables, status, *, missing_gpio=False):
+def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5)):
     with tempfile.TemporaryDirectory(prefix="air72-aml-") as name:
         folder = Path(name)
         def model(key, data):
@@ -37,7 +37,10 @@ def run(tables, status, *, missing_gpio=False):
         ec[0x60] = status
         pci = model("pci", bytes(256))
         base = 0xa74 if missing_gpio else 0x800
-        gpio = model("gpio", bytes([0xa5]) * (0xc00 - base))
+        data = bytearray([0xa5]) * (0xc00 - base)
+        if not missing_gpio:
+            data[0x9e4 - base], data[0xa74 - base] = pads
+        gpio = model("gpio", data)
         args = [PROBE, "--initialize", "--darwin", "--ec-contract", tables["ECDT"], tables["FACP"],
                 "--ec-model", model("ec", ec), "--io-model", f"{base}:{gpio}",
                 "--io-model", f"0x80:{model('post', bytes(4))}",
@@ -53,7 +56,7 @@ def run(tables, status, *, missing_gpio=False):
         return subprocess.run(args, capture_output=True, text=True, timeout=6)
 
 
-def verify(result, status):
+def verify(result, status, pads=(0xa5, 0xa5)):
     log = result.stdout
     require(result.returncode == 0 and "namespace-init: PASS" in log and
             "ec-model: disconnect=PASS" in log and "probe: tables=9 denied=0" in log and
@@ -69,14 +72,22 @@ def verify(result, status):
     require(ec == ["ec-model: write address=10 width=8 value=03",
                    "ec-model: write address=10 width=8 value=00"] +
             [f"ec-model: read address=60 width=8 value={status:02x}"] * 3, "Unexpected EC traffic")
-    gpio = ["io-model: read port=0x9e4 width=8 before=0xa5 value=0xa5",
-            "io-model: write port=0x9e4 width=8 before=0xa5 value=0xa1",
-            "io-model: read port=0xa74 width=8 before=0xa5 value=0xa5",
-            "io-model: write port=0xa74 width=8 before=0xa5 value=0xa5"]
+    def update(port, old, new):
+        return [f"io-model: read port={port:#x} width=8 before={old:#x} value={old:#x}",
+                f"io-model: write port={port:#x} width=8 before={old:#x} value={new:#x}"]
+    a, b = pads
+    # The Darwin _SB._INI sets GN46 before _PTS. Check the complete
+    # initialization I/O trace separately so a firmware change cannot
+    # silently turn a read-only snapshot into a different starting state.
+    init = log.split("sleep-model: begin=", 1)[0]
+    require([line for line in init.splitlines() if line.startswith("io-model:")] ==
+            [*update(0xa74, b, b | 4), *update(0xb90, 0xa5, 0xad)], "Unexpected initialization GPIO access")
+    b |= 4
     io = [line for line in transition.splitlines() if line.startswith("io-model:")]
-    require(io == ["io-model: write port=0x80 width=32 before=0x0 value=0x3", *gpio,
+    require(io == ["io-model: write port=0x80 width=32 before=0x0 value=0x3",
+                   *update(0x9e4, a, a & ~4), *update(0xa74, b, b | 4),
                    "io-model: write port=0x80 width=32 before=0x3 value=0x0",
-                   *(line.replace("0xa5", "0xa1") for line in gpio[:2]), *gpio[2:]], "Unexpected port traffic")
+                   *update(0x9e4, a & ~4, a & ~4), *update(0xa74, b | 4, b | 4)], "Unexpected port traffic")
     writes = [(int(a, 16), int(v, 16)) for a, v in re.findall(
         r"memory-model: write address=0x([0-9a-f]+) width=8 before=\S+ value=0x([0-9a-f]+)", transition)]
     def word(address, value):
@@ -90,12 +101,26 @@ def verify(result, status):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--vector-log", type=Path, help="repeat with GPIO bytes from a verified awake Air run")
     args = parser.parse_args()
     tables = {name: args.directory / name for name in TABLES}
     require(hashlib.sha256(b"".join(path.read_bytes() for path in tables.values())).hexdigest() == REFERENCE,
             "Expected the reference Air7,2 firmware capture")
     for status in (0, 1, 2, 3):
         verify(run(tables, status), status)
+    # Exercise both GPIO transitions even when the default fixture
+    # already has the intended output value on one of these pins.
+    for pads in ((0x04, 0), (0xfb, 0xff)):
+        verify(run(tables, 3, pads=pads), 3, pads)
+    if args.vector_log:
+        from air72_power import verify_s3_inventory
+        sample = verify_s3_inventory(args.vector_log.read_text(errors="replace"), vector=True)
+        gpio = sample["gpio"]
+        require(gpio["stable"], "No stable GPIO sample for replay")
+        pads = gpio["pad28"], gpio["pad46"]
+        verify(run(tables, 3, pads=pads), 3, pads)
+        print(f"air72-aml: captured GPIO replay passed, changed28={int(bool(pads[0]&4))} "
+              f"init_changed46={int(not (pads[1] & 4))} hardware_access=none")
     refused = run(tables, 3, missing_gpio=True)
     require(refused.returncode == 1 and "namespace-init: PASS" in refused.stdout and
             "SystemIO access denied" in refused.stderr and r"sleep-model: begin=\_PTS:3" in refused.stdout

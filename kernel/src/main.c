@@ -4535,7 +4535,7 @@ void kmain(void) {
                 workspace_log_quiesce(5000);
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
             if(logging && (!!survey + !!trial + !!events + !!arm + !!usb_link + !!usb_state)==1 && marker->size==1 && marker->data[0]=='1') {
-                console_write(usb_state ? "Testing USB controller state and timer restart. Keep lid open. No sleep request.\n" :
+                console_write(usb_state ? "Testing USB, wake address and timer. Keep lid open. No sleep request.\n" :
                     usb_sleep ? "Testing USB halt and restart. Keep the lid open. No sleep request.\n" :
                     arm ? "Testing lid wake settings twice. Keep the lid open. No sleep request.\n" :
                     events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :

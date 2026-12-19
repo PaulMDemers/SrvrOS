@@ -140,6 +140,10 @@ def main():
                         r"^s3-rehearsal: low=(0x[0-9a-f]+) private=(0x[0-9a-f]+) kernel=(0x[0-9a-f]+) "
                         r"bytes=([0-9]+) readback=1 retired=1 facs_same=1 sleep=0$", first, re.M)
                     assert len(rehearsal) == 1
+                    vectors = [line for line in first.splitlines() if line.startswith("s3-vector")]
+                    assert vectors == [f"s3-vector: low={rehearsal[0][0]} published=1 checked=1 "
+                                       "withdrawn=1 retired=1 facs_same=1 sleep=0"]
+                    assert first.index("s3-rehearsal:") < first.index(vectors[0]) < first.index("s3-fixture: enter")
                     low, private, kernel, size = (int(x, 0) for x in rehearsal[0])
                     assert 0 < low < 0xa0000 and 0 < private <= 0xffffffff and 0 < size <= 4096
                     assert len({low, private, kernel}) == 3 and not (low | private | kernel) % 4096
@@ -187,6 +191,7 @@ def main():
         assert b"s3-interrupts: timer_delivered=1" in report
         assert b"s3-private: damaged_rejected=1 retired=1" in report
         assert b"readback=1 retired=1 facs_same=1 sleep=0" in report
+        assert report.count(vectors[0].encode()) == 1
         assert ("s3-private: expected=%s observed=%s retired=1" % resumed[0]).encode() in report
         assert b"s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in report
         assert b"s3-fixture: rtc_post_group=1" in report

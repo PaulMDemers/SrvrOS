@@ -96,6 +96,8 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             assert b"Checking sleep resources" in start
             assert b"air72-s3:" not in start and final.count(b"air72-s3:") == 1
             assert b"air72-events" not in final and b"air72-arm:" not in final
+            assert b"s3-vector:" not in final and b"air72-ecss:" not in final
+            assert b"air72-igdm:" not in final and b"air72-gpio:" not in final
             assert b"air72-fields:" not in final and b"s3-irq:" not in final and b"s3-interrupts:" not in final
             if survey == "s3-state":
                 assert final.count(b"xhci-state:") == 2 and b"xhci-reader:" not in final

@@ -209,7 +209,34 @@ def verify_irq_rehearsal(log, lines, before, after):
     return dict(timer_ticks=int(ticks[1]), interrupts_restored=True, firmware_fields=observed)
 
 
-def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False):
+def verify_vector(log, lines, result):
+    """Require the new observations between arming, ACPI rollback and the first timer pause."""
+    if (len(lines) != 4 or lines[0] != "air72-ecss: before=0 after=0 idle=1" or
+            not log.index("air72-arm: cycle=2") < log.index(lines[0]) < log.index("air72-events-active:") or
+            not log.index("air72-events: tables=1") < log.index(lines[1]) < log.index(lines[2]) <
+            log.index("air72-fields:") < log.index(lines[3]) < log.index("s3-interrupts: phase=awake-before")):
+        raise ValueError("Missing or misplaced wake vector or firmware samples")
+    gpio = re.fullmatch(r"air72-gpio: base=(0x[0-9a-f]+) control=(0x[0-9a-f]+) enabled=([01]) stable=([01]) "
+                        r"pad28=(0x[0-9a-f]+) pad46=(0x[0-9a-f]+)", lines[1])
+    igdm = re.fullmatch(r"air72-igdm: aslb=(0x[0-9a-f]+) asls=(0x[0-9a-f]+) mapped=([01])", lines[2])
+    vector = re.fullmatch(r"s3-vector: low=(0x[0-9a-f]+) published=1 checked=1 withdrawn=1 "
+                          r"retired=1 facs_same=1 sleep=0", lines[3])
+    if not gpio or not igdm or not vector or int(vector[1], 16) != result["low"] or result["facs"] != 0x8ad06000:
+        raise ValueError("Invalid Air wake vector rehearsal")
+    base, ctrl, enabled, stable, a, b = (int(v, 0) for v in gpio.groups())
+    aslb, asls, mapped = (int(v, 0) for v in igdm.groups())
+    if (max(base, aslb, asls) > 0xffffffff or max(ctrl, a, b) > 255 or
+            enabled != (base == 0x801 and ctrl != 255 and bool(ctrl & 16)) or
+            (not enabled and (stable or a or b)) or mapped != result["firmware_fields"].get("igdm") or
+            (mapped and not aslb == asls == 0x8ad03190)):
+        raise ValueError("Inconsistent firmware decode or graphics mapping")
+    return dict(vector_restored=True, ecss_idle=True, graphics=dict(aslb=aslb, asls=asls, mapped=bool(mapped)),
+                gpio=dict(base=base, control=ctrl, stable=bool(stable), pad28=a if enabled else None,
+                          pad46=b if enabled else None))
+
+
+def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
+                        vector=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
@@ -219,6 +246,10 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     controller = [line for line in log.splitlines() if line.startswith("xhci-state")]
     reader = [line for line in log.splitlines() if line.startswith("xhci-reader")]
     interrupts = [line for line in log.splitlines() if line.startswith(("air72-fields", "s3-irq", "s3-interrupts"))]
+    samples = [line for line in log.splitlines() if line.startswith(("s3-vector", "air72-ecss", "air72-gpio", "air72-igdm"))]
+    if samples and not (state or irq or vector):
+        raise ValueError("Unexpected firmware samples")
+    irq = irq or vector or bool(samples)
     state = state or irq
     if state:
         xhci = True
@@ -291,6 +322,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         if irq or interrupts:
             result.update(irq_result)
             result.update(verify_workspace_link(log))
+            if vector or samples:
+                result.update(verify_vector(log, samples, result))
     return result
 
 
@@ -651,6 +684,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-vector", action="store_true", help="require awake wake vector publication and withdrawal")
     mode.add_argument("--s3-irq", action="store_true", help="require the parked interrupt and timer rehearsal")
     mode.add_argument("--s3-state", action="store_true", help="verify Air xHCI save and restore across lid arming")
     mode.add_argument("--s3-xhci", action="store_true", help="verify USB halt and restart across lid arming")
@@ -664,8 +698,8 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or args.s3_state or args.s3_irq:
-        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq)}
+    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or args.s3_state or args.s3_irq or args.s3_vector:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

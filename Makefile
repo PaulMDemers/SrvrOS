@@ -3833,6 +3833,14 @@ build/tests/acpi-ec-resources-host$(HOST_EXE): tools/test_acpi_ec_resources.c ke
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_acpi_ec_resources.c kernel/src/drivers/acpi_ec_resources.c -o $@
 
+.PHONY: test-s3-vector
+test-power: test-s3-vector
+test-s3-vector: build/tests/s3-vector-host$(HOST_EXE)
+	$<
+build/tests/s3-vector-host$(HOST_EXE): tools/test_s3_vector.c kernel/src/arch/x86_64/s3_vector.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_s3_vector.c -o $@
+
 .PHONY: test-air72-events
 test-power: test-air72-events
 test-air72-events: build/tests/air72-events-host$(HOST_EXE)

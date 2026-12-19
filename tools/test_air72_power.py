@@ -87,6 +87,25 @@ class ConnectedPower(unittest.TestCase):
                 verify_s3_inventory(irq.replace(ss, link), irq=True)
         self.assertEqual(verify_s3_inventory(irq, irq=True)["timer_ticks"], 2)
         self.assertEqual(verify_s3_inventory(irq, irq=True)["firmware_fields"]["osys"], 0x2710)
+        ecss = "air72-ecss: before=0 after=0 idle=1\n"
+        gpio = "air72-gpio: base=0x801 control=0x10 enabled=1 stable=1 pad28=0xa1 pad46=0xa5\n"
+        igdm = "air72-igdm: aslb=0x8ad03190 asls=0x8ad03190 mapped=1\n"
+        vector = "s3-vector: low=0x1000 published=1 checked=1 withdrawn=1 retired=1 facs_same=1 sleep=0\n"
+        new = irq.replace("air72-events-active:", ecss + "air72-events-active:").replace(
+            fields, gpio + igdm + fields + vector)
+        fresh = verify_s3_inventory(new, vector=True)
+        self.assertTrue(fresh["vector_restored"] and fresh["ecss_idle"] and fresh["graphics"]["mapped"])
+        self.assertEqual(fresh["gpio"]["pad28"], 0xa1)
+        disabled = new.replace(gpio, "air72-gpio: base=0x0 control=0x0 enabled=0 stable=0 pad28=0x0 pad46=0x0\n")
+        self.assertIsNone(verify_s3_inventory(disabled, vector=True)["gpio"]["pad46"])
+        for bad in (irq, new + vector, new.replace(vector, ""), new.replace(ecss, ""), new.replace("after=0 idle", "after=3 idle"),
+                    new.replace(igdm, ""), new.replace("asls=0x8ad03190", "asls=0x0"),
+                    new.replace("base=0x801", "base=0x401"), new.replace("pad28=0xa1", "pad28=0x101"),
+                    new.replace("withdrawn=1", "withdrawn=0"), new.replace("published=1", "published=0"),
+                    new.replace("low=0x1000 published", "low=0x2000 published"),
+                    new.replace(fields + vector, vector + fields), new.replace(vector, "") + vector):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, vector=True)
         absent = irq.replace(fields, "air72-fields: gnvs=0\n")
         self.assertFalse(verify_s3_inventory(absent, irq=True)["firmware_fields"]["gnvs"])
         for bad in (irq.replace("igdm=1", "igdm=0"), irq.replace(fields, ""), state, irq + timer, irq.replace(timer + reader, reader + timer),

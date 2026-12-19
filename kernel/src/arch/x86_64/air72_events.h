@@ -6,6 +6,6 @@
 
 /* Air7,2 only. Caller has checked the firmware, root, clock and wake page,
  * quiesced logging and masked interrupts. Never used by ordinary Home. */
-bool air72_event_check(const volatile uint8_t *facs, bool arm);
+bool air72_event_check(const volatile uint8_t *facs, bool arm, bool check_sleep);
 
 #endif

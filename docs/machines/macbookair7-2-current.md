@@ -141,17 +141,21 @@ The zero in the failure message came from an unset register offset.
 Only the startup log and photo survived. The negotiated USB 2 speed
 was not logged. Ubuntu saw the drive at 5000 Mb/s after the restart.
 
-The next powered controller test accepts a direct high-speed workspace
-on either external USB 2 port as well as the SuperSpeed ports. Scope
-is the storage-only xHCI path, Air evidence and tests. Retain drive,
-topology, write and sector checks. Repeat the pending CPU0 interrupt
-and timer rehearsal. No system sleep request or change to the Air Home
-or Pro8,1 sleep policies.
+Release `d75295cfa9d70e1e` from `f705f31c9` passed on port 13 at
+SuperSpeed with 1024-byte bulk packets. The timer delivered three
+ticks after restoration. Both lid cycles passed, all four USB links
+resumed, the sector matched and the workspace reopened. All five
+hashes and Ubuntu recovery verified. High-speed USB 2 remains covered
+by the host model only. GNVS reported OSYS and PWRS zero, LIDS one
+and TCNT four. The old graphics check used a relative PCI offset, so
+this result says nothing about the graphics lid field.
 
-Integrate main `81de83248` (#616) with Apps `eb854b4`, UI `4c05fc09c`
-and Ports `d1868d112`. Keep both the Air blank callback and the
-Pro11,2 desktop lease flag in the shared presentation backend.
-Recheck the display broker, desktop, USB, power and staging paths.
+This branch includes main `81de83248` (#616) with Apps `eb854b4`, UI
+`4c05fc09c` and Ports `d1868d112`. The next storage-only test checks
+reversible FACS vector publication, EC sleep state and firmware field
+access. Scope is the Air event code, private wake page, Q35 fixture
+and return verifier. Keep ordinary Home and Pro8,1 unchanged. No Air
+sleep request, firmware method execution or change to companion pins.
 
 ## Unified Home on Air7,2
 

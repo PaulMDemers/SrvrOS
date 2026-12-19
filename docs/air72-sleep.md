@@ -370,10 +370,54 @@ the timer, halt with the workspace unmounted. Photograph the screen.
 Q35 exercises the same callback after its own S3 return. The two exact
 image VM boots still refuse Air-specific operations on the wrong board.
 
+Release `d75295cfa9d70e1e` passed the parked timer and interrupt
+checks on the Air. The timer delivered three ticks. Both arming cycles,
+the controller and the workspace recovered on port 13 at SuperSpeed.
+OSYS and PWRS were zero and LIDS was one. The model selects Darwin
+during namespace initialization. A zero in the uninitialized native
+field does not establish that firmware branch.
+
+## Reversible firmware wake address
+
+The next `--air72-s3-state` image adds a second wake page rehearsal.
+Keep the same charger, direct workspace and open lid setup with the
+SD slot empty. The test temporarily changes the 32-bit waking vector
+in ACPI NVS RAM. It leaves the extended vector, global lock and sleep
+control register untouched. It does not flash firmware or request S3.
+
+The original unpublished page check still runs first. In ACPI mode
+check that ECSS at EC byte 0x10 is zero before and after both lid
+arming cycles. Restore ACPI state and sample GPIO bytes 0x9e4 and
+0xa74 only with the expected LPC GPIO base and decode enabled. Check
+the graphics address against GNVS and the reference NVS range. The
+DSDT defines ASLS at +0xbc **relative to IGDP at 0x40**. The correct
+PCI address is 0xfc. Disregard the previous unavailable CLID result.
+
+With USB halted, interrupts masked and one kernel root, check the
+FACS mapping for supervisor write access. Rebuild the private page
+and verify the image before publishing. Compare and exchange only a
+zero vector. Read back the full FACS and the live page, check PM1
+control and withdraw only the exact vector published. Check every
+original FACS byte before freeing the page. If ownership is lost,
+retain the page and halt with the workspace unmounted. Photograph
+the message before restarting. On success, continue to the timer
+and USB checks. The Q35 fixture repeats this sequence before its
+independent S3 test. See [ACPI 5.2.10](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#firmware-acpi-control-structure-facs).
+
+Run `make test-s3-vector test-air72-events test-air72-power-report`.
+Verify the saved report with `python3 tools/air72_power.py --s3-vector EXIT_LOG`.
+Missing GPIO decode or graphics mapping is reported separately from
+vector success. For stable GPIO samples, run
+`python3 tools/air72_sleep_model.py DIRECTORY --vector-log EXIT_LOG`.
+Only the two sampled pad bytes initialize the offline GPIO model.
+It verifies the initialization writes separately, including the
+Darwin GN46 update before sleep preparation. All other regions remain
+synthetic. The physical test makes no ECSS, GPIO or graphics writes.
+
 ## Remaining sleep work
 
-The parked interrupt test awaits physical verification. Before
-Air S3, verify firmware preparation and wake handling, interrupt restoration after power loss,
+The wake address test awaits physical verification. Before Air S3,
+verify firmware preparation and wake handling, interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

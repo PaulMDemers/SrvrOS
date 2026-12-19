@@ -18,6 +18,7 @@
 #include "ioapic.h"
 #include "lapic.h"
 #include "s3_rtc_trace.h"
+#include "s3_vector.h"
 
 extern const uint8_t s3_wake_start[], s3_wake_end[], s3_wake_segment[];
 extern const uint8_t s3_wake_cr3[], s3_wake_efer[], s3_wake_cr0[];
@@ -410,11 +411,29 @@ static const struct acpi_table_info *air72_single_table(uint32_t signature) {
     return found;
 }
 
-static bool s3_rehearse(uint64_t facs, uint64_t candidate);
+static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port);
+
+/* Apple declares GPBS=0x800. Read only the two ByteAcc fields after
+ * checking the PCH decode. Never enable a missing resource. */
+static void air72_gpio_fields(void) {
+    const struct pci_device *lpc = pci_find_by_class(6, 1);
+    bool known = lpc && !lpc->bus && lpc->device == 31 && !lpc->function &&
+        lpc->vendor_id == 0x8086 && lpc->device_id == 0x9cc3;
+    uint32_t base = known ? pci_read_config32(lpc, 0x48) : 0;
+    uint8_t control = known ? pci_read_config8(lpc, 0x4c) : 0;
+    bool enabled = base == 0x801 && control != 0xff && (control & 0x10);
+    uint8_t a = enabled ? inb(0x9e4) : 0;
+    uint8_t b = enabled ? inb(0xa74) : 0;
+    bool stable = enabled && pci_read_config32(lpc, 0x48) == base &&
+        pci_read_config8(lpc, 0x4c) == control && inb(0x9e4) == a && inb(0xa74) == b;
+    console_printf("air72-gpio: base=%x control=%x enabled=%u stable=%u pad28=%x pad46=%x\n",
+        (uint64_t)base, (uint64_t)control, (uint64_t)enabled, (uint64_t)stable, (uint64_t)a, (uint64_t)b);
+}
 
 /* Sample only the fields used by the modeled Air methods. Both ranges
  * lie within a single page each. Never follow an arbitrary AML pointer. */
 static void air72_sleep_fields(const struct limine_memmap_response *map,const struct pci_device *gpu) {
+    air72_gpio_fields();
     const uint64_t gnvs = 0x8ad28a90, igdm = 0x8ad03190;
     if (!contains_nvs(map, gnvs) || !contains_nvs(map, gnvs+0x130) ||
         !hhdm_matches(gnvs) || !hhdm_matches(gnvs+0x133)) {
@@ -423,9 +442,12 @@ static void air72_sleep_fields(const struct limine_memmap_response *map,const st
     }
     const uint8_t *fields = pmm_phys_to_virt(gnvs);
     uint64_t aslb = load_le(fields+0x130, 4);
-    bool matched = aslb == igdm && pci_read_config32(gpu, 0xbc) == igdm &&
+    /* IGDP starts at PCI offset 0x40. ASLS is at +0xbc in that region. */
+    uint32_t asls = pci_read_config32(gpu, 0xfc);
+    bool matched = aslb == igdm && asls == igdm &&
         contains_nvs(map, igdm) && contains_nvs(map, igdm+0x1ac) &&
         hhdm_matches(igdm) && hhdm_matches(igdm+0x1af);
+    console_printf("air72-igdm: aslb=%x asls=%x mapped=%u\n", aslb, (uint64_t)asls, (uint64_t)matched);
     uint64_t clid = matched ? load_le(pmm_phys_to_virt(igdm+0x1ac), 4) : 0;
     console_printf("air72-fields: gnvs=1 osys=%x p80d=%x lids=%u pwrs=%u tcnt=%u igdm=%u clid=%x\n",
         load_le(fields, 2), load_le(fields+11, 4), (uint64_t)fields[15], (uint64_t)fields[16],
@@ -486,7 +508,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
     bool ready = clear && low && cpu && sole && root && root <= UINT32_MAX;
     console_printf("air72-s3: inventory=1 context=%u sleep=0\n", (uint64_t)ready);
     if (check == AIR72_INVENTORY) return;
-    if (!ready || (pm1 & (1u << 13)) || !s3_rehearse(facs, low)) {
+    if (!ready || (pm1 & (1u << 13)) || !s3_rehearse(facs, low, 0)) {
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
@@ -496,10 +518,12 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
             console_write("air72-events: refused=initial sleep=0\n");
             return;
         }
-        bool passed = air72_event_check(data, check != AIR72_EVENTS);
+        bool passed = air72_event_check(data, check != AIR72_EVENTS, check == AIR72_IRQ);
         if (check == AIR72_IRQ && passed && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
-            s3_interrupts_rehearse();
+            if (data[32] == 1 && !inw(0x1804) && !(inb(0x188e)&1) &&
+                !(inb(0x189e)&1) && !(inb(0x1899)&0x40) && s3_rehearse(facs, low, 0x1804))
+                s3_interrupts_rehearse();
         }
     }
 }
@@ -614,7 +638,7 @@ static bool wake_page_readback(const struct wake_page *w) {
     return matches;
 }
 
-static bool s3_rehearse(uint64_t facs, uint64_t candidate) {
+static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port) {
     uint64_t cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
     if (!s3_root_admitted(vmm_kernel_address_space(), false) || !s3_cpu_has_pat() ||
@@ -625,13 +649,47 @@ static bool s3_rehearse(uint64_t facs, uint64_t candidate) {
     if (load_le(before, 4) != 0x53434146 || load_le(before + 4, 4) != sizeof before ||
         load_le(before + 12, 4) || (load_le(before + 16, 4) & 3) ||
         load_le(before + 24, 8) || load_le(before + 36, 4)) return false;
+    if (vector_port) {
+        /* Check effective write permission while this is still the only root. */
+        uint32_t eax=0x80000008u, ebx, ecx=0, edx;
+        __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+        struct vmm_alias_observation alias;
+        uint64_t frame = facs & ~4095ull;
+        if ((facs & 63) || !vmm_diagnostic_kernel_alias(vmm_kernel_address_space(),
+            (uintptr_t)pmm_phys_to_virt(frame), frame, 1, eax & 255, &alias, NULL) ||
+            !alias.writable || alias.user) {
+            console_write("s3-vector: refused=mapping sleep=0\n");
+            return false;
+        }
+    }
     struct wake_page w = {0};
     bool readback = false;
     if (wake_page_prepare(&w, candidate, cr0, s3_read_pat(), 0))
         readback = wake_page_readback(&w);
+    bool published = false, checked = false, withdrawn = false;
+    if (vector_port && readback) {
+        struct s3_vector v = {pmm_phys_to_virt(facs), before, (uint32_t)w.low, false};
+        uint16_t control = inw(vector_port);
+        published = !(control & ~1u) && (vector_port != 0x1804 || !control) &&
+            s3_vector_publish(&v);
+        /* No console, interrupts or PM writes while the vector is live. */
+        checked = published && s3_vector_matches(&v) && wake_page_readback(&w) &&
+            inw(vector_port)==control && s3_vector_matches(&v);
+        withdrawn = published && s3_vector_withdraw(&v);
+        if (!withdrawn && (published || !s3_vector_matches(&v))) {
+            console_write("s3-vector: ownership changed. Wake page retained. Photograph and restart manually.\n");
+            console_sync();
+            for (;;) __asm__ volatile ("cli; hlt");
+        }
+    }
     bool retired = wake_page_release(&w) && s3_root_admitted(w.kernel, false);
     bool same = true;
     for (unsigned i = 0; i < sizeof before; ++i) if (before[i] != data[i]) same = false;
+    if (vector_port) {
+        console_printf("s3-vector: low=%x published=%u checked=%u withdrawn=%u retired=%u facs_same=%u sleep=0\n",
+            w.low, (uint64_t)published, (uint64_t)checked, (uint64_t)withdrawn, (uint64_t)retired, (uint64_t)same);
+        return checked && withdrawn && retired && same;
+    }
     console_printf("s3-rehearsal: low=%x private=%x kernel=%x bytes=%u readback=%u retired=%u facs_same=%u sleep=0\n",
         w.low, w.root, w.kernel, (uint64_t)wake_size(), (uint64_t)readback, (uint64_t)retired, (uint64_t)same);
     return readback && retired && same;
@@ -764,7 +822,8 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     uint32_t fadt_length = 0;
     const uint8_t *fadt = find_fadt(&fadt_length);
     uint64_t facs = fadt_facs(fadt, fadt_length, 0x205348434f42ull, 0x604); /* BOCHS */
-    if (!facs || (facs & 63) || !contains_nvs(map, facs) || !hhdm_matches(facs) || !s3_rehearse(facs, 0)) {
+    if (!facs || (facs & 63) || !contains_nvs(map, facs) || !hhdm_matches(facs) || !s3_rehearse(facs, 0, 0) ||
+        !s3_rehearse(facs, 0, 0x604)) {
         console_write("s3-fixture: refused wake rehearsal\n");
         return false;
     }

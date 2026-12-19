@@ -22,7 +22,7 @@ enum {
     SMI_CMD = 0xb2, ENABLE = 0xf0, DISABLE = 0xf1,
     PM_ENABLE = 0x1802, PM_CONTROL = 0x1804, POWER_BUTTON = 1u << 8,
     GPE_STATUS = 0x1880, GPE_ENABLE = 0x1890, LID_BYTE = 14, EC_BYTE = 9,
-    EC_DATA = 0x62, EC_COMMAND_PORT = 0x66, EC_LID = 0x60, EC_WAKE = 0x68,
+    EC_DATA = 0x62, EC_COMMAND_PORT = 0x66, EC_SLEEP = 0x10, EC_LID = 0x60, EC_WAKE = 0x68,
     EC_BUSY = 0x53 /* SMI_EVT, BURST, IBF, OBF. Never consume SCI_EVT. */
 };
 
@@ -115,7 +115,7 @@ static void ec_command(void *ctx, uint8_t value) {
 }
 static void ec_address(void *ctx, uint8_t value) {
     (void)ctx;
-    if (value == EC_LID || value == EC_WAKE) outb(EC_DATA, value);
+    if (value == EC_LID || value == EC_WAKE || value == EC_SLEEP) outb(EC_DATA, value);
 }
 
 /* Synchronous boot owner with SCI masked. Poll the live PM reference
@@ -220,7 +220,7 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     return ok;
 }
 
-static bool roundtrip(const volatile uint8_t *facs, bool arm) {
+static bool roundtrip(const volatile uint8_t *facs, bool arm, bool check_sleep) {
     struct snapshot before = {0}, active = {0}, final = {0};
     uint8_t original[64];
     for (unsigned i = 0; i < sizeof original; ++i) original[i] = facs[i];
@@ -256,6 +256,11 @@ static bool roundtrip(const volatile uint8_t *facs, bool arm) {
     ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
     uint8_t lid = 0, wake = 0, lid2 = 0, wake2 = 0;
     bool read = admitted && read_field(&ec, EC_LID, &lid) && read_field(&ec, EC_WAKE, &wake);
+    /* ECSS is an eight-bit field in the audited DSDT. Never write it
+     * from the awake path. Require idle on both sides of wake arming. */
+    uint8_t start_sleep = 0xff, end_sleep = 0xff;
+    if (check_sleep)
+        read = read && arm && read_field(&ec, EC_SLEEP, &start_sleep) && !start_sleep;
     bool toggled = read && (lid & 3) == 3 && lid_roundtrip(&active, NULL, 0);
     /* Admit writes only under the exact rollback profile from this Air. */
     if (arm && toggled) {
@@ -266,6 +271,12 @@ static bool roundtrip(const volatile uint8_t *facs, bool arm) {
     }
     bool stable = toggled && read_field(&ec, EC_WAKE, &wake2) && read_field(&ec, EC_LID, &lid2) &&
         wake == wake2 && (lid2 & 3) == 3;
+    if (check_sleep) {
+        stable = stable && read_field(&ec, EC_SLEEP, &end_sleep) && !end_sleep &&
+            active_unchanged(&active);
+        console_printf("air72-ecss: before=%u after=%u idle=%u\n",
+            (uint64_t)start_sleep, (uint64_t)end_sleep, (uint64_t)stable);
+    }
     bool exited = mode(false);
     bool route_ok = snapshot(&final) && same_routes(&before, &final);
     bool enables = same_enables(&before, &final);
@@ -290,9 +301,9 @@ static bool roundtrip(const volatile uint8_t *facs, bool arm) {
     return stable && restored;
 }
 
-bool air72_event_check(const volatile uint8_t *facs, bool arm) {
+bool air72_event_check(const volatile uint8_t *facs, bool arm, bool check_sleep) {
     bool tables = air_tables();
-    bool pass = tables && roundtrip(facs, arm);
+    bool pass = tables && roundtrip(facs, arm, check_sleep);
     console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
     return pass;
 }
