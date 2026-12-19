@@ -6107,3 +6107,11 @@ GETs before inventory and require stable final confirmation.
 Exit snapshot verified, prior 358 files intact, USB clean. Service
 verified current and recovery images and Ubuntu default. Used ticket
 cleared. No trial armed.
+
+### Air7,1 timed codec recovery objective
+
+On device/macbookair7-1/hda-verification from 7184f2e4b, reviewed
+main 6c8d5ff62. Extend v16 with bounded GET-only timing for nodes
+02, 06 and 07 following the same single reset and identity checks.
+Require consecutive D0 observations and both complete inventories.
+Keep prior evidence strict, no D3 or new device writes.
