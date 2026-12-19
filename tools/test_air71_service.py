@@ -136,7 +136,7 @@ class ServiceTests(unittest.TestCase):
                                 dict(config_version=service.EFI_DESKTOP_PROFILE.replace("paced-", ""))):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
-            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4), (service.EFI_VCS1_C3_PROFILE, 5), (service.EFI_RC6_IDLE_PROFILE, 6), (service.EFI_VCS1_RTC_PROFILE, 7), (service.EFI_VCS1_DEPTH_PROFILE, 8), (service.EFI_VCS1_C7S_PROFILE, 9), (service.EFI_VCS1_PCH_PROFILE, 10), (service.EFI_VCS1_PREACK_PROFILE, 16), (service.EFI_VCS1_CRST_PROFILE, 15), (service.EFI_VCS1_RESTART_PROFILE, 14), (service.EFI_VCS1_ROUTES_PROFILE, 13), (service.EFI_VCS1_CODEC_PROFILE, 12), (service.EFI_VCS1_BCS_PROFILE, 11)):
+            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4), (service.EFI_VCS1_C3_PROFILE, 5), (service.EFI_RC6_IDLE_PROFILE, 6), (service.EFI_VCS1_RTC_PROFILE, 7), (service.EFI_VCS1_DEPTH_PROFILE, 8), (service.EFI_VCS1_C7S_PROFILE, 9), (service.EFI_VCS1_PCH_PROFILE, 10), (service.EFI_VCS1_PREACK_PROFILE, 16), (service.EFI_VCS1_D3HOT_PROFILE, 17), (service.EFI_VCS1_CRST_PROFILE, 15), (service.EFI_VCS1_RESTART_PROFILE, 14), (service.EFI_VCS1_ROUTES_PROFILE, 13), (service.EFI_VCS1_CODEC_PROFILE, 12), (service.EFI_VCS1_BCS_PROFILE, 11)):
                 with self.subTest(profile=profile), patch.dict(data, config_version=profile):
                     with self.assertRaises(ValueError):
                         receive()

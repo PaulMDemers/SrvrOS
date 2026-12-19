@@ -265,7 +265,9 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             assert "intel_observation_report" in symbols
         ring = "gt-bootstrap-ring-check-v1" in recipe
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
-        preack = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-preack-v1" in recipe.split()
+        d3 = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1" in recipe.split()
+        assert ("air71_d3_cycle" in symbols) == d3
+        preack = d3 or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-preack-v1" in recipe.split()
         assert ("air71_pre_ack" in symbols) == preack
         crst = preack or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-crst-v1" in recipe.split()
         assert ("air71_link_reset" in symbols) == crst

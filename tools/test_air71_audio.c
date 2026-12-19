@@ -20,6 +20,10 @@ static _Alignas(4096) uint8_t mock_mmio[4096];
 static bool mapped,writable;
 static unsigned mode,maps,command=6;
 static uint64_t clock_us=9000000;
+#ifdef SRVROS_AIR71_D3HOT
+static unsigned pmcsr,pm_writes,decode_writes;
+static uint64_t quiet_until;
+#endif
 bool intel_early_clients_ready(void){return mode!=1;}
 static bool hda_irq_off(void){return true;}
 static bool air71_wake_recipe(void){return true;}
@@ -38,6 +42,10 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){
     }
 }
 uint16_t pci_read_config16(const struct pci_device *d,uint8_t off){
+#ifdef SRVROS_AIR71_D3HOT
+    assert(clock_us>=quiet_until);
+    if(off==0x54)return pmcsr;
+#endif
     if(off==0x52){assert(d==&mock_pch);return mode==12?65535:mode>=20?51267:0x4003;}
     assert(d==&mock_pch && (off==4 || off==0x54));
     return off==4?command:mode==3?11:8;

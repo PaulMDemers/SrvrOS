@@ -6297,3 +6297,29 @@ existing 32 coordinated waits and AP retirement. Record matched
 BSP-awake package counter windows around the transition. These
 windows cannot establish idle savings. Require verified D0, BAR,
 command, wake, link and codec recovery before declaring success.
+
+#### v17 procedure and evidence
+
+The isolated --intel-gt-vcs1-d3hot-air71 image requires the tested
+v16 ownership, quiet inventory and SDIN0 sequence. Hold link reset,
+verify PM capability C843 and PMCSR 0008, turn Command 2 to 0.
+Require PMCSR 0008/000B/0008 with two halfword stores, PME disabled
+and clear. Wait at least 12 ms after each PM store before examining
+configuration. A changed owner, SMI, BAR drift, unexpected PME or
+uncertain completion stops the transaction. No speculative retries.
+With verified ownership, return to D0 even on a bad middle counter
+sample. Require D0 and decode readback before accessing HDA MMIO.
+Leave bus mastering inhibited until machine reset. Retain the v16
+codec checks and the single constrained muted format repair.
+
+The existing low_us reports the pre-cycle reset hold. The new held
+field includes the three 10 ms active-BSP windows and both quiet
+times before link release. Both logs must match. No coordinated
+wait occurs in D3hot. Do not combine these readings with earlier
+AP samples to claim savings. A halt requires a photo of the phase,
+PMCSR and stage followed by a restart into Ubuntu.
+
+512 focused tests passed including dropped decode and power writes,
+deadline and counter failures, SMI, PME, identity, reset and wake
+drift. Both SDIN0 cases and both blitter entry states replayed.
+PCH, RTC and handoff checks passed. Native validation pending.

@@ -62,6 +62,21 @@ static bool mock_delay(uint64_t delay){
         return true;
     }
 #endif
+#ifdef SRVROS_AIR71_D3HOT
+    if(edges==1 && delay>=10000){
+        assert(!command);
+        if(delay==12000){
+            if(mode==106 && pm_writes==1)air_boot.seed_smi=1;
+            if(mode==107 && pm_writes==2)mock_pch.device=26;
+            if(mode==108 && pm_writes==1)pmcsr|=0x8000;
+            if(mode==109 && pm_writes==1)return false;
+            if(mode==110 && pm_writes==2)mock_mmio[14]=1;
+            if(mode==111 && pm_writes==2)mock_mmio[12]=1;
+            if(mode==112 && pm_writes==2)mock_mmio[8]=1;
+        }
+        return !(mode==105 && delay==10000 && pm_writes==1);
+    }
+#endif
     if(edges!=1)return true;
     if(acks && (mode==64 || mode>=225)){
         assert(command==2 && acks==1 && !mock_mmio[8]);
@@ -217,6 +232,20 @@ static void mock_status(unsigned v){
 #ifdef SRVROS_AIR71_RESTART
 static unsigned writes;
 void pci_write_config16(const struct pci_device *d,uint8_t off,uint16_t value){
+#ifdef SRVROS_AIR71_D3HOT
+    if(writes==5){
+        assert(clock_us>=quiet_until && d==&mock_pch && edges==1 && acks==1 && (!mock_mmio[8] || (mode==112 && off==4 && value==2)));
+        if(off==4){
+            assert(pmcsr==8 && decode_writes<2 && value==(decode_writes?2:0));
+            if(mode!=101+decode_writes++)command=value;
+        }else{
+            assert(off==0x54 && !command && pm_writes<2 && value==(pm_writes?8:11));
+            quiet_until=clock_us+12000;
+            if(mode!=103+pm_writes++)pmcsr=value;
+        }
+        return;
+    }
+#endif
     static const unsigned seq[]={6,2,0,2,6};
 #ifdef SRVROS_AIR71_CRST
     if(writes==4){
@@ -250,6 +279,11 @@ int main(void){
         if(mode>20 && mode<62)continue;
 #ifdef SRVROS_AIR71_PREACK
         memset(power_reads,0,sizeof power_reads);
+#ifdef SRVROS_AIR71_D3HOT
+        memset(&d3,0,sizeof d3);
+        pmcsr=8;pm_writes=decode_writes=0;quiet_until=0;
+        if(mode<101 || mode>112)
+#endif
         if(mode>99 && mode!=208 && mode!=218 && mode!=225)continue;
 #else
         if((mode>77 && mode<201) || mode==212)continue;
@@ -290,7 +324,17 @@ int main(void){
 #ifdef SRVROS_AIR71_CRST
         if(mode==76 || mode==77){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
 #ifdef SRVROS_AIR71_PREACK
-        assert(writes==5 && command==2 && !tag && acks==1 && crst.pre==1);
+        assert(writes==5 && !tag && acks==1 && crst.pre==1);
+#ifdef SRVROS_AIR71_D3HOT
+        if(mode>=101 && mode<=112){
+            assert(!ok && mapped && edges==1 && !crst.commands && !muted);
+            assert(pm_writes==(mode==101?0u:mode==103 || mode==106 || mode==108 || mode==109?1u:2u));
+            if(mode==105)assert(command==2 && pmcsr==8);
+            continue;
+        }
+        if(edges==2)assert(pm_writes==2 && decode_writes==2 && pmcsr==8 && d3.held==55100);
+#endif
+        assert(command==2);
         if(mode>=89 && mode<=99){
             assert(crst.post==1 && crst.ack && acks==1 && !crst.sets);
             if(mode==89){
@@ -315,7 +359,11 @@ int main(void){
         assert(crst.read_high && !crst.high && !crst.post && edges);
         if(mode==63 || mode==218){
             assert(!ok && edges==1 && mapped && !crst.commands && !muted);
+#ifdef SRVROS_AIR71_D3HOT
+            assert(crst.failure==(mode==63?207u:300u) && !pm_writes && !decode_writes);
+#else
             assert(crst.failure==(mode==63?207u:218u));
+#endif
             continue;
         }
         if(mode>=83 && mode<=88){

@@ -214,7 +214,14 @@ __attribute__((noinline)) bool air71_route_query(void) {
             return true;
         }
         if(!air71_audio_step("Audio 82  Inhibiting DMA, resetting link and checking SDIN0\n"))return true;
+#ifdef SRVROS_AIR71_D3HOT
+        if(!air71_audio_step("D3hot  Guarded audio power cycle, then D0 recovery\n"))return false;
+#endif
         if(!air71_link_reset()){
+#ifdef SRVROS_AIR71_D3HOT
+            air71_audio_halt();
+            d3_report();
+#endif
             air71_audio_halt();
             if(crst.stage>=1)s2_report();
             console_printf("air71-crst: HALTED stage=%u commands=%u low=%u settle=%u last=%u\n",

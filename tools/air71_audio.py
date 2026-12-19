@@ -450,3 +450,33 @@ def preack_result(data, low_us, *, bounded=False):
         if rows != [b"air71-preack: high=0 held=0"]:
             raise ValueError("Missing pre-reset or reset-low SDIN0 clearance")
     return dict(**result, before_assertion=0, during_reset=0)
+
+
+def d3_result(data, low_us):
+    """Validate the isolated active-BSP measurements, separate from AP idle."""
+    def capture(name):
+        return [s for s in data[name].splitlines() if s.startswith((b"air71-d3", b"D3hot "))]
+    rows = capture("boot.log")
+    if (rows != capture("exit.log") or len(rows) != 5 or
+            rows[0] != b"D3hot  Guarded audio power cycle, then D0 recovery"):
+        raise ValueError("Missing or conflicting D3hot evidence")
+    header = re.fullmatch(rb"air71-d3: phase=6 stores=2 pm=8 cmd=2 in=(\d{5}) out=(\d{5}) held=(\d{5})", rows[1])
+    if not header:
+        raise ValueError("Unverified D0 or decode restoration")
+    entry, leave, held = map(int, header.groups())
+    if not (12000 <= entry < 20000 and 12000 <= leave < 20000):
+        raise ValueError("Invalid power transition quiet time")
+    windows = []
+    for i, pm in enumerate((8, 11, 8)):
+        match = re.fullmatch(f"air71-d3-window: i={i} pm={pm} ".encode() +
+                             rb"us=(\d{5}) tsc=(\d{8}) c2=(\d{1,8}) c3=(\d{1,8})", rows[i+2])
+        if not match:
+            raise ValueError("Invalid D3hot window sequence")
+        us, tsc, c2, c3 = map(int, match.groups())
+        if not (10000 <= us < 15000 and us*1400 <= tsc <= us*1800 and c2+c3 <= tsc):
+            raise ValueError("Invalid D3hot package counters")
+        windows.append(dict(pmcsr=pm, us=us, tsc=tsc, package_c2=c2, package_c3=c3))
+    if held < low_us + entry + leave + sum(w["us"] for w in windows):
+        raise ValueError("Reset duration shorter than D3hot sequence")
+    return dict(bsp_awake=True, windows=windows, entry_us=entry, return_us=leave,
+                reset_hold_us=held, controller_d0=True, dma_enabled=False)

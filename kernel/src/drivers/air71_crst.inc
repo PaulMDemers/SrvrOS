@@ -360,6 +360,10 @@ static bool link_edge(unsigned value) {
     return s2_fail(value?221:0,100000);
 }
 
+#ifdef SRVROS_AIR71_D3HOT
+#include "air71_d3hot.inc"
+#endif
+
 static bool link_baseline(void) {
     const unsigned *dac=routes[0].node[3];
     if(dac[R_CAP]!=0xd043d || dac[R_FORMAT]!=0x4011 || dac[R_OUT]!=0x8080 ||
@@ -408,6 +412,10 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
     crst.low=timer_monotonic_us()-begin;
     if(crst.low<1100)return s2_fail(210,crst.low);
     if(crst.low>=10000)return s2_fail(211,crst.low);
+#ifdef SRVROS_AIR71_D3HOT
+    /* low is the pre-transition reset hold. Log the extended hold separately. */
+    if(!air71_d3_cycle(begin))return s2_fail(300+d3.phase,d3.pm);
+#endif
     if(!link_edge(1))return false;
     crst.stage=3;
     begin=timer_monotonic_us();
@@ -423,6 +431,9 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
        !vmm_unmap_page(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA || vmm_virt_to_phys(AIR_PCH_VA,&pa) ||
        !air_audio_command_guard_mode(pch.dev,pch.root,false,2,false))return false;
     s2_report();
+#ifdef SRVROS_AIR71_D3HOT
+    d3_report();
+#endif
 #ifdef SRVROS_AIR71_PREACK
     widget_report();
 #endif

@@ -140,6 +140,38 @@ class CodecTest(unittest.TestCase):
 
 
 class RoutesTest(unittest.TestCase):
+    def test_isolated_d3hot(self):
+        from air71_audio import crst_result, preack_result, d3_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "routes"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DTEST_CODEC", "-DSRVROS_AIR71_PCH",
+                            "-DSRVROS_AIR71_D3HOT", "-DSRVROS_AIR71_PREACK", "-DSRVROS_AIR71_CRST", "-DSRVROS_AIR71_RESTART", "-DSRVROS_AIR71_CODEC", "-DSRVROS_AIR71_ROUTES", "tools/test_air71_audio.c",
+                            "-o", exe], cwd=root, check=True)
+            logs = re.split(rb"case=[0-9]+\n", subprocess.check_output([exe]))[1:]
+
+        def check(log, other=None):
+            pair = {"boot.log": log, "exit.log": log if other is None else other}
+            low = crst_result(pair, timed=True)["low_us"]
+            preack_result(pair, low, bounded=True)
+            return d3_result(pair, low)
+
+        for i, log in enumerate(logs):
+            if i in (0, 7, 22, 28):
+                self.assertEqual(check(log)["reset_hold_us"], 55100)
+            else:
+                with self.assertRaises(ValueError):
+                    check(log)
+        for old, new in [(b"pm=11", b"pm=8"), (b"stores=2", b"stores=3"),
+                         (b"held=55100", b"held=55099"), (b"in=12000", b"in=11999"),
+                         (b"out=12000", b"out=20000"), (b"c3=0", b"c3=16000001")]:
+            bad = logs[0].replace(old, new)
+            with self.assertRaises(ValueError):
+                check(bad)
+            with self.assertRaises(ValueError):
+                check(logs[0], bad)
+
     def test_pre_reset_ack(self):
         from air71_audio import crst_result, preack_result
         root = Path(__file__).resolve().parents[1]
