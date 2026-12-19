@@ -5931,3 +5931,12 @@ Matched EFI helper trace, no new USB session, no exit snapshot.
 Both replays reproduced the incomplete collection. Photo and receipts
 retained locally. All 358 prior files intact, USB clean, service verified
 current and recovery images and Ubuntu default. Used ticket cleared.
+
+### Air7,1 stage 2 instrumentation objective
+
+From 8e5a3a427 on device/macbookair7-1/hda-verification, reviewed
+main 6c8d5ff62. Identify each reset-low and release check in v15,
+including the two STATESTS reads bracketing the single SDIN0
+acknowledgement. Preserve the order, deadlines, ownership, event
+and DMA guards. Defer rendering until outside the timed sequence.
+Add fault tests and paired receipt checks. No new hardware permissions.
