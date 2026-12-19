@@ -1642,3 +1642,24 @@ The driver tests covered each register rejection, deadline, poll
 exhaustion, changed registers and foreign FIS refusal. The host
 collector decoded 20 simulated shutdown cases. Storage, ext4, Files
 and boot tool tests passed. Physical register capture is pending.
+
+### First readiness sample return
+
+Release `85de79fed54f4a3f` at `6af3473e1` recorded **FAIL**.
+Before clearing ST, poll 1 rejected `interrupt-status` after 5 µs.
+TFD was 0x50, SSTS 0x630, SIG 0x101, SERR 0x50000, CMD 0x11c017
+and PxIS 0x400021. CI and SACT were zero. The final sample 32 µs
+later showed both engines stopped and PxIS 0x400000. TFD, SSTS,
+SERR, CI and SACT were unchanged. This run isolated extra PxIS bits
+0 and 5 (D2H register FIS and descriptor processed). The snapshots
+do not establish their origin or explain the earlier busy samples.
+Compare a verified final read completion with the first shutdown
+sample before changing policy. Retain the final stopped-port checks.
+
+Console and desktop read 410 and 7,652 bytes. The desktop exited
+after 61.54 seconds with 1,761 doc entries. All eleven SHA-256
+values matched Ubuntu over 13,563,356 bytes. No ATA writes or replay
+were reported. Ubuntu EFI, the installed payload and recovery verified,
+and the GRUB one-shot cleared. Only the receipt and workspace metadata
+changed on USB. No offline USB filesystem check ran on return.
+The archived `browse-return/shutdown.json` preserves the first sample.
