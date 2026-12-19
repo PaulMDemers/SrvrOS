@@ -5735,4 +5735,22 @@ with ChatGPT minimized passed four primary waits at 10,083–10,086 µs
 and a VM-only fifth wait with the timer stopped. IRQ8 arrived after
 15,923 µs and all peers completed by 15,961 µs. The VM polls without
 residency counters. Replay, default return, missing EFI and absent USB
-controls passed. Native pending.
+controls passed.
+
+Native release `c7fadd34539a03bc` (source `e1e4ef46c`, session
+`000663011c6bdade-00`) passed all four waits. Local timer wakes
+took 10,040, 10,024, 10,027 and 10,024 µs. Six RTC edges were
+verified and no backup wake was needed. Both physical cores recorded
+C3 in every window. Each sibling pair reported identical C3 deltas.
+Core 0 measured 99.73% and 99.57% across the overlapping APIC 0/1
+brackets and core 1 measured 99.63% and 99.64% across APIC 2/3.
+Package C2, C3, C6 and C7 deltas were all zero in every wait. These
+40.115 ms of observations do not identify the package constraint
+or establish sustained power savings.
+
+Timer and IRQ8 restoration passed, all three APs parked without faults
+and the standard 100 Hz timer calibrated. Both SSD engines remained
+running in both samples, translation stayed off, Wi-Fi was fenced and
+EFI issued no grants. All three USB snapshots replayed. Ubuntu boot ID
+changed, next_entry cleared and installed and recovery hashes matched.
+Automatic return awaits operator confirmation.
