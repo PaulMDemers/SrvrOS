@@ -9,6 +9,11 @@ bool intel_bdw_bcs_port_claim(const void *owner);
 bool intel_bdw_bcs_port_held(const void *owner);
 bool intel_bdw_bcs_port_release(const void *owner);
 
+/* Boot observer only. Atomically close an unused software port until
+ * reset. No borrowing, release, displacement or hardware authority. */
+bool intel_bdw_bcs_port_seal(void);
+bool intel_bdw_bcs_port_sealed(void);
+
 /* Lend the claimed FIFO to one request. The parent stays visible to its
  * hardware guards and cannot release the port until that request returns. */
 bool intel_bdw_bcs_port_lend(const void *owner,const void *request);

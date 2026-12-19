@@ -338,3 +338,466 @@ No bus master changed between SrvrOS snapshots. The BCM43602 remained
 fenced and translation remained off. This closes the two-page allocator
 reservation task only. Camera DMA, other possible SSD targets and shared
 unit ownership remain open. No VT-d initialization or live request follows.
+
+## Complete-inventory simulation · 2026-12-17
+
+**Keep the inherited root and translation state.** The verified return
+`000662cf298639b0-00` on `872795e8fe96eea4` passed both PCI samples.
+Replaying the capture stops before root selection. The earlier return
+`000662cecdbb99c1-00` fails the independent thermal identity check and
+cannot substitute for this inventory. Its enabled BCS observation remains
+separate evidence about preservation of the graphics queue.
+
+### Candidate and admission
+
+The [host simulator](../../tools/pro121_vtd.py) requires the collected
+session directory and its parent collection manifest. It checks the
+original three cumulative snapshots, desktop cleanup, SSD reservations,
+Wi-Fi fence, route and HDAU observations and both PCI passes. All 26
+functions must match the topology fixture. Graphics stays on its own unit.
+The 25 functions on the shared unit have 21 minimum group boundaries,
+including Serial IO DMA with SPI, LPC with SMBus and thermal, and the
+Thunderbolt NHI with its immediate bridge. Record all eleven bridges.
+Require separate evidence for routing, source aliases, firmware access
+and hotplug exclusion. No forwarding bridge inherits a child mapping.
+
+Only xHCI and speaker HDA have contexts in the candidate. Separate domains
+use 4 KiB leaves. Display HDA, camera, Thunderbolt, Wi-Fi, SSD, other
+integrated functions and all unknown requesters have no context.
+An absent SSD context **would endanger continued operation** if translation
+were enabled while its engines could issue DMA. Reject the switch even if
+every other prerequisite is satisfied. Its two boot-lifetime reservations
+establish allocator protection only. Do not stop the SSD, map just those
+two pages as a workaround or open a broad identity window.
+
+A future SSD-compatible design needs independent proof of the complete
+set of reachable data and descriptor pages, directions, address stability,
+firmware submission ownership and a transition safe for an already
+running controller. Otherwise retain the inherited boot path. The
+hypothetical success case assumes lifetime exclusion of all requesters
+without contexts. It cannot satisfy the running-SSD requirement today.
+
+### What the rehearsal exercises
+
+* The [host fixture](../../tools/pro121_vtd_fixture.c) calls the existing
+  confined C encoder. It uses only the observed pool sizes, 57 USB and
+  189 speaker HDA pages. Addresses, holes, access directions and domains
+  are synthetic. The four-level encoding is a test assumption. No
+  native capability or real per-page permission is inferred.
+* An independent walk checks the full 12-page image, all present and
+  absent root and context slots, distinct domains, exact leaves and
+  permissions, and rejects shared, cyclic or unreachable table pages.
+  The two contexts leave 65,534 source IDs absent. The run produced
+  246 leaves and rejected 1,968 premature reuse attempts. Each modeled
+  page requires ownership, visibility before submission, completion,
+  removal, invalidation, drain and scrubbing in order. This models
+  event ordering only. No actual queue or remapper is exercised.
+* The model separately withholds each of 25 requester, 21 boundary
+  and 10 platform proofs. All 56 omissions stop before publication.
+  For each of 12 checkpoints it injects a missing response, fault,
+  timeout, epoch change and stale acknowledgement. Fifteen failures
+  discard unpublished tables. The other 45 retain both roots and
+  reachable storage because selection may already have taken effect.
+  The model never assumes a safe rollback or translation disable.
+* No snapshot establishes a continuous hold. The replay issues no live
+  tokens. The synthetic completion trace is an ordering test, never
+  authorization for a native switch, GPU retirement or Wi-Fi DMA.
+
+Run from SrvrOS with a host C compiler and Python. Replace COLLECTION
+with the directory containing the archived collection manifest.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_vtd test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_vtd.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+```
+
+## Running SSD continuity model
+
+The [host rehearsal](../../tools/pro121_ssd.py) reuses the complete PCI
+audit and keeps the inherited state on the captured evidence. Session
+`000662cf298639b0-00` has two pinned pages containing a 1024-byte
+command list and a 256-byte received FIS area. Both engines were running
+and neither sample showed an issued or active slot. The remaining 6912
+bytes across the pages have no independent ownership proof. A reservation
+prevents reuse by the allocator. It cannot prove that firmware never uses
+the padding, submits commands or changes the addresses.
+
+### Synthetic alternatives
+
+The host C fixture produces two additional, unpublished images. Each
+adds one context on bus 4 for 04:00.0 in domain 3. The independent
+walker checks all root and context slots, every branch and every leaf.
+It requires the exact USB and speaker audio mappings from the original
+simulation. Graphics, Wi-Fi, peer functions and all other source IDs
+have no context in these images. The simulator never uses observed
+physical addresses as inputs to the encoder.
+
+| Synthetic profile | SSD pages | Total leaves | Assumed device access |
+|---|---:|---:|---|
+| Frozen submissions | 2 | 248 | Command list read/write for headers and byte counts, received FIS write only |
+| Two prepared commands | 7 | 253 | Same two pages plus two read-only command tables, two device-writable disk-read pages and one device-readable disk-write page |
+
+The second profile derives the additional pages from two invented
+command slots and their physical region descriptors. A 1024-byte transfer
+begins 512 bytes before a page boundary. One missing page, an unexpected
+leaf, changed permission, shared page, bad extent or wrong requester
+invalidates the image. The two commands remain unissued. The five extra
+pages illustrate one counterexample to a two-page guarantee. They are
+neither a measured requirement nor an upper bound on inherited SSD DMA.
+
+### Transition and failure handling
+
+All non-SSD holds are hypothetical for these traces. At each of the
+twelve model checkpoints require the same epoch, exact descriptors and
+addresses, continuous whole-page ownership, stable routing, both engines
+running, submission and firmware exclusion, no active commands, prior
+command drain and uninterrupted address translation. No operation stops
+or resets the SSD. A changed descriptor within the same page fails even
+when the page set is identical.
+
+For an asynchronous status write, model the inherited identity path
+before root selection, either path from selection through translation
+acknowledgement, and the candidate path afterward. This window is an
+assumption for fault injection. It does not establish hardware ordering.
+Each possible issue point is paired with every remaining completion
+point, including the same checkpoint. All 117 pairs per profile retained
+the same pinned destination. Later completion remains possible, so even
+a successful synthetic trace grants no reclamation.
+
+Seventeen injected faults at each checkpoint in each profile gave 102
+refusals before selection and 306 cases retaining both roots from the
+first potentially visible change onward. No SSD pages were released.
+A real transition still lacks evidence for continuous firmware exclusion,
+complete buffer ownership, prior command drain and gap-free FIS delivery.
+Keep the inherited root, Wi-Fi fence and native retirement block.
+
+Run from SrvrOS with the archived session folder. Only the host fixture
+and archived logs are used.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_ssd test_pro121_vtd test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_ssd.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+```
+
+## Can firmware submissions be excluded with the SSD running?
+
+**No continuous exclusion is established for this unit.** Keep the
+inherited AHCI and translation state. A non-interrupting solution would
+need independent evidence binding all possible firmware writers across
+the entire interval. Idle samples, the allocator pins and a signed-off
+OS driver path alone cannot supply that guarantee.
+
+### Controller handoff
+
+On Ubuntu 7.0.0-48-generic, host2 resolved below 00:1c.5 and Samsung
+04:00.0 (144d:a801). The AHCI driver's cached `ahci_host_cap2` was zero.
+The journal had 76 distinct boot IDs with matching AHCI 1.3, 32-slot
+and flags records for that address. None advertised `boh`. These are
+corroborating reports from the same Linux driver, not independent
+measurements of the SrvrOS boot. In [Linux v7.0 libahci](https://github.com/torvalds/linux/blob/v7.0/drivers/ata/libahci.c#L250-L258)
+the sysfs attribute returns the driver's saved capability value.
+The [flags formatter](https://github.com/torvalds/linux/blob/v7.0/drivers/ata/libahci.c#L2495-L2500)
+uses the corresponding capability bit.
+
+[AHCI 1.3.1 §§3.1.10–11 and 10.6](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=116)
+defines the optional BIOS/OS ownership protocol for background firmware
+access. With CAP2.BOH clear, BOHC is unimplemented. Do not probe it or
+request ownership. Even on a supporting controller, the capability alone
+cannot prove a completed handoff. The release sequence can involve
+firmware transaction completion and port cleanup. The current SrvrOS
+observer does not sample CAP2 or BOHC. No raw controller reads were
+added. A future passive CAP2 confirmation could check whether the boot
+environments agree but would not establish a writer hold.
+
+### Submission paths reviewed
+
+* The exact automatic Pro recipe in `pro121_wake_policy.h` selects RAM
+  storage without a startup journal. In `kernel/src/main.c` that avoids
+  both the diagnostic journal's AHCI initialization and ordinary AHCI
+  startup. The storage log confirms this choice. The controller remains
+  running. The normal command issue store in `kernel/src/drivers/ahci.c`
+  is outside this recipe. This does not exclude other firmware writers.
+* The saved Apple SataAhci SSDT (SHA-256
+  `bba6377166b9bf87dbfce7314bda2205d4363e2bb1f4ead74bfbfbf0ed9e9376`)
+  defines PRT0 under RP06.SSD0. Its _SDD prepares seven task-file
+  bytes in GTF0 and _GTF returns them. The captured DSDT (SHA-256
+  `b98865fbfe9b5212d039f43ec94878946b9bc62022a120faf84f71054c5d57ce`)
+  places GTF0 in GNVS. These methods supply data to an OS consumer
+  under [ACPI 6.4 §9.9](https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/09_ACPI-Defined_Devices_and_Device-Specific_Objects/ACPIdefined_Devices_and_DeviceSpecificObjects.html).
+  No direct AHCI issue store was identified in those methods. The RP06
+  power methods can alter power and link state, and _L69 can notify
+  the bridge. No method was executed as part of this investigation.
+* The inspected AML cannot enumerate SMM handlers or option-ROM code.
+  The cooperative EFI wake assumption, local interrupt masking and
+  unchanged PCH SMI status do not prove exclusion. The samples of
+  PCH routing occur after the two AHCI samples. Neither the CPU-side
+  firmware store to a command register nor the origin of a descriptor
+  change can be ruled out by a device DMA page allowlist. A firmware
+  command using an unlisted target could fault the still-running SSD.
+
+### Offline evidence and next decision
+
+[The audit](../../tools/pro121_ssd_firmware.py) replays the complete
+inventory and original automatic recipe. For each of 32 synthetic slots,
+an issue, acceptance and completion between two samples produced the
+same two clear port masks as a quiet trace. Each positive control left
+a command active at the second sample and was detected. This is an
+observability counterexample with no timing or real command assumptions.
+It neither attributes work to firmware nor measures its probability.
+
+For replay, supply an exported JSON object containing `boot` (32 hex
+digits), `bdf`, `driver`, `pci_id` and numeric `cap2` from the matched
+Ubuntu host. The JSON-lines journal input contains only kernel records
+for that BDF beginning with the AHCI version or flags prefix and includes
+`_BOOT_ID` and `MESSAGE`. Keep raw exports outside source control.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_ssd_firmware test_pro121_ssd test_pro121_vtd test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_ssd_firmware.py --release 872795e8fe96eea4 \
+  --cached CACHE.json --journal JOURNAL.jsonl COLLECTION/session-000662cf298639b0-00
+```
+
+Before reconsidering a live change, require a verifiable platform
+contract excluding post-handoff autonomous submissions, or an independent
+mechanism that enforces exclusion of command-register and descriptor
+writers while preserving receive DMA. Neither is available in the
+reviewed evidence. Additional quiet boots alone cannot close this gap.
+Even a valid submission hold would still leave whole-page ownership,
+prior command drain and uninterrupted receive delivery to prove.
+
+## Can the graphics unit alone isolate the Pro?
+
+Keep both remappers unchanged. The dedicated unit at `0xfed90000`
+covers requests from 00:02.0. It cannot enforce a destination policy
+on behalf of the other 25 functions assigned to `0xfed91000`. In the
+complete capture, shared translation was off and 11 bridges and 12
+other functions had bus mastering enabled. Bridge counts describe
+routing state. They do not count independent writers.
+
+The key distinction is between direct DRAM addresses and aliases through
+the graphics aperture. [Intel's Broadwell mobile datasheet, volume 2,
+§§2.11 and 2.14](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=32)
+describes incoming linear GMADR writes including DMI VC0. Restrictions
+on direct stolen memory accesses do not establish exclusion through
+GMADR. Unsupported X/Y writes give no documented guarantee of rejection.
+Even assuming perfect rejection for tiled addresses, the live first
+image page also has linear aliases. This is an analysis of possible
+routes. It supplies no evidence that a peer actually issued a write.
+
+Replay of release `872795e8fe96eea4`, session `000662cf298639b0-00`,
+preserved the disabled queue. The sole X fence covers pages [0,8704).
+All ranges below are half open, with 4096 bytes per page. The last
+column gives bus addresses in BAR2, distinct from backing RAM.
+
+| Object | GGTT pages | Linear GMADR range |
+| --- | --- | --- |
+| First possible spare | [8704,12864) | [0xb2200000,0xb3240000) |
+| Reserved blitter buffer | [16111,16127) | [0xb3eef000,0xb3eff000) |
+| 49,153 aliases of image page zero | [16383,65536) | [0xb3fff000,0xc0000000) |
+
+The single-reference run ends at page 16127. Preserving the last 16
+pages for the blitter leaves 7407 pages. Each surface needs 4000 image,
+128 fetch-tail and 32 padding pages. All 51 possible 64-page-aligned
+starts from 8704 through 11904 are linear. They overlap. Even before
+adding a gap, two surfaces would need 913 more pages in this run.
+No row grants ownership.
+
+The private pair at GPU pages [65536,69696) and [69760,73920) would
+avoid direct BAR2 addressing of the new surfaces. Their proposed slots
+currently repeat the same live page as the final guard. Replacing them
+requires exclusive table ownership and reader retirement. Furthermore,
+OS allocation of ordinary backing RAM does not restrict other DMA
+sources from addressing it directly. Neither moving the slots nor
+changing only the graphics root protects the inherited blitter range.
+A [drain](../intel-vtd-drain.md) alone cannot prevent new peer writes.
+
+To reopen this route require independently verified, continuous
+source or destination protection for the backing pages, aperture
+aliases, control paths and tables, plus completion of earlier writes
+and exclusion of firmware submissions. No such mechanism was identified
+in this evidence. Keep native retirement, table changes, flips and
+VT-d activation blocked.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_graphics_isolation test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_graphics_isolation.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+```
+
+Tests exercise both queue policies synthetically. The older enabled
+capture from `e06dc09c36e78007` fails the PCI check for 00:1f.6.
+Do not combine the two boots to claim a complete enabled observation.
+
+### Presentation with the inherited mapping
+
+A separate experiment could schedule CPU copies of small dirty regions
+into the existing front buffer. This avoids new mappings and GPU
+submission. It does not supply isolation or atomic presentation.
+At the observed mode's nominal 268.50 MHz and 2720 pixels per line,
+46 blank lines allow at most 466.0 microseconds. Moving 16,384,000
+bytes in that time requires about 35.2 GB/s of payload alone. Do not
+assume a full redraw fits.
+
+First simulate whole damage batches with scanline wrap, tile-row
+rounding, prefetch margins, delayed scheduling and posted-write
+completion. Require a bounded copy time before scheduling behind the
+scanout. Skip the optimization if bounds are missing, the batch spans
+too many rows or timing is stale. Keep the existing presenter available
+and avoid spinning or delaying USB service. No copy timings or tear-free
+behavior have been demonstrated by this replay.
+
+### Continuous exclusion for one display round trip
+
+**No continuous provider identified.** Replayed three independent native
+receipts with `python3 tools/pro121_exclusion.py --require-peers --release RELEASE SESSION`
+and `python3 tools/pro121_graphics_isolation.py --release RELEASE SESSION`.
+The table gives intervals in microseconds from the end of one sweep to
+the start of the next. Counting each full sweep as observed is generous
+because register reads are sequential.
+
+| Release | Blitter | Route 0 to 1 | Route 1 to 2 | Route 2 to PCI 0 | PCI 0 to 1 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `b79a37ce661aa30c` | Disabled | 106146 | 2039 | 255 | 4140 |
+| `6008690d3e1cfb1d` | Firmware | 106507 | 1999 | 256 | 4132 |
+| `3efb02c544bd2fb6` | Disabled | 105817 | 2037 | 255 | 4118 |
+
+The routing fields and peer configuration matched across samples within
+each boot. Both dedicated PCI sweeps followed the last routing check.
+The intervening display audio audit only covers that device. Eight of
+the twelve other enabled functions lacked engine samples. Pending status
+was unavailable for xHCI and PCH audio. These are observation gaps in
+the wake diagnostic. They give no bound on a future flip and show no
+actual interfering write.
+
+**Firmware.** [UEFI boot services exit](https://uefi.org/specs/UEFI/2.10/02_Overview.html)
+leaves runtime services available. The [graphics output protocol](https://uefi.org/specs/UEFI/2.10/12_Protocols_Console_Support.html)
+describes the active framebuffer without granting the spare. Neither
+establishes that hidden firmware cannot reenter. The [Air7,2 trial](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+assumes cooperative exit and also uses GT reset and peer isolation.
+Even accepting that firmware assumption here leaves the DMA issue open.
+
+**DMA.** [Broadwell volume 2, sections 2.11 and 2.14](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=32)
+describes unsnooped linear GMADR writes. Direct stolen-memory restrictions
+alone cannot close this indirect path. Unsupported tiled accesses give
+no guarantee of rejection. The inherited X fence ends exactly where
+the 4,160-page spare starts. All 51 external choices lie outside it.
+The seven aligned starts from page 4160 through 4544 that fit numerically
+inside the fence remain part of the reserved original interval. None
+has a spare ownership grant. Protecting only the chosen spare also leaves
+49,153 linear aliases of primary page zero and the blitter ring exposed
+as potential destinations. Addressability alone does not establish that
+a particular requester can reach them or has issued a write.
+
+**Required before exposure.** Establish a firmware handoff covering the
+spare, original, translations and display controls through verified return
+and cleanup. Independently exclude new competing writes on every path
+and drain older traffic before backup. Maintain protection through final
+release with a non-reusable generation and retain resources on uncertainty.
+The shared remapper has translation off and the SSD engines remain running.
+No SSD-safe transition has been established. More polling cannot supply
+these guarantees. The paired silent and reported writes in
+`make test-pro121-single-lease` demonstrate the distinction in RAM.
+
+### Destination protection and cooperative exit
+
+**Decision for the inherited spare.** No destination filter identified
+here can give peers a different access policy from graphics while leaving
+both remappers as found. The three sessions above carry no Pro PMEN or
+protected-range readback. Air register samples cannot fill that gap.
+The following bounds are a hypothetical fit check, with no register probe.
+
+[By Intel's Broadwell rules (§2.7)](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=25)
+the protected memory regions must match and be enabled on every remapping
+unit. They can operate with translation off. Programming only the
+include-all unit would violate the platform rule. Applying the same
+range to graphics gives no selective allowance for scanout. An exemption
+for every required display fetch has not been established. The separate
+DRAM protected range (DPR) sits immediately below TSEG. Graphics stolen
+memory lies above TSEG in the [platform memory layout](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=24).
+DPR cannot be positioned over this inherited backing.
+
+The [replay](../../tools/pro121_graphics_isolation.py) rounds the backing
+outward at [1 MiB granularity (§4.5.15–16)](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=200).
+Page ranges below are half-open, relative to the aligned data stolen
+base. The hardware limit is inclusive. No absolute register value is
+derived. All three receipts gave the same results.
+
+| GPU start pages | Effect of rounding the corresponding backing |
+| --- | --- |
+| 8704 | [8705,12865) becomes [8704,13056), adding one page below and 191 above |
+| 8704 through 8896 in steps of 64 | All four include page 8704 outside the observed data run |
+| 8960 through 11648 in steps of 64 | 43 fit geometrically without including the ring. None has the selected spare's CPU checks |
+| 11712 through 11904 in steps of 64 | All four include firmware ring backing [16112,16128) |
+
+Of the overlapping choices, 39 round to 17 MiB and 12 to 18 MiB.
+There is no exact fit. The GPU and data page numbers differ by one.
+Using the aperture address as the data address would miss that distinction.
+A low-memory range over backing does not establish that the remapper
+also filters a GMADR transaction before or after GGTT translation. Nor
+does the above arithmetic prove protection for aliases, tables, the
+handoff record, display controls or outstanding traffic. Keep the
+shared-unit transition and the inherited SSD unchanged.
+
+#### Pro handoff design for an observation-only experiment
+
+The [Air loader](../../boot/air-handoff/main.zig) selects PCI device
+1626. The observed Pro is 162b with subsystem 013f106b. Retain the Air
+selector and record format unchanged. Reuse the following protocol
+concepts with an independent Pro identity and version.
+
+1. Bind one capture to a fresh boot identifier, the sibling loader's
+   release and a reserved, checked memory extent. Bind both EFI samples
+   to the Pro PCI identity, BARs, active pipe, live and programmed base,
+   stride, fence, original and spare translations, ring and aliases.
+   Preserve both inherited queue states. Record the boot CPU and SMI
+   count. Fail closed on missing evidence or changes. No GPU reset,
+   submission, spare access or PCI command changes.
+2. Close EFI files before registering the exit notification. During the
+   callback verify the reserved markers and CPU continuity, copy the
+   record once and publish the base-bound marker last. Use no device
+   protocols or boot services in the callback. Invalidate on repeated
+   publication or child return.
+3. Require independent evidence of successful exit. [UEFI §7.4.6](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html#efi-boot-services-exitbootservices)
+   specifies one notification even across repeated calls. A callback
+   alone cannot distinguish a retry. At kernel entry use the
+   [Air import checks](../../kernel/src/drivers/intel_air_boot.inc)
+   for system table CRC and cleared service and console fields, reserved
+   extent, marker and record agreement. Compare fresh live state before
+   regular display clients. Reject stale, ambiguous or changed records.
+4. Report only consistency across cooperative exit. A matching SMI
+   count cannot promise future silence. A marker in ordinary RAM cannot
+   attest its own DMA integrity. Even a successful import grants no
+   spare writes, plane changes, engine retirement or VT-d activation.
+   Keep firmware cooperation an explicit assumption separate from
+   enforced peer exclusion, prior traffic drainage and reader retirement.
+
+Host validation used the six existing Zig early seed tests, including
+dirty memory, duplicate transfer, sibling release, CPU and SMI changes
+and GGTT alias checks. These exercise the Air protocol only. No Pro
+callback, firmware image or boot path has been installed.
+
+### Control buffer confinement rehearsal · 2026-12-19
+
+The host-only `wifi-control` fixture exercises the shared peer table
+encoder with four invented, dedicated 4 KiB pages for requester 03:00.0.
+Submission and input permit device reads only. Completion and reply
+permit device writes only. The separate domain leaves the USB and
+audio mappings unchanged. There is no SSD context in this experiment.
+The normal decoder still rejects any Wi-Fi context. The candidate is
+never installed or used by a device.
+
+`PYTHONPATH=tools python3 -m unittest test_pro121_vtd` walks the whole
+image. It rejects omitted, widened, reversed and redirected leaves,
+mixed profiles and stale generations at every simulated lifetime step.
+A mapping covers the entire page. The two writable pages hold a 64 × 24
+byte completion queue and a four-byte reply. The remaining 6,652 bytes
+must stay private and guarded through withdrawal, invalidation and drain.
+A guard can detect corruption after the fact and cannot enforce byte
+bounds. These permissions are a proposed minimum, not firmware acceptance.
+
+Keep bus mastering disabled. This rehearsal cannot supply the missing
+continuous SSD handoff, validated prior transfer drain or an independent
+recovery path for the shared unit. The Air equivalent-root transition
+starts with translation already active. The Pro starts with it off.

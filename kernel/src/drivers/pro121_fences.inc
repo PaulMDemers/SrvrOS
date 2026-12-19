@@ -168,7 +168,7 @@ bool pro121_scan_watched(struct pro121_layout *out,struct pro121_scan *scratch,
                     if(v!=watch->original || window_overlap(out,i))watch->changed++;
                 }
             }
-            if(watch && (v&1))for(unsigned j=0;j<3;j++)
+            if(watch && (v&1))for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
                 if(watch->base[j]<=pa && pa<watch->end[j])watch->hits++;
             if((v&1) && pa>=b->stolen_base && pa<b->stolen_end) {
                 unsigned k=(unsigned)((pa-b->stolen_base)/4096);

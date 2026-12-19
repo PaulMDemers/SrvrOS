@@ -1,0 +1,121 @@
+#!/bin/bash
+# Isolated OVMF trial, no host disks, networking or passthrough.
+set -eu
+cd "$(dirname "$0")/.."
+zig=${ZIG:-build/tooling/zig/zig}
+ovmf=${OVMF_DIR:-/usr/share/OVMF}
+src=boot/pro121-handoff
+out=build/pro121-efi
+mkdir -p "$out"
+tmp=$(mktemp -d "$out/trial.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+for name in observer vector child launcher default; do
+    "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$src/$name.zig" -femit-bin="$out/$name.efi"
+done
+case ${1:-} in
+    --kernel) kernel=yes ;;
+    '') kernel=no ;;
+    *) exit 2 ;;
+esac
+disk="$tmp/disk.img"
+truncate -s 64M "$disk"
+mformat -i "$disk" ::
+loader=::/EFI/srvros/0000000000000001/loader
+mmd -i "$disk" ::/EFI ::/EFI/BOOT ::/EFI/srvros ::/EFI/srvros/0000000000000001 "$loader"
+mcopy -i "$disk" "$out/launcher.efi" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$disk" "$out/observer.efi" ::/EFI/BOOT/NATIVE.EFI
+mcopy -i "$disk" "$out/vector.efi" "$loader/PROBOOT.EFI"
+extra=()
+reset=(-no-reboot)
+if [[ $kernel == yes ]]; then
+    # A real GRUB environment on the disposable ESP, never the host grubenv.
+    # Boot the VM launcher once. The default image only records a marker.
+    reset=()
+    grub-editenv "$tmp/grubenv" create
+    grub-editenv "$tmp/grubenv" set next_entry=srvros-current
+    cat >"$tmp/grub.cfg" <<'GRUB'
+search --no-floppy --file --set=root /EFI/BOOT/trial.env
+load_env -f /EFI/BOOT/trial.env next_entry
+set timeout=0
+set default=0
+if [ -n "${next_entry}" ]; then
+    set default="${next_entry}"
+    set next_entry=
+    if ! save_env -f /EFI/BOOT/trial.env next_entry; then
+        set default=0
+    fi
+fi
+menuentry 'Ubuntu default stand-in' {
+    chainloader /EFI/BOOT/DEFAULT.EFI
+}
+menuentry 'SrvrOS trial' --id srvros-current {
+    chainloader /EFI/BOOT/LAUNCH.EFI
+}
+GRUB
+    grub-script-check "$tmp/grub.cfg"
+    grub-mkstandalone -O x86_64-efi --locales= --fonts= --modules='fat chain search search_fs_file normal loadenv' \
+        -o "$tmp/GRUB.EFI" "boot/grub/grub.cfg=$tmp/grub.cfg"
+    mcopy -o -i "$disk" "$tmp/GRUB.EFI" ::/EFI/BOOT/BOOTX64.EFI
+    mcopy -i "$disk" "$tmp/grubenv" ::/EFI/BOOT/trial.env
+    mcopy -i "$disk" "$out/launcher.efi" ::/EFI/BOOT/LAUNCH.EFI
+    mcopy -i "$disk" "$out/default.efi" ::/EFI/BOOT/DEFAULT.EFI
+    python3 tools/pro121_efi_disk.py create "$tmp"
+    extra=(-device VGA -device qemu-xhci,id=xhci -drive "if=none,id=stick,format=raw,file=$tmp/usb"
+           -device usb-storage,drive=stick,bus=xhci.0)
+    cat >"$tmp/limine.conf" <<'CONF'
+timeout: 0
+serial: yes
+/Pro EFI import
+    protocol: limine
+    path: boot():/EFI/srvros/0000000000000001/srvros.elf
+    cmdline: srvros.storage=ram srvros.pro121-efi=synthetic srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0000000000000001
+CONF
+    mcopy -i "$disk" build/limine-binary/BOOTX64.EFI "$loader/BOOTX64.EFI"
+    mcopy -i "$disk" "$tmp/limine.conf" "$loader/limine.conf"
+    mcopy -i "$disk" "$out/srvros.elf" ::/EFI/srvros/0000000000000001/srvros.elf
+else
+    mcopy -i "$disk" "$out/child.efi" "$loader/BOOTX64.EFI"
+fi
+accel=(-accel tcg)
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    accel=(-accel kvm -cpu host)
+fi
+run_guest() {
+    local status=0 expected=$1
+    rm -f "$tmp/result" "$tmp/serial"
+    cp "$ovmf/OVMF_VARS_4M.fd" "$tmp/vars"
+    timeout 360 qemu-system-x86_64 -serial file:"$tmp/serial" -machine q35 "${accel[@]}" -m 512M -nodefaults "${extra[@]}" -display none -nic none "${reset[@]}" \
+        -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE_4M.fd" \
+        -drive if=pflash,format=raw,file="$tmp/vars" \
+        -drive if=virtio,format=raw,snapshot=on,file="$disk" \
+        -device isa-debug-exit,iobase=0xf4,iosize=4 -debugcon file:"$tmp/result" || status=$?
+    cat "$tmp/result"
+    if test "$status" != "$expected"; then tail -c 2400 "$tmp/serial"; fi
+    test "$status" = "$expected"
+}
+run_guest 33
+{
+    printf 'started\nforeign refused\n'
+    printf 'survey\nsurvey\n'
+    if [[ $kernel == yes ]]; then
+        printf 'SrvrOS importer\nrecord matched\nPRO121 kernel import synthetic=1 rejects=9 grants=0\nUSB receipt saved and unmounted\ndefault boot reached\n'
+    else
+        printf 'child\nexit\nsurvey\nPRO121 EFI exit verified synthetic=1 grants=0\n'
+    fi
+} | cmp - "$tmp/result"
+
+if [[ $kernel == yes ]]; then
+    python3 tools/pro121_efi_disk.py verify "$tmp"
+    reset=(-no-reboot)
+    # Control boot with fresh variables and the identical kernel, skipping the
+    # synthetic EFI producer. The normal loader must leave the record absent.
+    mcopy -o -i "$disk" build/limine-binary/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+    mcopy -i "$disk" "$tmp/limine.conf" ::/EFI/BOOT/limine.conf
+    run_guest 0
+    printf 'SrvrOS importer\nPRO121 kernel import missing record refused grants=0\nUSB receipt saved and unmounted\n' | cmp - "$tmp/result"
+    python3 tools/pro121_efi_disk.py refusal "$tmp"
+    # No verified USB, no automatic reset. The debug exit is VM-only.
+    extra=(-device VGA -device qemu-xhci,id=xhci)
+    run_guest 33
+    printf 'SrvrOS importer\nPRO121 kernel import missing record refused grants=0\nsave refused\n' | cmp - "$tmp/result"
+fi

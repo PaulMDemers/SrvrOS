@@ -2,6 +2,7 @@
  * unchanged. No encoders, GPU bindings, hardware grants or MMIO stores. */
 #include <srvros/scanout_memory.h>
 #include "pro121_tile.h"
+#include <srvros/intel_bdw_surface.h>
 
 enum { P121_BANDS=3, P121_ROWS=560 };
 struct private_band {
@@ -14,7 +15,7 @@ struct private_band {
 };
 struct private_trial {
     struct scanout_memory_pool pool;
-    struct private_band band[P121_BANDS];
+    struct private_band band[P121_PRIVATE_BANDS];
     struct pro121_watch watch;
     uint32_t pci[11];
     unsigned samples;
@@ -42,13 +43,20 @@ static bool private_release(void *ctx,uint64_t pa,uint32_t pages) {
 
 static bool private_create(struct private_trial *t) {
     if(t->phase || t->pool.epoch)return false;
+    struct bdw_surface_plan p=bdw_surface_plan(BDW_PANEL_PRO121);
+    if(p.width!=2560 || p.height!=1600 || p.columns*512!=10240 ||
+       p.band_rows*8!=P121_ROWS || p.bands!=P121_BANDS || p.pages!=P121_SPAN ||
+       p.rows*p.columns!=PRO121_IMAGE)return false;
     t->phase=1;
-    for(unsigned n=0;n<P121_BANDS;n++) {
+    for(unsigned n=0;n<P121_PRIVATE_BANDS;n++) {
         struct private_band *b=&t->band[n];
         struct scanout_memory_layout layout;
-        unsigned rows=n==2?480:P121_ROWS,tail=n==2?P121_SPAN-PRO121_IMAGE:0;
-        if(!scanout_memory_layout(2560,rows,10240,true,&layout))return false;
-        b->pages=layout.pages+tail;
+        unsigned local=n%P121_BANDS;
+        unsigned rows=local+1==p.bands?p.height-local*P121_ROWS:P121_ROWS;
+        if(!scanout_memory_layout(p.width,rows,p.columns*512,true,&layout))return false;
+        b->pages=bdw_band_pages(BDW_PANEL_PRO121,local);
+        if(b->pages<layout.pages)return false;
+        unsigned tail=b->pages-layout.pages;
         struct scanout_memory_io io={b,private_allocate,private_validate,private_release};
         if(!scanout_memory_create_with_tail(&b->memory,&t->pool,(uintptr_t)t,&layout,tail,
                                             1ull<<39,io,&b->token))return false;
@@ -67,14 +75,16 @@ static uint32_t private_pattern(unsigned pixel) {
 }
 /* Inverse readback is deliberately independent of the forward tile helper. */
 static bool private_fill(struct private_trial *t,unsigned n) {
-    if(t->phase!=3 || t->verified!=n || n>=P121_BANDS)return false;
+    if(t->phase!=3 || t->verified!=n || n>=P121_PRIVATE_BANDS)return false;
     struct private_band *b=&t->band[n];
     struct scanout_memory_cpu lease;
     if(!scanout_memory_cpu_begin(&b->memory,&b->token,&lease))return false;
     volatile uint32_t *p=pmm_phys_to_virt(lease.physical);
-    unsigned rows=n==2?480:P121_ROWS,words=rows*2560,offset=n*P121_ROWS*2560;
+    unsigned local=n%P121_BANDS;
+    unsigned rows=local==2?480:P121_ROWS,words=rows*2560;
+    unsigned offset=(n/P121_BANDS*1600+local*P121_ROWS)*2560;
     bool ok=p && lease.physical==b->base && lease.bytes==4096ull*b->pages &&
-            lease.bytes/4==words+(n==2?160*1024:0);
+            lease.bytes/4==words+(local==2?160*1024:0);
     if(ok) {
         for(unsigned y=0;y<rows;y++)for(unsigned x=0;x<2560;x++)
             p[pro121_tile_word(x,y)]=private_pattern(offset+2560*y+x);
@@ -90,16 +100,38 @@ static bool private_fill(struct private_trial *t,unsigned n) {
     return true;
 }
 
+#include "pro121_pair.inc"
+
 static bool private_return(struct private_trial *t) {
-    if(t->phase!=4 || t->scanned!=2 || t->verified!=3 || t->watch.hits || t->returned)return false;
+    if(t->phase!=4 || t->scanned!=2 || t->verified!=P121_PRIVATE_BANDS || !pair_retired(t) || t->watch.hits || t->returned)return false;
     t->phase=5;
-    for(unsigned i=P121_BANDS;i;i--) {
+    for(unsigned i=P121_PRIVATE_BANDS;i;i--) {
         struct private_band *b=&t->band[i-1];
         b->returning=true;
         if(!scanout_memory_close(&b->memory,&b->token))return false;
         ++t->returned;
     }
     t->phase=6;
+    return true;
+}
+
+/* Each checkpoint contains two complete walks. Count the completed
+ * checkpoint before deciding whether the paired rehearsal can start. */
+static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,uint64_t base,uint64_t end) {
+    if(n>=2 || t->scanned!=n || t->phase!=2+n || t->watch.passes!=2*(n+1) ||
+       t->watch.drift || t->watch.hits)return false;
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!p121_ring_held() || !p121_ring_backing(t->watch.baseline,t->watch.entries,base,end))return false;
+    if(n)p121_ring_verified=true;
+#endif
+    ++t->scanned;
+    if(!views || (n && !pair_rehearse(t,base,end)))return false;
+    for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
+        if(!scanout_memory_hold_end(&t->band[j].hold[n]))return false;
+    ++t->phase;
+    if(n)return private_return(t);
+    for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
+        if(!private_fill(t,j))return false;
     return true;
 }
 
@@ -214,7 +246,7 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
     if(!vmm_diagnostic_sole_kernel_root(root) || !x86_cache_snapshot(&fresh,&io) ||
        !x86_cache_equal(&fresh,&cpu->before))return false;
-    for(unsigned n=0;n<P121_BANDS;n++) {
+    for(unsigned n=0;n<P121_PRIVATE_BANDS;n++) {
         const struct private_band *b=&t->band[n];
         uint64_t va=(uintptr_t)pmm_phys_to_virt(b->base);
         struct vmm_alias_span span={va,b->base,b->pages};
@@ -260,8 +292,8 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
                                struct backing_adapter *a,const struct pro121_backing *pro,
                                struct pro121_scan *work,const struct intel_backing_io *io) {
     unsigned n=t->scanned;
-    if(n>=2 || t->phase!=2+n || (n && t->verified!=3) || !a->fenced())return false;
-    for(unsigned j=0;j<P121_BANDS;j++) {
+    if(n>=2 || t->phase!=2+n || (n && t->verified!=P121_PRIVATE_BANDS) || !a->fenced())return false;
+    for(unsigned j=0;j<P121_PRIVATE_BANDS;j++) {
         struct private_band *b=&t->band[j];
         if(!scanout_memory_hold_begin(&b->memory,&b->token,&b->hold[n]))return false;
     }
@@ -271,20 +303,15 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
     a->fence_entries=0;
     console_printf("pro121-private: checkpoint=%u passes=%u maps=%u retained=%u hits=%u\n",
         (uint64_t)n,(uint64_t)l.passes,(uint64_t)l.maps,(uint64_t)l.retained,(uint64_t)t->watch.hits);
-    if(!ok || !private_requester(t,a,2*n+1) || !pro121_cpu_layout(&l,&pro->audit) || t->watch.hits || !a->fenced() ||
+    if(!ok || t->watch.drift || !private_requester(t,a,2*n+1) || !pro121_cpu_layout(&l,&pro->audit) || t->watch.hits || !a->fenced() ||
        !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))return false;
-    for(unsigned j=0;j<P121_BANDS;j++)if(!scanout_memory_hold_end(&t->band[j].hold[n]))return false;
-    ++t->scanned;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
-    ok=private_cpu_views(t,cpu,a->common.cr3);
-    if(ok) {
-        ++t->phase;
-        if(!n) {
-            for(unsigned j=0;j<P121_BANDS && ok;j++)ok=private_fill(t,j);
-        } else ok=private_return(t);
-    }
+    bool views=private_cpu_views(t,cpu,a->common.cr3);
+    ok=private_finish_scan(t,n,views,pro->audit.stolen_base,pro->audit.stolen_end);
     if(flags&512)__asm__ volatile("sti":::"memory");
+    console_printf("pro121-scan-end: checkpoint=%u views=%u completed=%u phase=%u ok=%u\n",
+        (uint64_t)n,(uint64_t)views,(uint64_t)t->scanned,(uint64_t)t->phase,(uint64_t)ok);
     return ok;
 }
 
@@ -295,9 +322,16 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     static uint64_t baseline[P121_MAX_TABLE];
     t.watch.baseline=baseline;
     console_write("pro121-private: begin unbound RAM\n");
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!p121_reserve_ring()) {
+        console_write("pro121-init: ring reservation refused, no wake\n");
+        return;
+    }
+#endif
     if(!private_create(&t))t.reason=1;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=2;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=3;
+    pair_report(&t);
     const struct pro121_watch *w=&t.watch;
     console_printf("pro121-page: slot=%u samples=%u changed=%u zero=%u,%u,%u,%u client=%u writes=0\n",
         (uint64_t)w->slot,(uint64_t)w->samples,(uint64_t)w->changed,(uint64_t)w->zeros[0],

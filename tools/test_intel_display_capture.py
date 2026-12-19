@@ -1,3 +1,4 @@
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -231,6 +232,24 @@ pro121-private: phase=6 reason=0 created=3 scans=2 verified=3 released=3 fenced=
         with self.assertRaises(ValueError):
             pro121_private(text,dict(temporary_exclusion_closed=False))
 
+        pair=('pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 '
+              'mapped=8320 checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0')
+        paired=text.replace('created=3','created=6').replace('verified=3 released=3','verified=6 released=6')
+        report=paired.replace('pro121-private: phase=',pair+'\npro121-private: phase=')
+        first='pro121-scan-end: checkpoint=0 views=1 completed=1 phase=3 ok=1'
+        second='pro121-scan-end: checkpoint=1 views=1 completed=2 phase=6 ok=1'
+        report=report.replace('pro121-private: checkpoint=1',first+'\npro121-private: checkpoint=1')
+        report=report.replace(pair,second+'\n'+pair)
+        result=pro121_private(report,cpu,True)
+        self.assertEqual((result['surfaces'],result['driver_pages'],result['shadow_entries_restored']),(2,8320,8320))
+        self.assertFalse(result['gpu_bound'] or result['ownership_verified'] or result['flip_allowed'])
+        for invalid in (text,paired,report+pair,report.replace(second,''),report.replace('completed=2','completed=1'),
+                        report.replace('views=1','views=0'),report.replace('69760','65536'),report.replace('retired=1','retired=0'),
+                        report.replace('restored=8320','restored=8319'),report.replace('released=6','released=3'),
+                        report.replace('hardware_owner=0','hardware_owner=1'),report.replace('flips=0','flips=1')):
+            with self.assertRaises(ValueError):
+                pro121_private(invalid,cpu,True)
+
     def test_pro121_ggtt(self):
         root=Path(__file__).resolve().parents[1]
         exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
@@ -397,3 +416,37 @@ pro121-ggtt: pass=1 us=2053 reads=12596 fb_pages=4000 image=4000 present=4000 st
         self.assertEqual(result['status'],'identity-refused')
         self.assertFalse(result['observation_complete'])
         self.assertFalse(result['physical_tearfree'])
+
+    def test_pro_wake_release(self):
+        from intel_display_capture import pro121_wake
+        data=('pro121-wake: phase=8 maps=9 retired=9 writes=3 reason=0 released=1 mapping_writes=0\n'
+              'pro121-wake: request=65536 ack=0 thread=0 polls=5 elapsed_us=835 reads=60 observed=1 stable=1 enabled=0 pending=0\n')
+        for n in range(2):
+            for base in (0x2000,0x12000,0x1a000,0x1c000,0x22000):
+                data+=f'pro121-queue: pass={n} base={base} tail=0 head=0 start=0 ctl=0 lo=0 hi=0\n'
+        self.assertTrue(pro121_wake(data)['released'])
+        for bad in ('released=0','retired=8','pending=1','thread=3','ack=1','request=1',
+                    'elapsed_us=300001','tail=8','lo=4','ctl=1','base=42','pass=2','hi=4294967295'):
+            with self.assertRaises(ValueError):
+                pro121_wake(re.sub(bad.split('=')[0]+r'=\d+',bad,data,count=1))
+        with self.assertRaises(ValueError):
+            pro121_wake(data+data)
+
+    def test_pro_retirement_observation(self):
+        from intel_display_capture import pro121_retirement
+        wake=dict(enabled=0,pending=0,elapsed_us=3000,stable=True)
+        data=('pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 open=255 retired=0 tlb_writes=0 sa_writes=0 grant=0\n'
+              'pro121-retire: primary=1 cursor=0 sprite=0 mismatch=0 changed=0 tp=0,0 sa=0,0\n'
+              'pro121-retire: us=1000 enabled=0 pending=0 flip=4 tlb=2 idle=1\n')
+        for n in range(2):
+            data+=f'pro121-retire: pass={n} rcs=512,0,0 bcs=0,0,0\n'
+            for e,reg in enumerate((0x4260,0x4264,0x4270,0x4268,0x426c)):
+                data+=f'pro121-retire: pass={n} engine={e} wait={int(e==2)} reg={reg} tlb={int(e==1)}\n'
+        result=pro121_retirement(data,wake)
+        self.assertFalse(result['mapping_allowed'] or result['invalidation_issued'] or result['readers_retired'])
+        for old,new in [('open=255','open=0'),('idle=1','idle=3'),('drift=0','drift=1'),
+                        ('flip=4','flip=0'),('sa=0,0','sa=1,0'),('wait=1','wait=0'),
+                        ('rcs=512','rcs=0'),('tlb=2','tlb=0'),('reg=16992','reg=1'),
+                        ('tlb_writes=0','tlb_writes=1'),('grant=0','grant=1'),('us=1000','us=4000')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                pro121_retirement(data.replace(old,new,1),wake)

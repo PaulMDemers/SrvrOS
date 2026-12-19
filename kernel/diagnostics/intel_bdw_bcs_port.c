@@ -4,6 +4,21 @@
 static const void *port_owner;
 static const void *borrower;
 static const char releasing;
+static char sealed;
+
+bool intel_bdw_bcs_port_sealed(void)
+{
+    return __atomic_load_n(&port_owner,__ATOMIC_ACQUIRE)==&sealed;
+}
+
+bool intel_bdw_bcs_port_seal(void)
+{
+    /* Same atomic slot as every participating submitter. Do not expose
+     * a claim identity to the observer, even during failed admission. */
+    const void *available=NULL;
+    return __atomic_compare_exchange_n(&port_owner,&available,&sealed,false,
+                                       __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE) || available==&sealed;
+}
 
 static bool exchange_borrower(const void *from,const void *to)
 {
@@ -19,7 +34,7 @@ bool intel_bdw_bcs_port_claim(const void *owner)
 
 bool intel_bdw_bcs_port_held(const void *owner)
 {
-    return owner && __atomic_load_n(&port_owner, __ATOMIC_ACQUIRE) == owner;
+    return owner && owner!=&sealed && __atomic_load_n(&port_owner, __ATOMIC_ACQUIRE) == owner;
 }
 
 bool intel_bdw_bcs_port_release(const void *owner)
