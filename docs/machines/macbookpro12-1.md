@@ -5427,3 +5427,33 @@ processors. Retain the tested Pro CPU base, dedicated EFI guard, stock
 scheduler and xHCI. Scope covers a separate AP probe build, USB receipts,
 replay and Q35 controls. CPU0 stays active throughout the bounded holds.
 No boot CPU MWAIT until independent backup wake is qualified on this Pro.
+
+### Secondary C3 qualification
+
+Run `make test-pro121-peer` and `make vm-pro121-peer`. The separate
+`build/pro121-peer/native.elf` uses the CPU EFI guard and requires
+`srvros.pro121-peer=c3` immediately after `srvros.pro121-park=once`.
+Keep the Pro CPU pins and standard recovery. This stage runs before
+USB driver startup. The APs use PAUSE for ordinary mailbox exchanges.
+The dedicated Broadwell entry checks each AP's signature, CPUID.5 and
+E2 before its monitored C3 waits. CPU0 stays active and uses the ACPI
+PM clock to hold for 3 ms per round. The original 20 ms protocol limit,
+independent spin bound, release stores and terminal checks still apply.
+No timer programming, BSP MWAIT, GPU or power policy changes.
+
+Each of 32 C3 rows records sequence, elapsed microseconds, BSP TSC,
+core C3 and package C3 deltas, followed by TSC/core C3 deltas for APIC
+1, 2 and 3. Replay with `pro121_peer.replay` using the three snapshots
+and expected release. The two readings on each physical core overlap.
+Never sum them. The AP brackets include coordination overhead. A pass
+proves the protocol completed. Check counter movement separately. This
+short trial cannot establish sustained power savings.
+
+The first low-priority VM rejected processor admission. The specific
+cause is unknown because the temporary serial file was removed. After
+adding serial retention, the same guest at normal priority passed all
+96 simulated waits (maximum 9,840 µs), three USB snapshots, default
+return and missing-record/USB controls. Simulation uses PAUSE without
+hardware counter reads. Host tests exercised missing, early, faulted,
+future, lost acknowledgment, late and frozen-clock cancellation. All
+sent STOP to every peer. Physical acceptance is pending.

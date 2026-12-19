@@ -11220,3 +11220,30 @@ $(P121_IDLE)/vm.elf: $(P121_IDLE_BASE) $(P121_CPU)/vm.o $(P121_IDLE)/fixture.o $
 .PHONY: vm-pro121-residency
 vm-pro121-residency: $(P121_IDLE)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --residency
+
+# Dedicated secondary-only C3 trial. The existing Broadwell peer entry
+# checks each AP's monitor capabilities before it accepts deep commands.
+P121_PEER := build/pro121-peer
+P121_PEER_BASE := $(filter-out build/ap-probe/entry.o,$(P121_CPU_COMMON)) build/air72-peer/entry.o
+$(P121_PEER)/fixture.o: private PEER_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_PEER)/fixture.o $(P121_PEER)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_peer_c3.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_PEER_C3 $(PEER_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_PEER)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_PEER_C3 -Wframe-larger-than=2048 -c $< -o $@
+$(P121_PEER)/native.elf: $(P121_PEER_BASE) $(P121_PEER)/native.o $(P121_PEER)/cpu.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_PEER)/vm.elf: $(P121_PEER_BASE) $(P121_CPU)/vm.o $(P121_PEER)/fixture.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_PEER)/native.d $(P121_PEER)/cpu.d $(P121_PEER)/fixture.d
+.PHONY: vm-pro121-peer
+vm-pro121-peer: $(P121_PEER)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --peer
+.PHONY: test-pro121-peer
+test-pro121-peer: build/tests/pro121-peer$(HOST_EXE)
+	$<
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_peer test_pro121_cpu test_pro121_efi_report
+build/tests/pro121-peer$(HOST_EXE): tools/test_pro121_peer.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_peer_c3.inc kernel/diagnostics/ap_probe.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/package_audit_core.c -o $@

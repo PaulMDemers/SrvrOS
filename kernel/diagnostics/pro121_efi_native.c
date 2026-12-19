@@ -122,7 +122,9 @@ static const struct pro121_reader hardware={cpu,config,words,false};
 
 static bool recipe(uint64_t release) {
     const struct limine_executable_cmdline_response *r=executable_cmdline_request.response;
-#ifdef PRO121_PARKED_POWER
+#ifdef PRO121_PEER_C3
+    static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.pro121-peer=c3 srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
+#elif defined(PRO121_PARKED_POWER)
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.pro121-residency=read-only srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
 #elif defined(PRO121_CPU_PARK)
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";

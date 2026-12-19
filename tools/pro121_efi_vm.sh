@@ -14,8 +14,11 @@ for name in observer vector child launcher default; do
 done
 payload="$out/srvros.elf"
 cpu=()
-unset PRO121_CPU_TEST PRO121_RESIDENCY_TEST
+unset PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
 case ${1:-} in
+    --peer) kernel=yes; payload=build/pro121-peer/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_PEER_TEST=1 ;;
     --residency) kernel=yes; payload=build/pro121-residency/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 PRO121_RESIDENCY_TEST=1 ;;
@@ -85,6 +88,9 @@ CONF
     if [[ ${1:-} == --residency ]]; then
         sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-residency=read-only /' "$tmp/limine.conf"
     fi
+    if [[ ${1:-} == --peer ]]; then
+        sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-peer=c3 /' "$tmp/limine.conf"
+    fi
     mcopy -i "$disk" build/limine-binary/BOOTX64.EFI "$loader/BOOTX64.EFI"
     mcopy -i "$disk" "$tmp/limine.conf" "$loader/limine.conf"
     mcopy -i "$disk" "$payload" ::/EFI/srvros/0000000000000001/srvros.elf
@@ -120,9 +126,16 @@ run_guest 33
 } | cmp - "$tmp/result"
 
 if [[ $kernel == yes ]]; then
+    if [[ ${1:-} == --peer ]]; then
+        cp "$tmp/serial" "build/pro121-peer/${tmp##*/}.serial"
+        grep -aE '^pro121-(c3:|c3-peer:|cpu:|ap:)' "$tmp/serial" || true
+    fi
     python3 tools/pro121_efi_disk.py verify "$tmp"
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/
+    fi
+    if [[ ${1:-} == --peer ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log build/pro121-peer/
     fi
     reset=(-no-reboot)
     # Control boot with fresh variables and the identical kernel, skipping the

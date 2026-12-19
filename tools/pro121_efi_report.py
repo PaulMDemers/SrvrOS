@@ -8,7 +8,7 @@ STATUS = ('system', 'exit', 'table', 'record', 'range', 'copy', 'binding',
           'live', 'changed', 'missing', 'consistent')
 
 
-def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False):
+def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False):
     if not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session):
         raise ValueError('invalid session name')
     if not re.fullmatch('[0-9a-f]{16}', release) or not int(release, 16):
@@ -35,6 +35,10 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
 
     mode = 'synthetic' if synthetic else 'observe'
     option = 'srvros.pro121-park=once ' if park else ''
+    if peer:
+        if not park or residency:
+            raise ValueError('invalid peer profile')
+        option += 'srvros.pro121-peer=c3 '
     if residency:
         if not park:
             raise ValueError('parked ownership required')
