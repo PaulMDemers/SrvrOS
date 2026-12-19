@@ -103,6 +103,14 @@ ap_probe_entry:
     xor %eax, %eax
     xor %ecx, %ecx
 #ifdef SRVROS_AIR72_PARK
+#ifdef SRVROS_AIR72_IDLE
+    /* APIC 1 shares the boot core. Keep the peers parked for both
+     * policies. APIC 2 first backs up the timer wake rehearsal. */
+    cmp $32, %r13
+    jb .park_wait
+    cmp $40, %r13
+    jae .park_wait
+#else
     /* Edges 33..40 bracket four windows. Change the hint at the end
      * of a window so the next settle interval uses the new hint too.
      * Re-arm after unrelated wakes, but bound a runaway retry loop. */
@@ -110,6 +118,7 @@ ap_probe_entry:
     jb .park_wait
     cmp $37, %r13
     ja .park_wait
+#endif
     inc %r15
     cmp $1000000, %r15
     ja .bad
@@ -133,6 +142,81 @@ ap_probe_entry:
     mov %r14, 64(%r12)
     jmp .loop
 .deep_command:
+#ifdef SRVROS_AIR72_IDLE
+    cmpq $2, 88(%r12)
+    jne .park_edge
+    cmp $321, %r13
+    je .guard_complete
+    cmp $32, %r13
+    je .guard_first
+    cmp $257, %r13
+    jb .park_edge
+    jmp .guard_next
+.guard_first:
+    mov $256, %r13d
+.guard_next:
+    inc %r13
+    cmp %r13, %r14
+    jne .bad
+    mov %r13, 64(%r12)
+    /* 3 ms dry store then 16 ms backstop at the gated 2.2 GHz TSC.
+     * Observe STOP and cancellation even if the counter stops. */
+    cmpq $2, 168(%r12)
+    je .guard_sim
+    mov $35200000, %r8d
+    cmp $257, %r13
+    jne .guard_begin
+    mov $6600000, %r8d
+.guard_begin:
+    mov $10000000, %r9d
+    lfence
+    rdtsc
+    shl $32, %rdx
+    or %rdx, %rax
+    mov %rax, %r10
+.guard_watch:
+    cmpq $-1, 0(%r12)
+    je .retire
+    cmp %r13, 272(%r12)
+    je .guard_cancel
+    pause
+    lfence
+    rdtsc
+    shl $32, %rdx
+    or %rdx, %rax
+    sub %r10, %rax
+    cmp %r8, %rax
+    jae .guard_fire
+    dec %r9d
+    jnz .guard_watch
+    mov %r13, 320(%r12)
+    jmp .bad
+.guard_sim:
+    cmp $257, %r13
+    je .guard_fire
+    cmpq $-1, 0(%r12)
+    je .retire
+    pause
+    cmp %r13, 272(%r12)
+    jne .guard_sim
+.guard_cancel:
+    /* Cancellation proves the BSP saw our guard acknowledgement. Restore
+     * the last regular ack before publishing completion or the first
+     * window command would observe a future sequence number. */
+    cmp $321, %r13
+    jne .guard_cancelled
+    movq $32, 64(%r12)
+.guard_cancelled:
+    lea 1024(%r13), %rax
+    mov %rax, 320(%r12)
+    jmp .loop
+.guard_fire:
+    mov %r13, 320(%r12)
+    jmp .loop
+.guard_complete:
+    mov $32, %r13d
+.park_edge:
+#endif
 #ifdef SRVROS_AIR72_PARK
     lea 1(%r13), %rax
     cmp %rax, %r14

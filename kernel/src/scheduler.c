@@ -1841,12 +1841,18 @@ static void preidle_predict(void) {
     air71_plan(&p->plan,&air71_program,p->start_us,p->entry_us);
 }
 #endif
+#ifdef SRVROS_AIR72_IDLE
+#include "air72_idle.inc"
+#endif
 static void idle_step(void) {
     uint64_t flags=irq_save();
     if(has_ready_thread_except(current_thread)) {
         if(idle_audit_active) idle_audit.ready++;
         irq_restore(flags);scheduler_yield();return;
     }
+#ifdef SRVROS_AIR72_IDLE
+    if(boot_idle_step()) { irq_restore(flags);return; }
+#endif
     if(mwait_step()) { irq_restore(flags);return; }
 #ifdef SRVROS_AIR71_CPU_WAKE
     if (air71_counting) preidle_predict();

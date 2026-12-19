@@ -2874,7 +2874,10 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
 #ifdef SRVROS_AIR_BCM4360
-#ifdef SRVROS_AIR72_PARK
+#ifdef SRVROS_AIR72_IDLE
+    bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=idle");
+    if(!bcm_power)halt_forever();
+#elif defined(SRVROS_AIR72_PARK)
     bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=park");
     if(!bcm_power)halt_forever();
 #else

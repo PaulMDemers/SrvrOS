@@ -19,7 +19,7 @@ class ConnectedPower(unittest.TestCase):
         self.assertEqual(r["adaptive"]["polls_per_s"], 36)
         self.assertEqual(r["baseline"]["polls_per_s"], 100)
 
-    def test_native_parking(self):
+    def parking_log(self):
         lines = [line.replace("adaptive=", "park_c3=").replace("polls=900", "polls=2500")
                  for line in self.rows]
         lines.append("ap-owner: v=1 admitted=1 mode=native cpus=4 bsp=0 mask=15 method=monitor-c1 "
@@ -32,7 +32,26 @@ class ConnectedPower(unittest.TestCase):
             lines.append(f"air72-park: phase={i} apic=2 tsc=55000000000 c3={a*54450000000} "
                          f"attempts={a},{a},{a}")
         lines.append("air72-park: mode=native edges=8 config=1032 complete=1")
-        log = "\n".join(lines)
+        return "\n".join(lines)
+
+    def test_boot_core(self):
+        log = self.parking_log().replace("park_c3=", "boot_c3=").replace("0,0,0", "1,1,1")
+        log += "\nair72-guard: mode=native dry_us=3001 rounds=64 peak_us=10014 total_us=635000 early=2 fired=0 passed=1"
+        for i, a in enumerate((0, 1, 1, 0)):
+            log += (f"\nair72-idle: phase={i} hlt={2500*(1-a)} attempts={2501*a} pending={2496*a} "
+                    f"total_us={24000000*a} peak_us={10045*a}")
+        result = compare(log, idle=True)
+        self.assertEqual(result["boot_c3"]["timer_pending"], 4992)
+        self.assertEqual(result["baseline"]["boot_attempts"], 0)
+        for old, new in (("1,1,1", "1,0,1"), ("rounds=64", "rounds=32"), ("pending=2496", "pending=0"),
+                         ("fired=0", "fired=1"), ("early=2", "early=17"), ("hlt=2500", "hlt=0"),
+                         ("peak_us=10045", "peak_us=20001"), ("mode=native dry", "mode=vm dry"),
+                         ("attempts=2501", "attempts=2495"), ("boot_c3=1", "park_c3=1")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                compare(log.replace(old, new, 1), idle=True)
+
+    def test_native_parking(self):
+        log = self.parking_log()
         result = compare(log, park=True)
         self.assertEqual(result["park_c3"]["peer_c3_bp"], 9900)
         self.assertEqual(result["baseline"]["peer_c3_bp"], 0)

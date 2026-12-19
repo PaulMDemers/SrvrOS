@@ -17,7 +17,9 @@ static struct {
     struct connected_window window[CONNECTED_PHASES];
 } comparison;
 
-#ifdef SRVROS_AIR72_PARK
+#ifdef SRVROS_AIR72_IDLE
+#define CONNECTED_POLICY "boot_c3"
+#elif defined(SRVROS_AIR72_PARK)
 #define CONNECTED_POLICY "park_c3"
 #else
 #define CONNECTED_POLICY "adaptive"
@@ -25,6 +27,9 @@ static struct {
 static bool comparison_phase(unsigned i) { return i==1 || i==2; }
 
 static void connected_reject(void) {
+#ifdef SRVROS_AIR72_IDLE
+    air72_idle_cancel();
+#endif
     comparison.invalid=true;
     __atomic_store_n(&comparison.adaptive,false,__ATOMIC_RELEASE);
 }

@@ -15,8 +15,14 @@ def check(program, args, accept):
     assert result.returncode == (0 if accept else 1), (program, args, result)
 
 
-trial, normal, park = sys.argv[1:]
+trial, normal, park, idle = sys.argv[1:]
 park_recipe = boot.limine_config("a"*16, boot.AIR_BCM4360_PARK+"v22-desktop-0ef50236").split("cmdline: ", 1)[1].splitlines()[0]
+idle_recipe = park_recipe.replace("=park", "=idle")
+check(idle, idle_recipe, True)
+for program in (normal, trial, park):
+    check(program, idle_recipe, False)
+for wrong in (park_recipe, idle_recipe+" srvros.bcm4360=idle", idle_recipe.replace("=idle", "=desktop")):
+    check(idle, wrong, False)
 check(park, park_recipe, True)
 check(park, park_recipe+" srvros.bcm4360=park", False)
 check(park, park_recipe+" srvros.bcm4360=desktop", False)

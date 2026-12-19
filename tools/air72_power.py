@@ -9,7 +9,34 @@ PARK_ROW = re.compile(r"air72-park: phase=([0-3]) apic=2 tsc=(\d{1,20}) c3=(\d{1
                       r"attempts=(\d{1,7}),(\d{1,7}),(\d{1,7})")
 
 
-def verify_park(log, rows):
+def verify_idle(log, rows):
+    guards = [s for s in log.splitlines() if s.startswith("air72-guard:")]
+    lines = [s for s in log.splitlines() if s.startswith("air72-idle:")]
+    guard = re.compile(r"air72-guard: mode=native dry_us=(\d+) rounds=64 peak_us=(\d+) "
+                       r"total_us=(\d+) early=(\d+) fired=0 passed=1")
+    if len(guards) != 1 or len(lines) != 4 or not (match := guard.fullmatch(guards[0])):
+        raise ValueError("Incomplete boot processor wake evidence")
+    dry, peak, total, early = map(int, match.groups())
+    if not 2900 <= dry <= 6000 or not 0 < peak < 16000 or not peak <= total <= peak*64 or early > 16:
+        raise ValueError("Invalid timer wake proof")
+    for i, (line, row) in enumerate(zip(lines, rows)):
+        match = re.fullmatch(r"air72-idle: phase=(\d+) hlt=(\d+) attempts=(\d+) pending=(\d+) "
+                             r"total_us=(\d+) peak_us=(\d+)", line)
+        if not match:
+            raise ValueError("Missing idle window")
+        phase, hlt, attempts, pending, total, peak = map(int, match.groups())
+        if row["boot_c3"]:
+            valid = (1000 <= pending <= attempts <= 8192 and 0 < peak <= 20000 and
+                     peak <= total <= min(row["us"]+100000, attempts*peak) and
+                     pending <= row["ticks"]+2)
+        else:
+            valid = hlt >= 1000 and not (attempts or pending or total or peak)
+        if phase != i or not valid:
+            raise ValueError(f"Inconsistent boot core window {i}")
+        row.update(hlt=hlt, boot_attempts=attempts, pending=pending, wait_us=total, peak_us=peak)
+
+
+def verify_park(log, rows, idle):
     from hardware_ap_owner import _parse_owner
     owner = _parse_owner(log, 0x306d4)
     lines = [line for line in log.splitlines() if line.startswith("air72-park:")]
@@ -24,13 +51,15 @@ def verify_park(log, rows):
         # The reference Air has a 2.2 GHz invariant TSC. Compare the
         # independent APIC 2 bracket to the controller's elapsed time.
         if (phase != i or core > tsc or not 2150*row["us"] <= tsc <= 2250*row["us"] or
-                any(n > 1000000 or bool(n) != bool(row["park_c3"]) for n in attempts)):
+                any(n > 1000000 or bool(n) != (idle or bool(row["park_c3"])) for n in attempts)):
             raise ValueError(f"Inconsistent secondary core window {i}")
         row.update(peer_tsc=tsc, peer_c3=core, attempts=attempts, peer_c3_bp=core*10000//tsc)
 
 
-def compare(log, *, park=False):
-    policy = "park_c3" if park else "adaptive"
+def compare(log, *, park=False, idle=False):
+    if idle and park:
+        raise ValueError("Select one comparison")
+    policy = "boot_c3" if idle else "park_c3" if park else "adaptive"
     fields = [policy if k == "adaptive" else k for k in FIELDS]
     pattern = re.compile("air72-power: " + " ".join(k + r"=([0-9]{1,20})" for k in fields))
     lines = [line for line in log.splitlines() if line.startswith("air72-power:")]
@@ -52,8 +81,10 @@ def compare(log, *, park=False):
                 row["core_c3plus_bp"] > 10000 or row["pkg_c2_bp"] + row["pkg_c3_bp"] > 10000):
             raise ValueError(f"Inconsistent connected power window {index}")
         rows.append(row)
-    if park:
-        verify_park(log, rows)
+    if park or idle:
+        verify_park(log, rows, idle)
+    if idle:
+        verify_idle(log, rows)
     # Compare total joules over total measured time. Preserve each window
     # and traffic counts so a workload change or warmup trend stays visible.
     def summary(pair):
@@ -63,7 +94,11 @@ def compare(log, *, park=False):
                     polls_per_s=round(total("polls") * 1e6 / total("us"), 2),
                     switches_per_s=round(total("switches") * 1e6 / total("us"), 2),
                     packets=total("packets"), beacons=total("beacons"))
-        if park:
+        if idle:
+            result.update(boot_c3plus_bp=total("core_c3plus_bp")//2,
+                          pkg_c2_bp=total("pkg_c2_bp")//2, pkg_c3_bp=total("pkg_c3_bp")//2,
+                          boot_attempts=total("boot_attempts"), timer_pending=total("pending"))
+        if park or idle:
             result["peer_c3_bp"] = total("peer_c3")*10000//total("peer_tsc")
         return result
     return {"baseline": summary([rows[0], rows[3]]), policy: summary(rows[1:3]), "windows": rows}
@@ -72,8 +107,10 @@ def compare(log, *, park=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("--park", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--park", action="store_true")
+    mode.add_argument("--idle", action="store_true")
     args = parser.parse_args()
-    result = compare(args.log.read_text(errors="replace"), park=args.park)
+    result = compare(args.log.read_text(errors="replace"), park=args.park, idle=args.idle)
     for mode, counters in result.items():
         print(mode, counters)

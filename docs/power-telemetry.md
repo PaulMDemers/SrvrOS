@@ -84,6 +84,34 @@ core can stay busy on the boot processor even while APIC 1 requests C3.
 Check attempts separately from residency. Q35 exercises all commands
 with PAUSE and produces no hardware residency rows.
 
+### Boot core comparison
+
+The separate `make -j3 air72-home-idle` image accepts only the
+`--desktop-volume 0EF5-0236 --air-bcm4360-idle` profile. Keep the
+connected comparison setup. Before radio startup the boot processor
+checks the existing calibrated periodic timer, ARAT and interrupt break.
+APIC 2 first demonstrates a 3 ms store to a monitored cache line, then
+provides a 16 ms backup for each of 32 C1 and 32 C3 waits. The boot
+processor cancels that store after each wake. Require at least 24 timer
+interrupts pending per hint, advancing ticks and no backup fires. The
+VM exercises the mailbox and cancellation with PAUSE only.
+
+During measurement, all three peers use C3. The boot processor uses
+the existing HLT loop in windows zero and three. Only the two middle
+windows use MWAIT with interrupt break after a second ready check.
+I/O scopes retain HLT. The scheduler uses the unchanged periodic timer
+for wakeup during these windows. The startup backup is no longer active.
+A 20 ms duration check runs on return and cannot wake a stalled CPU.
+Timer drift, lost tick progress, long waits, excessive attempts and
+invalid sampling disable the trial policy. There are no timer, RTC
+or processor power policy writes.
+
+Check `python3 -B tools/air72_power.py --idle <session-log>` for the
+wake proof, HLT and MWAIT counts, pending timer observations, longest
+wait, residency and energy. A pending timer is a snapshot at return.
+Other interrupts can also wake a wait. The regular desktop keeps its
+original scheduler and loader requests.
+
 ## Meaning and validity
 
 `package_uj` is energy consumed during the interval; `package_mw` is average

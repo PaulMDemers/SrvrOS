@@ -5,6 +5,9 @@ _Static_assert(offsetof(struct slot,edge_tsc)==248 && offsetof(struct slot,edge_
                offsetof(struct slot,edge_attempts)==264,"parking assembly layout");
 _Static_assert(AP_PROBE_ROUNDS==32,"first window starts at command 33");
 
+#ifdef SRVROS_AIR72_IDLE
+#include "air72_guard.inc"
+#endif
 struct park_sample { uint64_t tsc,core,attempts[3]; };
 static struct park_sample start_sample,windows[4];
 static unsigned edges;
@@ -36,7 +39,11 @@ static bool park_exchange(unsigned phase,bool end) {
         for(unsigned i=0;i<3;i++) {
             if(sample.attempts[i]<start_sample.attempts[i])return false;
             sample.attempts[i]-=start_sample.attempts[i];
+#ifdef SRVROS_AIR72_IDLE
+            if(!sample.attempts[i])return false;
+#else
             if((sample.attempts[i]!=0)!=(phase==1 || phase==2))return false;
+#endif
         }
         windows[phase]=sample;
     }
@@ -45,7 +52,13 @@ static bool park_exchange(unsigned phase,bool end) {
 }
 
 bool air72_park_edge(unsigned phase,bool end) {
+#ifdef SRVROS_AIR72_IDLE
+    if(guard.passed && park_exchange(phase,end) &&
+       (admission.vm || air72_idle_edge(phase,end)))return true;
+    air72_idle_cancel();
+#else
     if(park_exchange(phase,end))return true;
+#endif
     parking=false;
     ap_c3_cancel(); /* Release all monitored lines, including late peers. */
     return false;
@@ -57,6 +70,9 @@ static bool park_ready(void) {
         if(rounds[i]!=AP_PROBE_ROUNDS || get(&s->state)!=1 || get(&s->fault) ||
            (!admission.vm && (!get(&s->waits) || !get(&s->c3_cap))))return false;
     }
+#ifdef SRVROS_AIR72_IDLE
+    if(!guard_prove())return false;
+#endif
     parking=true;
     /* Q35 has no radio. Exercise the entire mailbox protocol before the
      * expected adapter refusal. Never create native counter rows here. */
@@ -66,7 +82,16 @@ static bool park_ready(void) {
 }
 
 void air72_park_stop(void) {
+#ifdef SRVROS_AIR72_IDLE
+    air72_idle_cancel();
+#endif
     bool retired=ap_c3_stop();
+#ifdef SRVROS_AIR72_IDLE
+    console_printf("air72-guard: mode=%s dry_us=%u rounds=%u peak_us=%u total_us=%u early=%u fired=%u passed=%u\n",
+        admission.vm?"vm":"native",guard.dry,guard.rounds,guard.peak,guard.elapsed,guard.early,
+        guard.fires,(uint64_t)guard.passed);
+    if(!admission.vm)air72_idle_report();
+#endif
     bool ok=parking && edges==8 && retired && !coord_fault &&
         (admission.vm || read64(0xe2)==coord_config);
     parking=false;

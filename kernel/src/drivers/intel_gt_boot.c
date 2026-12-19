@@ -234,7 +234,9 @@ bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
 #ifdef SRVROS_AIR_BCM4360
-#ifdef SRVROS_AIR72_PARK
+#ifdef SRVROS_AIR72_IDLE
+        if (equal(start,n,"srvros.bcm4360=idle")) bit=1u<<12;
+#elif defined(SRVROS_AIR72_PARK)
         if (equal(start,n,"srvros.bcm4360=park")) bit=1u<<12;
 #else
         if (equal(start,n,"srvros.bcm4360=attach") || equal(start,n,"srvros.bcm4360=prepare") ||
