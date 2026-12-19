@@ -6479,3 +6479,27 @@ writes. Zero LP registers do not provide latency values. Check
 the panel's [DPCD PSR support](https://github.com/torvalds/linux/blob/master/include/drm/display/drm_dp.h)
 separately from source enablement. Neither EDID nor PSR control
 alone establishes sink support.
+
+### Air7,1 inherited panel and watermark return
+
+Release fbfc8dd97c8d43db at 8cffbed4d, session-000662ff9bd5de6b-00.
+Internal AUX A DPCD 0x70..71 and 0x170 were zero. The global status
+read returned ENODEV, but connector eDP-1 confirmed no PSR or panel
+replay. Exclude PSR on this sink. Ubuntu reported zero display-well
+users with pipe A active in the always-on domain. This count alone
+does not establish the physical well state.
+
+Both native post-handback samples showed the well on with only the
+BIOS request set. Each pipe had WM0 primary/sprite/cursor 120/120/56.
+All LP and sprite LP registers and WM_MISC were zero. Ubuntu reported
+2/25/45/65/80 us at WM0..4 for all three plane classes. The primary
+estimate above gives 11/115/205/295/344 blocks for the 72 MHz mode.
+These are arithmetic estimates, not approved register settings.
+Check well dependencies, alternate requestors and restoration before
+testing firmware request release. Keep watermark changes separate.
+
+All 32 waits passed, RC6 advanced throughout and package C2 was
+99.42% with no C3/C6/C7. Frame deltas 5/10/4. Thunderbolt unchanged.
+Timers and VCS1 restored, peers retired. Verified exit and both
+archive replays, 337 prior files unchanged, USB clean, used request
+cleared, recovery and Ubuntu default verified.
