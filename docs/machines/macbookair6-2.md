@@ -1369,3 +1369,34 @@ terminal check allows only this bit or zero for that exact idle case.
 The collector still rejects a failed receipt. See the release's
 `browse-return` archive for the original report and independent checks.
 Repeat the idle checklist to confirm the corrected shutdown result.
+
+### Automatic SSD console and desktop confirmation
+
+Stage with `tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-auto`
+after building the same kernel and RAM desktop as the attended trial.
+Version 10 selects `srvros.ssd-browse=auto`. The manual version 9 option
+`--air62-ssd-browse` remains available for testing navigation by hand.
+
+Use the usual Ubuntu reference and receipt checks with
+`--partition --ext4 --browse --auto`. Keep AC and the designated workspace
+connected. After the six read-only hash checks, the console lists three
+files per directory and reads BSD. The desktop opens the license and range
+directories in Files in succession and loads BSD directly in Text. Leave
+the keyboard and trackpad alone. Text stays open for a minute before the
+desktop requests its normal exit. The trial checks window readiness,
+client exits, elapsed time and file byte counts. It does not inspect
+rendered pixels or test double-click dispatch.
+
+The normal restart checks retire the SSD, save the release-specific USB
+report and unmount the workspace before automatic reboot. Photograph any
+refusal. A return to Ubuntu alone does not establish success. Check the
+report for the automatic session, controller state and final PASS.
+Physical confirmation of this profile is pending.
+
+On December 18, a disposable KVM guest with copies of the six Ubuntu
+files in its RAM image ran `run /fat/bin/deskd --ssd-auto`. Both Files
+listings returned status zero, Text read 1,499 bytes and all three clients
+exited without errors. The desktop returned status zero. This exercised
+the desktop sequence independently of the physical AHCI and USB paths.
+The matched pins were SrvrApps `9515e4cd`, SrvrUI `4c05fc09` and
+SrvrPorts `a38f4d52`.

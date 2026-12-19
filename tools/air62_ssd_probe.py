@@ -247,7 +247,8 @@ def files_reference(ranges=False):
 
 
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
-                    ranges=False, browse=False):
+                    ranges=False, browse=False, automatic=False):
+    require(not automatic or browse, "Automatic trial requires browsing")
     require(not browse or (ext4 and not walk), "Browsing requires ext4 without a terminal walk")
     require(not ranges or regular, "Range trial requires regular files")
     require(not regular or walk, "File inspection requires traversal")
@@ -259,7 +260,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     profile = ("air62-ssd: profile srvros.storage=ram srvros.capture=air62-ssd-read-only "
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
     if browse:
-        profile += " srvros.ssd-browse=1"
+        profile += " srvros.ssd-browse=auto" if automatic else " srvros.ssd-browse=1"
     elif partition:
         profile += " srvros.ssd-partition-read=1"
     if fat:
@@ -338,6 +339,11 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                               r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
         require(len(sessions) == 1 and int(sessions[0][2]) >= 1270, "Missing interactive reads")
         console, desktop, commands = map(int, sessions[0])
+        if automatic:
+            durations = re.findall(r"(?m)^air62-ssd-auto: listed=6 desktop_us=([1-9][0-9]{0,18})$", receipt)
+            require(len(durations) == 1 and int(durations[0]) >= 60_000_000 and
+                    console == FILES[0]["size"] and desktop >= FILES[0]["size"], "Incomplete automatic desktop trial")
+            expected.append(f"air62-ssd-auto: listed=6 desktop_us={durations[0]}")
         expected.append(f"air62-ssd-session: console_bytes={console} desktop_bytes={desktop} "
                         f"desktop_exit=yes commands={commands}")
     if walk:
@@ -393,6 +399,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     if ext4:
         result.update(ext4=meta, superblock_compatible=True, mounted=False, replay=False)
     if browse:
+        if automatic:
+            result.update(desktop_us=int(durations[0]), listed=6)
         result.update(idle_notification=idle, console_bytes=console, desktop_bytes=desktop, file_commands=commands,
                       metadata_commands=int(counts[0]), files=FILES + RANGE_FILES)
     if walk:
@@ -418,9 +426,12 @@ def main():
         command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
         command.add_argument("--walk", action="store_true", help="require the v5 directory walk")
         command.add_argument("--files", action="store_true", help="require the v6 regular file proof")
-        command.add_argument("--browse", action="store_true", help="require v9 interactive VFS reads")
+        command.add_argument("--auto", action="store_true", help="require v10 automatic desktop trial")
+        command.add_argument("--browse", action="store_true", help="require console and desktop VFS reads")
         command.add_argument("--ranges", action="store_true", help="require the v7 extent and hole proof")
     args = parser.parse_args()
+    if args.auto and not args.browse:
+        parser.error("--auto requires --browse")
     if args.browse and (not args.ext4 or args.walk):
         parser.error("--browse requires --ext4 without --walk")
     if args.ranges and not args.files:
@@ -449,7 +460,7 @@ def main():
     else:
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
-                                 ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse)
+                                 ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto)
     print(json.dumps(result, indent=2))
 
 

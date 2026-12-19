@@ -1125,7 +1125,8 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         release[i] = *p++;
     }
     if (browse) return !partition && !fat && !ext4 && !walk && !files && !ranges &&
-        scratch_take(&p, " srvros.ssd-browse=1") && !*p;
+        scratch_take(&p, " srvros.ssd-browse=") &&
+        (scratch_take(&p, "1") || scratch_take(&p, "auto")) && !*p;
     if (partition && !scratch_take(&p, " srvros.ssd-partition-read=1")) return false;
     if (fat && (!partition || !scratch_take(&p, " srvros.ssd-efi-fat32=1"))) return false;
     if (ext4 && (!partition || fat || !scratch_take(&p, " srvros.ssd-ext4-super=1"))) return false;
@@ -2887,7 +2888,8 @@ void kmain(void) {
     if (mouse_ready) {
         ioapic_route_isa_irq(12, 44);
     }
-    bool ssd_browse = cmdline_has_token(cmdline, "srvros.ssd-browse=1");
+    bool ssd_auto = cmdline_has_token(cmdline, "srvros.ssd-browse=auto");
+    bool ssd_browse = ssd_auto || cmdline_has_token(cmdline, "srvros.ssd-browse=1");
     char ssd_release[16];
     if (ssd_browse) {
         if (!display_profile_is_air62_board() ||
@@ -4895,7 +4897,7 @@ void kmain(void) {
     }
     if (ssd_browse) {
         boot_set_framebuffer_quiet(false);
-        if (!init_ready || !timer_running || !monitor_air62_ssd(cmdline, ssd_release)) {
+        if (!init_ready || !timer_running || !monitor_air62_ssd(cmdline, ssd_release, ssd_auto)) {
             console_write("SSD trial refused. Photograph screen and restart manually.\n");
             console_sync();
             halt_forever();

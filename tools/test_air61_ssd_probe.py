@@ -283,6 +283,22 @@ class Probe(unittest.TestCase):
         prcs = idle.replace("is=0x0000000000000000", "is=0x0000000000400000")
         observed = text.replace(final, prcs)
         self.assertTrue(check_browse(observed)["idle_notification"])
+        cfg10 = boot.limine_config(RELEASE, f"ram-usb-v10-air62-ssd-{VOLUME}")
+        self.assertEqual(cfg10, cfg9.replace("ssd-browse=1", "ssd-browse=auto"))
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_auto=True, air62_ssd_browse=True)
+        row = "air62-ssd-auto: listed=6 desktop_us=67000000\n"
+        auto = observed.replace("ssd-browse=1", "ssd-browse=auto").replace("air62-ssd-session:", row + "air62-ssd-session:")
+        def check_auto(text):
+            return air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True, automatic=True)
+        self.assertEqual(check_auto(auto)["desktop_us"], 67000000)
+        for bad in (observed, auto.replace(row, ""), auto.replace(row, row * 2), auto.replace("listed=6", "listed=5"),
+                    auto.replace("67000000", "59999999"), auto.replace("desktop_bytes=1499", "desktop_bytes=1"),
+                    auto.replace("console_bytes=1499", "console_bytes=1"), auto.replace("desktop_exit=yes", "desktop_exit=no")):
+            with self.assertRaises(ValueError):
+                check_auto(bad)
+        with self.assertRaises(ValueError):
+            check_browse(auto)
         with self.assertRaises(ValueError):
             check_browse(observed.replace("result=PASS", "result=FAIL"))
         for invalid in (prcs.replace("400000 ", "400001 "), prcs.replace("0630 ", "0133 "),
