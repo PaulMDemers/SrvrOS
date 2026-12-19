@@ -1391,7 +1391,6 @@ The normal restart checks retire the SSD, save the release-specific USB
 report and unmount the workspace before automatic reboot. Photograph any
 refusal. A return to Ubuntu alone does not establish success. Check the
 report for the automatic session, controller state and final PASS.
-Physical confirmation of this profile is pending.
 
 On December 18, a disposable KVM guest with copies of the six Ubuntu
 files in its RAM image ran `run /fat/bin/deskd --ssd-auto`. Both Files
@@ -1400,3 +1399,23 @@ exited without errors. The desktop returned status zero. This exercised
 the desktop sequence independently of the physical AHCI and USB paths.
 The matched pins were SrvrApps `9515e4cd`, SrvrUI `4c05fc09` and
 SrvrPorts `a38f4d52`.
+
+### 2026-12-18 — Automatic SSD confirmation passed on Air6,2
+
+Release `25fc2a3035acc3d5` from `874feb081` passed the physical v10
+trial and Ubuntu receipt verification. The console listed six files.
+All six SHA-256 hashes matched across 13,548,705 bytes. The console and
+desktop each read 1,499 bytes of BSD. The desktop exited normally after
+66.018 seconds including the idle interval.
+
+The same PHY ready change occurred at retirement (PxIS `0x00400000`,
+SSTS `0x630`, SERR `0x50000`). Both engines stopped with CI and SACT
+zero. The internal mount was released with no ATA writes or journal
+replay. This confirms the idle handling for this drive and the six
+selected files. Broader Ubuntu filesystem access remains untested.
+
+Ubuntu resumed with the GRUB one-shot cleared. The installed release,
+recovery and Ubuntu EFI files matched their archives. Only the receipt
+and workspace metadata changed on SanDisk `554B-27A0`. No offline USB
+filesystem check was run on return. The release's local `browse-return`
+archive holds the launcher, references, report and verification results.
