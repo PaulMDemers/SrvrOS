@@ -19,6 +19,9 @@ static inline uint64_t tick_stamp(void) {
     return ((uint64_t)hi<<32)|lo;
 }
 #include "pro121_jitter.inc"
+#ifdef SRVROS_PRO121_AUTO
+#include "pro121_usb_gap.inc"
+#endif
 static struct tick_anchor tick_anchor_read(void) {
     struct tick_anchor a;
     a.before=tick_stamp();
@@ -92,4 +95,7 @@ void pro121_tick_close(void) {
     }
     jitter_report(count);
     pro121_startup_report();
+#ifdef SRVROS_PRO121_AUTO
+    usb_gap_report();
+#endif
 }

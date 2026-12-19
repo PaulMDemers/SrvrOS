@@ -18,6 +18,11 @@ static struct {
 
 #ifdef SRVROS_PRO121_JITTER
 #include "pro121_combined.inc"
+uint64_t pro121_usb_scope(uint64_t *call) {
+    uint64_t n=thread_at(current_thread)->io_syscall;
+    *call=n<256?n:256;
+    return io_owner==current_thread?io_depth:0;
+}
 #endif
 void pro121_order_start(void) { order.active=true; }
 void pro121_order_finish(void) { order.active=false; }

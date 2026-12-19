@@ -4299,6 +4299,10 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
     }
     db_write32(d->slot_id,ep->dci);
     uint64_t start=timer_monotonic_us(), last=start, clock_at=start;
+#ifdef SRVROS_PRO121_ORDER
+    struct pro121_usb_span span;
+    pro121_usb_start(&span);
+#endif
     uint64_t spins=0, stalled_spins=0;
     for(;;spins++) {
         if(device_removed(d) || d->bulk_failed) { d->bulk_reason="removed-or-cancelled";break; }
@@ -4316,6 +4320,7 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
             if(in) copy_bytes(buffer,d->bulk_buffer,*actual);
             if(tracked)xhci.storage_sync_owner=NULL;
 #ifdef SRVROS_PRO121_ORDER
+            pro121_usb_finish(&span,d->bulk_timed?d->bulk_timing.observed:0);
             pro121_order_done(order_token);
 #endif
             xhci.sync_users--;return true;
@@ -4336,6 +4341,9 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
                  * re-polling even without a HID worker. The original transfer
                  * deadline and stalled-clock budget are never restarted. */
                 uint64_t tick=timer_ticks();
+#ifdef SRVROS_PRO121_ORDER
+                pro121_usb_leave(&span,in,length,start,now,spins);
+#endif
                 bool waited=storage_poll_us && now-start>=storage_poll_us && tick!=UINT64_MAX &&
                     scheduler_io_wait_timeout(&d->bulk_wait,storage_bulk_ready,d,tick+1);
                 if(waited) {
@@ -4343,6 +4351,9 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
                     d->bulk_wait_calls++;
                     if(returned>=now)d->bulk_wait_us+=returned-now;
                 } else scheduler_io_yield();
+#ifdef SRVROS_PRO121_ORDER
+                pro121_usb_resume(&span,waited);
+#endif
                 last=now;
             }
         }
