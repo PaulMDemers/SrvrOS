@@ -1929,3 +1929,18 @@ Ubuntu EFI, recovery and the installed release verified. Only the new
 report and workspace metadata changed on USB. No offline USB check ran
 on return. The release's archived `browse-return` includes the trace
 and a comparison with both prior successful workloads.
+
+### Terminal link recovery build, second return (2026-12-19)
+
+Release `55bee5e76d08a9ad` from `5f5478b13` passed with the same kernel,
+initramfs and EFI loader as the first recovery trial. Both boots took
+40 microseconds and two polls to reach shutdown readiness. The link
+stayed in Slumber with no busy samples. Both engines stopped with CI
+and SACT clear. Neither boot exercised the terminal reset.
+
+The desktop exited and all eleven SHA-256 values matched over 13,563,356
+bytes. The internal mount was released without journal replay or ATA
+writes. Ubuntu returned with a new boot ID, the one-shot cleared and
+EFI, recovery and the installed payload verified. Only the new receipt
+and workspace metadata changed on USB. No offline USB check ran on
+return. The archived `browse-return/series.json` compares both boots.
