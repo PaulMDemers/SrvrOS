@@ -4301,7 +4301,7 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
     uint64_t start=timer_monotonic_us(), last=start, clock_at=start;
 #ifdef SRVROS_PRO121_ORDER
     struct pro121_usb_span span;
-    pro121_usb_start(&span);
+    pro121_usb_start(&span,in,length);
 #endif
     uint64_t spins=0, stalled_spins=0;
     for(;;spins++) {

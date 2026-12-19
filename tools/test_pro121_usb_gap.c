@@ -30,10 +30,10 @@ static void console_printf(const char *fmt,...) {
 
 int main(void) {
     struct pro121_usb_span s;
-    pro121_usb_start(&s);
+    pro121_usb_start(&s,1,512);
     assert(!s.id && !usb_gap.started);
-    enabled=true;stamp=10000;tick_audit.count=1;
-    pro121_usb_start(&s);
+    enabled=true;stamp=10000;tick_audit.count=1;jitter.epoch=1;
+    pro121_usb_start(&s,1,512);
     stamp=11010;pro121_usb_leave(&s,1,512,10000,11010,256);
     masked=false;tick_audit.saved_if[1]=2;stamp=11100;tick_audit.count++;jitter.epoch++;
     pro121_usb_resume(&s,0);
@@ -42,7 +42,7 @@ int main(void) {
     stamp=30550;pro121_usb_finish(&s,30400);
     assert(usb_gap.count==2 && !usb_gap.bad && usb_gap.max_tail==50);
     usb_gap_report();
-    stamp++;pro121_usb_start(&s);stamp++;
+    stamp++;pro121_usb_start(&s,1,512);stamp++;
     pro121_usb_leave(&s,1,13,31000,32000,256);depth--;stamp++;
     pro121_usb_resume(&s,0);
     assert(usb_gap.bad==1);

@@ -52,14 +52,39 @@ workspace-cost: version=3 name=session-a.log start_us=9000 end_us=32000 bytes=1
         for old,new in [('usb-if: 0','usb-if: 1'),('usb-if: 1 1','usb-if: 1 0'),
                         ('usb-if: 0 0','usb-if: 0 2'),('usb-irq: 0 1 2','usb-irq: 0 1 0'),
                         ('usb-irq: 0 1 2','usb-irq: 0 2 2'),('usb-flags: 0','usb-flags: 1'),
-                        ('usb-if:', 'missing:'),('usb-irq:', 'missing:'),('usb-gap: 2','usb-gap: 1')]:
+                        ('usb-if:', 'missing:'),('usb-irq:', 'missing:'),('usb-gap: 3','usb-gap: 1')]:
             self.assertIn(old,self.text)
             with self.subTest(old=old),self.assertRaises(ValueError):
                 replay(self.text.replace(old,new),self.cost)
 
     def test_legacy(self):
         legacy = '\n'.join(line for line in self.text.splitlines()
-                           if not line.startswith(('pro121-usb-if:', 'pro121-usb-irq:', 'pro121-usb-flags:')))
-        r = replay(legacy.replace('usb-gap: 2','usb-gap: 1'),self.cost)
+                           if not line.startswith(('pro121-usb-chain:', 'pro121-usb-if:', 'pro121-usb-irq:', 'pro121-usb-flags:')))
+        r = replay(legacy.replace('usb-gap: 3','usb-gap: 1'),self.cost)
         self.assertNotIn('if_enabled',r)
         self.assertNotIn('irq0_saved_if',r['longest'][0])
+
+    def test_short_chain(self):
+        text = self.text.replace('usb-gap: 3 1 1 2 0 50','usb-gap: 3 3 3 2 0 300')
+        text = text.replace('usb-flags: 0 0','usb-flags: 1 0')
+        text = text.replace('usb-chain: 1 1 512 10000 20550 0 1 1 1 1',
+                            '''usb-chain: 1 0 31 9000 200 0 0 0 0 0
+pro121-usb-chain: 2 1 13 100 300 1 1 0 1 0
+pro121-usb-chain: 3 1 512 400 20550 0 0 1 0 1''')
+        text = text.replace('bulk: 0 9990', '''bulk: 0 8990 9210 2 33 6 0 31 1 8980
+pro121-bulk: 1 9290 9610 2 33 6 1 13 1 9280
+pro121-bulk: 2 9990''')
+        for i in (0,1):
+            text = text.replace(f'usb-span: {i} 1 ',f'usb-span: {i} 3 ')
+        for interval, phase in [(11530,'transfer'), (11830,'gap_before')]:
+            r = replay(text.replace('11030 10500', f'11030 {interval}'), self.cost)
+            self.assertEqual(r['chain'][1]['gap_before'],
+                             dict(us=100,epochs=1,ticks=1,from_if=0,to_if=1))
+            self.assertEqual(r['longest'][0]['preceding_unserviced'],2)
+            self.assertEqual(r['longest'][0]['nominal_location']['phase'],phase)
+        for a,b in [('13 100 300','13 0 300'), ('13 100 300','13 100 301'),
+                    ('usb-chain: 2','usb-chain: 1'), ('usb-chain: 2','lost: 2'),
+                    ('300 1 1 0 1 0','300 1 0 0 1 0'), ('300 1 1 0','300 0 1 0')]:
+            self.assertIn(a,text)
+            with self.subTest(a=a),self.assertRaises(ValueError):
+                replay(text.replace(a,b),self.cost)

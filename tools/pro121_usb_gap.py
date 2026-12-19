@@ -10,7 +10,7 @@ def replay(text, cost):
     if len(headers) != 1:
         raise ValueError('missing or duplicate USB gap summary')
     version, started, finished, count, bad, tail = headers[0]
-    if (version not in (1, 2) or bad or not started or started != finished or not tail
+    if (version not in (1, 2, 3) or bad or not started or started != finished or not tail
             or count != len(spans) or count > 128):
         raise ValueError('incomplete USB gap capture')
     summary = table(text, 'usb-flags', 2)
@@ -18,7 +18,7 @@ def replay(text, cost):
     irq = table(text, 'usb-irq', 3)
     if version == 1 and (summary or flags or irq):
         raise ValueError('mixed USB versions')
-    if version == 2 and (len(summary) != 1 or max(summary[0]) > started or len(flags) != count):
+    if version >= 2 and (len(summary) != 1 or max(summary[0]) > started or len(flags) != count):
         raise ValueError('incomplete USB IF capture')
     irq_pos = starts = finishes = serviced = 0
     refs = table(text, 'ref', 4)
@@ -67,7 +67,7 @@ def replay(text, cost):
             remaining_us=(done-resume)/mhz, epochs=epochs, ticks=after-before,
             observed_after_check_us=observed-now if observed else None,
             logger=next((name for name,a,b in loggers if a <= start <= now <= b),None)))
-        if version == 2:
+        if version >= 2:
             ordinal, initial, leave_if, resumed, final = flags[i]
             if ordinal != i or max(flags[i][1:]) > 1:
                 raise ValueError('invalid USB IF boundaries')
@@ -89,7 +89,7 @@ def replay(text, cost):
             results[-1]['if_bits'] = dict(poll=initial, leave=leave_if, resume=resumed,
                                           finish=final, irq0_saved=saved)
         prev = row
-    if version == 2 and (irq_pos != len(irq) or
+    if version >= 2 and (irq_pos != len(irq) or
             not starts <= summary[0][0] <= starts + started - serviced or
             not finishes <= summary[0][1] <= finishes + started - serviced):
         raise ValueError('inconsistent USB IF totals')
@@ -112,14 +112,88 @@ def replay(text, cost):
             item.update(span=s[0], poll_covers_nominal=s[9] <= stop < s[10],
                         poll_to_tick_us=(entry-s[10])/mhz,
                         uninterrupted_epoch=s[14]==0)
-            if version == 2:
+            if version >= 2:
                 bits = results[s[0]]['if_bits']
                 item.update(poll_if=bits['poll'], leave_if=bits['leave'],
                             irq0_saved_if=bits['irq0_saved'][index-s[16]], resume_if=bits['resume'])
         gaps.append(item)
     result = dict(transfers=started, yields=pos, waits=count-pos, max_tail_us=tail/mhz,
                 spans=results, longest=gaps)
-    if version == 2:
+    if version >= 2:
         result['if_enabled'] = dict(start=summary[0][0], finish=summary[0][1],
                                     irq0_samples=len(irq), irq0_set=sum(v[2]-1 for v in irq))
+    chain = table(text, "usb-chain", 10)
+    if version == 3:
+        result["chain"] = decode_chain(chain, result, refs, transfers, spans, edges, report["tick"], tail)
+    elif chain:
+        raise ValueError("unexpected USB chain")
     return result
+
+
+def decode_chain(rows, result, refs, prefix, spans, edges, tick, tail):
+    """Reconstruct poll-start to software-finish intervals and intervening work."""
+    if len(rows) != result['transfers'] or len(rows) > 512:
+        raise ValueError('incomplete USB chain')
+    mhz = tick['tsc']['mhz']
+    by_id = {}
+    for s in spans:
+        by_id.setdefault(s[1], []).append(s)
+    chain = []
+    previous = ticks = epochs = starts = finishes = peak = 0
+    for i, row in enumerate(rows, 1):
+        seq, incoming, size, gap, duration, bits, gap_epochs, events, gap_ticks, ticks_in = row
+        start = previous + gap
+        end = start + duration
+        ticks += gap_ticks
+        epochs += gap_epochs + events
+        if (seq != i or not gap or not duration or incoming > 1 or not 0 < size <= 4096
+                or bits > 3 or not refs[0][3] < start < end < refs[-1][1]
+                or ticks + ticks_in > tick['count'] or epochs >= 2**64
+                or gap_ticks > gap_epochs or ticks_in > events):
+            raise ValueError('invalid USB chain row')
+        if i <= len(prefix):
+            b = prefix[i-1]
+            if b[0] != i-1 or b[6:8] != [incoming, size] or not b[1] < start < end < b[2]:
+                raise ValueError('USB chain disagrees with startup')
+        first, last = bits & 1, bits >> 1
+        starts += first
+        finishes += last
+        services = by_id.get(i, [])
+        if services:
+            a, z = services[0], services[-1]
+            flags = result['spans'][a[0]]['if_bits']
+            if (a[2:4] != [incoming, size] or a[9] != start or z[12] != end
+                    or flags['poll'] != first or flags['finish'] != last
+                    or not ticks <= a[16] <= z[17] <= ticks + ticks_in
+                    or sum(s[14]+s[17]-s[16] for s in services) > events):
+                raise ValueError('USB chain disagrees with service')
+        peak = max(peak, end - (services[-1][11] if services else start))
+        between = None
+        if chain:
+            between = dict(us=gap/mhz, epochs=gap_epochs, ticks=gap_ticks,
+                           from_if=chain[-1]['finish_if'], to_if=first)
+        chain.append(dict(transfer=i, direction='in' if incoming else 'out', bytes=size,
+                          start=start, end=end, elapsed_us=duration/mhz, services=len(services),
+                          start_if=first, finish_if=last, epochs=events, ticks=ticks_in,
+                          gap_before=between))
+        ticks += ticks_in
+        previous = end
+    totals = result['if_enabled']
+    if (starts, finishes, peak) != (totals['start'], totals['finish'], tail):
+        raise ValueError('USB chain totals mismatch')
+    # Nominal is relative to the previous entry, not hardware assertion time.
+    for item, edge in zip(result['longest'], (e for e in edges if e[0]), strict=True):
+        nominal = edge[2] - edge[3] + 10000*mhz
+        item['nominal_location'] = None
+        if chain[0]['start'] <= nominal < chain[-1]['end']:
+            r = next(x for x in chain if nominal < x['end'])
+            phase = 'gap_before' if nominal < r['start'] else 'transfer'
+            item['nominal_location'] = dict(transfer=r['transfer'], phase=phase,
+                                            relative_to_start_us=(nominal-r['start'])/mhz)
+        if item['span'] is not None:
+            seq = spans[item['span']][1]
+            first = seq
+            while first > 1 and not chain[first-2]['services']:
+                first -= 1
+            item['preceding_unserviced'] = seq-first
+    return chain

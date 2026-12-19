@@ -140,6 +140,10 @@ with tempfile.TemporaryDirectory() as tmp:
     paired['service']['usb_gap']={k:usb[k] for k in ('transfers','yields','waits')}
     if b'pro121-usb-flags:' in elf.read_bytes():
      paired['service']['usb_gap']['if_enabled']=usb['if_enabled']
+    if b"pro121-usb-chain:" in elf.read_bytes():
+     chain=usb["chain"]
+     assert len(chain)==usb["transfers"] and any(not a["services"] and not b["services"] for a,b in zip(chain,chain[1:]))
+     paired["service"]["usb_gap"]["intervals"]=len(chain)-1
     print('USB coverage',paired['service']['usb_gap'],flush=True)
    print('Combined',paired['attempts'],paired['usb_overlap'],flush=True)
    (logs/'paired.json').write_text(json.dumps(paired,indent=2))

@@ -1,7 +1,12 @@
 /* Automatic Pro diagnostic, CPU0. No device reads, PM reads or logging
  * in the polling loop. Copy existing samples only at service boundaries. */
-enum { USB_GAP_CAP=128 };
+enum { USB_GAP_CAP=128, USB_CHAIN_CAP=512 };
 static struct {
+    /* Preserve the first poll even when a service overwrites s->poll. */
+    struct usb_chain_row {
+        uint64_t start,end,epoch,end_epoch,tick,end_tick;
+        unsigned in,bytes,flags;
+    } chain[USB_CHAIN_CAP];
     struct usb_gap_row {
         uint64_t id,in,bytes,depth,call,start_us,now_us,spins;
         uint64_t poll,leave,resume,done,observed_us,epochs,waited;
@@ -11,7 +16,7 @@ static struct {
     uint64_t max_tail;
 } usb_gap;
 
-void pro121_usb_start(struct pro121_usb_span *s) {
+void pro121_usb_start(struct pro121_usb_span *s,unsigned in,unsigned bytes) {
     *s=(struct pro121_usb_span){0};
     if(!jitter_enabled())return;
     s->id=++usb_gap.started;
@@ -21,7 +26,10 @@ void pro121_usb_start(struct pro121_usb_span *s) {
     s->poll_if=!jitter_masked();
     s->poll=tick_stamp();
     usb_gap.start_enabled+=s->poll_if;
-    if(!s->poll)usb_gap.bad++;
+    if(!s->poll || s->id>USB_CHAIN_CAP) {usb_gap.bad++;return;}
+    usb_gap.chain[s->id-1]=(struct usb_chain_row){
+        .start=s->poll,.epoch=s->epoch,.tick=tick_audit.count,
+        .in=in,.bytes=bytes,.flags=s->poll_if};
 }
 void pro121_usb_leave(struct pro121_usb_span *s,unsigned in,unsigned bytes,
                       uint64_t start,uint64_t now,uint64_t spins) {
@@ -55,6 +63,10 @@ void pro121_usb_finish(struct pro121_usb_span *s,uint64_t observed_us) {
     uint64_t done=tick_stamp();
     unsigned done_if=!jitter_masked();
     usb_gap.finish_enabled+=done_if;
+    if(s->id>USB_CHAIN_CAP)return;
+    struct usb_chain_row *c=&usb_gap.chain[s->id-1];
+    c->end=done;c->end_epoch=jitter.epoch;c->end_tick=tick_audit.count;
+    c->flags|=done_if<<1;
     if(done<=s->poll) {usb_gap.bad++;return;}
     if(done-s->poll>usb_gap.max_tail)usb_gap.max_tail=done-s->poll;
     for(unsigned i=s->first;i<usb_gap.count;i++) {
@@ -66,10 +78,20 @@ void pro121_usb_finish(struct pro121_usb_span *s,uint64_t observed_us) {
     usb_gap.finished++;
 }
 static void usb_gap_report(void) {
-    console_printf("pro121-usb-gap: 2 %u %u %u %u %u\n",(uint64_t)usb_gap.started,
+    console_printf("pro121-usb-gap: 3 %u %u %u %u %u\n",(uint64_t)usb_gap.started,
         (uint64_t)usb_gap.finished,(uint64_t)usb_gap.count,(uint64_t)usb_gap.bad,usb_gap.max_tail);
     console_printf("pro121-usb-flags: %u %u\n",
         (uint64_t)usb_gap.start_enabled,(uint64_t)usb_gap.finish_enabled);
+    /* Delta encoding keeps the cumulative exit snapshot bounded. The first
+     * row has absolute coordinates. No extra timestamps or hardware reads. */
+    uint64_t end=0,epoch=0,tick=0;
+    for(unsigned i=0;i<usb_gap.finished && i<USB_CHAIN_CAP;i++) {
+        const struct usb_chain_row *c=&usb_gap.chain[i];
+        console_printf("pro121-usb-chain: %u %u %u %u %u %u %u %u %u %u\n",
+            (uint64_t)i+1,(uint64_t)c->in,(uint64_t)c->bytes,c->start-end,c->end-c->start,
+            (uint64_t)c->flags,c->epoch-epoch,c->end_epoch-c->epoch,c->tick-tick,c->end_tick-c->tick);
+        end=c->end;epoch=c->end_epoch;tick=c->end_tick;
+    }
     for(unsigned i=0;i<usb_gap.count;i++) {
         const struct usb_gap_row *r=&usb_gap.rows[i];
         console_printf("pro121-usb-span: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",

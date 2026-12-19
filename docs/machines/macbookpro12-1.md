@@ -4594,3 +4594,28 @@ the interrupted task on their own or measure timer assertion time.
 Use the same automatic build and both VM checks above. Exercise both
 flag values and malformed traces with test_pro121_usb_gap.py. Keep
 the USB loop, scheduler, controller and device ownership unchanged.
+
+### Consecutive USB transfer timing
+
+Release b79a37ce661aa30c saw IF clear at all 271 transfer boundaries
+and around 35 yields. Six timer entries during yields had saved IF set.
+The largest interval was 11.346 ms. Transfer 238 started polling 266 µs
+after the nominal tick. Seven intervening transfers had no service
+record between the end of transfer 230 and the start of 238.
+
+The automatic Pro version 3 diagnostic retains up to 512 transfers,
+including those with no yield or wait. It reuses the existing post-doorbell
+poll start and software completion samples, including IF. It records
+dispatch epoch and IRQ0 count at those boundaries. The first chain row
+starts with absolute counters. Later rows encode deltas from the preceding
+finish, followed by within-transfer deltas for each counter. Flag bits
+0 and 1 are start and finish IF. Print only after collection closes.
+
+Use the same two VM boots and replay command. Check chain length, startup
+prefix, service coordinates, IF totals and peak tail before interpreting
+a capture. A gap includes setup and other work between the two samples.
+A time inside a transfer can include a yield. The longest interval report
+locates the estimated tick relative to transfer start and counts preceding
+transfers without service. Inspect gap epochs and ticks before grouping
+these into a burst. Endpoint IF does not establish continuous masking.
+Neither hardware completion nor timer assertion is timestamped.
