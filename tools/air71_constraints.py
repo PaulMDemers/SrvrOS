@@ -128,3 +128,24 @@ def constraints_result(data, latency, require_wm=False, require_well=False):
         result["dependencies_stable"] = panel[0]["dependencies"] == panel[1]["dependencies"]
         result["well_release_tested"] = False
     return result
+
+
+def transfer_result(data, constraints):
+    expected = "air71-transfer: v=1 states=1,3,2,3,1 writes=4 restored=1 verified=1 pass=1"
+    for name in ("boot.log", "exit.log"):
+        rows = data[name].decode(errors="replace").splitlines()
+        if [s for s in rows if s.startswith("air71-transfer:")] != [expected]:
+            raise ValueError("Missing or unverified display request transfer")
+        if not any(s.startswith("air71-well-irq: n=1 ") for s in rows[:rows.index(expected)]):
+            raise ValueError("Transfer before display dependency checks")
+    if not constraints.get("dependencies_stable") or len(constraints["post_handback"]) != 2:
+        raise ValueError("Unstable display dependencies before transfer")
+    for panel in constraints["post_handback"]:
+        deps = panel["dependencies"]
+        if (tuple(panel["wells"]) != (0xc0000000,) + (0x40000000,)*3 or tuple(panel["watermarks"]) != (0,)*3
+                or tuple(panel["watermark_config"]["raw"]) != (7895096,)*3 + (0,)*4
+                or panel["psr_control"] or panel["psr_status"] or not deps["irq_quiet"]
+                or deps["vga"] != 2147494144 or deps["audio"] or deps["ddi"] != [2147483665, 0, 0, 0, 128]):
+            raise ValueError("Unexpected initial display state for request transfer")
+    return dict(requests=["bios", "both", "driver", "both", "bios"], writes=4,
+                restored=True, dependencies_verified=True, power_down_tested=False)

@@ -15,7 +15,7 @@ static bool mapped;
 static uint64_t time_us;
 struct pci_device {unsigned bus,device,function;} gpu={0,2,0};
 struct wake_adapter {bool mapped[15];} wake;
-struct adapter {uint64_t cr3;const struct pci_device *gpu;};
+struct adapter {uint64_t cr3,physical[1];bool owned[1];const struct pci_device *gpu;};
 struct x86_cache_snapshot {struct {unsigned physical_bits;} cpu;};
 struct package_pci_snapshot {unsigned state,id,class_code,flags,pm,command;};
 static struct {struct wake_adapter *wake;} joint={&wake};
@@ -82,13 +82,57 @@ static bool map_page(struct adapter *a,unsigned i,uint64_t pa){
         if(mode==11)mock_page[256]=0;
         mock_page[0x108/4]=mode==12 && maps==6?0:0x80000000;
     }
+#ifdef SRVROS_AIR71_TRANSFER
+    if(pa==0xc0045000){
+        for(unsigned i=0x100;i<=0x128;i+=4)mock_page[i/4]=0;
+        mock_page[0x260/4]=0;
+        mock_page[0x100/4]=mock_page[0x104/4]=mock_page[0x200/4]=7895096;
+    }else if(pa==0xc0064000){
+        mock_page[0]=2147483665u;mock_page[0x400/4]=128;mock_page[0x840/4]=0;
+    }else if(pa==0xc0041000)mock_page[0]=2147494144u;
+    if(mode==22 && maps==11)mock_page[0x418/4]=1;
+    if(mode==23 && maps==17)mock_page[0x41c/4]=1;
+    if(mode==24 && maps==29)mock_page[0x424/4]=0;
+#endif
     return true;
 }
+#ifdef SRVROS_AIR71_TRANSFER
+#define VMM_PAGE_NO_EXECUTE 1
+#define VMM_PAGE_CACHE_DISABLE 2
+#define VMM_PAGE_WRITABLE 4
+struct display_access_token {unsigned epoch;};
+static bool held,writable;
+static unsigned grants;
+static bool display_access_acquire(uint64_t owner,struct display_access_token *t){
+    assert(owner && !held);if(mode==25)return false;t->epoch=1;return held=true;
+}
+static bool display_access_held(struct display_access_token *t){return held && t->epoch;}
+static bool display_access_release(struct display_access_token *t,bool clean){
+    assert(clean && held && t->epoch && !mapped);held=false;return true;
+}
+static bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,unsigned flags){
+    assert(root==1 && va==CAPTURE_VA && pa==0xc0045000 && flags==7 && held && !mapped && maps==18);
+    grants++;
+    if(mode==26)return false;
+    writable=mapped=true;
+    return true;
+}
+static void console_write(const char *s){assert(s && !held);}
+#endif
 static bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool write){
+#ifdef SRVROS_AIR71_TRANSFER
+    if(write){assert(writable && held && mapped && pa==0xc0045000);return mode!=27;}
+#endif
     assert(root==1 && va==CAPTURE_VA && pa && bits==39 && !write);return mode!=13;
 }
 static bool unmap_page(struct adapter *a,unsigned i){
     assert(a && !i && mapped);if(mode==14 || (mode==21 && maps==11))return false;
+#ifdef SRVROS_AIR71_TRANSFER
+    if(writable){
+        assert(mock_page[256]==0xc0000000 && mock_page[257]==0x40000000);
+        writable=false;
+    }
+#endif
     mapped=false;return true;
 }
 static unsigned pci_device_count(void){return 26;}
@@ -107,6 +151,17 @@ int main(void){
     wake.mapped[10]=true;pipe_page[0x180/4]=air_boot.plane;
     result.mmio_base=0xc0000000;
     for(unsigned i=0;i<4;i++)result.sample[1].well_after[i]=i?0x40000000:0xc0000000;
+#ifdef SRVROS_AIR71_TRANSFER
+    for(mode=0;mode<=27;mode=mode?mode+1:22){
+        bool pass=true;maps=reports=grants=0;
+        assert(air71_display_power(&pass) && !mapped && !held);
+        assert(pass==(mode==0));
+        assert(grants==(mode==0 || mode==24 || mode>=26));
+        if(pass)assert(maps==30 && reports==9);
+    }
+    uint32_t f,p;
+    assert(air71_pipe_sample(&f,&p));
+#else
     for(mode=0;mode<=21;mode++){
         bool pass=true;mapped=false;maps=reports=0;
         uint32_t f,p;
@@ -117,4 +172,5 @@ int main(void){
         if(pass)assert(maps==12 && reports==8);
         if(mode>=3 && mode<=8 && mode!=6)assert(!maps);
     }
+#endif
 }

@@ -6553,3 +6553,29 @@ No request transfer or physical power cycle occurred. Next isolate
 a continuously powered transfer with overlapping requests and
 verified BIOS handback. Recheck dependencies under exclusive access
 before any transfer. Keep physical gating separate.
+
+### Air7,1 continuously powered request transfer
+
+Use the isolated v19 transfer profile after the v11 well dependency
+baseline e0faa571e0610ab8. The 32 idle waits finish before transfer.
+No physical gating or change to watermark or Thunderbolt policy.
+No transfer from Home, v11 or the PCH D3 profiles.
+
+Require two matching baseline captures, acquire exclusive display
+access and repeat the dependency checks. Use one temporary writable
+UC/NX alias of the control page. Only the request bits at 0x45404
+and 0x45400 may change. Follow the overlapping driver acquisition
+in [i915](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c)
+and test the reverse handback separately on this machine. Require
+four ON indications, no other requestors, and recheck the covering
+request immediately before either clear. Check driver-only ownership
+again after 100 us. Refuse to advance after 10 ms. On uncertain
+restoration retain cover and halt. Photograph step 84 or 85 and
+restart into Ubuntu if the trial stops.
+
+Require matching boot and exit transfer receipts with states
+1,3,2,3,1 (firmware, overlap, driver, overlap, firmware), four
+writes, restored=1, verified=1 and pass=1. Retirement of the writable
+alias and two more read-only checks separated by 20 ms precede
+release of display ownership. These samples cannot exclude an
+arbitrarily short hardware glitch. Check the panel visually as well.

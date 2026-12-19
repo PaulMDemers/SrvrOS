@@ -13,12 +13,20 @@ bool air71_pipe_sample(uint32_t *frame,uint32_t *plane) {
 /* After verified AP, GPU, PCH and timer retirement. The EFI panel is
  * still running. Read-only UC aliases, one at a time. No AUX access,
  * interrupt acknowledgement, PSR counter or forcewake. */
+#ifdef SRVROS_AIR71_TRANSFER
+static struct display_access_token well_token;
+#endif
 static bool panel_owner(const struct adapter *a) {
     extern bool intel_early_clients_ready(void);
     struct package_pci_snapshot s;
     uint64_t base;
     if(!a->gpu || !intel_early_clients_ready() || !hda_irq_off() ||
-       !vmm_diagnostic_sole_kernel_root(a->cr3) || !display_access_allowed() ||
+       !vmm_diagnostic_sole_kernel_root(a->cr3) ||
+#ifdef SRVROS_AIR71_TRANSFER
+       !(well_token.epoch?display_access_held(&well_token):display_access_allowed()) ||
+#else
+       !display_access_allowed() ||
+#endif
        !display_present_handoff_idle() || !intel_vcs1_rolled_back() ||
        !intel_vcs1_rtc_complete() || joint_terminal() || !pch.complete ||
        pch.uncertain || pch.owed || pch.mapped || !air71_wake_recipe() ||
@@ -69,6 +77,79 @@ static bool panel_page(struct adapter *a,enum panel_group group,uint32_t *out,bo
     return *clean && ok && panel_owner(a);
 }
 
+#ifdef SRVROS_AIR71_TRANSFER
+#include "air71_well_transfer.inc"
+struct well_map { struct adapter *a; unsigned bits; };
+static bool well_owned(void *ctx) {
+    struct well_map *m=ctx;
+    return display_access_held(&well_token) && panel_owner(m->a) &&
+           vmm_current_address_space()==m->a->cr3 &&
+           vmm_kernel_mmio_page_matches(m->a->cr3,CAPTURE_VA,0xc0045000,m->bits,true);
+}
+static uint32_t well_load(void *ctx,unsigned index) {
+    (void)ctx;
+    return *(volatile const uint32_t *)(CAPTURE_VA+0x400+4*index);
+}
+static void well_store(void *ctx,unsigned index,uint32_t value) {
+    (void)ctx;
+    *(volatile uint32_t *)(CAPTURE_VA+0x400+4*index)=value;
+}
+static bool well_expected(unsigned g,const uint32_t *values) {
+    static const uint32_t expected[][14]={
+        [PANEL_POWER]={0xc0000000,0x40000000,0x40000000,0x40000000,0,0,0,7895096,7895096,7895096},
+        [PANEL_EDP]={0,0,2147483665u,0,0,0,128},
+        [PANEL_VGA]={2147494144u},
+        [PANEL_AUDIO]={0},
+        [PANEL_IRQ]={0,UINT32_MAX,0,0,0,UINT32_MAX,0,0}
+    };
+    for(unsigned i=0;i<panel_words[g].count;i++)if(values[i]!=expected[g][i])return false;
+    return true;
+}
+static bool well_dependencies(struct adapter *a,bool *clean) {
+    uint32_t values[14];
+    for(unsigned n=0;n<=5;n++){
+        unsigned g=n==5?PANEL_POWER:n;
+        if(!panel_page(a,g,values,clean))return false;
+        if(!well_expected(g,values))return false;
+    }
+    return true;
+}
+
+static bool well_exercise(struct adapter *a,bool *passed) {
+    struct x86_cache_snapshot cache;
+    struct well_record r={0};
+    uint64_t old,pa=0xc0045000;
+    bool clean=true,verified=false;
+    *passed=false;
+    if(!panel_owner(a) || !display_access_acquire(0x41495257454c4cull,&well_token))return true;
+    if(!well_dependencies(a,&clean) || !backing_range_reserved(pa,4096) ||
+       !intel_cache_probe_edp_uc_page(pa,0x45000,result.mmio_base) ||
+       !intel_cache_probe_context(&cache) || !panel_owner(a) ||
+       vmm_virt_to_phys(CAPTURE_VA,&old))goto done;
+    if(!vmm_map_page_in_space(a->cr3,CAPTURE_VA,pa,
+          VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE)){
+        clean=!vmm_virt_to_phys(CAPTURE_VA,&old);
+        goto done;
+    }
+    a->owned[0]=true;
+    a->physical[0]=pa;
+    struct well_map m={a,cache.cpu.physical_bits};
+    struct well_io io={&m,well_owned,well_load,well_store};
+    bool safe=air71_well_transfer(&io,&r);
+    clean=unmap_page(a,0) && !vmm_virt_to_phys(CAPTURE_VA,&old) && safe;
+    if(clean)verified=well_dependencies(a,&clean) && timer_delay_us(20000) &&
+                      well_dependencies(a,&clean);
+done:
+    if(!clean || !display_access_release(&well_token,true))return false;
+    well_token=(struct display_access_token){0};
+    *passed=r.complete && verified && panel_owner(a);
+    console_printf("air71-transfer: v=1 states=%u,%u,%u,%u,%u writes=%u restored=%u verified=%u pass=%u\n",
+        (uint64_t)r.states[0],(uint64_t)r.states[1],(uint64_t)r.states[2],(uint64_t)r.states[3],
+        (uint64_t)r.states[4],(uint64_t)r.writes,(uint64_t)r.restored,(uint64_t)verified,(uint64_t)*passed);
+    return true;
+}
+#endif
+
 bool air71_display_power(bool *passed) {
     struct adapter a={.cr3=vmm_current_address_space()};
     if(pci_device_count()!=26){*passed=false;return true;}
@@ -91,6 +172,11 @@ bool air71_display_power(bool *passed) {
             return clean;
         }
         for(unsigned i=0;i<14;i++)if(pre[i]!=post[i]){*passed=false;return true;}
+#ifdef SRVROS_AIR71_TRANSFER
+        if(!well_expected(PANEL_POWER,pre) || !well_expected(PANEL_EDP,psr) ||
+           !well_expected(PANEL_VGA,&vga) || !well_expected(PANEL_AUDIO,&audio) ||
+           !well_expected(PANEL_IRQ,irq))*passed=false;
+#endif
         uint64_t us=timer_monotonic_us()-start;
         if(us>=50000){*passed=false;return true;}
         console_printf("air71-panel-power: n=%u us=%u wells=%u,%u,%u,%u lp=%u,%u,%u psr=%u,%u retired=6\n",
@@ -106,5 +192,11 @@ bool air71_display_power(bool *passed) {
             (uint64_t)n,(uint64_t)irq[0],(uint64_t)irq[1],(uint64_t)irq[2],(uint64_t)irq[3],
             (uint64_t)irq[4],(uint64_t)irq[5],(uint64_t)irq[6],(uint64_t)irq[7]);
     }
+#ifdef SRVROS_AIR71_TRANSFER
+    if(!*passed)return true;
+    console_write("ap-step: 84 Display request transfer. Restart into Ubuntu if halted.\n");
+    return well_exercise(&a,passed);
+#else
     return true;
+#endif
 }

@@ -392,6 +392,9 @@ bool ap_probe_run(const char *cmdline) {
 #elif defined(SRVROS_AIR71_CODEC)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_TRANSFER)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-transfer-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_BCS_IDLE)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
@@ -751,7 +754,7 @@ bool air_timer_early(const char *line,bool *passed) {
 #ifdef SRVROS_AIR71_CONSTRAINTS
     extern bool air71_display_power(bool *);
     if(!admission.vm && *passed && !air71_display_power(passed)){
-        console_write("ap-step: 85 HALTED uncertain panel mapping. Restart into Ubuntu.\n");
+        console_write("ap-step: 85 HALTED uncertain display handback. Restart into Ubuntu.\n");
         return false;
     }
 #endif

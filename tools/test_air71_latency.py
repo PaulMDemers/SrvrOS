@@ -91,6 +91,18 @@ class BoundaryTests(unittest.TestCase):
 
 
 class ConstraintTests(unittest.TestCase):
+    def test_transfer_faults(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "transfer"
+            subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "tools/test_air71_well_transfer.c", "-o", exe], cwd=root, check=True)
+            subprocess.run([exe], check=True)
+
+
     def test_panel_and_links(self):
         from pathlib import Path
         import subprocess
@@ -102,6 +114,10 @@ class ConstraintTests(unittest.TestCase):
             subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
                             "tools/test_air71_display_power.c", "-o", exe], cwd=root, check=True)
             panel = subprocess.check_output([exe])
+            subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-DSRVROS_AIR71_TRANSFER", "tools/test_air71_display_power.c", "-o", exe],
+                           cwd=root, check=True)
+            transfer = subprocess.check_output([exe])
         addresses = [24, 216, 224, 225, 226, 228, 229, 512, 768, 1024, 1280,
                      1536, 1560, 1568, 1576, 1584, 1792]
         buses = [1, 2, 3, 5, 4, 0, 0, 0, 6, 7, 8, 57, 106, 107, 0]
@@ -121,6 +137,14 @@ class ConstraintTests(unittest.TestCase):
         def check(a, b):
             return constraints_result({"boot.log": a, "exit.log": b}, dict(points=points))
 
+        from air71_constraints import transfer_result
+        new = log[:-len(panel)] + transfer
+        baseline = check(new, new)
+        self.assertTrue(transfer_result({"boot.log": new, "exit.log": new}, baseline)["restored"])
+        for bad in (log, new+transfer, new.replace(b"writes=4", b"writes=3"),
+                    new.replace(b"1,3,2,3,1", b"1,3,2,0,1"), new.replace(b"restored=1", b"restored=0")):
+            with self.assertRaises(ValueError):
+                transfer_result({"boot.log": new, "exit.log": bad}, baseline)
         result = check(log, log)
         links = result["boundaries"][1]["links"]
         self.assertFalse(links["thunderbolt"]["l1_enabled"])
