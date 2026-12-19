@@ -149,3 +149,27 @@ def transfer_result(data, constraints):
             raise ValueError("Unexpected initial display state for request transfer")
     return dict(requests=["bios", "both", "driver", "both", "bios"], writes=4,
                 restored=True, dependencies_verified=True, power_down_tested=False)
+
+
+def marker_result(data):
+    """Require matching painted waits bracketing both operations and the clear."""
+    def capture(name):
+        return [s for s in data[name].decode(errors="replace").splitlines()
+                if s.startswith(("air71-marker:", "air71-control:", "air71-transfer:"))]
+
+    rows = capture("boot.log")
+    if rows != capture("exit.log") or len(rows) != 9 or rows[2] != (
+            "air71-control: states=1,1,1,1,1 writes=0 verified=1 pass=1") or rows[5] != (
+            "air71-transfer: v=1 states=1,3,2,3,1 writes=4 restored=1 verified=1 pass=1"):
+        raise ValueError("Incomplete or conflicting display comparison")
+    stages = []
+    previous = 0
+    for n, (index, seconds) in enumerate(zip((0, 1, 3, 4, 6, 7, 8), (6, 2, 2, 2, 2, 3, 2))):
+        start, end, painted = numbers(rf"air71-marker: step={n} start=(\d+) end=(\d+) painted=(\d+)", rows[index])
+        if start < previous or not painted or not seconds*1000000 <= end-start <= seconds*1000000+500000:
+            raise ValueError("Invalid display checkpoint timing or paint")
+        if n in (2, 4) and start-previous < 20100:
+            raise ValueError("Short display verification interval")
+        stages.append(dict(step=n, start_us=start, end_us=end, cells=painted))
+        previous = end
+    return dict(checkpoints=stages, control_writes=0, transfer_writes=4, visual_continuity="operator required")

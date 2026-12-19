@@ -115,7 +115,7 @@ static bool well_dependencies(struct adapter *a,bool *clean) {
     return true;
 }
 
-static bool well_exercise(struct adapter *a,bool *passed) {
+static bool well_exercise(struct adapter *a,bool *passed,bool control) {
     struct x86_cache_snapshot cache;
     struct well_record r={0};
     uint64_t old,pa=0xc0045000;
@@ -135,7 +135,17 @@ static bool well_exercise(struct adapter *a,bool *passed) {
     a->physical[0]=pa;
     struct well_map m={a,cache.cpu.physical_bits};
     struct well_io io={&m,well_owned,well_load,well_store};
-    bool safe=air71_well_transfer(&io,&r);
+    bool safe=true;
+    if(control){
+        /* Same mapping, exclusion, five checkpoints and hold. No store
+         * callback available in the control. BIOS stays the only requester. */
+        io.write=NULL;
+        for(unsigned i=0;i<5;i++){
+            r.states[i]=well_readback(&io);
+            if(r.states[i]!=1 || (i==2 && !timer_delay_us(100)))break;
+        }
+        r.complete=r.states[4]==1 && well_readback(&io)==1;
+    }else safe=air71_well_transfer(&io,&r);
     clean=unmap_page(a,0) && !vmm_virt_to_phys(CAPTURE_VA,&old) && safe;
     if(clean)verified=well_dependencies(a,&clean) && timer_delay_us(20000) &&
                       well_dependencies(a,&clean);
@@ -143,6 +153,12 @@ done:
     if(!clean || !display_access_release(&well_token,true))return false;
     well_token=(struct display_access_token){0};
     *passed=r.complete && verified && panel_owner(a);
+    if(control){
+        console_printf("air71-control: states=%u,%u,%u,%u,%u writes=%u verified=%u pass=%u\n",
+            (uint64_t)r.states[0],(uint64_t)r.states[1],(uint64_t)r.states[2],(uint64_t)r.states[3],
+            (uint64_t)r.states[4],(uint64_t)r.writes,(uint64_t)verified,(uint64_t)*passed);
+        return true;
+    }
     console_printf("air71-transfer: v=1 states=%u,%u,%u,%u,%u writes=%u restored=%u verified=%u pass=%u\n",
         (uint64_t)r.states[0],(uint64_t)r.states[1],(uint64_t)r.states[2],(uint64_t)r.states[3],
         (uint64_t)r.states[4],(uint64_t)r.writes,(uint64_t)r.restored,(uint64_t)verified,(uint64_t)*passed);
@@ -194,8 +210,17 @@ bool air71_display_power(bool *passed) {
     }
 #ifdef SRVROS_AIR71_TRANSFER
     if(!*passed)return true;
+    extern bool air71_marker(unsigned);
+    *passed=false;
+    if(!air71_marker(0) || !air71_marker(1))return true;
+    if(!well_exercise(&a,passed,true))return false;
+    if(!*passed)return true;
+    *passed=false;
+    if(!air71_marker(2) || !air71_marker(3))return true;
     console_write("ap-step: 84 Display request transfer. Restart into Ubuntu if halted.\n");
-    return well_exercise(&a,passed);
+    if(!well_exercise(&a,passed,false))return false;
+    *passed=*passed && air71_marker(4) && air71_marker(5);
+    return true;
 #else
     return true;
 #endif

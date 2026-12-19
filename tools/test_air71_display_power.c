@@ -92,7 +92,7 @@ static bool map_page(struct adapter *a,unsigned i,uint64_t pa){
     }else if(pa==0xc0041000)mock_page[0]=2147494144u;
     if(mode==22 && maps==11)mock_page[0x418/4]=1;
     if(mode==23 && maps==17)mock_page[0x41c/4]=1;
-    if(mode==24 && maps==29)mock_page[0x424/4]=0;
+    if((mode==24 && maps==29) || (mode==30 && maps==47))mock_page[0x424/4]=0;
 #endif
     return true;
 }
@@ -111,13 +111,31 @@ static bool display_access_release(struct display_access_token *t,bool clean){
     assert(clean && held && t->epoch && !mapped);held=false;return true;
 }
 static bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,unsigned flags){
-    assert(root==1 && va==CAPTURE_VA && pa==0xc0045000 && flags==7 && held && !mapped && maps==18);
+    assert(root==1 && va==CAPTURE_VA && pa==0xc0045000 && flags==7 && held && !mapped && maps==18+18*grants);
     grants++;
     if(mode==26)return false;
     writable=mapped=true;
     return true;
 }
-static void console_write(const char *s){assert(s && !held);}
+static bool early_returned=true, muted;
+static unsigned painted,clears;
+struct console_stats {unsigned long cells_painted,scrolls;};
+static struct response {void *framebuffers[1];} fb;
+static struct {struct response *response;} framebuffer_request={&fb};
+static bool intel_observation_clean(void){return true;}
+static bool intel_gt_wake_retained(void){return false;}
+static bool intel_display_hda_owner_retained(void){return false;}
+static void console_init_scaled(void *screen,unsigned scale){
+    assert(!screen && scale==2 && !held && !clears);clears++;
+}
+static void console_get_size(uint64_t *cols,uint64_t *rows){*cols=85;*rows=24;}
+static void console_get_stats(struct console_stats *v){v->cells_painted=painted;v->scrolls=0;}
+static void console_set_framebuffer_muted(bool value){assert(!held);muted=value;}
+static void console_flush(void){assert(!held && !muted);}
+static void console_write(const char *s){
+    assert(s && !held && !mapped);
+    if(!muted && mode!=28 && !(mode==29 && grants==1))painted++;
+}
 #endif
 static bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool write){
 #ifdef SRVROS_AIR71_TRANSFER
@@ -146,18 +164,24 @@ static void console_printf(const char *fmt,...){
     for(;*fmt;fmt++){if(*fmt=='%'){fmt++;assert(*fmt=='u');printf("%lu",va_arg(args,uint64_t));}else putchar(*fmt);}
     va_end(args);
 }
+#ifdef SRVROS_AIR71_TRANSFER
+#include "../kernel/src/drivers/air71_marker.inc"
+#endif
 #include "../kernel/src/drivers/air71_display_power.inc"
 int main(void){
     wake.mapped[10]=true;pipe_page[0x180/4]=air_boot.plane;
     result.mmio_base=0xc0000000;
     for(unsigned i=0;i<4;i++)result.sample[1].well_after[i]=i?0x40000000:0xc0000000;
 #ifdef SRVROS_AIR71_TRANSFER
-    for(mode=0;mode<=27;mode=mode?mode+1:22){
-        bool pass=true;maps=reports=grants=0;
+    for(mode=0;mode<=30;mode=mode?mode+1:22){
+        bool pass=true;maps=reports=grants=clears=marker_next=painted=0;
         assert(air71_display_power(&pass) && !mapped && !held);
         assert(pass==(mode==0));
-        assert(grants==(mode==0 || mode==24 || mode>=26));
-        if(pass)assert(maps==30 && reports==9);
+        assert(grants==((!mode || mode==30)?2u:(mode==24 || mode==26 || mode==27 || mode==29)?1u:0u));
+        if(pass){
+            assert(maps==48 && reports==16 && clears==1 && marker_next==6 && painted==6);
+            assert(air71_marker(6) && !air71_marker(6));
+        }
     }
     uint32_t f,p;
     assert(air71_pipe_sample(&f,&p));

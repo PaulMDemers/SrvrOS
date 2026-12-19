@@ -943,6 +943,11 @@ def collect(run_dir, archive):
                 if run["profile"].startswith(boot.AIR_VCS1_TRANSFER):
                     from air71_constraints import transfer_result
                     report["air71_transfer"] = transfer_result(data, report["air71_constraints"])
+                    if "air71-marker:" in run.get("expected_receipts", []) or any(
+                            b"air71-marker:" in data[name] or b"air71-control:" in data[name]
+                            for name in ("boot.log", "exit.log")):
+                        from air71_constraints import marker_result
+                        report["air71_marker"] = marker_result(data)
                 elif any(b"air71-transfer:" in data[name] for name in ("boot.log", "exit.log")):
                     raise ValueError("Unexpected transfer in observer profile")
         except ValueError as exc:

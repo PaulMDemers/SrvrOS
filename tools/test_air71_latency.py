@@ -137,7 +137,18 @@ class ConstraintTests(unittest.TestCase):
         def check(a, b):
             return constraints_result({"boot.log": a, "exit.log": b}, dict(points=points))
 
-        from air71_constraints import transfer_result
+        from air71_constraints import transfer_result, marker_result
+        paired = dict.fromkeys(("boot.log", "exit.log"), transfer)
+        self.assertEqual(len(marker_result(paired)["checkpoints"]), 7)
+        for before, after in [(b"writes=0 verified", b"writes=1 verified"), (b"step=2", b"step=1"),
+                              (b"painted=1", b"painted=0"), (b"step=6", b"missing"),
+                              (b"end=6020005", b"end=6000000")]:
+            self.assertIn(before, transfer)
+            bad = transfer.replace(before, after)
+            with self.assertRaises(ValueError):
+                marker_result(dict.fromkeys(paired, bad))
+            with self.assertRaises(ValueError):
+                marker_result(dict(paired, **{"exit.log": bad}))
         new = log[:-len(panel)] + transfer
         baseline = check(new, new)
         self.assertTrue(transfer_result({"boot.log": new, "exit.log": new}, baseline)["restored"])

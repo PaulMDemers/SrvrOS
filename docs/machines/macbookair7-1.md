@@ -6620,3 +6620,29 @@ visible timing marker. A clear is a plausible explanation only.
 Before gating, isolate the transfer from console initialization
 with a persistent visual reference, distinct visible checkpoints
 and a matched no-transfer control.
+
+### Air7,1 attended blackout comparison
+
+Use the v19 transfer profile. After timer and graphics retirement
+and two baseline samples, start the scaled console once. The guest
+displays instructions for six seconds. Watch the two rows of # signs.
+Keep AC and the workspace USB connected. Record the last visible
+label if the bar disappears. A phone video can help locate a short
+blank. If stalled for a minute, photograph the screen and restart
+into Ubuntu.
+
+* A shows Before and After around a zero-write control with the
+  same display exclusion, mapping, 100 us hold and dependency checks.
+* B shows Before and After around one guarded 1,3,2,3,1 transfer.
+  All reading pauses are outside the transfer. Refuse B if the
+  marker or control checks fail.
+* C announces the normal console clear three seconds in advance.
+  The bar should disappear here. The new console confirms the clear
+  before USB save and automatic return.
+
+Require seven ordered paint and timing records in both logs, the
+five firmware-only control samples and the original transfer and
+handback evidence. The marker is never deliberately cleared between
+A and B. Console paint counts cannot establish physical continuity.
+Report early blanking, A, B, C or uncertain separately. No physical
+gating, watermark or Thunderbolt changes.
