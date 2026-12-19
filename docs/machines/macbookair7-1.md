@@ -7131,3 +7131,15 @@ a final gate time below 45000 us in both logs for a pass. No new
 display mapping or writes during the reset pulse. Keep the original
 A/B bar in view until C. Photograph the full H line if stuck for
 one minute, then restart into Ubuntu.
+
+### H04 timing return — no USB session
+
+Release `1a1ed96629c6d067`, source `0d2e49c14`. GRUB loaded the
+matching EFI helper and the Ubuntu boot ID changed. The live scan
+and both archive replays found no new session. All 318 prior files
+matched. USB inspection passed. Used selection cleared and Ubuntu
+default and recovery verified. No next boot armed.
+
+No H04 timings, reset edges or controller recovery are established
+by the EFI receipts. Obtain the last visible code, time and value
+before attributing the stop to a specific check.
