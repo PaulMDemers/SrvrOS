@@ -2312,6 +2312,22 @@ The exact slider position after editing was not independently recorded.
   diagnostic still starts linear. The accelerated startup needs a fresh
   native check on the next release.
 
+#### Accelerated startup and ordinary desktop integration
+
+Release 4fb87aa1229291ce (f805f58c7) completed 92.28 s in session
+`session-0006630157ab33ca-00`. The operator reported good response and
+heavier Help rendering. All 7,741 pointer reports matched accelerated
+speed 3, 5,778 were handled in flip waits and all 308 moves reused content.
+All 2,872 plane writes latched in one refresh. All 10,350 mappings were
+restored and all four archived logs agreed. This was a short startup check.
+
+PR #616 next checkpoint against the tested branch (main observed at
+2b3ce19ba) is the ordinary apps desktop in RAM under the existing guarded
+broker. Scope is pro112_broker.inc, deskd startup and presentation, Help
+timing, VM checks and return tools. Preserve model gates, process lifetime,
+rollback and continuous input. Persistent Home requires later workspace
+and service lifetime checks. Do not switch on writes in standard kernels.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
