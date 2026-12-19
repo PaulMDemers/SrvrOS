@@ -154,8 +154,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
     usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
     if xhci:
-        if usb != ["xhci-sleep: idle=1 halted=1 master_off=1",
-                   "xhci-sleep: held=1 master_restored=1 running=1 noop=1"] or len(rows) != 12:
+        if usb != ["xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1",
+                   "xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1"] or len(rows) != 12:
             raise ValueError("Missing or failed xHCI halt and restart")
         if not (log.index(rows[0]) < log.index(usb[0]) < log.index(rows[1]) and
                 log.index(rows[-2]) < log.index(usb[1]) < log.rfind("workspace: ready at /work/srvros-work")):
@@ -203,7 +203,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if arm:
         result.update(arming)
     if xhci:
-        result.update(xhci_restarted=True)
+        result.update(xhci_restarted=True, endpoints_stopped=3, link_resumed=True, sector_match=True)
     return result
 
 

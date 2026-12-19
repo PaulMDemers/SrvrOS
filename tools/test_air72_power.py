@@ -46,11 +46,14 @@ class ConnectedPower(unittest.TestCase):
                  "air72-s3-usb: held=1 reopened=1 generation=1\n"
                  "workspace-log: snapshot=exit.log monotonic_us=4\n")
         self.assertEqual(verify_s3_inventory(armed, arm=True)["arm_cycles"], 2)
-        halt = "xhci-sleep: idle=1 halted=1 master_off=1\n"
-        resume = "xhci-sleep: held=1 master_restored=1 running=1 noop=1\n"
+        halt = "xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1\n"
+        resume = "xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1\n"
         usb = armed.replace(base + awake, halt + base + awake + resume)
         self.assertTrue(verify_s3_inventory(usb, xhci=True)["xhci_restarted"])
         for stale in (armed, usb + halt, usb.replace("noop=1", "noop=0"), usb.replace(halt, ""),
+                      usb.replace(" stopped=3 u3=1", "").replace(" u0=1 sector_match=1", ""),
+                      usb.replace("stopped=3", "stopped=2"), usb.replace("u3=1", "u3=0"),
+                      usb.replace("u0=1", "u0=0"), usb.replace("sector_match=1", "sector_match=0"),
                       usb.replace(resume + mount, mount + resume), usb.replace(halt + base, base + halt),
                       usb.replace(awake + resume, resume + awake)):
             with self.assertRaises(ValueError):
