@@ -74,7 +74,12 @@ static bool fixed_dim(bool dim) {
     ++dim_calls;
     return true;
 }
+static int fixed_brightness(unsigned percent) {
+    assert(cr3==11 && !interrupts && active);
+    return percent?(int)percent:14;
+}
 static const struct display_present_backend fixed_backend = {
+    .brightness = fixed_brightness,
     .idle_dim = fixed_dim,
     .prepare = virtio_gpu_present_prepare,
     .available = virtio_gpu_present_available,
@@ -150,6 +155,8 @@ static void test_pinned_staging(struct limine_framebuffer *fb) {
     assert(!display_present_idle_dim(7,true));
     assert(display_present_begin(7) && !graphics && !display_access_allowed());
     assert(!display_present_idle_dim(8,true) && !dim_calls);
+    assert(display_present_brightness(8,50)<0 && display_present_brightness(7,101)<0);
+    assert(display_present_brightness(7,0)==14 && display_present_brightness(7,50)==50 && cr3==23 && interrupts);
     assert(display_present_idle_dim(7,true) && cr3==23 && interrupts);
     assert(display_present_idle_dim(7,false) && dim_calls==2 && cr3==23 && interrupts);
     assert(!display_present_can_mute(8));

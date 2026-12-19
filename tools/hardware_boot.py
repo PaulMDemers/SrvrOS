@@ -618,6 +618,34 @@ def air61_desktop_host():
         return False
 
 
+AIR72_HOME_GUIDE = b"""MacBook Air hardware check
+Keep the charger and workspace USB connected.
+
+1. Open Wi-Fi in the top bar. Once connected, close its window.
+2. Screen brightness: press F2, then F1.
+3. Keyboard light: press F5, F6, F5. Pause between keys.
+4. Volume: F11, F12. Press F10 twice to mute and unmute.
+5. Open Settings from the dock. Choose Devices (or Gear).
+   Scroll down. At low volume, click Test sound.
+   If available, try headphones too, then unplug them.
+6. Scroll to Power and sensors. Check CPU, fan and battery.
+7. Browse a spare USB drive in Files. Eject it before removal.
+   If handy, try a USB mouse, wheel and keyboard.
+8. Leave Wi-Fi on. Choose SrvrOS > Return to console.
+"""
+
+
+def add_air72_home_guide(path):
+    """Place the attended instructions only in this release's RAM image."""
+    with tarfile.open(path, "a", format=tarfile.USTAR_FORMAT) as image:
+        if any(Path(item.name) == Path("Home-check.txt") for item in image):
+            raise ValueError("Home checklist already present")
+        guide = tarfile.TarInfo("Home-check.txt")
+        guide.mode = 0o444
+        guide.size = len(AIR72_HOME_GUIDE)
+        image.addfile(guide, io.BytesIO(AIR72_HOME_GUIDE))
+
+
 def bcm4360_option(mode):
     return "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
 
@@ -2023,7 +2051,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 != "desktop-guide" and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3015,7 +3043,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            prefix = AIR_BCM4360_MODES[air_bcm4360][0]
+            profile = "desktop" if air_bcm4360 == "desktop-guide" else air_bcm4360
+            prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
         else:
@@ -3095,6 +3124,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 (target / name).write_bytes(EMPTY_INITRAMFS)
             elif name == "initramfs.tar":
                 copy_sparse_image(source, target / name)
+                if air_bcm4360 == "desktop-guide":
+                    add_air72_home_guide(target / name)
                 shutil.copymode(source, target / name)
             else:
                 shutil.copyfile(source, target / name)
@@ -3605,6 +3636,9 @@ def main():
     parser.add_argument("--air-edimax-surprise", action="store_true", help="Air live unplug and automatic recovery test")
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
     bcm_group = parser.add_mutually_exclusive_group()
+    bcm_group.add_argument(bcm4360_option("desktop-guide"), dest="air_bcm4360",
+                           action="store_const", const="desktop-guide",
+                           help="Open a hardware checklist in Text in ordinary Air7,2 Wi-Fi Home")
     for mode, (_, description) in AIR_BCM4360_MODES.items():
         bcm_group.add_argument(bcm4360_option(mode), dest="air_bcm4360", action="store_const",
                                const=mode, default=False, help=description)

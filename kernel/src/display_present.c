@@ -170,10 +170,10 @@ static void install_staging(const struct limine_framebuffer *next,
     if (!inherited_exclusion.epoch) console_set_graphics_framebuffer(staging);
 }
 enum present_operation {
-    PRESENT_BEGIN, PRESENT_FRAME, PRESENT_END, PRESENT_DIM, PRESENT_RESTORE
+    PRESENT_BEGIN, PRESENT_FRAME, PRESENT_END, PRESENT_DIM, PRESENT_RESTORE, PRESENT_BRIGHTNESS
 };
 
-static bool operation_inner(uint64_t pid, enum present_operation op, bool terminal) {
+static bool operation_inner(uint64_t pid, enum present_operation op, bool terminal, int *level) {
     struct present_service service = {.window=service_window_begin()};
     bool ok = false;
     if (terminal && (op != PRESENT_END || (service.window.flags & (1u<<9)))) goto done;
@@ -215,6 +215,11 @@ static bool operation_inner(uint64_t pid, enum present_operation op, bool termin
                 if (!backend_scope_live() || !backend->available()) poisoned = true;
                 else restore_staging();
             }
+        }
+    } else if (op == PRESENT_BRIGHTNESS) {
+        if (level && backend->brightness && backend->active() && backend_scope_live()) {
+            *level = backend->brightness((unsigned)*level);
+            ok = *level >= 5 && *level <= 100;
         }
     } else if (op == PRESENT_DIM || op == PRESENT_RESTORE) {
         ok = backend->idle_dim && backend->active() && backend_scope_live() &&
@@ -285,11 +290,11 @@ done:
     service_window_end(service.window);
     return ok;
 }
-static bool operation(uint64_t pid, enum present_operation op) {
-    if (session_token && op == PRESENT_BEGIN) return operation_inner(pid, op, false);
-    if (inherited_exclusion.epoch) return owned_backend_held() && operation_inner(pid, op, false);
+static bool operation(uint64_t pid, enum present_operation op, int *level) {
+    if (session_token && op == PRESENT_BEGIN) return operation_inner(pid, op, false,level);
+    if (inherited_exclusion.epoch) return owned_backend_held() && operation_inner(pid, op, false,level);
     if (!display_access_enter()) return false;
-    bool ok=operation_inner(pid,op,false);
+    bool ok=operation_inner(pid,op,false,level);
     display_access_leave();
     return ok;
 }
@@ -302,19 +307,24 @@ bool display_mode_set(uint64_t pid,uint64_t index) {
     return ok;
 }
 bool display_present_handoff_idle(void) {return !inherited_exclusion.epoch && !owner && !busy && !poisoned;}
-bool display_present_begin(uint64_t pid) { return operation(pid, PRESENT_BEGIN); }
-bool display_present_frame(uint64_t pid) { return operation(pid, PRESENT_FRAME); }
-bool display_present_idle_dim(uint64_t pid, bool dim) { return operation(pid, dim ? PRESENT_DIM : PRESENT_RESTORE); }
+bool display_present_begin(uint64_t pid) { return operation(pid, PRESENT_BEGIN, NULL); }
+bool display_present_frame(uint64_t pid) { return operation(pid, PRESENT_FRAME, NULL); }
+bool display_present_idle_dim(uint64_t pid, bool dim) { return operation(pid, dim ? PRESENT_DIM : PRESENT_RESTORE, NULL); }
+int display_present_brightness(uint64_t pid, unsigned percent) {
+    if (percent && (percent < 5 || percent > 100)) return -1;
+    int level = (int)percent;
+    return operation(pid, PRESENT_BRIGHTNESS, &level) ? level : -1;
+}
 bool display_present_end(uint64_t pid) {
     if (!pid || owner != pid || busy) return false;
-    bool ok = operation(pid, PRESENT_END);
+    bool ok = operation(pid, PRESENT_END, NULL);
     if (backend->report_end) backend->report_end(ok);
     return ok;
 }
 bool display_present_end_terminal(uint64_t pid) {
     if (!pid || busy || poisoned || !owned_backend_held()) return false;
     if (!owner) return !backend->active();
-    return operation_inner(pid,PRESENT_END,true);
+    return operation_inner(pid,PRESENT_END,true,NULL);
 }
 void display_present_release(uint64_t pid) { if (pid && owner == pid) (void)display_present_end(pid); }
 

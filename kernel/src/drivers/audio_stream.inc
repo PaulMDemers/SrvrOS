@@ -72,7 +72,7 @@ int64_t audio_stream_request(uint64_t pid,unsigned op,uint64_t handle,void *data
     else if(data || length)return -1;
     uint64_t f=lock();int64_t result=-1;
     if(op==SRV_PCM_OPEN) {
-        if(handle || stream_owner || speakers_blocked() || !worker_started || !controller.ready || !codec.available || controller.playing || pending_op || active_op)goto done;
+        if(home_closing || handle || stream_owner || speakers_blocked() || !worker_started || !controller.ready || !codec.available || controller.playing || pending_op || active_op)goto done;
         if(stream_sequence>=INT64_MAX)goto done;
         stream_owner=pid;stream=(struct srv_pcm_status){.version=SRV_PCM_VERSION,.state=SRV_PCM_BUFFERING,
             .rate=48000,.channels=2,.handle=++stream_sequence};

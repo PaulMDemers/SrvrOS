@@ -139,5 +139,15 @@ int main(void) {
     verify_pwm();
     verify_timer();
     verify_panel_trial();
+    uint32_t original=raw;
+    assert(desk_brightness(0)==14 && desk_brightness(1)<0 && desk_brightness(101)<0);
+    assert(desk_brightness(5)==5 && (raw&65535)==139);
+    assert(desk_brightness(14)==14 && raw==original);
+    assert(desk_brightness(100)==100 && (raw&65535)==2777);
+    assert(desk_idle_dim(true) && desk_brightness(0)==100 && desk_pwm.pending);
+    assert(desk_brightness(35)==35 && !desk_pwm.pending);
+    assert(desk_idle_dim(false) && desk_brightness(0)==35);
+    raw++;assert(desk_brightness(50)<0 && !desk_dim_end());raw--;
+    assert(desk_idle_dim(true) && desk_dim_end() && raw==original && desk_pwm.returned);
     puts("air72-dim: PASS battery idle, activity, AC, stale data, exit, ownership, drift and exact duty restoration");
 }

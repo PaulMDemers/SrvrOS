@@ -1,7 +1,75 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-19 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## Unified Home on Air7,2
+
+**Accepted for the built-in hardware on the reference 2017 Air.**
+Use ordinary Home with the private BCM4360 package on this machine.
+Select it with `make air72-home-wifi` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
+The selection is local to the build directory. The attended guide is
+optional. Use `make air72-home-offline` to return to offline staging.
+
+The physical check used source `7a720d051`, Apps `0f24b0a` (SrvrApps
+#39), UI `4c05fc09c` and Ports `d1868d112`. Release `930e07ce3746c784`,
+session `000662f67fb7a696-00`, opened the 682-byte checklist in Text.
+The operator confirmed the built-in controls worked. The release predates
+the integration of the shared Broadwell changes from #627.
+
+* Saved Wi-Fi joined in 5.96 seconds and the Wi-Fi window showed the
+  connection. Home exited connected with no recorded drops or lease loss.
+* F1 and F2 changed the panel brightness six times each. The keyboard
+  light reached 255 and switched off at exit. Both reported zero errors.
+* The volume and mute keys worked and one speaker test completed.
+  Settings showed live CPU, fan and battery data on AC. The log recorded
+  89 samples each from the CPU, fan and battery.
+* Home retired all five app launches and restored the native display
+  after 1,757 frames, including 72 drag frames. The radio, audio and
+  removable media services shut down cleanly.
+
+Headphones, a spare drive, an external keyboard and a mouse were unavailable.
+Their combined operation with the internal radio remains unverified.
+See the [earlier USB runs](#usb-hot-plug-and-removable-media) for separate
+coverage. The earlier battery and dimming runs remain the evidence for
+operation off AC.
+
+### Session behavior
+
+The internal radio path now starts the laptop services after opening
+the desktop display and before admitting radio traffic. It stops audio
+and retires hot-plug media after the clients exit. The workspace stays
+under its original owner. Dedicated power measurements retain their
+previous startup paths.
+
+* The active display owner handles F1/F2, the Settings slider and
+  temporary battery dimming. Exit restores the original PWM duty.
+* One SMC worker handles battery, fan and keyboard light. The first F5
+  establishes off on the write-only keyboard light before F6 or the
+  slider can raise it. Shutdown turns off a light that Home raised.
+  Settings > Devices shows fresh temperatures, fan and battery.
+* The PCH audio driver checks the Air7,2 controller and CS4208 routes,
+  starts at 10% and waits for a playback request. F10 toggles mute,
+  F11/F12 adjust volume and jack changes switch the output.
+* The existing xHCI worker handles spare drives, keyboards and mice.
+  Unresolved claims or flush failures prevent a clean shutdown report.
+
+Use the [combined check](../testing.md#air-bcm4360-in-ordinary-home)
+and `tools/air72_power.py --services` with the complete exit log.
+Check both exact-stage Q35 paths before the physical run. Keep observed
+playback and physical controls separate from synthetic results.
+Fan control, suspend and firmware changes remain out of scope.
+
+**First combined session, partial.** Source `725b66e3e` on the reference
+Air automatically joined the saved network in 4.98 seconds. Home exited
+connected with no drops or lease losses. System saw fresh CPU and fan
+readings. The log recorded 433 CPU samples, 272 fan and battery samples,
+430 desktop battery reads and 107 drag frames. The display, radio, audio
+and removable media services closed cleanly. Text opened blank and
+the operator explored the desktop. The dedicated Wi-Fi view, Settings
+sensor section, brightness keys, sound and removable devices were not
+exercised. This led to the optional in-guest guide used above.
 
 ## Connected desktop power
 

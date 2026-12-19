@@ -91,7 +91,7 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
-def verify_home(log, *, battery=False, dim=False):
+def verify_home(log, *, battery=False, dim=False, services=False):
     """Check a single interactive Air7,2 session with the regular scheduler."""
     verify_gpu_policy(log)
     if re.search(r"^(?:air72-(?:guard|park|power|rc6|idle)|ap-owner):", log, re.M):
@@ -120,10 +120,53 @@ def verify_home(log, *, battery=False, dim=False):
             pace["fast"] + pace["slow"] != frames+1):
         raise ValueError("Incomplete paced presentation")
     motion = fields("desktop-motion")
-    minimum = 0 if battery or dim else 1  # The charger check requires no window movement.
+    minimum = 0 if battery or dim or services else 1
     if not all(minimum <= motion.get(k, -1) <= frames for k in ("cursor_frames", "drag_frames")):
         raise ValueError("Missing interactive window movement")
     result = dict(frames=frames, drag_frames=motion["drag_frames"], retired=frames+1)
+    if services:
+        if fields("air72-home") != dict(services=1, hotplug=1, smc=1):
+            raise ValueError("Missing Air7,2 Home services")
+        shutdown = fields("air72-home-shutdown")
+        if (any(shutdown.get(k) != v for k, v in
+                dict(media_closed=1, audio_quiet=1, state=2, codec=0x10134208,
+                     subsystem=0x106b7e00, caps=11, error=0).items()) or
+                shutdown.get("tests", -1) != shutdown.get("completed")):
+            raise ValueError("Incomplete media or audio shutdown")
+        sensors = fields("air72-home-sensors")
+        if (sensors.get("cpu") != 2 or sensors.get("fan") != 3 or sensors.get("count") != 1
+                or not sensors.get("cpu_samples") or not sensors.get("fan_samples")):
+            raise ValueError("Missing CPU or fan sampling")
+        keys = fields("air72-home-light")
+        if ("peak" not in keys or keys.get("keyboard") != 1 or keys.get("attributes") != 0x50 or
+                keys.get("errors") != 0 or keys.get("level") != 0):
+            raise ValueError("Keyboard light unavailable or still active")
+        panel = fields("air72-brightness")
+        if ("changes" not in panel or panel.get("errors") != 0 or panel.get("selected") != 0 or
+                panel.get("returned") != int(bool(panel.get("changes"))) or
+                (panel.get("changes") and not 139 <= panel.get("initial", 0) <= 2777)):
+            raise ValueError("Unverified display brightness handback")
+        gauge = fields("air72-battery")
+        source = fields("desktop-battery-source")
+        attempts = gauge.get("attempts", 0)
+        if (gauge.get("started") != 1 or gauge.get("stopped") != 1 or gauge.get("error") != 0 or
+                gauge.get("fault") != 0 or not source.get("reads") or
+                sum(gauge.get(k, 0) for k in ("ac", "battery", "rejected")) != attempts or
+                not 0 < source.get("first_gen", 0) < source.get("last_gen", 0) <= attempts):
+            raise ValueError("Missing fresh Home battery samples")
+        # A clean shutdown alone does not prove that a user exercised the controls.
+        result.update(tones=shutdown["completed"], brightness_changes=panel["changes"],
+                      keyboard_peak=keys["peak"], fan_samples=sensors["fan_samples"],
+                      cpu_samples=sensors["cpu_samples"], desktop_reads=source["reads"])
+        usb = re.findall(r"^usb-hotplug: totals safe=(\d+) keyboards=(\d+) mice_xy=(\d+)$", log, re.M)
+        result.update(zip(("safe_removals", "keyboards", "mice_xy"), map(int, usb[-1] if usb else (0,0,0))))
+        result["wheel_both_ways"] = bool(re.search(
+            r"^usb-hotplug: wheel slot=\d+ width=\d+ up=1 down=1$", log, re.M))
+        result["volume_keys"] = re.findall(r"^air72-audio: (F1[012]) volume=\d+ result=0$", log, re.M)
+        result["jack_routes"] = re.findall(
+            r"^audio-jack: present=[01] output=([01]) playback_stopped=[01] ok=1$", log, re.M)
+        result["sensor_panel"] = "desktools: settings-sensors " in log
+        result["light_keys"] = {k:sensors.get(k, 0) for k in ("dim", "raise", "kbd_dim", "kbd_raise")}
     if battery or dim:
         result.update(verify_battery_transition(log))
     if dim:
@@ -345,11 +388,12 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.home or args.battery or args.dim:
-        result = {"home": verify_home(log, battery=args.battery, dim=args.dim)}
+    if args.home or args.battery or args.dim or args.services:
+        result = {"home": verify_home(log, battery=args.battery, dim=args.dim, services=args.services)}
     else:
         result = compare(log, park=args.park, idle=args.idle, rc6=args.rc6, discharge=args.discharge, panel=args.panel)
     for mode, counters in result.items():

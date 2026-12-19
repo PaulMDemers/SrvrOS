@@ -6,6 +6,9 @@ static struct {
     uint32_t saved,lower;
     unsigned dims,restores,refused,handback;
     bool pending;
+    uint32_t initial,selected;
+    unsigned changes,errors;
+    bool returned;
 } desk_pwm;
 
 static bool desk_pwm_sample(uint32_t *value)
@@ -31,6 +34,7 @@ static bool desk_pwm_change(bool dim)
     if (!desk_pwm_sample(&raw)) return false;
     if (dim) {
         if (desk_pwm.pending) return raw==desk_pwm.lower;
+        if (desk_pwm.selected && raw!=desk_pwm.selected) return false;
         unsigned duty=raw&65535;
         if (duty<=139) return false;
         desk_pwm.saved=raw;
@@ -68,8 +72,59 @@ static bool desk_idle_dim(bool dim)
     return false;
 }
 
+/* Keep manual brightness and temporary dimming separate. A query while
+ * dimmed reports the user's setting. A key press first restores that
+ * setting so the subsequent idle wake cannot undo the new selection. */
+static unsigned desk_percent(uint32_t raw)
+{
+    return ((raw&65535)*100+2777/2)/2777;
+}
+
+static bool desk_manual_store(uint32_t old,uint32_t next)
+{
+    uint32_t raw;
+    if (!desk_pwm_sample(&raw) || raw!=old) return false;
+    volatile uint32_t *port=desk_reg(DESK_PWM_PCH,0xc8254);
+    *port=next;
+    uint32_t posted=*port;
+    return desk_pwm_sample(&raw) && posted==next && raw==next;
+}
+
+static int desk_brightness(unsigned percent)
+{
+    uint32_t raw;
+    if ((percent && (percent<5 || percent>100)) || desk_pwm.errors) return -1;
+    if (percent && !desk_idle_dim(false)) return -1;
+    if (!desk_pwm_sample(&raw)) return -1;
+    if (desk_pwm.pending) return raw==desk_pwm.lower?(int)desk_percent(desk_pwm.saved):-1;
+    if (desk_pwm.selected && raw!=desk_pwm.selected) return -1;
+    if (!percent || percent==desk_percent(raw)) return (int)desk_percent(raw);
+    if (!desk_pwm.initial) desk_pwm.initial=raw;
+    uint32_t next=percent==desk_percent(desk_pwm.initial)?desk_pwm.initial:
+                  (raw&0xffff0000u)|((percent*2777+50)/100);
+    desk_pwm.selected=next;
+    desk_pwm.returned=false;
+    if (!desk_manual_store(raw,next)) {
+        ++desk_pwm.errors;
+        /* A refused store may have left the previous duty intact. */
+        uint32_t observed;
+        if (desk_pwm_sample(&observed) && observed==raw) desk_pwm.selected=raw;
+        return -1;
+    }
+    ++desk_pwm.changes;
+    return (int)percent;
+}
+
 static bool desk_dim_end(void)
 {
     if (desk_pwm.pending) ++desk_pwm.handback;
-    return desk_idle_dim(false);
+    if (!desk_idle_dim(false)) return false;
+    if (!desk_pwm.initial) return true;
+    uint32_t raw;
+    if (!desk_pwm_sample(&raw)) return false;
+    if (raw!=desk_pwm.initial && (raw!=desk_pwm.selected ||
+        !desk_manual_store(raw,desk_pwm.initial))) return false;
+    desk_pwm.returned=true;
+    desk_pwm.selected=0;
+    return true;
 }
