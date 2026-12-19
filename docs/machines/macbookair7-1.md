@@ -5865,3 +5865,19 @@ reset edge, stale status, conflicting presence, DMA activity, changed
 routes, identity, timeout, failed restore and pre-reset refusal.
 Both BCS startup replays, RTC/PCH and handoff checks passed. Native
 reset and post-reset state remain unproven.
+
+### Air7,1 v15 first native return incomplete
+
+Release 50ca18a73bc349a7 at 0dd0452b8. Operator reported a black
+screen and hard reboot. Matched EFI trace shows GRUB loaded the
+helper, entered 10, allocation and install returned zero. No new
+USB session or exit snapshot. Collector and both archive replays
+returned 1. All 358 prior files intact. USB check clean, current and
+recovery verified, Ubuntu default, used request cleared.
+
+The VCS1 RTC path can halt inside air_timer_early before the console
+is made visible or USB starts. No native proof of CRST entry, wake
+acknowledgement, restoration or automatic return. Keep D3 blocked.
+Next isolate the stop with visible checkpoints after verified graphics
+release and before and after reset. Preserve containment on uncertain
+ownership and retain the original EFI evidence.
