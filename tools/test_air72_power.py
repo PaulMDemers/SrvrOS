@@ -23,6 +23,19 @@ class ConnectedPower(unittest.TestCase):
                         pending.replace("returns=599","returns=601")):
             with self.assertRaises(ValueError):
                 verify_sleep(invalid)
+        measured = pending.replace("deskd: Home awake cycle=1",
+            "air72-standby: cycle=1 escape=0 ac=3 battery=0 discharging=0 mean_mw=0\ndeskd: Home awake cycle=1")
+        measured = measured.replace("deskd: Home awake cycle=2",
+            "air72-standby: cycle=2 escape=0 ac=0 battery=34 discharging=30 mean_mw=5012\ndeskd: Home awake cycle=2")
+        measured = measured.replace("sample=250 elapsed_us=5000000", "sample=250 elapsed_us=60500000")
+        self.assertEqual(verify_sleep(measured,sustained=True)["cycles"][1]["mean_mw"],5012)
+        for before, after in (("escape=0","escape=1"), ("60500000","28000000"), ("ac=0","ac=1"),
+                              ("mean_mw=5012","mean_mw=0"), ("discharging=30","discharging=35"),
+                              ("discharging=30","discharging=9"), ("keyboard=16","keyboard=0")):
+            with self.assertRaises(ValueError):
+                verify_sleep(measured.replace(before,after,1),sustained=True)
+        with self.assertRaises(ValueError):
+            verify_sleep(log,sustained=True)
         for old, new in (("opened=1","opened=0"), ("lit=1","lit=0"), ("keys=1","keys=0"), ("connected=1","connected=0"),
                          ("5000000","30000000"), ("sample=150","sample=105"), ("pid=7","pid=8"),
                          ("cycle=2","cycle=1"), ("returns=600","returns=0"), ("blank=1","blank=0")):

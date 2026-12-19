@@ -725,21 +725,20 @@ FIRST BOOT
 """
 
 
-AIR72_SLEEP_GUIDE = b"""MacBook Air sleep and wake
-Keep the charger and workspace USB connected.
+AIR72_SLEEP_GUIDE = b"""MacBook Air connected idle
+Keep the workspace USB connected. Start on AC.
 
 1. Open Wi-Fi in the top bar. Wait for Connected.
-   Close Wi-Fi. Leave this window open.
-2. Press F5, then F6. Check the keyboard light.
-3. Close the lid for 5 seconds, then reopen.
-   Check the lights, trackpad and this window.
-4. Wait 5 seconds. Repeat with the lid closed
-   for 10 seconds. Check Wi-Fi after waking.
-5. In Settings > Devices, try Test sound at low
-   volume. Leave Wi-Fi connected.
-6. Choose SrvrOS > Return to console.
+   Close Wi-Fi. Press F5, pause, then F6.
+2. Close the lid for 10 seconds. Open and check
+   this window, lights and trackpad.
+3. Unplug the charger. Wait until AC disappears.
+   Close the lid for one minute, then reopen.
+4. Reconnect the charger. Check Wi-Fi and AC.
+   Try Test sound at low volume in Settings.
+5. Stay connected. Choose SrvrOS > Return to console.
 
-If dark, leave the lid open for 35 seconds.
+If dark after opening, press Esc to wake.
 """
 
 
@@ -4213,7 +4212,7 @@ def main():
     bcm_group = parser.add_mutually_exclusive_group()
     bcm_group.add_argument(bcm4360_option("desktop-sleep"), dest="air_bcm4360",
                            action="store_const", const="desktop-sleep",
-                           help="Attend two bounded lid cycles in Air7,2 Wi-Fi Home")
+                           help="Check connected idle on AC and battery in Air7,2 Home")
     bcm_group.add_argument(bcm4360_option("desktop-profiles-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles-guide",
                            help="Open the attended checklist in private Air6,1 Home")

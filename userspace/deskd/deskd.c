@@ -3437,7 +3437,9 @@ int main(int argc,char **argv) {
     bool daily_home=saved_check || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-daily"));
     bool connected_trial=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-connected");
     bool reconnect=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-reconnect");
-    bool wifi_ready=daily_home || connected_trial || reconnect || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
+    bool ready_home=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool wifi_ready=daily_home || connected_trial || reconnect || ready_home;
+    if(ready_home)ordinary_lid_poll=true;
     bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
@@ -3650,7 +3652,6 @@ int main(int argc,char **argv) {
     }
     else if((wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
             (sleep_guide=!access("/Sleep-check.txt",R_OK))) {
-        ordinary_lid_poll=wifi_ready;
         desk_log("deskd: opening Home sleep checklist\n");
         spawn_app(&s,DESK_APP_TEXT,"/Sleep-check.txt");
     }
@@ -5240,16 +5241,27 @@ int main(int argc,char **argv) {
                 }
             }
             long result = srv_syscall0(SYS_PRO81_LID_TRIAL);
+            if(wifi_ready && result>0) {
+                /* Releases during connected idle were discarded. Drop
+                 * capture and old modifiers before accepting new input. */
+                last_activity=(uint64_t)srv_monotonic_us();
+                ehci_lid_next=last_activity+250000;
+                drag=resize=-1;
+                buttons=s.pointer_buttons=s.modifiers=s.overlay_down=s.context_down=0;
+                cancel_input(&s,0);
+                snap_preview(&s,0,(struct desk_rect){0});
+                global_menu_result(&s,desk_menu_pointer(&s.scene.menu,(struct desk_widget_event){.type=DESK_WIDGET_CANCEL}));
+            }
             if (result < 0) {
                 if(ehci_lid_trial) {failed=1;quit=1;}
                 ordinary_lid_poll=false;
-                if(sleep_guide) {
-                    strcpy(s.scene.notice,"Lid sensor unavailable. Leave the lid open and return to console.");
+                if(wifi_ready) {
+                    strcpy(s.scene.notice,"Lid sensor unavailable. Home will stay awake when the lid closes.");
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                 }
             } else if (result == 2) {
-                strcpy(s.scene.notice,sleep_guide?
-                    "Sleep interrupted. Reopen the lid and wait for audio and files to finish.":
+                strcpy(s.scene.notice,wifi_ready?
+                    "Sleep interrupted. Check the lights and leave the lid open before trying again.":
                     wifi_lid_trial && !wifi_lid_link_ready?
                     "Sleep deferred. Reopen the lid and wait for Wi-Fi before closing it again.":
                     "Sleep deferred. Close any workspace files, then reopen and close the lid.");
@@ -5257,12 +5269,11 @@ int main(int argc,char **argv) {
                 continue;
             } else if (result == 1) {
                 lid_cycles++;
-                if(sleep_guide) {
-                    last_activity=(uint64_t)srv_monotonic_us();
+                if(wifi_ready) {
                     struct srv_wifi_snapshot wifi;
                     bool online=srv_wifi_snapshot(0,&wifi)==SRV_WIFI_OK && (wifi.flags&SRV_WIFI_CONNECTED);
                     desk_log("deskd: Home awake cycle=%u connected=%u\n",lid_cycles,(unsigned)online);
-                    strcpy(s.scene.notice,!online?"Awake. Check Wi-Fi in the top bar.":
+                    if(sleep_guide)strcpy(s.scene.notice,!online?"Awake. Check Wi-Fi in the top bar.":
                         lid_cycles==1?"Awake 1 of 2. Check both lights and the trackpad before closing again.":
                         "Awake. Check Wi-Fi and try Test sound before returning to console.");
                     resume_frame=true;
