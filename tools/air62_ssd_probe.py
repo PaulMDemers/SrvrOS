@@ -435,7 +435,9 @@ def shutdown_samples(receipt):
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
                     require_readiness=False, require_snapshot=False, require_completion=False, require_baseline=False,
-                    session=False):
+                    session=False, standard=False):
+    require(not standard or not automatic, "Standard desktop cannot use automatic evidence")
+    session = session or standard
     require(not session or desktop_trial, "SSD session requires the regular desktop")
     require_baseline = require_baseline or session
     require_completion = require_completion or require_baseline
@@ -458,7 +460,9 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     boot_mode = "srvros.desktop=session srvros.ssd=read-only" if session else "srvros.capture=air62-ssd-read-only"
     profile = (f"air62-ssd: profile srvros.storage=ram {boot_mode} "
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
-    if browse:
+    if standard:
+        profile = profile.replace("srvros.ssd-release=", "srvros.desktop-release=")
+    elif browse:
         mode = ("explore" if automatic else "general") if general else ("auto" if automatic else "1")
         if desktop_trial:
             mode = "files" if automatic else "desktop"
@@ -609,6 +613,12 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                 readiness.update(evidence)
                 expected.extend(diagnostics)
             expected.append(timing[0])
+        if standard:
+            visits = re.findall(r"(?m)^air62-ssd-standard: launches=([1-9][0-9]{0,18}) "
+                                r"exits=([1-9][0-9]{0,18}) desktop_us=([1-9][0-9]{0,18})$", receipt)
+            require(len(visits) == 1 and visits[0][0] == visits[0][1], "Missing or failed desktop exit")
+            launches, exits, elapsed_us = map(int, visits[0])
+            expected.append(f"air62-ssd-standard: launches={launches} exits={exits} desktop_us={elapsed_us}")
         sessions = re.findall(r"(?m)^air62-ssd-session: console_bytes=([1-9][0-9]{0,18}) "
                               r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
         require(len(sessions) == 1 and int(sessions[0][2]) >= 1270, "Missing interactive reads")
@@ -680,6 +690,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     if ext4:
         result.update(ext4=meta, superblock_compatible=True, mounted=False, replay=False)
     if browse:
+        if standard:
+            result.update(launches=launches, exits=exits, desktop_us=elapsed_us)
         if automatic:
             result.update(desktop_us=int(durations[0]), listed=listed)
         if general:
@@ -705,6 +717,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
+    check.add_argument("--standard", action="store_true", help="require the attended Air6,2 desktop, exits and full shutdown proof")
     check.add_argument("--session", action="store_true", help="require integrated read-only desktop and full shutdown proof")
     check.add_argument("--require-baseline", action="store_true", help="require pre-command link and busy history")
     check.add_argument("--require-completion", action="store_true", help="verify the last DMA read against shutdown")
@@ -767,7 +780,7 @@ def main():
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
                                  desktop_trial=args.desktop, require_readiness=args.require_readiness,
                                  require_snapshot=args.require_snapshot, require_completion=args.require_completion,
-                                 require_baseline=args.require_baseline, session=args.session)
+                                 require_baseline=args.require_baseline, session=args.session, standard=args.standard)
     print(json.dumps(result, indent=2))
 
 

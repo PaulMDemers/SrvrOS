@@ -1119,11 +1119,13 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
     if (!session && !scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
         return false;
     for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
-    if (!scratch_take(&p, " srvros.ssd-release=")) return false;
+    bool standard = session && scratch_take(&p, " srvros.desktop-release=");
+    if (!standard && !scratch_take(&p, " srvros.ssd-release=")) return false;
     for (unsigned i = 0; i < 16; i++) {
         if (scratch_hex(*p) >= 16) return false;
         release[i] = *p++;
     }
+    if (standard) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges && !*p;
     if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
         (scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
@@ -2901,6 +2903,7 @@ void kmain(void) {
     bool ssd_browse = ssd_general || ssd_auto || cmdline_has_token(cmdline, "srvros.ssd-browse=1");
     char ssd_release[16];
     bool ssd_session = cmdline_has_token(cmdline, "srvros.ssd=read-only");
+    bool standard_desktop = ssd_session && !ssd_browse;
     if (ssd_browse || ssd_session) {
         if (!display_profile_is_air62_board() ||
             !air62_ssd_profile(cmdline,false,false,false,false,false,false,true,ssd_release)) {
@@ -2908,6 +2911,7 @@ void kmain(void) {
             console_sync();
             halt_forever();
         }
+        if (standard_desktop) ssd_browse = ssd_general = ssd_desktop = true;
     } else if (cmdline_has_token(cmdline, "srvros.capture=air62-ssd-read-only")) {
         bootlog_extend_capture();
         air62_ssd_trial(cmdline);
@@ -4788,7 +4792,8 @@ void kmain(void) {
     if (ssd_browse) {
         boot_set_framebuffer_quiet(false);
         if (!init_ready || !timer_running ||
-            !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop, ssd_session)) {
+            !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop,
+                standard_desktop ? AIR62_STANDARD : ssd_session ? AIR62_SESSION : AIR62_CAPTURE)) {
             console_write("SSD startup refused. Photograph screen and restart manually.\n");
             console_sync();
             halt_forever();

@@ -80,6 +80,18 @@ class Probe(unittest.TestCase):
             boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_run=2)
 
 
+    def test_air62_standard_desktop(self):
+        cfg = boot.limine_config(RELEASE, boot.air62_ssd_version(17, VOLUME))
+        cmd = next(line.split("cmdline: ")[1] for line in cfg.splitlines() if "cmdline: " in line)
+        self.assertEqual(cmd, f"srvros.storage=ram srvros.desktop=session srvros.ssd=read-only "
+                              f"srvros.workspace-volume={VOLUME} srvros.desktop-release={RELEASE}")
+        for options in (dict(air62_ssd_auto=True), dict(air62_ssd_probe_volume=VOLUME),
+                        dict(air62_ssd_run=2), dict(air62_ssd_session=True), dict(air62_ssd_partition_read=True)):
+            with self.assertRaises(ValueError):
+                boot.stage(air62_desktop_volume=VOLUME, **options)
+        with self.assertRaises(ValueError):
+            boot.air62_ssd_version(17, VOLUME, 2)
+
     def test_air62_session_requires_desktop(self):
         for rev, token in ((15, "desktop"), (16, "files")):
             cfg = boot.limine_config(RELEASE, boot.air62_ssd_version(rev, VOLUME))
@@ -348,11 +360,11 @@ class Probe(unittest.TestCase):
             self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
                              cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
         links = [dict(path=p, size=n, sha256="b"*64) for p, _, n in air62.DESKTOP_LINKS]
-        def check_desktop(receipt, timing=False, snapshot=False, completion=False, baseline=False, session=False):
+        def check_desktop(receipt, timing=False, snapshot=False, completion=False, baseline=False, session=False, standard=False):
             return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples, links=links, doc_entries=1761),
-                                         partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True,
+                                         partition=True, ext4=True, browse=True, automatic=not standard, general=True, desktop_trial=True,
                                          require_readiness=timing, require_snapshot=snapshot, require_completion=completion,
-                                         require_baseline=baseline, session=session)
+                                         require_baseline=baseline, session=session, standard=standard)
         names = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links]
         desktop = general.replace("air62-ssd-general:", "\n".join([*names,"air62-ssd-general:"])).replace(
             "links=no", "links=confined").replace("browse=explore", "browse=files").replace(
@@ -448,6 +460,17 @@ class Probe(unittest.TestCase):
         session = sticky.replace("srvros.capture=air62-ssd-read-only", "srvros.desktop=session srvros.ssd=read-only")
         session = session.replace("links=confined replay=no", "links=confined replay=no\n" + volume_row)
         self.assertEqual(check_desktop(session, session=True)["status"], "PASS")
+        standard = session.replace("ssd-release=", "desktop-release=").replace(" srvros.ssd-browse=files", "")
+        standard = "".join(line for line in standard.splitlines(True)
+                           if not line.startswith(("air62-ssd-auto:", "air62-ssd-desktop:")))
+        visits = "air62-ssd-standard: launches=2 exits=2 desktop_us=95000000"
+        standard = standard.replace("air62-ssd-session:", visits + "\nair62-ssd-session:")
+        self.assertEqual(check_desktop(standard, standard=True)["exits"], 2)
+        for invalid in (session, standard.replace("exits=2", "exits=1"), standard.replace(visits, ""),
+                        standard.replace("desktop-release=", "ssd-release="), standard.replace("result=PASS", "result=CLOSED"),
+                        standard.replace("prior_is=", "missing="), standard.replace("ata_writes=0", "ata_writes=1")):
+            with self.assertRaises(ValueError):
+                check_desktop(invalid, standard=True)
         for invalid in (sticky, session.replace("mode=ro", "mode=rw"), session.replace(volume_row, ""),
                         session.replace("cleared_us=2", "cleared_us=0"), session.replace("prdbc=4096", "prdbc=1")):
             with self.assertRaises(ValueError):

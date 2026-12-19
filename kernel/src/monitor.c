@@ -69,7 +69,8 @@ static bool ssd_session, ssd_auto, ssd_general, ssd_regular, ssd_integrated;
 static uint64_t ssd_doc_entries;
 static uint64_t ssd_desktop_us, ssd_listing_files;
 static uint64_t ssd_console_bytes, ssd_desktop_bytes;
-static bool ssd_desktop_exit;
+static bool ssd_desktop_exit, ssd_standard;
+static uint64_t ssd_launches, ssd_exits;
 
 int64_t monitor_poweroff_control(uint64_t operation) {
     if (operation != SRV_POWEROFF_QUERY && operation != SRV_POWEROFF_REQUEST) return SRV_ERR_INVAL;
@@ -1446,6 +1447,11 @@ static bool ssd_finish(bool verified) {
         }
         if (ssd_regular && ssd_auto)
             console_printf("air62-ssd-desktop: doc_entries=%u\n",ssd_doc_entries);
+        if (ssd_standard) {
+            console_printf("air62-ssd-standard: launches=%u exits=%u desktop_us=%u\n",
+                ssd_launches, ssd_exits, ssd_desktop_us);
+            verified = verified && ssd_launches && ssd_launches == ssd_exits;
+        }
         console_printf("air62-ssd-session: console_bytes=%u desktop_bytes=%u desktop_exit=%s commands=%u\n",
             ssd_console_bytes, ssd_desktop_bytes, ssd_desktop_exit ? "yes" : "no", ahci_air62_reads());
         bool complete = verified && ssd_console_bytes && ssd_desktop_bytes && ssd_desktop_exit;
@@ -1467,7 +1473,9 @@ static bool ssd_finish(bool verified) {
     return true;
 }
 
-bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic, bool general, bool desktop, bool integrated) {
+bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic, bool general, bool desktop, enum air62_desktop_mode mode) {
+    bool integrated = mode != AIR62_CAPTURE;
+    if (mode == AIR62_STANDARD && automatic) return false;
     if (integrated && (!desktop || !general)) return false;
     char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
     for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
@@ -1496,6 +1504,7 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
     ssd_auto = automatic;
     ssd_regular = desktop;
     ssd_integrated = integrated;
+    ssd_standard = mode == AIR62_STANDARD;
     ssd_general = general;
     ssd_session = true;
     return true;
@@ -1540,15 +1549,17 @@ static bool ssd_open_desktop(bool automatic) {
     uint64_t start = timer_monotonic_us();
     unsigned status = 1;
     bool ok = process_run_elf_args_status("/fat/bin/deskd", args, &status) && !status;
-    ssd_desktop_us = timer_monotonic_us() - start;
+    ssd_desktop_us += timer_monotonic_us() - start;
     uint64_t after = ext4_selected_bytes("/ssd");
     if (after > before) ssd_desktop_bytes += after - before;
-    return ok && ahci_air62_browsing() && !fs_is_writable("/ssd");
+    return ok && ahci_air62_browsing() && workspace_active() && vfs_lookup("/ssd") && !fs_is_writable("/ssd");
 }
 
 static void ssd_command(const char *args) {
     if (streq(args, "desktop") && ahci_air62_browsing()) {
+        ssd_launches++;
         ssd_desktop_exit = ssd_open_desktop(false);
+        if (ssd_desktop_exit) ssd_exits++;
         console_printf("SSD bytes read by cat=%u desktop=%u returned=%s\n",
             ssd_console_bytes, ssd_desktop_bytes, ssd_desktop_exit ? "yes" : "no");
     }

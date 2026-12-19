@@ -2035,3 +2035,52 @@ dispatch, monitor diagnostics, receipt checking and tests. Preserve
 other profiles and the existing AHCI and ext4 gates. Matched Apps
 d184b64, UI 4c05fc0 and ports a38f4d5 stay pinned. Checked main
 4eaaa7dbf and open device work including Air7,2 sleep before starting.
+
+### Standard Air6,2 desktop (v17)
+
+For the matched Air6,2 with the verified Ubuntu layout, use the following
+standalone profile. Supply the UUID of the approved exFAT workspace.
+The old SSD probe and automation flags are not part of this command.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
+python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0
+```
+
+The system runs from RAM. The standard profile binds the desktop release
+and workspace to read-only SSD access. It starts Files at `/ssd` after
+the board, device, ext4 and file checks pass. It does not replay the
+journal. Normal desktop use has no scripted input or automatic timeout.
+The USB holds the diagnostics. Keep it connected until shutdown. The
+monitor retains the same mount across desktop exits, verifies that it is
+still read-only and records successful exits, launches and combined time.
+A failed launch or exit remains a failure even after a later success.
+Other machine and recovery profiles do not acquire SSD access.
+
+For the attended acceptance run, keep AC connected and photograph these
+steps before rebooting.
+
+1. In Files, confirm **Internal SSD** is read-only. Browse
+   `/ssd/usr/share/doc` and try the next page.
+2. Open `/ssd/usr/share/common-licenses/LGPL` in Text. Leave the
+   desktop idle for about a minute, then return to Console via the top menu.
+3. Run `cat /ssd/etc/os-release`, then `desktop`. Confirm Files returns
+   to the internal SSD and open `/ssd/usr/share/common-licenses/BSD`.
+4. Return to Console and run `reboot`. Photograph any refusal or stall.
+
+Use the same launch reference as the integrated desktop, omitting
+`--auto`. Check the matching report with `--partition --ext4 --browse
+--general --desktop --standard`. The return check requires the exact
+standard profile, successful exits, positive console and desktop reads,
+and full baseline, completion, readiness and shutdown diagnostics. Verify
+at least two successful launches for this reopen trial. Confirm the UI
+steps separately. Ordinary sessions without diagnostic reads can end
+with `CLOSED` and do not count as acceptance.
+
+Preflight on the matched pins passed 408 boot and SSD unit tests,
+Files, file service, storage, Air6,2 ext4 and EFI checks. In QEMU,
+`tools/air62_desktop_volume_smoke.py` opened the normal desktop twice
+on one disposable read-only ext4 mount. Both sessions opened Files at
+`/ssd` and exited to Console. Paging, the linked Text document,
+unmount and the unchanged disk hash also passed. Native acceptance
+remains pending.
