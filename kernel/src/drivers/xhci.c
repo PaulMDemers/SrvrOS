@@ -109,7 +109,9 @@ static struct usb_counts *worker_pass;
 #define XHCI_PORTSC_PP 0x00000200u
 #define XHCI_PORTSC_CHANGE_MASK 0x00fe0000u
 #define XHCI_PORTSC_CSC (1u << 17)
+#define XHCI_PORTSC_WRC (1u << 19)
 #define XHCI_PORTSC_PRC (1u << 21)
+#define XHCI_PORTSC_RESET_CHANGES (XHCI_PORTSC_WRC | XHCI_PORTSC_PRC)
 #define XHCI_PORTSC_PLC (1u << 22)
 #define XHCI_PORTSC_PLS (15u << 5)
 #define XHCI_PORTSC_LWS (1u << 16)
@@ -1302,6 +1304,35 @@ static bool wait_microframes(uint32_t count) {
 
 static uint32_t portsc_neutral(uint32_t state) {
     return state & (XHCI_PORTSC_RO | XHCI_PORTSC_RWS);
+}
+
+static bool sleep_port_valid(uint32_t port) {
+    uint32_t required=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PP;
+    return (port&required)==required && port_speed(port)==4 &&
+        !(port&(XHCI_PORTSC_PR|(XHCI_PORTSC_CHANGE_MASK&~XHCI_PORTSC_PLC)|(1u<<3)|(1u<<31)));
+}
+
+/* A link already enabled by SuperSpeed training bypasses reset_port_mode.
+ * Its warm reset can leave both WRC and PRC latched. Only consume flags
+ * seen at discovery, before the first slot can own this port. */
+static bool workspace_port_prepare(uint64_t index) {
+    struct xhci_port_state *port=&xhci.ports[index];
+    uint32_t seen=port->portsc;
+    if(!workspace_only || port_speed(seen)!=4)return true;
+    uint64_t offset=port_offset(index);
+    uint32_t live=op_read32(offset),ack=seen&XHCI_PORTSC_RESET_CHANGES;
+    bool ready=sleep_port_valid(seen&~ack) && sleep_port_valid(live&~ack) &&
+        (live&XHCI_PORTSC_RESET_CHANGES)==ack && !(live&XHCI_PORTSC_PLS);
+    if(ready && ack) {
+        /* Keep PED, PR, WPR, LWS and all unrelated change strobes clear. */
+        op_write32(offset,portsc_neutral(live)|ack);
+        live=op_read32(offset);
+        ready=sleep_port_valid(live) && !(live&XHCI_PORTSC_PLS);
+    }
+    console_printf("xhci: workspace-port=%u discovered=%x checked=%x ready=%u\n",
+        index+1,(uint64_t)seen,(uint64_t)live,(uint64_t)ready);
+    port->portsc=ready?live:(live&~XHCI_PORTSC_PED);
+    return ready;
 }
 
 static bool reset_port_mode(uint64_t index,bool replacement) {
@@ -2888,7 +2919,8 @@ static bool device_removed(struct xhci_device *d) {
         if(!d->present)return xhci.stopping;
         if(!xhci.stopping && (!d->port_id || d->port_id>xhci.port_count))return false;
         uint32_t state=xhci.stopping?0:op_read32(XHCI_OP_PORTS+(d->port_id-1)*16);
-        if((state&XHCI_PORTSC_CCS) && !(state&XHCI_PORTSC_CSC))return false;
+        if((state&XHCI_PORTSC_CCS) && !(state&XHCI_PORTSC_CSC) &&
+           (!workspace_only || d->speed!=4 || sleep_port_valid(state)))return false;
     }
     d->removed=true;d->configured=false;d->interrupt_ready=false;
     d->stage="removed-quarantined";
@@ -4819,7 +4851,8 @@ static bool enumerate_port(uint64_t port_index) {
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
         if(xhci.devices[i].present && xhci.devices[i].port_id==port_index+1)return false;
     uint32_t portsc = xhci.ports[port_index].portsc;
-    if ((portsc & XHCI_PORTSC_CCS) == 0 || (portsc & XHCI_PORTSC_PED) == 0) {
+    if ((portsc & XHCI_PORTSC_CCS) == 0 || (portsc & XHCI_PORTSC_PED) == 0 ||
+        !workspace_port_prepare(port_index)) {
         return false;
     }
 
@@ -5099,12 +5132,6 @@ static bool sleep_registers(uint16_t pci,uint32_t command) {
 
 /* Selective suspend of a single direct SuperSpeed disk (xHCI 4.15).
  * USB2 has different resume signaling. Never apply this sequence to it. */
-static bool sleep_port_valid(uint32_t port) {
-    uint32_t required=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PP;
-    return (port&required)==required && port_speed(port)==4 &&
-        !(port&(XHCI_PORTSC_PR|(XHCI_PORTSC_CHANGE_MASK&~XHCI_PORTSC_PLC)|(1u<<3)|(1u<<31)));
-}
-
 static bool sleep_port_at(uint64_t offset,uint32_t target) {
     uint32_t port=op_read32(offset);
     return sleep_port_valid(port) && (port&XHCI_PORTSC_PLS)==target;
@@ -5170,7 +5197,7 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void))
     /* Bypass the block cache on both sides of the halt. The command ring
      * alone cannot establish that the device accepts bulk traffic. */
     stage="baseline-read";
-    if(!parent->read(parent,0,before,sizeof(before)) || !sleep_idle(parent))goto done;
+    if(!parent->read(parent,0,before,sizeof(before)) || !sleep_idle(parent) || !sleep_port_at(offset,0))goto done;
     stage="stop-endpoints";
     if(!sleep_stop_endpoint(disk,out) || !sleep_stop_endpoint(disk,in) ||
        !sleep_stop_endpoint(disk,1) || !sleep_idle(parent))goto done;

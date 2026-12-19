@@ -184,6 +184,21 @@ driver quarantined the device and refused the remount. Only the startup
 snapshot survived. That release did not record the link state, so the
 cause of the transaction error remains unconfirmed.
 
+Release `d9783c31574e21c2` stopped before the baseline read and the
+controller halt. Port 13 reported `0x281203`. The port was powered,
+connected and enabled in U0 at SuperSpeed. Bits 19 and 21 indicated
+warm reset completion and port reset completion. The snapshot cannot
+establish when the reset happened.
+
+An already enabled SuperSpeed port can skip the driver's usual reset
+and leave those flags set. In the storage-only test, compare the flags
+observed at discovery with a fresh sample before addressing the device.
+Acknowledge only matching reset completions and verify readback.
+The `xhci: workspace-port=` line records both samples. A failed clear,
+a changed connection or a later reset prevents reuse of that device.
+The driver never clears these flags to admit a mounted or parked drive.
+See [xHCI sections 4.19.2 and 5.4.8](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
+
 The revised test configures only direct storage, defers the internal SD reader
 and other USB classes, and leaves hub discovery and polling off. This
 gives the boot owner a finite set of synchronous transfers to complete.

@@ -112,11 +112,15 @@ showed both lid checks and a successful xHCI restart, then a bulk OUT
 transaction error (slot 1, DCI 4, CC 4). The device was quarantined
 with writes revoked. Only the startup snapshot survived.
 
-The next awake check suspends the direct SuperSpeed workspace endpoints
-and link around the controller halt. Verify a physical read before
-remount. Scope is xHCI, Air preflight verification and Q35. Other USB
-classes remain deferred. No changes to ordinary Home, Pro8,1 or S3
-entry.
+Release `d9783c31574e21c2` stopped with writes revoked before link
+suspend or either lid check. Port 13 showed `PORTSC=0x281203` with
+both reset completion flags set. Only the startup snapshot survived.
+
+The next awake test establishes a clean SuperSpeed port state before
+device addressing in the storage-only boot. Keep reset detection
+strict after binding. Repeat the USB halt, lid checks, link resume and
+physical sector comparison. Scope is xHCI and Q35 validation. Ordinary
+Home and Pro8,1 retain their existing startup. No S3 entry on the Air.
 
 ## Unified Home on Air7,2
 
