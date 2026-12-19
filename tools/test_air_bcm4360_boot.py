@@ -48,6 +48,7 @@ attach = recipe(boot.AIR_BCM4360)
 assert recipe(boot.AIR61_BCM4360) == attach
 home = recipe(boot.AIR_HOME)
 prepare = recipe(boot.AIR_BCM4360_PREPARE)
+assert recipe(boot.AIR61_BCM4360_PREPARE) == prepare
 receive = recipe(boot.AIR_BCM4360_RECEIVE)
 held = recipe(boot.AIR_BCM4360_HOLD)
 probe = recipe(boot.AIR_BCM4360_PROBE)

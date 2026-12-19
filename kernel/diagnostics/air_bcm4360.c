@@ -24,6 +24,7 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 static const struct air_layout { uint32_t ram,regs; }
     air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
+static bool air61_prepare;
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
 static struct sta_scan scan,focused;
@@ -475,8 +476,9 @@ static void run_stage(void) {
     passed=false;
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
-    if(!matched || !layout || (preparing && layout!=&air72))return;
-    if(layout==&air61)console_write("air-bcm4360: board=air61 mode=attach-only\n");
+    if(!matched || !layout || (layout==&air61 && preparing && (!air61_prepare || receiving)))return;
+    if(layout==&air61 && !preparing)console_write(air61_prepare ?
+        "air-bcm4360: board=air61 mode=prepare\n" : "air-bcm4360: board=air61 mode=attach-only\n");
     phase="pci";
     for(uint64_t i=0;i<pci_device_count();i++) {
         const struct pci_device *p=pci_device_at(i);
@@ -532,11 +534,15 @@ static void run_stage(void) {
     if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
 }
 
-bool air_bcm4360_probe(bool attach_only) {
+bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
     bool a=display_profile_is_air72_board(), b=display_profile_is_air61_wifi_board();
-    if(a!=b)layout=a?&air72:attach_only?&air61:NULL;
+    if(a && !b)layout=&air72;
+    if(b && !a && (scope==AIR_BCM_ATTACH || scope==AIR_BCM_PREPARE)) {
+        layout=&air61;
+        air61_prepare=scope==AIR_BCM_PREPARE;
+    }
     phase="watchdog";
     console_write("air-bcm4360: rx_publish=deferred\n");
     bool tested=bcm4360_watch_test();
@@ -900,7 +906,8 @@ static void restart_radio(uint64_t root) {
 }
 
 void air_bcm4360_prepare(enum sta_mode mode) {
-    if(layout!=&air72 || !probe_passed || preparing)return;
+    if(!probe_passed || preparing)return;
+    if(layout!=&air72 && !(layout==&air61 && air61_prepare && mode==STA_PREPARE))return;
     preparing=true;receiving=mode!=STA_PREPARE;
     association_mode=mode==STA_ASSOCIATE;
     probe_once_mode=association_mode || mode==STA_PROBE_ONCE;

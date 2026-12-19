@@ -7,9 +7,20 @@ Air BCM4360 kernel for a separate attach-only test. The Ubuntu capture
 on Mac-35C1E88140C3E6CF shows 03:00.0, 14e4:43a0 rev 03, 106b:0117,
 BAR0 b0600000 (32 KiB), BAR2 b0400000 (2 MiB), PM 48 and PCIe ac.
 Require matching SMBIOS entries, PCI snapshot and live resources.
-Keep packet DMA, radio preparation and Home provider modes gated.
+Keep packet DMA and Home provider modes gated.
 The attach trial must save and return to Ubuntu on its own. No
 credentials, external adapter or changes to ordinary Home.
+
+Release `00c08199bce266f9` at `3dc0d8d42` passed on this unit in
+`session-000662f475f26fa6-00`. The attach took 30,710 µs and identified
+BCM4360 rev 3, D11 42, PHY 11 rev 1, radio 42069000 and board 0117
+rev 2205. Detach reclaimed one timer and left zero allocations, pending
+callbacks or refused operations. Ubuntu returned with wl bound.
+
+The separate prepare profile requires another clean attach and saved
+checkpoint before radio startup. Bus mastering stays disabled. Verify
+the held receive queue and teardown as described in docs/testing.md.
+Packet reception, transmission and association remain untested.
 
 ## Automated drag regression
 

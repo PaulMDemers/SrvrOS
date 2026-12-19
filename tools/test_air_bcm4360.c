@@ -2676,10 +2676,20 @@ int main(int argc,char **argv) {
         if(IS("air61live"))cfg[6]^=0x400000;
         if(IS("air61sub"))cfg[11]++;
     }
-    bool clean=air_bcm4360_probe(!IS("air61prepare"));
+    bool clean=air_bcm4360_probe(IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
     if(air61_test) {
         assert(!maps && !bus && !controller && !timers && retired);
-        if(IS("air61attach")) {
+        if(IS("air61prepare")) {
+            assert(clean && calls==1 && detaches==1 && frees==1 && !(cfg[1]&MASTER));
+            air_bcm4360_prepare(STA_RECEIVE);
+            air_bcm4360_prepare(STA_ASSOCIATE);
+            assert(!preparing && !grants && calls==1);
+            air_bcm4360_prepare(STA_PREPARE);
+            assert(passed && retired && !strcmp(phase,"prepared") && calls==2 && detaches==2);
+            assert(radio_result.powered && radio_result.held && radio_result.verified==1);
+            assert(!grants && !exposed && !(cfg[1]&MASTER) && !maps && !bus && !controller && !timers);
+            assert(frees==2 && radio_result.rx_maps==1 && radio_result.unmaps==1);
+        } else if(IS("air61attach")) {
             assert(clean && calls==1 && detaches==1 && frees==1 && !(cfg[1]&MASTER));
             assert(cfg[WINDOW/4]==COMMON+4096 && !strcmp(phase,"detached"));
             air_bcm4360_prepare(STA_PREPARE);
@@ -2865,7 +2875,7 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(mode);
         air_bcm4360_prepare(mode);
     }
-    assert(!air_bcm4360_probe(false));
+    assert(!air_bcm4360_probe(AIR_BCM_TRANSFER));
     assert(!dma_owner.root && !dma_owner.physical && !dma_owner.pool);
     if(lease_case() && retired) {
         struct srv_wifi_snapshot snapshot;
