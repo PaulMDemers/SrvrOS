@@ -2212,6 +2212,16 @@ combined six reports. Keep this opt-in. Next replay identical raw motion at
 different service cadences to separate acceleration based on dispatch gaps
 from accumulated per-frame displacement before changing pointer policy.
 
+#### December 19 acceleration and batching experiment
+
+Keep the ordered USB service experiment active through all live flips.
+Compare fixed speed 3 linear input with the existing accelerated driver
+on the same single-contact traces and queue boundaries. The private
+interactive RAM desktop selects its initial speed and acceleration through
+existing preferences. No global driver defaults or saved settings change.
+Keep fractional motion, button edges, gestures and handback intact.
+Record the sample time offset in the private xHCI trace for exact replay.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
