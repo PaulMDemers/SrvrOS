@@ -5993,3 +5993,12 @@ EFI helper loaded. No new USB session or exit snapshot. Both archive
 replays matched. Photo and receipts retained locally, 358 prior files
 unchanged, USB clean. Service verified current and recovery images and
 Ubuntu default. Used one-time request cleared.
+
+### Air7,1 timed SDIN0 readback objective
+
+On device/macbookair7-1/hda-verification from 41a6512c6, reviewed
+main 6c8d5ff62. Sample only the observed check 208 readback of 1
+while reset remains asserted. Retain the original failure, one
+acknowledgement and all guards. No release based on a later sample.
+Bound and timestamp the reads, report on the halted panel and test
+delayed clear, reassertion, persistence and interrupted observation.
