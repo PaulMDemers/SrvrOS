@@ -457,7 +457,7 @@ static bool desk_end(void)
 
 static const struct display_present_backend desk_backend={
 #ifdef SRVROS_AIR72_DIM
-    .idle_dim=desk_idle_dim,.brightness=desk_brightness,
+    .blank=desk_blank,.idle_dim=desk_idle_dim,.brightness=desk_brightness,
 #elif defined(SRVROS_AIR71_SERVICES)
     .brightness=desk_brightness,
 #endif

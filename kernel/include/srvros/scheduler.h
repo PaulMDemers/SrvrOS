@@ -135,6 +135,8 @@ void scheduler_account_now(void);
 void scheduler_yield(void);
 /* CPU0 with IRQs masked. The owner must restore its address space before
  * ending this interval and must use only bounded polling while parked. */
+bool scheduler_desktop_freeze(void);
+void scheduler_desktop_thaw(void);
 bool scheduler_s3_park(void);
 bool scheduler_s3_parked(void);
 void scheduler_s3_unpark(void);

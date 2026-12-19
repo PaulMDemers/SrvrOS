@@ -57,7 +57,10 @@ static bool battery_metadata,air62_power,air72_power;
 static struct smc_power_trace power_trace;
 /* Insert a short read sequence only between complete AC-bracketed battery
  * samples. The same worker retains ownership of every SMC transaction. */
-enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO };
+enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO, AIR_LID_INFO, AIR_LID };
+static bool air_lid_requested,air_lid_ready;
+static uint64_t air_battery_due;
+static struct air72_lid_status air_lid;
 static enum air_sensor_phase sensor_phase;
 static bool air_sensors,fan_ready;
 static bool light_enabled,light_pending,light_busy;
@@ -69,6 +72,7 @@ static bool light_ready(void) {
         snapshot.fan_count==1 && !power_trace.light_errors;
 }
 static const char *sensor_key(void) {
+    if(sensor_phase==AIR_LID_INFO || sensor_phase==AIR_LID) return "MSLD";
     if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
     if(sensor_phase==AIR_COUNT_INFO || sensor_phase==AIR_COUNT) return "FNum";
     return "F0Ac";
@@ -393,7 +397,10 @@ static void battery_reply(void) {
             sample.remaining_capacity,sample.full_capacity,(uint64_t)battery.value.error);
     } else if(air_sensors && !power_trace.keyboard_checked) sensor_phase=AIR_COUNT_INFO;
     else if(fan_ready) sensor_phase=AIR_FAN;
-    else due=timer_ticks()+150;
+    else if(air_lid_ready) {
+        air_battery_due=timer_ticks()+150;
+        due=timer_ticks()+1;
+    } else due=timer_ticks()+150;
 }
 static void sensor_reply(void) {
     const uint8_t *v=transport.result;
@@ -423,12 +430,33 @@ static void sensor_reply(void) {
         power_trace.keyboard_attributes=v[5];
         power_trace.keyboard_match=v[0]==2 && v[1]=='{' && v[2]=='l' && v[3]=='k' &&
             v[4]=='b' && (v[5]&0x40) && !(v[5]&0x80);
+        sensor_phase=air_lid_requested?AIR_LID_INFO:AIR_BATTERY;
+        break;
+    case AIR_LID_INFO:
+        air_lid_ready=metadata(v,1,"ui8 ");
         sensor_phase=AIR_BATTERY;
         break;
+    case AIR_LID: {
+        uint64_t now=timer_monotonic_us();
+        air_lid.stable=air_lid.valid && now-air_lid.sampled_us<=1000000 &&
+                       v[0]<=1 && air_lid.closed==(v[0]==1);
+        air_lid.valid=v[0]<=1;
+        air_lid.closed=v[0]==1;
+        air_lid.samples++;
+        air_lid.sampled_us=now;
+        sensor_phase=AIR_BATTERY;
+        due=timer_ticks()+(light_pending?1:10);
+        if(due>air_battery_due) due=air_battery_due;
+        unlock(f);
+        return;
+    }
     default: break;
     }
     if(sensor_phase==AIR_LIGHT_INFO && !fan_ready) snapshot.state=SRV_SMC_UNAVAILABLE;
-    if(sensor_phase==AIR_BATTERY) due=timer_ticks()+(light_pending?1:150);
+    if(sensor_phase==AIR_BATTERY) {
+        air_battery_due=timer_ticks()+150;
+        due=light_pending || air_lid_ready?timer_ticks()+1:air_battery_due;
+    }
     unlock(f);
 }
 bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
@@ -819,6 +847,9 @@ static void service_transaction(void) {
         bool info=battery_mode?battery_metadata:stage==0 || stage==2 || stage==3;
         unsigned size=info?6:battery_mode?battery_keys[battery_key].size:stage==1?1:2;
         uint64_t now=timer_monotonic_us();
+        /* Share the worker, never interleave a battery sample or a light command. */
+        if(air_lid_ready && !sensor_phase && battery_key==AC_BEGIN && timer_ticks()<air_battery_due)
+            sensor_phase=AIR_LID;
 #ifdef SRVROS_PRO112_BATTERY_INFO
 #ifdef SRVROS_PRO112_BATTERY_VALUES
         if(stage==PRO112_VALUES) {
@@ -841,8 +872,8 @@ static void service_transaction(void) {
 #endif
         if(sensor_phase) {
             key=sensor_key();
-            info=sensor_phase!=AIR_COUNT && sensor_phase!=AIR_FAN;
-            size=info?6:sensor_phase==AIR_COUNT?1:2;
+            info=sensor_phase!=AIR_COUNT && sensor_phase!=AIR_FAN && sensor_phase!=AIR_LID;
+            size=info?6:(sensor_phase==AIR_COUNT || sensor_phase==AIR_LID)?1:2;
         } else if(battery_mode && !info && battery_key==AC_BEGIN) battery_began=now;
         if(!smc_transport_begin(&transport,info,key,size,now)) { fault(0x100);return; }
     }
@@ -1094,8 +1125,19 @@ bool smc_air62_battery_init(void) {
     smc_start(true,false);
     return working;
 }
-bool smc_air72_home_init(void) {
+bool smc_air72_lid_status(struct air72_lid_status *out) {
+    uint64_t f=lock();
+    *out=air_lid;
+    out->light_busy=light_pending || light_busy;
+    bool ok=air_lid_requested && working && !stopping &&
+        (!power_trace.keyboard_checked || sensor_phase==AIR_LID_INFO || air_lid_ready);
+    unlock(f);
+    return ok;
+}
+
+bool smc_air72_home_init(bool lid) {
     if(initialized) return false;
+    air_lid_requested=lid;
     /* Use one transport. Discover FNum, F0Ac and LKSB only after a
      * complete battery sample. The write-only keyboard light needs
      * an explicit F5 to establish off before any raise or slider. */

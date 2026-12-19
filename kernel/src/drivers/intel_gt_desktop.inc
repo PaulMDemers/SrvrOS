@@ -5,6 +5,7 @@
 #include <srvros/battery_service.h>
 #include <srvros/smc.h>
 static bool desk_idle_dim(bool dim);
+static bool desk_blank(bool blank);
 static bool desk_dim_end(void);
 static int desk_brightness(unsigned percent);
 static bool desk_dim_allowed(void)

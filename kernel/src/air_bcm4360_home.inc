@@ -15,7 +15,7 @@ bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_framebuffer,bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
 static bool home_services;
 #ifndef SRVROS_AIR71_WIFI_HOME
-static bool bcm_battery_started,home_hotplug;
+static bool bcm_battery_started,home_hotplug,home_lid;
 #endif
 
 /* The early radio path bypasses the general monitor's service startup.
@@ -32,7 +32,8 @@ static void home_services_start(void) {
     if(!bcm_ordinary || bcm_power || !display_profile_is_air72_board())return;
     home_services=true;
     thermal_init();
-    bcm_battery_started=smc_air72_home_init();
+    home_lid=initramfs_find("/Sleep-check.txt")!=NULL;
+    bcm_battery_started=smc_air72_home_init(home_lid);
     gui_light_air72();
     audio_init_air72();
     home_hotplug=xhci_hotplug_start();
@@ -152,6 +153,8 @@ static bool bcm_desktop_start(void) {
 static bool bcm_home_due(void *arg) {
     return timer_ticks()>=*(const uint64_t *)arg;
 }
+
+#include "air72_lid.inc"
 
 static bool bcm_desktop_wait(unsigned ticks) {
     static struct scheduler_wait_queue wait;

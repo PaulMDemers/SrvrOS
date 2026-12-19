@@ -4303,6 +4303,11 @@ test-air71-brightness: build/tests/air71-brightness-host$(HOST_EXE)
 build/tests/air71-brightness-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_AIR71_SERVICES -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
+
+test-power: build/tests/air72-lid-host$(HOST_EXE)
+build/tests/air72-lid-host$(HOST_EXE): tools/test_air72_lid.c kernel/src/air72_lid.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 build/tests/air72-dim-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
@@ -4319,6 +4324,7 @@ test-power: build/tests/power-host$(HOST_EXE) build/tests/power-service-host$(HO
 	build/tests/air72-park-power$(HOST_EXE)
 	build/tests/air72-idle-host$(HOST_EXE)
 	build/tests/air72-dim-host$(HOST_EXE)
+	build/tests/air72-lid-host$(HOST_EXE)
 	build/tests/power-platform-host$(HOST_EXE)
 build/tests/power-host$(HOST_EXE): tools/test_power.c kernel/src/drivers/power_core.c kernel/include/srvros/power.h kernel/include/srvros/idle_audit.h
 	@mkdir -p $(@D)
@@ -10758,7 +10764,7 @@ $(RC6_DIR)/display.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR72_RC6 -Wframe-larger-than=2048 -c $< -o $@
 $(PARK_DIR)/boot.o $(IDLE_DIR)/boot.o $(RC6_DIR)/boot.o: kernel/src/drivers/intel_gt_boot.c
 $(PARK_DIR)/main.o $(IDLE_DIR)/main.o $(RC6_DIR)/main.o: kernel/src/main.c
-$(BCM4360_DIR)/main.o $(PARK_DIR)/main.o $(IDLE_DIR)/main.o $(RC6_DIR)/main.o: kernel/src/air_bcm4360_home.inc kernel/src/air_bcm4360_owner.inc kernel/src/air72_connected_power.inc kernel/src/air72_discharge.inc
+$(BCM4360_DIR)/main.o $(PARK_DIR)/main.o $(IDLE_DIR)/main.o $(RC6_DIR)/main.o: kernel/src/air_bcm4360_home.inc kernel/src/air72_lid.inc kernel/src/air_bcm4360_owner.inc kernel/src/air72_connected_power.inc kernel/src/air72_discharge.inc
 $(PARK_DIR)/main.o $(PARK_DIR)/boot.o $(IDLE_DIR)/main.o $(IDLE_DIR)/boot.o $(RC6_DIR)/main.o $(RC6_DIR)/boot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK $(IDLE_FLAGS) -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
