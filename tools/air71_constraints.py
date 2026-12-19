@@ -262,3 +262,86 @@ def display_vendor_result(data):
                 dp12_features=bool(value & 2), other_bits=value & ~3, elapsed_us=elapsed,
                 pci_command=[6, 2, 6], pci_restored=True, retained_get=True,
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
+
+
+def hdmi_widgets_result(data):
+    """Reconstruct each pass from the advertised topology, independently of the kernel."""
+    prior = display_reply_result(data)
+    if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
+            prior["threshold"]) != (0x878100, 0, 66, 66, 0):
+        raise ValueError("Unexpected inherited HDMI state")
+
+    def rows(name):
+        return [s for s in data[name].decode(errors="replace").splitlines()
+                if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:"))]
+
+    log = rows("boot.log")
+    if log != rows("exit.log") or not 10 <= len(log) <= 152:
+        raise ValueError("Missing or conflicting HDMI capture")
+    count, ack, longest = numbers(
+        r"air71-hdmi: v=2 pci=6,2,6 gets=(\d+) ack=(\d+) max_us=(\d+) complete=1 "
+        r"valid=1 state=1 wake=0 maps=5 retired=5 reset=0 set=0 restored=1", log[-3])
+    if count != ack or count != len(log)-8 or longest >= 5000:
+        raise ValueError("Invalid HDMI command count or deadline")
+    index = 0
+
+    def read(node, op):
+        nonlocal index
+        if index >= count:
+            raise ValueError("Short HDMI pass")
+        value, = numbers(rf"air71-hget: i={index} cmd={(node << 20) | op} value=(\d+)", log[5+index])
+        index += 1
+        return value
+
+    def scan():
+        vendor, rev, root = read(0, 0xf0000), read(0, 0xf0002), read(0, 0xf0004)
+        func, span = read(1, 0xf0005), read(1, 0xf0004)
+        if ((vendor, rev, root) != (0x80862808, 0x100000, 0x10001) or func & 127 != 1
+                or not 0x20004 <= span <= 0x20007):
+            raise ValueError("Wrong HDMI codec or node range")
+        group = dict(function=func, nodes=span, subsystem=read(1, 0xf2000))
+        widgets = {1: group}
+        for n in range(1, min(8, 2+(span & 255))):
+            if n == 1:
+                item, cap = group, 0x400 | (func & 128)
+            else:
+                cap = read(n, 0xf0009)
+                widgets[n] = item = dict(caps=cap)
+                kind = (cap >> 20) & 15
+                if not cap or kind == 15:
+                    item["skipped"] = True
+                    continue
+                if kind != (0 if n < 5 else 4) or not cap & 0x200:
+                    raise ValueError("Unexpected HDMI widget type")
+            if cap & 0x400:
+                item["supported_power"] = read(n, 0xf000f)
+                power = read(n, 0xf0500)
+                item.update(power=power, requested=power & 15, actual=(power >> 4) & 15,
+                            power_error=bool(power & 256))
+            if cap & 128:
+                events = read(n, 0xf0800)
+                item.update(unsolicited=events, enabled=bool(events & 128), tag=events & 63)
+            if n == 1:
+                continue
+            if n < 5:
+                item.update(stream_channel=read(n, 0xf0600), fmt=read(n, 0xa0000), digital=read(n, 0xf0d00))
+                continue
+            pin = read(n, 0xf000c)
+            item.update(pin_caps=pin, default=read(n, 0xf1c00), control=read(n, 0xf0700))
+            if pin & 4:
+                item["sense"] = read(n, 0xf0900)
+            if cap & 4:
+                item["amp"] = [read(n, 0xba000), read(n, 0xb8000)]
+            if cap & 0x100:
+                item["connections"] = read(n, 0xf000e)
+                if item["connections"] & 127:
+                    item.update(first_list=read(n, 0xf0200), selected=read(n, 0xf0100))
+        return dict(vendor=vendor, revision=rev, widgets=widgets)
+
+    if read(8, 0xf8100):
+        raise ValueError("Unexpected HDMI vendor configuration")
+    first, second = scan(), scan()
+    if read(8, 0xf8100) or index != count:
+        raise ValueError("Invalid final HDMI vendor query")
+    return dict(passes=[first, second], stable=first == second, gets=count, longest_us=longest,
+                pci_restored=True, retained_get=True, wake_acknowledged=False, reset_tested=False)

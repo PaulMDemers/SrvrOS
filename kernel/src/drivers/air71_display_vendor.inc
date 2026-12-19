@@ -1,4 +1,4 @@
-/* Air7,1 v20 only. No general codec command interface. The firmware
+/* Air7,1 v20 and v21 only. No general codec command interface. The firmware
  * SET is evidence, never a recovery command. Leave the GET reply valid. */
 #define HDMI_GET 0x008f8100u
 #define HDMI_PRIOR 0x00878100u
@@ -7,7 +7,7 @@ struct vendor_lease {
     struct adapter *panel;
     unsigned bits,stage;
     uint64_t start,elapsed;
-    uint32_t reply;
+    uint32_t last,reply;
 };
 
 static bool vendor_owned(struct vendor_lease *v,unsigned command) {
@@ -42,17 +42,21 @@ static void vendor_status(uint16_t value) {
     *(volatile uint16_t *)(HDA_VA+0x68)=value;
 #endif
 }
-static bool vendor_get(struct vendor_lease *v) {
+static bool vendor_read(struct vendor_lease *v,uint32_t command) {
+#ifndef SRVROS_AIR71_WIDGET
+    if(command!=HDMI_GET || v->last!=HDMI_PRIOR)return false;
+#endif
+    v->stage=2;
     volatile const uint16_t *status=(volatile const uint16_t *)(HDA_VA+0x68);
     volatile const uint32_t *response=(volatile const uint32_t *)(HDA_VA+0x64);
-    if(!vendor_quiet(v,2,HDMI_PRIOR) || *response ||
-       !vendor_quiet(v,2,HDMI_PRIOR) || *response || *status!=2)return false;
+    if(!vendor_quiet(v,2,v->last) || *response!=v->reply ||
+       !vendor_quiet(v,2,v->last) || *response!=v->reply || *status!=2)return false;
     v->stage=3;
     vendor_status(2);
-    if(!vendor_quiet(v,0,HDMI_PRIOR))return false;
+    if(!vendor_quiet(v,0,v->last))return false;
     v->stage=4;
-    *(volatile uint32_t *)(HDA_VA+0x60)=HDMI_GET;
-    if(!vendor_quiet(v,0,HDMI_GET))return false;
+    *(volatile uint32_t *)(HDA_VA+0x60)=command;
+    if(!vendor_quiet(v,0,command))return false;
     v->stage=5;
     uint64_t issued=timer_monotonic_us();
     if(!issued || issued-v->start>=100000)return false;
@@ -62,15 +66,22 @@ static bool vendor_get(struct vendor_lease *v) {
         v->elapsed=timer_monotonic_us()-issued;
         if(v->elapsed>=5000 || s>2)return false;
         if(s==2){
-            if(!vendor_quiet(v,2,HDMI_GET))return false;
+            if(!vendor_quiet(v,2,command))return false;
             v->reply=*response;
-            return v->reply!=UINT32_MAX && vendor_quiet(v,2,HDMI_GET) &&
-                   *response==v->reply && *status==2;
+            if(v->reply==UINT32_MAX || !vendor_quiet(v,2,command) ||
+               *response!=v->reply || *status!=2)return false;
+            v->last=command;
+            v->stage=6;
+            return true;
         }
         __asm__ volatile("pause");
     }
     return false;
 }
+
+#ifdef SRVROS_AIR71_WIDGET
+#include "air71_hdmi_widgets.inc"
+#endif
 
 /* A failed preflight may leave normally. Once command has been changed,
  * never re-enable DMA on stale evidence or retry a disputed store. */
@@ -105,7 +116,12 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
     if(!vmm_map_page_in_space(a->cr3,HDA_VA,INTEL_HDA_BASE,
           VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE))goto halt;
     v.h.mapped=true;
-    if(!vendor_get(&v))goto halt;
+    v.last=HDMI_PRIOR;
+#ifdef SRVROS_AIR71_WIDGET
+    if(!air71_hdmi_widgets(&v) || v.last!=HDMI_GET)goto halt;
+#else
+    if(!vendor_read(&v,HDMI_GET))goto halt;
+#endif
     v.stage=6;
     expected.command=HDMI_GET;
     expected.response=v.reply;
@@ -123,8 +139,13 @@ done:
     if(!clean || !display_access_release(&well_token,true))return false;
     well_token=(struct display_access_token){0};
     *passed=v.stage==8 && panel_owner(a);
+#ifdef SRVROS_AIR71_WIDGET
+    if(*passed)widget_report();
+    *passed=*passed && hdmi_capture.complete;
+#else
     if(*passed)console_printf("air71-hdmi: v=1 pci=6,2,6 prior=%u ack=1 get=%u response=%u us=%u valid=1 state=1 wake=0 maps=5 retired=5 reset=0 set=0 restored=1\n",
         (uint64_t)HDMI_PRIOR,(uint64_t)HDMI_GET,(uint64_t)v.reply,v.elapsed);
+#endif
     return true;
 halt:
     console_printf("air71-hdmi: HALTED stage=%u\n",(uint64_t)v.stage);

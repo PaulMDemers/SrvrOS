@@ -281,7 +281,9 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         assert ("air71_route_query" in symbols) == routes
         codec = routes or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1" in recipe.split()
         assert ("air71_codec_query" in symbols) == codec
-        vendor = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-vendor-v1" in recipe.split()
+        widget = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-widget-v1" in recipe.split()
+        assert ("air71_hdmi_widgets" in symbols) == widget
+        vendor = widget or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-vendor-v1" in recipe.split()
         assert ("air71_display_vendor" in symbols) == vendor
         transfer = vendor or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-transfer-v1" in recipe.split()
         assert ("air71_well_transfer" in symbols) == transfer

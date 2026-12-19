@@ -168,8 +168,55 @@ static void pci_write_config16(const struct pci_device *dev,unsigned off,unsigne
     pci_stores++;
     if(fault!=2)hda_pci=command;
 }
+#ifdef SRVROS_AIR71_WIDGET
+static unsigned widget_reply(unsigned cmd){
+    unsigned node=cmd>>20, op=cmd&0xfffff;
+    assert(node<=8 && (op&0x80000));
+    if(node==0){
+        if(op==0xf0000)return fault==12?0x10134208:0x80862808;
+        if(op==0xf0002)return 0x100000;
+        assert(op==0xf0004);return 0x10001;
+    }
+    if(node==8){assert(op==0xf8100);return fault==13?1:0;}
+    if(op==0xf0005)return 1;
+    if(op==0xf0004)return 0x20007;
+    if(op==0xf0009){
+        if(fault==14 && node!=2 && node!=5)return 0xf00000;
+        return node<5?0x6611:0x40778d;
+    }
+    assert(fault!=14 || node==1 || node==2 || node==5);
+    switch(op){
+    case 0xf2000:return 0x80860101;
+    case 0xf000f:return 9;
+    case 0xf0500:return fault==15 && gets>66?0x33:0;
+    case 0xf000c:return 0xb000094;
+    case 0xf1c00:return 0x18560010;
+    case 0xf0800:return node==5?0x83:0;
+    case 0xf000e:return 3;
+    case 0xf0200:return 0x040302;
+    case 0xf0100:case 0xf0700:case 0xf0900:case 0xf0600:case 0xf0d00:
+    case 0xa0000:case 0xba000:case 0xb8000:return 0;
+    default:assert(false);return 0;
+    }
+}
+#endif
 static void mock_vendor_status(uint16_t value){
     assert(held && hda_live && hda_write && hda_pci==2 && hda_page[3]==0x10000);
+#ifdef SRVROS_AIR71_WIDGET
+    if(value==2){
+        assert(acks==gets && hda_page[26]==2);
+        if(!gets)assert(hda_page[24]==0x878100 && !hda_page[25]);
+        acks++;
+        if(fault!=5)hda_page[26]=0;
+        if(fault==6)hda_page[0x4c/4]|=2;
+    }else{
+        assert(value==1 && acks==gets+1 && !hda_page[26]);
+        gets++;
+        hda_page[26]=fault==7 || (fault==16 && gets==20)?1:fault==8?3:2;
+        hda_page[25]=fault==9?UINT32_MAX:widget_reply(hda_page[24]);
+        if(fault==17 && gets==10)hda_page[3]=0;
+    }
+#else
     if(value==2){
         assert(!acks && !gets && hda_page[24]==0x878100 && !hda_page[25] && hda_page[26]==2);
         acks++;
@@ -181,6 +228,7 @@ static void mock_vendor_status(uint16_t value){
         hda_page[26]=fault==7?1:fault==8?3:2;
         hda_page[25]=fault==9?UINT32_MAX:0x83;
     }
+#endif
 }
 #endif
 struct hda_adapter {
@@ -266,7 +314,13 @@ static bool unmap_page(struct adapter *a,unsigned i){
 static unsigned pci_device_count(void){return 26;}
 static const struct pci_device *pci_device_at(unsigned i){return i==2?&gpu:NULL;}
 static uint64_t vmm_current_address_space(void){return 1;}
-static uint64_t timer_monotonic_us(void){return ++time_us;}
+static uint64_t timer_monotonic_us(void){
+#ifdef SRVROS_AIR71_WIDGET
+    static unsigned ticks;
+    if(fault==18 && gets==10 && ++ticks==2)time_us+=76000;
+#endif
+    return ++time_us;
+}
 static bool timer_delay_us(unsigned us){time_us+=us;return mode!=15;}
 static void console_printf(const char *fmt,...){
     reports++;if(mode)return;
@@ -290,6 +344,21 @@ int main(void){
 #ifdef TEST_AIR71_VENDOR
     bool pass=true;
     bool safe=air71_display_power(&pass);
+#ifdef SRVROS_AIR71_WIDGET
+    assert(pass==(!fault || fault==14 || fault==15));
+    assert(safe==(fault<=1 || fault==18 || (fault>=12 && fault<=15)) && held==!safe);
+    assert(pci_stores==(fault==1?0u:((safe || fault==11)?2u:1u)));
+    if(fault==18)assert(gets==11 && hda_pci==6);
+    if(fault==16)assert(gets==20);
+    if(fault==17)assert(gets==10);
+    if(fault==12)assert(gets==3);
+    if(fault==13)assert(gets==1);
+    if(pass){
+        assert(acks==gets && hda_page[24]==0x8f8100 && !hda_page[25]);
+        assert(!hda_live && !mapped && hda_pci==6 && captures==8 && hda_page[26]==2);
+        assert(air71_marker(6));
+    }
+#else
     assert(pass==!fault && safe==(fault<=1) && held==!safe);
     assert(pci_stores==(fault==1?0u:(!fault || fault==11)?2u:1u));
     assert(acks==(!fault || fault>=5) && gets==(!fault || fault>=7));
@@ -297,6 +366,7 @@ int main(void){
         assert(!hda_live && !mapped && hda_pci==6 && captures==8 && hda_page[26]==2);
         assert(air71_marker(6));
     }
+#endif
 #elif defined(SRVROS_AIR71_TRANSFER)
     for(mode=0;mode<=46;mode=mode?mode+1:22){
         bool pass=true;captures=maps=reports=grants=clears=marker_next=painted=0;

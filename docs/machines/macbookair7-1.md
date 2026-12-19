@@ -6833,3 +6833,38 @@ widget and pin settings, power states and unsolicited event
 configuration under the same exclusion. Establish how to handle
 the pending SDIN0 event. Use the observed vendor value for the
 post-reset comparison. Do not replay the inherited SET.
+
+### Air7,1 powered HDMI codec state capture
+
+Use the separate v21 widget profile on this unit. Keep the same
+matched sources and v20 powered transfer, display exclusion and
+PCI command 6/2/6 checks. Keep AC and workspace USB attached.
+Watch the A/B/C marker, including the HDMI power, pins and events
+notice after B. The planned clear is at C. Photograph a stall
+after a minute and restart into Ubuntu.
+
+Require the inherited transaction and opening vendor GET zero.
+Read codec 0 identity and function group topology before walking
+the advertised Broadwell output and pin nodes. The Ubuntu driver
+exposes converters 2–4 and pins 5–7. Firmware may expose fewer.
+Skip absent and vendor-defined slots. Do not enable hidden pins.
+Record two passes of supported, requested and actual power states,
+converter stream, format and digital control, pin capabilities,
+defaults, controls, sense, output amp and connection selection
+where supported, and unsolicited event enables and tags. Keep
+raw responses, including any differences. The first connection
+list word is a bounded sample. Do not trigger pin sensing.
+
+Allow only the specified GETs. Consume only the verified previous
+immediate response before each command. Preserve SDIN0 STATESTS
+and leave a final valid vendor GET. Require completion within
+5 ms per command and start no more widget reads at 75 ms, reserving
+time for handback inside the 100 ms lease. At most 144 command
+records. Stop on a disputed transfer without retries. Never
+issue a SET, reset the link or switch off the well.
+
+Require matching ordered transcripts in both logs, the closing
+vendor response zero, balanced GET and acknowledgement counts,
+verified PCI restoration and five retired display audio mappings.
+Compare passes and review any drift or missing capabilities before
+planning a separate link reset. Native evidence is pending.

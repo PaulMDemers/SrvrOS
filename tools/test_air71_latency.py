@@ -103,6 +103,45 @@ class ConstraintTests(unittest.TestCase):
             subprocess.run([exe], check=True)
 
 
+    def test_hdmi_widgets(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        from air71_constraints import hdmi_widgets_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "widgets"
+            subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-DSRVROS_AIR71_TRANSFER", "-DSRVROS_AIR71_HDA_OWNER", "-Ikernel/include",
+                            "-DTEST_AIR71_VENDOR", "-DSRVROS_AIR71_VENDOR", "-DSRVROS_AIR71_WIDGET",
+                            "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
+                            "kernel/src/drivers/intel_hda_owner.c", "-o", exe], cwd=root, check=True)
+            logs = [subprocess.check_output([exe, str(n)]) for n in range(19)]
+        names = ("boot.log", "exit.log")
+        result = hdmi_widgets_result(dict.fromkeys(names, logs[0]))
+        self.assertTrue(result["stable"])
+        self.assertEqual(result["gets"], 132)
+        pin = result["passes"][0]["widgets"][5]
+        self.assertTrue(pin["enabled"])
+        self.assertEqual((pin["tag"], pin["control"], pin["actual"]), (3, 0, 0))
+        reduced = hdmi_widgets_result(dict.fromkeys(names, logs[14]))
+        self.assertEqual([n for n, v in reduced["passes"][0]["widgets"].items()
+                          if v.get("skipped")], [3, 4, 6, 7])
+        self.assertFalse(hdmi_widgets_result(dict.fromkeys(names, logs[15]))["stable"])
+        for i, log in enumerate(logs):
+            if i not in (0, 14, 15):
+                with self.assertRaises(ValueError):
+                    hdmi_widgets_result(dict.fromkeys(names, log))
+        for a, b in [(b"cmd=983040", b"cmd=8880384"), (b"ack=132", b"ack=131"),
+                     (b"max_us=1 ", b"max_us=5000 "), (b"i=5 ", b"i=4 "),
+                     (b"value=2156275720", b"value=0"), (b"set=0 restored", b"set=1 restored")]:
+            self.assertIn(a, logs[0])
+            bad = logs[0].replace(a, b)
+            with self.assertRaises(ValueError):
+                hdmi_widgets_result(dict.fromkeys(names, bad))
+            with self.assertRaises(ValueError):
+                hdmi_widgets_result(dict(zip(names, (logs[0], bad))))
+
     def test_display_vendor(self):
         from pathlib import Path
         import subprocess
