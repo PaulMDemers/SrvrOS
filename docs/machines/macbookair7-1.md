@@ -6662,3 +6662,9 @@ RC6 advanced in every round. Watermarks and PCIe link configurations
 matched the prior run. No physical gating attempted. Exit and both
 archive replays verified, all 345 prior files unchanged, USB clean,
 used request cleared, Ubuntu default and recovery verified.
+
+The operator confirmed that the marker stayed visible throughout A
+and B and disappeared only at the planned console clear in C.
+This confirms visual continuity during the powered transfer on this
+run. The earlier brief blackout is consistent with console startup.
+Physical power-down and recovery remain untested.
