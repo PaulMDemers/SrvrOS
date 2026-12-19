@@ -5576,7 +5576,20 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I shared/include -idirafter userspace/lib/include $< userspace/init/http_trial.c -o $@
 
 # Explicit only. The EFI observer and synthetic volume never enter a release.
-.PHONY: test-pro121-efi vm-pro121-efi
+.PHONY: test-pro121-efi vm-pro121-efi vm-pro121-efi-kernel test-pro121-efi-import
+P121_EFI := build/pro121-efi
+test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE)
+	$<
+$(P121_EFI)/import-test$(HOST_EXE): tools/test_pro121_efi_import.c kernel/diagnostics/pro121_efi_import.c kernel/diagnostics/pro121_efi_import.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< -o $@
+$(P121_EFI)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_import.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(P121_EFI)/srvros.elf: $(P121_EFI)/import.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+vm-pro121-efi-kernel: $(P121_EFI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --kernel
 test-pro121-efi: $(ZIG)
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/observer.zig
 vm-pro121-efi: $(ZIG)

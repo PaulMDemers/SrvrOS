@@ -4972,3 +4972,44 @@ GT retirement or remapper activation were part of the trial.
 Source baseline `a4536c018` with unchanged apps `9515e4cdb575`,
 widgets `4c05fc09ce10` and ports `6c30b9a753f1`. The EFI targets
 do not build the companion repositories.
+
+### Kernel import of the Pro EFI observation · 2026-12-18
+
+The diagnostic [SrvrOS importer](../../kernel/diagnostics/pro121_efi_import.c)
+uses Limine base revision 6 after PMM and VMM initialization. It checks
+the HHDM system table, x64 CRC, cleared boot and console fields, physical
+configuration directory and unique Pro GUID. Each read requires one
+covering memory descriptor of the expected type and matching translations
+on every page. The observation must occupy one aligned ACPI NVS frame
+tagged reserved. The importer compares both copies, marker, zero fill,
+version and physical address, then rechecks the directory, system table
+and observation bytes. It returns status only.
+
+The [caller](../../kernel/diagnostics/pro121_efi_vm.c) supplies independent
+expectations. In this VM they come from a fixed test release, test nonce,
+simulated CPU and SMI count, and a C reconstruction of the register
+stream and all 1,048,576 translation words. It hashes private RAM without
+reading the guest display. The synthetic flag must match. Ordinary builds
+do not link either diagnostic object. The VM entry runs without the
+normal device startup sequence and exits through the QEMU debug port.
+
+* `make test-pro121-efi-import` runs the importer against a simulated
+  physical map, including straddling tables, translation errors, duplicate
+  GUIDs, incorrect page tags, changes between reads and stale copies.
+* `make vm-pro121-efi-kernel` boots OVMF, the synthetic EFI producer,
+  the repository's Limine loader and the diagnostic SrvrOS ELF. It
+  checks an exact trace for a match, seven rejected expectations and a
+  final match. A fresh OVMF variable store and direct Limine boot of
+  the same ELF must report a missing record.
+* `make vm-pro121-efi` retains the standalone EFI child test.
+
+A physical importer still needs trusted same-boot correlation independent
+of the page and a live read-only Pro snapshot provider. Comparing copied
+bytes cannot establish uninterrupted exclusion. Do not use the VM's
+constants as native expectations. No kernel installation, native reboot,
+GPU retirement, VT-d activation, SSD command, USB timing change or Wi-Fi
+unfencing is part of these targets.
+
+All 30 host cases, both Q35/KVM kernel boots and the EFI-only regression
+passed on Ubuntu with Zig 0.15.2. The source baseline was `ae71d9b09`
+with the same three companion pins recorded above.

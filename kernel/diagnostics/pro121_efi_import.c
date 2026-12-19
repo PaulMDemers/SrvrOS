@@ -1,0 +1,136 @@
+#include "pro121_efi_import.h"
+#include <limine.h>
+#include <stddef.h>
+#include <srvros/pmm.h>
+#include <srvros/vmm.h>
+
+extern volatile struct limine_memmap_request memmap_request;
+extern volatile struct limine_hhdm_request hhdm_request;
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_efi_system_table_request system_request = {
+    .id=LIMINE_EFI_SYSTEM_TABLE_REQUEST_ID
+};
+
+struct system_table {
+    uint64_t signature;
+    uint32_t revision, size, crc, reserved;
+    uint64_t vendor;
+    uint32_t firmware_revision, padding;
+    uint64_t console[6], runtime, boot, count, entries;
+};
+struct config_entry { uint64_t guid_lo, guid_hi, address; };
+struct record {
+    uint64_t format, release, nonce, address, synthetic;
+    uint32_t cpu, smi;
+    struct pro121_efi_snapshot snapshot;
+};
+struct page {
+    uint64_t marker;
+    struct record initial, final;
+    uint8_t padding[4096-8-2*sizeof(struct record)];
+};
+_Static_assert(sizeof(struct system_table)==120 && offsetof(struct system_table,boot)==96,"EFI x64");
+_Static_assert(sizeof(struct record)==128 && offsetof(struct page,final)==136 && sizeof(struct page)==4096,"Pro wire v1");
+#define FORMAT 0x3132314f42530001ull
+
+/* Static early boot workspace. Never use firmware memory as loop bounds after
+ * validating only a previous read. Sample the complete directory twice. */
+static struct config_entry directory[1024];
+static struct page captured;
+
+static bool same(const void *a, const volatile void *b, size_t n) {
+    const uint8_t *x=a;
+    const volatile uint8_t *y=b;
+    for (size_t i=0;i<n;i++) if (x[i]!=y[i]) return false;
+    return true;
+}
+static void sample(void *a, const volatile void *b, size_t n) {
+    uint8_t *x=a;
+    const volatile uint8_t *y=b;
+    for (size_t i=0;i<n;i++) x[i]=y[i];
+}
+
+/* Limine base revision 6 gives the system table in the HHDM. Embedded
+ * pointers are physical. Require one covering descriptor and verify every
+ * translation, including both pages of a straddling table. */
+static const void *mapped(uint64_t pa, uint64_t bytes, uint64_t type) {
+    const struct limine_memmap_response *m=memmap_request.response;
+    uint64_t offset=hhdm_request.response->offset;
+    if (!pa || !bytes || (pa&7) || pa>UINT64_MAX-bytes || offset>UINT64_MAX-(pa+bytes-1) ||
+        !m || !m->entries || m->entry_count>4096) return NULL;
+    unsigned count=0;
+    for (uint64_t i=0;i<m->entry_count;i++) {
+        const struct limine_memmap_entry *e=m->entries[i];
+        if (!e || !e->length || e->base>UINT64_MAX-e->length) return NULL;
+        if (pa+bytes<=e->base || pa>=e->base+e->length) continue;
+        if (type!=e->type || pa<e->base || pa+bytes>e->base+e->length) return NULL;
+        count++;
+    }
+    if (count!=1) return NULL;
+    for (uint64_t p=pa&~4095ull;p<pa+bytes;p+=4096) {
+        uint64_t actual;
+        if ((uint64_t)pmm_phys_to_virt(p)!=offset+p ||
+            !vmm_virt_to_phys(offset+p,&actual) || actual!=p) return NULL;
+    }
+    return pmm_phys_to_virt(pa);
+}
+
+static bool exited(const struct system_table *s) {
+    if (s->signature!=0x5453595320494249ull || s->size!=sizeof(*s) || s->boot || s->reserved) return false;
+    for (unsigned i=0;i<6;i++) if (s->console[i]) return false;
+    uint32_t crc=UINT32_MAX;
+    for (unsigned i=0;i<sizeof(*s);i++) {
+        if (i<16 || i>=20) crc^=((const uint8_t *)s)[i];
+        for (unsigned j=0;j<8;j++) crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+    }
+    return ~crc==s->crc;
+}
+
+static enum pro121_efi_result validate(uint64_t pa,const struct pro121_efi_expected *x) {
+    const struct record *r=&captured.final;
+    if (r->format!=FORMAT || r->address!=pa || !same(r,&captured.initial,sizeof(*r)) ||
+        captured.marker!=((FORMAT^pa^r->nonce^r->release)|1)) return PRO121_EFI_COPY;
+    for (size_t i=0;i<sizeof(captured.padding);i++) if (captured.padding[i]) return PRO121_EFI_COPY;
+    if (!x || !x->release || !x->nonce || r->release!=x->release || r->nonce!=x->nonce ||
+        r->synthetic!=x->synthetic || r->cpu!=x->cpu || r->smi!=x->smi) return PRO121_EFI_BINDING;
+    const struct pro121_efi_snapshot *v=&r->snapshot;
+    if (v->device!=0x162b8086 || v->subsystem!=0x013f106b || v->aliases!=1032194 ||
+        v->stolen<0x1000000 || v->stolen>0xac000000 || (v->stolen&0xfffff) ||
+        pa>=v->stolen-0x800000 || !same(v,&x->live,sizeof(*v))) return PRO121_EFI_LIVE;
+    return PRO121_EFI_CONSISTENT;
+}
+
+enum pro121_efi_result pro121_efi_import(const struct pro121_efi_expected *x) {
+    const struct limine_efi_system_table_response *efi=system_request.response;
+    const struct limine_hhdm_response *h=hhdm_request.response;
+    if (!efi || efi->revision || !h || !h->offset || (h->offset&4095) ||
+        (uint64_t)efi->address<h->offset) return PRO121_EFI_SYSTEM;
+    struct system_table s;
+    const void *system=mapped((uint64_t)efi->address-h->offset,sizeof(s),LIMINE_MEMMAP_RESERVED_MAPPED);
+    if (!system || system!=efi->address) return PRO121_EFI_SYSTEM;
+    sample(&s,system,sizeof(s));
+    if (!exited(&s)) return PRO121_EFI_EXIT;
+    if (!s.count || s.count>1024) return PRO121_EFI_TABLE;
+    size_t bytes=s.count*sizeof(directory[0]);
+    const void *table=mapped(s.entries,bytes,LIMINE_MEMMAP_RESERVED_MAPPED);
+    if (!table) return PRO121_EFI_TABLE;
+    sample(directory,table,bytes);
+    uint64_t pa=0;
+    for (size_t i=0;i<s.count;i++) {
+        const struct config_entry *e=&directory[i];
+        if (e->guid_lo!=0x4303d88f8f2d300cull || e->guid_hi!=0x2168914f237e9cbaull) continue;
+        if (pa || !e->address) return PRO121_EFI_RECORD;
+        pa=e->address;
+    }
+    if (!pa) return PRO121_EFI_MISSING;
+    if (pa<0x100000 || pa>=0xac000000 || (pa&4095)) return PRO121_EFI_RANGE;
+    const struct page *page=mapped(pa,sizeof(*page),LIMINE_MEMMAP_ACPI_NVS);
+    if (!page || !pmm_frame_has_tag(pa,PMM_FRAME_RESERVED)) return PRO121_EFI_RANGE;
+    uint64_t marker=__atomic_load_n(&page->marker,__ATOMIC_ACQUIRE);
+    sample(&captured,page,sizeof(captured));
+    enum pro121_efi_result result=validate(pa,x);
+    if (marker!=captured.marker || !same(&s,system,sizeof(s)) || !same(directory,table,bytes) ||
+        !same(&captured,page,sizeof(captured)) || marker!=__atomic_load_n(&page->marker,__ATOMIC_ACQUIRE))
+        return PRO121_EFI_CHANGED;
+    return result;
+}
