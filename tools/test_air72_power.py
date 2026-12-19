@@ -12,6 +12,17 @@ class ConnectedPower(unittest.TestCase):
             f"deskd: Home awake cycle={n} connected=1\ndeskd: desktop resumed pid=7\n" for n in (1,2))
         self.assertEqual(len(verify_sleep(log)["cycles"]),2)
         self.assertEqual(verify_sleep(log+"air72-lid: open=1 sample=300\n")["pid"],7)
+        early = log.replace("deskd: desktop resumed pid=7\nair72-lid: open=1 sample=200",
+                            "air72-lid: open=1 sample=200\ndeskd: desktop resumed pid=7")
+        pending = early.replace("returns=600", "returns=599", 1)
+        self.assertEqual(verify_sleep(pending)["cycles"][0]["returns"],599)
+        for invalid in (pending.replace("sample=200","sample=150"),
+                        early.replace("sample=200","sample=200\nair72-lid: open=1 sample=201"),
+                        early.replace("deskd: desktop resumed pid=7\n","",1),
+                        pending.replace("returns=599","returns=598"),
+                        pending.replace("returns=599","returns=601")):
+            with self.assertRaises(ValueError):
+                verify_sleep(invalid)
         for old, new in (("opened=1","opened=0"), ("lit=1","lit=0"), ("keys=1","keys=0"), ("connected=1","connected=0"),
                          ("5000000","30000000"), ("sample=150","sample=105"), ("pid=7","pid=8"),
                          ("cycle=2","cycle=1"), ("returns=600","returns=0"), ("blank=1","blank=0")):
