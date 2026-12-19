@@ -5287,3 +5287,40 @@ kernel, scheduler, USB, device ownership or boot profile changes. Verify
 APIC 0 as bootstrap processor and 1/2/3 as distinct secondary processors.
 Measure neither power nor idle residency from virtual HLT. The physical
 machine remains unqualified for secondary processor startup.
+
+The Ubuntu AC sample with ChatGPT minimized covered 36.014 s. CPU numbers
+0/1/2/3 mapped to APIC IDs 0/2/1/3, with all four enabled in MADT. Both
+core C7 counters advanced (95.979% and 97.064%). Package C2/C3 were
+42.102%/52.579%, C6/C7 zero, at 2.402 W. No throttle count increase in
+that interval. The older SrvrOS HLT sample at 5.919 W is a separate
+workload. These measurements do not isolate the effect of AP ownership.
+
+Run `make vm-pro121-park` on Linux x86-64 with KVM, QEMU, OVMF, mtools
+and mkfs.fat. Run `PYTHONPATH=tools python3 -m unittest test_pro121_park_vm`
+for register rejection tests. Matched Apps fd2ec0782, UI 4c05fc09c and
+Ports d1868d112. The guest links no runtime or companion payloads.
+
+The isolated guest requests Limine MP before kernel entry. **Never boot
+this ELF on hardware.** A kernel hypervisor check comes too late to gate
+Limine startup. Q35 uses two cores with two threads each. APIC 0 validates
+the complete inventory before handing out any entry point. The existing
+AP assembly uses private static slots, PAUSE mailboxes, and terminal
+interrupt-masked HLT. No MWAIT hint is requested. The VM spin and TSC
+bounds are uncalibrated for native use. A READY receipt alone is insufficient.
+
+The normal guest completed 32 rounds per secondary. Missing readiness
+on APIC 2 and an injected invalid opcode on APIC 2 both refused success
+and stopped all four vCPUs. Two-CPU and wrong-profile boots refused
+before guest mailbox publication. QEMU register snapshots 50 ms apart
+confirmed halt status, kernel privilege, interrupts masked and the exact
+post-HLT instruction on all four CPUs for each protocol case. Replay
+also checked private GDT, IDT, TSS, stack, slot and command state. The
+faulting CPU used its emergency stack. The missing-ready loop directly
+compares STOP in memory. Register tests rejected 14 corruptions.
+
+This is terminal parking in a disposable VM. It does not establish
+physical residency, wake safety or resumption. Before a physical test,
+design a separate guarded boot path with model, topology and reset checks
+before MP startup, protected boot memory including inherited SSD buffers,
+Wi-Fi fencing, calibrated timeouts, persistent receipts and return to
+Ubuntu. Keep the bootstrap processor available to save evidence and reset.

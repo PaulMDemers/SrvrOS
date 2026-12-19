@@ -11164,3 +11164,14 @@ AIR_PROFILE_TEST_SRC := tools/test_air_bcm4360_profiles.c kernel/src/fs/exfat.c 
 build/tests/air72-wifi-profiles$(HOST_EXE): $(AIR_PROFILE_TEST_SRC) tools/exfat_host_driver.c kernel/diagnostics/bcm4360_profiles.inc kernel/diagnostics/bcm4360_sta.h $(FS_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $(AIR_PROFILE_TEST_SRC) -Wl,--gc-sections -o $@
+
+# Pro12,1 isolated four-CPU VM. Never linked into a hardware stage.
+build/pro121-park/probe.o: kernel/diagnostics/pro121_park_vm.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -mno-sse -mno-sse2 -c $< -o $@
+build/pro121-park/guest.elf: build/pro121-park/probe.o build/ap-probe/entry.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-park
+vm-pro121-park: build/pro121-park/guest.elf $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) tools/pro121_park_vm.py
+-include build/pro121-park/probe.d
