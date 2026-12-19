@@ -98,6 +98,31 @@ staging, verification and host tests. Leave runnable selection, timer
 programming, ordinary Home and Air7,1 unchanged. Check failure fallback,
 both loader paths and native wake, residency and retirement receipts.
 
+### Boot core result and graphics idle scope
+
+Release `d8bfe4526c3ba65c` from `6b0ca0588`, session
+`session-000662f31a7fb301-00`, completed 64 guarded waits with no
+backup fires. All 5,011 measured MWAIT returns had the timer pending.
+The longest took 9,661 us. Boot-core C3 or deeper reached 95.05% and
+the second core recorded 99.99% C3 in the two middle windows. Package
+C2 and C3 stayed at zero. Package power averaged 6,147 mW with HLT
+and 6,123 mW with C3. This small difference does not establish savings.
+The saved network joined once, with zero drops and no lease loss.
+The display, radio and peers retired cleanly. Ubuntu recovery verified.
+
+The same trace showed RC6 enabled with a threshold of 625 and five
+engine MAX_IDLE values of 64 after GT reset. Earlier Air7,2 release
+`0de8f1147c7d3102` observed advancing RC6 residency at 10 on all five.
+Continue #667 with a private boot policy on the same base and pins.
+Use the existing early GT owner to check and initialize those five
+values once for this boot. Restore attempted writes on failure while
+ownership is valid. Never extend forcewake into Home. Add read-only
+counter sampling to the private display driver, keeping the same CPU
+comparison, Wi-Fi cadence and boot recovery. Scope includes the Air7,2
+boot recipe, staging, receipt checks, display adapter and both Q35
+paths. PR #627 concerns shared surface work. Leave its APIs and
+ordinary Home unchanged. Require native evidence before adoption.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
