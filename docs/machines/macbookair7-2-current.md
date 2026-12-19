@@ -159,6 +159,27 @@ handoffs. No overlap with #652 scheduler or #627 surface work.
 Validate disconnected power, continuous Wi-Fi and a clean return
 before drawing conclusions about whole-machine idle power.
 
+Release `a4d69ef2b61a300f` from `892e384e3`, session
+`session-000662f3de4d292d-00`, completed the timed discharge run with
+the regular CPU and network policy and all five engine limits verified.
+71 consecutive discharging readings bracketed the four windows.
+Battery power averaged 9,258 mW and package power 3,814 mW. Individual
+battery windows measured 9,333, 9,264, 9,236 and 9,200 mW. The 115 SMC
+attempts had zero rejections. One saved join, zero packet drops, zero
+lease losses and clean display, SMC and radio retirement verified.
+This is a connected idle baseline on one machine. Battery charge
+reported by the SMC is relative state of charge. It can differ from
+Ubuntu's reading. No comparison to a previous discharge run is available.
+
+Continue #667 on the same pins. Connect the internal Wi-Fi Home image
+to the SMC battery cache using the existing status ABI and menu bar.
+Keep the ACPI battery runtime in its existing dedicated images and the
+offline desktop. Check that an unsupported machine never starts this
+worker, old comparison modes keep their policy, and the normal session
+quiesces it. Cover the desktop label and low-charge policy, both Q35
+handoffs and an attended AC to battery to AC cycle on the Air.
+No new register access, scheduler or shared graphics work.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
