@@ -5177,3 +5177,52 @@ provides no such provider. Do not combine earlier boots' queue or
 cache checks with this session to justify access. For work within the
 current hardware limits, use the inherited framebuffer presentation
 path and keep the spare inaccessible.
+
+### Fresh baseline after EFI exit · 2026-12-19
+
+**Decision.** Do not start a native acquisition. There is a window after
+the kernel has checked EFI exit and before USB starts, but the receipt
+for `c52f5528e7050136` already shows both SSD engines running and the
+shared remapper untranslated there. The 23 other bus-master enables
+include PCI functions such as bridges and do not count active transfers.
+The earlier xHCI halt does not exclude those peers. The observer checks
+the CPU root and seals the software submission port. Neither operation
+drains inherited work. No same-boot source of continuous firmware, engine,
+DMA, reader and cache protection was identified in that window.
+
+Run `make test-pro121-post-exit` for the
+[host experiment](../../tools/test_pro121_post_exit.c). It exercises
+the SrvrOS display pin, boot gate, interval registry, submission seal
+and full graphics collector. The exit history, device reads, protection
+and completion reports are synthetic. There is no native access path.
+
+1. Keep the original display fence and firmware ring reserved and
+   exclude participating clients. Require protection over the controls,
+   whole translation table, aperture, stolen memory and CPU aliases
+   before deriving any narrower range from a new scan. Using the old
+   candidate alone to decide what to protect would assume the translations
+   stayed fixed during acquisition.
+2. After exclusion takes effect, require independent completion of prior
+   work under the same boot, release and protection generation. In the
+   fixture a transfer completes at step 72. An earlier completion report
+   at 70 fails even with zero pending work. A new report at 75 permits
+   the first sample at 80. These steps are logical order, not delays.
+3. Start with empty live data. Check protection around every read window.
+   Compare two entire GGTT passes and retain the exact 4,160 spare entries
+   from the first protected pass in private RAM. Require the protected
+   results to agree with EFI as an additional veto. A stable difference
+   requires separate qualification. The old observation cannot replace
+   any new read.
+4. Recheck before making the baseline available and on every comparison.
+   Never return the stored vector to a caller. Loss invalidates it even
+   if identical permissions return. Keep software exclusions held on
+   uncertain capture. No pixel backup, spare access or display post occurs.
+
+The test rejected 101 incomplete or mismatched receipts and 17 conflicting
+live states before the first read. It also rejected two forms of PTE drift,
+nine losses during acquisition or publication and loss after publication.
+The protected RAM run used 4,123 windows. The EFI importer and single-flip
+ownership suites passed, and the archived continuity audit reproduced the
+same result. These checks establish ordering only. A provider that silently
+loses protection cannot be repaired by another scan. Without independent
+enforcement, continue presentation through the inherited framebuffer.
