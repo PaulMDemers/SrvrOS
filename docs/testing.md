@@ -2084,7 +2084,13 @@ Empty Return or two minutes without completion skips the check. This
 profile bypasses automatic file input and runs one handshake without
 IP traffic. Require `phase=handshake-complete retired=1 ready=1` and
 check key removal, erasure and disconnect. Keep the association release
-as recovery. Desktop and reconnect modes remain disabled on Air6,1.
+as recovery. After acceptance, the Air6,1 `--air-bcm4360-check` trial reuses the
+hidden local prompt with the configured Home network. Bypass automatic
+file input. Verify `boot_framebuffer=1`, three lease cycles, two client
+exits, the gateway echo workload and all eight USB files. The client
+issues eight HTTP GETs to example.com. Keep AC and USB connected and
+allow the three-minute Home deadline plus time for shutdown. Interactive
+network selection and ordinary Wi-Fi Home remain disabled on Air6,1.
 
 For unattended Air7,2 trials the local Ubuntu launcher uses
 `tools/air_bcm4360_key.py` with the verified private proof image.

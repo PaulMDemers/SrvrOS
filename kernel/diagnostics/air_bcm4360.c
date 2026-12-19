@@ -25,11 +25,11 @@ static const struct air_layout { uint32_t ram,regs; }
     air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
 /* Air6,1 permissions are tied to the exact boot recipe. The attach
- * profile has no second claim. Desktop and reconnect profiles have no entry. */
+ * profile has no second claim. Interactive desktop profiles have no entry. */
 static const struct air61_profile {
     const char *name;
     enum sta_mode mode;
-    bool dma, hold, probe, associate, wpa;
+    bool dma, hold, probe, associate, wpa, network;
 } air61_profiles[]={
     [AIR_BCM_ATTACH]  ={.name="attach-only"},
     [AIR_BCM_PREPARE] ={.name="prepare",.mode=STA_PREPARE},
@@ -38,6 +38,7 @@ static const struct air61_profile {
     [AIR_BCM_PROBE]   ={.name="probe-once",.mode=STA_PROBE_ONCE,.dma=true,.hold=true,.probe=true},
     [AIR_BCM_ASSOC]   ={.name="associate",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true},
     [AIR_BCM_WPA]     ={.name="wpa-proof",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true},
+    [AIR_BCM_CHECK]   ={.name="check",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
 };
 static const struct air61_profile *air61_trial;
 static const struct pci_device *card;
@@ -976,6 +977,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
     if(layout==&air61) {
         if(personal.enabled || !air61_trial || prove_mode!=air61_trial->wpa ||
+           lease.requested!=air61_trial->network || client_mode!=air61_trial->network ||
            air61_trial==&air61_profiles[AIR_BCM_ATTACH] || mode!=air61_trial->mode)return;
     } else if(layout!=&air72)return;
     preparing=true;receiving=mode!=STA_PREPARE;
@@ -1049,7 +1051,8 @@ void air_bcm4360_personal(bool automatic) {
 }
 
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client) {
-    bool local=layout==&air61 && air61_trial && air61_trial->wpa && !dhcp && !next_nonce && !client;
+    bool local=layout==&air61 && air61_trial && air61_trial->wpa &&
+        dhcp==air61_trial->network && (next_nonce!=NULL)==dhcp && client==dhcp;
     bool ready=(layout==&air72 || local) && probe_passed && !preparing && !prove_mode;
     if(next_nonce) {
         ready=ready && dhcp && !bytes_equal(nonce,next_nonce,32);

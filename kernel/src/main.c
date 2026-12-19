@@ -4227,7 +4227,8 @@ void kmain(void) {
 #endif
             __asm__ volatile("cli" ::: "memory");
             bool handshake_only=bcm_proof && !bcm_check && !bcm_interactive;
-            bool clean=air_bcm4360_probe(handshake_only ? AIR_BCM_WPA :
+            bool local_check=bcm_check && display_profile_is_air61_wifi_board();
+            bool clean=air_bcm4360_probe(local_check ? AIR_BCM_CHECK : handshake_only ? AIR_BCM_WPA :
                 bcm_proof ? AIR_BCM_TRANSFER :
                 bcm_assoc ? AIR_BCM_ASSOC :
                 bcm_probe ? AIR_BCM_PROBE :
@@ -4256,7 +4257,7 @@ void kmain(void) {
                     } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
                 } else if(logging && bcm_proof) {
                     uint8_t pmk[32],nonce[32];
-                    enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
+                    enum bcm_input input=local_check ? BCM_MANUAL : bcm_auto_input(cmdline,pmk,nonce);
                     if(input==BCM_AUTOMATIC)
                         console_write(bcm_interactive?"BCM4360  Automatic Wi-Fi input consumed. Opening interactive Home.\n":
                             "BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
@@ -4264,7 +4265,7 @@ void kmain(void) {
                         uint8_t next_nonce[32];
                         if(wpa2_nonce_generate(next_nonce)) {
                             console_printf("air-bcm4360: interactive=%u\n",(uint64_t)bcm_interactive);
-                            if(bcm_check)air_bcm4360_personal(true);
+                            if(bcm_check && !local_check)air_bcm4360_personal(true);
                             bcm_controller_run(pmk,nonce,next_nonce,true);
                         } else {
                             bcm_forget(pmk,sizeof pmk);

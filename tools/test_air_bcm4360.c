@@ -822,10 +822,10 @@ bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
 }
 bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
     unsigned offset=4096*dma_owner.bar_pages;
-    assert(user_roots && root==1 && va==aperture+offset && pa==RAM+offset && bits==39 && writable);
+    assert(user_roots && root==1 && va==aperture+offset && pa==(dev.bar[2]&~15u)+offset && bits==39 && writable);
     assert(maps==PAGES && !(cfg[1]&MASTER));
-    return !(dma_owner.passes && ((PROOF("pairbarleasedmaram") && pa==REG-4096) ||
-        (PROOF("pairbarleasedmaregs") && pa==REG+7*4096)));
+    return !(dma_owner.passes && ((PROOF("pairbarleasedmaram") && pa==(dev.bar[0]&~15u)-4096) ||
+        (PROOF("pairbarleasedmaregs") && pa==(dev.bar[0]&~15u)+7*4096)));
 }
 bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa) { return false; }
 bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t flags) {
@@ -2699,7 +2699,8 @@ int main(int argc,char **argv) {
     bool air61_probe=air61_rx && probe_case();
     bool air61_assoc=air61_rx && link_case();
     bool air61_wpa=air61_rx && proof_case();
-    bool clean=air_bcm4360_probe(air61_wpa ? AIR_BCM_WPA :
+    bool air61_check=air61_wpa && lease_case();
+    bool clean=air_bcm4360_probe(air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :

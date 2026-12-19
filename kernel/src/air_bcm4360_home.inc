@@ -76,10 +76,16 @@ static bool bcm_desktop_start(void) {
         /* Init emits console output after the first sync. Drain those
          * updates before handing exclusive access to the display driver. */
         bool synced=console_sync();
-        bcm_home_opened=home_open();
+        /* This dedicated Air6,1 trial uses the inherited framebuffer.
+         * The Air7,2 display backend is specific to Broadwell. */
+        bool framebuffer=display_profile_is_air61_wifi_board() && !bcm_interactive;
+        bcm_home_opened=framebuffer ?
+            synced && !home_attached && display_access_allowed() && display_present_handoff_idle() :
+            home_open();
         console_printf("air-bcm4360: home_display=%u console_sync=%u\n",
             (uint64_t)home_attached,(uint64_t)synced);
-        if(bcm_home_opened && home_attached) {
+        if(framebuffer)console_printf("air-bcm4360: boot_framebuffer=%u\n",(uint64_t)bcm_home_opened);
+        if(bcm_home_opened && (home_attached || framebuffer)) {
             if(bcm_discharge)discharge.started=smc_air72_battery_init();
             else home_services_start();
             const char *dir=workspace_log_directory();

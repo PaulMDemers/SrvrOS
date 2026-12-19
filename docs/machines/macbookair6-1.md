@@ -89,6 +89,20 @@ HTTP, reconnect or desktop integration is enabled. Preserve the
 successful association release. Require verified key installation,
 removal, disconnect and clean retirement before enabling IP traffic.
 
+WPA2 release `5d8536ff196de90e` at `dfe9c88f8` passed in
+`session-000662f585ecaae4-00`. The handshake completed at step 11,
+CCMP became active, the keys were removed and temporary material was
+erased. All 509 receive and nine transmit mappings were released.
+Ubuntu rebound wl. The generic reason check flagged an otherwise clean
+station report with reason zero. The strict receipt replay passed.
+
+The separate `--air-bcm4360-check` profile uses the hidden guest prompt
+and the fixed configured network for an automated Home check. It uses
+the boot framebuffer with no Broadwell graphics attachment. Require
+three lease cycles, DNS and HTTP, the gateway echo workload, independent
+USB file readback and clean controller shutdown. This does not enable
+networking in ordinary Air6,1 Home.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.

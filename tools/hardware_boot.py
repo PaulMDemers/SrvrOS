@@ -94,10 +94,11 @@ AIR61_BCM4360_HOLD = "ram-usb-air61-bcm4360-tx-hold-"
 AIR61_BCM4360_PROBE = "ram-usb-air61-bcm4360-probe-once-"
 AIR61_BCM4360_ASSOC = "ram-usb-air61-bcm4360-associate-"
 AIR61_BCM4360_WPA = "ram-usb-air61-bcm4360-wpa-proof-"
+AIR61_BCM4360_CHECK = "ram-usb-air61-bcm4360-check-"
 AIR61_RADIO = {"attach": AIR61_BCM4360, "prepare": AIR61_BCM4360_PREPARE,
                "receive": AIR61_BCM4360_RECEIVE, "tx-hold": AIR61_BCM4360_HOLD,
                "probe-once": AIR61_BCM4360_PROBE, "associate": AIR61_BCM4360_ASSOC,
-               "wpa-proof": AIR61_BCM4360_WPA}
+               "wpa-proof": AIR61_BCM4360_WPA, "check": AIR61_BCM4360_CHECK}
 AIR_HOME_PREFIXES = (AIR_HOME, AIR71_HOME, *AIR61_RADIO.values())
 AIR_EDIMAX = AIR_HOME + "edimax-"
 AIR_EDIMAX_AUTO = AIR_EDIMAX + "auto-"
@@ -3292,7 +3293,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if air_bcm4360 and home != AIR_HOME:
         if (home or air_bcm4360 not in AIR61_RADIO or not air61_desktop_host()
                 or version != f"ram-usb-v22-desktop-{desktop_volume}"):
-            raise ValueError("BCM4360 requires MacBookAir7,2 or MacBookAir6,1 attach/prepare/receive/tx-hold/probe-once/associate/wpa-proof")
+            raise ValueError("BCM4360 requires MacBookAir7,2 or MacBookAir6,1 attach/prepare/receive/tx-hold/probe-once/associate/wpa-proof/check")
         home = AIR61_RADIO[air_bcm4360]
     if air_edimax_package and home != AIR_HOME:
         raise ValueError("Edimax Home requires MacBookAir7,2")
