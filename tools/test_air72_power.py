@@ -46,6 +46,17 @@ class ConnectedPower(unittest.TestCase):
                  "air72-s3-usb: held=1 reopened=1 generation=1\n"
                  "workspace-log: snapshot=exit.log monotonic_us=4\n")
         self.assertEqual(verify_s3_inventory(armed, arm=True)["arm_cycles"], 2)
+        halt = "xhci-sleep: idle=1 halted=1 master_off=1\n"
+        resume = "xhci-sleep: held=1 master_restored=1 running=1 noop=1\n"
+        usb = armed.replace(base + awake, halt + base + awake + resume)
+        self.assertTrue(verify_s3_inventory(usb, xhci=True)["xhci_restarted"])
+        for stale in (armed, usb + halt, usb.replace("noop=1", "noop=0"), usb.replace(halt, ""),
+                      usb.replace(resume + mount, mount + resume), usb.replace(halt + base, base + halt),
+                      usb.replace(awake + resume, resume + awake)):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(stale, xhci=True)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(usb, arm=True)
         for old, new in (("revoked=1", "revoked=0"), ("generation=1", "generation=2"),
                          ("held=1", "held=0"), ("reopened=1", "reopened=0"), (mount, ""),
                          ("durable snapshot", "snapshot"), ("cycle=1", "cycle=2"),

@@ -164,10 +164,46 @@ Both exact-stage Q35 boots must check the USB lifetime while refusing
 the Air hardware path. The separate S3 VM checks the same USB lifetime
 after guest wake.
 
+Release `7f1c748014319447` passed on the reference Air. Both cycles
+restored the EC and event enables without retry. Workspace generation
+1 stayed parked. The same volume reopened and saved the exit log.
+Ubuntu returned with the recovery entry intact. USB kept running.
+
+## Awake USB halt and restart
+
+Build with `make air72-home-wifi` and stage using
+`tools/hardware_boot.py stage --air72-s3-xhci --desktop-volume "$SRVROS_USB_UUID"`.
+Leave the lid open, AC connected and only the direct workspace drive
+attached. USB input is unavailable in this automatic test. Photograph
+any stop message before restarting. Ubuntu stays the default.
+
+The test configures only direct storage, defers the internal SD reader
+and other USB classes, and leaves hub discovery and polling off. This
+gives the boot owner a finite set of synchronous transfers to complete.
+After unmount and write revocation, it checks for one matching physical
+drive, idle endpoints and no competing users. It waits for a fresh No Op
+completion before clearing Run/Stop. See the
+[Intel xHCI specification, sections 4.23 and 5.4.1.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
+
+The driver verifies the halted state before clearing PCI bus mastering.
+It reads back the change and repeats both lid cycles with the controller
+halted. Before restoring the exact PCI command it rechecks the halt,
+slot table, event ring table and port state. A fresh command completion
+after restart and an uncached workspace reopen precede report writes.
+Failure leaves the DMA allocations pinned and prevents a writable reopen.
+
+Check the exit log with `python3 tools/air72_power.py --s3-xhci EXIT_LOG`.
+Require halt before inventory and restart after the wake checks, before
+remount. The two exact-stage Q35 boots exercise restart around Air board
+refusal. The separate Q35 suspend fixture initializes USB **after** wake
+and runs the halt and restart sequence there. Neither path removes power
+from a running USB controller.
+
 ## Remaining sleep work
 
-Before any real Air S3 request, verify lid arming and workspace reopening
-on hardware, bounded firmware preparation and wake handling, interrupt
-restoration, and device quiescence and resume for xHCI, HDA, Broadwell
-and BCM4360. Keep this independent of the
-Pro8,1 firmware implementation and of the ordinary connected idle path.
+The awake USB rehearsal still needs physical validation. Before Air S3,
+verify firmware preparation and wake handling, interrupt restoration,
+USB transfers in ordinary Home, recovery after controller power loss,
+and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
+independent of the Pro8,1 firmware implementation and the ordinary
+connected idle path.
