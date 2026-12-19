@@ -5808,3 +5808,18 @@ On the same Home branch, scope the shortcut follow-up to deskd and host
 tests. Reuse the admitted panel percentage interface and CS4208 speaker
 controls. Keep modified shortcuts and legacy trials. Recheck the existing
 display backend and ownership replay before any presentation changes.
+
+Release `6dbd8ebcbad333ff` from `733fdc834` uses F1/F2 for five-point
+panel steps and F10/F11/F12 for mute, volume down and volume up on the
+confirmed CS4208 subsystem 106b:7b00. F5/F6 retain their prior behavior.
+Host event, GUI, backlight and profile tests passed. Exact-stage Q35/KVM
+repeated the 2× Home refusal and monitor save/unmount rehearsal. Q35 lacks
+the hardware for these key effects. Verify them on the Pro and reopen
+ProHome1.txt before acceptance.
+
+The Air scanout profiles target 8086:1626 with strides 5632 or 6144.
+Home recorded 8086:162b and stride 10240. The original-plus-one flip
+simulation and ownership tests passed, including rejection at the 4096
+page transfer limit (4128 required, 4160 reserved). Replaying the prior
+EFI observation still returned zero grants. Keep inherited presentation
+until the spare and its complete lifetime are protected.
