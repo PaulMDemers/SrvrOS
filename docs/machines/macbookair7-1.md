@@ -5811,3 +5811,22 @@ address replay, CRST, D3 or active stream support.
 config stores, altered flags, DMA base drift, stream activity, timeout
 and tag loss. Both blitter startup replays, PCH and handoff tests passed.
 Native confirmation remains pending.
+
+### Air7,1 v14 native D0 controller restart
+
+Release 4ff176c51f3cf324 at 4e7470ac7, session
+session-000662f44fa2db88-00 on 6ADA-85BB. Boot and exit agree.
+Command 6/2/0/2/6 completed in 2723 us with four writes and five
+quiet checks. Disabled pin 0x11 retained tag 62 across the pause
+and returned to zero. All three 35-widget inventories, GPIO and wake
+rows matched. STATESTS and RIRBSTS stayed 1. The pre-cycle AFG
+settings-reset flag cleared on read (1024 then 0), matching v13.
+All 23 sampled widgets were stable. No event acknowledgement,
+link reset, firmware DMA replay or power transition was attempted.
+Restoration after state loss and wake reconciliation remain unproven.
+D3hot remains blocked.
+
+All 32 waits passed with zero package C3 ticks. Exit verified,
+356 prior files intact, both archive replays matched, USB clean.
+Service verified current and recovery images and Ubuntu default.
+Used one-time request cleared.
