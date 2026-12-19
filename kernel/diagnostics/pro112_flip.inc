@@ -95,6 +95,10 @@ static bool fp112_coverage(struct hsw_wake_result *r,const struct hsw_wake_io *i
     fp112.spans++;
     return true;
 }
+#ifdef SRVROS_PRO112_POINTER
+#include "pro112_pointer.h"
+static uint64_t ptr112_arm;
+#endif
 static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
     if (n>=fp112.total || !fp112_coverage(r,io,n)) return false;
     uint32_t from=fp112_surface(n),to=fp112_surface(n+1);
@@ -143,6 +147,9 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
 #if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
     if (trace) trace->before=start112_lo();
 #endif
+#ifdef SRVROS_PRO112_POINTER
+    ptr112_arm=timer_monotonic_us();
+#endif
     fp112_store(to);
     if (load(FP112_SURF)!=to) return false;
 #if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
@@ -150,6 +157,9 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
 #endif
     for (unsigned poll=0;poll<HSW_HELD_US/100;poll++) {
         if (!fp112_pause() || !hsw_wake_held(r,io) || !fp112_page()) return false;
+#ifdef SRVROS_PRO112_POINTER
+        ptr112_peek();
+#endif
 #if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
         struct start112_poll sample={0};
         if (trace && fp112.latches==n) sample.lo=start112_lo();

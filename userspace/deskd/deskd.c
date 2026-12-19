@@ -3333,6 +3333,7 @@ int main(int argc,char **argv) {
     else if(audio_io || capacity_capture) { /* Launch serially after each rendered admission below. */ }
     else if(navigation_trial) spawn_app(&s,DESK_APP_HELP,"window-navigation-trial");
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
+    else if(interactive) spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/ptr112.txt");
     else if(pro_apps) spawn_app(&s,DESK_APP_HELP,"text");
     else if(air_sweep) {
         s.scene.automatic_test=1;
@@ -3358,7 +3359,7 @@ int main(int argc,char **argv) {
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
-    if(interactive) strcpy(s.scene.notice,"RAM session. Command-Space opens apps. Drag and scroll. Return to console exits.");
+    if(interactive) strcpy(s.scene.notice,"Sweep, stop, reverse, lift. Repeat quickly. Drag Text. Return to console exits.");
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");

@@ -349,6 +349,9 @@ bool live112_client(void) {
     return !broker112.active && !broker112.vm && display_present_handoff_idle() &&
         display_access_allowed() && vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space());
 }
+#ifdef SRVROS_PRO112_POINTER
+#include "pro112_pointer.inc"
+#endif
 static void live112_run(void) {
     extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
     extern bool xhci_pro112_trial_input_ready(void);
@@ -371,11 +374,20 @@ static void live112_run(void) {
     console_sync();
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+#ifdef SRVROS_PRO112_POINTER
+    ptr112_active=true;
+#endif
     if (q112_unmapped() && !pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
         console_write("Live display cleanup uncertain. Power off without retry.\n");
         console_sync();
         halt_forever();
     }
+#ifdef SRVROS_PRO112_POINTER
+    ptr112_active=false;
+#endif
     __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+#ifdef SRVROS_PRO112_POINTER
+    ptr112_dump();
+#endif
 }
 #endif

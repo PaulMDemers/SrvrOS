@@ -23,6 +23,9 @@ static bool live112_boundary(unsigned n) {
     return live112_pinned() && fp112_state(live112.r,live112.io,n);
 }
 bool live112_frame(unsigned n,const void *pair,const uint32_t *dirty) {
+#ifdef SRVROS_PRO112_POINTER
+    uint64_t entry=timer_monotonic_us();
+#endif
     if (n>=FP112_N-1 || n!=live112.submitted || !live112_boundary(n) ||
         live112.r->last-hsw_progress_origin(live112.r)>=HSW_HELD_US-1200000) return false;
 #ifdef SRVROS_PRO112_APPS
@@ -45,6 +48,9 @@ bool live112_frame(unsigned n,const void *pair,const uint32_t *dirty) {
     /* Only a guarded, accepted plane change renews the progress budget. */
     if (live112.r->last-hsw_progress_origin(live112.r)<HSW_HELD_US-1200000)
         live112.r->verified_frame=live112.r->last;
+#endif
+#ifdef SRVROS_PRO112_POINTER
+    ptr112_record(3,timer_monotonic_us(),entry,ptr112_arm,n,0);
 #endif
     live112.submitted++;
     return true;

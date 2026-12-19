@@ -7271,7 +7271,9 @@ build/pro112-composite/render/%.o: %.c $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -I userspace/lib/include -Dsnprintf=c112_no_format -Dmemcmp=c112_memcmp -fstack-usage -c $< -o $@
 -include $(PRO112_SCENE_OBJ:.o=.d) $(PRO112_COMPOSITE_OBJ:.o=.d)
-PRO112_INTERACTIVE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-interactive/%)
+build/pro112-interactive/xhci.o: kernel/src/drivers/xhci.c
+build/pro112-interactive/mouse.o: kernel/src/drivers/mouse_input.c
+PRO112_INTERACTIVE_OBJ := build/pro112-interactive/xhci.o build/pro112-interactive/mouse.o $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-interactive/%)
 PRO112_APPS_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-apps/%)
 PRO112_FORCED_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-forced/%)
 PRO112_LIVE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-live/%)
@@ -7287,7 +7289,8 @@ $(PRO112_INTERACTIVE_OBJ) $(PRO112_APPS_OBJ) $(PRO112_FORCED_OBJ) $(PRO112_LIVE_
 -include $(PRO112_STARTUP_OBJ:.o=.d) $(PRO112_IMMEDIATE_OBJ:.o=.d) $(PRO112_PRESENT_OBJ:.o=.d) $(PRO112_LIVE_OBJ:.o=.d) $(PRO112_FORCED_OBJ:.o=.d) $(PRO112_APPS_OBJ:.o=.d) $(PRO112_INTERACTIVE_OBJ:.o=.d)
 build/pro112-composite/srvros.elf: $(PRO112_COMPOSITE_OBJ) $(PRO112_SCENE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
-build/pro112-interactive/srvros.elf: $(PRO112_INTERACTIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+$(PRO112_INTERACTIVE_OBJ): private CFLAGS += -DSRVROS_PRO112_POINTER
+build/pro112-interactive/srvros.elf: $(PRO112_INTERACTIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/drivers/mouse_input.c.o build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 build/pro112-apps/srvros.elf: $(PRO112_APPS_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@

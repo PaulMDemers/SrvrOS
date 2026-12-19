@@ -3,6 +3,9 @@
 #include <srvros/scheduler.h>
 #include <srvros/process.h>
 #include <srvros/timer.h>
+#ifdef SRVROS_PRO112_POINTER
+#include "../../diagnostics/pro112_pointer.h"
+#endif
 
 /* One CPU currently owns input. IRQ exclusion also covers producers reached
  * from storage service hooks. Keep button edges even if userspace is delayed. */
@@ -120,6 +123,9 @@ bool mouse_scan(struct mouse_event *out) {
     *out=queue[head]; out->reserved=0;
     if(queued_first[head]) {
         uint64_t now=timer_monotonic_us();
+#ifdef SRVROS_PRO112_POINTER
+        ptr112_record(2,now,queued_first[head],queued_last[head],ptr112_xy(out->dx,out->dy),out->buttons);
+#endif
         input_timing_add(&queue_oldest,queued_first[head],now);
         input_timing_add(&queue_latest,queued_last[head],now);
     }
