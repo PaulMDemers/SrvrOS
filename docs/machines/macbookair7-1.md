@@ -6024,3 +6024,21 @@ The host model covered persistent, late clear, reassertion, other
 bits, wake enable and reset drift, SMI, ownership loss, delay failure,
 clock stall and deadline overrun. All 508 focused tests passed.
 Native readings pending.
+
+### Air7,1 native timed SDIN0 return
+
+Release 85a895abfdea8ee5 at 91c4e933e. The local photograph shows
+check 208, before=1 ack=1 after=1 release=unread. Sampling completed.
+All six STATESTS reads returned 1 at 160–161, 310–311, 561–562,
+1060–1061, 2061–2062 and 4062–4063 us after immediate readback.
+No clear was observed. These discrete samples cannot distinguish
+continuous assertion from clearing and reasserting between reads.
+The single acknowledgement was not retried. Stage 2 halted as
+required with DMA inhibited, reset asserted and zero recovery
+commands. Link recovery and D3 remain blocked. Review the PCH
+acknowledgement rules during reset before changing the sequence.
+
+EFI helper loaded. No new USB session was expected on this halt.
+Photo and EFI evidence archived locally. Both replays matched,
+358 previous files unchanged, USB clean, current and recovery images
+verified, Ubuntu default and used request cleared.
