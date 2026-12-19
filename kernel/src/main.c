@@ -4226,7 +4226,7 @@ void kmain(void) {
         if(logging) {
 #endif
             __asm__ volatile("cli" ::: "memory");
-            bool clean=air_bcm4360_probe();
+            bool clean=air_bcm4360_probe(!bcm_prepare);
             __asm__ volatile("sti" ::: "memory");
             if(clean && bcm_prepare) {
                 console_write("BCM4360  20  Saving clean attach before radio startup.\n");

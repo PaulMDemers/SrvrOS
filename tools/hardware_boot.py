@@ -87,7 +87,8 @@ AIR_BCM4360_MODES = {
     "home": (AIR_BCM4360_HOME, "Open interactive Air Home with the private BCM4360 provider"),
 }
 AIR71_HOME = "ram-usb-air71-"
-AIR_HOME_PREFIXES = (AIR_HOME, AIR71_HOME)
+AIR61_BCM4360 = "ram-usb-air61-bcm4360-attach-"
+AIR_HOME_PREFIXES = (AIR_HOME, AIR71_HOME, AIR61_BCM4360)
 AIR_EDIMAX = AIR_HOME + "edimax-"
 AIR_EDIMAX_AUTO = AIR_EDIMAX + "auto-"
 AIR_EDIMAX_REPLUG = AIR_EDIMAX + "replug-"
@@ -965,6 +966,8 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         return config.replace("srvros.wifi-scan-batch=1","srvros.wifi-scan-batch=1 srvros.wifi-desktop-trial=1")
     if legacy_wifi_calibration and not version.startswith(("ram-usb-v43-","ram-usb-v44-")):
         raise ValueError("Legacy calibration applies only to collided v43/v44")
+    if version.startswith(AIR61_BCM4360):
+        return limine_config(release, version.replace(AIR61_BCM4360, AIR_BCM4360, 1))
     for mode, (prefix, _) in AIR_BCM4360_MODES.items():
         if version.startswith(prefix):
             if not re.fullmatch(r"v22-desktop-[0-9a-f]{8}", version[len(prefix):]):
@@ -3276,7 +3279,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
     if air_bcm4360 and home != AIR_HOME:
-        raise ValueError("BCM4360 requires MacBookAir7,2")
+        if (home or air_bcm4360 != "attach" or not air61_desktop_host()
+                or version != f"ram-usb-v22-desktop-{desktop_volume}"):
+            raise ValueError("BCM4360 requires MacBookAir7,2 or an attach-only MacBookAir6,1")
+        home = AIR61_BCM4360
     if air_edimax_package and home != AIR_HOME:
         raise ValueError("Edimax Home requires MacBookAir7,2")
     if air61_idle_trial:
@@ -3287,6 +3293,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"ram-usb-v{4 if air61_idle_trial == 'adaptive' else 3}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+    elif home == AIR61_BCM4360:
+        sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+        version = version.replace("ram-usb-", AIR61_BCM4360, 1)
+        sources["srvros.elf"] = ROOT / "build/air72-bcm4360/srvros.elf"
+        sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
         version = f"ram-usb-v5-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-services/srvros.elf"

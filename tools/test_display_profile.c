@@ -167,6 +167,13 @@ int main(void) {
     entry32(air61_length);
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_air61_board() && !display_profile_is_pro81_board());
+    assert(display_profile_is_air61_wifi_board());
+    /* The other table still identifies Air7,2. Display fallback may
+     * accept the first table, but neither radio may claim PCI ownership. */
+    smbios.entry_64=firmware+128;
+    display_profile_init(&smbios,&map,hhdm);
+    assert(!display_profile_is_air61_wifi_board() && !display_profile_is_air72_board());
+    smbios.entry_64=NULL;
     entry32(air61_length - 1);
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_air61() && !display_profile_is_air61_board());

@@ -1,5 +1,16 @@
 # MacBookAir6,1 — local bring-up
 
+## Internal BCM4360 attach
+
+Start from SrvrOS `448791bf4` and the matched pins. Reuse the private
+Air BCM4360 kernel for a separate attach-only test. The Ubuntu capture
+on Mac-35C1E88140C3E6CF shows 03:00.0, 14e4:43a0 rev 03, 106b:0117,
+BAR0 b0600000 (32 KiB), BAR2 b0400000 (2 MiB), PM 48 and PCIe ac.
+Require matching SMBIOS entries, PCI snapshot and live resources.
+Keep packet DMA, radio preparation and Home provider modes gated.
+The attach trial must save and return to Ubuntu on its own. No
+credentials, external adapter or changes to ordinary Home.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.

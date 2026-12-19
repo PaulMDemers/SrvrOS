@@ -34,6 +34,7 @@ static bool profile_disk_write(void) {
     return true;
 }
 #define WIRE(name) (epoch>1?lease_again_##name:lease_##name)
+enum { REG=0xc1200000u, RAM=0xc1000000u };
 static struct pci_device dev={.bus=3,.vendor_id=0x14e4,.device_id=0x43a0,.revision=3,
     .class_code=2,.subclass=0x80,.bar={REG|4,0,RAM|4,0}};
 static uint32_t cfg[64];
@@ -52,7 +53,10 @@ static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
-bool display_profile_is_air72_board(void) { return !IS("profile"); }
+bool display_profile_is_air61_wifi_board(void) { return !strncmp(scenario,"air61",5); }
+bool display_profile_is_air72_board(void) {
+    return !IS("profile") && (!display_profile_is_air61_wifi_board() || IS("air61both"));
+}
 uint64_t pci_device_count(void) { return 1; }
 const struct pci_device *pci_device_at(uint64_t i) { assert(!i);return &dev; }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) { assert(p==&dev);return cfg[off/4]; }
@@ -816,13 +820,13 @@ bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned
 }
 bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa) { return false; }
 bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t flags) {
-    assert(va==aperture+4096*maps && pa==RAM+4096*maps && !(cfg[1]&MASTER));
+    assert(va==aperture+4096*maps && pa==(dev.bar[2]&~15u)+4096*maps && !(cfg[1]&MASTER));
     if(IS("partial") && maps==17)return false;
     maps++;return true;
 }
 bool vmm_unmap_page_in_space(uint64_t root,uint64_t va,uint64_t *pa) {
     assert(maps && va==aperture+(maps-1)*4096);
-    *pa=RAM+(--maps)*4096;return true;
+    *pa=(dev.bar[2]&~15u)+(--maps)*4096;return true;
 }
 uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag) {
     assert(n==ARENA && tag==PMM_FRAME_DMA);
@@ -2665,7 +2669,25 @@ int main(int argc,char **argv) {
         scan_case()?STA_PASSIVE:rx_mode?STA_RECEIVE:STA_PREPARE;
     air_bcm4360_prepare(mode);
     assert(!calls && !writes);
-    bool clean=air_bcm4360_probe();
+    bool air61_test=display_profile_is_air61_wifi_board();
+    if(air61_test && !IS("air61wrong")) {
+        cfg[4]=dev.bar[0]=0xb0600004;
+        cfg[6]=dev.bar[2]=0xb0400004;
+        if(IS("air61live"))cfg[6]^=0x400000;
+        if(IS("air61sub"))cfg[11]++;
+    }
+    bool clean=air_bcm4360_probe(!IS("air61prepare"));
+    if(air61_test) {
+        assert(!maps && !bus && !controller && !timers && retired);
+        if(IS("air61attach")) {
+            assert(clean && calls==1 && detaches==1 && frees==1 && !(cfg[1]&MASTER));
+            assert(cfg[WINDOW/4]==COMMON+4096 && !strcmp(phase,"detached"));
+            air_bcm4360_prepare(STA_PREPARE);
+            air_bcm4360_personal(true);
+            assert(!preparing && !personal.enabled && !grants && calls==1);
+        } else assert(!clean && !calls && !writes);
+        return 0;
+    }
     assert(!maps && !bus && !controller && !timers);
     if(clean)assert(frees==1 && !(cfg[1]&MASTER) && retired && cfg[WINDOW/4]==COMMON+4096);
     if(IS("changed"))cfg[11]++;
@@ -2843,7 +2865,7 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(mode);
         air_bcm4360_prepare(mode);
     }
-    assert(!air_bcm4360_probe());
+    assert(!air_bcm4360_probe(false));
     assert(!dma_owner.root && !dma_owner.physical && !dma_owner.pool);
     if(lease_case() && retired) {
         struct srv_wifi_snapshot snapshot;

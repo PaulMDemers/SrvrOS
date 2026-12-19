@@ -1579,6 +1579,11 @@ when no device has yet been successfully addressed.
 
 ### Air BCM4360 attach
 
+On MacBookAir6,1 build `make build/air61-home/initramfs.tar` as well.
+Staging selects the compact image and a separate attach-only profile on
+the exact board. Use the local workspace UUID. Radio preparation and
+network modes remain gated to the reference Air.
+
 Run `make test-air72-bcm4360 test-display-profile` for the synthetic
 controller, platform callbacks, board identity and boot option checks.
 These run without Broadcom software. The separate local target uses the

@@ -45,6 +45,7 @@ check(park, park_recipe.replace("=park", "=power"), False)
 check(trial, park_recipe, False)
 check(normal, park_recipe, False)
 attach = recipe(boot.AIR_BCM4360)
+assert recipe(boot.AIR61_BCM4360) == attach
 home = recipe(boot.AIR_HOME)
 prepare = recipe(boot.AIR_BCM4360_PREPARE)
 receive = recipe(boot.AIR_BCM4360_RECEIVE)

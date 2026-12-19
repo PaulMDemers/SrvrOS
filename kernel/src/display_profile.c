@@ -6,7 +6,7 @@
 enum { SMBIOS2_ENTRY_SIZE = 31, SMBIOS3_ENTRY_SIZE = 24, SMBIOS_TABLE_LIMIT = 65536 };
 
 static bool retina_pro, pro112_board;
-static bool air61, air61_board, air62, air62_board, air72_board;
+static bool air61, air61_board, air61_wifi_board, air62, air62_board, air72_board;
 static bool pro81, pro81_board;
 
 static bool matches(const uint8_t *data, const char *text, size_t length) {
@@ -105,6 +105,15 @@ static bool probe_model(const struct limine_smbios_response *smbios,
         probe_entry(smbios->entry_64, true, map, hhdm, model, size, board, board_size));
 }
 
+/* For PCI ownership every advertised entry must independently match. */
+static bool radio_board(const struct limine_smbios_response *smbios,
+                        const struct limine_memmap_response *map,uint64_t hhdm,
+                        const char *model,size_t size,const char *board,size_t board_size) {
+    return smbios && map && hhdm && (smbios->entry_32 || smbios->entry_64) &&
+        (!smbios->entry_32 || probe_entry(smbios->entry_32,false,map,hhdm,model,size,board,board_size)) &&
+        (!smbios->entry_64 || probe_entry(smbios->entry_64,true,map,hhdm,model,size,board,board_size));
+}
+
 void display_profile_init(const struct limine_smbios_response *smbios,
                           const struct limine_memmap_response *memmap, uint64_t hhdm) {
     static const char pro_board[] = "Mac-94245B3640C91C81";
@@ -115,11 +124,7 @@ void display_profile_init(const struct limine_smbios_response *smbios,
     /* The private radio profile can grant PCI bus mastering. Require
      * every supplied entry to identify the same exact model and board. */
     static const char air72_model[] = "MacBookAir7,2";
-    air72_board = smbios && memmap && hhdm && (smbios->entry_32 || smbios->entry_64) &&
-        (!smbios->entry_32 || probe_entry(smbios->entry_32, false, memmap, hhdm,
-            air72_model, sizeof air72_model - 1, air72_id, sizeof air72_id - 1)) &&
-        (!smbios->entry_64 || probe_entry(smbios->entry_64, true, memmap, hhdm,
-            air72_model, sizeof air72_model - 1, air72_id, sizeof air72_id - 1));
+    air72_board = radio_board(smbios,memmap,hhdm,air72_model,sizeof air72_model-1,air72_id,sizeof air72_id-1);
     static const char pro112_id[] = "Mac-3CBD00234E554E41";
     pro112_board = retina_pro && probe_model(smbios, memmap, hhdm, "MacBookPro11,2",
         sizeof("MacBookPro11,2") - 1, pro112_id, sizeof(pro112_id) - 1);
@@ -130,6 +135,8 @@ void display_profile_init(const struct limine_smbios_response *smbios,
     static const char air61_id[] = "Mac-35C1E88140C3E6CF";
     air61_board = air61 && probe_model(smbios, memmap, hhdm, "MacBookAir6,1", sizeof("MacBookAir6,1") - 1,
                                         air61_id, sizeof(air61_id) - 1);
+    air61_wifi_board = air61_board && radio_board(smbios,memmap,hhdm,"MacBookAir6,1",
+        sizeof("MacBookAir6,1")-1,air61_id,sizeof air61_id-1);
     air62_board = air62 && probe_model(smbios, memmap, hhdm, "MacBookAir6,2", sizeof("MacBookAir6,2") - 1,
                                         air_board, sizeof(air_board) - 1);
     pro81 = probe_model(smbios, memmap, hhdm, "MacBookPro8,1", sizeof("MacBookPro8,1") - 1, NULL, 0);
@@ -139,6 +146,7 @@ void display_profile_init(const struct limine_smbios_response *smbios,
 
 bool display_profile_is_air72_board(void) { return air72_board; }
 bool display_profile_is_pro112_board(void) { return pro112_board; }
+bool display_profile_is_air61_wifi_board(void) { return air61_wifi_board; }
 bool display_profile_is_air61_board(void) { return air61_board; }
 bool display_profile_is_air62(void) { return air62; }
 bool display_profile_is_air62_board(void) { return air62_board; }

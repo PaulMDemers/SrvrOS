@@ -688,6 +688,26 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             run.assert_not_called()
 
+    def test_air61_bcm4360_attach(self):
+        self.air61_host.return_value = True
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "air72-bcm4360/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        (self.root / "build/air61-home").mkdir()
+        with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
+            pass
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            for mode in set(boot.AIR_BCM4360_MODES) - {"attach"}:
+                with self.assertRaisesRegex(ValueError, "attach-only"):
+                    boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
+            trial = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="attach")
+        self.assertEqual(boot.verify(trial)["config_version"], boot.AIR61_BCM4360+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=attach", (trial / "limine.conf").read_text())
+        self.assertEqual((trial / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
+
     def test_air_bcm4360(self):
         opts = dict(desktop_volume="37d8c5d0", air_bcm4360=True)
         for other in (dict(air_edimax_package=self.root), dict(air_edimax_auto=True),
