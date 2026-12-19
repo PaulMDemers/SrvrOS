@@ -5830,3 +5830,13 @@ All 32 waits passed with zero package C3 ticks. Exit verified,
 356 prior files intact, both archive replays matched, USB clean.
 Service verified current and recovery images and Ubuntu default.
 Used one-time request cleared.
+
+### Air7,1 isolated link reset objective
+
+From 6e89b880c on device/macbookair7-1/hda-verification, reviewed
+main 448791bf4. Add a terminal CRST profile after v14 verification.
+Inhibit bus mastering through reboot. Separate the captured SDIN0
+status from post-reset presence, re-identify CS4208, inventory changes
+and restore only verified safe codec settings. No firmware DMA replay,
+stream start, output enable, D3 or Home changes. Include installer,
+fault models and return checks.
