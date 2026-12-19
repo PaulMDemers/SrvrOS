@@ -2111,6 +2111,16 @@ Next trace report completion, dispatch, raw and transformed deltas,
 event coalescing, consumption and latch on the same timeline. Compare
 steady one-finger motion and reversals with a USB mouse if available.
 
+### December 18 cursor latency investigation
+
+Rebased the tear-free branch onto 981944a06 with its matched submodules.
+The previous interactive run had consistent perceived delay and occasional
+jumps despite one-refresh latches. Trace the built-in trackpad from xHCI
+event visibility through motion conversion, mouse dequeue and verified
+presentation in the private Pro11,2 interactive kernel. Keep normal input
+policy, the display transaction, RAM home and recovery constraints unchanged.
+No sibling board acceptance is implied.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
