@@ -7240,3 +7240,24 @@ ownership limit. No change to the installer profile or ordinary Home.
 Leave AC and USB attached. Watch the bar through A and B until C
 clears it. If held for a minute, photograph the entire H line
 including P, A, T, B and W and restart into Ubuntu.
+
+### Powered HDMI reset return — 3949f4c160943fc9
+
+Source `9e613da42`, session `session-00066304f2742cde-00`.
+One matching session, verified exit snapshot, both archive replays
+matched the live result. A and B took 11450 and 11333 us, down from
+14692 and 14583 us. H04T reached 38992 us. Reset was admitted at
+40052 us with 30900 us projected recovery. The link stayed low
+1217 us and settled for 2117 us. Recovery completed at 68979 us
+with 31021 us left. Handback finished at 72134 us.
+
+All four snapshots matched, with 115 GETs, 226 pairs, 104 joined
+boundaries and 116 immediate acknowledgements. The disabled tag
+returned to zero. One SDIN0 acknowledgement cleared the inherited
+event. The fresh presence indication survived reset and restoration.
+PCI command returned to 6 and all six mappings retired. Both reset
+edges and all 13 checkpoints completed with the well held on.
+Firmware well ownership was restored. Physical shutdown remains
+untested. All 318 prior files matched, offline USB checks passed,
+the used selection was cleared and Ubuntu default and recovery
+were verified. No boot armed.
