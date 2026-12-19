@@ -92,7 +92,8 @@ static struct {
     bool active, frozen, connected, reset_pending, never_complete, disabled;
     bool change_during_first_reset,fs_during_first_reset;
     uint32_t now, connect_at, disconnect_at, reset_at, finished_at, state;
-    unsigned resets;
+    unsigned resets,reset_acks;
+    uint32_t reset_ack_value,after_ack;
 } port_model;
 
 static void model_update(void) {
@@ -368,6 +369,11 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         assert(!(value & XHCI_PORTSC_PED)); /* Would disable the port. */
         port_model.state = (port_model.state & ~XHCI_PORTSC_RWS) | (value & XHCI_PORTSC_RWS);
         port_model.state &= ~(value & XHCI_PORTSC_CHANGE_MASK);
+        if(value&XHCI_PORTSC_RESET_CHANGES) {
+            port_model.reset_acks++;
+            port_model.reset_ack_value=value;
+            port_model.state|=port_model.after_ack;
+        }
         if (value & XHCI_PORTSC_PR) {
             assert(!(port_model.state & XHCI_PORTSC_PRC)); /* Stale PRC cleared. */
             assert(!port_model.reset_pending);
@@ -9916,6 +9922,10 @@ static void sleep_lost_port(void) {
     sleep_check();
     op_write32(port_offset(0),XHCI_PORTSC_CSC);
 }
+static void sleep_new_reset(void) {
+    sleep_check();
+    op_write32(port_offset(0),op_read32(port_offset(0))|XHCI_PORTSC_PRC);
+}
 static void sleep_reject_restore(void) { sleep_check();reject_bus_master=true; }
 static void sleep_lost_context(void) { sleep_check();op_write32(XHCI_OP_DCBAAP,0); }
 static void sleep_missing_completion(void) { sleep_check();sleep_drop_completion=true; }
@@ -9944,7 +9954,44 @@ static struct block_device *sleep_fixture(void) {
     return &parent;
 }
 
+static void test_workspace_port(void) {
+    /* Air7,2 port 13 was connected and enabled at U0 with both warm
+     * reset completion flags latched. Replay that exact register. */
+    const uint32_t air=0x281203,clean=0x1203;
+    assert((air&~XHCI_PORTSC_RESET_CHANGES)==clean && !sleep_port_valid(air));
+    for(unsigned mode=0;mode<10;mode++) {
+        setup_port_model(0);
+        workspace_only=mode!=1;
+        port_model.connected=true;
+        port_model.state=mode==2?clean:air;
+        if(mode==3)port_model.state|=XHCI_PORTSC_PLC|(1u<<26);
+        if(mode==4)port_model.state&=~XHCI_PORTSC_WRC;
+        reset_connected_ports();
+        assert(!port_model.resets && !port_model.reset_acks && xhci.ports_enabled==1);
+        if(mode==5)port_model.after_ack=XHCI_PORTSC_PRC;
+        if(mode==6)port_model.after_ack=XHCI_PORTSC_CSC;
+        if(mode==7)port_model.state|=XHCI_PORTSC_PR;
+        if(mode==8)port_model.state|=XHCI_PORTSC_CSC;
+        if(mode==9)port_model.state&=~XHCI_PORTSC_WRC;
+        assert(workspace_port_prepare(0)==(mode<5));
+        bool ack=mode==0 || (mode>=3 && mode<=6);
+        assert(port_model.reset_acks==(unsigned)ack && !port_model.resets);
+        if(ack) {
+            uint32_t v=port_model.reset_ack_value;
+            assert((v&XHCI_PORTSC_CHANGE_MASK)==(mode==4?XHCI_PORTSC_PRC:XHCI_PORTSC_RESET_CHANGES));
+            assert(!(v&(XHCI_PORTSC_PED|XHCI_PORTSC_PR|XHCI_PORTSC_LWS|(1u<<31))));
+        }
+        if(mode<5) {
+            uint32_t expected=mode==1?air:mode==3?clean|XHCI_PORTSC_PLC|(1u<<26):clean;
+            assert(port_model.state==expected && xhci.ports[0].portsc==expected);
+        } else assert(!(xhci.ports[0].portsc&XHCI_PORTSC_PED));
+    }
+    workspace_only=false;
+    puts("xhci-workspace: PASS Air 0x281203, exact acknowledgements, failed readback and changes during discovery");
+}
+
 static void test_sleep_rehearsal(void) {
+    test_workspace_port();
     struct block_device *parent=sleep_fixture(),other={0};
     struct xhci_device *d=&xhci.devices[0];
     assert(!xhci_sleep_rehearse(&other,sleep_check) && !xhci.operational);
@@ -9964,6 +10011,10 @@ static void test_sleep_rehearsal(void) {
     workspace_only=true;
     assert(xhci_sleep_rehearse(parent,sleep_check) && sleep_callbacks==1 && xhci.operational);
     assert(pci_command==0x406 && xhci.command_events==5 && halt_writes==2 && !freed && sleep_reads==2);
+    sleep_fixture();
+    op_write32(port_offset(0),0x281203);
+    assert(!xhci_sleep_rehearse(parent,sleep_check) && !sleep_reads && !sleep_stops);
+    assert(op_read32(port_offset(0))==0x281203 && device_removed(d) && d->storage.failed);
     sleep_fixture();d->speed=3;
     assert(!xhci_sleep_rehearse(parent,sleep_check) && !sleep_stops && !sleep_reads);
     for(unsigned fault=STOP_SLOT;fault<=READ_CHANGED;fault++) {
@@ -9978,7 +10029,7 @@ static void test_sleep_rehearsal(void) {
     assert(!xhci_sleep_rehearse(parent,sleep_check) && pci_command==0x406 && !sleep_callbacks);
     sleep_fixture();reject_bus_master=true;
     assert(!xhci_sleep_rehearse(parent,sleep_check) && !sleep_callbacks && !xhci.operational);
-    void (*faults[])(void)={sleep_lost_port,sleep_lost_context,sleep_reject_restore};
+    void (*faults[])(void)={sleep_lost_port,sleep_lost_context,sleep_reject_restore,sleep_new_reset};
     for(unsigned i=0;i<sizeof(faults)/sizeof(*faults);i++) {
         sleep_fixture();
         assert(!xhci_sleep_rehearse(parent,faults[i]) && pci_command==0x402 && sleep_callbacks==1);
