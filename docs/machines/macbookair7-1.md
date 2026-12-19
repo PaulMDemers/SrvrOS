@@ -6262,3 +6262,28 @@ Ubuntu default and one-time request cleared.
 Two bounded trials have now taken the immediate path. Native delayed
 clearance remains unverified. Keep D3hot blocked and preserve the
 single acknowledgement and ownership gates.
+
+### Air7,1 delayed acknowledgement confirmed on hardware
+
+Release a20a448a15291ac8 at fef0344ac, session
+session-000662f65f23b156-00. Same diagnostic binaries as
+449cc3a37067455c. Both logs recorded STATESTS=1 immediately after
+the single acknowledgement, then zero in six read-only windows
+at 160–161, 310–311, 561–562, 1060–1062, 2060–2061 and
+4060–4061 us. The exact clearance instant is unknown. Both logs
+reported samples=6 settled=1, high=0 held=0 and fresh SDIN0 on
+release. Keep the ownership gates and the full six-sample check.
+
+CRST low 1161 us, settle 2059 us. Stage 8 completed with DMA
+inhibited, 499 commands and no recovery SETs. Power and routes
+matched. Third consecutive all-D0 confirmation at 15029 us,
+1 us later than the preceding immediate-clearance run. This
+validates the delayed path for link reset in D0 only. Controller
+D3hot remains untested and requires separate qualification.
+
+All 32 waits passed with zero package C3 ticks. Exit verified,
+both archive replays passed. Before launch, 16 old sessions were
+archived to keep the active baseline within the 128-session guard.
+All 37 archived files match their local copies after return.
+All 329 prior workspace files unchanged, USB clean, Ubuntu default
+and recovery verified, one-time request cleared.
