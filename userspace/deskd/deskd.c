@@ -4740,7 +4740,7 @@ int main(int argc,char **argv) {
                 struct desktop_window *w=desktop_window_at(&s.scene,0);
                 if(w && w->pixels && w->application==DESK_APP_TEXT) {
                     home_ready=true;
-                    desk_log("pro112-desktop-ready: text=%llu x=%d y=%d\n",
+                    desk_log("\npro112-desktop-ready: text=%llu x=%d y=%d\n",
                         (unsigned long long)session_client(&s,0)->pid,w->frame.x,w->frame.y);
                 }
             }
