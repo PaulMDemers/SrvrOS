@@ -65,6 +65,8 @@ struct fs_driver {
 /* Bind the VFS hooks inside the storage window before publishing a slot.
  * Rebind after a VFS reset. All drivers share these dispatchers. */
 void fs_bind_vfs(void);
+/* Under storage exclusion, before reserving a driver slot. */
+bool fs_mountpoint_free(const char *path);
 
 /* Enumerate published slots under storage ownership. No device I/O. */
 const struct fs_driver *fs_mount_at(unsigned index,struct fs_volume *volume);

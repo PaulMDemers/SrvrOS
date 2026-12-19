@@ -92,6 +92,12 @@ struct block_gpt_map {
     uint32_t count;
     struct block_gpt_partition partitions[BLOCK_GPT_MAX_PARTITIONS];
 };
+struct block_gpt_expected { uint8_t type[16]; uint64_t first, last; };
+/* Conventional 128-entry GPT. Validate mirrored metadata in captured
+ * sectors without registering a disk or publishing partition views. */
+bool block_gpt_verify_pair512(const uint8_t primary[34 * 512],
+    const uint8_t backup[33 * 512], uint64_t sectors,
+    const struct block_gpt_expected *expected, unsigned count);
 bool block_gpt_scan(struct block_device *device, struct block_gpt_map *map);
 bool block_read(struct block_device *device, uint64_t offset, void *buffer, uint64_t length);
 bool block_write(struct block_device *device, uint64_t offset, const void *buffer, uint64_t length);

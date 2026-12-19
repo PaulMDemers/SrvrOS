@@ -578,6 +578,10 @@ EDP_CONFIGS = ("ram-usb-v1-intel-edp-baseline-", "ram-usb-v1-intel-edp-cycle-", 
 PEER_EDP_MODES = ("peer-dma", "peer-preflight", "peer-identity", "peer-scanout", "peer-gfx-drain", "peer-rc6", "peer-display-bars", "peer-bars-drain", "peer-io-decode", "peer-fresh-range", "peer-frame", "peer-color", "peer-order", "peer-mask", "peer-signals", "peer-trace", "peer-watch", "peer-owner", "peer-bar", "peer-plan", "peer-shadow", "peer-route", "peer-retire", "peer-isolate", "peer-split", "peer-mailbox", "peer-proxy", "peer-surface", "peer-fenced-drain", "peer-upper-drain")
 RELEASE_RE = re.compile(r"[0-9a-f]{16}")
 AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})")
+# Numbered v14 runs change the release and receipt name only. Keep
+# group 1 as the volume for the boot recipe and the VM refusal check.
+AIR62_SSD_RE = re.compile(
+    r"ram-usb-(?:v(?:[1-9]|1[0-8])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -594,6 +598,15 @@ PRO121_WAKE_LOADER = "333f7a69379b1f47e019be215885cdc078b9edd6e9255cbe2f706d6c5e
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def air62_ssd_version(revision, volume, run=None):
+    if not isinstance(volume, str) or not re.fullmatch(r"[0-9a-f]{8}", volume):
+        raise ValueError("Invalid Air6,2 SSD probe volume")
+    if run is not None and (revision not in (14, 16) or type(run) is not int or not 2 <= run <= 99):
+        raise ValueError("Air6,2 SSD repeat runs require the automatic regular desktop and run 2 through 99")
+    suffix = "" if run is None else f"-run-{run}"
+    return f"ram-usb-v{revision}-air62-ssd{suffix}-{volume}"
 
 
 def release_id(hashes, version=CONFIG_VERSION, *, source=None):
@@ -1187,6 +1200,41 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     if air61_work:
         cmdline = (f"srvros.storage=ram srvros.capture=air61-ssd-work "
                    f"srvros.workspace-volume={air61_work[1]} srvros.ssd-fixture={air61_work[2]}")
+    elif air62_ssd := AIR62_SSD_RE.fullmatch(version):
+        revision = int(version.split("-")[2][1:])
+        mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18)
+                else "srvros.capture=air62-ssd-read-only")
+        cmdline = (f"srvros.storage=ram {mode} "
+                   f"srvros.workspace-volume={air62_ssd[1]} srvros.ssd-release={release}")
+        if revision in (17, 18):
+            # The regular Air6,2 session has no capture or trial selector.
+            cmdline = cmdline.replace("srvros.ssd-release=", "srvros.desktop-release=")
+            if revision == 18:
+                cmdline += " srvros.ssd-health=read"
+        elif revision in (13, 14, 15, 16):
+            cmdline += " srvros.ssd-browse=files" if revision in (14, 16) else " srvros.ssd-browse=desktop"
+        elif revision in (11, 12):
+            cmdline += " srvros.ssd-browse=explore" if revision == 12 else " srvros.ssd-browse=general"
+        elif revision == 10:
+            cmdline += " srvros.ssd-browse=auto"
+        elif revision == 9:
+            cmdline += " srvros.ssd-browse=1"
+        elif revision == 8:
+            # Preserve verification of the retired writable RAM profile.
+            cmdline += " srvros.ssd-browse=1 srvros.ram-writable=on"
+        else:
+            if revision >= 2:
+                cmdline += " srvros.ssd-partition-read=1"
+            if revision == 3:
+                cmdline += " srvros.ssd-efi-fat32=1"
+            if revision >= 4:
+                cmdline += " srvros.ssd-ext4-super=1"
+            if revision >= 5:
+                cmdline += " srvros.ssd-ext4-walk=1"
+            if revision >= 6:
+                cmdline += " srvros.ssd-ext4-files=1"
+            if revision >= 7:
+                cmdline += " srvros.ssd-ext4-ranges=1"
     elif air61_ssd:
         cmdline = (f"srvros.storage=ram srvros.capture=air61-ssd-read-only "
                    f"srvros.workspace-volume={air61_ssd[1]} srvros.ssd-release={release}")
@@ -1893,6 +1941,17 @@ def add_bcm4331_assets(image, profile, station, key):
         image.addfile(item, io.BytesIO(data))
 
 
+def verify_air62_browse_archive(path):
+    with tarfile.open(path, "r:") as archive:
+        if archive.getnames() != ["./init", "./srvros.exfat"]:
+            raise ValueError("Missing Air6,2 SSD desktop archive")
+        init, volume = archive.getmembers()
+        if (not init.isfile() or not volume.isfile() or volume.size != 40 * 1024 * 1024 or
+                archive.extractfile(init).read(4) != b"\x7fELF" or
+                archive.extractfile(volume).read(11)[3:] != b"EXFAT   "):
+            raise ValueError("Invalid Air6,2 SSD desktop image")
+
+
 def verify(directory, expected_release=None):
     manifest = verify_files(directory, expected_release)
     hashes = manifest["sha256"]
@@ -1916,7 +1975,7 @@ def verify(directory, expected_release=None):
     display_desktop = bool(display and display[2] == "-desktop")
     ehci_desktop = display_desktop or lid_desktop or sdxc_desktop or (isinstance(version, str) and EHCI_DESKTOP_RE.fullmatch(version))
     if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
-            (AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
+            (AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
              AUTOTEST_RE.fullmatch(version) or WORKSPACE_RE.fullmatch(version) or TRACKPAD_RE.fullmatch(version) or DESKTOP_RE.fullmatch(version) or AIR61_HOME_RE.fullmatch(version) or version.startswith(AIR_HOME_PREFIXES) or LAPTOP_PROBE_RE.fullmatch(version))):
         raise ValueError("Unknown boot configuration version")
     source = None
@@ -2026,10 +2085,12 @@ def verify(directory, expected_release=None):
                 accepted += (EHCI_LID_REGULAR_V1_CHECKLIST, EHCI_LID_REGULAR_V2_CHECKLIST)
             if checklist is not None and image.extractfile(files[-1]).read() not in accepted:
                 raise ValueError("Missing EHCI desktop checklist")
-    if AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
+    if AIR62_SSD_RE.fullmatch(version) and int(version.split("-")[2][1:]) >= 8:
+        verify_air62_browse_archive(directory / "initramfs.tar")
+    elif AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"
         if archive.stat().st_size != len(EMPTY_INITRAMFS) or archive.read_bytes() != EMPTY_INITRAMFS:
-            raise ValueError("Air6,1 SSD probe requires an empty boot archive")
+            raise ValueError("Air6 SSD probe requires an empty boot archive")
 
     if version.startswith(("ram-usb-wifi-fw-v1-","ram-usb-wifi-fw-v2-","ram-usb-wifi-fw-v3-","ram-usb-wifi-fw-v4-","ram-usb-wifi-fw-v5-","ram-usb-wifi-fw-v6-","ram-usb-wifi-fw-v7-","ram-usb-wifi-fw-v8-","ram-usb-wifi-fw-v9-","ram-usb-wifi-fw-v10-","ram-usb-wifi-fw-v11-","ram-usb-wifi-fw-v12-","ram-usb-wifi-fw-v13-","ram-usb-wifi-fw-v14-","ram-usb-wifi-fw-v15-","ram-usb-wifi-fw-v16-","ram-usb-wifi-fw-v17-","ram-usb-wifi-fw-v18-","ram-usb-wifi-fw-v19-","ram-usb-wifi-fw-v20-","ram-usb-wifi-fw-v21-","ram-usb-wifi-fw-v22-","ram-usb-wifi-fw-v23-","ram-usb-wifi-fw-v24-","ram-usb-wifi-fw-v25-","ram-usb-wifi-fw-v26-","ram-usb-wifi-fw-v27-","ram-usb-wifi-fw-v28-","ram-usb-wifi-fw-v29-","ram-usb-wifi-fw-v30-","ram-usb-wifi-fw-v31-","ram-usb-wifi-fw-v32-","ram-usb-wifi-fw-v33-","ram-usb-wifi-fw-v34-","ram-usb-wifi-fw-v35-","ram-usb-wifi-fw-v36-","ram-usb-wifi-fw-v37-","ram-usb-wifi-fw-v38-","ram-usb-wifi-fw-v39-","ram-usb-wifi-fw-v40-","ram-usb-wifi-fw-v41-","ram-usb-wifi-fw-v42-","ram-usb-wifi-fw-v43-","ram-usb-wifi-fw-v44-","ram-usb-wifi-fw-v45-","ram-usb-wifi-fw-v46-","ram-usb-wifi-fw-v47-","ram-usb-wifi-fw-v48-","ram-usb-wifi-fw-v49-","ram-usb-wifi-fw-v50-","ram-usb-wifi-fw-v51-","ram-usb-wifi-fw-v52-","ram-usb-wifi-fw-v53-","ram-usb-wifi-fw-v54-","ram-usb-wifi-fw-v55-","ram-usb-wifi-fw-v56-","ram-usb-wifi-fw-v57-","ram-usb-wifi-fw-v58-","ram-usb-wifi-fw-v59-","ram-usb-wifi-fw-v60-","ram-usb-wifi-fw-v61-","ram-usb-wifi-fw-v62-","ram-usb-wifi-fw-v63-","ram-usb-wifi-fw-v64-","ram-usb-wifi-fw-v65-","ram-usb-wifi-fw-v66-","ram-usb-wifi-fw-v67-","ram-usb-wifi-fw-v68-","ram-usb-wifi-fw-v69-","ram-usb-wifi-fw-v70-","ram-usb-wifi-fw-v71-","ram-usb-wifi-fw-v72-","ram-usb-wifi-fw-v73-","ram-usb-wifi-fw-v74-","ram-usb-wifi-fw-v75-","ram-usb-wifi-fw-v76-","ram-usb-wifi-fw-v77-","ram-usb-wifi-fw-v78-","ram-usb-wifi-fw-v79-","ram-usb-wifi-fw-v80-","ram-usb-wifi-fw-v81-","ram-usb-wifi-fw-v82-","ram-usb-wifi-fw-v83-","ram-usb-wifi-fw-v84-","ram-usb-wifi-fw-v85-","ram-usb-wifi-fw-v86-","ram-usb-wifi-fw-v87-","ram-usb-wifi-fw-v88-","ram-usb-wifi-fw-v89-","ram-usb-wifi-fw-v90-","ram-usb-wifi-fw-v91-","ram-usb-wifi-fw-v92-","ram-usb-wifi-fw-v93-","ram-usb-wifi-fw-v94-","ram-usb-wifi-fw-v95-","ram-usb-wifi-fw-v96-","ram-usb-wifi-fw-v97-","ram-usb-wifi-fw-v98-","ram-usb-wifi-fw-v99-","ram-usb-wifi-fw-v100-","ram-usb-wifi-fw-v101-","ram-usb-wifi-fw-v102-")) or version.startswith(("ram-usb-wifi-fw-v116-","ram-usb-wifi-fw-v117-","ram-usb-wifi-fw-v118-","ram-usb-wifi-fw-v119-","ram-usb-wifi-fw-v120-")):
         from wifi_firmware_package import verify_initramfs
@@ -2081,10 +2142,19 @@ def verify(directory, expected_release=None):
     return manifest
 
 
-def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=None, repeat=1, trackpad_run=None, pointer=False, gestures=False, desktop_io=False, desktop_volume=None, air61_idle_trial=False, laptop_probe_volume=None, idle_capture=False, aml_capture=False, desktop_idle_capture=False, power_telemetry=False, battery_capture=False, battery_transitions=False, battery_service=False, hold_on_failure=False, battery_usb_read=False, battery_usb_write=False, battery_filesystem=False, keyboard_capture=False, cpu_load_capture=False, desktop_scale=1, desktop_brightness=False, desktop_audio=False, desktop_sensors=False, desktop_network=False, battery_desktop=False, battery_text=False, battery_load=False, battery_app_files=False, battery_controls=False, battery_query=False, battery_smbus=False, battery_smbus_files=False, battery_home=False, battery_home_session=False, wifi_capture=False, wifi_calibration=False, wifi_firmware_package=None, wifi_mac_startup=False, wifi_mcu_probe=False, wifi_radio_reset=False, wifi_write_probe=False, wifi_pair_probe=False, wifi_timing_probe=False, wifi_mac_basics=False, wifi_mac_format=False, wifi_bbp_ready=False, wifi_bbp_core=False, wifi_bbp_front=False, wifi_bbp_agc=False, wifi_bbp_batch=False, wifi_compact=False, wifi_agc_more=False, wifi_agc_next=False, wifi_agc_tail=False, wifi_rxc_start=False, wifi_rxc_tail=False, wifi_txbe_start=False, wifi_txbe_next=False, wifi_txbe_observe=False, wifi_txbe_first=False, wifi_txbe_second=False, wifi_txbe_access=False, wifi_txbe_direct=False, wifi_clock=False, wifi_clock_direct=False, wifi_clock_pair=False, wifi_bbp_table=False, wifi_mac_snapshot=False, wifi_mac_raw=False, wifi_mac_route=False, wifi_mac_policy=False, wifi_mac_policy_observe=False, wifi_mac_policy_validate=False, wifi_mac_protect=False, wifi_mac_contention=False, wifi_mac_txsw=False, wifi_mac_beacon=False, wifi_mac_vht=False, wifi_mac_buffer=False, wifi_mac_fce_observe=False, wifi_mac_fce_validate=False, wifi_mac_ampdu=False, wifi_bbp_after_mac=False, wifi_bbp_switch=False, wifi_dcoc=False, wifi_skey=False, wifi_wcid=False, wifi_mac_tail=False, wifi_mac_fixed=False, wifi_efuse_map=False, wifi_mac_address=False, wifi_mac_address_validate=False, wifi_mac_board=False, wifi_ant_snapshot=False, wifi_ant_init=False, wifi_rf_probe=False, wifi_rf_central=False, wifi_rf_six=False, wifi_rf_csr=False, wifi_rf_write=False, wifi_rf_state=False, wifi_rf_table=False, wifi_rf_bank5=False, wifi_rf_bank6=False, wifi_rf_vga=False, wifi_rf_g20=False, wifi_rf_trim=False, wifi_rf_cal=False, wifi_rf_wait=False, wifi_path=False, wifi_channel_state=False, wifi_channel_observe=False, wifi_vco_ready=False, wifi_usb_cycle=False, wifi_bw_observe=False, wifi_bbp20=False, wifi_channel_probe=False, wifi_band2g=False, wifi_synth1=False, wifi_post=False, wifi_gain=False, wifi_channel_bbp=False, wifi_post_vco=False, wifi_agc_state=False, wifi_rx_lifecycle=False, wifi_mac_cycle=False, wifi_cal_probe=False, wifi_poweron=False, wifi_passive=False, wifi_window=False, wifi_window_long=False, wifi_discovery=False, wifi_channel_preview=False, wifi_channel_tune=False, wifi_channel_receive=False, wifi_scan=False, wifi_scan_retry=False, wifi_scan_batch=False, wifi_desktop_trial=False, wifi_log_isolation=False, wifi_desktop_input=False, wifi_desktop_empty=False, wifi_channel_diagnosis=False, battery_home_desktop=False, battery_home_transitions=False, battery_home_work=False, tap_typing=False, desktop_basic=False, desktop_battery=False, desktop_services=False, desktop_device_checks=False, battery_preflight=False, battery_air61=False, storage_wait_capture=False, desktop_reopen_test=False, posix_capture=False, desktop_capacity_test=False, desktop_lifecycle_trial=False, desktop_audio_io_test=False, desktop_audio_io_attended=False, desktop_navigation_trial=False, desktop_power_test=False, mwait_wakeup_test=False, mwait_deep_test=False, ap_ownership_test=False, air72_peer_idle=False, ap_timer_test=False, ap_coordinated_c3=False, ap_package_audit=False, ap_platform_audit=False, wifi_5ghz_prereq=False, wifi_5ghz_band=False, wifi_5ghz_channel=False, wifi_a20_inventory=False, wifi_a20_cycle=False, wifi_frontend=False, wifi_pa5_cycle=False, wifi_bbp5_cycle=False, wifi_held_channel=False, wifi_trim5_channel=False, haswell_backing_capture=False, wifi_dac5=False, wifi_vco5=False, haswell_tilectl=False, wifi_channel_vco5=False, wifi_cal5=False, wifi_discovery5=False, haswell_home=False, haswell_sustained=False, haswell_drag=False, haswell_desktop=False, haswell_motion=False, haswell_flip_once=False, haswell_stationary=False, haswell_rehearse=False, haswell_park_once=False, haswell_wake_once=False, haswell_opregion=False, haswell_gt=False, haswell_flush=False, haswell_copy=False, haswell_ram=False, haswell_physical=False, haswell_route=False, haswell_table=False, haswell_slots=False, haswell_linux_fences=False, haswell_firmware_capture=False, wifi_power5=False, haswell_cache_context=False, wifi_handoff5=False, haswell_alias_context=False, haswell_alias_preinit=False, wifi_peer5=False, wifi_tx5_owner=False, wifi_join5=False, wifi_eapol5=False, haswell_ecam_boot=False, haswell_window=False, wifi_wpa5=False, wifi_wpa5_pmk=None, wifi_data5=False, wifi_provider5=False, wifi_reuse5=False, wifi_nop5=False, haswell_read_qualification=False, haswell_register_sample=False, audio_listen=False, desktop_capture_write_timing=False, wifi_stream5=False, wifi_stream5_dhcp=False, wifi_stack5=False, wifi_cal5_cleanup=False, wifi_http5=False, wifi_reconnect5=False, startup_journal=None, wifi_reconnect5_journal=False, wifi_reconnect5_http=False, wifi_early5=False, wifi_early5_timing=None, wifi_cal5_prime=False, storage_only_capture=False, storage_command_trace=False, wifi_survey5=False, wifi_first_auth5=False, storage_metadata_trace=False, wifi_desktop_owner=False, wifi_desktop_reconnect=False, wifi_desktop_auto_http=False, wifi_desktop_reattach=False, wifi_desktop_replug=False, wifi_desktop_active_remove=False, desktop_retina=False, desktop_retina_screenshot=False, desktop_sound_trial=False, rtl8188cu_identity=False, rtl8188cu_firmware=None, rtl8188cu_passive=None, rtl8188cu_wpa2=None, rtl8188cu_ip=False, rtl8188cu_desktop=False, rtl8822bu_identity=False, rtl8822bu_firmware=None, rtl8822bu_board=False, rtl8822bu_phy=None, rtl8822bu_passive=False, rtl8822bu_wpa2=None, rtl8822bu_desktop=False, rtl8822bu_auto=False, rtl8822bu_replug=False, rtl8822bu_replug_check=False, air61_ssd_probe_volume=None, air61_ssd_port_state=False, air61_ssd_reset=False, air61_ssd_partition_read=False, air61_ssd_discovery=False, air61_work_proof=None, *, ehci_bcm4331_volume=None, ehci_bcm4331_firmware=False, ehci_bcm4331_profile=None, ehci_bcm4331_station=False, ehci_bcm4331_station_key=None, ehci_bcm4331_reconnect=False, ehci_ethernet_volume=None, ehci_ethernet_dhcp=False, ehci_sdxc_volume=None, ehci_sdxc_run=None, ehci_sdxc_read=False, ehci_sdxc_mount=False, ehci_sdxc_write=False, ehci_sdxc_desktop=False, ehci_sdxc_auto=False, ehci_lid_volume=None, ehci_lid_run=None, ehci_lid_s3=False, ehci_lid_sleep=False, ehci_lid_desktop=False, ehci_lid_regular=False, ehci_lid_wired=False, ehci_lid_wifi=False, pro81_wifi_desktop=False, ehci_split_trial=False, ehci_keyboard_trial=False, ehci_keyboard_monitor=False, ehci_trackpad_trial=False, ehci_trackpad_log_volume=None, ehci_desktop_volume=None, ehci_desktop_run=None, ehci_desktop_cursor=False, ehci_desktop_file=False, ehci_desktop_brightness=False, ehci_desktop_audio=False, ehci_desktop_telemetry=False, ehci_desktop_battery=False, ehci_desktop_ethernet=False, ehci_desktop_wired=None, ehci_desktop_wifi=False, ehci_desktop_wifi_loss=False, ehci_desktop_wifi_gap=False, ehci_desktop_wifi_range=False, ehci_desktop_wifi_startup=False, intel_display_capture=False, intel_edp_baseline=False, intel_edp_cycle=False, intel_edp_flr_preflight=False, intel_edp_dark_well=False, intel_edp_pci_hold=False, intel_edp_dark_pwm=False, intel_edp_dark_pps=False, intel_edp_span_handoff=False, intel_backing_capture=False, intel_lifetime_capture=False, intel_lifetime_fixture=False, intel_dma_capture=False, intel_cache_capture=False, intel_window_capture=False, intel_handoff_capture=False, intel_gt_preflight_capture=False, intel_gt_firmware_capture=False, intel_requester=False, intel_engine_prepare=False, intel_takeover_preflight=False, intel_bcs_shutdown_trial=False, intel_shutdown_trial=False, intel_bcs_reset_trial=False, intel_reset_ready_trial=False, intel_completion_audit=False, intel_reader_audit=False, intel_hda_lease_trial=False, intel_hda_owner_trial=False, intel_hda_capture=False, intel_blitter_trial=False, intel_engine_capture=False, intel_wake_trial=False, intel_held_requester=False, intel_held_reset=False, intel_memory_capture=False, intel_memory_fixture=False, intel_held_interval=False, intel_rehold=False, intel_joint=False, intel_gpu_hold=False, intel_hda_shutdown=False, intel_joint_admit=False, intel_ring_transition=False, intel_gt_bootstrap=False, intel_ring_entry=False, intel_ring_reset=False, intel_entry_requester=False, intel_nonzero_reset=False, intel_nonzero_source=False, intel_startup_source=False, intel_startup_buffers=False, intel_startup_transfer=False, intel_source_requester=False, intel_source_engines=False, intel_source_audit=False, intel_vtd_drain=False, intel_ggtt_invalidate=False, intel_command_memory=False, intel_command_ownership=False, intel_gt_seconds=False, intel_gt_memory=False, intel_gt_range=False, intel_gt_primary=False, intel_gt_aux=False, intel_gt_flush=False, intel_gt_practical=False, intel_gt_arena=False, intel_bcs_context=False, intel_stolen_capture=False, air_edimax_package=None, air_bcm4360=False, air_edimax_auto=False, air_edimax_replug=False, air_edimax_surprise=False,
+def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=None, repeat=1, trackpad_run=None, pointer=False, gestures=False, desktop_io=False, desktop_volume=None, air61_idle_trial=False, laptop_probe_volume=None, idle_capture=False, aml_capture=False, desktop_idle_capture=False, power_telemetry=False, battery_capture=False, battery_transitions=False, battery_service=False, hold_on_failure=False, battery_usb_read=False, battery_usb_write=False, battery_filesystem=False, keyboard_capture=False, cpu_load_capture=False, desktop_scale=1, desktop_brightness=False, desktop_audio=False, desktop_sensors=False, desktop_network=False, battery_desktop=False, battery_text=False, battery_load=False, battery_app_files=False, battery_controls=False, battery_query=False, battery_smbus=False, battery_smbus_files=False, battery_home=False, battery_home_session=False, wifi_capture=False, wifi_calibration=False, wifi_firmware_package=None, wifi_mac_startup=False, wifi_mcu_probe=False, wifi_radio_reset=False, wifi_write_probe=False, wifi_pair_probe=False, wifi_timing_probe=False, wifi_mac_basics=False, wifi_mac_format=False, wifi_bbp_ready=False, wifi_bbp_core=False, wifi_bbp_front=False, wifi_bbp_agc=False, wifi_bbp_batch=False, wifi_compact=False, wifi_agc_more=False, wifi_agc_next=False, wifi_agc_tail=False, wifi_rxc_start=False, wifi_rxc_tail=False, wifi_txbe_start=False, wifi_txbe_next=False, wifi_txbe_observe=False, wifi_txbe_first=False, wifi_txbe_second=False, wifi_txbe_access=False, wifi_txbe_direct=False, wifi_clock=False, wifi_clock_direct=False, wifi_clock_pair=False, wifi_bbp_table=False, wifi_mac_snapshot=False, wifi_mac_raw=False, wifi_mac_route=False, wifi_mac_policy=False, wifi_mac_policy_observe=False, wifi_mac_policy_validate=False, wifi_mac_protect=False, wifi_mac_contention=False, wifi_mac_txsw=False, wifi_mac_beacon=False, wifi_mac_vht=False, wifi_mac_buffer=False, wifi_mac_fce_observe=False, wifi_mac_fce_validate=False, wifi_mac_ampdu=False, wifi_bbp_after_mac=False, wifi_bbp_switch=False, wifi_dcoc=False, wifi_skey=False, wifi_wcid=False, wifi_mac_tail=False, wifi_mac_fixed=False, wifi_efuse_map=False, wifi_mac_address=False, wifi_mac_address_validate=False, wifi_mac_board=False, wifi_ant_snapshot=False, wifi_ant_init=False, wifi_rf_probe=False, wifi_rf_central=False, wifi_rf_six=False, wifi_rf_csr=False, wifi_rf_write=False, wifi_rf_state=False, wifi_rf_table=False, wifi_rf_bank5=False, wifi_rf_bank6=False, wifi_rf_vga=False, wifi_rf_g20=False, wifi_rf_trim=False, wifi_rf_cal=False, wifi_rf_wait=False, wifi_path=False, wifi_channel_state=False, wifi_channel_observe=False, wifi_vco_ready=False, wifi_usb_cycle=False, wifi_bw_observe=False, wifi_bbp20=False, wifi_channel_probe=False, wifi_band2g=False, wifi_synth1=False, wifi_post=False, wifi_gain=False, wifi_channel_bbp=False, wifi_post_vco=False, wifi_agc_state=False, wifi_rx_lifecycle=False, wifi_mac_cycle=False, wifi_cal_probe=False, wifi_poweron=False, wifi_passive=False, wifi_window=False, wifi_window_long=False, wifi_discovery=False, wifi_channel_preview=False, wifi_channel_tune=False, wifi_channel_receive=False, wifi_scan=False, wifi_scan_retry=False, wifi_scan_batch=False, wifi_desktop_trial=False, wifi_log_isolation=False, wifi_desktop_input=False, wifi_desktop_empty=False, wifi_channel_diagnosis=False, battery_home_desktop=False, battery_home_transitions=False, battery_home_work=False, tap_typing=False, desktop_basic=False, desktop_battery=False, desktop_services=False, desktop_device_checks=False, battery_preflight=False, battery_air61=False, storage_wait_capture=False, desktop_reopen_test=False, posix_capture=False, desktop_capacity_test=False, desktop_lifecycle_trial=False, desktop_audio_io_test=False, desktop_audio_io_attended=False, desktop_navigation_trial=False, desktop_power_test=False, mwait_wakeup_test=False, mwait_deep_test=False, ap_ownership_test=False, air72_peer_idle=False, ap_timer_test=False, ap_coordinated_c3=False, ap_package_audit=False, ap_platform_audit=False, wifi_5ghz_prereq=False, wifi_5ghz_band=False, wifi_5ghz_channel=False, wifi_a20_inventory=False, wifi_a20_cycle=False, wifi_frontend=False, wifi_pa5_cycle=False, wifi_bbp5_cycle=False, wifi_held_channel=False, wifi_trim5_channel=False, haswell_backing_capture=False, wifi_dac5=False, wifi_vco5=False, haswell_tilectl=False, wifi_channel_vco5=False, wifi_cal5=False, wifi_discovery5=False, haswell_home=False, haswell_sustained=False, haswell_drag=False, haswell_desktop=False, haswell_motion=False, haswell_flip_once=False, haswell_stationary=False, haswell_rehearse=False, haswell_park_once=False, haswell_wake_once=False, haswell_opregion=False, haswell_gt=False, haswell_flush=False, haswell_copy=False, haswell_ram=False, haswell_physical=False, haswell_route=False, haswell_table=False, haswell_slots=False, haswell_linux_fences=False, haswell_firmware_capture=False, wifi_power5=False, haswell_cache_context=False, wifi_handoff5=False, haswell_alias_context=False, haswell_alias_preinit=False, wifi_peer5=False, wifi_tx5_owner=False, wifi_join5=False, wifi_eapol5=False, haswell_ecam_boot=False, haswell_window=False, wifi_wpa5=False, wifi_wpa5_pmk=None, wifi_data5=False, wifi_provider5=False, wifi_reuse5=False, wifi_nop5=False, haswell_read_qualification=False, haswell_register_sample=False, audio_listen=False, desktop_capture_write_timing=False, wifi_stream5=False, wifi_stream5_dhcp=False, wifi_stack5=False, wifi_cal5_cleanup=False, wifi_http5=False, wifi_reconnect5=False, startup_journal=None, wifi_reconnect5_journal=False, wifi_reconnect5_http=False, wifi_early5=False, wifi_early5_timing=None, wifi_cal5_prime=False, storage_only_capture=False, storage_command_trace=False, wifi_survey5=False, wifi_first_auth5=False, storage_metadata_trace=False, wifi_desktop_owner=False, wifi_desktop_reconnect=False, wifi_desktop_auto_http=False, wifi_desktop_reattach=False, wifi_desktop_replug=False, wifi_desktop_active_remove=False, desktop_retina=False, desktop_retina_screenshot=False, desktop_sound_trial=False, rtl8188cu_identity=False, rtl8188cu_firmware=None, rtl8188cu_passive=None, rtl8188cu_wpa2=None, rtl8188cu_ip=False, rtl8188cu_desktop=False, rtl8822bu_identity=False, rtl8822bu_firmware=None, rtl8822bu_board=False, rtl8822bu_phy=None, rtl8822bu_passive=False, rtl8822bu_wpa2=None, rtl8822bu_desktop=False, rtl8822bu_auto=False, rtl8822bu_replug=False, rtl8822bu_replug_check=False, air62_ssd_probe_volume=None, air62_ssd_partition_read=False, air62_ssd_efi_fat32=False, air62_ssd_ext4_super=False, air62_ssd_ext4_walk=False, air62_ssd_ext4_files=False, air62_ssd_ext4_ranges=False, air62_ssd_browse=False, air62_ssd_auto=False, air62_ssd_general=False, air62_ssd_desktop=False, air61_ssd_probe_volume=None, air61_ssd_port_state=False, air61_ssd_reset=False, air61_ssd_partition_read=False, air61_ssd_discovery=False, air61_work_proof=None, *, ehci_bcm4331_volume=None, ehci_bcm4331_firmware=False, ehci_bcm4331_profile=None, ehci_bcm4331_station=False, ehci_bcm4331_station_key=None, ehci_bcm4331_reconnect=False, ehci_ethernet_volume=None, ehci_ethernet_dhcp=False, ehci_sdxc_volume=None, ehci_sdxc_run=None, ehci_sdxc_read=False, ehci_sdxc_mount=False, ehci_sdxc_write=False, ehci_sdxc_desktop=False, ehci_sdxc_auto=False, ehci_lid_volume=None, ehci_lid_run=None, ehci_lid_s3=False, ehci_lid_sleep=False, ehci_lid_desktop=False, ehci_lid_regular=False, ehci_lid_wired=False, ehci_lid_wifi=False, pro81_wifi_desktop=False, ehci_split_trial=False, ehci_keyboard_trial=False, ehci_keyboard_monitor=False, ehci_trackpad_trial=False, ehci_trackpad_log_volume=None, ehci_desktop_volume=None, ehci_desktop_run=None, ehci_desktop_cursor=False, ehci_desktop_file=False, ehci_desktop_brightness=False, ehci_desktop_audio=False, ehci_desktop_telemetry=False, ehci_desktop_battery=False, ehci_desktop_ethernet=False, ehci_desktop_wired=None, ehci_desktop_wifi=False, ehci_desktop_wifi_loss=False, ehci_desktop_wifi_gap=False, ehci_desktop_wifi_range=False, ehci_desktop_wifi_startup=False, intel_display_capture=False, intel_edp_baseline=False, intel_edp_cycle=False, intel_edp_flr_preflight=False, intel_edp_dark_well=False, intel_edp_pci_hold=False, intel_edp_dark_pwm=False, intel_edp_dark_pps=False, intel_edp_span_handoff=False, intel_backing_capture=False, intel_lifetime_capture=False, intel_lifetime_fixture=False, intel_dma_capture=False, intel_cache_capture=False, intel_window_capture=False, intel_handoff_capture=False, intel_gt_preflight_capture=False, intel_gt_firmware_capture=False, intel_requester=False, intel_engine_prepare=False, intel_takeover_preflight=False, intel_bcs_shutdown_trial=False, intel_shutdown_trial=False, intel_bcs_reset_trial=False, intel_reset_ready_trial=False, intel_completion_audit=False, intel_reader_audit=False, intel_hda_lease_trial=False, intel_hda_owner_trial=False, intel_hda_capture=False, intel_blitter_trial=False, intel_engine_capture=False, intel_wake_trial=False, intel_held_requester=False, intel_held_reset=False, intel_memory_capture=False, intel_memory_fixture=False, intel_held_interval=False, intel_rehold=False, intel_joint=False, intel_gpu_hold=False, intel_hda_shutdown=False, intel_joint_admit=False, intel_ring_transition=False, intel_gt_bootstrap=False, intel_ring_entry=False, intel_ring_reset=False, intel_entry_requester=False, intel_nonzero_reset=False, intel_nonzero_source=False, intel_startup_source=False, intel_startup_buffers=False, intel_startup_transfer=False, intel_source_requester=False, intel_source_engines=False, intel_source_audit=False, intel_vtd_drain=False, intel_ggtt_invalidate=False, intel_command_memory=False, intel_command_ownership=False, intel_gt_seconds=False, intel_gt_memory=False, intel_gt_range=False, intel_gt_primary=False, intel_gt_aux=False, intel_gt_flush=False, intel_gt_practical=False, intel_gt_arena=False, intel_bcs_context=False, intel_stolen_capture=False, air_edimax_package=None, air_bcm4360=False, air_edimax_auto=False, air_edimax_replug=False, air_edimax_surprise=False,
           ehci_display_volume=None, ehci_display_run=None, ehci_display_mode=None, compact_trackpad=False, regular_trackpad=False, air62_light=False, air62_power=False, air62_sensors=False, air62_keys=False, air62_range=False, air62_audio=False,
           pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False,
-          air71_cpu_wake=False):
+          air71_cpu_wake=False,
+          air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None):
+    if air62_desktop_volume is not None:
+        if (air62_ssd_probe_volume is not None or air62_ssd_run is not None or air62_ssd_partition_read or
+                air62_ssd_efi_fat32 or air62_ssd_ext4_super or air62_ssd_ext4_walk or air62_ssd_ext4_files or
+                air62_ssd_ext4_ranges or air62_ssd_browse or air62_ssd_auto or air62_ssd_general or
+                air62_ssd_desktop or air62_ssd_session):
+            raise ValueError("The standard Air6,2 desktop cannot be combined with an SSD trial")
+        air62_ssd_probe_volume = air62_desktop_volume
+        air62_ssd_browse = air62_ssd_general = air62_ssd_desktop = True
     if air71_cpu_wake:
         allowed = {"air71_cpu_wake", "mwait_deep_test", "cpu_load_capture", "laptop_probe_volume", "repeat", "desktop_scale"}
         if (not cpu_load_capture or not laptop_probe_volume or repeat != 1 or desktop_scale != 1 or
@@ -2964,6 +3034,46 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"{profile}-log-{ehci_desktop_volume}"
         if ehci_desktop_run is not None:
             version += f"-run-{ehci_desktop_run}"
+    if air62_ssd_session and not air62_ssd_desktop:
+        raise ValueError("Air6,2 SSD session requires the regular desktop")
+    if air62_ssd_run is not None and not (air62_ssd_probe_volume and air62_ssd_desktop and air62_ssd_auto):
+        raise ValueError("Air6,2 SSD run numbers require the automatic regular desktop")
+    if air62_ssd_desktop and not air62_ssd_general:
+        raise ValueError("Regular SSD desktop requires general reads")
+    if air62_ssd_general and not (air62_ssd_auto or air62_ssd_browse):
+        raise ValueError("General SSD access requires a desktop trial")
+    if air62_ssd_auto and air62_ssd_browse:
+        raise ValueError("Select one Air6,2 desktop trial")
+    air62_ssd_browse = air62_ssd_browse or air62_ssd_auto
+    if air62_ssd_browse and (not air62_ssd_probe_volume or air62_ssd_partition_read):
+        raise ValueError("Air6,2 browsing requires a standalone probe volume")
+    if air62_ssd_ext4_ranges and not air62_ssd_ext4_files:
+        raise ValueError("Air6,2 range trial requires file inspection")
+    if air62_ssd_ext4_files and not air62_ssd_ext4_walk:
+        raise ValueError("Air6,2 file inspection requires directory traversal")
+    if air62_ssd_ext4_walk and not air62_ssd_ext4_super:
+        raise ValueError("Air6,2 directory traversal requires the ext4 superblock proof")
+    if air62_ssd_ext4_super and (air62_ssd_efi_fat32 or not air62_ssd_partition_read):
+        raise ValueError("Air6,2 ext4 requires partition reads without the FAT32 trial")
+    if air62_ssd_efi_fat32 and not air62_ssd_partition_read:
+        raise ValueError("EFI FAT32 requires Air6,2 partition reads")
+    if air62_ssd_partition_read and not air62_ssd_probe_volume:
+        raise ValueError("Air6,2 partition reads require a probe volume")
+    if air62_ssd_probe_volume is not None:
+        revision = ((14 if air62_ssd_auto else 13) if air62_ssd_desktop else
+                    (12 if air62_ssd_auto else 11) if air62_ssd_general else
+                    10 if air62_ssd_auto else 9 if air62_ssd_browse else 7 if air62_ssd_ext4_ranges else 6 if air62_ssd_ext4_files else
+                    5 if air62_ssd_ext4_walk else 4 if air62_ssd_ext4_super else
+                    3 if air62_ssd_efi_fat32 else 2 if air62_ssd_partition_read else 1)
+        if air62_desktop_volume is not None:
+            revision = 18
+        elif air62_ssd_session:
+            revision = 16 if air62_ssd_auto else 15
+        version62 = air62_ssd_version(revision, air62_ssd_probe_volume, air62_ssd_run)
+        if (not AIR62_SSD_RE.fullmatch(version62) or version != CONFIG_VERSION or startup_journal or
+                wifi_firmware_package or wifi_wpa5_pmk or air61_ssd_probe_volume is not None):
+            raise ValueError("Air6,2 SSD probe requires a standalone RAM profile")
+        version = version62
     if air61_ssd_discovery and not air61_ssd_partition_read:
         raise ValueError("Air6,1 normal discovery requires the partition-read profile")
     if air61_ssd_partition_read and not air61_ssd_reset:
@@ -3066,6 +3176,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["initramfs.tar"] = ROOT / "build/air61-desktop/initramfs.tar"
     elif haswell_slots:
         sources["initramfs.tar"] = ROOT / "build/air61-slots/initramfs.tar"
+    if air62_ssd_browse:
+        sources["initramfs.tar"] = ROOT / "build/air62-ssd-image/initramfs.tar"
     if compact_trackpad:
         if not TRACKPAD_RE.fullmatch(version) or not version.startswith(("ram-usb-v10-", "ram-usb-v11-", "ram-usb-v12-", "ram-usb-v50-", "ram-usb-v150-", "ram-usb-v151-","ram-usb-v152-","ram-usb-v153-","ram-usb-v154-","ram-usb-v155-","ram-usb-v156-")):
             raise ValueError("Compact trackpad image requires v10 capture, v11 pointer, v12 gestures, v50 tap/typing or v150/v151/v152/v153/v154/v155/v156 apps")
@@ -3187,7 +3299,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                         add_bcm4331_assets(image, ehci_bcm4331_profile, True, ehci_bcm4331_station_key)
                 if ehci_desktop_wifi or ehci_lid_wifi:
                     (target / name).chmod(0o600)
-            elif name == "initramfs.tar" and air61_ssd_probe_volume is not None:
+            elif name == "initramfs.tar" and not air62_ssd_browse and (air62_ssd_probe_volume is not None or air61_ssd_probe_volume is not None):
                 (target / name).write_bytes(EMPTY_INITRAMFS)
             elif name == "initramfs.tar":
                 copy_sparse_image(source, target / name)
@@ -3199,7 +3311,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control:
             (target / "initramfs.tar").chmod(0o600)
             add_bcm43602(target / "initramfs.tar")
-        if home or air61_ssd_port_state or air61_work_proof is not None:
+        if home or air62_ssd_probe_volume or air61_ssd_port_state or air61_work_proof is not None:
             # Keep the unstripped build locally. Strip only the EFI copy
             # before hashing it, retaining symbols for exact-stage VM checks.
             subprocess.run(["objcopy", "--strip-debug", str(target / "srvros.elf")], check=True)
@@ -3556,6 +3668,34 @@ def compact_volume_uuid(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("stage", "install"))
+    parser.add_argument("--air62-desktop-volume", type=compact_volume_uuid, metavar="UUID",
+                        help="stage the standard Air6,2 desktop with read-only Internal SSD and USB diagnostics")
+    parser.add_argument("--air62-ssd-run", type=int, metavar="N",
+                        help="stage one repeated automatic desktop trial with a separate receipt (2-99)")
+    parser.add_argument("--air62-ssd-session", action="store_true",
+                        help="use the regular Air6,2 desktop session with the read-only internal SSD")
+    parser.add_argument("--air62-ssd-desktop", action="store_true",
+                        help="start the regular desktop with read-only SSD links and paged Files")
+    parser.add_argument("--air62-ssd-general", action="store_true",
+                        help="allow on-demand public ext4 reads with --air62-ssd-auto or --air62-ssd-browse")
+    parser.add_argument("--air62-ssd-auto", action="store_true",
+                        help="automate read-only Air6,2 console, Files, Text, idle and restart checks")
+    parser.add_argument("--air62-ssd-browse", action="store_true",
+                        help="attended read-only /ssd desktop and console trial")
+    parser.add_argument("--air62-ssd-ext4-ranges", action="store_true",
+                        help="select the pinned large, fragmented and sparse file trial")
+    parser.add_argument("--air62-ssd-ext4-files", action="store_true",
+                        help="verify three pinned Ubuntu license files after read-only traversal")
+    parser.add_argument("--air62-ssd-ext4-walk", action="store_true",
+                        help="Validate ext4 groups and traverse the captured Air6,2 directory path")
+    parser.add_argument("--air62-ssd-ext4-super", action="store_true",
+                        help="Inspect the Air6,2 Ubuntu superblock without mounting or replay")
+    parser.add_argument("--air62-ssd-efi-fat32", action="store_true",
+                        help="Mount the verified Air6,2 EFI view read-only and hash Ubuntu files")
+    parser.add_argument("--air62-ssd-partition-read", action="store_true",
+                        help="discover both Air6,2 GPT views and sample the EFI partition")
+    parser.add_argument("--air62-ssd-probe-volume", type=compact_volume_uuid,
+                        help="standalone Air6,2 read-only SSD trial, USB receipt volume")
     parser.add_argument("--air61-ssd-probe-volume", type=compact_volume_uuid,
                         help="standalone read-only Air6,1 SSD probe; UUID names the USB receipt workspace")
     parser.add_argument("--air61-ssd-port-state", action="store_true",
@@ -4122,6 +4262,14 @@ def main():
     parser.add_argument("--storage-command-trace",action="store_true",help="attribute existing filesystem commands; requires --storage-only-capture")
     parser.add_argument("--air61-work-proof", help="pin both GPT hashes for the internal work partition")
     args = parser.parse_args()
+    if args.air62_desktop_volume is not None:
+        if args != parser.parse_args(["stage", "--air62-desktop-volume", args.air62_desktop_volume]):
+            parser.error("--air62-desktop-volume requires a standalone stage")
+        try:
+            stage(air62_desktop_volume=args.air62_desktop_volume)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"hardware-boot: {error}\n")
+        return
     if args.air_bcm4360:
         option = bcm4360_option(args.air_bcm4360)
         if not args.desktop_volume or args != parser.parse_args(["stage", "--desktop-volume", args.desktop_volume, option]):
@@ -4138,6 +4286,73 @@ def main():
         parser.error("--air-edimax-package requires stage --desktop-volume without other options")
     if (args.intel_ring_entry or args.intel_ring_transition or args.intel_joint_admit or args.intel_hda_shutdown or args.intel_gpu_hold or args.intel_joint or args.intel_rehold or args.intel_held_interval or args.intel_memory_capture or args.intel_memory_fixture or args.intel_held_reset or args.intel_held_requester or args.intel_requester or args.intel_shutdown_trial or args.intel_bcs_reset_trial or args.intel_reset_ready_trial or args.intel_completion_audit or args.intel_reader_audit or args.intel_hda_lease_trial or args.intel_hda_owner_trial or args.intel_hda_capture or args.intel_blitter_trial or args.intel_engine_capture or args.intel_wake_trial or args.intel_gt_firmware_capture or args.intel_gt_preflight_capture or args.intel_handoff_capture or args.intel_window_capture or args.intel_cache_capture or args.intel_dma_capture or args.intel_display_capture or args.intel_backing_capture or args.intel_lifetime_capture or args.intel_lifetime_fixture) and (args.action!="stage" or not args.laptop_probe_volume or args.hold_on_failure or args.battery_air61 or args.battery_preflight or args.storage_wait_capture or args.desktop_volume):
         parser.error("Intel observation requires stage --laptop-probe-volume without other profiles or --hold-on-failure")
+    if args.air62_ssd_run is not None and not (args.air62_ssd_desktop and args.air62_ssd_auto and
+                                                  args.air62_ssd_probe_volume and 2 <= args.air62_ssd_run <= 99):
+        parser.error("--air62-ssd-run requires the automatic regular desktop and a run number from 2 to 99")
+    if args.air62_ssd_session and not args.air62_ssd_desktop:
+        parser.error("--air62-ssd-session requires --air62-ssd-desktop")
+    if args.air62_ssd_desktop and not args.air62_ssd_general:
+        parser.error("--air62-ssd-desktop requires --air62-ssd-general")
+    if args.air62_ssd_general and not (args.air62_ssd_auto or args.air62_ssd_browse):
+        parser.error("--air62-ssd-general requires a desktop trial")
+    if args.air62_ssd_auto and args.air62_ssd_browse:
+        parser.error("Select one Air6,2 desktop trial")
+    if (args.air62_ssd_auto or args.air62_ssd_browse) and (not args.air62_ssd_probe_volume or args.air62_ssd_partition_read):
+        parser.error("Air6,2 browsing requires a standalone probe volume")
+    if args.air62_ssd_ext4_ranges and not args.air62_ssd_ext4_files:
+        parser.error("Air6,2 range trial requires --air62-ssd-ext4-files")
+    if args.air62_ssd_ext4_files and not args.air62_ssd_ext4_walk:
+        parser.error("Air6,2 file inspection requires --air62-ssd-ext4-walk")
+    if args.air62_ssd_ext4_walk and not args.air62_ssd_ext4_super:
+        parser.error("Air6,2 directory traversal requires --air62-ssd-ext4-super")
+    if args.air62_ssd_ext4_super and (args.air62_ssd_efi_fat32 or not args.air62_ssd_partition_read):
+        parser.error("Air6,2 ext4 requires partition reads without the FAT32 trial")
+    if args.air62_ssd_efi_fat32 and not args.air62_ssd_partition_read:
+        parser.error("Air6,2 FAT32 requires --air62-ssd-partition-read")
+    if args.air62_ssd_partition_read and not args.air62_ssd_probe_volume:
+        parser.error("Air6,2 partition reads require --air62-ssd-probe-volume")
+    if args.air62_ssd_probe_volume:
+        recipe = ["stage", "--air62-ssd-probe-volume", args.air62_ssd_probe_volume]
+        if args.air62_ssd_partition_read:
+            recipe.append("--air62-ssd-partition-read")
+        if args.air62_ssd_efi_fat32:
+            recipe.append("--air62-ssd-efi-fat32")
+        if args.air62_ssd_ext4_super:
+            recipe.append("--air62-ssd-ext4-super")
+        if args.air62_ssd_ext4_walk:
+            recipe.append("--air62-ssd-ext4-walk")
+        if args.air62_ssd_ext4_files:
+            recipe.append("--air62-ssd-ext4-files")
+        if args.air62_ssd_run is not None:
+            recipe.extend(["--air62-ssd-run", str(args.air62_ssd_run)])
+        if args.air62_ssd_session:
+            recipe.append("--air62-ssd-session")
+        if args.air62_ssd_desktop:
+            recipe.append("--air62-ssd-desktop")
+        if args.air62_ssd_general:
+            recipe.append("--air62-ssd-general")
+        if args.air62_ssd_auto:
+            recipe.append("--air62-ssd-auto")
+        elif args.air62_ssd_browse:
+            recipe.append("--air62-ssd-browse")
+        if args.air62_ssd_ext4_ranges:
+            recipe.append("--air62-ssd-ext4-ranges")
+        if args != parser.parse_args(recipe):
+            parser.error("Air6,2 SSD probes use a standalone stage")
+        try:
+            stage(air62_ssd_probe_volume=args.air62_ssd_probe_volume,
+                  air62_ssd_partition_read=args.air62_ssd_partition_read,
+                  air62_ssd_efi_fat32=args.air62_ssd_efi_fat32,
+                  air62_ssd_ext4_super=args.air62_ssd_ext4_super,
+                  air62_ssd_ext4_walk=args.air62_ssd_ext4_walk,
+                  air62_ssd_ext4_files=args.air62_ssd_ext4_files,
+                  air62_ssd_ext4_ranges=args.air62_ssd_ext4_ranges, air62_ssd_browse=args.air62_ssd_browse,
+                  air62_ssd_auto=args.air62_ssd_auto, air62_ssd_general=args.air62_ssd_general,
+                  air62_ssd_desktop=args.air62_ssd_desktop, air62_ssd_run=args.air62_ssd_run,
+                  air62_ssd_session=args.air62_ssd_session)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"hardware-boot: {error}\n")
+        return
     if args.air61_work_proof is not None or args.air61_ssd_probe_volume or args.air61_ssd_port_state or args.air61_ssd_reset or args.air61_ssd_partition_read or args.air61_ssd_discovery:
         if not args.air61_ssd_probe_volume:
             parser.error("Air6,1 SSD profile requires --air61-ssd-probe-volume")

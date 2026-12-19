@@ -1,5 +1,7 @@
 #include <srvros/filesystem.h>
 #include <srvros/ahci.h>
+#include <srvros/air62_ext4.h>
+#include <srvros/ext4_inspect.h>
 #include <srvros/audio.h>
 #include <srvros/thermal.h>
 #include <srvros/power.h>
@@ -63,6 +65,12 @@ static char monitor_history[MONITOR_HISTORY_MAX][LINE_MAX];
 static uint64_t monitor_history_count;
 static bool poweroff_pending;
 static bool monitor_running;
+static bool ssd_session, ssd_auto, ssd_general, ssd_regular, ssd_integrated;
+static uint64_t ssd_doc_entries;
+static uint64_t ssd_desktop_us, ssd_listing_files;
+static uint64_t ssd_console_bytes, ssd_desktop_bytes;
+static bool ssd_desktop_exit, ssd_standard, ssd_health;
+static uint64_t ssd_launches, ssd_exits;
 
 int64_t monitor_poweroff_control(uint64_t operation) {
     if (operation != SRV_POWEROFF_QUERY && operation != SRV_POWEROFF_REQUEST) return SRV_ERR_INVAL;
@@ -690,17 +698,18 @@ static void remember_child(char children[LS_CHILDREN_MAX][LS_CHILD_NAME_MAX], ui
     (*count)++;
 }
 
-static void command_ls(const char *args) {
+static uint64_t command_ls(const char *args) {
     uint64_t count = vfs_count();
     char directory[160];
     char prefix[160];
     char children[LS_CHILDREN_MAX][LS_CHILD_NAME_MAX];
     uint64_t child_count = 0;
     bool found = false;
+    uint64_t files = 0;
 
     if (count == 0) {
         console_write("vfs is empty\n");
-        return;
+        return 0;
     }
 
     char *trimmed_args = args != NULL ? trim((char *)args) : NULL;
@@ -721,9 +730,13 @@ static void command_ls(const char *args) {
     const char *target=vfs_follow_links(directory);
     if(!target || cstrlen(target)>=sizeof(directory)) {
         console_write("ls: not found\n");
-        return;
+        return 0;
     }
     if(target!=directory) for(unsigned i=0;(directory[i]=target[i]);i++) {}
+    if (!vfs_prepare_directory(directory)) {
+        console_write("ls: cannot enumerate directory\n");
+        return 0;
+    }
     if (streq(directory, "/")) {
         prefix[0] = '/';
         prefix[1] = '\0';
@@ -735,7 +748,7 @@ static void command_ls(const char *args) {
         }
         if (i == 0 || i + 2 >= sizeof(prefix)) {
             console_write("ls: path too long\n");
-            return;
+            return 0;
         }
         prefix[i++] = '/';
         prefix[i] = '\0';
@@ -746,7 +759,7 @@ static void command_ls(const char *args) {
         char view_path[SRV_PATH_MAX];
         int status=vfs_namespace_system_list(i,view_path,sizeof(view_path),&node);
         if(status==0) break;
-        if(status<0) { console_write("ls: namespace enumeration failed\n");return; }
+        if(status<0) { console_write("ls: namespace enumeration failed\n");return 0; }
 
         if (streq(view_path, directory)) {
             console_printf("%s %u bytes\n", view_path, node->size);
@@ -793,6 +806,7 @@ static void command_ls(const char *args) {
             }
             found=true;
         } else {
+            files++;
             console_printf("%s %u bytes\n", child, node->size);
             found = true;
         }
@@ -801,6 +815,7 @@ static void command_ls(const char *args) {
     if (!found) {
         console_write("ls: not found\n");
     }
+    return files;
 }
 
 static void command_cat(const char *path) {
@@ -922,6 +937,10 @@ static void command_unmount(const char *mountpoint) {
         return;
     }
 
+    if (ssd_session && (streq(mountpoint, "/ssd") || streq(mountpoint, "/work"))) {
+        console_write("SSD trial owns this mount. Type reboot to finish.\n");
+        return;
+    }
     if (usb_media_managed(mountpoint)) {
         console_write(usb_media_eject(mountpoint)?"eject: queued\n":"eject: device unavailable\n");
         return;
@@ -954,7 +973,10 @@ static void command_workspace(char *args) {
     }
     else if (streq(action, "sync") && !uuid) {
         if (!workspace_sync()) console_write("workspace: sync failed\n");
-    } else if (streq(action, "unmount") && !uuid) workspace_unmount();
+    } else if (streq(action, "unmount") && !uuid) {
+        if (ssd_session) command_unmount("/work");
+        else workspace_unmount();
+    }
     else console_write("usage: workspace [status|mount UUID|shell|sync|unmount]\n");
 }
 
@@ -1198,14 +1220,21 @@ static void storage_command(const char *command,char *args) {
     monitor_fs_end(scope);
 }
 
-static void monitor_file_command(const char *command,char *args) {
+static uint64_t monitor_file_command(const char *command,char *args) {
+    uint64_t files = 0;
     struct monitor_fs_scope scope=monitor_fs_begin();
     if(!scope.held) console_write("filesystem: storage admission failed\n");
-    else if(streq(command,"ls")) command_ls(args);
-    else if(streq(command,"cat")) command_cat(args);
+    else if(streq(command,"ls")) files = command_ls(args);
+    else if(streq(command,"cat")) {
+        uint64_t before = ssd_session ? ext4_selected_bytes("/ssd") : 0;
+        command_cat(args);
+        if (ssd_session && ext4_selected_bytes("/ssd") > before)
+            ssd_console_bytes += ext4_selected_bytes("/ssd") - before;
+    }
     else if(streq(command,"write")) command_write(args);
     else command_elf(args);
     monitor_fs_end(scope);
+    return files;
 }
 
 static void command_smc_probe(char *args) {
@@ -1352,7 +1381,209 @@ static void command_camera(char *args) {
     kfree(frame);
 }
 
+static char ssd_receipt[] = "/work/srvros-work/air62-ssd-browse-0000000000000000.log";
+static char ssd_report[32768];
+static const char *ssd_output = ssd_receipt;
+
+/* A regular desktop may be reopened on another boot of the same
+ * release. Automated trials always require the exact unused receipt. */
+static bool ssd_select_output(bool attended) {
+    static char next[sizeof(ssd_receipt) + 3];
+    ssd_output = ssd_receipt;
+    if (!vfs_lookup(ssd_receipt)) return true;
+    if (!attended) return false;
+    const unsigned prefix = sizeof(ssd_receipt) - sizeof(".log");
+    for (unsigned i = 0; i < prefix; i++) next[i] = ssd_receipt[i];
+    next[prefix] = '-';
+    for (unsigned i = 0; i < sizeof(".log"); i++) next[prefix+3+i] = ".log"[i];
+    for (unsigned n = 1; n <= 99; n++) {
+        next[prefix+1] = '0' + n/10;
+        next[prefix+2] = '0' + n%10;
+        if (!vfs_lookup(next)) {
+            ssd_output = next;
+            return true;
+        }
+    }
+    return false;
+}
+static uint64_t ssd_used;
+static bool ssd_retired;
+
+/* Copy only the controlled probe and retirement sections. Never save
+ * interactive command lines or the contents displayed by cat. */
+static bool ssd_append(uint64_t start) {
+    uint64_t length = bootlog_total() - start;
+    if (!length || length > sizeof(ssd_report) - ssd_used ||
+        bootlog_snapshot(ssd_report + ssd_used, length, NULL) != length) return false;
+    ssd_used += length;
+    return true;
+}
+
+static bool ssd_finish(bool verified) {
+    if (!ssd_retired) {
+        uint64_t start = bootlog_total();
+        if (ahci_air62_browsing()) {
+            if (process_has_open_vfs_prefix("/ssd") || !fs_unmount("/ssd")) {
+                console_write("SSD busy. Close files and retry.\n");
+                return false;
+            }
+            enum ahci_probe_result stop = ahci_air62_stop();
+            if (stop == AHCI_PROBE_UNSAFE) {
+                console_write("SSD stop unproved. Photograph screen and restart manually.\n");
+                return false;
+            }
+            if (stop != AHCI_PROBE_PASS) {
+                verified = false;
+                console_write("SSD stopped with a fault. Saving failure report to USB.\n");
+            }
+        }
+        if (ssd_auto) {
+            console_printf("air62-ssd-auto: listed=%u desktop_us=%u\n", ssd_listing_files, ssd_desktop_us);
+            verified = verified && ssd_desktop_us >= 60000000 &&
+                (ssd_regular ? (ssd_listing_files == 18 && ssd_console_bytes == 410 &&
+                                ssd_desktop_bytes == 7652 && ssd_doc_entries > 256) :
+                 ssd_general ? (ssd_listing_files == 18 && ssd_console_bytes == 468 && ssd_desktop_bytes == 6111)
+                             : (ssd_listing_files == 6 && ssd_console_bytes == 1499 && ssd_desktop_bytes >= 1499));
+        }
+        if (ssd_regular && ssd_auto)
+            console_printf("air62-ssd-desktop: doc_entries=%u\n",ssd_doc_entries);
+        if (ssd_health) ahci_air62_health();
+        if (ssd_standard) {
+            console_printf("air62-ssd-standard: launches=%u exits=%u desktop_us=%u\n",
+                ssd_launches, ssd_exits, ssd_desktop_us);
+            verified = verified && ssd_launches && ssd_launches == ssd_exits;
+        }
+        console_printf("air62-ssd-session: console_bytes=%u desktop_bytes=%u desktop_exit=%s commands=%u\n",
+            ssd_console_bytes, ssd_desktop_bytes, ssd_desktop_exit ? "yes" : "no", ahci_air62_reads());
+        bool complete = verified && ssd_console_bytes && ssd_desktop_bytes && ssd_desktop_exit;
+        /* Ordinary use need not include the diagnostic cat and Text reads.
+         * Never count that as trial acceptance or hide a failed stop. */
+        bool closed = ssd_integrated && !ssd_auto && verified && ssd_desktop_exit;
+        console_printf("air62-ssd: result=%s internal_mounted=no ata_writes=0\n",
+            complete ? "PASS" : closed ? "CLOSED" : "FAIL");
+        if (!ssd_append(start)) return false;
+        ssd_retired = true;
+    }
+    if (!workspace_active() || vfs_lookup(ssd_output) ||
+        !fs_write_file(ssd_output, (const uint8_t *)ssd_report, ssd_used)) {
+        console_write("Unable to save SSD report. Check USB workspace.\n");
+        return false;
+    }
+    if (ssd_integrated && !ssd_auto) console_printf("SSD diagnostics saved to %s\n", ssd_output);
+    ssd_session = false;
+    return true;
+}
+
+bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic, bool general, bool desktop, enum air62_desktop_mode mode) {
+    bool integrated = mode != AIR62_CAPTURE;
+    if ((mode == AIR62_STANDARD || mode == AIR62_HEALTH) && automatic) return false;
+    if (integrated && (!desktop || !general)) return false;
+    char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
+    for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
+    if (!workspace_active() || !fs_is_writable("/work") || !ssd_select_output(integrated && !automatic)) return false;
+    uint64_t start = bootlog_total();
+    console_printf("air62-ssd: profile %s\n", cmdline);
+    ssd_health = mode == AIR62_HEALTH;
+    enum ahci_probe_result result = ssd_health ?
+        ahci_air62_probe(true, AIR62_EXT4_LAZY, air62_ext4_lazy) :
+        ahci_air62_probe(true, AIR62_EXT4_BROWSE, air62_ext4_mount);
+    if (result == AHCI_PROBE_UNSAFE) return false;
+    bool verified = result == AHCI_PROBE_PASS;
+    if (ssd_health && verified) {
+        verified = ext4_enable_desktop("/ssd") && vfs_lookup("/ssd") && !fs_is_writable("/ssd");
+        if (verified) console_write("air62-ssd-mounted: path=/ssd type=ext4 lazy=yes writable=no replay=no\n"
+                                    "air62-ssd-general: public=yes writable=no links=confined replay=no\n");
+    } else if (!ssd_health) {
+        verified = verified && air62_ext4_verify_mount();
+        if (verified) console_write("air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no\n");
+        if (verified && general) {
+            verified = ahci_air62_enable_partition_reads() &&
+                       (desktop ? ext4_enable_desktop("/ssd") : ext4_enable_browsing("/ssd")) &&
+                       air62_ext4_verify_general() && (!desktop || air62_ext4_verify_links());
+            if (verified) console_printf("air62-ssd-general: public=yes writable=no links=%s replay=no\n",
+                desktop ? "confined" : "no");
+        }
+    }
+    if (verified && integrated) {
+        verified = ahci_air62_browsing() && vfs_lookup("/ssd") && !fs_is_writable("/ssd");
+        if (verified) console_write("air62-ssd-volume: desktop=session path=/ssd mode=ro places=yes\n");
+    }
+    if (!ssd_append(start) || !verified) {
+        if (ssd_finish(false)) workspace_unmount();
+        return false;
+    }
+    ssd_auto = automatic;
+    ssd_regular = desktop;
+    ssd_integrated = integrated;
+    ssd_standard = mode == AIR62_STANDARD || ssd_health;
+    ssd_general = general;
+    ssd_session = true;
+    return true;
+}
+
+static void ssd_checklist(void) {
+    if (ssd_integrated) {
+        if (ssd_health) console_write("Type ssd health for SMART at boot and current read statistics.\n");
+        console_write("Internal SSD is read-only at /ssd. Type desktop to return to Files.\n"
+                      "Keep USB connected. Type reboot to save diagnostics and return to Ubuntu.\n");
+        return;
+    }
+    if (ssd_regular) {
+        console_write("Use Files > Internal SSD. Return to Console, cat /ssd/etc/os-release and reboot to save.\n"
+                      "Type ssd desktop to reopen the desktop. Keep USB connected.\n");
+        return;
+    }
+    if (ssd_general) {
+        console_write("Read-only public files under /ssd. Leave USB connected.\n"
+            "ls /ssd/usr/share/distro-info\ncat /ssd/usr/share/distro-info/devuan.csv\n"
+            "ssd desktop   Browse /ssd and open Artistic in common-licenses with Text.\n"
+            "Top menu > Console, then reboot to save the report.\n");
+        return;
+    }
+    console_write("\nAir6,2 SSD trial. Six read-only files. Leave USB connected.\n"
+        "1. ls /ssd/usr/share/common-licenses\n"
+        "2. cat /ssd/usr/share/common-licenses/BSD\n"
+        "3. ssd desktop\n"
+        "4. Files > System root > ssd > usr > share > common-licenses. Open BSD with Text.\n"
+        "5. Browse /ssd/var/tmp/srvros-air62-ranges. Check sizes only.\n"
+        "6. Top menu > Console, then type reboot to save the report and return.\n"
+        "Type ssd to repeat this list. Photograph any error.\n");
+}
+
+static bool ssd_open_desktop(bool automatic) {
+    if (!ssd_session || ssd_retired || !ahci_air62_browsing() ||
+        !workspace_active() || !vfs_lookup("/ssd") || fs_is_writable("/ssd")) return false;
+    const char *args = ssd_regular ? "--apps" : "--apps-trace";
+    if (automatic)
+        args = ssd_integrated ? "--ssd-places" : ssd_regular ? "--ssd-files" :
+               ssd_general ? "--ssd-explore" : "--ssd-auto";
+    uint64_t before = ext4_selected_bytes("/ssd");
+    uint64_t start = timer_monotonic_us();
+    unsigned status = 1;
+    bool ok = process_run_elf_args_status("/fat/bin/deskd", args, &status) && !status;
+    ssd_desktop_us += timer_monotonic_us() - start;
+    uint64_t after = ext4_selected_bytes("/ssd");
+    if (after > before) ssd_desktop_bytes += after - before;
+    return ok && ahci_air62_browsing() && workspace_active() && vfs_lookup("/ssd") && !fs_is_writable("/ssd");
+}
+
+static void ssd_command(const char *args) {
+    if (ssd_health && streq(args,"health")) {
+        ahci_air62_health();
+        return;
+    }
+    if (streq(args, "desktop") && ahci_air62_browsing()) {
+        ssd_launches++;
+        ssd_desktop_exit = ssd_open_desktop(false);
+        if (ssd_desktop_exit) ssd_exits++;
+        console_printf("SSD bytes read by cat=%u desktop=%u returned=%s\n",
+            ssd_console_bytes, ssd_desktop_bytes, ssd_desktop_exit ? "yes" : "no");
+    }
+    ssd_checklist();
+}
+
 static bool prepare_power_transition(const char *action) {
+    if (ssd_session && !ssd_finish(true)) return false;
     if (workspace_active() && !workspace_unmount()) {
         console_printf("%s: workspace could not be unmounted\n", action);
         return false;
@@ -1362,6 +1593,41 @@ static bool prepare_power_transition(const char *action) {
         return false;
     }
     return ehci_desktop_trackpad_stop() && ehci_monitor_stop();
+}
+
+static void ssd_automatic_run(void) {
+    char licenses[] = "/ssd/usr/share/common-licenses";
+    char ranges[] = "/ssd/var/tmp/srvros-air62-ranges";
+    char bsd[] = "/ssd/usr/share/common-licenses/BSD";
+    console_write("Automatic SSD trial. Leave USB connected. No input required.\n");
+    uint64_t first = monitor_file_command("ls", licenses);
+    char distro[] = "/ssd/usr/share/distro-info";
+    char csv[] = "/ssd/usr/share/distro-info/devuan.csv";
+    uint64_t second = monitor_file_command("ls", ssd_general ? distro : ranges);
+    if (ssd_general ? (first == 14 && second == 4) : (first == 3 && second == 3))
+        ssd_listing_files = first + second;
+    char os[] = "/ssd/etc/os-release";
+    monitor_file_command("cat", ssd_regular ? os : ssd_general ? csv : bsd);
+    console_write("Opening Files and Text. Returning to Ubuntu after one minute idle.\n");
+    ssd_desktop_exit = ssd_open_desktop(true);
+    if (ssd_regular) {
+        /* Inspect only the names already discovered by Files. */
+        static const char prefix[]="/ssd/usr/share/doc/";
+        for (uint64_t i=0;i<vfs_count();i++) {
+            const char *name=vfs_node_at(i)->path;
+            if (!starts_with(name,prefix)) continue;
+            name+=sizeof(prefix)-1;
+            while (*name && *name!='/') name++;
+            if (!*name) ssd_doc_entries++;
+        }
+    }
+    if (prepare_power_transition("reboot")) {
+        console_write("SSD trial saved. USB unmounted. Returning to Ubuntu.\n");
+        console_sync();
+        arch_reboot_unattended();
+    }
+    console_write("Automatic restart blocked. Photograph this screen.\n");
+    console_sync();
 }
 
 void monitor_restart(void) {
@@ -1394,7 +1660,9 @@ static void run_command(char *line) {
         args = trim(args);
     }
 
-    if (streq(command, "help")) {
+    if (ssd_session && streq(command, "ssd")) {
+        ssd_command(args);
+    } else if (streq(command, "help")) {
         print_help();
     } else if (streq(command, "bootinfo")) {
         command_bootinfo();
@@ -1466,7 +1734,8 @@ static void run_command(char *line) {
     } else if (streq(command, "workspace")) {
         command_workspace(args);
     } else if (streq(command, "desktop")) {
-        if(args && streq(args,"battery"))desktop_battery_session_run();
+        if (ssd_session && ssd_integrated && (!args || !*args)) ssd_command("desktop");
+        else if(args && streq(args,"battery"))desktop_battery_session_run();
         else if(args && streq(args,"home"))desktop_home_session_run();
         else console_write("usage: desktop home | desktop battery (requires mounted Home and battery runtime kernel)\n");
     } else if (streq(command, "poweroff")) {
@@ -1575,6 +1844,9 @@ void monitor_run(void) {
 
     __atomic_store_n(&monitor_running, true, __ATOMIC_RELEASE);
     console_write("\nsrvros monitor ready. Type 'help'.\n");
+    if (ssd_session && ssd_auto) ssd_automatic_run();
+    else if (ssd_session && ssd_regular) ssd_command("desktop");
+    else if (ssd_session) ssd_checklist();
     for (;;) {
         console_write("srv> ");
         read_line("srv> ", line, sizeof(line));

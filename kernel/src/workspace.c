@@ -191,8 +191,10 @@ bool workspace_mount(const char *uuid) {
         console_write("workspace: prepared marker missing or invalid\n");
         fs_unmount("/work"); goto out;
     }
-    if (!usb_storage_enable_volume_writes(device) || !fs_is_writable("/work")) {
-        console_write("workspace: volume cannot be written; check it offline\n");
+    bool enabled = usb_storage_enable_volume_writes(device);
+    if (!enabled || !fs_is_writable("/work")) {
+        console_write(enabled ? "workspace: filesystem refused writes after USB enable; check it offline\n" :
+                                "workspace: USB write enable refused; check device and claims\n");
         usb_storage_disable_volume_writes(device); fs_unmount("/work"); goto out;
     }
     active = device; parked = NULL; failed = false;

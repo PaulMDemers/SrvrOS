@@ -71,6 +71,8 @@
 #include <srvros/aml_probe.h>
 #include <srvros/trackpad_test.h>
 #include <srvros/ahci.h>
+#include <srvros/air62_efi.h>
+#include <srvros/air62_ext4.h>
 #include <srvros/arch.h>
 #include <srvros/block.h>
 #include <srvros/bootlog.h>
@@ -768,10 +770,10 @@ static void partition_name(char *out, uint64_t out_size, const char *base, uint6
     out[pos] = '\0';
 }
 
-static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
+static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only) {
     bool copy_ram = diagnostic_ram || live_ram;
-    struct block_device *disk = copy_ram ? NULL : block_find("ahci0");
-    if (!disk && !copy_ram) disk=block_find("virtio0");
+    struct block_device *disk = (copy_ram || boot_image_only) ? NULL : block_find("ahci0");
+    if (!disk && !copy_ram && !boot_image_only) disk=block_find("virtio0");
     if (disk != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", disk, FS_NORMAL)) {
         return;
     }
@@ -1095,6 +1097,23 @@ static void air61_ssd_refuse(void) {
     halt_forever();
 }
 
+static void ssd_save_receipt(const char *cmdline, const char *receipt, bool discovery) {
+    console_write("Saving the SSD probe receipt to the USB workspace.\n");
+    if (!discovery) xhci_init();
+    arch_enable_interrupts();
+    workspace_boot(cmdline);
+    bool saved = workspace_active() && !vfs_lookup(receipt) && bootlog_persist(receipt);
+    bool unmounted = !workspace_active() || workspace_unmount();
+    if (saved && unmounted) {
+        console_write("SSD probe receipt saved. Returning to Ubuntu.\n");
+        console_sync();
+        arch_reboot_unattended();
+    }
+    console_write("SSD probe receipt unavailable or USB teardown failed. Photograph this screen and restart manually.\n");
+    console_sync();
+    halt_forever();
+}
+
 static void air61_ssd_trial(const char *cmdline, bool discovery) {
     bool port_state = cmdline_has_token(cmdline, "srvros.ssd-port-state=1");
     bool reset = cmdline_has_token(cmdline, "srvros.ssd-reset=port0");
@@ -1122,20 +1141,7 @@ static void air61_ssd_trial(const char *cmdline, bool discovery) {
     }
     console_printf("air61-ssd: result=%s internal_mounted=no ata_writes=0\n",
         result == AHCI_PROBE_PASS ? "PASS" : "FAIL");
-    console_write("Saving the SSD probe receipt to the USB workspace.\n");
-    if (!discovery) xhci_init();
-    arch_enable_interrupts();
-    workspace_boot(cmdline);
-    bool saved = workspace_active() && !vfs_lookup(receipt) && bootlog_persist(receipt);
-    bool unmounted = !workspace_active() || workspace_unmount();
-    if (saved && unmounted) {
-        console_write("SSD probe receipt saved. Returning to Ubuntu.\n");
-        console_sync();
-        arch_reboot_unattended();
-    }
-    console_write("SSD probe receipt unavailable or USB teardown failed. Photograph this screen and restart manually.\n");
-    console_sync();
-    halt_forever();
+    ssd_save_receipt(cmdline, receipt, discovery);
 }
 
 static unsigned scratch_hex(char c) {
@@ -1145,11 +1151,82 @@ static unsigned scratch_hex(char c) {
 }
 
 static bool scratch_take(const char **cursor, const char *literal) {
-    while (*literal) {
-        if (**cursor != *literal++) return false;
-        (*cursor)++;
-    }
+    const char *next = *cursor;
+    while (*literal) if (*next++ != *literal++) return false;
+    *cursor = next;
     return true;
+}
+
+static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
+                              bool files, bool ranges, bool browse, char release[16]) {
+    bool session = scratch_take(&p, "srvros.storage=ram srvros.desktop=session srvros.ssd=read-only srvros.workspace-volume=");
+    if (!session && !scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
+        return false;
+    for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
+    bool standard = session && scratch_take(&p, " srvros.desktop-release=");
+    if (!standard && !scratch_take(&p, " srvros.ssd-release=")) return false;
+    for (unsigned i = 0; i < 16; i++) {
+        if (scratch_hex(*p) >= 16) return false;
+        release[i] = *p++;
+    }
+    if (standard) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
+        (!*p || (scratch_take(&p, " srvros.ssd-health=read") && !*p));
+    if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
+        scratch_take(&p, " srvros.ssd-browse=") &&
+        (scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
+    if (browse) return !partition && !fat && !ext4 && !walk && !files && !ranges &&
+        scratch_take(&p, " srvros.ssd-browse=") &&
+        (scratch_take(&p, "1") || scratch_take(&p, "auto") ||
+         scratch_take(&p, "general") || scratch_take(&p, "explore") ||
+         scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
+    if (partition && !scratch_take(&p, " srvros.ssd-partition-read=1")) return false;
+    if (fat && (!partition || !scratch_take(&p, " srvros.ssd-efi-fat32=1"))) return false;
+    if (ext4 && (!partition || fat || !scratch_take(&p, " srvros.ssd-ext4-super=1"))) return false;
+    if (walk && (!ext4 || !scratch_take(&p, " srvros.ssd-ext4-walk=1"))) return false;
+    if (files && (!walk || !scratch_take(&p, " srvros.ssd-ext4-files=1"))) return false;
+    if (ranges && (!files || !scratch_take(&p, " srvros.ssd-ext4-ranges=1"))) return false;
+    return !*p;
+}
+
+static void air62_ssd_trial(const char *cmdline) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    bool partition = cmdline_has_token(cmdline, "srvros.ssd-partition-read=1");
+    bool fat = cmdline_has_token(cmdline, "srvros.ssd-efi-fat32=1");
+    bool ext4 = cmdline_has_token(cmdline, "srvros.ssd-ext4-super=1");
+    bool walk = cmdline_has_token(cmdline, "srvros.ssd-ext4-walk=1");
+    bool files = cmdline_has_token(cmdline, "srvros.ssd-ext4-files=1");
+    bool ranges = cmdline_has_token(cmdline, "srvros.ssd-ext4-ranges=1");
+    /* Keep the previous trial's receipt. Only the validated release digits
+     * replace the placeholder, leaving the fixed suffix and NUL intact. */
+    char receipt[] = "/work/srvros-work/air62-ssd-files-0000000000000000.log";
+    char *release = receipt + sizeof(receipt) - sizeof("0000000000000000.log");
+    if (!display_profile_is_air62_board() ||
+        !air62_ssd_profile(cmdline, partition, fat, ext4, walk, files, ranges, false, release)) {
+        console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
+        console_sync();
+        halt_forever();
+    }
+    console_write("Air6,2 read-only SSD check. Leave USB connected. Automatic return to Ubuntu.\n");
+    console_printf("air62-ssd: profile %s\n", cmdline);
+    pci_init();
+    enum ahci_probe_result result = ahci_air62_probe(partition,
+        ranges ? AIR62_EXT4_RANGES : files ? AIR62_EXT4_FILES : walk ? AIR62_EXT4_WALK : ext4 ? AIR62_EXT4_SUPER : AIR62_EFI,
+        ranges ? air62_ext4_ranges : files ? air62_ext4_files : walk ? air62_ext4_walk : ext4 ? air62_ext4_check : fat ? air62_efi_check : NULL);
+    if (result == AHCI_PROBE_UNSAFE || result == AHCI_PROBE_REFUSED) {
+        console_printf("air62-ssd: %s. Photograph this screen and restart manually.\n",
+            result == AHCI_PROBE_UNSAFE ? "HALTED AHCI quiescence unproved" : "REFUSED controller or disk");
+        console_sync();
+        halt_forever();
+    }
+    console_printf("air62-ssd: result=%s internal_mounted=no ata_writes=0\n",
+        result == AHCI_PROBE_PASS ? "PASS" : "FAIL");
+    ssd_save_receipt(cmdline, files ? receipt :
+        walk ? "/work/srvros-work/air62-ssd-walk.log" :
+        ext4 ? "/work/srvros-work/air62-ssd-ext4.log" :
+        fat ? "/work/srvros-work/air62-ssd-fat.log" :
+        partition ? "/work/srvros-work/air62-ssd-partition.log" :
+        "/work/srvros-work/air62-ssd-probe.log", false);
 }
 
 static bool scratch_profile(const char *cmdline, bool internal, char volume[9], char identity[129], uint8_t proof[64]) {
@@ -3090,6 +3167,28 @@ void kmain(void) {
     if (mouse_ready) {
         ioapic_route_isa_irq(12, 44);
     }
+    bool ssd_files = cmdline_has_token(cmdline, "srvros.ssd-browse=files");
+    bool ssd_desktop = ssd_files || cmdline_has_token(cmdline, "srvros.ssd-browse=desktop");
+    bool explore = cmdline_has_token(cmdline, "srvros.ssd-browse=explore");
+    bool ssd_general = ssd_desktop || explore || cmdline_has_token(cmdline, "srvros.ssd-browse=general");
+    bool ssd_auto = ssd_files || explore || cmdline_has_token(cmdline, "srvros.ssd-browse=auto");
+    bool ssd_browse = ssd_general || ssd_auto || cmdline_has_token(cmdline, "srvros.ssd-browse=1");
+    char ssd_release[16];
+    bool ssd_session = cmdline_has_token(cmdline, "srvros.ssd=read-only");
+    bool standard_desktop = ssd_session && !ssd_browse;
+    if (ssd_browse || ssd_session) {
+        if (!display_profile_is_air62_board() ||
+            !air62_ssd_profile(cmdline,false,false,false,false,false,false,true,ssd_release)) {
+            console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
+            console_sync();
+            halt_forever();
+        }
+        if (standard_desktop) ssd_browse = ssd_general = ssd_desktop = true;
+    } else if (cmdline_has_token(cmdline, "srvros.capture=air62-ssd-read-only")) {
+        bootlog_extend_capture();
+        air62_ssd_trial(cmdline);
+        halt_forever();
+    }
     bool window_requested=cmdline_has_token(cmdline,"srvros.vtd-window=air61-no-read");
 #ifdef SRVROS_AIR61_READ_QUALIFICATION
     if(window_requested)halt_forever();
@@ -3738,7 +3837,7 @@ void kmain(void) {
     if (trial_flash) {
         console_write("storage: EHCI system disk trial; AHCI disabled\n");
     } else if (cmdline_has_token(cmdline, "srvros.storage=ram")) {
-        console_write("storage: RAM-only mode; AHCI disabled\n");
+        console_write(ssd_browse ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
     } else {
         ahci_init();
         if(virtio_baseline) {
@@ -3802,8 +3901,10 @@ void kmain(void) {
     }
     if (installed == INSTALLED_ROOT_LEGACY) {
         bool ram_boot = cmdline_has_token(cmdline,"srvros.storage=ram");
+        /* The USB metadata was saved without a writable system disk.
+         * Keep /fat in the reserved boot inode range during this trial. */
         mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
-            ram_boot && cmdline_has_token(cmdline,"srvros.ram-writable=on"));
+            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse);
     }
     persist_bootlog();
     console_write(vfs_namespace_system_activate()?
@@ -5268,7 +5369,22 @@ void kmain(void) {
         __asm__ volatile ("cli" : : : "memory");
         desktop_lid_finish(passed, retired);
     }
-    if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
+    /* The SSD mount spans desktop exits and reopens. The monitor owns
+     * retirement and the USB report for every power transition. */
+    if (ssd_browse) {
+        boot_set_framebuffer_quiet(false);
+        if (!init_ready || !timer_running ||
+            !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop,
+                standard_desktop ? (cmdline_has_token(cmdline,"srvros.ssd-health=read") ? AIR62_HEALTH : AIR62_STANDARD)
+                                 : ssd_session ? AIR62_SESSION : AIR62_CAPTURE)) {
+            console_write("SSD startup refused. Photograph screen and restart manually.\n");
+            console_sync();
+            halt_forever();
+        }
+    }
+    if (ssd_session) {
+        console_write("desktop-session: Internal SSD mounted read-only at /ssd. Keep the workspace USB connected.\n");
+    } else if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
         console_printf("desktop-session: providers brightness=%u audio=%u thermal=%u smc=%u ethernet=%u; kernel services persist across desktop exit\n",
             (uint64_t)cmdline_has_token(cmdline,"srvros.laptop-services=brightness"),
             (uint64_t)cmdline_has_token(cmdline,"srvros.audio=hda"),

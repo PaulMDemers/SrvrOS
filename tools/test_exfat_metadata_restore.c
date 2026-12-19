@@ -108,6 +108,18 @@ static void boot_image_identity_regression(void) {
     unsigned prior_writes = writes, prior_flushes = flushes;
 
     with_boot_archive = true;
+    /* The original SSD desktop copied the image to writable RAM. Even
+     * a clean RAM device consumes the saved workspace root identity. */
+    vfs_init();
+    boot.write = block_write;
+    boot.flush = flush;
+    assert(fs_mount_block(fs_driver_named("exfat"), "/fat", &boot, FS_CLEAN));
+    assert(fs_is_writable("/fat") && vfs_lookup("/fat")->metadata.inode == home_root.inode);
+    assert(fs_mount_block(fs_driver_named("exfat"), "/work", &device, FS_NORMAL));
+    assert(!fs_is_writable("/work") && fs_unmount("/work") && fs_unmount("/fat"));
+    boot.write = NULL;
+    boot.flush = NULL;
+
     vfs_init();
     assert(fs_mount_block(fs_driver_named("exfat"), "/fat", &boot, FS_NORMAL));
     assert(vfs_lookup("/fat")->metadata.inode == home_root.inode);
