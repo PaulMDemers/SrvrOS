@@ -196,8 +196,8 @@ def main():
         assert b"s3-fixture: rtc_pnot_sequence=1" in report
         assert b"s3-fixture: aml_reopened=1" in report
         assert b"q35-s3-usb: mounted=1" in report
-        assert report.index(b"xhci-sleep: idle=1 halted=1 master_off=1") < report.index(
-            b"xhci-sleep: held=1 master_restored=1 running=1 noop=1") < report.index(
+        assert report.index(b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < report.index(
+            b"xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1") < report.index(
             b"q35-s3-usb: revoked=1 reopened=1")
         (logs / "q35-s3-final.txt").write_bytes(report)
         check_alarm_reset(args.qemu, work / "reset-qmp.sock")

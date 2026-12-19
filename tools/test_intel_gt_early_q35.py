@@ -99,8 +99,8 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             if survey == "s3-xhci":
                 assert final.count(b"xhci-sleep:") == 2
                 assert final.index(b"air72-s3-usb: revoked=1") < final.index(
-                    b"xhci-sleep: idle=1 halted=1 master_off=1") < final.index(expected.encode()) < final.index(
-                    b"xhci-sleep: held=1 master_restored=1 running=1 noop=1") < final.rindex(
+                    b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < final.index(expected.encode()) < final.index(
+                    b"xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1") < final.rindex(
                     b"workspace: ready at /work/srvros-work") < final.index(b"air72-s3-usb: held=1")
             else:
                 assert b"xhci-sleep:" not in final

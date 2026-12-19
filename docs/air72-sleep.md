@@ -177,20 +177,36 @@ Leave the lid open, AC connected and only the direct workspace drive
 attached. USB input is unavailable in this automatic test. Photograph
 any stop message before restarting. Ubuntu stays the default.
 
-The test configures only direct storage, defers the internal SD reader
+On release `328d7a11eadf2ec8`, the Air stopped after the controller
+reported a successful No Op. The screen showed both lid arming cycles
+passed, then a USB transaction error on slot 1, DCI 4 (bulk OUT). The
+driver quarantined the device and refused the remount. Only the startup
+snapshot survived. That release did not record the link state, so the
+cause of the transaction error remains unconfirmed.
+
+The revised test configures only direct storage, defers the internal SD reader
 and other USB classes, and leaves hub discovery and polling off. This
 gives the boot owner a finite set of synchronous transfers to complete.
 After unmount and write revocation, it checks for one matching physical
-drive, idle endpoints and no competing users. It waits for a fresh No Op
-completion before clearing Run/Stop. See the
-[Intel xHCI specification, sections 4.23 and 5.4.1.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
+drive, idle endpoints and no competing users. It requires a direct
+SuperSpeed drive with 512-byte sectors, as observed on this Air.
+It reads sector zero through the physical block driver and stops bulk
+OUT, bulk IN and endpoint zero with the Suspend flag. Each command must
+complete for the correct slot and leave its endpoint stopped. The port
+must enter U3 before a fresh No Op and clearing Run/Stop. See the
+[Intel xHCI specification, sections 4.15, 4.23 and 5.4.1.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
 
 The driver verifies the halted state before clearing PCI bus mastering.
 It reads back the change and repeats both lid cycles with the controller
 halted. Before restoring the exact PCI command it rechecks the halt,
-slot table, event ring table and port state. A fresh command completion
-after restart and an uncached workspace reopen precede report writes.
-Failure leaves the DMA allocations pinned and prevents a writable reopen.
+slot table, event ring table and U3 state. Following a fresh controller
+command completion, the driver requests U0, waits for a new link change
+and allows at least 10 ms of recovery. It rings all three endpoint
+doorbells, repeats the physical read and compares all 512 bytes in RAM.
+The comparison supplements the existing physical parent, volume and
+workspace marker checks. No sector contents enter the log.
+A failed transfer or mismatch stops the trial with writes disabled.
+There is no retry, replacement drive selection or reset on error.
 
 Check the exit log with `python3 tools/air72_power.py --s3-xhci EXIT_LOG`.
 Require halt before inventory and restart after the wake checks, before

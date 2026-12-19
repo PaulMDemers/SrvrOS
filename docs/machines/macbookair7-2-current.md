@@ -107,10 +107,16 @@ cycles on the reference Air with no retry. The USB workspace stayed
 unmounted with writes revoked. Reopening the same volume, saving the
 report and returning to Ubuntu passed. The controller kept running.
 
-The next opt-in check stops and restarts xHCI around this same test.
-Use only the direct workspace drive. Defer other USB class drivers.
-This touches xHCI, Air preflight and the Q35 fixture. Keep ordinary
-Home and the Pro8,1 firmware path unchanged. No power loss or S3 entry.
+Release `328d7a11eadf2ec8` failed to reopen the workspace. The screen
+showed both lid checks and a successful xHCI restart, then a bulk OUT
+transaction error (slot 1, DCI 4, CC 4). The device was quarantined
+with writes revoked. Only the startup snapshot survived.
+
+The next awake check suspends the direct SuperSpeed workspace endpoints
+and link around the controller halt. Verify a physical read before
+remount. Scope is xHCI, Air preflight verification and Q35. Other USB
+classes remain deferred. No changes to ordinary Home, Pro8,1 or S3
+entry.
 
 ## Unified Home on Air7,2
 
