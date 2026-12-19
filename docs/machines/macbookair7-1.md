@@ -6042,3 +6042,13 @@ EFI helper loaded. No new USB session was expected on this halt.
 Photo and EFI evidence archived locally. Both replays matched,
 358 previous files unchanged, USB clean, current and recovery images
 verified, Ubuntu default and used request cleared.
+
+### Air7,1 pre-reset acknowledgement objective
+
+On device/macbookair7-1/hda-verification from c9814dd75, reviewed
+main 6c8d5ff62. Isolate a v16 terminal profile for one SDIN0
+acknowledgement with CRST high after confirmed DMA inhibition.
+Require clear readback before assertion, during reset and before
+release. Preserve the wake, timing, ownership and recovery guards,
+timed failure observations and prior evidence. Test and collect
+the new ordering separately. No D3 or active audio changes.
