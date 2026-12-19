@@ -138,12 +138,26 @@ The framebuffer recorded 922, 909 and 942 uploads, with peak gaps of
 cleared the address, scrubbed the pool four times, released the display
 and returned. Ubuntu rebound wl. Retain this image for recovery.
 
-The next isolated `--air-bcm4360-home` trial uses the same boot framebuffer
-and fixed peer with manual input only. Follow the checklist at the hidden
-prompt. Verify two connections, explicit disconnect after the first,
-exit while connected after the second, both lease receipts, pool scrubbing,
-display closure and Ubuntu recovery. This profile has no saved credentials
-or automated downloads. Ordinary desktop networking remains separate.
+Interactive Home release `d3baae09145faf8c` at `5d56c53c3` passed on
+this unit using `--air-bcm4360-home`. Both sessions used the configured
+WPA2 network, local hidden input and the inherited boot framebuffer.
+
+- In `session-000662f670783ec0-00`, Settings connected and disconnected
+  twice. The operator confirmed both manual disconnects and good movement.
+  The original check expected exit while connected. A separate review
+  verified the two explicit disconnect commands and both lease retirements.
+- In `session-000662f688d92741-00`, Settings connected, disconnected and
+  reconnected. The connections took 9.59 and 9.27 seconds, including 9.18
+  and 8.88 seconds of passive discovery. Home exited with the second
+  connection active. The controller issued the final disconnect, cleared
+  the address and retired both leases on the same worker. The final
+  733 RX and 11 TX mappings were released. The pool was scrubbed three
+  times and no packets, allocations or timers remained.
+
+Both runs closed the display, exited with status zero and returned to
+Ubuntu with wl bound. Keep `f4209e59e1660663` as the recovery entry.
+The ordinary Haswell tear-free desktop with laptop services still needs
+separate integration and validation.
 
 ## Automated drag regression
 

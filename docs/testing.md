@@ -2089,8 +2089,24 @@ hidden local prompt with the configured Home network. Bypass automatic
 file input. Verify `boot_framebuffer=1`, three lease cycles, two client
 exits, the gateway echo workload and all eight USB files. The client
 issues eight HTTP GETs to example.com. Keep AC and USB connected and
-allow the three-minute Home deadline plus time for shutdown. Interactive
-network selection and ordinary Wi-Fi Home remain disabled on Air6,1.
+allow the three-minute Home deadline plus time for shutdown. Require
+at least two completed framebuffer uploads per connection and
+`boot_framebuffer_closed=1`. These uploads do not measure scanout.
+
+After the automated check, use `--air-bcm4360-home` for interactive
+Settings on Air6,1. Keep AC and USB attached. Enter the password only at
+the hidden SrvrOS prompt using the US keyboard layout. This profile uses
+the configured network and does not save credentials. In Settings,
+connect while moving the pointer, disconnect, wait for Disconnected and
+reconnect while dragging Settings. Once Connected, leave Wi-Fi on and
+choose **SrvrOS > Return to console**. Verify two cleared and scrubbed
+lease epochs on the same worker, `exit_connected=1 epoch=2 stopped=1
+cleared=1 retired=1`, display closure, clean controller return and Ubuntu
+driver recovery. A second explicit Disconnect tests manual cleanup and
+leaves the exit-while-connected check outstanding. This profile runs
+without automated HTTP requests or USB test samples. Network selection
+beyond the configured peer and ordinary Wi-Fi Home remain disabled on
+Air6,1.
 
 For unattended Air7,2 trials the local Ubuntu launcher uses
 `tools/air_bcm4360_key.py` with the verified private proof image.
