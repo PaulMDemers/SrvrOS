@@ -7026,3 +7026,23 @@ PCI command 6. Both logs must agree. Watch A and B through the
 planned C clear. Photograph HDMI HALTED lines and restart into Ubuntu
 if halted. The idle measurements precede the reset. Physical well
 shutdown, watermarks and Thunderbolt changes remain out of scope.
+
+### v23 native return — stopped at B, reset unverified
+
+Release `55f313728c406f8b`, source `1451f9927`. GRUB loaded the
+matching EFI helper and the host boot changed. The operator's photo
+shows the marker and B After with firmware restored and verified.
+The display stayed there. No C, visible fault code or new USB session.
+Both archived replays confirm no session. The photo and EFI records
+are retained in the local release archive.
+
+Marker 4 announces the test before the HDMI lease or reset. It mutes
+the framebuffer again before returning. The fault path prints while
+the display exclusion can still be held, so a guarded halt can leave
+the same screen as a stall. Neither CRST edge, codec recovery nor DMA
+handback is proved. Preserve the exclusion and capture the last phase
+independently of normal console output before retrying. No well-off
+trial until powered recovery is verified.
+
+All 318 prior files unchanged. USB inspection clean, used selection
+cleared, Ubuntu default and recovery verified. No next boot armed.
