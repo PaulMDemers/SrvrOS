@@ -4,6 +4,17 @@ from pathlib import Path
 import hardware_desktop as desktop
 
 class CollectionTests(unittest.TestCase):
+    def test_wifi_departure_attention(self):
+        row = "air-bcm4360: link_leave_reason=8 peer_mask=3 drain_polls=1 released=1 listen_polls=20 m1=1"
+        self.assertFalse(desktop.needs_attention(row))
+        self.assertFalse(desktop.needs_attention(row.replace("reason=8", "reason=3")))
+        self.assertFalse(desktop.needs_attention(
+            "air-bcm4360: link_leave_reason=0 peer_mask=0 drain_polls=0 released=0 listen_polls=1000 m1=0"))
+        for old, new in (("reason=8", "reason=0"), ("reason=8", "reason=4"), ("peer_mask=3", "peer_mask=0"),
+                         ("released=1", "released=0"), ("drain_polls=1", "drain_polls=201"),
+                         ("listen_polls=20", "listen_polls=1001"), ("m1=1", "m1=1 SAVE FAILED")):
+            self.assertTrue(desktop.needs_attention(row.replace(old, new)))
+
     def test_scheduler_phase_attention(self):
         row = ("app-phase-sched: pid=8 role=5 window=1 stage=first-draw "
                "start_us=4085258 end_us=4101749 blocked_us=0 ready_us=6044 "

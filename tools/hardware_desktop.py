@@ -914,6 +914,17 @@ def needs_attention(line):
     # expected during pointer work; other reason/failure lines remain actionable.
     if re.fullmatch(r"trackpad-tap-reject: reason=movement count=[0-9]{1,10} two_finger=[0-9]{1,10} max_age_us=[0-9]{1,10} max_travel=[0-9]{1,10}",line):
         return False
+    # A verified local disassociation has an 802.11 reason code.
+    leave = re.fullmatch(
+        r"air-bcm4360: link_leave_reason=(0|3|8) peer_mask=(0|3) drain_polls=([0-9]{1,3}) "
+        r"released=([01]) listen_polls=([0-9]{1,4}) m1=([01])", line)
+    if leave:
+        reason, peers, polls, released, listen, _ = map(int, leave.groups())
+        if listen > 1000 or polls > 200:
+            return True
+        if reason == 0:
+            return bool(peers or polls or released)
+        return peers != 3 or released != 1
     if any(token in line for token in ("SAVE FAILED","deskd: FAIL","reason=","exception:")):
         return True
     if line.startswith(("laptop-capture: completed=NO", "battery: HALTED", "battery: FAILED", "battery: REFUSED", "battery-capture: returned=yes clean=NO",
