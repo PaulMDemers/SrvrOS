@@ -5913,3 +5913,21 @@ the last line. Keep AC and USB connected and leave the jack empty.
 paint, no flush under reset, and conflicting or missing checkpoint
 records. Both blitter rehearsals and PCH/RTC/handoff checks passed.
 Native visibility and reset outcome remain pending.
+
+### Air7,1 visible CRST return halted during reset
+
+Release 5f343bb12a153997 at 394d631c7. Local photograph shows
+Audio 80, 81, 82, then air71-crst HALTED stage=2 commands=0 low=0
+settle=0 last=0 and ap-step 85. The display checkpoints worked.
+The BSP verified command 2, stopped engines and GCTL zero on entry
+to reset. No release or post-reset codec command was demonstrated.
+The low field is assigned only after the delay, ownership and control
+checks, SDIN0 acknowledgement, readback and second delay. Zero does
+not measure the pulse or prove that the acknowledgement was issued.
+Separate these checks and capture the existing reads on failure before
+considering any policy change. Keep D3 blocked.
+
+Matched EFI helper trace, no new USB session, no exit snapshot.
+Both replays reproduced the incomplete collection. Photo and receipts
+retained locally. All 358 prior files intact, USB clean, service verified
+current and recovery images and Ubuntu default. Used ticket cleared.
