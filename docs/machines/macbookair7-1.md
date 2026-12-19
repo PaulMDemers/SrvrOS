@@ -5734,3 +5734,13 @@ PCH command and VCS1 restored, timers and APs returned, package C3
 remained zero. Exit verified, 352 prior files intact, USB clean,
 Ubuntu default and recovery verified, one-shot cleared. All 504
 focused tests passed including the native zero-SET regression.
+
+### Active scope — v13 inactive pin guard
+
+On the unchanged Air7,1 routes image profile and matched pins, replace
+the Linux fixed-pin assumption with the exact native 0x11 disconnected
+state and the observed DAC 02, headphone 10 and speaker 12 records.
+Recheck them inside the tag batch. Preserve every existing ownership,
+clock, rollback and wake guard. Limit writes to the same disabled-tag
+pair. Version the diagnostic evidence, preserve old archive replay
+and test drift and loss of handback. No D3hot or Home changes.
