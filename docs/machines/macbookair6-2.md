@@ -1707,3 +1707,29 @@ The Ubuntu verifier decoded driver output from simulated disappearance
 and persistence of the pair at retirement and rejected persistence.
 Storage, Files, ext4, boot tooling and receipt regressions passed with
 unchanged pins. Physical correlation is pending.
+
+### Last read correlation return
+
+Physical release `d283985a83bc0c52` at `e542eeb7f` recorded **FAIL**.
+The final read (sequence 2467, command 3227, LBA 135355518) transferred
+512 of 512 bytes. PxIS changed from 0x400000 to 0x400021, adding
+exactly 0x21. TFD was 0x50, D2H was 0x00504034 and SERR was 0x50000
+at completion. No pre-command SERR sample was captured. The proof
+requires zero initial PxIS, exactly 0x21 at completion and zero SERR.
+This run did not satisfy those conditions.
+
+The first shutdown poll 60.848 seconds later still had PxIS 0x400021,
+but TFD was 0x80 and SSTS 0x133. It rejected interrupt-status after
+5 microseconds. The stopped port showed PxIS 0x400000 with TFD still
+busy. Both engines stopped and CI and SACT were zero. The addresses,
+D2H word and SERR agreed across completion and both shutdown samples.
+Capture pre-command link and error state to separate existing flags
+from new faults. Preserve the independent busy and retirement checks.
+
+Desktop exit took 61.53 seconds including idle. The console and desktop
+read 410 and 7,652 bytes and the session discovered 1,761 doc entries.
+All eleven hashes matched Ubuntu across 13,563,356 bytes. No ATA writes
+or journal replay were reported. Ubuntu EFI, installed release and
+recovery verified with GRUB one-shot cleared. Only the new receipt
+and workspace metadata changed on USB. No offline USB filesystem check
+ran on return. Evidence is archived under the release's `browse-return`.
