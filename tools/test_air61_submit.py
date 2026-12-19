@@ -1,7 +1,7 @@
 import unittest
 
 from air61_submit import analyze
-from air61_frames import check_vm, compare
+from air61_frames import check_vm, compare, drag_costs
 
 
 LOG = """desktop-drag-trace: requests=8 ranges=2 stalls=2 dropped=0
@@ -18,6 +18,20 @@ hsw-desktop: frames=8
 
 
 class SubmitTests(unittest.TestCase):
+    def test_drag_costs_with_partial_stall_detail(self):
+        log = """desktop-drag-trace: requests=300 ranges=1 stalls=299 dropped=43
+desktop-drag-range: first=1 last=300 moves=300 first_us=100 last_us=11960100
+air61-drag-cost: first=1 wifi=11 changed=0 slow=299 peak_us=40000 samples=299 draw_us=500000 upload_us=200000 present_us=10000000
+"""
+        report, = drag_costs(log)
+        self.assertEqual(report["movement_hz"], 25)
+        self.assertEqual(report["before_draw_us"], 1260000)
+        for old, new in (("samples=299", "samples=256"), ("slow=299", "slow=298"),
+                         ("peak_us=40000", "peak_us=39000"), ("ranges=1", "ranges=2"),
+                         ("draw_us=500000", "draw_us=5000000"), ("first=1 wifi", "first=2 wifi")):
+            with self.assertRaises(ValueError):
+                drag_costs(log.replace(old, new))
+
     def test_vm_injected_pause(self):
         log = """desktop-drag-trace: requests=3 ranges=1 stalls=1 dropped=0
 desktop-drag-range: first=1 last=3 moves=3 first_us=100 last_us=600000

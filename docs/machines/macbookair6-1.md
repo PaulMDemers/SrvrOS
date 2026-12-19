@@ -196,6 +196,21 @@ The trace dropped 49 additional records. These selected samples cannot
 establish a Wi-Fi regression. Compare the same window and motion with
 the radio offline and online before assigning a cause.
 
+### Wi-Fi drag comparison
+
+The desktop now copies equal-density client rows directly and skips
+lower layers behind the opaque body of a large front window. Translucent
+titles, shadows and overlays retain their normal composition. On Ubuntu
+the 1366×768 host fixture with three overlapping windows reduced median
+1× paint time from 13.4 ms to 2.8 ms and pixel writes from 57,620,730
+to 12,109,468 over 15 moves. Full-buffer comparison passed at both
+densities and with mixed densities. Native pacing remains to be measured.
+
+Keep release `3260e961cc1f17b4` as recovery. In the private v6 image,
+use one Settings window and the same motion before Connect, after
+Connect and after reconnect. Wait for scanning to finish first. Compare
+the range totals and retain all handback checks from the combined trial.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.

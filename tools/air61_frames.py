@@ -91,6 +91,35 @@ def native(text):
                                for k in ("intervals", "gaps", "ready_us", "pre_poll_over_10ms", "acpi_longest")})
 
 
+def drag_costs(text):
+    """Summarize whole ranges independently of the bounded stall detail."""
+    trace = one(text, "desktop-drag-trace")
+    ranges = rows(text, "desktop-drag-range")
+    costs = rows(text, "air61-drag-cost")
+    if not ranges or len(ranges) != len(costs) or len(costs) != trace["ranges"]:
+        raise ValueError("incomplete drag summaries")
+    previous = 0
+    result = []
+    for r, c in zip(ranges, costs):
+        n = r["moves"] - 1
+        duration = r["last_us"] - r["first_us"]
+        paint = sum(c[k] for k in ("draw_us", "upload_us", "present_us"))
+        if not (previous < r["first"] == c["first"] <= r["last"] <= trace["requests"]
+                and 0 <= n <= r["last"] - r["first"] and c["samples"] == n
+                and c["slow"] <= n and c["peak_us"] <= duration <= n*c["peak_us"]
+                and bool(c["slow"]) == (c["peak_us"] > 25000)
+                and paint <= duration and bool(duration) == bool(n)
+                and c["changed"] in (0, 1)):
+            raise ValueError("inconsistent drag summary")
+        previous = r["last"]
+        result.append(dict(**c, intervals=n, duration_us=duration,
+                           movement_hz=round(n*1000000/duration, 2) if n else None,
+                           before_draw_us=duration-paint))
+    if sum(c["slow"] for c in costs) != trace["stalls"]:
+        raise ValueError("wrong total slow interval count")
+    return result
+
+
 def compare(before, after):
     a, b = native(before), native(after)
     # Gate on the rate, since faster drags produce more completed moves.
@@ -100,9 +129,15 @@ def compare(before, after):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
-    parser.add_argument("candidate", type=Path)
+    parser.add_argument("candidate", type=Path, nargs="?")
+    parser.add_argument("--drag-costs", action="store_true", help="report one session by drag, including cached Wi-Fi flags")
     args = parser.parse_args()
     try:
+        if args.drag_costs and args.candidate is None:
+            print(json.dumps(drag_costs(args.baseline.read_text()), indent=2))
+            raise SystemExit(0)
+        if args.drag_costs or args.candidate is None:
+            parser.error("use --drag-costs EXIT_LOG or BASELINE CANDIDATE")
         report = compare(args.baseline.read_text(), args.candidate.read_text())
     except (KeyError, ValueError, OSError) as exc:
         parser.error(str(exc))

@@ -181,6 +181,20 @@ A single pair can vary with motion. Inspect the JSON per drag and use
 `tools/air61_submit.py` for individual timestamps. Keep using the native
 collector for release, workspace and recovery checks.
 
+For the Air6,1 Wi-Fi comparison use AC and the same overlapping windows.
+Drag Settings continuously left and right for eight seconds with the
+radio idle after discovery. Release, connect, wait two seconds after
+Connected and repeat. Disconnect, reconnect and repeat after the same
+settling time. Leave Wi-Fi connected and idle for 30 seconds before
+Ctrl+Alt+Esc. Review `python3 tools/air61_frames.py --drag-costs EXIT_LOG`.
+Each summary counts movement intervals after the first frame, gaps over
+25 ms and elapsed draw, upload and presentation time in microseconds.
+The Wi-Fi flags come from the cached status bar sample. Exclude ranges
+with changed flags from steady-state comparisons. Movement frequency
+depends on pointer input. It is distinct from panel refresh rate.
+These totals survive saturation of the individual stall records.
+The stricter two-run comparison still requires complete stall evidence.
+
 ## Current native desktop
 
 `make test-desktop` now covers the shared widget models/controllers, client

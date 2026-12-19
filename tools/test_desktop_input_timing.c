@@ -64,10 +64,20 @@ int main(void) {
         desktop_trace_drag(&t,1,0,0,0,0,0,130000,0,0);
     }
     assert(t.ranges==DRAG_STALLS+4 && t.stalls==t.ranges && t.stall[0].seq==4);
+    struct drag_trace cost={.extended=1,.wifi_flags=8};
+    desktop_trace_drag(&cost,1,1,1,2,3,4,100,0,0);
+    desktop_trace_drag(&cost,1,1,101,102,104,107,25100,0,0);
+    cost.wifi_flags=4;
+    desktop_trace_drag(&cost,1,0,25101,25102,25105,25106,50101,0,0);
+    const struct drag_range *r=&cost.range[0];
+    assert(r->samples==2 && r->slow==1 && r->peak_us==25001);
+    assert(r->draw_us==5 && r->upload_us==4 && r->present_us==49988);
+    assert(r->wifi_first==8 && r->wifi_changed);
     struct drag_trace full={.extended=1};
     desktop_trace_drag(&full,1,1,0,0,0,0,1,0,0);
     for(unsigned i=1;i<=AIR61_STALLS+1;i++)
         desktop_trace_drag(&full,1,1,0,0,0,0,1+i*30000,0,0);
+    assert(full.range[0].slow==AIR61_STALLS+1 && !full.range[0].samples);
     assert(full.stalls==AIR61_STALLS+1 && full.stall[AIR61_STALLS-1].seq==AIR61_STALLS+1);
     struct srv_sched_trace q={.version=SRV_SCHED_TRACE_VERSION,.start_us=10,.end_us=90,
         .ready_us=51,.blocked_us=29,.dispatches=2,.exclusions=1};

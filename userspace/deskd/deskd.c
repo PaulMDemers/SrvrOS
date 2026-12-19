@@ -298,6 +298,7 @@ struct session {
     unsigned idle_lock_minutes;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     unsigned battery_initial_ac,battery_latest_ac,battery_changes;
+    unsigned wifi_flags;
     struct srv_battery_status battery_status;
     int battery_result;
     struct desk_battery_alert battery_alert;
@@ -1134,7 +1135,9 @@ static const char *wifi_label(const struct srv_wifi_snapshot *v) {
 static void wifi_update(struct session *s) {
     if(!s->scene.apps || s->damage.width<800)return;
     struct srv_wifi_snapshot v;
-    const char *label=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK?wifi_label(&v):"";
+    int available=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK;
+    s->wifi_flags=available?v.flags:0;
+    const char *label=available?wifi_label(&v):"";
     if(!strcmp(label,s->scene.wifi))return;
     int layout=!s->scene.wifi[0]!=!label[0];
     strcpy(s->scene.wifi,label);
@@ -4930,6 +4933,8 @@ int main(int argc,char **argv) {
                 }
                 desktop_timing_drag(&timing,moved);
                 uint64_t before=drags.stalls;
+                /* Sample the status bar cache, without a new syscall per frame. */
+                drags.wifi_flags=s.wifi_flags;
                 desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
                     poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
                 if(drags.extended && before<stall_limit && drags.stalls>before) {
@@ -5516,6 +5521,10 @@ int main(int argc,char **argv) {
             desk_log("desktop-drag-range: first=%llu last=%llu moves=%llu first_us=%llu last_us=%llu\n",
                 (unsigned long long)r->first,(unsigned long long)r->last,(unsigned long long)r->moves,
                 (unsigned long long)r->first_us,(unsigned long long)r->last_us);
+            if(drags.extended)desk_log("air61-drag-cost: first=%llu wifi=%u changed=%u slow=%llu peak_us=%llu samples=%llu draw_us=%llu upload_us=%llu present_us=%llu\n",
+                (unsigned long long)r->first,r->wifi_first,r->wifi_changed,
+                (unsigned long long)r->slow,(unsigned long long)r->peak_us,(unsigned long long)r->samples,
+                (unsigned long long)r->draw_us,(unsigned long long)r->upload_us,(unsigned long long)r->present_us);
         }
         if(drags.extended)desk_log("air61-poll-profile: threshold_us=10000\n");
         for(unsigned i=0;i<drags.stalls && i<stall_limit;i++) {
