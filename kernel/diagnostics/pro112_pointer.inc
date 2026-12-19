@@ -20,6 +20,7 @@ void ptr112_record(unsigned kind,uint64_t now,uint64_t a,uint64_t b,uint64_t c,u
 /* Log only after display handback. No contact or motion data from other
  * desktops, no report payloads, no key events. All clocks are monotonic us. */
 static void ptr112_dump(void) {
+    ptr112_ring_dump();
     console_printf("pro112-pointer: v=1 rows=%u full=%u\n",(uint64_t)ptr112_used,(uint64_t)ptr112_full);
     bool muted=console_framebuffer_muted();
     if (!muted) console_set_framebuffer_muted(true);

@@ -330,10 +330,10 @@ def main():
     ]
     help_files = [
         ("ptr112.txt", b"Trackpad timing - RAM only. Keep AC and USB attached.\n\n"
-         b"1. Sweep left and right slowly. Stop sharply, then lift.\n"
-         b"2. Repeat faster, reversing several times without lifting.\n"
-         b"3. Lift and reposition. Drag this window and release.\n"
-         b"Watch for jumps and motion after stopping. Aim for 15 seconds.\n\n"
+         b"1. Move back and forth continuously for 10 seconds.\n"
+         b"2. Drag this window back and forth for 10 seconds.\n"
+         b"3. Release, move quickly, stop sharply, then lift.\n"
+         b"Watch for jumps, trailing motion or changes in delay.\n\n"
          b"SrvrOS > Return to console or Ctrl-Alt-Esc ends the test.\n"
          b"If halted, photograph the screen and power off without retry.\n"),
         ("retina.txt", b"Retina desktop trial - about 15 seconds\n\n"

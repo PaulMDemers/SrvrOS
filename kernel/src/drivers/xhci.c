@@ -1582,16 +1582,9 @@ static void storage_service_result(struct xhci_device *d,bool sampled,bool avail
 }
 #ifdef SRVROS_PRO112_POINTER
 #include "../../diagnostics/pro112_pointer.h"
-/* The boot CPU holds IRQ exclusion across the latch wait. Sample only
- * ownership of the next event, never advance the ring or touch MMIO.
- * Events behind the head and arrivals outside that wait have no sample. */
-static uint64_t ptr112_seen,ptr112_polled;
-void ptr112_peek(void) {
-    if (!ptr112_seen && xhci.event_ring && !xhci.stopping) {
-        volatile struct xhci_trb *e=xhci.event_ring+xhci.event_dequeue;
-        if (((e->control&1u)!=0)==xhci.event_cycle) ptr112_seen=timer_monotonic_us();
-    }
-}
+static uint64_t ptr112_seen[XHCI_EVENT_TRB_COUNT],ptr112_polled;
+static unsigned ptr112_depth[XHCI_EVENT_TRB_COUNT],ptr112_polled_depth;
+static bool ptr112_servicing;
 #endif
 static bool poll_event(struct xhci_trb *event_out) {
     struct xhci_device *timed=storage_timing_device;
@@ -1607,8 +1600,10 @@ static bool poll_event(struct xhci_trb *event_out) {
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     copy_trb(event_out, event);
 #ifdef SRVROS_PRO112_POINTER
-    ptr112_polled=ptr112_seen;
-    ptr112_seen=0;
+    ptr112_polled=ptr112_seen[xhci.event_dequeue];
+    ptr112_polled_depth=ptr112_depth[xhci.event_dequeue];
+    ptr112_seen[xhci.event_dequeue]=0;
+    ptr112_depth[xhci.event_dequeue]=0;
 #endif
     wifi_mcu_loss_event(event_out,0);
     xhci.event_dequeue++;
@@ -3965,7 +3960,8 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                     t->frame.count?ptr112_xy(first->x,first->y):0,ptr112_xy(motion.dx,motion.dy),
                     t->frame.count | (motion.buttons<<8) | (changed<<16) |
                     (motion.palm_suppressed<<17) | (motion.typing_suppressed<<18) |
-                    (motion.drag_rebased<<19) | (motion.drag_handoff<<20));
+                    (motion.drag_rebased<<19) | (motion.drag_handoff<<20) |
+                    (ptr112_servicing<<21) | (ptr112_polled_depth<<22));
 #endif
                 t->vertical_commits+=motion.vertical_commit;
                 t->tap_pending_frames+=t->frame.count==2 && t->pointer.tap_armed;
@@ -5091,6 +5087,10 @@ bool xhci_pro112_trial_input_ready(void) {
     event_irq_restore(flags);
     return ready;
 }
+
+#ifdef SRVROS_PRO112_POINTER
+#include "../../diagnostics/pro112_ring.inc"
+#endif
 
 uint64_t xhci_keyboard_count(void) {
     return xhci.hid_keyboards;

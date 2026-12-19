@@ -158,7 +158,7 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
     for (unsigned poll=0;poll<HSW_HELD_US/100;poll++) {
         if (!fp112_pause() || !hsw_wake_held(r,io) || !fp112_page()) return false;
 #ifdef SRVROS_PRO112_POINTER
-        ptr112_peek();
+        if (to && poll<160 && poll%5==0) ptr112_peek(n);
 #endif
 #if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
         struct start112_poll sample={0};
