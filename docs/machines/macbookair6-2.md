@@ -1472,4 +1472,21 @@ A disposable KVM RAM desktop with the 18 public files showed both listings
 and the full Text read, then exited with three clients reaped and no
 errors. Host ext4 fixtures separately exercise discovery, hard links,
 access filtering and read failures. Pins match the v10 confirmation.
-Physical confirmation of the expanded controller range is pending.
+
+### 2026-12-18 — On-demand Ubuntu ext4 browsing passed on Air6,2
+
+The automated v12 trial on release `48fd0f724daaac87` from `ec6c2c122`
+passed physical and Ubuntu receipt checks. All nine SHA-256 hashes matched
+across 13,555,294 bytes, including the three on-demand paths above. The
+console listed 18 files and read all 468 bytes of `devuan.csv`. The desktop
+read all 6,111 bytes of `Artistic` and exited normally after 66.11 seconds,
+including the idle interval. The trial covered these paths and automatic
+app launches. Manual navigation and other directories remain unverified.
+
+The SSD reported the previously confirmed idle notification. Both engines
+stopped with CI and SACT zero. SrvrOS released the mount with no journal
+replay or ATA writes. Ubuntu resumed with the GRUB one-shot cleared.
+Ubuntu EFI, the installed release and recovery matched the archives.
+Only the new report and workspace metadata changed on SanDisk
+`554B-27A0`. No offline USB filesystem check ran on return. The local
+release archive contains the verified evidence under `browse-return`.
