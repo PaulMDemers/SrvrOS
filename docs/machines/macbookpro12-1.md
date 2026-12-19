@@ -4753,3 +4753,95 @@ The first physical question remains whether the spare can be held
 exclusively and its contents made visible to the display. The original
 also needs all competing writers stopped before sustained reuse.
 Simulation does not authorize either step.
+
+### Ownership for a single reversible flip · 2026-12-18
+
+**Keep the Pro observer read-only.** A single excursion to an
+existing spare and back avoids changing GPU translations and avoids ever
+drawing into the original. It still needs a live owner before the first
+CPU alias or plane write. None of the three archived sessions in the
+[comparison](#display-only-flips-with-inherited-mappings--2026-12-18)
+establishes that owner. No boot or device access is part of this audit.
+
+#### What the hardware records establish
+
+Replayed the same three releases with the graphics isolation tool and
+the CPU, PSR, GT, port and retirement checks from `pro121_session`.
+Both queue states yielded the same limits.
+
+* Pipe A reported offset, programmed base and live base zero in both
+  samples with control 0x98000400 and stride 10240. Keep the original
+  X fence [0,8704), image and 128 fetch translations intact. Block writes
+  through its aliases as well. The repeated first tile is live content.
+* Only the first external candidate [8704,12864) has the Pro CPU guard
+  evidence. Its GPU base is 0x02200000. The corresponding aperture span
+  is [0xb2200000,0xb3240000). Its graphics-reserved backing is pages
+  [8705,12865) relative to the stolen base. The other 50 aligned starts
+  are overlapping geometry choices. Do not transfer the guard evidence
+  to another choice. Keep the firmware ring [16111,16127) reserved.
+* [The temporary guard](../../kernel/src/drivers/pro121_owner.inc)
+  checks both CPU views, nine translation-table pages, the fence and
+  the primary control page. It denies aliases and **closes** before
+  [the GT observation](../../kernel/src/drivers/pro121_gt.inc) obtains
+  its display token. The token is later released. The guard cannot
+  authorize a writable view or plane access. Only selector 3 matched
+  strict UC in both views. Visibility and safe X-tiled writes are separate.
+* The console was muted and no pending flip was sampled. PSR was disabled
+  with link status 0x04000000. The conservative auxiliary check still
+  recorded reason 6. No observation retired readers. The software
+  blitter seal and stable firmware fields give no continuous firmware
+  exclusion. The peer audit establishes neither protection from DMA
+  into the spare and control paths nor completion of earlier writes.
+  No actual conflicting write is inferred.
+
+#### Software ownership is narrower than the required hardware rights
+
+Run `make test-pro121-flip-ownership`. The [host test](../../tools/test_pro121_flip_ownership.c)
+links the actual display lock, boot gate, interval registry, transfer
+admission and blitter port in an isolated process. It never supplies
+a device callback or framebuffer. An active shared user prevents
+acquisition. The exclusive pin then blocks participating clients, stale
+tokens and early release. The registry can hold each full spare separately
+and refuses all 2601 overlapping claims, including duplicate requests.
+The ring and boot fence stay reserved. Uncertain release blocks reentry.
+
+[Transfer admission](../../kernel/src/scanout_transfer.c) rejects both
+4128 and 4160 pages before it can examine live ownership. Its
+[fixed original vector](../../kernel/include/srvros/scanout_transfer.h)
+holds 4096 entries, 32 short of the fetch requirement and 64 short of
+the entire reservation. The test checks both sizes without a competing
+claim, with all five assurances declared synthetically. A 4096-page
+control reaches the assurance check but omits required translations.
+Never truncate the vector or claim independent portions as one grant.
+The [Air existing-flip experiment](../../kernel/diagnostics/intel_bdw_existing_flip.c)
+also fixes its own slot, backing, image and restoration sizes. Increasing
+one constant or adding device 162b would leave the ownership gap open.
+
+#### Minimum contract for any future trial
+
+1. Keep ordinary output away from the original from entry through clean
+   handback. Use a quiet pre-desktop boundary with no presenter, staging
+   client or pending console flush. Do not sync by painting into the
+   original. Pin the display gate and protect the exact route, original
+   aliases, spare, control registers, table and ring in one lifetime.
+2. Require a same-boot firmware handoff or verified exclusion, exclusion
+   of engine and peer accesses, completion of prior traffic, and no
+   outstanding readers of the spare. The current records supply none
+   of these continuous guarantees. Stop here under the current limits.
+3. A future provider would have to allow one controlled CPU view while
+   denying competing aliases. Save and verify only the spare's 4000
+   image pages (15.625 MiB). Leave its 128 translation-tail and 32
+   padding pages untouched. Prove cache visibility before publication.
+4. Validate both complete vectors and all rights again before each leg.
+   Require an advancing frame, matching live reads and an independent
+   reader check. Preserve the original unchanged for the reverse leg.
+   Returning to base zero alone does not prove that the spare is idle.
+5. Only after confirmed return and spare reader retirement may the
+   provider restore and verify the spare, close its alias and release
+   the display pin. After uncertain posting or lost ownership, retain
+   both ranges and the backup. Never blindly retry, repaint or release.
+
+The next useful host experiment is a single continuous, read-only
+reservation of the full candidate vector with simulated proof loss
+between stages. The first hardware dependency remains an actual source
+of firmware and peer exclusion. A larger software record cannot supply it.

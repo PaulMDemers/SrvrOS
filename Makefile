@@ -5575,6 +5575,14 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I shared/include -idirafter userspace/lib/include $< userspace/init/http_trial.c -o $@
 
+.PHONY: test-pro121-flip-ownership
+test-core: test-pro121-flip-ownership
+test-pro121-flip-ownership: build/tests/pro121-flip-ownership$(HOST_EXE)
+	$<
+build/tests/pro121-flip-ownership$(HOST_EXE): tools/test_pro121_flip_ownership.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
 .PHONY: test-pro121-original-flip
 test-core: test-pro121-original-flip
 test-pro121-original-flip: build/tests/pro121-original-flip$(HOST_EXE)
