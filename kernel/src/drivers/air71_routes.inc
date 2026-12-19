@@ -217,6 +217,11 @@ __attribute__((noinline)) bool air71_route_query(void) {
 #ifdef SRVROS_AIR71_D3HOT
         if(!air71_audio_step("D3hot  Guarded audio power cycle, then D0 recovery\n"))return false;
 #endif
+#ifdef SRVROS_AIR71_D3IDLE
+        extern bool air71_d3_idle_begin(void);
+        if(!air71_audio_step("Idle  Checking LAPIC and RTC before three C7s waits\n") ||
+           !air71_d3_idle_begin())return true;
+#endif
         if(!air71_link_reset()){
 #ifdef SRVROS_AIR71_D3HOT
             air71_audio_halt();

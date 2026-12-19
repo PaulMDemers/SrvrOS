@@ -29,7 +29,11 @@ bool air71_audio_begin(void) {
     console_set_framebuffer_muted(true);
     if(cols<64 || rows<16)return false;
     audio_panel_ready=true;
+#ifdef SRVROS_AIR71_D3IDLE
+    return air71_audio_step("Audio 80  Graphics released, three peers on standby\n");
+#else
     return air71_audio_step("Audio 80  Graphics, timers and other processors released\n");
+#endif
 }
 
 void air71_audio_halt(void) {

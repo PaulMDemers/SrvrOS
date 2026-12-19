@@ -1,4 +1,4 @@
-/* v17 only, after all APs have retired. Keep CRST asserted throughout.
+/* v17 active BSP or v18 coordinated C7s. Keep CRST asserted throughout.
  * PCI PM 1.2 transition quiet time in both directions. No audio MMIO
  * between clearing Command and verifying D0, identity, BAR and decode.
  * Never replay bus master, firmware buffers, PME status or wake events. */
@@ -33,14 +33,23 @@ static bool d3_reset_held(void) {
            !air_audio_read(14,2) && d3_guard(2,8);
 }
 
-/* Nothing here enters idle. Do not attribute these deltas to the
- * separate coordinated idle rounds, which all precede the PM writes. */
+#ifdef SRVROS_AIR71_D3IDLE
+extern bool air71_d3_idle_ready(unsigned);
+extern bool air71_d3_idle_wait(unsigned);
+#endif
+
+/* Keep the outer counters around the entire request. In v18 the
+ * nested sample covers only the interval after arming all peers. */
 static bool d3_measure(unsigned i,unsigned pm) {
     struct d3_window *r=&d3.row[i];
     if(!d3_guard(0,pm))return false;
     uint64_t start=timer_monotonic_us(),tsc=d3_counter(0x10);
     uint64_t c2=d3_counter(0x60d),c3=d3_counter(0x3f8);
+#ifdef SRVROS_AIR71_D3IDLE
+    bool ok=air71_d3_idle_wait(i);
+#else
     bool ok=timer_delay_us(10000);
+#endif
     r->c3=d3_counter(0x3f8)-c3;
     r->c2=d3_counter(0x60d)-c2;
     r->tsc=d3_counter(0x10)-tsc;
@@ -63,9 +72,15 @@ static bool d3_change(unsigned i,unsigned from,unsigned to) {
 __attribute__((noinline)) static bool air71_d3_cycle(uint64_t begin) {
     if(d3.phase || crst.stage!=2 || !crst.read_held || crst.held ||
        !crst.ack || !d3_reset_held())return false;
+#ifdef SRVROS_AIR71_D3IDLE
+    if(!air71_d3_idle_ready(0))return false;
+#endif
     d3.phase=1;
     pci_write_config16(pch.dev,4,0);
     if(!d3_measure(0,8))return false;
+#ifdef SRVROS_AIR71_D3IDLE
+    if(!air71_d3_idle_ready(1))return false;
+#endif
     d3.phase=2;
     if(!d3_change(0,8,11))return false;
     d3.phase=3;
@@ -75,7 +90,7 @@ __attribute__((noinline)) static bool air71_d3_cycle(uint64_t begin) {
     d3.phase=4;
     if(!d3_change(1,11,8))return false;
     d3.phase=5;
-    bool final=d3_measure(2,8);
+    bool final=measured && d3_measure(2,8);
     if(!d3_guard(0,8))return false;
     pci_write_config16(pch.dev,4,2);
     d3.phase=6;

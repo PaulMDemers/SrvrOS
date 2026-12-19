@@ -65,6 +65,8 @@ static bool recipe(const char *p,unsigned mode) {
  "srvros.intel-ring=gt-bootstrap-ring-check-v1":
 #elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
  "srvros.intel-ring=gt-bootstrap-entry-check-v1":
+#elif defined(SRVROS_AIR71_D3IDLE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3idle-v1":
 #elif defined(SRVROS_AIR71_D3HOT)
  "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1":
 #elif defined(SRVROS_AIR71_PREACK)

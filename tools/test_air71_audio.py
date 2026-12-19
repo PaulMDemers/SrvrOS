@@ -140,6 +140,38 @@ class CodecTest(unittest.TestCase):
 
 
 class RoutesTest(unittest.TestCase):
+    def test_coordinated_d3hot(self):
+        from air71_audio import d3_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "audio"
+            def run(source, *flags):
+                subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                                "-Ikernel/include", "-Ishared/include", *flags, source,
+                                "-o", exe], cwd=root, check=True)
+                return subprocess.check_output([exe])
+            sequence = run("tools/test_air71_d3idle.c").splitlines()[:4]
+            power = run("tools/test_air71_audio.c", "-DTEST_CODEC", "-DSRVROS_AIR71_PCH",
+                        "-DSRVROS_AIR71_D3IDLE", "-DSRVROS_AIR71_D3HOT", "-DSRVROS_AIR71_PREACK",
+                        "-DSRVROS_AIR71_CRST", "-DSRVROS_AIR71_RESTART", "-DSRVROS_AIR71_CODEC",
+                        "-DSRVROS_AIR71_ROUTES").split(b"case=62")[0]
+        log = power.replace(b" c2=0 c3=0", b" c2=15000000 c3=0") + b"\n".join(sequence) + b"\n"
+
+        def check(first, second):
+            return d3_result({"boot.log": first, "exit.log": second}, 1100, coordinated=True)
+        result = check(log, log)
+        self.assertFalse(result["bsp_awake"])
+        self.assertEqual([w["c2_percent"] for w in result["coordinated"]["waits"]], [93.75]*3)
+        for old, new in [(b"seq=34", b"seq=33"), (b"hint=50", b"hint=16"),
+                         (b"backup=0", b"backup=1"), (b"peers=1", b"peers=0"),
+                         (b"p3=0", b"p3=100"), (b"age=27000", b"age=10000"),
+                         (b"edges=3", b"edges=2"), (b"clean=1", b"clean=0")]:
+            bad = log.replace(old, new)
+            with self.assertRaises(ValueError):
+                check(bad, bad)
+            with self.assertRaises(ValueError):
+                check(log, bad)
+
     def test_isolated_d3hot(self):
         from air71_audio import crst_result, preack_result, d3_result
         root = Path(__file__).resolve().parents[1]

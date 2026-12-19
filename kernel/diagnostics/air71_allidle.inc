@@ -113,13 +113,12 @@ struct idle_sample {
 static struct idle_sample samples[AP_PROBE_ROUNDS];
 static unsigned attempted;
 
-static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
-    struct idle_sample *v=&samples[seq-1];
-    attempted=seq;
+static bool allidle_sample(unsigned seq,unsigned peer,unsigned *delivered,
+                           struct idle_sample *v,unsigned prior_irqs) {
     uint64_t start=timer_monotonic_us();
     v->age=start-backstop.last;
     if(v->age>800000 || !rtc_enabled() || !jt_quiet() || allidle_rtc_irqs!=2 ||
-       joint_irqs!=32+seq || !ap_c3_prepare(1,seq,start))return false;
+       joint_irqs!=prior_irqs || !ap_c3_prepare(1,seq,start))return false;
     uint64_t begin=timer_monotonic_us();
     if(begin-start>1500 || !jt_arm()) {
         ap_c3_cancel();
@@ -189,8 +188,13 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
     counts=counts && v->c7_0<=v->tsc-v->core0-v->c6_0 && v->c7_2<=v->tsc2-v->core2-v->c6_2;
 #endif
     v->pass=entered && counts && v->peers && !v->backup && v->us>=9000 && v->us<=11000 &&
-            joint_irqs==33+seq && allidle_rtc_irqs==2;
+            joint_irqs==prior_irqs+1 && allidle_rtc_irqs==2;
     return v->pass;
+}
+
+static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
+    attempted=seq;
+    return allidle_sample(seq,peer,delivered,&samples[seq-1],32+seq);
 }
 
 #if defined(SRVROS_AIR71_RC6_IDLE) || defined(SRVROS_AIR71_VCS1_RTC)

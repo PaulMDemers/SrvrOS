@@ -66,6 +66,11 @@ static enum intel_air71_recipe observation_recipe(const char *line) {
                     "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
                     "srvros.intel-firmware=read-only srvros.intel-wake=trial "
                     "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3idle-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
                     "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1"))return AIR71_EFI_WAKE;
     if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
                     "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "

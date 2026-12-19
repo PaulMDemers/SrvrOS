@@ -270,6 +270,21 @@ void pci_write_config16(const struct pci_device *d,uint8_t off,uint16_t value){
     }
 }
 #endif
+#ifdef SRVROS_AIR71_D3IDLE
+static unsigned idle_index;
+bool air71_d3_idle_begin(void){
+    assert(!mapped && command==6 && pmcsr==8 && !edges);
+    idle_index=0;
+    return true;
+}
+bool air71_d3_idle_ready(unsigned i){return i==idle_index;}
+bool air71_d3_idle_wait(unsigned i){
+    assert(i==idle_index && i<3 && !command && pmcsr==(i==1?11u:8u));
+    assert(edges==1 && acks==1 && clock_us>=quiet_until);
+    idle_index++;
+    return mock_delay(10000);
+}
+#endif
 #include "../kernel/src/drivers/air71_codec.inc"
 int main(void){
 #ifdef SRVROS_AIR71_ROUTES

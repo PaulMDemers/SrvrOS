@@ -6355,3 +6355,32 @@ additional C7s requests under a separately proved LAPIC and RTC lease.
 Compare package C2/C3 within the D0, D3hot and restored D0 windows
 of one v17 controller cycle. Require peer retirement and timer and
 codec handback before starting devices. No Home changes.
+
+#### v18 bounded measurement protocol
+
+Use --intel-gt-vcs1-d3idle-air71 only on the Air7,1 trial USB.
+The first 32 waits and both GPU rollback checks remain mandatory.
+Before issuing more commands, verify all three peers acknowledge
+sequence 32 with matching configuration and no early return.
+After the route inventory and before the link reset, reprove the
+private timer with 33 deliveries and check two independent RTC
+edges. Require age below 400 ms and all three peers before a wait.
+
+Commands 33, 34 and 35 request C7s on all four logical processors.
+PMCSR must read 0008, 000B and 0008 respectively on both sides of
+each wait. The link stays in reset with DMA and memory decode off.
+The original two 12 ms transition quiet periods remain. No retry.
+A failed middle wait skips the final wait and still attempts guarded
+D0 recovery when ownership remains verified. Require the final RTC
+edge, timer restoration, codec evidence and terminal retirement of
+all three APs before acceptance.
+
+Use the nested air71-coord-row package counters divided by that
+row's TSC. The outer air71-d3-window counters include coordination
+overhead. This is one sample per state with the audio link held in
+reset. It cannot establish a normal Home power policy.
+
+514 focused tests passed including a simulated second timer lease
+with 12 failure cases, power transaction and mismatched log tests.
+Both blitter states and immediate and delayed SDIN0 replays passed.
+Physical validation pending.

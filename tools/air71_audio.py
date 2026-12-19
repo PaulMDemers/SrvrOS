@@ -452,8 +452,8 @@ def preack_result(data, low_us, *, bounded=False):
     return dict(**result, before_assertion=0, during_reset=0)
 
 
-def d3_result(data, low_us):
-    """Validate the isolated active-BSP measurements, separate from AP idle."""
+def d3_result(data, low_us, *, coordinated=False):
+    """Validate the PMCSR sequence and outer brackets for either D3 profile."""
     def capture(name):
         return [s for s in data[name].splitlines() if s.startswith((b"air71-d3", b"D3hot "))]
     rows = capture("boot.log")
@@ -478,5 +478,45 @@ def d3_result(data, low_us):
         windows.append(dict(pmcsr=pm, us=us, tsc=tsc, package_c2=c2, package_c3=c3))
     if held < low_us + entry + leave + sum(w["us"] for w in windows):
         raise ValueError("Reset duration shorter than D3hot sequence")
-    return dict(bsp_awake=True, windows=windows, entry_us=entry, return_us=leave,
+    result = dict(bsp_awake=not coordinated, windows=windows, entry_us=entry, return_us=leave,
                 reset_hold_us=held, controller_d0=True, dma_enabled=False)
+    if coordinated:
+        result["coordinated"] = d3_idle_result(data, windows)
+    return result
+
+
+def d3_idle_result(data, windows):
+    """Only the nested MWAIT intervals measure coordinated residency."""
+    def capture(name):
+        return [s for s in data[name].splitlines() if s.startswith(b"air71-coord")]
+    rows = capture("boot.log")
+    if rows != capture("exit.log") or len(rows) != 4 or len(windows) != 3:
+        raise ValueError("Missing or conflicting coordinated D3 evidence")
+    head = re.fullmatch(rb"air71-coord: v=1 n=3 period=(\d{5}) delivered=36 irqs=36 edges=3 "
+                        rb"gap=(\d{6,7}) post=(\d{6,7}) clean=1 pass=1", rows[0])
+    if not head:
+        raise ValueError("Incomplete second timer or RTC handback")
+    period, gap, post = map(int, head.groups())
+    if not 58000 <= period <= 67000 or not 990000 <= gap <= 1010000 or not 990000 <= post <= 1010000:
+        raise ValueError("Invalid independent wake timing")
+    samples = []
+    previous = 0
+    for i, outer in enumerate(windows):
+        row = re.fullmatch(f"air71-coord-row: seq={33+i} hint=50 ".encode() +
+                           rb"age=(\d{1,6}) us=(\d{4,5}) tick=1 backup=0 peers=1 pass=1 "
+                           rb"tsc=(\d{8}) tsc2=(\d{8}) c7a=(\d{1,8}) c7b=(\d{1,8}) "
+                           rb"p2=(\d{1,8}) p3=(\d{1,8}) p6=(\d{1,8}) p7=(\d{1,8})", rows[i+1])
+        if not row:
+            raise ValueError("Missing or failed coordinated wait")
+        age, us, tsc, peer, a, b, c2, c3, c6, c7 = map(int, row.groups())
+        if not (previous <= age < 400000 and 9000 <= us <= 11000 and us <= outer["us"]
+                and us*1450 <= tsc <= us*1750 and tsc <= outer["tsc"]
+                and tsc*9 <= peer*10 <= tsc*11 and a <= tsc and b <= peer
+                and c2+c3+c6+c7 <= tsc and c2 <= outer["package_c2"] and c3 <= outer["package_c3"]
+                and outer["package_c2"]-c2 + outer["package_c3"]-c3 <= outer["tsc"]-tsc):
+            raise ValueError("Coordinated counters outside D3 window")
+        previous = age + us + 12000
+        samples.append(dict(pmcsr=outer["pmcsr"], age_us=age, us=us, tsc=tsc, peer_tsc=peer,
+                            core_c7=[a, b], package_c2=c2, package_c3=c3, package_c6=c6, package_c7=c7,
+                            c2_percent=100*c2/tsc, c3_percent=100*c3/tsc))
+    return dict(period=period, gap_us=gap, post_us=post, waits=samples)

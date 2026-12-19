@@ -8,6 +8,12 @@
 #include <stddef.h>
 
 #define AP_MAX 4
+#ifdef SRVROS_AIR71_D3IDLE
+#define COORD_LIMIT (AP_PROBE_ROUNDS+3)
+_Static_assert(AP_PROBE_ROUNDS==32,"assembly mailbox sequence");
+#else
+#define COORD_LIMIT AP_PROBE_ROUNDS
+#endif
 _Static_assert(AP_PROBE_ROUNDS==SCHEDULER_MWAIT_ATTEMPTS && AP_PROBE_LIMIT_US==SCHEDULER_MWAIT_LIMIT_US,"existing limits");
 struct __attribute__((packed)) desc { uint16_t limit; uint64_t base; };
 struct __attribute__((packed)) gate { uint16_t low, cs; uint8_t ist, attr; uint16_t mid; uint32_t high, zero; };
@@ -54,6 +60,9 @@ _Static_assert(offsetof(struct slot,c7_delta)==264 && offsetof(struct slot,wake_
                offsetof(struct slot,last_ack)==296,"C7 assembly layout");
 #endif
 static unsigned depth_hint(unsigned seq) {
+#ifdef SRVROS_AIR71_D3IDLE
+    if(seq>=33 && seq<=35)return 0x32;
+#endif
     if(seq<9 || seq>24)return 0x10;
 #ifdef SRVROS_AIR71_C7S
     return 0x32;
@@ -78,7 +87,7 @@ static void report_admission(bool progress) {
         admission.cpus,admission.bsp,admission.mask,admission.monitor?"monitor-c1":"pause");
 }
 struct coord_row { uint64_t us,tsc,core,package,peer_tsc[3],peer_core[3]; };
-static struct coord_row coord_rows[AP_PROBE_ROUNDS];
+static struct coord_row coord_rows[COORD_LIMIT];
 static uint64_t read64(unsigned reg) {
     unsigned a,d;__asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(reg));return a|((uint64_t)d<<32);
 }
@@ -286,6 +295,10 @@ static void exercise_timer(void) {
 }
 #endif
 
+#ifdef SRVROS_AIR71_D3IDLE
+#include "air71_d3idle.inc"
+#endif
+
 bool ap_probe_run(const char *cmdline) {
     if(used || !timer_reference_ready()) { console_write("ap-owner: v=1 admitted=0 reason=lifetime-clock\n");return false; }
     used=true;
@@ -358,7 +371,10 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_D3HOT
+#ifdef SRVROS_AIR71_D3IDLE
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3idle-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_D3HOT)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-d3hot-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_PREACK)
@@ -479,6 +495,9 @@ bool ap_probe_run(const char *cmdline) {
     }
 #ifdef SRVROS_AIR71_AP_TIMER
     if(ok)exercise_timer();
+#ifdef SRVROS_AIR71_D3IDLE
+    if(ok && timer_pass && !admission.vm)audio_idle_run();
+#endif
     checkpoint("80 Retiring secondary processors");
 #endif
     if(coord_mode && ok) {
@@ -516,7 +535,7 @@ static bool coord_fail(unsigned code) {
     return false;
 }
 void ap_c3_cancel(void) { (void)coord_fail(1); }
-bool ap_c3_active(void) { return coord_mode && owner_pending && !coord_fault && coord_rounds<AP_PROBE_ROUNDS; }
+bool ap_c3_active(void) { return coord_mode && owner_pending && !coord_fault && coord_rounds<COORD_LIMIT; }
 static bool within(uint64_t start) {
     uint64_t now=timer_monotonic_us();return now>=start && now-start<=AP_PROBE_LIMIT_US;
 }
@@ -702,6 +721,14 @@ bool air_timer_early(const char *line,bool *passed) {
     }
 #endif
     wake_report();
+#ifdef SRVROS_AIR71_D3IDLE
+    if(audio_idle.started){
+        if(!audio_idle.safe || !owned)return false;
+        *passed=*passed && audio_idle.complete;
+        return true;
+    }
+    return true; /* Never fall through to a second audio probe. */
+#endif
 #ifdef SRVROS_AIR71_CRST
     extern bool air71_audio_begin(void);
     extern bool air71_audio_step(const char *);
