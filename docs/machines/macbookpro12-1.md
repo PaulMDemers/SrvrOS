@@ -5823,3 +5823,21 @@ simulation and ownership tests passed, including rejection at the 4096
 page transfer limit (4128 required, 4160 reserved). Replaying the prior
 EFI observation still returned zero grants. Keep inherited presentation
 until the spare and its complete lifetime are protected.
+
+### Native Home hotkey return · 2026-12-19
+
+The operator confirmed all seven hotkeys on release `6dbd8ebcbad333ff`.
+Session `00066303588f1205-00` recorded a 2560 × 1600 inherited display
+at 2×, the SSD reservation held and a complete Home return with an exit
+snapshot. F2 raised panel brightness to 25% and 30%, then F1 lowered it
+to 25%. F5/F6 returned keyboard levels from 0 through 96. All 14 audio
+requests succeeded, including F10 mute and F11/F12 volume changes.
+A second F10 press to restore the previous level was not recorded.
+
+Ubuntu boot ID changed and GRUB reported no pending entry. Installed
+and recovery manifests matched verified local copies. Archived all four
+session logs and checked their hashes. Only log files and filesystem
+metadata changed. ProHome1.txt remained byte-identical. Text opened an
+11-byte file successfully, consistent with its size. The log omits the
+filename. Preference changes, post-snapshot cleanup and tear-free output
+remain outside this result.
