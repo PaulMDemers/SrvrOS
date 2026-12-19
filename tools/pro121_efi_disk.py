@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import os
 from exfat_test_image import ExfatFixture, check_clean_image
 from trackpad_capture_smoke import workspace_disk
 import pro121_efi_report as report
@@ -38,7 +39,8 @@ def verify(folder, refusal=False):
                 raise ValueError('prior session changed')
     session, = sessions
     logs = {n: fs.read(f'{root}/{session}/{n}') for n in report.FILES}
-    result = report.verify(session, logs, '0000000000000001', synthetic=True)
+    result = report.verify(session, logs, '0000000000000001', synthetic=True,
+                           park=os.environ.get('PRO121_CPU_TEST') == '1')
     if result != ('missing' if refusal else 'consistent'):
         raise ValueError('wrong result')
     if not refusal:

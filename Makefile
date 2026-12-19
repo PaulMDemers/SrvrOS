@@ -11175,3 +11175,29 @@ build/pro121-park/guest.elf: build/pro121-park/probe.o build/ap-probe/entry.o ke
 vm-pro121-park: build/pro121-park/guest.elf $(LIMINE_DIR)/BOOTX64.EFI
 	$(PYTHON) tools/pro121_park_vm.py
 -include build/pro121-park/probe.d
+
+# Guarded CPU diagnostic only. Never request secondary processors in normal images.
+P121_CPU := build/pro121-cpu
+P121_CPU_COMMON := $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o build/ap-probe/entry.o
+$(P121_CPU)/fixture.o: private CPU_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_CPU)/cpu.o $(P121_CPU)/fixture.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE $(CPU_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_CPU)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -Wframe-larger-than=2048 -c $< -o $@
+$(P121_CPU)/native.elf: $(P121_CPU_COMMON) $(P121_CPU)/native.o $(P121_CPU)/cpu.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_CPU)/vm.elf: $(P121_CPU_COMMON) $(P121_CPU)/vm.o $(P121_CPU)/fixture.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_CPU)/native.d $(P121_CPU)/vm.d $(P121_CPU)/cpu.d $(P121_CPU)/fixture.d
+.PHONY: vm-pro121-cpu
+vm-pro121-cpu: $(P121_CPU)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu
+$(P121_CPU)/PROBOOT.EFI: boot/pro121-handoff/cpu.zig boot/pro121-handoff/observer.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
+.PHONY: test-pro121-cpu
+test-pro121-cpu: $(P121_CPU)/PROBOOT.EFI $(P121_CPU)/native.elf
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/cpu.zig
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_cpu test_pro121_efi_report test_pro121_park_vm

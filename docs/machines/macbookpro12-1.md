@@ -5329,3 +5329,31 @@ Native follow-up on 6beab2d77: separate EFI CPU diagnostic and Q35
 persistence fixture only. Reuse Pro observation, DMA checks, USB logger
 and reset. Keep production images, Air recipes and the VM-only terminal
 guest separate. Require a one-shot guarded launcher before physical use.
+
+Build with `make test-pro121-cpu` and run `make vm-pro121-cpu`. Only
+the dedicated CPU ELFs add an MP request. Pair native.elf with the CPU
+PROBOOT.EFI and the observation loader configuration, inserting exactly
+`srvros.pro121-park=once` after `srvros.pro121-efi=observe`. Never launch
+the ELF directly. The EFI front end checks the boot CPU and CPUID topology
+before starting Limine. The Linux trial launcher must check this unit,
+MADT, Ubuntu default and consumed one-shot routing. Limine starts peers
+before entering the kernel. Kernel ownership starts later, after EFI
+correlation, board, inventory, SSD pins and Wi-Fi fence checks. No power
+policy, deep waits or programmable interrupt wake tests are included.
+
+APIC 0 uses the ACPI PM timer and a spin bound. APIC 1–3 receive private
+slots, 32 sequenced exchanges and a terminal STOP. Recheck parked state
+after a millisecond and at USB safety checks. A missing terminal state
+blocks persistence and reset. An accounted fault can be recorded as a
+refusal. Normal reset requires the existing USB checkpoint, final save,
+clean unmount and post-unmount guard. The last durable record precedes
+unmount and reset. After Ubuntu return verify the changed boot ID, empty
+next_entry, unchanged prior files, release and receipt chain via
+`pro121_efi_report.verify(..., park=True)`. The receipt cannot establish
+hardware HLT residency or power improvement.
+
+Four-vCPU OVMF with the synthetic EFI producer passed all 96 exchanges,
+three cumulative USB snapshots, unmount, reset and default boot. Missing
+handoff produced a refusal with no AP publication. Missing USB blocked
+reset. Host controls covered EFI identity, snapshot and reset checks,
+corrupt CPU records and missing DMA evidence. Physical acceptance pending.

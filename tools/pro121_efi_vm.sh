@@ -12,7 +12,12 @@ trap 'rm -rf "$tmp"' EXIT
 for name in observer vector child launcher default; do
     "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$src/$name.zig" -femit-bin="$out/$name.efi"
 done
+payload="$out/srvros.elf"
+cpu=()
 case ${1:-} in
+    --cpu) kernel=yes; payload=build/pro121-cpu/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 ;;
     --kernel) kernel=yes ;;
     '') kernel=no ;;
     *) exit 2 ;;
@@ -70,9 +75,12 @@ serial: yes
     path: boot():/EFI/srvros/0000000000000001/srvros.elf
     cmdline: srvros.storage=ram srvros.pro121-efi=synthetic srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0000000000000001
 CONF
+    if [[ ${1:-} == --cpu ]]; then
+        sed -i 's/srvros.pro121-efi=synthetic /srvros.pro121-efi=synthetic srvros.pro121-park=once /' "$tmp/limine.conf"
+    fi
     mcopy -i "$disk" build/limine-binary/BOOTX64.EFI "$loader/BOOTX64.EFI"
     mcopy -i "$disk" "$tmp/limine.conf" "$loader/limine.conf"
-    mcopy -i "$disk" "$out/srvros.elf" ::/EFI/srvros/0000000000000001/srvros.elf
+    mcopy -i "$disk" "$payload" ::/EFI/srvros/0000000000000001/srvros.elf
 else
     mcopy -i "$disk" "$out/child.efi" "$loader/BOOTX64.EFI"
 fi
@@ -84,7 +92,7 @@ run_guest() {
     local status=0 expected=$1
     rm -f "$tmp/result" "$tmp/serial"
     cp "$ovmf/OVMF_VARS_4M.fd" "$tmp/vars"
-    timeout 360 qemu-system-x86_64 -serial file:"$tmp/serial" -machine q35 "${accel[@]}" -m 512M -nodefaults "${extra[@]}" -display none -nic none "${reset[@]}" \
+    timeout 360 qemu-system-x86_64 -serial file:"$tmp/serial" -machine q35 "${cpu[@]}" "${accel[@]}" -m 512M -nodefaults "${extra[@]}" -display none -nic none "${reset[@]}" \
         -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE_4M.fd" \
         -drive if=pflash,format=raw,file="$tmp/vars" \
         -drive if=virtio,format=raw,snapshot=on,file="$disk" \

@@ -1,3 +1,6 @@
+#ifdef PRO121_CPU_PARK
+#include "pro121_cpu.h"
+#endif
 /* Dedicated Pro EFI observer. Never enter normal driver or console startup. */
 #include "pro121_efi_snapshot.h"
 #include "pro121_efi_return.h"
@@ -119,7 +122,11 @@ static const struct pro121_reader hardware={cpu,config,words,false};
 
 static bool recipe(uint64_t release) {
     const struct limine_executable_cmdline_response *r=executable_cmdline_request.response;
+#ifdef PRO121_CPU_PARK
+    static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
+#else
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
+#endif
     if (!r || r->revision || !r->cmdline) return false;
     const char *text=r->cmdline;
     for (unsigned i=0;i<sizeof(required)-1;i++) if (*text++!=required[i]) return false;
@@ -161,7 +168,7 @@ static bool usb_range(uint64_t pa,uint64_t count) {
     }
     return true;
 }
-static bool return_safe(bool usb) {
+static bool platform_safe(bool usb) {
     if (!bcm43602_engine_fenced() || retained || opened!=closed) return false;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
@@ -171,6 +178,13 @@ static bool return_safe(bool usb) {
             before==frame_count && before==pmm_tagged_frames(PMM_FRAME_DMA);
     if (flags&(1ull<<9)) __asm__ volatile("sti":::"memory");
     return ok;
+}
+
+static bool return_safe(bool usb) {
+#ifdef PRO121_CPU_PARK
+    if (!pro121_cpu_safe()) return false;
+#endif
+    return platform_safe(usb);
 }
 
 /* Retain the RAM summary even when persistent reporting is unsafe. */
@@ -209,6 +223,10 @@ _Noreturn void pro121_efi_native_start(void) {
         .result=result,.expected=&x,.release=release,.opened=opened,.closed=closed,
         .uncertain=retained,.surveyed=surveyed
     };
+#ifdef PRO121_CPU_PARK
+    if (!platform || !platform_safe(false) || release!=pro121_loader_release()) halt_forever();
+    pro121_cpu_run(result==PRO121_EFI_CONSISTENT);
+#endif
     if (platform && release==pro121_loader_release() && pro121_save_receipt(&receipt,return_safe))
         arch_reboot_unattended();
     console_write("pro121-efi-return: unsafe or incomplete, stopped before reset\n");

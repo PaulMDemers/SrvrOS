@@ -1,3 +1,6 @@
+#ifdef PRO121_CPU_PARK
+#include "pro121_cpu.h"
+#endif
 /* VM-only SrvrOS entry. No device startup, display attachment or live MMIO. */
 #include "pro121_efi_import.h"
 #include <limine.h>
@@ -28,13 +31,22 @@ static _Noreturn void finish(const char *s) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
-static bool fixture_safe(bool usb) { (void)usb; return true; }
+static bool fixture_safe(bool usb) { (void)usb;
+#ifdef PRO121_CPU_PARK
+    return pro121_cpu_safe();
+#else
+    return true;
+#endif
+ }
 
 static _Noreturn void save(const struct pro121_efi_expected *x,enum pro121_efi_result result) {
     acpi_init(rsdp_request.response->address);
     heap_init();
     if (!timer_reference_init()) finish("clock refused\n");
     pci_init();
+#ifdef PRO121_CPU_PARK
+    pro121_cpu_run(result==PRO121_EFI_CONSISTENT);
+#endif
     struct pro121_receipt receipt={.expected=x,.result=result,.release=pro121_loader_release(),
                                    .surveyed=result==PRO121_EFI_CONSISTENT};
     if (!pro121_save_receipt(&receipt,fixture_safe)) finish("save refused\n");
