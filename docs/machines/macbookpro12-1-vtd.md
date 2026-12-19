@@ -699,3 +699,81 @@ The shared remapper has translation off and the SSD engines remain running.
 No SSD-safe transition has been established. More polling cannot supply
 these guarantees. The paired silent and reported writes in
 `make test-pro121-single-lease` demonstrate the distinction in RAM.
+
+### Destination protection and cooperative exit
+
+**Decision for the inherited spare.** No destination filter identified
+here can give peers a different access policy from graphics while leaving
+both remappers as found. The three sessions above carry no Pro PMEN or
+protected-range readback. Air register samples cannot fill that gap.
+The following bounds are a hypothetical fit check, with no register probe.
+
+[By Intel's Broadwell rules (§2.7)](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=25)
+the protected memory regions must match and be enabled on every remapping
+unit. They can operate with translation off. Programming only the
+include-all unit would violate the platform rule. Applying the same
+range to graphics gives no selective allowance for scanout. An exemption
+for every required display fetch has not been established. The separate
+DRAM protected range (DPR) sits immediately below TSEG. Graphics stolen
+memory lies above TSEG in the [platform memory layout](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=24).
+DPR cannot be positioned over this inherited backing.
+
+The [replay](../../tools/pro121_graphics_isolation.py) rounds the backing
+outward at [1 MiB granularity (§4.5.15–16)](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=200).
+Page ranges below are half-open, relative to the aligned data stolen
+base. The hardware limit is inclusive. No absolute register value is
+derived. All three receipts gave the same results.
+
+| GPU start pages | Effect of rounding the corresponding backing |
+| --- | --- |
+| 8704 | [8705,12865) becomes [8704,13056), adding one page below and 191 above |
+| 8704 through 8896 in steps of 64 | All four include page 8704 outside the observed data run |
+| 8960 through 11648 in steps of 64 | 43 fit geometrically without including the ring. None has the selected spare's CPU checks |
+| 11712 through 11904 in steps of 64 | All four include firmware ring backing [16112,16128) |
+
+Of the overlapping choices, 39 round to 17 MiB and 12 to 18 MiB.
+There is no exact fit. The GPU and data page numbers differ by one.
+Using the aperture address as the data address would miss that distinction.
+A low-memory range over backing does not establish that the remapper
+also filters a GMADR transaction before or after GGTT translation. Nor
+does the above arithmetic prove protection for aliases, tables, the
+handoff record, display controls or outstanding traffic. Keep the
+shared-unit transition and the inherited SSD unchanged.
+
+#### Pro handoff design for an observation-only experiment
+
+The [Air loader](../../boot/air-handoff/main.zig) selects PCI device
+1626. The observed Pro is 162b with subsystem 013f106b. Retain the Air
+selector and record format unchanged. Reuse the following protocol
+concepts with an independent Pro identity and version.
+
+1. Bind one capture to a fresh boot identifier, the sibling loader's
+   release and a reserved, checked memory extent. Bind both EFI samples
+   to the Pro PCI identity, BARs, active pipe, live and programmed base,
+   stride, fence, original and spare translations, ring and aliases.
+   Preserve both inherited queue states. Record the boot CPU and SMI
+   count. Fail closed on missing evidence or changes. No GPU reset,
+   submission, spare access or PCI command changes.
+2. Close EFI files before registering the exit notification. During the
+   callback verify the reserved markers and CPU continuity, copy the
+   record once and publish the base-bound marker last. Use no device
+   protocols or boot services in the callback. Invalidate on repeated
+   publication or child return.
+3. Require independent evidence of successful exit. [UEFI §7.4.6](https://uefi.org/specs/UEFI/2.10_A/07_Services_Boot_Services.html#efi-boot-services-exitbootservices)
+   specifies one notification even across repeated calls. A callback
+   alone cannot distinguish a retry. At kernel entry use the
+   [Air import checks](../../kernel/src/drivers/intel_air_boot.inc)
+   for system table CRC and cleared service and console fields, reserved
+   extent, marker and record agreement. Compare fresh live state before
+   regular display clients. Reject stale, ambiguous or changed records.
+4. Report only consistency across cooperative exit. A matching SMI
+   count cannot promise future silence. A marker in ordinary RAM cannot
+   attest its own DMA integrity. Even a successful import grants no
+   spare writes, plane changes, engine retirement or VT-d activation.
+   Keep firmware cooperation an explicit assumption separate from
+   enforced peer exclusion, prior traffic drainage and reader retirement.
+
+Host validation used the six existing Zig early seed tests, including
+dirty memory, duplicate transfer, sibling release, CPU and SMI changes
+and GGTT alias checks. These exercise the Air protocol only. No Pro
+callback, firmware image or boot path has been installed.

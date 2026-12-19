@@ -12,6 +12,39 @@ APERTURE = 65536
 PRIVATE = (65536, 69760)
 
 
+def destination_ranges(psr, init, choices, span):
+    """Hypothetical 1 MiB PLMR coverage, relative to the aligned stolen base."""
+    if (psr['run_stolen_pages'] != [8705, 16128] or
+            psr['span_stolen_pages'] != [8705, 12865] or
+            init['reserved_stolen_pages'] != [16112, 16128]):
+        raise ValueError('unexpected stolen memory layout')
+    granule = (1 << 20) // PAGE
+    run, limit = psr['run_stolen_pages']
+    ring, end = init['reserved_stolen_pages']
+    offset = run - choices[0]
+    sizes = {}
+    outside, collisions = [], []
+    for gpu in choices:
+        first = gpu + offset
+        last = first + span
+        if not run <= first < last <= ring:
+            raise ValueError('candidate outside unreserved backing')
+        lo = first // granule * granule
+        hi = (last + granule - 1) // granule * granule
+        size = (hi - lo) // granule
+        sizes[size] = sizes.get(size, 0) + 1
+        if lo < run or hi > limit:
+            outside.append(gpu)
+        if lo < end and ring < hi:
+            collisions.append(gpu)
+        if gpu == choices[0]:
+            selected = dict(stolen_pages=[lo, hi], extra_before=first-lo,
+                            extra_after=hi-last)
+    return dict(selected=selected, sizes_mib=sizes, exceeds_run_at_gpu=outside,
+                covers_ring_at_gpu=collisions, peer_only_pmr=False,
+                native_protection_allowed=False)
+
+
 def analyze(display, exclusion, dma):
     """Accept only the archived geometry. Report possible routes, never authority."""
     peers = exclusion['peers']
@@ -86,7 +119,8 @@ def analyze(display, exclusion, dma):
                       minimum_pair_shortfall_pages=second + minimum - ring,
                       original_required_for_rotation=available // span == 1,
                       existing_flip_allowed=False)
-    return dict(existing_mappings=comparison, session=exclusion['session'], release=exclusion['release'], state=init['state'],
+    return dict(destination_ranges=destination_ranges(psr, init, choices, span),
+                existing_mappings=comparison, session=exclusion['session'], release=exclusion['release'], state=init['state'],
                 shared_unit=peers['unit'], shared_masters=len(peers['other_functions']),
                 enabled_bridges=len(peers['bridges']),
                 possible_linear_writes=dict(first_image_page_aliases=linear(*aliases),

@@ -4908,3 +4908,12 @@ generation, both cases pass all 400 checks and final byte comparisons.
 The runner requires these two false negatives to remain distinguishable
 from a qualified run. Revocation can stop further work but cannot undo
 an already visible change.
+
+### Destination protection and cooperative exit · 2026-12-18
+
+The [three-boot replay and handoff design](macbookpro12-1-vtd.md#destination-protection-and-cooperative-exit)
+found that the selected spare's minimum protected range includes a page
+outside the observed run. Matching protected ranges on both remappers
+cannot implement peer-only exclusion. Keep the Pro observer read-only.
+A future cooperative EFI record can check continuity through boot but
+cannot independently prove the absence of firmware or DMA writers.

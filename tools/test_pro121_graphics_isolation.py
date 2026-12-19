@@ -6,7 +6,7 @@ from pro121_graphics_isolation import analyze
 class GraphicsIsolationTests(unittest.TestCase):
     def setUp(self):
         self.init = dict(state='preserve_disabled', reserved_gpu_pages=[16111, 16127],
-                         protected_bytes=65536, firmware_excluded=False, peers_excluded=False,
+                         reserved_stolen_pages=[16112, 16128], protected_bytes=65536, firmware_excluded=False, peers_excluded=False,
                          mapping_allowed=False, retirement_allowed=False)
         self.display = dict(
             initialization=self.init,
@@ -15,7 +15,8 @@ class GraphicsIsolationTests(unittest.TestCase):
             fence_observation=dict(windows={0: dict(first=0, end=8704, pitch=10240, y=0)},
                                    span_pages=4160, entries=1048576),
             inherited_layout=dict(tiling='X', required_translations=4128),
-            psr_observation=dict(run_gpu_pages=[8704, 16127], span_gpu_pages=[8704, 12864]),
+            psr_observation=dict(run_stolen_pages=[8705, 16128], span_stolen_pages=[8705, 12865],
+                                 run_gpu_pages=[8704, 16127], span_gpu_pages=[8704, 12864]),
             shared_page=dict(aperture_ranges=[[0, 1], [16383, 65536]], guard_match=True,
                              total_references=1032194, aperture_matches=49154, reuse_allowed=False))
         self.audit = dict(session='simulation', release='fixture', state=self.init['state'],
@@ -49,12 +50,24 @@ class GraphicsIsolationTests(unittest.TestCase):
                         'prior_peer_writes_drained'):
                 self.assertIs(result[key], False)
 
+    def test_destination_rounding(self):
+        result = analyze(self.display, self.audit, self.dma)
+        self.assertEqual(result['destination_ranges'], dict(
+            selected=dict(stolen_pages=[8704, 13056], extra_before=1, extra_after=191),
+            sizes_mib={17: 39, 18: 12},
+            exceeds_run_at_gpu=[8704, 8768, 8832, 8896],
+            covers_ring_at_gpu=[11712, 11776, 11840, 11904],
+            peer_only_pmr=False, native_protection_allowed=False))
+
     def test_reject_drift(self):
         for record, key, value in (
                 (self.ssd, 'receive_running', 0), (self.dma['ssd'], 'pinned_pages', 1),
                 (self.audit['peers'], 'translation', True),
                 (self.audit['peer_config'], 'changed', ['04:00.0']),
                 (self.audit, 'software_sealed', False), (self.init, 'mapping_allowed', True),
+                (self.init, 'reserved_stolen_pages', [16111, 16127]),
+                (self.display['psr_observation'], 'run_stolen_pages', [8704, 16127]),
+                (self.display['psr_observation'], 'span_stolen_pages', [8704, 12864]),
                 (self.init, 'reserved_gpu_pages', [16112, 16128]),
                 (self.display['rows']['identity'][1], 'bar3', 1),
                 (self.display['fence_observation']['windows'][0], 'end', 8705),
