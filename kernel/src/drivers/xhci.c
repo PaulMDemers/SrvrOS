@@ -3955,13 +3955,19 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                 bool changed=trackpad_pointer_configured(&t->pointer,&t->frame,trackpad_gestures,typing,
                     sample_us,speed,options,&motion);
 #ifdef SRVROS_PRO112_POINTER
+                /* Bits 25..30 retain the sample offset from dispatch in us.
+                 * 63 is saturated. Bit 31 marks a departure from the trial
+                 * profile (for example after changing Settings). */
+                uint64_t offset=sample_us-dispatch_us;
+                unsigned timing=(unsigned)(offset<63?offset:63)<<25;
+                if (speed!=3 || (options&SRV_POINTER_ACCELERATION)) timing|=1u<<31;
                 const struct apple_trackpad_contact *first=t->frame.contacts;
                 ptr112_record(1,dispatch_us,observed,
                     t->frame.count?ptr112_xy(first->x,first->y):0,ptr112_xy(motion.dx,motion.dy),
                     t->frame.count | (motion.buttons<<8) | (changed<<16) |
                     (motion.palm_suppressed<<17) | (motion.typing_suppressed<<18) |
                     (motion.drag_rebased<<19) | (motion.drag_handoff<<20) |
-                    (ptr112_servicing<<21) | (ptr112_polled_depth<<22));
+                    (ptr112_servicing<<21) | (ptr112_polled_depth<<22) | timing);
 #endif
                 t->vertical_commits+=motion.vertical_commit;
                 t->tap_pending_frames+=t->frame.count==2 && t->pointer.tap_armed;

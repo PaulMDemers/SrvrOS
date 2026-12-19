@@ -3293,6 +3293,11 @@ int main(int argc,char **argv) {
             desktop_preferences_init_account_profile(&s.preferences,machine_path,portable_path);
         else desktop_preferences_init_path(&s.preferences,machine_path);
         desktop_preferences_pointer_defaults(&s.preferences,gui_pointer_config(0,0));
+        if (interactive) {
+            /* Only this diagnostic's RAM session starts at unity gain. */
+            s.preferences.value.pointer_speed=3;
+            s.preferences.value.pointer_acceleration=0;
+        }
         preferences_changed(&s);
     }
     battery_update(&s,1);

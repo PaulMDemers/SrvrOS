@@ -21,6 +21,7 @@ void ptr112_record(unsigned kind,uint64_t now,uint64_t a,uint64_t b,uint64_t c,u
  * desktops, no report payloads, no key events. All clocks are monotonic us. */
 static void ptr112_dump(void) {
     ptr112_ring_dump();
+    console_write("pro112-gain: v=1 service=continuous speed=3 acceleration=0\n");
     console_printf("pro112-pointer: v=1 rows=%u full=%u\n",(uint64_t)ptr112_used,(uint64_t)ptr112_full);
     bool muted=console_framebuffer_muted();
     if (!muted) console_set_framebuffer_muted(true);

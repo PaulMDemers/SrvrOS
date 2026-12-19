@@ -2220,6 +2220,10 @@ test-xhci: build/tests/xhci-host$(HOST_EXE)
 	$< tools/fixtures/apple-05ac-0291-config.bin tools/fixtures/apple-05ac-0262-config.bin tools/fixtures/apple-05ac-0290-config.bin
 	$< --uvc-adapter
 
+build/tests/pro112-gain$(HOST_EXE): tools/pro112_gain.c kernel/src/drivers/trackpad_pointer.c kernel/include/srvros/trackpad_pointer.h shared/include/srvros/pointer_config.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $(filter %.c,$^) -o $@
+
 .PHONY: test-pro112-ring
 test-pro112-ring: build/tests/pro112-ring$(HOST_EXE)
 	$<

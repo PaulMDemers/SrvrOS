@@ -1,4 +1,4 @@
-"""Compare matched xHCI events in alternating 120-frame Pro11,2 blocks."""
+"""Compare alternating or continuous private Pro11,2 xHCI service."""
 import argparse
 from bisect import bisect_right
 from collections import defaultdict
@@ -31,9 +31,12 @@ def compare(text):
     rows = [list(map(int, line.split()[1:])) for line in text.splitlines() if line.startswith('p112 ')]
     frames = [(b, t, c, flags) for k, t, a, b, c, flags in rows if k == 3]
     arms = [f[0] for f in frames]
+    continuous = 'pro112-gain: v=1 service=continuous speed=3 acceleration=0' in text
+    if continuous and counters[0]['probes']:
+        raise ValueError('passive polling in continuous service')
     modes = [defaultdict(list), defaultdict(list)]
     for arm, t, n, mode in frames:
-        if mode != (n//120)%2:
+        if mode != (1 if continuous else (n//120)%2):
             raise ValueError('unexpected comparison phase')
         modes[mode]['arm_to_accept_us'].append(t-arm)
     # Attribute residence to the block where the event was seen. A motion
@@ -83,7 +86,7 @@ def compare(text):
         elif k == 3:
             # Omit the transition frame from unpaired queue comparisons.
             for oldest, parts, step, held, moved in pending:
-                if c % 120 and oldest >= arms[0]:
+                if (continuous or c % 120) and oldest >= arms[0]:
                     group = modes[flags]
                     group['held_us' if held else 'unheld_us'].append(t-oldest)
                     group['step_px'].append(step)
@@ -92,7 +95,7 @@ def compare(text):
                     modes[flags]['clamped_to_next_accept_us'].append(t-oldest)
                 # Exclude both sides of the transition and batches with
                 # mixed observation modes from the per-update comparison.
-                if retina and moved and c % 120 > 1:
+                if retina and moved and (continuous or c % 120 > 1):
                     samples = [seen for seen, mode in parts if seen]
                     if samples and all(mode == flags for seen, mode in parts if seen):
                         modes[flags]['first_seen_in_update_us'].append(t-min(samples))

@@ -49,9 +49,9 @@ static bool ptr112_quiet(const struct xhci_device *hub) {
     return true;
 }
 
-void ptr112_peek(unsigned frame) {
+void ptr112_peek(unsigned mode) {
+    if (mode>1) return;
     uint64_t irq=event_irq_save();
-    unsigned mode=ptr112_mode(frame);
     __typeof__(*ptr112_counts) *c=ptr112_counts+mode;
     c->probes++;
     if (!xhci.operational || !xhci.event_ring || xhci.stopping || xhci.poll_users ||

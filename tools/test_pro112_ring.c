@@ -29,31 +29,31 @@ int main(void) {
         .buffer=report,.buffer_phys=0x6000,.cycle=true};
     struct xhci_trb pad={.control=(7u<<24)|(3u<<16)|(32u<<10)|1,
         .status=(13u<<24)|(apple_trackpad_request_bytes(2)-58),.parameter_low=0x4000,.parameter_high=1};
-    assert(ptr112_mode(119)==0 && ptr112_mode(120)==1 && ptr112_mode(240)==0);
+    assert(PTR112_SERVICE==1);
     events[1]=pad;
-    ptr112_peek(120);assert(!ptr112_seen[1]); /* unpublished head */
+    ptr112_peek(PTR112_SERVICE);assert(!ptr112_seen[1]); /* unpublished head */
     for(unsigned i=0;i<8;i++)events[i].control=1;
-    events[8]=pad;ptr112_peek(120);assert(!ptr112_seen[8] && ptr112_counts[1].full==1);
+    events[8]=pad;ptr112_peek(PTR112_SERVICE);assert(!ptr112_seen[8] && ptr112_counts[1].full==1);
     memset(events,0,sizeof events);
     events[0]=pad;
-    events[0].control|=4;ptr112_peek(120);assert(!ptr112_seen[0]);
-    events[0]=pad;events[0].parameter_high=0;ptr112_peek(120);assert(!ptr112_seen[0]);
-    events[0]=pad;events[0].status=6u<<24;ptr112_peek(120);
+    events[0].control|=4;ptr112_peek(PTR112_SERVICE);assert(!ptr112_seen[0]);
+    events[0]=pad;events[0].parameter_high=0;ptr112_peek(PTR112_SERVICE);assert(!ptr112_seen[0]);
+    events[0]=pad;events[0].status=6u<<24;ptr112_peek(PTR112_SERVICE);
     assert(!xhci.event_dequeue && !reports);
     memset(ptr112_seen,0,sizeof ptr112_seen);
     events[0]=pad;events[0].control^=1;
     xhci.event_dequeue=63;events[63].control=1;
-    ptr112_peek(120);
+    ptr112_peek(PTR112_SERVICE);
     uint64_t seen=ptr112_seen[0];
     assert(seen && ptr112_depth[0]==1 && xhci.event_dequeue==63);
     struct xhci_trb out;
     assert(poll_event(&out) && !xhci.event_cycle && !xhci.event_dequeue);
     ptr112_peek(0);assert(!reports && ptr112_seen[0]==seen);
-    xhci.sync_users=1;ptr112_peek(120);xhci.sync_users=0;
-    xhci.stopping=true;ptr112_peek(120);xhci.stopping=false;
-    d->removed=true;ptr112_peek(120);d->removed=false;
+    xhci.sync_users=1;ptr112_peek(PTR112_SERVICE);xhci.sync_users=0;
+    xhci.stopping=true;ptr112_peek(PTR112_SERVICE);xhci.stopping=false;
+    d->removed=true;ptr112_peek(PTR112_SERVICE);d->removed=false;
     assert(!reports && !xhci.event_dequeue);
-    ptr112_peek(120);
+    ptr112_peek(PTR112_SERVICE);
     assert(reports==1 && xhci.event_dequeue==1 && ptr112_polled==seen && !ptr112_seen[0]);
     assert(d->trackpad.pending && d->trackpad.trb==0x5000 && !xhci.poll_users);
     assert(ptr112_counts[1].served==1 && !ptr112_counts[0].served && !ptr112_servicing);
@@ -70,15 +70,15 @@ int main(void) {
     events[63]=(struct xhci_trb){.control=(2u<<24)|(1u<<16)|(32u<<10)|1,
         .parameter_low=0x7010,.status=1u<<24};
     events[0].parameter_high=0;events[0].parameter_low=0x5000;
-    ptr112_peek(120); /* Data, not Status */
+    ptr112_peek(PTR112_SERVICE); /* Data, not Status */
     events[63].parameter_low=0x7020;
-    reply[2]=1;ptr112_peek(120);reply[2]=0;
-    hub->control_short=true;ptr112_peek(120);hub->control_short=false;
-    hub->port_id=3;ptr112_peek(120);hub->port_id=8;
-    events[0].status=6u<<24;ptr112_peek(120);events[0].status=pad.status;
-    ptr112_peek(240);
+    reply[2]=1;ptr112_peek(PTR112_SERVICE);reply[2]=0;
+    hub->control_short=true;ptr112_peek(PTR112_SERVICE);hub->control_short=false;
+    hub->port_id=3;ptr112_peek(PTR112_SERVICE);hub->port_id=8;
+    events[0].status=6u<<24;ptr112_peek(PTR112_SERVICE);events[0].status=pad.status;
+    ptr112_peek(0);
     assert(xhci.event_dequeue==63 && reports==1 && hub->hub_status_pending);
-    ptr112_peek(360);
+    ptr112_peek(PTR112_SERVICE);
     assert(xhci.event_dequeue==1 && !xhci.event_cycle && reports==2);
     assert(!hub->hub_status_pending && !hub->control_pending && hub->hub_poll_port==2);
     assert(ptr112_counts[1].pairs==1 && ptr112_counts[1].served==2 && d->trackpad.pending);
