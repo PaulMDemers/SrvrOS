@@ -5575,6 +5575,13 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I shared/include -idirafter userspace/lib/include $< userspace/init/http_trial.c -o $@
 
+# Explicit only. The EFI observer and synthetic volume never enter a release.
+.PHONY: test-pro121-efi vm-pro121-efi
+test-pro121-efi: $(ZIG)
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/observer.zig
+vm-pro121-efi: $(ZIG)
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh
+
 .PHONY: test-pro121-single-lease
 test-core: test-pro121-single-lease
 test-pro121-single-lease: build/tests/pro121-single-lease$(HOST_EXE)

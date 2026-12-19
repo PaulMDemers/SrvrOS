@@ -4917,3 +4917,58 @@ outside the observed run. Matching protected ranges on both remappers
 cannot implement peer-only exclusion. Keep the Pro observer read-only.
 A future cooperative EFI record can check continuity through boot but
 cannot independently prove the absence of firmware or DMA writers.
+
+### Pro observation-only EFI handoff · 2026-12-18
+
+The standalone [observer](../../boot/pro121-handoff/observer.zig) is
+excluded from normal builds and installation. Its only output is a
+versioned observation in one reserved EFI ACPI NVS page under its own
+configuration table GUID. It publishes no ownership or permission bits.
+The loader and VM use the same callback and page layout. Neither the Air
+selector nor the SrvrOS kernel boot path changes.
+
+* The producer identifies segment zero 00:02.0, 162b:8086, subsystem
+  013f:106b, and loads the sibling BOOTX64.EFI from the same volume and
+  release. It binds the page to its address, release, a TSC boot sample
+  for correlation, CPU ID and SMI count. This is no authentication or
+  continuous firmware exclusion.
+* Each pass brackets 1,048,576 GGTT entries with configuration, pipe A,
+  primary plane and fence checks. Compare both SHA-256 digests and check
+  the original fetch extent, spare run, reserved ring backing, repeated
+  first-page aliases, guard and separation of the NVS page. The only PCI
+  protocol operations are location and reads. No PTE destination is
+  dereferenced. The observer does not sample queue registers that need
+  GT wake or infer the inherited queue state from ring translations.
+* The callback compares the reserved page with the captured record,
+  checks zero fill and CPU continuity, copies once and publishes the
+  marker last. It uses no EFI services. Duplicate notification clears
+  the marker. A returned child closes the event, clears the page and
+  removes the table before freeing the allocation.
+* The [VM child](../../boot/pro121-handoff/child.zig) exits boot services,
+  checks the system table and final memory map, then compares the exit
+  record with an independent synthetic survey. Its known test release,
+  nonce and synthetic flag are separate from the native observer. A real
+  kernel importer still needs independent release and boot correlation,
+  safe mapped table bounds, CPU continuity and live Pro revalidation.
+  No Pro boot is armed. The [DMA and firmware limits](macbookpro12-1-vtd.md#destination-protection-and-cooperative-exit)
+  continue to apply.
+
+Run `make test-pro121-efi` for host fault injection and
+`make vm-pro121-efi` for the disposable OVMF test. The latter uses
+Q35 with KVM or TCG, copied variables and a temporary FAT image. No host drive,
+network adapter, hardware passthrough or emulated VT-d unit is attached.
+The synthetic launcher, producer and child are VM fixtures only.
+
+Validation on Ubuntu with Zig 0.15.2 and QEMU Q35/KVM passed the
+three host cases and the complete OVMF trace. The hardware adapter
+refused the virtual device. With synthetic inputs the child rejected
+premature import, then saw both EFI surveys agree with the post-exit
+survey. It rejected a damaged system table CRC, an empty memory map and
+a synthetic record passed as native. Initial TCG runs did not complete
+under the short timeout. Only KVM has a passing VM result here.
+No native boot, changes to USB scheduling, SSD interaction, Wi-Fi DMA,
+GT retirement or remapper activation were part of the trial.
+
+Source baseline `a4536c018` with unchanged apps `9515e4cdb575`,
+widgets `4c05fc09ce10` and ports `6c30b9a753f1`. The EFI targets
+do not build the companion repositories.
