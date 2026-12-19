@@ -5236,3 +5236,45 @@ Air paths and new companion pins. Keep native ownership and shared
 translation blocked. Next check the matched build and guest boot,
 then assess inherited presentation, idle residency, fenced networking
 and outstanding peripheral tests separately from native acceptance.
+
+### Integration on 6c8d5ff62 and packed framebuffer diagnostic
+
+The integrated build includes both Air paths. Both Air desktop simulations
+passed. Physical acceptance stays with each machine. The Pro EFI observation
+on c52f5528e7050136 returned automatically to Ubuntu. It provides same-boot
+evidence only. A second framebuffer still needs continuous protection from
+firmware and DMA before taking a fresh baseline. No flip, GPU retirement,
+shared VT-d activation or wireless bus mastering is authorized.
+
+Release ad34389e889b1c84 (bf7aa45a2) uses the existing CPU framebuffer
+writer. Only the automated Pro diagnostic batches contiguous source rows
+inside a chunk. Padded rows keep the previous path. Host tests compared
+all 2560 × 1600 pixels and rejected an inaccessible final page. Page checks
+fell from 4,800 to 4,000 aligned and from 5,600 to 4,267 with a four-byte
+offset. All 267 checkpoint boundaries remain. These counts measure software
+work. Native copy duration and visible tearing remain unverified.
+
+The exact Q35 guest completed 16 repeats, four cumulative receipts, clean
+USB unmount and reset without initial contention. In a separate VM fixture
+a storage owner arrived before injection and exhausted the 64-event trace.
+Replay rejected that capture. The repeat captured the six-level simulated
+owner, deferred admission, four outer releases and 267 copy checkpoints.
+Never install the fixture. Compare native timing against 3efb02c544bd2fb6
+as historical context only because the integrated base also changed.
+
+### Follow-up observations on this Pro
+
+A 30.084 s Ubuntu desktop sample with no build running showed intel_idle
+C9 driver time of 10.36–12.00 s and C10 time of 0.74–1.05 s across the
+four logical CPUs. Sibling pairs were 0/2 and 1/3. Driver counters cannot
+establish physical package residency. Linux package energy was inaccessible.
+Before changing the SrvrOS halt path, correlate the other logical CPUs'
+startup and park states with the same boot's residency deltas.
+
+Linux identifies the CS4208 headphone pin as 0x10. Speaker tests leave
+physical jack switching open. The 05ac:8290 USB device combines HID
+interfaces 0/1 and Bluetooth interfaces 2–4. Future Bluetooth work must
+preserve HID and avoid device resets. The 14e4:1570 camera at 02:00.0
+had no bound Linux driver. Keep its DMA disabled in SrvrOS. Linux offering
+deep sleep does not qualify SrvrOS resume. Controller restoration and
+inherited SSD continuity remain prerequisites.
