@@ -91,6 +91,43 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
+def verify_sleep(log):
+    """Require two complete, ordered, sensor-driven returns in the same desktop."""
+    events = [s for s in log.splitlines() if s.startswith((
+        "air72-lid:", "air72-sleep:", "air72-wake:", "deskd: Home awake", "deskd: desktop resumed"))]
+    cycles = []
+    last_sample = 0
+    pid = None
+
+    def take(pattern):
+        if events:
+            match = re.fullmatch(pattern, events.pop(0))
+            if match:
+                return tuple(map(int, match.groups()))
+        raise ValueError("Missing or unexpected lid event")
+
+    while events:
+        baseline, = take(r"air72-lid: open=1 sample=(\d+)")
+        if baseline <= last_sample:
+            raise ValueError("Stale lid baseline")
+        if not events:
+            break
+        number, start, level = take(r"air72-sleep: cycle=(\d+) closed=1 sample=(\d+) blank=1 keyboard=(-?\d+)")
+        wake, end, us, hlt, returns = take(
+            r"air72-wake: cycle=(\d+) opened=1 sample=(\d+) elapsed_us=(\d+) lit=1 keys=1 hlt=(\d+) returns=(\d+)")
+        ui, = take(r"deskd: Home awake cycle=(\d+) connected=1")
+        resumed, = take(r"deskd: desktop resumed pid=(\d+)")
+        if (not len(cycles)+1 == number == wake == ui or not baseline < start < end or
+                not 1000000 <= us < 30000000 or not hlt or returns != hlt or
+                not resumed or pid not in (None, resumed) or not -2 <= level <= 255):
+            raise ValueError("Incomplete connected idle or desktop restore")
+        last_sample, pid = end, resumed
+        cycles.append(dict(elapsed_us=us, keyboard=level, hlt=hlt))
+    if len(cycles) < 2:
+        raise ValueError("Need two complete lid cycles")
+    return dict(pid=pid, cycles=cycles)
+
+
 def verify_home(log, *, battery=False, dim=False, services=False):
     """Check a single interactive Air7,2 session with the regular scheduler."""
     verify_gpu_policy(log)
@@ -388,11 +425,14 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--sleep", action="store_true", help="verify attended Air7,2 connected idle and wake")
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.home or args.battery or args.dim or args.services:
+    if args.sleep:
+        result = {"home": verify_home(log,services=True), "sleep": verify_sleep(log)}
+    elif args.home or args.battery or args.dim or args.services:
         result = {"home": verify_home(log, battery=args.battery, dim=args.dim, services=args.services)}
     else:
         result = compare(log, park=args.park, idle=args.idle, rc6=args.rc6, discharge=args.discharge, panel=args.panel)

@@ -635,15 +635,34 @@ Keep the charger and workspace USB connected.
 """
 
 
-def add_air72_home_guide(path):
+AIR72_SLEEP_GUIDE = b"""MacBook Air sleep and wake
+Keep the charger and workspace USB connected.
+
+1. Open Wi-Fi in the top bar. Wait for Connected.
+   Close Wi-Fi. Leave this window open.
+2. Press F5, then F6. Check the keyboard light.
+3. Close the lid for 5 seconds, then reopen.
+   Check the lights, trackpad and this window.
+4. Wait 5 seconds. Repeat with the lid closed
+   for 10 seconds. Check Wi-Fi after waking.
+5. In Settings > Devices, try Test sound at low
+   volume. Leave Wi-Fi connected.
+6. Choose SrvrOS > Return to console.
+
+If dark, leave the lid open for 35 seconds.
+"""
+
+
+def add_air72_home_guide(path, *, sleep=False):
     """Place the attended instructions only in this release's RAM image."""
+    content = AIR72_SLEEP_GUIDE if sleep else AIR72_HOME_GUIDE
     with tarfile.open(path, "a", format=tarfile.USTAR_FORMAT) as image:
-        if any(Path(item.name) == Path("Home-check.txt") for item in image):
+        if any(Path(item.name) in (Path("Home-check.txt"), Path("Sleep-check.txt")) for item in image):
             raise ValueError("Home checklist already present")
-        guide = tarfile.TarInfo("Home-check.txt")
+        guide = tarfile.TarInfo("Sleep-check.txt" if sleep else "Home-check.txt")
         guide.mode = 0o444
-        guide.size = len(AIR72_HOME_GUIDE)
-        image.addfile(guide, io.BytesIO(AIR72_HOME_GUIDE))
+        guide.size = len(content)
+        image.addfile(guide, io.BytesIO(content))
 
 
 def bcm4360_option(mode):
@@ -2051,7 +2070,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 != "desktop-guide" and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-sleep") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3043,7 +3062,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
             air_bcm4360 = "desktop"
         if air_bcm4360:
-            profile = "desktop" if air_bcm4360 == "desktop-guide" else air_bcm4360
+            profile = "desktop" if air_bcm4360 in ("desktop-guide", "desktop-sleep") else air_bcm4360
             prefix = AIR_BCM4360_MODES[profile][0]
             kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
@@ -3124,8 +3143,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 (target / name).write_bytes(EMPTY_INITRAMFS)
             elif name == "initramfs.tar":
                 copy_sparse_image(source, target / name)
-                if air_bcm4360 == "desktop-guide":
-                    add_air72_home_guide(target / name)
+                if air_bcm4360 in ("desktop-guide", "desktop-sleep"):
+                    add_air72_home_guide(target / name, sleep=air_bcm4360 == "desktop-sleep")
                 shutil.copymode(source, target / name)
             else:
                 shutil.copyfile(source, target / name)
@@ -3636,6 +3655,9 @@ def main():
     parser.add_argument("--air-edimax-surprise", action="store_true", help="Air live unplug and automatic recovery test")
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
     bcm_group = parser.add_mutually_exclusive_group()
+    bcm_group.add_argument(bcm4360_option("desktop-sleep"), dest="air_bcm4360",
+                           action="store_const", const="desktop-sleep",
+                           help="Attend two bounded lid cycles in Air7,2 Wi-Fi Home")
     bcm_group.add_argument(bcm4360_option("desktop-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-guide",
                            help="Open a hardware checklist in Text in ordinary Air7,2 Wi-Fi Home")

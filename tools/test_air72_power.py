@@ -1,9 +1,27 @@
 import unittest
 
-from air72_power import compare, verify_home
+from air72_power import compare, verify_home, verify_sleep
 
 
 class ConnectedPower(unittest.TestCase):
+    def test_lid_cycles(self):
+        log = "".join(
+            f"air72-lid: open=1 sample={n*100}\n"
+            f"air72-sleep: cycle={n} closed=1 sample={n*100+5} blank=1 keyboard=16\n"
+            f"air72-wake: cycle={n} opened=1 sample={n*100+50} elapsed_us=5000000 lit=1 keys=1 hlt=600 returns=600\n"
+            f"deskd: Home awake cycle={n} connected=1\ndeskd: desktop resumed pid=7\n" for n in (1,2))
+        self.assertEqual(len(verify_sleep(log)["cycles"]),2)
+        self.assertEqual(verify_sleep(log+"air72-lid: open=1 sample=300\n")["pid"],7)
+        for old, new in (("opened=1","opened=0"), ("lit=1","lit=0"), ("keys=1","keys=0"), ("connected=1","connected=0"),
+                         ("5000000","30000000"), ("sample=150","sample=105"), ("pid=7","pid=8"),
+                         ("cycle=2","cycle=1"), ("returns=600","returns=0"), ("blank=1","blank=0")):
+            with self.assertRaises(ValueError):
+                verify_sleep(log.replace(old,new,1))
+        with self.assertRaises(ValueError):
+            verify_sleep(log.split("air72-lid: open=1 sample=200")[0])
+        with self.assertRaises(ValueError):
+            verify_sleep(log+"air72-lid: deferred=1\n")
+
     def setUp(self):
         self.rows = [
             f"air72-power: phase={i} adaptive={a} samples=25 us=25000000 energy_us=25000000 "

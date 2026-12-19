@@ -18,6 +18,28 @@ sleep implementation and keep its board-specific firmware gates.
 Coordinate independently of USB Wi-Fi #590, login #550 and Pro graphics
 #616. No Apps, UI or Ports pin changes planned.
 
+**Ubuntu lid signal verified. SrvrOS connected idle awaits hardware.**
+On the reference board the one-byte `MSLD` key agreed with ACPI on
+open, closed, open, closed, open, with values 0, 1, 0, 1, 0. Ubuntu
+offers both s2idle and deep sleep. Its ACPI tables and sleep settings
+were left unchanged.
+
+The attended `--air-bcm4360-desktop-sleep` image uses normal Wi-Fi Home
+with `/Sleep-check.txt` in RAM. The shared SMC service checks the key's
+type and samples between battery transactions. A stable open arms one
+stable close. With audio and namespace I/O quiet, the compositor holds
+the desktop in its syscall and the CPU0 scheduler excludes other user
+threads. The idle worker and kernel services stay runnable. The display
+owner saves its current PWM duty, blanks and verifies it, then restores
+the same duty. Keyboard light restoration requires a known F5 baseline.
+A stable open, missing lid data or the 30-second test limit ends the
+wait. Only a real open counts as a successful wake.
+
+The trial leaves the GPU, radio and USB powered. It neither enters
+firmware S3 nor measures deep sleep residency. Keep the Air on a desk.
+Default staging leaves the attended behavior off. See the
+[testing guide](../testing.md) for checks and return evidence.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
