@@ -1743,3 +1743,39 @@ and measure busy transitions during the existing shutdown wait. Scope
 is the AHCI reader, report verifier and tests. Preserve read-only
 admission, queue and DMA checks, the shared readiness bounds, the
 independent retired-port checks and the matched desktop pins.
+
+### Pre-command baseline and busy history trial
+
+Repeat the regular v14 automatic desktop run with the same desktop pins.
+Three previous automated runs retired with TFD 0x80 and SSTS 0x133.
+Another (`85de79fed54f4a3f`) saw 0x50 and 0x630 at nearly the same
+desktop duration. The last run rejected the interrupt state on its
+first poll. Those observations cannot establish how long busy lasted.
+
+The extended `air62-ssd-read` row records PxIS and SERR before the
+existing interrupt acknowledgement, then the link, signature, task
+file, engine, queues, PxIS and SERR immediately before issue. It also
+records the link and signature at completion. A read can explain
+exactly the new 0x21 pair. The pre-issue baseline must be zero or
+PxIS 0x400000 with SERR 0x50000. Prior PxIS may include the preceding
+0x21 pair. Require unchanged SERR through completion, an active link
+and the original read and DMA proof. If the PHY flags were already
+present, they must remain consistent while matching the pair. The
+driver never clears extra bits or treats busy as ready.
+
+Each sampled shutdown phase adds an `air62-ssd-busy` row. The first
+and last busy timestamps and the subsequent clearing timestamp are
+absolute monotonic microseconds. Zero indicates no observation.
+Counts describe polling samples, not the entire preceding minute.
+Transitions count changes in TFD or SSTS. A phase that never ran has
+no row. Keep the 500 ms and 250,000 poll shared limits and check
+the raw stopped port independently. No additional ATA commands,
+wake requests, resets, journal replay or writes are enabled.
+
+Keep the existing reference options. Add `--require-baseline` to the
+completion return check. The local collector saves the diagnostic
+history before testing success. Host tests and the collector agreed
+on clean and persistent PHY baselines, busy clearing during polling,
+persistent busy and residual completion interrupts at retirement.
+Storage, Files, ext4, receipt and boot-tool checks passed. Physical
+baseline validation and the cause of busy remain open.

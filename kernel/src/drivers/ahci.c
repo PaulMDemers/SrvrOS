@@ -128,6 +128,8 @@ struct hba_command_table {
 struct air62_completion {
     uint64_t command, lba, us, clb, fb;
     uint32_t sequence, sectors, prdbc, before_is, is, tfd, serr, ci, sact, d2h;
+    uint32_t prior_is, prior_serr, before_serr, before_ssts, before_tfd, before_sig;
+    uint32_t before_cmd, before_ci, before_sact, ssts, sig;
     bool complete;
 };
 
@@ -602,9 +604,16 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
     fis[12] = (uint8_t)sectors;
     fis[13] = (uint8_t)(sectors >> 8);
 
+    /* Preserve diagnostics on both sides of the existing PxIS acknowledgement.
+     * The PHY change can remain asserted while its SERR bits are latched. */
+    if (disk->air62_partition_reads) {
+        disk->last_read.prior_is = port->is;
+        disk->last_read.prior_serr = port->serr;
+    }
     port->is = 0xffffffffu;
 #ifdef SRVROS_AHCI_HOST_TEST
-    port->is = 0; /* Model the register's write-one-to-clear behavior. */
+    port->is = disk->air62_partition_reads && (port->serr & (1u << 16)) ?
+        disk->last_read.prior_is & HBA_PORT_IS_PRCS : 0;
 #endif
     uint64_t start = timer_monotonic_us();
     uint64_t spins = 0;
@@ -634,7 +643,22 @@ ready_bound:
     /* Publish DMA descriptors before ringing the command doorbell. */
     __asm__ volatile ("mfence" : : : "memory");
     phase = "completion";
-    if (disk->air62_partition_reads) disk->last_read.before_is = port->is;
+    if (disk->air62_partition_reads) {
+        struct air62_completion *r = &disk->last_read;
+        r->before_cmd = port->cmd;
+        r->before_sig = port->sig;
+        r->before_ssts = port->ssts;
+        r->before_tfd = port->tfd;
+        r->before_serr = port->serr;
+        r->before_is = port->is;
+        r->before_ci = port->ci;
+        r->before_sact = port->sact;
+        if (r->before_ci || r->before_sact || (r->before_is & HBA_PORT_IS_TFES) ||
+            (r->before_tfd & ATA_STATUS_NOT_READY)) {
+            reason = "pre-command-state";
+            goto failed;
+        }
+    }
     port->ci = 1;
     commands_issued++;
     if (scratch_operation) {
@@ -679,6 +703,8 @@ completion_bound:
         r->is = port->is;
         r->tfd = port->tfd;
         r->serr = port->serr;
+        r->ssts = port->ssts;
+        r->sig = port->sig;
         r->ci = port->ci;
         r->sact = port->sact;
         r->prdbc = ((volatile struct hba_command_header *)header)->prdbc;
@@ -1474,6 +1500,22 @@ static bool air62_idle_notification(const struct ahci_port_state *s) {
            (s->is == 0 || s->is == HBA_PORT_IS_PRCS);
 }
 
+/* The only nonzero baseline admitted is the observed PHY change with
+ * exactly PHYRDY-change and COMWAKE diagnostics. No new link/error
+ * transition may be attributed to completion of the read. */
+static bool air62_read_baseline(const struct air62_completion *r) {
+    bool clean = !r->before_is && !r->before_serr;
+    bool phy = r->before_is == HBA_PORT_IS_PRCS && r->before_serr == 0x50000;
+    return (clean || phy) && (r->prior_is == r->before_is ||
+            r->prior_is == (r->before_is | AIR62_READ_IRQS)) &&
+        r->prior_serr == r->before_serr && r->serr == r->before_serr &&
+        r->is == (r->before_is | AIR62_READ_IRQS) &&
+        r->before_ssts == 0x133 && r->ssts == r->before_ssts &&
+        r->before_sig == SATA_SIG_ATA && r->sig == r->before_sig &&
+        r->before_tfd == 0x50 && !r->before_ci && !r->before_sact &&
+        (r->before_cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_FRE)) == (HBA_PORT_CMD_ST | HBA_PORT_CMD_FRE);
+}
+
 /* Only a continuous pair of completion bits from the last validated
  * live read can accompany the normal link state. Never acknowledge PxIS
  * here. Check the raw retired port independently after disabling FRE. */
@@ -1484,7 +1526,8 @@ static bool air62_matches_read(const struct ahci_disk *disk, const struct ahci_p
         disk->busy || disk->port_index || !disk->command_list || !r->complete || !r->sequence ||
         r->sequence != disk->file_commands || r->command != commands_issued ||
         !r->us || r->us > s->us || !air62_partition_read(r->lba, r->sectors) ||
-        r->before_is || r->is != AIR62_READ_IRQS || r->ci || r->sact || r->serr ||
+        !air62_read_baseline(r) || r->ci || r->sact ||
+        (r->before_is && (!(s->is & HBA_PORT_IS_PRCS) || s->serr != r->serr)) ||
         r->tfd != 0x50 || r->d2h != 0x00504034 || r->prdbc != r->sectors * AHCI_SECTOR_SIZE ||
         !r->clb || r->clb != disk->command_list_phys || !r->fb || r->fb != disk->fis_phys)
         return false;
@@ -1499,11 +1542,16 @@ static void air62_print_read(const struct ahci_disk *disk) {
     if (!disk->air62_partition_reads) return;
     const struct air62_completion *r = &disk->last_read;
     console_printf("air62-ssd-read: complete=%u sequence=%u command=%u latest=%u us=%u lba=%u sectors=%u "
-        "prdbc=%u before_is=%x is=%x tfd=%x serr=%x ci=%x sact=%x d2h=%x clb=%x fb=%x\n",
+        "prdbc=%u before_is=%x is=%x tfd=%x serr=%x ci=%x sact=%x d2h=%x clb=%x fb=%x "
+        "prior_is=%x prior_serr=%x before_serr=%x before_ssts=%x before_tfd=%x before_sig=%x "
+        "before_cmd=%x before_ci=%x before_sact=%x ssts=%x sig=%x\n",
         (uint64_t)r->complete, (uint64_t)r->sequence, r->command, commands_issued, r->us, r->lba,
         (uint64_t)r->sectors, (uint64_t)r->prdbc, (uint64_t)r->before_is, (uint64_t)r->is,
         (uint64_t)r->tfd, (uint64_t)r->serr, (uint64_t)r->ci, (uint64_t)r->sact,
-        (uint64_t)r->d2h, r->clb, r->fb);
+        (uint64_t)r->d2h, r->clb, r->fb, (uint64_t)r->prior_is, (uint64_t)r->prior_serr,
+        (uint64_t)r->before_serr, (uint64_t)r->before_ssts, (uint64_t)r->before_tfd,
+        (uint64_t)r->before_sig, (uint64_t)r->before_cmd, (uint64_t)r->before_ci,
+        (uint64_t)r->before_sact, (uint64_t)r->ssts, (uint64_t)r->sig);
 }
 
 /* One shared budget on both sides of clearing ST. Keep FIS reception
@@ -1519,7 +1567,13 @@ struct air62_sample {
     uint32_t ie, sntf, fbs;
 };
 
+struct air62_busy {
+    uint64_t polls, busy, first_us, last_us, cleared_us, transitions;
+    uint32_t tfd, ssts;
+};
+
 struct air62_shutdown {
+    struct air62_busy phase[2];
     uint64_t start, elapsed, polls;
     struct air62_sample before, stopped, rejection;
     bool matching_read;
@@ -1570,6 +1624,14 @@ static void air62_print_shutdown(const struct air62_shutdown *wait) {
     air62_print_sample(&wait->before);
     air62_print_sample(&wait->stopped);
     air62_print_sample(&wait->rejection);
+    for (unsigned i = 0; i < 2; i++) {
+        const struct air62_busy *b = &wait->phase[i];
+        if (!b->polls) continue;
+        console_printf("air62-ssd-busy: phase=%s polls=%u busy=%u first_us=%u last_us=%u "
+            "cleared_us=%u transitions=%u end_tfd=%x end_ssts=%x\n",
+            i ? "after-st" : "before-st", b->polls, b->busy, b->first_us, b->last_us,
+            b->cleared_us, b->transitions, (uint64_t)b->tfd, (uint64_t)b->ssts);
+    }
     console_printf("air62-ssd-gate: reason=%s\n", wait->reason);
 }
 
@@ -1587,6 +1649,18 @@ static enum ahci_probe_result air62_wait_ready(const struct ahci_disk *disk,
         s.cmd = p->cmd;
         s.ci = p->ci;
         s.sact = p->sact;
+        /* Reuse the exact gate samples, with no extra MMIO or clock calls. */
+        struct air62_busy *b = &wait->phase[stopped];
+        if (b->polls && (s.tfd != b->tfd || s.ssts != b->ssts)) b->transitions++;
+        b->polls++;
+        if (s.tfd & 0x80) {
+            if (!b->busy) b->first_us = s.us;
+            b->busy++;
+            b->last_us = s.us;
+            b->cleared_us = 0;
+        } else if (b->tfd & 0x80) b->cleared_us = s.us;
+        b->tfd = s.tfd;
+        b->ssts = s.ssts;
         const char *reject = NULL;
         if (s.ci) reject = "ci-active";
         else if (s.sact) reject = "sact-active";

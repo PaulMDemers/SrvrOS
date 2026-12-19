@@ -208,8 +208,8 @@ uint64_t timer_monotonic_us(void) {
         }
         if (behavior == 23 || behavior == 24) {
             assert(table.cfis[2] == ATA_CMD_READ_DMA_EXT && !(header.flags & (1u << 6)));
-            assert(!model.is && table.prdt[0].dbc_i == 0x80000fff);
-            model.is = 0x21;
+            assert((!model.is || model.is == HBA_PORT_IS_PRCS) && table.prdt[0].dbc_i == 0x80000fff);
+            model.is |= 0x21;
             model.ci = 0;
             header.prdbc = behavior == 23 ? 4096 : 4095;
             ((uint32_t *)pmm_phys_to_virt(model.fb))[16] = 0x00504034;
@@ -855,7 +855,7 @@ static void air62_shutdown_timing(void) {
 static void air62_last_read_contract(void) {
     static struct hba_memory controller;
     hba = &controller;
-    for (unsigned test = 0; test < 23; test++) {
+    for (unsigned test = 0; test < 38; test++) {
         struct ahci_disk *disk = &disks[0];
         *disk = setup(23);
         struct block_device dev = {.used=true, .block_size=512, .block_count=AIR6_SSD_SECTORS, .private_data=disk};
@@ -871,10 +871,21 @@ static void air62_last_read_contract(void) {
         model.ssts = 0x133;
         uint8_t out[4096];
         assert(ahci_read(&dev, 618496ull*512, out, sizeof(out)));
+        if (test >= 23) {
+            model.serr = 0x50000;
+            model.is |= HBA_PORT_IS_PRCS;
+        }
+        if (test == 37) {
+            model.tfd = 0x51;
+            assert(!ahci_read(&dev, 618504ull*512, out, sizeof(out)));
+            assert(disk->failed && !disk->last_read.complete && commands_issued == 1);
+            continue;
+        }
         assert(ahci_read(&dev, 618504ull*512, out, sizeof(out)));
         struct air62_completion *r = &disk->last_read;
         assert(r->complete && r->sequence == 2 && r->command == 2 && r->lba == 618504 &&
-               r->sectors == 8 && r->prdbc == 4096 && r->before_is == 0 && r->is == 0x21);
+               r->sectors == 8 && r->prdbc == 4096 && r->before_is == (test >= 23 ? HBA_PORT_IS_PRCS : 0) &&
+               r->prior_is == r->is && (r->is ^ r->before_is) == 0x21 && air62_read_baseline(r));
         if (test == 20) {
             behavior = 24;
             assert(!ahci_read(&dev, 618512ull*512, out, sizeof(out)));
@@ -903,6 +914,32 @@ static void air62_last_read_contract(void) {
             case 17: model.serr |= 1; break;
             case 18: ((uint32_t *)pmm_phys_to_virt(model.fb))[16] ^= 1; break;
             case 19: model.tfd = 0x80; break;
+            case 23: /* Observed sticky PHY pair before and after a verified read. */
+            case 24: /* Wake clears inside the unchanged readiness window. */
+            case 25: /* Persistent busy remains a failure after the IRQs disappear. */
+                behavior = 25;
+                if (test != 23) {
+                    model.tfd = 0x80;
+                    model.ssts = 0x133;
+                    polls = 0;
+                    shutdown_test = test == 24 ? WAKE_BEFORE : ALWAYS_BUSY;
+                }
+                assert(ahci_air62_stop() == (test == 25 ? AHCI_PROBE_FAILED : AHCI_PROBE_PASS));
+                assert(!strcmp(shutdown_reason, test == 25 ? "deadline" : "ready"));
+                assert(!model.cmd && model.is == HBA_PORT_IS_PRCS && commands_issued == 2);
+                shutdown_test = NO_SHUTDOWN;
+                continue;
+            case 26: r->prior_is |= HBA_PORT_IS_TFES; break;
+            case 27: r->before_is |= 1; break;
+            case 28: r->before_serr = 0; break;
+            case 29: r->prior_serr = 0; break;
+            case 30: r->before_ssts = 0x630; break;
+            case 31: r->ssts = 0; break;
+            case 32: r->before_tfd = 0x80; break;
+            case 33: r->before_sig = 0; break;
+            case 34: r->before_ci = 1; break;
+            case 35: r->serr |= 1; break;
+            case 36: r->prior_serr = r->before_serr = r->serr = 0x50001; break;
             case 22: /* Model the physical disappearance of DPS and DHRS at retirement. */
                 behavior = 25;
                 assert(ahci_air62_stop() == AHCI_PROBE_PASS && !strcmp(shutdown_reason, "ready"));
@@ -929,6 +966,7 @@ static void air62_last_read_contract(void) {
     }
     disks[0] = (struct ahci_disk){0};
     hba = NULL;
+    puts("air62-baseline: PASS clean and sticky PHY correlation, bounded wake, persistent busy and fault refusal");
     puts("air62-completion: PASS last DMA, stale and partial evidence refusal, raw retirement and faults");
 }
 

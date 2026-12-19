@@ -286,6 +286,9 @@ def desktop_reference():
 def read_completion(line):
     counters = "complete sequence command latest us lba sectors prdbc".split()
     registers = "before_is is tfd serr ci sact d2h clb fb".split()
+    if " prior_is=" in line:
+        registers.extend(("prior_is prior_serr before_serr before_ssts before_tfd before_sig "
+                          "before_cmd before_ci before_sact ssts sig").split())
     pairs = [word.split("=", 1) for word in line.split()[1:]]
     require([p[0] for p in pairs] == counters + registers and all(len(p) == 2 for p in pairs),
             "Malformed last read evidence")
@@ -302,11 +305,22 @@ def read_completion(line):
 
 def verify_completion(read, samples, retired):
     lba, sectors = read["lba"], read["sectors"]
+    before = read["before_is"]
+    if "prior_is" in read:
+        require((before, read["before_serr"]) in ((0, 0), (1 << 22, 0x50000)) and
+                read["prior_is"] in (before, before | 0x21) and
+                read["prior_serr"] == read["before_serr"] == read["serr"] and
+                read["before_ssts"] == read["ssts"] == 0x133 and
+                read["before_sig"] == read["sig"] == 0x101 and read["before_tfd"] == 0x50 and
+                read["before_cmd"] & 0x11 == 0x11 and not (read["before_ci"] | read["before_sact"]),
+                "Unexpected or changed pre-command baseline")
+    else:
+        require(not (before | read["serr"]), "Unproved nonzero baseline")
     require(read["complete"] == 1 and 0 < read["sequence"] <= read["command"] == read["latest"] and
             0 < read["us"] <= samples[0]["us"] and 618496 <= lba < 236978104 and
             1 <= sectors <= 8 - lba % 8 and read["prdbc"] == sectors * 512 and
-            not (read["before_is"] | read["ci"] | read["sact"] | read["serr"]) and
-            read["is"] == 0x21 and read["tfd"] == 0x50 and read["d2h"] == 0x00504034 and
+            not (read["ci"] | read["sact"]) and
+            read["is"] == (before | 0x21) and read["tfd"] == 0x50 and read["d2h"] == 0x00504034 and
             read["clb"] and read["fb"] and read["clb"] != read["fb"],
             "Incomplete or faulted final DMA read")
     present = True
@@ -316,7 +330,39 @@ def verify_completion(read, samples, retired):
         extra = x["is"] & ~(1 << 22)
         require(not extra or (present and extra == 0x21 and x is not retired),
                 "Unmatched or persistent completion interrupt")
+        if extra and before:
+            require(x["is"] == read["is"] and x["serr"] == read["serr"], "Changed PHY baseline")
         present = bool(extra)
+
+
+def read_busy(line):
+    match = re.fullmatch(
+        r"air62-ssd-busy: phase=(before-st|after-st) polls=([0-9]{1,6}) busy=([0-9]{1,6}) "
+        r"first_us=([0-9]{1,20}) last_us=([0-9]{1,20}) cleared_us=([0-9]{1,20}) "
+        r"transitions=([0-9]{1,6}) end_tfd=(0x0{8}[0-9a-f]{8}) end_ssts=(0x0{8}[0-9a-f]{8})", line)
+    require(match, "Malformed SSD busy history")
+    keys = "polls busy first_us last_us cleared_us transitions end_tfd end_ssts".split()
+    return dict(phase=match[1], **{k: int(v, 0) for k, v in zip(keys, match.groups()[1:])})
+
+
+def verify_busy(history, samples, retired, polls, elapsed):
+    require([b["phase"] for b in history] == ["before-st", "after-st"] and
+            sum(b["polls"] for b in history) == polls and history[0]["polls"] + 1 == samples[1]["poll"],
+            "Incomplete shutdown polling history")
+    for b, start, end in zip(history, samples, [samples[1], retired]):
+        n, busy = b["polls"], b["busy"]
+        first, last, clear = b["first_us"], b["last_us"], b["cleared_us"]
+        require(0 <= busy < n and b["transitions"] < n and b["end_tfd"] == 0x50 and
+                b["end_ssts"] in (0x133, 0x630) and
+                (not start["decision"].endswith("ready") or n == 1) and
+                (b["transitions"] or (start["tfd"], start["ssts"]) == (b["end_tfd"], b["end_ssts"])),
+                "Invalid final readiness state")
+        if busy:
+            require(b["transitions"] and start["us"] <= first <= last <= clear <= end["us"] and
+                    clear - first <= elapsed and (start["tfd"] != 0x80 or first == start["us"]),
+                    "Unresolved or inconsistent busy interval")
+        else:
+            require(not (first or last or clear) and start["tfd"] != 0x80, "Missing busy interval")
 
 
 def shutdown_samples(receipt):
@@ -351,6 +397,9 @@ def shutdown_samples(receipt):
     require(len(gates) == 1 and re.fullmatch("[a-z-]+", gates[0]) and len(rows) <= 3,
             "Missing or invalid shutdown decision")
     result = dict(reason=gates[0], samples=rows)
+    history = [read_busy(line) for line in receipt.splitlines() if line.startswith("air62-ssd-busy:")]
+    if history:
+        result["busy_history"] = history
     reads = [line for line in receipt.splitlines() if line.startswith("air62-ssd-read:")]
     if reads:
         require(len(reads) == 1, "Duplicate final read")
@@ -360,7 +409,8 @@ def shutdown_samples(receipt):
 
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
-                    require_readiness=False, require_snapshot=False, require_completion=False):
+                    require_readiness=False, require_snapshot=False, require_completion=False, require_baseline=False):
+    require_completion = require_completion or require_baseline
     require(not require_completion or general, "Completion proof requires general browsing")
     require_snapshot = require_snapshot or require_completion
     require(not require_snapshot or browse, "Shutdown snapshots require browsing")
@@ -403,7 +453,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     rows = [line for line in receipt.splitlines() if line.startswith("air62-ssd")]
     reset = any(line.startswith("air62-ssd-reset:") for line in rows)
     trace = read_port_trace_for_profile(receipt, profile, reset=reset, prefix="air62-ssd")
-    diagnostics = [line for line in rows if line.startswith(("air62-ssd-read:", "air62-ssd-snapshot:", "air62-ssd-gate:"))]
+    diagnostics = [line for line in rows if line.startswith(("air62-ssd-read:", "air62-ssd-snapshot:", "air62-ssd-busy:", "air62-ssd-gate:"))]
     evidence = shutdown_samples(receipt) if require_snapshot or diagnostics else None
     if evidence:
         require(evidence["reason"] == "ready", "SSD readiness rejected: " + evidence["reason"])
@@ -502,6 +552,9 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                         samples[0]["poll"] == 1 < samples[1]["poll"] <= polls and
                         samples[0]["us"] <= samples[1]["us"] <= retired["us"] and
                         diagnostics[-1] == "air62-ssd-gate: reason=ready", "Missing or unordered shutdown samples")
+                if require_baseline or (completion and "prior_is" in completion) or "busy_history" in evidence:
+                    require(not completion or "prior_is" in completion, "Missing pre-command link baseline")
+                    verify_busy(evidence.get("busy_history", []), samples, retired, polls, elapsed)
                 if completion:
                     require(general and diagnostics[0].startswith("air62-ssd-read:"), "Unexpected final read")
                     verify_completion(completion, samples, retired)
@@ -621,6 +674,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
+    check.add_argument("--require-baseline", action="store_true", help="require pre-command link and busy history")
     check.add_argument("--require-completion", action="store_true", help="verify the last DMA read against shutdown")
     check.add_argument("--require-snapshot", action="store_true", help="require shutdown register samples")
     check.add_argument("--require-readiness", action="store_true", help="require bounded shutdown evidence")
@@ -680,7 +734,8 @@ def main():
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
                                  desktop_trial=args.desktop, require_readiness=args.require_readiness,
-                                 require_snapshot=args.require_snapshot, require_completion=args.require_completion)
+                                 require_snapshot=args.require_snapshot, require_completion=args.require_completion,
+                                 require_baseline=args.require_baseline)
     print(json.dumps(result, indent=2))
 
 

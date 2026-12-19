@@ -311,10 +311,11 @@ class Probe(unittest.TestCase):
             self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
                              cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
         links = [dict(path=p, size=n, sha256="b"*64) for p, _, n in air62.DESKTOP_LINKS]
-        def check_desktop(receipt, timing=False, snapshot=False, completion=False):
+        def check_desktop(receipt, timing=False, snapshot=False, completion=False, baseline=False):
             return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples, links=links, doc_entries=1761),
                                          partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True,
-                                         require_readiness=timing, require_snapshot=snapshot, require_completion=completion)
+                                         require_readiness=timing, require_snapshot=snapshot, require_completion=completion,
+                                         require_baseline=baseline)
         names = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links]
         desktop = general.replace("air62-ssd-general:", "\n".join([*names,"air62-ssd-general:"])).replace(
             "links=no", "links=confined").replace("browse=explore", "browse=files").replace(
@@ -378,6 +379,33 @@ class Probe(unittest.TestCase):
                     correlated.replace("00400000 ", "00400021 ")):
             with self.assertRaises(ValueError):
                 check_desktop(bad, completion=True)
+        def baseline_trial(phy, errors):
+            regs = dict(registers, before_is=phy, serr=errors, prior_is=phy | 0x21, prior_serr=errors,
+                        before_serr=errors, before_ssts=0x133, before_tfd=0x50, before_sig=0x101,
+                        before_cmd=0x11c017, before_ci=0, before_sact=0, ssts=0x133, sig=0x101)
+            regs["is"] = phy | 0x21
+            line = proof.split(" before_is=")[0] + " " + " ".join(field(k, v) for k, v in regs.items())
+            history = ("air62-ssd-busy: phase=before-st polls=2 busy=1 first_us=1 last_us=1 cleared_us=2 "
+                       "transitions=1 end_tfd=0x0000000000000050 end_ssts=0x0000000000000630\n"
+                       "air62-ssd-busy: phase=after-st polls=1 busy=0 first_us=0 last_us=0 cleared_us=0 "
+                       "transitions=0 end_tfd=0x0000000000000050 end_ssts=0x0000000000000630\n")
+            return correlated.replace(proof, line).replace(gate, history + gate)
+
+        sticky = baseline_trial(0x400000, 0x50000)
+        for valid in (baseline_trial(0, 0), sticky):
+            result = check_desktop(valid, baseline=True)["readiness"]
+            self.assertEqual(result["busy_history"][0]["cleared_us"], 2)
+        for bad in (correlated, baseline_trial(0x400001, 0x50000), baseline_trial(0x400000, 0x50001),
+                    baseline_trial(0, 0x50000), baseline_trial(0x400000, 0),
+                    sticky.replace(field("prior_is", 0x400021), field("prior_is", 0x404021)),
+                    sticky.replace(field("before_serr", 0x50000), field("before_serr", 0)),
+                    sticky.replace(field("before_ci", 0), field("before_ci", 1)),
+                    sticky.replace(field("before_ssts", 0x133), field("before_ssts", 0x630)),
+                    sticky.replace("cleared_us=2", "cleared_us=0"), sticky.replace("busy=1", "busy=2"),
+                    sticky.replace("transitions=1", "transitions=0"), sticky.replace("polls=2", "polls=3"),
+                    sticky.replace("end_tfd=0x0000000000000050", "end_tfd=0x0000000000000080")):
+            with self.assertRaises(ValueError):
+                check_desktop(bad, baseline=True)
         # The failed physical retirement must still fail even with a
         # successful readiness record and a purported PASS footer.
         busy = prcs.replace("ssts=0x0000000000000630", "ssts=0x0000000000000133").replace(
