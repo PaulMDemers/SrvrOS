@@ -3774,9 +3774,9 @@ test-smc: build/tests/smc-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE
 build/tests/smc-host$(HOST_EXE): tools/test_smc.c tools/smc_model.h kernel/src/drivers/smc_transport.c kernel/include/srvros/smc_transport.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_smc.c kernel/src/drivers/smc_transport.c -o $@
-build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_smc_service.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
 
 # Explicit disposable guest fixture. Only the alternate SMC object admits its
 # synthetic transport. The ordinary kernel and ISO keep their native binding.
@@ -10031,7 +10031,11 @@ $(BCM4360_DIR)/%.o: kernel/diagnostics/%.c kernel/diagnostics/bcm4360_sta.h $(ZI
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
 -include $(addprefix $(BCM4360_DIR)/,main.d boot.d bcm4360_sta.d air_bcm4360.d bcm4360_watch.d)
-$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o,$(AIR72_DESKTOP_OBJECTS)) $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+# The radio controller opens Home itself. Use the kernel's SMC-backed
+# battery_service_status and unavailable control mailbox in this image.
+# No second (AML) battery provider or EC/SCI lifetime is needed here.
+AIR72_RADIO_OBJECTS := $(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))
+$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o,$(AIR72_RADIO_OBJECTS)) $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
 	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(BCM4360_DIR)/trial-key.o
 	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(BCM4360_DIR)/trial-key.o -o $@ && chmod 600 $@
 

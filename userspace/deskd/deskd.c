@@ -279,6 +279,7 @@ struct session {
     int parked,park_requested;
     unsigned idle_lock_minutes;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
+    unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     struct srv_battery_status battery_status;
     int battery_result;
     struct desk_battery_alert battery_alert;
@@ -1133,7 +1134,14 @@ static void battery_update(struct session *s,int force) {
     struct desk_battery_view view=desk_battery_view(result?NULL:&value);
     if(view.fresh) {
         s->battery_reads++;
-        if(!s->battery_first)s->battery_first=value.generation;
+        unsigned ac=!!(value.flags&SRV_BATTERY_AC_PRESENT);
+        if(!s->battery_first) {
+            s->battery_first=value.generation;
+            s->battery_initial_ac=ac;
+        } else if(value.generation>s->battery_last && ac!=s->battery_latest_ac) {
+            s->battery_changes++;
+        }
+        s->battery_latest_ac=ac;
         s->battery_last=value.generation;
     }
     unsigned warning=desk_battery_alert_update(&s->battery_alert,result?NULL:&value);
@@ -3157,7 +3165,8 @@ int main(int argc,char **argv) {
     bool connected_power=discharge || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power"));
     unsigned power_countdown=0;
     uint64_t power_exit=connected_power?(uint64_t)srv_monotonic_us()+180000000:0;
-    bool home_notify=connected_power || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
+    bool wifi_ready=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
     int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
@@ -5262,6 +5271,9 @@ int main(int argc,char **argv) {
     }
     if(control_capture)desk_log("desktop-controls: completed=%s reaped=%u errors=%u cached_reads=%llu\n",!failed && s.child_reaped==1 && !s.child_errors?"yes":"NO",s.child_reaped,s.child_errors,(unsigned long long)s.battery_reads);
     if(coexist && (s.child_reaped!=1 || s.child_errors)) failed=1;
+    if(wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
+        (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
+        s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);
     if(coexist)desk_log("desktop-battery: reads=%llu first_gen=%llu last_gen=%llu cached=yes\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last);
     if(coexist_text) desk_log("desktop-text: generated=%llu presented=%llu keyboard_sent=%llu keyboard_presented=%llu storage=%s\n",

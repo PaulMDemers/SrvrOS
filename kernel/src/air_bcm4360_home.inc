@@ -8,6 +8,22 @@ static bool bcm_interactive,bcm_ordinary,bcm_power;
 
 bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
+static bool bcm_battery_started;
+
+/* The controller brackets the only desktop session in this image. A
+ * refused optional sensor must still allow offline or connected Home. */
+static bool bcm_battery_finish(void) {
+    bool stopped=!bcm_battery_started || smc_quiesce();
+    struct smc_power_trace trace;
+    struct battery_service_status state;
+    smc_power_trace_read(&trace);
+    battery_service_status(&state);
+    console_printf("air72-battery: started=%u stopped=%u ac=%u battery=%u phase=%u attempts=%u rejected=%u error=%u fault=%u\n",
+        (uint64_t)bcm_battery_started,(uint64_t)stopped,(uint64_t)trace.ac_samples,
+        (uint64_t)trace.battery_samples,(uint64_t)trace.phase,state.attempts,state.rejected,
+        (uint64_t)state.error,(uint64_t)trace.fault_code);
+    return stopped;
+}
 
 static bool bcm_desktop_start(void) {
     bcm_home_safe=false;
@@ -24,6 +40,7 @@ static bool bcm_desktop_start(void) {
             (uint64_t)home_attached,(uint64_t)synced);
         if(bcm_home_opened && home_attached) {
             if(bcm_discharge)discharge.started=smc_air72_battery_init();
+            else if(bcm_ordinary && !bcm_power)bcm_battery_started=smc_air72_battery_init();
             const char *dir=workspace_log_directory();
             char args[128]="--home-wifi-check ";
             unsigned used=sizeof("--home-wifi-check ")-1;

@@ -99,8 +99,8 @@ def verify_saved(root, expected, desktop, battery=False):
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
             rc6 = b"srvros.bcm4360=rc6" in start
             idle = rc6 or b"srvros.bcm4360=idle" in start
-            if b"srvros.bcm4360=discharge" in start:
-                assert b"air72-pack" not in final and b"smc-battery:" not in final
+            assert b"air72-pack" not in final and b"smc-battery:" not in final
+            assert b"air72-battery:" not in final and b"desktop-battery-source:" not in final
             if rc6:
                 assert b"intel-idle-engine:" not in final and b"air72-rc6:" not in final
             if idle:
@@ -275,7 +275,13 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     if observe:
         symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
         if home:
-            assert " T battery_home_desktop_session_run" in symbols
+            mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
+            if bcm and not mp and b"air72-battery: started=" in ((stage or BUILD / KERNEL) / "srvros.elf").read_bytes():
+                assert " T smc_air72_battery_init" in symbols
+                assert " W battery_service_status" in symbols and " T smc_battery_status" in symbols
+                assert " W battery_control_request" in symbols and " T battery_home_desktop_session_run" not in symbols
+            else:
+                assert " T battery_home_desktop_session_run" in symbols
             assert " T desktop_home_session_run" in symbols
         else:
             assert "intel_observation_report" in symbols

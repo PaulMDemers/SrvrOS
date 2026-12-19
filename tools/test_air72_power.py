@@ -82,6 +82,20 @@ class ConnectedPower(unittest.TestCase):
             "\nintel-desktop: v=1 step=9 sessions=1 frames=200 retired=201 tiles=4801 stores=5936 "
             "invalidations=2 front=2 bound=0 active=0 fault=0 released=1")
         self.assertEqual(verify_home(log), dict(frames=200, retired=201, drag_frames=180))
+        cycle = log.replace("drag_frames=180", "drag_frames=0") + (
+            "\nair72-battery: started=1 stopped=1 ac=7 battery=5 phase=3 attempts=13 rejected=1 error=0 fault=0"
+            "\ndesktop-battery-source: reads=17 first_gen=1 last_gen=12 first_ac=1 last_ac=1 changes=2")
+        self.assertEqual(verify_home(cycle, battery=True)["battery_samples"], 5)
+        for old, new in (("changes=2", "changes=1"), ("last_gen=12", "last_gen=1"),
+                         ("stopped=1", "stopped=0"), ("ac=7 ", "ac=6 "), ("phase=3", "phase=2"),
+                         ("first_ac=1", "first_ac=0"), ("last_ac=1", "last_ac=0"),
+                         ("fault=0", "fault=1"), ("reads=17", "reads=2"), ("changes=2", "changes=14")):
+            with self.assertRaises(ValueError):
+                verify_home(cycle.replace(old,new), battery=True)
+        with self.assertRaises(ValueError):
+            verify_home(cycle, battery=False)
+        with self.assertRaises(ValueError):
+            verify_home(log, battery=True)
         for old, new in (("drag_frames=180", "drag_frames=0"), ("fault=0", "fault=1"),
                          ("polling=0", "polling=1"), ("fallback=0", "fallback=1"),
                          ("verified=31", "verified=30"), ("retired=201", "retired=200"),

@@ -3868,6 +3868,7 @@ void kmain(void) {
                 if(logging && bcm_ordinary) {
                     if(bcm_power)power_init();
                     bcm_controller_run(NULL,NULL,NULL,true);
+                    if(!bcm_power && !bcm_battery_finish())bcm_home_safe=false;
                     if(bcm_discharge && !discharge_finish())bcm_home_safe=false;
                     if(bcm_power)connected_report();
                 } else if(logging && bcm_proof) {

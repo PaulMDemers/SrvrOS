@@ -279,7 +279,7 @@ static void battery_reply(void) {
     battery.value.state=BATTERY_SERVICE_ACTIVE;
     bool on_ac=words[AC_BEGIN]!=0;
     bool published=battery_cache_publish(&battery,&sample,on_ac,words[AC_BEGIN]==words[AC_END],battery_began,now);
-    if(published && air62_power) {
+    if(published && (air62_power || air72_power)) {
         if(on_ac) power_trace.ac_samples++; else power_trace.battery_samples++;
         /* Observe an ordered AC -> battery -> AC cycle, ignoring torn reads. */
         if(power_trace.phase<3 && on_ac==(power_trace.phase!=1)) power_trace.phase++;

@@ -1,6 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <srvros/battery_snapshot.h>
+#include <srvros/desk_battery.h>
 #define SRVROS_SMC_HOST_TEST
 #include "../kernel/src/drivers/smc.c"
 #include "smc_model.h"
@@ -250,12 +252,35 @@ int main(void) {
         memcpy(info+1,battery_keys[i].type,4);reply(info,6);
         assert(m.command==0x13 && !memcmp(m.key,battery_keys[i].name,4));
     }
-    uint16_t discharge[AC_END+1]={0,1,(uint16_t)-870,7850,5400,6200,87,0};
-    battery_sample(discharge);smc_battery_status(&power);
+    uint16_t discharge[AC_END+1]={1,1,0,7850,5400,6200,87,1};
+    battery_sample(discharge);
+    commands=m.commands;
+    battery_service_status(&power);
+    struct srv_battery_status visible=battery_snapshot(&power);
+    struct desk_battery_view view=desk_battery_view(&visible);
+    assert(view.fresh && !strcmp(view.label,"AC · 87%") && m.commands==commands);
+    assert(power_trace.phase==1);
+    discharge[AC_BEGIN]=discharge[AC_END]=0;
+    discharge[CURRENT]=(uint16_t)-870;
+    battery_sample(discharge);battery_service_status(&power);
+    visible=battery_snapshot(&power);view=desk_battery_view(&visible);
+    assert(view.fresh && !strcmp(view.label,"87%") && strstr(view.detail,"Discharging"));
+    assert(power_trace.phase==2);
     assert(power.flags==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH));
     assert(power.sample.current_ua==-870000 && power.sample.voltage_uv==7850000);
-    discharge[AC_END]=1;battery_sample(discharge);smc_battery_status(&power);
+    discharge[AC_END]=1;battery_sample(discharge);battery_service_status(&power);
     assert(power.error==BATTERY_SERVICE_AC_CHANGED && (power.flags&BATTERY_CACHE_STALE));
+    visible=battery_snapshot(&power);view=desk_battery_view(&visible);
+    assert(!view.fresh && !strchr(view.label,'%') && power_trace.phase==2);
+    discharge[AC_BEGIN]=1;discharge[CURRENT]=450;
+    battery_sample(discharge);battery_service_status(&power);
+    visible=battery_snapshot(&power);view=desk_battery_view(&visible);
+    assert(view.fresh && !strcmp(view.label,"AC · 87%") && strstr(view.detail,"Charging"));
+    assert(power_trace.phase==3 && power_trace.ac_samples==2 && power_trace.battery_samples==1);
+    clock_us+=BATTERY_SERVICE_FRESH_US+1;
+    battery_service_status(&power);visible=battery_snapshot(&power);
+    assert(!desk_battery_view(&visible).fresh);
+    puts("air72: PASS SMC cache to desktop, AC, discharge, torn read, recharge and expiry");
     assert(smc_quiesce() && !working);
     initialized=stopping=false;battery_key=0;
     assert(smc_air72_battery_init());

@@ -71,7 +71,27 @@ def verify_gpu_policy(log):
             raise ValueError("Unexpected engine configuration")
 
 
-def verify_home(log):
+def verify_battery_transition(log):
+    """Require the SMC worker and desktop to have both observed the AC cycle."""
+    def one(tag, pattern):
+        lines = [s for s in log.splitlines() if s.startswith(tag + ":")]
+        if len(lines) != 1 or not (m := re.fullmatch(tag + ": " + pattern, lines[0])):
+            raise ValueError("Missing or invalid " + tag)
+        return tuple(map(int, m.groups()))
+
+    ac, battery, attempts, rejected = one("air72-battery",
+        r"started=1 stopped=1 ac=(\d+) battery=(\d+) phase=3 attempts=(\d+) rejected=(\d+) error=0 fault=0")
+    reads, first, last, changes = one("desktop-battery-source",
+        r"reads=(\d+) first_gen=(\d+) last_gen=(\d+) first_ac=1 last_ac=1 changes=(\d+)")
+    if (ac+battery+rejected != attempts or not 0 < first < last <= attempts or
+            changes < 2 or changes % 2 or changes >= reads or last-first < changes or
+            battery < changes//2 or ac <= changes//2):
+        raise ValueError("Inconsistent AC cycle or desktop generations")
+    return dict(ac_samples=ac, battery_samples=battery, rejected=rejected,
+                desktop_reads=reads, source_changes=changes)
+
+
+def verify_home(log, *, battery=False):
     """Check a single interactive Air7,2 session with the regular scheduler."""
     verify_gpu_policy(log)
     if re.search(r"^(?:air72-(?:guard|park|power|rc6|idle)|ap-owner):", log, re.M):
@@ -100,9 +120,13 @@ def verify_home(log):
             pace["fast"] + pace["slow"] != frames+1):
         raise ValueError("Incomplete paced presentation")
     motion = fields("desktop-motion")
-    if not all(0 < motion.get(k, 0) <= frames for k in ("cursor_frames", "drag_frames")):
+    minimum = 0 if battery else 1  # The charger check requires no window movement.
+    if not all(minimum <= motion.get(k, -1) <= frames for k in ("cursor_frames", "drag_frames")):
         raise ValueError("Missing interactive window movement")
-    return dict(frames=frames, drag_frames=motion["drag_frames"], retired=frames+1)
+    result = dict(frames=frames, drag_frames=motion["drag_frames"], retired=frames+1)
+    if battery:
+        result.update(verify_battery_transition(log))
+    return result
 
 
 def rc6_residency(ticks, duration):
@@ -271,9 +295,12 @@ if __name__ == "__main__":
     mode.add_argument("--rc6", action="store_true")
     mode.add_argument("--discharge", action="store_true")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
+    mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    result = {"home": verify_home(log)} if args.home else compare(log, park=args.park, idle=args.idle, rc6=args.rc6,
-                                                                 discharge=args.discharge)
+    if args.home or args.battery:
+        result = {"home": verify_home(log, battery=args.battery)}
+    else:
+        result = compare(log, park=args.park, idle=args.idle, rc6=args.rc6, discharge=args.discharge)
     for mode, counters in result.items():
         print(mode, counters)

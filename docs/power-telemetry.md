@@ -183,7 +183,7 @@ only the charger within 15 seconds. Leave the lid open and Home idle
 on battery through the three-minute countdown. Reconnect AC in Ubuntu.
 The desktop exits on its timer even if Wi-Fi or sampling fails.
 
-Only this profile starts the read-only Air7,2 SMC battery worker. The
+The test uses the read-only Air7,2 SMC battery worker. The
 board, GPU subsystem, chipset, DSDT and key metadata must match. The
 worker brackets each set of current, voltage, charge and state-of-charge
 reads with ACIN. It rejects an AC transition inside a set. The network
@@ -202,6 +202,36 @@ between sample midpoints, clipped to the four windows. The resulting
 battery mW estimate includes the screen, USB drive and other loads.
 The package counter is a separate measurement. Neither reading
 establishes runtime or a change in battery life from a single boot.
+
+The first accepted discharge run, release `a4d69ef2b61a300f`, measured
+9.258 W at the battery and 3.814 W for the package. The four connected
+windows measured 9.333, 9.264, 9.236 and 9.200 W at the battery. Neither
+measurement isolates the display or other devices. Reported charge is
+the pack's relative state of charge. It may differ from the percentage
+Ubuntu shows for the same battery.
+
+### Live battery status with built-in Wi-Fi
+
+The ordinary Air7,2 internal-radio image uses the same SMC cache for
+the menu bar, settings and low-charge notifications. It starts one
+worker when Home opens and quiesces it after the radio returns. If the
+machine or key metadata fails the checks, Home can continue without
+a percentage. The existing status syscall only copies cached data.
+The image omits the separate AML battery runtime and its start/stop
+controls. The offline desktop and dedicated ACPI profiles keep their
+existing providers. The older timed CPU and Wi-Fi comparisons leave
+the SMC worker off.
+
+For the live check, start on AC and keep the workspace USB connected.
+Open Wi-Fi from the menu bar and wait for the saved connection and
+an AC label with a percentage. Unplug only the charger. Wait for the
+percentage without AC. Reconnect the charger and wait for AC to
+return. Exit Home while connected. After collection run
+`python3 -B tools/air72_power.py --battery <exit.log>`. The report
+requires two source transitions from fresh desktop readings, a matching
+SMC cycle, verified GPU limits and a clean handback. A rejected sample
+across a source transition may temporarily show stale status. A stale
+sample cannot advance the test.
 
 ## Meaning and validity
 
@@ -286,7 +316,7 @@ consumed, and offline read-only exFAT checking was clean (165 directories,
 
 Linux preflight observed AC connected; SrvrOS retained its firmware backlight
 level of 14%. Linux's pre-reboot brightness setting is not the native level.
-There is no live SrvrOS AC/battery observation yet. This short post-boot sample
+This earlier capture had no live SrvrOS AC or battery reading. Its short post-boot sample
 includes periodic device/USB logging and is not thermal equilibrium, whole-laptop
 power, battery life or an energy-saving claim. The later screenshot write lies
 outside the measured window. No CPU policy or native EC/SCI settings changed.
