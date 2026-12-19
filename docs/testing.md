@@ -1668,12 +1668,12 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
-For the Air6,1 passive trial inspect `pcie_entry`, `isolated`, `ack`,
+For Air6,1 receive and held TX trials inspect `pcie_entry`, `isolated`, `ack`,
 `baseline` and `detached` in the attach checkpoint. Only identical
 0x12 or 0x13 entry and isolated values allow ack=2. Verify exact
 readback and require bits 0x2e clear from baseline through `pcie_final`,
 including `pcie_reclaim`, `pre_listen` and `pcie_status`. Keep the
-previous clean preparation release on a retry with `--keep-previous`.
+last successful release on a retry with `--keep-previous`.
 
 The receive, held TX, single-probe and association profiles request PCI bus
 mastering. Select `--air-bcm4360-receive` for passive discovery.
@@ -1909,6 +1909,9 @@ This profile returns automatically without launching Home.
 #### Air BCM4360 held transmit request
 
 Use `--air-bcm4360-tx-hold` alone with the private desktop volume.
+On Air6,1 require a successful passive trial with a live peer matching
+the configured Home network on this unit. Preserve that release for
+recovery. This is the last enabled Air6,1 profile.
 Both Q35 paths must identify the held trial, refuse the missing board,
 save the result and return. On the Air require the same attach, scan,
 station, live peer, replay and restoration checks as the receive trial.

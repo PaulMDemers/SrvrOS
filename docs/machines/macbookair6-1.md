@@ -47,6 +47,21 @@ Check after detach, on reclaim, before the beacon filter, at the DMA
 grant and on exit. A persistent or recurrent nonfatal error blocks
 acceptance. Fatal errors and unsupported requests are never acknowledged.
 
+Passive release `a68bff78f10ebf2a` at `11a35538f` passed in
+`session-000662f4c8153358-00`. Device Status was 0x12 at entry and
+after isolation, 0x10 after acknowledgement and detach, and 0x11
+at DMA admission and exit. The nonfatal bit did not return. The
+correctable bit appeared during startup. Both surveys completed.
+The driver processed and refilled 208 packets, unmapped all 464 RX
+mappings, mapped no TX packets, restored MAC and policy, stopped RX
+and fenced PCI. The network service published and removed a 64-row
+snapshot across both bands. Ubuntu returned with wl bound.
+
+Next, stage the separate held transmit trial only after verifying the
+local configured network and channel match. Keep the same PCIe guards.
+The first outgoing descriptor must stay parked until cancellation and
+cleanup. No credentials, transmit release or association are enabled.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.

@@ -2695,7 +2695,9 @@ int main(int argc,char **argv) {
     }
     if(inherited || sticky_status || late_status || fatal)
         cfg[0xb4/4]=(fatal?0x16u:0x13u)<<16;
-    bool clean=air_bcm4360_probe(air61_rx ? AIR_BCM_PASSIVE : IS("air61tx") ? AIR_BCM_TRANSFER :
+    bool air61_hold=air61_rx && tx_case();
+    bool clean=air_bcm4360_probe(air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
+        IS("air61tx") ? AIR_BCM_TRANSFER :
         IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
     if(air61_rx) {
         assert(status_writes==(unsigned)(inherited || sticky_status || late_status));
@@ -2717,7 +2719,7 @@ int main(int argc,char **argv) {
             assert(air61_pcie.reclaim==0x13 && !maps && !(cfg[1]&MASTER));return 0;
         }
         air_bcm4360_prepare(STA_RECEIVE);
-        air_bcm4360_prepare(STA_TX_HOLD);
+        air_bcm4360_prepare(air61_hold ? STA_PASSIVE : STA_TX_HOLD);
         air_bcm4360_prepare(STA_PROBE_ONCE);
         air_bcm4360_prepare(STA_ASSOCIATE);
         assert(!preparing && !grants && calls==1);

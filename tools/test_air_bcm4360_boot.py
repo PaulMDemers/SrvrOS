@@ -52,6 +52,7 @@ assert recipe(boot.AIR61_BCM4360_PREPARE) == prepare
 receive = recipe(boot.AIR_BCM4360_RECEIVE)
 assert recipe(boot.AIR61_BCM4360_RECEIVE) == receive
 held = recipe(boot.AIR_BCM4360_HOLD)
+assert recipe(boot.AIR61_BCM4360_HOLD) == held
 probe = recipe(boot.AIR_BCM4360_PROBE)
 proof = recipe(boot.AIR_BCM4360_PROOF)
 interactive = recipe(boot.AIR_BCM4360_HOME)
