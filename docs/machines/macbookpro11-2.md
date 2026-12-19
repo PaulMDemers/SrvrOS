@@ -2383,6 +2383,39 @@ drain clients and restore scanout before releasing the mount. Keep normal
 RAM qualification intact. Check VM save/readback, absent workspace refusal,
 and native USB persistence and recovery. No sibling or Wi-Fi changes.
 
+#### December 19 native Home acceptance
+
+The first VM image (1500fbc2f831ef0f) halted after client retirement.
+The sole-root check requires interrupts disabled. Commit `3b130a680`
+limits that exclusion to the observation and restores flags before USB
+sync. Release `2db4b8fd7bdcc864` passed both exact-image cases. The VM
+read back the new note from the unmounted image and the missing-volume
+case refused before display entry. The failed build stayed off the laptop.
+
+Native session `session-000663038214badb-00` passed a 54.76 s opt-in
+Home session on the internal 2880×1800 panel at 2×. Text saved in
+`/work/srvros-work` and reopened seven bytes. After Ubuntu returned,
+the read-only collector verified the expected new file and contents.
+All 253 previous files matched, including desktop.conf. All four
+snapshot hashes matched on archive replay.
+
+* All 628 desktop frames and the handback latched in one refresh.
+  All 135 moves reused window content. One drop and six switches
+  registered. Help logged 99 scroll changes.
+* All 1,650 trackpad reports matched speed 3 with acceleration.
+  1,126 were serviced during flips. The driver reported no malformed
+  input or errors. Hub slot 2 ports 1 and 2 again failed descriptor
+  enumeration as on both preceding boots. Those devices remain unresolved.
+* The six-process tree drained, both GGTT comparisons passed and all
+  10,350 entries were restored. Home flushed and the mount hold released
+  before init started. Ubuntu's read-only check found clean exFAT,
+  Ubuntu first and no pending GRUB or firmware boot selection.
+
+Acceptance covers USB-backed Home under the guarded pre-init broker.
+The desktop session uses a RAM system image and no internal-disk writes.
+This run did not test an extended Home workload, reopening the note from
+a second SrvrOS boot, or visual quality by operator confirmation.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
