@@ -1287,7 +1287,7 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #ifdef SRVROS_AIR72_RC6
                     closed = air72_idle_install(&a,&owner,grants,f.recipe);
 #elif defined(SRVROS_AIR72_HOME_RC6)
-                    closed = f.recipe && intel_gt_boot_ordinary_home(cmd->cmdline)
+                    closed = f.recipe && intel_gt_boot_home_idle(cmd->cmdline)
                         ? air72_idle_install(&a,&owner,grants,true)
                         : intel_gt_access_close(&owner);
 #else

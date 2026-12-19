@@ -13,15 +13,21 @@ def recipe(prefix):
 def check(program, args, accept):
     result = subprocess.run([program, "gt-bootstrap", args], timeout=5)
     assert result.returncode == (0 if accept else 1), (program, args, result)
-    ordinary = accept and args in (recipe(boot.AIR_HOME), recipe(boot.AIR_BCM4360_DESKTOP))
-    result = subprocess.run([program, "ordinary-home", args], timeout=5)
-    assert result.returncode == (0 if ordinary else 1), (program, args, result)
+    home_idle = accept and (args in (recipe(boot.AIR_HOME), recipe(boot.AIR_BCM4360_DESKTOP)) or
+                            "srvros.bcm4360=discharge" in args.split())
+    result = subprocess.run([program, "home-idle", args], timeout=5)
+    assert result.returncode == (0 if home_idle else 1), (program, args, result)
 
 
 trial, normal, park, idle, rc6 = sys.argv[1:]
 park_recipe = boot.limine_config("a"*16, boot.AIR_BCM4360_PARK+"v22-desktop-0ef50236").split("cmdline: ", 1)[1].splitlines()[0]
 idle_recipe = park_recipe.replace("=park", "=idle")
 rc6_recipe = park_recipe.replace("=park", "=rc6")
+discharge = park_recipe.replace("=park", "=discharge")
+check(trial, discharge, True)
+check(trial, discharge+" srvros.bcm4360=desktop", False)
+for program in (normal, park, idle, rc6):
+    check(program, discharge, False)
 check(rc6, rc6_recipe, True)
 for program in (normal, trial, park, idle):
     check(program, rc6_recipe, False)

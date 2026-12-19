@@ -49,6 +49,32 @@ class ConnectedPower(unittest.TestCase):
             log += f"\nintel-idle-engine: v=1 n={i} saved=0x0040 applied=0x000a at_return=0x0 restored=0x0"
         return log
 
+    def test_discharge(self):
+        log = "\n".join(self.rows).replace("adaptive=1", "adaptive=0") + self.gpu_log()
+        for i in range(60):
+            us = (i+1)*2000000
+            log += (f"\nair72-pack: gen={i+1} start={us-100} end={us+100} ac={int(i==0)} "
+                    f"uv=8000000 ua={-1000000-1000*(i+1)} uah=5200000 soc=84")
+        for i in range(4):
+            start = 5000000 + i*28000000
+            log += f"\nair72-pack-window: phase={i} start={start} end={start+25000000}"
+        log += "\nair72-pack-result: started=1 stopped=1 rows=60 overflow=0 attempts=60 rejected=0 error=0"
+        result = compare(log, discharge=True)
+        self.assertEqual(result["discharge"]["battery_mw"], 8238)
+        self.assertEqual(result["windows"][0]["battery_mw"], 8070)
+        self.assertEqual(result["discharge"]["package_mw"], 3260)
+        with self.assertRaises(ValueError):
+            compare(log)
+        for old, new in (("ac=0", "ac=1"), ("ua=-1010000", "ua=0"), ("gen=10 ", "gen=9 "),
+                         ("uv=8000000", "uv=0"), ("attempts=60", "attempts=50"),
+                         ("phase=1 start=33000000", "phase=1 start=34000000"),
+                         ("overflow=0", "overflow=1"), ("adaptive=0", "adaptive=1"),
+                         ("stopped=1", "stopped=0"), ("rows=60", "rows=59"),
+                         ("end=114000000", "end=114000001"), ("verified=31", "verified=30")):
+            self.assertIn(old, log)
+            with self.assertRaises(ValueError):
+                compare(log.replace(old,new), discharge=True)
+
     def test_home_graphics(self):
         log = self.gpu_log() + (
             "\ndesktop-motion: cursor_frames=188 drag_frames=180"

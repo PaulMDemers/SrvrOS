@@ -4,6 +4,7 @@
 static int64_t bcm_home_pid;
 static bool bcm_interactive,bcm_ordinary,bcm_power;
 #include "air72_connected_power.inc"
+#include "air72_discharge.inc"
 
 bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
@@ -22,11 +23,13 @@ static bool bcm_desktop_start(void) {
         console_printf("air-bcm4360: home_display=%u console_sync=%u\n",
             (uint64_t)home_attached,(uint64_t)synced);
         if(bcm_home_opened && home_attached) {
+            if(bcm_discharge)discharge.started=smc_air72_battery_init();
             const char *dir=workspace_log_directory();
             char args[128]="--home-wifi-check ";
             unsigned used=sizeof("--home-wifi-check ")-1;
             if(bcm_ordinary)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",
+                    bcm_discharge?"--home-apps --wifi-discharge":
                     bcm_power?"--home-apps --wifi-power":"--home-apps --wifi-ready");
             else if(bcm_interactive)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi --internal");
@@ -79,6 +82,7 @@ bool air_bcm4360_adaptive(void) {
 
 bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons) {
     if(!bcm_is_owner() || bcm_state()!=BCM_RUNNING)return false;
+    if(bcm_discharge)discharge_observe();
     if(bcm_power)connected_observe(epoch,polls,packets,beacons);
     return bcm_desktop_wait(air_bcm4360_adaptive()?5:1);
 }

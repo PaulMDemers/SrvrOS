@@ -167,6 +167,42 @@ verify the boot writes, window movement, paced flips and display
 release. Check the Wi-Fi join and retirement receipts separately.
 This checks interactive operation. It does not measure energy.
 
+### Battery discharge in connected Air7,2 Home
+
+The ordinary desktop passed the interactive check on release
+`4ee6892f51531f30`. The separate discharge profile keeps its GPU policy,
+single boot processor and regular network cadence. Build with
+`make -j3 air72-home-wifi` and stage with
+`--desktop-volume 0EF5-0236 --air-bcm4360-discharge` on the reference
+machine only. Run both exact-stage Q35 handoffs first. These exercise
+the unsupported radio path and must leave the SMC sampler inactive.
+
+Start on AC with a charged battery, fixed brightness, the existing
+workspace USB and a saved network. When the desktop appears, unplug
+only the charger within 15 seconds. Leave the lid open and Home idle
+on battery through the three-minute countdown. Reconnect AC in Ubuntu.
+The desktop exits on its timer even if Wi-Fi or sampling fails.
+
+Only this profile starts the read-only Air7,2 SMC battery worker. The
+board, GPU subsystem, chipset, DSDT and key metadata must match. The
+worker brackets each set of current, voltage, charge and state-of-charge
+reads with ACIN. It rejects an AC transition inside a set. The network
+controller copies fresh cache entries into a bounded array. It performs
+no port access and emits the records after radio retirement and SMC
+quiescence. No battery AML runtime, charger policy or fan control is
+enabled by this test.
+
+Use `python3 -B tools/air72_power.py --discharge <exit.log>` and check
+the saved Wi-Fi, timed exit and handback reports. After 25 initial
+samples the test uses four 25-sample windows with three settling samples
+between windows. It requires consecutive discharging battery readings
+across the entire interval, including those gaps. It integrates the
+product of voltage and negated signed current by linear interpolation
+between sample midpoints, clipped to the four windows. The resulting
+battery mW estimate includes the screen, USB drive and other loads.
+The package counter is a separate measurement. Neither reading
+establishes runtime or a change in battery life from a single boot.
+
 ## Meaning and validity
 
 `package_uj` is energy consumed during the interval; `package_mw` is average

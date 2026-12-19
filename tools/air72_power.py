@@ -139,10 +139,76 @@ def verify_rc6(log, rows):
         row.update(rc6_us=duration, rc6_ticks=delta, **rc6_residency(delta, duration))
 
 
-def compare(log, *, park=False, idle=False, rc6=False):
+def discharge_power(log, windows):
+    """Average pack power over the same four intervals as the package counter."""
+    verify_gpu_policy(log)
+    def records(tag, expression):
+        matches = []
+        for line in log.splitlines():
+            if line.startswith(tag + ":"):
+                row = re.fullmatch(tag + ": " + expression, line)
+                if not row:
+                    raise ValueError(f"Malformed {tag} record")
+                matches.append(tuple(map(int, row.groups())))
+        return matches
+
+    final = records("air72-pack-result", r"started=1 stopped=1 rows=(\d+) overflow=0 "
+                    r"attempts=(\d+) rejected=(\d+) error=0")
+    spans = records("air72-pack-window", r"phase=(\d) start=(\d+) end=(\d+)")
+    points = records("air72-pack", r"gen=(\d+) start=(\d+) end=(\d+) ac=([01]) uv=(\d+) "
+                     r"ua=(-?\d+) uah=(\d+) soc=(\d+)")
+    if len(final) != 1 or len(spans) != 4 or not 2 <= len(points) == final[0][0] <= 128:
+        raise ValueError("Incomplete discharge run")
+    _, attempts, rejected = final[0]
+    if attempts < len(points)+rejected or attempts < points[-1][0]:
+        raise ValueError("Invalid sampling totals")
+    last_end = last_gen = 0
+    for gen, start, end, _, uv, ua, charge, soc in points:
+        if (not last_end < start <= end <= start+1000000 or gen <= last_gen or
+                not 6000000 <= uv <= 16000000 or abs(ua) > 32767000 or
+                not 0 < charge < 65535000 or not 0 <= soc <= 100):
+            raise ValueError("Invalid battery sample")
+        last_end, last_gen = end, gen
+
+    # Require a continuous discharge across all windows and intervening
+    # settles. Permit AC transitions outside this bracket during startup.
+    first, last = spans[0][1], spans[-1][2]
+    begin = max((n for n,p in enumerate(points) if p[2] <= first), default=-1)
+    finish = next((n for n,p in enumerate(points) if p[1] >= last), -1)
+    if begin < 0 or finish <= begin:
+        raise ValueError("Missing battery samples around measurement")
+    used = points[begin:finish+1]
+    for n, (gen, start, end, ac, uv, ua, charge, soc) in enumerate(used):
+        if ac or ua >= 0 or (n and (gen != used[n-1][0]+1 or end-used[n-1][2] > 4000000)):
+            raise ValueError("AC present, non-discharge current or missing sample")
+
+    samples = [((p[1]+p[2])//2, -p[4]*p[5]) for p in used]
+    total = previous = 0
+    for index, (phase, start, end) in enumerate(spans):
+        row = windows[index]
+        if phase != index or start <= previous or end-start != row["us"]:
+            raise ValueError("Inconsistent discharge window")
+        # Linear interpolation at each clipped boundary, then integrate
+        # voltage times signed current. Exclude time between windows.
+        area = 0
+        for (t, a), (u, b) in zip(samples, samples[1:]):
+            left, right = max(start, t), min(end, u)
+            if left < right:
+                mean = a + (b-a)*(left+right-2*t)/(2*(u-t))
+                area += mean*(right-left)
+        row["battery_mw"] = round(area/row["us"]/1e9)
+        previous = end
+        total += area
+    return dict(battery_mw=round(total/sum(w["us"] for w in windows)/1e9),
+                battery_samples=len(samples), first_soc=used[0][7], last_soc=used[-1][7])
+
+
+def compare(log, *, park=False, idle=False, rc6=False, discharge=False):
     idle = idle or rc6
-    if idle and park:
+    if (idle and park) or (discharge and (idle or park)):
         raise ValueError("Select one comparison")
+    if not discharge and any(s.startswith("air72-pack") for s in log.splitlines()):
+        raise ValueError("Select the discharge profile")
     policy = "boot_c3" if idle else "park_c3" if park else "adaptive"
     fields = [policy if k == "adaptive" else k for k in FIELDS]
     pattern = re.compile("air72-power: " + " ".join(k + r"=([0-9]{1,20})" for k in fields))
@@ -155,7 +221,7 @@ def compare(log, *, park=False, idle=False, rc6=False):
         if not match:
             raise ValueError("Invalid connected power counters")
         row = dict(zip(fields, map(int, match.groups())))
-        if (row["phase"] != index or row[policy] != int(index in (1, 2)) or
+        if (row["phase"] != index or row[policy] != int(not discharge and index in (1, 2)) or
                 row["samples"] != 25 or not 20000000 <= row["energy_us"] <= 37500000 or
                 abs(row["us"] - row["energy_us"]) > 300000 or
                 not 0 < row["active_mhz"] <= 6000 or
@@ -191,6 +257,8 @@ def compare(log, *, park=False, idle=False, rc6=False):
         if park or idle:
             result["peer_c3_bp"] = total("peer_c3")*10000//total("peer_tsc")
         return result
+    if discharge:
+        return {"discharge": {**summary(rows), **discharge_power(log, rows)}, "windows": rows}
     return {"baseline": summary([rows[0], rows[3]]), policy: summary(rows[1:3]), "windows": rows}
 
 
@@ -201,9 +269,11 @@ if __name__ == "__main__":
     mode.add_argument("--park", action="store_true")
     mode.add_argument("--idle", action="store_true")
     mode.add_argument("--rc6", action="store_true")
+    mode.add_argument("--discharge", action="store_true")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    result = {"home": verify_home(log)} if args.home else compare(log, park=args.park, idle=args.idle, rc6=args.rc6)
+    result = {"home": verify_home(log)} if args.home else compare(log, park=args.park, idle=args.idle, rc6=args.rc6,
+                                                                 discharge=args.discharge)
     for mode, counters in result.items():
         print(mode, counters)

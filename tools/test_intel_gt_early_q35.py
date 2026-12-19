@@ -99,6 +99,8 @@ def verify_saved(root, expected, desktop, battery=False):
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
             rc6 = b"srvros.bcm4360=rc6" in start
             idle = rc6 or b"srvros.bcm4360=idle" in start
+            if b"srvros.bcm4360=discharge" in start:
+                assert b"air72-pack" not in final and b"smc-battery:" not in final
             if rc6:
                 assert b"intel-idle-engine:" not in final and b"air72-rc6:" not in final
             if idle:
@@ -111,7 +113,7 @@ def verify_saved(root, expected, desktop, battery=False):
                 assert owner and owner["mode"] == "vm" and owner["cpus"] == 4
                 assert final.count(b"air72-park: mode=vm edges=8 config=0 complete=1") == 1
                 assert b"air72-park: phase=" not in final
-            if idle or b"srvros.bcm4360=park" in start or b"srvros.bcm4360=power" in start or b"srvros.bcm4360=desktop" in start or b"srvros.bcm4360=check" in start:
+            if idle or b"srvros.bcm4360=park" in start or b"srvros.bcm4360=discharge" in start or b"srvros.bcm4360=power" in start or b"srvros.bcm4360=desktop" in start or b"srvros.bcm4360=check" in start:
                 assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
                 assert b"proof_step=" not in final
             if b"srvros.bcm4360=home" in start:
@@ -262,7 +264,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
@@ -295,6 +297,8 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                      "-device", "usb-storage,drive=stick,bus=xhci.0"]
     if home:
         rc6 = "srvros.bcm4360=rc6" in recipe.split()
+        if "srvros.bcm4360=discharge" in recipe.split():
+            assert " T smc_air72_battery_init" in symbols and " t air72_idle_install" in symbols
         assert ("intel_air72_rc6_edge" in symbols) == rc6
         idle = rc6 or "srvros.bcm4360=idle" in recipe.split()
         park = idle or "srvros.bcm4360=park" in recipe.split()

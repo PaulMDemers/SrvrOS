@@ -215,7 +215,7 @@ bool intel_gt_boot_vtd_drain_recipe(const char *p){return recipe(p,35);}
 #ifdef SRVROS_AIR_DESKTOP
 /* Only the mounted Home session can request early graphics ownership in
  * this kernel. No capture, auto-return, partial service set or duplicates. */
-static bool desktop_recipe(const char *p, bool ordinary) {
+static bool desktop_recipe(const char *p, bool home_idle) {
     static const char *const names[]={
         "srvros.storage=ram","srvros.desktop=session","srvros.trackpad=gestures",
         "srvros.laptop-services=brightness","srvros.audio=hda","srvros.sensors=cpu",
@@ -244,7 +244,7 @@ static bool desktop_recipe(const char *p, bool ordinary) {
         if (equal(start,n,"srvros.bcm4360=attach") || equal(start,n,"srvros.bcm4360=prepare") ||
             equal(start,n,"srvros.bcm4360=receive") || equal(start,n,"srvros.bcm4360=tx-hold") ||
             equal(start,n,"srvros.bcm4360=probe-once") || equal(start,n,"srvros.bcm4360=associate") ||
-            equal(start,n,"srvros.bcm4360=power") || equal(start,n,"srvros.bcm4360=desktop") || equal(start,n,"srvros.bcm4360=check") ||
+            equal(start,n,"srvros.bcm4360=discharge") || equal(start,n,"srvros.bcm4360=power") || equal(start,n,"srvros.bcm4360=desktop") || equal(start,n,"srvros.bcm4360=check") ||
             equal(start,n,"srvros.bcm4360=wpa-proof") || equal(start,n,"srvros.bcm4360=home")) bit=1u<<12;
 #endif
 #endif
@@ -252,9 +252,10 @@ static bool desktop_recipe(const char *p, bool ordinary) {
             equal(start,n,"srvros.usb-network=edimax5-replug") || equal(start,n,"srvros.usb-network=edimax5-surprise")) bit=1u<<11;
         if (!bit || (seen&bit)) return false;
         /* Edimax and the radio experiments share the Home display object.
-         * Only the regular internal-radio or offline recipe opts in. */
-        if (ordinary && (bit==(1u<<11) ||
-            (bit==(1u<<12) && !equal(start,n,"srvros.bcm4360=desktop")))) return false;
+         * The discharge measurement uses the regular desktop GPU policy. */
+        if (home_idle && (bit==(1u<<11) || (bit==(1u<<12) &&
+            !equal(start,n,"srvros.bcm4360=desktop") && !equal(start,n,"srvros.bcm4360=discharge"))))
+            return false;
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
@@ -267,7 +268,7 @@ static bool desktop_recipe(const char *p, bool ordinary) {
 #endif
 }
 bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {return desktop_recipe(p,false);}
-bool intel_gt_boot_ordinary_home(const char *p) {return desktop_recipe(p,true);}
+bool intel_gt_boot_home_idle(const char *p) {return desktop_recipe(p,true);}
 #else
 bool intel_gt_boot_gt_bootstrap_recipe(const char *p){return recipe(p,36);}
 #endif

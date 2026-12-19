@@ -3153,7 +3153,8 @@ int main(int argc,char **argv) {
     int home_wifi=internal_home || home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
-    bool connected_power=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power");
+    bool discharge=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-discharge");
+    bool connected_power=discharge || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power"));
     unsigned power_countdown=0;
     uint64_t power_exit=connected_power?(uint64_t)srv_monotonic_us()+180000000:0;
     bool home_notify=connected_power || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
@@ -3519,6 +3520,9 @@ int main(int argc,char **argv) {
             if(remaining!=power_countdown) {
                 power_countdown=remaining;
                 snprintf(s.scene.notice,sizeof s.scene.notice,
+                    discharge ? (remaining>160 ?
+                        "Unplug the charger now. Keep USB connected. Ubuntu in %u seconds" :
+                        "Stay on battery. Leave Home idle and USB connected. Ubuntu in %u seconds") :
                     "Power test    Leave Home idle    Returning to Ubuntu in about %u seconds",remaining);
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-112,canvas.width,36});
             }

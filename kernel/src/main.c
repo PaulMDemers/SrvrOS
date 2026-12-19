@@ -2884,7 +2884,8 @@ void kmain(void) {
     bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=park");
     if(!bcm_power)halt_forever();
 #else
-    bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=power");
+    bcm_discharge=cmdline_has_token(cmdline,"srvros.bcm4360=discharge");
+    bcm_power=bcm_discharge || cmdline_has_token(cmdline,"srvros.bcm4360=power");
 #endif
     bcm_ordinary=bcm_power || cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
     bool bcm_check=cmdline_has_token(cmdline,"srvros.bcm4360=check");
@@ -3867,6 +3868,7 @@ void kmain(void) {
                 if(logging && bcm_ordinary) {
                     if(bcm_power)power_init();
                     bcm_controller_run(NULL,NULL,NULL,true);
+                    if(bcm_discharge && !discharge_finish())bcm_home_safe=false;
                     if(bcm_power)connected_report();
                 } else if(logging && bcm_proof) {
                     uint8_t pmk[32],nonce[32];

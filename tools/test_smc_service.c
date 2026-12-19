@@ -11,10 +11,12 @@ static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_reference_ready(void) { return true; }
-static bool air_board;
+static bool air_board,reference_board;
+static uint32_t subsystem=0x011b106b;
+bool display_profile_is_air72_board(void) { return reference_board; }
 bool display_profile_is_air62_board(void) { return air_board; }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
-    assert(p==devices && reg==0x2c);return 0x011b106b;
+    assert(p==devices && reg==0x2c);return subsystem;
 }
 bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8_t *d,size_t n) {
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
@@ -232,6 +234,35 @@ int main(void) {
     assert(!working && battery.value.state==BATTERY_SERVICE_UNAVAILABLE);
     devices[0].device=2;devices[0].device_id=0x0a26;
     devices[1].device=31;devices[1].subclass=1;
+    initialized=false;assert(!smc_air72_battery_init());
+    reference_board=true;
+    initialized=false;assert(!smc_air72_battery_init());
+    devices[0].device_id=0x1626;
+    initialized=false;assert(!smc_air72_battery_init());
+    devices[1].device_id=0x9cc3;subsystem=0x011a106b;
+    initialized=false;assert(!smc_air72_battery_init());
+    subsystem=0x011b106b;firmware=false;
+    initialized=false;assert(!smc_air72_battery_init());
+    firmware=true;initialized=false;battery_key=0;battery_generation=0;
+    assert(smc_air72_battery_init() && !smc_air72_battery_init() && !smc_air62_battery_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);reply(info,6);
+        assert(m.command==0x13 && !memcmp(m.key,battery_keys[i].name,4));
+    }
+    uint16_t discharge[AC_END+1]={0,1,(uint16_t)-870,7850,5400,6200,87,0};
+    battery_sample(discharge);smc_battery_status(&power);
+    assert(power.flags==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH));
+    assert(power.sample.current_ua==-870000 && power.sample.voltage_uv==7850000);
+    discharge[AC_END]=1;battery_sample(discharge);smc_battery_status(&power);
+    assert(power.error==BATTERY_SERVICE_AC_CHANGED && (power.flags&BATTERY_CACHE_STALE));
+    assert(smc_quiesce() && !working);
+    initialized=stopping=false;battery_key=0;
+    assert(smc_air72_battery_init());
+    uint8_t wrong[6]={2,'u','i','1','6',0x80};reply(wrong,6);
+    assert(!working && battery.value.state==BATTERY_SERVICE_FAULTED && m.command==0x13);
+    air72_power=reference_board=false;devices[0].device_id=0x0a26;devices[1].device_id=0x9c43;
+    battery_generation=0;battery_key=0;
     initialized=false;assert(!smc_air62_battery_init());
     initialized=false;air_board=true;firmware=false;assert(!smc_air62_battery_init());
     initialized=false;firmware=true;power_trace=(struct smc_power_trace){0};

@@ -27,7 +27,7 @@ static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
     {"B0RM","ui16",2},{"B0FC","ui16",2},{"BRSC","ui16",2},{"ACIN","flag",1},
 };
 static struct battery_cache battery;
-static bool battery_metadata,air62_power;
+static bool battery_metadata,air62_power,air72_power;
 static struct smc_power_trace power_trace;
 /* Insert a short read sequence only between complete AC-bracketed battery
  * samples. The same worker retains ownership of every SMC transaction. */
@@ -109,8 +109,8 @@ static void command(void *ctx,uint8_t b) { (void)ctx;write_port(0x304,b); }
 static void argument(void *ctx,uint8_t b) { (void)ctx;write_port(0x300,b); }
 /* This Air's DSDT identifies APP0001 at 0x300. Do not admit the fan
  * worker or any other model via this battery-only match. */
-static bool air62_battery_target(void) {
-    if(!display_profile_is_air62_board()) return false;
+static bool air_battery_target(void) {
+    if(air72_power ? !display_profile_is_air72_board() : !display_profile_is_air62_board()) return false;
     const struct pci_device *gpu=NULL;
     uint16_t pch=0;
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -123,9 +123,12 @@ static bool air62_battery_target(void) {
     for(uint64_t i=0;i<acpi_table_count();i++) {
         const struct acpi_table_info *t=acpi_table_at(i);
         const char *s=t->signature;
-        if(s[0]=='D' && s[1]=='S' && s[2]=='D' && s[3]=='T')
-            return laptop_air62_probe_match(gpu->device_id,pch,pci_read_config32(gpu,0x2c),
-                                            pmm_phys_to_virt(t->physical_address),t->length);
+        if(s[0]!='D' || s[1]!='S' || s[2]!='D' || s[3]!='T') continue;
+        if(air72_power)
+            return gpu->device_id==0x1626 && pch==0x9cc3 && pci_read_config32(gpu,0x2c)==0x011b106b &&
+                laptop_firmware_match(pmm_phys_to_virt(t->physical_address),t->length);
+        return laptop_air62_probe_match(gpu->device_id,pch,pci_read_config32(gpu,0x2c),
+                                         pmm_phys_to_virt(t->physical_address),t->length);
     }
     return false;
 }
@@ -845,7 +848,7 @@ static void smc_start(bool read_battery,bool with_power) {
     initialized=true;battery_mode=read_battery;combined=with_power;
 #ifndef SRVROS_SMC_VM_FIXTURE
     struct smc_io io={0,status,data,command,argument};
-    bool admitted=timer_reference_ready() && (air62_power?air62_battery_target():target());
+    bool admitted=timer_reference_ready() && ((air62_power || air72_power)?air_battery_target():target());
 #else
     struct smc_io io={0};
     bool admitted=!read_battery && timer_reference_ready() && smc_vm_fixture_io(&io,&expected_fans) &&
@@ -853,7 +856,7 @@ static void smc_start(bool read_battery,bool with_power) {
 #endif
     if(battery_mode || combined) {
         battery_cache_begin(&battery,1);battery_metadata=true;
-        if(!admitted || !(combined?pro121:(pro81 || air62_power))) {
+        if(!admitted || !(combined?pro121:(pro81 || air62_power || air72_power))) {
             battery.value.state=BATTERY_SERVICE_UNAVAILABLE;
             if(combined) { snapshot.state=SRV_SMC_UNAVAILABLE;smc_print_status(); }
             return;
@@ -891,6 +894,12 @@ bool smc_pro121_power_init(bool read_light,bool keyboard) {
     return true;
 }
 void smc_battery_init(void) { smc_start(true,false); }
+bool smc_air72_battery_init(void) {
+    if(initialized) return false;
+    air72_power=true;
+    smc_start(true,false);
+    return working;
+}
 bool smc_air62_battery_init(void) {
     if(initialized) return false;
     air62_power=true;

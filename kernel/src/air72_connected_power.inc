@@ -24,7 +24,8 @@ static struct {
 #else
 #define CONNECTED_POLICY "adaptive"
 #endif
-static bool comparison_phase(unsigned i) { return i==1 || i==2; }
+static bool bcm_discharge;
+static bool comparison_phase(unsigned i) { return !bcm_discharge && (i==1 || i==2); }
 
 #ifdef SRVROS_AIR72_PARK
 #ifdef SRVROS_AIR72_RC6
@@ -64,7 +65,7 @@ static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uin
     }
     if(!comparison.epoch) {
         comparison.epoch=epoch;
-        comparison.settle=10;
+        comparison.settle=bcm_discharge?25:10;
     } else if(power.samples==comparison.sample)return;
     struct connected_point point={.us=now,.polls=polls,.packets=packets,.beacons=beacons};
     point.aperf=power.raw.aperf;

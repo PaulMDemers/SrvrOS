@@ -3986,7 +3986,7 @@ test-core: test-serial-records
 test-core: test-power
 test-power: build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_EXE)
 build/tests/air72-park-power$(HOST_EXE): private HOST_CC += -DSRVROS_AIR72_PARK
-build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_EXE): tools/test_air72_connected_power.c kernel/src/air72_connected_power.inc kernel/include/srvros/power.h kernel/include/srvros/scheduler.h
+build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_EXE): tools/test_air72_connected_power.c kernel/src/air72_connected_power.inc kernel/src/air72_discharge.inc kernel/include/srvros/battery_service.h kernel/include/srvros/power.h kernel/include/srvros/scheduler.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 test-power: test-air72-power-report build/tests/air72-idle-host$(HOST_EXE)
@@ -10054,6 +10054,7 @@ $(RC6_DIR)/display.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR72_RC6 -Wframe-larger-than=2048 -c $< -o $@
 $(PARK_DIR)/boot.o $(IDLE_DIR)/boot.o $(RC6_DIR)/boot.o: kernel/src/drivers/intel_gt_boot.c
 $(PARK_DIR)/main.o $(IDLE_DIR)/main.o $(RC6_DIR)/main.o: kernel/src/main.c
+$(BCM4360_DIR)/main.o $(PARK_DIR)/main.o $(IDLE_DIR)/main.o $(RC6_DIR)/main.o: kernel/src/air_bcm4360_home.inc kernel/src/air_bcm4360_owner.inc kernel/src/air72_connected_power.inc kernel/src/air72_discharge.inc
 $(PARK_DIR)/main.o $(PARK_DIR)/boot.o $(IDLE_DIR)/main.o $(IDLE_DIR)/boot.o $(RC6_DIR)/main.o $(RC6_DIR)/boot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK $(IDLE_FLAGS) -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
