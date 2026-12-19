@@ -35,6 +35,9 @@ def analyze(text):
     last = contacts = 0
     pending = []
     jumps = []
+    batches = []
+    motions = []
+    last_frame = edges = mismatches = 0
     for row in rows:
         kind, t, a, b, c, flags = map(int, row)
         if t < last:
@@ -50,6 +53,13 @@ def analyze(text):
             count = flags & 255
             x, y = xy(b)
             dx, dy = xy(c)
+            if dx or dy:
+                if not contacts or not count:
+                    edges += 1
+                if last_frame:
+                    series['previous_accept_to_motion_us'].append(t-last_frame)
+                if flags & (1 << 16):
+                    motions.append((reports, dx, dy))
             if contacts and not count:
                 lifts += 1
             if count == contacts == 1:
@@ -66,7 +76,14 @@ def analyze(text):
             series['oldest_to_scan_us'].append(t-a)
             series['latest_to_scan_us'].append(t-b)
             series['scan_step_px'].append(max(map(abs, xy(c))))
-            pending.append((a, t))
+            # One built-in pointer. Only attribute a batch if the queue
+            # actually delivered the sum of all motion since the last scan.
+            if xy(c) == (sum(v[1] for v in motions), sum(v[2] for v in motions)):
+                batches.append(dict(scan=scans, motion=xy(c), held=bool(flags), parts=motions))
+            else:
+                mismatches += 1
+            motions = []
+            pending.append((a, t, bool(flags)))
         elif kind == 3:
             if not 0 < a <= b <= t or (frames and c != prior_frame+1):
                 raise ValueError('invalid frame')
@@ -74,15 +91,23 @@ def analyze(text):
             frames += 1
             series['entry_to_arm_us'].append(b-a)
             series['arm_to_accept_us'].append(t-b)
-            for oldest, scan in pending:
+            last_frame = t
+            for oldest, scan, held in pending:
                 if scan > a:
                     raise ValueError('scan inside presentation')
                 series['scan_to_entry_us'].append(a-scan)
                 series['oldest_to_accept_us'].append(t-oldest)
+                series['held_to_accept_us' if held else 'unheld_to_accept_us'].append(t-oldest)
             pending.clear()
         else:
             raise ValueError('unknown pointer record')
-    return dict(reports=reports, observed=observed, lifts=lifts, scans=scans,
+    batches.sort(key=lambda batch: -max(map(abs, batch['motion'])))
+    large = [v for v in batches if max(map(abs, v['motion'])) > 60]
+    return dict(edge_motion=edges, sum_mismatches=mismatches, largest_batches=batches[:5],
+                over_60px=len(large), combined_over_60px=sum(len(v['parts']) > 1 for v in large),
+                within_200us=sum(v <= 200 for v in series.get('previous_accept_to_motion_us', [])),
+                at_least_45ms=sum(v >= 45000 for v in series.get('oldest_to_accept_us', [])),
+                reports=reports, observed=observed, lifts=lifts, scans=scans,
                 distinct_enqueue_times=coalesced, frames=frames, unmatched=len(pending),
                 full=bool(int(match[2])), largest_steps=[v for _, v in
                 sorted(jumps, key=lambda pair: -pair[0])[:5]],

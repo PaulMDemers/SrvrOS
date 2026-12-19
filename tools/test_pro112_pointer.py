@@ -36,6 +36,16 @@ class PointerTest(unittest.TestCase):
         self.assertTrue(report['full'])
         self.assertEqual(report['unmatched'], 1)
 
+    def test_combined(self):
+        trace = TRACE.replace('rows=5', 'rows=6').replace(
+            'p112 2 48 41 44 4294967294 0',
+            'p112 1 43 0 0 4294967196 65537\np112 2 48 41 44 4294967194 1')
+        result = analyze(trace)
+        self.assertEqual(result['combined_over_60px'], 1)
+        self.assertEqual(result['largest_batches'][0]['motion'], (0, -102))
+        self.assertEqual(result['stats']['held_to_accept_us']['median'], 39)
+        self.assertEqual(analyze(trace.replace('7194', '7195'))['sum_mismatches'], 1)
+
     def test_invalid(self):
         for source, new in [('rows=5', 'rows=6'), ('end', ''), ('40 25', '40 41'),
                             ('48 41', '48 46'), ('80 50', '80 45'), ('95', '70')]:

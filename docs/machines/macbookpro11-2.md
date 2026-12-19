@@ -2121,6 +2121,34 @@ presentation in the private Pro11,2 interactive kernel. Keep normal input
 policy, the display transaction, RAM home and recovery constraints unchanged.
 No sibling board acceptance is implied.
 
+#### Interactive result on 2158b79e3ef868bc (548e57921)
+
+Both staged workspace cases passed. Native RAM desktop ran for 21.44 s,
+with 372 window moves, 10 drops, 787 accepted client frames, 788 single-refresh
+latches including handback and 10,350 restored entries. Ubuntu default,
+empty one-shot selectors and clean exFAT verified. Original collector marked
+the literal end line missing because it only recognizes prefixes and version
+tokens. Kept that result, checked the literal terminator in all four hashed
+logs and replayed a separate copy with the v=1 header selector. All four
+snapshots yield identical results with `python3 tools/pro112_pointer.py LOG`.
+
+Of 1,226 reports, none malformed or errored. All 758 trackpad dequeues
+matched the accumulated motion. No displacement on lift or first contact.
+Of 25 steps exceeding 60 logical px on either axis, 16 combined movements.
+The largest was (211,-6) while held, combining reports 662 (93,-1) and
+663 (118,-5) about 8 ms apart, with raw X changes of 496 and 627 units.
+These are requested logical deltas before clipping, not measured screen travel.
+
+Oldest enqueue to next accepted frame in ms (median / p95 / max) was
+16.60 / 16.73 / 33.60 unheld (334), 16.63 / 30.09 / 54.34 held (424).
+Only one reached 45 ms. Of 767 motion reports with a preceding frame,
+561 were dispatched within 200 us after acceptance. The head-only probe
+yielded no associated timestamps. USB residence remains unknown. A missing observation cannot be counted as
+zero. Next sample a bounded prefix of cycle-valid ring entries, match the
+pending slot, endpoint and transfer address and record visibility through
+dispatch. Separate this from any gain change. The operator estimate of
+45–80 ms includes time outside the recorded queue-to-frame interval.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
