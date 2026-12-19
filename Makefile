@@ -9944,7 +9944,7 @@ build/intel-gt-wake-check-vcs1-restart/%.o: private OBSERVATION_FLAGS := $(INTEL
 build/intel-gt-wake-check-vcs1-routes/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -DSRVROS_AIR71_BCS_IDLE -DSRVROS_AIR71_CODEC -DSRVROS_AIR71_ROUTES
 build/intel-gt-wake-check-vcs1-codec/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -DSRVROS_AIR71_BCS_IDLE -DSRVROS_AIR71_CODEC
 build/intel-gt-wake-check-vcs1-transfer/main.o: kernel/src/drivers/air71_marker.inc
-build/intel-gt-wake-check-vcs1-transfer/probe.o: kernel/src/drivers/air71_display_power.inc
+build/intel-gt-wake-check-vcs1-transfer/probe.o: kernel/src/drivers/air71_display_power.inc kernel/src/drivers/air71_well_audio.inc
 build/intel-gt-wake-check-vcs1-bcs/probe.o: kernel/src/drivers/air71_display_power.inc
 build/intel-gt-wake-check-vcs1-transfer/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -DSRVROS_AIR71_BCS_IDLE -DSRVROS_AIR71_CONSTRAINTS -DSRVROS_AIR71_TRANSFER
 build/intel-gt-wake-check-vcs1-bcs/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -DSRVROS_AIR71_BCS_IDLE -DSRVROS_AIR71_CONSTRAINTS

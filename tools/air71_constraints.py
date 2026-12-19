@@ -173,3 +173,31 @@ def marker_result(data):
         stages.append(dict(step=n, start_us=start, end_us=end, cells=painted))
         previous = end
     return dict(checkpoints=stages, control_writes=0, transfer_writes=4, visual_continuity="operator required")
+
+
+def gate_audio_result(data):
+    """Powered control and transfer only. A quiet link still needs recovery."""
+    marker_result(data)
+
+    def rows(name):
+        return [s for s in data[name].decode(errors="replace").splitlines()
+                if s.startswith(("air71-gate-hda:", "air71-marker:", "air71-control:", "air71-transfer:"))]
+
+    log = rows("boot.log")
+    if log != rows("exit.log") or len(log) != 13:
+        raise ValueError("Incomplete or conflicting display audio samples")
+    fields = ("wake", "state", "global", "irq", "sync", "corb", "rirb", "icis")
+    pattern = " ".join(name + r"=(\d+)" for name in fields)
+    samples = []
+    for n, index in enumerate((2, 3, 7, 8)):
+        values = numbers(rf"air71-gate-hda: n={n} cmd=6 pm=0 gctl=1 {pattern} "
+                         r"sd=(\d+),(\d+),(\d+) samples=2 retired=1 off=0", log[index])
+        if any(v >= (1 << bits)-1 for v, bits in zip(values, (16, 16, 16, 32, 32, 8, 8, 16, 8, 8, 8))):
+            raise ValueError("Invalid display audio status")
+        samples.append(values)
+    if len(set(samples)) != 1:
+        raise ValueError("Display audio state changed across comparison")
+    sample = dict(zip(fields, samples[0]))
+    sample["stream_status"] = list(samples[0][8:])
+    return dict(status=sample, snapshots=4, passes=8, command=6, gctl=1, power_down_tested=False,
+                blockers=["bus mastering enabled", "link out of reset", "recovery unverified"])

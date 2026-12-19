@@ -115,14 +115,36 @@ static bool well_dependencies(struct adapter *a,bool *clean) {
     return true;
 }
 
+struct gate_status {
+    uint32_t wake,state,global,irq,sync,corb,rirb,icis,sd[3];
+};
+static bool gate_same(const struct gate_status *a,const struct gate_status *b) {
+    return a->wake==b->wake && a->state==b->state && a->global==b->global &&
+           a->irq==b->irq && a->sync==b->sync && a->corb==b->corb &&
+           a->rirb==b->rirb && a->icis==b->icis && a->sd[0]==b->sd[0] &&
+           a->sd[1]==b->sd[1] && a->sd[2]==b->sd[2];
+}
+#include "air71_well_audio.inc"
+static void gate_report(unsigned n,const struct gate_status *s) {
+    console_printf("air71-gate-hda: n=%u cmd=6 pm=0 gctl=1 wake=%u state=%u global=%u irq=%u sync=%u corb=%u rirb=%u icis=%u sd=%u,%u,%u samples=2 retired=1 off=0\n",
+        (uint64_t)n,(uint64_t)s->wake,(uint64_t)s->state,(uint64_t)s->global,(uint64_t)s->irq,
+        (uint64_t)s->sync,(uint64_t)s->corb,(uint64_t)s->rirb,(uint64_t)s->icis,
+        (uint64_t)s->sd[0],(uint64_t)s->sd[1],(uint64_t)s->sd[2]);
+}
 static bool well_exercise(struct adapter *a,bool *passed,bool control) {
     struct x86_cache_snapshot cache;
     struct well_record r={0};
+    static struct gate_status baseline;
+    struct gate_status before={0},after={0};
+    bool seen=false,returned=false;
     uint64_t old,pa=0xc0045000;
     bool clean=true,verified=false;
     *passed=false;
     if(!panel_owner(a) || !display_access_acquire(0x41495257454c4cull,&well_token))return true;
-    if(!well_dependencies(a,&clean) || !backing_range_reserved(pa,4096) ||
+    if(!well_dependencies(a,&clean))goto done;
+    seen=gate_capture(a,&before,&clean);
+    if(!seen || (!control && !gate_same(&before,&baseline)) ||
+       !backing_range_reserved(pa,4096) ||
        !intel_cache_probe_edp_uc_page(pa,0x45000,result.mmio_base) ||
        !intel_cache_probe_context(&cache) || !panel_owner(a) ||
        vmm_virt_to_phys(CAPTURE_VA,&old))goto done;
@@ -147,13 +169,18 @@ static bool well_exercise(struct adapter *a,bool *passed,bool control) {
         r.complete=r.states[4]==1 && well_readback(&io)==1;
     }else safe=air71_well_transfer(&io,&r);
     clean=unmap_page(a,0) && !vmm_virt_to_phys(CAPTURE_VA,&old) && safe;
-    if(clean)verified=well_dependencies(a,&clean) && timer_delay_us(20000) &&
+    if(clean && well_dependencies(a,&clean) && timer_delay_us(20000))
+        returned=gate_capture(a,&after,&clean);
+    if(returned)verified=gate_same(&before,&after) &&
                       well_dependencies(a,&clean);
 done:
     if(!clean || !display_access_release(&well_token,true))return false;
     well_token=(struct display_access_token){0};
     *passed=r.complete && verified && panel_owner(a);
+    if(seen)gate_report(control?0:2,&before);
+    if(returned)gate_report(control?1:3,&after);
     if(control){
+        if(*passed)baseline=before;
         console_printf("air71-control: states=%u,%u,%u,%u,%u writes=%u verified=%u pass=%u\n",
             (uint64_t)r.states[0],(uint64_t)r.states[1],(uint64_t)r.states[2],(uint64_t)r.states[3],
             (uint64_t)r.states[4],(uint64_t)r.writes,(uint64_t)verified,(uint64_t)*passed);

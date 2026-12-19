@@ -115,7 +115,9 @@ class ConstraintTests(unittest.TestCase):
                             "tools/test_air71_display_power.c", "-o", exe], cwd=root, check=True)
             panel = subprocess.check_output([exe])
             subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                            "-DSRVROS_AIR71_TRANSFER", "tools/test_air71_display_power.c", "-o", exe],
+                            "-DSRVROS_AIR71_TRANSFER", "-DSRVROS_AIR71_HDA_OWNER", "-Ikernel/include",
+                            "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
+                            "kernel/src/drivers/intel_hda_owner.c", "-o", exe],
                            cwd=root, check=True)
             transfer = subprocess.check_output([exe])
         addresses = [24, 216, 224, 225, 226, 228, 229, 512, 768, 1024, 1280,
@@ -139,6 +141,19 @@ class ConstraintTests(unittest.TestCase):
 
         from air71_constraints import transfer_result, marker_result
         paired = dict.fromkeys(("boot.log", "exit.log"), transfer)
+        from air71_constraints import gate_audio_result
+        gate = gate_audio_result(paired)
+        self.assertEqual(gate["status"]["state"], 1)
+        self.assertFalse(gate["power_down_tested"])
+        for bad in (transfer.replace(b"state=1 ", b"state=0 ", 1),
+                    transfer.replace(b"wake=0", b"wake=65535"),
+                    transfer.replace(b"off=0", b"off=1"),
+                    transfer.replace(b"retired=1", b"retired=0"),
+                    transfer.replace(b"gate-hda: n=2", b"gate-hda: n=3")):
+            with self.assertRaises(ValueError):
+                gate_audio_result(dict.fromkeys(paired, bad))
+            with self.assertRaises(ValueError):
+                gate_audio_result(dict(paired, **{"exit.log": bad}))
         self.assertEqual(len(marker_result(paired)["checkpoints"]), 7)
         for before, after in [(b"writes=0 verified", b"writes=1 verified"), (b"step=2", b"step=1"),
                               (b"painted=1", b"painted=0"), (b"step=6", b"missing"),

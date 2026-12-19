@@ -6668,3 +6668,32 @@ and B and disappeared only at the planned console clear in C.
 This confirms visual continuity during the powered transfer on this
 run. The earlier brief blackout is consistent with console startup.
 Physical power-down and recovery remain untested.
+
+### Air7,1 physical well qualification, display audio
+
+Keep the v19 well powered. The last four display audio snapshots
+showed PCI command 6, 2, 2, 6 and GCTL 1. The final state allows
+bus mastering and leaves the link out of reset. The onboard audio
+recovery test at 00:1b.0 does not establish recovery for 00:03.0.
+The [Broadwell domain map](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_map.c)
+places display audio in this well. Review the [HDA shutdown sequence](https://github.com/torvalds/linux/blob/master/sound/hda/controllers/intel.c)
+before testing link reset or removing the last request.
+
+Measure package C2/C3 and deeper counters in the existing 32
+coordinated waits. These provide a powered baseline only. Once the
+processors and graphics lease have retired, repeat the marked A/B/C
+test above. Under display exclusion, bracket A and B with separate
+read-only UC mappings of the original display audio endpoint.
+Require two complete idle samples per mapping and verify retirement.
+Read WAKEEN, STATESTS, GSTS, INTSTS, SSYNC, CORBSTS, RIRBSTS, ICIS
+and all three stream status bytes without acknowledging anything.
+Require matched values across all four records in both logs.
+Refuse on drift and retain exclusion on uncertain cleanup. Record
+pending events for review even when stable. No new controller,
+well, watermark or Thunderbolt writes.
+
+Before physical gating, establish how to preserve pending events,
+quiesce this link and restore it with the well still powered.
+Separately verify recovery of affected display state. A quiet
+status snapshot alone cannot qualify power removal. Keep watching
+the marker through C and report any flicker or blanking.
