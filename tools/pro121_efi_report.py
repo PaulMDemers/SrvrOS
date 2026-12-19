@@ -8,7 +8,7 @@ STATUS = ('system', 'exit', 'table', 'record', 'range', 'copy', 'binding',
           'live', 'changed', 'missing', 'consistent')
 
 
-def verify(session, snapshots, release, *, synthetic=False, park=False):
+def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False):
     if not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session):
         raise ValueError('invalid session name')
     if not re.fullmatch('[0-9a-f]{16}', release) or not int(release, 16):
@@ -35,6 +35,10 @@ def verify(session, snapshots, release, *, synthetic=False, park=False):
 
     mode = 'synthetic' if synthetic else 'observe'
     option = 'srvros.pro121-park=once ' if park else ''
+    if residency:
+        if not park:
+            raise ValueError('parked ownership required')
+        option += 'srvros.pro121-residency=read-only '
     one('cmdline: ', re.escape(f'srvros.storage=ram srvros.pro121-efi={mode} {option}'
         f'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release={release}'))
     one('workspace-log: directory=', f'/work/srvros-work/Logs/{session} periodic_seconds=10')

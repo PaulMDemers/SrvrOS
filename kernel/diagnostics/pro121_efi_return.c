@@ -1,6 +1,9 @@
 /* Post-survey only. Keep the normal xHCI driver and workspace durability
  * protocol. No desktop, audio, networking, or internal storage driver. */
 #include "pro121_efi_return.h"
+#ifdef PRO121_PARKED_POWER
+#include "pro121_cpu.h"
+#endif
 #include <srvros/arch.h>
 #include <srvros/block.h>
 #include <srvros/console.h>
@@ -65,6 +68,10 @@ bool pro121_save_receipt(const struct pro121_receipt *r,bool (*safe)(bool)) {
     arch_enable_interrupts();
     if (!timer_wait_ticks_bounded(5,100000000) || !safe(true)) return false;
     scheduler_enable_io_services();
+#ifdef PRO121_PARKED_POWER
+    pro121_parked_measure(safe);
+    if (!safe(true)) return false;
+#endif
     if (!workspace_mount("8adf57e0")) return false;
     bool started=workspace_log_start_capture();
     bool checkpoint=started && workspace_log_pause();

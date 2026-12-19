@@ -8,7 +8,10 @@ volatile struct limine_mp_request ap_probe_request={.id=LIMINE_MP_REQUEST_ID};
 _Static_assert(offsetof(struct limine_mp_info,extra_argument)==24,"AP entry ABI");
 _Static_assert(AP_PROBE_ROUNDS==32,"assembly command range");
 
-static bool attempted, published, complete;
+static bool attempted, published, complete, qualified;
+bool pro121_cpu_qualified(void) {
+    return qualified && published && pro121_cpu_safe();
+}
 static unsigned signature;
 static uint64_t terminal[4], faults[4];
 
@@ -97,6 +100,7 @@ void pro121_cpu_run(bool correlated) {
     }
     complete=timer_delay_us(1000);
     ok=ok && pro121_cpu_safe();
+    qualified=ok;
     for (unsigned i=1;i<4;i++) {
         console_printf("pro121-ap: slot=%u id=%u signature=%u rounds=%u state=%u fault=%u ready_us=%u worst_us=%u stop_us=%u\n",
             (uint64_t)i,get(&slots[i].apic),get(&slots[i].signature),(uint64_t)rounds[i],

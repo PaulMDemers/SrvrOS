@@ -14,7 +14,11 @@ for name in observer vector child launcher default; do
 done
 payload="$out/srvros.elf"
 cpu=()
+unset PRO121_CPU_TEST PRO121_RESIDENCY_TEST
 case ${1:-} in
+    --residency) kernel=yes; payload=build/pro121-residency/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_RESIDENCY_TEST=1 ;;
     --cpu) kernel=yes; payload=build/pro121-cpu/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 ;;
@@ -75,8 +79,11 @@ serial: yes
     path: boot():/EFI/srvros/0000000000000001/srvros.elf
     cmdline: srvros.storage=ram srvros.pro121-efi=synthetic srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0000000000000001
 CONF
-    if [[ ${1:-} == --cpu ]]; then
+    if [[ ${PRO121_CPU_TEST:-} == 1 ]]; then
         sed -i 's/srvros.pro121-efi=synthetic /srvros.pro121-efi=synthetic srvros.pro121-park=once /' "$tmp/limine.conf"
+    fi
+    if [[ ${1:-} == --residency ]]; then
+        sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-residency=read-only /' "$tmp/limine.conf"
     fi
     mcopy -i "$disk" build/limine-binary/BOOTX64.EFI "$loader/BOOTX64.EFI"
     mcopy -i "$disk" "$tmp/limine.conf" "$loader/limine.conf"
@@ -114,6 +121,9 @@ run_guest 33
 
 if [[ $kernel == yes ]]; then
     python3 tools/pro121_efi_disk.py verify "$tmp"
+    if [[ ${1:-} == --residency ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/
+    fi
     reset=(-no-reboot)
     # Control boot with fresh variables and the identical kernel, skipping the
     # synthetic EFI producer. The normal loader must leave the record absent.

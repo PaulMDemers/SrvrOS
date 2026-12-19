@@ -5379,3 +5379,28 @@ peers remain terminally parked. Use a dedicated EFI receipt build and
 four-CPU VM. Preserve the tested USB and scheduler objects for comparison
 with the parking boot. Main through 4eaaa7dbf includes Air Home and USB
 changes outside this trial. No changes to power policy or native device gates.
+
+### Read-only parked residency trial
+
+Use `make build/pro121-residency/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-residency`. Use the CPU trial recipe with
+`srvros.pro121-residency=read-only` immediately after the parking option.
+The CPU0 measurement requires a successful three-peer protocol, the
+calibrated periodic timer, known Broadwell counters and the existing
+safety checks. The bootstrap task blocks on ordinary scheduler timeouts.
+After 200 settling ticks, ten RAM samples spaced 400 ticks apart bracket
+36 seconds. USB is initialized, the workspace is still unmounted and
+there is no desktop. No peer is woken to read the second physical core.
+
+Replay with `python3 tools/pro121_parked.py SESSION_DIRECTORY RELEASE`.
+Each row contains index, PM-clock microseconds, ticks, package energy
+(2^-14 J), E2, idle epoch, HLT entries/returns, ready bypasses, TSC
+brackets, core C3/6/7 and package C2/3/6/7. One HLT return may be
+pending when the bootstrap task is rescheduled. Use differences and
+preserve all intervals. Reject lost guards or invalid samples. Never
+attribute a change versus the desktop run solely to parking.
+
+The four-CPU VM completed 3,600 ticks in 36.039377 seconds. Replay
+recovered synthetic 3 W, 50% core C7 and 25% package C3. The three USB
+snapshots, default return and refusal controls passed. Scheduler and
+xHCI object hashes matched the prior build. Physical results pending.

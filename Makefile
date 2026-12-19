@@ -11201,3 +11201,22 @@ $(P121_CPU)/PROBOOT.EFI: boot/pro121-handoff/cpu.zig boot/pro121-handoff/observe
 test-pro121-cpu: $(P121_CPU)/PROBOOT.EFI $(P121_CPU)/native.elf
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/cpu.zig
 	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_cpu test_pro121_efi_report test_pro121_park_vm
+
+# Parked CPU power measurement. Reuse the normal tick, idle worker and xHCI.
+P121_IDLE := build/pro121-residency
+P121_IDLE_BASE := $(filter-out $(P121_EFI)/return.o,$(P121_CPU_COMMON)) $(P121_IDLE)/return.o
+$(P121_IDLE)/native.o $(P121_IDLE)/return.o: $(P121_IDLE)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_PARKED_POWER -Wframe-larger-than=2048 -c $< -o $@
+$(P121_IDLE)/fixture.o: private SAMPLE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_IDLE)/fixture.o $(P121_IDLE)/measure.o: kernel/diagnostics/pro121_parked_power.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(SAMPLE_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(P121_IDLE)/native.elf: $(P121_IDLE_BASE) $(P121_IDLE)/native.o $(P121_IDLE)/measure.o $(P121_CPU)/cpu.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_IDLE)/vm.elf: $(P121_IDLE_BASE) $(P121_CPU)/vm.o $(P121_IDLE)/fixture.o $(P121_CPU)/fixture.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_IDLE)/native.d $(P121_IDLE)/return.d $(P121_IDLE)/measure.d $(P121_IDLE)/fixture.d
+.PHONY: vm-pro121-residency
+vm-pro121-residency: $(P121_IDLE)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --residency

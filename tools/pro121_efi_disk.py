@@ -39,8 +39,17 @@ def verify(folder, refusal=False):
                 raise ValueError('prior session changed')
     session, = sessions
     logs = {n: fs.read(f'{root}/{session}/{n}') for n in report.FILES}
-    result = report.verify(session, logs, '0000000000000001', synthetic=True,
-                           park=os.environ.get('PRO121_CPU_TEST') == '1')
+    if os.environ.get('PRO121_RESIDENCY_TEST') == '1':
+        from pro121_parked import replay
+        window = replay(session, logs, '0000000000000001', synthetic=True)
+        result = window['status']
+        if not refusal and (abs(window['package_W']-3) > .001 or
+                            window['residency_pct']['core0_c7'] != 50 or
+                            window['residency_pct']['package_c3'] != 25):
+            raise ValueError('synthetic counters not reproduced')
+    else:
+        result = report.verify(session, logs, '0000000000000001', synthetic=True,
+                               park=os.environ.get('PRO121_CPU_TEST') == '1')
     if result != ('missing' if refusal else 'consistent'):
         raise ValueError('wrong result')
     if not refusal:
