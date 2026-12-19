@@ -2918,7 +2918,7 @@ static void timing_print(const char *name,const struct perf_sample *p) {
 struct ssd_trial {
     uint64_t started, visible, pid;
     unsigned step;
-    int closing, done, general, files;
+    int closing, done, general, files, places;
 };
 
 static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now) {
@@ -2938,7 +2938,7 @@ static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now
     if(trial->done)return 0;
     if(s->exiting)return -1;
     if(trial->files && !trial->step) {
-        if(spawn_app_request(s,DESK_APP_FILES,"--ssd-navigation",""))return -1;
+        if(spawn_app_request(s,DESK_APP_FILES,trial->places?"--ssd-places":"--ssd-navigation",""))return -1;
         strcpy(s->scene.notice,"SSD trial   Files will change pages and open LGPL. Leave USB connected.");
         trial->step=1;
         return 0;
@@ -3030,7 +3030,8 @@ int main(int argc,char **argv) {
         for(int j=i;j<argc;j++)argv[j]=argv[j+1];
         argc--;i--;
     }
-    int ssd_files=argc==2 && !strcmp(argv[1],"--ssd-files");
+    int ssd_places=argc==2 && !strcmp(argv[1],"--ssd-places");
+    int ssd_files=ssd_places || (argc==2 && !strcmp(argv[1],"--ssd-files"));
     for(int i=1;i<argc;i++)if(!ssd_files && strcmp(argv[i],"--apps") && strcmp(argv[i],"--apps-trace") &&
         strcmp(argv[i],"--trace") && strcmp(argv[i],"--choose-profile") &&
         strncmp(argv[i],"--profile=",10) && strncmp(argv[i],"--scale=",8) &&
@@ -3199,7 +3200,7 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
-    struct ssd_trial ssd={.files=ssd_files,.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
+    struct ssd_trial ssd={.files=ssd_files,.places=ssd_places,.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
     int ssd_auto=ssd.files || ssd.general || (argc==2 && !strcmp(argv[1],"--ssd-auto"));
     int apps=ssd_auto || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;

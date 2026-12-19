@@ -70,15 +70,24 @@ static void choose(uint64_t inode) {
 }
 static void activate(unsigned id) { tool_files_action(&t,(struct desk_action){id,DESK_WIDGET_ACTIVATED}); }
 static void accept(void) { tool_files_prompt(&t,(struct desk_action){DESK_PROMPT_ACCEPT,DESK_WIDGET_ACTIVATED}); }
-static void init(void) {
+static int internal_present;
+int access(const char *path,int mode) {
+    assert(!strcmp(path,"/ssd") && mode==R_OK);
+    return internal_present?0:-1;
+}
+static void init_path(const char *path,int width) {
     memset(&t,0,sizeof(t));refuse_start=0;started=launched=clipboard_id=cancels=0;
     expected_app=DESK_APP_TEXT;expected_path="/fat/notes.txt";
     desk_ui_init(&t.ui);desk_dialog_init(&t.dialog);desk_prompt_init(&t.prompt);desk_picker_init(&t.picker);
     desk_chooser_init(&t.chooser,&t.picker,&t.job,t.chooser_entries,t.chooser_items,t.chooser_details);t.role=DESK_APP_FILES;
     desk_text_buffer_init(&t.path_text,t.path_store[0],t.path_store[1],DESK_FILE_PATH);
     desk_text_buffer_init(&t.name_text,t.name_store[0],t.name_store[1],128);desk_edit_init(&t.path,&t.path_text,0);desk_edit_init(&t.name,&t.name_text,0);
-    t.window.width=720;t.window.height=480;t.window.focused=1;t.worker_ready=1;
-    tool_files_init(&t,"/fat");assert(t.job.busy && t.job.request.operation==DESK_FILE_LIST);listing(0);
+    t.window.width=width;t.window.height=480;t.window.focused=1;t.worker_ready=1;
+    tool_files_init(&t,path);
+}
+static void init(void) {
+    internal_present=0;
+    init_path("/fat",720);assert(t.job.busy && t.job.request.operation==DESK_FILE_LIST);listing(0);
 }
 static void bundle_actions(void) {
     init();
@@ -343,11 +352,53 @@ static void page_actions(void) {
     activate(TOOL_PAGE_NEXT);listing(0);
     assert(t.file_offset==DESK_FILE_ENTRIES && !t.file_more && t.buttons[19].enabled);
     activate(TOOL_SSD);assert(!strcmp(t.job.request.path,"/ssd"));listing(0);
+    choose(5);
+    assert(tool_files_on_ssd(&t) && !t.buttons[3].enabled);
+    for(int i=4;i<=6;i++)assert(!t.buttons[i].enabled);
+    unsigned changes[]={TOOL_RENAME,TOOL_DUPLICATE,TOOL_MOVE_TO,TOOL_DELETE,TOOL_MKDIR,TOOL_NAME};
+    for(unsigned i=0;i<sizeof(changes)/sizeof(changes[0]);i++) {
+        activate(changes[i]);assert(!t.job.busy && !t.modal && !t.prompt_mode && !t.picker_mode);
+    }
     activate(TOOL_BACK);assert(t.job.request.list_offset==DESK_FILE_ENTRIES);listing(0);
+    assert(!tool_files_on_ssd(&t) && t.buttons[3].enabled);
     activate(TOOL_PAGE_BACK);assert(!t.job.request.list_offset);listing(0);
     assert(!t.file_offset);
 }
+static void ssd_listing(const char *path,const char *item,int folder,int more) {
+    assert(t.job.busy && !strcmp(t.job.request.path,path));
+    struct desk_file_entry entries[DESK_FILE_ENTRIES]={0};
+    unsigned count=more?DESK_FILE_ENTRIES:1;
+    for(unsigned i=0;i<count;i++) {
+        entries[i].inode=20+i;entries[i].directory=folder;
+        snprintf(entries[i].name,sizeof(entries[i].name),"doc%u",i);
+    }
+    if(item)strcpy(entries[0].name,item);
+    memcpy(t.job.incoming,entries,count*sizeof(*entries));
+    t.job.response=(struct desk_file_response){.count=count,.length=count*sizeof(*entries),.truncated=more};
+    t.job.busy=0;tool_files_finish(&t,1);
+    assert(tool_files_on_ssd(&t) && !t.buttons[3].enabled);
+}
+static void ssd_navigation(int width) {
+    internal_present=0;
+    init_path("--ssd-places",width);
+    assert(!t.job.busy && !t.ssd_present && !launched);
+    internal_present=1;
+    init_path("--ssd-places",width);
+    assert(t.ssd_navigation==5 && t.ssd_present);
+    expected_path="/ssd/usr/share/common-licenses/LGPL";
+    ssd_listing("/ssd","usr",1,0);
+    ssd_listing("/ssd/usr","share",1,0);
+    ssd_listing("/ssd/usr/share","doc",1,0);
+    ssd_listing("/ssd/usr/share/doc",NULL,1,1);
+    assert(t.job.request.list_offset==DESK_FILE_ENTRIES);
+    ssd_listing("/ssd/usr/share/doc","more",1,0);
+    ssd_listing("/ssd/usr/share","common-licenses",1,0);
+    ssd_listing("/ssd/usr/share/common-licenses","LGPL",0,0);
+    assert(!t.ssd_navigation && launched==1 && !t.job.busy);
+    strcpy(t.saved_path,"/ssd2");assert(!tool_files_on_ssd(&t));
+}
 int main(int argc,char **argv) {
+    ssd_navigation(400);ssd_navigation(720);
     page_actions();
     if(argc==2) {
         if(!strcmp(argv[1],"selection")) {

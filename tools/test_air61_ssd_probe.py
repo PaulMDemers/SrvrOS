@@ -80,6 +80,19 @@ class Probe(unittest.TestCase):
             boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_run=2)
 
 
+    def test_air62_session_requires_desktop(self):
+        for rev, token in ((15, "desktop"), (16, "files")):
+            cfg = boot.limine_config(RELEASE, boot.air62_ssd_version(rev, VOLUME))
+            self.assertIn(f"srvros.storage=ram srvros.desktop=session srvros.ssd=read-only "
+                          f"srvros.workspace-volume={VOLUME} srvros.ssd-release={RELEASE} srvros.ssd-browse={token}", cfg)
+            self.assertNotIn("srvros.capture=", cfg)
+            self.assertNotIn("ram-writable", cfg)
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_session=True, air62_ssd_probe_volume=VOLUME, air62_ssd_auto=True)
+        with self.assertRaises(ValueError):
+            boot.air62_ssd_version(15, VOLUME, 2)
+        self.assertEqual(boot.limine_config(RELEASE, boot.air62_ssd_version(16, VOLUME, 2)), cfg)
+
     def test_air62_raw_and_partition_profiles(self):
         mbr = fixture()[2]
         last = probe.SECTORS - 34
@@ -335,11 +348,11 @@ class Probe(unittest.TestCase):
             self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
                              cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
         links = [dict(path=p, size=n, sha256="b"*64) for p, _, n in air62.DESKTOP_LINKS]
-        def check_desktop(receipt, timing=False, snapshot=False, completion=False, baseline=False):
+        def check_desktop(receipt, timing=False, snapshot=False, completion=False, baseline=False, session=False):
             return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples, links=links, doc_entries=1761),
                                          partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True,
                                          require_readiness=timing, require_snapshot=snapshot, require_completion=completion,
-                                         require_baseline=baseline)
+                                         require_baseline=baseline, session=session)
         names = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links]
         desktop = general.replace("air62-ssd-general:", "\n".join([*names,"air62-ssd-general:"])).replace(
             "links=no", "links=confined").replace("browse=explore", "browse=files").replace(
@@ -431,6 +444,16 @@ class Probe(unittest.TestCase):
             return correlated.replace(proof, line).replace(gate, history + gate)
 
         sticky = baseline_trial(0x400000, 0x50000)
+        volume_row = "air62-ssd-volume: desktop=session path=/ssd mode=ro places=yes"
+        session = sticky.replace("srvros.capture=air62-ssd-read-only", "srvros.desktop=session srvros.ssd=read-only")
+        session = session.replace("links=confined replay=no", "links=confined replay=no\n" + volume_row)
+        self.assertEqual(check_desktop(session, session=True)["status"], "PASS")
+        for invalid in (sticky, session.replace("mode=ro", "mode=rw"), session.replace(volume_row, ""),
+                        session.replace("cleared_us=2", "cleared_us=0"), session.replace("prdbc=4096", "prdbc=1")):
+            with self.assertRaises(ValueError):
+                check_desktop(invalid, session=True)
+        with self.assertRaises(ValueError):
+            check_desktop(session, baseline=True)
         for valid in (baseline_trial(0, 0), sticky):
             result = check_desktop(valid, baseline=True)["readiness"]
             self.assertEqual(result["busy_history"][0]["cleared_us"], 2)

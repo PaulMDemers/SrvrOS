@@ -434,7 +434,10 @@ def shutdown_samples(receipt):
 
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
-                    require_readiness=False, require_snapshot=False, require_completion=False, require_baseline=False):
+                    require_readiness=False, require_snapshot=False, require_completion=False, require_baseline=False,
+                    session=False):
+    require(not session or desktop_trial, "SSD session requires the regular desktop")
+    require_baseline = require_baseline or session
     require_completion = require_completion or require_baseline
     require(not require_completion or general, "Completion proof requires general browsing")
     require_snapshot = require_snapshot or require_completion
@@ -452,7 +455,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     require(not fat or partition, "FAT32 requires partition proof")
     require(re.fullmatch("[0-9a-f]{16}", release) and re.fullmatch("[0-9a-f]{8}", volume),
             "Invalid release or volume")
-    profile = ("air62-ssd: profile srvros.storage=ram srvros.capture=air62-ssd-read-only "
+    boot_mode = "srvros.desktop=session srvros.ssd=read-only" if session else "srvros.capture=air62-ssd-read-only"
+    profile = (f"air62-ssd: profile srvros.storage=ram {boot_mode} "
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
     if browse:
         mode = ("explore" if automatic else "general") if general else ("auto" if automatic else "1")
@@ -555,6 +559,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                 expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links)
             policy = "confined" if desktop_trial else "no"
             expected.append(f"air62-ssd-general: public=yes writable=no links={policy} replay=no")
+        if session:
+            expected.append("air62-ssd-volume: desktop=session path=/ssd mode=ro places=yes")
         # Older browse releases have only the final stopped-port snapshot.
         # Always validate a timing record if present, independently of that gate.
         readiness = None
@@ -699,6 +705,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
+    check.add_argument("--session", action="store_true", help="require integrated read-only desktop and full shutdown proof")
     check.add_argument("--require-baseline", action="store_true", help="require pre-command link and busy history")
     check.add_argument("--require-completion", action="store_true", help="verify the last DMA read against shutdown")
     check.add_argument("--require-snapshot", action="store_true", help="require shutdown register samples")
@@ -760,7 +767,7 @@ def main():
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
                                  desktop_trial=args.desktop, require_readiness=args.require_readiness,
                                  require_snapshot=args.require_snapshot, require_completion=args.require_completion,
-                                 require_baseline=args.require_baseline)
+                                 require_baseline=args.require_baseline, session=args.session)
     print(json.dumps(result, indent=2))
 
 

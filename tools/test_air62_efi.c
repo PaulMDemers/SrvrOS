@@ -100,6 +100,7 @@ int main(int argc, char **argv) {
         struct ext4_selection item={"/seed",accept,NULL};
         d.write=NULL;d.flush=NULL;
         assert(ext4_mount_selected("/ssd",&d,&item,1) && ext4_enable_desktop("/ssd"));
+        assert(vfs_lookup("/ssd") && !fs_is_writable("/ssd") && vfs_prepare_directory("/ssd"));
         assert(vfs_lookup("/ssd/absolute") && vfs_lookup("/ssd/absolute")==vfs_lookup("/ssd/docs/row4199"));
         assert(vfs_link_node("/ssd/relative") && vfs_lookup("/ssd/slow")==vfs_lookup("/ssd/seed"));
         assert(vfs_lookup("/ssd/folder/back")==vfs_lookup("/ssd/seed"));

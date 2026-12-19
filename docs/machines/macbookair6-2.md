@@ -1970,3 +1970,51 @@ Start from Apps `ff35230` on the device branch, with UI and ports
 unchanged. Preserve the board and disk checks, USB evidence, shutdown
 deadline, terminal recovery and diagnostic profiles. Next checkpoint
 is an automated session through the Internal SSD shortcut.
+
+### Regular desktop with read-only internal SSD
+
+Use only the matched Air6,2, Ubuntu SSD, reference data and SanDisk
+workspace. The desktop session is opt-in. Other desktop boots do not
+probe a new disk or widen an existing storage profile. Stage the
+automated session on a clean, matched checkout with Apps `d184b64`,
+UI `4c05fc0` and ports `a38f4d5`.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
+python3 -B tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 \
+  --air62-ssd-auto --air62-ssd-general --air62-ssd-desktop --air62-ssd-session
+```
+
+For attended use replace `--air62-ssd-auto` with `--air62-ssd-browse`.
+These select the v16 automated and v15 interactive session profiles.
+Both require the exact board, standalone RAM boot, workspace, disk,
+partition, ext4, public access and confined link checks. They retain the
+read-only AHCI provider and the monitor's storage shutdown path. No
+journal replay or internal writes are enabled.
+
+Files exposes **Internal SSD** in Places. Type `/ssd` in the location
+field in narrow windows. The listing identifies read-only folders.
+Use **Copy to** for a writable destination. Return to Console from the
+top menu and enter `desktop` to reopen without remounting. Use `reboot`
+to retire the port and save diagnostics. An attended session without
+both diagnostic reads can close normally with `CLOSED`, which does not
+count as a trial pass. A failed retirement still fails. Additional
+attended boots preserve existing logs with numbered suffixes 01 to 99.
+Automated boots always require the release's exact unused report path.
+
+The automatic session exercises the Internal SSD action, opens usr,
+share and doc, changes pages, returns to share, then opens the LGPL
+link through common-licenses in Text. It retains the console checks,
+one-minute idle, client exit checks and full shutdown evidence. Use
+`--session` with the existing desktop receipt checker to bind the
+session profile, volume marker, pre-command baseline, final DMA,
+readiness and busy history. A reset response cannot convert a failed
+deadline into a pass. Keep AC and the workspace connected. Photograph
+any refusal or stop that requires a manual restart.
+
+Run `tools/host-env.sh python3 -B tools/air62_desktop_volume_smoke.py`
+for the desktop path in QEMU. The guest test passed with a disposable
+ext4 USB image containing 300 document directories and a symbolic link.
+It checked Files navigation, Text loading, both application exits,
+unmount and an unchanged image hash. This covers the desktop path only.
+The physical trial must separately verify AHCI reads and shutdown.

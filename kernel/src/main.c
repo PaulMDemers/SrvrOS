@@ -1115,7 +1115,8 @@ static bool scratch_take(const char **cursor, const char *literal) {
 
 static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
                               bool files, bool ranges, bool browse, char release[16]) {
-    if (!scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
+    bool session = scratch_take(&p, "srvros.storage=ram srvros.desktop=session srvros.ssd=read-only srvros.workspace-volume=");
+    if (!session && !scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
         return false;
     for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
     if (!scratch_take(&p, " srvros.ssd-release=")) return false;
@@ -1123,6 +1124,9 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         if (scratch_hex(*p) >= 16) return false;
         release[i] = *p++;
     }
+    if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
+        scratch_take(&p, " srvros.ssd-browse=") &&
+        (scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
     if (browse) return !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
         (scratch_take(&p, "1") || scratch_take(&p, "auto") ||
@@ -2896,7 +2900,8 @@ void kmain(void) {
     bool ssd_auto = ssd_files || explore || cmdline_has_token(cmdline, "srvros.ssd-browse=auto");
     bool ssd_browse = ssd_general || ssd_auto || cmdline_has_token(cmdline, "srvros.ssd-browse=1");
     char ssd_release[16];
-    if (ssd_browse) {
+    bool ssd_session = cmdline_has_token(cmdline, "srvros.ssd=read-only");
+    if (ssd_browse || ssd_session) {
         if (!display_profile_is_air62_board() ||
             !air62_ssd_profile(cmdline,false,false,false,false,false,false,true,ssd_release)) {
             console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
@@ -4778,7 +4783,20 @@ void kmain(void) {
         __asm__ volatile ("cli" : : : "memory");
         desktop_lid_finish(passed, retired);
     }
-    if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
+    /* The SSD mount spans desktop exits and reopens. The monitor owns
+     * retirement and the USB report for every power transition. */
+    if (ssd_browse) {
+        boot_set_framebuffer_quiet(false);
+        if (!init_ready || !timer_running ||
+            !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop, ssd_session)) {
+            console_write("SSD startup refused. Photograph screen and restart manually.\n");
+            console_sync();
+            halt_forever();
+        }
+    }
+    if (ssd_session) {
+        console_write("desktop-session: Internal SSD mounted read-only at /ssd. Keep the workspace USB connected.\n");
+    } else if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
         console_printf("desktop-session: providers brightness=%u audio=%u thermal=%u smc=%u ethernet=%u; kernel services persist across desktop exit\n",
             (uint64_t)cmdline_has_token(cmdline,"srvros.laptop-services=brightness"),
             (uint64_t)cmdline_has_token(cmdline,"srvros.audio=hda"),
@@ -4898,14 +4916,6 @@ void kmain(void) {
                 if (unmounted) console_write("When finished, type reboot to return to Ubuntu.\n");
                 else console_write("USB sync/unmount failed. Photograph this screen before restarting.\n");
             }
-        }
-    }
-    if (ssd_browse) {
-        boot_set_framebuffer_quiet(false);
-        if (!init_ready || !timer_running || !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop)) {
-            console_write("SSD trial refused. Photograph screen and restart manually.\n");
-            console_sync();
-            halt_forever();
         }
     }
     monitor_run();
