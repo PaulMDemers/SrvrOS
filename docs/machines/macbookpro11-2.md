@@ -2332,6 +2332,46 @@ the x86 syscall and user gfx header so the launch uses ordinary --apps.
 Bound draw and submit timing to Help and Text under that flag. The accelerated
 return check found clean exFAT, Ubuntu first and both one-shot fields empty.
 
+#### December 19 ordinary RAM desktop return
+
+Release `31fb53a9eb7a1ea7` used SrvrOS `410c24b81`, SrvrApps `64bdbaf1`,
+SrvrUI `4c05fc09` and ports `a38f4d52`. Host display, pointer, Help, broker
+and 65 Python checks passed. Both exact-image VMs launched ordinary apps,
+reused 24 moves, scrolled Help and returned cleanly.
+
+Native session `session-0006630345abb0ca-00` confirmed the ordinary
+`--apps --scale=2` entry under the guarded broker for 66.28 s. All 359
+moves reused content, with three drops and eight focus switches. All
+1,790 plane changes latched in one refresh including handback. The tree
+drained, the stale lease was rejected and all 10,350 entries were restored.
+The 4,513 reports in the presentation interval kept speed 3 and acceleration.
+3,260 were serviced in flip waits. Driver totals showed no errors or malformed
+reports. All four snapshots matched archived hashes. All 249 prior files
+were unchanged. exFAT was clean, Ubuntu first, no next entry or BootNext.
+This two-app comparison did not exercise the ten-minute endurance goals.
+
+Mean per redraw from cumulative counters, using the first 96 draws before
+Help shrank and a later interval at its smaller size.
+
+| App and draw range | Logical pixels | Draw ms | Submit ms | Draw ms per logical megapixel |
+| --- | ---: | ---: | ---: | ---: |
+| Text 1–96 | 345600 | 2.11 | 1.95 | 6.10 |
+| Help 1–96 | 410400 | 3.11 | 1.82 | 7.58 |
+| Help 129–256 | 151200 | 1.34 | 0.56 | 8.88 |
+
+Help logged 295 scroll changes. Its first 96 draws cost 24% more per pixel
+than Text. These are wall times including scheduling. Workloads differed,
+the counters sample every 32 draws after the first, and submit ends at
+the surface copy and IPC. They do not establish a specific rendering cause
+or input latency. Text remained at the original area at every checkpoint,
+so matching resize work is unverified. Compare identical sizes and scripted
+scrolls before changing the document renderer.
+
+The ordinary app entry is still opt-in and RAM-backed. Persistent Home
+has a separate workspace and service lifecycle. Verify that the single
+kernel address space checks before binding and after client retirement
+can remain intact before allowing a writable session.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
