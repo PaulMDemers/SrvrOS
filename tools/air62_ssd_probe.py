@@ -284,7 +284,9 @@ def desktop_reference():
 
 
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
-                    ranges=False, browse=False, automatic=False, general=False, desktop_trial=False):
+                    ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
+                    require_readiness=False):
+    require(not require_readiness or browse, "Readiness evidence requires a browsing session")
     require(not desktop_trial or general, "Regular desktop requires general browsing")
     require(not general or browse, "General reads require browsing")
     require(not automatic or browse, "Automatic trial requires browsing")
@@ -393,6 +395,23 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                 expected.extend("air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links)
             policy = "confined" if desktop_trial else "no"
             expected.append(f"air62-ssd-general: public=yes writable=no links={policy} replay=no")
+        # Older browse releases have only the final stopped-port snapshot.
+        # Always validate a timing record if present, independently of that gate.
+        readiness = None
+        timing = [line for line in rows if line.startswith("air62-ssd-ready:")]
+        if require_readiness or timing:
+            require(len(timing) == 1, "Expected one shutdown readiness record")
+            match = re.fullmatch(
+                r"air62-ssd-ready: result=ready elapsed_us=([0-9]{1,6}) polls=([0-9]{1,6}) "
+                r"before_tfd=(80|128) before_ssts=(307|1584) stopped_tfd=(80|128) stopped_ssts=(307|1584)",
+                timing[0])
+            require(match, "Invalid shutdown readiness record")
+            elapsed, polls, before, link, stopped, stopped_link = map(int, match.groups())
+            require(elapsed < 500_000 and 2 + (before == 128) + (stopped == 128) <= polls <= 250_000,
+                    "Invalid shutdown time or sample count")
+            readiness = dict(elapsed_us=elapsed, polls=polls, before_tfd=before, before_ssts=link,
+                             stopped_tfd=stopped, stopped_ssts=stopped_link)
+            expected.append(timing[0])
         sessions = re.findall(r"(?m)^air62-ssd-session: console_bytes=([1-9][0-9]{0,18}) "
                               r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
         require(len(sessions) == 1 and int(sessions[0][2]) >= 1270, "Missing interactive reads")
@@ -470,6 +489,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             result.update(links=links)
             if automatic:
                 result.update(doc_entries=docs)
+        if readiness is not None:
+            result.update(readiness=readiness)
         result.update(idle_notification=idle, console_bytes=console, desktop_bytes=desktop, file_commands=commands,
                       metadata_commands=int(counts[0]), files=FILES + RANGE_FILES)
     if walk:
@@ -485,6 +506,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
+    check.add_argument("--require-readiness", action="store_true", help="require bounded shutdown evidence")
     check.add_argument("baseline", type=Path)
     check.add_argument("receipt", type=Path)
     check.add_argument("release")
@@ -540,7 +562,7 @@ def main():
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
-                                 desktop_trial=args.desktop)
+                                 desktop_trial=args.desktop, require_readiness=args.require_readiness)
     print(json.dumps(result, indent=2))
 
 

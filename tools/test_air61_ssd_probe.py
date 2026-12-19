@@ -311,15 +311,33 @@ class Probe(unittest.TestCase):
             self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
                              cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
         links = [dict(path=p, size=n, sha256="b"*64) for p, _, n in air62.DESKTOP_LINKS]
-        def check_desktop(receipt):
+        def check_desktop(receipt, timing=False):
             return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples, links=links, doc_entries=1761),
-                                         partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True)
+                                         partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True,
+                                         require_readiness=timing)
         names = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links]
         desktop = general.replace("air62-ssd-general:", "\n".join([*names,"air62-ssd-general:"])).replace(
             "links=no", "links=confined").replace("browse=explore", "browse=files").replace(
             "console_bytes=468", "console_bytes=410").replace("desktop_bytes=6111", "desktop_bytes=7652").replace(
             "air62-ssd-session:", "air62-ssd-desktop: doc_entries=1761\nair62-ssd-session:")
         self.assertEqual(check_desktop(desktop)["doc_entries"], 1761)
+        timing = ("air62-ssd-ready: result=ready elapsed_us=499999 polls=3 before_tfd=128 "
+                  "before_ssts=307 stopped_tfd=80 stopped_ssts=1584")
+        timed = desktop.replace("air62-ssd-auto:", timing + "\nair62-ssd-auto:")
+        self.assertEqual(check_desktop(timed, True)["readiness"]["elapsed_us"], 499999)
+        # The failed physical retirement must still fail even with a
+        # successful readiness record and a purported PASS footer.
+        busy = prcs.replace("ssts=0x0000000000000630", "ssts=0x0000000000000133").replace(
+            "tfd=0x0000000000000050", "tfd=0x0000000000000080")
+        self.assertIn("tfd=0x0000000000000080", busy)
+        self.assertIn(prcs, timed)
+        for bad in (desktop, timed.replace(prcs, busy), timed.replace(timing, timing + "\n" + timing),
+                    timed.replace("result=ready elapsed", "result=failed elapsed"),
+                    timed.replace("499999", "500000"), timed.replace("polls=3", "polls=2"),
+                    timed.replace("polls=3", "polls=250001"), timed.replace("before_tfd=128", "before_tfd=129"),
+                    timed.replace("result=PASS", "result=FAIL")):
+            with self.assertRaises(ValueError):
+                check_desktop(bad, True)
         for bad in (general, desktop.replace(names[0], ""), desktop.replace("doc_entries=1761","doc_entries=256"),
                     desktop.replace("links=confined", "links=no"), desktop.replace("desktop_bytes=7652", "desktop_bytes=6111")):
             with self.assertRaises(ValueError):

@@ -234,17 +234,24 @@ static void irq_restore(uint64_t flags) {
 #endif
 }
 
-static bool stop_port(volatile struct hba_port *port) {
+static bool stop_commands(volatile struct hba_port *port) {
     port->cmd &= ~HBA_PORT_CMD_ST;
     for (uint64_t limit = 1000000; (port->cmd & HBA_PORT_CMD_CR) != 0 && limit > 0; limit--) {
         __asm__ volatile ("pause");
     }
-    if (port->cmd & HBA_PORT_CMD_CR) return false;
+    return !(port->cmd & HBA_PORT_CMD_CR);
+}
+
+static bool stop_fis(volatile struct hba_port *port) {
     port->cmd &= ~HBA_PORT_CMD_FRE;
     for (uint64_t limit = 1000000; (port->cmd & HBA_PORT_CMD_FR) != 0 && limit > 0; limit--) {
         __asm__ volatile ("pause");
     }
     return (port->cmd & HBA_PORT_CMD_FR) == 0;
+}
+
+static bool stop_port(volatile struct hba_port *port) {
+    return stop_commands(port) && stop_fis(port);
 }
 
 /* AHCI received-FIS area, section 4.2.1. Sample only the first dword
@@ -1429,6 +1436,54 @@ static bool air62_idle_notification(const struct ahci_port_state *s) {
            (s->is == 0 || s->is == HBA_PORT_IS_PRCS);
 }
 
+/* One shared budget on both sides of clearing ST. Keep FIS reception
+ * enabled until the last readiness sample. Never clear sticky errors,
+ * wake the link, issue a command or retry a failed transfer here. */
+#define AIR62_STOP_US 500000u
+#define AIR62_STOP_POLLS 250000u
+struct air62_shutdown {
+    uint64_t start, elapsed, polls;
+    uint32_t first_tfd, first_ssts, stopped_tfd, stopped_ssts;
+};
+
+static enum ahci_probe_result air62_wait_ready(volatile struct hba_port *p,
+    struct air62_shutdown *wait, bool stopped) {
+    bool first = true;
+    while (wait->polls < AIR62_STOP_POLLS) {
+        struct ahci_port_state s = {
+            .tfd = p->tfd, .ssts = p->ssts, .sig = p->sig, .serr = p->serr, .is = p->is
+        };
+        wait->polls++;
+        wait->elapsed = timer_monotonic_us() - wait->start;
+        if (first) {
+            if (stopped) {
+                wait->stopped_tfd = s.tfd;
+                wait->stopped_ssts = s.ssts;
+            } else {
+                wait->first_tfd = s.tfd;
+                wait->first_ssts = s.ssts;
+            }
+            first = false;
+        }
+        uint32_t cmd = p->cmd;
+        if (p->ci || p->sact || (stopped && (cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR))))
+            return AHCI_PROBE_UNSAFE;
+        if (wait->elapsed >= AIR62_STOP_US || !(cmd & HBA_PORT_CMD_FRE) ||
+            s.sig != SATA_SIG_ATA || (s.is & HBA_PORT_IS_TFES)) return AHCI_PROBE_FAILED;
+        if (air62_idle_notification(&s) ||
+            (!s.serr && s.ssts == 0x133 && s.tfd == 0x50)) return AHCI_PROBE_PASS;
+
+        /* Only poll a transient busy or wake sample. Active with sticky
+         * PHY diagnostics is never itself a successful idle state. */
+        if ((s.tfd != 0x80 && s.tfd != 0x50) ||
+            (s.ssts != 0x133 && s.ssts != 0x630) ||
+            (s.serr && s.serr != 0x50000) || (s.is & ~HBA_PORT_IS_PRCS))
+            return AHCI_PROBE_FAILED;
+        __asm__ volatile ("pause");
+    }
+    return AHCI_PROBE_FAILED;
+}
+
 enum ahci_probe_result ahci_air62_stop(void) {
     struct ahci_disk *disk = &disks[0];
     if (!disk->air62_live || disk->busy || !block_claim_available(disk->block, NULL))
@@ -1436,14 +1491,29 @@ enum ahci_probe_result ahci_air62_stop(void) {
 
     /* Decide DMA safety independently of device health. A stopped port
      * with a failed read can still save a failure report to the USB. */
-    enum ahci_probe_result result = air61_retire(disk, &browse_trace, AHCI_PROBE_PASS);
+    volatile struct hba_port *p = disk->port;
+    if (p->ci || p->sact) return AHCI_PROBE_UNSAFE;
+    struct air62_shutdown wait = {.start = timer_monotonic_us()};
+    enum ahci_probe_result ready = disk->failed ? AHCI_PROBE_FAILED :
+        air62_wait_ready(p, &wait, false);
+    if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact || !stop_commands(p))
+        return AHCI_PROBE_UNSAFE;
+    if (ready == AHCI_PROBE_PASS) ready = air62_wait_ready(p, &wait, true);
+    if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact) return AHCI_PROBE_UNSAFE;
+    bool stopped = stop_fis(p);
+    if (disk->block) block_invalidate(disk->block);
+    trace_port(&browse_trace, AHCI_TRACE_RETIRED, p, disk->port_index, disk);
     const struct ahci_port_state *s = &browse_trace.states[AHCI_TRACE_RETIRED];
+    console_printf("air62-ssd-ready: result=%s elapsed_us=%u polls=%u before_tfd=%u before_ssts=%u "
+        "stopped_tfd=%u stopped_ssts=%u\n", ready == AHCI_PROBE_PASS ? "ready" : "failed",
+        wait.elapsed, wait.polls, (uint64_t)wait.first_tfd, (uint64_t)wait.first_ssts,
+        (uint64_t)wait.stopped_tfd, (uint64_t)wait.stopped_ssts);
     air6_print_trace(&browse_trace, "air62");
-    if (result != AHCI_PROBE_PASS || !s->valid || s->ci || s->sact ||
+    if (!stopped || !s->valid || s->ci || s->sact ||
         (s->cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR | HBA_PORT_CMD_FRE | HBA_PORT_CMD_FR)))
         return AHCI_PROBE_UNSAFE;
     disk->air62_live = false;
-    if (disk->failed || (s->tfd & 0xa9) || (s->is & HBA_PORT_IS_TFES) ||
+    if (ready != AHCI_PROBE_PASS || disk->failed || (s->tfd & 0xa9) || (s->is & HBA_PORT_IS_TFES) ||
         (s->serr && !air62_idle_notification(s))) return AHCI_PROBE_FAILED;
     return AHCI_PROBE_PASS;
 }

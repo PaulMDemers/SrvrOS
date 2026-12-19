@@ -94,7 +94,39 @@ static void make_air61_identify(uint8_t *identify) {
     identify[167] = 4;
 }
 
+enum shutdown_case {
+    NO_SHUTDOWN, WAKE_BEFORE, WAKE_AFTER, ALWAYS_BUSY, CLOCK_STALLED, AT_DEADLINE,
+    JUST_IN_TIME, HARD_ERROR, DMA_APPEARS, LATE_BUSY, LOST_CLOCK, SHARED_BUDGET
+};
+static enum shutdown_case shutdown_test;
+
 uint64_t timer_monotonic_us(void) {
+    if (shutdown_test) {
+        polls++;
+        if (shutdown_test != CLOCK_STALLED) now += 1000;
+        if (!(model.cmd & HBA_PORT_CMD_FRE)) {
+            if (shutdown_test == LATE_BUSY) model.tfd = 0x80;
+            return now;
+        }
+        if (shutdown_test == WAKE_AFTER && polls == 2) {
+            model.tfd = 0x80;
+            model.ssts = 0x133;
+        }
+        if (polls == 4) {
+            if (shutdown_test == HARD_ERROR) model.is |= HBA_PORT_IS_TFES;
+            if (shutdown_test == DMA_APPEARS) model.sact = 1;
+            if (shutdown_test == LOST_CLOCK) now = 0;
+        }
+        if (((shutdown_test == WAKE_AFTER || shutdown_test == WAKE_BEFORE) && polls == 5) ||
+            (shutdown_test == AT_DEADLINE && polls == 500) ||
+            (shutdown_test == JUST_IN_TIME && polls == 498) ||
+            (shutdown_test == SHARED_BUDGET && polls == 499)) {
+            model.tfd = 0x50;
+            model.ssts = 0x630;
+        }
+        assert(polls <= AIR62_STOP_POLLS + 2);
+        return now;
+    }
     if (discovery_port) {
         struct ahci_disk *disk = &disks[0];
         now += 10;
@@ -760,6 +792,41 @@ static void air62_raw_contract(void) {
     puts("air62-ahci: PASS raw-only command bounds, GPT mirrors, geometry, short DMA and deadline");
 }
 
+static void air62_shutdown_timing(void) {
+    static struct hba_memory controller;
+    hba = &controller;
+    for (shutdown_test = WAKE_BEFORE; shutdown_test <= SHARED_BUDGET; shutdown_test++) {
+        struct block_device dev = {.used=true, .block_size=512, .block_count=8};
+        disks[0] = setup(1);
+        disks[0].block = &dev;
+        disks[0].air62_live = true;
+        model.cmd = HBA_PORT_CMD_ST | HBA_PORT_CMD_FRE;
+        model.sig = SATA_SIG_ATA;
+        model.serr = 0x50000;
+        model.is = HBA_PORT_IS_PRCS;
+        bool idle = shutdown_test == WAKE_AFTER || shutdown_test == LATE_BUSY;
+        model.tfd = idle ? 0x50 : 0x80;
+        model.ssts = idle ? 0x630 : 0x133;
+        bool pass = shutdown_test == WAKE_BEFORE || shutdown_test == WAKE_AFTER ||
+                    shutdown_test == JUST_IN_TIME;
+        bool unsafe = shutdown_test == DMA_APPEARS;
+        enum ahci_probe_result result = ahci_air62_stop();
+        assert(result == (unsafe ? AHCI_PROBE_UNSAFE : pass ? AHCI_PROBE_PASS : AHCI_PROBE_FAILED));
+        assert(!commands_issued && model.serr == 0x50000 && (model.is & HBA_PORT_IS_PRCS));
+        assert(ahci_air62_browsing() == unsafe);
+        if (unsafe) assert(model.sact && (model.cmd & HBA_PORT_CMD_FRE));
+        else assert(!model.cmd && dev.offline);
+        if (shutdown_test == CLOCK_STALLED) assert(polls == AIR62_STOP_POLLS + 2);
+        if (shutdown_test == ALWAYS_BUSY || shutdown_test == SHARED_BUDGET ||
+            shutdown_test == AT_DEADLINE) assert(polls == 502);
+        if (shutdown_test == HARD_ERROR || shutdown_test == LOST_CLOCK) assert(polls <= 7);
+    }
+    shutdown_test = NO_SHUTDOWN;
+    disks[0] = (struct ahci_disk){0};
+    hba = NULL;
+    puts("air62-shutdown: PASS wake before/after ST, deadline, stalled clock, errors, DMA and late busy");
+}
+
 static void air62_stop_contract(void) {
     static struct hba_memory controller;
     hba = &controller;
@@ -939,6 +1006,7 @@ int main(void) {
     air61_work_contract();
     air62_raw_contract();
     air62_stop_contract();
+    air62_shutdown_timing();
     air61_port_trace_contract();
     air61_reset_contract();
     air61_normal_init_contract();

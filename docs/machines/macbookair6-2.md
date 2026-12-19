@@ -1560,3 +1560,31 @@ failure evidence is archived under the release's `browse-return`.
 Scope from this checkpoint against integration baseline `6c8d5ff62`
 is Air6,2 read-only AHCI shutdown timing, receipt checks and tests.
 Keep the desktop pins, command restrictions and stopped-state gate.
+
+### Bounded SSD readiness retry
+
+Repeat the regular desktop v14 trial with the same file and timing
+checks. After unmount, the Air6,2 reader samples readiness before
+clearing ST and again after CR clears, while FIS reception is still
+enabled. Both phases share 500,000 microseconds and 250,000 samples.
+These are conservative trial limits. The single failed sample does
+not establish the SSD's actual transition latency.
+
+The reader only polls registers. It issues no wake command, reset,
+retry or diagnostic clear. An active link with the sticky wake
+diagnostics cannot pass as idle. Expiry stays a failure even if the
+last stopped-port snapshot looks healthy. A safely stopped failure
+can be reported to USB. Uncertain DMA ownership prevents normal exit.
+
+Use the same reference command and add `--require-readiness` to the
+return check. The `air62-ssd-ready` row records elapsed microseconds,
+total polls and the first TFD and SSTS samples on each side of command
+engine stop in decimal. The separate final `retire-return` snapshot
+must still pass the original checks after FIS shutdown. Older reports
+remain readable without the new option.
+
+Host tests exercised transitions on either side of ST, the shared
+deadline, a frozen or regressing clock, task-file errors, new DMA
+activity and a late busy status. Files, ext4 and boot-tool regressions
+passed with unchanged pins (SrvrApps ff35230f4, SrvrUI 4c05fc09c,
+SrvrPorts a38f4d527). Physical acceptance is pending.
