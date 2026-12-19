@@ -771,7 +771,9 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                         "VCS1 baseline mismatch")
                 records = lambda log: [s for s in log if s.startswith("ap-")]
                 require(records(startup) == records(final), "Conflicting CPU/GPU reports")
-                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth, c7s=c7s)
+                result["paired_idle"] = air71_rc6_result(
+                    "\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth, c7s=c7s,
+                    transfer=profile.startswith(boot.AIR_VCS1_TRANSFER))
                 require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
                 if rtc:
                     temporary_interval = result["vcs1"]["intervals"][1]

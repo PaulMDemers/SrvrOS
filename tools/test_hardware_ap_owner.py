@@ -167,6 +167,15 @@ class APTests(unittest.TestCase):
             s += f" c7_0={160000 if deep else 0} c7_2={81000 if deep else 0}\n"
         self.assertIsNone(air71_timer_result(s, allidle=True, depth=True))
         phases = parse(s)["allidle"]["phases"]
+        def transfer(log):
+            return air71_timer_result(log, allidle=True, depth=True, c7s=True, transfer=True)
+        step = "ap-step: 84 Display request transfer. Restart into Ubuntu if halted.\n"
+        trace = s.replace("ap-step: 90", step + "ap-step: 90")
+        self.assertEqual(transfer(trace)["allidle"]["phases"], phases)
+        self.assertIsNone(parse(trace))
+        for bad in (s, trace.replace(step, step*2), trace.replace("Display request", "Other"),
+                    s.replace("ap-step: 80", step + "ap-step: 80")):
+            self.assertIsNone(transfer(bad))
         self.assertEqual([p["hint"] for p in phases.values()], [16, 50, 16])
         self.assertEqual(phases["deeper"]["percent"]["c7_0"], 1)
         self.assertEqual(phases["deeper"]["percent"]["c7_2"], 0.5)

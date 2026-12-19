@@ -6579,3 +6579,24 @@ writes, restored=1, verified=1 and pass=1. Retirement of the writable
 alias and two more read-only checks separated by 20 ms precede
 release of display ownership. These samples cannot exclude an
 arbitrarily short hardware glitch. Check the panel visually as well.
+
+### Air7,1 powered transfer return
+
+Release 7ca10d43aff637e2 at 71a7ee15c, session-00066300a358e030-00.
+Boot and exit agreed on 1,3,2,3,1, four writes, restored=1,
+verified=1 and pass=1. Firmware handback and the two subsequent
+dependency checks passed. No physical gating attempted. Ubuntu
+returned automatically. The operator did not watch the panel,
+so visual continuity remains unconfirmed.
+
+All 32 pre-transfer waits passed without backup. Package C2 99.42%,
+C3/C6/C7 zero, RC6 advanced in each wait. PCIe link comparisons
+and watermarks matched the preceding well baseline. These waits
+cannot measure savings from transfer or physical gating.
+
+The original timer collector expected 80 then 90. Require the exact
+intermediate step 84 only for the transfer profile. Unchanged boot
+and exit digests verified, both archives and the prior v11 session
+replayed. USB clean with 341 prior files unchanged, used request
+cleared, Ubuntu default and recovery verified. Repeat attended to
+check the screen before investigating physical gating.
