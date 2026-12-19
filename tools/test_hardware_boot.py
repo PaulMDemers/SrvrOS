@@ -439,6 +439,7 @@ class InstallTests(unittest.TestCase):
                 boot.add_air72_home_guide(guided/"initramfs.tar")
             sleep = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-sleep")
             self.assertEqual(boot.verify(sleep)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertEqual((sleep/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
             with tarfile.open(sleep/"initramfs.tar") as image:
                 self.assertEqual(image.extractfile("Sleep-check.txt").read(), boot.AIR72_SLEEP_GUIDE)
                 self.assertNotIn("Home-check.txt",image.getnames())
