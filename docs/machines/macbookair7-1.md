@@ -6245,3 +6245,20 @@ All 32 waits passed with zero package C3 ticks. Verified exit,
 both replays and distinct EFI nonce. All 362 prior files unchanged,
 USB clean, current and recovery verified, Ubuntu default and ticket
 cleared.
+
+### Air7,1 unchanged bounded acknowledgement repeat
+
+Release 449cc3a37067455c at 9f908d5e1, session
+session-000662f6041004ea-00. Identical binaries and options, new
+release ID only. Both logs again recorded immediate clearance after
+one acknowledgement, zero wait samples, high=0 held=0 and fresh
+SDIN0 on release. Stage 8 completed in 499 commands with zero SETs.
+The third consecutive all-D0 confirmation ended at 15028 us after
+release, 1 us earlier than the preceding run. All 32 idle rounds
+passed with zero package C3 ticks. Verified exit and both archive
+replays. All 364 prior files unchanged, USB clean, recovery verified,
+Ubuntu default and one-time request cleared.
+
+Two bounded trials have now taken the immediate path. Native delayed
+clearance remains unverified. Keep D3hot blocked and preserve the
+single acknowledgement and ownership gates.
