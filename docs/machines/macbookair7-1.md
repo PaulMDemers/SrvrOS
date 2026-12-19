@@ -6186,3 +6186,12 @@ The EFI helper loaded. Both replays confirmed no new USB session
 or exit snapshot. Photo, trace and comparison retained locally.
 362 prior files unchanged, USB clean. Service verified current and
 recovery images, Ubuntu default and used request cleared.
+
+### Air7,1 bounded SDIN0 settling objective
+
+On device/macbookair7-1/hda-verification from 1449a1419, reviewed
+main 6c8d5ff62. Reuse the v16 single pre-reset acknowledgement and
+guarded read-only samples. Test whether an initial 1 clears by the
+first delayed sample and stays clear across all six observations.
+Keep ownership, deadline, DMA, wake and full inventory checks, with
+no retry writes or D3hot. Require paired timing evidence.
