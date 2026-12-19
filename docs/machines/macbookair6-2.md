@@ -1490,3 +1490,13 @@ Ubuntu EFI, the installed release and recovery matched the archives.
 Only the new report and workspace metadata changed on SanDisk
 `554B-27A0`. No offline USB filesystem check ran on return. The local
 release archive contains the verified evidence under `browse-return`.
+
+### 2026-12-18 — Regular desktop SSD integration scope
+
+Starting at `bdf7ec391` with integration baseline `448791bf4` and the
+existing matched pins. The next opt-in Air6,2 profiles will exercise the
+regular desktop, public ext4 symlinks confined to the mount, larger
+listings and Files document activation. Changes span the ext4 reader,
+desktop file service, deskd, SrvrApps Files and the Air6,2 trial tools.
+Keep the existing SSD partition and command bounds and the v12 recovery
+evidence. Check the combined guest before staging physical media.
