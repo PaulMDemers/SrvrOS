@@ -1588,3 +1588,23 @@ deadline, a frozen or regressing clock, task-file errors, new DMA
 activity and a late busy status. Files, ext4 and boot-tool regressions
 passed with unchanged pins (SrvrApps ff35230f4, SrvrUI 4c05fc09c,
 SrvrPorts a38f4d527). Physical acceptance is pending.
+
+### Bounded SSD readiness return
+
+Physical release `c7df2f0d3659d733` at `c0bcf8c30` failed shutdown.
+The first pre-stop sample already showed TFD 0x80 and SSTS 0x133.
+The readiness gate rejected that sample after 5 microseconds and one
+poll. The 500 ms deadline was never reached. The zero fields for the
+second readiness phase mean it was skipped. The separate retirement
+snapshot showed both engines stopped, CI and SACT zero, TFD 0x80,
+SSTS 0x133, SERR 0x50000 and IS 0x400000. The first sample lacks
+CMD, SIG, IS and SERR. Capture those and the rejecting condition
+before changing any acceptance criteria.
+
+The console read 410 bytes and the desktop read 7,652 bytes, discovered
+1,761 doc entries and exited after 61.53 seconds. All eleven hashes
+matched 13,563,356 bytes of Ubuntu references. No replay or ATA writes
+were reported. Ubuntu EFI, the installed payload and recovery verified.
+GRUB's one-shot selection cleared. Only the report and workspace metadata
+changed on the USB. No offline USB filesystem check ran on return.
+The release archive retains the failure under `browse-return`.
