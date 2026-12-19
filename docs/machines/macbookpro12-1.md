@@ -5795,3 +5795,11 @@ scoping them to the stolen-memory branch, the full dispatch-controls
 test passed separately. Address and undefined behavior sanitizers passed
 the clean lease, entry 4096, final entry, retirement-tail drift and
 checkpoint 400 cases.
+
+### 2026-12-19 · Continuous protection investigation
+
+Continue on `device/macbookpro12-1/scanout-transfer` at `304ff4d4e`
+against integrated main `2b3ce19ba`. Limit the follow-up to host replay
+of the archived EFI observation, coverage tests and the machine DMA notes.
+Check the minimum graphics aperture, alternate register access paths and
+translation-page sharing. Keep all hardware and production code unchanged.
