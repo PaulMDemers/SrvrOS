@@ -78,7 +78,7 @@ static bool bcm_desktop_start(void) {
         bool synced=console_sync();
         /* This dedicated Air6,1 trial uses the inherited framebuffer.
          * The Air7,2 display backend is specific to Broadwell. */
-        bool framebuffer=display_profile_is_air61_wifi_board() && !bcm_interactive;
+        bool framebuffer=display_profile_is_air61_wifi_board() && !bcm_ordinary;
         bcm_home_opened=framebuffer ?
             synced && !home_attached && display_access_allowed() && display_present_handoff_idle() :
             home_open();

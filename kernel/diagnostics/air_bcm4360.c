@@ -25,7 +25,7 @@ static const struct air_layout { uint32_t ram,regs; }
     air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
 /* Air6,1 permissions are tied to the exact boot recipe. The attach
- * profile has no second claim. Interactive desktop profiles have no entry. */
+ * profile has no second claim. Ordinary desktop has no entry. */
 static const struct air61_profile {
     const char *name;
     enum sta_mode mode;
@@ -39,6 +39,7 @@ static const struct air61_profile {
     [AIR_BCM_ASSOC]   ={.name="associate",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true},
     [AIR_BCM_WPA]     ={.name="wpa-proof",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true},
     [AIR_BCM_CHECK]   ={.name="check",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
+    [AIR_BCM_HOME]    ={.name="home",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
 };
 static const struct air61_profile *air61_trial;
 static const struct pci_device *card;
@@ -979,6 +980,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
     if(layout==&air61) {
         if(personal.enabled || !air61_trial || prove_mode!=air61_trial->wpa ||
+           (air61_trial==&air61_profiles[AIR_BCM_HOME])!=air_bcm4360_interactive() ||
            lease.requested!=air61_trial->network || client_mode!=air61_trial->network ||
            air61_trial==&air61_profiles[AIR_BCM_ATTACH] || mode!=air61_trial->mode)return;
     } else if(layout!=&air72)return;

@@ -2714,7 +2714,8 @@ int main(int argc,char **argv) {
     bool air61_assoc=air61_rx && link_case();
     bool air61_wpa=air61_rx && proof_case();
     bool air61_check=air61_wpa && lease_case();
-    bool clean=air_bcm4360_probe(air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
+    bool clean=air_bcm4360_probe(air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
+        air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :

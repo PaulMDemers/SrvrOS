@@ -9,7 +9,7 @@ static void bcm_forget(void *p,size_t size) {
     while(size--)*v++=0;
 }
 
-static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_only) {
+static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_only,bool interactive) {
     bcm_forget(pmk,32);bcm_forget(nonce,32);
     if(!xhci_keyboard_count())return false;
     char c=0;
@@ -20,11 +20,18 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
                   "Input is hidden. Use the US keyboard layout. The password is never saved.\n"
                   "An empty Return skips this test. The prompt closes after two minutes.\n\n"
                   "1. Leave power and the workspace drive connected.\n");
-    console_write(handshake_only ?
-                  "2. The Air checks WPA2 without IP traffic, disconnects and restarts.\n" :
-                  "2. The Air tests WPA2, DHCP, DNS and HTTP, disconnects and restarts.\n");
-    console_write("3. Sign in to Ubuntu for the result. If it stops after the prompt,\n"
-                  "   photograph the last test line and restart manually.\n\nPassword: ");
+    if(interactive)console_write(
+        "2. In Settings select the network and click Connect. Move the pointer in circles.\n"
+        "3. When Connected, click Disconnect. Wait for Disconnected, then reconnect.\n"
+        "4. Drag Settings while connecting. Once Connected, leave Wi-Fi on and choose\n"
+        "   SrvrOS > Return to console. Note any pauses. Ubuntu will restart.\n\nPassword: ");
+    else {
+        console_write(handshake_only ?
+                      "2. The Air checks WPA2 without IP traffic, disconnects and restarts.\n" :
+                      "2. The Air tests WPA2, DHCP, DNS and HTTP, disconnects and restarts.\n");
+        console_write("3. Sign in to Ubuntu for the result. If it stops after the prompt,\n"
+                      "   photograph the last test line and restart manually.\n\nPassword: ");
+    }
     console_sync();
     uint64_t start=timer_monotonic_us(),drops=keyboard_dropped_count();
     uint8_t pass[63]={0};

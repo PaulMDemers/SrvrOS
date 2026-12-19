@@ -699,8 +699,8 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 8):
-            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check"}:
+                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 9):
+            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check", "home"}:
                 with self.assertRaisesRegex(ValueError, "attach/prepare"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
             trial = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="attach")
@@ -711,6 +711,9 @@ class InstallTests(unittest.TestCase):
             assoc = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="associate")
             wpa = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="wpa-proof")
             check = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
+            home = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="home")
+        self.assertEqual(boot.verify(home)["config_version"], boot.AIR61_BCM4360_HOME+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=home", (home / "limine.conf").read_text())
         self.assertEqual(boot.verify(check)["config_version"], boot.AIR61_BCM4360_CHECK+"v22-desktop-37d8c5d0")
         self.assertIn("srvros.bcm4360=check", (check / "limine.conf").read_text())
         self.assertEqual(boot.verify(wpa)["config_version"], boot.AIR61_BCM4360_WPA+"v22-desktop-37d8c5d0")

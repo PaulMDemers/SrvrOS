@@ -8,7 +8,7 @@ static const char *input;
 static char output[4096];
 static unsigned keyboards,drops,asked,derives;
 static uint64_t now;
-static bool fail_nonce,lose,handshake_only;
+static bool fail_nonce,lose,handshake_only,interactive;
 static unsigned xhci_keyboard_count(void) {return keyboards;}
 static unsigned keyboard_dropped_count(void) {return drops;}
 static void console_clear(void) {}
@@ -40,7 +40,7 @@ static void check(const char *keys,bool success,unsigned prompts) {
     input=keys;asked=derives=0;output[0]=0;now=0;
     uint8_t pmk[32],sn[32];
     memset(pmk,1,sizeof pmk);memset(sn,1,sizeof sn);
-    assert(bcm_local_prompt(pmk,sn,handshake_only)==success && derives==success && asked==prompts);
+    assert(bcm_local_prompt(pmk,sn,handshake_only,interactive)==success && derives==success && asked==prompts);
     assert(!strstr(output,"dummy"));
     for(unsigned i=0;i<32;i++)assert(pmk[i]==(success?0x55:0) && sn[i]==(success?0x77:0));
 }
@@ -52,6 +52,10 @@ int main(void) {
     assert(strstr(output,"without IP traffic") && !strstr(output,"DHCP"));
     check("\n",false,1);
     handshake_only=false;
+    interactive=true;
+    check("dummy only\r",true,1);
+    assert(strstr(output,"Disconnect") && strstr(output,"Return to console") && !strstr(output,"HTTP"));
+    interactive=false;
     check("dummy only\r",true,1);
     check("bad\ndummy x\bonly\n",true,2);
     check("\n",false,1);

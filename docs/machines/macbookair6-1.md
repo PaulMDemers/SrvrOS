@@ -128,6 +128,23 @@ filter once within the original 15-second receive deadline. The second
 pass must independently qualify the configured network. Keep the wildcard
 cross-check and refuse connection on a second miss or conflicting data.
 
+Release `f4209e59e1660663` at `a9b390173` passed the automated Home check
+in `session-000662f5e8bfeabb-00`. The first passive filter succeeded, so
+the extra pass remains host-tested only. All three leases retired on the
+same worker. All 1,040 gateway echoes returned and eight HTTP 200
+responses passed guest readback and independent USB sample verification.
+The framebuffer recorded 922, 909 and 942 uploads, with peak gaps of
+60–66 ms. The desktop exited successfully while connected. The controller
+cleared the address, scrubbed the pool four times, released the display
+and returned. Ubuntu rebound wl. Retain this image for recovery.
+
+The next isolated `--air-bcm4360-home` trial uses the same boot framebuffer
+and fixed peer with manual input only. Follow the checklist at the hidden
+prompt. Verify two connections, explicit disconnect after the first,
+exit while connected after the second, both lease receipts, pool scrubbing,
+display closure and Ubuntu recovery. This profile has no saved credentials
+or automated downloads. Ordinary desktop networking remains separate.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.
