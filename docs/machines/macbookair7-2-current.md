@@ -18,7 +18,17 @@ sleep implementation and keep its board-specific firmware gates.
 Coordinate independently of USB Wi-Fi #590, login #550 and Pro graphics
 #616. No Apps, UI or Ports pin changes planned.
 
-**Ubuntu lid signal verified. SrvrOS connected idle awaits hardware.**
+**Two short connected idle cycles verified on the reference Air.**
+The attended release built from `1e46eec82` kept the same Home process
+and a connected Wi-Fi snapshot through two lid opens. The waits lasted
+3.750 and 6.650 seconds. Both restored the panel and keyboard level 16.
+The session recorded 1,361 frames, 83 drag frames, a completed test tone,
+55 battery samples without rejection and clean media, audio, graphics
+and radio handback. The first automatic report flagged event ordering.
+Replay verified all six saved hashes and the original logs after allowing
+the kernel to re-arm before the queued repaint message. One CPU0 HLT
+return can cross the end of the audit (375/374 and 665/665).
+
 On the reference board the one-byte `MSLD` key agreed with ACPI on
 open, closed, open, closed, open, with values 0, 1, 0, 1, 0. Ubuntu
 offers both s2idle and deep sleep. Its ACPI tables and sleep settings

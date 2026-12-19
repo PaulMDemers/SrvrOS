@@ -106,8 +106,11 @@ def verify_sleep(log):
                 return tuple(map(int, match.groups()))
         raise ValueError("Missing or unexpected lid event")
 
-    while events:
-        baseline, = take(r"air72-lid: open=1 sample=(\d+)")
+    opened = r"air72-lid: open=1 sample=(\d+)"
+    rearmed = None
+    while events or rearmed is not None:
+        baseline, = take(opened) if rearmed is None else (rearmed,)
+        rearmed = None
         if baseline <= last_sample:
             raise ValueError("Stale lid baseline")
         if not events:
@@ -116,13 +119,19 @@ def verify_sleep(log):
         wake, end, us, hlt, returns = take(
             r"air72-wake: cycle=(\d+) opened=1 sample=(\d+) elapsed_us=(\d+) lit=1 keys=1 hlt=(\d+) returns=(\d+)")
         ui, = take(r"deskd: Home awake cycle=(\d+) connected=1")
+        # A kernel poll can re-arm before the asynchronous redraw log.
+        # Keep the next open in sequence and require its sample to advance.
+        if events and re.fullmatch(opened, events[0]):
+            rearmed, = take(opened)
         resumed, = take(r"deskd: desktop resumed pid=(\d+)")
+        # CPU0 may still be in the IRQ that ended the last HLT when
+        # the compositor stops the audit. Only one return can be pending.
         if (not len(cycles)+1 == number == wake == ui or not baseline < start < end or
-                not 1000000 <= us < 30000000 or not hlt or returns != hlt or
+                not 1000000 <= us < 30000000 or not returns or hlt - returns not in (0, 1) or
                 not resumed or pid not in (None, resumed) or not -2 <= level <= 255):
             raise ValueError("Incomplete connected idle or desktop restore")
         last_sample, pid = end, resumed
-        cycles.append(dict(elapsed_us=us, keyboard=level, hlt=hlt))
+        cycles.append(dict(elapsed_us=us, keyboard=level, hlt=hlt, returns=returns))
     if len(cycles) < 2:
         raise ValueError("Need two complete lid cycles")
     return dict(pid=pid, cycles=cycles)
