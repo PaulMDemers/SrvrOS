@@ -6750,3 +6750,27 @@ bounded reset and discovery waits, restoration of codec settings,
 reply, ring context and interrupt state, and a fresh idle census
 before returning PCI command ownership. Retain exclusion on
 uncertain recovery. Physical well removal remains out of scope.
+
+### Air7,1 retained display audio transaction return
+
+Release 5a101871697b1f59 at e5afd21ed, session-000663015b871cf6-00.
+All 16 IC/IR pairs matched across control and transfer. Both logs
+recorded 0x00878100 and response 0, ICIS 2, STATESTS 1, WAKEEN 0,
+CORBSIZE and RIRBSIZE 0x42, RINTCNT 0. The Ubuntu Broadwell HDMI
+codec lists node 8 as vendor defined. The [Intel HDMI codec driver](https://github.com/torvalds/linux/blob/077ab8985ee278c3d8618182d335b0f0cd919e16/sound/hda/codecs/hdmi/intelhdmi.c#L27-L64)
+identifies verb 0x781 as a vendor SET with corresponding GET 0xf81.
+The captured payload was zero. Bits 0 and 1 control additional
+pins/converters and DP 1.2 features. Neither the latched payload
+nor the zero response proves their current state or the caller.
+
+Do not replay the SET to reconstruct a command latch. Before link
+reset, qualify exclusive display audio ownership, pending event
+preservation and handling of the retained valid reply. Then read
+the live vendor parameter via codec 0, node 8, GET 0xf81 with
+payload 0. Preserve unknown bits. No verbs issued, status cleared,
+link reset or well power loss in this observation.
+
+All 32 waits completed. Package C2 99.4232%, C3 zero. The firmware
+request was restored with four stores. Both archive replays and
+the exit snapshot verified. All 353 earlier files unchanged, USB
+check clean, ticket cleared, Ubuntu default and recovery verified.
