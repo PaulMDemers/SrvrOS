@@ -112,6 +112,35 @@ wait, residency and energy. A pending timer is a snapshot at return.
 Other interrupts can also wake a wait. The regular desktop keeps its
 original scheduler and loader requests.
 
+### Graphics idle during the boot core comparison
+
+Build `make -j3 air72-home-rc6` and stage only the reference Air7,2
+with `--desktop-volume 0EF5-0236 --air-bcm4360-rc6`. Repeat the same
+three-minute connected comparison. This private kernel initializes the
+five Broadwell engine MAX_IDLE limits to 10 for this boot. That value
+matches [Gen8 i915 initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_rc6.c#L198-L219)
+and the earlier five-engine trial on this unit.
+
+The existing reset owner must finish the native display exercise,
+return every port, verify the inherited RC controls, and capture all
+five reset values of 64. Each write gets a posting read. The owner
+checks all five again before closing. A failed write or readback
+triggers reverse restoration under that owner. An uncertain handoff
+blocks Home. On success the volatile settings stay in effect across
+desktop close until reset. No new forcewake request or RC control,
+threshold, context or target write is added.
+
+Home maps the ACK and residency pages read-only in the display owner.
+At each of eight boundaries it checks the display lease, PCI command,
+BAR and mappings, then samples the counter between clear ACK reads.
+Use `python3 -B tools/air72_power.py --rc6 <session-log>` to verify
+the boot changes, CPU wake evidence, counter order and nominal RC6
+residency at 1.28 microseconds per tick. The outer and inner windows
+both use the GPU policy. Compare package power to matching CPU modes
+in the earlier boot, accounting for cross-boot workload and thermal
+differences. Package energy excludes some system loads. Only a
+separate discharge test can establish a battery-life improvement.
+
 ## Meaning and validity
 
 `package_uj` is energy consumed during the interval; `package_mw` is average

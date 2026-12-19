@@ -10,7 +10,10 @@ _Static_assert(DESK_PAGES==NATIVE_FRAME_PAGES && DESK_CONTROL==NATIVE_PLANE &&
 static const uint32_t desk_pages[]={
     0x70000,0x71000,0x72000,0x60000,0x41000,0x43000,0x6f000,0x7f000,
     0x100000,0x101000,0x44000,0x800000,0x801000,0x802000,
-    0x881000,0x882000,0x883000,0x884000,0x885000,0x886000
+    0x881000,0x882000,0x883000,0x884000,0x885000,0x886000,
+#ifdef SRVROS_AIR72_RC6
+    0x130000,0x138000
+#endif
 };
 enum { DESK_INVALIDATE=9, DESK_IRQ=10, DESK_BOOT=11, DESK_GTT=14,
        DESK_MAPS=sizeof(desk_pages)/sizeof(desk_pages[0]) };
@@ -24,7 +27,7 @@ static struct {
 } air_display;
 
 static uint64_t desk_va(unsigned index) { return DESK_BASE+4096ull*index; }
-static bool desk_writable(unsigned i) { return !i || i==DESK_INVALIDATE || i==DESK_IRQ || i>=DESK_GTT; }
+static bool desk_writable(unsigned i) { return !i || i==DESK_INVALIDATE || i==DESK_IRQ || (i>=DESK_GTT && i<DESK_GTT+6); }
 static bool desk_alias(unsigned i)
 {
     return vmm_kernel_mmio_page_matches(desk.root,desk_va(i),
@@ -83,6 +86,10 @@ static bool desk_guard(void)
     }
     return true;
 }
+
+#ifdef SRVROS_AIR72_RC6
+#include "intel_air72_rc6.inc"
+#endif
 
 static bool desk_readers(void)
 {

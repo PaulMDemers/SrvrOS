@@ -26,6 +26,19 @@ static struct {
 #endif
 static bool comparison_phase(unsigned i) { return i==1 || i==2; }
 
+#ifdef SRVROS_AIR72_PARK
+#ifdef SRVROS_AIR72_RC6
+extern bool intel_air72_rc6_edge(unsigned phase,bool end);
+extern void intel_air72_rc6_report(void);
+#endif
+static bool connected_edge(unsigned phase,bool end) {
+#ifdef SRVROS_AIR72_RC6
+    if(!intel_air72_rc6_edge(phase,end))return false;
+#endif
+    return air72_park_edge(phase,end);
+}
+#endif
+
 static void connected_reject(void) {
 #ifdef SRVROS_AIR72_IDLE
     air72_idle_cancel();
@@ -62,7 +75,7 @@ static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uin
         --comparison.settle;
         w->first=w->last=point;
 #ifdef SRVROS_AIR72_PARK
-        if(!comparison.settle && !air72_park_edge(comparison.phase,false))connected_reject();
+        if(!comparison.settle && !connected_edge(comparison.phase,false))connected_reject();
 #endif
     } else {
         const struct power_idle_snapshot *i=&power.idle;
@@ -89,7 +102,7 @@ static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uin
         if(++w->samples==CONNECTED_SAMPLES) {
             w->mhz=(point.aperf-w->first.aperf)*power.nominal_mhz/(point.mperf-w->first.mperf);
 #ifdef SRVROS_AIR72_PARK
-            if(!air72_park_edge(comparison.phase,true)) {
+            if(!connected_edge(comparison.phase,true)) {
                 connected_reject();
                 return;
             }
@@ -106,6 +119,9 @@ static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uin
 }
 
 static void connected_report(void) {
+#ifdef SRVROS_AIR72_RC6
+    intel_air72_rc6_report();
+#endif
     for(unsigned j=0;j<comparison.phase;j++) {
         const struct connected_window *w=&comparison.window[j];
         const struct connected_point *a=&w->first,*b=&w->last;

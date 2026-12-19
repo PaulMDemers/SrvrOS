@@ -404,14 +404,15 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "BCM4360"):
             boot.limine_config("a"*16, boot.AIR_BCM4360 + "v55-desktop-37d8c5d0")
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
-                     "air72-bcm4360/srvros.elf", "air72-park/srvros.elf", "air72-idle/srvros.elf", "air72-desktop/srvros.elf"):
+                     "air72-bcm4360/srvros.elf", "air72-park/srvros.elf", "air72-idle/srvros.elf",
+                     "air72-rc6/srvros.elf", "air72-desktop/srvros.elf"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*15):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*16):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -433,6 +434,12 @@ class InstallTests(unittest.TestCase):
             power = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="power")
             park = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="park")
             idle = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="idle")
+            rc6 = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="rc6")
+        self.assertEqual(boot.verify(rc6)["config_version"], boot.AIR_BCM4360_RC6+"v22-desktop-0ef50236")
+        self.assertEqual((rc6 / "srvros.elf").read_text(), "air72-rc6/srvros.elf")
+        self.assertIn("srvros.bcm4360=rc6", (rc6 / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_RC6+"v22-desktop-37d8c5d0")
         self.assertEqual(boot.verify(idle)["config_version"], boot.AIR_BCM4360_IDLE+"v22-desktop-0ef50236")
         self.assertEqual((idle / "srvros.elf").read_text(), "air72-idle/srvros.elf")
         self.assertIn("srvros.bcm4360=idle", (idle / "limine.conf").read_text())

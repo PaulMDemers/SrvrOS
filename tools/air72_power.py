@@ -56,7 +56,46 @@ def verify_park(log, rows, idle):
         row.update(peer_tsc=tsc, peer_c3=core, attempts=attempts, peer_c3_bp=core*10000//tsc)
 
 
-def compare(log, *, park=False, idle=False):
+def verify_rc6(log, rows):
+    changes = [s for s in log.splitlines() if s.startswith("intel-idle-change:")]
+    engines = [s for s in log.splitlines() if s.startswith("intel-idle-engine:")]
+    if len(changes) != 1 or not re.fullmatch(
+            r"intel-idle-change: v=1 captured=31 attempted=31 verified=31 persisted=0 returned=0 "
+            r"apply_end=[1-9]\d* restore_begin=0 restore_end=0 closed=0", changes[0]):
+        raise ValueError("Missing boot idle policy")
+    if len(engines) != 5:
+        raise ValueError("Missing engine configuration")
+    for n, line in enumerate(engines):
+        if not re.fullmatch(rf"intel-idle-engine: v=1 n={n} saved=0x0*40 applied=0x0*a "
+                            r"at_return=0(?:x0+)? restored=0(?:x0+)?", line):
+            raise ValueError("Unexpected engine configuration")
+    lines = [s for s in log.splitlines() if s.startswith("air72-rc6:")]
+    if len(lines) != 9 or lines[-1] != "air72-rc6: installed=1 verified=31 edges=8":
+        raise ValueError("Missing GPU measurement")
+    previous = 0
+    for edge, line in enumerate(lines[:-1]):
+        m = re.fullmatch(r"air72-rc6: edge=(\d) before=(\d{1,20}) after=(\d{1,20}) ticks=(\d{1,10}) ack=0", line)
+        if not m:
+            raise ValueError("Invalid RC6 sample")
+        i, before, after, ticks = map(int, m.groups())
+        if i != edge or before <= previous or not 0 <= after-before <= 1000 or ticks >= 0xffffffff:
+            raise ValueError("Invalid RC6 counter or timing")
+        previous = after
+        if edge % 2 == 0:
+            begin, counter = before, ticks
+            continue
+        row = rows[edge//2]
+        duration = after-begin
+        delta = (ticks-counter) & 0xffffffff
+        # Broadwell nominal 1.28 us per tick. Preserve wrap, reject resets
+        # and physically inconsistent spans even when the endpoints look valid.
+        if abs(duration-row["us"]) > 100000 or delta*1280 > duration*1010:
+            raise ValueError("Inconsistent GPU residency")
+        row.update(rc6_us=duration, rc6_ticks=delta, rc6_bp=delta*12800//duration)
+
+
+def compare(log, *, park=False, idle=False, rc6=False):
+    idle = idle or rc6
     if idle and park:
         raise ValueError("Select one comparison")
     policy = "boot_c3" if idle else "park_c3" if park else "adaptive"
@@ -85,6 +124,10 @@ def compare(log, *, park=False, idle=False):
         verify_park(log, rows, idle)
     if idle:
         verify_idle(log, rows)
+    if rc6:
+        verify_rc6(log, rows)
+    elif any(s.startswith("air72-rc6:") for s in log.splitlines()):
+        raise ValueError("GPU comparison requires RC6 verification")
     # Compare total joules over total measured time. Preserve each window
     # and traffic counts so a workload change or warmup trend stays visible.
     def summary(pair):
@@ -94,6 +137,8 @@ def compare(log, *, park=False, idle=False):
                     polls_per_s=round(total("polls") * 1e6 / total("us"), 2),
                     switches_per_s=round(total("switches") * 1e6 / total("us"), 2),
                     packets=total("packets"), beacons=total("beacons"))
+        if rc6:
+            result["rc6_bp"] = total("rc6_ticks")*12800//total("rc6_us")
         if idle:
             result.update(boot_c3plus_bp=total("core_c3plus_bp")//2,
                           pkg_c2_bp=total("pkg_c2_bp")//2, pkg_c3_bp=total("pkg_c3_bp")//2,
@@ -110,7 +155,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--park", action="store_true")
     mode.add_argument("--idle", action="store_true")
+    mode.add_argument("--rc6", action="store_true")
     args = parser.parse_args()
-    result = compare(args.log.read_text(errors="replace"), park=args.park, idle=args.idle)
+    result = compare(args.log.read_text(errors="replace"), park=args.park, idle=args.idle, rc6=args.rc6)
     for mode, counters in result.items():
         print(mode, counters)

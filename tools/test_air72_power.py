@@ -34,12 +34,40 @@ class ConnectedPower(unittest.TestCase):
         lines.append("air72-park: mode=native edges=8 config=1032 complete=1")
         return "\n".join(lines)
 
-    def test_boot_core(self):
+    def boot_log(self):
         log = self.parking_log().replace("park_c3=", "boot_c3=").replace("0,0,0", "1,1,1")
         log += "\nair72-guard: mode=native dry_us=3001 rounds=64 peak_us=10014 total_us=635000 early=2 fired=0 passed=1"
         for i, a in enumerate((0, 1, 1, 0)):
             log += (f"\nair72-idle: phase={i} hlt={2500*(1-a)} attempts={2501*a} pending={2496*a} "
                     f"total_us={24000000*a} peak_us={10045*a}")
+        return log
+
+    def test_graphics_policy(self):
+        log = self.boot_log()
+        log += ("\nintel-idle-change: v=1 captured=31 attempted=31 verified=31 persisted=0 returned=0 "
+                "apply_end=123456 restore_begin=0 restore_end=0 closed=0")
+        for i in range(5):
+            log += f"\nintel-idle-engine: v=1 n={i} saved=0x0040 applied=0x000a at_return=0x0 restored=0x0"
+        for i in range(8):
+            us = 10000000 + 28000000*(i//2) + 25000000*(i%2)
+            ticks = (0xffff0000 + i*19000000) & 0xffffffff
+            log += f"\nair72-rc6: edge={i} before={us} after={us+1} ticks={ticks} ack=0"
+        log += "\nair72-rc6: installed=1 verified=31 edges=8"
+        result = compare(log, rc6=True)
+        self.assertEqual(result["boot_c3"]["rc6_bp"], 9727)
+        self.assertEqual(result["windows"][0]["rc6_ticks"], 19000000)
+        with self.assertRaises(ValueError):
+            compare(log, idle=True)
+        for old, new in (("applied=0x000a", "applied=0x0040"), ("edges=8", "edges=7"),
+                         ("installed=1", "installed=0"), ("verified=31 persisted", "verified=3 persisted"),
+                         ("edge=3", "edge=2"), ("ack=0", "ack=1"), ("after=10000001", "after=10001001"),
+                         ("ticks=4294901760", "ticks=4294967295"), ("ticks=18934464", "ticks=38000000")):
+            self.assertIn(old, log)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                compare(log.replace(old, new, 1), rc6=True)
+
+    def test_boot_core(self):
+        log = self.boot_log()
         result = compare(log, idle=True)
         self.assertEqual(result["boot_c3"]["timer_pending"], 4992)
         self.assertEqual(result["baseline"]["boot_attempts"], 0)

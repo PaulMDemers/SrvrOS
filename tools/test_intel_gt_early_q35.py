@@ -97,7 +97,10 @@ def verify_saved(root, expected, desktop, battery=False):
             assert b"Opening one receive window" not in final
             assert b"Listening for beacons and servicing" not in final
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
-            idle = b"srvros.bcm4360=idle" in start
+            rc6 = b"srvros.bcm4360=rc6" in start
+            idle = rc6 or b"srvros.bcm4360=idle" in start
+            if rc6:
+                assert b"intel-idle-engine:" not in final and b"air72-rc6:" not in final
             if idle:
                 assert final.count(b"air72-guard: mode=vm ") == 1
                 assert b" rounds=64 " in final and b"early=0 fired=0 passed=1" in final
@@ -259,7 +262,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
@@ -291,7 +294,9 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                      f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
                      "-device", "usb-storage,drive=stick,bus=xhci.0"]
     if home:
-        idle = "srvros.bcm4360=idle" in recipe.split()
+        rc6 = "srvros.bcm4360=rc6" in recipe.split()
+        assert ("intel_air72_rc6_edge" in symbols) == rc6
+        idle = rc6 or "srvros.bcm4360=idle" in recipe.split()
         park = idle or "srvros.bcm4360=park" in recipe.split()
         assert ("air72_idle_edge" in symbols) == idle
         assert ("ap_probe_request" in symbols) == park

@@ -48,12 +48,14 @@ AIR_BCM4360_PROBE = AIR_HOME + "bcm4360-probe-once-"
 AIR_BCM4360_HOLD = AIR_HOME + "bcm4360-tx-hold-"
 AIR_BCM4360_RECEIVE = AIR_HOME + "bcm4360-receive-"
 AIR_BCM4360_PREPARE = AIR_HOME + "bcm4360-prepare-"
+AIR_BCM4360_RC6 = AIR_HOME + "bcm4360-rc6-"
 AIR_BCM4360_IDLE = AIR_HOME + "bcm4360-idle-"
 AIR_BCM4360_PARK = AIR_HOME + "bcm4360-park-"
 AIR_BCM4360_POWER = AIR_HOME + "bcm4360-power-"
 AIR_BCM4360_DESKTOP = AIR_HOME + "bcm4360-desktop-"
 AIR_BCM4360_CHECK = AIR_HOME + "bcm4360-check-"
 AIR_BCM4360_MODES = {
+    "rc6": (AIR_BCM4360_RC6, "Measure GPU RC6 alongside boot core idle in connected Home on the reference Air7,2"),
     "idle": (AIR_BCM4360_IDLE, "Compare boot core HLT and C3 in connected Home on the reference Air7,2"),
     "park": (AIR_BCM4360_PARK, "Compare secondary core C1 and C3 in connected Home on the reference Air7,2"),
     "power": (AIR_BCM4360_POWER, "Compare connected Home idle intervals using a saved network"),
@@ -895,7 +897,7 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         if version.startswith(prefix):
             if not re.fullmatch(r"v22-desktop-[0-9a-f]{8}", version[len(prefix):]):
                 raise ValueError("Invalid Air BCM4360 profile")
-            if mode in ("park", "idle") and version[len(prefix):] != "v22-desktop-0ef50236":
+            if mode in ("park", "idle", "rc6") and version[len(prefix):] != "v22-desktop-0ef50236":
                 raise ValueError("Secondary core comparison requires the reference Air7,2 workspace")
             config = limine_config(release, version.replace(prefix, AIR_HOME, 1))
             return config.replace("srvros.usb-network=ecm", "srvros.bcm4360=" + mode)
@@ -2977,7 +2979,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             air_bcm4360 = "desktop"
         if air_bcm4360:
             prefix = AIR_BCM4360_MODES[air_bcm4360][0]
-            kernel = {"park": "air72-park", "idle": "air72-idle"}.get(air_bcm4360, "air72-bcm4360")
+            kernel = {"park": "air72-park", "idle": "air72-idle", "rc6": "air72-rc6"}.get(air_bcm4360, "air72-bcm4360")
             sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
         else:
             prefix = (AIR_EDIMAX_SURPRISE if air_edimax_surprise else

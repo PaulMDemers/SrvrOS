@@ -334,7 +334,9 @@ bool ap_probe_run(const char *cmdline) {
     if(used || !timer_reference_ready()) { console_write("ap-owner: v=1 admitted=0 reason=lifetime-clock\n");return false; }
     used=true;
 #ifdef SRVROS_AIR72_PEER
-#ifdef SRVROS_AIR72_IDLE
+#ifdef SRVROS_AIR72_RC6
+    bool requested=token(cmdline,"srvros.bcm4360=rc6");
+#elif defined(SRVROS_AIR72_IDLE)
     bool requested=token(cmdline,"srvros.bcm4360=idle");
 #elif defined(SRVROS_AIR72_PARK)
     bool requested=token(cmdline,"srvros.bcm4360=park");
