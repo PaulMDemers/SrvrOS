@@ -5590,3 +5590,16 @@ That change alone did not unlock package C3. Retained codec response
 was stable but attribution and power state remain unknown. No D3 test.
 Live and archived evidence matched, exit verified, 348 prior files intact,
 USB clean, Ubuntu default and recovery verified, one-shot cleared.
+
+### Active scope — v12 post-retirement codec power
+
+Separate Air7,1 diagnostic, manifest, service allowlist and collector on
+the same pins. Preserve v11 and its idle checks. After successful
+processor, GPU and audio PCI handback, check the stopped controller
+and capture the exact retained revision reply twice. Only under
+exclusive cooperative post-EFI ownership may this new profile consume
+that completed immediate result, issue bounded CS4208 GETs and end
+with a fresh revision response. No codec SETs, ring or stream changes,
+wake or RIRB acknowledgement, PCI power transition, reset or playback.
+Refuse drift and contain uncertain completion. Measure live requested
+and actual power, keeping D3hot blocked pending wake and restart proof.
