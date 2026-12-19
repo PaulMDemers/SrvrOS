@@ -7187,3 +7187,28 @@ no-reset handback with DMA still inhibited until the readbacks match.
 Never accept that as a successful reset. Disputed state still halts.
 Require both logs to agree on timing, all four codec snapshots and
 the original event, mapping, power and ownership checks.
+
+### Powered HDMI profile return — H04T at 45498 us
+
+Release `17bc08b98c71aa95`, source `374ec16f7`. GRUB loaded the
+matching EFI helper. Ubuntu boot ID changed. The live collector and
+both archive replays found no new USB session. The operator photo
+archived as `return-evidence/H04T.jpg` shows the bar and firmware
+handback, followed by this timing line.
+
+`H04T Deadline 45498us +03835us P03309 A14692 T03271 B14583 W04624`
+
+H04T arrived 11854 us earlier than on 1a1ed96629c6d067 (20.7%).
+The 45000 us check still blocked the first reset write by 498 us.
+The two 28-read batches consumed 29275 us in total (64.3% of H04T).
+Setup, tag and wake phases took 3309, 3271 and 4624 us respectively.
+The remaining 5019 us includes 3835 us of prior H04 markers.
+
+The recovery check was never reached. Applying the estimate to
+the photo gives 37384 us of reserve and a projected finish no
+earlier than 82882 us. Even subtracting prior H04 painting alone
+would give 79047 us, beyond the 75000 us cutoff. These estimates
+are not measured recovery. Target the repeated codec read batches
+next, preserving both snapshots and the 25 ms handback reserve.
+All 318 prior files matched, USB inspection passed, used selection
+cleared, Ubuntu default and recovery verified. No boot armed.
