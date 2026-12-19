@@ -5624,7 +5624,7 @@ advancing. Reject unrecognized topology or power capability. Require
 revision left valid. Never overwrite a busy slot. A lost reply, timeout
 or uncertain release stops startup. No replay of saved controller state.
 
-Decode F05h per [Intel HDA 1.0a section 7.3.3.10](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=153).
+Decode F05h per [Intel HDA 1.0a, Power State](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=153).
 Compare requested and actual power separately, including clock-stop
 and settings-reset flags. Require two samples each from AFG 01 and
 widgets 02 through 18 hex. The samples describe query time after idle.

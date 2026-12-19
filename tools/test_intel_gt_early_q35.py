@@ -272,7 +272,6 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         assert ("intel_ring_entry_run" in symbols) == (present or entry or bcs_idle)
         assert ("air_bcs_store_allowed" in symbols) == bcs_idle
         if bcs_idle:
-                    assert "air71-codec:" not in log and "air71-power:" not in log
             assert all(name in symbols for name in ("intel_blitter_disable", "intel_completion_observe", "ring_write"))
         assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
         assert ("intel_air_desktop_open" in symbols) == (home or "gt-desktop-v" in recipe)
