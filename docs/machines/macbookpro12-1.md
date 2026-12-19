@@ -4473,3 +4473,37 @@ this separate path before attributing system-wide jitter to framebuffer
 uploads. These are entry gaps and service durations. Hardware delivery
 latency, a hard upper bound and tear-free presentation remain unverified.
 No production budget, USB schedule or device gate changed.
+
+### Automatic surface copy trial (18 December 2026)
+
+Release `318317db796dab22` from `ddeb9965a` retains the framebuffer
+trial and adds `SRVROS_PRO121_SURFACE250` only to diagnostic objects.
+The Help commit uses SYS_GUI_SURFACE_COPY to populate a private desktop
+cache. The desktop publishes that cache after the copy succeeds. Each
+chunk rechecks the surface and access rights, copies at most 64 KiB into
+a temporary allocation, then writes the validated user destination.
+The existing checkpoint comes after the complete chunk.
+
+Use the 250 us clock only for the original claimant in a fresh,
+depth-one owned scope with a PM reference. Each caller has its own
+token, cleared before the window closes. Other clients, nested scopes,
+foreign-owner fallback, creation and blitting retain existing behavior.
+The host tests exercise ownership loss, short and incomplete traces,
+padded destinations, failed second chunks and the foreign-owner path.
+A partial failure may leave a written prefix in the unpublished buffer.
+
+Use the two automatic VM commands from the initial deferral section.
+The verifier matches each yield to the linked syscall checkpoint, checks
+the 108 chunks, validates the result and rejects ambiguous readbacks.
+
+| VM | Surface yields | Minimum trigger (us) | Maximum checkpoint elapsed (us) | Longest interval between service boundaries (us) |
+| --- | ---: | ---: | ---: | ---: |
+| Exact release | 37 | 250 | 457 | 516 |
+| Separate six-level startup fixture | 33 | 253 | 439 | 510 |
+
+Both runs verified four cumulative receipts, the 267-checkpoint first
+frame, 16 repeat copies, 12 workspace requests and clean resets. These
+timings include VM effects. The threshold applies at a completed chunk.
+Compare native tick gaps, surface work and yield cost with the
+framebuffer-only release `5ef884921f07f82d` before drawing conclusions
+about interrupt jitter. No production or hardware policy changes.

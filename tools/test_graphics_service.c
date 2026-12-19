@@ -171,7 +171,33 @@ static void deferred_service(void) {
     puts("deferred-blit model: PASS 34 wake, revalidation, cancellation and cleanup cases");
 }
 
+/* Exercise 108 complete 64 KiB chunks and untouched padding. A lost
+ * surface or destination after a checkpoint must leave the suffix alone. */
+static void surface_readback(void) {
+    enum { width=2048, stride=width+1, height=864 };
+    uint32_t *pixels=malloc(stride*height*sizeof(*pixels));
+    assert(pixels);
+    struct srv_gui_surface_rect r={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(r),
+        .pixels=pixels,.surface_id=99,.width=width,.height=height,.stride=stride};
+    for(unsigned i=0;i<4;i++) {
+        reset();
+        memset(pixels,0,stride*height*sizeof(*pixels));
+        fail_surface=i==1;
+        deny_after_first=i==2;
+        foreign=i==3;
+        bool partial=fail_surface || deny_after_first;
+        assert(syscall_gui_surface_copy(&r)==(partial?-1:0));
+        assert(calls==(partial?2u:108u) && checkpoints==(foreign?0u:partial?1u:108u));
+        assert(!allocations && !depth && !window_active && address_space==0x2000);
+        for(unsigned y=0;y<height;y++)
+            for(unsigned x=0;x<stride;x++)
+                assert(pixels[y*stride+x]==(x<width && (!partial || y<8)?0xabcdef12u:0u));
+    }
+    reset();
+    free(pixels);
+}
 int main(void) {
+    surface_readback();
     deferred_service();
     full_frame_service();
     uint32_t *pixels=malloc(512*128*4);assert(pixels);
