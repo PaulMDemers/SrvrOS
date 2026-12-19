@@ -134,12 +134,24 @@ zero matched and the same workspace reopened. All five hashes and
 Ubuntu recovery verified. The reader resumed normally. Readdressing
 after a disconnect has only been exercised by the host model.
 
-The next awake test rehearses CPU0 interrupt routing and timer restart
-while the scheduler is parked and USB is halted. Scope is Air preflight,
-x86 interrupt support, read-only firmware field sampling, offline ACPI
-modeling and evidence checks. Reuse
-the powered controller test and keep the SD slot empty. Preserve the
-previous link test, ordinary Home and Pro8,1. No system sleep request.
+Release `4ac398324bd946e6` stopped with USB writes revoked before
+controller halt or timer rehearsal. The Air addressed the workspace
+drive (13fe:6700) on USB 2 root port 2. The test required SuperSpeed.
+The zero in the failure message came from an unset register offset.
+Only the startup log and photo survived. The negotiated USB 2 speed
+was not logged. Ubuntu saw the drive at 5000 Mb/s after the restart.
+
+The next powered controller test accepts a direct high-speed workspace
+on either external USB 2 port as well as the SuperSpeed ports. Scope
+is the storage-only xHCI path, Air evidence and tests. Retain drive,
+topology, write and sector checks. Repeat the pending CPU0 interrupt
+and timer rehearsal. No system sleep request or change to the Air Home
+or Pro8,1 sleep policies.
+
+Integrate main `81de83248` (#616) with Apps `eb854b4`, UI `4c05fc09c`
+and Ports `d1868d112`. Keep both the Air blank callback and the
+Pro11,2 desktop lease flag in the shared presentation backend.
+Recheck the display broker, desktop, USB, power and staging paths.
 
 ## Unified Home on Air7,2
 

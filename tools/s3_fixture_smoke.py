@@ -195,6 +195,7 @@ def main():
         assert b"s3-fixture: rtc_gnvs_group=1" in report
         assert b"s3-fixture: rtc_pnot_sequence=1" in report
         assert b"s3-fixture: aml_reopened=1" in report
+        assert report.count(b"xhci-media: port=1 speed=4 packet=1024/1024") == 1
         assert b"q35-s3-usb: mounted=1" in report
         assert report.count(b"xhci-state:") == 2 and b"xhci-reader:" not in report
         assert report.index(b"xhci-state: ports=1 stopped=3 saved=1") < report.index(

@@ -271,11 +271,28 @@ workspace drive. Input is unavailable while this automatic test runs.
 Photograph any stop message. The previous link test remains available.
 
 This mode checks the reference Air's Intel 9cb1 controller, 16 scratchpads
-and four addressed devices. It admits the workspace disk on either external
-SuperSpeed port, the SD reader, the internal USB hub and the combined
-keyboard and trackpad. Only the disk is configured. No interrupt transfers
-or hub child enumeration run. A different device or extra connection
-prevents the state test.
+and four addressed devices. It admits the direct workspace disk, the SD
+reader, the internal USB hub and the combined keyboard and trackpad.
+Only the disk is configured. No interrupt transfers or hub child
+enumeration run. A different device or extra connection prevents the
+state test.
+
+The powered controller test follows the speed negotiated at boot. The
+storage record is captured before mounting, so the startup log also
+identifies the link if a later failure prevents a final report.
+
+| Workspace link | xHCI root ports | Speed ID | Bulk OUT and IN packets |
+| --- | --- | --- | --- |
+| USB 2 high-speed | 1 or 2 | 3 | 512 bytes |
+| USB 3 SuperSpeed | 12 or 13 | 4 | 1024 bytes |
+
+Both paths require the same 13fe:6700 disk and 512-byte logical sectors.
+Use the controller's supported protocol map and check the live speed
+against the original device record. USB 2 must have completed its own
+reset during enumeration. A later reset, disconnect, speed change or
+appearance on the other root port blocks reopening. USB 2 uses the same
+timed Resume signaling as the internal USB 2 devices. The earlier
+`--air72-s3-xhci` link-only trial still requires SuperSpeed.
 
 Stop the disk's three endpoints and the default pipe of each other
 device. Verify all four links in U3 and command completion before halt.
@@ -322,11 +339,18 @@ coverage only. The previous failure remains recorded above.
 
 ## Parked interrupt and timer rehearsal
 
+Release `4ac398324bd946e6` failed before timer checks. The workspace
+drive appeared on port 2 and the SuperSpeed-only test stopped after
+unmount. That release printed a default zero for PORTSC before computing
+the register offset. It did not establish the drive's negotiated speed.
+Ubuntu saw the same drive at SuperSpeed on return.
+
 New images staged with `--air72-s3-state` also check interrupt recovery.
 Keep AC and the direct workspace USB attached, leave the SD slot empty
 and keep the lid open. Use `python3 tools/air72_power.py --s3-irq EXIT_LOG`
-to require the new evidence. The previous controller-only report
-remains verifiable with `--s3-state`.
+to require the new evidence. The `xhci-media` line must match the
+checked port, speed and bulk packet sizes before the first mount.
+The previous controller-only report remains verifiable with `--s3-state`.
 
 After two successful lid cycles and ACPI rollback, the Air samples
 OSYS, P80D, LIDS, PWRS and TCNT only if the reference GNVS fields

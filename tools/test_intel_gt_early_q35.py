@@ -110,7 +110,10 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
                     assert snapshot.count(b"xhci: workspace-port=") == 1
                     port = snapshot.index(b"xhci: workspace-port=")
                     assert snapshot[port:].splitlines()[0].endswith(b" ready=1")
-                    assert port < snapshot.index(b"usb-storage: usb0")
+                    assert snapshot.count(b"xhci-media:") == 1
+                    assert port < snapshot.index(b"usb-storage: usb0") < snapshot.index(
+                        b"xhci-media: port=1 speed=4 packet=1024/1024") < snapshot.index(
+                        b"workspace: ready at /work/srvros-work")
                 assert final.count(b"xhci-sleep:") == 2
                 assert final.index(b"air72-s3-usb: revoked=1") < final.index(
                     b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < final.index(expected.encode()) < final.index(

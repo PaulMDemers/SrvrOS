@@ -70,7 +70,21 @@ class ConnectedPower(unittest.TestCase):
                  "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1\n"
                  "s3-interrupts: timer_delivered=1 ticks=2\n"
                  "s3-irq: unparked=1 pass=1 sleep=0\n")
-        irq = state.replace(reader, timer + reader)
+        ss = ("xhci: workspace-port=13 discovered=0x281203 checked=0x1203 ready=1\n"
+              "xhci-media: port=13 speed=4 packet=1024/1024\n")
+        hs = ("xhci: workspace-port=2 discovered=0xe03 checked=0xe03 ready=1\n"
+              "xhci-media: port=2 speed=3 packet=512/512\n")
+        irq = ss + state.replace(reader, timer + reader)
+        self.assertEqual(verify_s3_inventory(irq, irq=True)["workspace_speed_id"], 4)
+        for port in (1, 2):
+            high = irq.replace(ss, hs.replace("port=2 ", f"port={port} "))
+            self.assertEqual(verify_s3_inventory(high, irq=True)["workspace_port"], port)
+        self.assertEqual(verify_s3_inventory(irq.replace("port=13 ", "port=12 "), irq=True)["workspace_port"], 12)
+        for link in ("", ss + ss, hs.replace("0xe03", "0x100000e03"), hs.replace("512/512", "512/1024"), hs.replace("port=2 ", "port=13 "),
+                     hs.replace("speed=3", "speed=4"), hs.replace("0xe03", "0x200e03"),
+                     ss.replace("checked=0x1203", "checked=0x21203"), ss.replace("ready=1", "ready=0")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(irq.replace(ss, link), irq=True)
         self.assertEqual(verify_s3_inventory(irq, irq=True)["timer_ticks"], 2)
         self.assertEqual(verify_s3_inventory(irq, irq=True)["firmware_fields"]["osys"], 0x2710)
         absent = irq.replace(fields, "air72-fields: gnvs=0\n")

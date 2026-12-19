@@ -146,6 +146,35 @@ def verify_s3_arm(log, rows):
     return dict(arm_cycles=2, workspace_generation=int(start[1]), reopened=True)
 
 
+def verify_workspace_link(log):
+    """Bind the early storage record to the matching checked Air root port."""
+    media = [line for line in log.splitlines() if line.startswith("xhci-media")]
+    if len(media) != 1:
+        raise ValueError("Missing or duplicate workspace link")
+    match = re.fullmatch(r"xhci-media: port=(1|2|12|13) speed=([34]) packet=(512|1024)/\3", media[0])
+    if not match:
+        raise ValueError("Malformed workspace link")
+    port, speed, packet = map(int, match.groups())
+    if (speed, packet) != ((3, 512) if port <= 2 else (4, 1024)):
+        raise ValueError("Workspace protocol and port disagree")
+    prefix = f"xhci: workspace-port={port} "
+    checked = [line for line in log.splitlines() if line.startswith(prefix)]
+    link = re.fullmatch(r"xhci: workspace-port=\d+ discovered=(0x[0-9a-f]+) checked=(0x[0-9a-f]+) ready=1",
+                        checked[0]) if len(checked) == 1 else None
+    mount = log.find("workspace: ready at /work/srvros-work")
+    if not link or not log.index(checked[0]) < log.index(media[0]) < mount:
+        raise ValueError("Missing early workspace port check")
+    discovered, live = (int(value, 16) for value in link.groups())
+    # Require an enabled, powered U0 link. Only SuperSpeed discovery
+    # can consume inherited warm/port reset completion flags.
+    reset_changes = (1 << 19 | 1 << 21) if speed == 4 else 0
+    port_mask = 0x80be3fff  # Warm reset, changes except PLC, speed and link bits.
+    if (max(discovered, live) > 0xffffffff or (live & port_mask) != (speed << 10 | 0x203) or
+            (discovered & ~reset_changes) != live):
+        raise ValueError("Inconsistent workspace port state")
+    return dict(workspace_port=port, workspace_speed_id=speed, bulk_packet_bytes=packet)
+
+
 def verify_irq_rehearsal(log, lines, before, after):
     if len(lines) != 8 or not log.index(before) < log.index(lines[0]) < log.index(lines[-1]) < log.index(after):
         raise ValueError("Missing or misplaced interrupt rehearsal")
@@ -261,6 +290,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                       reader_readdressed=reader[0].endswith("=1"))
         if irq or interrupts:
             result.update(irq_result)
+            result.update(verify_workspace_link(log))
     return result
 
 
