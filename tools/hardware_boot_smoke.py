@@ -846,6 +846,11 @@ def main():
                             for key in ("h","e","l","p","ret"):
                                 desktop_key(key)
                             wait_for(serial, lambda s: "deskhelp: page=" in s, process, 20)
+                            if "pro112-ordinary: v=1" in startup:
+                                wait_for(serial, lambda s: "pro112-draw: app=help " in s, process, 20)
+                                desktop_key("pgdn")
+                                wait_for(serial, lambda s: "deskhelp: scroll=" in s, process, 20)
+                                desktop_key("home")
                             for key in ("alt-tab","alt-tab","f10","end","ret"):
                                 desktop_key(key)
                         elif apps_trial:

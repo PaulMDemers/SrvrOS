@@ -141,6 +141,9 @@ static void b112_retired(bool restored) {
         b112_tags(broker112.staging,B112_STAGE_PAGES,PMM_FRAME_FREE);
 }
 static const struct display_present_backend b112_backend={
+#ifdef SRVROS_PRO112_INTERACTIVE
+    .pro112_desktop=true,
+#endif
 #ifdef SRVROS_PRO112_LIVE
     .set_checkpoint=live112_checkpoint,
 #endif
@@ -210,7 +213,7 @@ static void broker112_run(void) {
         struct process_lifetime_status tree={0};
         broker112.exited=token && process_lifetime_run(token,"/fat/bin/deskd",
 #ifdef SRVROS_PRO112_INTERACTIVE
-            "--pro112-desktop --scale=2",
+            "--apps --scale=2",
 #else
             "--pro112-apps --scale=2",
 #endif
@@ -363,7 +366,7 @@ static void live112_run(void) {
     console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
     if (!input || !qualified112) return;
 #ifdef SRVROS_PRO112_INTERACTIVE
-    console_write("RAM desktop. Try app launching, dragging and scrolling. Return to console to restore and reboot. Power off if halted.\n");
+    console_write("RAM desktop. Drag Text. Open Help with Command-Space, scroll and resize. Return to console to restore and reboot. Power off if halted.\n");
 #elif defined(SRVROS_PRO112_APPS)
     console_write("Drag Help and Text. Automatic exit in about 60 seconds.\n");
 #elif defined(SRVROS_PRO112_FORCED)

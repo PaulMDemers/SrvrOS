@@ -299,7 +299,6 @@ struct session {
     uint64_t battery_notice_serial;
     uint64_t launch_notice_serial,launch_notice_at,last_launch_pid;
     struct desktop_preferences_store preferences;
-    uint64_t daily_begin_us;
     uint64_t clock_tick,exit_wait,exit_started_us,launch_requests,launch_started,launch_refused,last_exec_us;
     int64_t wall_clock_us;
     unsigned sound_last_volume;
@@ -1191,11 +1190,6 @@ static void clock_update(struct session *s,int force) {
     if(s->damage.width<1000) p.clock_flags&=~DESK_CLOCK_DATE;
     long us=srv_realtime_us();s->wall_clock_us=us;char clock[64]="Clock unavailable";
     desk_clock_format(clock,sizeof(clock),us<0?-1:us/1000000,&p);
-    if(s->daily_begin_us) {
-        uint64_t elapsed=(uint64_t)srv_monotonic_us()-s->daily_begin_us;
-        strcpy(clock,elapsed>=600000000?"10 min done":"Trial 0/10 min");
-        if(elapsed<600000000) clock[6]+=(char)(elapsed/60000000);
-    }
     calendar_today_update(s,us<0?-1:us/1000000);
     if(strcmp(clock,s->scene.clock)) {
         strcpy(s->scene.clock,clock);
@@ -3089,7 +3083,16 @@ int main(int argc,char **argv) {
     struct gfx_info info={0};
     if (gfx_info(&info)!=0 || info.width<640 || info.height<480 || info.width>3840 || info.height>2160) return 1;
     if (!explicit_scale && info.scale_num==2 && info.scale_den==1 && info.width>=1280 && info.height>=960) scale=2;
-    if(ordinary_desktop && !profile_home && !account_home) {
+    /* A single-use, pinned broker is already supervising this RAM desktop.
+     * A profile picker would consume the only presentation lease. */
+    int interactive=(info.flags&GFX_FLAG_PRO112_DESKTOP)!=0;
+    if(interactive) {
+        if(!ordinary_desktop || argc!=2 || strcmp(argv[1],"--apps") || session_child ||
+           account_home || profile_home || choose_profile || !(info.flags&GFX_FLAG_FENCED_PRESENT) ||
+           info.width!=2880 || info.height!=1800 || scale!=2) return 1;
+        desk_log("pro112-ordinary: v=1 apps=1 scale=2 ram=1\n");
+    }
+    if(ordinary_desktop && !interactive && !profile_home && !account_home) {
         struct desktop_profile_request request={.root="/fat/home",.remember_path="/fat/home/.desktop-profile",.scale=scale,.force=choose_profile,.create_stop=profile_transfer_stop};
         struct desktop_profile_result choice;
         int result=desktop_profile_choose(&request,&choice);
@@ -3129,7 +3132,7 @@ int main(int argc,char **argv) {
     int air_long=argc==2 && (!strcmp(argv[1],"--air61-sustained") || !strcmp(argv[1],"--air61-sustained-ram"));
     unsigned air_limit=air_long?900:180;
     int pro_apps=argc==2 && !strcmp(argv[1],"--pro112-apps");
-    int interactive=argc==2 && !strcmp(argv[1],"--pro112-desktop");
+
     int retina_broker=pro_apps || interactive;
     int bounded_apps=air_home || pro_apps;
     int pro_live=argc==2 && (!strcmp(argv[1],"--pro112-live") || !strcmp(argv[1],"--pro112-live-ram"));
@@ -3344,7 +3347,6 @@ int main(int argc,char **argv) {
     else if(audio_io || capacity_capture) { /* Launch serially after each rendered admission below. */ }
     else if(navigation_trial) spawn_app(&s,DESK_APP_HELP,"window-navigation-trial");
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
-    else if(interactive) spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/daily112.txt");
     else if(pro_apps) spawn_app(&s,DESK_APP_HELP,"text");
     else if(air_sweep) {
         s.scene.automatic_test=1;
@@ -3370,7 +3372,6 @@ int main(int argc,char **argv) {
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
-    if(interactive) strcpy(s.scene.notice,"Use the desktop for 10 minutes. Command-Space opens apps. Return to console exits.");
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
@@ -3511,7 +3512,6 @@ int main(int argc,char **argv) {
     bool resume_frame=false;
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
     uint64_t home_begin=(bounded_apps || interactive)?(uint64_t)srv_monotonic_us():0;
-    if(interactive) s.daily_begin_us=home_begin;
     unsigned home_moves=0,home_drops=0;
     bool home_ready=false,pair_ready=false;
     uint64_t heartbeat=home_begin,pair_since=0;
