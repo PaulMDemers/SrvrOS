@@ -71,11 +71,20 @@ static bool sibling_finish(unsigned seq,uint64_t start) {
     return false;
 }
 #endif
+#ifdef PRO121_RTC
+#include "pro121_rtc.inc"
+#define LAST_WAKE 34
+#define WAKE_MASK RTC_IRR
+#else
 #define LAST_WAKE 65
+#endif
 #else
 #define LAST_WAKE 35
 #endif
 
+#ifndef WAKE_MASK
+#define WAKE_MASK JT_MASK
+#endif
 static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) {
     bool dry=cmd==33;
 #ifdef PRO121_CPU_CYCLES
@@ -100,10 +109,14 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
         if(!sibling_arm(seq,start))return false;
 #endif
         uint64_t begin=timer_monotonic_us();
+#ifdef PRO121_RTC
+        if(!rtc_start_wait(begin) || timer_monotonic_us()-start>1500)return false;
+#else
         if(!jt_arm() || timer_monotonic_us()-start>1500)return false;
+#endif
 #ifdef PRO121_CPU_FIXTURE
         for(unsigned i=0;i<1000000;i++) {
-            if(get(&s->done)!=prior || (JR(0x270)&JT_MASK) ||
+            if(get(&s->done)!=prior || (JR(0x270)&WAKE_MASK) ||
                timer_monotonic_us()-start>18000)break;
             __asm__ volatile("pause");
         }
@@ -117,7 +130,7 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
         if(get(&s->done)!=prior || (JR(0x270)&0xffff0000u))return false;
         __asm__ volatile("mwait"::"a"(0x10),"c"(1):"memory");
 #endif
-        pending=(JR(0x270)&0xffff0000u)==JT_MASK;
+        pending=(JR(0x270)&0xffff0000u)==WAKE_MASK;
         fired=get(&s->done)==cmd;
 #if defined(PRO121_CPU_CYCLES) && !defined(PRO121_CPU_FIXTURE)
         row->c3=read64(0x3fc)-core;
@@ -134,7 +147,11 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
             for(unsigned i=0;i<1000000 && !(JR(0x270)&JT_MASK);i++)
                 if(timer_monotonic_us()-begin>12000)break;
         }
+#ifdef PRO121_RTC
+        if(!pending || !rtc_consume(begin+elapsed))return false;
+#else
         if(!(JR(0x270)&JT_MASK) || !jt_drain())return false;
+#endif
 #ifdef PRO121_CPU_PAIR
         if(!waiting || !sibling_finish(seq,start))return false;
 #endif
@@ -154,9 +171,14 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
     console_printf("pro121-cpu-wake-row: cmd=%u elapsed=%u pending=%u fired=%u finish=%u irq=%u\n",
                    (uint64_t)cmd,elapsed,pending,fired,guard,joint_irqs);
 #endif
+#ifdef PRO121_RTC
+    return jt_quiet() && rtc_stopped() && air_mwait_caps() && guard>=14500 && guard<=18000 &&
+           (dry || (pending && !fired && elapsed>=4000 && elapsed<=12000));
+#else
     if(!jt_quiet() || joint_irqs!=cmd-32 || !air_mwait_caps())return false;
     if(store)return fired && !pending && elapsed>=2000 && elapsed<=4000 && guard>=9000 && guard<=12000;
     return guard>=14500 && guard<=18000 && (dry || (pending && !fired && elapsed>=9000 && elapsed<=11000));
+#endif
 }
 
 static bool wake_run(void) {
@@ -188,19 +210,36 @@ static bool wake_run(void) {
     if(us<5000 || us>7000 || cycles<us*100 || cycles>us*5000 ||
        (!admission.vm && (cycles<us*2600 || cycles>us*2800)))return false;
     bool ok=jt_prove() && joint_irqs==1;
-    for(unsigned cmd=33;ok && cmd<=LAST_WAKE;cmd++)ok=wake_round(s,cmd,cycles,us);
+    for(unsigned cmd=33;ok && cmd<=LAST_WAKE;cmd++) {
+#ifdef PRO121_RTC
+        if(cmd==34 && !rtc_prepare()) { ok=false; break; }
+#endif
+        ok=wake_round(s,cmd,cycles,us);
+    }
 #ifdef PRO121_CPU_PAIR
     /* Covers pre-entry refusal after MONITOR and incomplete handshakes. */
     put(&slots[1].command,AP_PROBE_STOP);
 #endif
+#ifdef PRO121_RTC
+    if(ok)ok=rtc_edge(&backstop.post) && allidle_rtc_irqs==4 && rtc_stopped();
+    backstop.clean=rtc_release();
+#endif
     timer_clean=jt_restore();
+#ifdef PRO121_RTC
+    timer_clean=timer_clean && backstop.clean;
+    rtc_report();
+#endif
 #ifdef PRO121_CPU_CYCLES
     for(unsigned i=0;i<recorded;i++) {
         const struct wake_sample *r=&samples[i];
         console_printf("pro121-cpu-wake-row: cmd=%u elapsed=%u pending=%u fired=%u finish=%u irq=%u tsc=%u c3=%u\n",
             (uint64_t)i+33,r->elapsed,r->pending,r->fired,r->finish,r->irq,r->tsc,r->c3);
     }
+#ifdef PRO121_RTC
+    ok=ok && recorded==2 && joint_irqs==1;
+#else
     ok=ok && recorded==33 && joint_irqs==33;
+#endif
 #ifdef PRO121_CPU_PAIR
     for(unsigned seq=1;seq<recorded;seq++)
         console_printf("pro121-cpu-wake-peer: seq=%u tsc=%u c3=%u\n",

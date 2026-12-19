@@ -14,8 +14,11 @@ for name in observer vector child launcher default; do
 done
 payload="$out/srvros.elf"
 cpu=()
-unset PRO121_CPU_PAIR_TEST PRO121_CPU_CYCLES_TEST PRO121_CPU_WAKE_TEST PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
+unset PRO121_RTC_TEST PRO121_CPU_PAIR_TEST PRO121_CPU_CYCLES_TEST PRO121_CPU_WAKE_TEST PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
 case ${1:-} in
+    --cpu-rtc) kernel=yes; payload=build/pro121-cpu-rtc/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 PRO121_RTC_TEST=1 ;;
     --cpu-pair) kernel=yes; payload=build/pro121-cpu-pair/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 PRO121_CPU_PAIR_TEST=1 ;;
@@ -99,6 +102,7 @@ CONF
     fi
     if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
         profile=once
+        if [[ $1 == --cpu-rtc ]]; then profile=rtc; fi
         if [[ $1 == --cpu-pair ]]; then profile=pair32; fi
         if [[ $1 == --cpu-cycles ]]; then profile=cycles32; fi
         sed -i "s/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-cpu-wake=$profile /" "$tmp/limine.conf"
@@ -143,7 +147,7 @@ run_guest 33
 if [[ $kernel == yes ]]; then
     if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
         cp "$tmp/serial" "build/pro121-${1#--}/${tmp##*/}.serial"
-        grep -aE '^pro121-(cpu-wake:|cpu-wake-row:|cpu-wake-pair:|cpu:|ap:)' "$tmp/serial" || true
+        grep -aE '^pro121-(cpu-wake:|cpu-wake-row:|cpu-wake-pair:|rtc:|cpu:|ap:)' "$tmp/serial" || true
     fi
     if [[ ${1:-} == --peer ]]; then
         cp "$tmp/serial" "build/pro121-peer/${tmp##*/}.serial"

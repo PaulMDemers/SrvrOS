@@ -5645,3 +5645,34 @@ Scope is a diagnostic build, shared early RTC helpers, mapping the
 I/O APIC without initializing other routes, and EFI evidence replay.
 Preserve production scheduling, USB timing, GPU and VT-d blocks, SSD
 operation, Wi-Fi fence and matched companion pins. No all-core wait.
+
+Use `make test-ioapic test-pro121-cpu-wake`, then
+`make build/pro121-cpu-rtc/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-rtc`. Replace the paired option with
+`srvros.pro121-cpu-wake=rtc`. Ubuntu reported a CMOS RTC, edge IRQ8,
+no HPET emulation and no enabled alarm, periodic or update interrupts.
+Recheck ownership in the diagnostic. Only accept a masked reset GSI8
+with no override, PIC IRQ8 masked, valid RTC and no SET or interrupt
+enable bits. Only the diagnostic maps the I/O APIC before ordinary
+initialization. The early probe routes IRQ8 alone to vector 241.
+Use the Air update-ended helpers without changing the clock, alarm or
+divider. Reading status C acknowledges pending RTC flags.
+
+After proving the local timer while polling, leave its countdown stopped
+and masked. Prove APIC 2's timed store awake, observe two RTC edges,
+then arm APIC 2 and the core 0 sibling about 992 ms after edge two.
+The third edge must arrive 4–12 ms into the wait before the backup,
+with vector 241 pending alone in its class and RTC status C confirming
+IRQ and update. Require a fourth edge, restore RTC B, the masked route
+and LAPIC state and verify terminal AP states before USB. A restoration
+failure blocks the normal save path. Replay with
+`pro121_cpu_wake.replay_rtc`. Inspect the two C3 readings separately.
+The 1 Hz update is a backup for an aligned interval only. It does not
+promise an 8 ms response at arbitrary times.
+
+Nine host tests and I/O APIC controls passed. Air all-idle probe and
+Pro single and paired images rebuilt. Q35 first declined the 18,866 µs
+dry store before RTC use. The unchanged retry passed the masked loss
+control, four edges and polling wake at 7,804 µs before the 16,232 µs
+store, restoration, USB replay, default boot and missing record and USB
+controls (session 00066300e1049817-00). Physical acceptance pending.

@@ -85,7 +85,7 @@ def _replay(session, logs, release, synthetic, profile, validate):
     status = verify(session, logs, release, synthetic=synthetic, park=True, wake=profile)
 
     def rows(name):
-        return [s for s in logs[name].decode().splitlines() if s.startswith('pro121-cpu-wake')]
+        return [s for s in logs[name].decode().splitlines() if s.startswith(('pro121-cpu-wake', 'pro121-rtc'))]
 
     first = rows('boot.log')
     if first != rows('exit.log') or (status != 'consistent' and first):
@@ -123,3 +123,42 @@ def check_pair(rows, synthetic):
 
 def replay_pair(session, logs, release, *, synthetic=False):
     return _replay(session, logs, release, synthetic, 'pair32', check_pair)
+
+
+def check_rtc(rows, synthetic):
+    if len(rows) != 6 or rows[-2] != (
+            'pro121-cpu-wake-pair: id=1 armed=1 done=1 waits=1 early=0'):
+        raise ValueError('missing paired RTC evidence')
+    def fields(i, pattern):
+        match = re.fullmatch(pattern.replace('#', '([0-9]+)'), rows[i])
+        if not match:
+            raise ValueError(f'bad RTC evidence row {i}')
+        return tuple(map(int, match.groups()))
+
+    mode, first, age, gap, post = fields(0,
+        f'pro121-rtc: low=65536 high=0 b=# owned=1 loss_test={int(synthetic)} '
+        'edges=4 first=# age=# gap=# post=# lvt=65776 clean=1')
+    dry, = fields(1, 'pro121-cpu-wake-row: cmd=33 elapsed=0 pending=0 fired=0 '
+                     'finish=# irq=1 tsc=0 c3=0')
+    elapsed, guard, ticks, core = fields(2,
+        'pro121-cpu-wake-row: cmd=34 elapsed=# pending=1 fired=0 finish=# irq=1 tsc=# c3=#')
+    peer_ticks, peer_core = fields(3, 'pro121-cpu-wake-peer: seq=1 tsc=# c3=#')
+    if (mode > 15 or not all(990000 <= delta <= 1010000 for delta in (first, post))
+            or not 992000 <= age <= 994000 or not 996000 <= gap <= 1004000
+            or age + elapsed != gap or not 4000 <= elapsed <= 12000
+            or not all(14500 <= delta <= 18000 for delta in (dry, guard))):
+        raise ValueError('RTC timing or ownership mismatch')
+    if synthetic:
+        if any((ticks, core, peer_ticks, peer_core)):
+            raise ValueError('unexpected VM counters')
+    elif not (elapsed*2500 <= ticks <= elapsed*2900 and core <= ticks <= peer_ticks <= 54000000
+              and peer_core <= peer_ticks):
+        raise ValueError('invalid RTC residency counters')
+    return dict(**summary(rows[-1], synthetic), edges=4, gaps_us=[first, gap, post],
+                wake_us=elapsed, backup_us=guard, dry_us=dry,
+                c3_percent=None if synthetic else round(100*core/ticks, 5),
+                sibling_c3_percent=None if synthetic else round(100*peer_core/peer_ticks, 5))
+
+
+def replay_rtc(session, logs, release, *, synthetic=False):
+    return _replay(session, logs, release, synthetic, 'rtc', check_rtc)

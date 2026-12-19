@@ -5181,7 +5181,7 @@ AIR71_ALLIDLE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o,$
 build/air71-allidle/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -c $< -o $@
-build/air71-allidle/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/air71-allidle/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -mno-sse -mno-sse2 -c $< -o $@
 build/air71-allidle/srvros.elf: $(AIR71_ALLIDLE_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
@@ -10236,25 +10236,25 @@ $(JOINT_DIR)/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.
 build/intel-gt-wake-check-vcs1-pch/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -c $< -o $@
-build/intel-gt-wake-check-vcs1-pch/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-pch/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-c7s/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -c $< -o $@
-build/intel-gt-wake-check-vcs1-c7s/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-c7s/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-depth/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -c $< -o $@
-build/intel-gt-wake-check-vcs1-depth/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-depth/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -mno-sse -mno-sse2 -c $< -o $@
-build/intel-gt-wake-check-vcs1-rtc/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-rtc/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -mno-sse -mno-sse2 -c $< -o $@
-build/intel-gt-wake-check-rc6-idle/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc kernel/diagnostics/air71_gpu_ready.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-rc6-idle/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc kernel/diagnostics/air71_gpu_ready.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_RC6_IDLE -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-pch/srvros.elf: build/intel-gt-wake-check-vcs1-pch/hda-owner.o build/intel-gt-wake-check-vcs1-pch/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/intel-gt-wake-check-vcs1-pch/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-pch/,$(INTEL_GT_SCANOUT_DEPS)))
@@ -11309,3 +11309,24 @@ $(P121_PAIR)/vm.elf: $(P121_PAIR_BASE) $(P121_CPU)/vm.o $(P121_PAIR)/fixture.o k
 .PHONY: vm-pro121-cpu-pair
 vm-pro121-cpu-pair: $(P121_PAIR)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-pair
+
+P121_RTC := build/pro121-cpu-rtc
+P121_RTC_BASE := $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o build/intel-gt-wake-check-vcs1-c3/idt.o,$(P121_PAIR_BASE)) build/air71-allidle/idt.o $(P121_RTC)/ioapic.o
+$(P121_RTC)/ioapic.o: kernel/src/arch/x86_64/ioapic.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_RTC -c $< -o $@
+$(P121_RTC)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_RTC)/fixture.o $(P121_RTC)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/pro121_rtc.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR -DPRO121_RTC $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_RTC)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR -DPRO121_RTC -Wframe-larger-than=2048 -c $< -o $@
+$(P121_RTC)/native.elf: $(P121_RTC_BASE) $(P121_RTC)/native.o $(P121_RTC)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_RTC)/vm.elf: $(P121_RTC_BASE) $(P121_CPU)/vm.o $(P121_RTC)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_RTC)/ioapic.d $(P121_RTC)/native.d $(P121_RTC)/cpu.d $(P121_RTC)/fixture.d
+.PHONY: vm-pro121-cpu-rtc
+vm-pro121-cpu-rtc: $(P121_RTC)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-rtc

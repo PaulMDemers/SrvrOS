@@ -73,3 +73,28 @@ class Cycles(unittest.TestCase):
         for bad in [rows[:33]+rows[34:], rows[:33]+rows[-1:], rows+rows[-2:]]:
             with self.assertRaises(ValueError):
                 check_pair(bad, False)
+
+
+class RTC(unittest.TestCase):
+    def test_independent_source(self):
+        from pro121_cpu_wake import check_rtc
+        rows = [
+            'pro121-rtc: low=65536 high=0 b=2 owned=1 loss_test=0 edges=4 first=1000000 '
+            'age=992020 gap=1000020 post=999980 lvt=65776 clean=1',
+            'pro121-cpu-wake-row: cmd=33 elapsed=0 pending=0 fired=0 finish=16000 irq=1 tsc=0 c3=0',
+            'pro121-cpu-wake-row: cmd=34 elapsed=8000 pending=1 fired=0 finish=16001 irq=1 tsc=21600000 c3=21000000',
+            'pro121-cpu-wake-peer: seq=1 tsc=21700000 c3=21000000',
+            'pro121-cpu-wake-pair: id=1 armed=1 done=1 waits=1 early=0',
+            'pro121-cpu-wake: synthetic=0 period=62500 restored=1 pass=1']
+        self.assertEqual(check_rtc(rows, False)['wake_us'], 8000)
+        for old, new in [('low=65536','low=0'), ('b=2','b=18'), ('edges=4','edges=3'),
+                         ('first=1000000','first=0'), ('gap=1000020','gap=1000021'),
+                         ('age=992020','age=0'), ('post=999980','post=1020000'),
+                         ('lvt=65776','lvt=240'), ('clean=1','clean=0'), ('irq=1','irq=2'),
+                         ('pending=1','pending=0'), ('fired=0','fired=1'),
+                         ('16001','19000'), ('21700000','0'), ('early=0','early=1'),
+                         ('restored=1','restored=0'), ('synthetic=0','synthetic=1')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check_rtc([r.replace(old,new) for r in rows], False)
+        with self.assertRaises(ValueError):
+            check_rtc(rows[1:], False)

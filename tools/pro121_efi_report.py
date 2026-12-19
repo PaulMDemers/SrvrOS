@@ -39,7 +39,7 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
         if not park or peer or residency:
             raise ValueError('invalid wake profile')
         profile = 'once' if wake is True else wake
-        if profile not in ('once', 'cycles32', 'pair32'):
+        if profile not in ('once', 'cycles32', 'pair32', 'rtc'):
             raise ValueError('unknown wake recipe')
         option += f'srvros.pro121-cpu-wake={profile} '
     if peer:
