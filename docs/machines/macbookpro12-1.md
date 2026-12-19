@@ -5562,4 +5562,23 @@ stopped during firmware restart after saving the serial evidence.
 With guest CPUs 0–3 pinned to Ubuntu logical CPUs 2,0,3,1 respectively
 for this VM run, the same image passed all 32 waits, restored the timer,
 parked all APs and passed USB replay, default boot, missing EFI record
-and absent USB controls. No timing thresholds changed. Native pending.
+and absent USB controls. No timing thresholds changed.
+
+Native release `a720aa54a3290923` (source `a5d2f200e`, session
+`000663009f30bf75-00`) passed 32 consecutive guarded timer wakes.
+Dry store took 16,000 µs. Each wake had vector 240 pending before the
+backup fired. Timer observations ranged from 10,001 to 10,002 µs and
+backup completion from 16,001 to 16,002 µs. All 33 IRQs including the
+initial proof drained. The timer restored, all APs parked without faults
+and the standard 100 Hz timer calibrated.
+
+Core 0 C3 increased by zero on all 32 rows across 863,979,464 TSC ticks.
+No C3 residency or power savings were demonstrated. APIC 1, the sibling
+of CPU0, was parked with HLT. A useful comparison would repeat these
+guarded waits with APIC 1 requesting C3 through its monitored mailbox
+while retaining APIC 2 as the independent backup.
+
+All three USB snapshots replayed. No EFI grants, translation off,
+Wi-Fi fenced and both SSD engines running in both samples. Ubuntu
+boot ID changed, GRUB next_entry cleared and recovery hashes matched.
+Automatic return awaits operator confirmation.
