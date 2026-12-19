@@ -6287,3 +6287,13 @@ archived to keep the active baseline within the 128-session guard.
 All 37 archived files match their local copies after return.
 All 329 prior workspace files unchanged, USB clean, Ubuntu default
 and recovery verified, one-time request cleared.
+
+### Air7,1 isolated controller D3hot qualification scope
+
+Base 1702be66f with main inspected at 95159fd9b. Separate v17
+diagnostic only, no Home change. Test a single 00:1b.0 PMCSR
+round trip with CRST asserted, DMA and decode inhibited, after the
+existing 32 coordinated waits and AP retirement. Record matched
+BSP-awake package counter windows around the transition. These
+windows cannot establish idle savings. Require verified D0, BAR,
+command, wake, link and codec recovery before declaring success.
