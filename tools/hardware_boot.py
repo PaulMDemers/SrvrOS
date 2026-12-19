@@ -4260,7 +4260,7 @@ def main():
                            help="Check Air7,2 ACPI mode, EC lid reads and lid GPE rollback while awake")
     bcm_group.add_argument(bcm4360_option("s3-state"), dest="air_bcm4360",
                            action="store_const", const="s3-state",
-                           help="Rehearse powered xHCI state save and restore on Air7,2 with the lid open")
+                           help="Rehearse powered xHCI and CPU timer recovery on Air7,2 with the lid open")
     bcm_group.add_argument(bcm4360_option("s3-xhci"), dest="air_bcm4360",
                            action="store_const", const="s3-xhci",
                            help="Halt and restart the Air7,2 USB controller around awake lid arming")

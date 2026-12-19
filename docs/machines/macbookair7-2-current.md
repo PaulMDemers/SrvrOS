@@ -127,10 +127,19 @@ awake lid checks. The workspace link returned to U0, but the internal
 SD reader on port 14 reported `0x202e0` (connection change, Polling).
 No sector comparison or reopen occurred. Only the startup log survived.
 
-The next awake controller test covers readdressing that unconfigured
-reader after a connection change. Scope is storage-only xHCI, its tests
-and Air evidence verification. Keep the SD slot empty. Leave workspace
-identity checks, Home, Pro8,1 and the previous link test unchanged.
+Release `d0c7d88b1bdb091a` from `9864df45a` passed the powered
+controller test. All six endpoints stopped, CSS and CRS completed and
+all four links resumed. Both lid checks passed without retry. Sector
+zero matched and the same workspace reopened. All five hashes and
+Ubuntu recovery verified. The reader resumed normally. Readdressing
+after a disconnect has only been exercised by the host model.
+
+The next awake test rehearses CPU0 interrupt routing and timer restart
+while the scheduler is parked and USB is halted. Scope is Air preflight,
+x86 interrupt support, read-only firmware field sampling, offline ACPI
+modeling and evidence checks. Reuse
+the powered controller test and keep the SD slot empty. Preserve the
+previous link test, ordinary Home and Pro8,1. No system sleep request.
 
 ## Unified Home on Air7,2
 

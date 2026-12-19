@@ -13,6 +13,7 @@ struct s3_interrupt_state {
 bool s3_interrupts_capture(struct s3_interrupt_state *state, const char *phase);
 bool s3_interrupts_restore(const struct s3_interrupt_state *state);
 bool s3_interrupts_check_timer(void);
+void s3_interrupts_rehearse(void);
 void s3_interrupts_log_vector1(void);
 
 #endif

@@ -412,6 +412,26 @@ static const struct acpi_table_info *air72_single_table(uint32_t signature) {
 
 static bool s3_rehearse(uint64_t facs, uint64_t candidate);
 
+/* Sample only the fields used by the modeled Air methods. Both ranges
+ * lie within a single page each. Never follow an arbitrary AML pointer. */
+static void air72_sleep_fields(const struct limine_memmap_response *map,const struct pci_device *gpu) {
+    const uint64_t gnvs = 0x8ad28a90, igdm = 0x8ad03190;
+    if (!contains_nvs(map, gnvs) || !contains_nvs(map, gnvs+0x130) ||
+        !hhdm_matches(gnvs) || !hhdm_matches(gnvs+0x133)) {
+        console_write("air72-fields: gnvs=0\n");
+        return;
+    }
+    const uint8_t *fields = pmm_phys_to_virt(gnvs);
+    uint64_t aslb = load_le(fields+0x130, 4);
+    bool matched = aslb == igdm && pci_read_config32(gpu, 0xbc) == igdm &&
+        contains_nvs(map, igdm) && contains_nvs(map, igdm+0x1ac) &&
+        hhdm_matches(igdm) && hhdm_matches(igdm+0x1af);
+    uint64_t clid = matched ? load_le(pmm_phys_to_virt(igdm+0x1ac), 4) : 0;
+    console_printf("air72-fields: gnvs=1 osys=%x p80d=%x lids=%u pwrs=%u tcnt=%u igdm=%u clid=%x\n",
+        load_le(fields, 2), load_le(fields+11, 4), (uint64_t)fields[15], (uint64_t)fields[16],
+        (uint64_t)fields[0x29], (uint64_t)matched, clid);
+}
+
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
     if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
         console_write("air72-s3: refused=board sleep=0\n");
@@ -470,13 +490,17 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
-    if (check == AIR72_EVENTS || check == AIR72_ARM) {
+    if (check == AIR72_EVENTS || check == AIR72_ARM || check == AIR72_IRQ) {
         if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
             !s3_root_admitted(root, false) || !timer_reference_ready()) {
             console_write("air72-events: refused=initial sleep=0\n");
             return;
         }
-        air72_event_check(data, check == AIR72_ARM);
+        bool passed = air72_event_check(data, check != AIR72_EVENTS);
+        if (check == AIR72_IRQ && passed && s3_root_admitted(root, false)) {
+            air72_sleep_fields(map, gpu);
+            s3_interrupts_rehearse();
+        }
     }
 }
 

@@ -2774,7 +2774,8 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 
 #ifdef SRVROS_AIR_BCM4360
 static void air72_arm_with_usb_halted(void) {
-    s3_air72_preflight(memmap_request.response,AIR72_ARM);
+    s3_air72_preflight(memmap_request.response,
+        initramfs_find("/Air72-S3.state") ? AIR72_IRQ : AIR72_ARM);
 }
 #endif
 
@@ -3729,7 +3730,7 @@ void kmain(void) {
                 (uint64_t)checkpoint, (uint64_t)rejected);
             uint64_t ticket = rejected ? workspace_sleep_park() : 0;
             bool revoked = workspace_sleep_parked(ticket);
-            bool restarted = revoked && xhci_sleep_rehearse(block_parent(workspace_parked_device()),NULL,XHCI_SLEEP_Q35);
+            bool restarted = revoked && xhci_sleep_rehearse(block_parent(workspace_parked_device()),s3_interrupts_rehearse,XHCI_SLEEP_Q35);
             if(!restarted)halt_forever();
             bool reopened = workspace_sleep_reopen(ticket);
             console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
@@ -4534,7 +4535,7 @@ void kmain(void) {
                 workspace_log_quiesce(5000);
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
             if(logging && (!!survey + !!trial + !!events + !!arm + !!usb_link + !!usb_state)==1 && marker->size==1 && marker->data[0]=='1') {
-                console_write(usb_state ? "Testing USB controller state. Keep lid open. No sleep request.\n" :
+                console_write(usb_state ? "Testing USB controller state and timer restart. Keep lid open. No sleep request.\n" :
                     usb_sleep ? "Testing USB halt and restart. Keep the lid open. No sleep request.\n" :
                     arm ? "Testing lid wake settings twice. Keep the lid open. No sleep request.\n" :
                     events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :

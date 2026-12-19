@@ -209,7 +209,7 @@ static void capture(const char *dir) {
 }
 int main(int argc, char **argv) {
     reset(NORMAL);
-    air72_event_check(m.facs, false);
+    assert(!air72_event_check(m.facs, false));
     assert(!m.requests);
     assert(roundtrip(m.facs, false));
     assert(m.requests==1 && m.exits==1 && m.repairs==1 && m.commands==4 && m.reads==4);

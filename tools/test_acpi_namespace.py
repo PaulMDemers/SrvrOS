@@ -69,6 +69,19 @@ class NamespaceTests(unittest.TestCase):
         args += [str(aml or self.aml),'--',*paths]
         return subprocess.run(args,capture_output=True,text=True,timeout=20)
 
+    def test_sleep_arguments_require_initialized_model(self):
+        aml=self.variant('Method (READ, 0)', 'Method (_TTS, 1) { VAL0 = Arg0 } Method (READ, 0)')
+        ec=self.folder/'sleep-ec.bin'
+        ec.write_bytes(bytes(256))
+        opts=dict(aml=aml,contract=self.contract(),initialize=True,ec_model=ec)
+        run=self.probe(r'\_TTS:3','READ',r'\_TTS:0','READ',**opts)
+        self.assertEqual(run.returncode,0,run.stderr+run.stdout)
+        self.assertIn('READ = 0x3',run.stdout)
+        self.assertIn('READ = 0x0',run.stdout)
+        for bad in (self.probe(r'\_TTS:3',aml=aml),self.probe(r'\_TTS:5','READ',**opts)):
+            self.assertNotEqual(bad.returncode,0)
+            self.assertNotIn('READ =',bad.stdout)
+
     def test_connected_ec_lifecycle(self):
         aml=self.variant('Device (SMB0) {', """
             Name (REGC, Zero)

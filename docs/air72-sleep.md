@@ -32,6 +32,31 @@ with modeled devices. See the ACPI specification for the
 [sleep sequence](https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html)
 and [firmware control structure](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html).
 
+## Offline sleep method replay
+
+Run `make test-acpi-namespace` and then
+`python3 tools/air72_sleep_model.py DIRECTORY` with the private, unmodified
+capture. Use files named DSDT, SSDT1 through SSDT8, ECDT and FACP. The
+replay checks the complete file set against the reference digest. The
+interpreter loads the nine static AML tables, uses ECDT and FACP to
+check the EC contract, and initializes the namespace with Darwin
+selected. The processor NVS, PCI, GPIO, port 80, EC, graphics and GNVS
+values are synthetic. No physical hardware mappings are available.
+
+The four combinations of open/closed lid and attached/detached charger
+passed `_TTS(3)`, `_PTS(3)`, `_WAK(3)`, `_TTS(0)`. The transition wrote
+EC offset 0x10 first to 3 and then to 0. It updated bit 2 of GPIO bytes
+0x9e4 and 0xa74 while preserving adjacent bits and posted 3 and 0 to
+port 0x80. The wake method copied the lid state into GNVS and graphics
+offset 0x1ac, updated the AC state and returned two zeros. Removing the
+first GPIO register caused a refusal during preparation. No wake call
+followed the failure. Each process has a six-second deadline.
+
+The replay identifies accesses for the tested OS branch. It cannot
+establish the OS selection or the initial values on a native boot.
+No native ECSS, GPIO, port 80 or graphics field writes are authorized
+by this result.
+
 ## Awake inventory
 
 Run `make test-laptop-resources test-air72-power-report air72-home-wifi`.
@@ -291,10 +316,40 @@ reports a save/restore error for CRS. The Q35 test exercises the
 powered restart after CSS, explicitly records `restored=0` and cannot
 qualify as Air evidence. The host model tests CRS and error handling.
 
+Release `d0c7d88b1bdb091a` passed on the reference Air. The SD reader
+reported `readdressed=0`. The disconnect branch still has host model
+coverage only. The previous failure remains recorded above.
+
+## Parked interrupt and timer rehearsal
+
+New images staged with `--air72-s3-state` also check interrupt recovery.
+Keep AC and the direct workspace USB attached, leave the SD slot empty
+and keep the lid open. Use `python3 tools/air72_power.py --s3-irq EXIT_LOG`
+to require the new evidence. The previous controller-only report
+remains verifiable with `--s3-state`.
+
+After two successful lid cycles and ACPI rollback, the Air samples
+OSYS, P80D, LIDS, PWRS and TCNT only if the reference GNVS fields
+are in mapped ACPI NVS. CLID also requires the graphics address to
+match the saved Air address, the PCI register and the GNVS pointer.
+An unavailable region is recorded separately from a value of zero.
+The sample is read-only and does not evaluate AML.
+
+While the USB controller remains halted and its DMA disabled, park
+the scheduler and capture CPU0 routing and debug state. Require a
+masked legacy PIC and a calibrated periodic timer. Mask the local APIC
+timer, clear the initial count and check the current count. Reuse the
+wake path for PIC, local APIC, debug state and timer restoration. Require
+at least two delivered ticks to rule out a single pending interrupt.
+Release the scheduler before USB restart. If recovery fails after touching
+the timer, halt with the workspace unmounted. Photograph the screen.
+Q35 exercises the same callback after its own S3 return. The two exact
+image VM boots still refuse Air-specific operations on the wrong board.
+
 ## Remaining sleep work
 
-The powered controller state test awaits physical verification. Before
-Air S3, verify firmware preparation and wake handling, interrupt restoration,
+The parked interrupt test awaits physical verification. Before
+Air S3, verify firmware preparation and wake handling, interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

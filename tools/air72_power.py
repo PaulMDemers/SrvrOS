@@ -146,7 +146,41 @@ def verify_s3_arm(log, rows):
     return dict(arm_cycles=2, workspace_generation=int(start[1]), reopened=True)
 
 
-def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False):
+def verify_irq_rehearsal(log, lines, before, after):
+    if len(lines) != 8 or not log.index(before) < log.index(lines[0]) < log.index(lines[-1]) < log.index(after):
+        raise ValueError("Missing or misplaced interrupt rehearsal")
+    fields, *lines = lines
+    observed = {"gnvs": False}
+    if fields != "air72-fields: gnvs=0":
+        sample = re.fullmatch(
+            r"air72-fields: gnvs=1 osys=(0x[0-9a-f]+) p80d=(0x[0-9a-f]+) lids=(\d+) pwrs=(\d+) "
+            r"tcnt=(\d+) igdm=([01]) clid=(0x[0-9a-f]+)", fields)
+        if not sample:
+            raise ValueError("Invalid firmware observation")
+        values = tuple(int(v, 0) for v in sample.groups())
+        if any(v >= 1 << bits for v, bits in zip(values, (16, 32, 8, 8, 8, 1, 32))) or (not values[5] and values[6]):
+            raise ValueError("Inconsistent firmware observation")
+        observed = dict(zip(("osys", "p80d", "lids", "pwrs", "tcnt", "igdm", "clid"), values), gnvs=True)
+        if not observed["igdm"]:
+            observed.pop("clid")
+    route = (r" dr6=(0x[0-9a-f]{16}) dr7=(0x[0-9a-f]{16}) pic_mask=0x000000000000ffff"
+             r" tpr=0x0000000000000000 lint0=(0x[0-9a-f]{16}) lint1=(0x[0-9a-f]{16}) routing=1")
+    states = []
+    for pos, phase in ((0, "awake-before"), (2, "awake-paused"), (3, "restored")):
+        match = re.fullmatch("s3-interrupts: phase=" + phase + route, lines[pos])
+        if not match or int(match[2], 16) & 0x20ff:
+            raise ValueError("Invalid interrupt capture")
+        states.append(match.groups())
+    ticks = re.fullmatch(r"s3-interrupts: timer_delivered=1 ticks=([1-9][0-9]*)", lines[5])
+    if (len(set(states)) != 1 or not ticks or int(ticks[1]) < 2 or
+            lines[1] != "s3-irq: parked=1 ready=1 stopped=1" or
+            lines[4] != "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1" or
+            lines[6] != "s3-irq: unparked=1 pass=1 sleep=0"):
+        raise ValueError("Failed interrupt or timer restoration")
+    return dict(timer_ticks=int(ticks[1]), interrupts_restored=True, firmware_fields=observed)
+
+
+def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
@@ -155,6 +189,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
     controller = [line for line in log.splitlines() if line.startswith("xhci-state")]
     reader = [line for line in log.splitlines() if line.startswith("xhci-reader")]
+    interrupts = [line for line in log.splitlines() if line.startswith(("air72-fields", "s3-irq", "s3-interrupts"))]
+    state = state or irq
     if state:
         xhci = True
         if controller != ["xhci-state: ports=4 stopped=6 saved=1",
@@ -162,7 +198,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             raise ValueError("Missing native controller state save or restore")
         if reader not in (["xhci-reader: port=14 readdressed=0"], ["xhci-reader: port=14 readdressed=1"]):
             raise ValueError("Missing or failed SD reader resume")
-    elif controller or reader:
+    elif controller or reader or interrupts:
         raise ValueError("Unexpected controller state operation")
     if xhci:
         if usb != ["xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1",
@@ -174,6 +210,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         if state and not (log.index(rows[0]) < log.index(controller[0]) < log.index(usb[0]) and
                           log.index(rows[-2]) < log.index(reader[0]) < log.index(controller[1]) < log.index(usb[1])):
             raise ValueError("Out-of-order controller state operations")
+        if irq or interrupts:
+            irq_result = verify_irq_rehearsal(log, interrupts, rows[-2], reader[0])
         arm = True
     elif usb:
         raise ValueError("Unexpected xHCI test")
@@ -221,6 +259,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if state:
         result.update(controller_restored=True, root_links=4, endpoints_stopped=6,
                       reader_readdressed=reader[0].endswith("=1"))
+        if irq or interrupts:
+            result.update(irq_result)
     return result
 
 
@@ -581,6 +621,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-irq", action="store_true", help="require the parked interrupt and timer rehearsal")
     mode.add_argument("--s3-state", action="store_true", help="verify Air xHCI save and restore across lid arming")
     mode.add_argument("--s3-xhci", action="store_true", help="verify USB halt and restart across lid arming")
     mode.add_argument("--s3-arm", action="store_true", help="verify lid arming cycles and workspace reopening")
@@ -593,8 +634,8 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or args.s3_state:
-        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci, state=args.s3_state)}
+    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or args.s3_state or args.s3_irq:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

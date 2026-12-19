@@ -290,8 +290,9 @@ static bool roundtrip(const volatile uint8_t *facs, bool arm) {
     return stable && restored;
 }
 
-void air72_event_check(const volatile uint8_t *facs, bool arm) {
+bool air72_event_check(const volatile uint8_t *facs, bool arm) {
     bool tables = air_tables();
     bool pass = tables && roundtrip(facs, arm);
     console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
+    return pass;
 }

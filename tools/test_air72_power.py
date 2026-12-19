@@ -60,6 +60,28 @@ class ConnectedPower(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_s3_inventory(usb + reader, xhci=True)
         self.assertEqual(verify_s3_inventory(state, state=True)["endpoints_stopped"], 6)
+        routing = (" dr6=0x00000000ffff0ff0 dr7=0x0000000000000400 pic_mask=0x000000000000ffff"
+                   " tpr=0x0000000000000000 lint0=0x0000000000010700 lint1=0x0000000000010400 routing=1\n")
+        fields = "air72-fields: gnvs=1 osys=0x2710 p80d=0x0 lids=1 pwrs=1 tcnt=4 igdm=1 clid=0x1\n"
+        timer = (fields + "s3-interrupts: phase=awake-before" + routing +
+                 "s3-irq: parked=1 ready=1 stopped=1\n"
+                 "s3-interrupts: phase=awake-paused" + routing +
+                 "s3-interrupts: phase=restored" + routing +
+                 "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1\n"
+                 "s3-interrupts: timer_delivered=1 ticks=2\n"
+                 "s3-irq: unparked=1 pass=1 sleep=0\n")
+        irq = state.replace(reader, timer + reader)
+        self.assertEqual(verify_s3_inventory(irq, irq=True)["timer_ticks"], 2)
+        self.assertEqual(verify_s3_inventory(irq, irq=True)["firmware_fields"]["osys"], 0x2710)
+        absent = irq.replace(fields, "air72-fields: gnvs=0\n")
+        self.assertFalse(verify_s3_inventory(absent, irq=True)["firmware_fields"]["gnvs"])
+        for bad in (irq.replace("igdm=1", "igdm=0"), irq.replace(fields, ""), state, irq + timer, irq.replace(timer + reader, reader + timer),
+                    irq.replace("ticks=2", "ticks=1"), irq.replace("stopped=1", "stopped=0"),
+                    irq.replace("010400", "010401", 1), irq.replace("timer_restored=1", "timer_restored=0"),
+                    irq.replace("unparked=1", "unparked=0"), irq.replace("000400 ", "000401 "),
+                    irq.replace("phase=awake-paused", "phase=firmware-wake")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, irq=True)
         for bad in (state + reader, state.replace(reader, ""), state.replace("port=14", "port=13"),
                     state.replace("readdressed=0", "failed=disable"), state.replace(reader + restore, restore + reader),
                     usb, state + save, state.replace("stopped=6", "stopped=5"),

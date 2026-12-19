@@ -299,6 +299,24 @@ static bool audit_contract(const struct acpi_ec_resources *r) {
         !ok?"unresolved":glk_absent?"absent":glk?"required":"not-requested");
     return ok;
 }
+/* Only the initialized, private EC model may evaluate sleep transitions.
+ * Keep other command-line paths as zero-argument evaluations. */
+static uacpi_status evaluate_request(const char *request,bool modeled,uacpi_object **result) {
+    if(!strchr(request,':'))return uacpi_eval_simple(NULL,request,result);
+    if(!modeled || (strcmp(request,"\\_TTS:3") && strcmp(request,"\\_PTS:3") &&
+                    strcmp(request,"\\_WAK:3") && strcmp(request,"\\_TTS:0")))
+        return UACPI_STATUS_DENIED;
+    char name[6]={0};
+    memcpy(name,request,5);
+    uacpi_object *state=uacpi_object_create_integer(request[6]-'0');
+    if(!state)return UACPI_STATUS_OUT_OF_MEMORY;
+    uacpi_object_array args={.objects=&state,.count=1};
+    printf("sleep-model: begin=%s hardware_access=none\n",request);
+    uacpi_status st=uacpi_eval(NULL,name,&args,result);
+    uacpi_object_unref(state);
+    return st;
+}
+
 int main(int argc,char **argv) {
     /* The independent wall clock also bounds AML outside While loops. */
     alarm(15);setvbuf(stdout,NULL,_IOLBF,0);
@@ -445,10 +463,14 @@ int main(int argc,char **argv) {
     bool init_refused=initialize&&failed;
     if(init_refused) printf("probe: follow-up evaluations and EC contract skipped after initialization refusal\n");
     for(int a=separator;!init_refused&&a<argc;a++) {
-        uacpi_object *object=NULL;uacpi_status st=uacpi_eval_simple(NULL,argv[a],&object);
+        uacpi_object *object=NULL;uacpi_status st=evaluate_request(argv[a],ec_installed && initialize && !failed,&object);
         printf("%s = ",argv[a]);if(st) { printf("ERROR %s",uacpi_status_to_string(st));failed++; }else if(object) display(object,0);else printf("<no return>");putchar('\n');
         if(object) uacpi_object_unref(object);
         uacpi_kernel_wait_for_work_completion();
+        if(strchr(argv[a],':') && (st||denied||aml_errors||aml_warnings)) {
+            failed++;
+            break;
+        }
     }
     if(contract&&!init_refused&&!audit_contract(&ec_contract)) failed++;
     if(ec_installed) {

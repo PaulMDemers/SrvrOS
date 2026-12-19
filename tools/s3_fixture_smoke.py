@@ -199,6 +199,8 @@ def main():
         assert report.count(b"xhci-state:") == 2 and b"xhci-reader:" not in report
         assert report.index(b"xhci-state: ports=1 stopped=3 saved=1") < report.index(
             b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < report.index(
+            b"s3-irq: parked=1 ready=1 stopped=1") < report.index(
+            b"s3-irq: unparked=1 pass=1 sleep=0") < report.index(
             b"xhci-state: restored=0 command_ring=1 resumed=1") < report.index(
             b"xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1") < report.index(
             b"q35-s3-usb: revoked=1 reopened=1")

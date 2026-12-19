@@ -33,11 +33,11 @@ bool s3_interrupts_capture(struct s3_interrupt_state *state, const char *phase) 
     return routing && !(state->dr7 & DEBUG_ENABLED);
 }
 
-bool s3_interrupts_restore(const struct s3_interrupt_state *saved) {
+static bool restore(const struct s3_interrupt_state *saved, const char *phase) {
     if (!interrupts_masked() || (saved->dr7 & DEBUG_ENABLED)) return false;
     struct s3_interrupt_state firmware, restored;
     bool routing = read_state(&firmware);
-    log_state("firmware-wake", &firmware, routing);
+    log_state(phase, &firmware, routing);
     if (!routing) return false;
 
     __asm__ volatile ("mov %0,%%dr7; mov %1,%%dr6" : : "r"(saved->dr7), "r"(saved->dr6) : "memory");
@@ -52,6 +52,10 @@ bool s3_interrupts_restore(const struct s3_interrupt_state *saved) {
     return valid && timer && debug;
 }
 
+bool s3_interrupts_restore(const struct s3_interrupt_state *saved) {
+    return restore(saved, "firmware-wake");
+}
+
 bool s3_interrupts_check_timer(void) {
     if (!interrupts_masked() || !scheduler_s3_parked()) return false;
     uint64_t before = timer_ticks();
@@ -61,6 +65,31 @@ bool s3_interrupts_check_timer(void) {
     console_printf("s3-interrupts: timer_delivered=%u ticks=%u\n",
         (uint64_t)delivered, timer_ticks() - before);
     return delivered;
+}
+
+/* Awake, storage-only callback. Keep USB halted and the scheduler parked
+ * through delivery. A tick already pending at CLI cannot prove a restart. */
+void s3_interrupts_rehearse(void) {
+    struct s3_interrupt_state saved;
+    bool changed = false;
+    if (!interrupts_masked() || !timer_reference_ready() || !scheduler_s3_park()) {
+        console_write("s3-irq: refused=park\n");
+        return;
+    }
+    bool ready = s3_interrupts_capture(&saved, "awake-before") &&
+        saved.pic_mask == 0xffff && saved.task_priority == 0;
+    bool stopped = ready && lapic_pause_periodic_timer(&changed);
+    console_printf("s3-irq: parked=1 ready=%u stopped=%u\n", (uint64_t)ready, (uint64_t)stopped);
+    bool restored = changed && restore(&saved, "awake-paused");
+    bool delivered = restored && s3_interrupts_check_timer();
+    if (changed && !delivered) {
+        console_write("s3-irq: timer recovery failed. Photograph the screen and restart manually.\n");
+        console_sync();
+        for (;;) __asm__ volatile ("cli; hlt");
+    }
+    scheduler_s3_unpark();
+    console_printf("s3-irq: unparked=%u pass=%u sleep=0\n", (uint64_t)!scheduler_s3_parked(),
+        (uint64_t)(stopped && delivered && !scheduler_s3_parked()));
 }
 
 void s3_interrupts_log_vector1(void) {
