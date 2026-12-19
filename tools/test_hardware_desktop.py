@@ -4,6 +4,14 @@ from pathlib import Path
 import hardware_desktop as desktop
 
 class CollectionTests(unittest.TestCase):
+    def test_wifi_station_attention(self):
+        row = ("air-bcm4360: station_ie=22 default_ie=0 raw_m1=1 raw_m3=1 sta_m3=1 "
+               "conflict=0 peer_exit=0x0000000000000000 reason=0")
+        self.assertFalse(desktop.needs_attention(row))
+        for old, new in (("reason=0", "reason=3"), ("conflict=0", "conflict=1"),
+                         ("0000 reason", "0001 reason"), ("reason=0", "reason=0 SAVE FAILED")):
+            self.assertTrue(desktop.needs_attention(row.replace(old, new)))
+
     def test_wifi_departure_attention(self):
         row = "air-bcm4360: link_leave_reason=8 peer_mask=3 drain_polls=1 released=1 listen_polls=20 m1=1"
         self.assertFalse(desktop.needs_attention(row))
