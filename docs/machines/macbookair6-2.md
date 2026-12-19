@@ -1876,3 +1876,12 @@ and recovery verified. Only workspace metadata and the new report changed
 on the SanDisk. No offline USB check ran on return. The release's
 `browse-return` archive contains the failed receipt, shutdown samples,
 verifier rejection and comparison of the two prior passes.
+
+### Post-ST link recovery scope
+
+From `793514a8b`, checked against main `4eaaa7dbf`, investigate the
+Air6,2 shutdown transition in the AHCI driver and receipt decoder.
+Use a bounded terminal port reset only for the recorded busy timeout
+after a correlated read, with host fault tests and a new automated
+physical desktop release. Preserve all shutdown decisions, DMA safety
+checks and evidence. No change to the Air6,1 path or dependency pins.
