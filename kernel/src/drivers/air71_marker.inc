@@ -18,7 +18,12 @@ bool air71_marker(unsigned step) {
         "A   CONTROL    Before   No request change\n",
         "A   CONTROL    After    Firmware still in control\n\n",
         "B   TRANSFER   Before   Firmware to SrvrOS and back\n",
+#ifdef SRVROS_AIR71_VENDOR
+        ("B   TRANSFER   After    Firmware restored and verified\n"
+        "    Reading HDMI configuration with display power held\n"),
+#else
         "B   TRANSFER   After    Firmware restored and verified\n\n",
+#endif
         "C   CONSOLE    Bar will clear in 3 seconds\n",
         "C   CONSOLE    Screen cleared as planned. Saving results.\n"
     };

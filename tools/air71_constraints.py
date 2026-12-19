@@ -237,3 +237,28 @@ def display_reply_result(data):
                 matches_reference=expected == response, attribution="unknown", pairs=16,
                 corb_size=corb, rirb_size=rirb, threshold=threshold, reset_tested=False,
                 recovery_verified=False, power_down_tested=False)
+
+
+def display_vendor_result(data):
+    """Only the v20 fixed vendor GET after the powered transfer."""
+    prior = display_reply_result(data)
+    if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
+            prior["threshold"]) != (0x878100, 0, 66, 66, 0):
+        raise ValueError("Unexpected inherited HDMI transaction")
+
+    def rows(name):
+        return [s for s in data[name].decode(errors="replace").splitlines()
+                if s.startswith(("air71-marker:", "air71-hdmi:"))]
+
+    log = rows("boot.log")
+    if log != rows("exit.log") or len(log) != 8:
+        raise ValueError("Incomplete or conflicting HDMI query")
+    value, elapsed = numbers(
+        r"air71-hdmi: v=1 pci=6,2,6 prior=8880384 ack=1 get=9404672 response=(\d+) us=(\d+) "
+        r"valid=1 state=1 wake=0 maps=5 retired=5 reset=0 set=0 restored=1", log[5])
+    if elapsed >= 5000:
+        raise ValueError("Late HDMI response")
+    return dict(command=0x008f8100, response=value, extra_pins_converters=bool(value & 1),
+                dp12_features=bool(value & 2), other_bits=value & ~3, elapsed_us=elapsed,
+                pci_command=[6, 2, 6], pci_restored=True, retained_get=True,
+                wake_acknowledged=False, link_reset=False, power_down_tested=False)

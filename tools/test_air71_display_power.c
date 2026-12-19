@@ -111,7 +111,14 @@ static bool display_access_held(struct display_access_token *t){return held && t
 static bool display_access_release(struct display_access_token *t,bool clean){
     assert(clean && held && t->epoch && !mapped);held=false;return true;
 }
+#ifdef TEST_AIR71_VENDOR
+#include <stdlib.h>
+static bool vendor_map(uint64_t root,uint64_t va,uint64_t pa,unsigned flags);
+#endif
 static bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,unsigned flags){
+#ifdef TEST_AIR71_VENDOR
+    if(va!=CAPTURE_VA)return vendor_map(root,va,pa,flags);
+#endif
     assert(root==1 && va==CAPTURE_VA && pa==0xc0045000 && flags==7 && held && !mapped && maps==18+18*grants);
     grants++;
     if(mode==26)return false;
@@ -144,7 +151,38 @@ static uint32_t hda_page[1024];
 static volatile uintptr_t hda_address=(uintptr_t)hda_page;
 #define HDA_VA hda_address
 static bool trial_mapping_fault,hda_live;
-static unsigned captures;
+static unsigned captures,hda_pci=6;
+static bool hda_write;
+#ifdef TEST_AIR71_VENDOR
+static unsigned fault,pci_stores,acks,gets;
+static bool vendor_map(uint64_t root,uint64_t va,uint64_t pa,unsigned flags){
+    assert(held && !mapped && !hda_live && hda_pci==2 && root==1 &&
+           pa==INTEL_HDA_BASE && va==HDA_VA && flags==7 && captures==6);
+    if(fault==3)return false;
+    if(fault==4)hda_page[3]=0;
+    return hda_write=hda_live=true;
+}
+static void pci_write_config16(const struct pci_device *dev,unsigned off,unsigned command){
+    assert(held && !mapped && !hda_live && dev==&audio && off==4 && pci_stores<2);
+    assert(command==(pci_stores?6u:2u));
+    pci_stores++;
+    if(fault!=2)hda_pci=command;
+}
+static void mock_vendor_status(uint16_t value){
+    assert(held && hda_live && hda_write && hda_pci==2 && hda_page[3]==0x10000);
+    if(value==2){
+        assert(!acks && !gets && hda_page[24]==0x878100 && !hda_page[25] && hda_page[26]==2);
+        acks++;
+        if(fault!=5)hda_page[26]=0;
+        if(fault==6)hda_page[0x4c/4]|=2;
+    }else{
+        assert(value==1 && acks==1 && !gets && hda_page[24]==0x8f8100 && !hda_page[26]);
+        gets++;
+        hda_page[26]=fault==7?1:fault==8?3:2;
+        hda_page[25]=fault==9?UINT32_MAX:0x83;
+    }
+}
+#endif
 struct hda_adapter {
     struct {struct {struct adapter common;} a;struct display_access_token token;} gt;
     const struct pci_device *device;
@@ -154,13 +192,21 @@ struct hda_adapter {
 static bool hda_endpoint(void *ctx,struct intel_hda_endpoint *e){
     struct hda_adapter *h=ctx;
     assert(h->device==&audio && h->gt.a.common.gpu==&gpu && held && !mapped);
-    *e=(struct intel_hda_endpoint){0x160c8086,0x04030009,0x011a106b,mode==31?2:6,1,0,1,INTEL_HDA_BASE|4,0,true};
+    *e=(struct intel_hda_endpoint){0x160c8086,0x04030009,0x011a106b,mode==31?2:hda_pci,1,0,1,INTEL_HDA_BASE|4,0,true};
     return true;
 }
-static bool hda_guard(void *ctx){return ctx && held && !mapped && mode!=32;}
+static bool hda_guard(void *ctx){return ctx && held && !mapped && mode!=32 &&
+    ((struct hda_adapter *)ctx)->initial.command==hda_pci;}
 static bool hda_basic(void *ctx){return hda_guard(ctx) && hda_live;}
 static bool hda_map(void *ctx){
     assert(!hda_live && hda_guard(ctx));captures++;
+#ifdef TEST_AIR71_VENDOR
+    if(captures>1){
+        if(fault==10 && captures==7)hda_page[25]^=1;
+        if(fault==11 && captures==8)hda_page[3]=0;
+        return ((struct hda_adapter *)ctx)->mapped=hda_live=true;
+    }
+#endif
     memset(hda_page,0,sizeof hda_page);
     hda_page[0]=0x3001;
     hda_page[2]=1;
@@ -175,10 +221,16 @@ static bool hda_map(void *ctx){
     if(mode==44 && captures==3)hda_page[0x60/4]=0xf0000;
     hda_page[3]=(mode==33 && captures==3)?1:0x10000;
     hda_page[9]=mode==34?UINT32_MAX:0;
+#ifdef TEST_AIR71_VENDOR
+    hda_page[24]=fault==1?0x878101:0x878100;
+    hda_page[25]=0;
+    hda_page[0x4c/4]=hda_page[0x5c/4]=66u<<16;
+#endif
     return ((struct hda_adapter *)ctx)->mapped=hda_live=true;
 }
 static bool hda_unmap(void *ctx){
     assert(hda_basic(ctx));if(mode==35)return false;
+    hda_write=false;
     ((struct hda_adapter *)ctx)->mapped=hda_live=false;return true;
 }
 static bool hda_read(void *ctx,unsigned off,unsigned width,uint32_t *out){
@@ -196,7 +248,7 @@ static uint64_t now(void *ctx){assert(ctx);return ++time_us;}
 #endif
 static bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool write){
 #ifdef SRVROS_AIR71_TRANSFER
-    if(va==HDA_VA){assert(root==1 && pa==INTEL_HDA_BASE && bits==39 && !write && hda_live);return true;}
+    if(va==HDA_VA){assert(root==1 && pa==INTEL_HDA_BASE && bits==39 && write==hda_write && hda_live);return true;}
     if(write){assert(writable && held && mapped && pa==0xc0045000);return mode!=27;}
 #endif
     assert(root==1 && va==CAPTURE_VA && pa && bits==39 && !write);return mode!=13;
@@ -226,11 +278,26 @@ static void console_printf(const char *fmt,...){
 #include "../kernel/src/drivers/air71_marker.inc"
 #endif
 #include "../kernel/src/drivers/air71_display_power.inc"
+#ifdef TEST_AIR71_VENDOR
+int main(int argc,char **argv){
+    assert(argc==2);fault=atoi(argv[1]);
+#else
 int main(void){
+#endif
     wake.mapped[10]=true;pipe_page[0x180/4]=air_boot.plane;
     result.mmio_base=0xc0000000;
     for(unsigned i=0;i<4;i++)result.sample[1].well_after[i]=i?0x40000000:0xc0000000;
-#ifdef SRVROS_AIR71_TRANSFER
+#ifdef TEST_AIR71_VENDOR
+    bool pass=true;
+    bool safe=air71_display_power(&pass);
+    assert(pass==!fault && safe==(fault<=1) && held==!safe);
+    assert(pci_stores==(fault==1?0u:(!fault || fault==11)?2u:1u));
+    assert(acks==(!fault || fault>=5) && gets==(!fault || fault>=7));
+    if(!fault){
+        assert(!hda_live && !mapped && hda_pci==6 && captures==8 && hda_page[26]==2);
+        assert(air71_marker(6));
+    }
+#elif defined(SRVROS_AIR71_TRANSFER)
     for(mode=0;mode<=46;mode=mode?mode+1:22){
         bool pass=true;captures=maps=reports=grants=clears=marker_next=painted=0;
         bool safe=air71_display_power(&pass);

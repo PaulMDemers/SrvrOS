@@ -392,6 +392,9 @@ bool ap_probe_run(const char *cmdline) {
 #elif defined(SRVROS_AIR71_CODEC)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_VENDOR)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-vendor-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_TRANSFER)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-transfer-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&

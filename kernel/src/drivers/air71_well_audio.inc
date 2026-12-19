@@ -67,7 +67,7 @@ static bool gate_read(void *ctx,unsigned off,unsigned width,uint32_t *out) {
            s->rirb!=UINT8_MAX && s->icis!=UINT16_MAX && s->sd[0]!=UINT8_MAX &&
            s->sd[1]!=UINT8_MAX && s->sd[2]!=UINT8_MAX && hda_basic(&p->h);
 }
-static bool gate_capture(struct adapter *a,struct gate_status *out,bool *clean) {
+static bool gate_capture_at(struct adapter *a,struct gate_status *out,bool *clean,unsigned command) {
     struct gate_probe p={0};
     struct intel_hda_result r={0};
     struct x86_cache_snapshot cache;
@@ -80,13 +80,17 @@ static bool gate_capture(struct adapter *a,struct gate_status *out,bool *clean) 
     p.h.gt.a.common.cr3=a->cr3;
     p.h.gt.token=well_token;
     if(!hda_endpoint(&p.h,&p.h.initial) || !intel_hda_air71_endpoint_valid(&p.h.initial) ||
-       p.h.initial.command!=6 || p.h.initial.flags!=1 || p.h.initial.pm)return false;
+       p.h.initial.command!=command || p.h.initial.flags!=1 || p.h.initial.pm)return false;
     struct intel_hda_io io={&p,hda_endpoint,hda_guard,hda_map,gate_read,hda_unmap,now};
     bool ok=intel_hda_air71_observe(&r,true,io);
     *clean=!p.h.mapped && !p.h.uncertain && !r.retained && !trial_mapping_fault &&
            !vmm_virt_to_phys_in_space(a->cr3,HDA_VA,&old);
-    if(!*clean || !ok || !intel_hda_owner_idle(&r,6) || p.samples!=2 || p.pairs!=2 ||
+    if(!*clean || !ok || !intel_hda_owner_idle(&r,command) || p.samples!=2 || p.pairs!=2 ||
        !gate_same(p.status,p.status+1) || !panel_owner(a))return false;
     *out=p.status[0];
     return true;
+}
+
+static bool gate_capture(struct adapter *a,struct gate_status *out,bool *clean) {
+    return gate_capture_at(a,out,clean,6);
 }

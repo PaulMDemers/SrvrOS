@@ -129,6 +129,9 @@ static bool gate_same(const struct gate_status *a,const struct gate_status *b) {
            a->threshold==b->threshold;
 }
 #include "air71_well_audio.inc"
+#ifdef SRVROS_AIR71_VENDOR
+#include "air71_display_vendor.inc"
+#endif
 static void gate_report(unsigned n,const struct gate_status *s) {
     console_printf("air71-gate-hda: n=%u cmd=6 pm=0 gctl=1 wake=%u state=%u global=%u irq=%u sync=%u corb=%u rirb=%u icis=%u sd=%u,%u,%u samples=2 retired=1 off=0\n",
         (uint64_t)n,(uint64_t)s->wake,(uint64_t)s->state,(uint64_t)s->global,(uint64_t)s->irq,
@@ -253,7 +256,11 @@ bool air71_display_power(bool *passed) {
     if(!air71_marker(2) || !air71_marker(3))return true;
     console_write("ap-step: 84 Display request transfer. Restart into Ubuntu if halted.\n");
     if(!well_exercise(&a,passed,false))return false;
-    *passed=*passed && air71_marker(4) && air71_marker(5);
+    *passed=*passed && air71_marker(4);
+#ifdef SRVROS_AIR71_VENDOR
+    if(*passed && !air71_display_vendor(&a,passed))return false;
+#endif
+    *passed=*passed && air71_marker(5);
     return true;
 #else
     return true;

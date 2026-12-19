@@ -6774,3 +6774,33 @@ All 32 waits completed. Package C2 99.4232%, C3 zero. The firmware
 request was restored with four stores. Both archive replays and
 the exit snapshot verified. All 353 earlier files unchanged, USB
 check clean, ticket cleared, Ubuntu default and recovery verified.
+
+### Air7,1 exclusive display audio vendor GET
+
+Isolated v20 Air7,1 EFI profile. Build the matched vendor image
+with the same pins as the v19 return. Use the A/B/C guest checklist
+with AC and the workspace USB attached. After B restores firmware
+ownership and displays the HDMI notice, keep watching the marker
+until C. Photograph a stall and restart into Ubuntu after a minute.
+
+After all APs, timers and GT leases retire, require the powered
+transfer, then take a fresh display exclusion token. Bind the same
+00:03.0 endpoint, PCI command 6, D0, original BAR and subsystem,
+unchanged SMI count, disabled rings, streams and interrupts.
+Require the inherited 0x00878100/0 pair, sizes 66/66, threshold
+zero, WAKEEN 0, STATESTS 1 and ICIS 2. Inhibit bus mastering with
+a PCI command halfword write and repeat the census at command 2.
+Under a single checked writable UC mapping, acknowledge only IRV,
+issue codec 0 node 8 GET 0xf81 with payload zero once and wait
+under 5 ms with a poll cap. Keep the new valid reply in place.
+Never issue the prior SET, acknowledge STATESTS, reset the link
+or remove the well request. Keep watermarks and Thunderbolt unchanged.
+
+Retire the writer and verify the new pair, full idle state and
+panel dependencies before restoring command 6. Recheck after
+restoration. Halt with exclusion retained on uncertainty after
+the first PCI write. Require both logs to agree on the original
+16 pairs, the new raw value, PCI 6/2/6, five retired HDA mappings
+and firmware handback. Decode bits 0 and 1 independently and keep
+all other bits. The live vendor value and link recovery remain
+unverified until their respective native trials.

@@ -103,6 +103,37 @@ class ConstraintTests(unittest.TestCase):
             subprocess.run([exe], check=True)
 
 
+    def test_display_vendor(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        from air71_constraints import display_vendor_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "hdmi"
+            subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-DSRVROS_AIR71_TRANSFER", "-DSRVROS_AIR71_HDA_OWNER", "-Ikernel/include",
+                            "-DTEST_AIR71_VENDOR", "-DSRVROS_AIR71_VENDOR",
+                            "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
+                            "kernel/src/drivers/intel_hda_owner.c", "-o", exe], cwd=root, check=True)
+            good = subprocess.check_output([exe, "0"])
+            for fault in range(1, 12):
+                self.assertNotIn(b"air71-hdmi: v=1", subprocess.check_output([exe, str(fault)]))
+        pair = dict.fromkeys(("boot.log", "exit.log"), good)
+        result = display_vendor_result(pair)
+        self.assertEqual(result["other_bits"], 128)
+        self.assertTrue(result["extra_pins_converters"] and result["dp12_features"])
+        for old, new in [(b"get=9404672", b"get=8880384"), (b"pci=6,2,6", b"pci=6,2,2"),
+                         (b"us=1 valid", b"us=5000 valid"), (b"response=131", b"response=4294967295"),
+                         (b"command=8880384", b"command=0"), (b"retired=5", b"retired=4"),
+                         (b"ack=1 get", b"ack=2 get"), (b"set=0 restored", b"set=1 restored")]:
+            self.assertIn(old, good)
+            bad = good.replace(old, new)
+            with self.assertRaises(ValueError):
+                display_vendor_result(dict.fromkeys(pair, bad))
+            with self.assertRaises(ValueError):
+                display_vendor_result(dict(pair, **{"boot.log": bad}))
+
     def test_panel_and_links(self):
         from pathlib import Path
         import subprocess
