@@ -7076,3 +7076,25 @@ expect the planned C clear. If stuck for a minute, photograph the
 full screen including the H line and restart into Ubuntu. Losing
 ownership or mapping proof freezes the last safe output. A missing
 checkpoint or USB session remains incomplete evidence.
+
+### v23 checkpoint return — H04 before reset
+
+Release `a8aaa5931c828714`, source `a63d6f8da`. Matching EFI helper
+loaded, host boot changed. Photo archived as `return-evidence/H04.jpg`.
+The bar remained visible in the photo after firmware handback. The
+owner strip reads `H04 Well check 00000000 00000000`. These are the
+immediate and final SDIN0 reads. Both were clear. H04 requires the
+verified pre-reset snapshots, tag restoration and single acknowledgement
+with no observed reassertion.
+
+H05 must paint successfully before the first reset write. No H05
+was visible and neither reset edge nor recovery is verified. H04
+does not identify the well itself as the cause. Instrument the
+quiet check, HDA unmap and absence proof, individual well dependency
+comparisons, ownership, remap, second quiet check, elapsed lease
+time at the 45000 us gate and H05 admission. Keep both deadlines,
+display exclusion and the powered well unchanged.
+
+No USB session. Both archive replays agree. All 318 prior files
+were unchanged. USB inspection passed, used selection cleared,
+Ubuntu default and recovery verified. No next boot armed.
