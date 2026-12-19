@@ -91,7 +91,7 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
-def verify_home(log, *, battery=False):
+def verify_home(log, *, battery=False, dim=False):
     """Check a single interactive Air7,2 session with the regular scheduler."""
     verify_gpu_policy(log)
     if re.search(r"^(?:air72-(?:guard|park|power|rc6|idle)|ap-owner):", log, re.M):
@@ -120,12 +120,25 @@ def verify_home(log, *, battery=False):
             pace["fast"] + pace["slow"] != frames+1):
         raise ValueError("Incomplete paced presentation")
     motion = fields("desktop-motion")
-    minimum = 0 if battery else 1  # The charger check requires no window movement.
+    minimum = 0 if battery or dim else 1  # The charger check requires no window movement.
     if not all(minimum <= motion.get(k, -1) <= frames for k in ("cursor_frames", "drag_frames")):
         raise ValueError("Missing interactive window movement")
     result = dict(frames=frames, drag_frames=motion["drag_frames"], retired=frames+1)
-    if battery:
+    if battery or dim:
         result.update(verify_battery_transition(log))
+    if dim:
+        light = fields("air72-backlight")
+        saved, dims = light.get("saved", 0), light.get("dims", 0)
+        if (not 139 < saved <= 2777 or not dims or result["battery_samples"] < 30 or
+                light != dict(saved=saved, lower=max(139, saved//2), dims=dims, restores=dims,
+                              refused=0, pending=0, handback=0)):
+            raise ValueError("Incomplete on-battery dim and live restore")
+        timer = fields("desktop-battery-dim")
+        if (timer.get("dims") != dims or timer.get("shortest_us", 0) < 60_000_000 or
+                not 0 < timer.get("input_restores", 0) <= dims):
+            raise ValueError("Missing desktop idle interval or input restore on battery")
+        result.update(light)
+        result.update(timer)
     return result
 
 
@@ -296,10 +309,11 @@ if __name__ == "__main__":
     mode.add_argument("--discharge", action="store_true")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.home or args.battery:
-        result = {"home": verify_home(log, battery=args.battery)}
+    if args.home or args.battery or args.dim:
+        result = {"home": verify_home(log, battery=args.battery, dim=args.dim)}
     else:
         result = compare(log, park=args.park, idle=args.idle, rc6=args.rc6, discharge=args.discharge)
     for mode, counters in result.items():

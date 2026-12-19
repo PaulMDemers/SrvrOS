@@ -86,6 +86,19 @@ class ConnectedPower(unittest.TestCase):
             "\nair72-battery: started=1 stopped=1 ac=7 battery=5 phase=3 attempts=13 rejected=1 error=0 fault=0"
             "\ndesktop-battery-source: reads=17 first_gen=1 last_gen=12 first_ac=1 last_ac=1 changes=2")
         self.assertEqual(verify_home(cycle, battery=True)["battery_samples"], 5)
+        idle = cycle.replace("battery=5", "battery=35").replace("attempts=13", "attempts=43")
+        idle += "\ndesktop-battery-dim: dims=1 shortest_us=60001234 input_restores=1"
+        idle += "\nair72-backlight: saved=389 lower=194 dims=1 restores=1 refused=0 pending=0 handback=0"
+        self.assertEqual(verify_home(idle, dim=True)["saved"], 389)
+        for old, new in (("shortest_us=60001234", "shortest_us=59999999"),
+                         ("input_restores=1", "input_restores=0"),
+                         ("lower=194", "lower=195"), ("dims=1", "dims=0"), ("pending=0", "pending=1"),
+                         ("restores=1", "restores=0"), ("handback=0", "handback=1"),
+                         ("refused=0", "refused=1"), ("saved=389", "saved=139")):
+            with self.assertRaises(ValueError):
+                verify_home(idle.replace(old, new), dim=True)
+        with self.assertRaises(ValueError):
+            verify_home(cycle, dim=True)
         for old, new in (("changes=2", "changes=1"), ("last_gen=12", "last_gen=1"),
                          ("stopped=1", "stopped=0"), ("ac=7 ", "ac=6 "), ("phase=3", "phase=2"),
                          ("first_ac=1", "first_ac=0"), ("last_ac=1", "last_ac=0"),

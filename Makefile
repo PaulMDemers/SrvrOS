@@ -3989,7 +3989,10 @@ build/tests/air72-park-power$(HOST_EXE): private HOST_CC += -DSRVROS_AIR72_PARK
 build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_EXE): tools/test_air72_connected_power.c kernel/src/air72_connected_power.inc kernel/src/air72_discharge.inc kernel/include/srvros/battery_service.h kernel/include/srvros/power.h kernel/include/srvros/scheduler.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
-test-power: test-air72-power-report build/tests/air72-idle-host$(HOST_EXE)
+test-power: test-air72-power-report build/tests/air72-idle-host$(HOST_EXE) build/tests/air72-dim-host$(HOST_EXE)
+build/tests/air72-dim-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
 build/tests/air72-idle-host$(HOST_EXE): tools/test_air72_idle.c kernel/src/air72_idle.inc kernel/diagnostics/air72_park.h kernel/src/arch/x86_64/lapic.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
@@ -4002,6 +4005,7 @@ test-power: build/tests/power-host$(HOST_EXE) build/tests/power-service-host$(HO
 	build/tests/air72-connected-power$(HOST_EXE)
 	build/tests/air72-park-power$(HOST_EXE)
 	build/tests/air72-idle-host$(HOST_EXE)
+	build/tests/air72-dim-host$(HOST_EXE)
 	build/tests/power-platform-host$(HOST_EXE)
 build/tests/power-host$(HOST_EXE): tools/test_power.c kernel/src/drivers/power_core.c kernel/include/srvros/power.h kernel/include/srvros/idle_audit.h
 	@mkdir -p $(@D)
@@ -10036,7 +10040,10 @@ $(BCM4360_DIR)/%.o: kernel/diagnostics/%.c kernel/diagnostics/bcm4360_sta.h $(ZI
 # battery_service_status and unavailable control mailbox in this image.
 # No second (AML) battery provider or EC/SCI lifetime is needed here.
 AIR72_RADIO_OBJECTS := $(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))
-$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o,$(AIR72_RADIO_OBJECTS)) $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+$(BCM4360_DIR)/display.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR72_DIM -Wframe-larger-than=2048 -c $< -o $@
+$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o build/air72-desktop/probe.o,$(AIR72_RADIO_OBJECTS)) $(BCM4360_DIR)/display.o $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
 	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(BCM4360_DIR)/trial-key.o
 	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(BCM4360_DIR)/trial-key.o -o $@ && chmod 600 $@
 

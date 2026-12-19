@@ -2,6 +2,7 @@
 #include "trial_wait.h"
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
+#include "battery_dim.h"
 #include <srvros/desk_log.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_image_job.h>
@@ -1123,6 +1124,10 @@ static void wifi_update(struct session *s) {
     if(layout && s->scene.menu.font)global_menu_rebuild(s);
     desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,44});
 }
+static bool home_idle_dim(bool dim) {
+    return gui_brightness(dim?SRV_LIGHT_IDLE_DIM:SRV_LIGHT_RESTORE)==0;
+}
+
 static void battery_update(struct session *s,int force) {
     uint64_t now=srv_ticks();
     if(!force && now-s->battery_tick<100)return;
@@ -3479,6 +3484,7 @@ int main(int argc,char **argv) {
     unsigned stall_limit=drags.extended?AIR61_STALLS:DRAG_STALLS;
     uint64_t key_pid=0,key_since=0,key_serial=0;
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
+    struct desk_dim_timer dim_timer={0};
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
     uint8_t buttons=0;
     bool resume_frame=false;
@@ -4509,6 +4515,13 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
+        if(wifi_ready) {
+            /* An SMC refresh can finish between loop entry and battery_update. */
+            uint64_t now=loop_now;
+            if(s.battery_status.sampled_us>now) now=(uint64_t)srv_monotonic_us();
+            desk_dim_tick(&dim_timer,s.battery_result?NULL:&s.battery_status,now,last_activity,
+                          s.exiting || buttons || s.parked || s.park_requested,home_idle_dim);
+        }
         if(s.account_session && !s.exiting && !s.parked && !s.park_requested &&
            loop_now>=last_activity && loop_now-last_activity>=(uint64_t)s.idle_lock_minutes*60000000) {
             desk_log("desktop-lock: idle timeout\n");
@@ -5313,6 +5326,9 @@ int main(int argc,char **argv) {
     }
     if(control_capture)desk_log("desktop-controls: completed=%s reaped=%u errors=%u cached_reads=%llu\n",!failed && s.child_reaped==1 && !s.child_errors?"yes":"NO",s.child_reaped,s.child_errors,(unsigned long long)s.battery_reads);
     if(coexist && (s.child_reaped!=1 || s.child_errors)) failed=1;
+    if(wifi_ready && dim_timer.dims)
+        desk_log("desktop-battery-dim: dims=%u shortest_us=%llu input_restores=%u\n",
+            dim_timer.dims,(unsigned long long)dim_timer.shortest_us,dim_timer.input_restores);
     if(wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
         s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);

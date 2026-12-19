@@ -3,6 +3,7 @@
 #include <srvros/display_profile.h>
 #include <srvros/backlight.h>
 #include <srvros/brightness_keys.h>
+#include <srvros/display_present.h>
 #include <srvros/keyboard.h>
 #include <srvros/smc.h>
 #include <srvros/mouse.h>
@@ -267,6 +268,8 @@ int64_t gui_brightness(uint64_t percent) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;
     if(p && server_pid && process_pid(p)==server_pid) {
         if(percent==0 || (percent>=5 && percent<=100)) result=backlight_percent((unsigned)percent);
+        else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
+            result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
         else if((light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))

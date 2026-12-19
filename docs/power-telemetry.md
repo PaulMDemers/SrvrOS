@@ -233,6 +233,28 @@ SMC cycle, verified GPU limits and a clean handback. A rejected sample
 across a source transition may temporarily show stale status. A stale
 sample cannot advance the test.
 
+### Battery idle dimming on Air7,2
+
+In ordinary Home with the internal radio, 60 seconds without keyboard
+or pointer activity on fresh battery power requests half the inherited
+panel duty, with a floor of 139 out of 2777. A held pointer button
+inhibits dimming. The display owner checks cached power again, the
+live scanout lease, PCI mapping, PWM route and period before changing
+only the PCH duty field. Input, AC, stale data or desktop shutdown
+requests the exact saved duty. The driver also checks for a pending
+restore before releasing the display. It refuses to overwrite an
+unexpected duty or to brighten a panel already at the floor.
+
+For the attended check, follow the AC cycle above but wait 70–80 seconds
+without input after the AC label disappears. Move the pointer and check
+that the original brightness returns before reconnecting AC. Run
+`python3 -B tools/air72_power.py --dim <exit.log>`. The verifier also
+requires at least 30 battery samples, a minimum idle time of 60 seconds,
+an input restore on battery, matching counts of successful dims and
+restores, and no refusals, pending changes or restores deferred
+to driver handback. Readback alone cannot confirm visible brightness
+or quantify energy savings.
+
 ## Meaning and validity
 
 `package_uj` is energy consumed during the interval; `package_mw` is average
