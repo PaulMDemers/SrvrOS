@@ -219,6 +219,13 @@ int main(int argc,char **argv) {
  for(unsigned i=1;i<=clocks;i++){run(CLOCK_ZERO,i,0,4,false);run(CLOCK_BACK,i,0,4,false);}
  for(unsigned domain=0;domain<5;domain++){run(CLOCK_LIMIT,clocks,0,domain,true);run(CLOCK_OVER,clocks,0,domain,false);}
  run(FROZEN,0,0,4,false);invalid();
+ /* Last in this process because the observer closure lasts until reset. */
+ setup(NONE,0,0,4);
+ assert(intel_bdw_bcs_port_seal() && intel_bdw_bcs_port_sealed());
+ assert(!intel_bdw_bcs_submit_run(&result,&source,io()));
+ assert(!intel_bdw_bcs_submit_lent(&result,&source,io(),&owner));
+ assert(!source.consumer && !result.object && !m.calls && !m.stores && !m.triggered);
+ assert(intel_bdw_bcs_port_sealed());
  printf("bcs-submit: PASS cases=%u events=%u clocks=%u proofs=%u prepare_us=%llu; issuance only, synthetic ownership, no native grant\n",cases,events,clocks,proofs,(unsigned long long)INTEL_DIAGNOSTIC_PREPARE_US);
  return 0;
 }

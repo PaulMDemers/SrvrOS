@@ -2,7 +2,7 @@ from pathlib import Path
 import subprocess,unittest,re
 from intel_display_hda import hda_result,native_hda_result,summary_result
 ROOT=Path(__file__).resolve().parents[1]
-CORE=('normal','active','changed','max','admission','d3','bar','id','decode','reserved','cache','late-cache','power-change','map','retire','over','float','read','zero','frozen','backward','deadline')
+CORE=('pro121','normal','active','changed','max','admission','d3','bar','id','decode','reserved','cache','late-cache','power-change','map','retire','over','float','read','zero','frozen','backward','deadline')
 ADAPTER=('normal','active','changed','max','loader','efi','recipe','irq','id','revision','subsystem','bar','high','d3','decode','cache','late-cache','power-change','map','retire','over','float','read','slow','ram','cr3','alias','stolen')
 def adapter(mode):return subprocess.check_output([str(ROOT/'build/tests/intel-hda-adapter'),mode],text=True)
 class HdaTests(unittest.TestCase):

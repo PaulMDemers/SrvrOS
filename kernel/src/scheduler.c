@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_JITTER
+#include "arch/x86_64/pro121_jitter.h"
+#endif
 #include <srvros/syscall_numbers.h>
 #include "capture_gate_timing_state.h"
 #include <srvros/ap_probe.h>
@@ -61,6 +64,14 @@ struct thread {
     void *arg;
     void *user_context;
     uint64_t io_syscall;
+#ifdef SRVROS_PRO121_JITTER
+    uint64_t order_open_at,combined_ready,combined_selected,combined_acquired;
+    uint64_t open_ready,open_selected;
+    unsigned combined_request,combined_frame;
+#ifdef SRVROS_PRO121_SURFACE250
+    unsigned surface_token;
+#endif
+#endif
     struct launch_gate_context launch_context;
     bool io_user_safe;
     bool io_gate_waiting;
@@ -130,6 +141,9 @@ static void *io_private_image;
 static struct scheduler_wait_queue io_waiters;
 static uint64_t io_gate_pending;
 static uint64_t io_gate_cursor;
+#ifdef SRVROS_PRO121_JITTER
+#include "arch/x86_64/pro121_startup.inc"
+#endif
 #define IO_OBSERVE_ROWS 8
 #define IO_OBSERVE_MIN_US 100000
 struct io_owner_sample {
@@ -459,6 +473,12 @@ void scheduler_print_io_owners(void) {
 
 /* Opt-in observations only: never influence eligibility, wakeups or selection. */
 static void trace_ready(struct thread *t,uint64_t reason) {
+#ifdef SRVROS_PRO121_JITTER
+    if(order.active && reason) {
+        t->combined_ready=pro121_startup_stamp();
+        t->combined_selected=0;
+    }
+#endif
     capture_gate_state(t,2);
     bool observe=reason && io_observed.enabled;
     if(!observe && !t->trace.active)return;
@@ -698,6 +718,14 @@ bool scheduler_io_begin(void) {
         capture_gate_owner_edge(true);
         io_observe_begin();
     }
+#ifdef SRVROS_PRO121_JITTER
+    if(order.active && io_depth==1) {
+        combined.scopes++;
+        if(thread_at(current_thread)->io_syscall==SYS_OPEN_MODE)
+            thread_at(current_thread)->combined_acquired=pro121_startup_stamp();
+    }
+    startup_edge(START_ACQUIRE,current_thread);
+#endif
     return true;
 }
 
@@ -715,10 +743,19 @@ bool scheduler_io_begin_process_image(void *image) {
 }
 
 void scheduler_io_end(void) {
-    if (io_depth != 0 && io_owner == current_thread && --io_depth == 0) {
+    if (!io_depth || io_owner != current_thread) return;
+    --io_depth;
+#ifdef SRVROS_PRO121_JITTER
+    if(order.active && !io_depth)combined_release();
+    startup_edge(START_RELEASE,current_thread);
+#endif
+    if (!io_depth) {
         capture_gate_owner_edge(false);
         io_observe_end();
         io_private_image=NULL;latency_owner_end(); scheduler_wake_all(&io_waiters);
+#ifdef SRVROS_PRO121_JITTER
+        startup_handoff(false);
+#endif
     }
 }
 
@@ -726,6 +763,14 @@ void scheduler_io_syscall(uint64_t number) {
     uint64_t flags=irq_save();
     if(initialized) {
         thread_at(current_thread)->io_syscall=number;
+#ifdef SRVROS_PRO121_JITTER
+        if(order.active && (number==SYS_OPEN_MODE || number==SYS_OPEN)) {
+            struct thread *t=thread_at(current_thread);
+            t->order_open_at=pro121_startup_stamp();
+            t->open_ready=t->combined_ready;
+            t->open_selected=t->combined_selected;
+        }
+#endif
         if(launch_trace_configured)thread_at(current_thread)->launch_context=(struct launch_gate_context){0};
     }
     irq_restore(flags);
@@ -893,6 +938,9 @@ void scheduler_io_private_append_progress(void) {
 
 void scheduler_io_handoff(void) {
     uint64_t flags=irq_save();
+#ifdef SRVROS_PRO121_JITTER
+    struct handoff_row *observed=startup_handoff(true);
+#endif
     if(initialized && io_services_enabled && !switching && !io_depth && io_gate_pending &&
        thread_at(current_thread)->state==THREAD_RUNNING && thread_at(current_thread)->io_user_safe) {
         /* Includes awakened waiters, READY kernel entries excluded by the gate,
@@ -904,6 +952,9 @@ void scheduler_io_handoff(void) {
         for(uint64_t n=1;n<=thread_capacity;n++) {
             uint64_t i=(io_gate_cursor+n)%thread_capacity;
             if(thread_at(i)->io_gate_waiting && thread_at(i)->state==THREAD_READY) {
+#ifdef SRVROS_PRO121_JITTER
+                if(observed)observed->target=startup_role(thread_at(i)->identity);
+#endif
                 yield_to(i);break;
             }
         }
@@ -911,16 +962,40 @@ void scheduler_io_handoff(void) {
     irq_restore(flags);
 }
 
+#ifdef SRVROS_PRO121_JITTER
+/* Relative return-site fingerprint only. The host checks all direct call
+ * instructions in the pinned ELF for collisions and unsupported jumps. */
+static unsigned io_site(void *return_pc) {
+    uint32_t x=(uint32_t)((uintptr_t)return_pc-(uintptr_t)scheduler_io_yield);
+    x^=x>>16;
+    return 1+((x*2654435761u)>>12);
+}
+static bool observed_io_yield(unsigned tag);
+__attribute__((noinline)) bool scheduler_io_yield(void) {
+    return observed_io_yield(io_site(__builtin_return_address(0)));
+}
+static bool observed_io_yield(unsigned tag) {
+#else
 bool scheduler_io_yield(void) {
+#endif
     if (io_depth == 0 || io_owner != current_thread ||
         vmm_current_address_space() != thread_address_space(thread_at(current_thread))) return false;
     io_service_at=timer_monotonic_us();
     /* The caller restored its scheduler-recorded address space before entry.
      * Service IRQs even when there is no other eligible runnable thread. */
 #ifndef SRVROS_SCHEDULER_HOST_TEST
+#ifdef SRVROS_PRO121_JITTER
+    unsigned graphics=window_yield(tag);
+    struct yield_mark mark=pro121_yield_begin();
+#endif
     __asm__ volatile ("sti; nop" : : : "memory");
     scheduler_yield();
     __asm__ volatile ("cli" : : : "memory");
+#ifdef SRVROS_PRO121_JITTER
+    pro121_yield_end(mark,tag,graphics);
+    window_resume(tag);
+    window_begin(graphics);
+#endif
 #endif
     return true;
 }
@@ -955,9 +1030,44 @@ bool scheduler_io_wait_timeout(struct scheduler_wait_queue *queue,
 
 /* Per-owner budget spans commands: a sequence of individually fast transfers
  * must not avoid service windows by restarting a timer on every transfer. */
+#ifdef SRVROS_PRO121_JITTER
+__attribute__((noinline))
+#endif
 void scheduler_io_checkpoint(void) {
+#ifdef SRVROS_PRO121_JITTER
+    unsigned frame=thread_at(current_thread)->combined_frame;
+    if(frame)combined.frames[frame-1].points++;
+    window_checkpoint();
+#ifdef SRVROS_PRO121_FB250
+    struct pro121_slice *f=frame ? &combined.frames[frame-1].slice : NULL;
+#ifdef SRVROS_PRO121_SURFACE250
+    if(!frame)f=surface_checkpoint(thread_at(current_thread));
+#endif
+    if(f && f->active && io_depth==1 && io_owner==current_thread) {
+        uint64_t elapsed=timer_monotonic_us()-f->since;
+        f->checks++;
+        if(elapsed>=250) {
+            if(!observed_io_yield(io_site(__builtin_return_address(0)))) {
+                combined.invalid++;
+                return;
+            }
+            /* Exclude other threads' runtime from the next copy interval.
+             * The ordinary per-owner clock remains managed by I/O yield. */
+            f->since=timer_monotonic_us();
+            if(!f->yields || elapsed<f->minimum)f->minimum=elapsed;
+            f->yields++;
+        }
+        if(elapsed>f->maximum)f->maximum=elapsed;
+        return;
+    }
+#endif
+#endif
     if(io_depth && io_owner==current_thread && timer_monotonic_us()-io_service_at>=4000)
+#ifdef SRVROS_PRO121_JITTER
+        (void)observed_io_yield(io_site(__builtin_return_address(0)));
+#else
         (void)scheduler_io_yield();
+#endif
 }
 
 static bool has_ready_thread_except(uint64_t skipped_index) {
@@ -1255,6 +1365,12 @@ static void yield_to(uint64_t preferred) {
         return;
     }
 
+#ifdef SRVROS_PRO121_JITTER
+    if(order.active && thread_at(next_index)->combined_ready && !thread_at(next_index)->combined_selected)
+        thread_at(next_index)->combined_selected=pro121_startup_stamp();
+    startup_edge(START_SELECT,next_index);
+    window_event(WIN_SWITCH);
+#endif
     uint64_t account_now=timer_monotonic_us();
     if(peer_watch.active)peer_switch(old_index,account_now);
     account_current_at(account_now);
@@ -1962,7 +2078,13 @@ static void idle_step(void) {
 #if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
     wake_halt();
 #elif !defined(SRVROS_SCHEDULER_HOST_TEST)
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_HALT);
+#endif
     __asm__ volatile("sti; hlt; cli":::"memory");
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_RETURN);
+#endif
 #endif
     idle_audit_return(epoch);
     irq_restore(flags);

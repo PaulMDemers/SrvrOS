@@ -39,5 +39,9 @@ bool intel_hda_observe(struct intel_hda_result *,bool admitted,struct intel_hda_
 /* Air7,1 observation helpers. The isolated owner also binds the GPU profile. */
 bool intel_hda_air71_endpoint_valid(const struct intel_hda_endpoint *);
 bool intel_hda_air71_observe(struct intel_hda_result *,bool admitted,struct intel_hda_io);
+/* Pro12,1 observer only. Never accepted by the Air ownership paths. */
+#define INTEL_HDA_PRO121_BASE 0xc1810000ull
+bool intel_hda_pro121_endpoint_valid(const struct intel_hda_endpoint *);
+bool intel_hda_pro121_observe(struct intel_hda_result *,bool admitted,struct intel_hda_io);
 bool intel_display_hda_probe_report(void);
 #endif

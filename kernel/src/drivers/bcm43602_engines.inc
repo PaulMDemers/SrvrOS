@@ -2,7 +2,7 @@
  * never permission to reset an engine, use its buffers or switch roots. */
 #include "pro121_dma_audit.h"
 #include "../memory/pmm_boot_dma.h"
-static bool audit_armed;
+static bool audit_armed, audit_completed;
 static uint64_t audit_frames[768];
 static unsigned audit_count;
 
@@ -106,6 +106,7 @@ static void ssd_late(unsigned usb_pages) {
 }
 
 static void audit_owned(void) {
+    bool armed=audit_armed;
     audit_armed=false;
     audit_count=0;
     uint64_t before=pmm_tagged_frames(PMM_FRAME_DMA);
@@ -116,7 +117,9 @@ static void audit_owned(void) {
     console_printf("bcm43602-owners: usb_ok=%u usb_pages=%u hda_ok=%u hda_pages=%u dma_before=%u dma_after=%u\n",
         (uint64_t)usb,(uint64_t)pages,(uint64_t)audio,(uint64_t)(audit_count-pages),before,after);
     ssd_late(pages);
-    console_printf("bcm43602-pin: held=%u\n",(uint64_t)ssd_pin(false));
+    bool held=ssd_pin(false);
+    console_printf("bcm43602-pin: held=%u\n",(uint64_t)held);
+    audit_completed=armed && held && usb && audio && before==after && after==audit_count;
     while(audit_count) audit_frames[--audit_count]=0;
 }
 

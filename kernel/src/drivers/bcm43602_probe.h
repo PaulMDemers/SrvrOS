@@ -6,4 +6,5 @@ enum bcm43602_mode { BCM43602_NONE, BCM43602_COPY, BCM43602_START, BCM43602_RING
 void bcm43602_inventory(bool layout,bool halted,enum bcm43602_mode mode);
 void bcm43602_requesters_after_drivers(void);
 bool bcm43602_engine_fenced(void);
+bool bcm43602_exit_fenced(void);
 #endif

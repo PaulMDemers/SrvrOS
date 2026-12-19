@@ -1897,3 +1897,3384 @@ at stop. E2 stayed 0x408 (limit C10), APIC and miscellaneous configuration
 were unchanged. CPUID describes two cores with two threads each. Remote
 thread state and the reason for absent deep residency remain unknown.
 SSD buffer pins and the Wi-Fi fence passed the inventory check.
+
+### Broadwell family surfaces (in development)
+
+The shared work starts from 7cc4336d3 and targets the CPU side of private
+X-tiled presentation for Air7,1, Air7,2 and Pro12,1. Keep the Air live
+ownership checks and original-surface recovery. The Pro can exercise the
+same damage and copy path in host RAM, with its existing three-band private
+allocation. A surface plan gives no permission to program a plane, modify
+GGTT entries or reuse Air GPU addresses. No new native flip is enabled.
+
+| Panel | X tile columns × rows | Image pages | Private allocation in pages |
+|---|---:|---:|---:|
+| Air7,1 | 11 × 96 | 1,056 | 1,184 |
+| Air7,2 | 12 × 113 | 1,356 | 1,484 |
+| Pro12,1 | 20 × 200 | 4,000 | 1,400 + 1,400 + 1,360 |
+
+The Pro needs 128 additional translations and 32 alignment pages. Its
+allocation boundaries are at y=560 and y=1120. The CPU path keeps the
+existing per-allocation limit. A 32-bit mask per tile row covers all 20
+columns, with independent pending changes on each image. Padding and the
+translation tail stay outside visible pixel updates. The owner initializes
+padding, maintains exclusion, checks each dirty row and flushes each tile.
+Any failed update leaves the back buffer ineligible for presentation.
+
+Host checks use `make test-intel-bdw-surface test-intel-gt-desktop
+test-intel-gt-air71-desktop test-pro121-private`. The Pro rotation test
+alternates two sets of three separate allocations, then checks every
+visible row against the linear source after each update. This only exercises
+CPU memory. The Pro still needs independent exclusion of other readers and
+writers, two non-overlapping GPU ranges, verified bind/restore and a qualified
+primary-plane transition. Current Air slots are only 6 MiB apart. A single
+Pro allocation spans 16.25 MiB. Do not reuse those slot addresses.
+
+### Pro12,1 paired private surfaces and GPU addresses
+
+Scope on the Broadwell family branch is six simultaneous private memory
+leases, two disjoint software GPU reservations and reversible translation
+planning. Keep the existing observer, inherited framebuffer and its aliases,
+SSD pins, Wi-Fi fence and USB service schedule. A successful software loan
+does not exclude firmware, engines or peer requesters. The native observer
+may exercise the plan in a RAM copy only. It has no hardware writer.
+
+The existing opt-in `--pro121-private` diagnostic now checks two complete
+surfaces. Each has 4,000 image pages, 128 fetch-tail pages and 32 alignment
+pages. Hold all six bands simultaneously, check four complete table walks
+for conflicting mappings and drift, and verify each CPU alias, WB cache
+policy, PMM owner, image pattern and padding. Keep all allocations on
+uncertain evidence.
+
+With the inherited 8,704-page fence protected, acquire the CPU0 boot gate,
+two address reservations and two child loans. Use half-open GPU page ranges
+[65536, 69696) and [69760, 73920), separated by 64 pages. Both exclude
+the aperture and final guard. The registry only excludes cooperating OS
+clients. The inherited entries still alias live display memory. Model the
+two replacements in ordinary RAM, verify every entry against the held
+physical bands, restore in reverse order and compare all 8,320 words with
+the saved baseline before returning the loans and allocations. Never
+dereference the inherited backing or publish the modeled words to hardware.
+
+Run `make test-pro121-private test-pro121-mapping test-intel-display-backing`
+for the paired RAM model, the separate single-page model and the observer.
+After a native return run `python3 tools/intel_display_capture.py --pro121
+--release RELEASE --require-pair --log SESSION/boot.log`. The decoder rejects
+an older one-surface receipt. No model result supplies a wake lease, requester
+drain, firmware exclusion, visibility or TLB retirement proof. Live binding,
+scanout and flipping remain blocked on those separate requirements.
+
+The first paired run (a7513ed212229470, session 000662c54a63ea2a-00)
+stopped in phase 3. All six CPU fills verified and the four GGTT walks
+found no hits or drift. The second checkpoint incremented the completed
+scan count to two, but the rehearsal still required one. It could never
+start. No entries were modeled, no allocations were released before reset
+and the GT audit was skipped. SSD pins and the Wi-Fi fence verified.
+
+The retry requires two completed scans. The host fixture and native path
+now use the same checkpoint completion routine through fill, rehearsal
+and return. Require both scan-end records, including CPU alias checks,
+phase 3 after the first checkpoint and phase 6 after the second. Keep the
+earlier one-surface decoder independent.
+
+### Paired RAM rehearsal on 976df2dee4274910
+
+Session 000662c570b76662-00 on 861704ddbf passed both checkpoint
+transitions. Four full 1,048,576-entry GGTT walks found no drift and no
+references to the six private bands. Both images passed CPU verification
+(8,192,000 pixels). The software reservations covered 4,160 pages each
+starting at 65,536 and 69,760. All 8,320 shadow entries were checked and
+restored, the loans retired and all six allocations returned. SSD buffer
+pins and the BCM43602 fence verified. The four saved logs repeat one
+startup observation.
+
+The inherited display fence still reported reason 6 with auxiliary mask 4
+and PSR status 0x04000000. The shared aliases still resolve to the first
+active tile. The passive GT check retired all six views without observing
+engine queues or proving firmware exclusion. No GPU translation or plane
+was written. Hardware takeover and page flipping remain unqualified.
+
+### Pro12,1 wake and queue qualification boundary
+
+This follow-up to release `976df2dee4274910` changes host tools only.
+It uses the shared [Broadwell wake protocol](../intel-gt-access.md)
+and census at the existing branch pins. No new app, port, USB timing,
+AHCI, BCM43602 or native kernel dependencies are required.
+
+The captured Pro DSDT (SHA256
+`b98865fbfe9b5212d039f43ec94878946b9bc62022a120faf84f71054c5d57ce`)
+has these graphics paths in an independent iasl disassembly.
+
+* IGDP starts at PCI offset 0x40. GSSE and GSES occupy bits 0 and 15
+  of SWSCI at 0xe8. ASLS is at 0xfc. IGDM uses GNVS.ASLB at offset
+  0x130 as its 8 KiB mailbox base. Equality to the PCI pointer must be
+  established separately for a given boot. Never reuse an old NVS address.
+* GPE `_L66` dispatches IGPU.GSCI when GSSE is set and GNVS.GSMI
+  (byte 0x172) is clear. GSCI can call GBDA or SBCB. Both the handler's
+  fallback and the GSCI completion path clear GSSE and SCIE. A quiet
+  follow-up sample can therefore miss activity. A Linux GPE count alone
+  cannot identify the branch taken.
+* AINT can set ASLC and signal ASLE. The lid path can change CLID.
+  No AML method was invoked for this inspection. The eight captured SSDTs
+  were disassembled individually after joint namespace conflicts. No
+  direct IGPU reference appeared in those listings. This leaves indirect
+  paths, dynamically loaded tables and SMM unresolved.
+
+The interactive Pro observer does not meet the Air's dedicated cooperative
+EFI recipe. Keep the native grant zero. A separate early image would need
+to establish the pinned EFI handoff, sole CPU and display client, no AML,
+SCI dispatch, competing drivers or runtime firmware calls during the lease,
+and current endpoint, alias, cache, mailbox and requester checks. Even that
+contract assumes cooperative SMM. Do not infer it from samples or use it
+as proof of exclusive GPU memory ownership. The required first store clears
+all requesters, so a speculative wake to check who owns them is unsafe.
+
+Run `make test-pro121-wake` for a synthetic transaction through the shared
+wake, CPU exclusion and engine census code. It checks refusal with a missing
+grant or a foreign requester, request/ACK/C0, ten guarded groups across five
+engines, changing queue state, release and retained exclusion on guard loss.
+No native queue data comes from this test.
+
+For an independent Ubuntu reference run `sudo python3 -I tools/pro121_i915.py`
+on the matching machine. It opens the [i915 user wake file](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_debugfs.c)
+once, samples [request and RC status](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_pm_debugfs.c)
+around two [engine dumps](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_engine_cs.c)
+and checks user reference retirement. It emits selected words only. Linux
+masks ring pointers and can have active clients. No direct ACK or thread
+register is sampled. A zero user reference count does not guarantee hardware
+sleep. These results cannot authorize native wake, GGTT changes or flips.
+
+### Dedicated cooperative EFI wake and engine trial
+
+The Linux reference on this Pro showed request 0x10001 in three held
+samples, user references 0/1/1/1/0, and two identical five-engine dumps
+over 1.15 ms. No reset or pending indicator appeared. GPE 0x66 stayed at
+two and SWSCI at 0x8000. Linux already owned the GPU during this capture.
+
+The separate `build/pro121-wake/srvros.elf` adds one EFI type request and
+one early adapter to the Pro observer. Stage only with `--pro121-wake
+--desktop-volume 8adf57e0`. The normal probe has no writer. The exact
+cooperative-efi recipe opts into the [shared boot assumption](../intel-gt-access.md#opt-in-cooperative-efi-wake-contract)
+for one transaction. It assumes that EFI has relinquished GT requesters
+and SMM will leave them alone. Opaque reentry is still possible. The
+immutable observer claim alone supplies no requester authority.
+
+Run after PCI identity, BCM43602 fencing, SSD pins, four GGTT walks,
+private RAM retirement and passive firmware checks, before USB, audio and
+desktop clients start. CPU0 holds display exclusion with interrupts masked.
+There is no AML dispatch, EFI runtime call, submission, reset, reader
+retirement or panel change in the transaction. Keep both AHCI engines
+running and preserve the inventory-only WLAN recipe and existing USB timing.
+
+Nine temporary CPU views cover one WB OpRegion page and eight UC register
+pages. Only the request page permits stores. The shared protocol initializes
+all requester bits after fresh quiet checks, requests bit zero, waits for ACK
+and C0, then guards each of ten six-register groups before and after reading.
+It clears its bit and waits for ACK retirement even on incomplete samples
+while the lease remains valid. Uncertain ownership or teardown stops startup
+with the exclusion retained. Never retry automatically. No GPU PTE is written.
+
+Run `make test-pro121-wake` for the synthetic adapter and shared protocol.
+For the attended return use `tools/intel_display_capture.py --pro121
+--release RELEASE --require-wake --log BOOT_LOG`. Require phase 8, three stores,
+both request and ACK retired, all nine views removed, two complete passes
+and independently recomputed stability, enabled and pending masks. The
+earlier pro121-gt zero-write line covers the passive preflight only.
+A clean release still grants no GPU memory or display ownership.
+
+### Native wake return for 3fd97f3eb7313334
+
+Two sessions from source 25a82dbba completed the bounded cooperative
+wake transaction. Session 000662c5f05521de-00 took 22,814 microseconds
+and 000662c62397cfc0-00 took 22,687. Each recorded three stores, three
+polls, request 0xffff0000 (low 16 clear), ACK zero, nine retired CPU
+views and zero GPU mapping writes. All five engines returned identical
+words on both passes. Tail, head, start, control and high status were
+zero and low status was one. Both indicator masks were zero. These
+observations cannot prove DMA retirement or future firmware exclusion.
+
+The original logs contain a conflicting passive diagnostic, view 2 and
+refusal 4. The wake adapter reused the page validator, which set step 4
+before a successful physical walk and left it behind on success. Only
+the passive mapping wrapper cleared that field. The strict combined
+parser correctly rejects that inconsistency. The wake records passed
+direct verification on all eight original files. For separate prerequisite
+checks the local return script reconstructed only the passive refusal
+field in memory after checking both completed firmware observations and
+wake release. The second exit ring had lost its initial command line.
+Its controller and wake interval matched the same boot log byte for byte.
+The source now clears the step on success and snapshots the passive
+result before wake. This reporting fix has host coverage only.
+
+Both boots kept the two SSD pages pinned and the AHCI list and receive
+engines running. BCM43602 remained fenced with live requests disabled.
+Keep hardware mappings and flips blocked pending ownership and retirement.
+
+### Reader retirement and translation preflight
+
+This revision extends only the dedicated Pro cooperative EFI wake
+image. The same three writes target the wake register. Five additional
+supervisor NX read-only CPU views cover display pipes A, B and C,
+the per-engine translation request page and the System Agent flush
+register page. All fourteen views must retire. Do not use this recipe
+to change a plane, take an HDA lease, stop an engine or edit the GGTT.
+The SSD pins, BCM43602 fence and existing USB timing remain required.
+
+Under a single wake lifetime, bracket the shared [completion
+census](../intel-completion-prerequisites.md) with two display passes.
+Compare thirteen primary, cursor and sprite words per pipe including
+programmed and live surfaces. Recheck the GPU capability ID and sample
+its pending bit and the System Agent register each pass. The display
+comparison borrows the shared register list only. The Air reader
+provider requires a pinned HDA owner which the Pro does not have.
+Report changed words, address mismatches, active readers and pending
+requests independently. A non-posted status bit cannot drain posted
+traffic or exclude later readers.
+
+Both completion samples read six queue words, saved flip waits and
+the five translation controls plus six render/blitter context words.
+Require stable data and compare the queue words to the earlier census.
+Record both sets of control values. The release check still runs on
+an incomplete census while the wake lease remains valid.
+
+[Per-engine invalidation](../intel-bdw-tlb-protocol.md) requires evidence
+that each pipeline was flushed and cleared of memory accesses before
+requesting a translation flush. [System Agent invalidation](../intel-ggtt-invalidation.md)
+has no completion bit. Two zero reads provide only a baseline. The
+existing writers admit device 1626, and the per-engine provider also
+limits backing to 1536 pages below 4 GiB. The Pro is 162b with 4160
+pages per surface above 4 GiB. No Air writer is selected or widened.
+
+Build and stage with the same dedicated wake target and option. Use
+`tools/intel_display_capture.py --log BOOT_LOG --pro121 --release RELEASE
+--require-retirement` on return. Require the complete two-pass records,
+92 completion reads, no queue drift, and a verified wake release.
+The original nine-view wake logs cannot satisfy this check. All eight
+obligations remain open even if both passes look idle. Hardware mapping
+requires independent evidence for retirement, ownership and ordering.
+
+### Native reader and translation preflight return
+
+Release `3f25183757be0e3c` from `6603eee2c`, session
+`000662c7168b5b5b-00`, passed the observation checks. Boot, both periodic
+logs and the exit log passed the strict retirement parser unchanged and
+carried the same startup result. They represent one boot. The passive
+firmware report now records view 2 and refusal 0.
+
+The 53,388 µs wake lease closed with three stores, low request bits and
+ACK clear and all fourteen CPU views removed. The 92-read completion
+census took 21,764 µs. Neither pass showed engine enablement, queue drift,
+saved flip waits or pending translation requests. Render and blitter parser
+idle bits were set. The GPU transaction-pending bit was clear and both
+System Agent reads were zero. The primary on pipe A remained active.
+No cursor or sprite was enabled. Programmed and live addresses matched
+and the sampled plane words were stable.
+
+These observations leave all eight completion obligations open. No
+pipeline flush, engine invalidation, System Agent trigger, hardware mapping
+or flip occurred. The active reader and shared first display tile remain
+protected. The next ownership work must account for the live scanout and
+independently establish pipeline and memory retirement before any
+per-engine request.
+
+Both AHCI samples had command-list and FIS reception running, both
+reservations held, and the Wi-Fi command stayed at 2 with live requests
+disabled. All four new USB files matched their collected hashes.
+Only filesystem metadata changed among the 194 previous files.
+
+### Bounded pipeline procedure and traffic baseline
+
+This follow-up to `3f25183757be0e3c` has separate host and machine
+parts. It reuses the shared Broadwell traffic checks, completion register
+list and existing cooperative EFI wake lifetime. No changes to the Air
+admission rules, normal desktop, USB timing, AHCI state, BCM43602 fence
+or submodule pins are required.
+
+#### Synthetic procedure
+
+Run `make test-pro121-pipeline`. The hosted specification
+`kernel/diagnostics/pro121_pipeline.h` cannot be built into a freestanding
+kernel. Its callbacks model a future independent owner of firmware,
+peer DMA, display proxies, submissions and the full original scanout
+including the fetch tail. The native Pro has no such provider. A provider
+must preserve these holds even across short gaps between samples.
+
+1. Bind a single epoch and check the original Pipe A source, control,
+   stride, queued address, offset and live address from the Pro capture.
+   Check that the arbiter, five engines and WiDi are open. Apply a single
+   10 ms model budget from admission through reopening, with at most 256
+   polls per transition. Require bounded callbacks and clock progress.
+   At every guard check, preserve the exact five empty queue signatures,
+   the firmware reservation serial, GGTT pages [16111, 16127) and stolen
+   pages [16112, 16128). Only the blitter may be enabled. Keep submissions
+   frozen for both entry states through reopening. Sample a clean retirement
+   generation before taking the ticket.
+2. Acquire one traffic ticket. Require fresh closure of requests and
+   replies, five flush acknowledgements, WiDi closure and quiet media
+   queues. Require independent peer destination completion and a subsequent
+   low then rising L3 acknowledgement under the same ticket.
+   Wait for independent pipeline and memory completion from all five
+   engines. The synthetic provider must report a newer generation bound
+   to the original epoch and active ticket. Once observed, that generation
+   must remain fixed. Each mask may only gain bits and memory completion
+   requires the corresponding pipeline bit. Reject stale, foreign or
+   regressing evidence. Verify the eight bank policies with both slices
+   powered and restore the selector.
+3. Revalidate the blocked state, Pipe A and independent memory retirement
+   at each request. Check all five [translation controls](../intel-bdw-tlb-protocol.md)
+   before issuing any request. Model a single request per engine and
+   require fresh self-clear before the next engine. Order the separate
+   [System Agent trigger](../intel-ggtt-invalidation.md) with a posting read.
+   Zero there is never an acknowledgement. No page-table operation exists
+   in this procedure.
+4. Return the ticket once and verify full reopening and the original
+   display. Faults after a possible block retain the transaction for
+   diagnosis without retry. Even a successful simulated return grants no
+   mapping authority. The model does not establish that the Pro can
+   perform those transitions within the budget or invalidate under a hold.
+
+#### Attended machine observation
+
+The dedicated wake image adds two read-only UC CPU views (BAR0 offsets
+0x8000 and 0x9000). It reads 23 words before and after the existing
+completion census. Capture GAM requests/replies and reset flow at both
+ends, engine and WiDi GO, L3, media queues, GAM idle, fuse and slice
+power, global reset and prepare signals. The two samples may differ.
+They have no ownership semantics. The only three stores remain the
+previously qualified wake sequence. No L3 steering, traffic block, reset,
+translation or GPU mapping write is enabled.
+
+Use the same wake target and staging recipe. On return require all 16
+temporary views removed, a clean wake release, complete reader and
+completion records and both packets with
+`tools/intel_display_capture.py --pro121 --release RELEASE --require-traffic --log BOOT_LOG`.
+Review the raw values even when the verifier accepts their structure.
+
+### One-shot GPU observation
+
+Build the separate `build/pro121-auto/srvros.elf` and
+`build/pro121-auto/initramfs.tar` targets and stage with
+`tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-auto`.
+This keeps the cooperative EFI wake and traffic observation recipe. It adds
+no mapping writes, pipeline commands, USB timing changes or storage takeover.
+The exact command line selects the automatic kernel and dedicated desktop.
+
+Help opens without input. The first painted Help window starts a 15 second
+dwell. A missing window after 30 seconds requests a failed exit. A 60 second
+loop deadline bounds normal desktop progress. Neither deadline recovers a
+hung kernel. Check the saved exit log with `pro121_cycle.verify_exit` and
+validate the GPU records separately with `intel_display_capture.py`.
+An orderly reboot requires successful log save, workspace unmount and
+cleanup checks. A failed desktop can return with failure logs.
+
+Use `pro121_cycle.arm_and_reboot` only after exact-stage VM validation,
+recovery verification, workspace checks and confirmation that Ubuntu is
+the generated default. It requests the current entry once, verifies GRUB
+readback and clears its request on reboot failure. Leave the workspace and
+power attached. Collect the matching session in Ubuntu before any retry.
+
+The first native automatic trial (`e8f76a6cf730f6c8`) saved three matching
+snapshots. Both 23-word traffic samples agreed, with no reset overlap,
+no outstanding media requests and both slices powered. Wake was released.
+No traffic hold, reader retirement, invalidation or mapping was attempted.
+The desktop requested exit after 15.004 seconds and returned status zero.
+Automatic return was blocked because the ownership audit had consumed the
+early GPU guard. The exit check now requires a completed ownership audit
+with full USB and audio DMA page accounting. It rechecks the SSD buffer
+pins and Wi-Fi PCI fence at desktop exit and after unmount. It cannot
+authorize early GPU operations. The operator confirmed automatic return on the corrected release below.
+
+### Pro12,1 engine idle messages
+
+On release `38dbd12e9f0c8ab0` the exit guard and cleanup checks passed,
+the operator confirmed an unattended return to Ubuntu, and the one-shot
+selection cleared. The USB exit snapshot ends before the reset.
+
+All three logs from each release agree. Each column below gives the two
+observations around the read-only completion audit. The copies in the
+logs describe one pair per boot. All values are hexadecimal.
+
+| MMIO | Engine | e8f76a6cf730f6c8 | 38dbd12e9f0c8ab0 |
+|---|---|---|---|
+| 8000 | Render CS | c0001f → c0001f | c0001f → c00010 |
+| 8004 | Media VCS0 | 1f → 1f | 1f → 10 |
+| 8008 | Media VCS1 | 10 → 10 | 1f → 10 |
+| 800c | Blitter BCS | 1f → 1f | 1f → 10 |
+| 8010 | VEBox VECS | 1f → 1f | 1f → 10 |
+
+[Intel Broadwell PRM 2c, printed pages 805–814](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=847)
+defines the low four bits of MSG_IDLE. In the second boot every engine
+reported idle then busy. GT C6 permission and primary clock gating
+permission cleared. Secondary gating permission applies only to render.
+These permissions do not measure actual clocks or power residency.
+GO acknowledgement stayed set and flush/block acknowledgement stayed
+clear. The other 18 packet words were unchanged.
+
+The sampled queues showed no drift. The sequential reads cannot establish
+simultaneity, identify the source of activity or exclude work between
+samples. In particular VCS1 reported busy even in the stable first boot.
+Keep raw stability strict. The decoder's `idle_message_only` classification
+describes which bits changed and gives no permission to modify mappings.
+No reader retirement, traffic hold or invalidation was demonstrated.
+
+To distinguish time-dependent changes from changes associated with the
+audit, compare repeated time-stamped idle reads across a matched quiet
+interval and the completion audit under the same bounded wake budget.
+Keep the wake release and DMA exit checks independent of the result.
+
+### Time-matched MSG_IDLE observations
+
+The automatic image records three sets of five sequential reads during
+the completion census, just before the first engine group and after the
+context reads of each pass. Each set has start and end timestamps in
+microseconds relative to the existing wake lease. After the second
+traffic packet, the same lease covers a second series at the measured
+offsets. This quiet interval omits the completion census. Wake, device,
+firmware and mapping guards remain active. Output is deferred until
+after the release attempt.
+
+The audit span must fit 40 ms. The quiet interval can start only within
+150 ms of wake, with a spin cap, a 200 ms sampling deadline and the
+existing 300 ms total wake limit. No extra wake request is issued.
+Use `tools/intel_display_capture.py --pro121 --require-timeline --release RELEASE --log LOG`.
+The strict comparison requires all six sets, a verified release and
+quiet sample starts no more than 1 ms late relative to the first point
+in each series. Inspect `engine_timeline` for actual offsets, individual
+engine states and changes between adjacent samples. The two windows are
+ordered, so elapsed time, sampling activity and firmware remain possible
+confounders. Neither outcome grants permission to modify GPU mappings.
+
+#### Native comparison on release `6cc56615c9cde7c5`
+
+All three saved snapshots contain the same six observations from one
+boot. Times are relative to the first sample of each window. The quiet
+samples were 846 and 805 microseconds late, within the 1 ms tolerance.
+
+| Window | Elapsed ms | Engines reporting busy |
+|---|---:|---|
+| Audit | 0 | VCS1 |
+| Audit | 8.770 | All five |
+| Audit | 19.211 | All five |
+| Quiet | 0 | None |
+| Quiet | 9.616 | Render, VCS1, blitter |
+| Quiet | 20.016 | VCS1 |
+
+All changes within the windows were confined to the low four bits of
+MSG_IDLE. GO stayed acknowledged and flush/block stayed clear. Render
+and blitter returned to idle by the last quiet sample. The two outer
+traffic packets differed only for render, so comparing endpoints alone
+missed intermediate changes. The completion reads were absent during
+the quiet changes. Sampling, wake guards and elapsed time remain common
+factors. The ordered windows started in different states and cannot
+establish a causal effect of the audit.
+
+The wake lease closed after 78.425 ms. All 16 temporary CPU views were
+removed, SSD buffer reservations held and Wi-Fi remained fenced at the
+recorded checks. No mapping, invalidation or retirement grant followed.
+
+### Wake and safety check comparison
+
+The automatic diagnostic takes its first five MSG_IDLE readings after
+the wake acknowledgement and thread check, before the queue census.
+A second series follows the existing audit and quiet interval. Both
+series use the same wake lease and preserve the release deadline.
+
+Each series starts with a baseline followed by four 2.5 ms slots.
+Every slot ends with the same full access check before reading the five
+registers. Extra checks run at the start of the slot. The sampler waits
+out the remaining time using the existing bounded clock loop.
+
+| Series | Extra checks in successive slots |
+|---|---|
+| After wake | 2, 0, 0, 2 |
+| After quiet interval | 0, 2, 2, 0 |
+
+Collect with `tools/intel_display_capture.py --pro121 --release RELEASE --require-guards --log LOG`.
+The guard comparison checks the initial delay and spread of actual gaps
+against 1 ms and requires the extra checks to fit their slots. Inspect
+the recorded timing without the strict flag if either limit is missed.
+Compare per-engine busy indications and transitions in both orders.
+The first read already includes the checks required to confirm wake.
+This experiment measures sensitivity to additional checks. It cannot
+separate wake from mandatory checks or establish exclusive ownership.
+No change to the number of wake writes, mapping permission or retirement
+policy is part of this trial.
+
+#### Native wake comparison on release `018a748f0d07295e`
+
+All three logs captured the same ten observations from one boot. The
+first sample began in the same recorded microsecond as verified wake,
+2.093 ms into the lease. All five engines reported busy before the queue
+census. By 12.036 ms all five reported idle. The gaps between sample sets
+ranged from 3.305 to 3.341 ms. Each pair of extra checks fit the slot.
+
+| Series | Baseline busy | Busy counts after successive slots | Extra checks per slot |
+|---|---:|---|---|
+| Early | 5 | 5, 1, 0, 0 | 2, 0, 0, 2 |
+| Late | 0 | 5, 1, 1, 5 | 0, 2, 2, 0 |
+
+Nine engine indications changed from idle to busy across the usual
+intervals. All occurred in the late series. None did so across the
+extra-check intervals. These are differences between samples. Transient
+changes between reads remain unobserved. Every interval included the
+mandatory checks. The readings cannot isolate wake from its prerequisites
+or show that extra checks suppress activity.
+
+Both queue samples showed all five rings disabled and no pending work.
+The blitter ring at base `0x22000` had zero start and control, whereas
+the three previous traffic trials showed it enabled with no pending work.
+The census followed the early series, leaving the initial ring state
+unknown. A follow-up should compare the ring before and after that series
+under the same wake guard. Wake released after 107.148 ms with all 16
+temporary views removed. No pipeline retirement or mapping grant followed.
+
+### Blitter queue at wake and guard boundaries
+
+The automatic image reads the six existing BCS queue registers on the
+read-only page at offset `0x22000`. It records tail, head, ring start,
+control and both execution list status words. The ring address is never
+dereferenced. Each group has begin and end times relative to wake.
+
+| Point | Observation |
+|---|---|
+| 0 | After verified wake, before the first MSG_IDLE reading |
+| 1 | After the early guard sequence and its final check |
+| 2 and 3 | Actual BCS samples from the two queue census passes |
+| 4 | After the late guard sequence, before wake release |
+
+The first, second and last observations add 18 register reads. The two
+census points reuse the original reads and must match the queue records.
+All output is deferred until after the release attempt. An invalid word
+or time prevents a complete result. The verified wake and cleanup gates
+remain in force.
+
+Use `tools/intel_display_capture.py --pro121 --release RELEASE --require-blitter --log LOG`.
+Inspect `blitter_sequence` for the enabled bit, pending indications and
+the fields that changed between consecutive samples. A change brackets
+a time interval. It does not identify the writer. Equal endpoints can
+miss transient activity. Even an empty disabled queue gives no authority
+to retire GPU readers or modify mappings.
+
+#### Native blitter observations on release `55a8856be40f84fd`
+
+All three saved logs agreed. The first BCS read began in the same
+recorded microsecond as verified wake. Relative to that point the five
+groups started at 0, 14.101, 22.862, 31.621 and 103.407 ms. Each had
+zero head, tail, start and control, with execution list status low 1
+and high 0. The queue was already disabled before the early checks.
+No pending work was indicated in any group.
+
+The separate MSG_IDLE_BCS indication alternated between busy and idle
+during both check sequences. A busy indication alone cannot establish
+a ring submission. Across eight saved boots with queue records, the
+two census passes agreed within every boot. Three boots showed the
+blitter enabled and five showed it disabled. Only this release sampled
+at wake. The data cannot locate a transition before verified wake,
+exclude changes between reads or establish pipeline retirement.
+
+Wake released after 107.103 ms with all 16 temporary views removed.
+SSD reservations and the Wi-Fi fence held at the recorded checks.
+
+### Comparing inherited graphics state across boots
+
+Run `python3 tools/pro121_inheritance.py BOOT_LOG_1 BOOT_LOG_2` with one
+original boot snapshot per session. The comparison requires successful
+Pro session checks and a stable, released wake census. It ignores the
+moving scanline, frame count and sample durations in the pre-wake
+configuration comparison. It keeps the first available BCS observation
+separate from the census. Run `PYTHONPATH=tools python3 -m unittest
+test_pro121_inheritance` to exercise the range and comparison checks.
+
+Six independent sessions through `55a8856be40f84fd` passed the full
+comparison. The two older `3fd97f3eb7313334` boots remain excluded because
+their passive view and refusal records conflict. The six accepted boots
+agreed on GPU identity, display layout, panel status, translation and
+fence summaries, GT request and acknowledgement, and observed OpRegion
+fields. All reported major version 2, mailbox mask 31, six zero sampled
+readiness and command fields, and SWSCI low bits 0x8000. These are
+selected observations, not a complete firmware trace. Of the five
+automatic launches, all five preceding Ubuntu journals reached the reboot
+target with Apple EFI 1.1, BIOS 186.0.0.0.0 and kernel 7.0.0-48-generic.
+
+Only BCS differed among the five queues. Three accepted boots had zero
+start and control, and three had start 0x03eef000 and control 0xf001.
+The [Broadwell register reference, printed pp. 1345–1347 and 1352](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=1387)
+defines the length in bits 20–12 as pages minus one. The enabled ring
+therefore occupies GGTT pages [16111, 16127), the final 16 pages of the
+observed run [8704, 16127). It does not intersect the shorter candidate
+[8704, 12864). Treat the ring range as potentially firmware-owned across
+boots. A disabled queue does not release that memory.
+
+Both states occurred after Ubuntu reboot requests. The three enabled
+images sampled the queues before the extra guard series was introduced.
+Only the latest image measured BCS immediately after wake. These records
+cannot distinguish boot variation from changes in diagnostic order.
+Repeat the identical installed image before attributing the difference
+to firmware or extending the hardware procedure.
+
+#### Same-image repeat of `55a8856be40f84fd`
+
+The repeat used the same installed EFI payload, kernel, boot options and
+initramfs. Both preceding Ubuntu journals reached the reboot target and
+reported the same EFI, BIOS, kernel and i915 device. Both verified boot
+logs agreed on all pre-wake fields compared by `pro121_inheritance.py`.
+
+| Session | First BCS read after verified wake | START | CTL | Five samples |
+|---|---:|---:|---:|---|
+| `000662c867ac874d-00` | 0 µs | 0 | 0 | Disabled throughout sampling |
+| `000662cafb51a5c9-00` | 1 µs | 0x03eef000 | 0xf001 | Enabled throughout sampling |
+
+Both series showed zero head and tail, low status 1 and high status 0.
+The other four queues and the completion context samples matched.
+The reported wake thread word also varied (0xc0030000 versus 0x40030000).
+Earlier disabled boots also recorded 0x40030000, so this value cannot
+classify the queue. Both releases of wake succeeded without mapping writes.
+
+This reproduces the variation without changing builds. It was present
+before the early safety-check sequence. The observations do not isolate
+firmware, the earlier boot path or the mandatory wake handshake. Protect
+GGTT pages [16111, 16127) in both states. Neither reading proves reader
+retirement. The repeat added one enabled census to the six accepted
+sessions above.
+
+### State-aware Pro queue initialization
+
+The automatic image imports the firmware blitter interval [16111, 16127)
+into the shared scanout registry before the private framebuffer rehearsal.
+This static firmware reservation is never lent and lasts until reboot.
+Both watched checkpoints validate the 16 translated pages against the
+saved GGTT baseline. The existing four scans already require stable,
+unique translations throughout the contiguous stolen run. The expected
+backing is [16112, 16128) relative to the stolen base. The observer
+never accesses the buffer contents. Missing protection prevents wake.
+
+After wake release, compare all five BCS observations, both queue
+censuses and both completion passes. Check the display readers, other
+queues, wait flags, pending transactions, parser status and reservation
+before reporting the initialization result.
+
+| State | Required BCS words | Action |
+|---|---|---|
+| 1 | START and CTL zero | Keep the ring disabled and reserved |
+| 2 | START 0x03eef000, CTL 0xf001 | Preserve the enabled firmware queue and reservation |
+| 0 | Unrecognized, changing or incomplete evidence | Block further initialization and retain protection |
+
+Both accepted states require zero head and tail and execution status
+low 1, high 0. A disabled queue with a stale start address also fails.
+This observer never shuts down the ring, submits work, modifies GPU
+mappings, retires readers or enables flips. The registry excludes
+competing SrvrOS claims. Firmware exclusion remains unproven.
+
+Use `tools/intel_display_capture.py --pro121 --release RELEASE --require-init --log LOG`.
+Check for a protected range and verified backing with zero writes,
+retirement and grant. A missing record is not an accepted initialization.
+Run `make test-pro121-wake test-pro121-private test-scanout-space` for
+the adapter, backing corruption, interval conflict and RAM model cases.
+
+#### Native disabled-queue result on `4f863d030184a82a`
+
+All three snapshots of session `000662cb3b0989f6-00` agreed. The five
+BCS samples had zero head, tail, start and control and execution list
+status 1 and 0. Initialization selected state 1. The firmware reservation
+was held over all 16 GGTT pages [16111, 16127) and the backing checks
+passed. The wake lease closed after 107.280 ms and all 16 temporary
+CPU views were removed. No ring or GPU mapping writes, translation
+invalidation or pipeline retirement occurred. The SSD pins and Wi-Fi
+fence held. This boot exercised only the disabled path.
+
+Two more boots of the same release (sessions `000662cb4ff56ed4-00` and
+`000662cb8131693c-00`) also reported state 1. All 15 BCS observations
+across the three boots were disabled. Earlier enabled captures predate
+the reservation check. At this point state 2 remained unverified. Native retirement also
+requires independent ownership and completion evidence. The hosted tests exercise both states, including
+completion on poll 256, without supplying any native authorization.
+
+#### Power-on comparison on `4f863d030184a82a`
+
+The launching Ubuntu journals reached `reboot.target` for the three
+runs above and `poweroff.target` for session `000662cbc98dd261-00`.
+All three snapshots of the power-on run agreed. The five blitter samples
+remained disabled, the 64 KiB reservation and backing checks passed,
+and wake was released after 107.006 ms. The recorded pre-wake configuration
+and engine queues matched all three warm runs. Earlier release
+`55a8856be40f84fd` produced both queue states after warm restarts.
+Startup type alone cannot explain the variation. The one-shot comparison
+ended without an enabled sample under the current protection policy.
+Native retirement and mapping remain blocked.
+
+#### Ubuntu activity before the automatic launches
+
+Match each launch.json boot ID to its Ubuntu journal and the one new
+boot.log in that launch's collection. Across ten automatic launches
+through the power-on comparison, four subsequent SrvrOS censuses had
+BCS enabled and six had it disabled. The first enabled sample on
+`e8f76a6cf730f6c8` is usable for early queue observation only. Its
+later desktop cleanup failed. Only the last four launches included the
+firmware reservation proof, all with BCS disabled.
+
+All ten Ubuntu kernels were 7.0.0-48-generic. The same eight i915-related
+kernel messages appeared in each journal. No logged GPU hang, reset or
+suspend entry explained the split. Ubuntu uptime overlapped, as did
+the time from GNOME Shell stopping to the reboot or poweroff target
+(2.48–2.73 seconds overall). The journals lack per-engine shutdown counters.
+
+One exploratory difference occurred at Ubuntu startup. Compare kernel
+`_SOURCE_MONOTONIC_TIMESTAMP` for the display audio component binding
+at 00:03.0 with the i915 primary fbcon message. Audio bound first in
+three of four enabled and zero of six disabled observations. On
+`55a8856be40f84fd` audio bound 254.636 ms after fbcon before the disabled
+run and 0.986 ms before fbcon before the enabled run. An enabled run
+on `6cc56615c9cde7c5` had audio bind 14.966 ms after fbcon. The ordering
+is neither a prerequisite nor proof of the inherited queue state.
+The sample spans different images and does not establish causation.
+
+Run `python3 -I tools/pro121_clients.py` as the Ubuntu desktop user for
+a five-second observation of readable i915 client counters. The tool
+reads procfs and sysfs without opening a DRM device or requesting wake.
+Match by client ID, count shared clients once, and exclude disappearing,
+new or regressing counters. Two observations after the power-on trial
+each matched nine clients with render activity and zero copy time delta.
+Some descriptors were inaccessible. This excludes other users and
+kernel work and cannot measure later shutdown or firmware activity.
+Keep any future pre-launch capture paired with its Ubuntu boot ID.
+Neither journal order nor client counters authorize native retirement.
+
+For a paired launch, finish the release and workspace checks first.
+Run the five-second sampler under the desktop UID before arming the
+one-shot reboot. Store both snapshots, the Ubuntu boot ID, a monotonic
+receipt timestamp, the release and the pre-launch workspace inventory
+digest together. Use `pro121_clients.verify_sample` at capture and replay.
+It requires comparable clients, a window of at least five seconds and
+a receipt within two seconds of the final sample (15 seconds overall).
+
+After return, use `pro121_clients.reboot_gap_ns` with the preceding
+Ubuntu journal to verify the same boot reached the system reboot target
+after the receipt. Record that unsampled interval alongside the one new
+SrvrOS session, its three verified log digests and the protected queue
+result. A valid pairing says nothing about GPU work during shutdown.
+
+#### First paired warm return on `4f863d030184a82a`
+
+Session `000662cc1d2e1fea-00` followed a 5.025 s Ubuntu sample with
+11 matched i915 clients, 37.470 ms of aggregate render time and zero
+copy time. Both snapshots reported active runtime status. Two processes
+and 150 descriptor links were inaccessible in each snapshot. The reboot
+target followed the sample receipt by 3.930 s. Display audio had bound
+12.331 ms after fbcon at Ubuntu startup.
+
+All three SrvrOS logs agreed. BCS was disabled at all five checkpoints,
+matching the prior four boots of this image. The 64 KiB reservation and
+backing checks passed. Wake was released after 106.945 ms. All temporary
+views were removed, the SSD pins held and Wi-Fi stayed fenced. Desktop
+exit and cleanup passed. This observation leaves the cause of the queue
+state unresolved. This passive run exercised only state 1.
+
+#### Controlled Ubuntu copy before a paired restart
+
+The Ubuntu page comparison helper accepts `--measure-copy` as the
+desktop user. This mode opens only the render node and skips the panel
+queries and frame waits. It uses the same three private A/B/A copies
+and byte comparisons. Each destination wait has a one-second timeout.
+Read the fresh client's copy counter from its own fdinfo before submission
+and again while the context is live, after verifying the data. Report success only after closing the
+render node with positive measured copy time.
+
+Run the helper with an eight-second outer timeout after the passive
+sample. Save the binary digest, boot ID and monotonic invocation bounds.
+Use `pro121_clients.verify_copy` before requesting a single reboot and
+again on return. Compare the new queue evidence with the passive run
+on the same image. The helper closes before shutdown, so its counter
+cannot establish that any queue state survives Linux driver teardown.
+Record earlier activity on the same Ubuntu boot separately. A rehearsal
+on this unit verified three 4096-byte copies and measured 10,400 ns.
+
+The first launch stopped before GRUB because the post-destroy counter
+was zero despite verified copies. Reproduction showed one live reading
+of 11,200 ns falling to zero immediately after destroy and returning to
+11,200 ns after 10 ms. Other clients reported zero throughout. Even
+a longer workload on one client sometimes reported zero.
+
+For the follow-up use `--measure-series` with an eight-second process
+timeout. Three warm-up copies use their own client. Five fresh clients
+then each run the same three alternating copies. Each must start at zero,
+verify all data, destroy its context and close. Sample live counters up
+to 20 times at 5 ms intervals without submitting further work. Preserve
+each reading including zeros. Require `verify_copy(..., series=True)`
+to check the five readings sum to a positive total excluding warm-up.
+Seven rehearsals passed including six after five-second gaps. Treat the
+total only as evidence of activity. The byte comparisons establish copy
+correctness. This Ubuntu boot also includes the earlier failed attempt
+and rehearsals, so it cannot isolate the effect of the final copies.
+
+#### First protected enabled queue on `4f863d030184a82a`
+
+Session `000662cc604b9c03-00` verified state 2 on the same image that
+preserved disabled BCS on five previous boots. The 11 visible Ubuntu
+clients showed zero copy delta before the workload. The helper verified
+15 private 4096-byte copies. Its five measured clients reported 12,320,
+4,320, 16,240, 18,160 and 23,200 ns, totaling 74,240 ns excluding warm-up.
+The Ubuntu reboot target followed helper exit by 3.790 s. Audio bound
+232.457 ms after fbcon. Earlier rehearsals and the unsampled shutdown
+interval prevent attributing the inherited state to the final copies.
+
+All three logs agreed. Only BCS differed among the five queues and the
+recorded pre-wake configuration matched. From 2,070 to 105,530 µs all
+five BCS samples showed START 0x03eef000, CTL 0xf001, zero head and tail,
+execution status 1 and 0, and no pending work. The firmware reservation
+covered GGTT pages [16111, 16127) with verified stolen backing
+[16112, 16128). Preserve all 64 KiB in either state.
+
+Wake was released at 107.100 ms and all 16 temporary CPU views were
+removed. Desktop exit and cleanup passed. The SSD remained running with
+its buffers pinned and Wi-Fi fenced. Both inherited queue dispositions
+are now physically verified. Firmware exclusion, exclusive submission
+control and independent completion remain unproved. Native retirement,
+translation invalidation and mapping writes remain blocked.
+
+#### Submission exclusion work block
+
+Starting at `92aecee7d` on the device branch, with upstream main inspected
+at `ad5ab33b4`, reserve the shared Broadwell software blitter port for
+the Pro observer before checking ring backing. Exercise competing claims
+and independent firmware, proxy and peer holds in the hosted pipeline.
+The next checkpoint is a linked diagnostic and host fault tests. Preserve
+the installed release and keep native retirement and mapping blocked.
+
+#### Broadwell software submission block
+
+The Pro automatic diagnostic closes the shared BCS software port before
+importing the firmware interval. It competes for the same atomic slot
+as the standalone blitter submitter and the command mapping owner.
+An existing owner or outstanding loan stops the observer before wake.
+Once closed, the port stays unavailable until reset, even if the ring
+import fails, the queue is disabled or the display lease ends. No caller
+receives a releasable or lendable identity. The normal Air path does
+not request this closure.
+
+Use `tools/intel_display_capture.py --pro121 --require-port --release RELEASE --log LOG`
+for this image. Require the software closure and the protected queue
+record in each snapshot. Older logs can still verify initialization
+with `--require-init` alone. The new receipt describes participating
+SrvrOS BCS clients only. It leaves firmware, peer DMA and hardware
+ownership unproved. It changes no GPU register or page table.
+
+In the hosted pipeline, bind the reservation serial, owner epoch and
+aligned address-space root to independent continuous holds on firmware,
+display proxies, peer access and all five submission paths. Reject a
+missing hold or partial engine mask before requesting traffic closure.
+A changed generation after a possible side effect retains the transaction,
+including during reopening. These synthetic holds have no native provider.
+Quiet OpRegion fields cannot substitute for them. In particular, the
+previously identified GPE handler can clear evidence between samples.
+
+Host checkpoint on the Pro at this change: the separate diagnostic
+linked with the seal and query symbols. The pipeline passed 173 cases.
+The standalone submitter passed 2,519 cases in each of three build
+configurations and rejected direct and borrowed submission after the
+seal. Both archived queue states passed legacy replay and rejected
+`--require-port` until a synthetic port line was supplied. This is
+parser coverage only. Release `4f863d030184a82a` predates this change.
+
+#### Native software port closure on `3175fb57ea53b80f`
+
+The exact image from `48e7e4f9a` passed the disposable Q35 rehearsal,
+including refusal of foreign hardware, automatic desktop exit, log save,
+clean workspace unmount and reset. Native session `000662ccb039c1db-00`
+passed `--require-port` in the boot, periodic and exit logs. The observer
+reported the software BCS port sealed. All five queue observations
+were disabled with no pending work. The 64 KiB firmware reservation
+and backing checks passed. The pre-wake configuration and all queues
+matched the earlier passive run. Only BCS differed from the earlier
+controlled copy run on `4f863d030184a82a`.
+
+Wake released after 107.100 ms and all 16 temporary CPU views were
+removed. SSD buffers stayed pinned, the controller remained running
+and Wi-Fi stayed fenced. Desktop exit and cleanup passed. This boot
+verified the software block in state 1 only. The earlier state 2 boot
+predates the block. Firmware and peer exclusion remain unproved.
+No pipeline retirement, translation invalidation or GPU mapping writes
+occurred.
+
+#### Controlled copy with software port closure on `3175fb57ea53b80f`
+
+Session `000662cd0d269fdb-00` was inconclusive for enabled BCS. The
+same Ubuntu helper as in `000662cc604b9c03-00` verified 15 private
+4096-byte copies. Client counters reported 0, 18,080, 11,760, 4,240
+and 8,400 ns, totaling 42,480 ns excluding warm-up. The reboot target
+followed helper exit by 3.913 s. The earlier enabled trial used a
+different SrvrOS image and included prior Ubuntu rehearsals. Verified
+copy activity alone does not reliably reproduce enabled BCS.
+
+All three logs confirmed the software port closure and protected 64 KiB
+backing. All five BCS samples were disabled and empty. The recorded
+pre-wake configuration and all queues matched the passive boot of this
+image. Only BCS differed from the earlier enabled trial. Wake released
+after 107.231 ms and all 16 temporary views were removed. The SSD stayed
+running with buffers pinned, Wi-Fi stayed fenced, and desktop exit and
+cleanup passed. No native retirement, invalidation or GPU mapping writes
+occurred. State 2 with the software block remains unverified.
+
+#### Firmware and peer exclusion audit
+
+Replayed six sessions on `4f863d030184a82a` and two on
+`3175fb57ea53b80f`. Only `000662cc604b9c03-00` inherited enabled BCS,
+before the software seal existed. Both sealed boots inherited disabled
+BCS. Keep native retirement blocked. Even a sealed state 2 receipt would
+only verify the software path.
+
+Run `python3 tools/pro121_exclusion.py --release 3175fb57ea53b80f COLLECTION/session-000662cd0d269fdb-00`
+with the collected directory substituted for COLLECTION. The offline
+report verifies the manifest hashes, cumulative snapshots, observer
+sequence and desktop exit. Supply the older release explicitly for
+historical comparisons. Each result describes one boot independently.
+
+All eight boots had SWSCI low word 0x8000 and zero sampled DRDY, CSTS,
+CEVT, SCIC, ARDY and ASLC. The Pro wake checks compare a subset of the
+OpRegion and check GT wake requests and acknowledgement. The local
+requester check concerns forcewake. It gives no PCI exclusion. Both
+WiDi observations reported open on every boot.
+
+The captured DSDT (SHA-256
+`b98865fbfe9b5212d039f43ec94878946b9bc62022a120faf84f71054c5d57ce`)
+contains a display audio path. GPE _L66 can dispatch IGPU.GSCI when
+GSSE is set and GSMI clear. GEFC 6 selects SBCB. For GESF 0x15, PARM 1
+sets PCI0.AUDE bit 5 and calls HDAU.ASTR, AINI and CXDC, which can
+initialize the controller and issue codec commands. PARM 0 clears the
+bit. Both cases notify PCI0 and the method clears GESF and PARM.
+PARM at offset 0x204 is outside the six status fields. The early
+observer parses ACPI tables without evaluating this handler. There is
+no evidence it ran. Quiet samples cannot exclude intervening work or
+SMM, and the GNVS ASLB to PCI ASLS correspondence remains unresolved.
+
+The shared VT-d unit at 0xfed91000 reported GSTS 0x41000000 twice
+before wake, with a root present and translation off. The graphics
+unit at 0xfed90000 was outside this observation. PCI command samples
+span driver initialization. Excluding graphics and fenced Wi-Fi,
+23 functions had bus mastering enabled at both ends, including 11
+PCI bridges. Enablement alone tells us nothing about active transfers.
+
+* Of the other 12 functions, xHCI and speaker HDA showed no run bits
+  and had unavailable pending status. HDA command changed from 0x006
+  to 0x406, preserving bus mastering. SSD command list and FIS receive
+  remained running with no issued or active commands sampled. The
+  two pinned pages protect the inherited buffers from reallocation.
+* Nine functions lacked engine samples, including camera and HDAU
+  at 00:03.0 (command 0x006 both times). Speaker HDA at 00:1b.0
+  cannot cover HDAU. Ubuntu identifies display audio as 8086:160c,
+  subsystem 106b:013f. The Air proxy expects 106b:011b.
+
+Next inspect Pro HDAU identity, firmware routing and mailbox coverage
+around wake without taking over audio. Continuous firmware and display
+audio exclusion, verified peer destination isolation and retirement
+of earlier peer writes must be established independently. Matching
+bookends cannot supply the live ownership required by
+`intel_bdw_boot_drain.h`. Leave native retirement, invalidation and
+mapping writes disabled.
+
+#### Pro-only wake route trial
+
+Scope limited to the dedicated Pro automatic observer and offline
+exclusion replay. Reuse the existing read-only OpRegion view and
+Pro PCI inventory. No sibling dependencies, shared driver changes,
+new mappings, submission, retirement or ownership grants.
+
+The three samples bracket GT access, with the middle sample after
+the final BCS read and before release. The observer checks HDAU PCI
+identity and subsystem, command and BAR assignment/change, host AUDE,
+PCH ACPI control and PMCON, SMI enable/status under validated PMBASE
+decode, GPU SWSCI and the six OpRegion status words. PARM is compared
+privately with the first sample. Only its nonzero and change flags are
+logged. DSLP is sampled at 0x208. No HDAU MMIO, commands, status
+acknowledgements or AML evaluation. A failed first sample skips wake.
+A later failure leaves the existing release path intact. Sampled SMI
+status may be sticky and gives no attribution to a firmware handler.
+
+Use `tools/pro121_exclusion.py --require-routes` with the release and
+collected session to require all three samples and cross-check their
+times with wake duration and the last BCS read. This measures changes
+visible at the sample points. HDAU engine ownership, GNVS ASLB and
+GSMI, intervening SMM work and peer isolation remain unresolved.
+Synthetic tests exercise both queue states, mailbox activity, wrong
+subsystem, invalid PMBASE and failed in-wake observation. Physical
+acceptance pending.
+
+#### Native route observation on `974d4c5add37310f`
+
+Session `000662ce0fb61ebd-00` from `c8731bab8` passed the three-snapshot
+check. Relative to wake start, the observer sampled at −312 to −301,
+105799 to 105810 and 107835 to 107846 µs. Wake ended at 107556 µs.
+All three samples agreed.
+
+* HDAU 8086:160c subsystem 106b:013f had command 0x006, an assigned
+  unchanged BAR and AUDE 0x31. Display audio and PCI bus mastering
+  were enabled. Engine activity and exclusive ownership remain unknown.
+* PCH ACPI control was 0x80, PMCON 0x12e4, SMI enable 0x33 and SMI
+  status 0x100. That status was already present before wake. SWSCI
+  was 0x8000 with GSSE clear. All six sampled mailbox status words,
+  PARM and DSLP were zero. No transition was visible at the sample
+  points. Intervening firmware work remains possible.
+
+The software submission block held with BCS disabled and empty at all
+five checkpoints. Enabled BCS under the block remains unverified.
+Native retirement, invalidation and mapping writes stayed blocked.
+All 16 temporary views were released. SSD buffers remained pinned,
+the SSD engines remained running at both observations and Wi-Fi stayed
+fenced. Desktop exit, cleanup, Ubuntu return and recovery hashes passed.
+
+#### Display audio DMA inspection
+
+Starting from `af13092a4` with integration baseline `81286f990` reviewed.
+Add a separate Pro12,1 endpoint to the shared read-only Intel HDA
+observer and call it only in the Pro automatic diagnostic after verified
+wake release. Keep both Air profiles and all requester ownership paths
+unchanged. No companion revision changes.
+
+The Pro profile requires 00:03.0, 8086:160c revision 9, subsystem
+106b:013f, PCI command 6, D0, AUDE 0x31 and BAR0 at 0xc1810000.
+After all three route samples and removal of the GT mappings, the
+observer checks cache attributes and existing aliases before mapping
+one read-only, non-executable register page. Two bounded passes sample
+CORB, RIRB, position buffer and up to eight stream descriptors. The
+observer never follows the addresses, accesses codec data, enables
+DMA, acknowledges events or resets the controller.
+
+Replay with `python3 tools/pro121_exclusion.py --release RELEASE --require-hdau SESSION`.
+The DMA mask uses bits 0, 1 and 2 for CORB, RIRB and position writes.
+Each run bit corresponds to one stream. A nonzero base can survive a
+stopped engine. Clear run bits cannot establish retirement of earlier
+writes. The new observer supplies no ownership or retirement grant.
+Physical validation pending.
+
+#### Native display audio DMA observation on `3437356d7ffd311d`
+
+Session `000662ce63a2b435-00` from `c75a0b750` passed all three log
+checks. GT wake released after 107342 µs and all 16 views were removed.
+The HDAU census began 548 µs after release. Two matching passes took
+3910 µs total, with 58 reads and one temporary read-only page removed.
+
+GCAP was 0x3001, GCTL 1 and INTCTL 0. CORB, RIRB and position buffer
+bases and DMA enables were zero. All three output streams had control
+0x040000 with RUN clear and zero CBL, LVI and BDL base. No inherited
+buffer address was visible. The observer followed no addresses and
+issued no writes. PCI command remained 6 across the three route
+samples, with no sampled firmware change. PCI bus mastering remains
+enabled. These observations cannot prove earlier transfers drained or
+exclude firmware restarting the controller.
+
+Eight other bus-master-enabled functions outside the PCI bridge list
+still lack engine samples. Shared VT-d translation remained off.
+All five BCS samples were disabled and empty with the software block
+held. Enabled BCS under that block remains unverified. Native retirement,
+invalidation and mapping writes remained blocked. SSD engines were
+running at both samples, pins held, Wi-Fi stayed fenced and desktop
+cleanup, Ubuntu return and recovery verification passed.
+
+#### Remaining PCI requester audit
+
+Pro-only automatic diagnostic based on `58e1d1027`, reviewed against
+`origin/main` at `e4b6889e5`. Inspect conventional PCI configuration
+for the eight functions without engine samples and the four bridges
+on the camera and Thunderbolt paths. No changes to shared drivers,
+PCI configuration, the GPU lease, device mappings or dependency pins.
+
+Ubuntu sysfs showed no driver bound to the FaceTime camera at
+02:00.0. Thunderbolt NHI 07:00.0 shared group 15 with 06:00.0.
+Only domain0 and host router 0-0 were present. Domain security read
+`user` and `iommu_dma_protection` read 0. These are Linux observations
+only. Serial IO DMA 00:15.0 shared group 3 with SPI 00:15.4. All eight
+channels reported in_use, bytes_transferred and memcpy_count as zero.
+Other targets are the host bridge, MEI, LPC and PCH thermal function.
+A set bus master bit alone does not establish an active engine.
+
+The automatic observer takes two PCI samples after GT release, bracketing
+the HDAU observation. Replay with `python3 tools/pro121_exclusion.py
+--require-peers --release RELEASE SESSION`. Each pass checks BDF, device,
+revision, header and command stability and records subsystem or bridge
+bus numbers, PM state, PCIe transactions pending, link training, MSI
+and MSI-X enable and function mask. PM 4 and binary 2 mean unavailable.
+The replay compares both passes with the original topology and the
+earlier and later command samples. Neither a clear pending bit nor
+unchanged fields prove DMA retirement. Camera firmware buffers, NHI
+rings and device-specific engine state remain outside this PCI check.
+Native acceptance pending.
+
+#### First native sealed enabled BCS and partial PCI observation
+
+On `e06dc09c36e78007` session `000662cecdbb99c1-00`, all three
+snapshots independently verified state 2 under the software submission
+block. All five BCS reads had start 65990656, control 61441 and zero
+head and tail. The 64 KiB reservation and backing were verified.
+The queue matched the earlier unsealed enabled boot. This verifies
+preservation of an enabled, empty queue under the software block.
+No pending work was submitted or retired. Firmware and peer exclusion
+remain unproved. Keep native retirement, invalidation and mappings blocked.
+
+Wake released after 107496 µs and all 16 temporary views were removed.
+Route samples agreed and both HDAU passes had clear run and DMA masks.
+SSD pins held, the SSD remained running at the sample points, Wi-Fi
+stayed fenced and desktop exit, cleanup and recovery verification passed.
+
+The strict PCI check failed on 00:1f.6 in both passes. The probe expected
+header 0x80 but the independent native inventory and Ubuntu baseline both
+show 0x00. Both passes rejected that function before sampling capabilities.
+The other seven functions and four bridges had matching valid observations.
+Camera, Thunderbolt NHI and their four upstream bridges were D0 with
+transactions pending and link training clear. MSI was disabled on all six,
+and NHI MSI-X was disabled. Serial IO DMA, SPI and MEI were D0. Host and
+LPC power state and pending status for all five integrated functions
+were unavailable. All eleven had bus mastering enabled. These are PCI
+observations only.
+
+Correct the exact thermal header without relaxing identity checks.
+The host test now takes PCI identity and header data from the independent
+topology fixture. It reproduced the failure before the correction and
+passed afterward. The thermal sample still requires a new native boot.
+
+#### Native PCI audit with corrected thermal header
+
+Release `872795e8fe96eea4`, session `000662cf298639b0-00`, passed
+all three log checks. Both PCI passes agreed for all eight targets
+and four upstream bridges. The eleven previously valid rows matched
+the prior enabled BCS boot. No command changes were observed.
+
+The PCH thermal function 00:1f.6 reported subsystem 8086:7270, command
+0x006, D0 and MSI disabled. Its PCIe pending indicator was unavailable,
+as on the five other integrated targets. Camera, Thunderbolt NHI and
+their four upstream bridges had clear pending and link training bits.
+All twelve had bus mastering enabled. The shared VT-d unit still had
+translation off. The PCI audit is complete. Engine inactivity, earlier
+write retirement and continuous peer exclusion remain unproved.
+
+BCS was disabled under the software block on this boot. The previous
+boot independently verified preservation of enabled, empty BCS. GT
+wake released after 107505 µs and all 16 temporary views were removed.
+Firmware route samples agreed. Both display audio passes had clear
+DMA and stream run masks. Native retirement, invalidation and mapping
+writes stayed blocked. The SSD remained running at both observations,
+pins held and Wi-Fi stayed fenced. Desktop exit, cleanup, Ubuntu
+return and recovery verification passed.
+
+#### Offline VT-d rehearsal with all 26 functions
+
+The [shared-unit simulation](macbookpro12-1-vtd.md#complete-inventory-simulation--2026-12-17)
+replayed `000662cf298639b0-00` and preserved the inherited root.
+Even with all other prerequisites supplied synthetically, the running
+SSD alone blocks the proposed two-context root. Keep the Wi-Fi fence,
+SSD reservations and existing USB timing. No native retirement or
+translation change. The simulation required no new boot.
+
+#### SSD continuity simulation
+
+The [running SSD model](macbookpro12-1-vtd.md#running-ssd-continuity-model)
+kept the inherited root on the archived evidence. A two-page synthetic
+domain covered frozen submissions only under explicit continuity and
+ownership assumptions. A second synthetic image needed seven pages for
+two prepared commands. Both preserved the exact USB and audio mappings,
+excluded Wi-Fi and retained all SSD pages. No hardware trial or native
+retirement was authorized by this result.
+
+#### Firmware submission exclusion investigation
+
+The [AHCI handoff audit](macbookpro12-1-vtd.md#can-firmware-submissions-be-excluded-with-the-ssd-running)
+found no supported BIOS/OS handoff in the cached Ubuntu capabilities.
+The RAM-only recipe and inspected Apple task-file methods do not
+establish continuous exclusion of firmware writers. Keep the running
+SSD undisturbed, Wi-Fi fenced and native VT-d activation and GPU
+retirement blocked. No new hardware trial was scheduled.
+
+#### Graphics-only isolation investigation
+
+The [offline aperture replay](macbookpro12-1-vtd.md#can-the-graphics-unit-alone-isolate-the-pro)
+found possible incoming write paths to the reserved blitter buffer,
+every aligned spare in the observed run and linear aliases of the first
+image page. The graphics remapper alone cannot establish exclusion.
+The private pair also needs protection from direct peer DMA into RAM.
+Keep native retirement, VT-d changes and mapping writes blocked. This
+work changes only host analysis, tests and documentation. No boot,
+SSD operation, USB timing change or Wi-Fi enablement is required.
+
+#### Scanline-aware presentation simulation
+
+This host-only follow-up to the [graphics isolation investigation](macbookpro12-1-vtd.md#presentation-with-the-inherited-mapping)
+uses the existing front buffer geometry. It changes no presenter,
+interrupts, poll intervals or hardware state. Replay the complete archived
+session with the following commands.
+
+```sh
+python3 tools/pro121_scanline.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+PYTHONPATH=tools python3 -m unittest test_pro121_scanline test_pro121_graphics_isolation test_pro121_exclusion test_bcm43602_inventory
+```
+
+The two pipe A observations were frame 930 line 1254 and frame 931 line
+1590. At 2720 × 1646 totals and the preferred 268.50 MHz EDID clock,
+1982 lines take approximately 20.078 ms, consistent with the recorded
+20.058–20.082 ms observation interval allowing timestamp rounding.
+This checks plausibility only. It cannot establish the live line origin,
+clock stability, counter coherency near wrap or display fetch lead.
+
+Model one already rendered generation at one scheduling opportunity.
+Both desktop and displayd can restore old and new cursor areas and then
+draw the cursor separately. Charge three 16 × 16 copies for this example,
+including a synthetic rectangular cursor draw. The real cursor stores,
+blit fallback, rendering and system call overhead require separate
+measurement. For a window move charge two overlapping 1024 × 768 copies
+offset by 32 pixels along both axes. Clip each copy and count overlap
+twice. Round the combined vertical extent outward to eight-row X tile
+boundaries for timing only.
+
+The earliest possible sampled position must be past the last affected
+row plus a trailing guard. The latest possible completion must be strictly
+before the next scan of the first affected row minus the prefetch guard.
+Reserve one line for phase uncertainty, then account for sample age,
+dispatch delay, copy and completion. This also handles a copy across line
+zero. Never split a batch around the beam. On a miss, stale observation
+or missing bound, decline the optimization immediately. No busy wait,
+extra wakeup, dropped damage or change to the existing fallback is modeled.
+
+Each column counts eligible starting lines out of 1646, with one
+opportunity per line. These are synthetic phase counts, not measured
+success rates. The last two columns change one baseline input each.
+
+| Batch | 2 GB/s, 50 µs delay | 500 µs delay | 0.5 GB/s |
+| --- | ---: | ---: | ---: |
+| Cursor down 16 rows | 1593 | 1548 | 1592 |
+| Cursor from top to bottom | 25 | 0 | 24 |
+| Window move | 485 | 441 | 0 |
+| Full redraw | 0 | 0 | 0 |
+
+Other illustrative assumptions are 15 µs sample age (50 µs maximum),
+5 µs per copy, 200 ns per copied row, 20 µs for write completion,
+8 lines of prefetch and 2 trailing lines. At baseline the full copy
+costs 8.587 ms before sample age. The entire nominal blank lasts only
+0.466 ms. The two cursor workloads each cost 96.136 µs but the long
+jump needs the same vertical gap as a full redraw.
+
+The independent absolute-frame test checks all lines for six batches
+under three cost profiles. Before considering any native path, establish
+how to stage the entire generation including cursor writes, measure
+worst-case costs through visible completion and bound scanout uncertainty
+and interruptions. Average throughput alone cannot provide those bounds.
+No tear-free result is claimed. Native retirement, mapping changes and
+VT-d activation remain blocked. USB timing, SSD operation and the Wi-Fi
+fence remain unchanged.
+
+#### Automatic front-buffer timing trial
+
+Scope is the dedicated Pro automatic deskd build and host log analysis.
+After Help appears, reuse the allocated physical canvas and normal
+blit syscall to copy unchanged pixels. Trace the existing desktop wait
+and copy separately. Leave the kernel, boot arguments, USB timing, SSD
+pins, Wi-Fi fence and both native activation blocks unchanged.
+
+The automatic build runs six rounds of the four physical rectangle
+sequences from the scanline simulation. Each starts after an ordinary
+desktop wait, at least 350 ms after the preceding sample completes.
+There are no added sleeps or scanline reads. The 2× canvas must be
+1280 × 800 logical with a 2560-pixel physical stride, on the unfenced
+2560 × 1600 presentation path. This benchmarks uploads only. It excludes
+compositing and uses a repeated already-painted rectangle for the cursor.
+
+After verifying the normal cycle return, run the archived log check.
+
+```sh
+python3 tools/pro121_copy.py --release RELEASE COLLECTION/session-ID
+```
+
+All durations are microseconds except late ticks. Wait tracing separates
+blocked time from total and maximum ready-to-run delay. A wait without
+dispatch supplies no dispatch latency. The upload time includes syscall
+entry, staging, service checkpoints and return. Copy ready time overlaps
+that interval and the surrounding instrumentation. A subsequent MFENCE
+interval includes timestamp overhead. The adjacent clock-only interval
+shows the measurement floor. Zero is below resolution. Neither the CPU
+fence nor successful blit return timestamps write arrival at the display
+engine or visible panel completion. Do not subtract medians to infer a
+hardware latency. No sampled maximum authorizes a scheduling guarantee.
+Reject partial sequences, invalid scheduler traces and failed exits.
+Keep the existing presenter policy.
+
+#### Native framebuffer timing return · 2026-12-17
+
+Release `0cc2f84da7f3ba2a` from `3e41109b1`, session
+`000662dc6573df99-00`, passed all three snapshot and exit checks.
+Help ran for 15.004 seconds at 2560 × 1600, 2× scale. Six repetitions
+per case copied already composed pixels. The times include syscall and
+staging costs. Payload rates count overlapping regions separately.
+
+| Upload | Median µs | Range µs | Median MB/s | Maximum through CPU fence µs |
+| --- | ---: | ---: | ---: | ---: |
+| Nearby cursor | 25 | 24–27 | 122.88 | 29 |
+| Top-to-bottom cursor | 23 | 22–24 | 133.57 | 26 |
+| Two window rectangles | 1854 | 1825–1926 | 3393.45 | 1928 |
+| Full image | 4465.5 | 4456–4507 | 3669.02 | 4510 |
+
+All 24 waits included dispatch. Median ready delay was 40 µs and the
+maximum was 245 µs. No dispatch occurred during the upload traces.
+The 1–3 µs fence interval overlaps the 2–3 µs timer control range.
+Panel-visible completion remains unknown. Even the fastest full upload
+exceeded the nominal 466 µs blank by over nine times.
+
+For sensitivity, feed each maximum through-fence time into the scanline
+model as the whole cost with the original 15 µs sample age, two trailing
+and eight prefetch lines. In table order, 1599, 31, 644 and 0 of 1646
+phases fit. Adding 245 µs after sampling yields 1575, 7, 620 and 0.
+This added delay is hypothetical. The observed dispatch delays preceded
+the uploads. These illustrative counts omit unknown display visibility
+latency and cannot establish a tear-free guarantee. Prioritize sampling
+after dispatch and testing complete small damage batches offline.
+
+The disabled blitter queue stayed sealed. Wake was released, with zero
+mapping writes, retirement or VT-d activation. SSD pins and running
+engines, Wi-Fi fence and unchanged USB recipe verified. PCI snapshots
+matched. Ubuntu returned with an empty one-shot entry and recovery
+`f9cbab44a38847a8` intact. No new boot scheduled.
+
+#### Measured partial presentation development
+
+Scope is a Pro-specific RAM presenter and host tests using the pinned
+deskd geometry and SrvrUI damage merger. There is no production call
+site, live scanline read, new wake source or hardware grant.
+
+The [RAM presenter](../../userspace/deskd/pro121_partial.h) composes
+the complete pending batch before sampling. It checks the desktop
+generation, sample coherence, mode and age (at most 50 µs). A fallback
+uploads all pending rectangles immediately in normal order. A miss can
+defer the entire batch once if the caller already expects a pass within
+1 ms and both predicted line phases fit. A retry recomposes the latest
+merged damage, samples again and either fits or falls back. There is no
+sleep, polling or request for a new deadline. A failed upload preserves
+the batch for repaint. This cannot undo earlier visible writes.
+
+The profile charges 29 µs per rectangle plus 29 µs per 48 rows and
+1928 µs per 6,291,456 bytes, each term rounded up. This deliberately
+charges overlapping overheads. The latter rate is slower than the
+observed full-copy rate. Add 245 µs of hypothetical interruption and a
+separate **assumed** 50 µs visibility margin. Neither is a hard bound.
+An absent margin forces fallback. Use 15 µs sample age, the existing
+8-line prefetch and 2-line trailing margins, and one line of uncertainty.
+Only the hazard interval is rounded to tile rows.
+
+| Real damage merger input | Uploaded bytes | Model µs | Fits now | Retry candidate | Immediate fallback |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default arrow moved 8 logical pixels on each axis | 8,640 | 360 | 1542 | 100 | 4 |
+| Arrow from top left to bottom right | 7,104 | 401 | 0 | 0 | 1646 |
+| 512 × 384 logical window moved 16 pixels on each axis | 3,379,200 | 1844 | 652 | 100 | 894 |
+| Damage overflow to full image | 16,384,000 | 6312 | 0 | 0 | 1646 |
+
+Each row sweeps 1646 synthetic phases with a hypothetical existing pass
+in 1 ms. Without that pass every retry candidate falls back immediately.
+The nearby arrow becomes one 40 × 54 physical rectangle. The two window
+positions merge to 1056 × 800. These are illustrative workloads using
+real geometry, not captured desktop motion or measured success rates.
+
+Run the host tests and optionally validate the profile against the
+archived session from the previous section on Linux.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_partial test_pro121_scanline test_pro121_copy
+python3 tools/test_pro121_partial.py COLLECTION/session-000662dc6573df99-00
+```
+
+The host tests passed all 6584 phase comparisons, both retry prediction
+endpoints, rollover, freshness, clipping, failed uploads and retained
+damage. The archived profile replay and existing desktop presentation
+fixture passed. Before live use, establish coherent post-composition
+sampling, real visibility and interruption bounds and an existing
+deadline for any deferred work. Keep the native path unchanged.
+
+#### Read-only scanline timing diagnostic
+
+Scope is the Pro automatic image's existing boot observation interval,
+a host fixture and a saved-log verifier. Keep the desktop timing workload
+and hardware gates unchanged. No native scheduling decision uses this data.
+
+The dedicated automatic kernel replaces only the capture object in the
+verified kernel link. The exact Pro recipe, identity checks, firmware
+framebuffer, power wells and existing read-only mappings precede sampling.
+Require the observed pipe A source, X-tiled plane and eDP totals before
+reading the two already allowlisted registers. The first boot CPU samples
+during the existing 20 ms gap before USB startup. No new forcewake,
+mapping, interrupt, waiting loop or panel operation is requested.
+
+At most 2000 attempts, spaced at least 10 µs apart, bracket DSL
+(0x70000) with frame counts (0x70040) and monotonic timestamps.
+Discard a bracket crossing one frame transition. Reject larger jumps,
+invalid lines and register failures. Save roughly 500 µs anchors and
+both sides of every accepted line wrap and frame transition. The fixed
+64-entry trace is printed only after successful endpoint checks and
+unmapping. Missing coverage, overflow or retained mappings cannot pass.
+The unchanged automatic desktop still exercises the previous CPU copy
+benchmark after boot. The scanline diagnostic itself has no write path.
+
+Run the C-backed host test and, after a native return, the saved-log
+verifier with the release and collected session directory.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_dsl test_pro121_cycle test_pro121_copy
+python3 tools/pro121_dsl.py --release RELEASE COLLECTION/session-ID
+```
+
+The verifier unwraps DSL independently of the frame counter, reports
+the lines bracketing both transitions, and checks whether all retained
+timestamps permit a common line-zero origin at 5440/537 µs per line.
+Allow one line of phase and the microsecond timer resolution. Report
+excess phase separately from the endpoint rate interval. A mismatch
+calls for inspection of the actual clock, scanout and sample latency.
+The simulated frame increment at line 1600 is a fixture input only.
+A consistent boot trace cannot establish desktop sampling latency, the
+pixel fetch origin, prefetch lead or visible write completion.
+
+#### Native scanline timing return · 2026-12-17
+
+Release `2d191659987164a4` from `b912b0022`, session
+`000662dcacfaae1e-00`, passed the three-snapshot and exit checks.
+All 1999 frame–line–frame samples in the boot interval were accepted.
+The longest read bracket was 3 µs and the largest start-to-start gap
+was 11 µs. All 45 saved anchors were consistent with the nominal
+10.13035 µs line period. The endpoint interval was 10.12563–10.13793 µs.
+This was one boot interval with one observed frame change and one wrap.
+
+| Timestamp bracket (µs) | Pipe A line | Frame |
+| --- | ---: | ---: |
+| 845640–845641 | 1598 | 675 |
+| 845650–845651 | 1599 | 676 |
+| 846120–846121 | 1645 | 676 |
+| 846130–846131 | 0 | 676 |
+
+The first new frame reading preceded the first zero-line reading by
+480 µs. Keep frame and line transitions independent. Using a frame
+increment as line zero would misplace the beam near the end of the
+active image. The trace does not identify the pixel fetch boundary.
+
+The repeated desktop workload passed all 24 samples. The maximum ready
+delay was 95 µs. Window and full-image maxima through the CPU fence rose
+to 1963 and 4559 µs from 1928 and 4510 µs. Preserve both sets of raw
+results. The earlier model uses a single run and supplies no hard bound.
+Next compare post-composition samples against upload completion in
+observation mode, including delays around both counter transitions.
+Keep live scheduling disabled pending display visibility evidence.
+
+The blitter remained disabled and sealed. GPU wake was released with
+no mapping writes or retirement. Shared translation remained off, peer
+snapshots matched, SSD pins and running engines were preserved and
+Wi-Fi stayed fenced. USB timing was unchanged. Recovery was verified
+and the one-shot boot entry cleared.
+
+#### Desktop upload observation
+
+Scope is the dedicated automatic kernel only. Bracket existing gfx blit
+calls in the kernel address space and report after desktop exit. Preserve
+the exact userspace archive and boot recipe. Do not use samples for
+scheduling, submit GPU work, change USB service or activate translation.
+
+After the earlier sealed boot observation and the Wi-Fi exit fence,
+revalidate the device identity and two reserved display pages. Use
+temporary supervisor-only read-only NX views of the power well and
+pipe A. Verify their cache attributes in the kernel address space,
+recheck the mode at close and verify unmapping before automatic return.
+A retained mapping blocks the normal return. The observer has no GPU
+write callback, userspace mapping, polling loop or new user ABI.
+
+Only the dedicated automatic syscall object samples scale-one uploads.
+Read frame, line, frame between monotonic timestamps immediately before
+the first kernel blit and immediately after the last successful blit.
+The existing 64 KiB staging loop, address-space switches and service
+checkpoints are unchanged. Time between stamps includes intermediate
+staging and any interruptions. Initial staging precedes the first stamp.
+The last stamp precedes return and the existing userspace CPU fence.
+These observations cannot prove when pixels became visible.
+
+Buffer up to 80 records in RAM and log them after desktop exit. No logging
+or sleep occurs in the sampled path. The unchanged benchmark supplies
+54 uploads in 24 batches. Match their exact rectangles, ordering and
+timestamps, retaining other desktop uploads separately. Reject overflow,
+missing pairs and invalid cleanup. Mark frame-straddling stamps, brackets
+over 50 µs, possible hidden refreshes and timing mismatches for review.
+A scanline intersecting a rounded vertical damage band measures geometry
+only. It does not establish tearing or grant permission to schedule.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_upload test_pro121_copy test_pro121_cycle test_pro121_dsl
+python3 tools/pro121_upload.py --release RELEASE COLLECTION/session-ID
+```
+
+The host adapter exercises both views, refused identity, wrong root,
+mapping and cleanup failures, mode mismatch, software seal loss,
+invalid lines and capacity. The prior kernel link reproduced the verified
+release before rebuilding the automatic main, probe and syscall objects.
+The userspace archive matches release `2d191659987164a4` byte for byte.
+
+#### Desktop upload return · 2026-12-17 · incomplete
+
+Release `764e7265891e1865` from `674a42443`, session
+`000662dcf814d7ee-00`, returned to Ubuntu. All three snapshots verified.
+The upload observer reported `active=0 valid=0 clean=1 count=0 dropped=0`.
+The verifier correctly refused the run. There are **zero of 54** expected
+pairs. The original header cannot distinguish a skipped entry from a
+failed prerequisite, mapping or mode check. Do not infer upload phase or
+enable scheduling from this run.
+
+The independent boot trace accepted 1998 samples with 45 saved anchors,
+a 3 µs maximum bracket and 11 µs maximum gap. Nominal timing remained
+consistent. The frame change was bracketed by lines 1598 and 1599, and
+the line wrap by 1645 and 0. All 24 ordinary benchmark records survived.
+Median copy times in µs were 26.5 for the nearby cursor, 24 for the
+long jump, 1852.5 for the window and 4520.5 for the full image.
+
+This boot also captured the enabled firmware blitter with zero head and
+tail at all five observations, verified 64 KiB protection, the software
+seal and a complete unchanged peer census in one session. This does not
+establish firmware or peer exclusion. Wake was released, no GPU mapping
+writes or native retirement occurred, shared translation stayed off,
+SSD pins and running engines were observed and Wi-Fi remained fenced.
+Recovery verified and the one-shot entry cleared.
+
+The follow-up records the first refusal after cleanup without additional
+hardware reads. For `identity-field`, indices 0–8 mean device ID, class
+and revision, subsystem, PCH, command, power state, power validity,
+firmware match and MMIO safety. Indices 9–12 are BAR0–3. Mode fields
+are register offsets. Map and leaf fields are capture page indices.
+The host fixture checks skipped entry, refusal details and cleanup.
+This reporting change has not been booted.
+
+#### Desktop observer refusal identified · 2026-12-17
+
+Release `ce29ba93af68f552` from `848515ea6`, session
+`000662dd28d6bb72-00`, recorded `stage=before-map reason=map field=0
+value=0 clean=1`. Field zero is the power-well page. The zero value is
+a placeholder for mapping failure. No power register was read. The
+desktop completed all 24 timing batches but captured zero of 54 pairs.
+The verifier correctly rejected the upload trial. All 1999 boot samples
+were accepted separately.
+
+The early capture releases its temporary views before HDA starts.
+The Pro audio driver then mapped four pages at `0xffffc001f5000000`
+for BAR `0xc1814000` and reported a working codec before desktop entry.
+The observer reused that base and the existing-mapping check refused
+page zero. The production mapping helper reproduced this collision
+in the host fixture with the audio range present.
+
+Only the Pro desktop observer now selects a separate kernel virtual
+window 64 KiB above the early base. The power and pipe pages are at
+offsets 0x10000 and 0x15000 from that base. All map, read, leaf and
+cleanup paths use the same selector. Existing destinations still cause
+refusal. The host tests cover conflicts at either new slot, including
+cleanup of the first when the second is occupied. The shared probe test
+and 17 focused tests passed. The fix awaits native verification.
+
+The return showed the inherited blitter disabled and sealed, wake
+released, no retirement or mapping writes, shared translation off,
+stable peers, SSD pins held and both AHCI engines running. USB timing
+and Wi-Fi fencing remained unchanged. Recovery verified, one-shot
+entry empty. No rearm.
+
+#### 2026-12-17 · Separate-region scheduling replay
+
+Release `ac11de43f32f423e` at `6d5f7aba3`, session
+`session-000662ddb136f190-00`, verified the corrected desktop mappings.
+All 2000 baseline observations and 61 upload pairs qualified. The 24
+timed batches matched 54 pairs, with seven incidental uploads and no
+drops. Cleanup and recovery verified. The observer did no scheduling.
+
+From the repository root, replay the archived session directory containing
+the three original logs with
+`python3 tools/pro121_regions.py --release ac11de43f32f423e SESSION_DIRECTORY`.
+Run `python3 -m unittest discover -s tools -p 'test_pro121*.py'` for host checks.
+
+The offline planner keeps copy order, duplicate rectangles and one target
+scanout for the entire batch. For each eight-row-rounded region it intersects
+the permissible delays between the previous scan and the next read.
+It searches less than one turn ahead, using nominal line timing and
+allowing for the full unknown phase within the first sampled line.
+A delay shifts the entire trace. No timers or device code run.
+
+The separate model uses each region's earliest observed start relative to
+the first pre-upload stamp and the latest common CPU ordering point across
+six repetitions, widened for timestamp rounding. The whole-band comparison
+uses the same end point. The hypothetical post-stamp comparison would
+require a separate completion guarantee for each copy. Neither a post stamp
+nor a CPU fence proves visibility to scanout.
+
+With two trailing lines, eight prefetch lines, 50 µs jitter and 20 µs
+completion allowance, immediate opportunities out of 1646 starting lines
+and outcomes for the six recorded starts per case were as follows.
+
+| Workload | Whole | Separate | Separate immediate / delayed / deferred |
+| --- | ---: | ---: | ---: |
+| Cursor | 1593 | 1593 | 6 / 0 / 0 |
+| Long jump | 26 | 26 | 0 / 6 / 0 |
+| Window move | 639 | 671 | 2 / 4 / 0 |
+| Full screen | 0 | 0 | 0 / 0 / 6 |
+
+The four delayed window moves saved about 324 µs each in simulation.
+For long jumps the scan missed every individual upload region, yet the
+two cursor positions would land in different frames at the observed
+starts. Raising jitter to 500 µs left no feasible long jump. Full-screen
+copies exceed blanking in both scenarios.
+
+These are in-sample estimates. A faster second-copy start can invalidate
+the assumed minimum offset. Before live use, establish enforceable start
+and completion bounds, scanout visibility and a fallback for missed
+deadlines. Native scheduling, GPU retirement, mapping changes and VT-d
+activation remain blocked. USB timing, SSD operation and Wi-Fi fencing
+are unchanged.
+
+#### 2026-12-17 · Deadline and fallback experiment in RAM
+
+Run `python3 tools/pro121_ram.py --release ac11de43f32f423e SESSION_DIRECTORY`
+on the same archived logs. The simulator uses 2560 × 1600 RAM surfaces
+with one generation byte per pixel. It replays measured upload offsets
+and the final CPU ordering event on a virtual clock. Initial sample age
+is zero. Separate regions share one target frame and the ordering point.
+There is no native display access, timer, page flip or production change.
+
+The first decision checks the entire admissible interval including the
+last integer nanosecond. The experiment assumes one existing pass 1 ms
+later, following the earlier RAM presenter's retry limit. Both possible
+predicted lines must admit a fresh sample aged up to 50 µs. A prediction
+only retains damage. The retry uses a new simulated sample, with the
+initial phase at mid-line. It cannot request a second retry.
+
+| Measured starting phases | Immediate | After retry | Ordinary redraw |
+| --- | ---: | ---: | ---: |
+| Cursor | 6 | 0 | 0 |
+| Long jump | 0 | 0 | 6 |
+| Window move | 2 | 1 | 3 |
+| Full screen | 0 | 0 | 6 |
+
+Both 50 and 500 µs jitter assumptions gave these counts. The long jumps
+missed the retry budget in the first case and had no common window in
+the second. Ordinary redraw copies all pending regions without a timing
+guarantee. It can tear. The simulator checks final pixels against the
+composed RAM surface, without assuming an atomic swap.
+
+Across both scenarios, all 18 admitted runs were repeated with a failed
+last upload and separately with ordering one nanosecond past budget.
+All 36 retained damage through a failed redraw and recovered on repair.
+Both injected stale retries fell back. A partial copy can leave mixed
+pixels until repair. The model checks copy starts and final completion,
+but cannot prevent an overrun inside an upload or establish panel
+visibility. The observed offsets are estimates, and there is no proof
+that a real pass occurs at 1 ms. No authorization for live scheduling,
+GPU retirement, mapping or VT-d follows from these results.
+
+#### 2026-12-17 · Horizontal band replay on RAM surfaces
+
+Run `python3 tools/pro121_bands.py --release ac11de43f32f423e SESSION_DIRECTORY`
+on the archived Pro session. The host model takes a frozen composed
+surface and splits damage into strips of 64, 96, 104, 112, 128, 256,
+512 or 1600 physical rows. Intersections retain the original copy order
+within each strip and include duplicate writes. Empty strips cost nothing.
+No live driver or desktop path uses the experiment.
+
+For each workload, scale the largest measured interval from first
+pre-upload sample through CPU ordering by bytes copied, round up and
+add an assumed 10 µs per rectangle piece. Compare continuous copies
+with virtual starts at least 1 ms apart. Reserve a possible 1 ms retry
+and require total modeled duration with margins below one scanout period.
+The original two trailing and eight prefetch lines apply to every band.
+A single target frame must satisfy all bands. The 50 or 500 µs jitter
+margin limits total lateness relative to planned offsets. The assumed
+completion allowance is 20 µs. No individual band timing was measured.
+
+At 50 µs jitter these paced heights admitted the most immediate starts
+among the tested heights when each strip could complete independently.
+The phase sweep counts immediate starts out of 1646. Recorded starts
+use six original scanlines per workload.
+
+| Workload | Rows | Strips | Modeled span | Immediate phases | Recorded starts scheduled | With shared final completion |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Window move | 96 | 9 | 8.05 ms | 1488 | 6/6 | 4/6 |
+| Full screen | 104 | 16 | 15.12 ms | 1420 | 5/6 | 0/6 |
+
+At 500 µs jitter the corresponding immediate counts fell to 1444 and
+1375. The recorded individual-completion results were unchanged. A full
+redraw starting at line 1632 fell back. Continuous copying at these
+heights scheduled four of six per workload including one retry each.
+Pacing improves phase coverage at the cost of longer transactions.
+
+An independent absolute-clock test checks common scan generations
+across every start line. Fault tests cover stale retries, late strips,
+overruns, partial pixels and retained damage through a newer composition
+and repair. Fallback has no timing guarantee. Before any live scheduling,
+measure strip cost, dispatch spacing and completion visibility, and
+address frame changes during a multi-pass transaction. The RAM results
+confer no GPU, mapping or VT-d authorization.
+
+#### 2026-12-17 · Automatic band timing probe prepared
+
+Only the Pro automatic diagnostic desktop replaces the previous 24
+whole-batch samples. After Help appears, record two bursts separated by
+at least four seconds. Each burst samples eight no-copy control passes,
+nine 96-row window strips (17 uploads including overlaps) and sixteen
+104-row full-width strips (16 uploads). The last strips are 32 and 40
+rows. Recopy the current composed pixels after each ordinary desktop
+wait. Do not change wait policy, pace the copies or select a scanline.
+Buffer each burst before reporting. The existing kernel observer has
+room for 66 measured uploads and 14 incidental ones. Reject drops.
+
+Use `python3 tools/pro121_band_trace.py --release RELEASE SESSION_DIRECTORY`
+on the archived return. Check both bursts, the CPU copy and ordering
+times, timestamp overhead, ready and blocked time, dispatches, adjacent
+start intervals and spans. Match every rectangle against the existing
+pipe A stamps. No-copy controls still include trace and fence overhead.
+Intervals are measured under this diagnostic workload. The CPU fence
+does not establish panel visibility. Earlier archives remain readable
+with pro121_copy.py and pro121_upload.py.
+
+No USB timing, SSD, Wi-Fi, GPU retirement, mapping or VT-d changes.
+Native verification remains pending.
+
+#### 2026-12-17 · Band return and dedicated virtual presentation queue
+
+Release `6bfd42390cbe7382`, session `session-000662de0c59b718-00`,
+returned with 1999 accepted baseline samples, 66 matched and seven
+incidental uploads, no drops and verified cleanup and recovery.
+All 64 consecutive intervals were 9962–10038 µs. The ordinary Help loop
+took about 80 ms for nine window strips and 150 ms for sixteen full-width
+strips. CPU copy plus ordering summed to 1.944–1.965 ms and 4.731–4.732 ms.
+
+From SrvrOS run
+`python3 tools/pro121_presenter.py --release 6bfd42390cbe7382 SESSION_DIRECTORY`
+on the original three logs. The RAM presenter reserves absolute virtual
+callbacks independently of input and desktop waits. For each position it
+charges the larger of two measured ordered times plus 1 µs for rounding.
+All strips must fit one target frame before the first copy. Schedule each
+release after both the previous reservation and the previous scan of the
+strip, with two trailing lines. Allow an entire uncertain sample line,
+eight prefetch lines and 20 µs assumed visibility lag. Require the entire
+job, including initial delay, to finish within one turn. No real timer runs.
+
+The table counts admissible starts out of 1646 phases, including delayed
+first callbacks. Each callback has its own dispatch allowance. The 74 µs
+case uses the longest observed ready delay as a sensitivity input. It is
+not a measured timer bound.
+
+| Dispatch allowance | Window individual | Window shared | Full individual | Full shared |
+| --- | ---: | ---: | ---: | ---: |
+| 50 µs | 1646 | 1646 | 1624 | 1111 |
+| 74 µs | 1646 | 1646 | 1620 | 1071 |
+| 500 µs | 1646 | 1646 | 1496 | 0 |
+
+With independent completion and 74 µs dispatch allowance the two original
+starting phases yielded modeled reservations of 2.66 and 4.67 ms for
+window moves, 7.52 and 5.96 ms for full redraws. Shared completion requires
+the final CPU ordering point to precede every strip's deadline. It rejected
+the full redraw starting on line 1328. Neither visibility model has been
+verified on the panel.
+
+An independent backwards calculation checks all phases at 74 µs.
+Tests inject lateness, overrun and superseding content at all 25 positions.
+A stopped job retains damage for ordinary redraw, which can tear. No rollback
+is assumed. Before live use, qualify actual callback latency under load,
+buffer lifetime and scanout visibility. GPU retirement, mapping changes
+and VT-d remain blocked. USB timing, SSD operation and Wi-Fi fencing are
+unchanged.
+
+#### 2026-12-17 · Dedicated timer worker prepared for observation
+
+The automatic diagnostic desktop starts one joinable worker after Help
+settles. It issues 48 independent one-shot requests, each due 1000 µs
+from arm. Even samples use absolute CLOCK_MONOTONIC clock_nanosleep.
+Odd samples use the next scheduler tick with a bounded recheck on early
+wake. Neither path changes the Pro's 100 Hz LAPIC or creates a hardware
+timer. No spinning, presentation callback or new desktop wait is used.
+
+The first 24 requests run with Help idle. During the second 24, the UI
+recopies one unchanged 104-row strip after each normal wait, bounded to
+56 uploads. The worker cannot access the display. The UI logs after
+joining it. Verify actual upload overlap by path on the native return.
+This is a synthetic desktop load. No user input is required.
+
+Use `python3 tools/pro121_timer.py --release RELEASE SESSION_DIRECTORY`
+on the archived three logs. Report first userspace timestamp after wake
+minus deadline separately from blocked and ready durations. Attribute
+wake, scheduler selection and return only on unambiguous single-timeout
+samples. The two paths share the existing tick service. No latency bound,
+live scheduling, GPU retirement, VT-d or mapping grant follows. USB timing,
+SSD operation and Wi-Fi fencing remain unchanged. Native results pending.
+
+#### 2026-12-17 · Timer return and shared deadline simulation
+
+The timer worker returned 48 single-timeout observations in native
+session `session-000662deba4712ce-00`, release `1760ac0a1e8aad7f`.
+All active requests overlapped strip copies and no idle ones did. At
+100 Hz the absolute and direct tick paths missed the requested 1 ms
+deadline by about 19 and 9 ms respectively. Maximum observed ready
+delay was 260 µs. No hardware deadline was programmed.
+
+Run `python3 tools/pro121_deadline.py --release 6bfd42390cbe7382 SESSION_DIRECTORY`
+on the earlier band archive, session `session-000662de0c59b718-00`.
+The host model uses one virtual 2.7 GHz comparator, one outstanding
+presentation ticket and a stream of 100 Hz deadlines derived from a fixed
+epoch. Recompute the minimum after cancellation or dispatch. A stale
+interrupt checks current due times. A cancelled deferred ticket cannot
+claim replacement work. On ties the system tick wins, and RAM copies run
+outside the interrupt. Each tick provides one modeled network service,
+preemption opportunity and idle USB poll eligibility. Presentation alone
+provides none. No USB controller or actual scheduler runs in this model.
+
+A delayed interrupt spanning multiple ticks advances logical time once,
+records missed periods, coalesces service and abandons presentation.
+This records a failure to maintain cadence. It cannot recover missed
+polls. Restoring tick-only mode keeps the original phase, without testing
+any real LAPIC mode transition.
+
+Two measured starts per workload crossed with 12 simulated offsets in
+the system tick give 24 trials per cell. The reservation allows 74 µs
+per dispatch, with 20 µs assumed visibility lag. The table counts jobs
+completed on schedule. Costs below are modeled, not measured TSC-deadline
+interrupt overheads.
+
+| Dispatch / tick cost | Window individual | Window shared | Full individual | Full shared |
+| --- | ---: | ---: | ---: | ---: |
+| 0 / 0 µs | 24 | 24 | 24 | 12 |
+| 50 / 20 µs | 24 | 24 | 24 | 12 |
+| 50 / 50 µs | 17 | 13 | 8 | 3 |
+| 260 / 20 µs | 0 | 0 | 0 | 0 |
+
+All 384 trials checked four tick boundaries and returned to tick-only
+operation. Rejected, late or overrun jobs used ordinary RAM repair, which
+has no tear-free guarantee. The simulated tick can preempt a copy. The
+model does not bound interrupt masking, measure panel visibility or prove
+native USB latency. Test predictable collision avoidance before a live
+transition. No native timer, GPU retirement, VT-d, SSD, USB or Wi-Fi change.
+
+#### 2026-12-17 · Predicting 100 Hz tick collisions in RAM
+
+Use the preceding band archive with
+`python3 tools/pro121_deadline.py --predict --release 6bfd42390cbe7382 SESSION_DIRECTORY`.
+Omit `--predict` for the original simulation. The virtual phase is known
+exactly. Reserve 50 µs after every 10 ms boundary, including the initial
+epoch. A band must fit its full 74 µs dispatch allowance and measured
+copy budget strictly before the next boundary. Otherwise move its release
+past tick service, propagate the delay through later bands and check the
+entire frame again. A later target is valid only within the same one-turn
+budget. Report newly infeasible jobs as tick_conflict before any scheduled
+copy. No actual dispatch delay or tick cost feeds the planner.
+
+In the 50 µs dispatch plus 50 µs tick scenario, each cell compares
+24 jobs before and after prediction.
+
+| Workload | Independent band completion | Shared final completion |
+| --- | ---: | ---: |
+| Window | 17 → 24 | 13 → 24 |
+| Full | 8 → 24 | 3 → 12 |
+
+Partial repairs in this scenario fell from 31 to zero. Twelve shared full
+redraws still lacked a frame window. Ideal and moderate results were
+unchanged. At 260 µs dispatch no job met the 74 µs budget. All 384 jobs
+checked the original system tick phase, service counts, USB eligibility
+and tick-only restoration. Fallback remains an unsynchronized RAM redraw.
+
+The separate admission sweep crossed 1646 starting scanlines with 12
+tick offsets per workload and completion model. Each row totals 19752.
+
+| Workload and completion | Admitted | Already infeasible | New tick conflicts | Admitted on later frame |
+| --- | ---: | ---: | ---: | ---: |
+| Window, individual | 19752 | 0 | 0 | 20 |
+| Window, shared | 19752 | 0 | 0 | 50 |
+| Full, individual | 19420 | 312 | 20 | 0 |
+| Full, shared | 12217 | 6900 | 635 | 0 |
+
+Window reservations finished up to 8.54 ms later. The sweep counts
+modeled opportunities, not a real-world success rate. Tests compare
+forward admission with a backward calculation, exercise exact boundaries
+and verify refusal when actual service exceeds the assumed allowance.
+Tick phase uncertainty, service duration and panel visibility still need
+qualification. No production or device settings changed.
+
+#### 2026-12-17 · Variable tick and dispatch margins in RAM
+
+Run `python3 tools/pro121_jitter.py BAND_SESSION TIMER_SESSION` with the
+original session directories for releases `6bfd42390cbe7382` and
+`1760ac0a1e8aad7f`. The verifier requires matching archived snapshots
+and qualified scanline and timer traces. The replay combines separate
+experiments. It does not measure a native TSC-deadline interrupt.
+
+Use wake-to-userspace time (ready plus resume) from each of 24 idle
+and 24 loaded observations as a dispatch proxy. Exclude the original
+tick sleep. Preserve burst order and rotate each series through every
+start. Independently rotate synthetic tick service of 20, 50, 100 and
+200 µs. Each admitted plan has 192 timing replays. The 96 proposed plans
+per margin pair cover two workloads, two observed starts, two completion
+models and 12 offsets including starts inside tick service. Offsets
+differ from the earlier fixed-cost experiment. Each executed replay
+checks five 100 Hz boundaries, network and USB eligibility and restoration.
+The large sweep uses timing events only. Host tests also replay failures
+against the RAM pixel presenter.
+
+| Dispatch / tick reserve (µs) | Plans admitted | Runs late / executed | Failed after copying began |
+| --- | ---: | ---: | ---: |
+| 74 / 50 | 84 | 11308 / 16128 | 6742 |
+| 260 / 200 | 72 | 3264 / 13824 | 2976 |
+| 263 / 200 | 72 | 608 / 13824 | 560 |
+| 264 / 200 | 72 | 0 / 13824 | 0 |
+| 300 / 100 | 72 | 282 / 13824 | 132 |
+| 300 / 150 | 72 | 47 / 13824 | 22 |
+| 300 / 200 | 72 | 0 / 13824 | 0 |
+| 300 / 250 | 72 | 0 / 13824 | 0 |
+| 500 / 250 | 72 | 0 / 13824 | 0 |
+
+At exactly the largest observed 263 µs, rounding releases up and cutoffs
+down to integer cycles can exhaust the budget. The 264/200 pair leaves
+only 1 µs dispatch slack and no tick headroom. Use 300/250 as a provisional
+comparison for a future observation-only trial. It leaves 37 µs above the
+largest dispatch proxy and 50 µs above the synthetic tick maximum. At
+these settings replacing the 200 µs tick with 350 µs caused 342 misses,
+132 after a write. Substituting one 500 µs loaded dispatch caused 3264
+misses, 2976 after a write. These are correlated scenarios, not independent
+samples or failure probabilities.
+
+At 300/250 all 19752 phase combinations for window moves fit in either
+completion model. Independent full redraws admitted 18503 of 19752.
+Shared final completion admitted zero full redraws. Keep full redraws
+on fallback unless independent visibility is established. Tick phase
+was exact, copy budgets were in-sample and the 20 µs visibility margin
+was assumed. No bound for timer entry, actual service or visibility is
+established. No hardware programming, USB timing, GPU retirement, VT-d,
+SSD or Wi-Fi change.
+
+### Automatic IRQ0 timing audit
+
+The Pro automatic diagnostic records at most 2,400 IRQ0 entry and completion
+pairs in RAM during the desktop cycle. Service covers tick accounting, network
+service and EOI. It excludes interrupt entry, sample storage and subsequent
+preemption. Inter-entry variation relative to 10 ms includes any delays before
+dispatch and cannot isolate hardware delivery latency or establish a bound.
+The diagnostic brackets ACPI PM time with TSC reads at start, after tick 750
+and at exit. Compare both calibration segments and review bracket widths before
+using the conversion. Only groups contained within a workload window contribute
+to its reported peak. The complete trace summary includes intervening work.
+
+Replay a collected session with
+`python3 tools/pro121_tick.py --release RELEASE SESSION_DIRECTORY`.
+Physical results are pending. The audit preserves periodic timer configuration
+and USB timing. It grants no GPU retirement, mapping, VT-d or wireless access
+and requires no SSD commands.
+
+The first physical timing run (049bae4b748869a9) recorded 1,541 ticks.
+Service peaked at 20.33 us. Entry intervals ranged from 8.151 to 12.256 ms.
+Both extremes were outside the worker windows. The two TSC estimates differed
+by 0.014 ppm around 2,700 MHz.
+
+### Tick interval context
+
+Replay the follow-up using
+`python3 tools/pro121_tick_edges.py --release RELEASE SESSION_DIRECTORY`.
+The diagnostic keeps per-tick context in fixed RAM and prints the eight
+shortest and eight longest intervals after capture. Each row includes the
+following interval, interrupted privilege, counts of syscall and other
+non-timer entries, last entry and last completed dispatch without intervening
+entries. Dispatch envelopes can include time with interrupts enabled. A
+suspended handler that resumes after another entry loses its completion tag.
+
+The longest sampled masked section per interval comes from console, heap,
+serial, physical allocator or a framebuffer blit chunk. Nested site counts
+can overlap. IF must be clear at both hooks and no new dispatch may intervene.
+This is partial coverage. The hooks cannot exclude internal changes to IF,
+firmware pauses or measurement overhead. Nominal overlap uses the previous
+entry plus 10 ms, not the hardware expiration time. It cannot prove causation.
+The native follow-up is pending. Normal images omit the instrumentation.
+
+The native context run (94c4e9ece6629863) placed a 1.810 ms surface copy
+dispatch 2.5 us before the longest tick gap ended. The separately sampled
+inner sections did not explain the gap. Eight consecutive intervals around
+the second cluster had sleep as the last syscall and totaled 79.999 ms.
+
+### Graphics windows and scheduler transitions
+
+Replay the automatic diagnostic with
+`python3 tools/pro121_windows.py --release RELEASE SESSION_DIRECTORY`.
+For each selected interval the observer records the longest completed piece
+of framebuffer blit, surface create, surface blit or surface copy work inside
+the service window. An observed I/O yield ends a piece before enabling
+interrupts. Its continuation starts another after masking them. An intervening
+dispatch invalidates a piece. Checkpoints and yields are counted separately.
+The I/O checkpoint threshold and the periodic tick are unchanged.
+
+Event ages are measured backward from IRQ0 dispatch. They are the last
+observed occurrences within that interval across all threads. A yield can
+return without switching. A switch is recorded when a different runnable
+thread is selected. Sleep observations bracket the sleep loop. The idle marker
+identifies the first observed dispatch after entering the intact STI/HLT/CLI
+sequence. Its return can occur later if the scheduler switches threads.
+These timestamps do not prove continuous masking, hardware wake latency or
+causation. Review coverage and discarded pieces before interpreting gaps.
+The physical follow-up is pending. No live scheduling or device grants change.
+
+The physical window run (78ba04c54ae9e4f7) observed a 1,806.85 us surface
+copy piece spanning the nominal tick. It ended 4.28 us before IRQ0 entry.
+Seven other entries followed the I/O yield marker by 0.34 to 0.48 us.
+The window log omitted caller identity and individual checkpoint times.
+
+### I/O yield attribution and graphics budget simulation
+
+Use `python3 tools/pro121_callers.py --scenarios --release 78ba04c54ae9e4f7 SESSION_DIRECTORY`
+to vary synthetic checkpoint spacing over previously observed overlaps.
+For the new automatic image, omit `--scenarios` and pass its release and
+collected session. Keep the verified staged ELF available for objdump.
+The parser checks relative return-site fingerprints, rejects collisions and
+unrecognized jumps, and resolves the USB storage checkpoint tail branch.
+Tags identify the compiled caller, not a particular disk, transfer or cause.
+The last yield and resume in an interval can belong to different calls.
+
+After capture the kernel replays up to 4,096 observed checkpoints across
+256 graphics pieces in RAM. Overflow, discarded pieces or incomplete caller
+counts invalidate the report. Each piece starts with a fresh simulated
+budget. Cuts occur at the first recorded checkpoint at or beyond the limit.
+The model retains existing piece boundaries, excludes yield and rescheduling
+cost, and holds the nominal tick fixed at previous entry plus 10 ms. This
+estimates uninterrupted work and time to the next opportunity. It does not
+predict actual dispatch latency. Real I/O budgets can span multiple commands.
+The 4 ms native checkpoint policy, USB timing and device permissions remain
+unchanged. Physical caller attribution awaits a new run.
+
+The physical caller trial (7e2c3e7857f2f1a5) recorded 98 yields, including
+71 in xHCI storage_bulk_transfer. A 1,808.52 us surface copy covered one
+nominal tick. Across 1,547 graphics checkpoints the previous 250 us replay
+estimated 88 cuts and 200.15 us remaining at that overlap, before yield cost.
+The exit log lost 659 leading bytes at the 64 KiB boundary. The preceding
+session snapshot supplied those bytes with a 45,989 byte verified overlap.
+
+### Existing yield cost and graphics-only replay
+
+The standard Pro automatic trial now uses the existing 128 KiB capture mode.
+Replay with `python3 tools/pro121_yields.py --release RELEASE SESSION_DIRECTORY`
+and the staged ELF. The first 256 paired observations fit in RAM. Overflow
+or inconsistent pair counts invalidate the cost summary. A stack-local mark
+brackets the existing interrupt-enable, yield and remask sequence. It includes
+timestamp overhead and any intervening work, excludes admission checks and
+does not measure end-to-end presentation latency. A dispatch may be a syscall
+or interrupt. Samples with a thread switch are reported separately even if
+they also include a dispatch. An uninterrupted sample has neither event.
+
+Only framebuffer blits and surface create, blit and copy pieces participate
+in the 250 us model. It preserves real boundaries and avoids counting the
+last checkpoint twice when a piece already yielded there. Extra cuts are
+priced using observed elapsed times as sensitivity scenarios. Graphics
+samples can be sparse. Multiplying a median or observed maximum by the cut
+count is not a bound or a prediction of future contention. The replay holds
+tick phase fixed and does not shift later deadlines. Normal scheduler and
+USB policy remain unchanged. Physical timing validation is pending.
+
+The first physical yield trial (2a764242ae924728) returned 80 paired
+observations. Only one was graphics work (24.28 us, four switches).
+The GPU completion census was unstable, so upload observation was refused.
+These are timing-only results. The new 128 KiB snapshots were cumulative.
+
+### Repeated native framebuffer copies
+
+The follow-up adds 16 unchanged 2560 by 1600 copies after the original
+timer thread joins. The first is eligible 2.5 seconds after Help is ready.
+Each subsequent copy needs an ordinary desktop wake at least 300 ms after
+the previous copy finished. No new timer, yield request or graphics budget
+is installed. Fixed capture storage now supports 8,192 checkpoints, 512
+graphics pieces and 512 yield pairs. The 15 second desktop dwell is unchanged.
+
+Use `python3 tools/pro121_repeat.py --release RELEASE SESSION_DIRECTORY`
+with the staged kernel. Verify the copy times against pipe samples. Count a
+framebuffer yield only if its calibrated interval fits fully inside a copy,
+including the PM clock and rate uncertainty. Report copies without yields
+and samples outside or ambiguous separately. Elapsed times can include
+other work. The test measures framebuffer transfers only and cannot establish
+a cost for GUI surface copies. A timing-only result without pipe observation
+does not qualify the display. Physical results are pending.
+
+### First framebuffer copy and I/O ownership (18 December 2026)
+
+Release `aa8bdbd0a4d76587`, session `session-000662ea0b7afed6-00`,
+recorded one uninterrupted yield in each of 16 repeated copies (median
+0.830 us). The initial upload followed a different path. All 59 confirmed
+uploads account for 5,502 chunks at the syscall's 64 KiB staging limit.
+The scheduler recorded 5,235 framebuffer checkpoints. The difference is
+exactly the first frame's 267 chunks (six rows per chunk, four in the last).
+
+The raw TSC interval for yield 4 from xHCI storage_bulk_transfer encloses
+the initial SYS_GFX_BLIT_RECT dispatch, its one 4,428 us graphics piece
+with zero checkpoints, and the following IRQ0 entry. Both display stamps
+fit inside that piece even allowing for the PM calibration brackets.
+The trace recorded eight switches during the storage yield. Ownership is
+inferred from this ordering and the scheduler invariants. No owner ID was
+logged for the copy.
+
+The scheduler permits an eligible desktop service thread to run while the
+yielding thread retains I/O ownership. scheduler_io_begin refuses a different
+owner. The graphics service window then completes the copy synchronously
+and bypasses scheduler_io_checkpoint on every chunk. The host graphics test
+reproduces 267 copies with zero or 267 checkpoints under the two admission
+outcomes. The scheduler test verifies that service eligibility preserves
+the original owner. Run `make test-graphics-service test-gfx-blit test-io-scheduler`.
+
+Reducing the checkpoint threshold alone cannot bound the initial copy.
+Investigate deferring the first upload to a free ownership boundary before
+allocating staging memory. Do not yield a live private buffer under another
+thread's I/O scope. No native scheduler, display or device policy changed.
+
+### Deferring the startup blit (host investigation, 18 December 2026)
+
+The candidate wait belongs at raw user syscall entry in
+`dispatch_syscall_with_cancellation`, before reading the request, allocating
+a staging buffer or switching address spaces. Limit it to a pending first
+unscaled blit from the authorized compositor under foreign ownership.
+Identify the compositor and startup generation from trusted state. Do not
+inspect user geometry to decide whether to wait. Keep the continuation
+ineligible for foreign I/O service while parked. On return, check cancellation
+again, revalidate compositor identity and generation, then dispatch with
+interrupts still masked through acquisition on CPU0. Leave the blit service
+classification intact. Consume the pending marker only on successful copy.
+Keep ordinary blits, nested self-ownership and early boot outside this trial.
+
+The scheduler host fixture runs the actual wait queue with simulated switches.
+An inner release leaves the desktop blocked. The final release wakes it, but
+immediate reacquisition excludes it again. After the next release the desktop
+can take its own scope. The previous owner's READY request remains pending
+for its own turn. In a separate probe a one-tick timeout expired during a
+synthetic 30 ms hold. The desktop became READY but could not run until release.
+The ordinary wait has no deadline. A stalled owner can delay startup indefinitely.
+Never force release or retry under a live staging allocation.
+
+Separate host tests exercise the raw blit handler with both admission outcomes.
+A free gate restores all 267 checkpoint calls. Invalid request size, null
+pixels, lost display permission and allocation failure each stop the first
+write. The dispatcher cancellation test covers a kill during an ordinary gate
+wait. These tests do not wire a startup selector into the native dispatcher.
+Run `make test-io-scheduler test-syscall-cancel test-graphics-service test-gfx-blit`.
+
+The observed xHCI bulk loop polls controller completion without a desktop
+acknowledgment. Its transfer deadline does not bound the enclosing I/O scope.
+The recorded yield return is not a release timestamp, and the copy itself
+occupied part of that yield. Before enabling deferral, passively record the
+owner identity and depth at raw entry, outermost release, reacquisitions and
+desktop dispatch timestamps across startups. Check the enclosing owner for
+desktop dependencies. Measure actual startup delay separately in a later
+opt-in trial. Keep the 250 us policy disabled during both steps.
+
+### Startup ownership observation (18 December 2026)
+
+The Pro automatic diagnostic records the first user SYS_GFX_BLIT_RECT
+entry and handler return, successful I/O depth changes and scheduler
+selections of the calling thread or the original owner. The existing
+tick audit provides the TSC calibration. No syscall arguments, pointers or
+thread IDs leave the kernel. The trace uses 64 fixed slots on CPU0 and
+closes after the return, four outer releases and a desktop selection after
+release. The first VM run exhausted the buffer during nested reads before
+the desktop ran again. After four releases and handler return, retain only
+outer acquisition and release counters and the first subsequent desktop
+selection if still pending. Report after capture. Reject overflow, incomplete transitions,
+unmasked samples and timestamps outside the calibration interval.
+
+Replay a verified cumulative exit log with `pro121_startup.replay(text)`
+from tools. A release at depth zero marks the decrement before wakeup.
+Selection precedes the context switch. Reacquisitions count new outer
+scopes between that first release and selection. With foreign ownership,
+the entry-to-release measurement includes any intervening synchronous
+copy work. It cannot predict the latency of a deferred copy. A free gate
+at entry gives no foreign release measurement. Confirm the first upload
+geometry separately against the existing upload trace.
+
+Scope is the diagnostic scheduler, syscall entry and tick report only.
+No deferral, budget or device policy change. Run
+`PYTHONPATH=tools python3 -m unittest test_pro121_startup test_pro121_tick test_pro121_repeat`.
+Physical evidence pending.
+
+Native release `503544a281b369ad` (source `b50404183`), session
+`session-000662ebd55d1268-00`, passed return and receipt validation.
+The initial 2560×1600 blit ran inside an xHCI storage_bulk_transfer yield.
+A different thread held SYS_OPEN_MODE at depth six throughout the
+4,479.88 us syscall. It was selected 35.35 us after handler return and
+finished unwinding 53.03 us after return. The first new scope began
+12.48 us after release. Eighteen outer acquisitions intervened before
+desktop selection with a free gate 1,010.25 us after release. The observer
+retained three of those acquisitions in detail and counted fifteen more.
+
+The 59 uploads still account for 5,502 chunks and 5,235 framebuffer
+checkpoints. The first copy missed all 267, while all 16 repeated copies
+yielded. This confirms the ownership conflict on this boot. Neither the
+53 us tail nor the 1.01 ms selection interval predicts a parked wait.
+Test the sequence with a registered waiter and competing acquisitions
+before trying a one-shot startup wait. No native policy changed.
+
+### Registered startup waiter simulation (18 December 2026)
+
+The host scheduler fixture parks the desktop through `scheduler_io_wait`
+at depth six, before reading a blit request. The final release wakes it.
+Other READY continuations acquire their gate requests through the scheduler's
+ordinary exclusion check. The fixture drives the actual acquisition, release,
+round-robin handoff and selection code, with simulated context switches.
+It checks that the desktop takes a fresh scope with interrupts masked and
+that outstanding peer requests survive. Run `make test-io-scheduler`.
+
+The native trace identifies the first three scopes and counts fifteen more.
+It does not identify competing threads, their pending requests or the cursor.
+The 29 cases vary the desktop's place in the rotation and work per peer.
+The second acquisition includes the observed nested open. Each case ends at
+desktop admission, so work after that point is outside the replay.
+
+| Competing work before an eligible handoff | Cases | Outer acquisitions before desktop admission |
+| --- | ---: | --- |
+| No pending peer | 1 | 0 |
+| One peer returning after PATH_CONTEXT | 2 | 0 or 1 |
+| One uninterrupted batch (stress case) | 2 | 0 or 18 |
+| Four peers handling 1, 1, 1 and 15 scopes | 5 | 0, 1, 2, 3 or 18 |
+| Eighteen peers handling one scope each | 19 | 0 through 18 |
+
+Registration preserves a turn across competing scopes. A release alone
+does not dispatch the waiter. In particular SYS_OPEN_MODE and SYS_PATH_CONTEXT
+normally reach the handoff on user return, while a validated directory
+metadata attempt can take a different route. The uninterrupted batch tests
+missing handoff opportunities and does not reconstruct those syscall returns.
+These are possible orderings, not frequencies or a bound on wait time.
+The original 1,010 us gap includes scheduling decisions with no registered
+desktop waiter. Measure actual handoff opportunities and pending contenders
+on the Pro before deciding whether to enable a startup wait.
+
+### Startup handoff observation (18 December 2026)
+
+In the automatic diagnostic kernel, take a snapshot after the first outer
+release wakes waiters. Record calls to `scheduler_io_handoff` up to the
+next selection of the first blit thread. This window can contain zero
+calls. Each row records the calling role, syscall, ownership depth, whether
+the caller could hand off if a request existed, pending and READY peers,
+READY peers ahead of the desktop in cursor order, desktop readiness and
+registration, and the target passed to `yield_to`. The initial snapshot
+is a baseline and does not count as a handoff call.
+
+Only read scheduler fields under the existing interrupt mask. In particular
+do not call `io_thread_allowed` while sampling because it can register
+requests. Record scan cycles, keep 64 rows in RAM and reject dropped rows,
+inconsistent counts and timestamps outside the release-to-selection window.
+The scan itself adds work. A clear rotation describes one instantaneous
+queue ordering, not a prediction of how an earlier park changes the queue.
+
+Replay verified exit logs with `pro121_handoff.replay(text)` from tools.
+Run `PYTHONPATH=tools python3 -m unittest test_pro121_startup` for the
+capture and replay fixtures. No desktop registration, native deferral,
+budget or device policy change. Physical evidence pending.
+
+Native release `3cb25e8565dfe54b` (source `d001d7087`), session
+`session-000662ec9221e7d2-00`, passed return and receipt validation.
+The desktop found a free gate and owned its first 2560×1600 blit.
+The 4,660.34 us syscall included 267 checkpoints (230 then 37) and
+one 29.94 us yield with four switches. All 5,502 expected framebuffer
+checkpoints were present across 59 uploads.
+
+At the desktop's own release four peers were ready and three were ahead
+of its slot. The SYS_READ and SYS_PROCESS_CREDENTIALS handoffs at +16.80
+and +41.57 us targeted other threads, with three and one ready peers ahead
+respectively. The scheduler selected the unregistered desktop at +49.34 us.
+Three queue scans took 1.85 us in total. No rows dropped. This is an
+uncontended entry baseline. The earlier foreign SYS_OPEN_MODE release
+still needs a matching handoff trace before evaluating native deferral.
+
+Repeat B of the same image, session `session-000662ecccd7f714-00`,
+again found a free gate. All 5,502 expected framebuffer checkpoints
+were present. The first recorded storage_bulk_transfer yield came
+5,861.86 us after blit entry, after the 4,688.97 us syscall finished.
+The two handoffs at +15.99 and +40.72 us after release again had three
+and one READY peers ahead. Both targeted peers. The desktop was selected
+at +47.79 us. The three scans consumed 1.64 us. Neither free-entry run
+qualifies a foreign-owner wait.
+
+Repeat C, session `session-000662ecf0121e7d-00`, passed receipt and
+recovery checks. The desktop owned the 4,665.92 us first blit. All 5,502
+expected framebuffer checkpoints were present. Both handoffs targeted
+peers at +17.05 and +43.11 us after release, with three and one READY
+peers ahead. Desktop selection followed at +49.90 us. The scans consumed
+1.72 us in total.
+
+Across all three boots of `3cb25e8565dfe54b`, the first recorded
+storage_bulk_transfer yield began 5.855, 5.862 and 5.863 ms after blit
+entry. In the contended boot of `503544a281b369ad` it began 4.515 ms
+before entry. Yield timestamps do not establish when the read began.
+To distinguish ordering from transfer duration, observe the first
+workspace open, bulk transfer entry and desktop readiness before the
+first blit. Keep native deferral disabled pending a contended trace.
+
+### Startup open and transfer ordering (18 December 2026)
+
+The automatic Pro image uses separate process and xHCI objects. From the
+tick audit start, timestamp OPEN and OPEN_MODE at interrupt-masked syscall
+entry and again after namespace resolution. Keep the first twelve resolved
+attempts and the first resolved /work attempt separately. An attempt does
+not imply successful descriptor publication. Store no filename or payload.
+For the first 48 accepted synchronous xHCI storage transfers record entry
+before submission and successful completion after the inbound copy, along
+with direction, size, I/O depth and desktop thread state. Match to a user
+open by its raw entry stamp, including transfers during path resolution.
+The transfer window includes CPU work and suspension, not just bus time.
+
+Check the console claim against the first blit thread. Report the desktop's
+existing main-loop timestamp at exit. Convert it using the PM calibration
+brackets. Compare transfer spans, open entry, readiness and first blit
+against the existing yield trace. A saturated prefix cannot rule out later
+events. An absent workspace attempt remains unconfirmed. No forced overlap,
+polling or timeout change, ownership wait or scheduling policy change.
+
+Run `PYTHONPATH=tools python3 -m unittest test_pro121_order` and replay
+`pro121_order.replay(text)` on the verified exit receipt. Physical test pending.
+
+The first VM image saw no resolved workspace open. Also retain the first
+OPEN_MODE kernel copy with a literal /work prefix, its raw syscall entry and
+return status. This covers an attempt that fails during path resolution.
+A literal prefix can differ from the final namespace. Correlate each
+classification independently with transfer rows by raw syscall timestamp.
+
+Native release `0f0a1e0db46b2aa4`, session `session-000662ed645c257b-00`,
+passed recovery and receipt checks. The desktop claimed the console
+10.65 ms and entered its main loop about 4.72 ms before the first blit.
+The gate was free. All 5,509 expected checkpoints across 60 uploads were
+present. The 4,607.70 us first blit returned 88.67 us before the first
+workspace OPEN_MODE entered. Literal and resolved paths matched by syscall
+timestamp. The open succeeded.
+
+The first xHCI transfer began 17.10 us into the open. The 31-byte outbound,
+512-byte inbound and 13-byte inbound transfers all matched that open at
+depth six. At all three entries the desktop was neither running nor READY.
+The 512-byte read took 1,741.65 us including an 82.49 us storage yield
+starting 1,079.15 us into the read. The open itself began after the copy,
+so a late transfer yield alone does not explain the lack of overlap.
+
+A candidate controlled trial is one diagnostic-only userspace `srv_yield()`
+before the first `desktop_present` on the inherited display. This gives
+other runnable threads a turn without sleeping or holding a blit allocation.
+It cannot guarantee selection of the file worker. Require a storage span
+and foreign gate at blit entry before counting a contended sample. No such
+yield, deferral or budget change was enabled in this run.
+
+### Combined automatic trial (18 December 2026)
+
+Keep the automatic startup measurement separate. Yield once from the
+desktop before its first inherited-display presentation. After the existing
+48 timer samples, retain 16 full-size unchanged copies with the existing
+minimum spacing. The first four are controls. For the remaining twelve,
+submit a read to a separate deskfs process and yield zero, one, two or
+three times before the blit, cycling three times. Drain the checked reply
+before the next request. Require all replies and worker retirement.
+
+A VM pilot reading the same marker twelve times reached xHCI only once.
+Use the workspace marker, README.txt, welcome.sh and nine existing small
+trackpad trial artifacts instead. The worker only lists and reads. It
+does not execute file contents. VM fixtures use synthetic data. There is
+no cache invalidation, polling change, artificial sleep or forced ownership.
+
+The diagnostic records the worker's last wake and first selection following
+it, syscall and scope boundaries, and up to 96 initial xHCI transfers.
+Correlate by raw open timestamp and scope sequence. Count a USB overlap
+only when the same worker owns the gate and a transfer spans the copy.
+Report missing transfer coverage separately from observed cache behavior.
+Frame records track actual scheduler checkpoints, enclosing tick gaps,
+switches and idle events. Scanline intersection is a geometric risk
+indicator, not evidence of a visible tear. Idle counts do not measure watts.
+Use the existing offline budget replay for 125, 250, 500 and 1000 us.
+
+Run `python3 -m unittest discover -s tools -p 'test_pro121*.py'` and use
+`pro121_paired.replay(text, cost, uploads)` for the verified native exit
+log. The VM cannot qualify physical pipe observations. Production scheduler
+and device policies remain unchanged. Native results pending.
+
+### Combined return and registered waiter replay (18 December 2026)
+
+Release `4848b315e2fc3d8e` reproduced the startup collision. The first
+512-byte workspace read covered a 4470.5 us upload at depth six with
+zero of 267 checkpoints. The remaining 58 uploads met their checkpoint
+counts. All twelve later worker reads reached USB but none overlapped
+a copy. Only the exit receipt contains the complete startup trace.
+
+Run `python3 tools/pro121_waiter.py /path/to/exit.log` and
+`make test-io-scheduler`. Hold the observed peer order fixed and model
+the desktop parking before blit setup and waking at the outer release.
+Times below are observed offsets from that release.
+
+| Offset (us) | Recorded event | With registered waiter |
+| ---: | --- | --- |
+| 1.17 | Wake snapshot, one ready peer ahead | No dispatch |
+| 2.45 | OPEN_MODE selects that peer | Same peer |
+| 6.05 | PROCESS_CREDENTIALS returns without a target | Desktop selected |
+
+Stop at that changed decision. The first recorded reacquisition at
+13.90 us, 18 total reacquisitions and desktop selection at 1009.53 us
+describe only the original run. Both host scheduler configurations
+admitted the desktop into a fresh scope after the peer returned without
+acquiring I/O. Reversing the order preserved the other pending request.
+
+The model cannot predict wall time or USB latency. Parking removes the
+original 4.47 ms copy from the owner's critical path and can change the
+queue before release. Before a native trial, exercise cancellation,
+request revalidation, cleanup and renewed contention at blit entry.
+No production policy changed.
+
+### Host checks before initial blit deferral (18 December 2026)
+
+Run `make test-io-scheduler test-syscall-cancel test-graphics-service test-gfx-blit`.
+These tests leave the native blit classification and USB timing unchanged.
+
+* Both scheduler fixtures retain the desktop reservation through 18
+  successive reacquisitions and admit a fresh scope after dispatch.
+  Forced thread removal while parked at depth six, after wake, and during
+  renewed ownership clears the desktop request and wait linkage. It
+  preserves the other pending peer and the live owner's nesting.
+* The IDT fixture models an ordinary gated first blit. A pending exit
+  before entry or during the wait prevents handler execution. Cancellation
+  during the handler or handoff exits only after the handler unwinds.
+  A fresh call succeeds after each case.
+* The graphics fixture runs 17 cases with zero and 18 simulated renewals.
+  No user read or staging allocation occurs while parked. On admission
+  the real rectangle handler reads the current request, including a
+  replacement source. Test malformed headers, stride, mappings, display
+  authority, allocation failure and first or second chunk failure.
+  Verify address-space restoration, free staging storage and close the
+  service window on error. The fixture passed ASan with leak detection
+  and UBSan. Earlier chunks can remain visible after a later failure.
+* These are separate fixtures with simulated context switches, a stubbed
+  IDT handler and modeled admission in the graphics test. A pending exit
+  during a copy allows cleanup before exit. Forced removal of a running
+  owner with a live allocation is outside these tests.
+
+Before a physical trial, exercise the combined diagnostic path in a VM.
+Keep admission ahead of any user request read and preserve the existing
+cancellation checks. Check that only the intended desktop startup call
+can wait, that the owner can make progress, and that a successful wake
+leads to a held service window. No native deferral or budget is enabled.
+
+### Initial blit deferral in the automatic diagnostic (18 December 2026)
+
+Only the automatic Pro diagnostic builds with `SRVROS_PRO121_DEFER`.
+At the first userspace rectangle blit, require the successful console
+claimant's slot and thread identity, active capture and scheduler services.
+A foreign I/O owner routes that call through the existing gated syscall
+path. This preserves the cancellation checks, reads the user request after
+admission and performs a normal handoff after cleanup. A free gate and all
+later blits keep their previous classification. No service budget changes.
+
+Build and exercise both paths on disposable Q35 disks from the repository root.
+
+```sh
+make -j2 build/pro121-auto/srvros.elf build/pro121-auto/initramfs.tar build/pro121-vm/srvros.elf
+python3 tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-auto
+# Set release to the identifier printed by stage.
+python3 -I tools/pro121_defer_smoke.py "$release" --ram-owner
+python3 -I tools/pro121_defer_smoke.py "$release"
+```
+
+The VM fixture substitutes a separate kernel in a temporary copy of the
+staged payload. Its scheduler starts a RAM-only thread before the entry
+snapshot, holds six nested scopes and yields to the desktop. The fixture
+has its own kernel digest and FIXTURE_PASS status. Only the second command
+using the original kernel can produce release evidence. Keep the fixture
+out of every install. Each run prints the directory containing its JSON
+results, first admission, paired uploads, startup edges and serial log.
+
+Staged release `913724592602ab1e` (source `9a8fd3061`) passed with the
+gate free and no deferral. The fixture exercised the contended path.
+The final release woke the registered desktop, which resumed with no
+owner and acquired a fresh depth-one graphics window. Both first copies
+completed 267 checkpoints. The fixture's release-to-selection interval
+was 3.23 ms with zero explicit handoff opportunities. This was ordinary
+scheduler selection, so the earlier replay's 6.05 us handoff remains
+unverified on hardware. No VM duration estimates native latency.
+
+Both runs completed all 12 worker reads through emulated USB. No transfer
+spanned a follow-up copy. Both saved cumulative receipts, unmounted the
+workspace cleanly and reset. Physical probes refused Q35. Native acceptance
+still requires a real contended entry, evidence of the original owner and
+its release, the registered wake, clean admission, actual upload checkpoint
+coverage and normal return. A free first entry cannot establish contention.
+
+### Native first blit deferral verified (18 December 2026)
+
+Release `913724592602ab1e`, session `session-000662ef38f9073b-00`.
+The first workspace open held six levels of the I/O scope at blit entry.
+Its incoming 512-byte transfer completed 10.62 us after entry. The outer
+release followed at 27.58 us. The wake snapshot showed the registered
+desktop READY with one peer ahead. Relative to that release, OPEN_MODE
+handed off to the peer at 2.68 us and PROCESS_CREDENTIALS targeted the
+desktop at 6.81 us. Selection occurred at 7.32 us without reacquisition.
+Admission occurred 36.69 us after syscall entry.
+
+The 2560 by 1600 copy acquired its own scope and completed 267 of 267
+checkpoints in 4.60 ms. All 60 uploads met their expected counts. The
+12 later reads reached USB without spanning a repeat copy. The first
+upload intersected scanout geometrically. This run establishes deferral
+under real contention on one boot, without establishing tear-free output
+or a latency bound. The 250 us budget remains simulated only.
+
+The three receipts, EFI release, recovery and cleared one-shot entry
+verified. No changes to production scheduling, USB timing or device gates.
+
+### Automatic framebuffer service trial (18 December 2026)
+
+Release `5ef884921f07f82d` from `ab536ed2b` enables
+`SRVROS_PRO121_FB250` in the automatic diagnostic. Use the two VM commands
+in the initial blit deferral section. No installation or physical boot
+was performed for this result.
+
+During active capture the original console claimant must own a fresh
+depth-one unscaled rectangle blit with the PM clock available. Start a
+per-frame clock and yield on the first completed chunk at or beyond 250 us.
+Restart after resumption to exclude other threads' work. The existing
+4000 us checkpoint path remains in effect outside this trial. A synchronous
+foreign-owner copy cannot yield. The first busy blit still waits before
+reading the request. No scanline scheduling is enabled.
+
+The post-run encoder groups up to four yield intervals per line using
+time deltas and repeated caller tags. Replay checks the linked call sites,
+individual timestamps, totals and per-copy eligibility. The 128 KiB log
+limit and periodic logging schedule remain unchanged. Verify every
+cumulative receipt, including session-b.log when the VM crosses a second
+periodic save. Reject interleaved or truncated data.
+
+| VM | First checkpoints | First yields | Eligible uploads | Framebuffer yields | Longest elapsed time at a budgeted checkpoint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exact release, free entry | 267 | 88 | 46 of 47 | 2318 | 3492 us |
+| Separate six-level RAM owner | 267 | 84 | 58 of 58 | 2316 | 3553 us |
+
+Both verified runs retained four receipts, twelve worker reads reaching
+emulated USB, zero dropped windows and a clean reset. The exact release
+used the existing fallback on repeat index 9. The worker owned I/O across
+that copy. No individual transfer spanned it. The other 15 repeats and
+all 16 fixture repeats yielded. The threshold is a checkpoint decision,
+not an upper bound on chunk duration, dispatch latency or visible tearing.
+
+Earlier VM observations exposed a worker-owned repeat and a second
+periodic save. The verifier now checks ownership for every repeat and
+validates both receipt sequences. One fixture run had interleaved output.
+Another encountered SYS_EXEC before fixture injection and exhausted the
+64-entry startup trace. Neither was accepted as a six-level test. Native
+timing and contention remain unverified for this budget.
+
+### Native framebuffer service comparison (18 December 2026)
+
+Release `5ef884921f07f82d`, session `session-000662f174b36a21-00`,
+compared with `913724592602ab1e`. All three receipts and the recovery
+image verified. The passing VM and native runs used the same staged image.
+At startup a 512-byte workspace read completed 23.59 us after entry.
+The registered desktop resumed 7.18 us after release and gained admission
+48.85 us after entry. The first copy took 4636.41 us with 267 checkpoints
+and 17 yields. Across 60 budgeted uploads the trace counted 5509 checks,
+344 yields and a maximum 267 us elapsed at a checkpoint.
+
+| Measure | Previous | 250 us trial |
+| --- | ---: | ---: |
+| Median of 16 owned repeat copies (us) | 4540.76 | 4556.59 |
+| Yield count across repeats | 16 | 272 |
+| Time inside yields including switches (us) | 56.13 | 128.87 |
+| Share of repeat copy time | 0.077% | 0.177% |
+| Longest tick gap enclosing repeats (us) | 10001.63 | 10000.89 |
+| Longest tick gap overall (us) | 11724.15 | 11689.05 |
+| Mean IRQ0 service (us) | 3.17 | 3.30 |
+| Peak IRQ0 service (us) | 18.82 | 20.75 |
+
+Both boots recorded 1541 ticks. In both, the longest gap crossed the
+nominal tick inside SYS_GUI_SURFACE_COPY. The trial's surface copy window
+lasted 1923.64 us and ended 4.47 us before interrupt entry. Investigate
+this separate path before attributing system-wide jitter to framebuffer
+uploads. These are entry gaps and service durations. Hardware delivery
+latency, a hard upper bound and tear-free presentation remain unverified.
+No production budget, USB schedule or device gate changed.
+
+### Automatic surface copy trial (18 December 2026)
+
+Release `318317db796dab22` from `ddeb9965a` retains the framebuffer
+trial and adds `SRVROS_PRO121_SURFACE250` only to diagnostic objects.
+The Help commit uses SYS_GUI_SURFACE_COPY to populate a private desktop
+cache. The desktop publishes that cache after the copy succeeds. Each
+chunk rechecks the surface and access rights, copies at most 64 KiB into
+a temporary allocation, then writes the validated user destination.
+The existing checkpoint comes after the complete chunk.
+
+Use the 250 us clock only for the original claimant in a fresh,
+depth-one owned scope with a PM reference. Each caller has its own
+token, cleared before the window closes. Other clients, nested scopes,
+foreign-owner fallback, creation and blitting retain existing behavior.
+The host tests exercise ownership loss, short and incomplete traces,
+padded destinations, failed second chunks and the foreign-owner path.
+A partial failure may leave a written prefix in the unpublished buffer.
+
+Use the two automatic VM commands from the initial deferral section.
+The verifier matches each yield to the linked syscall checkpoint, checks
+the 108 chunks, validates the result and rejects ambiguous readbacks.
+
+| VM | Surface yields | Minimum trigger (us) | Maximum checkpoint elapsed (us) | Longest interval between service boundaries (us) |
+| --- | ---: | ---: | ---: | ---: |
+| Exact release | 37 | 250 | 457 | 516 |
+| Separate six-level startup fixture | 33 | 253 | 439 | 512 |
+
+Both runs verified four cumulative receipts, the 267-checkpoint first
+frame, 16 repeat copies, 12 workspace requests and clean resets. These
+timings include VM effects. The threshold applies at a completed chunk.
+Compare native tick gaps, surface work and yield cost with the
+framebuffer-only release `5ef884921f07f82d` before drawing conclusions
+about interrupt jitter. No production or hardware policy changes.
+
+### Native surface service comparison (18 December 2026)
+
+Release `318317db796dab22`, session `session-000662f32ebadf95-00`,
+compared with `5ef884921f07f82d`. All three receipts verified, the
+one-shot entry cleared and the recovery image verified. The first
+frame again deferred behind a 512-byte USB read and completed all 267
+checkpoints. There were no dropped service windows.
+
+The Help surface readback used 108 checkpoints and seven yields. The
+longest interval between service boundaries was 262.15 us, down from
+1923.64 us uninterrupted. The trial took 1887.51 us including 58.13 us
+in yields. One yield spanning a tick and eight thread switches accounted
+for 55.40 us. The complete yield duration includes other threads' work.
+
+| Metric | Framebuffer only | Framebuffer and surface copy |
+| --- | ---: | ---: |
+| Maximum tick entry gap (us) | 11689.05 | 11010.75 |
+| Mean IRQ0 service (us) | 3.30 | 3.11 |
+| Median of 16 owned framebuffer copies (us) | 4556.59 | 4649.82 |
+| Framebuffer yield share | 0.177% | 0.175% |
+
+The tick gap ending at the surface-copy checkpoint was about 10228 us.
+The three longest gaps ended just after storage_bulk_transfer yielded.
+SYS_MOUSE_SCAN was the last completed syscall in those intervals. These
+observations do not identify the cause or measure interrupt delivery
+latency. Compare ownership and interrupt masking across those transfers
+read-only before considering any policy change. This is a single boot
+per configuration. No production scheduling or device changes.
+
+### Read-only xHCI service timing (18 December 2026)
+
+In the previous surface-copy run all three longest IRQ0 entry gaps
+ended inside the session-a.log save. The last yield site before each
+entry was storage_bulk_transfer. A call-site fingerprint alone cannot
+distinguish time spent polling from time spent servicing another thread.
+
+Release `6008690d3e1cfb1d` from `1f1eccfe9` adds a CPU0 RAM trace to the
+automatic diagnostic. Keep the original doorbell, event reads, 256-spin
+clock sampling, 1000 us service decision, wait threshold, deadline,
+quarantine and completion handling. There are no new PM timer or
+controller reads. Record ordered TSC stamps after the existing initial
+clock sample, on both sides of existing service calls and at successful
+return. The measurements add execution time and do not change policy.
+
+Count every transfer. Keep up to 128 service intervals with a transfer
+ordinal, direction, length, owner depth, syscall, spin delta inputs,
+existing PM samples and tick counts. Never retain the data buffer or its
+address. Emit the summary after tick collection stops. A changed owner,
+overflow, incomplete transfer or mismatched yield invalidates the trace.
+Replay the exit receipt with `pro121_usb_gap.replay(text, cost)`. Match
+storage yields by their linked call site and timestamps. Correlate the
+eight longest tick intervals with service calls and check whether the
+preceding poll crossed the nominal tick. An unchanged interrupt epoch
+does not by itself prove continuous masking. Controller completion
+observation is a software timestamp, not the hardware completion time.
+
+Use the two VM commands from the initial deferral section. The exact
+image completed 219 transfers and the RAM-owner fixture completed 216.
+Both saved four cumulative receipts and reset cleanly. Neither reached
+a USB yield or wait. The host fixture exercises a yield followed by a
+wait on the same command, checks the tick join and rejects malformed
+records. Native correlation is pending. Both graphics budgets and the
+existing hardware gates remain in force.
+
+### USB poll and yield interrupt-enable observations
+
+Release 6008690d3e1cfb1d recorded 271 transfers, 36 yields and no waits.
+Five of the eight longest intervals crossed the nominal tick in a poll
+during the session-a.log save. Their IRQ0 entries followed the service
+boundary by 0.96–1.19 µs. The worst gap was 10.983 ms. The original
+timestamp helper required IF clear, which limits that evidence.
+
+The automatic Pro version 2 trace reads RFLAGS.IF independently of the
+timestamp at poll start, service entry, service return and transfer
+completion. A resumed poll starts with the service return sample.
+Fast transfers contribute to the aggregate entry and finish counts.
+For each IRQ0 in a service interval, record the interrupted context's
+saved IF bit by tick index. The raw encoding reserves zero for missing
+data, one for clear and two for set. The replay exposes ordinary 0/1
+bits and keeps version 1 evidence separate. A service interval may
+include a task switch. Samples cannot prove continuous masking, identify
+the interrupted task on their own or measure timer assertion time.
+
+Use the same automatic build and both VM checks above. Exercise both
+flag values and malformed traces with test_pro121_usb_gap.py. Keep
+the USB loop, scheduler, controller and device ownership unchanged.
+
+### Consecutive USB transfer timing
+
+Release b79a37ce661aa30c saw IF clear at all 271 transfer boundaries
+and around 35 yields. Six timer entries during yields had saved IF set.
+The largest interval was 11.346 ms. Transfer 238 started polling 266 µs
+after the nominal tick. Seven intervening transfers had no service
+record between the end of transfer 230 and the start of 238.
+
+The automatic Pro version 3 diagnostic retains up to 512 transfers,
+including those with no yield or wait. It reuses the existing post-doorbell
+poll start and software completion samples, including IF. It records
+dispatch epoch and IRQ0 count at those boundaries. The first chain row
+starts with absolute counters. Later rows encode deltas from the preceding
+finish, followed by within-transfer deltas for each counter. Flag bits
+0 and 1 are start and finish IF. Print only after collection closes.
+
+Use the same two VM boots and replay command. Check chain length, startup
+prefix, service coordinates, IF totals and peak tail before interpreting
+a capture. A gap includes setup and other work between the two samples.
+A time inside a transfer can include a yield. The longest interval report
+locates the estimated tick relative to transfer start and counts preceding
+transfers without service. Inspect gap epochs and ticks before grouping
+these into a burst. Endpoint IF does not establish continuous masking.
+Neither hardware completion nor timer assertion is timestamped.
+
+### Display-only flips with inherited mappings · 2026-12-18
+
+**Decision.** The observed Pro layout has space for one additional
+full-resolution image in the verified external run. It cannot reproduce
+the Air desktop's two private slots while leaving the original in reserve.
+An original-plus-one experiment is geometrically plausible. Neither
+mapping ownership nor permission to write a spare follows from this result.
+
+Compared upstream `981944a06` with Pro `302233922`. The two Air profiles
+share [desktop rotation](../../kernel/src/drivers/intel_bdw_desktop.inc)
+and [platform operations](../../kernel/src/drivers/intel_gt_desktop.inc).
+At session start they check both translation vectors, exchange GGTT
+entries for private RAM, invalidate and verify. During rotation they
+update the back image with the CPU, arm Pipe A, check completion and
+retire prior readers before reuse. At exit they return to the original
+and restore both vectors. The fixed mappings during rotation depend on
+that setup. A separate [existing-mapping diagnostic](../../kernel/diagnostics/intel_bdw_existing_flip.c)
+requires a live transfer, visibility and reader retirement even with zero
+GGTT writes. The [Air7,2 v55 result](../intel-bdw-stolen-scanout.md#native-v55-ownership-gate-result)
+stopped at firmware transfer.
+
+| Profile | GPU | Pixels | Pitch in bytes | X tiles per row × rows | Pages per slot |
+|---|---|---|---:|---|---:|
+| Air7,1 | 1626 | 1366 × 768 | 5632 | 11 × 96 | 1184 |
+| Air7,2 | 1626 | 1440 × 900 | 6144 | 12 × 113 | 1484 |
+| Pro12,1 | 162b | 2560 × 1600 | 10240 | 20 × 200 | 4160 |
+
+Each profile includes 128 extra translations. The Pro reserves another
+32 pages for alignment. The Air GPU offsets 0x10200000 and 0x10800000
+are 1536 pages apart. Reusing them for Pro slots would overlap by 2624
+pages. On this Pro those offsets also alias the first visible tile.
+The upstream 16-bit damage mask cannot cover 20 columns. The local
+[family helper](../../kernel/include/srvros/intel_bdw_surface.h) handles
+20 columns in RAM, but the desktop still requires one allocation band.
+Both the desktop binding and the [primary flip validator](../../kernel/diagnostics/intel_bdw_primary_flip.c)
+are specific to 1626. Preserve their refusal of unsupported devices.
+Each Air passed all 22 host desktop modes on upstream and on this branch.
+A separate host check used the Pro ID, 2560 × 1600 source, 10240-byte
+pitch, original offset zero and each aligned spare offset in turn.
+The unmodified primary validator rejected all 51 before device callbacks.
+This tests software admission only.
+
+#### Replay of three Pro boots
+
+| Release | Session | Blitter state |
+|---|---|---|
+| `6008690d3e1cfb1d` | `000662f39709d973-00` | Firmware queue preserved |
+| `b79a37ce661aa30c` | `000662f3c51cf31b-00` | Disabled |
+| `3efb02c544bd2fb6` | `000662f3f527ab7e-00` | Disabled |
+
+Each replay preserved the whole X fence [0,8704) and the 64 KiB blitter
+[16111,16127). The external run [8704,16111) provides 7407 pages. Its
+51 aligned candidate starts overlap. The first candidate [8704,12864)
+is backed by graphics-reserved pages [8705,12865). Two slots would
+need another 913 pages. Even ending the second immediately after its
+fetch tail leaves an 881-page deficit. The unused-looking area inside
+the inherited fence was excluded from the spare scan. No claim about
+its availability follows from the fence size.
+
+#### Narrowest remaining experiment
+
+First simulate a single flip and return with the original image untouched,
+a saved copy of the candidate and failed completion paths. Sustained
+rotation with only these two targets would need exclusive control of
+all original-image writers including the console, and separate recovery
+for the original content. The flip binding has one byte count for both
+targets. Use the proven common 4128-page translation extent when modeling
+the pair. The extra 32 alignment pages of the spare are outside the
+verified boot image and fetch tail. Prove that the old target stopped being read
+before drawing into it. Retain both surfaces on ambiguous completion.
+The [inherited mapping audit](macbookpro12-1-vtd.md#can-the-graphics-unit-alone-isolate-the-pro)
+still requires firmware handoff, protection from peer writes, prior
+traffic completion and cache visibility. The Pro's temporary CPU guard
+and link-only PSR sample do not supply those guarantees. Keeping GGTT
+entries fixed removes the translation exchange and its invalidation
+step. It does not establish ownership. No native provider is enabled.
+
+Replay from SrvrOS with the archived session folder including exit.log.
+
+```sh
+python3 tools/pro121_graphics_isolation.py --release "$release" "$session"
+PYTHONPATH=tools python3 -m unittest test_pro121_graphics_isolation
+make test-intel-bdw-surface test-intel-gt-air71-desktop test-intel-gt-desktop
+make test-scanout-transfer test-intel-bdw-stolen-scanout test-intel-bdw-primary-flip
+```
+
+### Original-plus-one flip simulation · 2026-12-18
+
+Run `make test-pro121-original-flip` for the
+[host-only model](../../tools/test_pro121_original_flip.c). The host uses
+the family damage and X-tile copy functions on full-size RAM images.
+It models the plane independently. No native admission, MMIO, GPU
+mapping, engine retirement or timer policy changes are involved. The
+simulator assumes exclusive writers, stable mappings, peer exclusion,
+route ownership, visibility and auxiliary-reader control. The actual
+Pro has no such grant.
+
+Use the original at GPU offset zero and one candidate outside the
+inherited fence and below the protected blitter. The model counts 51
+aligned starts and exercises the first and last. Only 4000 image pages
+per slot may change. It checks the 128-page translation tails and 32
+padding pages as canaries. The original's final 32 pages exist only in
+the test allocation. Save each image before drawing. The two backups
+together cost 31.25 MiB, excluding the compositor image and metadata.
+
+A programmed surface may remain pending. Require a fresh sequence,
+frame advancement and two matching live reads. Hold both buffers until
+a later sample confirms the same target and retirement of prior readers.
+The model allows 256 observations and 100 ms per transition, including
+that last check. These are synthetic bounds. It does not measure real
+time, panel output or cache visibility.
+
+| Presented frames | Total flips including handback | Return sequence |
+|---:|---:|---|
+| 0 | 0 | Verify originals |
+| 1 | 2 | Flip back to the untouched original, then restore spare |
+| 32 | 34 | Refresh and flip to spare, restore original offscreen, flip back, restore spare |
+| 33 | 34 | Restore original offscreen, flip back, restore spare |
+
+The tests decode every displayed pixel in RAM, check pending damage on both
+buffers and compare both restored images with their initial patterns.
+Cancellation before posting can discard prepared work. Once posted,
+wait for latch and retirement. A stale observation, missing frame
+advance, uncertain store, lost ownership, failed visibility or corrupt
+snapshot stops the model with both buffers retained. No retry, blind
+return flip or release is allowed in that state. Fresh fault fixtures
+are independent sessions. Backup checks detect the injected corruption
+and are not a hardware integrity guarantee.
+
+The first physical question remains whether the spare can be held
+exclusively and its contents made visible to the display. The original
+also needs all competing writers stopped before sustained reuse.
+Simulation does not authorize either step.
+
+### Ownership for a single reversible flip · 2026-12-18
+
+**Keep the Pro observer read-only.** A single excursion to an
+existing spare and back avoids changing GPU translations and avoids ever
+drawing into the original. It still needs a live owner before the first
+CPU alias or plane write. None of the three archived sessions in the
+[comparison](#display-only-flips-with-inherited-mappings--2026-12-18)
+establishes that owner. No boot or device access is part of this audit.
+
+#### What the hardware records establish
+
+Replayed the same three releases with the graphics isolation tool and
+the CPU, PSR, GT, port and retirement checks from `pro121_session`.
+Both queue states yielded the same limits.
+
+* Pipe A reported offset, programmed base and live base zero in both
+  samples with control 0x98000400 and stride 10240. Keep the original
+  X fence [0,8704), image and 128 fetch translations intact. Block writes
+  through its aliases as well. The repeated first tile is live content.
+* Only the first external candidate [8704,12864) has the Pro CPU guard
+  evidence. Its GPU base is 0x02200000. The corresponding aperture span
+  is [0xb2200000,0xb3240000). Its graphics-reserved backing is pages
+  [8705,12865) relative to the stolen base. The other 50 aligned starts
+  are overlapping geometry choices. Do not transfer the guard evidence
+  to another choice. Keep the firmware ring [16111,16127) reserved.
+* [The temporary guard](../../kernel/src/drivers/pro121_owner.inc)
+  checks both CPU views, nine translation-table pages, the fence and
+  the primary control page. It denies aliases and **closes** before
+  [the GT observation](../../kernel/src/drivers/pro121_gt.inc) obtains
+  its display token. The token is later released. The guard cannot
+  authorize a writable view or plane access. Only selector 3 matched
+  strict UC in both views. Visibility and safe X-tiled writes are separate.
+* The console was muted and no pending flip was sampled. PSR was disabled
+  with link status 0x04000000. The conservative auxiliary check still
+  recorded reason 6. No observation retired readers. The software
+  blitter seal and stable firmware fields give no continuous firmware
+  exclusion. The peer audit establishes neither protection from DMA
+  into the spare and control paths nor completion of earlier writes.
+  No actual conflicting write is inferred.
+
+#### Software ownership is narrower than the required hardware rights
+
+Run `make test-pro121-flip-ownership`. The [host test](../../tools/test_pro121_flip_ownership.c)
+links the actual display lock, boot gate, interval registry, transfer
+admission and blitter port in an isolated process. It never supplies
+a device callback or framebuffer. An active shared user prevents
+acquisition. The exclusive pin then blocks participating clients, stale
+tokens and early release. The registry can hold each full spare separately
+and refuses all 2601 overlapping claims, including duplicate requests.
+The ring and boot fence stay reserved. Uncertain release blocks reentry.
+
+[Transfer admission](../../kernel/src/scanout_transfer.c) rejects both
+4128 and 4160 pages before it can examine live ownership. Its
+[fixed original vector](../../kernel/include/srvros/scanout_transfer.h)
+holds 4096 entries, 32 short of the fetch requirement and 64 short of
+the entire reservation. The test checks both sizes without a competing
+claim, with all five assurances declared synthetically. A 4096-page
+control reaches the assurance check but omits required translations.
+Never truncate the vector or claim independent portions as one grant.
+The [Air existing-flip experiment](../../kernel/diagnostics/intel_bdw_existing_flip.c)
+also fixes its own slot, backing, image and restoration sizes. Increasing
+one constant or adding device 162b would leave the ownership gap open.
+
+#### Minimum contract for any future trial
+
+1. Keep ordinary output away from the original from entry through clean
+   handback. Use a quiet pre-desktop boundary with no presenter, staging
+   client or pending console flush. Do not sync by painting into the
+   original. Pin the display gate and protect the exact route, original
+   aliases, spare, control registers, table and ring in one lifetime.
+2. Require a same-boot firmware handoff or verified exclusion, exclusion
+   of engine and peer accesses, completion of prior traffic, and no
+   outstanding readers of the spare. The current records supply none
+   of these continuous guarantees. Stop here under the current limits.
+3. A future provider would have to allow one controlled CPU view while
+   denying competing aliases. Save and verify only the spare's 4000
+   image pages (15.625 MiB). Leave its 128 translation-tail and 32
+   padding pages untouched. Prove cache visibility before publication.
+4. Validate both complete vectors and all rights again before each leg.
+   Require an advancing frame, matching live reads and an independent
+   reader check. Preserve the original unchanged for the reverse leg.
+   Returning to base zero alone does not prove that the spare is idle.
+5. Only after confirmed return and spare reader retirement may the
+   provider restore and verify the spare, close its alias and release
+   the display pin. After uncertain posting or lost ownership, retain
+   both ranges and the backup. Never blindly retry, repaint or release.
+
+The next useful host experiment is a single continuous, read-only
+reservation of the full candidate vector with simulated proof loss
+between stages. The first hardware dependency remains an actual source
+of firmware and peer exclusion. A larger software record cannot supply it.
+
+### Host-only single-flip ownership model · 2026-12-18
+
+Run `make test-pro121-single-lease`. The [fixture](../../tools/test_pro121_single_lease.c)
+links the real software display lock, boot gate, interval registry,
+scanout space allocator and blitter submission seal. A synthetic provider
+supplies the hardware assurances. Only ordinary process RAM is accessible.
+The host binary contains no original framebuffer pointer or MMIO backend.
+
+The model records all 4160 entries of the first spare in one immutable
+33,280-byte baseline. It imports the complete range into the lower-level
+scanout space under a simulated handoff. It never opens the production
+transfer object, whose 4096-entry limit remains in place. The original
+fence and 16-page firmware ring stay reserved throughout. No translation
+is installed, invalidated or restored by the fixture.
+
+The provider must hold a single generation from admission to handback.
+It attests firmware, engine, DMA, reader and cache rights along with
+writer exclusion, prior DMA completion and the display route. The model
+checks the pinned token, boot gate, both interval serials, lease identity,
+alias count, monotonic clock and all 4128 original and 4160 spare entries.
+Admission checks the expected synthetic vectors before copying the spare
+baseline. Later checks also compare the live spare with the saved vector.
+
+| Phase | Required evidence |
+|---|---|
+| Backup | Original live, spare idle, one controlled alias, verified backup |
+| Paint | Same lease on both sides of every chunk, fresh visibility and readback |
+| Forward and return | Alias closed, distinct completion sequence, frame advance, matching programmed and live addresses, subsequent reader check |
+| Restore | Original live again, spare readers gone, backup intact, same controlled view and visibility checks |
+| Release | Both translations unchanged, spare restored, no open alias, full final check under serialization |
+
+Backup, paint and restoration each process the 4000 image pages in
+chunks of at most 64 pages. Check all 128 fetch-tail and 32 padding
+pages for untouched contents. A successful round trip makes two
+simulated posts. A failure after exposure quarantines the lease,
+preserves the pin and backup, and stops further work. No speculative
+return follows an uncertain post.
+
+The [runner](../../tools/pro121_single_lease.py) starts each case in a
+fresh process. It checks 46 targeted failures and separately changes
+the provider generation at each of the successful run's 400 checkpoints.
+It checks the exact partial image and the number of pages copied and
+posts issued at failure. The existing rotation model separately tests
+asynchronous completion, reader delays and bounded polling.
+
+Continuous protection is a provider assumption between checkpoints.
+A loss and reacquisition must invalidate the generation even when the
+rights look identical again. Snapshots alone cannot establish this.
+The tests provide no physical ownership, timing, visibility or flip
+qualification. Production scheduling, USB, the SSD, Wi-Fi fencing,
+GPU retirement and VT-d are unchanged.
+
+The [continuous exclusion replay](macbookpro12-1-vtd.md#continuous-exclusion-for-one-display-round-trip)
+adds paired firmware and peer DMA cases. With the spare live, a simulated
+writer changes the last image word and restores it before the reverse
+flip check. An independent simulated reader sees the changed word.
+A provider generation change stops both cases after one post and retains
+the resources. When the provider silently reasserts the same rights and
+generation, both cases pass all 400 checks and final byte comparisons.
+The runner requires these two false negatives to remain distinguishable
+from a qualified run. Revocation can stop further work but cannot undo
+an already visible change.
+
+### Destination protection and cooperative exit · 2026-12-18
+
+The [three-boot replay and handoff design](macbookpro12-1-vtd.md#destination-protection-and-cooperative-exit)
+found that the selected spare's minimum protected range includes a page
+outside the observed run. Matching protected ranges on both remappers
+cannot implement peer-only exclusion. Keep the Pro observer read-only.
+A future cooperative EFI record can check continuity through boot but
+cannot independently prove the absence of firmware or DMA writers.
+
+### Pro observation-only EFI handoff · 2026-12-18
+
+The standalone [observer](../../boot/pro121-handoff/observer.zig) is
+excluded from normal builds and installation. Its only output is a
+versioned observation in one reserved EFI ACPI NVS page under its own
+configuration table GUID. It publishes no ownership or permission bits.
+The loader and VM use the same callback and page layout. Neither the Air
+selector nor the SrvrOS kernel boot path changes.
+
+* The producer identifies segment zero 00:02.0, 162b:8086, subsystem
+  013f:106b, and loads the sibling BOOTX64.EFI from the same volume and
+  release. It binds the page to its address, release, a TSC boot sample
+  for correlation, CPU ID and SMI count. This is no authentication or
+  continuous firmware exclusion.
+* Each pass brackets 1,048,576 GGTT entries with configuration, pipe A,
+  primary plane and fence checks. Compare both SHA-256 digests and check
+  the original fetch extent, spare run, reserved ring backing, repeated
+  first-page aliases, guard and separation of the NVS page. The only PCI
+  protocol operations are location and reads. No PTE destination is
+  dereferenced. The observer does not sample queue registers that need
+  GT wake or infer the inherited queue state from ring translations.
+* The callback compares the reserved page with the captured record,
+  checks zero fill and CPU continuity, copies once and publishes the
+  marker last. It uses no EFI services. Duplicate notification clears
+  the marker. A returned child closes the event, clears the page and
+  removes the table before freeing the allocation.
+* The [VM child](../../boot/pro121-handoff/child.zig) exits boot services,
+  checks the system table and final memory map, then compares the exit
+  record with an independent synthetic survey. Its known test release,
+  nonce and synthetic flag are separate from the native observer. A real
+  kernel importer still needs independent release and boot correlation,
+  safe mapped table bounds, CPU continuity and live Pro revalidation.
+  No Pro boot is armed. The [DMA and firmware limits](macbookpro12-1-vtd.md#destination-protection-and-cooperative-exit)
+  continue to apply.
+
+Run `make test-pro121-efi` for host fault injection and
+`make vm-pro121-efi` for the disposable OVMF test. The latter uses
+Q35 with KVM or TCG, copied variables and a temporary FAT image. No host drive,
+network adapter, hardware passthrough or emulated VT-d unit is attached.
+The synthetic launcher, producer and child are VM fixtures only.
+
+Validation on Ubuntu with Zig 0.15.2 and QEMU Q35/KVM passed the
+three host cases and the complete OVMF trace. The hardware adapter
+refused the virtual device. With synthetic inputs the child rejected
+premature import, then saw both EFI surveys agree with the post-exit
+survey. It rejected a damaged system table CRC, an empty memory map and
+a synthetic record passed as native. Initial TCG runs did not complete
+under the short timeout. Only KVM has a passing VM result here.
+No native boot, changes to USB scheduling, SSD interaction, Wi-Fi DMA,
+GT retirement or remapper activation were part of the trial.
+
+Source baseline `a4536c018` with unchanged apps `9515e4cdb575`,
+widgets `4c05fc09ce10` and ports `6c30b9a753f1`. The EFI targets
+do not build the companion repositories.
+
+### Kernel import of the Pro EFI observation · 2026-12-18
+
+The diagnostic [SrvrOS importer](../../kernel/diagnostics/pro121_efi_import.c)
+uses Limine base revision 6 after PMM and VMM initialization. It checks
+the HHDM system table, x64 CRC, cleared boot and console fields, physical
+configuration directory and unique Pro GUID. Each read requires one
+covering memory descriptor of the expected type and matching translations
+on every page. The observation must occupy one aligned ACPI NVS frame
+tagged reserved. The importer compares both copies, marker, zero fill,
+version and physical address, then rechecks the directory, system table
+and observation bytes. It returns status only.
+
+The [caller](../../kernel/diagnostics/pro121_efi_vm.c) supplies independent
+expectations. In this VM they come from a fixed test release, test nonce,
+simulated CPU and SMI count, and a C reconstruction of the register
+stream and all 1,048,576 translation words. It hashes private RAM without
+reading the guest display. The synthetic flag must match. Ordinary builds
+do not link either diagnostic object. The VM entry runs without the
+normal device startup sequence and exits through the QEMU debug port.
+
+* `make test-pro121-efi-import` runs the importer against a simulated
+  physical map, including straddling tables, translation errors, duplicate
+  GUIDs, incorrect page tags, changes between reads and stale copies.
+* `make vm-pro121-efi-kernel` boots OVMF, the synthetic EFI producer,
+  the repository's Limine loader and the diagnostic SrvrOS ELF. It
+  checks an exact trace for a match, seven rejected expectations and a
+  final match. A fresh OVMF variable store and direct Limine boot of
+  the same ELF must report a missing record.
+* `make vm-pro121-efi` retains the standalone EFI child test.
+
+A physical importer still needs trusted same-boot correlation independent
+of the page and a live read-only Pro snapshot provider. Comparing copied
+bytes cannot establish uninterrupted exclusion. Do not use the VM's
+constants as native expectations. No kernel installation, native reboot,
+GPU retirement, VT-d activation, SSD command, USB timing change or Wi-Fi
+unfencing is part of these targets.
+
+All 30 host cases, both Q35/KVM kernel boots and the EFI-only regression
+passed on Ubuntu with Zig 0.15.2. The source baseline was `ae71d9b09`
+with the same three companion pins recorded above.
+
+### Native EFI snapshot and boot correlation · 2026-12-18
+
+This revision supersedes the single-page fixture and fixed nonce above.
+The [EFI observer](../../boot/pro121-handoff/observer.zig) now reserves
+two adjacent ACPI NVS pages with separate configuration table GUIDs.
+Both pages must be absent from every present GGTT mapping. The exit
+callback checks that the second page is still clear, records the first
+page's address, release, starting TSC and exit TSC, then publishes the
+observation marker last. The TSC at the start replaces the test nonce
+in both real and synthetic launches.
+
+The [importer](../../kernel/diagnostics/pro121_efi_import.c) derives
+the release from Limine's exact executable path. The independently
+mapped boot page must match it. Require start < exit < kernel sample,
+with at most 2^38 TSC ticks from start through each check. This is a
+conservative diagnostic cutoff chosen for stale data detection, with
+no claim about calibrated elapsed time. Reject missing, overlapping,
+dirty or unreserved pages, a foreign source type and CPU or SMI drift.
+Retain the initial EFI snapshot through the kernel passes. Even matching
+replacement copies and a changed live snapshot cannot replace it.
+These checks correlate a cooperative boot. They cannot rule out replay
+of a whole matching environment or interference between observations.
+
+The [shared collector](../../kernel/diagnostics/pro121_efi_snapshot.c)
+reads all 1,048,576 translations twice. It compares raw words across
+passes with config, plane and fence checks before, between and after.
+It compares SHA-256 digests of registers and translation words with EFI.
+Neither reader follows a translation into its target. The firmware ring
+backing and aliases are checked without waking an engine.
+
+The [native diagnostic](../../kernel/diagnostics/pro121_efi_native.c)
+is a separate build target, `build/pro121-efi/native.elf`. It requires
+the Pro identity, hardware CPU checks, the existing engine inventory
+with the Wi-Fi fence and inherited SSD pins, the observer claim and a
+sealed software submission port. It uses one temporary supervisor-only,
+read-only, non-executable CPU window at a time with PAT index 3 verified
+as UC. Only the specified plane, fence and GGTT offsets are read.
+Check the translation and attributes around reads and verify removal.
+Uncertain teardown stops the diagnostic. No GPU page table updates,
+engine retirement, VT-d activation or SSD command occurs. USB startup
+follows the observation only when the platform checks pass.
+
+The VM exercises the same collector with generated reads. Only the
+RAM-backed host test exercises the native adapter's window logic with
+mocked CPU, PCI and VMM operations. Actual register accessibility, SMI
+continuity and successful native teardown remain unverified.
+
+Validation from `0277638ba` with the same companion pins used Zig 0.15.2
+and Q35/KVM. The native ELF linked. `make test-pro121-efi-import` passed
+47 importer and 17 reader cases, including 4,123 verified mock mappings
+and removals on the clean path. `make test-pro121-efi` passed three
+tests. `make vm-pro121-efi-kernel` passed nine mismatch checks and a
+direct Limine missing-record boot. `make vm-pro121-efi` passed the
+EFI-only regression. No result here qualifies a native flip.
+
+### Persistent EFI observation and one-shot return
+
+The [return path](../../kernel/diagnostics/pro121_efi_return.c) is
+specific to the diagnostic ELF. It binds the exact command line to the
+release directory and retains the RAM summary. A safe refusal, including
+a missing EFI record, can also be logged. An uncertain CPU mapping,
+unbalanced teardown or failed platform guard blocks automatic reset.
+
+After collection, start only the services required for the ordinary USB
+workspace logger. Keep the 100 Hz tick and existing USB driver timing.
+Check the Pro identity, observer claim, sole kernel address space, SSD
+pins and Wi-Fi fence. Require zero DMA allocations before USB and exact
+accounting for every DMA frame by xHCI afterwards. Skip desktop, display
+attachment, audio, network and internal storage driver startup.
+
+The prepared USB workspace with serial `8adf57e0` receives cumulative
+`boot.log`, `session-a.log` and `exit.log` snapshots in a new session.
+The version 2 report includes the release, source, importer result,
+boot counters, available EFI and live fingerprints, mapping counts and
+zero grants. The exit snapshot records the checkpoint guard. Reset also
+requires successful final save, clean unmount, inactive workspace and
+a final guard check. A stopped diagnostic may need a manual restart.
+An exit file alone cannot prove unmount, reset or the OS reached.
+
+Use `python3 tools/pro121_efi_report.py SESSION_DIRECTORY RELEASE` on the
+three original files in their session directory with the independently
+expected release. It rejects synthetic sessions and returns nonzero for
+invalid reports and recorded refusals. A consistent report establishes
+neither continuous exclusion nor ownership.
+
+[Offline configuration](../../tools/pro121_efi_trial.py) generates the
+current Pro entry through `loader/PROBOOT.EFI`, sibling Limine config
+and a separate ordinary recovery entry. It does not stage or arm a boot.
+Before any physical trial verify the installed release, USB, recovery,
+Ubuntu default and generated menu. Use the existing
+[one-shot helper](../../tools/pro121_cycle.py) only after those checks.
+The kernel resets to the configured default after GRUB consumes the
+one-shot choice. It never selects an EFI boot variable itself.
+
+`make test-pro121-efi-import` includes reset fault injection and offline
+report and menu checks. `make vm-pro121-efi-kernel` uses a disposable
+GRUB environment and USB disk. It checks a synthetic match, a reset to
+a default marker, a separate missing-record session preserving the first
+and a refusal to reset without USB. Q35 substitutes a guard callback for
+the Pro hardware checks. The marker represents Ubuntu selection only.
+
+### Physical EFI observation on 2026-12-18
+
+Release `c52f5528e7050136` from `cdedc9aa7` recorded native session
+`session-000662f56b40d9bc-00`. The three cumulative snapshots passed
+the release-bound verifier. EFI and kernel register and GGTT digests
+matched, with 1,032,194 scratch aliases, 4,123 temporary CPU mappings
+and 4,123 removals. The inherited SSD buffers were stable, Wi-Fi was
+fenced and both shared VT-d samples showed translation disabled.
+The observation granted no ownership. Continuous exclusion, GPU reader
+retirement and safe page flipping remain unproved.
+
+The local launcher used a separate, one-shot-only GRUB custom entry.
+Ubuntu returned with a changed boot ID and empty next_entry. The installed
+desktop and recovery still matched their backups. The operator confirmed automatic return.
+The exit snapshot alone precedes unmount and reset. The dormant custom entry and
+trial directory remain installed. Only the three log files were added.
+The exFAT metadata sidecar changed and validated against all 424 paths.
+All other pre-existing file hashes matched the baseline.
+
+### Continuous ownership assessment · 2026-12-19
+
+Keep the 4,160-page spare closed. The verified handoff establishes
+agreement between observations. It supplies no mechanism for preventing
+a competing access during or after those observations.
+
+Run `python3 tools/pro121_efi_continuity.py RUN_DIRECTORY` on the archived
+trial above. The [offline replay](../../tools/pro121_efi_continuity.py)
+checks the launch and return, recorded file hashes, cumulative logs and
+native result. It uses only that session for engine and remapper evidence.
+The candidate spans GPU pages [8704,12864) and data stolen pages
+[8705,12865), relative to their respective bases. The log contains
+digests, not a recoverable PTE vector or framebuffer contents.
+
+| Required assurance | Evidence limit in this boot |
+| --- | --- |
+| Firmware | Boot services exited. No continuing exclusion of runtime firmware or SMM was supplied. |
+| Engines | The SrvrOS submission port stayed sealed. Inherited execution and pending work were not retired. |
+| DMA | Both shared-unit samples showed translation off. The count of 23 other bus masters does not establish traffic. SSD list and receive engines were running. USB started after the graphics survey. |
+| Readers | The sampled primary remained at zero. No independent completion or retirement fence covered all spare readers. |
+| Cache | UC CPU windows accessed registers and the GGTT. No controlled framebuffer alias or data visibility test occurred. |
+
+`make test-pro121-efi-import` now exercises the real collector and
+importer with a simulated concurrent table. It tests both endpoints
+of the 4,000 image pages, 128 fetch-tail pages and 32 padding pages.
+Both fixed extra mappings were detected at each endpoint. With two
+overlapping mapping lifetimes, each table scan could instead assemble
+the clean reference while a second mapping existed continuously.
+All six such cases returned consistent with zero grants. This is a
+counterexample in RAM, not evidence of a competing mapping on this Mac.
+
+The existing single-lease test independently shows that silent data
+writes need not change translations. Repeating the EFI survey, extending
+the digest or pinning the CPU allocator cannot close these gaps. A
+future lease could start **after** exit if a provider first prevents
+new conflicting accesses, drains prior work and establishes a fresh
+baseline under protection. Bind all five assurances to that same
+lifetime through restore and release. A generation number can report
+loss only when coupled to actual enforcement. The stock observer
+provides no such provider. Do not combine earlier boots' queue or
+cache checks with this session to justify access. For work within the
+current hardware limits, use the inherited framebuffer presentation
+path and keep the spare inaccessible.
+
+### Fresh baseline after EFI exit · 2026-12-19
+
+**Decision.** Do not start a native acquisition. There is a window after
+the kernel has checked EFI exit and before USB starts, but the receipt
+for `c52f5528e7050136` already shows both SSD engines running and the
+shared remapper untranslated there. The 23 other bus-master enables
+include PCI functions such as bridges and do not count active transfers.
+The earlier xHCI halt does not exclude those peers. The observer checks
+the CPU root and seals the software submission port. Neither operation
+drains inherited work. No same-boot source of continuous firmware, engine,
+DMA, reader and cache protection was identified in that window.
+
+Run `make test-pro121-post-exit` for the
+[host experiment](../../tools/test_pro121_post_exit.c). It exercises
+the SrvrOS display pin, boot gate, interval registry, submission seal
+and full graphics collector. The exit history, device reads, protection
+and completion reports are synthetic. There is no native access path.
+
+1. Keep the original display fence and firmware ring reserved and
+   exclude participating clients. Require protection over the controls,
+   whole translation table, aperture, stolen memory and CPU aliases
+   before deriving any narrower range from a new scan. Using the old
+   candidate alone to decide what to protect would assume the translations
+   stayed fixed during acquisition.
+2. After exclusion takes effect, require independent completion of prior
+   work under the same boot, release and protection generation. In the
+   fixture a transfer completes at step 72. An earlier completion report
+   at 70 fails even with zero pending work. A new report at 75 permits
+   the first sample at 80. These steps are logical order, not delays.
+3. Start with empty live data. Check protection around every read window.
+   Compare two entire GGTT passes and retain the exact 4,160 spare entries
+   from the first protected pass in private RAM. Require the protected
+   results to agree with EFI as an additional veto. A stable difference
+   requires separate qualification. The old observation cannot replace
+   any new read.
+4. Recheck before making the baseline available and on every comparison.
+   Never return the stored vector to a caller. Loss invalidates it even
+   if identical permissions return. Keep software exclusions held on
+   uncertain capture. No pixel backup, spare access or display post occurs.
+
+The test rejected 101 incomplete or mismatched receipts and 17 conflicting
+live states before the first read. It also rejected two forms of PTE drift,
+nine losses during acquisition or publication and loss after publication.
+The protected RAM run used 4,123 windows. The EFI importer and single-flip
+ownership suites passed, and the archived continuity audit reproduced the
+same result. These checks establish ordering only. A provider that silently
+loses protection cannot be repaired by another scan. Without independent
+enforcement, continue presentation through the inherited framebuffer.
+
+### Integration checkpoint · 2026-12-19
+
+Reconcile PR #627 with main at 6c8d5ff62. Scope covers the Broadwell
+CPU surface helpers, opt-in Pro diagnostics, shared scheduler and
+desktop hooks, boot recipes and regression tests. Preserve the existing
+Air paths and new companion pins. Keep native ownership and shared
+translation blocked. Next check the matched build and guest boot,
+then assess inherited presentation, idle residency, fenced networking
+and outstanding peripheral tests separately from native acceptance.
+
+### Integration on 6c8d5ff62 and packed framebuffer diagnostic
+
+The integrated build includes both Air paths. Both Air desktop simulations
+passed. Physical acceptance stays with each machine. The Pro EFI observation
+on c52f5528e7050136 returned automatically to Ubuntu. It provides same-boot
+evidence only. A second framebuffer still needs continuous protection from
+firmware and DMA before taking a fresh baseline. No flip, GPU retirement,
+shared VT-d activation or wireless bus mastering is authorized.
+
+Release ad34389e889b1c84 (bf7aa45a2) uses the existing CPU framebuffer
+writer. Only the automated Pro diagnostic batches contiguous source rows
+inside a chunk. Padded rows keep the previous path. Host tests compared
+all 2560 × 1600 pixels and rejected an inaccessible final page. Page checks
+fell from 4,800 to 4,000 aligned and from 5,600 to 4,267 with a four-byte
+offset. All 267 checkpoint boundaries remain. These counts measure software
+work. Native copy duration and visible tearing remain unverified.
+
+The exact Q35 guest completed 16 repeats, four cumulative receipts, clean
+USB unmount and reset without initial contention. In a separate VM fixture
+a storage owner arrived before injection and exhausted the 64-event trace.
+Replay rejected that capture. The repeat captured the six-level simulated
+owner, deferred admission, four outer releases and 267 copy checkpoints.
+Never install the fixture. Compare native timing against 3efb02c544bd2fb6
+as historical context only because the integrated base also changed.
+
+### Follow-up observations on this Pro
+
+A 30.084 s Ubuntu desktop sample with no build running showed intel_idle
+C9 driver time of 10.36–12.00 s and C10 time of 0.74–1.05 s across the
+four logical CPUs. Sibling pairs were 0/2 and 1/3. Driver counters cannot
+establish physical package residency. Linux package energy was inaccessible.
+Before changing the SrvrOS halt path, correlate the other logical CPUs'
+startup and park states with the same boot's residency deltas.
+
+Linux identifies the CS4208 headphone pin as 0x10. Speaker tests leave
+physical jack switching open. The 05ac:8290 USB device combines HID
+interfaces 0/1 and Bluetooth interfaces 2–4. Future Bluetooth work must
+preserve HID and avoid device resets. The 14e4:1570 camera at 02:00.0
+had no bound Linux driver. Keep its DMA disabled in SrvrOS. Linux offering
+deep sleep does not qualify SrvrOS resume. Controller restoration and
+inherited SSD continuity remain prerequisites.

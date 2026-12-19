@@ -433,18 +433,27 @@ def pro121_cpu(text, scan, psr):
                 ownership_verified=False,flip_allowed=False)
 
 
-def pro121_private(text, cpu):
-    rows=[line for line in text.splitlines() if line.startswith('pro121-private:')]
+def pro121_private(text, cpu, require_pair=False):
+    rows=[line for line in text.splitlines() if line.startswith(('pro121-private:', 'pro121-pair:', 'pro121-scan-end:'))]
+    paired=require_pair or 'pro121-pair:' in text
     expected=['pro121-private: begin unbound RAM',
               'pro121-private: checkpoint=0 passes=2 maps=4136 retained=0 hits=0',
               'pro121-private: checkpoint=1 passes=2 maps=4136 retained=0 hits=0',
               'pro121-private: phase=6 reason=0 created=3 scans=2 verified=3 released=3 '
               'fenced=1 bound=0 gpu_writes=0 ownership=ram-only']
+    if paired:
+        expected[-1]=expected[-1].replace('created=3','created=6').replace('verified=3 released=3','verified=6 released=6')
+        expected.insert(3,'pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 '
+                        'mapped=8320 checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0')
+        expected.insert(2,'pro121-scan-end: checkpoint=0 views=1 completed=1 phase=3 ok=1')
+        expected.insert(4,'pro121-scan-end: checkpoint=1 views=1 completed=2 phase=6 ok=1')
     if (rows!=expected or not cpu['temporary_exclusion_closed'] or
             not 0<=text.find('pro121-cpu: result=0 ')<text.find(expected[0])):
         raise ValueError('incomplete private RAM lifecycle, alias conflict or uncertain teardown')
-    return dict(driver_pages=4160,pixels_checked=4096000,translation_and_padding_pages=160,
-                bands_released=3,ggtt_passes=4,private_cache='WB',gpu_bound=False,
+    count=2 if paired else 1
+    return dict(driver_pages=count*4160,pixels_checked=count*4096000,translation_and_padding_pages=count*160,
+                surfaces=count,shadow_entries_restored=8320 if paired else 0,
+                bands_released=count*3,ggtt_passes=4,private_cache='WB',gpu_bound=False,
                 ownership_verified=False,flip_allowed=False)
 
 
@@ -590,8 +599,288 @@ def pro121_gt(text,page):
                 queue_state='unobserved',firmware_excluded=False,exclusive_owner=False)
 
 
+def pro121_idle_messages(words):
+    # BDW PRM 2c pp. 805-814. Packet order follows MMIO, not GAM request bits.
+    # Bit 3 is meaningful for the render fixed-function pipe only.
+    return [dict(register='MSG_IDLE_'+name, offset=0x8000+4*i,
+                 idle=bool(word & 1), gt_c6_allowed=bool(word & 2),
+                 primary_gate_allowed=bool(word & 4),
+                 secondary_gate_allowed=bool(word & 8) if i==0 else None,
+                 go_ack=bool(word & 16), flush_block_ack=bool(word & 32))
+            for i,(name,word) in enumerate(zip(('CS','VCS0','VCS1','BCS','VECS'),words))]
+
+
+def pro121_traffic(text):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-traffic:')]
+    if len(rows)!=11 or rows[0]!='pro121-traffic: passes=2 words=23 requests=0 grants=0':
+        raise ValueError('incomplete Pro traffic baseline')
+    samples=[]
+    for n in range(2):
+        v=[]
+        for j in range(5):
+            chunks=3 if j==4 else 5
+            pattern=rf'pro121-traffic: pass={n} first={5*j} data='+','.join([r'([0-9]+)']*chunks)
+            match=re.fullmatch(pattern,rows[1+5*n+j])
+            if not match or any(int(x)>=0xffffffff for x in match.groups()):
+                raise ValueError('invalid traffic register group')
+            v.extend(map(int,match.groups()))
+        reset=bool((v[0]|v[20])&0xff00 or (v[2]|v[22])&0xdf4 or v[18]&0x41 or v[19]&0xa0)
+        arbiter=all((v[i]&0x5f)==0x5f for i in (0,1,20,21))
+        engines=all((x&0x30)==0x10 for x in v[3:8])
+        widi=bool(v[8]&v[10]&0x10)
+        samples.append(dict(raw=v, idle_messages=pro121_idle_messages(v[3:8]), reset_overlap=reset, arbiter_open=arbiter, engines_open=engines,
+                            widi_open=widi, l3_quiet=not (v[9]&3), gam_idle=bool(v[15]&1),
+                            media_outstanding=[(x>>16)&255 for x in v[11:15]],
+                            slice_mask=(v[16]>>25)&7, powered_mask=v[17]&7,
+                            bracket_stable=v[:3]==v[20:] and v[8]==v[10]))
+    # Keep raw stability strict. A busy indication cannot establish who used
+    # the pipeline or whether traffic stopped between these observations.
+    delta=[a^b for a,b in zip(samples[0]['raw'],samples[1]['raw'])]
+    changed=[i for i,x in enumerate(delta) if x]
+    return dict(samples=samples,stable=not changed,changed_words=changed,
+                engine_xor=delta[3:8],
+                idle_message_only=bool(changed) and all(3<=i<8 and delta[i]<=15 for i in changed),
+                engine_ack_stable=all(not (x&0x30) for x in delta[3:8]),
+                traffic_held=False,
+                memory_retired=False,invalidation_issued=False,mapping_allowed=False)
+
+
+def pro121_timeline(text, wake, retirement):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-time:')]
+    if len(rows)!=7 or rows[0]!='pro121-time: samples=6 complete=1':
+        raise ValueError('missing or incomplete Pro engine timeline')
+    windows=[[],[]]
+    last=0
+    for k,line in enumerate(rows[1:]):
+        window,point=divmod(k,3)
+        pattern=(rf'pro121-time: window={window} point={point} start_us=(\d+) end_us=(\d+) idle='
+                 + ','.join([r'(\d+)']*5))
+        match=re.fullmatch(pattern,line)
+        if not match:
+            raise ValueError('invalid Pro engine sample order or width')
+        start,end,*words=map(int,match.groups())
+        if (not last<start<=end<=wake['elapsed_us'] or start>200000 or end-start>1000
+                or any(word>=0xffffffff for word in words)):
+            raise ValueError('invalid Pro engine timestamp or read')
+        last=end
+        windows[window].append(dict(start_us=start,end_us=end,raw=words,
+                                    engines=pro121_idle_messages(words)))
+    audit,quiet=windows
+    offsets=[[s['start_us']-w[0]['start_us'] for s in w] for w in windows]
+    if offsets[0][2]>40000 or audit[-1]['end_us']-audit[0]['start_us']>retirement['elapsed_us']:
+        raise ValueError('engine timeline exceeds completion interval')
+    lag=[q-a for a,q in zip(*offsets)]
+    if min(lag)<0:
+        raise ValueError('quiet sample precedes target')
+    def changes(w):
+        return [[x^y for x,y in zip(a['raw'],b['raw'])] for a,b in zip(w,w[1:])]
+    return dict(audit=audit,quiet=quiet,audit_xor=changes(audit),quiet_xor=changes(quiet),
+                offsets_us=offsets,quiet_lag_us=lag,timing_matched=max(lag)<=1000,
+                engine_ack_open=all((x&0x30)==0x10 for w in windows for s in w for x in s['raw']),
+                mapping_allowed=False)
+
+
+def pro121_retirement(text, wake):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-retire:')]
+    if len(rows)!=15 or rows[0]!=('pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 '
+                                  'open=255 retired=0 tlb_writes=0 sa_writes=0 grant=0'):
+        raise ValueError('incomplete retirement observation or inconsistent queue census')
+    def fields(index, pattern):
+        match=re.fullmatch('pro121-retire: '+pattern,rows[index])
+        if not match or any(int(v)>=0xffffffff for v in match.groups()):
+            raise ValueError('invalid retirement record')
+        return tuple(map(int,match.groups()))
+    primary,cursor,sprite,mismatch,changed,tp0,tp1=fields(1,
+        r'primary=([0-7]) cursor=([0-7]) sprite=([0-7]) mismatch=([0-7]) changed=([0-7]) tp=(0|256),(0|256) sa=0,0')
+    us,en,pending,flip,tlb,idle=fields(2,
+        r'us=(\d+) enabled=(\d+) pending=(\d+) flip=(\d+) tlb=(\d+) idle=(\d+)')
+    if not 0<us<=min(100000,wake['elapsed_us']) or not wake['stable'] or (en,pending)!=(wake['enabled'],wake['pending']):
+        raise ValueError('inconsistent completion timing or engine masks')
+    samples=[]
+    for n in range(2):
+        base=3+6*n
+        ctx=fields(base,rf'pass={n} rcs=(\d+),(\d+),(\d+) bcs=(\d+),(\d+),(\d+)')
+        engines=[fields(base+1+e,rf'pass={n} engine={e} wait=(\d+) reg={reg} tlb=([01])')
+                 for e,reg in enumerate((0x4260,0x4264,0x4270,0x4268,0x426c))]
+        samples.append((ctx,engines))
+    idle_mask=((ctx[0]>>9)&1)|((ctx[3]>>8)&2)
+    if (samples[0]!=samples[1] or idle!=idle_mask or
+            flip!=sum(1<<e for e,(wait,_) in enumerate(engines) if wait) or
+            tlb!=sum(bit<<e for e,(_,bit) in enumerate(engines))):
+        raise ValueError('unstable or inconsistent completion observation')
+    return dict(primary=primary,cursor=cursor,sprite=sprite,mismatch=mismatch,changed=changed,
+                transactions_pending=[bool(tp0),bool(tp1)],sa_reads=[0,0],elapsed_us=us,
+                context=ctx,engines=engines,parser_idle=idle,tlb_pending=tlb,flip_wait=flip,
+                obligations_open=255,readers_retired=False,invalidation_issued=False,mapping_allowed=False)
+
+
+def pro121_wake(text):
+    rows=[line for line in text.splitlines() if line.startswith(('pro121-wake:', 'pro121-queue:'))]
+    count=16 if 'pro121-traffic:' in text else 14 if 'pro121-retire:' in text else 9
+    if len(rows)!=12 or rows[0]!=f'pro121-wake: phase=8 maps={count} retired={count} writes=3 reason=0 released=1 mapping_writes=0':
+        raise ValueError('missing clean Pro wake release or complete census')
+    m=re.fullmatch(r'pro121-wake: request=(\d+) ack=0 thread=(\d+) polls=(\d+) elapsed_us=(\d+) '
+                   r'reads=60 observed=1 stable=([01]) enabled=(\d+) pending=(\d+)',rows[1])
+    if not m:
+        raise ValueError('incomplete wake state')
+    req,thread,polls,us,stable,enabled,pending=map(int,m.groups())
+    if req>0xffffffff or req&65535 or thread>0xffffffff or thread&7 or not 3<=polls<=12288 or not 0<us<=300000:
+        raise ValueError('unexpected wake state or timing')
+    samples=[{},{}]
+    en=busy=0
+    for i,line in enumerate(rows[2:]):
+        n,e=divmod(i,5)
+        name,base=(('rcs0',0x2000),('vcs0',0x12000),('vecs0',0x1a000),('vcs1',0x1c000),('bcs0',0x22000))[e]
+        m=re.fullmatch(f'pro121-queue: pass={n} base={base} '+r'tail=(\d+) head=(\d+) start=(\d+) ctl=(\d+) lo=(\d+) hi=(\d+)',line)
+        if not m or any(int(v)>=0xffffffff for v in m.groups()):
+            raise ValueError('invalid engine group')
+        tail,head,start,ctl,lo,hi=map(int,m.groups())
+        samples[n][name]=dict(tail=tail,head=head,start=start,ctl=ctl,lo=lo,hi=hi)
+        if ctl&1:
+            en|=1<<e
+        if lo&0xc01c or (tail&0x1ffff8)!=(head&0x1ffffc):
+            busy|=1<<e
+    if (stable,enabled,pending)!=(samples[0]==samples[1],en,busy):
+        raise ValueError('inconsistent engine flags')
+    return dict(released=True,elapsed_us=us,polls=polls,request=req,ack=0,thread=thread,samples=samples,
+                stable=bool(stable),enabled=en,pending=busy,firmware_excluded=False,exclusive_owner=False)
+
+
+def pro121_guards(text,wake,timeline):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-guard:')]
+    header=re.fullmatch(r'pro121-guard: awake_us=(\d+) samples=10 complete=1 slot_us=2500',
+                        rows[0] if rows else '')
+    if len(rows)!=11 or not header or not int(header[1]):
+        raise ValueError('incomplete Pro wake guard comparison')
+    awake=int(header[1])
+    blocks=[[],[]]
+    gaps=[]
+    totals={name:dict(intervals=0,busy_endpoints=0,changed_idle_bits=0,
+                      became_busy=0,became_idle=0) for name in ('usual','extra')}
+    fits=True
+    last=awake
+    for i,line in enumerate(rows[1:]):
+        block,point=divmod(i,5)
+        if i==5:
+            if last>=timeline['audit'][0]['start_us']:
+                raise ValueError('early guard series overlaps audit')
+            last=timeline['quiet'][-1]['end_us']
+        extra=((0,2,0,0,2),(0,0,2,2,0))[block][point]
+        pattern=(rf'pro121-guard: block={block} point={point} extra={extra} '
+                 r'extra_us=(\d+) start_us=(\d+) end_us=(\d+) idle='
+                 + ','.join([r'(\d+)']*5))
+        match=re.fullmatch(pattern,line)
+        if not match:
+            raise ValueError('invalid Pro guard schedule')
+        duration,start,end,*words=map(int,match.groups())
+        if (not last<=start<=end<=wake['elapsed_us'] or (i and start==last)
+                or start>200000 or end-start>1000 or any(x>=0xffffffff for x in words)
+                or bool(duration)!=bool(extra) or duration>start-last):
+            raise ValueError('invalid Pro guard timing or read')
+        sample=dict(start_us=start,end_us=end,extra_checks=extra,extra_us=duration,
+                    raw=words,engines=pro121_idle_messages(words))
+        if point:
+            gap=start-last
+            if gap<2500:
+                raise ValueError('short Pro guard slot')
+            gaps.append(gap)
+            fits &= duration<=2500
+            prev=blocks[block][-1]['raw']
+            sample['xor']=[a^b for a,b in zip(prev,words)]
+            group=totals['extra' if extra else 'usual']
+            group['intervals']+=1
+            group['busy_endpoints']+=sum(not (x&1) for x in words)
+            group['changed_idle_bits']+=sum(x&1 for x in sample['xor'])
+            group['became_busy']+=sum((a&1) and not (b&1) for a,b in zip(prev,words))
+            group['became_idle']+=sum((b&1) and not (a&1) for a,b in zip(prev,words))
+        blocks[block].append(sample)
+        last=end
+    delay=blocks[0][0]['start_us']-awake
+    return dict(awake_us=awake,first_delay_us=delay,early=blocks[0],late=blocks[1],
+                groups=totals,gaps_us=gaps,extra_checks_fit=fits,
+                timing_matched=fits and delay<=1000 and max(gaps)-min(gaps)<=1000,
+                engine_ack_open=all((x&0x30)==0x10 for b in blocks for s in b for x in s['raw']),
+                cause_established=False,mapping_allowed=False)
+
+
+def pro121_blitter(text,wake,guards,timeline):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-bcs:')]
+    if len(rows)!=6 or rows[0]!='pro121-bcs: samples=5 complete=1 base=139264 writes=0':
+        raise ValueError('missing or incomplete Pro blitter sequence')
+    labels=('awake','after_early_checks','census_0','census_1','after_late_checks')
+    keys=('tail','head','start','ctl','lo','hi')
+    samples=[]
+    changes=[]
+    last=guards['awake_us']
+    for i,label in enumerate(labels):
+        pattern=(rf'pro121-bcs: point={i} begin_us=(\d+) end_us=(\d+) '+
+                 ' '.join(k+r'=(\d+)' for k in keys))
+        m=re.fullmatch(pattern,rows[i+1])
+        if not m:
+            raise ValueError('invalid Pro blitter sequence order')
+        begin,end,*words=map(int,m.groups())
+        if (not last<=begin<=end<=wake['elapsed_us'] or (i and begin==last) or
+                begin>200000 or end-begin>1000 or any(x>=0xffffffff for x in words)):
+            raise ValueError('invalid Pro blitter timestamp or register')
+        raw=dict(zip(keys,words))
+        if i in (2,3) and raw!=wake['samples'][i-2]['bcs0']:
+            raise ValueError('Pro blitter census mismatch')
+        tail,head,start,ctl,lo,hi=words
+        if i:
+            prev=samples[-1]
+            fields=[k for k in keys if raw[k]!=prev['raw'][k]]
+            if fields:
+                changes.append(dict(before=prev['point'],after=label,fields=fields,
+                                    earliest_us=prev['begin_us'],latest_us=end))
+        samples.append(dict(point=label,begin_us=begin,end_us=end,raw=raw,
+                            enabled=bool(ctl&1),
+                            pending=bool(lo&0xc01c or (tail&0x1ffff8)!=(head&0x1ffffc))))
+        last=end
+    if (samples[0]['begin_us']-guards['awake_us']>1000 or
+            samples[0]['end_us']>guards['early'][0]['start_us'] or
+            samples[1]['begin_us']<guards['early'][-1]['end_us'] or
+            samples[3]['end_us']>timeline['audit'][0]['start_us'] or
+            samples[4]['begin_us']<guards['late'][-1]['end_us']):
+        raise ValueError('Pro blitter samples outside verified wake and guard boundaries')
+    return dict(samples=samples,changes=changes,first_delay_us=samples[0]['begin_us']-guards['awake_us'],
+                retirement_proved=False,mapping_allowed=False)
+
+
+def pro121_initialization(text, wake, completion, bcs, require_port=False):
+    ports=[line for line in text.splitlines() if line.startswith('pro121-port:')]
+    if (ports or require_port) and ports!=[
+            'pro121-port: bcs_sealed=1 firmware_excluded=0 peers_excluded=0 grant=0']:
+        raise ValueError('Missing or invalid Pro software port exclusion')
+    rows=[line for line in text.splitlines() if line.startswith('pro121-init:')]
+    if len(rows)!=1:
+        raise ValueError('missing or duplicate Pro initialization record')
+    row=re.fullmatch(r'pro121-init: state=([012]) first=16111 pages=16 protected=1 '
+                     r'backing=1 writes=0 retire=0 grant=0',rows[0])
+    if not row:
+        raise ValueError('unverified Pro firmware ring reservation')
+    disabled=dict(tail=0,head=0,start=0,ctl=0,lo=1,hi=0)
+    enabled=dict(disabled,start=0x03eef000,ctl=0xf001)
+    initial=bcs['samples'][0]['raw']
+    state=1 if initial==disabled else 2 if initial==enabled else 0
+    if (any(s['raw']!=initial for s in bcs['samples']) or
+            any(q[name]!=(initial if name=='bcs0' else disabled)
+                for q in wake['samples'] for name in q) or
+            wake['pending'] or not wake['stable'] or completion['parser_idle']!=3 or
+            completion['primary']!=1 or any(completion['transactions_pending']) or
+            any(completion[k] for k in ('cursor','sprite','changed','mismatch','flip_wait','tlb_pending'))):
+        state=0
+    if state!=int(row[1]):
+        raise ValueError('Pro initialization disagrees with queue or reader evidence')
+    policy=dict(state=('blocked','preserve_disabled','preserve_firmware')[state],
+                reserved_gpu_pages=[16111,16127],reserved_stolen_pages=[16112,16128],
+                protected_bytes=65536,retirement_allowed=False,mapping_allowed=False)
+    if ports:
+        policy.update(bcs_software_sealed=True, firmware_excluded=False, peers_excluded=False)
+    return policy
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False, require_port=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -608,7 +897,23 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
-    gt=require_gt or "pro121-gt:" in text
+    wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
+    auto='srvros.pro121-cycle=auto' in cmd
+    init=require_port or require_init or "pro121-init:" in text or "pro121-port:" in text
+    blitter=init or require_blitter or "pro121-bcs:" in text
+    guards=blitter or require_guards or "pro121-guard:" in text
+    timeline=guards or require_timeline or "pro121-time:" in text
+    traffic=timeline or auto or require_traffic or "pro121-traffic:" in text
+    retirement=traffic or require_retirement or "pro121-retire:" in text
+    wake=retirement or require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
+    if wake:
+        from hardware_boot import limine_config
+        profile='auto' if auto else 'wake'
+        expected=limine_config(release,f'ram-usb-v1-pro121-{profile}-desktop-8adf57e0').split('cmdline: ')[1].splitlines()[0]
+        if cmd!=['cmdline:']+expected.split():
+            raise ValueError('unexpected wake recipe')
+    pair=wake or require_pair or "pro121-pair:" in text
+    gt=pair or require_gt or "pro121-gt:" in text
     shared=gt or require_shared or "pro121-shared:" in text
     classify=shared or require_classification or "pro121-class:" in text
     page=classify or require_page or "pro121-page:" in text
@@ -631,7 +936,7 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     if cpu:
         result['cpu_observation']=pro121_cpu(text,result['fence_observation'],result['psr_observation'])
     if private:
-        result['private_ram']=pro121_private(text,result['cpu_observation'])
+        result['private_ram']=pro121_private(text,result['cpu_observation'],pair)
     if page:
         result['page_observation']=pro121_page(text)
     if classify:
@@ -640,6 +945,32 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['shared_page']=pro121_shared(text,result['classification'],result['fence_observation'],result['psr_observation'])
     if gt:
         result['gt_observation']=pro121_gt(text,result['page_observation'])
+    if wake:
+        result['wake']=pro121_wake(text)
+    if retirement:
+        result['retirement_observation']=pro121_retirement(text,result['wake'])
+    if traffic:
+        result['traffic_observation']=pro121_traffic(text)
+    if timeline:
+        if not auto:
+            raise ValueError('unexpected timeline outside automatic Pro trial')
+        comparison=pro121_timeline(text,result['wake'],result['retirement_observation'])
+        if require_timeline and not comparison['timing_matched']:
+            raise ValueError('quiet interval missed the 1 ms comparison tolerance')
+        result['engine_timeline']=comparison
+        if guards:
+            series=pro121_guards(text,result['wake'],comparison)
+            if require_guards and not series['timing_matched']:
+                raise ValueError('Pro guard timing mismatch, inspect without --require-guards')
+            result['guard_comparison']=series
+            if blitter:
+                result['blitter_sequence']=pro121_blitter(text,result['wake'],series,comparison)
+                if init:
+                    policy=pro121_initialization(text,result['wake'],result['retirement_observation'],
+                                                 result['blitter_sequence'],require_port)
+                    if (require_init or require_port) and policy['state']=='blocked':
+                        raise ValueError('Pro queue state blocked initialization')
+                    result['initialization']=policy
     return result
 
 
@@ -1092,6 +1423,15 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-port',action='store_true',help='require guarded Pro initialization with software BCS submissions blocked')
+    parser.add_argument('--require-init',action='store_true',help='require guarded Pro firmware ring preservation')
+    parser.add_argument('--require-blitter',action='store_true',help='require timed Pro blitter queue observations')
+    parser.add_argument('--require-guards',action='store_true',help='require matched early and late Pro wake guard observations')
+    parser.add_argument('--require-timeline',action='store_true',help='require matched Pro audit and quiet samples')
+    parser.add_argument('--require-traffic',action='store_true',help='require both read-only Pro traffic samples')
+    parser.add_argument('--require-retirement',action='store_true',help='require Pro reader and TLB observations, without ownership')
+    parser.add_argument('--require-wake',action='store_true',help='require clean Pro wake release and both engine samples')
+    parser.add_argument('--require-pair',action='store_true',help='require two Pro12,1 buffers and complete RAM-only mapping rollback')
     parser.add_argument('--require-page',action='store_true')
     parser.add_argument('--require-private',action='store_true')
     parser.add_argument('--require-cpu',action='store_true')
@@ -1099,11 +1439,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards or args.require_blitter or args.require_init or args.require_port) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards,args.require_blitter,args.require_init,args.require_port) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

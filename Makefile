@@ -3962,11 +3962,13 @@ build/acpi-runtime/%.c.o: %.c $(ZIG) $(UACPI_HEADERS) Makefile
 -include $(UACPI_VM_OBJ:.o=.d)
 
 .PHONY: test-gfx-blit
-test-gfx-blit: build/tests/gfx-blit-host$(HOST_EXE)
+test-gfx-blit: build/tests/gfx-blit-host$(HOST_EXE) build/tests/gfx-blit-pro121$(HOST_EXE)
 	$<
-build/tests/gfx-blit-host$(HOST_EXE): tools/test_gfx_blit.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	build/tests/gfx-blit-pro121$(HOST_EXE)
+build/tests/gfx-blit-pro121$(HOST_EXE): private BLIT_FLAGS := -DSRVROS_PRO121_PACKED_BLIT
+build/tests/gfx-blit-host$(HOST_EXE) build/tests/gfx-blit-pro121$(HOST_EXE): tools/test_gfx_blit.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) $(BLIT_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-gfx-blit
 
 .PHONY: test-scheduler-status
@@ -5739,6 +5741,82 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I shared/include -idirafter userspace/lib/include $< userspace/init/http_trial.c -o $@
 
+# Explicit only. The EFI observer and synthetic volume never enter a release.
+.PHONY: test-pro121-efi vm-pro121-efi vm-pro121-efi-kernel test-pro121-efi-import
+P121_EFI := build/pro121-efi
+test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE) $(P121_EFI)/return-test$(HOST_EXE)
+	$<
+	$(P121_EFI)/snapshot-test$(HOST_EXE)
+	$(P121_EFI)/return-test$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_efi_report.py
+$(P121_EFI)/return-test$(HOST_EXE): tools/test_pro121_efi_return.c kernel/diagnostics/pro121_efi_return.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
+$(P121_EFI)/snapshot-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
+$(P121_EFI)/import-test$(HOST_EXE): tools/test_pro121_efi_import.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_import.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
+$(P121_EFI)/vm.o $(P121_EFI)/native.o $(P121_EFI)/return.o: kernel/diagnostics/pro121_efi_return.h
+$(P121_EFI)/vm.o: kernel/diagnostics/pro121_efi_fixture.h
+$(P121_EFI)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_snapshot.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(P121_EFI)/port.o: kernel/diagnostics/intel_bdw_bcs_port.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(P121_EFI)/native.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_EFI)/srvros.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+vm-pro121-efi-kernel: $(P121_EFI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --kernel
+test-pro121-efi: $(ZIG)
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/observer.zig
+vm-pro121-efi: $(ZIG)
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh
+
+.PHONY: test-pro121-post-exit
+test-core: test-pro121-post-exit
+test-pro121-post-exit: build/tests/pro121-post-exit$(HOST_EXE)
+	$<
+build/tests/pro121-post-exit$(HOST_EXE): tools/test_pro121_post_exit.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-single-lease
+test-core: test-pro121-single-lease
+test-pro121-single-lease: build/tests/pro121-single-lease$(HOST_EXE)
+	$(PYTHON) tools/pro121_single_lease.py $<
+build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-flip-ownership
+test-core: test-pro121-flip-ownership
+test-pro121-flip-ownership: build/tests/pro121-flip-ownership$(HOST_EXE)
+	$<
+build/tests/pro121-flip-ownership$(HOST_EXE): tools/test_pro121_flip_ownership.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-original-flip
+test-core: test-pro121-original-flip
+test-pro121-original-flip: build/tests/pro121-original-flip$(HOST_EXE)
+	$<
+build/tests/pro121-original-flip$(HOST_EXE): tools/test_pro121_original_flip.c kernel/include/srvros/intel_bdw_surface.h kernel/include/srvros/ram_copy.h kernel/include/srvros/intel_bdw_primary_flip.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
+.PHONY: test-intel-bdw-surface
+test-core: test-intel-bdw-surface
+test-intel-bdw-surface: build/tests/intel-bdw-surface$(HOST_EXE)
+	$<
+build/tests/intel-bdw-surface$(HOST_EXE): tools/test_intel_bdw_surface.c kernel/include/srvros/intel_bdw_surface.h kernel/include/srvros/ram_copy.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
 .PHONY: test-intel-gt-desktop
 test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) test-desktop-drag
 	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^) $(word 3,$^)
@@ -5749,7 +5827,7 @@ test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) 
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
 	@echo "Air7,1 desktop PASS (rotation, damage, recovery and fault retention)"
 build/tests/intel-gt-air71-desktop-host$(HOST_EXE): private DESK_FLAGS := -DSRVROS_AIR71_SCANOUT
-build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p build/tests
 	$(HOST_CC) $(DESK_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c -o $@
 
@@ -10769,9 +10847,11 @@ test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	build/tests/pro121-owner
 
 .PHONY: test-pro121-private
+test-core: test-pro121-private
 test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 	$<
-build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@set -e; for mode in collision drift partial corrupt stale lost guard; do $< $$mode; done
+build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
@@ -10791,6 +10871,96 @@ test-pro121-gt: build/tests/pro121-gt$(HOST_EXE)
 build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro121_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+# A separate compositor and kernel keep unattended return out of manual trials.
+PRO121_AUTO_DESK := $(filter-out build/userspace/deskd/deskd.c.o,$(DESKD_OBJ))
+PRO121_AUTO_APPS := $(addprefix build/userspace/,$(addsuffix .elf,$(filter-out deskd,$(PRO81_RAM_APPS))))
+build/pro121-auto/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -c $< -o $@
+build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) deskd=$< $(foreach app,$(filter-out deskd,$(PRO81_RAM_APPS)),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+build/pro121-auto/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_UPLOAD -c $< -o $@
+build/pro121-auto/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_UPLOAD -c $< -o $@
+-include build/pro121-auto/main.d build/pro121-auto/probe.d build/pro121-auto/deskd.d
+build/pro121-auto/bcs-port.o: kernel/diagnostics/intel_bdw_bcs_port.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+-include build/pro121-auto/bcs-port.d
+build/pro121-auto/capture.o: kernel/src/drivers/intel_display_capture.c kernel/src/drivers/pro121_scanline.inc $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -c $< -o $@
+-include build/pro121-auto/capture.d
+build/pro121-auto/syscall.o: kernel/src/arch/x86_64/syscall.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_PACKED_BLIT -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_SURFACE250 -c $< -o $@
+-include build/pro121-auto/syscall.d
+build/pro121-auto/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(KERNEL_HEADERS)
+build/pro121-auto/latency.o: kernel/src/latency.c $(ZIG) $(KERNEL_HEADERS)
+build/pro121-auto/scheduler.o: kernel/src/scheduler.c $(ZIG) $(KERNEL_HEADERS)
+build/pro121-auto/idt.o build/pro121-auto/latency.o build/pro121-auto/scheduler.o:
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -DSRVROS_PRO121_SURFACE250 -c $< -o $@
+-include build/pro121-auto/scheduler.d build/pro121-auto/idt.d build/pro121-auto/latency.d
+build/pro121-auto/irq.o: kernel/src/arch/x86_64/irq.c kernel/src/arch/x86_64/pro121_tick.inc $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_FB250 -c $< -o $@
+-include build/pro121-auto/irq.d
+build/pro121-auto/order-process.o: kernel/src/process.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro121-auto/order-xhci.o: kernel/src/drivers/xhci.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro121-auto/order-process.o build/pro121-auto/order-xhci.o:
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_ORDER -c $< -o $@
+-include build/pro121-auto/order-process.d build/pro121-auto/order-xhci.d
+PRO121_AUTO_LINK := build/pro121-auto/bcs-port.o build/pro121-auto/order-process.o build/pro121-auto/order-xhci.o build/pro121-auto/main.o build/pro121-auto/probe.o build/pro121-auto/capture.o build/pro121-auto/syscall.o build/pro121-auto/irq.o build/pro121-auto/idt.o build/pro121-auto/latency.o build/pro121-auto/scheduler.o $(filter-out build/kernel/src/scheduler.c.o build/kernel/src/process.c.o build/kernel/src/drivers/xhci.c.o build/kernel/src/arch/x86_64/idt.c.o build/kernel/src/latency.c.o build/kernel/src/arch/x86_64/irq.c.o build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+# Only the disposable VM test substitutes a synthetic RAM owner.
+build/pro121-vm/owner.o: tools/pro121_vm_owner.c kernel/src/scheduler.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -DSRVROS_PRO121_SURFACE250 -c $< -o $@
+-include build/pro121-vm/owner.d
+build/pro121-vm/srvros.elf: $(subst build/pro121-auto/scheduler.o,build/pro121-vm/owner.o,$(PRO121_AUTO_LINK))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro121-auto/srvros.elf: $(PRO121_AUTO_LINK)
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -c $< -o $@
+-include build/pro121-wake/probe.d
+build/pro121-wake/srvros.elf: build/pro121-wake/probe.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-pro121-pipeline
+test-core: test-pro121-pipeline
+test-pro121-pipeline: build/tests/pro121-pipeline$(HOST_EXE)
+	$<
+build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/pro121_pipeline.h kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-wake
+test-core: test-pro121-wake
+test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro121_completion.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
+build/tests/pro121-wake-adapter$(HOST_EXE): tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 
 .PHONY: test-pro121-illumination
 test-core: test-pro121-illumination
