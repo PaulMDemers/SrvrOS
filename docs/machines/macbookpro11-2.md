@@ -2266,6 +2266,17 @@ a deskd elapsed cue and an image checklist, and test the summaries and
 return verifier in tools and Makefile. Keep the display transaction,
 input policy, normal desktop and recovery path unchanged.
 
+#### Sustained return and pointer choice
+
+Trial bc66e84d77d9208a from 2a013de10 used the tested branch with
+origin/main observed at 4eaaa7dbf. The operator enabled acceleration and
+preferred the response. Next checkpoint on PR #616 is to start this
+opt-in desktop with the preferred setting, retaining continuous USB
+service. Scope is deskd startup, the private xHCI report flag and
+pro112_pointer diagnostics, the guest checklist and daily replay tests.
+Keep stored settings, siblings and the shared boot path unchanged.
+Verify mixed-profile evidence separately from fixed-profile acceptance.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
