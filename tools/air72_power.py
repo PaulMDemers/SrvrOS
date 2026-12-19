@@ -91,13 +91,13 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
-def verify_s3_inventory(log):
-    """Check the read-only inventory, including an honest negative context verdict."""
+def verify_s3_inventory(log, *, rehearsal=False):
+    """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
-                                      "air72-sleep:", "exception:", "s3-fixture:")):
+                                      "air72-sleep:", "exception:", "s3-fixture:", "s3-private:")):
         raise ValueError("Unexpected activity during sleep inventory")
-    rows = [line for line in log.splitlines() if line.startswith("air72-s3")]
-    if len(rows) != 3:
+    rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal"))]
+    if len(rows) != (4 if rehearsal else 3):
         raise ValueError("Missing, refused or repeated Air sleep inventory")
     memory = re.fullmatch(
         r"air72-s3-memory: facs=(0x[0-9a-f]+) nvs=([01]) mapped=([01]) layout=([01]) clear=([01]) "
@@ -114,9 +114,21 @@ def verify_s3_inventory(log):
             low % 4096 or low >= 0xa0000 or root % 4096 or root >= 1 << 64 or
             pm1 > 0xffff or context != int(verdict[1])):
         raise ValueError("Inconsistent Air sleep inventory")
-    return dict(facs=facs, nvs=nvs, mapped=mapped, layout=layout, clear=clear, low=low, root=root,
+    result = dict(facs=facs, nvs=nvs, mapped=mapped, layout=layout, clear=clear, low=low, root=root,
                 sole=sole, cpu=cpu, context=context, pm1=pm1, lid_status=lid_status, lid_enable=lid_enable,
                 ec_enable=ec_enable, sleep=False)
+    if rehearsal:
+        trial = re.fullmatch(
+            r"s3-rehearsal: low=(0x[0-9a-f]+) private=(0x[0-9a-f]+) kernel=(0x[0-9a-f]+) "
+            r"bytes=([1-9][0-9]*) readback=1 retired=1 facs_same=1 sleep=0", rows[3])
+        if not trial or not context or pm1 & (1 << 13):
+            raise ValueError("Missing or failed wake page rehearsal")
+        page, temporary, kernel, size = (int(x, 0) for x in trial.groups())
+        if (page != low or kernel != root or temporary % 4096 or not 0 < temporary <= 0xffffffff
+                or len({low, root, temporary, facs & ~4095}) != 4 or size > 4096):
+            raise ValueError("Inconsistent wake page rehearsal")
+        result.update(private_root=temporary, image_bytes=size, readback=True, retired=True, facs_same=True)
+    return result
 
 
 def verify_sleep(log, *, sustained=False):
@@ -476,6 +488,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-rehearse", action="store_true", help="verify the awake Air wake page rehearsal")
     mode.add_argument("--s3-inventory", action="store_true", help="verify the read-only Air sleep resource check")
     mode.add_argument("--standby", action="store_true", help="require AC then sustained battery idle")
     mode.add_argument("--sleep", action="store_true", help="verify attended Air7,2 connected idle and wake")
@@ -483,8 +496,8 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory:
-        result = {"inventory": verify_s3_inventory(log)}
+    if args.s3_inventory or args.s3_rehearse:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

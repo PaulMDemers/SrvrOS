@@ -50,7 +50,36 @@ using Python 3. A context value of zero is a recorded blocker. A one
 indicates only that the sampled CPU, root, FACS and low memory checks passed.
 The firmware vector and low page remain untouched.
 
-Before any real S3 request, verify reversible wake-page placement and
+## Awake wake page rehearsal
+
+The read-only run from `89cf688af` found both firmware wake vectors
+clear, a free frame at `0x1000` and a usable kernel root. Lid wake and
+EC query delivery were disabled. Treat these as observations from that
+boot. Repeat the inventory and check the current allocations on every run.
+
+Use `--air72-s3-rehearse` in place of `--air72-s3-preflight` when staging
+and `--s3-rehearse` in place of `--s3-inventory` when verifying the exit
+log. The same exact-stage Q35 refusal checks and one-shot procedure apply.
+The markers are mutually exclusive. Ordinary Home contains neither marker.
+
+With interrupts masked, SrvrOS claims one free frame below 640 KiB and
+builds the real-mode wake image. A temporary address space shares the
+kernel half and has one supervisor-only, read-only identity mapping.
+The CPU switches to that root and reads all 4096 bytes through the
+mapping. It executes only higher-half kernel code. After switching back,
+SrvrOS drops the mapping and temporary tables, restores and checks the
+borrowed bytes, then returns the frame to the allocator for normal free
+pattern filling. Success requires the original free and page-table frame
+counts, sole kernel root and unchanged 64-byte FACS. The Air rehearsal
+leaves the vectors, ACPI registers and RTC alone.
+
+The separate Q35 fixture also rejects a damaged unpublished image and
+checks cleanup before requesting guest S3 with a fresh page. The
+higher-half return stub records the wake CR3 and reinstates the kernel
+CR3 before stack use. The smoke test compares the entered and observed
+roots and checks the retained user mapping, interrupts and USB report.
+
+Before any real Air S3 request, verify reversible wake-page placement and
 identity mapping, bounded ACPI/EC ownership and lid arming, interrupt
 restoration, a clean USB workspace boundary and device quiescence and
 resume for xHCI, HDA, Broadwell and BCM4360. Keep this independent of the
