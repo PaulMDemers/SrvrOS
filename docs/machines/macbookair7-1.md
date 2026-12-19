@@ -6083,3 +6083,27 @@ now means an unexpected nonzero status while reset is asserted.
 510 focused tests passed. The host model enforces the order and
 single write, including delayed clear, reassertion, engine and DMA
 address drift, SMI and lost presence. Compiled reset path reviewed.
+
+### Air7,1 v16 native pre-reset acknowledgement and recovery
+
+Release cd05575f8faf88c6 at f31b406ad, session
+session-000662f571f8b345-00 on 6ADA-85BB. Both logs verify
+check 0, one acknowledgement, before 1, after 0, high 0, held 0,
+release 0. Reset low 1161 us, settle 2058 us, fresh SDIN0 1.
+Audio 80–87 and 89 recorded. This order worked on 9CA0 rev 03.
+Stage 8 completed with command 2, 484 commands, zero recovery SETs
+and no GPIO or route differences in either inventory. Format replay
+was unnecessary and remains untested on hardware.
+
+Strict collection returned 1 because the first post-reset power
+sample on nodes 02, 06 and 07 was 0x30 (requested D0, actual D3).
+All three reached 0x00 by the second sample. All 24 final power
+readings matched the pre-reset baseline including 03 at 0x33.
+Both archive replays reproduced the strict rejection. Checked
+preack_result, audio_progress and both power inventories separately.
+Keep the rejection and D3 block. Next bound convergence with timed
+GETs before inventory and require stable final confirmation.
+
+Exit snapshot verified, prior 358 files intact, USB clean. Service
+verified current and recovery images and Ubuntu default. Used ticket
+cleared. No trial armed.
