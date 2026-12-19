@@ -5114,4 +5114,23 @@ GRUB environment and USB disk. It checks a synthetic match, a reset to
 a default marker, a separate missing-record session preserving the first
 and a refusal to reset without USB. Q35 substitutes a guard callback for
 the Pro hardware checks. The marker represents Ubuntu selection only.
-The physical boot and actual Ubuntu return remain untested.
+
+### Physical EFI observation on 2026-12-18
+
+Release `c52f5528e7050136` from `cdedc9aa7` recorded native session
+`session-000662f56b40d9bc-00`. The three cumulative snapshots passed
+the release-bound verifier. EFI and kernel register and GGTT digests
+matched, with 1,032,194 scratch aliases, 4,123 temporary CPU mappings
+and 4,123 removals. The inherited SSD buffers were stable, Wi-Fi was
+fenced and both shared VT-d samples showed translation disabled.
+The observation granted no ownership. Continuous exclusion, GPU reader
+retirement and safe page flipping remain unproved.
+
+The local launcher used a separate, one-shot-only GRUB custom entry.
+Ubuntu returned with a changed boot ID and empty next_entry. The installed
+desktop and recovery still matched their backups. The exit snapshot
+precedes unmount and reset, so these results alone cannot distinguish
+an automatic restart from a manual one. The dormant custom entry and
+trial directory remain installed. Only the three log files were added.
+The exFAT metadata sidecar changed and validated against all 424 paths.
+All other pre-existing file hashes matched the baseline.
