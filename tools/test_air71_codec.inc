@@ -19,10 +19,14 @@ static bool intel_vcs1_rtc_complete(void){return mode!=23;}
 static unsigned issued;
 static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
 #ifdef SRVROS_AIR71_CRST
+#ifdef SRVROS_AIR71_PREACK
+static unsigned power_reads[37];
+#endif
 static unsigned sample_delays;
 static bool mock_delay(uint64_t delay){
     clock_us+=delay;
 #ifdef SRVROS_AIR71_PREACK
+    if(edges==2 && delay==1000 && mode==87)clock_us+=100000;
     if(!edges && acks){
         assert(command==2 && acks==1 && mock_mmio[8]==1);
         if(mode==64 || mode==225){
@@ -94,7 +98,7 @@ static void mock_edge(unsigned value){
 #else
         mock_mmio[14]=mode==63?3:1;
 #endif
-        if(mode!=68)format=0;
+        if(mode!=68 && mode<83)format=0;
     }else{
         if(mode==65 || mode==221)return;
         if(mode==219){word(8,3);return;}
@@ -137,7 +141,22 @@ static void mock_status(unsigned v){
     if(mode==26)mock_mmio[0xe]=3;
     if(mode==27)clock_us+=5000;
 #ifdef SRVROS_AIR71_CRST
-    if((cmd&0xfffff)==0xf0500)reply=n==3?51:0;
+    if((cmd&0xfffff)==0xf0500){
+        reply=n==3?51:0;
+#ifdef SRVROS_AIR71_PREACK
+        if(edges==2 && (n==2 || n==6 || n==7)){
+            unsigned round=++power_reads[n];
+            if(mode==83 || mode==88){
+                clock_us+=10;
+                if(round<=(n==2?1u:n==6?2u:3u))reply=48;
+            }
+            if(mode==84 && n==6)reply=48;
+            if(mode==85 && n==7 && round==2)reply=48;
+            if(mode==86 && n==2)reply=51;
+            if(mode==88 && n==6 && round==8)reply=48;
+        }
+#endif
+    }
     else if(n==3 && (cmd&0xfffff)==0xa0000)reply=format;
     else if(n==3 && (cmd&0xfffff)==0x24011){
         assert(edges==2 && !format && command==2);
@@ -208,7 +227,8 @@ int main(void){
     for(mode=20;mode<=234;mode++){
         if(mode>20 && mode<62)continue;
 #ifdef SRVROS_AIR71_PREACK
-        if(mode>82 && mode!=208 && mode!=218 && mode!=225)continue;
+        memset(power_reads,0,sizeof power_reads);
+        if(mode>88 && mode!=208 && mode!=218 && mode!=225)continue;
 #else
         if((mode>77 && mode<201) || mode==212)continue;
 #endif
@@ -261,6 +281,17 @@ int main(void){
         if(mode==63 || mode==218){
             assert(!ok && edges==1 && mapped && !crst.commands && !muted);
             assert(crst.failure==(mode==63?207u:218u));
+            continue;
+        }
+        if(mode>=83 && mode<=88){
+            assert(ok && !mapped && !crst.sets && edges==2);
+            if(mode==83 || mode==88){
+                assert(crst.rounds==6 && crst.stage==8 && crst.stable==3);
+                assert(air71_audio_step("Audio 89  Diagnostic returned. Preparing USB logs.\n"));
+            }else{
+                assert(crst.stage==5 && crst.stable<3);
+                assert(crst.rounds==(mode==84?32u:mode==85?2u:1u));
+            }
             continue;
         }
         if(mode!=62)assert(crst.read_held && !crst.held && crst.read_release && !crst.release_state);

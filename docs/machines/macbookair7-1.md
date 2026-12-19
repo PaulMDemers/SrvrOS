@@ -6115,3 +6115,26 @@ main 6c8d5ff62. Extend v16 with bounded GET-only timing for nodes
 02, 06 and 07 following the same single reset and identity checks.
 Require consecutive D0 observations and both complete inventories.
 Keep prior evidence strict, no D3 or new device writes.
+
+### Air7,1 v16 timed widget rehearsal
+
+Same --intel-gt-vcs1-preack-air71 profile and one reset. Records
+marked widget_timing require identical air71-settle rows in both
+logs. The three triples are nodes 02, 06, 07 in order. Each gives
+GET start and finish in microseconds from the first confirmed
+CRST-high readback, then the raw decimal power response. Identity
+and display checkpoints precede polling. A first sample in D0
+provides an upper bound only. Otherwise retain the last observed
+D3 and first D0 intervals. Do not infer an exact transition time.
+
+Allow only 48 (requested D0, actual D3) followed by 0. Any regression
+or unexpected response fails. Require three consecutive all-zero
+sweeps separated by at least 1 ms, with at most 32 sweeps and a
+100 ms deadline from release. Both later 24-node power inventories
+and route comparisons remain mandatory. A transient disqualifies
+format replay. No power SETs or D3hot. One run establishes repeated
+observations within that reset only.
+
+510 focused tests passed with simulated staggered recovery, timeout,
+power regression, invalid response, late inventory drift, corrupted
+timing and mismatched logs. Native timing pending.

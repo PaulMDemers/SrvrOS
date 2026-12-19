@@ -311,7 +311,36 @@ def restart_result(data):
                 restored=True, d3_authorized=False)
 
 
-def crst_result(data):
+def widget_timing(data, settle_us):
+    rows = [[s for s in data[name].splitlines() if s.startswith(b"air71-settle")]
+            for name in ("boot.log", "exit.log")]
+    if rows[0] != rows[1] or not 3 <= len(rows[0]) <= 32:
+        raise ValueError("Missing or conflicting widget timing")
+    nodes = {n: [] for n in (2, 6, 7)}
+    ready = {}
+    previous = settle_us
+    stable = 0
+    for i, row in enumerate(rows[0]):
+        if stable == 3 or not re.fullmatch(rb"air71-settle: i=%d( [0-9]{1,5},[0-9]{1,5},(0|48)){3}" % i, row):
+            raise ValueError("Unexpected widget round")
+        for n, field in zip(nodes, row.split()[2:]):
+            start, end, raw = map(int, field.split(b","))
+            if not previous <= start <= end < 100000 or (raw and n in ready):
+                raise ValueError("Widget time or power regressed")
+            if not raw and n not in ready:
+                ready[n] = dict(last_d3=nodes[n][-1][:2] if nodes[n] else None,
+                                first_d0=[start, end])
+            nodes[n].append([start, end, raw])
+            previous = end
+        if len(ready) == 3:
+            stable += 1
+        previous += 1000
+    if stable != 3:
+        raise ValueError("Missing consecutive D0 confirmation")
+    return dict(rounds=len(rows[0]), samples=nodes, recovery=ready, confirmed_us=end)
+
+
+def crst_result(data, *, timed=False):
     """Accept only a complete terminal reset with two verified inventories."""
     restart_result(data)
     def capture(name):
@@ -326,6 +355,11 @@ def crst_result(data):
     if not receipt:
         raise ValueError("Unverified reset, wake reconciliation or route restoration")
     low, settle, commands, sets, before = map(int, receipt.groups())
+    timing = widget_timing(data, settle) if timed else None
+    if timing:
+        if timing["rounds"] > 3 and sets:
+            raise ValueError("Unexpected format write after transient power")
+        commands -= 3 * timing["rounds"]
     # The v14 count includes 54 bracket/GPIO reads and 34 tag operations.
     # v15 performs 54 power/identity reads, two GPIO and widget scans
     # and six optional commands for the single format restoration.
@@ -352,7 +386,8 @@ def crst_result(data):
         if raw & 1024:
             reset_flags.append(n)
     return dict(low_us=low, settle_us=settle, sdin0=[1, 0, 1], bus_master=False,
-                settings_reset=reset_flags, format_writes=sets, restored=True, d3_authorized=False)
+                settings_reset=reset_flags, format_writes=sets, restored=True, d3_authorized=False,
+                **({"widget_timing": timing} if timing else {}))
 
 
 def audio_progress(data):

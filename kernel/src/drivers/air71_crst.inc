@@ -11,6 +11,9 @@ static struct {
     unsigned failure,pre,post,release_state;
 #ifdef SRVROS_AIR71_PREACK
     unsigned high,held;
+    uint64_t released;
+    unsigned rounds,stable;
+    struct {unsigned begin[3],end[3],raw[3];} timing[32];
     bool read_high,read_held;
 #endif
     bool read_pre,ack,read_post,read_release;
@@ -174,6 +177,49 @@ static unsigned link_changes(const struct cs71_image *s,bool report) {
     return changed;
 }
 
+#ifdef SRVROS_AIR71_PREACK
+/* Time each GET from the first confirmed CRST-high readback. Do not
+ * infer a transition instant from the end of a three-node sweep. */
+static bool widget_settle(void) {
+    static const unsigned nodes[]={2,6,7};
+    unsigned seen=0;
+    for(unsigned i=0;i<32;i++){
+        if(i && !timer_delay_us(1000))return false;
+        for(unsigned k=0;k<3;k++){
+            uint64_t first=timer_monotonic_us()-crst.released;
+            if(first>=100000 || first<crst.settle ||
+               (k && first<crst.timing[i].end[k-1]) ||
+               (!k && i && first<crst.timing[i-1].end[2]+1000))return false;
+            unsigned v;
+            if(!link_command(nodes[k],0xf0500,&v))return false;
+            uint64_t last=timer_monotonic_us()-crst.released;
+            if(last<first || last>=100000)return false;
+            crst.timing[i].begin[k]=first;
+            crst.timing[i].end[k]=last;
+            crst.timing[i].raw[k]=v;
+        }
+        crst.rounds++;
+        for(unsigned k=0;k<3;k++){
+            unsigned raw=crst.timing[i].raw[k];
+            if(!raw)seen|=1u<<k;
+            else if(raw!=0x30 || (seen&(1u<<k)))return false;
+        }
+        if(seen==7 && ++crst.stable==3)return true;
+    }
+    return false;
+}
+
+static void widget_report(void) {
+    for(unsigned i=0;i<crst.rounds;i++){
+        console_printf("air71-settle: i=%u",(uint64_t)i);
+        for(unsigned k=0;k<3;k++)
+            console_printf(" %u,%u,%u",(uint64_t)crst.timing[i].begin[k],
+                (uint64_t)crst.timing[i].end[k],(uint64_t)crst.timing[i].raw[k]);
+        console_write("\n");
+    }
+}
+#endif
+
 static bool link_recover(void) {
     crst.stage=4;
     if(!air71_audio_step("Audio 83  Reset released. SDIN0 returned. Checking identity\n"))return false;
@@ -183,6 +229,11 @@ static bool link_recover(void) {
     crst.stage=5;
     if(!air71_audio_step("Audio 84  Reading power, GPIO and routes\n"))return false;
     bool power_same=true;
+#ifdef SRVROS_AIR71_PREACK
+    if(!widget_settle())return false;
+    /* A transient must never widen eligibility for a format SET. */
+    if(crst.rounds>3)power_same=false;
+#endif
     for(unsigned n=1;n<=24;n++){
         if(!link_command(n,0xf0500,&crst.power[n]) || (crst.power[n]&~0x4ffu))return false;
         if((crst.power[n]&255)!=cs71.power[1][n])power_same=false;
@@ -274,7 +325,12 @@ static bool link_edge(unsigned value) {
         if(read>1)return s2_fail(value?219:0,read);
         uint64_t elapsed=timer_monotonic_us()-begin;
         if(elapsed>=10000)return s2_fail(value?220:0,elapsed);
-        if(read==value)return link_owner_at(value?222:0);
+        if(read==value){
+#ifdef SRVROS_AIR71_PREACK
+            if(value)crst.released=begin+elapsed;
+#endif
+            return link_owner_at(value?222:0);
+        }
         __asm__ volatile("pause");
     }
     return s2_fail(value?221:0,100000);
@@ -343,6 +399,9 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
        !vmm_unmap_page(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA || vmm_virt_to_phys(AIR_PCH_VA,&pa) ||
        !air_audio_command_guard_mode(pch.dev,pch.root,false,2,false))return false;
     s2_report();
+#ifdef SRVROS_AIR71_PREACK
+    widget_report();
+#endif
     if(!completed){
         air71_audio_halt();
         console_printf("Audio 87  Incomplete stage=%u last=%u reply=%u\n",
