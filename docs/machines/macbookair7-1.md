@@ -6222,3 +6222,26 @@ late clearance, reassertion, other bits, SMI, lost ownership, timing
 failures and DMA drift. Both modeled success paths replayed. The
 compiled pre-reset path contains a single 16-bit status write.
 Native outcome pending. Photograph any halt including all sample rows.
+
+### Air7,1 bounded profile native pass on immediate clearance
+
+Release 4dd597303e5bdb3f at d7dc69be6, session
+session-000662f5df2ae3b2-00. Both logs show a single acknowledgement,
+immediate zero, samples=0 settled=0, clear through reset and fresh
+SDIN0 after release. The delayed admission branch was not exercised.
+Low 1161 us, settle 2059 us. Stage 8, DMA inhibited, 499 commands,
+zero recovery SETs. Both 24-node power and route inventories matched.
+
+First D0 GET windows after release in microseconds were 7029–7446
+for 02, 9697–10112 for 06 and 10113–10529 for 07. Three all-zero
+sweeps ended at 10529, 12781 and 15029 us. Compared with independent
+release 7fe0f925f92c395d, both took five sweeps and the third
+confirmation ended 20 us earlier this time. The two completed
+resets show consistent recovery on immediate clearance only.
+Retain the intervening stage 1 halt as separate evidence. Repeat
+unchanged for a naturally delayed readback. D3hot remains blocked.
+
+All 32 waits passed with zero package C3 ticks. Verified exit,
+both replays and distinct EFI nonce. All 362 prior files unchanged,
+USB clean, current and recovery verified, Ubuntu default and ticket
+cleared.
