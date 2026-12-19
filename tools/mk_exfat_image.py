@@ -329,12 +329,15 @@ def main():
             b"max_log=16384\n"),
     ]
     help_files = [
-        ("ptr112.txt", b"Trackpad timing - RAM only. Keep AC and USB attached.\n\n"
-         b"1. Sweep slowly, then quickly for 10 seconds. Use one finger.\n"
-         b"2. Drag this window back and forth for 10 seconds.\n"
-         b"3. Release, move quickly, stop sharply, then lift.\n"
-         b"Linear speed. Check small targets, jumps and trailing motion.\n\n"
-         b"SrvrOS > Return to console or Ctrl-Alt-Esc ends the test.\n"
+        ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
+         b"Use disposable notes. Do not sleep or change pointer settings.\n\n"
+         b"Command-Space opens apps. Try Help, Files and Calculator.\n"
+         b"Type and edit in Text. Scroll Help. Switch between apps.\n"
+         b"Drag, resize, close and reopen windows. Try small targets.\n"
+         b"Leave it idle for a minute, then move and drag again.\n"
+         b"Watch for jumps, lag, trails and missed clicks.\n\n"
+         b"At 10 min done, use SrvrOS > Return to console.\n"
+         b"Ctrl-Alt-Esc exits early. Discard any edits.\n"
          b"If halted, photograph the screen and power off without retry.\n"),
         ("retina.txt", b"Retina desktop trial - about 15 seconds\n\n"
          b"Drag Text aside, then click and drag Help.\n"

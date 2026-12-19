@@ -11367,3 +11367,10 @@ test-pro112-present: build/tests/pro112-present$(HOST_EXE) test-pro112-broker te
 	$<
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_pro112_queue.c -o build/tests/pro112-queue$(HOST_EXE)
 	build/tests/pro112-queue$(HOST_EXE)
+
+.PHONY: test-pro112-daily
+test-pro112-daily: build/tests/pro112-daily$(HOST_EXE)
+	$<
+build/tests/pro112-daily$(HOST_EXE): tools/test_pro112_daily.c kernel/diagnostics/pro112_pointer.inc kernel/diagnostics/pro112_pointer.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
