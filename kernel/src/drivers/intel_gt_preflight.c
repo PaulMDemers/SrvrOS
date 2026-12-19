@@ -49,3 +49,6 @@ bool intel_gt_preflight(struct intel_gt_preflight_result *r,const struct intel_g
 bool intel_gt_preflight_air61(struct intel_gt_preflight_result *r,const struct intel_gt_preflight_io *io) {
     return observe(r,io,0xb0000000);
 }
+bool intel_gt_preflight_pro112(struct intel_gt_preflight_result *r,const struct intel_gt_preflight_io *io) {
+    return observe(r,io,0xa0000000);
+}

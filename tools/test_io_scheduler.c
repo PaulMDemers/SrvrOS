@@ -1,4 +1,5 @@
 #include <stdarg.h>
+#include <time.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -187,6 +188,9 @@ void scheduler_context_switch(struct scheduler_context *old,struct scheduler_con
             assert(threads[5].io_user_safe && io_thread_allowed(5));
             foreign_timer_service_turns++;
             switching=false; /* Model execution after the service's switch returns. */
+            /* A service turn permits execution, not a second I/O owner. */
+            assert(initialized && io_services_enabled && scheduler_io_busy());
+            assert(!scheduler_io_begin() && io_depth==1 && io_owner==3);
             scheduler_yield(); /* Actual scheduler selects owner 3 while 4 is excluded. */
             assert(current_thread==4 && !io_depth && !threads[4].io_user_safe);
             return;
@@ -590,10 +594,14 @@ static void test_wait_trace(void) {
     threads[1]=(struct thread){.state=THREAD_READY};
     assert(scheduler_trace(SRV_SCHED_TRACE_BEGIN,&out));
     assert(!scheduler_trace(SRV_SCHED_TRACE_BEGIN,&out));
+    io_observed.enabled=true;
     struct scheduler_wait_queue q={0};trace_test=1;
     assert(scheduler_wait_timeout(&q,trace_false,NULL,1));trace_test=0;
     assert(!q.waiters && scheduler_trace(SRV_SCHED_TRACE_END,&out));
     assert(out.version==1 && out.start_us==1000 && out.end_us==531000);
+    assert(runqueue.by_kind[2].worst==out.max_ready_us && runqueue.by_kind[2].excluded==1);
+    io_observed.enabled=false;
+    threads[1].ready_kind=0;
     assert(out.blocked_us==10000 && out.ready_us==520000 && out.max_ready_us==520000);
     assert(out.blocks==1 && out.timeouts==1 && !out.signals && out.dispatches==1);
     assert(out.exclusions==2 && out.ready_exclusions==2 && out.reason==2 && !out.invalid);
@@ -1011,7 +1019,7 @@ static void test_idle_audit(void) {
 
 /* Observation must retain the outer owner identity across nesting, foreign
  * attempts and slot reuse, without changing admission or emitting in a scope. */
-static unsigned owner_prints;
+static unsigned owner_prints,runqueue_prints;
 static unsigned launch_prints;
 static bool launch_wire;
 void console_printf(const char *format,...) {
@@ -1028,6 +1036,9 @@ void console_printf(const char *format,...) {
         }
         return;
     }
+    if(!strncmp(format,"scheduler-ready:",16) || !strncmp(format,"scheduler-scan:",15)) {
+        runqueue_prints++;return;
+    }
     assert(!strncmp(format,"io-owner",8) || !strncmp(format,"io-gate",7));owner_prints++;
 }
 uint64_t process_pid(const struct process *p) { return (uint64_t)(uintptr_t)p; }
@@ -1038,6 +1049,19 @@ static void test_io_observation(void) {
     threads[0]=(struct thread){.identity=99,.name="owner name\n",.state=THREAD_RUNNING,.user_context=(void *)42};
     assert(scheduler_io_begin());clock_us+=200000;scheduler_io_end();
     assert(!io_observed.scopes); /* Ordinary scheduling has no diagnostic history. */
+    struct scheduler_peer_turn peer;
+    assert(!scheduler_peer_begin() && scheduler_io_begin());
+    assert(scheduler_peer_begin() && !scheduler_peer_begin());
+    threads[1].identity=101;threads[2].identity=102;
+    peer_switch(0,100);current_thread=1;
+    assert(!scheduler_peer_end(&peer));
+    peer_switch(1,130);peer_switch(2,200);peer_switch(1,210);
+    current_thread=0;
+    assert(scheduler_peer_end(&peer) && peer.identity==102 && peer.start_us==130 && peer.elapsed_us==70);
+    assert(scheduler_peer_begin() && scheduler_peer_end(&peer) && !peer.identity);
+    assert(scheduler_peer_begin());peer_switch(0,200);peer_switch(1,190);
+    assert(!scheduler_peer_end(&peer));
+    assert(scheduler_peer_begin());scheduler_io_end();assert(!peer_watch.active);
     initialized=false;assert(!scheduler_io_observe_reset());initialized=true;
     reference=false;assert(!scheduler_io_observe_reset());reference=true;
     assert(scheduler_io_observe_reset());
@@ -1398,6 +1422,248 @@ static void test_binding_contract(void)
     puts("scheduler-binding: PASS (atomic validation, stale-pointer-safe invalidation)");
 }
 
+/* Host-only candidate at raw blit entry. No request or staging memory
+ * crosses the wait. The timed case probes eligibility, not a new policy. */
+static bool blit_timed_probe;
+static void blit_owner_turn(struct scheduler_context *old,struct scheduler_context *next) {
+    if(current_thread==0) {
+        assert(old==&threads[1].context && next==&threads[0].context);
+        return;
+    }
+    assert(current_thread==1 && old==&threads[0].context && next==&threads[1].context);
+    assert(io_owner==1 && io_depth==2 && threads[0].blocked_queue==&io_waiters);
+    switching=false;
+    scheduler_io_end();
+    assert(io_depth==1 && threads[0].state==THREAD_BLOCKED);
+    clock_us+=30000;
+    wake_expired_waits();
+    if(blit_timed_probe) {
+        assert(threads[0].timeout_wakes==1 && threads[0].state==THREAD_READY);
+        assert(!io_thread_allowed(0));
+    } else {
+        assert(threads[0].state==THREAD_BLOCKED && io_gate_pending==1);
+    }
+    scheduler_io_end();
+    assert(!io_depth && !io_waiters.waiters && threads[0].state==THREAD_READY);
+    for(unsigned i=0;i<18;i++) {
+        assert(scheduler_io_begin() && !io_thread_allowed(0));
+        assert(threads[0].io_gate_waiting && io_gate_pending==1);
+        scheduler_io_end();
+        assert(threads[0].state==THREAD_READY && !io_waiters.waiters);
+    }
+    clock_us+=100;
+    scheduler_yield();
+    assert(current_thread==0 && threads[0].state==THREAD_RUNNING);
+}
+
+/* A forced exit discards the blocked syscall stack. Never return through
+ * scheduler_io_wait on that stack, even if the desktop already woke. */
+static jmp_buf blit_discarded;
+enum blit_phase { PARKED, AWAKENED, REACQUIRED };
+static enum blit_phase cancel_phase;
+static void cancel_blit_turn(struct scheduler_context *old,struct scheduler_context *next) {
+    assert(old==&threads[0].context && next==&threads[1].context && current_thread==1);
+    switching=false;
+    assert(!fixture_irq_flags && io_depth==6 && io_owner==1);
+    assert(io_waiters.waiters==1 && threads[0].blocked_queue==&io_waiters);
+    assert(threads[0].io_gate_waiting && io_gate_pending==1);
+    threads[2]=(struct thread){.identity=102,.state=THREAD_READY,.user_context=(void *)92};
+    assert(!io_thread_allowed(2) && io_gate_pending==2);
+    if(cancel_phase!=PARKED) {
+        for(unsigned i=0;i<6;i++)scheduler_io_end();
+        assert(!io_waiters.waiters && threads[0].state==THREAD_READY);
+        if(cancel_phase==REACQUIRED) {
+            for(unsigned i=0;i<18;i++) {
+                assert(scheduler_io_begin() && !io_thread_allowed(0));
+                assert(io_gate_pending==2 && !io_thread_allowed(2));
+                if(i!=17)scheduler_io_end();
+            }
+        }
+    }
+    uint64_t level=io_depth;
+    scheduler_kill_user_threads((void *)77,NULL);
+    assert(threads[0].state==THREAD_DEAD && !threads[0].blocked_queue);
+    assert(!threads[0].io_gate_waiting && !io_waiters.waiters);
+    assert(io_gate_pending==1 && threads[2].io_gate_waiting);
+    assert(io_depth==level && (!level || io_owner==1));
+    while(io_depth)scheduler_io_end();
+    assert(threads[0].state==THREAD_DEAD);
+    io_gate_leave(&threads[2]);
+    assert(!io_gate_pending);
+    longjmp(blit_discarded,1);
+}
+
+static void test_blit_cancellation(void) {
+    initialized=io_services_enabled=reference=true;
+    for(cancel_phase=PARKED;cancel_phase<=REACQUIRED;cancel_phase++) {
+        memset(threads,0,sizeof(threads));
+        current_thread=1;switching=false;fixture_irq_flags=0;
+        threads[1]=(struct thread){.identity=101,.state=THREAD_RUNNING,.io_syscall=SYS_OPEN_MODE};
+        for(unsigned i=0;i<6;i++)assert(scheduler_io_begin());
+        threads[1].state=THREAD_READY;
+        current_thread=0;
+        threads[0]=(struct thread){.identity=100,.state=THREAD_RUNNING,
+            .user_context=(void *)77,.user_thread_context=(void *)78,.io_syscall=SYS_GFX_BLIT_RECT};
+        extra_context_switch=cancel_blit_turn;
+        if(!setjmp(blit_discarded)) {
+            scheduler_io_wait();
+            assert(!"discarded desktop resumed");
+        }
+        extra_context_switch=NULL;
+        assert(current_thread==1 && !fixture_irq_flags && !io_depth && !switching);
+    }
+    memset(threads,0,sizeof(threads));initialized=io_services_enabled=false;
+    puts("blit-cancel: PASS parked, woken and reacquired, peer reservation and owner retained");
+}
+
+static void test_initial_blit_wait(void) {
+    initialized=io_services_enabled=reference=true;
+    for(unsigned trial=0;trial<2;trial++) {
+        memset(threads,0,sizeof(threads));
+        current_thread=1;clock_us=100;switching=false;fixture_irq_flags=0;
+        threads[1]=(struct thread){.identity=101,.state=THREAD_RUNNING};
+        assert(scheduler_io_begin() && scheduler_io_begin());
+        threads[1].state=THREAD_READY;
+        current_thread=0;
+        threads[0]=(struct thread){.identity=100,.state=THREAD_RUNNING,
+            .user_context=(void *)77,.io_user_safe=true,.io_syscall=SYS_GFX_BLIT_RECT};
+        assert(io_thread_allowed(0) && scheduler_io_busy() && !scheduler_io_begin());
+        scheduler_io_set_user_safe(false);
+        extra_context_switch=blit_owner_turn;
+        blit_timed_probe=trial==1;
+        if(blit_timed_probe)
+            assert(scheduler_wait_timeout(&io_waiters,io_available,NULL,timer_ticks()+1));
+        scheduler_io_wait();
+        extra_context_switch=NULL;
+        assert(clock_us==30200 && !io_depth && io_gate_pending==1 && !fixture_irq_flags);
+        /* The previous owner now has its own READY continuation. */
+        assert(!threads[0].io_gate_waiting && threads[1].io_gate_waiting);
+        assert(!threads[0].io_user_safe && !threads[0].blocked_queue);
+        scheduler_io_set_user_safe(true);
+        assert(scheduler_io_begin() && io_owner==0 && io_depth==1);
+        scheduler_io_end();
+        io_gate_leave(&threads[1]);
+    }
+    memset(threads,0,sizeof(threads));initialized=io_services_enabled=false;
+    puts("initial-blit: PASS nested release, reacquisition and delayed dispatch after timeout");
+}
+
+/* Release 503544a281b369ad. Preserve the observed acquisition order, not
+ * the old wall clock: parking the desktop removes the 4.48 ms copy.
+ * Threads 0/1 are the desktop and opener. The remaining slots are competing
+ * continuations, each with one fully unwound handoff after its batch. */
+enum { STARTUP_SCOPES=18 };
+static unsigned startup_batches, startup_taken, startup_turns;
+static bool startup_single_syscall, startup_credentials;
+static void startup_competition(struct scheduler_context *old,struct scheduler_context *next) {
+    unsigned slot=current_thread;
+    assert(next==&threads[slot].context && old!=next && !fixture_irq_flags);
+    switching=false;
+    if(!slot) {
+        assert(!io_depth && !io_waiters.waiters && !threads[0].io_gate_waiting);
+        assert(io_gate_cursor==0 && !threads[0].io_user_safe);
+        return;
+    }
+    if(slot==1) {
+        assert(threads[0].blocked_queue==&io_waiters && io_waiters.waiters==1);
+        assert(threads[0].io_gate_waiting && io_gate_pending==1);
+        for(unsigned i=2;i<2+startup_batches;i++) {
+            threads[i]=(struct thread){.identity=100+i,.state=THREAD_READY,
+                .user_context=(void *)(uintptr_t)(100+i)};
+            assert(!io_thread_allowed(i) && threads[i].io_gate_waiting);
+        }
+        for(unsigned level=6;level;level--) {
+            assert(io_owner==1 && io_depth==level && threads[0].state==THREAD_BLOCKED);
+            scheduler_io_end();
+        }
+        assert(!io_waiters.waiters && threads[0].state==THREAD_READY);
+    } else {
+        assert(slot<2+startup_batches && !io_depth && io_gate_cursor==slot);
+        assert(!threads[slot].io_gate_waiting && threads[0].io_gate_waiting);
+        startup_turns++;
+        /* First three scopes were PATH_CONTEXT, nested OPEN_MODE and
+         * DIRECTORY. Only outer counts are available for the last 15. */
+        unsigned count=1;
+        if(startup_batches==4 && startup_turns==4)count=15;
+        /* Stress case only: an uninterrupted batch without any user return. */
+        if(startup_batches==1 && !startup_single_syscall)count=STARTUP_SCOPES;
+        /* Captured peer returned from PROCESS_CREDENTIALS before the
+         * first PATH_CONTEXT acquisition. Preserve its turn. */
+        if(startup_credentials) {
+            assert(slot==2 && startup_turns==1 && io_gate_pending==1);
+            threads[slot].io_syscall=SYS_PROCESS_CREDENTIALS;
+            count=0;
+        }
+        while(count--) {
+            assert(startup_taken<STARTUP_SCOPES);
+            assert(scheduler_io_begin() && !io_thread_allowed(0));
+            if(startup_taken==1) {
+                assert(scheduler_io_begin() && io_depth==2);
+                scheduler_io_end();
+                assert(io_depth==1 && !io_thread_allowed(0));
+            }
+            scheduler_io_end();
+            startup_taken++;
+            scheduler_io_handoff();
+            assert(current_thread==slot && threads[0].io_gate_waiting);
+            assert(!io_depth && threads[0].state==THREAD_READY);
+        }
+    }
+    /* No handoff inside the unfinished syscall, even with a free gate. */
+    scheduler_io_handoff();
+    assert(current_thread==slot && threads[0].io_gate_waiting);
+    scheduler_io_set_user_safe(true);
+    scheduler_io_handoff();
+    /* Nested fixture switches unwind only after the desktop wins. */
+    assert(current_thread==0);
+}
+
+static void test_startup_competition(void) {
+    /* Vary the number of ready peers and how much work they can do
+     * before a handoff. The trace did not record the pending queue. */
+    const struct { unsigned peers; bool single_syscall, credentials; } cases[]={
+        {0,false,false},{1,true,false},{1,false,false},{4,false,false},
+        {STARTUP_SCOPES,false,false},{1,true,true}
+    };
+    initialized=io_services_enabled=reference=true;
+    for(unsigned b=0;b<sizeof(cases)/sizeof(cases[0]);b++) {
+        startup_batches=cases[b].peers;
+        startup_single_syscall=cases[b].single_syscall;
+        startup_credentials=cases[b].credentials;
+        for(unsigned ahead=0;ahead<=startup_batches;ahead++) {
+            memset(threads,0,sizeof(threads));
+            assert(!io_depth && !io_gate_pending && !io_waiters.waiters);
+            startup_taken=startup_turns=0;
+            current_thread=1;io_gate_cursor=1+startup_batches-ahead;
+            threads[1]=(struct thread){.identity=101,.state=THREAD_RUNNING,
+                .user_context=(void *)101,.io_syscall=SYS_OPEN_MODE};
+            for(unsigned i=0;i<6;i++)assert(scheduler_io_begin());
+            threads[1].state=THREAD_READY;
+            current_thread=0;
+            threads[0]=(struct thread){.identity=100,.state=THREAD_RUNNING,
+                .user_context=(void *)100,.io_user_safe=true,.io_syscall=SYS_GFX_BLIT_RECT};
+            assert(io_thread_allowed(0) && scheduler_io_busy());
+            scheduler_io_set_user_safe(false);
+            extra_context_switch=startup_competition;
+            scheduler_io_wait();
+            extra_context_switch=NULL;
+            assert(startup_turns==ahead && io_gate_pending==startup_batches-ahead);
+            unsigned expected=startup_credentials ? 0 : ahead;
+            if(ahead && ahead==startup_batches && !startup_single_syscall)expected=STARTUP_SCOPES;
+            assert(startup_taken==expected);
+            assert(!fixture_irq_flags && !threads[0].blocked_queue);
+            scheduler_io_set_user_safe(true);
+            assert(scheduler_io_begin() && io_depth==1 && io_owner==0);
+            scheduler_io_end();
+            assert(io_gate_pending==startup_batches-ahead && !threads[0].io_gate_waiting);
+            for(unsigned i=2;i<2+startup_batches;i++)io_gate_leave(&threads[i]);
+            assert(!io_gate_pending);
+        }
+    }
+    memset(threads,0,sizeof(threads));initialized=io_services_enabled=false;
+    puts("startup-competition: PASS 31 cursor/batch cases including credentials return, six levels, 0 to 18 intervening acquisitions");
+}
+
 static void test_capture_gate_observation(void) {
     memset(threads,0,sizeof(threads));initialized=io_services_enabled=true;switching=false;
     current_thread=0;io_depth=io_gate_pending=0;clock_us=100;reference=true;
@@ -1524,6 +1790,65 @@ static void test_launch_gate_trace(void) {
     puts("launch-trace-host: PASS disabled hooks, fixed retention, request/atomic reasons, scalar redaction, stable identity, reset epoch and overflow; no owner/eligibility changes");
 }
 
+static void test_runqueue(void) {
+    memset(threads,0,sizeof(threads));
+    initialized=reference=true;
+    current_thread=0;io_depth=0;switching=false;clock_us=100;
+    threads[0]=(struct thread){.state=THREAD_RUNNING,.identity=1};
+    struct scheduler_wait_queue q={.waiters=1};
+    threads[1]=(struct thread){.state=THREAD_BLOCKED,.identity=2,.blocked_queue=&q};
+    assert(scheduler_io_observe_reset());
+    scheduler_wake_all(&q);
+    io_depth=1;io_owner=0;
+    assert(next_ready_thread(0)==0);
+    io_depth=0;
+    assert(next_ready_thread(0)==1);
+    assert(runqueue.searches==2 && runqueue.misses==1 && runqueue.slots==thread_capacity+1);
+    ready_finish(&threads[1],16101);
+    ready_finish(&threads[1],17000);
+    struct ready_summary v=runqueue.by_kind[1];
+    assert(v.count==1 && v.excluded==1 && v.worst_excluded && v.identity==2);
+    assert(v.over_4ms==1 && v.over_16ms==1 && v.worst==16001 && v.end==16101);
+    trace_ready(&threads[1],2);ready_finish(&threads[1],4100);
+    assert(runqueue.by_kind[2].total==4000 && !runqueue.by_kind[2].over_4ms);
+    ready_start(&threads[1],0,900);ready_finish(&threads[1],899);
+    assert(runqueue.by_kind[0].invalid==1 && !runqueue.by_kind[0].count);
+    ready_start(&threads[1],0,100);
+    assert(scheduler_io_observe_reset() && !threads[1].ready_kind && !runqueue.searches);
+    assert(!runqueue.by_kind[1].count);
+    runqueue_prints=0;scheduler_print_io_owners();assert(runqueue_prints==4);
+    /* Exercise every wrap point, including return to the original slot. */
+    for(uint64_t old=0;old<thread_capacity;old++) {
+        memset(threads,0,sizeof(threads));
+        threads[old].state=THREAD_RUNNING;
+        for(uint64_t step=1;step<thread_capacity;step++) {
+            uint64_t slot=(old+step)%thread_capacity;
+            threads[slot].state=THREAD_READY;
+            assert(next_ready_thread(old)==slot);
+            threads[slot].state=THREAD_UNUSED;
+        }
+        assert(next_ready_thread(old)==old);
+    }
+    puts("scheduler-ready: PASS latency, gate overlap, reset, scan accounting");
+}
+
+/* Optional host comparison. Never use elapsed time as a pass criterion. */
+static void benchmark_search(void) {
+    initialized=reference=true;
+    threads[0].state=THREAD_RUNNING;
+    for(unsigned distance=1;distance<=32;distance*=2) {
+        assert(scheduler_io_observe_reset());
+        if(distance<32)threads[distance].state=THREAD_READY;
+        clock_t start=clock();
+        uint64_t sum=0;
+        for(unsigned i=0;i<1000000;i++)sum+=next_ready_thread(0);
+        clock_t elapsed=clock()-start;
+        assert(sum==(distance%32)*1000000ull && runqueue.slots==distance*1000000ull);
+        printf("slots/search=%u ns/search=%.2f\n",distance,1000.0*elapsed/CLOCKS_PER_SEC);
+        if(distance<32)threads[distance].state=THREAD_UNUSED;
+    }
+}
+
 #ifdef SRVROS_AIR71_CPU_WAKE
 struct wake_counts air71_wakes;
 struct timer_probe air71_program;
@@ -1610,6 +1935,10 @@ int main(void) {
     test_tick_attribution();
     return 0;
 #endif
+    if(getenv("SRVROS_BENCH_SEARCH")) {benchmark_search();return 0;}
+    test_initial_blit_wait();
+    test_blit_cancellation();
+    test_startup_competition();
     test_capture_gate_observation();
     test_binding_contract();
     test_user_entry_observation();
@@ -1816,6 +2145,7 @@ int main(void) {
     test_ready_edge_admission();
     test_growth();
     test_launch_gate_trace();
+    test_runqueue();
 #ifndef SRVROS_GATE_SYNC_INTEGRATION
     assert(commit_owner_begins && commit_owner_ends);
 #endif

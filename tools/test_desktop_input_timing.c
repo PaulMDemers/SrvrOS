@@ -1,7 +1,33 @@
 #include <assert.h>
 #include <stdio.h>
 #include "../userspace/deskd/input_timing.h"
+/* Drive the desktop's actual movement accounting at 60 Hz. A long draw
+ * and a long submission each miss one refresh. No wall clock needed. */
+static void slow_frames(void) {
+    static struct drag_trace trace={.extended=1};
+    struct desktop_input_timing timing={0};
+    uint64_t end=1000000;
+    for(unsigned i=0;i<1200;i++) {
+        uint64_t poll=end+100, draw=poll+100;
+        uint64_t upload=draw+4000+(i==300?16667:0), submit=upload+1500;
+        end+=16667+(i==300 || i==900?16667:0);
+        desktop_timing_drag(&timing,end);
+        desktop_trace_drag(&trace,1,1,poll,draw,upload,submit,end,0,0);
+    }
+    assert(timing.drag_gaps==1199 && timing.drag_late==2 && timing.drag_max==33334);
+    assert(trace.ranges==1 && trace.stalls==2 && trace.range[0].moves==1200);
+    const struct drag_stall *draw=&trace.stall[0],*submit=&trace.stall[1];
+    assert(draw->seq==301 && draw->upload-draw->draw==20667 && draw->end-draw->submit==10967);
+    assert(submit->seq==901 && submit->upload-submit->draw==4000 && submit->end-submit->submit==27634);
+}
 int main(void) {
+    slow_frames();
+    struct drag_poll_gap gap={0};
+    drag_poll_loop(&gap,0,0);drag_poll_loop(&gap,3,1);
+    drag_poll_wait(&gap,1,300,900);drag_poll_wait(&gap,0,910,1020);
+    drag_poll_wait(&gap,1,100,1);
+    assert(gap.loops==2 && gap.events==3 && gap.paints==1);
+    assert(gap.gui==1 && gap.gui_us==600 && gap.sleeps==1 && gap.sleep_us==110);
     struct desktop_input_timing s={0};
     desktop_timing_poll(&s,100);desktop_timing_input(&s,100,110,1);
     desktop_timing_input(&s,100,120,1);desktop_timing_end(&s,100,200,500,1);
@@ -38,5 +64,19 @@ int main(void) {
         desktop_trace_drag(&t,1,0,0,0,0,0,130000,0,0);
     }
     assert(t.ranges==DRAG_STALLS+4 && t.stalls==t.ranges && t.stall[0].seq==4);
+    struct drag_trace full={.extended=1};
+    desktop_trace_drag(&full,1,1,0,0,0,0,1,0,0);
+    for(unsigned i=1;i<=AIR61_STALLS+1;i++)
+        desktop_trace_drag(&full,1,1,0,0,0,0,1+i*30000,0,0);
+    assert(full.stalls==AIR61_STALLS+1 && full.stall[AIR61_STALLS-1].seq==AIR61_STALLS+1);
+    struct srv_sched_trace q={.version=SRV_SCHED_TRACE_VERSION,.start_us=10,.end_us=90,
+        .ready_us=51,.blocked_us=29,.dispatches=2,.exclusions=1};
+    struct drag_wait w=drag_wait_sample(&q,9,91);
+    assert(w.start==10 && w.end==90 && w.ready==51 && w.blocked==29 &&
+           w.dispatches==2 && w.exclusions==1);
+    assert(!drag_wait_sample(NULL,9,91).start && !drag_wait_sample(&q,11,91).start);
+    assert(!drag_wait_sample(&q,9,89).start);
+    q.blocked_us++;assert(!drag_wait_sample(&q,9,91).start);
+    q.blocked_us=0;q.invalid=1;assert(!drag_wait_sample(&q,9,91).start);
     assert(s.draw_blit.count==2);puts("desktop timing: PASS batching, idle gaps, failed draws, invalid/backward clocks");
 }

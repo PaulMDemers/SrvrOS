@@ -196,7 +196,11 @@ def main():
     bundles = []
     wallpapers = []
     air62_checklist = False
+    ssd_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+        if arg=="--air62-ssd-checklist" and profile=="--compact-desktop":
+            ssd_checklist=True
+            continue
         if arg=="--air62-checklist" and profile=="--compact-desktop":
             air62_checklist=True
             continue
@@ -329,6 +333,23 @@ def main():
             b"max_log=16384\n"),
     ]
     help_files = [
+        ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
+         b"Speed 3, acceleration on. Use disposable notes. No sleep.\n\n"
+         b"Command-Space opens apps. Try Help, Files and Calculator.\n"
+         b"Type and edit in Text. Scroll Help. Switch between apps.\n"
+         b"Drag, resize, close and reopen windows. Try small targets.\n"
+         b"Leave it idle for a minute, then move and drag again.\n"
+         b"Watch for jumps, lag, trails and missed clicks.\n\n"
+         b"At 10 min done, use SrvrOS > Return to console.\n"
+         b"Ctrl-Alt-Esc exits early. Discard any edits.\n"
+         b"If halted, photograph the screen and power off without retry.\n"),
+        ("retina.txt", b"Retina desktop trial - about 15 seconds\n\n"
+         b"Drag Text aside, then click and drag Help.\n"
+         b"Release each window. Resize Text if time permits.\n"
+         b"Watch for trails, flicker or a split image.\n\n"
+         b"Leave both windows open. Avoid editing or saving.\n"
+         b"Keep USB connected until Ubuntu returns automatically.\n"
+         b"If halted, photograph the screen and power off without retrying.\n"),
         ("shell.txt",
             b"srvsh shell\n"
             b"\n"
@@ -638,7 +659,9 @@ def main():
     www_assets_entries_data = []
     for name, data in www_asset_files:
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
-    if air62_checklist:
+    if ssd_checklist:
+        help_files.append(("air62.txt",Path(__file__).with_name("air62-ssd.txt").read_bytes()))
+    elif air62_checklist:
         help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))
         help_files.append(("audio62.txt",Path(__file__).with_name("air62-audio.txt").read_bytes()))
         help_files.append(("range62.txt",Path(__file__).with_name("air62-range.txt").read_bytes()))

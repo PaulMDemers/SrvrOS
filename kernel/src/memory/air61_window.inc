@@ -190,6 +190,14 @@ bool vmm_air61_window_prepare(const struct air61_window_env *io,uint64_t owner,u
  for(unsigned i=0;i<512;i++)if(!aw_word(aw.r.token.root,i,&aw.root[i]) || !aw_word(aw.r.pdpt,i,&aw.pdpt[i]))goto refused;
  for(unsigned i=0;i<512;i++){aw.evidence.root_before[i]=aw.root[i];aw.evidence.pdpt_before[i]=aw.pdpt[i];}
  aw.snapshot=true;
+#ifdef SRVROS_PRO112_WINDOW
+ /* Reserve time for allocation, readback and retirement within 100 ms. */
+ if(aw.last-aw.r.begin>=75000){aw_fault("allocation-budget");goto refused;}
+ /* A second root path to the borrowed parent would publish two aliases. */
+ for(unsigned i=0;i<512;i++)if(i!=384 && (aw.root[i]&1) && (aw.root[i]&AW_ADDR)==aw.r.pdpt){
+  aw_fault("shared-parent");goto refused;
+ }
+#endif
  if(aw.pdpt[7]){aw_fault("existing-slot");goto refused;}
  for(unsigned f=0;f<2;f++){
   if(!aw_tick())goto refused;
@@ -201,6 +209,9 @@ bool vmm_air61_window_prepare(const struct air61_window_env *io,uint64_t owner,u
  }
  if(!aw_store(aw.r.frames[1],80,0,AIR61_WINDOW_LEAF,false) || !aw_store(aw.r.frames[0],409,0,aw.r.frames[1]|3,false))goto refused;
  if(!aw_verify(false,true) || !aw_check(1) || !aw_verify(false,true))goto refused;
+#ifdef SRVROS_PRO112_WINDOW
+ if(aw.last-aw.r.begin>=85000){aw_fault("publication-budget");goto refused;}
+#endif
  uint64_t publish_begin=aw.last;
  aw.r.parent_attempts++;
  if(!aw_store(aw.r.pdpt,7,0,aw.r.frames[0]|3,false) || !aw_parent_value(aw.r.frames[0]|3) || !aw_invalidate() || !aw_verify(true,true))goto refused;

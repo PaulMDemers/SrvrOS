@@ -3,7 +3,7 @@ import re
 from hardware_ap_owner import ap_owner_result, _parse_owner
 from hardware_cpu_load import idle_prerequisites, mwait_result
 
-def _result(text, *, air71=False):
+def _result(text, *, air71=False, peer_only=False):
     heads=[s for s in text.splitlines() if s.startswith('ap-c3:')]
     if len(heads)!=1:return None
     m=re.fullmatch(r'ap-c3: v=1 mode=(native|vm-simulation) epoch=([0-9]+) rounds=32 fault=0 config=([0-9]+) limit_us=20000 completed=yes retained=yes',heads[0])
@@ -17,7 +17,11 @@ def _result(text, *, air71=False):
     if len(tails)!=1:return None
     original_heads=[s for s in text.splitlines() if s.startswith('ap-owner: v=')]
     if len(original_heads)>1:return None
-    if air71:
+    if peer_only:
+        if epoch != 1 or original_heads != [owner_header] or (native and config != 0x408):
+            return None
+        owner = _parse_owner(text, 0x306d4)
+    elif air71:
         if not native or config != 0x408 or original_heads != [owner_header]:
             return None
         owner = _parse_owner(text, 0x306d4)
@@ -46,7 +50,7 @@ def _result(text, *, air71=False):
     if len(rows)!=32:return None
     sums={k:sum(r[k] for r in rows) for k in ('tsc','core','package')}
     if any(x>=2**64 for x in sums.values()):return None
-    if native:
+    if native and not peer_only:
         mw=mwait_result(text)
         if not mw or mw['status']!='PASS' or mw['hint']!=16 or mw['epoch']!=epoch:return None
         d=mw['residency']
@@ -58,6 +62,35 @@ def _result(text, *, air71=False):
                 package_c3_observed=bool(native and sums['package']),
                 peer_core_c3_observed={str(i):bool(native and any(c for row in rows for cpu,t,c in row['peers'] if cpu==i)) for i in (1,2,3)},
                 ownership=dict(owner, c3_requested=True),rows=rows,scope='bounded coordination; residency zero is valid but unobserved; no energy or SMP scheduling acceptance')
+
+def air72_peer_result(text, *, vm=False):
+    """Validate the active-BSP diagnostic. APIC 2 represents core 1."""
+    lines = text.splitlines()
+    if (any(line.startswith(("cpu-mwait:", "cpu-mwait-deep:", "ap-package:", "ap-platform:"))
+            for line in lines) or
+            [line for line in lines if line.startswith("air72-peer:")] !=
+            ["air72-peer: mailboxes=ready bsp=active hint=16 rounds=32 hold_us=3000"] or
+            [line for line in lines if line.startswith("laptop-capture: completed=")] !=
+            ["laptop-capture: completed=yes"]):
+        return None
+    try:
+        result = _result(text, peer_only=True)
+    except (ValueError, KeyError, OverflowError):
+        return None
+    if not result or result["mode"] != ("vm-simulation" if vm else "native"):
+        return None
+    if any(row["us"] < 3000 for row in result["rows"]):
+        return None
+    # Siblings share this counter. Never sum their observations.
+    samples = [(t,c) for row in result["rows"] for cpu,t,c in row["peers"] if cpu == 2]
+    elapsed = sum(t for t,c in samples)
+    residency = sum(c for t,c in samples)
+    if elapsed >= 2**64 or residency > elapsed:
+        return None
+    result["secondary_core_c3_bp"] = None if vm else 10000 * residency // elapsed
+    result["scope"] = "secondary processor waits with active BSP"
+    return result
+
 
 def ap_c3_result(text):
     try:return _result(text)

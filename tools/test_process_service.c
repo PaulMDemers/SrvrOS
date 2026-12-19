@@ -416,6 +416,29 @@ static void image_init_contract(void) {
     available=false;before=ends;assert(!process_allocate_exec_image() && depth==1 && ends==before);
     available=true;process_service_end(outer);
 }
+/* Replacing a live canvas must reuse the gaps left by earlier generations.
+ * PROT_NONE exercises the real placement/retirement path without host frames. */
+static void resize_range_contract(void) {
+    reset();struct process *p=calloc(1,sizeof(*p));assert(p);observed=p;
+    p->address_space=0x1000;p->mmap_next=USER_MMAP_BASE;
+    uint64_t old=0,bytes=0,peak=0;
+    for(unsigned h=240;h<=840;h++) {
+        uint64_t size=823ull*h*4*4;
+        int64_t next=process_mmap(p,0,size,SRV_PROT_NONE,SRV_MAP_PRIVATE|SRV_MAP_ANONYMOUS,-1,0);
+        assert(next>0);
+        uint64_t end=(uint64_t)next+page_up(size);
+        if(end>peak)peak=end;
+        if(old) {
+            assert(end<=old || (uint64_t)next>=old+page_up(bytes));
+            assert(!process_munmap(p,old,bytes));
+        }
+        old=(uint64_t)next;bytes=size;
+    }
+    assert(!process_munmap(p,old,bytes));
+    fprintf(stderr,"resize high water: %llu MiB\n",(unsigned long long)((peak-USER_MMAP_BASE)>>20));
+    assert(peak-USER_MMAP_BASE<=3*page_up(bytes));
+    assert(!depth && begins==ends);free(p);observed=NULL;
+}
 static void free_range_contract(void) {
     reset();struct process *p=calloc(1,sizeof(*p));assert(p);observed=p;p->address_space=0x1000;
     const uint64_t base=USER_MMAP_BASE,page=4096;
@@ -789,6 +812,7 @@ int main(void) {
     terminal_credential_drop_contract();
     image_init_contract();
     free_range_contract();
+    resize_range_contract();
     protection_contract();
     /* Identity snapshots leave foreign serialization ownership and accounting
      * untouched, for both initial and worker contexts. */

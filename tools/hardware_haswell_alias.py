@@ -8,7 +8,7 @@ from hardware_haswell_firmware import firmware_result
 SUMMARY = (r'hsw-alias: v=1 status=([1-5]) step=([0-6]) pages=(\d+) reads=(\d+),(\d+) bytes=(\d+),(\d+) '
            r'target_leaves=(\d+) root=0x([0-9a-f]{16}) nx=0x([0-9a-f]{16}),0x([0-9a-f]{16}) max=0x([0-9a-f]{16}),0x([0-9a-f]{16}) '
            r'efer=0x([0-9a-f]{16}),0x([0-9a-f]{16}) irq=0x([0-9a-f]{16}),0x([0-9a-f]{16}) begin=(\d+) end=(\d+) '
-           r'cursor=0x([0-9a-f]{16}),(\d+),0x([0-9a-f]{16}),0x([0-9a-f]{16}) table_cap=64 entry_cap=32768 data_cap=4096 limit_us=100000 scope=sole-managed-root writes=0 maps=0 ownership=0')
+           r'cursor=0x([0-9a-f]{16}),(\d+),0x([0-9a-f]{16}),0x([0-9a-f]{16}) table_cap=64 entry_cap=32768 data_cap=%d limit_us=100000 scope=sole-managed-root writes=0 maps=0 ownership=0')
 
 
 def decode_pages(data, count):
@@ -34,10 +34,11 @@ def alias_result(text):
     except (ValueError, KeyError, IndexError, struct.error): return None
 
 
-def _parse(text):
+def _parse(text, *, context=cache_result, firmware=firmware_result, data_cap=4096):
+    if data_cap not in (4096, 16384): raise ValueError("unknown capture limit")
     lines = [x for x in text.splitlines() if x.startswith('hsw-alias:')]
     if len(lines) != 1: return None
-    m = re.fullmatch(SUMMARY, lines[0])
+    m = re.fullmatch(SUMMARY % data_cap, lines[0])
     if not m: return None
     vals = list(m.groups()); step=int(vals.pop(1)); status, count, r0, r1, b0, b1, targets = map(int, vals[:7])
     root, nx0, nx1, max0, max1, ef0, ef1, irq0, irq1 = (int(x, 16) for x in vals[7:16])
@@ -56,17 +57,17 @@ def _parse(text):
     chunks = {}
     for line in text.splitlines():
         if not line.startswith('hsw-alias-data:'): continue
-        match = re.fullmatch(r'hsw-alias-data: v=1 phase=([01]) chunk=([0-7]) data=([A-Za-z0-9+/]*={0,2})', line)
-        if not match: raise ValueError('chunk record')
+        match = re.fullmatch(r'hsw-alias-data: v=1 phase=([01]) chunk=(0|[1-9][0-9]?) data=([A-Za-z0-9+/]*={0,2})', line)
+        if not match or int(match[2]) >= data_cap//512: raise ValueError('chunk record')
         key = (int(match[1]), int(match[2])); data = base64.b64decode(match[3], validate=True)
         if key in chunks or not 1 <= len(data) <= 512 or base64.b64encode(data).decode() != match[3]: raise ValueError('chunk encoding')
         chunks[key] = data
-    cache = cache_result(text)
+    cache = context(text)
     if status != 1:
         if chunks or 'laptop-capture: completed=yes' in text: return None
         return dict(status='REFUSED' if cache and cache['status']=='REFUSED' else 'FAILED', source_status=status, step=step, cursor=dict(physical=cursor_pa,index=cursor_index,expected=expected,observed=observed),
                     hardware_authority=False, ownership=False, native_mapping_authorized=False)
-    if step != 6 or not cache or cache['status'] != 'OBSERVED_CONTEXT' or not 1 <= count <= 64 or r0 != r1 or r0 != 512*count or not 1 <= b0 <= 4096 or b0 != b1:
+    if step != 6 or not cache or cache['status'] != 'OBSERVED_CONTEXT' or not 1 <= count <= 64 or r0 != r1 or r0 != 512*count or not 1 <= b0 <= data_cap or b0 != b1:
         return None
     a, b = cache['cpu_samples']
     if root != a['root'] or nx0 > 0xffffffff or max0 > 0xffffffff or nx0 != nx1 or not nx0 & (1 << 20) or max0 != max1 or max0 < 0x80000001 or ef0 != ef1 or ef0 & 0xd00 != 0xd00 or ef0 & ~0xd01 or (irq0 ^ irq1) & 512 or not irq0 & 2 or not irq1 & 2:
@@ -84,7 +85,7 @@ def _parse(text):
     if cursor_index != 511 or cursor_pa != next(reversed(pages)) or expected != observed or observed != pages[cursor_pa]['raw'][511]:
         raise ValueError('final cursor')
     if root not in pages or pages[root]['level'] != 0: raise ValueError('root coverage')
-    catalog = firmware_result(text)['samples'][0]['catalog']; addr = ((1 << 39)-1) & ~4095
+    catalog = firmware(text)['samples'][0]['catalog']; addr = ((1 << 39)-1) & ~4095
     for pa in pages:
         rows = [r for r in catalog if r[0] < pa+4096 and pa < r[0]+r[1]]
         if len(rows) != 1 or not rows[0][0] <= pa < pa+4096 <= rows[0][0]+rows[0][1] or rows[0][2] not in (0, 2, 3, 5, 6) or pa in (UNIT, UNIT+4096):

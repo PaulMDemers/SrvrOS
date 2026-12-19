@@ -64,6 +64,11 @@ bool vfs_register_readonly_file(const char *path,uint64_t size,const void *priva
 /* Borrowed names and targets live until the owning mount is retired.
  * A resolver returns the input outside its mounts, or NULL for a broken link. */
 typedef const char *(*vfs_links_fn)(const char *,bool follow_final);
+/* Optional read-only namespace population. A miss requests only one path,
+ * while a directory open requests its immediate children. */
+typedef bool (*vfs_populate_fn)(const char *path,bool children);
+void vfs_set_populator(vfs_populate_fn populate);
+bool vfs_prepare_directory(const char *path);
 void vfs_set_link_resolver(vfs_links_fn resolve);
 const char *vfs_follow_links(const char *path);
 const struct vfs_node *vfs_link_node(const char *path);

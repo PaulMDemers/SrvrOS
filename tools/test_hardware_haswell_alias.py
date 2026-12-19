@@ -10,11 +10,17 @@ from hardware_haswell_alias import alias_result, alias_preinit_result, decode_pa
 from test_hardware_haswell_cache import fixture, mutate
 
 
-def fixture_alias():
+def fixture_alias(*, dense=False):
     text, pin = fixture()
     # A sparse raw RAM root (one four-entry chain, target on the 4KiB leaf).
     pages = [(0x100000, 0, {256:0x101003}), (0x101000, 1, {3:0x102003}),
              (0x102000, 2, {502:0x103003}), (0x103000, 3, {400:0xfed90013})]
+    if dense:
+        # Non-present entries still need exact lossless representation.
+        pages[0][2][384] = 0  # absent private window in the independent walk
+        for _, _, entries in pages[:3]:
+            for i in range(512):
+                entries.setdefault(i, (i*i*17) << 12)
     data = bytearray()
     for pa, level, nonzero in pages:
         data += struct.pack('<QB', pa, level)

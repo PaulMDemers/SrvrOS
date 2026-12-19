@@ -1,5 +1,41 @@
 # Disk installation and recovery
 
+## MacBookAir6,2 read-only desktop
+
+The [standard Air6,2 desktop](machines/macbookair6-2.md#standard-desktop-with-read-only-smart-and-live-read-statistics-v18)
+runs from RAM and mounts the matched Ubuntu partition at `/ssd` for
+public file access. It uses a verified USB workspace for reports.
+The `ssd health` console command shows a boot-time SMART snapshot and
+live transfer counters. Shutdown requires the existing unmount and
+controller retirement checks. No internal writes or journal replay
+are enabled. This profile does not install SrvrOS on the SSD.
+
+### Earlier Air6,2 probes
+
+Use the [Air6,2 raw read recipe](machines/macbookair6-2.md#first-ssd-read-recipe)
+for the captured 113 GiB SD0128F with EFI starting at LBA 4096. The
+[partition trial](machines/macbookair6-2.md#2026-12-17--read-only-partition-trial-scope)
+adds read-only GPT views and bounded EFI reads. The optional
+[EFI FAT32 trial](machines/macbookair6-2.md#efi-fat32-trial) mounts only
+the EFI view to verify the Ubuntu boot files. The separate
+[ext4 superblock trial](machines/macbookair6-2.md#ubuntu-ext4-superblock-trial)
+checks Ubuntu metadata without mounts or replay. The
+[ext4 directory trial](machines/macbookair6-2.md#ubuntu-ext4-directory-trial)
+also validates group descriptors and looks up one path on demand. The
+[regular file trial](machines/macbookair6-2.md#ubuntu-ext4-regular-file-trial)
+compares three public license files against Ubuntu SHA-256 hashes. The
+[large and sparse file trial](machines/macbookair6-2.md#ubuntu-ext4-large-and-sparse-file-trial)
+streams three fixed files across discontiguous extents and holes. The attended
+[console and desktop trial](machines/macbookair6-2.md#ubuntu-ext4-console-and-desktop-trial)
+publishes these six files under read-only `/ssd`. The
+[automatic confirmation](machines/macbookair6-2.md#automatic-ssd-console-and-desktop-confirmation)
+runs the console reads, Files, Text, idle interval and restart. The optional
+[on-demand browsing trial](machines/macbookair6-2.md#on-demand-read-only-ubuntu-browsing)
+adds public directories and regular files within the Ubuntu partition. The
+[regular desktop trial](machines/macbookair6-2.md#regular-desktop-ssd-trial)
+adds paged Files navigation, confined symlinks and document opening. Keep each Ubuntu
+reference and USB receipt separate from the Air6,1 trials below.
+
 ## MacBookAir6,1 internal SSD probe
 
 The standalone Air6,1 probe qualifies raw reads on the captured Marvell

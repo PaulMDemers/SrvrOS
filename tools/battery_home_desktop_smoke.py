@@ -237,6 +237,28 @@ def main():
                         wait(b'desktop-reopen-test: result='+expected+b' unmounted=yes; returning to Ubuntu',120)
                         assert process.wait(timeout=30)==0
                         assert output.count(b'battery-desktop-lifetime: released')==2
+                        if args.air61 and args.case=='normal':
+                            pacing=re.findall(rb'battery-home-waits: waits=(\d+) fallback=(\d+) total_us=(\d+) max_us=(\d+)',output)
+                            assert len(pacing)==2,pacing
+                            batches=output.split(b'battery-batches: ')[1:]
+                            assert len(batches)==2
+                            for batch in batches:
+                                header=re.match(rb'retained=(\d+) dropped=0\b',batch)
+                                rows=re.findall(rb'battery-batch: v1 ([0-9 ]+)',batch)
+                                assert header and len(rows)==int(header[1])>0
+                                previous=0
+                                for i,row in enumerate(rows,1):
+                                    index,queued,start,end,reads,events,methods,read_us,event_us,method_us,ticks=map(int,row.split())
+                                    assert index==i and 0<queued<=start<=end and previous<=start
+                                    assert 1<=reads<=8 and events+methods<=reads
+                                    assert read_us+event_us+method_us<=end-start
+                                    previous=end
+                            backoffs=re.findall(rb'battery-backoffs: pending=(\d+) refused=(\d+) retained=(\d+) dropped=(\d+)',output)
+                            assert len(backoffs)==2,backoffs
+                            for (waits,fallback,total,peak),counts in zip(pacing,backoffs):
+                                pending,refused,retained,dropped=map(int,counts)
+                                assert pending+refused==int(fallback)==retained+dropped and not dropped,counts
+                                assert int(waits)>0 and 0<int(peak)<=int(total),pacing
                         if args.case!='profile-refusal':
                             if args.case!='cancel':assert output.count(b'battery-startup: kind=alloc-bytes')==2
                             if args.case!='cancel':assert output.count(b'battery: setup=complete')==2

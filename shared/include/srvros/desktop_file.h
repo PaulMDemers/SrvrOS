@@ -10,8 +10,12 @@ enum desk_file_operation { DESK_FILE_READ=1, DESK_FILE_WRITE, DESK_FILE_LIST, DE
 enum desk_file_status { DESK_FILE_OK, DESK_FILE_IO, DESK_FILE_EXISTS, DESK_FILE_CHANGED,
     DESK_FILE_TOO_LARGE, DESK_FILE_INVALID, DESK_FILE_NOT_FOUND, DESK_FILE_BUSY };
 #define DESK_FILE_EXPECT_EXISTING 1u
+#define DESK_FILE_LIST_PAGE 2u
 struct desk_file_request {
-    uint32_t magic,id,operation,length,flags,expected_crc;
+    uint32_t magic,id,operation,length,flags;
+    /* LIST counts eligible entries skipped, WRITE checks existing data.
+     * Keep the packet size and zero-offset behavior of earlier clients. */
+    union { uint32_t expected_crc, list_offset; };
     char path[DESK_FILE_PATH];
 };
 struct desk_file_response {
@@ -32,6 +36,7 @@ struct desk_file_change {
 };
 static inline int desk_file_payload_valid(unsigned operation,unsigned length,unsigned flags) {
     if(operation<DESK_FILE_READ || operation>DESK_FILE_STAT || length>DESK_FILE_BYTES) return 0;
+    if(operation==DESK_FILE_LIST && flags==DESK_FILE_LIST_PAGE) return !length;
     if(operation==DESK_FILE_STAT) return length==sizeof(struct desk_file_probe) && !flags;
     if(operation>=DESK_FILE_RENAME) return length==sizeof(struct desk_file_change) && !flags;
     return (operation==DESK_FILE_WRITE || !length) && flags<=DESK_FILE_EXPECT_EXISTING;

@@ -1309,7 +1309,15 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
                 }
 #else
+#ifdef SRVROS_AIR72_RC6
+                    closed = air72_idle_install(&a,&owner,grants,f.recipe);
+#elif defined(SRVROS_AIR72_HOME_RC6)
+                    closed = f.recipe && intel_gt_boot_home_idle(cmd->cmdline)
+                        ? air72_idle_install(&a,&owner,grants,true)
+                        : intel_gt_access_close(&owner);
+#else
                     closed = SKIP_IDLE_TRIAL ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
+#endif
 #endif
 #ifdef AIR71_IDLE_CENSUS
                 idle_config.released=closed;
@@ -1406,7 +1414,18 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
 #ifdef SRVROS_INTEL_GT_PRESENT
-    complete = complete && air_rc6_count==2 && !air_idle.attempted && owner.writes==3 &&
+#ifdef SRVROS_AIR72_RC6
+    complete = complete && air72_idle_installed && air_idle.verified==31 && !air_idle.returned;
+#elif defined(SRVROS_AIR72_HOME_RC6)
+    /* A different calibration can still use the original desktop. Any
+     * uncertain write or incomplete rollback must block presentation. */
+    complete = complete && (air72_idle_installed
+        ? air_idle.verified==31 && !air_idle.returned
+        : !air_idle.attempted || (air_idle.restore_end && air_idle.returned==air_idle.attempted));
+#else
+    complete = complete && !air_idle.attempted;
+#endif
+    complete = complete && air_rc6_count==2 && owner.writes==3 &&
         owner.write_attempts==3 && air_park.sampled && air_park.returned &&
         air_park.at_return[0]==PARK_RC6 && air_park.at_return[1]==park_target();
 #else

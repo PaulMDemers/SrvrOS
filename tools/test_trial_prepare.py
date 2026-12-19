@@ -58,6 +58,35 @@ class PrepareReturnTests(unittest.TestCase):
         with patch.object(prep, "inspect_host", return_value=sample):
             return prep.prepare(self.q, self.previous, self.root / "archive", self.run_root, False)
 
+    def test_ram_broker_requires_both_original_serial_logs(self):
+        import pro112_broker
+        from test_pro112_broker import LOG
+        receipt = json.loads(self.q.read_bytes())
+        manifest = receipt["manifest"]
+        version = "ram-usb-v1-retina-pro112-broker-desktop-" + self.volume
+        inputs = {k:v for k,v in manifest["sha256"].items() if not k.endswith("limine.conf")}
+        release = prep.boot.release_id(inputs, version)
+        manifest.update(config_version=version, release=release)
+        digest = hashlib.sha256((json.dumps(manifest, indent=2) + "\n").encode()).hexdigest()
+        stage = dict(release=release, manifest=manifest, manifest_sha256=digest)
+        prep.write_json(self.root / "stage.json", stage)
+        receipt.update(stage)
+        text = LOG.replace("vm=0", "vm=1") + "deskhelp: page=retina-trial\n"
+        for case, vm in receipt["cases"].items():
+            vm.update(release=release, manifest_sha256=digest)
+            path = self.root / case / prep.RESULT
+            prep.write_json(path, vm)
+            path.with_name(self.serial.name).write_text(text)
+            vm["broker"] = pro112_broker.verify(text, vm=True)
+        prep.write_json(self.q, receipt)
+        self.assertEqual(prep.qualification(self.q), receipt)
+        for case in prep.CASES:
+            path = (self.root / case / prep.RESULT).with_name(self.serial.name)
+            path.write_text(text.replace("staging_free=1", "staging_free=0"))
+            with self.assertRaises(ValueError):
+                prep.qualification(self.q)
+            path.write_text(text)
+
     def test_saved_bundle_collects_new_release_session(self):
         old = "session-0123456789abcdef-00"
         (self.work / "Logs" / old).mkdir(parents=True)
@@ -94,6 +123,14 @@ class PrepareReturnTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "opening Retina Help"):
             self.prepare()
         self.assertFalse(self.run_root.exists())
+
+    def test_help_preempts_launcher(self):
+        text = (b"desktop-launch: app=8 pideskhelp: page=retina-trial\r\n"
+                b"deskhelp: starting\r\nd=13 exec_us=15512 async=yes\r\n")
+        self.assertTrue(prep.retina_help_opened(text.splitlines()))
+        for bad in (b"app=8", b"retina-trial", b"starting", b"d=13", b"async=yes"):
+            self.assertFalse(prep.retina_help_opened(text.replace(bad, b"other").splitlines()))
+        self.assertFalse(prep.retina_help_opened(text.splitlines()[:-1]))
 
     def test_wrong_case_or_manifest(self):
         path = self.root / "missing" / prep.RESULT

@@ -41,6 +41,14 @@ struct slot {
 #ifdef SRVROS_AIR71_C3
     uint64_t begin_tsc, end_tsc, wake_command;
 #endif
+#ifdef SRVROS_AIR72_PARK
+    uint64_t edge_tsc, edge_core, edge_attempts;
+#ifdef SRVROS_AIR72_IDLE
+    uint64_t cancel;
+    _Alignas(64) uint64_t event;
+    unsigned char event_pad[56];
+#endif
+#endif
     _Alignas(16) uint64_t gdt[5];
     struct tss tss;
     _Alignas(16) struct gate idt[256];
@@ -148,7 +156,7 @@ static uint32_t config_read(void *arg,unsigned offset) {
 static void package_snapshot(unsigned phase) {
     if(!package_requested || coord_mode!=1)return;
     package_snap_us[phase]=timer_monotonic_us();
-#ifndef SRVROS_AIR71_PLATFORM
+#if !defined(SRVROS_AIR71_PLATFORM) && !defined(SRVROS_AIR72_PARK)
     if(platform_requested)platform_audit_snapshot(phase);
 #endif
     package_irtl[phase]=read64(0x60a);
@@ -298,11 +306,60 @@ static void exercise_timer(void) {
 #ifdef SRVROS_AIR71_D3IDLE
 #include "air71_d3idle.inc"
 #endif
+#ifdef SRVROS_AIR72_PARK
+#include "air72_park.inc"
+#elif defined(SRVROS_AIR72_PEER)
+/* Only the secondary CPUs execute MWAIT. The BSP remains a bounded
+ * independent writer to every monitored line. No timer or RTC changes. */
+static bool air72_peer_idle(void) {
+    for(unsigned i=0;i<count;i++) {
+        if(rounds[i]!=AP_PROBE_ROUNDS || get(&slots[i].state)!=1 || get(&slots[i].fault) ||
+           (coord_mode==1 && (!get(&slots[i].waits) || !get(&slots[i].c3_cap))))return false;
+    }
+    console_write("air72-peer: mailboxes=ready bsp=active hint=16 rounds=32 hold_us=3000\n");
+    console_sync();
+    for(unsigned seq=1;seq<=AP_PROBE_ROUNDS;seq++) {
+        uint64_t flags;
+        __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+        uint64_t start=timer_monotonic_us();
+        bool ok=ap_c3_prepare(1,seq,start);
+        if(ok) {
+            uint64_t t=0,c=0,p=0;
+            if(coord_mode==1) {
+                t=read64(0x10);c=read64(0x3fc);p=read64(0x3f8);
+            }
+            bool held=timer_delay_us(3000);
+            if(coord_mode==1) {
+                p=read64(0x3f8)-p;c=read64(0x3fc)-c;t=read64(0x10)-t;
+                held=held && read64(0xe2)==coord_config;
+            }
+            ok=ap_c3_finish(seq,start,t,c,p,held);
+        }
+        if(flags&(1ull<<9))__asm__ volatile("sti":::"memory");
+        if(!ok)return false;
+    }
+    return true;
+}
+#endif
 
 bool ap_probe_run(const char *cmdline) {
     if(used || !timer_reference_ready()) { console_write("ap-owner: v=1 admitted=0 reason=lifetime-clock\n");return false; }
     used=true;
-#ifdef SRVROS_AIR71_JOINT_IDLE
+#ifdef SRVROS_AIR72_PEER
+#ifdef SRVROS_AIR72_RC6
+    bool requested=token(cmdline,"srvros.bcm4360=rc6");
+#elif defined(SRVROS_AIR72_IDLE)
+    bool requested=token(cmdline,"srvros.bcm4360=idle");
+#elif defined(SRVROS_AIR72_PARK)
+    bool requested=token(cmdline,"srvros.bcm4360=park");
+#else
+    bool requested=token(cmdline,"srvros.ap-peer=air72-c3-v1");
+#endif
+    if(!requested || token(cmdline,"srvros.ap=c3-test") || token(cmdline,"srvros.capture=cpu-load") ||
+       token(cmdline,"srvros.ap-package=read-only") || token(cmdline,"srvros.ap-platform=read-only"))return false;
+    console_write("Air7,2    Checking four processors before secondary core idle.\n");
+    console_sync();
+#elif defined(SRVROS_AIR71_JOINT_IDLE)
     bool requested=token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1");
 #else
     bool requested=token(cmdline,"srvros.ap=c3-test");
@@ -325,8 +382,17 @@ bool ap_probe_run(const char *cmdline) {
         mask|=1ull<<p->lapic_id;
     }
     valid=valid && (mask&(1ull<<bsp));
-#if defined(SRVROS_AIR71_AP_OWNER) || defined(SRVROS_AIR71_C3)
-#ifdef SRVROS_AIR71_C3
+#if defined(SRVROS_AIR71_AP_OWNER) || defined(SRVROS_AIR71_C3) || defined(SRVROS_AIR72_PEER)
+#ifdef SRVROS_AIR72_PEER
+    valid=valid && token(cmdline,"srvros.workspace-volume=0ef50236") &&
+          !bsp && mask==15 && r->cpu_count==4;
+#ifdef SRVROS_AIR72_PARK
+    valid=valid && token(cmdline,"srvros.desktop=session");
+#else
+    valid=valid && token(cmdline,"srvros.capture=ap-ownership") && token(cmdline,"srvros.capture-failure=reboot");
+#endif
+    if(vm)monitor=false;
+#elif defined(SRVROS_AIR71_C3)
 #ifdef SRVROS_AIR71_PLATFORM
     valid=valid && platform_requested;
 #elif defined(SRVROS_AIR71_PACKAGE)
@@ -443,7 +509,11 @@ bool ap_probe_run(const char *cmdline) {
 #endif
 #endif
     if(!valid) {console_write("ap-owner: v=1 admitted=0 reason=identity-topology\n");return false;}
+#ifdef SRVROS_AIR72_PEER
+    bool simulation=vm;
+#else
     bool simulation=vm && requested && token(cmdline,"srvros.ap-protocol=simulate");
+#endif
     if(requested) {
         bool gated=simulation;
         if(!vm) {
@@ -453,12 +523,15 @@ bool ap_probe_run(const char *cmdline) {
             cpuid(0x80000007,&a,&b,&c,&d);gated=gated && (d&(1u<<8));
 #ifdef SRVROS_AIR71_JOINT_IDLE
             gated=gated && read64(0x1b)==0xfee00900; /* Private timer proven before first wait. */
+#elif defined(SRVROS_AIR72_PEER)
+            /* No interrupt wake required. The BSP never enters a deep wait. */
+            gated=gated && timer_reference_ready();
 #else
             gated=gated && timer_idle_wakeup_ready();
 #endif
             if(gated) {coord_config=read64(0xe2);gated=(coord_config&15)>=2 && (coord_config&15)<=8;}
         }
-#ifdef SRVROS_AIR71_C3
+#if defined(SRVROS_AIR71_C3) || defined(SRVROS_AIR72_PEER)
         if(!vm)gated=gated && coord_config==0x408 && (read64(0x1b)&0xd00)==0x900 &&
                       (read64(0x1a0)&(1ull<<18));
 #endif
@@ -518,6 +591,15 @@ bool ap_probe_run(const char *cmdline) {
 #endif
     checkpoint("80 Retiring secondary processors");
 #endif
+#ifdef SRVROS_AIR72_PARK
+    /* The long comparison has its own counters and stop condition. */
+    coord_mode=0;
+    if(ok && park_ready())return true;
+    ap_c3_cancel();
+    ok=false;
+#elif defined(SRVROS_AIR72_PEER)
+    if(ok)ok=air72_peer_idle();
+#else
     if(coord_mode && ok) {
         for(unsigned i=0;i<count;i++) if(coord_mode==1 && !get(&slots[i].c3_cap))ok=false;
         if(ok && simulation) {
@@ -531,7 +613,8 @@ bool ap_probe_run(const char *cmdline) {
         }
         if(ok)return true;
     }
-    if(coord_mode)ap_c3_cancel();
+#endif
+    if(coord_mode && !ok)ap_c3_cancel();
 #ifdef SRVROS_AIR71_JOINT_IDLE
     return false; /* Caller always drains published slots. */
 #else
@@ -679,6 +762,9 @@ bool ap_c3_stop(void) {
         }
     }
     bool audited=package_report();
+#ifdef SRVROS_AIR72_PARK
+    audited=audited && !platform_requested;
+#else
     if(platform_requested) {
 #ifdef SRVROS_AIR71_PLATFORM
         if(coord_mode==1)audited=air71_platform_report() && audited;
@@ -687,6 +773,7 @@ bool ap_c3_stop(void) {
 #endif
         else console_write("ap-platform: v=1 unavailable=vm policy_writes=0\n");
     }
+#endif
     owner_pending=false;final_pass=ok && audited;return final_pass;
 }
 

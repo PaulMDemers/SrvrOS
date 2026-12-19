@@ -83,6 +83,11 @@ static uint64_t next_boot_inode = VFS_BOOT_INODE_BASE;
 static vfs_metadata_changed_fn metadata_changed_callback;
 static bool (*access_guard)(const char *path);
 static vfs_links_fn follow_links;
+static vfs_populate_fn populate_path;
+void vfs_set_populator(vfs_populate_fn populate) { populate_path=populate; }
+bool vfs_prepare_directory(const char *path) {
+    return path && (!populate_path || populate_path(path,true));
+}
 static const char *(*stored_spelling)(const char *);
 void vfs_set_spelling_resolver(const char *(*resolve)(const char *)) {
     stored_spelling=resolve;
@@ -377,6 +382,7 @@ static void vfs_init_impl(void) {
     metadata_changed_callback = NULL;
     access_guard = NULL;
     stored_spelling = NULL;
+    populate_path = NULL;
     follow_links = NULL;
     for(uint64_t i=1;i<node_capacity/VFS_NODE_BLOCK;i++) {
         kfree(node_blocks[i]);node_blocks[i]=NULL;
@@ -426,6 +432,7 @@ const struct vfs_node *vfs_lookup(const char *path) {
         if(target!=path) node=mutable_lookup(target);
         if(node && node->type==VFS_NODE_SYMLINK) return NULL;
     }
+    if(!node && populate_path && populate_path(path,false)) node=mutable_lookup(path);
     if(node || !stored_spelling) return node;
     const char *name=stored_spelling(path);
     return name?mutable_lookup(name):NULL;

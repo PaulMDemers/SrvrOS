@@ -1,0 +1,18 @@
+Read-only SSD trial
+
+1. Open Files. Choose System root and open ssd.
+2. Browse usr > share > common-licenses.
+   Open BSD in Text. Compare it with the console output.
+3. In Files browse /ssd/var/tmp/srvros-air62-ranges.
+   Check the sizes of large.bin, fragmented.bin and
+   sparse.bin. Leave the binaries closed.
+4. Leave the desktop idle for about one minute.
+5. Use the top menu to return to Console.
+   Check both read counts, then type reboot.
+
+The original profile exposes only these six files.
+In the regular SSD desktop, choose Internal SSD in Files.
+Try Next page under usr > share > doc, then open LGPL
+under common-licenses. In Console, cat /ssd/etc/os-release
+before reboot. Automated trials require no input.
+Keep AC and USB attached. Photograph any error.

@@ -27,8 +27,9 @@ struct pro121_scan {
 };
 void pro121_clear_words(struct pro121_backing *);
 bool pro121_read_for_scan(struct pro121_backing *,const struct intel_capture_result *,const struct intel_backing_io *);
+enum { P121_PRIVATE_BANDS=6 };
 struct pro121_watch {
-    uint64_t base[3],end[3];
+    uint64_t base[P121_PRIVATE_BANDS],end[P121_PRIVATE_BANDS];
     unsigned hits;
     /* Compare exact PTEs, never publish physical addresses. */
     unsigned passes,slot,samples,changed,zeros[4];

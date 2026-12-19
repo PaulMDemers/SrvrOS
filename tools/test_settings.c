@@ -169,6 +169,16 @@ int main(void) {
     struct desk_rect clip={20,70,180,90};desk_clip(&c,clip);tool_settings_draw(&t,&c);assert(!memcmp(&clip,&c.clip,sizeof(clip)));
     for(int y=0;y<240;y++) for(int x=0;x<280;x++) if(x<20 || x>=200 || y<70 || y>=160) assert(!pixels[y*280+x]);
     assert(!t.wallpaper_remove[0].enabled && !t.wallpaper_remove[0].frame.w);
+    select_page(&t,SETTINGS_DEVICES);
+    int original=desk_scrollbar_limit(&t.settings_scroll);
+    t.device_sensors=1;tool_layout(&t);
+    assert(desk_scrollbar_limit(&t.settings_scroll)==original+176);
+    strcpy(t.sensor_values[7],"L 2162.0 / R 1991.0 RPM");
+    tool_settings_scroll(&t,10000);
+    assert(t.settings_scroll.offset==original+176);
+    tool_settings_draw(&t,&c);assert(!memcmp(&clip,&c.clip,sizeof(clip)));
+    for(int y=0;y<240;y++) for(int x=0;x<280;x++) if(x<20 || x>=200 || y<70 || y>=160) assert(!pixels[y*280+x]);
+    tool_settings_scroll(&t,-10000);t.device_sensors=0;select_page(&t,SETTINGS_WALLPAPER);
     static uint32_t sample=0xff334455;
     t.wallpaper_images[SETTINGS_WALLPAPER_BUILTINS]=(struct wallpaper_thumbnail){&sample,1,1,{21,300,80}};
     tool_layout(&t);tool_settings_scroll(&t,10000);

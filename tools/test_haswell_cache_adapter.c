@@ -19,7 +19,17 @@ static struct limine_memmap_response response;
 volatile struct limine_memmap_request memmap_request;
 uint64_t pci_device_count(void){return 3;}
 const struct pci_device *pci_device_at(uint64_t i){return i<3?devices+i:NULL;}
+#ifdef SRVROS_PRO112_CACHE
+#define TEST_SIGNATURE 0x40661
+uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){
+ if(mode==1)return 0;
+ if(d->device==2)return off==0?0x0d268086:off==8?0x03000008:0x012e106b;
+ return d->device==0?0x0d048086:0x8c4b8086;
+}
+#else
+#define TEST_SIGNATURE 0x40651
 uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){if(mode==1)return 0;return d->device==2?(off==0?0x0a268086:off==8?0x03000009:0x011a106b):d->device==0?0x0a048086:0x9c438086;}
+#endif
 uint64_t acpi_table_count(void){table_lookups++;return mode==2?2:1;}
 const struct acpi_table_info *acpi_table_at(uint64_t i){(void)i;return &info;}
 void *pmm_phys_to_virt(uint64_t pa){return pa==info.physical_address?bytes:NULL;}
@@ -45,7 +55,7 @@ bool vmm_diagnostic_sole_kernel_root(uint64_t root){return root==0x100000 && !(a
 uint64_t hac_test_save(void){uint64_t saved=alias_flags;alias_flags&=~512ull;return saved;}
 void hac_test_restore(uint64_t saved){alias_flags=saved;}
 bool hac_test_state(uint32_t *max,uint32_t *nx,uint64_t *efer){*max=0x80000008;*nx=mode==22?0:(1u<<20)|(1u<<26);if(!*nx)return false;*efer=mode==23?0x500:0xd00;return (*efer&0xd00)==0xd00;}
-bool hcc_test_cpu(void *ctx,struct x86_cache_cpu *c){(void)ctx;*c=(struct x86_cache_cpu){.vendor={0x756e6547,0x49656e69,0x6c65746e},.signature=mode==9?0x306d4:0x40651,.features=0x11020,.physical_bits=39};return true;}
+bool hcc_test_cpu(void *ctx,struct x86_cache_cpu *c){(void)ctx;*c=(struct x86_cache_cpu){.vendor={0x756e6547,0x49656e69,0x6c65746e},.signature=mode==9?0x306d4:TEST_SIGNATURE,.features=0x11020,.physical_bits=39};return true;}
 bool hcc_test_msr(void *ctx,uint32_t n,uint64_t *v){(void)ctx;msrs++;if(mode==11)return false;*v=n==0xfe?((mode==13 || mode==27)?0x510:0x100):n==0x277?0x0007040600070406ull:n==0x2ff?0x806:0;return true;}
 uint64_t hcc_test_cr3(void){return 0x100000;}
 uint64_t hcc_test_cr4(void){return mode==10?1ull<<12:0;}
@@ -98,6 +108,9 @@ int main(int argc,char **argv){
 
  if(argc==2 || mode==13 || mode==20 || mode==27 || mode==28){assert(ok);puts("laptop-capture: completed=yes");}
  else {assert(!ok);puts("laptop-capture: completed=NO");}
+#ifdef SRVROS_PRO112_CACHE
+ console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)ok);
+#endif
  if(mode==1 || mode==9 || mode==10 || mode==14 || mode==15)assert(!msrs && !ptes);
  assert(alias_flags==0x202);
  return 0;

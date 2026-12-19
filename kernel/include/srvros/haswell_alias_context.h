@@ -2,7 +2,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #define HAC_TABLE_CAP 64u
+/* Private Pro observer only. Keep Air window proof storage unchanged. */
+#ifdef SRVROS_PRO112_ALIAS
+#define HAC_DATA_CAP 16384u
+#else
 #define HAC_DATA_CAP 4096u
+#endif
 struct hac_page {uint64_t pa,word[512];unsigned level;};
 struct hac_result {
  unsigned status,pages,reads[2],bytes[2],target_leaves;

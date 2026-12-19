@@ -787,3 +787,1405 @@ playback. A detected plug cancels audio and blocks new playback until
 removal. Require a new playback request after unplugging. Keep headphone
 routing in the attended profile pending a separate listening check.
 Physical acceptance so far covers the attended speaker tone only.
+
+## 2026-12-17 — internal SSD qualification scope
+
+From main 63604478e with unchanged companion pins. Scope covers the
+standalone RAM boot gate, AHCI read-only probe, GPT checks, Ubuntu
+reference and receipt verification, staging and foreign-machine tests.
+Keep normal AHCI discovery, startup journal, Air6,1 scratch authority
+and desktop boot separate. No internal filesystem mounts or write trials.
+
+### First SSD read recipe
+
+Use the matched default kernel. Stage with
+`python3 tools/hardware_boot.py stage --air62-ssd-probe-volume YOUR_USB_UUID`.
+The exact grammar accepts only RAM storage, this capture, a compact USB
+UUID and the staged release. The initramfs is empty. Run
+`tools/hardware_boot_smoke.py` with the release on both GRUB paths and
+require foreign-board refusal before PCI storage or workspace access.
+
+The SD0128F on 04:00.0 shares the Air6,1 transport and capacity. This
+unit reports ATA word 106 = 6003h. After checking for active slots and
+taking ownership of DMA buffers the trial permits one port 0 COMRESET
+only for BSY/DRQ. It permits IDENTIFY and 68 single-sector reads. Both
+GPT headers, CRCs, arrays and the two expected extents must agree before
+sampling EFI at LBA 4096. The boot partition ends at 618495. Ubuntu spans
+618496–236978109. No Ubuntu data sectors are sampled. No block device
+is published. Unproved ownership or retirement halts the machine.
+
+After installation on Ubuntu, use
+`sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda > reference.json`
+with the reference stored outside the ESP. This checks the mounted EFI
+identity, temporarily unmounts it for direct reads and restores the mount.
+Preserve the installed manifest, baseline, Ubuntu boot ID and recovery
+state. Require a fresh receipt path and offline USB checks. Leave the
+workspace attached during boot. Expect automatic return after saving and
+unmounting. Photograph a halt or refusal before manual restart.
+
+On return compare the saved baseline using
+`python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-probe.log RELEASE COMPACT_UUID`.
+Verify the boot ID changed, Ubuntu remains default and the workspace is
+clean. Require independent cold and warm evidence before expanding access.
+
+### Architecture decision
+
+Keep the bounded polled AHCI transport, slot retirement and block layer.
+The normal initializer publishes writable callbacks and the existing
+primary GPT scan publishes partition views. Neither belongs in raw
+qualification. The new mirror validator works directly on captured bytes
+without publishing anything. The issuer enforces the read allowlist even
+if a caller requests a different operation. Linux DMA configuration does
+not establish firmware handoff behavior. Before ordinary internal storage access, separate
+controller acquisition from publication and carry explicit per-device
+read-only permissions through partition discovery, mount and recovery.
+Do not grant a journal replay path merely because a filesystem is readable.
+
+### 2026-12-17 — warm and cold SSD reads verified
+
+Both runs used release `949bdb8425386ea8` from `71c9bc8b3` and SanDisk
+`554B-27A0`. The launcher recorded the one-shot entry and the previous
+Ubuntu journal confirms power-off for the cold run. The two distinct
+receipts matched the same clean Ubuntu hashes for all 68 sectors.
+
+| Start | Firmware PxTFD | COMRESET hold | Wait for ready |
+| --- | --- | --- | --- |
+| Warm restart | 0x80 | 1,001 µs | 3,947 µs |
+| Cold start | 0x80 | 1,000 µs | 3,865 µs |
+
+Each run needed one reset, retired both engines with no active commands,
+reported zero ATA writes and left the SSD unmounted. Ubuntu returned with
+the GRUB selection consumed. Both installed releases and Ubuntu EFI
+binaries matched their archives. The cold return added the probe receipt
+and updated workspace metadata. Offline USB fsck after return remains
+unverified. Acceptance covers standalone raw reads only. Next qualify
+read-only GPT partition views before filesystem access.
+
+### 2026-12-17 — read-only partition trial scope
+
+Continue on the unit branch from 3cd18829a, main 63604478e and the same
+companion pins. Extend only the standalone Air6,2 AHCI probe, staging,
+receipt checks and tests. Keep raw v1, Air6,1 profiles, regular discovery
+and filesystem startup unchanged.
+
+Build the default kernel and use the same SanDisk as the raw trials.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read
+```
+
+The standalone v2 profile repeats the 68-sector proof. Only after both
+GPTs agree does the block scanner parse the captured primary bytes and
+register two read-only views. Both must match the expected parent, type,
+offset and length. No filesystem is mounted on either view. The scan
+cache is discarded before reading through the EFI view. Four fresh 4 KiB
+DMA reads cover relative sectors 0–7, 32–47 and 614392–614399. The first
+sector must equal the raw sample. The controller rejects reads of Ubuntu
+data, other transfer windows, writes and flushes. Retirement invalidates
+the parent and both views before USB logging.
+
+After installing, capture the reference with the EFI partition temporarily
+unmounted. Keep both existing raw receipts on the USB. Verify a fresh
+`srvros-work/air62-ssd-partition.log` against this release after return.
+
+```sh
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-partition.log RELEASE 554b27a0 --partition
+```
+
+Require both read-only extents, six matching SHA-256 digests, command
+counts 1/2/1, safe port retirement and Ubuntu recovery.
+
+### 2026-12-17 — physical partition trial passed
+
+Release `660318cd93d67e90` from `a888c18d6` registered both GPT views
+read-only on a warm restart. The EFI view started at LBA 4096 and covered
+614400 sectors. The Linux view started at LBA 618496 and covered 236359614
+sectors. All three raw hashes and all three EFI view hashes matched the
+Ubuntu reference. The EFI reads used four fresh DMA commands (1/2/1)
+for 16 KiB. The port retired cleanly with no outstanding commands.
+SrvrOS reported zero ATA writes and no internal mounts.
+
+Ubuntu returned with the one-shot selection cleared. Ubuntu EFI files and
+both installed SrvrOS releases matched their archives. The archived USB
+receipt passed replay. No offline USB filesystem check was performed
+after return. This qualifies GPT discovery and bounded EFI reads only.
+Linux partition data and filesystem mounts remain untested.
+
+### EFI FAT32 trial
+
+2026-12-17. Continue on the SSD unit branch from `1c3cee9f4`, main
+`63604478e`, with unchanged companion pins. This standalone v3 profile
+runs the v2 GPT and partition checks before admitting FAT32 reads. It
+does not affect desktop storage discovery or the Air6,1 profiles.
+
+Build the default kernel, stage and rehearse the exact release through
+both GRUB paths. After installation, capture the reference from Ubuntu
+and repeat it just before the one-shot boot. Require identical references
+and a fresh receipt on the designated SanDisk.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read --air62-ssd-efi-fat32
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition --fat32 > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-fat.log RELEASE 554b27a0 --partition --fat32
+```
+
+The existing FAT32 driver scans the validated EFI view under
+`/air62esp`. During this phase the controller permits only READ DMA EXT
+within LBAs 4096 through 618495, at most eight sectors per command.
+Both partition views remain read-only. No Linux data reads are allowed.
+Require exactly the five regular files in `/EFI/ubuntu` (BOOTX64.CSV,
+grub.cfg, grubx64.efi, mmx64.efi and shimx64.efi), each nonempty and
+at most 4 MiB. Compare stored names case-insensitively for ASCII and
+emit canonical names, sizes and SHA-256 digests. Release file buffers,
+unmount and verify claim release before retiring AHCI. Uncertain
+teardown halts before USB logging. The final internal mount flag describes
+state after cleanup. Native acceptance requires the Ubuntu collector to
+verify all eleven hashes, mount and unmount evidence, port retirement,
+zero ATA writes and a successful Ubuntu return.
+
+### 2026-12-17 — physical EFI FAT32 trial passed
+
+Release `a03969f785d46bc1` from `e8e6d3993` mounted the internal EFI
+view read-only and enumerated all five files in `/EFI/ubuntu`. All
+4,651,450 bytes were hashed. Each file size and SHA-256 digest matched
+the Ubuntu launch reference and the files checked on return. All six
+raw and partition sample hashes matched as well.
+
+The driver released the mount before AHCI retirement. Both engines
+stopped with no active commands or SATA errors. The probe reported zero
+ATA writes. Ubuntu returned with the one-shot cleared and both SrvrOS
+releases matching their archives. The archived receipt passed replay.
+The SanDisk gained only the receipt and a workspace metadata update.
+No offline USB filesystem check was performed after return.
+
+Acceptance covers this standalone read-only EFI profile. The Linux
+partition remained unmounted and its data was outside the read allowlist.
+
+### Ubuntu ext4 superblock trial
+
+2026-12-17. Continue on the SSD unit branch from `6895c3693`, main
+`63604478e`, unchanged companion pins. The live Ubuntu inventory shows
+29,544,951 blocks of 4 KiB, 902 groups of up to 32,768 blocks, 7,389,184
+inodes of 256 bytes, 64-byte descriptors, journal inode 8 and orphan
+file inode 12. This fits the ext4 geometry probe's 1,024-group limit.
+A full root mount would need a separate design for on-demand lookups.
+The existing driver's eager tree walk has a 4,096-node limit.
+
+Use the standalone v4 profile on the dedicated SanDisk. Rehearse the
+exact release with both GRUB paths. Capture the reference after installing,
+then require the same reference again immediately before one-shot launch.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read --air62-ssd-ext4-super
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition --ext4 > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-ext4.log RELEASE 554b27a0 --partition --ext4
+```
+
+Repeat v2's GPT and EFI sample checks without the v3 FAT32 mount. After
+validating both partition views, discard the cached samples and admit
+one two-sector DMA read at LBA 618498, byte offset 1024 in partition 2.
+Run the ext4 driver's read-only probe on that same cached superblock.
+No mounts, directory or file reads, journal access, replay or SSD writes
+are permitted. Retire the controller before logging to USB.
+
+Linux sets needs_recovery and orphan_present while running. Validate the
+live CRC32C before excluding these two bits from the reference. Require
+both clear in SrvrOS, a clean state, no orphan chain, valid CRC32C and
+matching feature masks, geometry and SHA-256 of UUID plus checksum seed.
+Do not compare mutable counters or the whole superblock across shutdown.
+A refusal is evidence to investigate, never permission to replay or repair.
+Acceptance also requires the six earlier hashes, exactly one superblock
+command, safe AHCI retirement and Ubuntu return.
+
+### 2026-12-17 — physical ext4 superblock trial passed
+
+Release `b377e4b03b2d1408` from `88c65db35` read the Ubuntu superblock
+in one two-sector DMA command at LBA 618498. The driver accepted its
+CRC32C and geometry. The identity and all feature masks matched the
+Ubuntu reference. Both runtime flags cleared on shutdown and the last
+orphan field was zero. All six raw and EFI sample hashes matched.
+SrvrOS reported no mounts, journal replay or ATA writes. AHCI retired
+with no active commands or SATA errors.
+
+Ubuntu returned with the one-shot cleared. The Ubuntu EFI files and both
+installed SrvrOS releases matched their archives. The archived receipt
+passed verification again. No offline USB filesystem check was performed
+after return. Acceptance covers the superblock only. Group descriptors,
+inodes, directory contents and file reads remain untested on this SSD.
+
+### Ubuntu ext4 directory trial
+
+2026-12-17. Continue on the SSD unit branch from `5eaa8d3be`, main
+`63604478e`, unchanged companion pins. The v5 standalone trial uses
+the v4 superblock checks, then the ext4 driver's group, inode, extent
+and directory validators. Desktop startup and ordinary mount policy
+remain unchanged.
+
+The read-only `ext4_inspect_path` API claims the partition for one
+absolute directory path. It validates the groups and allocation bitmaps
+once, then reads only the requested directory inodes and their extent
+and directory blocks. It checks dot entries, allocated child inode
+numbers, duplicate names and directory checksums. Each visitor receives
+one byte-sorted listing. No sibling inode is needed for enumeration.
+This diagnostic accepts checksummed volumes and limits each walk to
+16 directories including the root and 1,024 entries per directory.
+It rejects symlink traversal, regular file targets and dot components.
+It releases the claim without publishing VFS nodes or opening the journal.
+
+For this unit the controller permits the primary descriptor sectors,
+bitmap blocks for 902 groups in 57 flex groups, four inode sectors
+and the four directory blocks for `/`, `/usr`, `/usr/local` and
+`/usr/local/bin`. The 3,000-command metadata ceiling and existing
+five-second deadline apply. Compare the physical layout with
+`dumpe2fs -g` and `filefrag -v` before launch. If placement changes,
+stop and review the new inventory. Never expand the read ranges from
+unverified disk pointers.
+
+Rehearse the clean staged release through both GRUB paths. Capture the
+reference after installation and require an identical one at launch.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read --air62-ssd-ext4-super --air62-ssd-ext4-walk
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition --ext4 --walk > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-walk.log RELEASE 554b27a0 --partition --ext4 --walk
+```
+
+Require all prior sample and superblock checks, descriptor validation,
+and four matching inode numbers, modes, link counts, sizes, block
+locations, entry counts and SHA-256 digests. Hash each listing in raw
+name order using the little-endian 32-bit inode, one-byte ext4 type,
+one-byte name length and name bytes. Exclude dot entries. Require claim
+release, no mounts, no replay, zero ATA writes, safe AHCI retirement and
+Ubuntu return.
+
+### 2026-12-17 — physical ext4 directory trial passed
+
+Release `c8e95f67223a862f` from `e2b696ab5` validated all 902 groups
+and traversed `/usr/local/bin` on demand. Root inode 2 was a 4 KiB
+directory with 19 links. The listings for `/`, `/usr`, `/usr/local`
+and `/usr/local/bin` contained 22, 10, 10 and 0 entries respectively.
+All four digests and inode attributes matched Ubuntu before launch and
+after return. All six earlier sample hashes and the superblock proof passed.
+
+The ext4 phase used one superblock command and 603 metadata commands.
+SrvrOS released the claim with no mount, journal replay or ATA writes.
+Both AHCI engines stopped without active commands or SATA errors.
+Ubuntu returned with the one-shot cleared. Ubuntu EFI and both SrvrOS
+payloads matched their archives. The archived receipt passed replay.
+No offline USB filesystem check was performed after return. Regular file
+contents and a full ext4 mount remain untested on this SSD.
+
+### Ubuntu ext4 regular file trial
+
+The 2026-12-17 v6 trial builds on the directory result at `c62362683`
+with main at `63604478e`. The retry passed on this machine. This profile
+checks the clean Ubuntu filesystem without mounting it, publishing VFS
+nodes, replaying its journal or permitting ATA writes.
+
+The inspector holds one read-only claim while walking from inode 2 to
+`/usr/share/common-licenses`. It matches exact basenames, checks both
+directory record type and inode mode, and resolves the extent tree using
+the ext4 driver. A caller must approve the block map before data reads.
+The original v6 inspector buffered one file at a time up to 64 MiB.
+The current inspector streams data in 64 KiB chunks, reads holes and
+unwritten ranges as zeroes, and refuses symlinks. An error invalidates
+the batch. The physical profile accepts only the captured contiguous
+maps for BSD (1,499 bytes), Apache-2.0 (11,358) and GPL-3 (35,149).
+AHCI independently bounds and orders the 95 file sectors, with a combined
+limit of 3,000 metadata and file commands after the superblock. SHA-256
+covers exactly 48,006 bytes across the three independent digests.
+
+Stage with `tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0
+--air62-ssd-partition-read --air62-ssd-ext4-super --air62-ssd-ext4-walk
+--air62-ssd-ext4-files`. Use `--partition --ext4 --walk --files` with
+both `tools/air62_ssd_probe.py reference` and `check`. Confirm group
+placement, filefrag mappings and Ubuntu hashes before installing and
+recapture after installation and immediately before launch. Stop if
+any reference changes. Keep the recovery payload and Ubuntu default.
+
+Require the fresh USB receipt named in the launch record, matching the launch
+reference, all earlier GPT and superblock proofs, 902 groups, four
+directory hashes, three matching file identities and digests, completed
+I/O counts, claim release, clean port retirement and zero writes.
+The USB stores the receipt without file contents. Both VM rehearsals
+must refuse the foreign board before AHCI access. Only the physical
+return can establish native acceptance.
+
+### 2026-12-17 — first physical ext4 regular file trial failed
+
+Release `5fbe68d1836bc484` from `708db95f7` booted and saved a fresh
+failure receipt. All six GPT and partition samples, the ext4 identity,
+902 group descriptors and the listings of `/` and `/usr` matched the
+launch reference. The first missing listing was the indexed directory
+`/usr/share`. The probe reported one superblock read, 601 metadata
+commands and zero regular file commands. No file digest was produced.
+The receipt does not distinguish an inode, index, directory entry or
+read refusal. Check this path before retrying. Keep v6 unaccepted.
+
+The probe reported no mount, replay or ATA writes. Both port engines
+stopped with no outstanding commands or SATA errors. Ubuntu returned
+with the one-shot cleared. Ubuntu EFI, the installed and recovery
+payloads, the four Ubuntu directory listings and the three Ubuntu file
+hashes still matched. The archived receipt reproduced the failure.
+No offline USB filesystem check was performed after return.
+
+### 2026-12-17 — indexed directory checksum retry
+
+The captured 4 KiB HTree root of inode 3932170 has two leaf pointers.
+Its index tail starts with `0xde00000c`, the marker used by an ext4
+directory leaf. The old reader rejected that word and assumed zero
+when computing the checksum. Zeroing both words gives `0xaff2a5d8`.
+Hashing the first word as stored and zeroing only the checksum gives
+`0x4f059737`, matching the disk and Ubuntu's debugfs.
+
+The shared ext4 reader now includes those four bytes in CRC32C. The
+writer still initializes new tails to zero. The captured block failed
+the old reader and passed the corrected reader. A disposable two-leaf
+fixture also passes e2fsck and regular file lookup, while changes to the
+index, marker or checksum without a matching CRC fail validation.
+
+Repeat the v6 file trial with the original SSD sector restrictions and
+the same three Ubuntu files. The retry writes a fresh USB receipt named
+`srvros-work/air62-ssd-files-<release>.log` using the 16 hex digits from
+the validated boot profile. Preserve the original failure log. Use the
+launch record's receipt path for collection. All four directory listings,
+three file digests and clean retirement remain required for acceptance.
+
+### 2026-12-17 — physical ext4 regular file retry passed
+
+Release `0588759caac29eed` from `4cfe7168b` validated all 902 groups
+and all four directory listings, including 251 entries in the indexed
+`/usr/share` directory and 17 in `common-licenses`. The three regular
+files BSD, Apache-2.0 and GPL-3 totalled 48,006 bytes. Their inode numbers,
+sizes, contiguous extents and SHA-256 digests matched Ubuntu before launch
+and after return. The ext4 phase used one superblock command, 608 metadata
+commands and 16 file commands. The probe released its claim without a
+mount, journal replay or ATA writes. Both AHCI engines stopped with no
+pending commands or SATA errors.
+
+Ubuntu booted with the one-shot cleared. Ubuntu EFI and both SrvrOS
+payloads matched the archives. The original failure log remained intact
+and the new receipt passed archived replay. No offline USB filesystem
+check was performed after return. Physical acceptance covers these bounded
+reads. Sparse and fragmented file reads remain host-tested only.
+
+### Ubuntu ext4 large and sparse file trial
+
+The 2026-12-17 v7 profile extends the v6 probe from `357f9bc91`.
+The integration baseline inspected was `5e6c62d06`. The companion pins
+are unchanged. The physical trial passed on this unit.
+
+Ubuntu created three dedicated read-only files under the private directory
+`/var/tmp/srvros-air62-ranges` on this unit. Keep these files in place
+through return collection. A copy can have a different inode, map or hole
+layout even when its hash matches. Stop and recapture if the layout changes.
+
+| File | Logical bytes | Mapped 4 KiB blocks | Physical runs | Hole blocks |
+| --- | ---: | ---: | ---: | ---: |
+| large.bin | 4,194,427 | 1,025 | 2 | 0 |
+| fragmented.bin | 917,577 | 225 | 2 | 0 |
+| sparse.bin | 8,388,695 | 7 | 3 | 2,042 |
+
+The fragmented file crosses a 32-block physical gap at logical block 64.
+The sparse file has leading, interior and trailing holes. The inspector
+validates the entire map before reading each file, then streams at most
+64 KiB at a time into SHA-256. The block map still scales with the file's
+logical length and existing map and stream limits apply. Zero ranges
+contribute to the digest without issuing I/O. AHCI independently permits
+only the next sectors of each captured run, rounded to the final sector
+at EOF. The five-second deadline and combined 3,000-command limit after
+the superblock still apply. No SSD mount, replay, flush or write is allowed.
+
+Stage with the v6 arguments followed by `--air62-ssd-ext4-ranges`. Append
+`--ranges` to the v6 reference and check commands. Require the four
+directory identities and exact lookup of the fixture directory. Compare
+full listings for `/`, `/var` and the fixture directory. For `/var/tmp`,
+compare inode, mode, size and block only because systemd changes unrelated
+entries across boots. Require a fresh release-specific receipt, the three
+map summaries and all 13,500,699 logical bytes verified against Ubuntu.
+Check claim release, zero ATA writes, clean retirement and Ubuntu recovery.
+
+### 2026-12-17 — physical ext4 large, fragmented and sparse reads passed
+
+Release `de880582ea91965b` from `e28c839a4` validated all 902 groups,
+the three stable directory listings and the identity of `/var/tmp`.
+All three files matched their pre-launch and post-return Ubuntu inode
+numbers, lengths, extent maps and SHA-256 digests. The reader verified
+13,500,699 logical bytes across seven physical runs. It issued 1,257
+file commands for 1,257 mapped blocks and skipped all 2,042 holes.
+The ext4 phase also used one superblock command and 605 metadata commands.
+
+SrvrOS released the claim without mounting the SSD, replaying the journal
+or issuing ATA writes. Both AHCI engines stopped with no active commands
+or SATA errors. Ubuntu returned with the one-shot cleared. Ubuntu EFI and
+both SrvrOS payloads matched their archives. The new USB receipt passed
+archived replay. No offline USB filesystem check was performed after
+return. Physical acceptance is limited to the pinned read-only probe.
+
+### Ubuntu ext4 console and desktop trial
+
+Selected reads verified. Shutdown classification still needs confirmation.
+Build the compact desktop with
+`make build/air62-ssd-image/initramfs.tar`. Text opens the SSD checklist
+when entering the desktop. Stage the attended v9 profile with
+`python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-browse`.
+Use `--partition --ext4 --browse` with the Air6,2 reference and check
+commands. Preserve earlier receipts. Verify both sets of captured paths,
+their placement and the six content hashes before launch.
+
+The system runs from RAM. The regular ext4 driver publishes a selected
+read-only tree at `/ssd` after checking the clean Ubuntu filesystem,
+group metadata, indexed directories, file identities and extent maps.
+Only the three public licenses from v6, the three fixtures from v7 and
+their ancestor directories are visible. Other paths and symlinks are
+excluded. No journal replay, SSD writes or SSD flushes are permitted.
+Once mounted, the controller admits only data reads within those six
+maps. Each live request has a fresh five-second deadline. The kernel reads
+and hashes all six through the VFS before opening the console.
+
+Keep AC and the test USB attached. The monitor shows the checklist and
+`ssd` repeats it.
+
+1. Run `df /ssd` and confirm ext4 in read-only mode.
+2. Run `ls /ssd/usr/share/common-licenses` and
+   `cat /ssd/usr/share/common-licenses/BSD`. Confirm readable text.
+3. Run `ssd desktop`. In Files choose System root, then browse through
+   `ssd`, `usr`, `share` and `common-licenses`. Open `BSD` in Text.
+4. Browse `/ssd/var/tmp/srvros-air62-ranges` and check the sizes of
+   `large.bin`, `fragmented.bin` and `sparse.bin`. Avoid printing the binaries.
+5. Return via the top menu's Console action. Confirm both read counts are
+   positive. Type `reboot` to release the mount, retire AHCI, write
+   `srvros-work/air62-ssd-browse-<release>.log` and unmount the USB.
+   Photograph any refusal or error.
+
+The receipt covers startup verification and shutdown, excluding the
+interactive transcript. Require all six Ubuntu hashes, console and desktop
+reads, a normal desktop return, stopped engines and no outstanding commands.
+Confirm visible listings and displayed text separately with the operator.
+
+### 2026-12-18 — SSD console and desktop trial refused before AHCI
+
+Release `4d9104e0639a8b6c` from `a2bacf668` reached the monitor startup
+sequence. The photographed console shows the SanDisk mounted at `/work`
+with 13 files. Workspace marker validation succeeded, write admission
+failed and SrvrOS unmounted the volume. The SSD trial stopped before
+the AHCI probe. There is no session receipt. The launcher verified USB
+allocation, write eligibility and headroom before boot. After return,
+the USB file tree matched the archive, the boot ID changed, the one-shot
+cleared and the Ubuntu EFI files, test and recovery payloads matched.
+No offline USB check was run on return. Preserve the photograph and launch
+record in the release's `browse-return` archive.
+
+The v8 writable RAM copy used the ordinary inode allocator for `/fat`.
+The USB sidecar assigns inode 2 to `/work`, also the first ordinary inode
+after the VFS root. A conflict during metadata restore blocks writes.
+The original console message combined filesystem and USB enable failures,
+so the photograph alone cannot distinguish them.
+
+The v9 retry uses the read-only embedded desktop image with reserved boot
+inodes and skips disk fallback. The workspace keeps its original metadata
+and all write admission checks. USB enable and filesystem refusals now have
+separate messages. Physical acceptance of both interfaces remains pending.
+
+The disposable exFAT regression reproduced the blocked workspace alongside
+a clean writable RAM mount. With `FS_BOOT_IMAGE` the same workspace
+restored its saved identities and passed the writable check without
+changing the USB fixture. The collision guard still rejects an attempted
+restore over a live boot inode.
+
+### 2026-12-18 — SSD workspace recovered, metadata walk stopped
+
+Release `9e18cf2301a0fbf4` from `bf02e3c85` saved the matching failure
+receipt. The screen confirmed USB unmount and write revocation. Both GPT
+views were read-only, all six disk and partition sample hashes matched,
+and the Ubuntu superblock passed its compatibility and checksum checks.
+The controller recorded one superblock and 627 metadata commands, zero
+file commands and zero ATA writes. Both engines retired with clear CI,
+SACT and SERR. Neither interactive interface was reached. Ubuntu returned
+with the one-shot cleared and the installed payloads and EFI files intact.
+The receipt and workspace metadata were the only USB file changes.
+No offline USB check was run after return. See the release archive's
+`browse-return` directory for the photograph, failed receipt and trace.
+
+The receipt does not record the rejected LBA. Replaying the captured path
+order with the production 32-sector cache and the earlier license trial's
+metadata baseline reproduced refusal after command 627. Revisiting the
+root directory requested the first three sectors of block 9264 because
+the remaining five were cached. The filter required all eight sectors.
+The revised v9 browse filter accepts a missing run wholly inside one
+approved metadata block. The exact single-sector inode and descriptor
+rules, terminal probes, data-only live phase and write refusal remain.
+Host replay completed at 684 metadata commands. This count depends on
+cache state and filesystem allocation. Physical file verification and
+console and desktop acceptance remain pending.
+
+### 2026-12-18 — SSD console and desktop reads observed, reboot incomplete
+
+Release `a731ddf68d7ef09a` from `083ca255c` reached the interactive
+checklist after the six VFS content checks. The operator confirmed console
+and desktop reads, including opening BSD in Text. The photograph shows
+`reboot` reached the controller trace after releasing `/ssd`. The last
+port snapshot shows stopped engines, no active commands, SSTS `0x630`
+and SERR `0x50000`. The stop routine rejected any nonzero SERR and
+returned before writing the receipt. No saved byte counts or final USB
+unmount proof are available. The trial remains incomplete.
+
+The launch reference and boot ID transition were verified, the USB tree
+matched its preboot copy, the one-shot cleared, and Ubuntu EFI and both
+SrvrOS releases matched their archives. No offline USB check ran on
+return. See the release's `browse-return` archive for the photograph
+and operator report.
+
+The retry checks for an idle port both before and after stopping it.
+Only the captured Slumber state with the PHY ready change and COMWAKE
+bits, ATA signature, ready task file and zero interrupt status qualifies
+for the nonzero SERR exception. This applies only at final retirement.
+The trace retains the original diagnostics. A stopped port with a fault
+produces a failed session report. An unproved stop still blocks shutdown.
+Repeat the same checklist and leave the desktop idle for about a minute
+after opening BSD before returning to Console and issuing `reboot`.
+Verify the matching receipt and Ubuntu return before accepting shutdown.
+
+### 2026-12-18 — selected SSD reads verified, idle interrupt reported as failure
+
+Release `9df5d8646a0246e1` from `44a5913ca` recorded 1,499 bytes read
+by the console and 1,499 by the desktop, a normal desktop exit and zero
+ATA writes. The operator reported success. The six VFS SHA-256 hashes
+matched the launch and post-return Ubuntu files, covering 13,548,705
+logical bytes. The session used 686 metadata and 1,277 file commands.
+The internal filesystem was unmounted, both engines stopped, CI and SACT
+were clear, and the USB received the complete report. Ubuntu returned with
+the one-shot cleared. Ubuntu EFI and both SrvrOS payloads matched their
+archives. Only the receipt and USB metadata changed. No offline USB check
+was performed on return.
+
+The recorded result remains `FAIL`. The stopped SATA link showed SSTS
+`0x630`, SERR `0x50000`, TFD `0x50`, signature `0x101` and PxIS
+`0x00400000`. The previous check required PxIS zero. Bit 22 reports
+[PHY ready change](https://github.com/torvalds/linux/blob/master/drivers/ata/ahci.h),
+consistent with the link event already present in SERR. The revised
+terminal check allows only this bit or zero for that exact idle case.
+The collector still rejects a failed receipt. See the release's
+`browse-return` archive for the original report and independent checks.
+Repeat the idle checklist to confirm the corrected shutdown result.
+
+### Automatic SSD console and desktop confirmation
+
+Stage with `tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-auto`
+after building the same kernel and RAM desktop as the attended trial.
+Version 10 selects `srvros.ssd-browse=auto`. The manual version 9 option
+`--air62-ssd-browse` remains available for testing navigation by hand.
+
+Use the usual Ubuntu reference and receipt checks with
+`--partition --ext4 --browse --auto`. Keep AC and the designated workspace
+connected. After the six read-only hash checks, the console lists three
+files per directory and reads BSD. The desktop opens the license and range
+directories in Files in succession and loads BSD directly in Text. Leave
+the keyboard and trackpad alone. Text stays open for a minute before the
+desktop requests its normal exit. The trial checks window readiness,
+client exits, elapsed time and file byte counts. It does not inspect
+rendered pixels or test double-click dispatch.
+
+The normal restart checks retire the SSD, save the release-specific USB
+report and unmount the workspace before automatic reboot. Photograph any
+refusal. A return to Ubuntu alone does not establish success. Check the
+report for the automatic session, controller state and final PASS.
+
+On December 18, a disposable KVM guest with copies of the six Ubuntu
+files in its RAM image ran `run /fat/bin/deskd --ssd-auto`. Both Files
+listings returned status zero, Text read 1,499 bytes and all three clients
+exited without errors. The desktop returned status zero. This exercised
+the desktop sequence independently of the physical AHCI and USB paths.
+The matched pins were SrvrApps `9515e4cd`, SrvrUI `4c05fc09` and
+SrvrPorts `a38f4d52`.
+
+### 2026-12-18 — Automatic SSD confirmation passed on Air6,2
+
+Release `25fc2a3035acc3d5` from `874feb081` passed the physical v10
+trial and Ubuntu receipt verification. The console listed six files.
+All six SHA-256 hashes matched across 13,548,705 bytes. The console and
+desktop each read 1,499 bytes of BSD. The desktop exited normally after
+66.018 seconds including the idle interval.
+
+The same PHY ready change occurred at retirement (PxIS `0x00400000`,
+SSTS `0x630`, SERR `0x50000`). Both engines stopped with CI and SACT
+zero. The internal mount was released with no ATA writes or journal
+replay. This confirms the idle handling for this drive and the six
+selected files. Broader Ubuntu filesystem access remains untested.
+
+Ubuntu resumed with the GRUB one-shot cleared. The installed release,
+recovery and Ubuntu EFI files matched their archives. Only the receipt
+and workspace metadata changed on SanDisk `554B-27A0`. No offline USB
+filesystem check was run on return. The release's local `browse-return`
+archive holds the launcher, references, report and verification results.
+
+### On-demand read-only Ubuntu browsing
+
+The opt-in general trial extends the selected-file mount after the existing
+GPT, filesystem identity, extent and six content checks. It permits reads
+inside the captured Ubuntu ext4 block range, one filesystem block per DMA
+at most. The SSD and both GPT views have no write or flush callback.
+The controller rejects writes, flushes and reads outside that range in
+the expanded session. Dirty filesystems and journal replay remain excluded.
+
+A VFS lookup discovers the requested path. Opening a directory or running
+`ls` adds its immediate public children. New directories require read and
+search permission for others. New regular files require read permission
+for others. The original six explicitly selected files remain available.
+Symlinks, special files, unsupported inode formats and external attribute
+blocks are excluded. This view does not implement Linux user identities
+or ACL evaluation. It is intended for the owner of this test laptop.
+
+The driver checks inode checksums before publishing names and checks
+extent ownership when first using a map. Hard links share the map. Names
+and validated maps stay resident until unmount. The current limits include
+4,096 retained nodes per mount, 4,096 entries per directory scan, 16 MiB
+of directory data, 512 MiB per streamed file and 64 MiB per whole-file
+read. Exceeding limits can prevent further discovery until unmount.
+No recursive scan runs at boot.
+
+Build the same kernel and RAM desktop as the selected-file trial. Stage
+the automated v12 profile with the following command.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-general --air62-ssd-auto
+```
+
+Add `--partition --ext4 --browse --general --auto` to the Ubuntu reference
+and receipt commands. For an interactive v11 trial substitute
+`--air62-ssd-browse` for `--air62-ssd-auto` and omit `--auto` from both
+collector commands. The original v9 and v10 trials keep the tighter
+selected-file controller limits.
+
+The general trial hashes `/etc/debian_version`,
+`/usr/share/distro-info/devuan.csv` and `/usr/share/common-licenses/Artistic`
+through the mounted VFS. Compare all nine hashes with Ubuntu after return.
+The automated trial lists 14 licenses and four distribution files, prints
+the 468-byte CSV in the console, opens both folders in Files and reads the
+6,111-byte license in Text. Leave AC and the workspace connected through
+the one-minute idle interval and automatic restart. Photograph any refusal.
+A normal return requires a matching report, desktop exit, stopped port,
+released internal mount and zero ATA writes.
+
+A disposable KVM RAM desktop with the 18 public files showed both listings
+and the full Text read, then exited with three clients reaped and no
+errors. Host ext4 fixtures separately exercise discovery, hard links,
+access filtering and read failures. Pins match the v10 confirmation.
+
+### 2026-12-18 — On-demand Ubuntu ext4 browsing passed on Air6,2
+
+The automated v12 trial on release `48fd0f724daaac87` from `ec6c2c122`
+passed physical and Ubuntu receipt checks. All nine SHA-256 hashes matched
+across 13,555,294 bytes, including the three on-demand paths above. The
+console listed 18 files and read all 468 bytes of `devuan.csv`. The desktop
+read all 6,111 bytes of `Artistic` and exited normally after 66.11 seconds,
+including the idle interval. The trial covered these paths and automatic
+app launches. Manual navigation and other directories remain unverified.
+
+The SSD reported the previously confirmed idle notification. Both engines
+stopped with CI and SACT zero. SrvrOS released the mount with no journal
+replay or ATA writes. Ubuntu resumed with the GRUB one-shot cleared.
+Ubuntu EFI, the installed release and recovery matched the archives.
+Only the new report and workspace metadata changed on SanDisk
+`554B-27A0`. No offline USB filesystem check ran on return. The local
+release archive contains the verified evidence under `browse-return`.
+
+### 2026-12-18 — Regular desktop SSD integration scope
+
+Starting at `bdf7ec391` with integration baseline `448791bf4` and the
+existing matched pins. The next opt-in Air6,2 profiles will exercise the
+regular desktop, public ext4 symlinks confined to the mount, larger
+listings and Files document activation. Changes span the ext4 reader,
+desktop file service, deskd, SrvrApps Files and the Air6,2 trial tools.
+Keep the existing SSD partition and command bounds and the v12 recovery
+evidence. Check the combined guest before staging physical media.
+
+### Regular desktop SSD trial
+
+The two opt-in profiles use the regular desktop supervisor with SrvrApps
+`ff35230f4f63a6664e3bac7b23e6d38190c45d3b`. The existing Air6,2 hardware,
+clean ext4, partition and read-only command checks still apply. There is no
+journal replay, SSD write or automatic mount on an ordinary Ubuntu boot.
+
+For attended use, stage with `--air62-ssd-probe-volume YOUR_USB_UUID
+--air62-ssd-general --air62-ssd-desktop --air62-ssd-browse` (v13).
+Files opens at `/ssd`. Use Internal SSD in the wide sidebar or navigate
+from System root. Open a document in Files, return to Console from the
+top menu, read `cat /ssd/etc/os-release` and type `reboot` to save the
+report. Use `ssd desktop` to reenter the desktop.
+
+The reader retains up to 8,192 nodes per desktop mount and scans up to
+8,192 entries per directory. Previously visited folders share that node
+budget. Files pages through eligible names in groups of 256, sorts each
+page separately and remembers the page in navigation history. Existing
+path, name and application limits still apply, including the 64 KiB
+desktop document read limit. Absolute symlinks start at the Ubuntu
+partition root. Relative links start at their containing directory.
+Resolution stops at 40 links and refuses traversal above the mount.
+Files omits inaccessible targets. Console listings mark links with `@`.
+
+For the automated trial (v14), replace `--air62-ssd-browse` with
+`--air62-ssd-auto`. Use `--partition --ext4 --browse --auto --general
+--desktop` for both Ubuntu reference and report checks. Retain the nine
+existing file comparisons and compare the two linked documents against
+Ubuntu SHA-256 values. The console counts 14 regular licenses and four
+distro files and reads 410 bytes through `/etc/os-release`. Files must
+reach page two of `/usr/share/doc`, go up to `/usr/share`, enter
+`common-licenses` and activate `LGPL`. Text must read 7,652 bytes.
+The return check compares the discovered doc entry count with Ubuntu.
+Leave AC and the report USB connected. Allow a minute of idle time
+after Text appears, followed by desktop exit, SSD retirement, USB
+report and unmount, then automatic restart. Photograph any refusal.
+
+Host coverage includes a 4,200-file indexed directory, short and
+block-backed links, cycles, confinement, page changes and worker errors.
+The disposable ext4 VM exercises the regular supervised session and
+Files-to-Text dispatch. Physical validation of this profile is pending.
+
+### Regular desktop shutdown timing investigation
+
+On release `aecbbcc77be477ec` (SrvrOS `1ec5808b7`), the automated
+physical desktop trial discovered 1,761 doc entries. Files and Text
+exited after 61.53 seconds. Console and desktop reads were 410 and
+7,652 bytes. All eleven hashes matched Ubuntu across 13,563,356 bytes.
+The report is **FAIL**. At retirement the engines were stopped and
+CI and SACT were zero, but TFD was 0x80 and SSTS was 0x133.
+SERR 0x50000 and IS 0x400000 also appeared in the earlier successful
+idle run with TFD 0x50 and SSTS 0x630. A single final sample cannot
+distinguish a transition from a persistent fault. No replay or ATA
+writes were reported. Ubuntu and recovery verified on return. The
+failure evidence is archived under the release's `browse-return`.
+
+Scope from this checkpoint against integration baseline `6c8d5ff62`
+is Air6,2 read-only AHCI shutdown timing, receipt checks and tests.
+Keep the desktop pins, command restrictions and stopped-state gate.
+
+### Bounded SSD readiness retry
+
+Repeat the regular desktop v14 trial with the same file and timing
+checks. After unmount, the Air6,2 reader samples readiness before
+clearing ST and again after CR clears, while FIS reception is still
+enabled. Both phases share 500,000 microseconds and 250,000 samples.
+These are conservative trial limits. The single failed sample does
+not establish the SSD's actual transition latency.
+
+The reader only polls registers. It issues no wake command, reset,
+retry or diagnostic clear. An active link with the sticky wake
+diagnostics cannot pass as idle. Expiry stays a failure even if the
+last stopped-port snapshot looks healthy. A safely stopped failure
+can be reported to USB. Uncertain DMA ownership prevents normal exit.
+
+Use the same reference command and add `--require-readiness` to the
+return check. The `air62-ssd-ready` row records elapsed microseconds,
+total polls and the first TFD and SSTS samples on each side of command
+engine stop in decimal. The separate final `retire-return` snapshot
+must still pass the original checks after FIS shutdown. Older reports
+remain readable without the new option.
+
+Host tests exercised transitions on either side of ST, the shared
+deadline, a frozen or regressing clock, task-file errors, new DMA
+activity and a late busy status. Files, ext4 and boot-tool regressions
+passed with unchanged pins (SrvrApps ff35230f4, SrvrUI 4c05fc09c,
+SrvrPorts a38f4d527). Physical acceptance is pending.
+
+### Bounded SSD readiness return
+
+Physical release `c7df2f0d3659d733` at `c0bcf8c30` failed shutdown.
+The first pre-stop sample already showed TFD 0x80 and SSTS 0x133.
+The readiness gate rejected that sample after 5 microseconds and one
+poll. The 500 ms deadline was never reached. The zero fields for the
+second readiness phase mean it was skipped. The separate retirement
+snapshot showed both engines stopped, CI and SACT zero, TFD 0x80,
+SSTS 0x133, SERR 0x50000 and IS 0x400000. The first sample lacks
+CMD, SIG, IS and SERR. Capture those and the rejecting condition
+before changing any acceptance criteria.
+
+The console read 410 bytes and the desktop read 7,652 bytes, discovered
+1,761 doc entries and exited after 61.53 seconds. All eleven hashes
+matched 13,563,356 bytes of Ubuntu references. No replay or ATA writes
+were reported. Ubuntu EFI, the installed payload and recovery verified.
+GRUB's one-shot selection cleared. Only the report and workspace metadata
+changed on the USB. No offline USB filesystem check ran on return.
+The release archive retains the failure under `browse-return`.
+
+### First readiness sample investigation
+
+From `5de5f7853` against main `6c8d5ff62`, instrument the Air6,2
+read-only AHCI readiness gate and its report collector. Capture the
+values actually tested, the failing condition and the independent
+retired-port state. Keep the existing desktop pins, sample and time
+limits, readiness criteria and DMA ownership checks.
+
+### Shutdown register capture retry
+
+Repeat the v14 automated desktop trial without changing the controller
+policy or desktop pins. The new kernel retains the first poll before ST
+clears and the first poll after CR clears if reached. If a later poll
+rejects the device, the report also retains that poll. The decision
+uses the recorded TFD, SSTS, SIG, SERR, IS, CMD, CI and SACT values.
+The remaining standard controller and selected port registers are
+read consecutively for context. This is not an atomic hardware snapshot.
+Reserved and vendor fields are excluded. Only the driver's own FIS
+page may supply the three status words.
+
+Each `air62-ssd-snapshot` includes the phase, cumulative poll number,
+timestamp and decision. `air62-ssd-gate` identifies the first rejecting
+condition in evaluation order or readiness. A ready gate alone does
+not establish successful retirement. Keep the final stopped-port and
+receipt checks. Unproven DMA shutdown still requires a photograph
+and manual restart, with no USB report attempted.
+
+Use `--require-readiness --require-snapshot` on the return check.
+The local collector saves diagnostic rows separately even on rejection.
+The driver tests covered each register rejection, deadline, poll
+exhaustion, changed registers and foreign FIS refusal. The host
+collector decoded 20 simulated shutdown cases. Storage, ext4, Files
+and boot tool tests passed. Physical register capture is pending.
+
+### First readiness sample return
+
+Release `85de79fed54f4a3f` at `6af3473e1` recorded **FAIL**.
+Before clearing ST, poll 1 rejected `interrupt-status` after 5 µs.
+TFD was 0x50, SSTS 0x630, SIG 0x101, SERR 0x50000, CMD 0x11c017
+and PxIS 0x400021. CI and SACT were zero. The final sample 32 µs
+later showed both engines stopped and PxIS 0x400000. TFD, SSTS,
+SERR, CI and SACT were unchanged. This run isolated extra PxIS bits
+0 and 5 (D2H register FIS and descriptor processed). The snapshots
+do not establish their origin or explain the earlier busy samples.
+Compare a verified final read completion with the first shutdown
+sample before changing policy. Retain the final stopped-port checks.
+
+Console and desktop read 410 and 7,652 bytes. The desktop exited
+after 61.54 seconds with 1,761 doc entries. All eleven SHA-256
+values matched Ubuntu over 13,563,356 bytes. No ATA writes or replay
+were reported. Ubuntu EFI, the installed payload and recovery verified,
+and the GRUB one-shot cleared. Only the receipt and workspace metadata
+changed on USB. No offline USB filesystem check ran on return.
+The archived `browse-return/shutdown.json` preserves the first sample.
+
+### Final read correlation scope
+
+From `d54c9d1d1` against integration baseline `6c8d5ff62`, correlate
+the last Air6,2 live Ubuntu partition read with the raw shutdown samples.
+Limit completion handling to proven notifications while the controller
+still receives FISes. Preserve the independent stopped-port checks,
+command limits, DMA ownership rules and matched desktop pins.
+Work covers the AHCI reader, return verifier and host tests.
+
+### Last DMA read and shutdown correlation trial
+
+Repeat the automated v14 desktop profile. The previous run did not
+capture the last read, so it cannot establish where the two flags came
+from. The new `air62-ssd-read` row records the final live Ubuntu read's
+sequence, global command count, timestamp, sector range, transfer count,
+pre-issue interrupt status, completion registers, owned DMA addresses
+and device-to-host status. Only a fully copied, in-bounds READ DMA EXT
+can qualify. A subsequent command invalidates the previous evidence.
+
+Before FIS shutdown, the readiness check can classify bits 0 and 5
+together as completion notifications only when they were absent before
+issue, appeared as exactly 0x21 at successful completion and remained
+present in consecutive readiness samples. It checks the latest command,
+full byte count, status, idle queues, DMA ownership and unchanged status
+FIS. No new interrupt acknowledgement, device command or SSD write is
+issued. The raw samples retain both bits. A `read-wait` decision must
+still reach readiness within the original deadline and poll budget.
+A `read-ready` decision only passes that phase. Neither permits completion
+bits to remain in the raw retired-port sample.
+
+Keep the existing v14 reference and add `--require-completion` alongside
+`--require-readiness --require-snapshot` on return. The collector compares
+the final read with the session command count, both readiness samples
+and the separate retirement snapshot. A clean run without the pair
+during shutdown does not exercise the notification classification.
+Preserve failed receipts and their decoded `shutdown.json` separately.
+
+The host model exercised consecutive reads, short transfers, stale
+evidence, changed DMA buffers, late interrupts, busy status and faults.
+The Ubuntu verifier decoded driver output from simulated disappearance
+and persistence of the pair at retirement and rejected persistence.
+Storage, Files, ext4, boot tooling and receipt regressions passed with
+unchanged pins. Physical correlation is pending.
+
+### Last read correlation return
+
+Physical release `d283985a83bc0c52` at `e542eeb7f` recorded **FAIL**.
+The final read (sequence 2467, command 3227, LBA 135355518) transferred
+512 of 512 bytes. PxIS changed from 0x400000 to 0x400021, adding
+exactly 0x21. TFD was 0x50, D2H was 0x00504034 and SERR was 0x50000
+at completion. No pre-command SERR sample was captured. The proof
+requires zero initial PxIS, exactly 0x21 at completion and zero SERR.
+This run did not satisfy those conditions.
+
+The first shutdown poll 60.848 seconds later still had PxIS 0x400021,
+but TFD was 0x80 and SSTS 0x133. It rejected interrupt-status after
+5 microseconds. The stopped port showed PxIS 0x400000 with TFD still
+busy. Both engines stopped and CI and SACT were zero. The addresses,
+D2H word and SERR agreed across completion and both shutdown samples.
+Capture pre-command link and error state to separate existing flags
+from new faults. Preserve the independent busy and retirement checks.
+
+Desktop exit took 61.53 seconds including idle. The console and desktop
+read 410 and 7,652 bytes and the session discovered 1,761 doc entries.
+All eleven hashes matched Ubuntu across 13,563,356 bytes. No ATA writes
+or journal replay were reported. Ubuntu EFI, installed release and
+recovery verified with GRUB one-shot cleared. Only the new receipt
+and workspace metadata changed on USB. No offline USB filesystem check
+ran on return. Evidence is archived under the release's `browse-return`.
+
+### Completion baseline and busy-state scope
+
+From `1e1cc7163` against main `6c8d5ff62`, retain the link state and
+sticky diagnostics around the last Air6,2 live partition read. Compare
+the completion delta against a narrowly validated pre-command state
+and measure busy transitions during the existing shutdown wait. Scope
+is the AHCI reader, report verifier and tests. Preserve read-only
+admission, queue and DMA checks, the shared readiness bounds, the
+independent retired-port checks and the matched desktop pins.
+
+### Pre-command baseline and busy history trial
+
+Repeat the regular v14 automatic desktop run with the same desktop pins.
+Three previous automated runs retired with TFD 0x80 and SSTS 0x133.
+Another (`85de79fed54f4a3f`) saw 0x50 and 0x630 at nearly the same
+desktop duration. The last run rejected the interrupt state on its
+first poll. Those observations cannot establish how long busy lasted.
+
+The extended `air62-ssd-read` row records PxIS and SERR before the
+existing interrupt acknowledgement, then the link, signature, task
+file, engine, queues, PxIS and SERR immediately before issue. It also
+records the link and signature at completion. A read can explain
+exactly the new 0x21 pair. The pre-issue baseline must be zero or
+PxIS 0x400000 with SERR 0x50000. Prior PxIS may include the preceding
+0x21 pair. Require unchanged SERR through completion, an active link
+and the original read and DMA proof. If the PHY flags were already
+present, they must remain consistent while matching the pair. The
+driver never clears extra bits or treats busy as ready.
+
+Each sampled shutdown phase adds an `air62-ssd-busy` row. The first
+and last busy timestamps and the subsequent clearing timestamp are
+absolute monotonic microseconds. Zero indicates no observation.
+Counts describe polling samples, not the entire preceding minute.
+Transitions count changes in TFD or SSTS. A phase that never ran has
+no row. Keep the 500 ms and 250,000 poll shared limits and check
+the raw stopped port independently. No additional ATA commands,
+wake requests, resets, journal replay or writes are enabled.
+
+Keep the existing reference options. Add `--require-baseline` to the
+completion return check. The local collector saves the diagnostic
+history before testing success. Host tests and the collector agreed
+on clean and persistent PHY baselines, busy clearing during polling,
+persistent busy and residual completion interrupts at retirement.
+Storage, Files, ext4, receipt and boot-tool checks passed. Physical
+baseline validation and the cause of busy remain open.
+
+### Physical completion baseline return
+
+Release `2391479272de552b` at `1792714f8` **passed** on the Air6,2.
+The last read (sequence 2467, command 3227, LBA 135355518) transferred
+512 of 512 bytes. PxIS went from 0x400021 before acknowledgement to
+0x400000 before issue and back to 0x400021 at completion. SERR stayed
+0x50000. TFD was 0x50 and SSTS 0x133 before and after the read.
+
+After the idle period, the first shutdown poll classified the pair as
+`read-ready`. After ST cleared, PxIS was 0x400000 and the second poll
+was ready. Both samples showed TFD 0x50 and SSTS 0x630. Readiness took
+39 microseconds total. Neither poll observed busy, so recovery from a
+busy state remains unverified on hardware. The retired port had both
+engines stopped, CI and SACT zero and no residual completion bits.
+
+The desktop exited after 61.56 seconds including idle. Files discovered
+1,761 doc entries. The console read 410 bytes and Text read 7,652.
+All eleven SHA-256 values matched 13,563,356 bytes of Ubuntu references.
+The internal mount was released with no journal replay or ATA writes.
+Ubuntu EFI, installed payload and recovery verified on return with the
+GRUB one-shot cleared. Only the new report and workspace metadata
+changed on USB. No offline USB filesystem check ran on return.
+The verified records are archived under the release's `browse-return`.
+
+### Repeated SSD shutdown trial scope
+
+From `2465938b2` against main `95159fd9b`, prepare repeated Air6,2
+automated desktop trials using the same kernel, initramfs and bootloader
+as `2391479272de552b`. Scope is the release naming in hardware boot
+tooling, tests and evidence comparison. Keep each USB report and all
+previous failure records. Preserve one-shot selection and Ubuntu recovery.
+
+Count the existing pass as boot 1. For boot 2 use the following stage
+command from the same clean build. For boot 3 change the run number to
+3 only after collecting and checking boot 2.
+
+```sh
+python3 -B tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 \
+  --air62-ssd-auto --air62-ssd-general --air62-ssd-desktop --air62-ssd-run 2
+```
+
+The optional run number (2 through 99) changes the v14 configuration
+identity and thus the release-specific report path. Reusing a number
+with identical inputs reproduces the same ID. Never remove an old
+report to make room for a repeat. Compare the kernel, initramfs and
+EFI loader byte for byte with boot 1 before installing each release.
+
+Use a fresh Ubuntu one-shot launch for each boot. Verify the report
+against that launch's references with the readiness, snapshot, completion
+and baseline checks enabled. Compare the workload, first decision, busy
+counts, polls and elapsed time at shutdown. Verify retirement, zero ATA
+writes, a distinct Ubuntu return boot ID, cleared one-shot and intact
+recovery before counting a pass. Record failures and stop the series on
+any mismatch. A series with zero busy samples leaves the busy retry
+path untested on hardware.
+
+### SSD shutdown reliability, boot 2 of 3 (2026-12-19)
+
+Release `c0266be9d600edd8` from `ab0fe36aa` passed. The kernel,
+initramfs and EFI loader matched boot 1 byte for byte. All eleven
+hashes matched over 13,563,356 bytes. Files saw 1,761 doc entries,
+the console read 410 bytes and Text read 7,652 bytes.
+
+Readiness took 38 microseconds across two polls versus 39 on boot 1.
+PxIS changed from 0x400021 (`read-ready`) to 0x400000 (`ready`).
+Neither boot observed busy. Both engines stopped with CI and SACT
+clear. The internal mount was released with no replay or ATA writes.
+
+The Ubuntu boot ID changed, the one-shot cleared and Ubuntu EFI,
+the installed payload and recovery verified. Only the new report and
+workspace metadata changed on USB. No offline USB check ran on return.
+The release's archived `browse-return/series.json` compares both passes.
+Boot 3 remains pending.
+
+### SSD shutdown reliability, boot 3 of 3 (2026-12-19)
+
+Release `dbd095fdc0e9f9e8` from `b8547371b` **failed** shutdown readiness.
+The series ended with two passes and one failure. The desktop exited
+after 61.47 seconds. A separate check of the recorded paths, sizes and
+SHA-256 values against the launch reference matched all eleven files
+(13,563,356 bytes). The internal mount was released with zero ATA writes.
+
+The first poll was `read-ready` with PxIS 0x400021, TFD 0x50 and SSTS
+0x630. The first sample after clearing ST, 33 microseconds later, showed
+PxIS 0x400000, TFD 0x80 and SSTS 0x133. All 63,906 post-ST polls
+saw busy through the 500 ms deadline. The final port snapshot still
+showed busy with both engines stopped, CI and SACT zero and SERR
+unchanged at 0x50000. The trace bounds the transition to the interval
+around clearing ST. Its cause remains unresolved. Preserve the deadline
+and rejection checks while investigating the link transition.
+
+The new Ubuntu boot ID, cleared one-shot, Ubuntu EFI, installed payload
+and recovery verified. Only workspace metadata and the new report changed
+on the SanDisk. No offline USB check ran on return. The release's
+`browse-return` archive contains the failed receipt, shutdown samples,
+verifier rejection and comparison of the two prior passes.
+
+### Post-ST link recovery scope
+
+From `793514a8b`, checked against main `4eaaa7dbf`, investigate the
+Air6,2 shutdown transition in the AHCI driver and receipt decoder.
+Use a bounded terminal port reset only for the recorded busy timeout
+after a correlated read, with host fault tests and a new automated
+physical desktop release. Preserve all shutdown decisions, DMA safety
+checks and evidence. No change to the Air6,1 path or dependency pins.
+
+### Terminal link recovery trial
+
+The failed boot changed from Slumber (SSTS 0x630) to Active (0x133)
+between the two samples around clearing ST. Completion bits cleared
+and BSY appeared despite zero CI and SACT. The two passing boots stayed
+in Slumber. The trace cannot distinguish an autonomous wake from one
+triggered by stopping the engine.
+
+The automatic Files trial keeps the same idle interval and the original
+500 ms readiness deadline. After a failed deadline only, the Air6,2
+driver can attempt one port COMRESET using the sequence in
+[AHCI 1.3.1 §10.4.2](https://www.intel.la/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=106).
+Require the correlated final DMA read, matching port and FIS ownership,
+no active commands or claims, and the recorded continuously busy
+post-ST state. Quarantine the disk first. Keep ST and CR clear, retain
+FIS reception, assert DET for at least 1 ms, release and poll for up to
+500 ms or 250,000 polls. Keep raw error and interrupt bits for diagnosis.
+Never restart I/O, override BSY or issue an ATA command. Loss of reset
+control or DMA safety requires manual intervention.
+
+Inspect the archived `shutdown.json` and raw retirement trace on return.
+A new `air62-ssd-recovery` response requires the reset-specific D2H
+word, task file and active link. Even a response leaves the original
+deadline and FAIL intact. A clean pass without a timeout leaves reset
+recovery unexercised. Preserve both outcomes separately from the earlier
+three-boot series. Photograph a refusal or an unproved stop.
+
+### Terminal link recovery build, first return (2026-12-19)
+
+Release `f9cd14f2926d81b2` from `029aa7411` passed the ordinary
+shutdown path. Readiness took 40 microseconds over two polls, with
+zero busy samples. SSTS stayed at 0x630 and TFD at 0x50 while PxIS
+went from 0x400021 to 0x400000. Both engines stopped with CI and SACT
+clear. No terminal reset ran. The recovery sequence remains unverified
+on hardware and the earlier timeout remains a failure.
+
+The automated desktop exited, all eleven hashes matched over 13,563,356
+bytes, and the internal mount was released with no journal replay or
+ATA writes. Ubuntu returned with a new boot ID and the one-shot cleared.
+Ubuntu EFI, recovery and the installed release verified. Only the new
+report and workspace metadata changed on USB. No offline USB check ran
+on return. The release's archived `browse-return` includes the trace
+and a comparison with both prior successful workloads.
+
+### Terminal link recovery build, second return (2026-12-19)
+
+Release `55bee5e76d08a9ad` from `5f5478b13` passed with the same kernel,
+initramfs and EFI loader as the first recovery trial. Both boots took
+40 microseconds and two polls to reach shutdown readiness. The link
+stayed in Slumber with no busy samples. Both engines stopped with CI
+and SACT clear. Neither boot exercised the terminal reset.
+
+The desktop exited and all eleven SHA-256 values matched over 13,563,356
+bytes. The internal mount was released without journal replay or ATA
+writes. Ubuntu returned with a new boot ID, the one-shot cleared and
+EFI, recovery and the installed payload verified. Only the new receipt
+and workspace metadata changed on USB. No offline USB check ran on
+return. The archived `browse-return/series.json` compares both boots.
+
+### Terminal link recovery build, final return (2026-12-19)
+
+Release `fd6978949df386e8` from `96c69b5e7` passed. All three boots
+of the same recovery kernel reached readiness in 40 microseconds over
+two polls with no busy samples. All eleven hashes matched 13,563,356
+bytes on each boot. The final desktop exited, the internal mount was
+released without journal replay or ATA writes, and the port retired
+with both engines stopped and CI and SACT clear.
+
+Ubuntu returned with a distinct boot ID and the one-shot cleared.
+Ubuntu EFI, recovery and the installed release verified. Only the new
+receipt and workspace metadata changed on USB. No offline USB check
+ran on return. The archived `browse-return/series.json` compares the
+three passes. None exercised terminal COMRESET. The earlier intermittent
+timeout remains unexplained and physical reset recovery remains unverified.
+
+### Read-only SSD desktop integration scope
+
+From `96c69b5e7` against main `4eaaa7dbf`, add an explicit Air6,2
+regular desktop session with a read-only internal volume. Scope covers
+boot tooling, session dispatch, Files navigation and return verification.
+Start from Apps `ff35230` on the device branch, with UI and ports
+unchanged. Preserve the board and disk checks, USB evidence, shutdown
+deadline, terminal recovery and diagnostic profiles. Next checkpoint
+is an automated session through the Internal SSD shortcut.
+
+### Regular desktop with read-only internal SSD
+
+Use only the matched Air6,2, Ubuntu SSD, reference data and SanDisk
+workspace. The desktop session is opt-in. Other desktop boots do not
+probe a new disk or widen an existing storage profile. Stage the
+automated session on a clean, matched checkout with Apps `d184b64`,
+UI `4c05fc0` and ports `a38f4d5`.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
+python3 -B tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 \
+  --air62-ssd-auto --air62-ssd-general --air62-ssd-desktop --air62-ssd-session
+```
+
+For attended use replace `--air62-ssd-auto` with `--air62-ssd-browse`.
+These select the v16 automated and v15 interactive session profiles.
+Both require the exact board, standalone RAM boot, workspace, disk,
+partition, ext4, public access and confined link checks. They retain the
+read-only AHCI provider and the monitor's storage shutdown path. No
+journal replay or internal writes are enabled.
+
+Files exposes **Internal SSD** in Places. Type `/ssd` in the location
+field in narrow windows. The listing identifies read-only folders.
+Use **Copy to** for a writable destination. Return to Console from the
+top menu and enter `desktop` to reopen without remounting. Use `reboot`
+to retire the port and save diagnostics. An attended session without
+both diagnostic reads can close normally with `CLOSED`, which does not
+count as a trial pass. A failed retirement still fails. Additional
+attended boots preserve existing logs with numbered suffixes 01 to 99.
+Automated boots always require the release's exact unused report path.
+
+The automatic session exercises the Internal SSD action, opens usr,
+share and doc, changes pages, returns to share, then opens the LGPL
+link through common-licenses in Text. It retains the console checks,
+one-minute idle, client exit checks and full shutdown evidence. Use
+`--session` with the existing desktop receipt checker to bind the
+session profile, volume marker, pre-command baseline, final DMA,
+readiness and busy history. A reset response cannot convert a failed
+deadline into a pass. Keep AC and the workspace connected. Photograph
+any refusal or stop that requires a manual restart.
+
+Run `tools/host-env.sh python3 -B tools/air62_desktop_volume_smoke.py`
+for the desktop path in QEMU. The guest test passed with a disposable
+ext4 USB image containing 300 document directories and a symbolic link.
+It checked Files navigation, Text loading, both application exits,
+unmount and an unchanged image hash. This covers the desktop path only.
+The physical trial must separately verify AHCI reads and shutdown.
+
+### Integrated desktop return and standard desktop scope (2026-12-19)
+
+Release `b9fe455eae1de399` passed on this Air6,2. The integrated automatic
+session counted 1,761 doc entries, 410 console bytes and 7,652 desktop
+bytes. The return checker matched the Ubuntu references and verified
+shutdown in two polls over 39 us with no busy samples, no terminal
+reset, no mounted internal volume and zero ATA writes. The USB report
+and launch evidence are archived locally. This does not exercise the
+timeout recovery branch.
+
+On device/macbookair6-2/ssd-read, promote the same guarded mount into
+the attended Air6,2 desktop profile. Scope is boot configuration, kernel
+dispatch, monitor diagnostics, receipt checking and tests. Preserve
+other profiles and the existing AHCI and ext4 gates. Matched Apps
+d184b64, UI 4c05fc0 and ports a38f4d5 stay pinned. Checked main
+4eaaa7dbf and open device work including Air7,2 sleep before starting.
+
+### Standard Air6,2 desktop (v17)
+
+For the matched Air6,2 with the verified Ubuntu layout, use the following
+standalone profile. Supply the UUID of the approved exFAT workspace.
+The old SSD probe and automation flags are not part of this command.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
+python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0
+```
+
+The system runs from RAM. The standard profile binds the desktop release
+and workspace to read-only SSD access. It starts Files at `/ssd` after
+the board, device, ext4 and file checks pass. It does not replay the
+journal. Normal desktop use has no scripted input or automatic timeout.
+The USB holds the diagnostics. Keep it connected until shutdown. The
+monitor retains the same mount across desktop exits, verifies that it is
+still read-only and records successful exits, launches and combined time.
+A failed launch or exit remains a failure even after a later success.
+Other machine and recovery profiles do not acquire SSD access.
+
+For the attended acceptance run, keep AC connected and photograph these
+steps before rebooting.
+
+1. In Files, confirm **Internal SSD** is read-only. Browse
+   `/ssd/usr/share/doc` and try the next page.
+2. Open `/ssd/usr/share/common-licenses/LGPL` in Text. Leave the
+   desktop idle for about a minute, then return to Console via the top menu.
+3. Run `cat /ssd/etc/os-release`, then `desktop`. Confirm Files returns
+   to the internal SSD and open `/ssd/usr/share/common-licenses/BSD`.
+4. Return to Console and run `reboot`. Photograph any refusal or stall.
+
+Use the same launch reference as the integrated desktop, omitting
+`--auto`. Check the matching report with `--partition --ext4 --browse
+--general --desktop --standard`. The return check requires the exact
+standard profile, successful exits, positive console and desktop reads,
+and full baseline, completion, readiness and shutdown diagnostics. Verify
+at least two successful launches for this reopen trial. Confirm the UI
+steps separately. Ordinary sessions without diagnostic reads can end
+with `CLOSED` and do not count as acceptance.
+
+Preflight on the matched pins passed 408 boot and SSD unit tests,
+Files, file service, storage, Air6,2 ext4 and EFI checks. In QEMU,
+`tools/air62_desktop_volume_smoke.py` opened the normal desktop twice
+on one disposable read-only ext4 mount. Both sessions opened Files at
+`/ssd` and exited to Console. Paging, the linked Text document,
+unmount and the unchanged disk hash also passed. Native acceptance
+remains pending.
+
+### Standard desktop return and health scope (2026-12-19)
+
+Release `5289d0ee31fe50f2` passed the attended trial. The operator
+confirmed paging, both documents and reopening Files. The report
+verified two launches and exits, 410 console bytes, 9,151 desktop
+bytes and readiness in 40 us over two polls. No busy sample, terminal
+reset, remaining mount or ATA write was recorded. Evidence is in the
+release's local browse-return archive.
+
+On device/macbookair6-2/ssd-read, generalize the read-only AHCI data
+path and remove selected-file dependencies from normal browsing.
+Add read-only SMART and read timing diagnostics. Keep device identity,
+GPT, filesystem and shutdown safeguards and the older capture profiles.
+Scope includes AHCI, ext4 lazy mount, boot, monitor and evidence tools.
+Checked main 2b3ce19ba and open device work including #671 and #669.
+Pins remain Apps d184b64, UI 4c05fc0 and ports a38f4d5.
+
+### Standard desktop with read-only SMART and live read statistics (v18)
+
+Use the same standalone stage command with the matched Air6,2 and its
+approved SanDisk workspace.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
+python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0
+```
+
+The v18 command line adds `srvros.ssd-health=read`. The read window is
+bound to the verified GPT view. Each DMA must fit one filesystem block
+and exclude trailing partition padding. The clean ext4 identity, block
+geometry, descriptor checks, root inode, public access and confined
+link rules remain required. The new path publishes just the root and
+loads files on demand. The six file fixtures, their extent locations
+and the five additional content probes are no longer prerequisites.
+Older profiles keep their original file proofs. The controller,
+board, drive model and Ubuntu disk layout remain specific to this unit.
+
+When IDENTIFY confirms SMART support and enablement, the driver issues
+only RETURN STATUS and READ DATA before GPT discovery. It verifies the
+returned signature, DMA length, page checksum and attribute IDs. No
+enable command, diagnostic self-test, data-out transfer or cache flush
+is permitted on this path. Unsupported, disabled and unknown are
+distinct from a passing status. A threshold warning concerns the drive
+even if the read and shutdown tests pass.
+
+At Console, `ssd health` displays the cached boot status and raw,
+normalized and worst values, plus the matched drive's temperature,
+power-on hours and power cycles when available. Other vendor fields
+stay raw. Live read timing covers successful host transfers including
+controller waits and service time. It excludes desktop idle time, cache
+hits and startup inspection. The return checker derives mean latency
+and MiB/s over those transfers. Treat this as a workload observation,
+not a peak throughput benchmark. No health commands run at shutdown.
+
+For the attended trial follow the v17 reopen checklist and run
+`ssd health` on both Console visits. Use `cat /ssd/etc/os-release`
+on the first visit. On the second, run `reboot` after reading the
+summary. Keep AC and USB connected. Photograph a warning or stall.
+The receipt must include two successful exits for this trial, positive
+desktop and Console reads, the health snapshot, consistent command
+counts, and the same final DMA, baseline, readiness and retirement
+proof as before. The boot SMART snapshot may differ slightly from the
+cached Ubuntu readings. Use the following options on the reference
+and check commands, adding `--standard` on check only.
+
+```sh
+--partition --ext4 --browse --general --desktop --health
+```
+
+The preflight passed 408 boot and SSD tests. Host tests exercised both
+mount paths, command bounds, SMART disabled and unsupported states,
+threshold warning, bad signature, checksum and short transfer, final
+read correlation and terminal recovery refusals. The disposable QEMU
+desktop test confirmed two opens and exits, paging, a linked document
+and an unchanged ext4 image. These checks do not establish the physical
+SMART result or exercise a real controller timeout.
+
+### Health return and integration scope (2026-12-19)
+
+On the physical Air6,2, release `b5b7837a005abed3` passed the return
+checker. SMART status was OK with 13 attributes, 53 °C, 3,724 hours
+and 25,954 power cycles. Two desktop opens and exits completed. The
+1,198 live reads transferred 720,384 bytes with no errors. Readiness
+took 39 us and two polls, with no terminal reset or ATA writes. The
+matching report is archived under the release's browse-return directory.
+This is evidence for the read-only profile only.
+
+Consolidate the matched Files and read-only OS changes against Apps
+eb854b4 and OS 81de83248. Resolve shared build, boot and deskd overlap
+while preserving other device profiles and the current ports/UI pins.
+After integration, develop and exercise AHCI writes solely in disposable
+QEMU storage. Keep native SSD access read-only and preserve the installed
+payload and recovery path. Checked open device work including #673,
+#672, #671 and #669.
+
+### Read-only integration checks
+
+Merged Apps #41 (c831f78, tree identical to tested 22a52b5) with UI
+4c05fc0, ports d1868d1 and OS baseline 81de83248. The paired build
+passed 426 boot and SSD tests, storage, both desktop ext4 mounts, EFI
+FAT32, Files, file service, deskfs and metadata restore checks. The
+disposable QEMU volume retained its hash across both normal desktop
+exits and the linked-document test. The physical result above is for
+the earlier installed release. This integration did not replace it.

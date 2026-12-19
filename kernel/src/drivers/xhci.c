@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_ORDER
+#include "../arch/x86_64/pro121_order.h"
+#endif
 #include <srvros/usb_control.h>
 #ifdef SRVROS_AIR71_CPU_WAKE
 #include "../air71_cpu_wake.h"
@@ -35,6 +38,7 @@ static struct usb_counts *worker_pass;
 #include <srvros/console.h>
 #include <srvros/keyboard.h>
 #include <srvros/mouse.h>
+#include "air61_delivery.h"
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/scheduler.h>
@@ -1580,6 +1584,12 @@ static void storage_service_result(struct xhci_device *d,bool sampled,bool avail
     else (*count)++;
     if(!available && sampled && t->service_valid)t->last_empty_sample_us=d->bulk_service_at;
 }
+#ifdef SRVROS_PRO112_POINTER
+#include "../../diagnostics/pro112_pointer.h"
+static uint64_t ptr112_seen[XHCI_EVENT_TRB_COUNT],ptr112_polled;
+static unsigned ptr112_depth[XHCI_EVENT_TRB_COUNT],ptr112_polled_depth;
+static bool ptr112_servicing;
+#endif
 static bool poll_event(struct xhci_trb *event_out) {
     struct xhci_device *timed=storage_timing_device;
     bool sampled=storage_service_check();
@@ -1593,6 +1603,12 @@ static bool poll_event(struct xhci_trb *event_out) {
 
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     copy_trb(event_out, event);
+#ifdef SRVROS_PRO112_POINTER
+    ptr112_polled=ptr112_seen[xhci.event_dequeue];
+    ptr112_polled_depth=ptr112_depth[xhci.event_dequeue];
+    ptr112_seen[xhci.event_dequeue]=0;
+    ptr112_depth[xhci.event_dequeue]=0;
+#endif
     wifi_mcu_loss_event(event_out,0);
     xhci.event_dequeue++;
     if (xhci.event_dequeue >= XHCI_EVENT_TRB_COUNT) {
@@ -1936,6 +1952,10 @@ static bool wait_transfer_completion(struct xhci_device *d,uint64_t *completion_
         if(result) {
             xhci.transfer_events++;xhci.last_completion_code=d->control_completion;
             xhci.last_slot_id=d->slot_id;
+            if(result<0 && d->vendor_id==0x05ac && d->product_id==0x0262 && !d->configured)
+                console_printf("xhci: topcase EP0 slot=%u port=%u stage=%s cc=%u short=%u residual=%u\n",
+                    (uint64_t)d->slot_id,(uint64_t)d->port_id,d->stage?d->stage:"unknown",
+                    (uint64_t)d->control_completion,(uint64_t)d->control_short,(uint64_t)(event.status&0xffffff));
             if(completion_out)*completion_out=d->control_completion;
             return result>0;
         }
@@ -3915,6 +3935,9 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
             t->errors++; t->ready=false; cancel_trackpad_pointer(t); return;
         }
         uint64_t dispatch_us=timer_monotonic_us();
+#ifdef SRVROS_PRO112_POINTER
+        uint64_t observed=ptr112_polled;
+#endif
         t->last_length=apple_trackpad_request_bytes(t->report_type)-remaining;
         uint8_t previous_contacts=t->frame.count;
         int decoded=apple_trackpad_decode_type(t->report_type,t->buffer,t->last_length,&t->frame);
@@ -3935,6 +3958,22 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                 t->pointer.vertical_study=vertical_study;
                 bool changed=trackpad_pointer_configured(&t->pointer,&t->frame,trackpad_gestures,typing,
                     sample_us,speed,options,&motion);
+#ifdef SRVROS_PRO112_POINTER
+                /* Bits 25..30 retain the sample offset from dispatch in us.
+                 * 63 is saturated. Bit 31 marks a departure from the trial
+                 * profile (for example after changing Settings). */
+                uint64_t offset=sample_us-dispatch_us;
+                unsigned timing=(unsigned)(offset<63?offset:63)<<25;
+                if (speed!=3 || !(options&SRV_POINTER_ACCELERATION)) timing|=1u<<31;
+                const struct apple_trackpad_contact *first=t->frame.contacts;
+                ptr112_record(1,dispatch_us,observed,
+                    t->frame.count?ptr112_xy(first->x,first->y):0,ptr112_xy(motion.dx,motion.dy),
+                    t->frame.count | (motion.buttons<<8) | (changed<<16) |
+                    (motion.palm_suppressed<<17) | (motion.typing_suppressed<<18) |
+                    (motion.drag_rebased<<19) | (motion.drag_handoff<<20) |
+                    (ptr112_servicing<<21) | (ptr112_polled_depth<<22) | timing);
+#endif
+                air61_delivery_report(dispatch_us,changed);
                 t->vertical_commits+=motion.vertical_commit;
                 t->tap_pending_frames+=t->frame.count==2 && t->pointer.tap_armed;
                 t->typing_two_frames+=t->frame.count==2 && motion.typing_suppressed;
@@ -4459,6 +4498,9 @@ static bool storage_bulk_ready(void *context) {
 static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t length,uint32_t *actual) {
     struct xhci_device *d=context;
     if(device_removed(d) || d->bulk_failed || d->bulk_pending || !length || length>PMM_FRAME_SIZE || xhci.sync_users==UINT64_MAX) return false;
+#ifdef SRVROS_PRO121_ORDER
+    unsigned order_token=pro121_order_bulk(in,length);
+#endif
     bool tracked=!xhci.sync_users && !xhci.storage_sync_owner;
     xhci.sync_users++;
     if(tracked)xhci.storage_sync_owner=d;
@@ -4481,6 +4523,10 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
     }
     db_write32(d->slot_id,ep->dci);
     uint64_t start=timer_monotonic_us(), last=start, clock_at=start;
+#ifdef SRVROS_PRO121_ORDER
+    struct pro121_usb_span span;
+    pro121_usb_start(&span,in,length);
+#endif
     uint64_t spins=0, stalled_spins=0;
     for(;;spins++) {
         if(device_removed(d) || d->bulk_failed) { d->bulk_reason="removed-or-cancelled";break; }
@@ -4497,6 +4543,10 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
             *actual=length-d->bulk_remaining;
             if(in) copy_bytes(buffer,d->bulk_buffer,*actual);
             if(tracked)xhci.storage_sync_owner=NULL;
+#ifdef SRVROS_PRO121_ORDER
+            pro121_usb_finish(&span,d->bulk_timed?d->bulk_timing.observed:0);
+            pro121_order_done(order_token);
+#endif
             xhci.sync_users--;return true;
         }
         if((spins&255)==0) {
@@ -4515,6 +4565,9 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
                  * re-polling even without a HID worker. The original transfer
                  * deadline and stalled-clock budget are never restarted. */
                 uint64_t tick=timer_ticks();
+#ifdef SRVROS_PRO121_ORDER
+                pro121_usb_leave(&span,in,length,start,now,spins);
+#endif
                 bool waited=storage_poll_us && now-start>=storage_poll_us && tick!=UINT64_MAX &&
                     scheduler_io_wait_timeout(&d->bulk_wait,storage_bulk_ready,d,tick+1);
                 if(waited) {
@@ -4522,6 +4575,9 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
                     d->bulk_wait_calls++;
                     if(returned>=now)d->bulk_wait_us+=returned-now;
                 } else scheduler_io_yield();
+#ifdef SRVROS_PRO121_ORDER
+                pro121_usb_resume(&span,waited);
+#endif
                 last=now;
             }
         }
@@ -4648,6 +4704,10 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
         ((uint16_t)device->descriptor_buffer[3] << 8);
     if (total_length < 9 || total_length > PMM_FRAME_SIZE) return false;
     if (!get_descriptor(device, USB_DESC_CONFIGURATION, 0, 0, total_length)) {
+        if(device->vendor_id==0x05ac && device->product_id==0x0262)
+            console_printf("xhci: topcase config bytes=%u removed=%u pending=%u short=%u\n",
+                (uint64_t)total_length,(uint64_t)device->removed,(uint64_t)device->control_pending,
+                (uint64_t)device->control_short);
         console_printf("xhci: slot=%u config descriptor failed\n", (uint64_t)device->slot_id);
         return false;
     }
@@ -5035,6 +5095,30 @@ void xhci_init(void) {
 bool xhci_is_present(void) {
     return xhci.present;
 }
+
+/* A Bluetooth mouse or an external keyboard cannot establish that the
+ * integrated Pro11,2 top case was configured. Snapshot one slot atomically. */
+bool xhci_pro112_trial_input_ready(void) {
+    uint64_t flags=event_irq_save();
+    bool ready=false;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        const struct xhci_device *d=&xhci.devices[i];
+        if(!d->present || d->port_id!=12 || d->parent_slot_id ||
+           d->vendor_id!=0x05ac || d->product_id!=0x0262)continue;
+        ready=!xhci.stopping && d->addressed && d->configured && !d->removed &&
+            !d->retiring && !d->slot_disabled && !d->ep0_quarantined && !d->control_failed &&
+            d->hid_keyboard && d->interrupt_dci==7 && d->interrupt_ready && !d->interrupt_failed &&
+            d->trackpad.candidate && d->trackpad.ready && d->trackpad.dci==3 &&
+            d->trackpad.report_type==2 && trackpad_pointer_enabled && trackpad_gestures;
+        break;
+    }
+    event_irq_restore(flags);
+    return ready;
+}
+
+#ifdef SRVROS_PRO112_POINTER
+#include "../../diagnostics/pro112_ring.inc"
+#endif
 
 uint64_t xhci_keyboard_count(void) {
     return xhci.hid_keyboards;

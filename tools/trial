@@ -288,9 +288,9 @@ def observed_receipts(markers, data):
                 key, separator, _ = line.partition(b":")
                 if separator and key + separator in prefixes:
                     found.add(key + separator)
-    # Versioned markers must begin a line and match a complete version token.
+    # Only accept a complete leading version or Pro11,2 panel readiness token.
     for marker in markers:
-        if re.fullmatch(r"[a-z0-9-]+: v=[0-9]+", marker):
+        if marker == "pro112-panel: ready=1" or re.fullmatch(r"[a-z0-9-]+: v=[0-9]+", marker):
             key = marker.encode()
             if any(line == key or line.startswith(key + b" ") for raw in data.values() for line in raw.splitlines()):
                 found.add(key)
@@ -1168,6 +1168,11 @@ def collect(run_dir, archive):
                                                   allidle=run["profile"].startswith("ram-usb-v1-ap-allidle-"),
                                                   cycles=run["profile"].startswith("ram-usb-v1-ap-cycles-"))
         complete = complete and report["air71_timer"] is not None
+    if run.get("profile") == "ram-usb-v1-ap-owner-air72-laptop-probe-0ef50236-auto-return":
+        from hardware_ap_c3 import air72_peer_result
+        report["air72_peer"] = air72_peer_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = (complete and run["model"] == "MacBookAir7,2" and volume=="0ef50236"
+                    and report["air72_peer"] is not None)
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") == f"ram-usb-v1-ap-owner-laptop-probe-{volume}-auto-return"):
         from hardware_ap_owner import air71_ap_result

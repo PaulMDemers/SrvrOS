@@ -13,9 +13,37 @@ def recipe(prefix):
 def check(program, args, accept):
     result = subprocess.run([program, "gt-bootstrap", args], timeout=5)
     assert result.returncode == (0 if accept else 1), (program, args, result)
+    home_idle = accept and (args in (recipe(boot.AIR_HOME), recipe(boot.AIR_BCM4360_DESKTOP)) or
+                            "srvros.bcm4360=discharge" in args.split())
+    result = subprocess.run([program, "home-idle", args], timeout=5)
+    assert result.returncode == (0 if home_idle else 1), (program, args, result)
 
 
-trial, normal = sys.argv[1:]
+trial, normal, park, idle, rc6 = sys.argv[1:]
+park_recipe = boot.limine_config("a"*16, boot.AIR_BCM4360_PARK+"v22-desktop-0ef50236").split("cmdline: ", 1)[1].splitlines()[0]
+idle_recipe = park_recipe.replace("=park", "=idle")
+rc6_recipe = park_recipe.replace("=park", "=rc6")
+discharge = park_recipe.replace("=park", "=discharge")
+check(trial, discharge, True)
+check(trial, discharge+" srvros.bcm4360=desktop", False)
+for program in (normal, park, idle, rc6):
+    check(program, discharge, False)
+check(rc6, rc6_recipe, True)
+for program in (normal, trial, park, idle):
+    check(program, rc6_recipe, False)
+for wrong in (idle_recipe, park_recipe, rc6_recipe+" srvros.bcm4360=rc6", rc6_recipe.replace("=rc6", "=desktop")):
+    check(rc6, wrong, False)
+check(idle, idle_recipe, True)
+for program in (normal, trial, park):
+    check(program, idle_recipe, False)
+for wrong in (park_recipe, idle_recipe+" srvros.bcm4360=idle", idle_recipe.replace("=idle", "=desktop")):
+    check(idle, wrong, False)
+check(park, park_recipe, True)
+check(park, park_recipe+" srvros.bcm4360=park", False)
+check(park, park_recipe+" srvros.bcm4360=desktop", False)
+check(park, park_recipe.replace("=park", "=power"), False)
+check(trial, park_recipe, False)
+check(normal, park_recipe, False)
 attach = recipe(boot.AIR_BCM4360)
 home = recipe(boot.AIR_HOME)
 prepare = recipe(boot.AIR_BCM4360_PREPARE)
@@ -25,7 +53,7 @@ probe = recipe(boot.AIR_BCM4360_PROBE)
 proof = recipe(boot.AIR_BCM4360_PROOF)
 interactive = recipe(boot.AIR_BCM4360_HOME)
 assert interactive == proof.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=home")
-for prefix in (boot.AIR_BCM4360_DESKTOP, boot.AIR_BCM4360_CHECK):
+for prefix in (boot.AIR_BCM4360_POWER, boot.AIR_BCM4360_DESKTOP, boot.AIR_BCM4360_CHECK):
     selected = recipe(prefix)
     check(normal, selected, False)
     check(trial, selected, True)

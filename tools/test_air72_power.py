@@ -1,0 +1,236 @@
+import unittest
+
+from air72_power import compare, verify_home
+
+
+class ConnectedPower(unittest.TestCase):
+    def setUp(self):
+        self.rows = [
+            f"air72-power: phase={i} adaptive={a} samples=25 us=25000000 energy_us=25000000 "
+            f"uj={80000000+i*1000000} polls={2500-1600*a} packets=5 beacons=0 ticks=2500 "
+            "idle=2200 switches=6000 active_mhz=2200 core_c3plus_bp=123 pkg_c2_bp=0 pkg_c3_bp=0"
+            for i, a in enumerate((0, 1, 1, 0))]
+        self.rows.append("air72-power: windows=4 invalid=0")
+
+    def test_fewer_polls_can_cost_the_same_energy(self):
+        r = compare("\n".join(self.rows))
+        self.assertEqual(r["baseline"]["package_mw"], 3260)
+        self.assertEqual(r["adaptive"]["package_mw"], 3260)
+        self.assertEqual(r["adaptive"]["polls_per_s"], 36)
+        self.assertEqual(r["baseline"]["polls_per_s"], 100)
+
+    def parking_log(self):
+        lines = [line.replace("adaptive=", "park_c3=").replace("polls=900", "polls=2500")
+                 for line in self.rows]
+        lines.append("ap-owner: v=1 admitted=1 mode=native cpus=4 bsp=0 mask=15 method=monitor-c1 "
+                     "rounds=32 limit_us=20000 retained=yes")
+        for i in range(1, 4):
+            lines.append(f"ap-owner-cpu: id={i} seen={i} signature={0x306d4} ready_us=21 rounds=32 "
+                         "max_us=7 retire_us=5 state=2 fault=0 waits=44")
+        lines.append("ap-owner: completed=yes retired=yes memory=retained policy_writes=0")
+        for i, a in enumerate((0, 1, 1, 0)):
+            lines.append(f"air72-park: phase={i} apic=2 tsc=55000000000 c3={a*54450000000} "
+                         f"attempts={a},{a},{a}")
+        lines.append("air72-park: mode=native edges=8 config=1032 complete=1")
+        return "\n".join(lines)
+
+    def boot_log(self):
+        log = self.parking_log().replace("park_c3=", "boot_c3=").replace("0,0,0", "1,1,1")
+        log += "\nair72-guard: mode=native dry_us=3001 rounds=64 peak_us=10014 total_us=635000 early=2 fired=0 passed=1"
+        for i, a in enumerate((0, 1, 1, 0)):
+            log += (f"\nair72-idle: phase={i} hlt={2500*(1-a)} attempts={2501*a} pending={2496*a} "
+                    f"total_us={24000000*a} peak_us={10045*a}")
+        return log
+
+    def gpu_log(self):
+        log = ("\nintel-idle-change: v=1 captured=31 attempted=31 verified=31 persisted=0 returned=0 "
+                "apply_end=123456 restore_begin=0 restore_end=0 closed=0")
+        for i in range(5):
+            log += f"\nintel-idle-engine: v=1 n={i} saved=0x0040 applied=0x000a at_return=0x0 restored=0x0"
+        return log
+
+    def test_discharge(self):
+        log = "\n".join(self.rows).replace("adaptive=1", "adaptive=0") + self.gpu_log()
+        for i in range(60):
+            us = (i+1)*2000000
+            log += (f"\nair72-pack: gen={i+1} start={us-100} end={us+100} ac={int(i==0)} "
+                    f"uv=8000000 ua={-1000000-1000*(i+1)} uah=5200000 soc=84")
+        for i in range(4):
+            start = 5000000 + i*28000000
+            log += f"\nair72-pack-window: phase={i} start={start} end={start+25000000}"
+        log += "\nair72-pack-result: started=1 stopped=1 rows=60 overflow=0 attempts=60 rejected=0 error=0"
+        result = compare(log, discharge=True)
+        self.assertEqual(result["discharge"]["battery_mw"], 8238)
+        self.assertEqual(result["windows"][0]["battery_mw"], 8070)
+        self.assertEqual(result["discharge"]["package_mw"], 3260)
+        with self.assertRaises(ValueError):
+            compare(log)
+        for old, new in (("ac=0", "ac=1"), ("ua=-1010000", "ua=0"), ("gen=10 ", "gen=9 "),
+                         ("uv=8000000", "uv=0"), ("attempts=60", "attempts=50"),
+                         ("phase=1 start=33000000", "phase=1 start=34000000"),
+                         ("overflow=0", "overflow=1"), ("adaptive=0", "adaptive=1"),
+                         ("stopped=1", "stopped=0"), ("rows=60", "rows=59"),
+                         ("end=114000000", "end=114000001"), ("verified=31", "verified=30")):
+            self.assertIn(old, log)
+            with self.assertRaises(ValueError):
+                compare(log.replace(old,new), discharge=True)
+
+    def test_panel_comparison(self):
+        log = "\n".join(self.rows).replace("adaptive=1", "adaptive=0") + self.gpu_log()
+        for i in range(90):
+            us = (i+1)*2000000
+            current = -900000 if 69_000_000 < us < 138_000_000 else -1000000
+            log += (f"\nair72-pack: gen={i+1} start={us-100} end={us+100} ac={int(i==0)} "
+                    f"uv=8000000 ua={current} uah=5200000 soc=84")
+        for i, start in enumerate((37, 78, 106, 147)):
+            log += f"\nair72-pack-window: phase={i} start={start}000000 end={start+25}000000"
+        log += "\nair72-pack-result: started=1 stopped=1 rows=90 overflow=0 attempts=90 rejected=0 error=0"
+        with self.assertRaises(ValueError):
+            compare(log, panel=True)
+        log += ("\ndesktop-panel-trial: start=5000000 dim_begin=69000000 dim_end=69000020 "
+                "restore_begin=138000000 restore_end=138000020 invalid=0"
+                "\nair72-backlight: saved=388 lower=194 dims=1 restores=1 refused=0 pending=0 handback=0")
+        report = compare(log, panel=True)["discharge"]
+        self.assertEqual(report["original"]["battery_mw"], 8000)
+        self.assertEqual(report["dimmed"]["battery_mw"], 7200)
+        self.assertEqual(report["battery_difference_mw"], 800)
+        self.assertEqual(report["dimmed"]["package_mw"], 3260)
+        self.assertEqual(report, compare(log, discharge=True)["discharge"])
+        for old,new in (("lower=194","lower=195"),("handback=0","handback=1"),
+                        ("restores=1","restores=0"),("dim_end=69000020","dim_end=68999999"),
+                        ("restore_end=138000020 invalid=0","restore_end=138000020 invalid=1"),
+                        ("start=37000000 end=62000000","start=41000000 end=66000000"),
+                        ("start=147000000 end=172000000","start=141000000 end=166000000"),
+                        ("ua=-900000","ua=0"),("gen=53 ","gen=52 ")):
+            self.assertIn(old, log)
+            with self.assertRaises(ValueError):
+                compare(log.replace(old,new), panel=True)
+
+    def test_home_graphics(self):
+        log = self.gpu_log() + (
+            "\ndesktop-motion: cursor_frames=188 drag_frames=180"
+            "\nintel-desktop-pace: fast=199 slow=2 polling=0 fallback=0"
+            "\nintel-desktop: v=1 step=9 sessions=1 frames=200 retired=201 tiles=4801 stores=5936 "
+            "invalidations=2 front=2 bound=0 active=0 fault=0 released=1")
+        self.assertEqual(verify_home(log), dict(frames=200, retired=201, drag_frames=180))
+        cycle = log.replace("drag_frames=180", "drag_frames=0") + (
+            "\nair72-battery: started=1 stopped=1 ac=7 battery=5 phase=3 attempts=13 rejected=1 error=0 fault=0"
+            "\ndesktop-battery-source: reads=17 first_gen=1 last_gen=12 first_ac=1 last_ac=1 changes=2")
+        self.assertEqual(verify_home(cycle, battery=True)["battery_samples"], 5)
+        services = cycle.replace("ac=7 battery=5 phase=3", "ac=12 battery=0 phase=1").replace("changes=2", "changes=0") + (
+            "\nair72-home: services=1 hotplug=1 smc=1"
+            "\nair72-home-shutdown: media_closed=1 audio_quiet=1 state=2 codec=0x10134208 subsystem=0x106b7e00 caps=11 tests=1 completed=1 error=0"
+            "\nair72-home-sensors: cpu=2 cpu_samples=10 fan=3 fan_samples=4 count=1 dim=1 raise=1 kbd_dim=2 kbd_raise=1"
+            "\nair72-home-light: keyboard=1 attributes=80 baseline=1 up=1 down=1 slider=0 peak=16 level=0 auto_off=0 errors=0"
+            "\nair72-brightness: changes=2 initial=388 selected=0 returned=1 errors=0")
+        self.assertEqual(verify_home(services, services=True)["tones"], 1)
+        self.assertEqual(verify_home(services, services=True)["safe_removals"], 0)
+        exercised = verify_home(services + (
+            "\nusb-hotplug: totals safe=1 keyboards=0 mice_xy=0"
+            "\nusb-hotplug: totals safe=1 keyboards=1 mice_xy=0"
+            "\nair72-audio: F12 volume=15 result=0\nair72-audio: F11 volume=10 result=-1"
+            "\naudio-jack: present=1 output=1 playback_stopped=0 ok=1"), services=True)
+        self.assertEqual((exercised["safe_removals"], exercised["keyboards"]), (1,1))
+        self.assertEqual(exercised["volume_keys"], ["F12"])
+        self.assertEqual(exercised["jack_routes"], ["1"])
+        for old,new in (("hotplug=1","hotplug=0"), ("media_closed=1","media_closed=0"),
+                        ("completed=1","completed=0"), ("fan_samples=4","fan_samples=0"),
+                        ("level=0","level=16"), ("returned=1 errors","returned=0 errors"),
+                        ("last_gen=12","last_gen=1"), ("audio_quiet=1","audio_quiet=0")):
+            with self.assertRaises(ValueError):
+                verify_home(services.replace(old,new), services=True)
+        idle = cycle.replace("battery=5", "battery=35").replace("attempts=13", "attempts=43")
+        idle += "\ndesktop-battery-dim: dims=1 shortest_us=60001234 input_restores=1"
+        idle += "\nair72-backlight: saved=389 lower=194 dims=1 restores=1 refused=0 pending=0 handback=0"
+        self.assertEqual(verify_home(idle, dim=True)["saved"], 389)
+        for old, new in (("shortest_us=60001234", "shortest_us=59999999"),
+                         ("input_restores=1", "input_restores=0"),
+                         ("lower=194", "lower=195"), ("dims=1", "dims=0"), ("pending=0", "pending=1"),
+                         ("restores=1", "restores=0"), ("handback=0", "handback=1"),
+                         ("refused=0", "refused=1"), ("saved=389", "saved=139")):
+            with self.assertRaises(ValueError):
+                verify_home(idle.replace(old, new), dim=True)
+        with self.assertRaises(ValueError):
+            verify_home(cycle, dim=True)
+        for old, new in (("changes=2", "changes=1"), ("last_gen=12", "last_gen=1"),
+                         ("stopped=1", "stopped=0"), ("ac=7 ", "ac=6 "), ("phase=3", "phase=2"),
+                         ("first_ac=1", "first_ac=0"), ("last_ac=1", "last_ac=0"),
+                         ("fault=0", "fault=1"), ("reads=17", "reads=2"), ("changes=2", "changes=14")):
+            with self.assertRaises(ValueError):
+                verify_home(cycle.replace(old,new), battery=True)
+        with self.assertRaises(ValueError):
+            verify_home(cycle, battery=False)
+        with self.assertRaises(ValueError):
+            verify_home(log, battery=True)
+        for old, new in (("drag_frames=180", "drag_frames=0"), ("fault=0", "fault=1"),
+                         ("polling=0", "polling=1"), ("fallback=0", "fallback=1"),
+                         ("verified=31", "verified=30"), ("retired=201", "retired=200"),
+                         ("fast=199", "fast=198"), ("released=1", "released=1 released=1"),
+                         ("released=1", "released=1\nair72-power: windows=4 invalid=0")):
+            with self.assertRaises(ValueError):
+                verify_home(log.replace(old, new))
+
+    def test_graphics_policy(self):
+        log = self.boot_log() + self.gpu_log()
+        for i in range(8):
+            us = 10000000 + 28000000*(i//2) + 25000000*(i%2)
+            ticks = (0xffff0000 + i*19000000) & 0xffffffff
+            log += f"\nair72-rc6: edge={i} before={us} after={us+1} ticks={ticks} ack=0"
+        log += "\nair72-rc6: installed=1 verified=31 edges=8"
+        result = compare(log, rc6=True)
+        self.assertEqual(result["boot_c3"]["rc6_bp"], 9727)
+        self.assertEqual(result["windows"][0]["rc6_ticks"], 19000000)
+        fast = log
+        for i in range(1, 8, 2):
+            fast = fast.replace(f"ticks={(0xffff0000 + i*19000000) & 0xffffffff} ",
+                                f"ticks={(0xffff0000 + i*19000000 + 610000) & 0xffffffff} ")
+        excess = compare(fast, rc6=True)
+        for row in [excess["baseline"], excess["boot_c3"], *excess["windows"]]:
+            self.assertIsNone(row["rc6_bp"])
+            self.assertEqual(row["rc6_nominal_bp"], 10040)
+        with self.assertRaises(ValueError):
+            compare(log, idle=True)
+        for old, new in (("applied=0x000a", "applied=0x0040"), ("edges=8", "edges=7"),
+                         ("installed=1", "installed=0"), ("verified=31 persisted", "verified=3 persisted"),
+                         ("edge=3", "edge=2"), ("ack=0", "ack=1"), ("after=10000001", "after=10001001"),
+                         ("ticks=4294901760", "ticks=4294967295"), ("ticks=18934464", "ticks=38000000")):
+            self.assertIn(old, log)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                compare(log.replace(old, new, 1), rc6=True)
+
+    def test_boot_core(self):
+        log = self.boot_log()
+        result = compare(log, idle=True)
+        self.assertEqual(result["boot_c3"]["timer_pending"], 4992)
+        self.assertEqual(result["baseline"]["boot_attempts"], 0)
+        for old, new in (("1,1,1", "1,0,1"), ("rounds=64", "rounds=32"), ("pending=2496", "pending=0"),
+                         ("fired=0", "fired=1"), ("early=2", "early=17"), ("hlt=2500", "hlt=0"),
+                         ("peak_us=10045", "peak_us=20001"), ("mode=native dry", "mode=vm dry"),
+                         ("attempts=2501", "attempts=2495"), ("boot_c3=1", "park_c3=1")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                compare(log.replace(old, new, 1), idle=True)
+
+    def test_native_parking(self):
+        log = self.parking_log()
+        result = compare(log, park=True)
+        self.assertEqual(result["park_c3"]["peer_c3_bp"], 9900)
+        self.assertEqual(result["baseline"]["peer_c3_bp"], 0)
+        with self.assertRaises(ValueError):
+            compare(log)
+        for old, new in (("mode=native", "mode=vm"), ("edges=8", "edges=7"),
+                         ("config=1032", "config=1033"), ("1,1,1", "1,0,1"),
+                         ("0,0,0", "1,0,0"), ("state=2", "state=1"), ("fault=0", "fault=1"),
+                         ("max_us=7", "max_us=20001"), ("apic=2", "apic=3"),
+                         ("tsc=55000000000", "tsc=33"), ("c3=5445", "c3=9999"),
+                         ("park_c3=1", "adaptive=1"), ("complete=1", "complete=0")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                compare(log.replace(old, new, 1), park=True)
+
+    def test_reject(self):
+        log = "\n".join(self.rows)
+        for bad in (log+log, "\n".join(self.rows[1:]), log.replace("invalid=0", "invalid=1"),
+                    log.replace("phase=0", "phase=1"), log.replace("adaptive=1", "adaptive=0"),
+                    log.replace("samples=25", "samples=24"), log.replace("idle=2200", "idle=2501"),
+                    log.replace("energy_us=25000000", "energy_us=26000000")):
+            with self.assertRaises(ValueError):
+                compare(bad)

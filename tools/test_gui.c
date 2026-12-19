@@ -207,6 +207,22 @@ static void dynamic_queues(void) {
     puts("gui-queues: PASS byte quota beyond 32 FIFOs, allocation/retirement rollback, competing publication/full FIFO, atomic release and server replacement");
 }
 
+static unsigned dim_calls;
+static bool air72_board,pro112_board;
+bool display_profile_is_pro112_board(void) { return pro112_board; }
+bool display_profile_is_air72_board(void) { return air72_board; }
+static int panel=14;
+int display_present_brightness(uint64_t pid,unsigned percent) {
+    assert(pid==1 && (air72_board || pro112_board));
+    if(percent) panel=(int)percent;
+    return panel;
+}
+bool display_present_idle_dim(uint64_t pid,bool dim) {
+    assert(pid==1 && dim==(dim_calls==0));
+    ++dim_calls;
+    return true;
+}
+
 static void protocol_tests(void) {
     current_pid=1; assert(gui_register_server(false)==0);
     assert(gui_audio_request(1,0)==0 && gui_audio_request(0x100000001ull,0)==-1);
@@ -216,6 +232,26 @@ static void protocol_tests(void) {
     assert(gui_keyboard_mode(2)==-1 && gui_keyboard_mode(1)==0 && keyboard_events);
     assert(gui_keyboard_read(&key)==1);
     assert(gui_pointer_config(0,0)==0);
+    assert(gui_brightness(SRV_LIGHT_IDLE_DIM)==0);
+    current_pid=2;assert(gui_brightness(SRV_LIGHT_RESTORE)==-1);current_pid=1;
+    assert(gui_brightness(SRV_LIGHT_RESTORE)==0 && dim_calls==2);
+    gui_light_air72();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    air72_board=true;gui_light_air72();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_DESKTOP);
+    assert(gui_brightness(0)==14 && gui_brightness(SRV_LIGHT_RAISE)==19);
+    assert(gui_brightness(6)==6 && gui_brightness(SRV_LIGHT_DIM)==5);
+    current_pid=2;assert(gui_brightness(55)<0 && panel==5);current_pid=1;
+    struct gui_light_stats air72=gui_light_stop();
+    assert(air72.lowered==1 && air72.raised==1 && brightness_calls==2);
+    air72_board=false;
+    gui_light_pro112();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    pro112_board=true;gui_light_pro112();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO112_KEYS);
+    assert(gui_brightness(50)==50 && gui_brightness(SRV_LIGHT_DIM)==45);
+    assert(gui_brightness(SRV_LIGHT_RAISE)==50 && gui_brightness(SRV_LIGHT_KBD_DIM)==-1);
+    current_pid=2;assert(gui_brightness(10)==-1);current_pid=1;
+    assert(gui_brightness(0)==50 && brightness_calls==2);
+    gui_light_stop();pro112_board=false;
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     assert(gui_brightness(SRV_LIGHT_DIM)==-1);
     gui_light_air61();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
