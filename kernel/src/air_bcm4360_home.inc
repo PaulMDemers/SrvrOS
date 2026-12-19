@@ -7,7 +7,7 @@ static bool bcm_interactive,bcm_ordinary,bcm_power;
 #include "air72_discharge.inc"
 
 bool air_bcm4360_interactive(void) { return bcm_interactive; }
-static bool bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
+static bool bcm_home_framebuffer,bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
 static bool bcm_battery_started;
 static bool home_services,home_hotplug;
 
@@ -84,13 +84,12 @@ static bool bcm_desktop_start(void) {
             home_open();
         console_printf("air-bcm4360: home_display=%u console_sync=%u\n",
             (uint64_t)home_attached,(uint64_t)synced);
+        bcm_home_framebuffer=framebuffer && bcm_home_opened;
         if(framebuffer)console_printf("air-bcm4360: boot_framebuffer=%u\n",(uint64_t)bcm_home_opened);
         if(bcm_home_opened && (home_attached || framebuffer)) {
             if(bcm_discharge)discharge.started=smc_air72_battery_init();
             else home_services_start();
             const char *dir=workspace_log_directory();
-            char args[128]="--home-wifi-check ";
-            unsigned used=sizeof("--home-wifi-check ")-1;
             if(bcm_ordinary)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",
                     bcm_discharge?"--home-apps --wifi-discharge":
@@ -98,6 +97,10 @@ static bool bcm_desktop_start(void) {
             else if(bcm_interactive)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi --internal");
             else if(dir && *dir) {
+                const char *prefix=framebuffer?"--home-wifi-fb-check ":"--home-wifi-check ";
+                char args[128];
+                unsigned used=0;
+                while(prefix[used]) { args[used]=prefix[used];++used; }
                 while(*dir && used<sizeof args-1)args[used++]=*dir++;
                 args[used]=0;
                 if(!*dir)bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",args);
@@ -129,7 +132,12 @@ static bool bcm_desktop_stop(void) {
         process_wait(bcm_home_pid,&status,false)==bcm_home_pid;
     bool clients_closed=bcm_home_pid<=0 || exited;
     bool services_closed=clients_closed && home_services_finish();
-    bool display_closed=clients_closed && (!bcm_home_opened || home_close());
+    bool display_closed=clients_closed;
+    if(display_closed && bcm_home_framebuffer) {
+        display_closed=!home_attached && display_access_allowed() && display_present_handoff_idle();
+        console_printf("air-bcm4360: boot_framebuffer_closed=%u\n",(uint64_t)display_closed);
+        xhci_print_input_summary();
+    } else if(display_closed && bcm_home_opened)display_closed=home_close();
     bcm_home_safe=services_closed && display_closed;
     if(bcm_home_safe)console_set_framebuffer_muted(false);
     console_printf("air-bcm4360: desktop_ready=%u exited=%u status=%u display_closed=%u\n",

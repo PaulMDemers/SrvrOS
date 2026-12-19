@@ -3305,7 +3305,8 @@ int main(int argc,char **argv) {
     int audio_io_attended=argc==2 && (!strcmp(argv[1],"--audio-io-attended") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io_smoke=argc==2 && (!strcmp(argv[1],"--audio-io-smoke") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io=audio_io_attended || audio_io_smoke || (argc==2 && !strcmp(argv[1],"--audio-io-stress"));
-    bool home_check=argc==3 && !strcmp(argv[1],"--home-wifi-check") && argv[2][0];
+    bool home_fb_check=argc==3 && !strcmp(argv[1],"--home-wifi-fb-check") && argv[2][0];
+    bool home_check=home_fb_check || (argc==3 && !strcmp(argv[1],"--home-wifi-check") && argv[2][0]);
     bool internal_home=argc==3 && !strcmp(argv[1],"--home-wifi") && !strcmp(argv[2],"--internal");
     int home_wifi=internal_home || home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
@@ -3620,7 +3621,7 @@ int main(int argc,char **argv) {
     uint64_t ehci_lid_next=0;
     struct connect_progress {
         uint64_t previous,peak,start,presented,peak_gap,peak_at;
-        unsigned samples,late,flips,slow;
+        unsigned samples,late,updates,slow;
     } progress[3]={0};
     struct home_wifi_check wifi_check={.directory=home_check?argv[2]:NULL};
     uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+180000000:0;
@@ -3641,7 +3642,7 @@ int main(int argc,char **argv) {
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
     int paced=retina_broker || air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
-    int timed=hardware_trial || paced;
+    int timed=hardware_trial || paced || home_check;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
     static struct drag_wait drag_waits[AIR61_STALLS];
@@ -4769,7 +4770,7 @@ int main(int argc,char **argv) {
          * unattended check. Idle GUI waits would hide actual frame cadence. */
         bool connecting=home_check && wifi_check.phase==1 && wifi_check.cycles<3 && !s.exiting;
         if(connecting || s.scene.connection_frame) {
-            s.scene.connection_frame=connecting?progress[wifi_check.cycles].flips+1:0;
+            s.scene.connection_frame=connecting?progress[wifi_check.cycles].updates+1:0;
             desk_damage_add(&s.damage,desktop_connection_track(canvas.width,canvas.height));
         }
         /* Clients and workers continue updating the private scene. The next
@@ -4907,7 +4908,7 @@ int main(int argc,char **argv) {
             long end=s.damage.count?srv_monotonic_us():0;
             if(connecting && !failed) {
                 struct connect_progress *c=&progress[wifi_check.cycles];
-                if(!fenced_present || end<=0 || (uint64_t)end<=c->presented)failed=1;
+                if(!desktop_motion_progress(home_fb_check,fenced_present,before_bytes,bytes,c->presented,end))failed=1;
                 else {
                     uint64_t gap=(uint64_t)end-c->presented;
                     if(gap>c->peak_gap) {
@@ -4915,7 +4916,7 @@ int main(int argc,char **argv) {
                         c->peak_at=c->presented-c->start;
                     }
                     if(gap>50000)++c->slow;
-                    ++c->flips;
+                    ++c->updates;
                     c->presented=(uint64_t)end;
                 }
             }
@@ -5589,9 +5590,11 @@ int main(int argc,char **argv) {
                 i+1,progress[i].samples,(unsigned long long)progress[i].peak,progress[i].late);
         for(unsigned i=0;i<3;i++) {
             const struct connect_progress *c=&progress[i];
-            if(c->flips<2)failed=1;
-            desk_log("air-home-wifi: motion=%u flips=%u span_us=%llu peak_us=%llu at_us=%llu over_50ms=%u\n",
-                i+1,c->flips,(unsigned long long)(c->presented-c->start),
+            if(c->updates<2)failed=1;
+            desk_log(home_fb_check?
+                "air-home-wifi: motion=%u uploads=%u span_us=%llu peak_us=%llu at_us=%llu over_50ms=%u\n":
+                "air-home-wifi: motion=%u flips=%u span_us=%llu peak_us=%llu at_us=%llu over_50ms=%u\n",
+                i+1,c->updates,(unsigned long long)(c->presented-c->start),
                 (unsigned long long)c->peak_gap,(unsigned long long)c->peak_at,c->slow);
         }
         desk_log("air-home-wifi: idle_lease_us=%llu\n",(unsigned long long)wifi_check.idle_us);

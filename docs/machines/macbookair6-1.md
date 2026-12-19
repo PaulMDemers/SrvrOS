@@ -103,6 +103,19 @@ three lease cycles, DNS and HTTP, the gateway echo workload, independent
 USB file readback and clean controller shutdown. This does not enable
 networking in ordinary Air6,1 Home.
 
+Release `6565cfbc7fe2feb8` at `4380e5100` reached three connections in
+`session-000662f5a288f0e6-00`. Eight HTTP responses returned 200, all
+1,040 gateway echoes returned and Ubuntu independently verified all eight
+4 KiB samples. The desktop skipped motion timing on the boot framebuffer
+and failed its fenced flip check. Exit status 1 prevented the final
+disconnect receipt. The radio stopped and Ubuntu rebound wl. Treat this
+as incomplete and retain the WPA2 release for recovery.
+
+For the Air6,1 check require at least two successful nonempty framebuffer
+uploads with increasing completion times per connection, an idle display
+handoff and all three lease retirement receipts. Upload timing excludes
+scanout. Air7,2 continues to require fenced presentation.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.
