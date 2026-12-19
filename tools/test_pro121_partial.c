@@ -157,8 +157,47 @@ static int upload_frame_rect(void *ctx,struct desk_rect r) {
     ((struct present_frame *)ctx)->uploaded++;
     return 0;
 }
-static void desk_log(const char *format,...) {assert(strstr(format,"pro121-scan:"));}
+static void desk_log(const char *format,...) {assert(strstr(format,"pro121-scan:") || strstr(format,"pro121-motion"));}
 #include "../userspace/deskd/pro121_scan_present.h"
+
+#include "../userspace/deskd/pro121_motion.h"
+
+static void interactive(void) {
+    assert(!motion_phase(3999999));
+    for(unsigned i=0;i<=5;i++)assert(strlen(motion_prompt(i))<96);
+    for(unsigned i=1;i<=5;i++) {
+        unsigned start=4000000+(i-1)*10000000;
+        assert(motion_phase(start-1)==i-1 && motion_phase(start)==i);
+    }
+    struct scan_trial t={.begin=1000};
+    struct motion_trial m={.phase=2};
+    t.pending.retried=true;
+    motion_record(&m,1,&t,0,0,0,0);
+    assert(m.deferred_at==1000);
+    t.pending.retried=false;
+    t.begin=11000;
+    motion_record(&m,2,&t,0,0,0,11321);
+    const struct motion_row *r=&m.rows[2][1];
+    assert(!m.bad && !m.deferred_at && r->count==1 && r->retries==1 && r->recovered==1);
+    assert(r->merged==1 && r->gap_sum==10000 && r->complete_max==10321);
+    assert(!m.rows[2][2].count);
+    m.phase=4;
+    t.pending.retried=true;
+    motion_record(&m,2,&t,0,0,0,0);
+    t.pending.retried=false;
+    t.begin=23200;
+    t.fallback=1;
+    motion_record(&m,0,&t,0,0,0,26000);
+    r=&m.rows[4][2];
+    assert(!m.bad && r->missed==1 && !r->merged && r->gap_max==12200 && r->complete_sum==15000);
+    motion_report(&m);
+    t.pending.retried=true;
+    motion_record(&m,1,&t,1,0,0,0);
+    t.pending.retried=false;
+    t.begin--;
+    motion_record(&m,1,&t,1,0,0,25000);
+    assert(m.bad);
+}
 
 static void diagnostic(void) {
     struct desk_damage d;
@@ -201,6 +240,7 @@ static void diagnostic(void) {
 }
 
 int main(void) {
+    interactive();
     diagnostic();
     printf("profile %u %u %u\n",PRO121_SMALL_US,PRO121_WINDOW_US,PRO121_DISPATCH_US);
     geometry();reject();present();

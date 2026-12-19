@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 assert fixture or len(sys.argv)==2
-scan_vm=r=='--scan-vm'
+motion=r=='--motion-vm'
+scan_vm=motion or r=='--scan-vm'
 if scan_vm:
  import shutil
  scratch=tempfile.TemporaryDirectory()
@@ -22,7 +23,8 @@ if scan_vm:
  version='ram-usb-v1-pro121-auto-desktop-8adf57e0'
  shutil.copyfile(root/'build/limine-binary/BOOTX64.EFI',stage/'loader/BOOTX64.EFI')
  for name in ('srvros.elf','initramfs.tar'):
-  shutil.copyfile(root/'build/pro121-scan'/name,stage/name)
+  folder='build/pro121-motion' if motion and name=='initramfs.tar' else 'build/pro121-scan'
+  shutil.copyfile(root/folder/name,stage/name)
  assert b'pro121-scan-check:' in (stage/'srvros.elf').read_bytes()
  hashes={name:b.digest(stage/name) for name in b.FILES if not name.endswith('limine.conf')}
  r=b.release_id(hashes,version)
@@ -72,7 +74,33 @@ with tempfile.TemporaryDirectory() as tmp:
    def wait(key,seconds=60):
     text=wait_for(serial,lambda s:key in s,p,seconds)
     print(i,key,flush=True);return text
-   wait('deskhelp: page=laptop-trial',180)
+   if motion:
+    import socket
+    from uefi_usb_smoke import qmp_command
+    startup=wait('pro121-cycle: interactive Help x=',180)
+    x,y,width=map(int,re.search(r'interactive Help x=(\d+) y=(\d+) width=(\d+)',startup).groups())
+    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
+     sock.settimeout(5)
+     sock.connect(str(qmp))
+     sock.recv(4096)
+     qmp_command(sock,{"execute":"qmp_capabilities"})
+     def pointer(kind,**data):
+      qmp_command(sock,{"execute":"input-send-event","arguments":{"events":[{"type":kind,"data":data}]}})
+      time.sleep(.08)
+     for phase in range(1,5):
+      wait(f'pro121-motion-phase: {phase} ',60)
+      if phase==3:
+       for axis,distance in (('x',x+width//2-24),('y',y+18-56)):
+        while distance:
+         delta=max(-60,min(60,distance))
+         pointer('rel',axis=axis,value=delta)
+         distance-=delta
+       pointer('btn',button='left',down=True)
+      for delta in [8]*12+[-8]*12:
+       pointer('rel',axis='x',value=delta)
+     pointer('btn',button='left',down=False)
+   else:
+    wait('deskhelp: page=laptop-trial',180)
    assert p.wait(timeout=180)==0
    text=serial.read_text(errors='replace')
    assert 'pro121-cycle: USB clean, returning to Ubuntu' in text
@@ -128,7 +156,14 @@ with tempfile.TemporaryDirectory() as tmp:
   for session in sessions:
    assert b'bcm43602: refused identity' in saved.read(session+'/boot.log')
    assert r.encode() in saved.read(session+'/boot.log')
-   verify_exit(saved.read(session+'/exit.log').decode(errors='replace'))
+   verify_exit(saved.read(session+'/exit.log').decode(errors='replace'),motion=motion)
+   if motion:
+    from pro121_motion import analyze
+    result=analyze(saved.read(session+'/exit.log').decode(),vm=True)
+    assert 'pro121-scan-check:' not in text and b.verify(stage,r)==manifest
+    print('PASS Q35 motion',result['counts'],r,flush=True)
+    scratch.cleanup()
+    sys.exit(0)
    if scan_vm:
     end=saved.read(session+'/exit.log').decode(errors='replace')
     match=re.findall(r'pro121-scan: probes=96 fits=0 deferred=0 fallback=(\d+) invalid=(\d+) late=0 pending=0 recovered=0 missed=0',end)

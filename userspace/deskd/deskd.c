@@ -159,6 +159,9 @@ static void ui_log(const char *format,...) {
 #define desk_log(...) ui_log(__VA_ARGS__)
 #ifdef SRVROS_PRO121_SCAN_PRESENT
 #include "pro121_scan_present.h"
+#ifdef SRVROS_PRO121_MOTION
+#include "pro121_motion.h"
+#endif
 #elif defined(SRVROS_PRO121_AUTO)
 #include "pro121_timer.h"
 #endif
@@ -3361,6 +3364,9 @@ int main(int argc,char **argv) {
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
+#ifdef SRVROS_PRO121_MOTION
+    else if(gpu_cycle) spawn_app(&s,DESK_APP_HELP,"desktop");
+#endif
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
@@ -3379,7 +3385,11 @@ int main(int argc,char **argv) {
         s.scene.automatic_test=1;
     if(gpu_cycle) {
         s.scene.automatic_test=1;
+#ifdef SRVROS_PRO121_MOTION
+        strcpy(s.scene.notice,motion_prompt(0));
+#else
         strcpy(s.scene.notice,"GPU diagnostics. Help will close automatically after 15 seconds. No input needed.");
+#endif
     }
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
@@ -3518,6 +3528,12 @@ int main(int argc,char **argv) {
     bool home_ready=false;
     uint64_t cycle_start=gpu_cycle?(uint64_t)srv_monotonic_us():0,cycle_ready=0;
     bool cycle_done=false;
+#ifdef SRVROS_PRO121_MOTION
+    static struct motion_trial movement;
+    const uint64_t cycle_dwell=MOTION_DWELL,cycle_limit=90000000;
+#else
+    const uint64_t cycle_dwell=15000000,cycle_limit=60000000;
+#endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     static struct scan_trial scan_trial;
 #elif defined(SRVROS_PRO121_AUTO)
@@ -3526,11 +3542,22 @@ int main(int argc,char **argv) {
     while (!quit) {
         if(gpu_cycle) {
             uint64_t t=(uint64_t)srv_monotonic_us();
-            if(t<cycle_start || t-cycle_start>=60000000u) {
+            if(t<cycle_start || t-cycle_start>=cycle_limit) {
                 desk_log("pro121-cycle: desktop timeout\n");
                 failed=1;break;
             }
-            if(!s.exiting && ((cycle_ready && t-cycle_ready>=15000000u) ||
+#ifdef SRVROS_PRO121_MOTION
+            if(cycle_ready && !s.exiting && !scan_trial.pending.retried) {
+                unsigned phase=motion_phase(t-cycle_ready);
+                if(phase!=movement.phase) {
+                    movement.phase=phase;
+                    strcpy(s.scene.notice,motion_prompt(phase));
+                    desk_damage_add(&s.damage,(struct desk_rect){0,height-112,width,36});
+                    desk_log("pro121-motion-phase: %u elapsed=%llu\n",phase,(unsigned long long)(t-cycle_ready));
+                }
+            }
+#endif
+            if(!s.exiting && ((cycle_ready && t-cycle_ready>=cycle_dwell) ||
                              (!cycle_ready && t-cycle_start>=30000000u))) {
                 cycle_done=cycle_ready!=0;
 #ifdef SRVROS_PRO121_AUTO
@@ -4299,6 +4326,9 @@ int main(int argc,char **argv) {
         }
         unsigned snap_from=s.scene.snap_preview;
         int cursor_changed=0,window_moved=0;
+#ifdef SRVROS_PRO121_MOTION
+        unsigned motion_kind=0;
+#endif
         long poll_clock=timed?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
         if(timed) desktop_timing_poll(&timing,poll_time);
@@ -4313,6 +4343,9 @@ int main(int argc,char **argv) {
             int motion=!(e.flags&MOUSE_CANCEL) && ((e.flags&MOUSE_ABSOLUTE)?
                 (x!=previous_x || y!=previous_y):(e.dx || e.dy));
             if(ehci_trial && motion) ehci_axes|=(x!=previous_x?1u:0u)|(y!=previous_y?2u:0u);
+#ifdef SRVROS_PRO121_MOTION
+            if(!motion_kind && motion && (x!=previous_x || y!=previous_y))motion_kind=1;
+#endif
             if(paced && motion && (x!=previous_x || y!=previous_y))cursor_changed=1;
             if(timed) {
                 long now=srv_monotonic_us();
@@ -4468,6 +4501,9 @@ int main(int argc,char **argv) {
                     if(pro81_present && (e.buttons&MOUSE_LEFT) &&
                         (x<w->frame.x || x>=w->frame.x+w->frame.w || y<w->frame.y || y>=w->frame.y+43))
                         capture_edges++;
+#ifdef SRVROS_PRO121_MOTION
+                    if(w->frame.x!=drag_last.x || w->frame.y!=drag_last.y)motion_kind=2;
+#endif
                     if(paced && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))window_moved=1;
                     if(ehci_gesture_trial && (e.buttons&MOUSE_LEFT) && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))
                         ehci_drag_displaced=true;
@@ -4694,10 +4730,16 @@ int main(int argc,char **argv) {
         bool scan_pass=gpu_cycle && cycle_ready && !s.exiting && !s.parked && !quit &&
             !fenced_present && info.width==2560 && info.height==1600 &&
             session_output_scale(&s)==2 && pro121_valid_damage(&s.damage);
+#ifdef SRVROS_PRO121_MOTION
+        if(scan_pass && s.damage.count && (movement.phase==1 || movement.phase==3))
+            movement.rows[movement.phase][motion_kind].count++;
+        scan_pass=scan_pass && (movement.phase==2 || movement.phase==4);
+#else
         if(scan_pass && !scan_trial.pending.retried && scan_trial.probes<96) {
             unsigned i=scan_trial.probes++;
             desk_damage_add(&s.damage,(struct desk_rect){320,(int)(i*137%640),640,160});
         }
+#endif
 #endif
         if(s.parked)s.damage.count=0;
         loop_trace_stamp(&loop_trace,LOOP_RENDER);
@@ -4723,7 +4765,14 @@ int main(int argc,char **argv) {
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
 #ifdef SRVROS_PRO121_SCAN_PRESENT
         if(scan_pass && s.damage.count) {
+#ifdef SRVROS_PRO121_MOTION
+            unsigned prior_fallback=scan_trial.fallback,prior_invalid=scan_trial.invalid,prior_late=scan_trial.late;
+#endif
             if(scan_present(&scan_trial,&frame,&s.damage,&bytes))failed=1;
+#ifdef SRVROS_PRO121_MOTION
+            if(!failed)motion_record(&movement,motion_kind,&scan_trial,prior_fallback,prior_invalid,prior_late,
+                movement.deferred_at?srv_monotonic_us():0);
+#endif
             if(!failed && scan_trial.pending.retried) {
                 held_damage=s.damage.count;
                 s.damage.count=0;
@@ -4793,7 +4842,11 @@ int main(int argc,char **argv) {
             struct desktop_window *w=desktop_window_at(&s.scene,0);
             if(w && w->pixels && w->application==DESK_APP_HELP) {
                 cycle_ready=(uint64_t)srv_monotonic_us();
+#ifdef SRVROS_PRO121_MOTION
+                desk_log("pro121-cycle: interactive Help x=%d y=%d width=%d\n",w->frame.x,w->frame.y,w->frame.w);
+#else
                 desk_log("pro121-cycle: Help rendered, waiting 15 seconds\n");
+#endif
             }
         }
         if(air_home && painted && !failed) {
@@ -5211,6 +5264,9 @@ int main(int argc,char **argv) {
     }
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     if(gpu_cycle)scan_report_trial(&scan_trial);
+#ifdef SRVROS_PRO121_MOTION
+    if(gpu_cycle)motion_report(&movement);
+#endif
 #elif defined(SRVROS_PRO121_AUTO)
     if(gpu_cycle && !pairs.retired) {
         if(pairs.opened)desk_file_job_close(&pairs.job);

@@ -5912,3 +5912,33 @@ VM checks and return evidence. Compare ordinary and scanline-aware
 motion for cursor sweeps and actual window drags. Record retry intervals
 and operator observations separately. No production scheduling, USB
 timing, GPU retirement, VT-d, SSD or Wi-Fi changes.
+
+#### 2026-12-19 · Interactive motion trial prepared
+
+`make test-pro121-motion-vm` pairs a diagnostic compositor with the
+byte-identical scan kernel from `423262a768d05a03`. No synthetic
+invalidations or additional waits. The banner introduces the comparison
+for four seconds, then shows four ten-second rounds and three seconds
+for release. Move the pointer across Help without pressing during
+rounds 1 and 2. Drag the title bar horizontally during rounds 3 and 4.
+Use similar speeds and avoid snapping. Compare visible horizontal splits
+and perceived lag within each pair. Help closes automatically.
+
+A uses ordinary presentation. B uses at most one retry. Count batches
+by actual motion, with window displacement taking precedence over
+pointer displacement. Other damage has its own row. Attribute a retry
+to the first batch, even when more motion is merged. Elapsed times in
+microseconds run from the start of the original line query to the
+next query and through CPU upload return respectively. The latter
+includes the second composition and the upload. Neither measures
+input-to-photon latency. Zero retries means no retry time estimate.
+Use `tools/pro121_motion.py` to validate the phase sequence, per-class
+totals, latency sums and maxima against the overall scan report.
+Record the operator's observations separately.
+
+33 host tests passed with the same three pins as the scan trial.
+Disposable Q35 payload `c771a4e287fbd802` recorded 24/24 pointer
+batches and 23/24 displaced-window batches using monitor input. All
+51 scan queries fell back as required without a physical panel.
+Saved evidence, clean unmount and reset passed. Native measurements
+and visual comparison remain pending.

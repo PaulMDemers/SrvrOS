@@ -10882,7 +10882,8 @@ build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
 build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf
 build/pro121-scan/initramfs.tar: build/pro121-scan/deskd.elf
-build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/pro121-motion/initramfs.tar: build/pro121-motion/deskd.elf
+build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
@@ -11380,3 +11381,15 @@ pro121-scan: $(PRO121_SCAN_DIR)/srvros.elf $(PRO121_SCAN_DIR)/deskd.elf
 .PHONY: test-pro121-scan-vm
 test-pro121-scan-vm: pro121-scan $(PRO121_SCAN_DIR)/initramfs.tar
 	$(PYTHON) tools/pro121_defer_smoke.py --scan-vm
+
+
+# The interactive variant changes deskd only. Reuse the qualified scan kernel.
+build/pro121-motion/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_SCAN_PRESENT -DSRVROS_PRO121_MOTION -c $< -o $@
+build/pro121-motion/deskd.elf: build/pro121-motion/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+-include build/pro121-motion/deskd.d
+.PHONY: test-pro121-motion-vm
+test-pro121-motion-vm: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-motion/initramfs.tar
+	$(PYTHON) tools/pro121_defer_smoke.py --motion-vm
