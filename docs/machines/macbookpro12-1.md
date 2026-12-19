@@ -4536,3 +4536,38 @@ observations do not identify the cause or measure interrupt delivery
 latency. Compare ownership and interrupt masking across those transfers
 read-only before considering any policy change. This is a single boot
 per configuration. No production scheduling or device changes.
+
+### Read-only xHCI service timing (18 December 2026)
+
+In the previous surface-copy run all three longest IRQ0 entry gaps
+ended inside the session-a.log save. The last yield site before each
+entry was storage_bulk_transfer. A call-site fingerprint alone cannot
+distinguish time spent polling from time spent servicing another thread.
+
+Release `6008690d3e1cfb1d` from `1f1eccfe9` adds a CPU0 RAM trace to the
+automatic diagnostic. Keep the original doorbell, event reads, 256-spin
+clock sampling, 1000 us service decision, wait threshold, deadline,
+quarantine and completion handling. There are no new PM timer or
+controller reads. Record ordered TSC stamps after the existing initial
+clock sample, on both sides of existing service calls and at successful
+return. The measurements add execution time and do not change policy.
+
+Count every transfer. Keep up to 128 service intervals with a transfer
+ordinal, direction, length, owner depth, syscall, spin delta inputs,
+existing PM samples and tick counts. Never retain the data buffer or its
+address. Emit the summary after tick collection stops. A changed owner,
+overflow, incomplete transfer or mismatched yield invalidates the trace.
+Replay the exit receipt with `pro121_usb_gap.replay(text, cost)`. Match
+storage yields by their linked call site and timestamps. Correlate the
+eight longest tick intervals with service calls and check whether the
+preceding poll crossed the nominal tick. An unchanged interrupt epoch
+does not by itself prove continuous masking. Controller completion
+observation is a software timestamp, not the hardware completion time.
+
+Use the two VM commands from the initial deferral section. The exact
+image completed 219 transfers and the RAM-owner fixture completed 216.
+Both saved four cumulative receipts and reset cleanly. Neither reached
+a USB yield or wait. The host fixture exercises a yield followed by a
+wait on the same command, checks the tick join and rejects malformed
+records. Native correlation is pending. Both graphics budgets and the
+existing hardware gates remain in force.
