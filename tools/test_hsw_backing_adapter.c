@@ -18,6 +18,13 @@ uint64_t service_window_test_irq_save(void) {return 0;}
 void service_window_test_irq_restore(uint64_t flags) {assert(!flags);}
 static bool desk_servicing;
 #ifdef SRVROS_AIR61_HOME_IDLE
+static bool watching_peer;
+bool scheduler_peer_begin(void) {assert(!watching_peer);watching_peer=true;return true;}
+bool scheduler_peer_end(struct scheduler_peer_turn *out) {
+ assert(watching_peer);watching_peer=false;
+ if(desk_checkpoints==12)*out=(struct scheduler_peer_turn){17,phase_now.prepared+1,25000};
+ return true;
+}
 bool mouse_primary_held(void) {return flip_latches>=4 && flip_latches<=7;}
 #endif
 bool air61_sustained,air61_home,air61_session;
@@ -27,6 +34,10 @@ void scheduler_io_checkpoint(void) {
  assert(hsw_test_space==0x4000 && flip_arms==flip_latches);
  if(!desk_servicing)return; /* Clearing the staging image. */
  assert(!display_present_owned_staging(7));
+#ifdef SRVROS_AIR61_HOME_IDLE
+ /* Inject a long pre-arm service turn on submission six only. */
+ if(air61_adaptive_home && desk_checkpoints==10)test_ticks+=25000;
+#endif
  if(flip_fault==12 && !flip_arms)rh_mock[RH_STEP+1040]^=4096;
  if(flip_fault==13 && flip_arms==1)sim_live=0;
 }

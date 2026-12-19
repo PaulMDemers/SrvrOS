@@ -91,6 +91,7 @@
 #include <srvros/monitor.h>
 #include <srvros/local_auth.h>
 #include <srvros/mouse.h>
+#include "drivers/air61_delivery.h"
 #include <srvros/net.h>
 #include <srvros/pci.h>
 #include <srvros/net_device.h>
@@ -1498,9 +1499,20 @@ static bool air61_run_desktop(const char *args) {
 #ifdef SRVROS_AIR61_SERVICES
     if(air61_laptop_services) {
         bool native=display_profile_is_air61_board();
-        if(ready && native)gui_light_air61();
+        if(ready && native) {gui_light_air61();air61_delivery_begin();}
         ok=ready && battery_home_desktop_logged_session_run(
             rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
+        if(ready && native) {
+            const struct air61_deliveries *log=air61_delivery_end();
+            uint64_t n=log->total>AIR61_DELIVERIES?AIR61_DELIVERIES:log->total;
+            console_printf("air61-deliveries: retained=%u dropped=%u\n",n,log->total-n);
+            for(uint64_t i=0;i<n;i++) {
+                const struct air61_delivery *r=&log->rows[i];
+                console_printf("air61-delivery: v1 %u %u %u %u %u %u %u %u %u %u %u\n",
+                    i+1,r->previous,r->scan,r->oldest,r->newest,r->first_report,
+                    r->last_report,r->max_gap,r->reports,r->changed,r->empty);
+            }
+        }
         struct battery_service_status battery;
         battery_service_status(&battery);
         if(native) {
@@ -4618,8 +4630,15 @@ void kmain(void) {
                             "Watch for tearing or pauses. Ubuntu returns automatically.\n");
                     }
                     console_sync();
-                    uint64_t start=timer_monotonic_us();
-                    while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                    /* Only timed trials need a lead-in for operator input.
+                     * Normal Home already checked the keyboard and trackpad. */
+#ifdef SRVROS_AIR61_HOME_DEFAULT
+                    if(!air61_session)
+#endif
+                    {
+                        uint64_t start=timer_monotonic_us();
+                        while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                    }
                 }
             }
 #endif
