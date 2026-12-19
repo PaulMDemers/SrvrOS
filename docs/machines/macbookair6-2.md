@@ -1944,3 +1944,19 @@ writes. Ubuntu returned with a new boot ID, the one-shot cleared and
 EFI, recovery and the installed payload verified. Only the new receipt
 and workspace metadata changed on USB. No offline USB check ran on
 return. The archived `browse-return/series.json` compares both boots.
+
+### Terminal link recovery build, final return (2026-12-19)
+
+Release `fd6978949df386e8` from `96c69b5e7` passed. All three boots
+of the same recovery kernel reached readiness in 40 microseconds over
+two polls with no busy samples. All eleven hashes matched 13,563,356
+bytes on each boot. The final desktop exited, the internal mount was
+released without journal replay or ATA writes, and the port retired
+with both engines stopped and CI and SACT clear.
+
+Ubuntu returned with a distinct boot ID and the one-shot cleared.
+Ubuntu EFI, recovery and the installed release verified. Only the new
+receipt and workspace metadata changed on USB. No offline USB check
+ran on return. The archived `browse-return/series.json` compares the
+three passes. None exercised terminal COMRESET. The earlier intermittent
+timeout remains unexplained and physical reset recovery remains unverified.
