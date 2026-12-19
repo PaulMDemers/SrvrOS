@@ -8,6 +8,9 @@ static struct {unsigned seed_smi;} air_boot;
 static bool bootstrap_smi_supported(void){return true;}
 static unsigned bootstrap_smi_count(int n){return n+(mode==22);}
 static bool intel_vcs1_rtc_complete(void){return mode!=23;}
+#ifdef SRVROS_AIR71_ROUTES
+#include "test_air71_routes.inc"
+#endif
 static unsigned issued;
 static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
 static void mock_status(unsigned v){
@@ -29,16 +32,35 @@ static void mock_status(unsigned v){
     case 0xf0004:assert(n<=1);reply=n?0x20023:0x10001;break;
     case 0xf0005:assert(n==1);reply=0x101;break;
     case 0xf2000:assert(n==1);reply=mode==29?0:0x106b7d00;break;
-    case 0xf0009:assert(n>=2 && n<=36);reply=n<=24?0x400:0;break;
+    case 0xf0009:assert(n>=2 && n<=36);
+#ifdef SRVROS_AIR71_ROUTES
+        reply=caps[n];
+#else
+        reply=n<=24?0x400:0;
+#endif
+        break;
     case 0xf0500:assert(n>=1 && n<=24);reply=mode==30?0x100:n==1?0:0x33;break;
+#ifdef SRVROS_AIR71_ROUTES
+    default:reply=mock_route(n,cmd&0xfffff);
+        if(mode==38 && tag_writes==1){mock_mmio[0x68]=1;return;}
+        break;
+#else
     default:assert(0);
+#endif
     }
     word(0x64,reply);
     mock_mmio[0x68]=2;
 }
 #include "../kernel/src/drivers/air71_codec.inc"
 int main(void){
+#ifdef SRVROS_AIR71_ROUTES
+    for(mode=20;mode<=39;mode++){
+        memset(routes,0,sizeof routes);
+        batches=sets=temporary=returned=tag_writes=0;
+        tag_owed=false;tag=mode==39?129:0;
+#else
     for(mode=20;mode<=31;mode++){
+#endif
         memset(&cs71,0,sizeof cs71);
         memset(mock_mmio,0,sizeof mock_mmio);
         codec_candidate=NULL;
@@ -53,6 +75,18 @@ int main(void){
         if(mode==31)mock_mmio[0x4c]=2;
         bool ok=air71_codec_query();
         if(mode>=24 && mode<=27){assert(!ok && mapped && cs71.uncertain);continue;}
+#ifdef SRVROS_AIR71_ROUTES
+        if(mode==36 || mode==38){assert(!ok && mapped && tag_owed);continue;}
+        if(mode==20 || mode>=32){
+            assert(ok && !mapped && !tag_owed && batches==10);
+            assert(tag==(mode==39?129:0));
+            assert(tag_writes==((mode==32 || mode==34 || mode==39)?0:mode==35?1:2));
+            assert(route_same(1)==(mode!=32) && route_same(2)==(mode!=32 && mode!=33));
+            assert(air_audio_read(0x60,4)==0xf0002 && air_audio_read(0x64,4)==0x100300);
+            assert(mock_mmio[14]==1 && mock_mmio[0x5d]==1 && mock_mmio[0x68]==2);
+            continue;
+        }
+#endif
         assert(ok && !mapped && mock_mmio[14]==1 && mock_mmio[0x5d]==1);
         if(mode==20)assert(issued==90 && cs71.stage==4);
         else if(mode>=28 && mode<=30)assert(issued && cs71.stage<4);

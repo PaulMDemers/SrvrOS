@@ -1,5 +1,5 @@
-/* v12 only. Post-EFI, after retirement, not the passive audio audit.
- * HDA 1.0a 3.4 and 7.3. Only immediate GETs, never touch DMA or wake
+/* v12 power phase, also required by v13. Post-EFI, after retirement, not the passive audio audit.
+ * HDA 1.0a 3.4 and 7.3. Power queries use GETs, never touch DMA or wake
  * status. The completed PIO result is consumed, not replayed. */
 static struct {
     unsigned last,reply,commands,stores,stage;
@@ -27,9 +27,16 @@ static void cs71_status(uint16_t value) {
     cs71.stores++;
 }
 
-static bool cs71_get(unsigned node,unsigned op,unsigned *answer) {
-    if(node>36 || (op!=0xf0009 && op!=0xf0500 && op!=0xf0000 && op!=0xf0002 &&
-       op!=0xf0004 && op!=0xf0005 && op!=0xf2000) || !cs71_quiet())return false;
+static bool cs71_transfer(unsigned node,unsigned op,unsigned *answer) {
+    if(node>36 || op>0xfffff || !cs71_quiet())return false;
+    if(!(op&0x80000)){
+#ifdef SRVROS_AIR71_ROUTES
+        if(node!=17 || (op!=0x7083e && op!=0x70800) ||
+           cs71.last!=0x11f0800 || cs71.reply!=(op==0x7083e?0u:62u))return false;
+#else
+        return false;
+#endif
+    }
     unsigned cmd=(node<<20)|op;
     cs71.uncertain=true;
     cs71_status(2); /* acknowledge only the just-verified valid PIO result */
@@ -56,6 +63,16 @@ static bool cs71_get(unsigned node,unsigned op,unsigned *answer) {
     }
     return false; /* no retries, forced busy clear or link reset */
 }
+
+static bool cs71_get(unsigned node,unsigned op,unsigned *answer) {
+    if(node>36 || (op!=0xf0009 && op!=0xf0500 && op!=0xf0000 && op!=0xf0002 &&
+       op!=0xf0004 && op!=0xf0005 && op!=0xf2000))return false;
+    return cs71_transfer(node,op,answer);
+}
+
+#ifdef SRVROS_AIR71_ROUTES
+#include "air71_routes.inc"
+#endif
 
 static bool cs71_measure(void) {
     unsigned v;
@@ -112,5 +129,8 @@ __attribute__((noinline)) bool air71_codec_query(void) {
     if(good)for(unsigned n=1;n<=24;n++)
         console_printf("air71-power: node=%u first=%u second=%u\n",
                        (uint64_t)n,(uint64_t)cs71.power[0][n],(uint64_t)cs71.power[1][n]);
+#ifdef SRVROS_AIR71_ROUTES
+    if(good)return air71_route_query();
+#endif
     return true;
 }

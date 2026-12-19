@@ -58,7 +58,7 @@ bool vmm_virt_to_phys(uint64_t va,uint64_t *pa){assert(va==(uintptr_t)mock_mmio)
 bool vmm_map_page(uint64_t va,uint64_t pa,uint64_t flags){
     writable=!!(flags&VMM_PAGE_WRITABLE);
 #ifdef TEST_CODEC
-    assert(writable==(maps==1));
+    assert(writable==(maps>=1));
     flags&=~VMM_PAGE_WRITABLE;
 #else
     assert(!writable);

@@ -5674,3 +5674,38 @@ enable reporting, change output, acknowledge wake or RIRB status,
 replay DMA addresses or change power. Require original readback and
 a second inventory. Remain contained on uncertain writes. D3hot
 stays unauthorized. No Home or other machine changes.
+
+### Air7,1 route inventory and disabled tag test
+
+Use `--intel-gt-vcs1-routes-air71` on 6ADA-85BB. The v13 image
+retains all v12 prerequisites and its 90-command power phase. Each
+route batch reacquires the controller, validates the CS4208 and board,
+has its own 100 ms bound and ends with a fresh revision reply and
+mapping retirement. Three batches cover each snapshot. Two matching
+snapshots precede the optional tag operation and one follows it.
+
+The wake row records PMCSR, GCTL, WAKEEN, STATESTS, INTCTL, INTSTS
+and RIRBSTS plus AFG GPIO capability, data, enable, direction, wake,
+unsolicited, sticky and function unsolicited control. Each node row
+contains widget capabilities, connection count and packed short list,
+selector, pin capabilities, default configuration, pin control and sense,
+unsolicited control, converter stream and format, output and three
+input amplifier pairs (left in low byte). Skip unsupported fields.
+Distinguish event settings and retained status from new jack events.
+Neither ring starts. No event generation, FIFO drain, PME, STATESTS
+or RIRB status acknowledgement is part of the trial.
+
+Only on pin 0x11 with the expected capabilities, fixed connection,
+source 02, no presence indication and disabled zero tag is a temporary
+tag 62 allowed. Both [HDA 708h payloads](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=165)
+keep enable clear. Require immediate F08h reads before each SET and
+after restoration. A no-op, skipped change or any inventory difference
+does not prove restoration. If the command outcome is uncertain, stop
+before device startup. Never guess a recovery write. Compare all ten
+batch handbacks and both USB logs. D3hot, active unsolicited delivery,
+DMA restart and full route restoration remain outside this evidence.
+
+The model exercised successful readback, drift before and after,
+presence, active tag refusal, an ignored SET, unexpected SET reply,
+lost response and failed rollback. The collector rejected conflicting
+logs and incorrect counts. 504 focused tests passed. Native test pending.

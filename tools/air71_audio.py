@@ -211,3 +211,66 @@ def codec_result(data, link, response):
         nodes.append(dict(node=n, samples=samples, stable=samples[0] == samples[1]))
     return dict(afg=nodes[0], widgets=nodes[1:], stable=all(n["stable"] for n in nodes),
                 d3_authorized=False)
+
+
+def route_result(data):
+    """v13 compares actual readbacks. Never interpret latched bits as new events."""
+    rows = [[s for s in data[name].decode(errors="replace").splitlines()
+             if s.startswith("air71-route")] for name in ("boot.log", "exit.log")]
+    if rows[0] != rows[1] or len(rows[0]) != 109:
+        raise ValueError("Missing or conflicting route records")
+    images = []
+    # Each of the three inventories has three identity/revision brackets.
+    commands = 3 * (3 * 3 + 8) + 3  # plus the independent tag bracket
+    for p in range(3):
+        head = re.fullmatch(f"air71-route-wake: p={p} ctrl=8,1,0,1,0,0,1 gpio=" +
+                            r"([0-9]{1,10}(?:,[0-9]{1,10}){7})", rows[0][36*p])
+        if not head:
+            raise ValueError("Wake state or inventory order changed")
+        values = list(map(int, head[1].split(",")))
+        if values[0] >= 0xffffffff or max(values[1:]) > 255 or values[7] & 64:
+            raise ValueError("Invalid GPIO or AFG controls")
+        gpio = dict(zip("caps data enable direction wake unsolicited sticky afg_unsol".split(), values))
+        nodes = []
+        for n in range(2, 37):
+            m = re.fullmatch(f"air71-route: p={p} n={n} d=" +
+                             r"([0-9]{1,10}(?:,[0-9]{1,10}){14})", rows[0][p*36+n-1])
+            if not m:
+                raise ValueError("Invalid route order or width")
+            raw = list(map(int, m[1].split(",")))
+            cap, count, conn, sel, pc, config, pin, sense, unsol, stream, fmt, out, *amps = raw
+            kind = (cap >> 20) & 15
+            inputs = max(count, 1) if cap & 2 else 0
+            links = [(conn >> (8*i)) & 255 for i in range(min(count, 3))]
+            if (max(raw) >= 0xffffffff or (n <= 15 and kind > 1) or (16 <= n <= 34 and kind != 4)
+                    or count > 3 or bool(count) != bool(cap & 256) or (not count and conn)
+                    or any(not 2 <= x <= 36 for x in links) or sel >= max(1, count)
+                    or pin > 255 or (kind != 4 and (pc or config or pin or sense))
+                    or (sense and not pc & 4) or unsol & ~0xbf or (unsol and not cap & 128)
+                    or stream > 255 or fmt > 65535 or (kind > 1 and (stream or fmt))
+                    or (out and not cap & 4) or any(amps[inputs:])
+                    or max([out]+amps) > (65535 if cap & 1 else 255)):
+                raise ValueError("Inconsistent route capabilities or controls")
+            commands += (1 + 2*bool(count) + (count > 1) + 3*(kind == 4) + bool(pc & 4)
+                         + bool(cap & 128) + 2*(kind < 2) + (inputs + bool(cap & 4))*(1 + (cap & 1)))
+            nodes.append(dict(node=n, caps=cap, connections=links, raw_list=conn, select=sel,
+                              selected=links[sel] if count else None, pin_caps=pc, config=config,
+                              pin=pin, sense=sense, unsolicited=bool(unsol & 128), tag=unsol & 63,
+                              stream=stream, format=fmt, output_amp=out, input_amps=amps[:inputs]))
+        images.append(dict(gpio=gpio, nodes=nodes))
+    match = re.fullmatch(r"air71-routes: v=1 passes=3 batches=10 commands=([0-9]{1,4}) stores=([0-9]{1,5}) "
+                         r"sets=([012]) tag=(0|62) returned=0 same=([01]) verified=([01]) d3=0", rows[0][-1])
+    if not match:
+        raise ValueError("Missing route handback")
+    total, stores, sets, tag, same, verified = map(int, match.groups())
+    target = images[0]["nodes"][17-2]
+    eligible = (images[0] == images[1] and target["caps"] == 0x400581 and not target["unsolicited"]
+                and not target["tag"] and target["connections"] == [2] and target["pin_caps"] == 0x54
+                and target["config"] >> 30 == 2 and not target["sense"] & 0x80000000)
+    if (same != (images[0] == images[1] == images[2]) or stores != total*3 or
+            tag != (62 if sets == 2 else 0) or (sets and not eligible) or
+            total-commands not in ({0, 1} if not sets else {1+sets*2}) or
+            (verified and (sets != 2 or not same))):
+        raise ValueError("Unverified tag change, counts or inventory comparison")
+    return dict(baseline=images[0], changed=[] if same else images[1:], stable=bool(same),
+                sets=sets, tag=tag, restored=bool(verified), d3_authorized=False)

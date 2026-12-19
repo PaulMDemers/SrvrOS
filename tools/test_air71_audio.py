@@ -137,3 +137,38 @@ class CodecTest(unittest.TestCase):
         self.assertFalse(codec_result(dict.fromkeys(data, changed), link, response)["stable"])
         with self.assertRaises(ValueError):
             codec_result(data, link, dict(response, captured=False))
+
+
+class RoutesTest(unittest.TestCase):
+    def test_route_restore(self):
+        from air71_audio import route_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "routes"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DTEST_CODEC", "-DSRVROS_AIR71_PCH",
+                            "-DSRVROS_AIR71_CODEC", "-DSRVROS_AIR71_ROUTES", "tools/test_air71_audio.c",
+                            "-o", exe], cwd=root, check=True)
+            logs = re.split(rb"case=[0-9]+\n", subprocess.check_output([exe]))[1:]
+
+        def parse(log, other=None):
+            return route_result({"boot.log": log, "exit.log": log if other is None else other})
+
+        good = logs[0]
+        self.assertTrue(parse(good)["restored"])
+        self.assertFalse(parse(good)["d3_authorized"])
+        self.assertEqual(parse(good)["baseline"]["nodes"][4]["selected"], 23)
+        for i in (32, 33, 34, 35, 37, 39):
+            self.assertFalse(parse(logs[i-20])["restored"])
+        for i in (36, 38):
+            with self.assertRaises(ValueError):
+                parse(logs[i-20])
+        for old, new in [(b"tag=62", b"tag=0"), (b"returned=0", b"returned=1"),
+                         (b"n=4 d=", b"n=5 d="), (b"ctrl=8,1,0", b"ctrl=8,1,1"),
+                         (b"batches=10", b"batches=9"), (b"sets=2", b"sets=0"),
+                         (b"d3=0", b"d3=1"), (b"same=1", b"same=0")]:
+            bad = good.replace(old, new)
+            with self.assertRaises(ValueError):
+                parse(bad)
+            with self.assertRaises(ValueError):
+                parse(good, bad)
