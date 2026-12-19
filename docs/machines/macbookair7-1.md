@@ -6412,3 +6412,13 @@ gaps 999970 and 999982 us, clean handback and all APs retired.
 Verified exit and both archive replays. All 333 prior workspace
 files unchanged, USB clean, Ubuntu default and recovery verified,
 one-time request cleared.
+
+### Air7,1 PCIe and panel constraints scope
+
+Base a52e9bd50 with main inspected at 4eaaa7dbf. Instrument the
+existing v11 BCS observer only. No new power, link, codec, display
+or wake writes. Read PCIe capabilities, negotiated links and bridge
+routing at the four existing scan boundaries. Pair with the active
+plane and frame counter. Inspect inherited power well requests,
+low-power watermarks and panel self refresh after graphics return.
+Keep live LTR and link residency distinct from configuration.
