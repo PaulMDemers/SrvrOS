@@ -60,7 +60,7 @@ boot. Repeat the inventory and check the current allocations on every run.
 Use `--air72-s3-rehearse` in place of `--air72-s3-preflight` when staging
 and `--s3-rehearse` in place of `--s3-inventory` when verifying the exit
 log. The same exact-stage Q35 refusal checks and one-shot procedure apply.
-The markers are mutually exclusive. Ordinary Home contains neither marker.
+The markers are mutually exclusive. Ordinary Home contains no test marker.
 
 With interrupts masked, SrvrOS claims one free frame below 640 KiB and
 builds the real-mode wake image. A temporary address space shares the
@@ -79,8 +79,51 @@ higher-half return stub records the wake CR3 and reinstates the kernel
 CR3 before stack use. The smoke test compares the entered and observed
 roots and checks the retained user mapping, interrupts and USB report.
 
-Before any real Air S3 request, verify reversible wake-page placement and
-identity mapping, bounded ACPI/EC ownership and lid arming, interrupt
+On the reference Air, release `19d72ac7eb6ee523` passed this step.
+The 398-byte image occupied the start of page `0x1000`. Root
+`0x205a000` was retired and the kernel resumed on `0x8af32000`.
+The machine remained awake throughout.
+
+## Awake ACPI and lid routing check
+
+The separate `--air72-s3-events` image first repeats both earlier
+checks. Keep AC and the workspace attached and the lid open. Check
+both exact-stage Q35 paths for early board refusal. Only this Air
+marker can reach the following steps after the firmware and CPU gates.
+
+1. Match all eight static SSDTs from the local capture. No AML methods
+   run. Check the legacy PIC mask and the masked, idle I/O APIC route
+   for IRQ 9. Save the fixed enable, all 16 GPE enable bytes and FACS.
+   Reject pending enabled GPEs, an already armed lid or EC GPE, an
+   occupied controller or a changed baseline.
+2. Request ACPI mode via the captured FADT command and poll SCI_EN on
+   the PM clock. Keep CPU interrupts and SCI delivery masked. Check
+   the controller only while the event enables and routing agree with
+   the snapshot. See [ACPI mode entry](https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html).
+3. Use bounded [EC reads](https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html)
+   of bytes `0x60` and `0x68`. The captured namespace has no `_GLK`.
+   Require lid open and AC present. Record EWLO without changing it.
+   Set, read back and immediately restore bit 0 of GPE enable byte 14.
+   Verify stable EC readings. Never acknowledge a status bit, drain an
+   event, write EC RAM, install a wake vector or write PM1 control.
+4. Always request legacy mode after an entry attempt, including on
+   timeout. If firmware alone enabled the fixed power button and left
+   it enabled after exit, restore that exact enable halfword only when
+   the control, GPE enables and route already match. Compare the final
+   masks, control, route and FACS to their originals.
+
+Use `make test-air72-events test-air72-power-report` for the modeled
+controller and strict report checks. Run `build/tests/air72-events-host DIRECTORY`
+with the original SSDT1 through SSDT8 files to check table identity and
+mutation cases. Check the native exit log with
+`python3 tools/air72_power.py --s3-events EXIT_LOG`. The summary alone
+cannot establish rollback. The verifier requires both earlier checks
+and all three register snapshots in order.
+
+## Remaining sleep work
+
+Before any real Air S3 request, verify the awake mode check on hardware,
+EC wake arming, bounded firmware preparation and wake handling, interrupt
 restoration, a clean USB workspace boundary and device quiescence and
 resume for xHCI, HDA, Broadwell and BCM4360. Keep this independent of the
 Pro8,1 firmware implementation and of the ordinary connected idle path.

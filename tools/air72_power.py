@@ -91,13 +91,42 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
-def verify_s3_inventory(log, *, rehearsal=False):
+def verify_s3_events(rows, inventory):
+    """Check the raw mode/enable snapshots independently of the kernel verdict."""
+    start = re.fullmatch(
+        r"air72-events-start: route=1 pic=(0x[0-9a-f]+) low=(0x[0-9a-f]+) high=(0x[0-9a-f]+) "
+        r"control=(0x[0-9a-f]+) fixed=(0x[0-9a-f]+) gpe0=(0x[0-9a-f]+) gpe1=(0x[0-9a-f]+) ec=(0x[0-9a-f]+)", rows[0])
+    active = re.fullmatch(
+        r"air72-events-active: entered=1 control=(0x[0-9a-f]+) fixed=(0x[0-9a-f]+) "
+        r"gpe0=(0x[0-9a-f]+) gpe1=(0x[0-9a-f]+) read=1 open=1 ac=1 ewlo=([01]) "
+        r"toggle=1 stable=1 phase=0 error=0", rows[1])
+    final = re.fullmatch(
+        r"air72-events-final: exited=1 control=(0x[0-9a-f]+) fixed=(0x[0-9a-f]+) "
+        r"gpe0=(0x[0-9a-f]+) gpe1=(0x[0-9a-f]+) repair=([01]) route=1 facs_same=1 restored=1", rows[2])
+    if not start or not active or not final or rows[3] != "air72-events: tables=1 pass=1 sleep=0":
+        raise ValueError("Incomplete Air ACPI event round trip")
+    pic, low, high, control, fixed, gpe0, gpe1, ec = (int(x, 0) for x in start.groups())
+    sci, enabled, active0, active1, ewlo = (int(x, 0) for x in active.groups())
+    legacy, restored, final0, final1, repair = (int(x, 0) for x in final.groups())
+    if (inventory["facs"] != 0x8ad06000 or inventory["pm1"] or inventory["lid_status"] or
+            inventory["lid_enable"] or inventory["ec_enable"] or control or legacy or sci != 1 or
+            pic > 0xffff or not pic & 0x200 or max(low, high) > 0xffffffff or low & 0x15000 != 0x10000 or
+            fixed not in (0, 0x100) or enabled not in (0, 0x100) or restored != fixed or
+            (repair and (fixed or enabled != 0x100)) or ec > 255 or ec & 0x53 or
+            max(gpe0, gpe1) >= 1 << 64 or gpe1 & ((1 << 48) | (1 << 14)) or
+            (gpe0, gpe1) != (active0, active1) or (gpe0, gpe1) != (final0, final1)):
+        raise ValueError("Inconsistent Air ACPI event snapshots")
+    return dict(acpi_restored=True, fixed_repaired=bool(repair), lid_open=True, ac=True,
+                ewlo=ewlo, lid_gpe_restored=True, gpe0=gpe0, gpe1=gpe1)
+
+
+def verify_s3_inventory(log, *, rehearsal=False, event_check=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
-                                      "air72-sleep:", "exception:", "s3-fixture:", "s3-private:")):
+                                      "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
-    rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal"))]
-    if len(rows) != (4 if rehearsal else 3):
+    rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events"))]
+    if len(rows) != (8 if event_check else 4 if rehearsal else 3):
         raise ValueError("Missing, refused or repeated Air sleep inventory")
     memory = re.fullmatch(
         r"air72-s3-memory: facs=(0x[0-9a-f]+) nvs=([01]) mapped=([01]) layout=([01]) clear=([01]) "
@@ -117,7 +146,7 @@ def verify_s3_inventory(log, *, rehearsal=False):
     result = dict(facs=facs, nvs=nvs, mapped=mapped, layout=layout, clear=clear, low=low, root=root,
                 sole=sole, cpu=cpu, context=context, pm1=pm1, lid_status=lid_status, lid_enable=lid_enable,
                 ec_enable=ec_enable, sleep=False)
-    if rehearsal:
+    if rehearsal or event_check:
         trial = re.fullmatch(
             r"s3-rehearsal: low=(0x[0-9a-f]+) private=(0x[0-9a-f]+) kernel=(0x[0-9a-f]+) "
             r"bytes=([1-9][0-9]*) readback=1 retired=1 facs_same=1 sleep=0", rows[3])
@@ -128,6 +157,8 @@ def verify_s3_inventory(log, *, rehearsal=False):
                 or len({low, root, temporary, facs & ~4095}) != 4 or size > 4096):
             raise ValueError("Inconsistent wake page rehearsal")
         result.update(private_root=temporary, image_bytes=size, readback=True, retired=True, facs_same=True)
+    if event_check:
+        result["events"] = verify_s3_events(rows[4:], result)
     return result
 
 
@@ -488,6 +519,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-events", action="store_true", help="verify ACPI mode and lid event rollback")
     mode.add_argument("--s3-rehearse", action="store_true", help="verify the awake Air wake page rehearsal")
     mode.add_argument("--s3-inventory", action="store_true", help="verify the read-only Air sleep resource check")
     mode.add_argument("--standby", action="store_true", help="require AC then sustained battery idle")
@@ -496,8 +528,8 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory or args.s3_rehearse:
-        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse)}
+    if args.s3_inventory or args.s3_rehearse or args.s3_events:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

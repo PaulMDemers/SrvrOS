@@ -3833,6 +3833,14 @@ build/tests/acpi-ec-resources-host$(HOST_EXE): tools/test_acpi_ec_resources.c ke
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_acpi_ec_resources.c kernel/src/drivers/acpi_ec_resources.c -o $@
 
+.PHONY: test-air72-events
+test-power: test-air72-events
+test-air72-events: build/tests/air72-events-host$(HOST_EXE)
+	$<
+build/tests/air72-events-host$(HOST_EXE): tools/test_air72_events.c kernel/src/arch/x86_64/air72_events.c kernel/src/arch/x86_64/air72_events.h kernel/src/drivers/ec_transport.c kernel/include/srvros/ec_transport.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_air72_events.c kernel/src/drivers/ec_transport.c -o $@
+
 .PHONY: test-ec-transport
 test-core: test-ec-transport
 test-ec-transport: build/tests/ec-transport-host$(HOST_EXE)

@@ -86,10 +86,18 @@ collected hashes matched. SrvrOS found the expected 64-byte FACS at
 lid wake enable and EC query enable all read zero. Ubuntu returned
 with the recovery entry intact. Wake sources still need arming.
 
-The next opt-in `--air72-s3-rehearse` trial tests a private wake page
-while awake. Native rehearsal is pending. Only the disposable Q35
-guest can request S3 through this new path. The existing Pro8,1
-firmware gates and return path remain separate.
+**Private wake page verified while awake.** Release `19d72ac7eb6ee523`
+from `1d45680f9` used a private root at `0x205a000`, read back the
+398-byte image and padding at `0x1000` and returned to kernel root
+`0x8af32000`. All temporary frames retired, the 64-byte FACS was
+unchanged and all five collected hashes matched. Ubuntu and the
+recovery entry checked out. Only Q35 exercised the new S3 return stub.
+
+The next opt-in scope is an awake ACPI mode round trip, bounded
+read-only EC transactions and a temporary lid GPE enable with SCI
+delivery masked. It depends on this board's static AML set, the shared
+EC transport and the PM clock. Keep ordinary Home, Pro8,1 firmware
+gates and its return path separate.
 
 ## Unified Home on Air7,2
 
