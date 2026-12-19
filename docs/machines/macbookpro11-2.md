@@ -2257,6 +2257,15 @@ at fixed scan boundaries. Real hand movements can change with speed.
 Retain speed 3 linear and continuous service for the opt-in Pro11,2 trial.
 Ordinary desktops and sibling settings remain unchanged.
 
+### December 19 sustained desktop trial
+
+Scope on the tested linear speed 3 branch is a ten-minute opt-in RAM
+desktop with continuous in-flip USB servicing. Replace the limited raw
+pointer trace with bounded minute summaries in pro112_pointer.inc, add
+a deskd elapsed cue and an image checklist, and test the summaries and
+return verifier in tools and Makefile. Keep the display transaction,
+input policy, normal desktop and recovery path unchanged.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
