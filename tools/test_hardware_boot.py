@@ -905,7 +905,7 @@ class InstallTests(unittest.TestCase):
                 boot.stage(**opts)
 
     def test_pro112_info_requires_explicit_unified_trial(self):
-        for name in ("limine-binary/BOOTX64.EFI", "pro112-battery-info/srvros.elf", "initramfs.tar"):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-battery-info/srvros.elf", "pro112-battery-values/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
@@ -917,6 +917,17 @@ class InstallTests(unittest.TestCase):
             with patch.dict(boot.os.environ, {"SRVROS_PRO112_UNIFIED": "1"}):
                 release = boot.stage(desktop_volume="37d8c5d0", desktop_retina=True)
             self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-battery-info/srvros.elf")
+
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_BATTERY_VALUES": "1"}):
+                with self.assertRaisesRegex(ValueError, "one battery"):
+                    boot.stage(desktop_volume="37d8c5d0", desktop_retina=True)
+                del boot.os.environ["SRVROS_PRO112_BATTERY_INFO"]
+                with self.assertRaisesRegex(ValueError, "Unified Retina"):
+                    boot.stage(desktop_volume="37d8c5d0")
+                boot.os.environ["SRVROS_PRO112_UNIFIED"] = "1"
+                values = boot.stage(desktop_volume="37d8c5d0", desktop_retina=True)
+                self.assertNotEqual(values, release)
+                self.assertEqual((self.stage / values / "srvros.elf").read_text(), "pro112-battery-values/srvros.elf")
 
     def test_ordinary_pro112_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "pro112-interactive/srvros.elf",

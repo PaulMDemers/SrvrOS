@@ -164,6 +164,7 @@ int main(void) {
             }
             uint8_t desc[6]={i<2?1:2,0,0,0,0,0x80};
             memcpy(desc+1,types[i],4);
+            if(i==CURRENT)desc[5]=0x81;
             if(trial==1 && i<3)desc[i==0?0:i==1?1:5]=0;
             reply(desc,6);
             assert(m.command==0x13 && !memcmp(m.key,names[i],4) && stage==4);
@@ -172,6 +173,26 @@ int main(void) {
         if(trial<2) {
             assert(info_matches==(trial?120:127));
             reply(fan,2);reply(fan,2);
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+            if(!trial) {
+                uint16_t words[]={1,1,(uint16_t)-123,12634,6298,6483,75,1};
+                for(unsigned n=0;n<3;n++) {
+                    assert(stage==PRO112_VALUES);
+                    if(n==1)words[AC_END]=0;
+                    if(n==2) { words[AC_END]=1;words[SOC]=101; }
+                    battery_sample(words);
+                    assert(stage==4 && battery_generation==n+1 && trial_power.value.attempts==n+1);
+                    assert(trial_power.value.rejected==n && trial_power.value.sample.generation==1);
+                    assert(trial_power.value.sample.current_ua==-123000 && trial_power.value.sample.relative_soc==75);
+                    assert(trial_power.value.sample.remaining_capacity==6298000 && trial_power.value.sample.full_capacity==6483000);
+                    assert(trial_power.value.sample.voltage_uv==12634000 && !(battery.value.flags&BATTERY_CACHE_VALID));
+                    assert(trial_power.value.error==(n==0?BATTERY_SERVICE_OK:n==1?BATTERY_SERVICE_AC_CHANGED:BATTERY_SERVICE_BAD_SAMPLE));
+                    reply(fan,2);reply(fan,2);
+                }
+                assert(stage==4 && snapshot.samples==11 && snapshot.transactions==57 && !snapshot.failures);
+                battery_generation=0;
+            } else
+#endif
             assert(stage==4 && snapshot.samples==8 && snapshot.transactions==27 && !snapshot.failures);
         }
     }

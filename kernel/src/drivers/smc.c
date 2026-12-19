@@ -33,6 +33,10 @@ static struct battery_cache battery;
 enum { PRO112_KEY_INFO = 6 };
 static unsigned info_index,info_matches;
 static bool info_target;
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+enum { PRO112_VALUES = 7, PRO112_SAMPLE_LIMIT = 3 };
+static struct battery_cache trial_power;
+#endif
 #endif
 static bool battery_metadata,air62_power,air72_power;
 static struct smc_power_trace power_trace;
@@ -290,6 +294,22 @@ static void battery_reply(void) {
         sample.remaining_capacity=(uint64_t)words[REMAINING]*1000;
         sample.full_capacity=(uint64_t)words[FULL]*1000;
     }
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+    if(stage==PRO112_VALUES) {
+        /* Same decoder and cache policy, isolated from battery_service_status. */
+        trial_power.value.state=BATTERY_SERVICE_ACTIVE;
+        bool ok=battery_cache_publish(&trial_power,&sample,words[AC_BEGIN]!=0,
+            words[AC_BEGIN]==words[AC_END],battery_began,now);
+        console_printf("pro112-power: n=%u fans=%u ac0=%u present=%u ma=%d mv=%u remaining=%u full=%u soc=%u ac1=%u us=%u ok=%u error=%u\n",
+            sample.generation,snapshot.samples,(uint64_t)words[AC_BEGIN],(uint64_t)words[PRESENT],
+            (int64_t)(int16_t)words[CURRENT],(uint64_t)words[VOLTAGE],(uint64_t)words[REMAINING],
+            (uint64_t)words[FULL],(uint64_t)words[SOC],(uint64_t)words[AC_END],
+            now-battery_began,(uint64_t)ok,(uint64_t)trial_power.value.error);
+        stage=4;
+        due=timer_ticks()+100;
+        return;
+    }
+#endif
     uint64_t f=lock();
     battery.value.state=BATTERY_SERVICE_ACTIVE;
     bool on_ac=words[AC_BEGIN]!=0;
@@ -749,6 +769,18 @@ static void service_transaction(void) {
         unsigned size=info?6:battery_mode?battery_keys[battery_key].size:stage==1?1:2;
         uint64_t now=timer_monotonic_us();
 #ifdef SRVROS_PRO112_BATTERY_INFO
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+        if(stage==PRO112_VALUES) {
+            if(battery_key>AC_END || battery_metadata || battery_mode || sensor_phase ||
+               !info_target || info_matches!=(1u<<AC_END)-1 || battery_generation>=PRO112_SAMPLE_LIMIT) {
+                fault(0x108);return;
+            }
+            key=battery_keys[battery_key].name;
+            info=false;
+            size=battery_keys[battery_key].size;
+            if(battery_key==AC_BEGIN)battery_began=now;
+        } else
+#endif
         if(stage==PRO112_KEY_INFO) {
             if(info_index>=AC_END || battery_mode || sensor_phase) { fault(0x108);return; }
             key=battery_keys[info_index].name;
@@ -776,10 +808,14 @@ static void service_transaction(void) {
     if(battery_mode) { battery_reply();return; }
     uint64_t f=lock();snapshot.transactions++;snapshot.last_status=transport.status;unlock(f);
 #ifdef SRVROS_PRO112_BATTERY_INFO
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+    if(stage==PRO112_VALUES) { battery_reply();return; }
+#endif
     if(stage==PRO112_KEY_INFO) {
         const uint8_t *p=transport.result;
         unsigned i=info_index++;
         bool match=metadata(p,battery_keys[i].size,battery_keys[i].type);
+        match=match && p[5]==(i==CURRENT?0x81:0x80);
         if(match)info_matches|=1u<<i;
         uint32_t type=((uint32_t)p[1]<<24)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<8)|p[4];
         console_printf("pro112-smc-info: key=%s size=%u type=%x flags=%x match=%u fans=%u\n",
@@ -808,9 +844,15 @@ static void service_transaction(void) {
         snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;unlock(f);
         stage=4;
 #ifdef SRVROS_PRO112_BATTERY_INFO
-        if(info_target && expected_fans==2 && !combined && !desktop_shared && !stopping && info_index<AC_END) {
-            stage=PRO112_KEY_INFO;
-            return;
+        if(info_target && expected_fans==2 && !combined && !desktop_shared && !stopping) {
+            if(info_index<AC_END) { stage=PRO112_KEY_INFO;return; }
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+            if(info_matches==(1u<<AC_END)-1 && battery_generation<PRO112_SAMPLE_LIMIT) {
+                if(!battery_generation)battery_cache_begin(&trial_power,1);
+                stage=PRO112_VALUES;
+                return;
+            }
+#endif
         }
 #endif
         /* One metadata-only request after the first valid fan transaction.

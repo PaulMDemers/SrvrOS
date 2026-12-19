@@ -4018,15 +4018,17 @@ build/tests/audio-service-host$(HOST_EXE): tools/test_audio_service.c kernel/src
 
 .PHONY: test-smc
 test-core: test-smc
-test-smc: build/tests/smc-info-host$(HOST_EXE) build/tests/smc-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE)
+test-smc: build/tests/smc-values-host$(HOST_EXE) build/tests/smc-info-host$(HOST_EXE) build/tests/smc-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE)
 	build/tests/smc-host$(HOST_EXE)
 	build/tests/smc-service-host$(HOST_EXE)
 	build/tests/smc-info-host$(HOST_EXE)
+	build/tests/smc-values-host$(HOST_EXE)
 build/tests/smc-host$(HOST_EXE): tools/test_smc.c tools/smc_model.h kernel/src/drivers/smc_transport.c kernel/include/srvros/smc_transport.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_smc.c kernel/src/drivers/smc_transport.c -o $@
 build/tests/smc-info-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO
-build/tests/smc-info-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/smc-values-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES
+build/tests/smc-values-host$(HOST_EXE) build/tests/smc-info-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include $(SMC_INFO_FLAG) tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
 
@@ -7448,6 +7450,13 @@ build/pro112-battery-info/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROT
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_BATTERY_INFO -c $< -o $@
 build/pro112-battery-info/srvros.elf: $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-info/smc.c.o,$(PRO112_HOME_OBJECTS))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro112-battery-values
+pro112-battery-values: build/pro112-battery-values/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-battery-values/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES -c $< -o $@
+build/pro112-battery-values/srvros.elf: $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-values/smc.c.o,$(PRO112_HOME_OBJECTS))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 build/pro112-interactive/srvros.elf: $(PRO112_HOME_OBJECTS)
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@

@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from pro112_smc_info import analyze
@@ -17,6 +18,15 @@ class BatteryInfo(unittest.TestCase):
             "smc-fans: fan0_millirpm=2100000 fan1_millirpm=2000000 flags=1 sample_us=9000000 samples=8",
             "pro112-unified: v=1 stopped=1"])
         self.assertEqual(analyze(text)["fan_pairs"], 8)
+        trial = text.replace("fans=8", "fans=11").replace("samples=8", "samples=11").replace("transactions=27", "transactions=57")
+        for i in range(1, 4):
+            trial += (f"\npro112-power: n={i} fans={7+i} ac0=1 present=1 ma=-100 mv=12634 "
+                      "remaining=6298 full=6483 soc=75 ac1=1 us=120000 ok=1 error=0")
+        self.assertEqual(analyze(trial, values=True)["samples"][0]["current_ua"], -100000)
+        for bad in ("ac1=0", "soc=101", "us=1000001", "ok=0", "n=4", "full=5000"):
+            key = bad.split("=")[0]
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                analyze(re.sub(rf"\b{key}=\d+", bad, trial, count=1), values=True)
         for old, new in [(rows[0], ""), (rows[1], rows[0]), ("0xc0", "0x40"),
                          ("73693136", "75693136"), ("size=2", "size=1"),
                          ("fans=8", "fans=7"), ("transactions=27", "transactions=28"),
