@@ -5636,3 +5636,12 @@ remained running at both checks, translation stayed off, Wi-Fi stayed
 fenced and EFI granted no ownership. Ubuntu boot ID changed, GRUB
 next_entry cleared and recovery hashes matched. Automatic return
 awaits operator confirmation.
+
+### Independent wake source qualification
+
+On the Pro CPU parking branch, qualify the RTC update-ended edge
+with the private LAPIC countdown stopped and APIC 2 still active.
+Scope is a diagnostic build, shared early RTC helpers, mapping the
+I/O APIC without initializing other routes, and EFI evidence replay.
+Preserve production scheduling, USB timing, GPU and VT-d blocks, SSD
+operation, Wi-Fi fence and matched companion pins. No all-core wait.
