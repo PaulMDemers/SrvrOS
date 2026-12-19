@@ -6435,3 +6435,24 @@ Check frame deltas alongside package residency. Two post-handback
 panel snapshots 20 ms apart describe the inherited configuration
 and cannot establish panel activity during a wait. Neither ASPM
 enablement nor a latency bound proves the cause of zero package C3.
+
+### Air7,1 PCIe and panel constraints return
+
+Release 215b8ce8974b449d at 93e8f8f67, session-000662fee440a64c-00.
+All 32 waits passed without backup wake. Package C2 by TSC was
+99.54%, 99.31%, 99.54% across the 8/16/8 blocks (99.42% overall).
+Package C3/C6/C7 stayed zero. RC6 advanced in every wait. PCH command
+6/2/6, VCS1 restored to 64, RTC and timer restored, all APs retired.
+
+All 15 PCIe records matched across four boundaries. Both Thunderbolt
+links had L1 disabled and the upstream bound and leaf tolerance
+matched the predicted 17 and 4 us. Camera, Wi-Fi and NVMe had L1
+enabled. Pipe A advanced 5/10/5 frames. Both samples after graphics
+return showed the first well request asserted, all three low-power
+watermarks zero and PSR control/status zero. Neither live LTR nor
+actual link residency was measured. Check panel capabilities and
+display power prerequisites before changing policy. Keep L1 unchanged.
+
+Exit verified and replayed from both archives. All 335 prior files
+unchanged, USB clean, used ticket cleared, recovery and Ubuntu default
+verified. No further boot armed.
