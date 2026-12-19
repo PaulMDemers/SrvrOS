@@ -24,7 +24,7 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 static const struct air_layout { uint32_t ram,regs; }
     air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
-static bool air61_prepare;
+static enum air_bcm_scope air61_scope;
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
 static struct sta_scan scan,focused;
@@ -226,6 +226,7 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
+    if(layout==&air61 && (air61_scope!=AIR_BCM_PASSIVE || !passive || tx_hold))return false;
     if(!receiving || !preparing || !probe_passed || exposed || !retired ||
        !identity(card) || rejected || cfg_read(cap_pcie)!=cap_header ||
        pci_read_config16(card,4)!=(MEM|INTX_OFF) || (pci_read_config16(card,cap_pm+4)&3) ||
@@ -476,8 +477,9 @@ static void run_stage(void) {
     passed=false;
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
-    if(!matched || !layout || (layout==&air61 && preparing && (!air61_prepare || receiving)))return;
-    if(layout==&air61 && !preparing)console_write(air61_prepare ?
+    if(!matched || !layout)return;
+    if(layout==&air61 && !preparing)console_write(air61_scope==AIR_BCM_PASSIVE ?
+        "air-bcm4360: board=air61 mode=passive\n" : air61_scope==AIR_BCM_PREPARE ?
         "air-bcm4360: board=air61 mode=prepare\n" : "air-bcm4360: board=air61 mode=attach-only\n");
     phase="pci";
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -539,9 +541,9 @@ bool air_bcm4360_probe(enum air_bcm_scope scope) {
     probed=true;
     bool a=display_profile_is_air72_board(), b=display_profile_is_air61_wifi_board();
     if(a && !b)layout=&air72;
-    if(b && !a && (scope==AIR_BCM_ATTACH || scope==AIR_BCM_PREPARE)) {
+    if(b && !a && (scope==AIR_BCM_ATTACH || scope==AIR_BCM_PREPARE || scope==AIR_BCM_PASSIVE)) {
         layout=&air61;
-        air61_prepare=scope==AIR_BCM_PREPARE;
+        air61_scope=scope;
     }
     phase="watchdog";
     console_write("air-bcm4360: rx_publish=deferred\n");
@@ -907,7 +909,10 @@ static void restart_radio(uint64_t root) {
 
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
-    if(layout!=&air72 && !(layout==&air61 && air61_prepare && mode==STA_PREPARE))return;
+    if(layout==&air61) {
+        if(!(air61_scope==AIR_BCM_PREPARE && mode==STA_PREPARE) &&
+           !(air61_scope==AIR_BCM_PASSIVE && mode==STA_PASSIVE))return;
+    } else if(layout!=&air72)return;
     preparing=true;receiving=mode!=STA_PREPARE;
     association_mode=mode==STA_ASSOCIATE;
     probe_once_mode=association_mode || mode==STA_PROBE_ONCE;

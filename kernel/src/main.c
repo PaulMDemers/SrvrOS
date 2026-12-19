@@ -4226,7 +4226,8 @@ void kmain(void) {
         if(logging) {
 #endif
             __asm__ volatile("cli" ::: "memory");
-            bool clean=air_bcm4360_probe(bcm_receive ? AIR_BCM_TRANSFER :
+            bool clean=air_bcm4360_probe(bcm_hold ? AIR_BCM_TRANSFER :
+                bcm_receive ? AIR_BCM_PASSIVE :
                 bcm_prepare ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
             __asm__ volatile("sti" ::: "memory");
             if(clean && bcm_prepare) {

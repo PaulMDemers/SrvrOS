@@ -50,6 +50,7 @@ home = recipe(boot.AIR_HOME)
 prepare = recipe(boot.AIR_BCM4360_PREPARE)
 assert recipe(boot.AIR61_BCM4360_PREPARE) == prepare
 receive = recipe(boot.AIR_BCM4360_RECEIVE)
+assert recipe(boot.AIR61_BCM4360_RECEIVE) == receive
 held = recipe(boot.AIR_BCM4360_HOLD)
 probe = recipe(boot.AIR_BCM4360_PROBE)
 proof = recipe(boot.AIR_BCM4360_PROOF)

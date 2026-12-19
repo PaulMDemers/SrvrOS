@@ -7,7 +7,7 @@ Air BCM4360 kernel for a separate attach-only test. The Ubuntu capture
 on Mac-35C1E88140C3E6CF shows 03:00.0, 14e4:43a0 rev 03, 106b:0117,
 BAR0 b0600000 (32 KiB), BAR2 b0400000 (2 MiB), PM 48 and PCIe ac.
 Require matching SMBIOS entries, PCI snapshot and live resources.
-Keep packet DMA and Home provider modes gated.
+Keep packet DMA disabled for attach and preparation.
 The attach trial must save and return to Ubuntu on its own. No
 credentials, external adapter or changes to ordinary Home.
 
@@ -20,7 +20,16 @@ callbacks or refused operations. Ubuntu returned with wl bound.
 The separate prepare profile requires another clean attach and saved
 checkpoint before radio startup. Bus mastering stays disabled. Verify
 the held receive queue and teardown as described in docs/testing.md.
-Packet reception, transmission and association remain untested.
+Release `21e91fd1f21d658b` at `2ccfe04c2` passed preparation in
+`session-000662f494957dc2-00`. Both bands initialized with 38 listed
+channels. The producer stayed unchanged. All 256 staged buffers were
+verified and unmapped with no TX mappings or outstanding callbacks.
+Ubuntu reclaimed the device with wl.
+
+The separate receive trial permits bus mastering for passive discovery
+only. Check the RX completions, empty TX queues, restored MAC control,
+PCI fence and reserved pool before accepting reception. Transmission,
+association and ordinary desktop networking remain disabled on this unit.
 
 ## Automated drag regression
 

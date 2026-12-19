@@ -46,6 +46,7 @@ static uint32_t rom[]={
 };
 static unsigned maps, frees, calls, detaches, writes, delays;
 static const char *scenario;
+static bool air61_rx;
 static bool rx_mode;
 static unsigned grants;
 static bool user_roots;
@@ -53,7 +54,7 @@ static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
-bool display_profile_is_air61_wifi_board(void) { return !strncmp(scenario,"air61",5); }
+bool display_profile_is_air61_wifi_board(void) { return air61_rx || !strncmp(scenario,"air61",5); }
 bool display_profile_is_air72_board(void) {
     return !IS("profile") && (!display_profile_is_air61_wifi_board() || IS("air61both"));
 }
@@ -2650,6 +2651,8 @@ int main(int argc,char **argv) {
     }
     if(IS("joinwire")) { test_join_wire();puts("PASS BCM4360 joinwire");return 0; }
     if(IS("rank")) { scenario="rxscandense";test_rank();puts("PASS BCM4360 rank");return 0; }
+    air61_rx=!strncmp(scenario,"air61-rxscan",12);
+    if(air61_rx)scenario+=6;
     rx_mode=strncmp(scenario,"rx",2)==0;
     aperture=(uintptr_t)bars;
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
@@ -2676,12 +2679,21 @@ int main(int argc,char **argv) {
         if(IS("air61live"))cfg[6]^=0x400000;
         if(IS("air61sub"))cfg[11]++;
     }
-    bool clean=air_bcm4360_probe(IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
-    if(air61_test) {
+    bool clean=air_bcm4360_probe(air61_rx ? AIR_BCM_PASSIVE : IS("air61tx") ? AIR_BCM_TRANSFER :
+        IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
+    if(air61_rx) {
+        assert(clean && layout==&air61);
+        air_bcm4360_prepare(STA_RECEIVE);
+        air_bcm4360_prepare(STA_TX_HOLD);
+        air_bcm4360_prepare(STA_PROBE_ONCE);
+        air_bcm4360_prepare(STA_ASSOCIATE);
+        assert(!preparing && !grants && calls==1);
+    } else if(air61_test) {
         assert(!maps && !bus && !controller && !timers && retired);
         if(IS("air61prepare")) {
             assert(clean && calls==1 && detaches==1 && frees==1 && !(cfg[1]&MASTER));
             air_bcm4360_prepare(STA_RECEIVE);
+            air_bcm4360_prepare(STA_PASSIVE);
             air_bcm4360_prepare(STA_ASSOCIATE);
             assert(!preparing && !grants && calls==1);
             air_bcm4360_prepare(STA_PREPARE);

@@ -1582,7 +1582,9 @@ when no device has yet been successfully addressed.
 On MacBookAir6,1 build `make build/air61-home/initramfs.tar` as well.
 Staging selects the compact image on the exact board. Use the local
 workspace UUID. Run attach first and accept the native receipts below
-before staging prepare. Only these two profiles are enabled on Air6,1.
+before staging prepare. After a clean preparation and Ubuntu recovery,
+use `--air-bcm4360-receive` for the bounded passive check below.
+Air6,1 refuses profiles that request transmission or association.
 
 Run `make test-air72-bcm4360 test-display-profile` for the synthetic
 controller, platform callbacks, board identity and boot option checks.
