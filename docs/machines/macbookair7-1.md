@@ -5638,3 +5638,27 @@ replies, changed link state, wrong identity, firmware response drift,
 busy rings, unverified retirement, command count and log pairing.
 Both modeled blitter paths passed and modeled codec receipts parsed
 with the previous native idle envelope. Native codec power is pending.
+
+### CS4208 live GET return
+
+Release `a12af5ccf0b2f6d6`, session `session-000662f3c456e523-00`.
+Both logs and offline replay agree. All 90 GETs completed, the fresh
+revision reply was verified and the mapping retired. AFG 01 returned
+0x400 then 0x000. Requested and actual power stayed D0. Only the
+settings-reset flag changed. The [Intel HDA power state definition](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=157)
+describes the flag as cleared by a GET. Preserve both raw readings.
+Clock-stop permission was absent. Widget 03 reported requested and
+actual D3 twice (0x33). All 22 other power-capable widgets reported
+D0 twice. These post-wait results cannot establish package causation.
+
+Do not enter controller D3hot yet. Inventory the live routes, pin
+controls, unsolicited tags and wake policy before any codec power SET.
+Prove event reconciliation and settings restoration under an owned
+stop and restart, including ring and DMA ownership. No wake event
+or RIRB acknowledgement was issued. No D3 transition was tested.
+
+All 32 rounds passed at 379933 us admission. Deeper waits measured
+99.50% and 99.65% core C7, 99.20% GPU RC6, 99.31% package C2 and
+zero package C3/C6/C7. Blitter started disabled. PCH command, VCS1
+and timers restored, APs retired. Exit verified, 350 prior files
+intact, USB clean, Ubuntu default and recovery verified, ticket cleared.
