@@ -264,7 +264,7 @@ def display_vendor_result(data):
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
 
 
-def hdmi_widgets_result(data, *, hwake=False):
+def hdmi_widgets_result(data, *, hwake=False, hreset=False):
     """Reconstruct each pass from the advertised topology, independently of the kernel."""
     prior = display_reply_result(data)
     if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
@@ -274,25 +274,36 @@ def hdmi_widgets_result(data, *, hwake=False):
     def rows(name):
         return [s for s in data[name].decode(errors="replace").splitlines()
                 if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:",
-                                 "air71-htag:", "air71-sdin:"))]
+                                 "air71-htag:", "air71-sdin:", "air71-hreset:"))]
 
     log = rows("boot.log")
     if log != rows("exit.log") or not 10 <= len(log) <= 152:
         raise ValueError("Missing or conflicting HDMI capture")
     evidence = {}
+    hwake = hwake or hreset
     if hwake:
-        if len(log) != 67 or log[-5] != "air71-htag: commands=4 tag=62 restored=0 enable=0":
+        if len(log) != (124 if hreset else 67) or log[-6 if hreset else -5] != "air71-htag: commands=4 tag=62 restored=0 enable=0":
             raise ValueError("Missing disabled HDMI tag round trip")
         immediate, elapsed = numbers(
-            r"air71-sdin: before=1 ack=1 immediate=([01]) final=0 reasserted=0 us=(\d+)", log[-4])
-        longest, = numbers(
-            r"air71-hdmi: v=3 pci=6,2,6 reads=59 icis_ack=61 max_us=(\d+) complete=1 "
-            r"valid=1 wake=0 maps=5 retired=5 reset=0 sets=2 restored=1", log[-3])
+            r"air71-sdin: before=1 ack=1 immediate=([01]) final=0 reasserted=0 us=(\d+)", log[-5 if hreset else -4])
+        if hreset:
+            low, settle, cmd = numbers(
+                r"air71-hreset: phase=9 edges=2 low=(\d+) settle=(\d+) presence=1 first_cmd=(\d+) icis=0", log[-4])
+            if not 1100 <= low < 10000 or not 2000 <= settle < 10000 or cmd not in (0, 0x8f8100):
+                raise ValueError("Invalid display link reset timing or retained command")
+            longest, = numbers(
+                r"air71-hdmi: v=4 pci=6,2,6 reads=115 icis_ack=116 max_us=(\d+) complete=1 "
+                r"valid=1 state=1 wake=0 maps=6 retired=6 reset=1 sets=2 restored=1", log[-3])
+            evidence.update(low_us=low, settle_us=settle, first_cmd=cmd, presence_retained=True)
+        else:
+            longest, = numbers(
+                r"air71-hdmi: v=3 pci=6,2,6 reads=59 icis_ack=61 max_us=(\d+) complete=1 "
+                r"valid=1 wake=0 maps=5 retired=5 reset=0 sets=2 restored=1", log[-3])
         if not 4000 <= elapsed < 10000 or longest >= 5000:
             raise ValueError("Invalid HDMI acknowledgement or command interval")
-        count = 57  # Two additional tag readbacks are reported separately.
-        evidence = dict(tag_sequence=[0, 62, 0], sets=2, state_immediate=immediate,
-                        state_final=0, observation_us=elapsed, state_writes=1)
+        count = 113 if hreset else 57  # Two additional tag readbacks are reported separately.
+        evidence.update(tag_sequence=[0, 62, 0], sets=2, state_immediate=immediate,
+                        state_final=int(hreset), observation_us=elapsed, state_writes=1)
     else:
         count, ack, longest = numbers(
             r"air71-hdmi: v=2 pci=6,2,6 gets=(\d+) ack=(\d+) max_us=(\d+) complete=1 "
@@ -370,7 +381,14 @@ def hdmi_widgets_result(data, *, hwake=False):
             raise ValueError("HDMI configuration differs from the qualified snapshot")
     if any(first["widgets"][n]["caps"] != second["widgets"][n]["caps"] for n in (2, 3)):
         raise ValueError("HDMI capabilities changed between passes")
+    passes = [first, second]
+    if hreset:
+        if index != 56 or read(8, 0xf8100) or read(8, 0xf8100):
+            raise ValueError("Unexpected vendor configuration across display link reset")
+        passes.extend([scan(), scan()])
+        if any(snapshot != first for snapshot in passes[2:]):
+            raise ValueError("Display audio configuration changed across reset")
     if read(8, 0xf8100) or index != count:
         raise ValueError("Invalid final HDMI vendor query")
-    return dict(passes=[first, second], stable=first == second, gets=59 if hwake else count, longest_us=longest,
-                pci_restored=True, retained_get=True, wake_acknowledged=hwake, reset_tested=False, **evidence)
+    return dict(passes=passes, stable=first == second, gets=count + 2 * hwake, longest_us=longest,
+                pci_restored=True, retained_get=True, wake_acknowledged=hwake, reset_tested=hreset, **evidence)

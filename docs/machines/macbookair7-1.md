@@ -6997,3 +6997,32 @@ qualify actual display audio link reset with the well held on.
 Reconcile any new event separately and verify codec and controller
 recovery against the captured configuration before considering
 physical well shutdown.
+
+### v23 powered display audio link reset trial
+
+Scope this profile to the Air7,1 diagnostic on 6ADA-85BB. Keep the
+firmware request asserted after the B transfer and keep display audio
+in PCI D0. Repeat the v22 exclusive lease, disabled-tag round trip,
+two exact codec snapshots and one SDIN0 acknowledgement. Require the
+full clear observation, retire the audio mapping, repeat the well
+dependency checks and remap with bus mastering still off. The 100 ms
+lease includes these checks and recovery.
+
+Write only GCTL.CRST once per edge. Check each transition within
+5 ms, hold low for at least 1100 us and allow at least 2000 us after
+release, each interval below 10 ms. See the
+[Linux HDA reset sequence](https://github.com/torvalds/linux/blob/master/sound/hda/core/controller.c)
+for the ordering. Require WAKEEN zero, no pending status while held,
+only SDIN0 after release and an empty immediate reply slot. Leave
+the new presence indication pending. Start with a vendor GET without
+acknowledging an empty reply. Require two more exact codec snapshots
+separated by a 1 ms delay and a final zero vendor reply. No codec
+writes after reset. Do not guess at changed output, amp, stream,
+power or hidden pin settings. Stop on drift or disputed ownership.
+
+Require 115 GETs, two pre-reset SETs, 116 immediate status clears,
+six retired audio mappings and agreement before and after restoring
+PCI command 6. Both logs must agree. Watch A and B through the
+planned C clear. Photograph HDMI HALTED lines and restart into Ubuntu
+if halted. The idle measurements precede the reset. Physical well
+shutdown, watermarks and Thunderbolt changes remain out of scope.

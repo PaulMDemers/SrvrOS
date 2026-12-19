@@ -1,0 +1,124 @@
+/* v23 only. Keep the BIOS request asserted, link in D0 and DMA
+ * inhibited. Never replay the firmware vendor SET or clear a new event. */
+static struct {
+    unsigned phase,edges,control,state,wake,status,command,response,ring,offset,observed;
+    uint64_t low,settle;
+} hr;
+
+static bool hr_sample(struct vendor_lease *v) {
+    if(!vendor_owned(v,2) || !v->h.mapped)return false;
+    volatile const uint16_t *w=(volatile const uint16_t *)HDA_VA;
+    volatile const uint32_t *l=(volatile const uint32_t *)HDA_VA;
+    hr.control=l[2];
+    hr.wake=w[6];
+    hr.state=w[7];
+    hr.status=w[0x68/2];
+    hr.command=l[0x60/4];
+    hr.response=l[0x64/4];
+    hr.ring=(l[0x4c/4]>>16)|((l[0x5c/4]>>16)<<16);
+    return !hr.wake && hr.state<=1 && vendor_owned(v,2);
+}
+
+/* A posted write is never retried. Do not write any other register
+ * with the link down. Bound the wait by elapsed time and iterations. */
+static bool hr_edge(struct vendor_lease *v,unsigned up) {
+    if(up>1 || hr.edges!=up || !hr_sample(v) || hr.control!=1-up || hr.state ||
+       (!up && (!vendor_quiet(v,2,HDMI_GET) || hr.response)) ||
+       !vendor_owned(v,2))return false;
+    volatile uint32_t *ctl=(volatile uint32_t *)(HDA_VA+8);
+    uint64_t start=timer_monotonic_us();
+    if(!start || start-v->start>=70000 || *ctl!=1-up)return false;
+    hr.edges++;
+#ifdef TEST_AIR71_VENDOR
+    mock_hdmi_edge(up);
+#else
+    *ctl=up;
+#endif
+    for(unsigned i=0;i<10000;i++){
+        hr.control=*ctl;
+        if(hr.control>1 || timer_monotonic_us()-start>=5000)return false;
+        if(hr.control==up)return vendor_owned(v,2);
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+
+static bool hr_pass(struct vendor_lease *v) {
+    unsigned start=hdmi_capture.count;
+    bool ok=widget_pass(v);
+    for(unsigned i=start;i<hdmi_capture.count;i++){
+        const struct hdmi_word *r=&hdmi_capture.words[i];
+        hr.offset=i;
+        hr.observed=r->reply;
+        if(i-start>=sizeof hwake_image/sizeof hwake_image[0] ||
+           r->command!=hwake_image[i-start].command ||
+           r->reply!=hwake_image[i-start].reply)return false;
+    }
+    return ok && hwake_match(start);
+}
+
+bool air71_hdmi_reset(struct vendor_lease *v) {
+    uint64_t old,begin;
+    bool clean=true;
+    uint32_t x;
+    if(hr.phase || hwake.acks!=1 || hwake.commands!=4 || hwake.final ||
+       hwake.reasserted || hwake.restored || v->state || v->reply ||
+       !hdmi_capture.complete || hdmi_capture.count!=57 || v->last!=HDMI_GET)return false;
+    hr.phase=1;
+    /* Retire the writable audio mapping before the fresh well census. */
+    if(!vendor_quiet(v,2,HDMI_GET) || !hda_unmap(&v->h) ||
+       vmm_virt_to_phys_in_space(v->panel->cr3,HDA_VA,&old) ||
+       !well_dependencies(v->panel,&clean) || !clean || !vendor_owned(v,2) ||
+       !vmm_map_page_in_space(v->panel->cr3,HDA_VA,INTEL_HDA_BASE,
+          VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE))return false;
+    v->h.mapped=true;
+    if(!vendor_quiet(v,2,HDMI_GET) || timer_monotonic_us()-v->start>=45000)return false;
+    hr.phase=2;
+    if(!hr_edge(v,0))return false;
+    begin=timer_monotonic_us();
+    hr.phase=3;
+    if(!timer_delay_us(1100) || !hr_sample(v) || hr.control || hr.state)return false;
+    hr.low=timer_monotonic_us()-begin;
+    if(hr.low<1100 || hr.low>=10000 || !hr_edge(v,1))return false;
+    begin=timer_monotonic_us();
+    hr.phase=4;
+    if(!timer_delay_us(2000) || !hr_sample(v))return false;
+    hr.settle=timer_monotonic_us()-begin;
+    if(hr.settle<2000 || hr.settle>=10000 || hr.control!=1 || hr.state!=1 ||
+       hr.status || hr.response || (hr.command && hr.command!=HDMI_GET))return false;
+    /* Preserve the fresh codec indication through both PCI readbacks. */
+    v->state=1;
+    v->last=hr.command;
+    v->first_after_reset=true;
+    hr.phase=5;
+    if(!vendor_quiet(v,0,v->last) || !widget_get(v,8,0xf8100,&x) || x)return false;
+    hr.phase=6;
+    if(!hr_pass(v))return false;
+    hr.phase=7;
+    if(!timer_delay_us(1000) || !hr_pass(v))return false;
+    hr.phase=8;
+    if(!widget_get(v,8,0xf8100,&x) || x || hdmi_capture.count!=113 ||
+       !vendor_quiet(v,2,HDMI_GET))return false;
+    hr.phase=9;
+    return true;
+}
+
+static void hreset_fault(void) {
+    console_printf("HDMI HALTED phase=%u edges=%u ctl=%u wake=%u state=%u icis=%u\n",
+        (uint64_t)hr.phase,(uint64_t)hr.edges,(uint64_t)hr.control,(uint64_t)hr.wake,
+        (uint64_t)hr.state,(uint64_t)hr.status);
+    console_printf("HDMI cmd=%u reply=%u ring=%u index=%u value=%u count=%u\n",
+        (uint64_t)hr.command,(uint64_t)hr.response,(uint64_t)hr.ring,
+        (uint64_t)hr.offset,(uint64_t)hr.observed,(uint64_t)hdmi_capture.count);
+}
+static void hreset_report(void) {
+    unsigned total=hdmi_capture.count+hwake.commands;
+    console_printf("air71-hreset: phase=%u edges=%u low=%u settle=%u presence=%u first_cmd=%u icis=%u\n",
+        (uint64_t)hr.phase,(uint64_t)hr.edges,hr.low,hr.settle,(uint64_t)hr.state,
+        (uint64_t)hr.command,(uint64_t)hr.status);
+    console_printf("air71-hdmi: v=4 pci=6,2,6 reads=%u icis_ack=%u max_us=%u complete=%u valid=1 state=%u wake=0 maps=%u retired=%u reset=%u sets=%u restored=1\n",
+        (uint64_t)total-(hwake.commands+1)/2,(uint64_t)total-(hr.edges==2),
+        hdmi_capture.longest,(uint64_t)hdmi_capture.complete,(uint64_t)(hr.edges?1:hwake.final),
+        (uint64_t)(hr.edges?6:5),(uint64_t)(hr.edges?6:5),(uint64_t)(hr.edges==2),
+        (uint64_t)(hwake.commands+1)/2);
+}

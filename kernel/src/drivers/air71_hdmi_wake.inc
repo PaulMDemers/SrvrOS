@@ -116,13 +116,20 @@ bool air71_hdmi_wake(struct vendor_lease *v) {
     return true;
 }
 
+#ifdef SRVROS_AIR71_HRESET
+static void hreset_report(void);
+#endif
 static void hwake_report(void) {
     console_printf("air71-htag: commands=%u tag=%u restored=%u enable=0\n",
         (uint64_t)hwake.commands,(uint64_t)hwake.tag,(uint64_t)hwake.restored);
     console_printf("air71-sdin: before=%u ack=%u immediate=%u final=%u reasserted=%u us=%u\n",
         (uint64_t)hwake.before,(uint64_t)hwake.acks,(uint64_t)hwake.immediate,
         (uint64_t)hwake.final,(uint64_t)hwake.reasserted,hwake.wait_us);
+#ifdef SRVROS_AIR71_HRESET
+    hreset_report();
+#else
     console_printf("air71-hdmi: v=3 pci=6,2,6 reads=%u icis_ack=%u max_us=%u complete=%u valid=1 wake=0 maps=5 retired=5 reset=0 sets=%u restored=1\n",
         (uint64_t)hdmi_capture.count+hwake.commands/2,(uint64_t)hdmi_capture.count+hwake.commands,
         hdmi_capture.longest,(uint64_t)hdmi_capture.complete,(uint64_t)(hwake.commands+1)/2);
+#endif
 }

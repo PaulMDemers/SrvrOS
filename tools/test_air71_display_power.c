@@ -170,6 +170,29 @@ static void pci_write_config16(const struct pci_device *dev,unsigned off,unsigne
 }
 #ifdef SRVROS_AIR71_HWAKE
 static unsigned tag,sdin_writes,polls;
+#ifdef SRVROS_AIR71_HRESET
+static unsigned edge_count;
+static void mock_hdmi_edge(unsigned up){
+    assert(up==edge_count && up<=1 && held && hda_write && hda_live && !mapped &&
+           hda_pci==2 && hda_page[2]==1-up && !hda_page[3] && sdin_writes==1 &&
+           !tag && gets==61 && acks==61);
+    edge_count++;
+    if((fault==25 && !up) || (fault==26 && up))return;
+    hda_page[2]=up;
+    hda_page[24]=fault==27?0x8f8100:0;
+    hda_page[26]=0;
+    if(!up){
+        if(fault==28)hda_page[3]=0x10000;
+        return;
+    }
+    hda_page[3]=fault==29?0:fault==30?0x20000:0x10000;
+    if(fault==31)hda_page[26]=2;
+    if(fault==32)hda_page[0x4c/4]|=2;
+    if(fault==33)hda_page[3]|=1;
+    if(fault==34)hda_page[25]=1;
+    if(fault==35)hda_page[24]=0x878100;
+}
+#endif
 static void mock_sdin_ack(void){
     assert(held && !mapped && hda_live && hda_write && hda_pci==2 && hda_page[3]==0x10000);
     assert(!sdin_writes && !tag && gets==61 && acks==61 && hda_page[26]==2 &&
@@ -209,6 +232,20 @@ static unsigned widget_reply(unsigned cmd){
         {0x3f0200,0x2},
         {0x3f0100,0x0},
     };
+#ifdef SRVROS_AIR71_HRESET
+    if(gets>=62){
+        assert(edge_count==2 && gets<=117 && (cmd&0x80000));
+        if(gets==62 || gets==117){
+            assert(cmd==0x8f8100);
+            return (fault==36 && gets==62) || (fault==37 && gets==117);
+        }
+        unsigned i=(gets-63)%27;
+        assert(cmd==baseline[i][0]);
+        if((fault==38 && gets==83) || (fault==39 && gets==110))return 0;
+        if(fault==40 && gets==64)hda_page[3]=0;
+        return baseline[i][1];
+    }
+#endif
     if(cmd==0x8f8100)return 0;
     if(gets==30 || gets==32){
         assert(cmd==(gets==30?0x37083eu:0x370800u) && !sdin_writes);
@@ -272,13 +309,13 @@ static void mock_vendor_status(uint16_t value){
     assert(held && hda_live && hda_write && hda_pci==2 && hda_page[3]==0x10000);
 #ifdef SRVROS_AIR71_WIDGET
     if(value==2){
-        assert(acks==gets && hda_page[26]==2);
+        assert(acks+(gets>=62)==gets && hda_page[26]==2);
         if(!gets)assert(hda_page[24]==0x878100 && !hda_page[25]);
         acks++;
         if(fault!=5)hda_page[26]=0;
         if(fault==6)hda_page[0x4c/4]|=2;
     }else{
-        assert(value==1 && acks==gets+1 && !hda_page[26]);
+        assert(value==1 && acks+(gets>=61)==gets+1 && !hda_page[26]);
         gets++;
         hda_page[26]=fault==7 || (fault==16 && gets==20)?1:fault==8?3:2;
         hda_page[25]=fault==9?UINT32_MAX:widget_reply(hda_page[24]);
@@ -391,6 +428,9 @@ static uint64_t timer_monotonic_us(void){
 }
 static bool timer_delay_us(unsigned us){
 #ifdef SRVROS_AIR71_HWAKE
+#ifdef SRVROS_AIR71_HRESET
+    if((fault==41 && us==1100) || (fault==42 && us==2000 && edge_count==2))time_us+=10000;
+#endif
     if(sdin_writes && us==25 && ++polls==4){
         if(fault==20)hda_page[3]=0;
         if(fault==21)hda_page[3]=0x10000;
@@ -422,20 +462,35 @@ int main(void){
     bool pass=true;
     bool safe=air71_display_power(&pass);
 #ifdef SRVROS_AIR71_HWAKE
+#ifdef SRVROS_AIR71_HRESET
+    assert(pass==(!fault || fault==20 || fault==27));
+    assert(safe==(pass || fault==1 || fault==12 || fault==13 ||
+                  fault==18 || fault==19 || fault==21) && held==!safe);
+    assert(sdin_writes==(!fault || fault==10 || fault==11 ||
+           (fault>=19 && fault<=22) || fault>=24));
+    if(fault==25 || fault==28 || fault==41)assert(edge_count==1);
+    else if(fault>=26 || pass || fault==10 || fault==11)assert(edge_count==2);
+    else assert(!edge_count);
+    if(pass)assert(hda_page[3]==0x10000 && gets==117 && acks==116 &&
+                   captures==8 && hda_page[26]==2 && air71_marker(6));
+#else
     assert(pass==(!fault || fault==20));
     assert(safe==(!fault || fault==1 || fault==12 || fault==13 ||
                   (fault>=18 && fault<=21)) && held==!safe);
     assert(sdin_writes==(!fault || fault==10 || fault==11 ||
            (fault>=19 && fault<=22) || fault==24));
+#endif
     assert(pci_stores==(fault==1?0u:((safe || fault==11)?2u:1u)));
     if(safe)assert(!tag && !hda_live && !mapped && hda_pci==6);
     if(fault==12)assert(gets==29);
     if(fault==13)assert(gets==32);
     if(fault==19 || fault==21)assert(hda_page[3]==0x10000);
+#ifndef SRVROS_AIR71_HRESET
     if(pass){
         assert(!hda_page[3] && captures==8 && hda_page[26]==2);
         assert(air71_marker(6));
     }
+#endif
 #elif defined(SRVROS_AIR71_WIDGET)
     assert(pass==(!fault || fault==14 || fault==15 || fault==23));
     assert(safe==(fault<=1 || fault>=18 || (fault>=12 && fault<=15)) && held==!safe);

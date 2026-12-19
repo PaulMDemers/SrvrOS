@@ -81,6 +81,9 @@ static bool widget_pass(struct vendor_lease *v) {
 
 #ifdef SRVROS_AIR71_HWAKE
 #include "air71_hdmi_wake.inc"
+#ifdef SRVROS_AIR71_HRESET
+#include "air71_hdmi_reset.inc"
+#endif
 #endif
 
 bool air71_hdmi_widgets(struct vendor_lease *v) {

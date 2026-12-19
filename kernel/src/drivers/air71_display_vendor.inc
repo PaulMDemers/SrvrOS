@@ -6,6 +6,9 @@ struct vendor_lease {
     struct hda_adapter h;
     struct adapter *panel;
     unsigned bits,stage,state;
+#ifdef SRVROS_AIR71_HRESET
+    bool first_after_reset;
+#endif
     uint64_t start,elapsed;
     uint32_t last,reply;
 };
@@ -53,10 +56,21 @@ static bool vendor_transfer(struct vendor_lease *v,uint32_t command) {
     v->stage=2;
     volatile const uint16_t *status=(volatile const uint16_t *)(HDA_VA+0x68);
     volatile const uint32_t *response=(volatile const uint32_t *)(HDA_VA+0x64);
-    if(!vendor_quiet(v,2,v->last) || *response!=v->reply ||
-       !vendor_quiet(v,2,v->last) || *response!=v->reply || *status!=2)return false;
-    v->stage=3;
-    vendor_status(2);
+#ifdef SRVROS_AIR71_HRESET
+    /* CRST invalidates the retained immediate reply. The only command
+     * admitted from this empty slot is the opening vendor query. */
+    if(v->first_after_reset){
+        if(command!=HDMI_GET || v->state!=1 || v->reply || *response ||
+           !vendor_quiet(v,0,v->last) || *response || *status)return false;
+        v->first_after_reset=false;
+    }else
+#endif
+    {
+        if(!vendor_quiet(v,2,v->last) || *response!=v->reply ||
+           !vendor_quiet(v,2,v->last) || *response!=v->reply || *status!=2)return false;
+        v->stage=3;
+        vendor_status(2);
+    }
     if(!vendor_quiet(v,0,v->last))return false;
     v->stage=4;
     *(volatile uint32_t *)(HDA_VA+0x60)=command;
@@ -123,6 +137,9 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
     v.last=HDMI_PRIOR;
 #ifdef SRVROS_AIR71_WIDGET
     if(!air71_hdmi_widgets(&v) || v.last!=HDMI_GET)goto halt;
+#ifdef SRVROS_AIR71_HRESET
+    if(hdmi_capture.complete && !air71_hdmi_reset(&v))goto halt;
+#endif
 #else
     if(!vendor_transfer(&v,HDMI_GET))goto halt;
 #endif
@@ -153,6 +170,9 @@ done:
 #endif
     return true;
 halt:
+#ifdef SRVROS_AIR71_HRESET
+    hreset_fault();
+#endif
     console_printf("air71-hdmi: HALTED stage=%u\n",(uint64_t)v.stage);
     return false;
 }
