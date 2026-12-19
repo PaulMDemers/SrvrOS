@@ -5505,3 +5505,11 @@ coordinated rounds, latency snapshots or PCH stores occurred. No D3
 authorization. RTC and local timer restored, three APs retired, all 15
 mappings retired. Exit snapshot and archive replay matched. USB clean,
 344 prior files intact, Ubuntu default and recovery verified, ticket cleared.
+
+### Active scope — v11 RTC readiness
+
+On the same matched pins, instrument only the BCS diagnostic's three
+readiness calls (before handback, before VCS1, before waits). Preserve
+ordered refusal, the strict 400000 us limit, rollback and all hardware
+permissions. Buffer evidence until reporting. Test each refusal on the
+host and rehearse both EFI paths. No normal startup or policy changes.
