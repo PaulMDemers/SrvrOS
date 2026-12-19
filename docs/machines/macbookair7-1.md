@@ -5570,3 +5570,23 @@ Keep the strict 400000 us admission limit pending native timing evidence.
 Host tests passed for timing boundaries, lost ownership, IRQ changes,
 duplicate attempts, both simulated BCS paths and handoff cleanup.
 500 focused regressions passed. Native timing and acceptance are pending.
+
+### Air7,1 v11 PCI preparation return
+
+Release `2ba82f989b3dafbe`, session `session-000662f371219c51-00`,
+reached after-wake. PCI inventory ran from 900000 to 923007 us after
+edge one. Readiness ages after edge two were 213377, 361980 and 380322 us.
+Admission was 22787 us earlier than the previous boot, leaving 19678 us
+of margin. Keep the 400000 us limit. All 32 coordinated rounds passed,
+three RTC edges arrived and 65 local interrupts were delivered. Both
+timers restored and all three APs retired. Blitter already disabled,
+zero stores, fresh 92-word census passed. Enabled shutdown still untested
+on v11. VCS1 restored from 10 to 64 and all 15 mappings retired.
+
+During the 16 deeper waits core C7 was 99.50% and 99.65%, GPU RC6
+99.18% and package C2 99.30%. Package C3/C6/C7 stayed zero throughout.
+PCH command 6 to 2 to 6 restored after 83041 us of bus-master inhibition.
+That change alone did not unlock package C3. Retained codec response
+was stable but attribution and power state remain unknown. No D3 test.
+Live and archived evidence matched, exit verified, 348 prior files intact,
+USB clean, Ubuntu default and recovery verified, one-shot cleared.
