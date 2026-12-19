@@ -1608,3 +1608,11 @@ were reported. Ubuntu EFI, the installed payload and recovery verified.
 GRUB's one-shot selection cleared. Only the report and workspace metadata
 changed on the USB. No offline USB filesystem check ran on return.
 The release archive retains the failure under `browse-return`.
+
+### First readiness sample investigation
+
+From `5de5f7853` against main `6c8d5ff62`, instrument the Air6,2
+read-only AHCI readiness gate and its report collector. Capture the
+values actually tested, the failing condition and the independent
+retired-port state. Keep the existing desktop pins, sample and time
+limits, readiness criteria and DMA ownership checks.
