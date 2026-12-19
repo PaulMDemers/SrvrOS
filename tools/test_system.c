@@ -329,6 +329,19 @@ static void test_managed_wifi(bool realtek) {
     wifi_service_remove(owner);
 }
 int main(void) {
+    static struct tool settings={.role=DESK_APP_SETTINGS,.settings_page=SETTINGS_DEVICES};
+    assert(!tool_settings_sensors(&settings) && !settings.device_sensors);
+    thermal_phase=smc_phase=1;ticks+=100;
+    assert(tool_settings_sensors(&settings) && settings.device_sensors);
+    assert(!strcmp(settings.sensor_values[0],"65.0 °C") && !strcmp(settings.sensor_values[7],"6501.0 RPM"));
+    settings.window.dirty=0;ticks+=100;
+    assert(!tool_settings_sensors(&settings) && !settings.window.dirty);
+    thermal_phase=smc_phase=2;ticks+=99;
+    assert(!tool_settings_sensors(&settings) && !settings.window.dirty);
+    ticks++;
+    assert(!tool_settings_sensors(&settings) && settings.window.dirty);
+    assert(!strcmp(settings.sensor_values[0],"Not available") && !strcmp(settings.sensor_values[7],"Not available"));
+    thermal_phase=smc_phase=0;
     t.window.width=760;t.window.height=500;desk_ui_init(&t.ui);tool_system_init(&t);tool_system_layout(&t);desk_ui_layout_changed(&t.ui);
     tool_system_action(&t,(struct desk_action){SYSTEM_BATTERY_START,DESK_WIDGET_ACTIVATED});assert(!control_requests);
     control_available=1;tool_system_refresh(&t,1);

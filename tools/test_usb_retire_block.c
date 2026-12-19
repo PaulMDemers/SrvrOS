@@ -89,8 +89,9 @@ static void test_eject(void) {
     usb_media_insert(d);
     assert(usb_media_control(0,0)==(2<<8|SRV_USB_RW) && usb_media_control(0,1)<0);
     d->flush=media_flush;
-    assert(usb_media_eject("/usb2"));
-    usb_media_service();
+    open_file=true;assert(!usb_media_finish() && media_claim);
+    open_file=false;assert(usb_media_finish() && !media_claim);
+    assert(usb_media_finish());
     assert(usb_media_remove(d) && !d->write);
     fixture_driver.removable_writes=false;
     usb_media_insert(d);

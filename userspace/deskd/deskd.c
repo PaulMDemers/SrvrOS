@@ -3238,6 +3238,7 @@ int main(int argc,char **argv) {
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
+    bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
@@ -4025,7 +4026,7 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
-            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
+            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || air72_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
                key.usage<=SRV_KEY_F12 &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
@@ -4045,11 +4046,11 @@ int main(int argc,char **argv) {
                     if(fn==10) level=level?0:(s.sound_last_volume?s.sound_last_volume:10);
                     if(fn==11) level=level>5?level-5:0;
                     if(fn==12) {
-                        unsigned limit=air61_keys?100:25;
+                        unsigned limit=air61_keys || air72_keys?100:25;
                         level=level+5<limit?level+5:limit;
                     }
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
-                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":"air62-audio",fn,level,result);
+                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air72_keys?"air72-audio":"air62-audio",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
                     else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
                         audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
@@ -4073,7 +4074,7 @@ int main(int argc,char **argv) {
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
                     if(air61_keys || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
                         const char *key_name=down?"F5":"F6";
-                        desk_log("%s: received %s result=%d\n",air61_keys?"air61-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        desk_log("%s: received %s result=%d\n",air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -4093,7 +4094,7 @@ int main(int argc,char **argv) {
                 }
                 bool dim=key.usage==SRV_KEY_F1;
                 int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
-                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":"air62-light",dim?"F1":"F2",percent);
+                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
                 if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                     "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 else snprintf(s.scene.notice,sizeof(s.scene.notice),

@@ -5,26 +5,32 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Unified Home on Air7,2
 
-Batch 8 on `device/macbookair7-2/unified-home` starts from main
-`6c8d5ff62` after #667 with Apps `fd2ec07`, UI `4c05fc09c` and Ports
-`d1868d112`. The internal radio desktop currently returns before
-normal hot-plug and laptop service startup. Bring the supported
-services together for ordinary Home while retaining the separate
-diagnostic recipes. Cover USB media, keyboard and mouse, display keys
-and Settings, keyboard light, speaker and headphone playback, volume,
-battery, temperature and fan telemetry alongside Wi-Fi and scanout.
-Use the existing device owners and check shutdown before unmounting.
-Preserve hardware gates, recovery and the inactive states of optional
-devices. Do not add fan controls, suspend or firmware changes.
+Batch 8 candidate on `device/macbookair7-2/unified-home` starts from
+main `6c8d5ff62` after #667 and pins Apps `0f24b0a` (SrvrApps #39),
+UI `4c05fc09c` and Ports `d1868d112`. Native acceptance is pending.
+The internal radio path now starts the laptop services after opening
+the desktop display and before admitting radio traffic. It stops audio
+and retires hot-plug media after the clients exit. The workspace stays
+under its original owner. Dedicated power measurements retain their
+previous startup paths.
 
-First checkpoint covers the Home session, driver lifecycle and input
-controls on this Air. Changes touch the BCM4360 desktop, xHCI startup,
-Broadwell presentation, GUI, SMC, audio, deskd and associated tests.
-Keep USB radio selection (#590), shared surface work (#627) and account
-migration (#550) independent. Run host and VM regressions, both
-exact-stage Q35 handoffs and a combined native session before accepting
-the services. Keep observed playback and physical controls separate
-from synthetic receipts.
+* The active display owner handles F1/F2, the Settings slider and
+  temporary battery dimming. Exit restores the original PWM duty.
+* One SMC worker handles battery, fan and keyboard light. The first F5
+  establishes off on the write-only keyboard light before F6 or the
+  slider can raise it. Shutdown turns off a light that Home raised.
+  Settings > Devices shows fresh temperatures, fan and battery.
+* The PCH audio driver checks the Air7,2 controller and CS4208 routes,
+  starts at 10% and waits for a playback request. F10 toggles mute,
+  F11/F12 adjust volume and jack changes switch the output.
+* The existing xHCI worker handles spare drives, keyboards and mice.
+  Unresolved claims or flush failures prevent a clean shutdown report.
+
+Use the [combined check](../testing.md#air-bcm4360-in-ordinary-home)
+and `tools/air72_power.py --services` with the complete exit log.
+Check both exact-stage Q35 paths before the physical run. Keep observed
+playback and physical controls separate from synthetic results.
+Fan control, suspend and firmware changes remain out of scope.
 
 ## Connected desktop power
 

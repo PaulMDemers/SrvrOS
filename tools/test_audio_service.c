@@ -203,6 +203,10 @@ static void test_pro121_audio_pages(void) {
     assert(!pro121_hda_pages(count_audio_pages));
     pcm_phys=0;
 }
+void scheduler_yield(void) {
+    clock_us+=10000;
+    if(home_closing && !home_stopped)service();
+}
 int main(void) {
     pcm=malloc(PCM_BYTES);assert(pcm);setup();
     test_pro121_audio_pages();
@@ -314,6 +318,12 @@ int main(void) {
     assert(codec.output==HDA_SPEAKERS && status.state==SRV_AUDIO_UNAVAILABLE);
     air62_trial=air62_speakers=false;
     test_pro81_resume();
+    setup();air72_home=true;codec.apple=true;codec.subsystem=0x106b7e00;
+    assert(automatic_route());
+    assert(audio_stream_request(42,SRV_PCM_OPEN,0,NULL,0)>0);
+    assert(audio_home_finish() && !stream_owner && codec.muted && !controller.playing);
+    assert(audio_request(SRV_AUDIO_TEST,0)<0 && audio_stream_request(42,SRV_PCM_OPEN,0,NULL,0)<0);
+    assert(audio_home_finish());
     free(pcm);puts("audio-service: PASS queued ownership, Stop priority, ramped stereo/tail, zero gain, DMA progress deadline, failed start/stop/jack and 1000 reuse cycles");
     return 0;
 }

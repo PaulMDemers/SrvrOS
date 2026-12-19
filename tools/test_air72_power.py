@@ -117,6 +117,28 @@ class ConnectedPower(unittest.TestCase):
             "\nair72-battery: started=1 stopped=1 ac=7 battery=5 phase=3 attempts=13 rejected=1 error=0 fault=0"
             "\ndesktop-battery-source: reads=17 first_gen=1 last_gen=12 first_ac=1 last_ac=1 changes=2")
         self.assertEqual(verify_home(cycle, battery=True)["battery_samples"], 5)
+        services = cycle.replace("ac=7 battery=5 phase=3", "ac=12 battery=0 phase=1").replace("changes=2", "changes=0") + (
+            "\nair72-home: services=1 hotplug=1 smc=1"
+            "\nair72-home-shutdown: media_closed=1 audio_quiet=1 state=2 codec=0x10134208 subsystem=0x106b7e00 caps=11 tests=1 completed=1 error=0"
+            "\nair72-home-sensors: cpu=2 cpu_samples=10 fan=3 fan_samples=4 count=1 dim=1 raise=1 kbd_dim=2 kbd_raise=1"
+            "\nair72-home-light: keyboard=1 attributes=80 baseline=1 up=1 down=1 slider=0 peak=16 level=0 auto_off=0 errors=0"
+            "\nair72-brightness: changes=2 initial=388 selected=0 returned=1 errors=0")
+        self.assertEqual(verify_home(services, services=True)["tones"], 1)
+        self.assertEqual(verify_home(services, services=True)["safe_removals"], 0)
+        exercised = verify_home(services + (
+            "\nusb-hotplug: totals safe=1 keyboards=0 mice_xy=0"
+            "\nusb-hotplug: totals safe=1 keyboards=1 mice_xy=0"
+            "\nair72-audio: F12 volume=15 result=0\nair72-audio: F11 volume=10 result=-1"
+            "\naudio-jack: present=1 output=1 playback_stopped=0 ok=1"), services=True)
+        self.assertEqual((exercised["safe_removals"], exercised["keyboards"]), (1,1))
+        self.assertEqual(exercised["volume_keys"], ["F12"])
+        self.assertEqual(exercised["jack_routes"], ["1"])
+        for old,new in (("hotplug=1","hotplug=0"), ("media_closed=1","media_closed=0"),
+                        ("completed=1","completed=0"), ("fan_samples=4","fan_samples=0"),
+                        ("level=0","level=16"), ("returned=1 errors","returned=0 errors"),
+                        ("last_gen=12","last_gen=1"), ("audio_quiet=1","audio_quiet=0")):
+            with self.assertRaises(ValueError):
+                verify_home(services.replace(old,new), services=True)
         idle = cycle.replace("battery=5", "battery=35").replace("attempts=13", "attempts=43")
         idle += "\ndesktop-battery-dim: dims=1 shortest_us=60001234 input_restores=1"
         idle += "\nair72-backlight: saved=389 lower=194 dims=1 restores=1 refused=0 pending=0 handback=0"

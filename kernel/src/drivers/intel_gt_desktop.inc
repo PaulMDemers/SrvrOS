@@ -6,6 +6,7 @@
 #include <srvros/smc.h>
 static bool desk_idle_dim(bool dim);
 static bool desk_dim_end(void);
+static int desk_brightness(unsigned percent);
 static bool desk_dim_allowed(void)
 {
     struct battery_service_status b;
@@ -349,6 +350,9 @@ bool intel_air_desktop_recent_frame(void)
 void intel_air_desktop_report(void)
 {
 #ifdef SRVROS_AIR72_DIM
+    console_printf("air72-brightness: changes=%u initial=%u selected=%u returned=%u errors=%u\n",
+        (uint64_t)desk_pwm.changes,(uint64_t)(desk_pwm.initial&65535),(uint64_t)(desk_pwm.selected&65535),
+        (uint64_t)desk_pwm.returned,(uint64_t)desk_pwm.errors);
     console_printf("air72-backlight: saved=%u lower=%u dims=%u restores=%u refused=%u pending=%u handback=%u\n",
         (uint64_t)(desk_pwm.saved&65535),(uint64_t)(desk_pwm.lower&65535),
         (uint64_t)desk_pwm.dims,(uint64_t)desk_pwm.restores,(uint64_t)desk_pwm.refused,

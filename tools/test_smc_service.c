@@ -283,6 +283,29 @@ int main(void) {
     puts("air72: PASS SMC cache to desktop, AC, discharge, torn read, recharge and expiry");
     assert(smc_quiesce() && !working);
     initialized=stopping=false;battery_key=0;
+    power_trace=(struct smc_power_trace){0};
+    snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+    assert(smc_air72_home_init() && !smc_air72_home_init() && !smc_air72_battery_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);reply(info,6);
+    }
+    battery_sample(discharge);assert(sensor_phase==AIR_COUNT_INFO);
+    reply(count_info,6);count[0]=1;reply(count,1);reply(fan_info,6);
+    reply((uint8_t[]){0x12,0xc0},2);
+    assert(snapshot.fan_millirpm==1200000 && sensor_phase==AIR_LIGHT_INFO);
+    assert(smc_air62_light_key(true)<0);
+    reply((uint8_t[]){2,'{','l','k','b',0x50},6);
+    assert(smc_air62_light_key(true)==-3 && smc_air62_slider(100)==-3);
+    light_index=7;
+    transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+    assert(!smc_air62_light_key(false));check_light(0);
+    assert(power_trace.light_baseline && smc_air62_light_key(true)==16);check_light(16);
+    assert(power_trace.light_level==16);
+    assert(smc_quiesce() && !power_trace.light_level && power_trace.light_auto_off);
+    light_commands=light_index=0;
+    air_sensors=fan_ready=light_enabled=full_range=require_off=false;
+    initialized=stopping=false;battery_key=0;
     assert(smc_air72_battery_init());
     uint8_t wrong[6]={2,'u','i','1','6',0x80};reply(wrong,6);
     assert(!working && battery.value.state==BATTERY_SERVICE_FAULTED && m.command==0x13);

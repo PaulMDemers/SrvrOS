@@ -107,8 +107,8 @@ static uint8_t status(void *ctx) { (void)ctx;return read_port(0x304); }
 static uint8_t data(void *ctx) { (void)ctx;return read_port(0x300); }
 static void command(void *ctx,uint8_t b) { (void)ctx;write_port(0x304,b); }
 static void argument(void *ctx,uint8_t b) { (void)ctx;write_port(0x300,b); }
-/* This Air's DSDT identifies APP0001 at 0x300. Do not admit the fan
- * worker or any other model via this battery-only match. */
+/* The matched DSDT identifies APP0001 at 0x300. Optional sensors
+ * share the battery worker and still require the key and count checks. */
 static bool air_battery_target(void) {
     if(air72_power ? !display_profile_is_air72_board() : !display_profile_is_air62_board()) return false;
     const struct pci_device *gpu=NULL;
@@ -905,6 +905,18 @@ bool smc_air62_battery_init(void) {
     air62_power=true;
     smc_start(true,false);
     return working;
+}
+bool smc_air72_home_init(void) {
+    if(initialized) return false;
+    /* Use one transport. Discover FNum, F0Ac and LKSB only after a
+     * complete battery sample. The write-only keyboard light needs
+     * an explicit F5 to establish off before any raise or slider. */
+    air_sensors=true;
+    light_enabled=require_off=full_range=true;
+    snapshot.state=SRV_SMC_STARTING;
+    if(smc_air72_battery_init()) return true;
+    snapshot.state=SRV_SMC_UNAVAILABLE;
+    return false;
 }
 bool smc_air62_sensors_init(void) {
     if(initialized) return false;
