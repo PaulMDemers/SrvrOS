@@ -10,14 +10,30 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Battery metadata trial (pending)
+### Battery key metadata verified on AC
 
-Branch `device/macbookpro11-2/smc-battery` starts at `81de83248` with the
-same Apps, UI and Ports pins. Scope is the SMC worker, isolated kernel
-build, host fixture and Retina staging. Check the seven distinct battery
-and AC key descriptors between complete dual-fan samples. Require all
-seven matches and another complete pair before considering a value trial.
-Keep battery values, SMC writes and EC/AML access out of this diagnostic.
+The opt-in kernel at `648e48c3d` on `device/macbookpro11-2/smc-battery`
+used the same Apps, UI and Ports pins as `81de83248`. Release
+`5a0966aa9987aa12` passed both exact-image VM cases on retry after a
+split Settings geometry message caused the first desktop check to time out.
+The host fixture also checked malformed descriptors, timeout and shutdown.
+
+On this unit, all four native snapshots recorded these readable descriptors.
+
+| Keys | Type | Bytes | Attributes |
+| --- | --- | --- | --- |
+| ACIN, BBIN | flag | 1 | 0x80 |
+| B0AC | si16 | 2 | 0x81 |
+| B0AV, B0RM, B0FC, BRSC | ui16 | 2 | 0x80 |
+
+The SMC completed 79 transactions without error. It reported 34 fan
+pairs including 27 after the last descriptor and stopped cleanly. All 589
+plane changes latched in one refresh, 10,350 GGTT entries were restored
+and all 267 prior workspace files matched. Sensors showed fresh CPU and
+dual-fan readings with Battery off. The trial issued no SMC writes or
+battery value reads. Ubuntu returned as default with no pending one-shot
+selection and clean exFAT. The next step is a bounded read-only sample
+bracketed by ACIN reads before exposing any values to the desktop.
 
 Run `make test-smc pro112-battery-info` and qualify that separate kernel with
 `SRVROS_PRO112_UNIFIED=1 SRVROS_PRO112_BATTERY_INFO=1 tools/trial qualify retina --uuid "$SRVROS_USB_UUID"`.
