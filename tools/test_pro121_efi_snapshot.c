@@ -1,0 +1,93 @@
+/* Exercise the native window's load and cleanup on an aligned RAM page.
+ * No privileged instruction, PCI operation or mapping reaches hardware. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#define PRO121_EFI_HOST_TEST
+#include "../kernel/diagnostics/pro121_efi_native.c"
+#include "../kernel/diagnostics/pro121_efi_fixture.h"
+
+enum fault { CLEAN, BUSY, MAP, ATTRIBUTE, UNMAP, WRONG, LEAK, DEVICE,
+    FENCE, MISSING, OBSERVER_ALIAS, STAMP_ALIAS, RING, LAST, DRIFT, SMI, CPU };
+static enum fault fault;
+static uint64_t physical;
+static unsigned pass,samples;
+static struct pci_device fake;
+bool intel_boot_check(unsigned client,const struct pci_device *p) {
+    assert(p==&fake && client==INTEL_BOOT_OBSERVER);
+    return true;
+}
+bool intel_bdw_bcs_port_sealed(void) { return true; }
+bool vmm_diagnostic_sole_kernel_root(uint64_t r) { return r==root && r==4096; }
+uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) {
+    assert(p==&fake);
+    if (fault==DEVICE && off==0x2c) return 0;
+    return model_config(off);
+}
+bool vmm_virt_to_phys_in_space(uint64_t r,uint64_t va,uint64_t *pa) {
+    assert(r==root && va==WINDOW);
+    *pa=physical;
+    return physical!=0;
+}
+bool vmm_kernel_mmio_pat3_matches(uint64_t r,uint64_t va,uint64_t pa,unsigned bits,bool write) {
+    assert(r==root && va==WINDOW && pa==physical && bits==39 && !write);
+    return fault!=ATTRIBUTE;
+}
+bool vmm_unmap_page_in_space(uint64_t r,uint64_t va,uint64_t *old) {
+    assert(r==root && va==WINDOW && physical);
+    if (fault==UNMAP) return false;
+    *old=physical+(fault==WRONG ? 4096 : 0);
+    if (fault!=LEAK) physical=0;
+    return true;
+}
+bool vmm_map_page_in_space(uint64_t r,uint64_t va,uint64_t pa,uint64_t flags) {
+    assert(!physical && r==root && va==WINDOW && !(pa&4095));
+    assert(flags==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH));
+    if (fault==MAP) return false;
+    physical=pa;
+    unsigned off=pa-BAR;
+    if (off==0x800000) pass++;
+    if (off==0x100000 || off>=0x800000) {
+        assert(model.words(off,off==0x100000?64:1024,simulated));
+        if (off==0x100000 && fault==FENCE) simulated[2]=1;
+        if (off==0x808000 && fault==MISSING) simulated[62]=0;
+        if (off==0x810000 && fault==OBSERVER_ALIAS) simulated[0]=0x200001;
+        if (off==0x810000 && fault==STAMP_ALIAS) simulated[0]=0x201001;
+        if (off==0x81f000 && fault==RING) simulated[2*(16111%512)]^=4096;
+        if (off==0xfff000 && fault==LAST) simulated[1022]=0;
+        if (off==0xfff000 && fault==DRIFT && pass==2) simulated[1022]^=2;
+    } else {
+        const unsigned regs[]={0x6001c,0x70180,0x70188,0x7019c,0x701a4,0x701ac,0x71180,0x72180};
+        for (unsigned i=0;i<8;i++) if ((regs[i]&~4095u)==off)
+            assert(model.words(regs[i],1,&simulated[(regs[i]&4095)/4]));
+    }
+    return true;
+}
+static bool sample_cpu(uint32_t *id,uint32_t *smi) {
+    samples++;
+    *smi=5+(fault==SMI && samples==2);
+    *id=fault==CPU && samples==4;
+    return true;
+}
+int main(void) {
+    root=4096;
+    gpu=&fake;
+    assert(!allowed(0x22030,1) && !allowed(0x1000000,1) && !allowed(0x800000,1025));
+    for (fault=CLEAN;fault<=CPU;fault++) {
+        physical=fault==BUSY ? 4096 : 0;
+        retained=false;
+        opened=closed=pass=samples=0;
+        struct pro121_reader reader=hardware;
+        reader.cpu=sample_cpu;
+        struct pro121_efi_expected x={.nonce=1,.exited=2,.page=0x200000,.smi=5};
+        struct pro121_efi_snapshot empty={0};
+        bool valid=pro121_collect(&reader,&x);
+        assert(valid==(fault==CLEAN));
+        if (valid) assert(opened==4123 && pass==2 && x.live.aliases==1032194);
+        else assert(!memcmp(&x.live,&empty,sizeof(empty)));
+        assert(retained==(fault==UNMAP || fault==WRONG || fault==LEAK));
+        if (retained) assert(opened==1 && !closed && !admitted());
+        else assert(opened==closed && (fault==BUSY || !physical));
+    }
+    printf("Pro native reader PASS cases=%u windows=4123 hardware=0\n",CPU+1);
+}

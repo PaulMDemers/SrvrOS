@@ -5013,3 +5013,59 @@ unfencing is part of these targets.
 All 30 host cases, both Q35/KVM kernel boots and the EFI-only regression
 passed on Ubuntu with Zig 0.15.2. The source baseline was `ae71d9b09`
 with the same three companion pins recorded above.
+
+### Native EFI snapshot and boot correlation · 2026-12-18
+
+This revision supersedes the single-page fixture and fixed nonce above.
+The [EFI observer](../../boot/pro121-handoff/observer.zig) now reserves
+two adjacent ACPI NVS pages with separate configuration table GUIDs.
+Both pages must be absent from every present GGTT mapping. The exit
+callback checks that the second page is still clear, records the first
+page's address, release, starting TSC and exit TSC, then publishes the
+observation marker last. The TSC at the start replaces the test nonce
+in both real and synthetic launches.
+
+The [importer](../../kernel/diagnostics/pro121_efi_import.c) derives
+the release from Limine's exact executable path. The independently
+mapped boot page must match it. Require start < exit < kernel sample,
+with at most 2^38 TSC ticks from start through each check. This is a
+conservative diagnostic cutoff chosen for stale data detection, with
+no claim about calibrated elapsed time. Reject missing, overlapping,
+dirty or unreserved pages, a foreign source type and CPU or SMI drift.
+Retain the initial EFI snapshot through the kernel passes. Even matching
+replacement copies and a changed live snapshot cannot replace it.
+These checks correlate a cooperative boot. They cannot rule out replay
+of a whole matching environment or interference between observations.
+
+The [shared collector](../../kernel/diagnostics/pro121_efi_snapshot.c)
+reads all 1,048,576 translations twice. It compares raw words across
+passes with config, plane and fence checks before, between and after.
+It compares SHA-256 digests of registers and translation words with EFI.
+Neither reader follows a translation into its target. The firmware ring
+backing and aliases are checked without waking an engine.
+
+The [native diagnostic](../../kernel/diagnostics/pro121_efi_native.c)
+is a separate build target, `build/pro121-efi/native.elf`. It requires
+the Pro identity, hardware CPU checks, the existing engine inventory
+with the Wi-Fi fence and inherited SSD pins, the observer claim and a
+sealed software submission port. It uses one temporary supervisor-only,
+read-only, non-executable CPU window at a time with PAT index 3 verified
+as UC. Only the specified plane, fence and GGTT offsets are read.
+Check the translation and attributes around reads and verify removal.
+Uncertain teardown stops the diagnostic. No GPU page table updates,
+engine retirement, VT-d activation, SSD command or USB startup occurs.
+The diagnostic halts with a RAM report. It has no persistent return
+logger and has not been staged or booted on the Pro.
+
+The VM exercises the same collector with generated reads. Only the
+RAM-backed host test exercises the native adapter's window logic with
+mocked CPU, PCI and VMM operations. Actual register accessibility, SMI
+continuity and successful native teardown remain unverified.
+
+Validation from `0277638ba` with the same companion pins used Zig 0.15.2
+and Q35/KVM. The native ELF linked. `make test-pro121-efi-import` passed
+47 importer and 17 reader cases, including 4,123 verified mock mappings
+and removals on the clean path. `make test-pro121-efi` passed three
+tests. `make vm-pro121-efi-kernel` passed nine mismatch checks and a
+direct Limine missing-record boot. `make vm-pro121-efi` passed the
+EFI-only regression. No result here qualifies a native flip.

@@ -1,0 +1,174 @@
+/* Dedicated Pro EFI observer. Never enter normal driver or console startup. */
+#include "pro121_efi_snapshot.h"
+#include "../src/drivers/bcm43602_probe.h"
+#include <limine.h>
+#include <srvros/acpi.h>
+#include <srvros/arch.h>
+#include <srvros/console.h>
+#include <srvros/halt.h>
+#include <srvros/heap.h>
+#include <srvros/intel_bdw_bcs_port.h>
+#include <srvros/intel_boot_claim.h>
+#include <srvros/laptop_probe.h>
+#include <srvros/pmm.h>
+#include <srvros/timer.h>
+#include <srvros/vmm.h>
+
+extern volatile uint64_t limine_base_revision[];
+extern volatile struct limine_memmap_request memmap_request;
+extern volatile struct limine_hhdm_request hhdm_request;
+extern volatile struct limine_rsdp_request rsdp_request;
+extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
+
+#ifdef PRO121_EFI_HOST_TEST
+static _Alignas(4096) uint32_t simulated[1024];
+#define WINDOW ((uintptr_t)simulated)
+#else
+#define WINDOW 0xffffc001f5100000ull
+#endif
+#define BAR 0xc0000000ull
+static const struct pci_device *gpu;
+static uint64_t root;
+static unsigned opened,closed;
+static bool retained;
+
+static uint64_t msr(unsigned index) {
+    uint32_t lo,hi;
+    __asm__ volatile("lfence; rdmsr; lfence":"=a"(lo),"=d"(hi):"c"(index):"memory");
+    return ((uint64_t)hi<<32)|lo;
+}
+static bool cpu(uint32_t *id,uint32_t *smi) {
+    uint32_t a,b,c,d;
+#define LEAF(n) __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(n),"c"(0):"memory")
+    LEAF(0);
+    if (a<1 || b!=0x756e6547 || d!=0x49656e69 || c!=0x6c65746e) return false;
+    LEAF(1);
+    if (a!=0x306d4 || (c>>31) || !(d&32) || !(d&(1u<<16))) return false;
+    *id=b>>24;
+    LEAF(0x80000000u);
+    if (a<0x80000008u) return false;
+    LEAF(0x80000008u);
+    if ((a&255)!=39) return false;
+#undef LEAF
+    *smi=(uint32_t)msr(0x34);
+    return ((msr(0x277)>>24)&255)==0 && (msr(0xc0000080)&(1u<<11));
+}
+static uint32_t config(unsigned off) {
+    return pci_read_config32(gpu,(uint8_t)off);
+}
+static bool device_memory(void) {
+    const struct limine_memmap_response *m=memmap_request.response;
+    if (!m || !m->entries || !m->entry_count || m->entry_count>4096) return false;
+    for (uint64_t i=0;i<m->entry_count;i++) {
+        const struct limine_memmap_entry *e=m->entries[i];
+        if (!e || !e->length || e->base>UINT64_MAX-e->length) return false;
+        if (e->base<BAR+0x1000000 && BAR<e->base+e->length && e->type!=LIMINE_MEMMAP_RESERVED)
+            return false;
+    }
+    return true;
+}
+static bool admitted(void) {
+    return !retained && vmm_diagnostic_sole_kernel_root(root) &&
+        intel_boot_check(INTEL_BOOT_OBSERVER,gpu) && intel_bdw_bcs_port_sealed() &&
+        config(0)==0x162b8086 && config(0x2c)==0x013f106b &&
+        (config(4)&65535)==7 && (config(0x50)&65535)==0x2c1 && config(0x10)==BAR+4 && !config(0x14);
+}
+
+static bool allowed(unsigned offset,unsigned count) {
+    if (offset>=0x800000 && offset<0x1000000) return !(offset&4095) && count==1024;
+    if (offset==0x100000) return count==64;
+    if (count!=1) return false;
+    switch (offset) {
+    case 0x6001c:case 0x70180:case 0x70188:case 0x7019c:
+    case 0x701a4:case 0x701ac:case 0x71180:case 0x72180:return true;
+    default:return false;
+    }
+}
+static bool words(unsigned offset,unsigned count,uint32_t *out) {
+    uint64_t previous;
+    if (!allowed(offset,count) || !admitted() ||
+        vmm_virt_to_phys_in_space(root,WINDOW,&previous)) return false;
+    uint64_t pa=BAR+(offset&~4095u);
+    const uint64_t flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH;
+    if (!vmm_map_page_in_space(root,WINDOW,pa,flags)) {
+        retained=vmm_virt_to_phys_in_space(root,WINDOW,&previous);
+        return false;
+    }
+    opened++;
+    bool ok=vmm_kernel_mmio_pat3_matches(root,WINDOW,pa,39,false);
+    if (ok) {
+        const volatile uint32_t *p=(const volatile uint32_t *)(WINDOW+(offset&4095));
+        for (unsigned i=0;i<count;i++) out[i]=p[i];
+        __asm__ volatile("lfence":::"memory");
+        ok=vmm_kernel_mmio_pat3_matches(root,WINDOW,pa,39,false);
+    }
+    if (!vmm_diagnostic_sole_kernel_root(root) ||
+        !vmm_virt_to_phys_in_space(root,WINDOW,&previous) || previous!=pa ||
+        !vmm_unmap_page_in_space(root,WINDOW,&previous) || previous!=pa ||
+        vmm_virt_to_phys_in_space(root,WINDOW,&previous)) {
+        retained=true;
+        return false;
+    }
+    closed++;
+    return ok && admitted();
+}
+static const struct pro121_reader hardware={cpu,config,words,false};
+
+static bool recipe(void) {
+    const struct limine_executable_cmdline_response *r=executable_cmdline_request.response;
+    static const char required[]="srvros.storage=ram srvros.pro121-efi=observe";
+    if (!r || r->revision || !r->cmdline) return false;
+    for (unsigned i=0;i<sizeof(required);i++) if (r->cmdline[i]!=required[i]) return false;
+    return true;
+}
+static bool collect(struct pro121_efi_expected *x) {
+    acpi_init(rsdp_request.response->address);
+    heap_init();
+    if (!timer_reference_init()) return false;
+    pci_init();
+    if (!laptop_pro121_identity() || !intel_boot_select(INTEL_BOOT_OBSERVER)) return false;
+    for (uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if (p && !p->bus && p->device==2 && !p->function) {
+            if (gpu) return false;
+            gpu=p;
+        }
+    }
+    if (!gpu || !intel_boot_claim(INTEL_BOOT_OBSERVER,gpu) ||
+        !intel_bdw_bcs_port_seal() || !device_memory()) return false;
+    /* Existing inventory fence only. Never start firmware or activate translation. */
+    bcm43602_inventory(false,false,BCM43602_ENGINES);
+    root=vmm_kernel_address_space();
+    return root && bcm43602_engine_fenced() && admitted() && pro121_collect(&hardware,x) &&
+        opened==4123 && opened==closed && admitted() && bcm43602_engine_fenced();
+}
+
+/* RAM result for later collection. No disk, display or USB output path. */
+volatile struct {
+    unsigned status, maps, unmaps, uncertain;
+} pro121_efi_report;
+_Noreturn void pro121_efi_native_start(void) {
+    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) || !recipe() ||
+        !hhdm_request.response || !memmap_request.response || !rsdp_request.response) halt_forever();
+    arch_init();
+    pmm_init(memmap_request.response,hhdm_request.response->offset);
+    vmm_init();
+    struct pro121_efi_expected x={0};
+    if (!cpu(&x.cpu,&x.smi)) halt_forever();
+    enum pro121_efi_result result=pro121_efi_begin(&x,pro121_ticks());
+    if (result==PRO121_EFI_READY) {
+        result=PRO121_EFI_LIVE;
+        if (collect(&x)) {
+            result=pro121_efi_import(&x,pro121_ticks());
+            uint32_t id,smi;
+            if (!cpu(&id,&smi) || id!=x.cpu || smi!=x.smi) result=PRO121_EFI_BINDING;
+        }
+    }
+    pro121_efi_report.maps=opened;
+    pro121_efi_report.unmaps=closed;
+    pro121_efi_report.uncertain=retained;
+    pro121_efi_report.status=result+1;
+    console_printf("pro121-efi: status=%u maps=%u unmaps=%u uncertain=%u grants=0\n",
+        (uint64_t)result,(uint64_t)opened,(uint64_t)closed,(uint64_t)retained);
+    halt_forever();
+}

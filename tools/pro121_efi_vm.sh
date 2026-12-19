@@ -64,7 +64,7 @@ run_guest
     printf 'started\nforeign refused\n'
     printf 'survey\nsurvey\n'
     if [[ $kernel == yes ]]; then
-        printf 'SrvrOS importer\nrecord matched\nPRO121 kernel import synthetic=1 rejects=7 grants=0\n'
+        printf 'SrvrOS importer\nrecord matched\nPRO121 kernel import synthetic=1 rejects=9 grants=0\n'
     else
         printf 'child\nexit\nsurvey\nPRO121 EFI exit verified synthetic=1 grants=0\n'
     fi

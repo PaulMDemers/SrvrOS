@@ -122,7 +122,7 @@ fn guards(p: anytype, base: u32) ![32]u8 {
 pub fn survey(p: anytype, ram: u64) !Snapshot {
     const base = (try p.cfg(0x5c)) & 0xfff00000;
     if (base < 0x1000000 or base > 0xac000000 or ram < 0x100000 or ram % 4096 != 0 or
-        ram >= base - 0x800000) return error.BadExtent;
+        ram >= base - 0x801000) return error.BadExtent;
     const registers = try guards(p, base);
     var h = Hash.init(.{});
     var chunk: [1024]u32 = undefined;
@@ -140,7 +140,7 @@ pub fn survey(p: anytype, ram: u64) !Snapshot {
                 continue;
             }
             const pa = (@as(u64, high) << 32) | (low & 0xfffff000);
-            if (high > 127 or pa == ram) return error.Alias;
+            if (high > 127 or pa == ram or pa == ram + 4096) return error.Alias;
             if (i == 0) first = pa;
             if (i < 4128 and (pa < base or pa >= base + 0x4000000)) return error.Original;
             if (i >= 8704 and i < 16127) {
@@ -158,7 +158,7 @@ const Native = struct {
     fn nonce() u64 {
         var lo: u32 = undefined;
         var hi: u32 = undefined;
-        asm volatile ("rdtsc"
+        asm volatile ("lfence; rdtsc; lfence"
             : [_] "={eax}" (lo),
               [_] "={edx}" (hi),
         );
@@ -255,6 +255,17 @@ fn childImage(bs: *Services, release: *u64) !Handle {
 }
 
 pub const tag align(8) = guid(0x8f2d300c, 0xd88f, 0x4303, .{ 0xba, 0x9c, 0x7e, 0x23, 0x4f, 0x91, 0x68, 0x21 });
+// Separate EFI directory entry and NVS frame. The exit callback publishes
+// the correlation stamp before the observation marker. Neither grants rights.
+const boot_tag align(8) = guid(0xb8fd9072, 0x07c3, 0x466f, .{ 0xab, 0x55, 0x6c, 0x15, 0x95, 0x0c, 0x4b, 0xd2 });
+const Boot = extern struct {
+    format: u64,
+    address: u64,
+    release: u64,
+    start: u64,
+    exited: u64,
+    padding: [4096 - 40]u8,
+};
 const version = 0x3132314f42530001;
 const Record = extern struct {
     format: u64,
@@ -286,6 +297,7 @@ fn clean(bytes: []const u8) bool {
 fn Owner(comptime Source: type) type {
     return struct {
         page: *Page,
+        boot: *Boot,
         record: Record,
         fired: bool = false,
         fn publish(self: *@This()) void {
@@ -296,6 +308,13 @@ fn Owner(comptime Source: type) type {
             if (dirty or self.record.address != @intFromPtr(p) or !equal(p.initial, self.record) or
                 !clean(std.mem.asBytes(&p.final)) or !clean(&p.padding) or
                 !equal(self.record.cpu, Source.cpu() orelse return)) return;
+            {
+                const b = self.boot;
+                if (@intFromPtr(b) != self.record.address + 4096 or !clean(std.mem.asBytes(b))) return;
+                const now = Native.nonce();
+                if (now <= self.record.nonce) return;
+                b.* = .{ .format = version, .address = self.record.address, .release = self.record.release, .start = self.record.nonce, .exited = now, .padding = @splat(0) };
+            }
             p.final = self.record;
             if (!equal(self.record.cpu, Source.cpu() orelse return)) return;
             @atomicStore(u64, &p.marker, stamp(self.record), .release);
@@ -319,7 +338,7 @@ pub fn consistent(p: *const Page, expected_release: u64, nonce: u64, synthetic: 
         clean(&p.padding) and @atomicLoad(u64, &p.marker, .acquire) == marker;
 }
 
-fn prepare(comptime Source: type, p: *Page, release: u64, nonce: u64, device: anytype) !Owner(Source) {
+fn prepare(comptime Source: type, p: *Page, b: *Boot, release: u64, nonce: u64, device: anytype) !Owner(Source) {
     if (nonce == 0 or release == 0) return error.BadBinding;
     const cpu = Source.cpu() orelse return error.BadCpu;
     const first = try survey(device, @intFromPtr(p));
@@ -329,7 +348,7 @@ fn prepare(comptime Source: type, p: *Page, release: u64, nonce: u64, device: an
     const r = Record{ .format = version, .release = release, .nonce = nonce, .address = @intFromPtr(p), .synthetic = @intFromBool(Source != Native), .cpu = cpu, .snapshot = first };
     @memset(std.mem.asBytes(p), 0);
     p.initial = r;
-    return .{ .page = p, .record = r };
+    return .{ .page = p, .record = r, .boot = b };
 }
 fn stop() noreturn {
     while (true) asm volatile ("pause");
@@ -339,23 +358,27 @@ pub fn launch(comptime Source: type) !Status {
     const device = try Source.find(bs);
     const st = efi.system_table;
     for (st.configuration_table[0..st.number_of_table_entries]) |item|
-        if (equal(item.vendor_guid, tag)) return error.Duplicate;
+        if (equal(item.vendor_guid, tag) or equal(item.vendor_guid, boot_tag)) return error.Duplicate;
     var release: u64 = 0;
     const child = try childImage(bs, &release);
     errdefer _ = bs._unloadImage(child);
     const base = (try device.cfg(0x5c)) & 0xfff00000;
     if (base < 0x1000000 or base > 0xac000000) return error.BadExtent;
-    const pages = try bs.allocatePages(.{ .max_address = @ptrFromInt(base - 0x801000) }, .acpi_memory_nvs, 1);
+    const pages = try bs.allocatePages(.{ .max_address = @ptrFromInt(base - 0x801000) }, .acpi_memory_nvs, 2);
     defer bs.freePages(pages) catch stop();
     const p: *Page = @ptrCast(pages.ptr);
-    var owner = try prepare(Source, p, release, Source.nonce(), device);
+    const b: *Boot = @ptrCast(&pages[1]);
+    var owner = try prepare(Source, p, b, release, Native.nonce(), device);
+    @memset(std.mem.asBytes(b), 0);
+    try bs.installConfigurationTable(&boot_tag, b);
+    defer bs.uninstallConfigurationTable(&boot_tag) catch stop();
     try bs.installConfigurationTable(&tag, p);
     defer bs.uninstallConfigurationTable(&tag) catch stop();
     var event: efi.Event = undefined;
     if (bs._createEvent(@bitCast(efi.EventType.signal_exit_boot_services), .notify, Owner(Source).notify, &owner, &event) != .success) return error.NoEvent;
     _ = bs._startImage(child, null, null);
     if (bs._closeEvent(event) != .success) stop();
-    @memset(std.mem.asBytes(p), 0);
+    @memset(std.mem.sliceAsBytes(pages), 0);
     return .aborted;
 }
 pub fn main() Status {
@@ -375,23 +398,34 @@ pub fn transferred(st: *const efi.tables.SystemTable, map: efi.tables.MemoryMapS
     copy.hdr.crc32 = 0;
     if (std.hash.Crc32.hash(std.mem.asBytes(&copy)) != st.hdr.crc32) return error.TableCrc;
     var addr: u64 = 0;
+    var boot: u64 = 0;
     for (st.configuration_table[0..st.number_of_table_entries]) |item| {
+        if (equal(item.vendor_guid, boot_tag)) {
+            if (boot != 0) return error.Duplicate;
+            boot = @intFromPtr(item.vendor_table);
+        }
         if (!equal(item.vendor_guid, tag)) continue;
         if (addr != 0) return error.Duplicate;
         addr = @intFromPtr(item.vendor_table);
         if (addr < 0x100000 or addr >= 0xac000000 or addr % 4096 != 0) return error.BadExtent;
     }
-    if (addr == 0 or map.info.descriptor_size < @sizeOf(efi.tables.MemoryDescriptor) or
+    if (addr == 0 or boot != addr + 4096 or map.info.descriptor_size < @sizeOf(efi.tables.MemoryDescriptor) or
         map.info.descriptor_size % 8 != 0 or map.info.descriptor_version != 1) return error.BadMap;
-    var it = map.iterator();
-    var reserved = false;
-    while (it.next()) |d| {
-        if (addr < d.physical_start or (addr - d.physical_start) / 4096 >= d.number_of_pages) continue;
-        if (reserved or d.type != .acpi_memory_nvs or d.physical_start % 4096 != 0) return error.BadMap;
-        reserved = true;
+    for ([_]u64{ addr, boot }) |pa| {
+        var it = map.iterator();
+        var reserved = false;
+        while (it.next()) |d| {
+            if (pa < d.physical_start or (pa - d.physical_start) / 4096 >= d.number_of_pages) continue;
+            if (reserved or d.type != .acpi_memory_nvs or d.physical_start % 4096 != 0) return error.BadMap;
+            reserved = true;
+        }
+        if (!reserved) return error.BadMap;
     }
-    if (!reserved) return error.BadMap;
-    return @ptrFromInt(addr);
+    const b: *const Boot = @ptrFromInt(boot);
+    const p: *const Page = @ptrFromInt(addr);
+    if (b.format != version or b.address != addr or b.release != p.initial.release or b.start != p.initial.nonce or
+        b.start >= b.exited or b.exited >= Native.nonce() or !clean(&b.padding)) return error.BadBinding;
+    return p;
 }
 
 test "Pro paired full surveys include the last PTE and reject device, fence, mapping and alias drift" {
@@ -411,39 +445,42 @@ test "Pro paired full surveys include the last PTE and reject device, fence, map
 test "exit copy binds address, release, boot, processor and live state without any grant" {
     const Model = @import("fixture.zig").Model;
     const expect = std.testing.expect;
-    var p: Page align(4096) = std.mem.zeroes(Page);
+    const Pair = extern struct { page: Page, boot: Boot };
+    var pair: Pair align(4096) = std.mem.zeroes(Pair);
+    const p = &pair.page;
     var m = Model{};
     const live = try survey(&m, 0x200000);
     const cpu = Model.cpu().?;
-    const r = Record{ .format = version, .release = 1, .nonce = 2, .synthetic = 1, .address = @intFromPtr(&p), .cpu = cpu, .snapshot = live };
+    const r = Record{ .format = version, .release = 1, .nonce = 2, .synthetic = 1, .address = @intFromPtr(p), .cpu = cpu, .snapshot = live };
     p.initial = r;
-    var o = Owner(Model){ .page = &p, .record = r };
-    try expect(!consistent(&p, 1, 2, true, cpu, live));
+    var o = Owner(Model){ .page = p, .boot = &pair.boot, .record = r };
+    try expect(!consistent(p, 1, 2, true, cpu, live));
     o.publish();
-    try expect(consistent(&p, 1, 2, true, cpu, live));
-    try expect(!consistent(&p, 2, 2, true, cpu, live));
-    try expect(!consistent(&p, 1, 3, true, cpu, live));
-    try expect(!consistent(&p, 1, 2, false, cpu, live));
-    try expect(!consistent(&p, 1, 2, true, .{ .id = 1, .count = cpu.count }, live));
+    try expect(consistent(p, 1, 2, true, cpu, live));
+    try expect(!consistent(p, 2, 2, true, cpu, live));
+    try expect(!consistent(p, 1, 3, true, cpu, live));
+    try expect(!consistent(p, 1, 2, false, cpu, live));
+    try expect(!consistent(p, 1, 2, true, .{ .id = 1, .count = cpu.count }, live));
     var stale = live;
     stale.ggtt[31] ^= 1;
-    try expect(!consistent(&p, 1, 2, true, cpu, stale));
-    var moved: Page align(4096) = p;
+    try expect(!consistent(p, 1, 2, true, cpu, stale));
+    var moved: Page align(4096) = p.*;
     try expect(!consistent(&moved, 1, 2, true, cpu, live));
     p.final.snapshot.registers[0] ^= 1;
-    try expect(!consistent(&p, 1, 2, true, cpu, live));
+    try expect(!consistent(p, 1, 2, true, cpu, live));
     p.final = r;
     o.publish();
     try expect(p.marker == 0);
-    for (0..5) |fault| {
-        p = std.mem.zeroes(Page);
+    for (0..6) |fault| {
+        pair = std.mem.zeroes(Pair);
         p.initial = r;
-        o = .{ .page = &p, .record = r };
+        o = .{ .page = p, .boot = &pair.boot, .record = r };
         switch (fault) {
             0 => p.padding[p.padding.len - 1] = 1,
             1 => p.initial.release += 1,
             2 => p.final.nonce = 1,
             3 => p.marker = 1,
+            4 => pair.boot.start = 1,
             else => Model.smi += 1,
         }
         o.publish();

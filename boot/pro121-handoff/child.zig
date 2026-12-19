@@ -36,8 +36,8 @@ fn check() !void {
     empty.info.len = 0;
     if (obs.transferred(st, empty)) |_| return error.MapAccepted else |err| if (err != error.BadMap) return err;
     const live = try obs.survey(&Model.device, @intFromPtr(p));
-    if (!obs.consistent(p, 1, Model.nonce(), true, Model.cpu().?, live)) return error.Refused;
-    if (obs.consistent(p, 1, Model.nonce(), false, Model.cpu().?, live)) return error.Mixed;
+    if (!obs.consistent(p, 1, p.initial.nonce, true, Model.cpu().?, live)) return error.Refused;
+    if (obs.consistent(p, 1, p.initial.nonce, false, Model.cpu().?, live)) return error.Mixed;
 }
 pub fn main() efi.Status {
     check() catch |err| finish(@errorName(err));

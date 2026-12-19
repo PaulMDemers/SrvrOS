@@ -5,7 +5,7 @@
 #include "../kernel/diagnostics/pro121_efi_import.c"
 
 enum { BASE=0x200000, NVS=BASE+3*4096 };
-static _Alignas(4096) unsigned char ram[4*4096];
+static _Alignas(4096) unsigned char ram[5*4096];
 static struct limine_hhdm_response h;
 static struct limine_efi_system_table_response efi;
 static struct limine_memmap_entry tables, nvs;
@@ -16,6 +16,9 @@ volatile struct limine_hhdm_request hhdm_request;
 static struct system_table *s;
 static struct config_entry *dir;
 static struct page *p;
+static struct boot_stamp *stamp;
+static struct limine_file file;
+static struct limine_executable_file_response loaded;
 static struct pro121_efi_expected x;
 static uint64_t bad_translation;
 static bool reserved, race;
@@ -30,8 +33,8 @@ bool vmm_virt_to_phys(uint64_t va,uint64_t *pa) {
     return true;
 }
 bool pmm_frame_has_tag(uint64_t addr,enum pmm_frame_tag tag) {
-    assert(addr==NVS && tag==PMM_FRAME_RESERVED);
-    if (race) dir[0].address+=4096;
+    assert((addr==NVS || addr==NVS+4096) && tag==PMM_FRAME_RESERVED);
+    if (race && addr==NVS+4096) dir[0].address+=4096;
     return reserved;
 }
 static void checksum(void) {
@@ -47,7 +50,7 @@ static void reset(void) {
     memset(ram,0,sizeof(ram));
     h.offset=(uint64_t)ram-BASE;
     tables=(struct limine_memmap_entry){BASE,3*4096,LIMINE_MEMMAP_RESERVED_MAPPED};
-    nvs=(struct limine_memmap_entry){NVS,4096,LIMINE_MEMMAP_ACPI_NVS};
+    nvs=(struct limine_memmap_entry){NVS,8192,LIMINE_MEMMAP_ACPI_NVS};
     map=(struct limine_memmap_response){.entry_count=2,.entries=regions};
     hhdm_request.response=&h;
     memmap_request.response=&map;
@@ -59,9 +62,16 @@ static void reset(void) {
     checksum();
     dir=pmm_phys_to_virt(s->entries);
     dir[0]=(struct config_entry){0x4303d88f8f2d300cull,0x2168914f237e9cbaull,NVS};
+    dir[1]=(struct config_entry){0x466f07c3b8fd9072ull,0xd24b0c95156c55abull,NVS+4096};
+    file.path="/EFI/srvros/0000000000000001/srvros.elf";
+    loaded.executable_file=&file;
+    file_request.response=&loaded;
+    stamp=pmm_phys_to_virt(NVS+4096);
+    *stamp=(struct boot_stamp){FORMAT,NVS,1,44,55,{0}};
     p=pmm_phys_to_virt(NVS);
-    x=(struct pro121_efi_expected){.release=1,.nonce=44,.cpu=3,.smi=7,
+    x=(struct pro121_efi_expected){.release=1,.nonce=44,.exited=55,.page=NVS,.cpu=3,.smi=7,
         .live={0x162b8086,0x013f106b,0x90000000,1032194,{3},{7}}};
+    x.initial=x.live;
     p->initial=p->final=(struct record){FORMAT,1,44,NVS,0,3,7,x.live};
     p->marker=(FORMAT^1^44^NVS)|1;
     reserved=true;
@@ -70,7 +80,7 @@ static void reset(void) {
 }
 int main(void) {
     unsigned cases=0;
-#define CHECK(code,...) do { reset(); __VA_ARGS__; assert(pro121_efi_import(&x)==PRO121_EFI_##code); cases++; } while(0)
+#define CHECK(code,...) do { reset(); __VA_ARGS__; assert(pro121_efi_import(&x,60)==PRO121_EFI_##code); cases++; } while(0)
     CHECK(CONSISTENT,(void)0);
     CHECK(SYSTEM,system_request.response=NULL);
     CHECK(SYSTEM,efi.revision=1);
@@ -83,7 +93,32 @@ int main(void) {
     CHECK(TABLE,s->count=1025; checksum());
     CHECK(TABLE,s->entries=UINT64_MAX-7; checksum());
     CHECK(TABLE,bad_translation=BASE+8192);
-    CHECK(MISSING,dir[0].guid_hi^=1);
+    CHECK(MISSING,dir[0].guid_hi^=1; dir[1].guid_hi^=1);
+    CHECK(RECORD,dir[0].guid_hi^=1);
+    CHECK(RECORD,dir[1].guid_hi^=1);
+    CHECK(RANGE,dir[1].address=NVS);
+    CHECK(RANGE,bad_translation=NVS+4096);
+    CHECK(BINDING,stamp->exited=60);
+    CHECK(BINDING,stamp->exited=44);
+    CHECK(BINDING,stamp->start=45);
+    CHECK(BINDING,stamp->address+=4096);
+    CHECK(BINDING,stamp->release=2);
+    CHECK(COPY,stamp->padding[4055]=1);
+    CHECK(BINDING,file.path="/EFI/srvros/0000000000000002/srvros.elf");
+    CHECK(BINDING,file.path="/EFI/srvros/0000000000000001/srvros.elf.more");
+    CHECK(BINDING,file.path="/EFI/srvros/000000000000000G/srvros.elf");
+    CHECK(BINDING,file_request.response=NULL);
+    reset();
+    x.nonce=0;
+    assert(pro121_efi_begin(&x,1ull<<39)==PRO121_EFI_BINDING && !x.nonce);
+    assert(pro121_efi_begin(&x,60)==PRO121_EFI_READY && x.nonce==44);
+    cases+=2;
+    /* A matching replacement of both EFI copies and the live state still
+     * differs from the record observed at admission. */
+    x.live.ggtt[4]^=1;
+    p->initial.snapshot=p->final.snapshot=x.live;
+    assert(pro121_efi_import(&x,61)==PRO121_EFI_CHANGED);
+    cases++;
     CHECK(RECORD,dir[1]=dir[0]);
     CHECK(RECORD,dir[0].address=0);
     CHECK(RANGE,dir[0].address++);

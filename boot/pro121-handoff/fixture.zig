@@ -4,9 +4,6 @@ const efi = @import("std").os.uefi;
 pub const Model = struct {
     pub var device: Model = .{};
     pub var smi: u32 = 5;
-    pub fn nonce() u64 {
-        return 0x121abc;
-    }
     pub fn cpu() ?obs.CpuSample {
         return .{ .id = 0, .count = smi };
     }

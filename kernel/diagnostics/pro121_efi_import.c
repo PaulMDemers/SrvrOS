@@ -11,6 +11,34 @@ static volatile struct limine_efi_system_table_request system_request = {
     .id=LIMINE_EFI_SYSTEM_TABLE_REQUEST_ID
 };
 
+__attribute__((used, section(".limine_requests")))
+static volatile struct limine_executable_file_request file_request = {
+    .id=LIMINE_EXECUTABLE_FILE_REQUEST_ID
+};
+struct boot_stamp {
+    uint64_t format, address, release, start, exited;
+    uint8_t padding[4096-40];
+};
+static struct boot_stamp boot;
+
+/* Only the exact release directory loaded by the sibling Limine is valid. */
+static uint64_t loader_release(void) {
+    const struct limine_executable_file_response *r=file_request.response;
+    if (!r || r->revision || !r->executable_file || !r->executable_file->path) return 0;
+    const char *p=r->executable_file->path;
+    static const char prefix[]="/EFI/srvros/", suffix[]="/srvros.elf";
+    for (unsigned i=0;i<sizeof(prefix)-1;i++) if (*p++!=prefix[i]) return 0;
+    uint64_t id=0;
+    for (unsigned i=0;i<16;i++) {
+        char c=*p++;
+        if (c>='0' && c<='9') id=id*16+(c-'0');
+        else if (c>='a' && c<='f') id=id*16+(c-'a'+10);
+        else return 0;
+    }
+    for (unsigned i=0;i<sizeof(suffix);i++) if (*p++!=suffix[i]) return 0;
+    return id;
+}
+
 struct system_table {
     uint64_t signature;
     uint32_t revision, size, crc, reserved;
@@ -86,7 +114,7 @@ static bool exited(const struct system_table *s) {
     return ~crc==s->crc;
 }
 
-static enum pro121_efi_result validate(uint64_t pa,const struct pro121_efi_expected *x) {
+static enum pro121_efi_result validate(uint64_t pa,const struct pro121_efi_expected *x,bool begin) {
     const struct record *r=&captured.final;
     if (r->format!=FORMAT || r->address!=pa || !same(r,&captured.initial,sizeof(*r)) ||
         captured.marker!=((FORMAT^pa^r->nonce^r->release)|1)) return PRO121_EFI_COPY;
@@ -94,13 +122,14 @@ static enum pro121_efi_result validate(uint64_t pa,const struct pro121_efi_expec
     if (!x || !x->release || !x->nonce || r->release!=x->release || r->nonce!=x->nonce ||
         r->synthetic!=x->synthetic || r->cpu!=x->cpu || r->smi!=x->smi) return PRO121_EFI_BINDING;
     const struct pro121_efi_snapshot *v=&r->snapshot;
+    if (!begin && !same(v,&x->initial,sizeof(*v))) return PRO121_EFI_CHANGED;
     if (v->device!=0x162b8086 || v->subsystem!=0x013f106b || v->aliases!=1032194 ||
         v->stolen<0x1000000 || v->stolen>0xac000000 || (v->stolen&0xfffff) ||
-        pa>=v->stolen-0x800000 || !same(v,&x->live,sizeof(*v))) return PRO121_EFI_LIVE;
-    return PRO121_EFI_CONSISTENT;
+        pa>=v->stolen-0x801000 || (!begin && !same(v,&x->live,sizeof(*v)))) return PRO121_EFI_LIVE;
+    return begin ? PRO121_EFI_READY : PRO121_EFI_CONSISTENT;
 }
 
-enum pro121_efi_result pro121_efi_import(const struct pro121_efi_expected *x) {
+static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,uint64_t now) {
     const struct limine_efi_system_table_response *efi=system_request.response;
     const struct limine_hhdm_response *h=hhdm_request.response;
     if (!efi || efi->revision || !h || !h->offset || (h->offset&4095) ||
@@ -115,22 +144,58 @@ enum pro121_efi_result pro121_efi_import(const struct pro121_efi_expected *x) {
     const void *table=mapped(s.entries,bytes,LIMINE_MEMMAP_RESERVED_MAPPED);
     if (!table) return PRO121_EFI_TABLE;
     sample(directory,table,bytes);
-    uint64_t pa=0;
+    uint64_t pa=0,stamp=0;
     for (size_t i=0;i<s.count;i++) {
         const struct config_entry *e=&directory[i];
+        if (e->guid_lo==0x466f07c3b8fd9072ull && e->guid_hi==0xd24b0c95156c55abull) {
+            if (stamp || !e->address) return PRO121_EFI_RECORD;
+            stamp=e->address;
+        }
         if (e->guid_lo!=0x4303d88f8f2d300cull || e->guid_hi!=0x2168914f237e9cbaull) continue;
         if (pa || !e->address) return PRO121_EFI_RECORD;
         pa=e->address;
     }
-    if (!pa) return PRO121_EFI_MISSING;
-    if (pa<0x100000 || pa>=0xac000000 || (pa&4095)) return PRO121_EFI_RANGE;
+    if (!pa && !stamp) return PRO121_EFI_MISSING;
+    if (!pa || !stamp) return PRO121_EFI_RECORD;
+    if (pa<0x100000 || pa>=0xac000000 || (pa&4095) || stamp!=pa+4096) return PRO121_EFI_RANGE;
     const struct page *page=mapped(pa,sizeof(*page),LIMINE_MEMMAP_ACPI_NVS);
     if (!page || !pmm_frame_has_tag(pa,PMM_FRAME_RESERVED)) return PRO121_EFI_RANGE;
+    const void *witness=mapped(stamp,sizeof(boot),LIMINE_MEMMAP_ACPI_NVS);
+    if (!witness || !pmm_frame_has_tag(stamp,PMM_FRAME_RESERVED)) return PRO121_EFI_RANGE;
     uint64_t marker=__atomic_load_n(&page->marker,__ATOMIC_ACQUIRE);
     sample(&captured,page,sizeof(captured));
-    enum pro121_efi_result result=validate(pa,x);
-    if (marker!=captured.marker || !same(&s,system,sizeof(s)) || !same(directory,table,bytes) ||
+    sample(&boot,witness,sizeof(boot));
+    uint64_t release=loader_release();
+    if (!release || boot.release!=release || boot.format!=FORMAT || boot.address!=pa ||
+        !boot.start || boot.start>=boot.exited || boot.exited>=now ||
+        now-boot.start>(1ull<<38)) return PRO121_EFI_BINDING;
+    for (size_t i=0;i<sizeof(boot.padding);i++) if (boot.padding[i]) return PRO121_EFI_COPY;
+    if (begin) {
+        x->release=release;
+        x->nonce=boot.start;
+        x->exited=boot.exited;
+        x->page=pa;
+        x->initial=captured.final.snapshot;
+    }
+    if (x->release!=release || x->nonce!=boot.start || x->exited!=boot.exited || x->page!=pa)
+        return PRO121_EFI_BINDING;
+    enum pro121_efi_result result=validate(pa,x,begin);
+    if (marker!=captured.marker || !same(&boot,witness,sizeof(boot)) || loader_release()!=release || !same(&s,system,sizeof(s)) || !same(directory,table,bytes) ||
         !same(&captured,page,sizeof(captured)) || marker!=__atomic_load_n(&page->marker,__ATOMIC_ACQUIRE))
         return PRO121_EFI_CHANGED;
     return result;
+}
+
+enum pro121_efi_result pro121_efi_begin(struct pro121_efi_expected *x,uint64_t now) {
+    if (!x) return PRO121_EFI_BINDING;
+    struct pro121_efi_expected scratch=*x;
+    enum pro121_efi_result result=inspect(&scratch,true,now);
+    if (result==PRO121_EFI_READY) *x=scratch;
+    return result;
+}
+
+enum pro121_efi_result pro121_efi_import(const struct pro121_efi_expected *x,uint64_t now) {
+    if (!x) return PRO121_EFI_BINDING;
+    struct pro121_efi_expected scratch=*x;
+    return inspect(&scratch,false,now);
 }
