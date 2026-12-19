@@ -5874,3 +5874,31 @@ exit receipt, clean exFAT check, unmount and guest reset passed.
 This VM checks the refusal path only. No native install or boot.
 Next measure real fit, recovery, missed retry and CPU overrun counts
 before considering a visual trial in Unified Home.
+
+#### 2026-12-19 · Native inherited scanline trial return
+
+Release `423262a768d05a03` from `636f7ad43`, session
+`00066304187a13f0-00`. Help ran for 15.004 seconds. Of 96 redraws,
+42 fit immediately and 54 (56.25%) conflicted with the predicted scan
+window. All 54 fit after one ordinary desktop pass and a fresh sample.
+The 150 decisions yielded 96 completed batches, zero fallback uploads,
+invalid readings, CPU budget overruns, missed retries or pending batches.
+The observer reported active, valid and clean. These unchanged-image
+probes measure scheduling opportunities. They cannot show visible tearing,
+panel visibility or the added latency of a retry under interactive load.
+
+Desktop exit and cleanup passed. Ubuntu returned with the one-shot
+consumed. The recovery release, Ubuntu loaders and three new session
+files verified. The original collector stopped on a changed
+`.srvros/meta` hash. The index contains the new session and all three
+log entries. All 365 other existing files matched their preboot hashes.
+Only an index hash was saved before boot, so a row-level comparison
+is unavailable. The local collector now checks the index separately.
+
+The blitter port stayed sealed with protected backing, no retirement or
+grant. Both shared remapper observations showed translation off. Wi-Fi
+remained fenced. Both AHCI observations showed running list and receive
+engines with no issued or active commands. SSD reservations held, with
+zero peer writes reported. Production scheduling and USB timing were
+unchanged. Next measure elapsed deferral and visible motion on an
+interactive workload before enabling this path in Unified Home.
