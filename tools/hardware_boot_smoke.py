@@ -200,6 +200,14 @@ def make_disk(path, loader, source, release, extra_files=None, *, ubuntu_grub=No
         stream.write(gpt_header(backup, 1, 34, backup - 33, backup - 32, 128, crc, guid))
 
 
+def retina_tabbed_settings(version, text):
+    # Unified Home ships four Settings tabs in the unnamed VM workspace.
+    # The Settings startup line can interleave with deskd's focus report.
+    # Only choose click coordinates here. Still require each scale receipt.
+    return (version.startswith("ram-usb-v1-retina-pro112-interactive-home-unified-desktop-")
+            or "desktools: settings pages=4" in text)
+
+
 def settings_refocused(text, pid):
     """A Text close can interrupt the serial focus line during its write."""
     marker = f"deskd: focused pid={pid} "
@@ -2081,7 +2089,7 @@ def main():
                             settings_pid = int(re.findall(r"deskd: geometry pid=(\d+)",text)[-1])
                             shortcut("meta_l-alt-down")
                             resized=wait_for(serial,lambda s:f"deskd: zoom pid={settings_pid} maximized=1" in s,process,20)
-                            tabbed_settings="desktools: settings pages=4" in resized
+                            tabbed_settings=retina_tabbed_settings(manifest["config_version"], resized)
                             if tabbed_settings:
                                 w=min(logical[0]-16,1442)
                                 click((logical[0]-w)//2+17+(w-34)*7//8,128)
