@@ -166,6 +166,12 @@ class RoutesTest(unittest.TestCase):
                 reset_stage2({"boot.log": good, "exit.log": bad}, 1100)
         self.assertIn(b"STATESTS before=3 ack=0 after=unread release=unread", logs[2])
         self.assertIn(b"STATESTS before=1 ack=1 after=1 release=unread", logs[3])
+        self.assertIn(b"SDIN0 samples after readback: complete", logs[3])
+        self.assertEqual(logs[3].count(b" us  STATESTS=1"), 6)
+        self.assertNotIn(b"SDIN0 samples", good)
+        self.assertIn(b"+4000..4000 us  STATESTS=0", logs[-10])
+        self.assertIn(b"+4000..4000 us  STATESTS=1", logs[-9])
+        self.assertIn(b"SDIN0 samples after readback: other-bits", logs[-8])
         self.assertEqual(audio_progress({"boot.log": good, "exit.log": good}), [*range(80, 88), 89])
         for broken in (good.replace(b"Audio 82", b"Audio 83"), good.replace(b"Audio 85", b"")):
             with self.assertRaises(ValueError):

@@ -11,6 +11,9 @@ static struct {
     unsigned failure,pre,post,release_state;
     bool read_pre,ack,read_post,read_release;
     uint64_t observed;
+    unsigned samples;
+    struct {unsigned first,last,status;} sample[6];
+    const char *sample_stop;
 } crst;
 
 /* Remember the failing comparison only. Never poll or paint from the
@@ -31,6 +34,41 @@ static bool link_owner_at(unsigned base) {
 
 static bool link_owner(void) {return link_owner_at(0);}
 
+/* Check 208 is already terminal. Only follow the known SDIN0-only
+ * readback. Time zero is immediately after the original readback, so
+ * nothing is inserted between the W1C store and that read. */
+static bool s2_sample_guard(uint64_t begin) {
+    return link_owner() && timer_monotonic_us()-begin<10000 &&
+           !air_audio_read(8,4) && !air_audio_read(12,2);
+}
+
+static const char *s2_samples(uint64_t begin) {
+    static const unsigned targets[]={100,250,500,1000,2000,4000};
+    _Static_assert(sizeof targets/sizeof targets[0]==sizeof crst.sample/sizeof crst.sample[0],
+                   "one slot per wake sample");
+    uint64_t origin=timer_monotonic_us();
+    for(unsigned i=0;i<sizeof targets/sizeof targets[0];i++){
+        uint64_t now=timer_monotonic_us();
+        if(now-begin>=10000 || now<origin)return "deadline";
+        uint64_t elapsed=now-origin;
+        if(elapsed<targets[i] && !timer_delay_us(targets[i]-elapsed))return "delay";
+        if(!s2_sample_guard(begin))return "guard";
+        uint64_t first=timer_monotonic_us();
+        if(first-begin>=10000 || first-origin<targets[i] ||
+           (i && first-origin<=crst.sample[i-1].last))return "clock";
+        unsigned status=air_audio_read(14,2);
+        uint64_t last=timer_monotonic_us();
+        if(last<first || last-begin>=10000)return "deadline";
+        crst.sample[i].first=first-origin;
+        crst.sample[i].last=last-origin;
+        crst.sample[i].status=status;
+        crst.samples++;
+        if(status&~1u)return "other-bits";
+        if(!s2_sample_guard(begin))return "guard";
+    }
+    return "complete";
+}
+
 static void s2_value(bool valid,unsigned value) {
     if(valid)console_printf("%u",(uint64_t)value);
     else console_write("unread");
@@ -46,6 +84,14 @@ static void s2_report(void) {
     console_write(" release=");
     s2_value(crst.read_release,crst.release_state);
     console_write("\n");
+    if(crst.sample_stop){
+        console_write("SDIN0 samples after readback: ");
+        console_write(crst.sample_stop);
+        console_write("\n");
+        for(unsigned i=0;i<crst.samples;i++)
+            console_printf("  +%u..%u us  STATESTS=%u\n",(uint64_t)crst.sample[i].first,
+                (uint64_t)crst.sample[i].last,(uint64_t)crst.sample[i].status);
+    }
 }
 
 static bool link_quiet(void) {
@@ -222,7 +268,11 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
     crst.ack=true;
     crst.post=air_audio_read(14,2);
     crst.read_post=true;
-    if(crst.post)return s2_fail(208,crst.post);
+    if(crst.post){
+        s2_fail(208,crst.post);
+        if(crst.post==1)crst.sample_stop=s2_samples(begin);
+        return false; /* No retry, release or recovery even if SDIN0 clears. */
+    }
     if(!timer_delay_us(100))return s2_fail(209,0);
     crst.low=timer_monotonic_us()-begin;
     if(crst.low<1100)return s2_fail(210,crst.low);

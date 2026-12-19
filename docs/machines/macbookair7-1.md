@@ -6002,3 +6002,25 @@ while reset remains asserted. Retain the original failure, one
 acknowledgement and all guards. No release based on a later sample.
 Bound and timestamp the reads, report on the halted panel and test
 delayed clear, reassertion, persistence and interrupted observation.
+
+### Air7,1 v15 SDIN0 sampling rehearsal
+
+Only check 208 with the exact immediate readback 1 enters the sampler.
+The first readback remains adjacent to the one 16-bit acknowledgement.
+The sampler targets 100, 250, 500, 1000, 2000 and 4000 us from just
+after that readback. Each row on the halt screen shows the actual
+before/after time bounds in microseconds and decimal STATESTS.
+Photograph the whole screen, including the sample stop reason.
+Complete describes sampling only. Check 208 still halts with DMA
+inhibited and reset asserted, even if all later samples are zero.
+No USB session is expected on containment. A zero followed by a one
+would demonstrate reassertion. All ones cannot exclude transitions
+between reads.
+
+Ownership, timing, control or wake changes stop observation, as do
+other status bits. No new writes, reset release or acknowledgement
+retries. The 10 ms reset-low observation deadline remains in force.
+The host model covered persistent, late clear, reassertion, other
+bits, wake enable and reset drift, SMI, ownership loss, delay failure,
+clock stall and deadline overrun. All 508 focused tests passed.
+Native readings pending.

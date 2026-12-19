@@ -19,9 +19,27 @@ static bool intel_vcs1_rtc_complete(void){return mode!=23;}
 static unsigned issued;
 static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
 #ifdef SRVROS_AIR71_CRST
+static unsigned sample_delays;
 static bool mock_delay(uint64_t delay){
     clock_us+=delay;
     if(edges!=1)return true;
+    if(acks && (mode==64 || mode>=225)){
+        assert(command==2 && acks==1 && !mock_mmio[8]);
+        sample_delays++;
+        if(sample_delays==2){
+            if(mode==225 || mode==226)mock_mmio[14]=0;
+            if(mode==227)mock_mmio[14]=3;
+            if(mode==228)mock_mmio[12]=1;
+            if(mode==229)word(8,1);
+            if(mode==230)air_boot.seed_smi=1;
+            if(mode==231)mock_pch.device=26;
+            if(mode==232)clock_us+=10000;
+            if(mode==233)return false;
+            if(mode==234)clock_us-=delay;
+        }
+        if(mode==226 && sample_delays==4)mock_mmio[14]=1;
+        return true;
+    }
     if(delay==1000){
         if(mode==201)return false;
         if(mode==202)mock_pch.device=26;
@@ -68,7 +86,7 @@ static void mock_edge(unsigned value){
 static void mock_ack(void){
     assert(!acks && edges==1 && !mock_mmio[8] && mock_mmio[14]==1 && command==2);
     acks++;
-    if(mode!=64)mock_mmio[14]=mode==208?3:0;
+    if(mode!=64 && mode<225)mock_mmio[14]=mode==208?3:0;
 }
 #endif
 static void mock_status(unsigned v){
@@ -158,12 +176,12 @@ int main(void){
 #ifdef SRVROS_AIR71_ROUTES
 #ifdef SRVROS_AIR71_RESTART
 #ifdef SRVROS_AIR71_CRST
-    for(mode=20;mode<=224;mode++){
+    for(mode=20;mode<=234;mode++){
         if(mode>20 && mode<62)continue;
         if((mode>77 && mode<201) || mode==212)continue;
         mock_pch.device=27;air_boot.seed_smi=0;
         memset(&crst,0,sizeof crst);
-        edges=acks=0;format=mode==76?0:0x4011;link_live=false;
+        sample_delays=edges=acks=0;format=mode==76?0:0x4011;link_live=false;
 #else
     for(mode=20;mode<=61;mode++){
 #endif
@@ -197,6 +215,24 @@ int main(void){
 #ifdef SRVROS_AIR71_CRST
         if(mode==76 || mode==77){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
         assert(writes==5 && command==2 && !tag && edges);
+        if(mode==64 || mode>=225){
+            assert(!ok && mapped && crst.stage==2 && crst.failure==208 && crst.observed==1);
+            assert(acks==1 && edges==1 && crst.ack && crst.pre==1 && crst.post==1);
+            assert(!crst.read_release && !crst.commands && !crst.sets && !muted);
+            unsigned count=mode<=226?6:mode==227?2:1;
+            assert(crst.samples==count && sample_delays==(mode<=226?6u:2u));
+            const char *stop=mode<=226?"complete":mode==227?"other-bits":mode==232?"guard":
+                             mode==233?"delay":mode==234?"clock":"guard";
+            assert(!strcmp(crst.sample_stop,stop));
+            static const unsigned expected[]={100,250,500,1000,2000,4000};
+            for(unsigned i=0;i<count;i++){
+                unsigned v=i==0?1:mode==225?0:mode==226?(i>=3):mode==227?3:1;
+                assert(crst.sample[i].first==expected[i] && crst.sample[i].last==expected[i]);
+                assert(crst.sample[i].status==v);
+            }
+            continue;
+        }
+        assert(!crst.samples && !crst.sample_stop);
         if(mode>=201){
             assert(!ok && mapped && crst.stage==2 && crst.failure==mode);
             assert(!crst.commands && !crst.sets && !muted);
@@ -206,7 +242,6 @@ int main(void){
             continue;
         }
         if(mode==63)assert(crst.failure==207 && crst.pre==3 && !crst.read_post);
-        if(mode==64)assert(crst.failure==208 && crst.post==1 && crst.ack);
         if(mode==65)assert(crst.failure==221 && crst.read_release);
         assert(acks==(mode==62 || mode==63?0u:1u));
         assert(crst.sets==(mode==20 || mode==72?1u:0u));
