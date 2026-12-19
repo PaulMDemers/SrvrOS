@@ -292,6 +292,26 @@ class Probe(unittest.TestCase):
         def check_auto(text):
             return air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True, automatic=True)
         self.assertEqual(check_auto(auto)["desktop_us"], 67000000)
+        for version, token in ((11, "general"), (12, "explore")):
+            self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
+                             cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_general=True)
+        samples = [dict(path=p, size=n, sha256="e"*64) for p, n in zip(air62.DEMAND_PATHS, (10, 468, 6111))]
+        def check_general(receipt):
+            return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples),
+                                         partition=True, ext4=True, browse=True, automatic=True, general=True)
+        marker = "air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no"
+        new = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**s) for s in samples]
+        general = auto.replace(marker, "\n".join([marker, *new, "air62-ssd-general: public=yes writable=no links=no replay=no"]))
+        general = general.replace("browse=auto", "browse=explore").replace("listed=6", "listed=18").replace(
+            "console_bytes=1499", "console_bytes=468").replace("desktop_bytes=1499", "desktop_bytes=6111")
+        self.assertEqual(check_general(general)["listed"], 18)
+        for bad in (auto, general.replace(new[1], ""), general.replace("e"*64, "a"*64),
+                    general.replace("listed=18", "listed=6"), general.replace("desktop_bytes=6111", "desktop_bytes=1499"),
+                    general.replace("ata_writes=0", "ata_writes=1"), general.replace("links=no", "links=yes")):
+            with self.assertRaises(ValueError):
+                check_general(bad)
         for bad in (observed, auto.replace(row, ""), auto.replace(row, row * 2), auto.replace("listed=6", "listed=5"),
                     auto.replace("67000000", "59999999"), auto.replace("desktop_bytes=1499", "desktop_bytes=1"),
                     auto.replace("console_bytes=1499", "console_bytes=1"), auto.replace("desktop_exit=yes", "desktop_exit=no")):

@@ -249,3 +249,27 @@ bool air62_ext4_verify_mount(void) {
     }
     return true;
 }
+
+/* These are trial assertions only. No inode, block or pathname list is
+ * passed to the resolver. Compare the content with Ubuntu on return. */
+bool air62_ext4_verify_general(void) {
+    static const char *const probes[]={
+        "/ssd/etc/debian_version",
+        "/ssd/usr/share/distro-info/devuan.csv",
+        "/ssd/usr/share/common-licenses/Artistic"
+    };
+    for(unsigned i=0;i<sizeof(probes)/sizeof(*probes);i++) {
+        const struct vfs_node *node=vfs_lookup(probes[i]);
+        const uint8_t *data;
+        uint64_t size;
+        if(!node || !node->immutable || !node->size || node->size>65536 ||
+           fs_is_writable(probes[i]) || !vfs_read_all(node,&data,&size)) return false;
+        uint8_t digest[32];
+        char hash[65];
+        sha256_digest(data,size,digest);
+        vfs_release_data(node,data);
+        format_digest(digest,hash);
+        console_printf("air62-ssd-demand: path=%s bytes=%u sha256=%s\n",probes[i],size,hash);
+    }
+    return true;
+}

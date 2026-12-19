@@ -1419,3 +1419,57 @@ recovery and Ubuntu EFI files matched their archives. Only the receipt
 and workspace metadata changed on SanDisk `554B-27A0`. No offline USB
 filesystem check was run on return. The release's local `browse-return`
 archive holds the launcher, references, report and verification results.
+
+### On-demand read-only Ubuntu browsing
+
+The opt-in general trial extends the selected-file mount after the existing
+GPT, filesystem identity, extent and six content checks. It permits reads
+inside the captured Ubuntu ext4 block range, one filesystem block per DMA
+at most. The SSD and both GPT views have no write or flush callback.
+The controller rejects writes, flushes and reads outside that range in
+the expanded session. Dirty filesystems and journal replay remain excluded.
+
+A VFS lookup discovers the requested path. Opening a directory or running
+`ls` adds its immediate public children. New directories require read and
+search permission for others. New regular files require read permission
+for others. The original six explicitly selected files remain available.
+Symlinks, special files, unsupported inode formats and external attribute
+blocks are excluded. This view does not implement Linux user identities
+or ACL evaluation. It is intended for the owner of this test laptop.
+
+The driver checks inode checksums before publishing names and checks
+extent ownership when first using a map. Hard links share the map. Names
+and validated maps stay resident until unmount. The current limits include
+4,096 retained nodes per mount, 4,096 entries per directory scan, 16 MiB
+of directory data, 512 MiB per streamed file and 64 MiB per whole-file
+read. Exceeding limits can prevent further discovery until unmount.
+No recursive scan runs at boot.
+
+Build the same kernel and RAM desktop as the selected-file trial. Stage
+the automated v12 profile with the following command.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-general --air62-ssd-auto
+```
+
+Add `--partition --ext4 --browse --general --auto` to the Ubuntu reference
+and receipt commands. For an interactive v11 trial substitute
+`--air62-ssd-browse` for `--air62-ssd-auto` and omit `--auto` from both
+collector commands. The original v9 and v10 trials keep the tighter
+selected-file controller limits.
+
+The general trial hashes `/etc/debian_version`,
+`/usr/share/distro-info/devuan.csv` and `/usr/share/common-licenses/Artistic`
+through the mounted VFS. Compare all nine hashes with Ubuntu after return.
+The automated trial lists 14 licenses and four distribution files, prints
+the 468-byte CSV in the console, opens both folders in Files and reads the
+6,111-byte license in Text. Leave AC and the workspace connected through
+the one-minute idle interval and automatic restart. Photograph any refusal.
+A normal return requires a matching report, desktop exit, stopped port,
+released internal mount and zero ATA writes.
+
+A disposable KVM RAM desktop with the 18 public files showed both listings
+and the full Text read, then exited with three clients reaped and no
+errors. Host ext4 fixtures separately exercise discovery, hard links,
+access filtering and read failures. Pins match the v10 confirmation.
+Physical confirmation of the expanded controller range is pending.

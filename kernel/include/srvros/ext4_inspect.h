@@ -52,5 +52,8 @@ struct ext4_selection {
 };
 bool ext4_mount_selected(const char *mountpoint, struct block_device *device,
                          const struct ext4_selection *items, unsigned count);
+/* After boot verification, opt a selected read-only mount into lazy
+ * discovery of world-readable regular files and public directories. */
+bool ext4_enable_browsing(const char *mountpoint);
 uint64_t ext4_selected_bytes(const char *mountpoint);
 #endif

@@ -32,6 +32,7 @@ struct group {
 struct inode {
     unsigned number,links,refs,size,count;
     bool directory,protected,journal_data,indexed;
+    bool deferred,invalid,listed;
     char *link;
     unsigned indirect,seed,aux_limit;
     bool metadata_dirty,truncating;
@@ -53,7 +54,7 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned inspect_mode;
-    bool selected;
+    bool selected,browsing;
     uint64_t selected_bytes;
     unsigned ext4_seed,orphan;
     unsigned orphan_head,orphan_count,trim_count,trim_slots;
@@ -446,7 +447,8 @@ static int compare_name(const struct ext4_dirent *e,const uint8_t *name,unsigned
 }
 static bool scan_entry(struct volume *v,struct dir_scan *scan,unsigned ino,unsigned type,
                        const uint8_t *name,unsigned len) {
-    if(ino<11 || ino>v->inodes || ino==v->orphan || type>7 || scan->count>=INSPECT_ENTRIES ||
+    unsigned limit=v->browsing?NODE_LIMIT:INSPECT_ENTRIES;
+    if(ino<11 || ino>v->inodes || ino==v->orphan || type>7 || scan->count>=limit ||
        !bit(v->group[(ino-1)/v->ipg].inodes,(ino-1)%v->ipg)) return false;
     unsigned pos=scan->count;
     while(pos && compare_name(&scan->entries[pos-1],name,len)>0) {
@@ -513,10 +515,32 @@ static bool walk(struct volume *v,uint8_t *buf) {
     return true;
 }
 
+/* A directory listing retains size and identity only. Claim physical
+ * blocks once, when opening a child directory or reading file contents.
+ * Hard links share the validated map and the original ownership flag. */
+static bool materialize(const struct entry *e) {
+    struct volume *v=e->volume;
+    struct inode *old=e->inode;
+    if(!old->deferred) return true;
+    if(old->invalid) return false;
+    v->inspect_mode=old->directory?VFS_MODE_IFDIR:VFS_MODE_IFREG;
+    struct inode *f=ext4_inode(v,old->number,false,NULL);
+    if(!f || f->size!=old->size || f->links!=old->links || f->metadata.mode!=old->metadata.mode) {
+        kfree(f);
+        old->invalid=true;
+        return false;
+    }
+    f->refs=old->refs;
+    for(struct entry *it=v->head;it;it=it->next) if(it->inode==old) it->inode=f;
+    kfree(old);
+    return true;
+}
+
 static bool same_file(const struct entry *a,const struct entry *b) { return a->inode==b->inode; }
 static bool read_range(const struct entry *e,uint8_t *out,unsigned pos,unsigned count,
                        unsigned *index,unsigned *cluster) {
     (void)index;(void)cluster;
+    if(!materialize(e)) return false;
     unsigned requested=count;
     struct volume *v=e->volume;
     while(count) {
@@ -538,7 +562,9 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
     bool ok=f->size<=READ_LIMIT && v->ready && !v->failed && !v->active && block_device_online(v->device);
     if(ok) {
         v->active=true;
-        uint8_t *out=kmalloc(f->size?f->size:1);
+        ok=materialize(e);
+        f=e->inode;
+        uint8_t *out=ok?kmalloc(f->size?f->size:1):NULL;
         ok=out && read_range(e,out,0,f->size,NULL,NULL);
         ok=ok && block_device_online(v->device);
         if(ok) { *data=out;*size=f->size; }
@@ -776,6 +802,8 @@ bool ext4_mount_selected(const char *path,struct block_device *d,
     return ok;
 }
 
+#include "ext4_browse.inc"
+
 uint64_t ext4_selected_bytes(const char *path) {
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++)
         if(mounts[i].selected && mounts[i].ready && same(path,mounts[i].path))
@@ -858,7 +886,14 @@ static bool unmount_classic(const char *path) {
             v->active=false;
             if(!flushed) { v->failed=true;break; }
         }
-        v->ready=false;vfs_unregister_prefix(path);discard(v);ok=true;break;
+        bool browsing=v->browsing;
+        v->ready=false;vfs_unregister_prefix(path);discard(v);
+        if(browsing) {
+            bool remaining=false;
+            for(unsigned j=0;j<SRV_MOUNT_VOLUME_MAX;j++) remaining|=mounts[j].browsing;
+            if(!remaining) vfs_set_populator(NULL);
+        }
+        ok=true;break;
     }
     fs_scope_leave(&scope);
     return ok;

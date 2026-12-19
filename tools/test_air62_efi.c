@@ -89,9 +89,51 @@ int main(int argc, char **argv) {
             uint64_t size;
             assert(n && vfs_read_all(n,&data,&size) && size==7 && !memcmp(data,"indexed",7));
             vfs_release_data(n,data);
+            assert(ext4_enable_browsing("/ssd") && vfs_prepare_directory("/ssd/index"));
+            assert(!vfs_lookup("/ssd/index/up") && !vfs_lookup("/ssd/absolute"));
             assert(fs_unmount("/ssd"));
         }
         assert(vfs_count()==1 && !writes && !flushes && live_bytes==baseline && block_claim_available(&d,NULL));
+        close(fd);return 0;
+    }
+    if (!strcmp(argv[2], "general")) {
+        struct ext4_selection item={"/usr/local/bin/sample",accept,NULL};
+        d.write=NULL;
+        d.flush=NULL;
+        const char *path="/ssd/usr/local/bin/subdir/public";
+        const char *dir="/ssd/usr/local/bin/subdir";
+        assert(ext4_mount_selected("/ssd",&d,&item,1) && !vfs_lookup(path));
+        assert(!ext4_enable_browsing("/other") && ext4_enable_browsing("/ssd"));
+        assert(!vfs_lookup("/ssd/alias/local/bin/sample") && !vfs_lookup("/ssd/usr/local/bin/link"));
+        assert(!vfs_lookup("/ssd/usr/local/bin/locked/child") && !vfs_lookup("/ssd/usr/local/bin/subdir/private"));
+        assert(!vfs_lookup("/ssd/../usr") && !vfs_lookup("/ssd//usr") && !vfs_lookup("/ssd/ignored/nope"));
+        const struct vfs_node *node=vfs_lookup(path);
+        assert(node && node->size==9 && node->immutable && !ext4_selected_bytes("/ssd"));
+        assert(vfs_prepare_directory(dir));
+        uint64_t count=vfs_count();
+        assert(vfs_prepare_directory(dir) && vfs_count()==count);
+        assert(!vfs_lookup("/ssd/usr/local/bin/subdir/private") && !fs_is_writable(path));
+        const uint8_t *bytes;
+        uint64_t size;
+        assert(!vfs_read_all(node,&bytes,&size) && !ext4_selected_bytes("/ssd"));
+        assert(!unsetenv("SRVROS_FAIL_READ_OFFSET"));
+        assert(vfs_read_all(node,&bytes,&size) && size==9 && !memcmp(bytes,"on demand",9));
+        vfs_release_data(node,bytes);
+        const struct fs_stream_ops *ops=fs_stream_for(path);
+        int64_t token=ops->open_read("/ssd/usr/local/bin/subdir/alias");
+        uint8_t buf[6];
+        assert(token>0 && !fs_unmount("/ssd") && ops->pread(token,buf,6,3)==6 && !memcmp(buf,"demand",6));
+        assert(!ops->close(token) && ext4_selected_bytes("/ssd")==15);
+        assert(air62_ext4_verify_general() && ext4_selected_bytes("/ssd")==42);
+        assert(vfs_prepare_directory("/ssd/usr/share/common-licenses"));
+        assert(vfs_prepare_directory("/ssd/usr/share/distro-info"));
+        assert(vfs_prepare_directory("/ssd") && vfs_prepare_directory("/ssd/usr"));
+        assert(vfs_check_access("/ssd/usr/share/common-licenses/Artistic",1000,1000,4)==0);
+        assert(vfs_check_access("/ssd/usr/share/common-licenses/Artistic",1000,1000,2)<0);
+        assert(!fs_write_file(path,buf,6) && !fs_delete_file(path) && !fs_rename(path,"/ssd/else"));
+        assert(fs_unmount("/ssd") && !vfs_lookup(path) && vfs_count()==1 && !writes && !flushes);
+        assert(block_claim_available(&d,NULL) && !io_depth && live_bytes==baseline);
+        puts("air62-general: PASS lazy I/O, hard links, public paths, write refusal and release");
         close(fd);return 0;
     }
     if (!strcmp(argv[2], "selected")) {

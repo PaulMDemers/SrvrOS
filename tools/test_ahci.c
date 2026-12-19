@@ -720,6 +720,17 @@ static void air62_raw_contract(void) {
     assert(!air62_browse_read(UINT64_MAX,1) && !air62_browse_read(618498,2));
     assert(!issue_command(&live,ATA_CMD_FLUSH_CACHE_EXT,0,0,false));
     assert(!issue_command(&live,ATA_CMD_READ_DMA_EXT,4096,1,false));
+    live.air62_partition_reads=true;
+    assert(air62_partition_read(618496,8) && air62_partition_read(236978103,1));
+    assert(!air62_partition_read(618495,2) && !air62_partition_read(236978103,2) && !air62_partition_read(236978104,1));
+    assert(!air62_partition_read(618503,2) && !air62_partition_read(UINT64_MAX,8));
+    assert(!air62_partition_read(618496,0) && !air62_partition_read(618496,9));
+    assert(!issue_command(&live,ATA_CMD_WRITE_DMA_EXT,618496,1,true));
+    assert(!issue_command(&live,ATA_CMD_WRITE_DMA_EXT,618496,1,false));
+    assert(!issue_command(&live,ATA_CMD_READ_DMA_EXT,618496,1,true));
+    assert(!issue_command(&live,ATA_CMD_FLUSH_CACHE_EXT,0,0,false));
+    assert(!issue_command(&live,ATA_CMD_READ_DMA_EXT,4096,1,false));
+    puts("air62-general: PASS partition and DMA bounds, write and flush refusal");
     puts("air62-browse: PASS random reads, cross-run, metadata, write and flush refusal");
     puts("air62-ranges: PASS ordered extents, gaps, sparse holes, partial EOF and write refusal");
     puts("air62-files: PASS exact ordered sectors, EOF, adjacent data, repeat and write refusals");

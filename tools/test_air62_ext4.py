@@ -98,6 +98,25 @@ def exercise_files(driver, image):
     assert "(ETB0)" in detail and "[u]" in detail, detail
     debug(f"symlink {path}/link sample")
     debug(f"mkdir {path}/subdir")
+    source.write_bytes(b"on demand")
+    source.chmod(0o644)
+    debug(f"write {source} {path}/subdir/public")
+    debug(f"write {source} {path}/subdir/private")
+    debug(f"set_inode_field {path}/subdir/private mode 0100600")
+    debug(f"ln {path}/subdir/public {path}/subdir/alias")
+    debug(f"set_inode_field {path}/subdir/public links_count 2")
+    debug(f"mkdir {path}/locked")
+    debug(f"write {source} {path}/locked/child")
+    debug(f"set_inode_field {path}/locked mode 040700")
+    # Use synthetic contents and arbitrary block placement on the same
+    # 902-group image to exercise the physical trial's exact VFS lookups.
+    for directory in ("/etc", "/usr/share", "/usr/share/distro-info", "/usr/share/common-licenses"):
+        debug(f"mkdir {directory}")
+    for filename in ("/etc/debian_version", "/usr/share/distro-info/devuan.csv",
+                     "/usr/share/common-licenses/Artistic"):
+        debug(f"write {source} {filename}")
+    public = int(debug(f"blocks {path}/subdir/public").split()[0])*4096
+    subprocess.run([driver, image, "general"], check=True, env=dict(os.environ, SRVROS_FAIL_READ_OFFSET=str(public)))
     result = subprocess.check_output([driver, image, "selected"], text=True)
     assert result.strip() == hashlib.sha256(data).hexdigest(), result
     assert files(driver, image, path, "sample", SECOND="sparse") == [

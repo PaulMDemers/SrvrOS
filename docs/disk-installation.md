@@ -19,7 +19,9 @@ streams three fixed files across discontiguous extents and holes. The attended
 [console and desktop trial](machines/macbookair6-2.md#ubuntu-ext4-console-and-desktop-trial)
 publishes these six files under read-only `/ssd`. The
 [automatic confirmation](machines/macbookair6-2.md#automatic-ssd-console-and-desktop-confirmation)
-runs the console reads, Files, Text, idle interval and restart. Keep each Ubuntu
+runs the console reads, Files, Text, idle interval and restart. The optional
+[on-demand browsing trial](machines/macbookair6-2.md#on-demand-read-only-ubuntu-browsing)
+adds public directories and regular files within the Ubuntu partition. Keep each Ubuntu
 reference and USB receipt separate from the Air6,1 trials below.
 
 ## MacBookAir6,1 internal SSD probe

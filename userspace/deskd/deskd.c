@@ -2918,15 +2918,21 @@ static void timing_print(const char *name,const struct perf_sample *p) {
 struct ssd_trial {
     uint64_t started, visible, pid;
     unsigned step;
-    int closing, done;
+    int closing, done, general;
 };
 
 static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now) {
-    static const char *const paths[]={
+    static const char *const general[]={
+        "/ssd/usr/share/common-licenses",
+        "/ssd/usr/share/distro-info",
+        "/ssd/usr/share/common-licenses/Artistic"
+    };
+    static const char *const selected[]={
         "/ssd/usr/share/common-licenses",
         "/ssd/var/tmp/srvros-air62-ranges",
         "/ssd/usr/share/common-licenses/BSD"
     };
+    const char *const *paths=trial->general?general:selected;
     if(!trial->started)trial->started=now;
     if(!now || now-trial->started>100000000 || s->child_errors)return -1;
     if(trial->done)return 0;
@@ -2952,7 +2958,7 @@ static int ssd_trial_tick(struct session *s,struct ssd_trial *trial,uint64_t now
             trial->visible=now;
             desk_log("desktop-ssd: ready path=%s\n",paths[trial->step]);
             strcpy(s->scene.notice,trial->step==2?"SSD trial 3/3   Leave USB connected. Returning after 60 seconds.":
-                trial->step?"SSD trial 2/3   Large, fragmented and sparse files":"SSD trial 1/3   Licenses");
+                trial->step?(trial->general?"SSD trial 2/3   Distribution data":"SSD trial 2/3   Large, fragmented and sparse files"):"SSD trial 1/3   Licenses");
             desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
         }
         if(now-trial->visible<(trial->step==2?60000000u:2500000u))return 0;
@@ -3164,8 +3170,8 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
-    int ssd_auto=argc==2 && !strcmp(argv[1],"--ssd-auto");
-    struct ssd_trial ssd={0};
+    struct ssd_trial ssd={.general=argc==2 && !strcmp(argv[1],"--ssd-explore")};
+    int ssd_auto=ssd.general || (argc==2 && !strcmp(argv[1],"--ssd-auto"));
     int apps=ssd_auto || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);

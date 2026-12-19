@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic);
+bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic, bool general);
 
 void monitor_run(void);
 void monitor_run_a1466_capture(void);

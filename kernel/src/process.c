@@ -6030,6 +6030,7 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
         const struct vfs_node *node=vfs_lookup(storage);const uint8_t *data;uint64_t size;
         if(!node) result=SRV_ERR_NOENT;
         else if((flags&SRV_OPEN_DIRECTORY) && node->type!=VFS_NODE_DIRECTORY) result=SRV_ERR_NOTDIR;
+        else if(node->type==VFS_NODE_DIRECTORY && !vfs_prepare_directory(storage)) result=SRV_ERR_IO;
         else if(node->type==VFS_NODE_DIRECTORY) {
             result=process_file_alloc(process,node,NULL,0);
             if(result>=0) {

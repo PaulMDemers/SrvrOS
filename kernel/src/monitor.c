@@ -65,7 +65,7 @@ static char monitor_history[MONITOR_HISTORY_MAX][LINE_MAX];
 static uint64_t monitor_history_count;
 static bool poweroff_pending;
 static bool monitor_running;
-static bool ssd_session, ssd_auto;
+static bool ssd_session, ssd_auto, ssd_general;
 static uint64_t ssd_desktop_us, ssd_listing_files;
 static uint64_t ssd_console_bytes, ssd_desktop_bytes;
 static bool ssd_desktop_exit;
@@ -731,6 +731,10 @@ static uint64_t command_ls(const char *args) {
         return 0;
     }
     if(target!=directory) for(unsigned i=0;(directory[i]=target[i]);i++) {}
+    if (!vfs_prepare_directory(directory)) {
+        console_write("ls: cannot enumerate directory\n");
+        return 0;
+    }
     if (streq(directory, "/")) {
         prefix[0] = '/';
         prefix[1] = '\0';
@@ -1410,8 +1414,9 @@ static bool ssd_finish(bool verified) {
         }
         if (ssd_auto) {
             console_printf("air62-ssd-auto: listed=%u desktop_us=%u\n", ssd_listing_files, ssd_desktop_us);
-            verified = verified && ssd_listing_files == 6 && ssd_console_bytes == 1499 &&
-                       ssd_desktop_bytes >= 1499 && ssd_desktop_us >= 60000000;
+            verified = verified && ssd_desktop_us >= 60000000 &&
+                (ssd_general ? (ssd_listing_files == 18 && ssd_console_bytes == 468 && ssd_desktop_bytes == 6111)
+                             : (ssd_listing_files == 6 && ssd_console_bytes == 1499 && ssd_desktop_bytes >= 1499));
         }
         console_printf("air62-ssd-session: console_bytes=%u desktop_bytes=%u desktop_exit=%s commands=%u\n",
             ssd_console_bytes, ssd_desktop_bytes, ssd_desktop_exit ? "yes" : "no", ahci_air62_reads());
@@ -1429,7 +1434,7 @@ static bool ssd_finish(bool verified) {
     return true;
 }
 
-bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic) {
+bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automatic, bool general) {
     char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
     for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
     if (!workspace_active() || !fs_is_writable("/work") || vfs_lookup(ssd_receipt)) return false;
@@ -1439,16 +1444,29 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
     if (result == AHCI_PROBE_UNSAFE) return false;
     bool verified = result == AHCI_PROBE_PASS && air62_ext4_verify_mount();
     if (verified) console_write("air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no\n");
+    if (verified && general) {
+        verified = ahci_air62_enable_partition_reads() && ext4_enable_browsing("/ssd") &&
+                   air62_ext4_verify_general();
+        if (verified) console_write("air62-ssd-general: public=yes writable=no links=no replay=no\n");
+    }
     if (!ssd_append(start) || !verified) {
         if (ssd_finish(false)) workspace_unmount();
         return false;
     }
     ssd_auto = automatic;
+    ssd_general = general;
     ssd_session = true;
     return true;
 }
 
 static void ssd_checklist(void) {
+    if (ssd_general) {
+        console_write("Read-only public files under /ssd. Leave USB connected.\n"
+            "ls /ssd/usr/share/distro-info\ncat /ssd/usr/share/distro-info/devuan.csv\n"
+            "ssd desktop   Browse /ssd and open Artistic in common-licenses with Text.\n"
+            "Top menu > Console, then reboot to save the report.\n");
+        return;
+    }
     console_write("\nAir6,2 SSD trial. Six read-only files. Leave USB connected.\n"
         "1. ls /ssd/usr/share/common-licenses\n"
         "2. cat /ssd/usr/share/common-licenses/BSD\n"
@@ -1490,14 +1508,18 @@ static void ssd_automatic_run(void) {
     char bsd[] = "/ssd/usr/share/common-licenses/BSD";
     console_write("Automatic SSD trial. Leave USB connected. No input required.\n");
     uint64_t first = monitor_file_command("ls", licenses);
-    uint64_t second = monitor_file_command("ls", ranges);
-    if (first == 3 && second == 3) ssd_listing_files = first + second;
-    monitor_file_command("cat", bsd);
+    char distro[] = "/ssd/usr/share/distro-info";
+    char csv[] = "/ssd/usr/share/distro-info/devuan.csv";
+    uint64_t second = monitor_file_command("ls", ssd_general ? distro : ranges);
+    if (ssd_general ? (first == 14 && second == 4) : (first == 3 && second == 3))
+        ssd_listing_files = first + second;
+    monitor_file_command("cat", ssd_general ? csv : bsd);
     console_write("Opening Files and Text. Returning to Ubuntu after one minute idle.\n");
     uint64_t before = ext4_selected_bytes("/ssd");
     uint64_t start = timer_monotonic_us();
     unsigned status;
-    ssd_desktop_exit = process_run_elf_args_status("/fat/bin/deskd", "--ssd-auto", &status) && !status;
+    ssd_desktop_exit = process_run_elf_args_status("/fat/bin/deskd",
+        ssd_general ? "--ssd-explore" : "--ssd-auto", &status) && !status;
     ssd_desktop_us = timer_monotonic_us() - start;
     uint64_t after = ext4_selected_bytes("/ssd");
     if (after > before) ssd_desktop_bytes = after - before;

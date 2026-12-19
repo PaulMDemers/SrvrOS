@@ -125,7 +125,7 @@ struct hba_command_table {
 struct ahci_disk {
     struct block_device *block;
     bool probe_partition;
-    bool air62_read_only, air62_live;
+    bool air62_read_only, air62_live, air62_partition_reads;
     bool air62_efi_reads;
     bool air62_fs_active;
     enum air62_view air62_view;
@@ -473,6 +473,14 @@ static bool air62_browse_read(uint64_t lba, uint16_t sectors) {
     return false;
 }
 
+/* The wider profile is admitted only after the exact GPT, ext4 identity
+ * and selected-file checks. Keep every DMA inside one Ubuntu fs block. */
+static bool air62_partition_read(uint64_t lba,uint16_t sectors) {
+    const uint64_t first=618496, end=first+29544951ull*8; /* Exclude partition padding. */
+    return sectors && sectors<=8 && lba>=first && lba<end &&
+           sectors<=end-lba && (lba-first)%8+sectors<=8;
+}
+
 static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64_t lba,
     uint16_t sectors, bool write, const struct ahci_request *request) {
     if (disk->air62_read_only) {
@@ -482,7 +490,9 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
         bool efi = disk->probe_partition && disk->air62_efi_reads && sectors == 8 &&
             (lba == 4096 || lba == 4128 || lba == 4136 || lba == 618488);
         if (disk->air62_live) {
-            if (write || command != ATA_CMD_READ_DMA_EXT || !air62_browse_read(lba, sectors)) return false;
+            if (write || command != ATA_CMD_READ_DMA_EXT ||
+                !(disk->air62_partition_reads ? air62_partition_read(lba,sectors) :
+                                                air62_browse_read(lba,sectors))) return false;
             disk->file_commands++;
         } else if (disk->air62_fs_active && disk->air62_view != AIR62_EFI) {
             if (write || command != ATA_CMD_READ_DMA_EXT) return false;
@@ -1400,6 +1410,13 @@ static void air6_print_trace(const struct ahci_port_trace *trace, const char *mo
 static struct ahci_port_trace browse_trace;
 
 bool ahci_air62_browsing(void) { return disks[0].air62_live; }
+bool ahci_air62_enable_partition_reads(void) {
+    struct ahci_disk *d=&disks[0];
+    if(!d->air62_live || !d->air62_read_only || d->air62_view!=AIR62_EXT4_BROWSE ||
+       !d->air62_super_read || d->busy || !d->file_commands) return false;
+    d->air62_partition_reads=true;
+    return true;
+}
 uint64_t ahci_air62_reads(void) { return disks[0].file_commands; }
 
 /* Terminal read-only session only. The Air can idle in Slumber between
