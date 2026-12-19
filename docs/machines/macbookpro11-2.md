@@ -2372,6 +2372,17 @@ has a separate workspace and service lifecycle. Verify that the single
 kernel address space checks before binding and after client retirement
 can remain intact before allowing a writable session.
 
+### Pro11,2 persistent Home integration
+
+PR #616, tested ordinary baseline 410c24b81, main observed at 2b3ce19ba.
+Add an opt-in interactive Home recipe to main.c, the Pro11,2 broker,
+wake parser, deskd and the hardware boot, qualification and return tools.
+Use the existing mounted workspace hold and Home paths within the sole
+pre-init process lifetime. Require a matched writable volume before entry,
+drain clients and restore scanout before releasing the mount. Keep normal
+RAM qualification intact. Check VM save/readback, absent workspace refusal,
+and native USB persistence and recovery. No sibling or Wi-Fi changes.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
