@@ -6163,3 +6163,26 @@ independent recovery before considering D3hot. No D3hot attempted.
 32/32 coordinated waits passed, package C3 zero throughout. Verified
 exit snapshot, 360 previous files intact, USB clean. Service verified
 current and recovery images, Ubuntu default and used ticket cleared.
+
+### Air7,1 unchanged stabilization repeat stopped before reset
+
+Release b49f4d1e2a807fba used identical executable payloads to
+7fe0f925f92c395d with a distinct EFI trace. Operator reported a hard
+reset. The local photo shows Audio 80–82 and stage 1, check 208,
+before=1 ack=1 after=1, high/held/release unread, commands=0.
+The single SDIN0 acknowledgement was issued before reset. Unlike
+the previous successful immediate zero, the first read returned 1.
+All six subsequent samples were zero from 160–161 through 4061–4062 us
+after the immediate readback. This bounds the first observed clear
+without establishing its exact time or cause. The failure remained
+latched. No second acknowledgement or link reset was attempted.
+
+No repeat widget timing exists. The first archive still verifies
+15049 us for three confirmations. Independent replication remains
+pending. Investigate the immediate-to-clear interval under the same
+ownership and event checks before revising admission. No D3hot.
+
+The EFI helper loaded. Both replays confirmed no new USB session
+or exit snapshot. Photo, trace and comparison retained locally.
+362 prior files unchanged, USB clean. Service verified current and
+recovery images, Ubuntu default and used request cleared.
