@@ -22,6 +22,17 @@ def stats(values):
     return dict(count=len(v), median=v[(len(v)-1)//2], p95=v[(95*len(v)-1)//100], maximum=v[-1])
 
 
+def take_batch(queue, newest):
+    # Mouse input preserves button edges. Several queue entries can be
+    # waiting at once, each with its own final constituent enqueue time.
+    end = 0
+    while end < len(queue) and queue[end][0] <= newest:
+        end += 1
+    parts = [value for _, value in queue[:end]]
+    del queue[:end]
+    return parts
+
+
 def analyze(text):
     match = re.search(r'^pro112-pointer: v=1 rows=(\d+) full=([01])$', text, re.M)
     if not match:
@@ -59,7 +70,7 @@ def analyze(text):
                 if last_frame:
                     series['previous_accept_to_motion_us'].append(t-last_frame)
                 if flags & (1 << 16):
-                    motions.append((reports, dx, dy))
+                    motions.append((t, (reports, dx, dy)))
             if contacts and not count:
                 lifts += 1
             if count == contacts == 1:
@@ -76,13 +87,11 @@ def analyze(text):
             series['oldest_to_scan_us'].append(t-a)
             series['latest_to_scan_us'].append(t-b)
             series['scan_step_px'].append(max(map(abs, xy(c))))
-            # One built-in pointer. Only attribute a batch if the queue
-            # actually delivered the sum of all motion since the last scan.
-            if xy(c) == (sum(v[1] for v in motions), sum(v[2] for v in motions)):
-                batches.append(dict(scan=scans, motion=xy(c), held=bool(flags), parts=motions))
+            parts = take_batch(motions, b)
+            if xy(c) == (sum(v[1] for v in parts), sum(v[2] for v in parts)):
+                batches.append(dict(scan=scans, motion=xy(c), held=bool(flags), parts=parts))
             else:
                 mismatches += 1
-            motions = []
             pending.append((a, t, bool(flags)))
         elif kind == 3:
             if not 0 < a <= b <= t or (frames and c != prior_frame+1):

@@ -2177,6 +2177,41 @@ in front of the trackpad. Ubuntu shows 0a5c:4500 on root port 8. Only allow
 the verified successful pair in FIFO order in the existing private wait.
 Keep unrelated events, topology changes, errors and cleanup with the worker.
 
+#### Ordered hub and trackpad result on 5c2a913608dbbdf2 (7c6c63dd1)
+
+Both exact-image VM cases passed. On December 19 the 38.07 s native session
+recorded 603 moves and seven drops. All 1,278 plane changes including handback
+latched in one refresh. Both slots restored (10,350 entries), the desktop
+retired cleanly, the USB filesystem checked clean and Ubuntu remained default
+with no one-shot entry. Four snapshots agreed. No malformed reports or input
+errors among 2,256 reports. The 4,775-row trace did not fill.
+
+The event ahead was the built-in hub's status reply. Every sampled other
+head matched it. Active blocks serviced 1,159 trackpad events during waits,
+386 immediately after the hub reply, with a maximum service cost of 16 us.
+Passive blocks serviced zero. Replay with tools/pro112_ring.py uses the
+newest enqueue time to split pending batches across button edges. It checks
+inline dispatch at dispatch time, attributing latency by first observation.
+Two reports crossed from passive into active waits. All 1,248 mouse dequeues
+reconciled. Six queue-to-frame intervals over 45 ms occurred with outward
+motion at (0,0) in the relative position replay. Those intervals include
+waiting for another reason to redraw.
+
+| Observed interval, median / p95 in ms | Passive | Active |
+| --- | --- | --- |
+| Ring observation to dispatch | 13.754 / 16.275 | 0.004 / 0.007 |
+| Observed motion report to next acceptance after dequeue | 30.463 / 39.277 | 22.904 / 30.561 |
+| Latest observed motion per position-changing update to acceptance | 30.460 / 39.047 | 20.660 / 24.338 |
+
+The last row excludes transition frames and the following frame, and requires
+consistent observed mode within a batch (575 passive, 546 active). These are
+software times from a sampled ring, excluding earlier input and panel scanout.
+The operator performed different movements in each block. Median motion
+reports per scan rose from one to two. The largest active delta (411,-33)
+combined six reports. Keep this opt-in. Next replay identical raw motion at
+different service cadences to separate acceleration based on dispatch gaps
+from accumulated per-frame displacement before changing pointer policy.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
