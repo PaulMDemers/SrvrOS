@@ -1,0 +1,63 @@
+static struct {
+    const struct pci_device *dev;
+    uint64_t root;
+    bool complete,uncertain,mapped,owed;
+} pch={&mock_pch,4096,true,false,false,false};
+static struct {unsigned seed_smi;} air_boot;
+#define BOOT_SMI_START 0
+static bool bootstrap_smi_supported(void){return true;}
+static unsigned bootstrap_smi_count(int n){return n+(mode==22);}
+static bool intel_vcs1_rtc_complete(void){return mode!=23;}
+static unsigned issued;
+static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
+static void mock_status(unsigned v){
+    assert(writable && mapped && command==6 && mock_mmio[0xe]==1 && mock_mmio[0x5d]==1);
+    if(v==2){
+        assert(mock_mmio[0x68]==2);
+        if(mode!=24)mock_mmio[0x68]=0;
+        return;
+    }
+    assert(v==1 && !mock_mmio[0x68]);
+    unsigned cmd=air_audio_read(0x60,4),n=cmd>>20,reply=0;
+    issued++;
+    if(mode==25){mock_mmio[0x68]=1;return;}
+    if(mode==26)mock_mmio[0xe]=3;
+    if(mode==27)clock_us+=5000;
+    switch(cmd&0xfffff){
+    case 0xf0000:assert(!n);reply=mode==28?0:0x10134208;break;
+    case 0xf0002:assert(!n);reply=0x100300;break;
+    case 0xf0004:assert(n<=1);reply=n?0x20023:0x10001;break;
+    case 0xf0005:assert(n==1);reply=0x101;break;
+    case 0xf2000:assert(n==1);reply=mode==29?0:0x106b7d00;break;
+    case 0xf0009:assert(n>=2 && n<=36);reply=n<=24?0x400:0;break;
+    case 0xf0500:assert(n>=1 && n<=24);reply=mode==30?0x100:n==1?0:0x33;break;
+    default:assert(0);
+    }
+    word(0x64,reply);
+    mock_mmio[0x68]=2;
+}
+#include "../kernel/src/drivers/air71_codec.inc"
+int main(void){
+    for(mode=20;mode<=31;mode++){
+        memset(&cs71,0,sizeof cs71);
+        memset(mock_mmio,0,sizeof mock_mmio);
+        codec_candidate=NULL;
+        issued=maps=0;mapped=false;
+        word(0,0x4401);word(8,1);mock_mmio[14]=1;
+        mock_mmio[0x40]=mock_mmio[0x50]=1;
+        mock_mmio[0x48]=mock_mmio[0x4a]=mock_mmio[0x58]=186;
+        mock_mmio[0x4e]=mock_mmio[0x5e]=66;mock_mmio[0x5d]=1;
+        word(0x60,0xf0002);word(0x64,mode==21?0:0x100300);word(0x68,2);
+        printf("case=%u\n",mode);
+        assert(air71_audio_audit() && !mapped);
+        if(mode==31)mock_mmio[0x4c]=2;
+        bool ok=air71_codec_query();
+        if(mode>=24 && mode<=27){assert(!ok && mapped && cs71.uncertain);continue;}
+        assert(ok && !mapped && mock_mmio[14]==1 && mock_mmio[0x5d]==1);
+        if(mode==20)assert(issued==90 && cs71.stage==4);
+        else if(mode>=28 && mode<=30)assert(issued && cs71.stage<4);
+        else assert(!issued && !cs71.stores);
+        if(issued)assert(air_audio_read(0x60,4)==0xf0002 && air_audio_read(0x64,4)==0x100300 &&
+                         air_audio_read(0x68,2)==2 && cs71.stores==3*issued);
+    }
+}

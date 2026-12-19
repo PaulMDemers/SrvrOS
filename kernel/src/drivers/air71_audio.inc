@@ -15,7 +15,7 @@ struct air_audio_point {
     uint32_t cap,ctrl,wake,irq,corb,rirb,position,streams,run,reset,interrupts;
 };
 
-static bool air_audio_command_guard(const struct pci_device *d,uint64_t root,bool mapped,unsigned command) {
+static bool air_audio_command_guard_mode(const struct pci_device *d,uint64_t root,bool mapped,unsigned command,bool writable) {
     struct x86_cache_snapshot cache;
     unsigned m,p,e;
     struct srv_audio_status audio={0};
@@ -32,7 +32,11 @@ static bool air_audio_command_guard(const struct pci_device *d,uint64_t root,boo
         pci_read_config8(d,0x50)==1 && pci_read_config16(d,0x54)==8 &&
         backing_range_reserved(AIR_PCH_PA,0x4000) && intel_cache_probe_context(&cache) &&
         x86_cache_page(&cache,AIR_PCH_PA,2,&m,&p,&e) && !m && !e &&
-        (!mapped || vmm_kernel_mmio_page_matches(root,AIR_PCH_VA,AIR_PCH_PA,cache.cpu.physical_bits,false));
+        (!mapped || vmm_kernel_mmio_page_matches(root,AIR_PCH_VA,AIR_PCH_PA,cache.cpu.physical_bits,writable));
+}
+
+static bool air_audio_command_guard(const struct pci_device *d,uint64_t root,bool mapped,unsigned command) {
+    return air_audio_command_guard_mode(d,root,mapped,command,false);
 }
 
 static bool air_audio_guard(const struct pci_device *d,uint64_t root,bool mapped) {
@@ -140,6 +144,21 @@ static void air_link_report(unsigned n,const struct air_link *s) {
 }
 #endif
 
+#ifdef SRVROS_AIR71_CODEC
+static const struct pci_device *codec_candidate;
+static bool codec_signature(const struct air_audio_point *a,const struct air_link *l,
+                            unsigned command,unsigned reply) {
+    return a->cap==0x4401 && a->ctrl==1 && a->streams==8 && !a->wake && !a->irq &&
+           !a->corb && !a->rirb && !a->run && !a->position && !a->reset && !a->interrupts &&
+           l->pmc==51267 && l->pmcsr==8 && l->state==1 && !l->intsts &&
+           l->icis==2 && !l->corbsts && l->rirbsts==1 &&
+           l->wp==186 && l->rp==186 && l->rwp==186 && !l->ssync && l->bases==3 &&
+           !l->tags && !l->formats && !l->buffers && !l->status &&
+           l->corbsize==66 && l->rirbsize==66 && !l->threshold &&
+           l->observed && l->command==command && l->response==reply;
+}
+#endif
+
 bool air71_audio_audit(void) {
     extern bool intel_early_clients_ready(void);
     struct air_audio_point s[2]={0};
@@ -182,6 +201,10 @@ bool air71_audio_audit(void) {
        pa!=AIR_PCH_PA || !vmm_unmap_page(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA ||
        vmm_virt_to_phys(AIR_PCH_VA,&pa))return false;
     if(!ok || !air_audio_guard(d,root,false))goto refused;
+#ifdef SRVROS_AIR71_CODEC
+    if(codec_signature(&s[0],&link[0],0xf0002,0x100300) &&
+       codec_signature(&s[1],&link[1],0xf0002,0x100300))codec_candidate=d;
+#endif
     console_write("air71-audio: v=1 pch=216 command=6 pm=8 pcm=0 samples=2 retired=1 writes=0\n");
     for(unsigned i=0;i<2;i++) {
         const struct air_audio_point *v=&s[i];

@@ -5603,3 +5603,38 @@ with a fresh revision response. No codec SETs, ring or stream changes,
 wake or RIRB acknowledgement, PCI power transition, reset or playback.
 Refuse drift and contain uncertain completion. Measure live requested
 and actual power, keeping D3hot blocked pending wake and restart proof.
+
+### CS4208 live GET trial v12
+
+The dedicated `--intel-gt-vcs1-codec-air71` recipe adds a new command
+slot owner after all 32 waits, AP retirement, timer and PCI command
+rollback, graphics handback and the two passive audio samples. It is
+opt-in on workspace 6ADA-85BB. Normal startup and the v11 recipe
+cannot start the query. Cooperative post-EFI ownership assumes no
+remaining firmware client. A valid retained response alone proves
+neither ownership nor power.
+
+Require controller 00:1b.0 in D0, stopped rings and streams, the exact
+captured CS4208 revision transaction, matching link state, IRQ exclusion,
+no SMI and no audio driver or PCM owner. Map one uncached writable page
+for the separate lease. Acknowledge only the verified immediate response,
+write a fixed GET command and start it. Check the reply and owner before
+advancing. Reject unrecognized topology or power capability. Require
+90 GETs and 270 MMIO stores on success, ending with a newly queried
+revision left valid. Never overwrite a busy slot. A lost reply, timeout
+or uncertain release stops startup. No replay of saved controller state.
+
+Decode F05h per [Intel HDA 1.0a section 7.3.3.10](https://www.intel.la/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=153).
+Compare requested and actual power separately, including clock-stop
+and settings-reset flags. Require two samples each from AFG 01 and
+widgets 02 through 18 hex. The samples describe query time after idle.
+They cannot reconstruct power during the earlier CPU waits. Do not
+infer D3hot safety from an idle codec. STATESTS and RIRBSTS remain
+latched, ring bases remain programmed and full wake reconciliation and
+restart with verified DMA ownership remain untested. No D3 permission.
+
+502 focused host tests passed. The model exercised late and missing
+replies, changed link state, wrong identity, firmware response drift,
+busy rings, unverified retirement, command count and log pairing.
+Both modeled blitter paths passed and modeled codec receipts parsed
+with the previous native idle envelope. Native codec power is pending.

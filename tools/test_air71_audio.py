@@ -106,3 +106,34 @@ class LinkTests(unittest.TestCase):
                          (b"link: n=0", b"link: n=1"), (b"state=3", b"state=65535")]:
             with self.assertRaises(ValueError):
                 link_result(dict.fromkeys(data, raw.replace(old, new)), audio)
+
+
+class CodecTest(unittest.TestCase):
+    def test_live_codec(self):
+        from air71_audio import codec_result, link_result, response_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "codec"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DTEST_CODEC", "-DSRVROS_AIR71_PCH",
+                            "-DSRVROS_AIR71_CODEC", "tools/test_air71_audio.c", "-o", exe], cwd=root, check=True)
+            log = subprocess.check_output([exe]).split(b"case=21")[0]
+        data = dict.fromkeys(("boot.log", "exit.log"), log)
+        pch = pch_samples([s for s in log.decode().splitlines() if s.startswith("air71-audio:")])
+        link = link_result(data, pch)
+        response = response_result(data, pch, link)
+        result = codec_result(data, link, response)
+        self.assertTrue(result["stable"])
+        self.assertEqual(result["afg"]["samples"][0]["actual"], 0)
+        self.assertEqual(len(result["widgets"]), 23)
+        self.assertFalse(result["d3_authorized"])
+        for old, new in ((b"gets=90", b"gets=89"), (b"d3=0", b"d3=1"), (b"node=4 ", b"node=5 "),
+                         (b"first=51", b"first=256"), (b"first=51", b"first=80")):
+            with self.assertRaises(ValueError):
+                codec_result(dict.fromkeys(data, log.replace(old, new)), link, response)
+        changed = log.replace(b"second=0", b"second=48")
+        with self.assertRaises(ValueError):
+            codec_result(dict(data, **{"exit.log": changed}), link, response)
+        self.assertFalse(codec_result(dict.fromkeys(data, changed), link, response)["stable"])
+        with self.assertRaises(ValueError):
+            codec_result(data, link, dict(response, captured=False))

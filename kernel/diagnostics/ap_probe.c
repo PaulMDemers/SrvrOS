@@ -358,7 +358,10 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_BCS_IDLE
+#ifdef SRVROS_AIR71_CODEC
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_BCS_IDLE)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_PCH)
@@ -689,6 +692,13 @@ bool air_timer_early(const char *line,bool *passed) {
         console_write("ap-step: 85 HALTED uncertain PCH mapping. Restart into Ubuntu.\n");
         return false;
     }
+#ifdef SRVROS_AIR71_CODEC
+    extern bool air71_codec_query(void);
+    if(!admission.vm && *passed && !air71_codec_query()){
+        console_write("ap-step: 85 HALTED uncertain codec transaction. Restart into Ubuntu.\n");
+        return false;
+    }
+#endif
 #endif
     return true;
 }

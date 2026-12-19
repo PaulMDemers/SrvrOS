@@ -777,6 +777,9 @@ bool intel_vcs1_rtc_complete(void) {
            vcs1.original==64 && vcs1.restored==64;
 }
 #endif
+#ifdef SRVROS_AIR71_CODEC
+#include "air71_codec.inc"
+#endif
 static void wake_census_report(void)
 {
 #ifdef AIR71_IDLE_CENSUS

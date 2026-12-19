@@ -181,3 +181,33 @@ def response_result(data, pch, link):
     stable = link["stable"] and samples[0] == samples[1]
     return dict(samples=samples, stable=stable, captured=bool(stable and samples[0]["observed"]),
                 attribution="unknown", codec_power="unknown", d3_authorized=False)
+
+
+def codec_result(data, link, response):
+    """v12 live GET_POWER_STATE evidence, separate from the retained reply."""
+    expected = dict(pmc=51267, pmcsr=8, state=1, intsts=0, icis=2, corbsts=0, rirbsts=1,
+                    wp=186, rp=186, rwp=186, ssync=0, bases=3, tags=0, formats=0, buffers=0, status=0)
+    if (not response["captured"] or not link["stable"] or
+            any(s[k] != v for s in link["samples"] for k, v in expected.items()) or
+            any((s["command"], s["response"], s["threshold"]) != (0xf0002, 0x100300, 0)
+                for s in response["samples"])):
+        raise ValueError("Unverified immediate command handover")
+    rows = [[s for s in data[name].decode(errors="replace").splitlines()
+             if s.startswith(("air71-codec:", "air71-power:"))] for name in ("boot.log", "exit.log")]
+    if (rows[0] != rows[1] or len(rows[0]) != 25 or rows[0][0] !=
+            "air71-codec: v=1 stage=4 gets=90 stores=270 retired=1 complete=1 d3=0"):
+        raise ValueError("Incomplete or conflicting CS4208 query")
+    nodes = []
+    for n, line in enumerate(rows[0][1:], 1):
+        match = re.fullmatch(f"air71-power: node={n} " + r"first=([0-9]{1,4}) second=([0-9]{1,4})", line)
+        if not match:
+            raise ValueError("Malformed CS4208 power record")
+        samples = []
+        for raw in map(int, match.groups()):
+            if raw & ~0x6ff or (raw & 15) > 4 or (raw >> 4 & 15) > 4:
+                raise ValueError("Invalid CS4208 power response")
+            samples.append(dict(raw=raw, requested=raw & 15, actual=raw >> 4 & 15,
+                                clock_stop_ok=bool(raw & 512), settings_reset=bool(raw & 1024)))
+        nodes.append(dict(node=n, samples=samples, stable=samples[0] == samples[1]))
+    return dict(afg=nodes[0], widgets=nodes[1:], stable=all(n["stable"] for n in nodes),
+                d3_authorized=False)
