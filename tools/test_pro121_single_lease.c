@@ -37,6 +37,7 @@ static struct {
 } trial;
 static const char *mode;
 static unsigned revoke_at;
+static bool silent,observed_corruption;
 static unsigned revoked_backed,revoked_painted,revoked_posts,revoked_restored;
 static bool fault(const char *name) {
     if(strcmp(mode,name))return false;
@@ -230,6 +231,21 @@ static bool round_trip(void) {
     if(fault("route"))source.route=false;
     if(!flip(false))return false;
     if(fault("while-live"))source.spare[0]^=4096;
+    /* Counterexample to polling. Only the independent simulated reader
+     * sees this change between provider checks. Both endpoints agree. */
+    if(fault("live-firmware") || fault("live-dma")) {
+        unsigned right=!strcmp(mode,"live-dma")?HANDOFF_DMA:HANDOFF_FIRMWARE;
+        assert(source.live[0]==SPARE && source.live[1]==SPARE && provider());
+        source.rights&=~right;
+        volatile uint32_t *pixel=&image[IMAGE*WORDS-1];
+        uint32_t old=*pixel;
+        *pixel=~old;
+        observed_corruption=(*pixel!=old);
+        *pixel=old;
+        source.rights|=right;
+        assert(observed_corruption && provider());
+        if(!silent)++source.epoch;
+    }
     if(!flip(true))return false;
     if(fault("late-backup"))saved[0]^=1;
     if(fault("late-translation"))source.spare[PAGES-1]^=4096;
@@ -277,7 +293,8 @@ static const struct scenario cases[]={
     {"route",IMAGE,IMAGE,0,0},{"forward-epoch",IMAGE,IMAGE,0,0},
     FORWARD("forward-uncertain"),FORWARD("forward-firmware"),FORWARD("forward-stale"),
     FORWARD("forward-mixed"),FORWARD("forward-timeout"),FORWARD("forward-reader"),
-    FORWARD("forward-drift"),FORWARD("while-live"),FORWARD("reverse-epoch"),
+    FORWARD("forward-drift"),FORWARD("while-live"),
+    FORWARD("live-firmware"),FORWARD("live-dma"),FORWARD("reverse-epoch"),
     REVERSE("reverse-uncertain"),REVERSE("reverse-firmware"),REVERSE("reverse-stale"),
     REVERSE("reverse-mixed"),REVERSE("reverse-timeout"),REVERSE("reverse-reader"),
     REVERSE("reverse-drift"),REVERSE("late-backup"),REVERSE("late-translation"),
@@ -287,8 +304,10 @@ static const struct scenario cases[]={
 #define COUNT (sizeof cases/sizeof cases[0])
 
 int main(int argc,char **argv) {
-    assert(argc==2);
+    silent=argc==3 && !strcmp(argv[2],"--silent-provider");
+    assert(argc==2 || silent);
     mode=argv[1];
+    if(silent)assert(!strcmp(mode,"live-firmware") || !strcmp(mode,"live-dma"));
     if(!strcmp(mode,"--cases")) {
         for(unsigned i=0;i<COUNT;i++)puts(cases[i].name);
         return 0;
@@ -324,7 +343,11 @@ int main(int argc,char **argv) {
     struct scanout_interval other={0};
     assert(!scanout_interval_claim(&other,ENDPOINT,spare));
     bool ok=run();
-    assert(ok==(k==0) && trial.injected==!ok);
+    assert(ok==(k==0 || silent) && trial.injected==(k!=0));
+    if(silent) {
+        assert(observed_corruption && source.epoch==generation);
+        k=0; /* Expect the same copy and post counts as the clean trace. */
+    }
     if(revoke_at) {
         assert(trial.checks==revoke_at && trial.backed==revoked_backed &&
                trial.painted==revoked_painted && trial.posts==revoked_posts &&
@@ -339,7 +362,8 @@ int main(int argc,char **argv) {
         assert(display_access_allowed() && !scanout_boot_gate_held(&range,gate));
         assert(scanout_interval_claim(&other,ENDPOINT,spare));
         scanout_interval_release(&other);
-        printf("single lease PASS pages=%u checks=%u posts=%u restored=%u fault_cases=%zu native=0\n",
+        if(silent)printf("undetected %s checks=%u native=0\n",mode,trial.checks);
+        else printf("single lease PASS pages=%u checks=%u posts=%u restored=%u fault_cases=%zu native=0\n",
                PAGES,trial.checks,trial.posts,trial.restored,COUNT-1);
     } else {
         assert(trial.failed);

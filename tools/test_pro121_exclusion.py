@@ -6,11 +6,26 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from bcm43602_inventory import inventory
-from pro121_exclusion import FILES, coverage, hdau, receipt
+from pro121_exclusion import FILES, coverage, hdau, observation_gaps, receipt
 from test_bcm43602_inventory import RELEASE, sample
 
 
 class ExclusionTests(unittest.TestCase):
+    def test_observation_gaps(self):
+        route = dict(wake_begin=100, wake_end=200,
+                     samples=[dict(begin_us=a, end_us=b)
+                              for a, b in [(-10, -5), (80, 90), (105, 110)]])
+        config = dict(samples=[dict(begin=220, end=230), dict(begin=250, end=260)])
+        self.assertEqual(observation_gaps(route, config),
+                         dict(route_gaps_us=[85, 15], wake_before_held_sample_us=80,
+                              final_route_to_first_pci_us=10, pci_gap_us=20,
+                              continuous_exclusion_proven=False))
+        config['samples'][1]['begin'] = 230
+        self.assertFalse(observation_gaps(route, config)['continuous_exclusion_proven'])
+        config['samples'][0]['begin'] = 209
+        with self.assertRaises(ValueError):
+            observation_gaps(route, config)
+
     def test_peer_coverage(self):
         fixture = Path(__file__).with_name('fixtures') / 'bcm43602-pro121-engines.txt'
         head = sample().splitlines()[0] + ' srvros.storage=ram srvros.bcm43602-dma=engines'

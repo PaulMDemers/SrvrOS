@@ -647,3 +647,55 @@ scanout. Skip the optimization if bounds are missing, the batch spans
 too many rows or timing is stale. Keep the existing presenter available
 and avoid spinning or delaying USB service. No copy timings or tear-free
 behavior have been demonstrated by this replay.
+
+### Continuous exclusion for one display round trip
+
+**No continuous provider identified.** Replayed three independent native
+receipts with `python3 tools/pro121_exclusion.py --require-peers --release RELEASE SESSION`
+and `python3 tools/pro121_graphics_isolation.py --release RELEASE SESSION`.
+The table gives intervals in microseconds from the end of one sweep to
+the start of the next. Counting each full sweep as observed is generous
+because register reads are sequential.
+
+| Release | Blitter | Route 0 to 1 | Route 1 to 2 | Route 2 to PCI 0 | PCI 0 to 1 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `b79a37ce661aa30c` | Disabled | 106146 | 2039 | 255 | 4140 |
+| `6008690d3e1cfb1d` | Firmware | 106507 | 1999 | 256 | 4132 |
+| `3efb02c544bd2fb6` | Disabled | 105817 | 2037 | 255 | 4118 |
+
+The routing fields and peer configuration matched across samples within
+each boot. Both dedicated PCI sweeps followed the last routing check.
+The intervening display audio audit only covers that device. Eight of
+the twelve other enabled functions lacked engine samples. Pending status
+was unavailable for xHCI and PCH audio. These are observation gaps in
+the wake diagnostic. They give no bound on a future flip and show no
+actual interfering write.
+
+**Firmware.** [UEFI boot services exit](https://uefi.org/specs/UEFI/2.10/02_Overview.html)
+leaves runtime services available. The [graphics output protocol](https://uefi.org/specs/UEFI/2.10/12_Protocols_Console_Support.html)
+describes the active framebuffer without granting the spare. Neither
+establishes that hidden firmware cannot reenter. The [Air7,2 trial](../intel-tearfree-roadmap.md#post-efi-display-only-flip-on-air72)
+assumes cooperative exit and also uses GT reset and peer isolation.
+Even accepting that firmware assumption here leaves the DMA issue open.
+
+**DMA.** [Broadwell volume 2, sections 2.11 and 2.14](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf#page=32)
+describes unsnooped linear GMADR writes. Direct stolen-memory restrictions
+alone cannot close this indirect path. Unsupported tiled accesses give
+no guarantee of rejection. The inherited X fence ends exactly where
+the 4,160-page spare starts. All 51 external choices lie outside it.
+The seven aligned starts from page 4160 through 4544 that fit numerically
+inside the fence remain part of the reserved original interval. None
+has a spare ownership grant. Protecting only the chosen spare also leaves
+49,153 linear aliases of primary page zero and the blitter ring exposed
+as potential destinations. Addressability alone does not establish that
+a particular requester can reach them or has issued a write.
+
+**Required before exposure.** Establish a firmware handoff covering the
+spare, original, translations and display controls through verified return
+and cleanup. Independently exclude new competing writes on every path
+and drain older traffic before backup. Maintain protection through final
+release with a non-reusable generation and retain resources on uncertainty.
+The shared remapper has translation off and the SSD engines remain running.
+No SSD-safe transition has been established. More polling cannot supply
+these guarantees. The paired silent and reported writes in
+`make test-pro121-single-lease` demonstrate the distinction in RAM.

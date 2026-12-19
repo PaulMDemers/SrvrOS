@@ -94,7 +94,8 @@ def routes(text, wake, bcs):
         row.update(begin_us=begin-start, end_us=end-start, audio_enabled=bool(row['aude'] & 32),
                    bus_master=bool(row['cmd'] & 4), gsse=bool(row['swsci'] & 1))
         samples.append(row)
-    return dict(samples=samples, changed=[k for k in fields if any(s[k] != samples[0][k] for s in samples)],
+    return dict(wake_begin=start, wake_end=stop, samples=samples,
+                changed=[k for k in fields if any(s[k] != samples[0][k] for s in samples)],
                 ownership_verified=False, retirement_allowed=False)
 
 
@@ -202,6 +203,22 @@ def peer_config(text, functions, audio):
                 engine_activity_verified=False, peer_exclusion=False)
 
 
+def observation_gaps(route, config):
+    """Treat each entire sweep as observed, even though reads are sequential."""
+    start, stop = route['wake_begin'], route['wake_end']
+    before, held, after = [(start + r['begin_us'], start + r['end_us'])
+                           for r in route['samples']]
+    first, last = [(r['begin'], r['end']) for r in config['samples']]
+    if not (0 < before[0] <= before[1] <= start <= held[0] <= held[1] <= stop
+            <= after[0] <= after[1] <= first[0] < first[1] <= last[0] < last[1]):
+        raise ValueError('inconsistent route and PCI clocks')
+    return dict(route_gaps_us=[held[0] - before[1], after[0] - held[1]],
+                wake_before_held_sample_us=held[0] - start,
+                final_route_to_first_pci_us=first[0] - after[1],
+                pci_gap_us=last[0] - first[1],
+                continuous_exclusion_proven=False)
+
+
 def audit(folder, release, require_routes=False, require_hdau=False, require_peers=False):
     text = receipt(folder, release)
     verify_exit(text)
@@ -220,7 +237,8 @@ def audit(folder, release, require_routes=False, require_hdau=False, require_pee
     if audio or require_routes or 'pro121-route:' in text:
         route = routes(text, report['wake'], report['blitter_sequence'])
     config = peer_config(text, dma['requesters']['functions'], audio) if peers else None
-    return dict(peer_config=config, display_audio=audio, routes=route, session=folder.name, release=release, state=init['state'],
+    return dict(observation_gaps=observation_gaps(route, config) if peers else None,
+                peer_config=config, display_audio=audio, routes=route, session=folder.name, release=release, state=init['state'],
                 software_sealed=init.get('bcs_software_sealed', False),
                 sampled_fields=gt['sampled_fields'], nonzero_fields=gt['nonzero_fields'],
                 swsci=gt['swsci_low16'], widi_open=[s['widi_open'] for s in traffic['samples']],

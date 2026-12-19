@@ -5,8 +5,8 @@ import sys
 
 
 def exercise(binary):
-    def run(case):
-        p = subprocess.run([binary, case], stdout=subprocess.PIPE, text=True, timeout=30)
+    def run(case, *args):
+        p = subprocess.run([binary, case, *args], stdout=subprocess.PIPE, text=True, timeout=30)
         if p.returncode:
             raise RuntimeError(f'single-lease case {case} exited with {p.returncode}')
         return p.stdout.strip()
@@ -23,6 +23,11 @@ def exercise(binary):
     for case in cases[1:]:
         run(case)
     print(f'PASS {len(cases)-1} retained faults', flush=True)
+    for case in ('live-firmware', 'live-dma'):
+        if case not in cases or run(case, '--silent-provider') != (
+                f'undetected {case} checks={match[1]} native=0'):
+            raise ValueError(f'missing polling counterexample for {case}')
+    print('Confirmed both silent writes escape snapshot detection', flush=True)
     for check in range(1, int(match[1])+1):
         run(str(check))
     print(f'PASS generation revoked separately at all {match[1]} checks', flush=True)

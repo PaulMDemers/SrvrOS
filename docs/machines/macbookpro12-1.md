@@ -4885,7 +4885,7 @@ preserves the pin and backup, and stops further work. No speculative
 return follows an uncertain post.
 
 The [runner](../../tools/pro121_single_lease.py) starts each case in a
-fresh process. It checks 44 targeted failures and separately changes
+fresh process. It checks 46 targeted failures and separately changes
 the provider generation at each of the successful run's 400 checkpoints.
 It checks the exact partial image and the number of pages copied and
 posts issued at failure. The existing rotation model separately tests
@@ -4897,3 +4897,14 @@ rights look identical again. Snapshots alone cannot establish this.
 The tests provide no physical ownership, timing, visibility or flip
 qualification. Production scheduling, USB, the SSD, Wi-Fi fencing,
 GPU retirement and VT-d are unchanged.
+
+The [continuous exclusion replay](macbookpro12-1-vtd.md#continuous-exclusion-for-one-display-round-trip)
+adds paired firmware and peer DMA cases. With the spare live, a simulated
+writer changes the last image word and restores it before the reverse
+flip check. An independent simulated reader sees the changed word.
+A provider generation change stops both cases after one post and retains
+the resources. When the provider silently reasserts the same rights and
+generation, both cases pass all 400 checks and final byte comparisons.
+The runner requires these two false negatives to remain distinguishable
+from a qualified run. Revocation can stop further work but cannot undo
+an already visible change.
