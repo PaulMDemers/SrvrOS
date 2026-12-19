@@ -11271,3 +11271,20 @@ vm-pro121-cpu-wake: $(P121_WAKE)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 .PHONY: test-pro121-cpu-wake
 test-pro121-cpu-wake:
 	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_cpu_wake test_pro121_peer test_pro121_cpu test_pro121_efi_report
+
+P121_CYCLES := build/pro121-cpu-cycles
+$(P121_CYCLES)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_CYCLES)/fixture.o $(P121_CYCLES)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_CYCLES)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -Wframe-larger-than=2048 -c $< -o $@
+$(P121_CYCLES)/native.elf: $(P121_WAKE_BASE) $(P121_CYCLES)/native.o $(P121_CYCLES)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_CYCLES)/vm.elf: $(P121_WAKE_BASE) $(P121_CPU)/vm.o $(P121_CYCLES)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_CYCLES)/native.d $(P121_CYCLES)/cpu.d $(P121_CYCLES)/fixture.d
+.PHONY: vm-pro121-cpu-cycles
+vm-pro121-cpu-cycles: $(P121_CYCLES)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-cycles

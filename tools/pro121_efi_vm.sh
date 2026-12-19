@@ -14,8 +14,11 @@ for name in observer vector child launcher default; do
 done
 payload="$out/srvros.elf"
 cpu=()
-unset PRO121_CPU_WAKE_TEST PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
+unset PRO121_CPU_CYCLES_TEST PRO121_CPU_WAKE_TEST PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
 case ${1:-} in
+    --cpu-cycles) kernel=yes; payload=build/pro121-cpu-cycles/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 PRO121_CPU_CYCLES_TEST=1 ;;
     --cpu-wake) kernel=yes; payload=build/pro121-cpu-wake/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 ;;
@@ -91,8 +94,10 @@ CONF
     if [[ ${1:-} == --residency ]]; then
         sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-residency=read-only /' "$tmp/limine.conf"
     fi
-    if [[ ${1:-} == --cpu-wake ]]; then
-        sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-cpu-wake=once /' "$tmp/limine.conf"
+    if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
+        profile=once
+        if [[ $1 == --cpu-cycles ]]; then profile=cycles32; fi
+        sed -i "s/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-cpu-wake=$profile /" "$tmp/limine.conf"
     fi
     if [[ ${1:-} == --peer ]]; then
         sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-peer=c3 /' "$tmp/limine.conf"
@@ -132,8 +137,8 @@ run_guest 33
 } | cmp - "$tmp/result"
 
 if [[ $kernel == yes ]]; then
-    if [[ ${1:-} == --cpu-wake ]]; then
-        cp "$tmp/serial" "build/pro121-cpu-wake/${tmp##*/}.serial"
+    if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
+        cp "$tmp/serial" "build/pro121-${1#--}/${tmp##*/}.serial"
         grep -aE '^pro121-(cpu-wake:|cpu-wake-row:|cpu:|ap:)' "$tmp/serial" || true
     fi
     if [[ ${1:-} == --peer ]]; then
@@ -144,8 +149,8 @@ if [[ $kernel == yes ]]; then
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/
     fi
-    if [[ ${1:-} == --cpu-wake ]]; then
-        cp "$tmp"/{boot,session-a,exit}.log build/pro121-cpu-wake/
+    if [[ ${PRO121_CPU_WAKE_TEST:-} == 1 ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log "build/pro121-${1#--}/"
     fi
     if [[ ${1:-} == --peer ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-peer/

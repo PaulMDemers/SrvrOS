@@ -25,3 +25,29 @@ class Wake(unittest.TestCase):
             bad[i] = bad[i].replace(old, new)
             with self.subTest(i=i, old=old), self.assertRaises(ValueError):
                 check(bad, False)
+
+
+class Cycles(unittest.TestCase):
+    def test_repeated_wakes(self):
+        from pro121_cpu_wake import check_cycles
+        rows = ['pro121-cpu-wake-row: cmd=33 elapsed=0 pending=0 fired=0 finish=16000 irq=1 tsc=0 c3=0']
+        rows.extend(f'pro121-cpu-wake-row: cmd={i} elapsed=10000 pending=1 fired=0 '
+                    f'finish=16000 irq={i-32} tsc=27000000 c3=24300000' for i in range(34, 66))
+        rows.append('pro121-cpu-wake: synthetic=0 period=62500 restored=1 pass=1')
+        result = check_cycles(rows, False)
+        self.assertEqual((result['rounds'], result['c3_percent'], result['c3_nonzero']), (32, 90, 32))
+        zero = [r.replace('24300000', '0') for r in rows]
+        self.assertEqual(check_cycles(zero, False)['c3_percent'], 0)
+        vm = [r.replace('27000000', '0').replace('synthetic=0 period=62500',
+                                                'synthetic=1 period=625000') for r in zero]
+        self.assertIsNone(check_cycles(vm, True)['c3_percent'])
+        with self.assertRaises(ValueError):
+            check_cycles(vm, False)
+        for bad in (rows[:-1], rows[1:], rows + rows[-1:], rows[:31] + rows[30:31] + rows[32:]):
+            with self.assertRaises(ValueError):
+                check_cycles(bad, False)
+        for old, new in [('cmd=65', 'cmd=64'), ('irq=33', 'irq=32'), ('fired=0', 'fired=1'),
+                         ('pending=1', 'pending=0'), ('10000', '11001'), ('16000', '14000'),
+                         ('27000000', '0'), ('24300000', '27000001'), ('restored=1', 'restored=0')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check_cycles([r.replace(old, new) for r in rows], False)

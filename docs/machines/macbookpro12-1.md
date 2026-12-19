@@ -5537,3 +5537,29 @@ parking branch. Use existing APIC 2 commands 33 (dry proof) and 34–65
 (32 timed wakes), with APIC 1 and 3 parked, and sample core 0 C3/TSC.
 Keep the single-wake build and companion pins unchanged. No production
 scheduling, USB, graphics, VT-d, SSD or Wi-Fi changes.
+
+Use `make test-pro121-cpu-wake`, then
+`make build/pro121-cpu-cycles/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-cycles`. Replace the single-wake option with
+`srvros.pro121-cpu-wake=cycles32` in this image only. The dry store
+must complete before the first wait. The earlier single test covered
+the deliberate 3 ms wake. Each of these 32 waits instead requires the
+timer first at 9–11 ms, followed by the independent store completing
+at 14.5–18 ms. Stop on the first failure. Restore the timer before
+printing the buffered rows. Keep the existing terminal AP checks.
+
+Use `pro121_cpu_wake.replay_cycles` on the three snapshots. The ratio
+of summed core 0 C3 deltas to summed TSC deltas covers only the native
+wait intervals, including monitor setup and wake source checks. It
+excludes waiting for the backup after the interrupt. A zero delta
+is valid evidence of no observed C3. The VM polls and supplies no
+residency readings. APIC 2 stays active, preventing an all-core test.
+
+Seven host tests passed. Old native single-wake logs replayed only
+under the single-wake profile. Q35 first refused the 18,909 µs backup
+completion on command 34 and restored the timer. The failed guest was
+stopped during firmware restart after saving the serial evidence.
+With guest CPUs 0–3 pinned to Ubuntu logical CPUs 2,0,3,1 respectively
+for this VM run, the same image passed all 32 waits, restored the timer,
+parked all APs and passed USB replay, default boot, missing EFI record
+and absent USB controls. No timing thresholds changed. Native pending.

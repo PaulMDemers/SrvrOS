@@ -41,6 +41,8 @@ def verify(folder, refusal=False):
     logs = {n: fs.read(f'{root}/{session}/{n}') for n in report.FILES}
     if os.environ.get('PRO121_CPU_WAKE_TEST') == '1':
         from pro121_cpu_wake import replay
+        if os.environ.get('PRO121_CPU_CYCLES_TEST') == '1':
+            from pro121_cpu_wake import replay_cycles as replay
         result = replay(session, logs, '0000000000000001', synthetic=True)['status']
     elif os.environ.get('PRO121_PEER_TEST') == '1':
         from pro121_peer import replay

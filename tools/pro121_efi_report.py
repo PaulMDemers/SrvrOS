@@ -38,7 +38,7 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
     if wake:
         if not park or peer or residency:
             raise ValueError('invalid wake profile')
-        option += 'srvros.pro121-cpu-wake=once '
+        option += 'srvros.pro121-cpu-wake=cycles32 ' if wake == 'cycles32' else 'srvros.pro121-cpu-wake=once '
     if peer:
         if not park or residency:
             raise ValueError('invalid peer profile')

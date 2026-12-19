@@ -28,8 +28,27 @@ static bool guarded_signal(struct slot *s,unsigned cmd,uint64_t start,bool done)
     return false;
 }
 
+#ifdef PRO121_CPU_CYCLES
+/* Commands 34..65 use the existing AP watchdog range. Defer console
+ * traffic until the timer is restored, including on partial failure. */
+struct wake_sample {
+    uint64_t elapsed,pending,fired,finish,irq,tsc,c3;
+};
+static struct wake_sample samples[33];
+static unsigned recorded;
+#define LAST_WAKE 65
+#else
+#define LAST_WAKE 35
+#endif
+
 static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) {
-    bool dry=cmd==33,store=cmd==34;
+    bool dry=cmd==33;
+#ifdef PRO121_CPU_CYCLES
+    bool store=false;
+    struct wake_sample *row=&samples[cmd-33];
+#else
+    bool store=cmd==34;
+#endif
     unsigned prior=dry?0:cmd-1;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory");
@@ -50,6 +69,9 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
             __asm__ volatile("pause");
         }
 #else
+#ifdef PRO121_CPU_CYCLES
+        uint64_t t=air_mwait_tsc(),core=read64(0x3fc);
+#endif
         /* Break on pending interrupts with IF clear. Recheck both sources
          * after MONITOR so the sole backup store cannot be lost. */
         __asm__ volatile("monitor"::"a"(&s->done),"c"(0),"d"(0):"memory");
@@ -58,6 +80,10 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
 #endif
         pending=(JR(0x270)&0xffff0000u)==JT_MASK;
         fired=get(&s->done)==cmd;
+#if defined(PRO121_CPU_CYCLES) && !defined(PRO121_CPU_FIXTURE)
+        row->c3=read64(0x3fc)-core;
+        row->tsc=air_mwait_tsc()-t;
+#endif
         elapsed=timer_monotonic_us()-begin;
         if(store && fired && !pending) {
             /* The independent timer still has to arrive and drain. */
@@ -68,8 +94,19 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
     }
     if(!guarded_signal(s,cmd,start,true))return false;
     uint64_t guard=timer_monotonic_us()-start;
+#ifdef PRO121_CPU_CYCLES
+    row->elapsed=elapsed;
+    row->pending=pending;
+    row->fired=fired;
+    row->finish=guard;
+    row->irq=joint_irqs;
+    recorded++;
+    if(!dry && !admission.vm && (row->tsc<elapsed*2500 || row->tsc>elapsed*2900 ||
+       row->c3>row->tsc))return false;
+#else
     console_printf("pro121-cpu-wake-row: cmd=%u elapsed=%u pending=%u fired=%u finish=%u irq=%u\n",
                    (uint64_t)cmd,elapsed,pending,fired,guard,joint_irqs);
+#endif
     if(!jt_quiet() || joint_irqs!=cmd-32 || !air_mwait_caps())return false;
     if(store)return fired && !pending && elapsed>=2000 && elapsed<=4000 && guard>=9000 && guard<=12000;
     return guard>=14500 && guard<=18000 && (dry || (pending && !fired && elapsed>=9000 && elapsed<=11000));
@@ -101,8 +138,16 @@ static bool wake_run(void) {
     if(us<5000 || us>7000 || cycles<us*100 || cycles>us*5000 ||
        (!admission.vm && (cycles<us*2600 || cycles>us*2800)))return false;
     bool ok=jt_prove() && joint_irqs==1;
-    for(unsigned cmd=33;ok && cmd<=35;cmd++)ok=wake_round(s,cmd,cycles,us);
+    for(unsigned cmd=33;ok && cmd<=LAST_WAKE;cmd++)ok=wake_round(s,cmd,cycles,us);
     timer_clean=jt_restore();
+#ifdef PRO121_CPU_CYCLES
+    for(unsigned i=0;i<recorded;i++) {
+        const struct wake_sample *r=&samples[i];
+        console_printf("pro121-cpu-wake-row: cmd=%u elapsed=%u pending=%u fired=%u finish=%u irq=%u tsc=%u c3=%u\n",
+            (uint64_t)i+33,r->elapsed,r->pending,r->fired,r->finish,r->irq,r->tsc,r->c3);
+    }
+    ok=ok && recorded==33 && joint_irqs==33;
+#endif
     if(!ok)console_printf("pro121-step: failed armed=%u done=%u early=%u delivered=%u pending=%u\n",
         get(&s->armed),get(&s->done),get(&s->early),joint_irqs,(uint64_t)JR(0x270));
     console_printf("pro121-cpu-wake: synthetic=%u period=%u restored=%u pass=%u\n",
