@@ -1835,3 +1835,21 @@ writes, a distinct Ubuntu return boot ID, cleared one-shot and intact
 recovery before counting a pass. Record failures and stop the series on
 any mismatch. A series with zero busy samples leaves the busy retry
 path untested on hardware.
+
+### SSD shutdown reliability, boot 2 of 3 (2026-12-19)
+
+Release `c0266be9d600edd8` from `ab0fe36aa` passed. The kernel,
+initramfs and EFI loader matched boot 1 byte for byte. All eleven
+hashes matched over 13,563,356 bytes. Files saw 1,761 doc entries,
+the console read 410 bytes and Text read 7,652 bytes.
+
+Readiness took 38 microseconds across two polls versus 39 on boot 1.
+PxIS changed from 0x400021 (`read-ready`) to 0x400000 (`ready`).
+Neither boot observed busy. Both engines stopped with CI and SACT
+clear. The internal mount was released with no replay or ATA writes.
+
+The Ubuntu boot ID changed, the one-shot cleared and Ubuntu EFI,
+the installed payload and recovery verified. Only the new report and
+workspace metadata changed on USB. No offline USB check ran on return.
+The release's archived `browse-return/series.json` compares both passes.
+Boot 3 remains pending.
