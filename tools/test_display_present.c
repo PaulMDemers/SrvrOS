@@ -68,7 +68,14 @@ static bool fixed_frame(const void *address, uint64_t pitch) {
     return ok;
 }
 
+static unsigned dim_calls;
+static bool fixed_dim(bool dim) {
+    assert(cr3==11 && !interrupts && active && dim==(dim_calls==0));
+    ++dim_calls;
+    return true;
+}
 static const struct display_present_backend fixed_backend = {
+    .idle_dim = fixed_dim,
     .prepare = virtio_gpu_present_prepare,
     .available = virtio_gpu_present_available,
     .active = virtio_gpu_present_active,
@@ -140,7 +147,11 @@ static void test_pinned_staging(struct limine_framebuffer *fb) {
     assert(display_present_prepare_owned(fb,&fixed_backend,&token));
     assert(display_present_available() && !display_present_handoff_idle());
     assert(!display_present_can_write(7) && display_present_can_mute(7));
+    assert(!display_present_idle_dim(7,true));
     assert(display_present_begin(7) && !graphics && !display_access_allowed());
+    assert(!display_present_idle_dim(8,true) && !dim_calls);
+    assert(display_present_idle_dim(7,true) && cr3==23 && interrupts);
+    assert(display_present_idle_dim(7,false) && dim_calls==2 && cr3==23 && interrupts);
     assert(!display_present_can_mute(8));
     assert(!display_present_owned_staging(0) && !display_present_owned_staging(8));
     struct limine_framebuffer *private = display_present_owned_staging(7);

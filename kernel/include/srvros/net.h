@@ -267,6 +267,11 @@ bool net_bounded_connection_discard_failed(struct net_bounded_probe *probe);
  * hardware/key teardown is exclusively the caller's responsibility afterward.
  * A provider can opt into I/O-gate service with a nonblocking admission check
  * that is also safe to call with interrupts disabled. */
+/* The optional quiet predicate runs after an empty resident poll under
+ * the connection lock. It must only inspect RAM. A provider queuing local
+ * work while parked must also request a poll. */
+void net_request_poll(void);
+bool net_bounded_connection_start_adaptive(struct net_bounded_probe *,bool (*safe)(void),bool (*quiet)(void));
 bool net_bounded_connection_start_worker(struct net_bounded_probe *probe,bool (*io_safe)(void));
 bool net_bounded_connection_stop_worker(struct net_bounded_probe *probe);
 /* Only after the physical owner confirms loss of the pinned device. */

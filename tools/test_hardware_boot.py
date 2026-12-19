@@ -382,7 +382,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "check"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -404,14 +404,15 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "BCM4360"):
             boot.limine_config("a"*16, boot.AIR_BCM4360 + "v55-desktop-37d8c5d0")
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
-                     "air72-bcm4360/srvros.elf", "air72-desktop/srvros.elf"):
+                     "air72-bcm4360/srvros.elf", "air72-park/srvros.elf", "air72-idle/srvros.elf",
+                     "air72-rc6/srvros.elf", "air72-desktop/srvros.elf"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*13):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*16):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -430,6 +431,36 @@ class InstallTests(unittest.TestCase):
             (self.root / "build/air72-bcm4360/home.enabled").touch()
             ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
             auto = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
+            discharge = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="discharge")
+            power = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="power")
+            park = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="park")
+            idle = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="idle")
+            rc6 = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="rc6")
+        self.assertEqual(boot.verify(rc6)["config_version"], boot.AIR_BCM4360_RC6+"v22-desktop-0ef50236")
+        self.assertEqual((rc6 / "srvros.elf").read_text(), "air72-rc6/srvros.elf")
+        self.assertIn("srvros.bcm4360=rc6", (rc6 / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_RC6+"v22-desktop-37d8c5d0")
+        self.assertEqual(boot.verify(idle)["config_version"], boot.AIR_BCM4360_IDLE+"v22-desktop-0ef50236")
+        self.assertEqual((idle / "srvros.elf").read_text(), "air72-idle/srvros.elf")
+        self.assertIn("srvros.bcm4360=idle", (idle / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_IDLE+"v22-desktop-37d8c5d0")
+        self.assertEqual(boot.verify(park)["config_version"], boot.AIR_BCM4360_PARK+"v22-desktop-0ef50236")
+        self.assertEqual((park / "srvros.elf").read_text(), "air72-park/srvros.elf")
+        self.assertIn("srvros.bcm4360=park", (park / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_PARK+"v22-desktop-37d8c5d0")
+        self.assertNotEqual(power, ordinary)
+        self.assertEqual(boot.verify(power)["config_version"], boot.AIR_BCM4360_POWER+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=power", (power / "limine.conf").read_text())
+        self.assertEqual(boot.verify(discharge)["config_version"], boot.AIR_BCM4360_DISCHARGE+"v22-desktop-0ef50236")
+        self.assertEqual((discharge / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
+        self.assertIn("srvros.bcm4360=discharge", (discharge / "limine.conf").read_text())
+        self.assertNotIn("srvros.bcm4360=discharge", (ordinary / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_DISCHARGE+"v22-desktop-37d8c5d0")
+        self.assertNotIn("srvros.bcm4360=power", (ordinary / "limine.conf").read_text())
         self.assertIn("srvros.bcm4360=desktop", (ordinary / "limine.conf").read_text())
         self.assertIn("srvros.bcm4360=check", (auto / "limine.conf").read_text())
         self.assertEqual((ordinary / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")

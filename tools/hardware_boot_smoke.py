@@ -498,13 +498,14 @@ def main():
     ap_cycles=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-cycles-"))
     ap_allidle=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-allidle-"))
     ap_timer=ap_allidle or ap_cycles or ap_single or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
+    air72_peer=manifest.get("config_version")==boot.AIR72_PEER
     ap_capture=ap_timer or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
     if args.ap_inject=="rtc-missing" and not (ap_allidle and args.ap_cpus==4):
         parser.error("RTC injection requires the four-processor RTC diagnostic")
     if args.ap_inject and not (ap_capture or (coord_capture and args.ap_c3_sim)): parser.error("AP injection requires AP diagnostic/simulation")
-    if args.ap_inject and args.ap_inject.startswith("c3-") and not args.ap_c3_sim: parser.error("C3 injections require simulation")
+    if args.ap_inject and args.ap_inject.startswith("c3-") and not (args.ap_c3_sim or air72_peer): parser.error("C3 injections require simulation")
     cpu_load_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v35-","ram-usb-v1-mwait-","ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     audio_listen=bool(probe and manifest["config_version"].startswith("ram-usb-v1-audio-listen-"))
     idle_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v23-"))
@@ -1282,8 +1283,22 @@ def main():
                             else:
                                 assert air71_timer_result(exit_log,vm=True,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) and "laptop-capture: completed=yes" in exit_log
                                 assert air71_timer_result(exit_log,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) is None
-                        if args.ap_cpus in (1,6):
+                        if air72_peer:
+                            from hardware_ap_c3 import air72_peer_result
+                            peer_result=air72_peer_result(exit_log, vm=True)
+                            assert air72_peer_result(exit_log) is None
+                            if args.ap_cpus!=4 or args.ap_inject:
+                                assert peer_result is None and "laptop-capture: completed=NO" in exit_log
+                            else:
+                                assert peer_result and peer_result["secondary_core_c3_bp"] is None
+                        if args.ap_cpus in (1,6) or (air72_peer and args.ap_cpus!=4):
                             assert result is None and "ap-owner: v=1 admitted=0 reason=identity-topology" in exit_log
+                        elif air72_peer and args.ap_inject and args.ap_inject.startswith("c3-"):
+                            assert "ap-c3: v=1 mode=vm-simulation" in exit_log
+                            assert "completed=NO retained=yes" in exit_log
+                            retired=re.findall(r"^ap-owner-cpu: .* rounds=32 .* state=(\d+) fault=(\d+) waits=",exit_log,re.M)
+                            expected=[("2","0")]*2+[("3","1") if args.ap_inject=="c3-fault" else ("2","0")]
+                            assert sorted(retired)==expected
                         elif args.ap_inject and args.ap_inject!="rtc-missing":
                             assert result is None and "ap-owner: completed=NO" in exit_log
                             assert ("state=3 fault=1" if args.ap_inject=="fault" else "rounds=0") in exit_log

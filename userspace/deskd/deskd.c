@@ -2,6 +2,7 @@
 #include "trial_wait.h"
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
+#include "battery_dim.h"
 #include <srvros/desk_log.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_image_job.h>
@@ -279,6 +280,7 @@ struct session {
     int parked,park_requested;
     unsigned idle_lock_minutes;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
+    unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     struct srv_battery_status battery_status;
     int battery_result;
     struct desk_battery_alert battery_alert;
@@ -1122,6 +1124,12 @@ static void wifi_update(struct session *s) {
     if(layout && s->scene.menu.font)global_menu_rebuild(s);
     desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,44});
 }
+static uint64_t home_panel_clock(void) { return (uint64_t)srv_monotonic_us(); }
+
+static bool home_idle_dim(bool dim) {
+    return gui_brightness(dim?SRV_LIGHT_IDLE_DIM:SRV_LIGHT_RESTORE)==0;
+}
+
 static void battery_update(struct session *s,int force) {
     uint64_t now=srv_ticks();
     if(!force && now-s->battery_tick<100)return;
@@ -1133,7 +1141,14 @@ static void battery_update(struct session *s,int force) {
     struct desk_battery_view view=desk_battery_view(result?NULL:&value);
     if(view.fresh) {
         s->battery_reads++;
-        if(!s->battery_first)s->battery_first=value.generation;
+        unsigned ac=!!(value.flags&SRV_BATTERY_AC_PRESENT);
+        if(!s->battery_first) {
+            s->battery_first=value.generation;
+            s->battery_initial_ac=ac;
+        } else if(value.generation>s->battery_last && ac!=s->battery_latest_ac) {
+            s->battery_changes++;
+        }
+        s->battery_latest_ac=ac;
         s->battery_last=value.generation;
     }
     unsigned warning=desk_battery_alert_update(&s->battery_alert,result?NULL:&value);
@@ -3153,7 +3168,13 @@ int main(int argc,char **argv) {
     int home_wifi=internal_home || home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
-    bool home_notify=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool discharge=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-discharge");
+    bool connected_power=discharge || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power"));
+    unsigned power_countdown=0;
+    uint64_t power_start=connected_power?(uint64_t)srv_monotonic_us():0;
+    uint64_t power_exit=power_start+180000000;
+    bool wifi_ready=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
     int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
@@ -3338,7 +3359,8 @@ int main(int argc,char **argv) {
         "Waiting for Demers2.4 before the first lid close.");
     else if(regular_lid_trial)strcpy(s.scene.notice,"Sleep 1 of 2. Close the lid for 25 seconds, then reopen it.");
     else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
-    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)s.scene.automatic_test=1;
+    if(connected_power || ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)
+        s.scene.automatic_test=1;
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
@@ -3465,6 +3487,8 @@ int main(int argc,char **argv) {
     unsigned stall_limit=drags.extended?AIR61_STALLS:DRAG_STALLS;
     uint64_t key_pid=0,key_since=0,key_serial=0;
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
+    struct desk_dim_timer dim_timer={0};
+    struct desk_panel_trial panel_trial={0};
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
     uint8_t buttons=0;
     bool resume_frame=false;
@@ -3515,6 +3539,23 @@ int main(int argc,char **argv) {
         }
         /* Ordinary Home can start discovery after its first completed
          * presentation. Settings may open or close independently. */
+        if(connected_power && loop_now<power_exit && !s.exiting) {
+            unsigned remaining=(unsigned)((power_exit-loop_now+4999999)/5000000)*5;
+            if(remaining!=power_countdown) {
+                power_countdown=remaining;
+                snprintf(s.scene.notice,sizeof s.scene.notice,
+                    discharge ? (remaining>160 ?
+                        "Unplug the charger now. Keep USB connected. Ubuntu in %u seconds" :
+                        "Stay on battery. Screen dims then restores. Keep USB attached. Ubuntu in %u seconds") :
+                    "Power test    Leave Home idle    Returning to Ubuntu in about %u seconds",remaining);
+                desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-112,canvas.width,36});
+            }
+        }
+        if(connected_power && loop_now>=power_exit && !s.exiting) {
+            connected_power=false;
+            desk_log("air72-power-ui: timed_exit=1\n");
+            global_menu_action(&s,GLOBAL_EXIT);
+        }
         if(home_notify && frames && !s.exiting && srv_syscall0(SYS_PROC_READY)==0)home_notify=false;
         bool wifi_due=(home_check || (internal_home && !settings_ready)) && !s.exiting && loop_now>=home_next;
         bool visible=false;
@@ -4478,6 +4519,17 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
+        if(wifi_ready || (discharge && connected_power)) {
+            /* An SMC refresh can finish between loop entry and battery_update. */
+            uint64_t now=loop_now;
+            if(s.battery_status.sampled_us>now) now=(uint64_t)srv_monotonic_us();
+            bool stop=s.exiting || buttons || s.parked || s.park_requested;
+            const struct srv_battery_status *battery=s.battery_result?NULL:&s.battery_status;
+            if(discharge)
+                desk_panel_tick(&panel_trial,battery,power_start,now,last_activity,
+                                stop,home_idle_dim,home_panel_clock);
+            else desk_dim_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim);
+        }
         if(s.account_session && !s.exiting && !s.parked && !s.park_requested &&
            loop_now>=last_activity && loop_now-last_activity>=(uint64_t)s.idle_lock_minutes*60000000) {
             desk_log("desktop-lock: idle timeout\n");
@@ -5282,6 +5334,17 @@ int main(int argc,char **argv) {
     }
     if(control_capture)desk_log("desktop-controls: completed=%s reaped=%u errors=%u cached_reads=%llu\n",!failed && s.child_reaped==1 && !s.child_errors?"yes":"NO",s.child_reaped,s.child_errors,(unsigned long long)s.battery_reads);
     if(coexist && (s.child_reaped!=1 || s.child_errors)) failed=1;
+    if(discharge)
+        desk_log("desktop-panel-trial: start=%llu dim_begin=%llu dim_end=%llu restore_begin=%llu restore_end=%llu invalid=%u\n",
+            (unsigned long long)power_start,(unsigned long long)panel_trial.before[0],
+            (unsigned long long)panel_trial.after[0],(unsigned long long)panel_trial.before[1],
+            (unsigned long long)panel_trial.after[1],(unsigned)(panel_trial.invalid || panel_trial.lowered));
+    if(wifi_ready && dim_timer.dims)
+        desk_log("desktop-battery-dim: dims=%u shortest_us=%llu input_restores=%u\n",
+            dim_timer.dims,(unsigned long long)dim_timer.shortest_us,dim_timer.input_restores);
+    if(wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
+        (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
+        s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);
     if(coexist)desk_log("desktop-battery: reads=%llu first_gen=%llu last_gen=%llu cached=yes\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last);
     if(coexist_text) desk_log("desktop-text: generated=%llu presented=%llu keyboard_sent=%llu keyboard_presented=%llu storage=%s\n",

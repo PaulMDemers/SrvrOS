@@ -97,7 +97,24 @@ def verify_saved(root, expected, desktop, battery=False):
             assert b"Opening one receive window" not in final
             assert b"Listening for beacons and servicing" not in final
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
-            if b"srvros.bcm4360=desktop" in start or b"srvros.bcm4360=check" in start:
+            rc6 = b"srvros.bcm4360=rc6" in start
+            idle = rc6 or b"srvros.bcm4360=idle" in start
+            assert b"air72-pack" not in final and b"smc-battery:" not in final
+            assert b"air72-battery:" not in final and b"desktop-battery-source:" not in final
+            assert b"air72-backlight:" not in final and b"desktop-panel-trial:" not in final
+            if rc6:
+                assert b"intel-idle-engine:" not in final and b"air72-rc6:" not in final
+            if idle:
+                assert final.count(b"air72-guard: mode=vm ") == 1
+                assert b" rounds=64 " in final and b"early=0 fired=0 passed=1" in final
+                assert b"air72-idle: phase=" not in final
+            if idle or b"srvros.bcm4360=park" in start:
+                from hardware_ap_owner import ap_owner_result
+                owner = ap_owner_result(final.decode(errors="replace"))
+                assert owner and owner["mode"] == "vm" and owner["cpus"] == 4
+                assert final.count(b"air72-park: mode=vm edges=8 config=0 complete=1") == 1
+                assert b"air72-park: phase=" not in final
+            if idle or b"srvros.bcm4360=park" in start or b"srvros.bcm4360=discharge" in start or b"srvros.bcm4360=power" in start or b"srvros.bcm4360=desktop" in start or b"srvros.bcm4360=check" in start:
                 assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
                 assert b"proof_step=" not in final
             if b"srvros.bcm4360=home" in start:
@@ -248,7 +265,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
@@ -259,7 +276,13 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     if observe:
         symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
         if home:
-            assert " T battery_home_desktop_session_run" in symbols
+            mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
+            if bcm and not mp and b"air72-battery: started=" in ((stage or BUILD / KERNEL) / "srvros.elf").read_bytes():
+                assert " T smc_air72_battery_init" in symbols
+                assert " W battery_service_status" in symbols and " T smc_battery_status" in symbols
+                assert " W battery_control_request" in symbols and " T battery_home_desktop_session_run" not in symbols
+            else:
+                assert " T battery_home_desktop_session_run" in symbols
             assert " T desktop_home_session_run" in symbols
         else:
             assert "intel_observation_report" in symbols
@@ -280,6 +303,16 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                      f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
                      "-device", "usb-storage,drive=stick,bus=xhci.0"]
     if home:
+        rc6 = "srvros.bcm4360=rc6" in recipe.split()
+        if "srvros.bcm4360=discharge" in recipe.split():
+            assert " T smc_air72_battery_init" in symbols and " t air72_idle_install" in symbols
+        assert ("intel_air72_rc6_edge" in symbols) == rc6
+        idle = rc6 or "srvros.bcm4360=idle" in recipe.split()
+        park = idle or "srvros.bcm4360=park" in recipe.split()
+        assert ("air72_idle_edge" in symbols) == idle
+        assert ("ap_probe_request" in symbols) == park
+        if park:
+            extra.extend(["-smp", "4"])
         extra.extend(["-qmp", f"unix:{root / 'qmp'},server=on,wait=off"])
     if stage is None:
         (root / "loader").mkdir()

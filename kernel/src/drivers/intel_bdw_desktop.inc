@@ -438,6 +438,9 @@ static bool desk_frame(const void *src,uint64_t pitch)
 
 static bool desk_end(void)
 {
+#ifdef SRVROS_AIR72_DIM
+    if (!desk_dim_end()) return desk_fail();
+#endif
     if (!desk_active() || !desk.bound || !desk_live(desk.front) ||
         (desk.front!=DESK_ORIGINAL && !desk_switch(DESK_ORIGINAL)) ||
         !desk_live(DESK_ORIGINAL) || !desk_event_stop() || !desk_bind(false)) return desk_fail();
@@ -446,6 +449,9 @@ static bool desk_end(void)
 }
 
 static const struct display_present_backend desk_backend={
+#ifdef SRVROS_AIR72_DIM
+    .idle_dim=desk_idle_dim,
+#endif
     .prepare=desk_prepare,.available=desk_available,.active=desk_active,
     .begin=desk_begin,.frame=desk_frame,.end=desk_end,.damage=desk_damage,.set_checkpoint=desk_checkpoint
 };
