@@ -268,7 +268,8 @@ All 2,655 latches were on time, all 2,112 mappings were restored and
 the radio retired cleanly. The input driver reported zero errors and
 overflows. The full collector flagged two stationary contacts over
 the 200 ms tap threshold (maximum 201.946 ms) and one suppression
-during a physical click. Whether any intended tap was missed is unknown.
+during a physical click. The operator reported smooth motion throughout
+and did not notice any missed taps.
 
 ## Automated drag regression
 
