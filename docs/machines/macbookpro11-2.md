@@ -2416,6 +2416,17 @@ The desktop session uses a RAM system image and no internal-disk writes.
 This run did not test an extended Home workload, reopening the note from
 a second SrvrOS boot, or visual quality by operator confirmation.
 
+### Pro11,2 Unified Home scope
+
+On PR #616 integrate main 2b3ce19ba and its Apps and Ports pins with
+the accepted persistent pre-init broker. Add a distinct offline Home
+profile with the Pro's supported hardware controls. Inspect display
+ownership and PWM restoration, audio DMA lifetime, CPU and SMC fan
+readout in the kernel, deskd, staging and verification tools. Preserve
+old trial commands, USB Home, accelerated input and rollback. Keep the
+unmerged Wi-Fi work separate. Verify host and exact-image VM cases
+before attempting this hardware combination.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
