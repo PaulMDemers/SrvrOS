@@ -123,6 +123,24 @@ boot recipe, staging, receipt checks, display adapter and both Q35
 paths. PR #627 concerns shared surface work. Leave its APIs and
 ordinary Home unchanged. Require native evidence before adoption.
 
+Release `cb0e7d7c0eef6050` from `a8c694d9d`, session
+`session-000662f35eafba90-00`, verified all five limits. Package power
+averaged 3,747 mW with HLT and 3,647 mW with C3. Compared with the prior
+boot that is 39% and 40% lower respectively. Packet counts differed.
+These AC runs measure the CPU package only. The nominal GPU counter
+ratio reached 100.39% in the outer windows, so withhold that residency
+percentage. In the middle pair it was 99.20%, with package C2 at
+94.67% and C3 at zero. All 5,002 measured waits returned with the
+timer pending. No loss, drops or display faults. Clean retirement and
+verified return to Ubuntu.
+
+Continue #667 on the same pins. Enable the five checked limits only
+in ordinary Air7,2 Home with built-in Wi-Fi or offline services. Keep
+the processor comparison, diagnostic profiles and peer startup separate.
+Cover recipe isolation, rollback, telemetry and both staged Q35 paths.
+Check saved Wi-Fi and interactive display under the ordinary scheduler
+on the Air before declaring this integration verified.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
