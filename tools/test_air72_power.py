@@ -32,6 +32,32 @@ class ConnectedPower(unittest.TestCase):
                          ("restored=1", "restored=0"), ("pass=1", "pass=0"), ("sleep=0", "sleep=1")):
             with self.assertRaises(ValueError):
                 verify_s3_inventory(base + report.replace(old, new, 1), event_check=True)
+        # The Air must have paired wake delivery with EC policy twice in the
+        # same unmounted interval. Every field is independently required.
+        cycles = "".join(
+            f"air72-arm: cycle={n} ready=1 wrote=1 checked=1 paired=1 cleared=1 retry=0 "
+            "restored=1 poisoned=0 pass=1\n" for n in (1, 2))
+        awake = report.replace("gpe0=0x40 gpe1=0x0", "gpe0=0x0 gpe1=0x4004000000000")
+        awake = awake.replace("air72-events-active:", cycles + "air72-events-active:")
+        mount = "workspace: ready at /work/srvros-work\n"
+        armed = (mount + "workspace-log: durable snapshot=boot.log monotonic_us=3\n"
+                 "workspace: unmounted; USB writes disabled\n"
+                 "air72-s3-usb: revoked=1 generation=1\n" + base + awake + mount +
+                 "air72-s3-usb: held=1 reopened=1 generation=1\n"
+                 "workspace-log: snapshot=exit.log monotonic_us=4\n")
+        self.assertEqual(verify_s3_inventory(armed, arm=True)["arm_cycles"], 2)
+        for old, new in (("revoked=1", "revoked=0"), ("generation=1", "generation=2"),
+                         ("held=1", "held=0"), ("reopened=1", "reopened=0"), (mount, ""),
+                         ("durable snapshot", "snapshot"), ("cycle=1", "cycle=2"),
+                         ("wrote=1", "wrote=0"), ("paired=1", "paired=0"), ("retry=0", "retry=1"),
+                         ("poisoned=0", "poisoned=1"), ("ewlo=0", "ewlo=1"),
+                         ("cleared=1", "cleared=0"), (cycles, cycles*2), (cycles, "")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(armed.replace(old, new, 1), arm=True)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(armed, event_check=True)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(base + report, arm=True)
         recorded = verify_s3_inventory(log + row, rehearsal=True)
         self.assertTrue(recorded["retired"])
         self.assertEqual(recorded["private_root"], 0x2100000)

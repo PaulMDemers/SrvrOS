@@ -136,24 +136,91 @@ static bool read_field(struct ec_transport *ec, uint8_t address, uint8_t *byte) 
     }
 }
 
-/* Do not change EC wake policy. Exercise only the GPE enable bit, and
- * preserve unrelated bits even if another agent changed them during readback. */
-static bool lid_roundtrip(const struct snapshot *active) {
+/* The EC transport has separate command, address and value phases. A
+ * scoped write binding admits only the EWLO byte. All other transactions
+ * retain the read-only callbacks, including the inventory and event trial. */
+static void wake_command(void *ctx, uint8_t value) {
+    struct ec_transport *ec = ctx;
+    if (ec->phase == EC_COMMAND && ec->write && ec->address == EC_WAKE && value == 0x81)
+        outb(EC_COMMAND_PORT, value);
+}
+
+static void wake_data(void *ctx, uint8_t value) {
+    struct ec_transport *ec = ctx;
+    if (ec->write && ec->address == EC_WAKE &&
+        ((ec->phase == EC_ADDRESS && value == EC_WAKE) || (ec->phase == EC_VALUE && value == ec->value)))
+        outb(EC_DATA, value);
+}
+
+static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
+    if ((live & 1) == (unsigned)enable || inw(PM_CONTROL) != 1 ||
+        (inb(EC_COMMAND_PORT) & EC_BUSY) || !masked()) return false;
+    if (!ec_transport_begin(ec, true, EC_WAKE, live ^ 1, timer_monotonic_us(), 20000)) return false;
+    struct ec_io saved = ec->io;
+    ec->io = (struct ec_io){ec, ec_status, ec_data, wake_command, wake_data};
+    int rc;
+    while (!(rc = ec_transport_poll(ec, timer_monotonic_us()))) {
+        if (!timer_delay_us(10)) {
+            ec_transport_cancel(ec);
+            break;
+        }
+    }
+    ec->io = saved;
+    return rc > 0 && !(inb(EC_COMMAND_PORT) & EC_BUSY);
+}
+
+static bool active_unchanged(const struct snapshot *active) {
     struct snapshot now = {0};
-    if (!snapshot(&now) || now.control != 1 || now.fixed != active->fixed ||
-        !same_routes(active, &now) || !same_enables(active, &now) ||
-        (inb(GPE_STATUS+LID_BYTE) & 1)) return false;
+    return snapshot(&now) && now.control == 1 && now.fixed == active->fixed &&
+        same_routes(active, &now) && same_enables(active, &now) && !(inb(GPE_STATUS+LID_BYTE) & 1);
+}
+
+/* Preserve unrelated bits even on a failed readback. When arming, also
+ * require a matching EC read while both halves of the wake path are set. */
+static bool lid_roundtrip(const struct snapshot *active, struct ec_transport *ec, uint8_t expected) {
+    if (!active_unchanged(active)) return false;
     uint8_t saved = active->gpe[LID_BYTE];
     if ((saved & 1) || inb(GPE_ENABLE+LID_BYTE) != saved) return false;
     outb(GPE_ENABLE+LID_BYTE, saved | 1);
-    uint8_t observed = inb(GPE_ENABLE+LID_BYTE);
+    uint8_t observed = inb(GPE_ENABLE+LID_BYTE), armed = 0;
+    bool confirmed = !ec || (observed == (saved | 1) &&
+        read_field(ec, EC_WAKE, &armed) && armed == expected);
     uint8_t live = inb(GPE_ENABLE+LID_BYTE);
     if (live & 1) outb(GPE_ENABLE+LID_BYTE, live & ~1u);
     uint8_t restored = inb(GPE_ENABLE+LID_BYTE);
-    return observed == (saved | 1) && live == observed && restored == saved && !(inb(GPE_STATUS+LID_BYTE) & 1);
+    return confirmed && observed == (saved | 1) && live == observed && restored == saved && !(inb(GPE_STATUS+LID_BYTE) & 1);
 }
 
-static bool roundtrip(const volatile uint8_t *facs) {
+/* LID0._PSW uses ByteAcc, Preserve on EWLO. Never clear an inherited
+ * enable, roll back using a fresh byte, and never reset a poisoned EC. */
+static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, uint8_t original, unsigned cycle) {
+    uint8_t lid = 0, before = 0, armed = 0, live = 0, final = 0;
+    bool ready = !(original & 1) && original != 0xfe &&
+        read_field(ec, EC_LID, &lid) && (lid & 3) == 3 && active_unchanged(active) &&
+        read_field(ec, EC_WAKE, &before) && before == original;
+    bool wrote = ready && set_ewlo(ec, before, true);
+    bool submitted = ready && ec->write && ec->phase == EC_DONE;
+    bool checked = wrote && read_field(ec, EC_WAKE, &armed) && armed == (original | 1);
+    bool paired = checked && lid_roundtrip(active, ec, armed);
+    /* Cleanup is independent of the GPE and readback verdicts. If the
+     * transport desynchronized, no further command can safely be issued. */
+    bool sampled = submitted && !ec->poisoned && read_field(ec, EC_WAKE, &live);
+    bool cleared = sampled && (live & 1) && set_ewlo(ec, live, false);
+    bool verified = sampled && read_field(ec, EC_WAKE, &final);
+    /* A clean read showing our unchanged armed value permits one more
+     * disarm attempt. Even recovered write loss fails this cycle. */
+    bool retry = cleared && verified && final == (original | 1);
+    if (retry) verified = set_ewlo(ec, final, false) && read_field(ec, EC_WAKE, &final);
+    bool restored = verified && final == original && active_unchanged(active) &&
+        read_field(ec, EC_LID, &lid) && (lid & 3) == 3;
+    bool ok = paired && live == armed && cleared && !retry && restored;
+    console_printf("air72-arm: cycle=%u ready=%u wrote=%u checked=%u paired=%u cleared=%u retry=%u restored=%u poisoned=%u pass=%u\n",
+        (uint64_t)cycle, (uint64_t)ready, (uint64_t)wrote, (uint64_t)checked, (uint64_t)paired,
+        (uint64_t)cleared, (uint64_t)retry, (uint64_t)restored, (uint64_t)ec->poisoned, (uint64_t)ok);
+    return ok;
+}
+
+static bool roundtrip(const volatile uint8_t *facs, bool arm) {
     struct snapshot before = {0}, active = {0}, final = {0};
     uint8_t original[64];
     for (unsigned i = 0; i < sizeof original; ++i) original[i] = facs[i];
@@ -189,7 +256,14 @@ static bool roundtrip(const volatile uint8_t *facs) {
     ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
     uint8_t lid = 0, wake = 0, lid2 = 0, wake2 = 0;
     bool read = admitted && read_field(&ec, EC_LID, &lid) && read_field(&ec, EC_WAKE, &wake);
-    bool toggled = read && (lid & 3) == 3 && lid_roundtrip(&active);
+    bool toggled = read && (lid & 3) == 3 && lid_roundtrip(&active, NULL, 0);
+    /* Admit writes only under the exact rollback profile from this Air. */
+    if (arm && toggled) {
+        toggled = !before.fixed && active.fixed == POWER_BUTTON && before.pic == 0xffff &&
+            before.low == 0x10000 && !before.high && !pack(before.gpe) &&
+            pack(before.gpe+8) == 0x0004004000000000ull &&
+            arm_cycle(&active, &ec, wake, 1) && arm_cycle(&active, &ec, wake, 2);
+    }
     bool stable = toggled && read_field(&ec, EC_WAKE, &wake2) && read_field(&ec, EC_LID, &lid2) &&
         wake == wake2 && (lid2 & 3) == 3;
     bool exited = mode(false);
@@ -216,8 +290,8 @@ static bool roundtrip(const volatile uint8_t *facs) {
     return stable && restored;
 }
 
-void air72_event_check(const volatile uint8_t *facs) {
+void air72_event_check(const volatile uint8_t *facs, bool arm) {
     bool tables = air_tables();
-    bool pass = tables && roundtrip(facs);
+    bool pass = tables && roundtrip(facs, arm);
     console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
 }

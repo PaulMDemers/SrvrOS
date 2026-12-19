@@ -3253,7 +3253,11 @@ void kmain(void) {
             bool rejected = checkpoint && !ehci_lid_desktop_report(release, &unowned) && !unowned;
             console_printf("q35-s3-usb: checkpoint=%u unowned_replace_refused=%u\n",
                 (uint64_t)checkpoint, (uint64_t)rejected);
-            bool saved = rejected && ehci_lid_desktop_report(release, &owned);
+            uint64_t ticket = rejected ? workspace_sleep_park() : 0;
+            bool revoked = workspace_sleep_parked(ticket);
+            bool reopened = revoked && workspace_sleep_reopen(ticket);
+            console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
+            bool saved = reopened && ehci_lid_desktop_report(release, &owned);
             bool retired = ehci_desktop_workspace_stop() && xhci_stop();
             console_printf("q35-s3-usb: saved=%u retired=%u\n", (uint64_t)saved, (uint64_t)retired);
             if (saved && retired) arch_reboot_unattended();
@@ -3878,23 +3882,40 @@ void kmain(void) {
         const struct initramfs_file *survey=initramfs_find("/Air72-S3.readonly");
         const struct initramfs_file *trial=initramfs_find("/Air72-S3.rehearse");
         const struct initramfs_file *events=initramfs_find("/Air72-S3.events");
-        if((survey || trial || events) && bcm_ordinary && !bcm_power) {
+        const struct initramfs_file *arm=initramfs_find("/Air72-S3.arm");
+        if((survey || trial || events || arm) && bcm_ordinary && !bcm_power) {
             console_set_framebuffer_muted(false);
             console_clear();
             console_write("SrvrOS   |   Checking sleep resources. Keep AC and USB attached.\n");
             console_sync();
             bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
                 workspace_log_quiesce(5000);
-            const struct initramfs_file *marker=survey ? survey : trial ? trial : events;
-            if(logging && (!!survey + !!trial + !!events)==1 && marker->size==1 && marker->data[0]=='1') {
-                console_write(events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :
+            const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm;
+            if(logging && (!!survey + !!trial + !!events + !!arm)==1 && marker->size==1 && marker->data[0]=='1') {
+                console_write(arm ? "Testing lid wake settings twice. Keep the lid open. No sleep request.\n" :
+                    events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :
                     trial ? "Testing a temporary wake page. No sleep request.\n" :
                     "Reading firmware tables and wake resources. No sleep request.\n");
                 console_sync();
+                uint64_t ticket=arm ? workspace_sleep_park() : 0;
                 __asm__ volatile("cli" ::: "memory");
-                s3_air72_preflight(memmap_request.response,
-                    events ? AIR72_EVENTS : trial ? AIR72_REHEARSE : AIR72_INVENTORY);
+                bool revoked=arm && workspace_sleep_parked(ticket);
+                if(arm)console_printf("air72-s3-usb: revoked=%u generation=%u\n",(uint64_t)revoked,ticket);
+                if(!arm || revoked)
+                    s3_air72_preflight(memmap_request.response,
+                        arm ? AIR72_ARM : events ? AIR72_EVENTS : trial ? AIR72_REHEARSE : AIR72_INVENTORY);
+                bool held=revoked && workspace_sleep_parked(ticket);
                 __asm__ volatile("sti" ::: "memory");
+                if(arm) {
+                    bool reopened=held && workspace_sleep_reopen(ticket);
+                    console_printf("air72-s3-usb: held=%u reopened=%u generation=%u\n",
+                        (uint64_t)held,(uint64_t)reopened,ticket);
+                    if(!reopened && !workspace_active()) {
+                        console_write("Workspace unavailable. Photograph the screen and restart manually.\n");
+                        console_sync();
+                        halt_forever();
+                    }
+                }
                 console_write("Saving the report.\n");
                 console_sync();
                 if(workspace_log_stop() && workspace_unmount()) {

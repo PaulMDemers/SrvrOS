@@ -91,7 +91,7 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
-def verify_s3_events(rows, inventory):
+def verify_s3_events(rows, inventory, arm):
     """Check the raw mode/enable snapshots independently of the kernel verdict."""
     start = re.fullmatch(
         r"air72-events-start: route=1 pic=(0x[0-9a-f]+) low=(0x[0-9a-f]+) high=(0x[0-9a-f]+) "
@@ -116,16 +116,46 @@ def verify_s3_events(rows, inventory):
             max(gpe0, gpe1) >= 1 << 64 or gpe1 & ((1 << 48) | (1 << 14)) or
             (gpe0, gpe1) != (active0, active1) or (gpe0, gpe1) != (final0, final1)):
         raise ValueError("Inconsistent Air ACPI event snapshots")
+    if arm and (pic, low, high, fixed, enabled, gpe0, gpe1, ewlo) != (
+            0xffff, 0x10000, 0, 0, 0x100, 0, 0x0004004000000000, 0):
+        raise ValueError("Lid arming requires the measured Air rollback profile")
     return dict(acpi_restored=True, fixed_repaired=bool(repair), lid_open=True, ac=True,
                 ewlo=ewlo, lid_gpe_restored=True, gpe0=gpe0, gpe1=gpe1)
 
 
-def verify_s3_inventory(log, *, rehearsal=False, event_check=False):
+def verify_s3_arm(log, rows):
+    if len(rows) != 12:
+        raise ValueError("Missing or duplicate wake arming records")
+    start = re.fullmatch(r"air72-s3-usb: revoked=1 generation=([1-9][0-9]*)", rows[0])
+    if not start or int(start[1]) >= (1 << 64) - 1 or rows[-1] != (
+            f"air72-s3-usb: held=1 reopened=1 generation={start[1]}"):
+        raise ValueError("Workspace was not held through the arming window")
+    for cycle in (1, 2):
+        if rows[5+cycle] != (f"air72-arm: cycle={cycle} ready=1 wrote=1 checked=1 paired=1 "
+                             "cleared=1 retry=0 restored=1 poisoned=0 pass=1"):
+            raise ValueError("Failed or out-of-order lid arming cycle")
+    boundaries = [line for line in log.splitlines() if line.startswith((
+        "workspace: ready at ", "workspace: unmounted", "workspace-log: durable snapshot=boot.log",
+        "workspace-log: snapshot=exit.log", "air72-s3-usb:", "air72-arm:"))]
+    if len(boundaries) != 9 or boundaries[0] != "workspace: ready at /work/srvros-work" or not (
+            boundaries[1].startswith("workspace-log: durable snapshot=boot.log ") and
+            boundaries[2:8] == ["workspace: unmounted; USB writes disabled", rows[0], rows[6],
+                                rows[7], boundaries[0], rows[-1]] and
+            boundaries[8].startswith("workspace-log: snapshot=exit.log ")):
+        raise ValueError("Missing durable checkpoint or workspace reopening")
+    return dict(arm_cycles=2, workspace_generation=int(start[1]), reopened=True)
+
+
+def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
-    rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events"))]
+    rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
+    if arm:
+        arming = verify_s3_arm(log, rows)
+        rows = rows[1:6] + rows[8:-1]
+        event_check = True
     if len(rows) != (8 if event_check else 4 if rehearsal else 3):
         raise ValueError("Missing, refused or repeated Air sleep inventory")
     memory = re.fullmatch(
@@ -158,7 +188,9 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False):
             raise ValueError("Inconsistent wake page rehearsal")
         result.update(private_root=temporary, image_bytes=size, readback=True, retired=True, facs_same=True)
     if event_check:
-        result["events"] = verify_s3_events(rows[4:], result)
+        result["events"] = verify_s3_events(rows[4:], result, arm)
+    if arm:
+        result.update(arming)
     return result
 
 
@@ -519,6 +551,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-arm", action="store_true", help="verify lid arming cycles and workspace reopening")
     mode.add_argument("--s3-events", action="store_true", help="verify ACPI mode and lid event rollback")
     mode.add_argument("--s3-rehearse", action="store_true", help="verify the awake Air wake page rehearsal")
     mode.add_argument("--s3-inventory", action="store_true", help="verify the read-only Air sleep resource check")
@@ -528,8 +561,8 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory or args.s3_rehearse or args.s3_events:
-        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events)}
+    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

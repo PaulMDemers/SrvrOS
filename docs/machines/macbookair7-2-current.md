@@ -93,11 +93,20 @@ from `1d45680f9` used a private root at `0x205a000`, read back the
 unchanged and all five collected hashes matched. Ubuntu and the
 recovery entry checked out. Only Q35 exercised the new S3 return stub.
 
-The next opt-in scope is an awake ACPI mode round trip, bounded
-read-only EC transactions and a temporary lid GPE enable with SCI
-delivery masked. It depends on this board's static AML set, the shared
-EC transport and the PM clock. Keep ordinary Home, Pro8,1 firmware
-gates and its return path separate.
+**ACPI entry and rollback verified while awake.** Release
+`e65f2ee69276e999` from `3f3c8b770` passed the checks above, read
+the open lid and AC supply twice, and temporarily enabled lid GPE
+`0x70` while SCI delivery stayed masked. The EC lid-open wake bit
+was clear. Both GPE enable banks remained unchanged after rollback.
+Firmware left PWRBTN_EN set on mode exit. SrvrOS restored the original
+zero halfword and verified the route and FACS. All five hashes and
+Ubuntu recovery verified. No sleep request was issued.
+
+The next opt-in scope is two awake lid arming and disarming cycles
+with the USB workspace flushed, unmounted and write access revoked.
+Check physical volume identity and the workspace marker on reopening.
+This touches Air ACPI, the USB workspace lifetime and the Q35 fixture.
+Keep ordinary Home and the Pro8,1 firmware path unchanged.
 
 ## Unified Home on Air7,2
 

@@ -470,13 +470,13 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
-    if (check == AIR72_EVENTS) {
+    if (check == AIR72_EVENTS || check == AIR72_ARM) {
         if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
             !s3_root_admitted(root, false) || !timer_reference_ready()) {
             console_write("air72-events: refused=initial sleep=0\n");
             return;
         }
-        air72_event_check(data);
+        air72_event_check(data, check == AIR72_ARM);
     }
 }
 

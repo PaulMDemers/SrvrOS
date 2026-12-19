@@ -76,7 +76,7 @@ def workspace(root, recipe):
         stream.write(fixture.data)
 
 
-def verify_saved(root, expected, desktop, battery=False):
+def verify_saved(root, expected, desktop, battery=False, arm=False):
     volume = root / "volume.exfat"
     with (root / "stick.img").open("rb") as stream:
         stream.seek(2048*512)
@@ -94,7 +94,14 @@ def verify_saved(root, expected, desktop, battery=False):
         if expected == AIR72_PREFLIGHT:
             assert b"Checking sleep resources" in start
             assert b"air72-s3:" not in start and final.count(b"air72-s3:") == 1
-            assert b"air72-events" not in final
+            assert b"air72-events" not in final and b"air72-arm:" not in final
+            if arm:
+                assert final.count(b"air72-s3-usb:") == 2
+                assert final.index(b"workspace: unmounted; USB writes disabled") < final.index(
+                    b"air72-s3-usb: revoked=1 generation=1") < final.index(expected.encode()) < final.index(
+                    b"air72-s3-usb: held=1 reopened=1 generation=1")
+            else:
+                assert b"air72-s3-usb:" not in final
             assert b"s3-rehearsal:" not in final and b"s3-private:" not in final
             assert b"air72-s3-memory:" not in final and b"air72-s3-events:" not in final
             assert b"air-bcm4360-result:" not in final and b"Attaching the driver" not in final
@@ -277,7 +284,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
     bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
-    survey = bool(bcm and stage and boot.has_air72_preflight(stage / "initramfs.tar"))
+    survey = bcm and stage and boot.air72_preflight_mode(stage / "initramfs.tar")
     if auto:
         expected = AIR72_PREFLIGHT if survey else BCM if bcm else AUTO
     present = home or expected == PRESENT
@@ -441,7 +448,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         else:
             assert result["grub"] == "load-failed" and not result["probe"], result
         if helper or home:
-            verify_saved(root, expected, "gt-desktop-v" in recipe, battery)
+            verify_saved(root, expected, "gt-desktop-v" in recipe, battery, arm=survey == "s3-arm")
         if stage:
             (review / ("efi-helper.json" if helper else "efi-fallback.json")).write_text(
                 json.dumps(result, indent=2) + "\n")
