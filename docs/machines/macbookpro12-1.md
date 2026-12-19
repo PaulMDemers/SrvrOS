@@ -5278,3 +5278,12 @@ preserve HID and avoid device resets. The 14e4:1570 camera at 02:00.0
 had no bound Linux driver. Keep its DMA disabled in SrvrOS. Linux offering
 deep sleep does not qualify SrvrOS resume. Controller restoration and
 inherited SSD continuity remain prerequisites.
+
+### Processor ownership and parking diagnostic
+
+Scope on 95159fd9b: isolated Pro12,1 VM guest and host validation using the
+existing secondary processor entry and private mailboxes. No production
+kernel, scheduler, USB, device ownership or boot profile changes. Verify
+APIC 0 as bootstrap processor and 1/2/3 as distinct secondary processors.
+Measure neither power nor idle residency from virtual HLT. The physical
+machine remains unqualified for secondary processor startup.
