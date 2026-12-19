@@ -6600,3 +6600,23 @@ and exit digests verified, both archives and the prior v11 session
 replayed. USB clean with 341 prior files unchanged, used request
 cleared, Ubuntu default and recovery verified. Repeat attended to
 check the screen before investigating physical gating.
+
+### Air7,1 attended transfer repeat
+
+Manual repeat of 7ca10d43aff637e2, session-00066300bbe78a7b-00.
+The operator saw console text, a brief black screen, then console
+text and reboot. Visual continuity remains unresolved. Both logs
+showed 1,3,2,3,1 with four writes, restoration and verification.
+Both dependency samples matched. No physical power-down requested.
+The repeat reused the EFI nonce and trace. Identify it by its new
+USB session against the reconstructed first-return baseline. Both
+archives verified, 343 prior files unchanged, USB clean and no
+one-shot selection pending.
+
+The exact image calls air_timer_early (including step 84) before
+console_init and intel_observation_report. Console initialization
+clears the framebuffer. Step 84 in the logs cannot serve as a
+visible timing marker. A clear is a plausible explanation only.
+Before gating, isolate the transfer from console initialization
+with a persistent visual reference, distinct visible checkpoints
+and a matched no-transfer control.
