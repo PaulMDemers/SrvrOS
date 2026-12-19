@@ -5581,4 +5581,11 @@ while retaining APIC 2 as the independent backup.
 All three USB snapshots replayed. No EFI grants, translation off,
 Wi-Fi fenced and both SSD engines running in both samples. Ubuntu
 boot ID changed, GRUB next_entry cleared and recovery hashes matched.
-Automatic return awaits operator confirmation.
+Operator confirmed automatic return.
+
+### Paired core 0 C3 trial
+
+Compare with a720aa54a3290923 on the same branch and pins. Add a
+separate Pro diagnostic build and replay profile. APIC 1 requests C3
+alongside CPU0, APIC 2 retains the backup and APIC 3 stays halted.
+No changes to production scheduling, USB timing, GPU, VT-d, SSD or Wi-Fi.
