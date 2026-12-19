@@ -10071,7 +10071,7 @@ $(JOINT_DIR)/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.
 build/intel-gt-wake-check-vcs1-bcs/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -DSRVROS_AIR71_BCS_IDLE -c $< -o $@
-build/intel-gt-wake-check-vcs1-bcs/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-bcs/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_ready.inc kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -DSRVROS_AIR71_BCS_IDLE -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-pch/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
@@ -10126,7 +10126,11 @@ build/tests/air71-cadence$(HOST_EXE): tools/test_air71_cadence.c kernel/diagnost
 test-air71-cadence: build/tests/air71-cadence$(HOST_EXE)
 	@for mode in pass early invalid reset aggregate; do $< $$mode >/dev/null || exit 1; done
 .PHONY: test-air71-vcs1-bcs
-test-air71-vcs1-bcs: build/tests/intel-gt-wake-check-vcs1-bcs-adapter$(HOST_EXE)
+build/tests/air71-ready$(HOST_EXE): tools/test_air71_ready.c kernel/diagnostics/air71_ready.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $< -o $@
+test-air71-vcs1-bcs: build/tests/intel-gt-wake-check-vcs1-bcs-adapter$(HOST_EXE) build/tests/air71-ready$(HOST_EXE)
+	build/tests/air71-ready$(HOST_EXE)
 	$(PYTHON) tools/test_air71_vcs1.py $< --rtc --bcs
 .PHONY: test-air71-vcs1-pch
 test-air71-vcs1-pch: build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE)

@@ -232,11 +232,15 @@ static bool allidle_waits(unsigned peer,unsigned *delivered) {
 }
 #ifdef SRVROS_AIR71_VCS1_RTC
 static unsigned rtc_peer,*rtc_delivered;
+#ifdef SRVROS_AIR71_BCS_IDLE
+#include "air71_ready.inc"
+#else
 bool air_vcs1_ready(void) {
     return rtc_delivered && *rtc_delivered==33 && !attempted && !rc6_page &&
            backstop.owned && allidle_rtc_irqs==2 && joint_irqs==33 &&
            timer_monotonic_us()-backstop.last<400000 && rtc_enabled() && jt_quiet();
 }
+#endif
 bool air_vcs1_waits(uint64_t page) {
     if(!page || !air_vcs1_ready())return false;
     rc6_page=page;
@@ -270,6 +274,9 @@ static bool allidle_run(unsigned *delivered) {
            allidle_rtc_irqs==3 && (admission.vm || read64(0xe2)==coord_config);
 }
 static void allidle_report(void) {
+#ifdef SRVROS_AIR71_BCS_IDLE
+    ready_report();
+#endif
 #ifdef SRVROS_AIR71_C7S
     latency_report();
 #endif

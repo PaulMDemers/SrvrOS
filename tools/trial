@@ -412,6 +412,29 @@ def air71_idle_result(startup, final, copies):
                 target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
 
 
+def air71_ready_result(data):
+    """Keep a refused RTC gate readable even without a complete wake report."""
+    boot_rows, exit_rows = [[s for s in data[name].decode(errors="replace").splitlines()
+                             if s.startswith("ap-ready:")] for name in ("boot.log", "exit.log")]
+    require(boot_rows == exit_rows and 1 <= len(boot_rows) <= 3, "Missing or conflicting RTC readiness")
+    early = {"counter", "delivered", "attempted", "borrowed", "owned", "rtc_irqs", "timer_irqs"}
+    late = {"route", "rtc_b", "pic", "svr", "lint0", "irr", "isr", "tpr", "ppr", "none"}
+    points = []
+    for stage, row in zip(("blitter", "vcs1", "wait"), boot_rows):
+        m = re.fullmatch(f"ap-ready: v=1 stage={stage} " +
+                         r"timed=([01]) age_us=(\d{1,20}) failed=([a-z0-9_]+) value=(\d{1,20})", row)
+        require(m and (not points or points[-1]["failed"] == "none"), "Invalid RTC readiness sequence")
+        timed, age, value = map(int, (m[1], m[2], m[4]))
+        failed = m[3]
+        require(max(age, value) < 2**64 and (failed != "none" or not value) and
+                ((not timed and not age and failed in early) or
+                 (timed and age < 400000 and failed in late) or
+                 (timed and age >= 400000 and failed == "age_us" and value == age)),
+                "Inconsistent RTC readiness evidence")
+        points.append(dict(stage=stage, age_us=age if timed else None, failed=failed, value=value))
+    return dict(points=points, admitted=len(points) == 3 and points[-1]["failed"] == "none")
+
+
 def air71_transition_result(startup, final, copies, source, last_us):
     """Bind the original BCS state to a fresh census before the first idle sample."""
     from intel_completion_audit import completion_result, W
@@ -938,6 +961,14 @@ def collect(run_dir, archive):
     complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
     if "intel_display" in report:
         complete = complete and report["intel_display"]["observation_complete"]
+    if "ap-ready:" in run.get("expected_receipts", []):
+        try:
+            require(efi and run["profile"].startswith(boot.AIR_VCS1_BCS), "Wrong RTC readiness profile")
+            report["air71_ready"] = air71_ready_result(data)
+            complete = complete and report["air71_ready"]["admitted"]
+        except ValueError as exc:
+            report["air71_ready"] = dict(error=str(exc))
+            complete = False
     if "air71-bcs:" in run.get("expected_receipts", []):
         try:
             require(efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_BCS)), "Wrong BCS observer profile")

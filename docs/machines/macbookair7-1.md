@@ -5513,3 +5513,18 @@ readiness calls (before handback, before VCS1, before waits). Preserve
 ordered refusal, the strict 400000 us limit, rollback and all hardware
 permissions. Buffer evidence until reporting. Test each refusal on the
 host and rehearse both EFI paths. No normal startup or policy changes.
+
+The v11 trace emits one `ap-ready:` row per reached gate after the
+timing-sensitive work. Check the ordered prefix blitter, vcs1, wait in
+both snapshots. Each row gives the first failed predicate and observed
+value (masked for PIC, LINT0, IRR and ISR). Route reports the result
+of the existing route check. No hardware predicate after a refusal
+is sampled. When timed=0 the check stopped before reading the clock.
+Otherwise age_us is unsigned time since RTC edge two, strictly below
+400000 for admission. A passing prefix alone cannot prove waits ran.
+The collector preserves this evidence independently of the full wake
+verdict. Require the prior restoration and retirement checks on refusal.
+
+Host coverage includes 17 individual failures, 399999 and 400000 us,
+no extra hardware reads after refusal and both simulated BCS states.
+Native gate timing remains pending.
