@@ -35,9 +35,32 @@ class SubmitTests(unittest.TestCase):
         log += "worker: us=99000 slot=4 id=17 name=acpi-work state=3\n"
         peer = analyze(log)["stalls"][0]["backend"]["peer"]
         self.assertEqual(peer, dict(identity=17, name="acpi-work", offset_us=2500, turn_us=19000))
+        joined = log + """battery-home-waits: fallback=1
+battery-backoffs: pending=1 refused=0 retained=1 dropped=0
+battery-backoff: v1 1 4000 5200 1
+"""
+        self.assertEqual(analyze(joined)["stalls"][0]["peer_backoff"]["pending_us"], 1000)
         for bad in ("0 2500 19000", "17 2500 40000", "17 2500 0"):
             with self.assertRaises(ValueError):
                 analyze(log.replace("17 2500 19000", bad))
+
+    def test_poll_and_backoff(self):
+        log = LOG + """air61-poll-profile: threshold_us=10000
+air61-poll: v1 8 2 1 0 2 0 20000 0
+battery-home-waits: fallback=2
+battery-backoffs: pending=1 refused=1 retained=2 dropped=0
+battery-backoff: v1 1 1300 1800 1
+battery-backoff: v1 2 77000 78010 0
+"""
+        a, b = analyze(log)["stalls"]
+        self.assertEqual(a["submit_backoff"]["pending_us"], 300)
+        self.assertEqual(b["pre_poll_backoff"]["refused_us"], 1000)
+        self.assertEqual(b["poll_gap"]["loops"], 2)
+        for bad in ("20000 0", "retained=2", "77000 78010", "v1 8 2 1", "pending=1"):
+            with self.assertRaises(ValueError):
+                analyze(log.replace(bad, "999999"))
+        with self.assertRaises(ValueError):
+            analyze(log.rsplit("battery-backoff:", 1)[0])
 
     def test_phase_prefix_only(self):
         partial = LOG.replace("over_20ms=2 dropped=0", "over_20ms=3 dropped=1")

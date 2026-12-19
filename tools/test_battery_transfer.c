@@ -151,9 +151,16 @@ static void sample_tests(void) {
     assert(!runtime.sample_pacing.fallback && runtime.sample_pacing.max_us<=10000);
     printf("battery sample fixture: prior halts=%u cooperative waits=%u halts=%u\n",baseline,parks,halts);
     assert(sample_fixture(true,true,BATTERY_QUERY_AIR61,true,0,false)==1 && !parks && halts);
-    assert(runtime.sample_pacing.fallback==halts);
+    assert(runtime.sample_pacing.fallback==halts && !runtime.sample_pacing.pending);
+    assert(!sample_backoffs[0].pending && sample_backoffs[0].end>sample_backoffs[0].start);
     assert(sample_fixture(true,true,BATTERY_QUERY_AIR61,false,0,true)<0 && !parks && halts);
     assert(runtime.transport.poisoned && runtime.transport.error==EC_TIMEOUT);
+    assert(runtime.sample_pacing.pending==halts && sample_backoffs[0].pending);
+    while(runtime.sample_pacing.fallback<SAMPLE_BACKOFF_LIMIT)sample_backoff(now,true,true);
+    uint64_t last=sample_backoffs[SAMPLE_BACKOFF_LIMIT-1].end;
+    sample_backoff(now,false,false);
+    assert(sample_backoffs[SAMPLE_BACKOFF_LIMIT-1].end==last);
+    assert(runtime.sample_pacing.fallback==SAMPLE_BACKOFF_LIMIT+1);
     assert(sample_fixture(true,true,BATTERY_QUERY_AIR61,false,2100000,false)<0 && parks);
     assert(runtime.transport.poisoned && !runtime.sampler.current);
 }

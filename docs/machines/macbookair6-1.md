@@ -1,5 +1,32 @@
 # MacBookAir6,1 — local bring-up
 
+## Fallback and input timing
+
+Rebase the scheduler draft onto SrvrOS `981944a06` with the matched
+Apps `fd2ec078`, Widgets `4c05fc09` and cooperative SrvrPorts base
+`00c1af4`. Split controller backoff from scheduler refusal, correlate
+their intervals with ACPI peer turns and count intervening desktop
+polls, events and waits. Preserve controller and desktop wait policy.
+
+Pin SrvrPorts `9a2b67de8886594f3bc3ef88d6c18c846720ffb4`. The
+scheduler, desktop, Haswell backing, workspace log, battery and EC
+host checks passed, including the Air7,1 wake variant. All three
+dedicated backing captures retained their receipts with the extra
+scheduler rows and both power init gates accounted for. Both
+automatic Air6,1 GPT desktop VM lifetimes with audio and services
+reported 150 waits and no fallback. Replay also accepted the two
+earlier native logs without the new fields.
+
+On the next AC return use `tools/air61_submit.py`. Confirm
+`poll_profile` and zero dropped backoffs. For movement gaps over
+25 ms, `pre_poll_us` includes intervening loops. Above 10 ms,
+`poll_gap` reports those loops and their mouse events and paints,
+plus GUI and sleep calls with elapsed time including redispatch.
+The current moving scan is excluded. A gap alone cannot establish
+trackpad latency. Compare overlap with the first 160 battery
+backoffs separately for pre-poll, submission and the longest peer
+turn. These intervals can nest and must not be summed.
+
 ## Cooperative battery waits
 
 On scheduler draft base `eb3acb43b`, advance SrvrPorts from

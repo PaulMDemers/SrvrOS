@@ -3459,6 +3459,8 @@ int main(int argc,char **argv) {
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
     static struct drag_wait drag_waits[AIR61_STALLS];
+    static struct drag_poll_gap drag_polls[AIR61_STALLS];
+    struct drag_poll_gap gap={0};
     drags.extended=air61_keys && paced && ordinary_home;
     unsigned stall_limit=drags.extended?AIR61_STALLS:DRAG_STALLS;
     uint64_t key_pid=0,key_since=0,key_serial=0;
@@ -4648,8 +4650,14 @@ int main(int argc,char **argv) {
                 uint64_t before=drags.stalls;
                 desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
                     poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
-                if(drags.extended && before<stall_limit && drags.stalls>before)
+                if(drags.extended && before<stall_limit && drags.stalls>before) {
                     drag_waits[before]=drag_wait_sample(measuring?&submit_trace:NULL,submit,moved);
+                    drag_polls[before]=gap;
+                }
+                if(drags.extended) {
+                    if(moved || !drags.last_move)gap=(struct drag_poll_gap){0};
+                    else drag_poll_loop(&gap,timing.events,!!end);
+                }
             }
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
@@ -5012,6 +5020,7 @@ int main(int argc,char **argv) {
             if(srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&wait->scheduler))loop_trace.invalid++;
             else wait->valid=1;
         }
+        int track_gap=drags.extended && drags.last_move;
         int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial || ehci_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         /* A successful synchronous present already waited for the panel.
@@ -5022,7 +5031,9 @@ int main(int argc,char **argv) {
              * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
             /* Drain the worker's bounded pixel chunks promptly during a swap. */
+            long gap_start=track_gap?srv_monotonic_us():0;
             int result=gui_server_wait((sleep || s.wallpaper_job.busy)?1:10);
+            if(track_gap)drag_poll_wait(&gap,1,gap_start,srv_monotonic_us());
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
@@ -5042,7 +5053,9 @@ int main(int argc,char **argv) {
                 trial_sleeps++;
                 if(quiet)quiet_sleeps++;
             }
+            long gap_start=track_gap?srv_monotonic_us():0;
             long result=srv_sleep_ticks(1);
+            if(track_gap)drag_poll_wait(&gap,0,gap_start,srv_monotonic_us());
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
         }
         if(wait) {
@@ -5151,11 +5164,18 @@ int main(int argc,char **argv) {
                 (unsigned long long)r->first,(unsigned long long)r->last,(unsigned long long)r->moves,
                 (unsigned long long)r->first_us,(unsigned long long)r->last_us);
         }
+        if(drags.extended)desk_log("air61-poll-profile: threshold_us=10000\n");
         for(unsigned i=0;i<drags.stalls && i<stall_limit;i++) {
             const struct drag_stall *g=&drags.stall[i];
             /* Compact exit records keep two sustained drags in the rolling log.
              * Column order is checked by tools/air61_submit.py. */
             if(drags.extended) {
+                if(g->poll>g->previous && g->poll-g->previous>10000) {
+                    const struct drag_poll_gap *p=&drag_polls[i];
+                    desk_log("air61-poll: v1 %llu %u %u %u %u %u %llu %llu\n",
+                        (unsigned long long)g->seq,p->loops,p->events,p->paints,p->gui,p->sleeps,
+                        (unsigned long long)p->gui_us,(unsigned long long)p->sleep_us);
+                }
                 const struct drag_wait *w=&drag_waits[i];
                 desk_log("air61-submit: v1 %llu %llu %llu %llu %llu %llu %llu %u %u %llu %llu %llu %llu %llu %llu\n",
                     (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,

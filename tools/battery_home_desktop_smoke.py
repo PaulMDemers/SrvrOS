@@ -240,7 +240,11 @@ def main():
                         if args.air61 and args.case=='normal':
                             pacing=re.findall(rb'battery-home-waits: waits=(\d+) fallback=(\d+) total_us=(\d+) max_us=(\d+)',output)
                             assert len(pacing)==2,pacing
-                            for waits,fallback,total,peak in pacing:
+                            backoffs=re.findall(rb'battery-backoffs: pending=(\d+) refused=(\d+) retained=(\d+) dropped=(\d+)',output)
+                            assert len(backoffs)==2,backoffs
+                            for (waits,fallback,total,peak),counts in zip(pacing,backoffs):
+                                pending,refused,retained,dropped=map(int,counts)
+                                assert pending+refused==int(fallback)==retained+dropped and not dropped,counts
                                 assert int(waits)>0 and 0<int(peak)<=int(total),pacing
                         if args.case!='profile-refusal':
                             if args.case!='cancel':assert output.count(b'battery-startup: kind=alloc-bytes')==2

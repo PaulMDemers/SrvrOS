@@ -74,6 +74,32 @@ def analyze(text, *, allow_phase_prefix=False):
                     peers[seq] = dict(identity=identity, name=names.get(identity),
                                       offset_us=offset, turn_us=duration)
 
+        profile = bool(lines("air61-poll-profile"))
+        if profile:
+            require(one("air61-poll-profile")["threshold_us"] == 10000, "unknown poll threshold")
+        polls = dict(records("air61-poll", 8, count))
+        backoffs = []
+        summary = None
+        if lines("battery-backoffs") or lines("battery-backoff"):
+            summary = one("battery-backoffs")
+            retained = summary["retained"]
+            total = one("battery-home-waits")["fallback"]
+            require(retained + summary["dropped"] == total == summary["pending"] + summary["refused"]
+                    and retained == min(total, 160), "invalid backoff totals")
+            last = 0
+            for i, (start, stop, pending) in records("battery-backoff", 4, retained):
+                require(pending <= 1 and 0 < start <= stop and start >= last, "invalid backoff interval")
+                backoffs.append((start, stop, "pending" if pending else "refused"))
+                last = stop
+            require(len(backoffs) == retained, "missing backoff records")
+            for reason in ("pending", "refused"):
+                require(sum(b[2] == reason for b in backoffs) <= summary[reason], "wrong backoff reason")
+
+        def overlap(a, b):
+            return {reason + "_us": sum(max(0, min(b, stop) - max(a, start))
+                                       for start, stop, kind in backoffs if kind == reason)
+                    for reason in ("pending", "refused")}
+
         stalls = []
         for seq, row in records("air61-submit", 15, count):
             (prev, poll, draw, upload, submit, end, snap_from, snap_to,
@@ -93,6 +119,17 @@ def analyze(text, *, allow_phase_prefix=False):
                           blocked_us=blocked, dispatches=switches, exclusions=excluded,
                           trace_less_wait_us=elapsed-wait, backend=None,
                           phase_covered=seq <= through)
+            result["pre_poll_us"] = poll - prev
+            if profile and poll - prev > 10000:
+                require(seq in polls, "missing poll gap")
+                loops, events, paints, gui, sleeps, gui_us, sleep_us = polls.pop(seq)
+                require(paints <= loops and events <= loops*32 and gui_us + sleep_us <= poll-prev
+                        and (gui or not gui_us) and (sleeps or not sleep_us), "invalid poll gap")
+                result["poll_gap"] = dict(loops=loops, events=events, paints=paints,
+                                          gui=gui, sleeps=sleeps, gui_us=gui_us, sleep_us=sleep_us)
+            if summary is not None:
+                result["pre_poll_backoff"] = overlap(prev, poll)
+                result["submit_backoff"] = overlap(submit, end)
             if seq in phases:
                 start, prepare, pre, flip, post, tail = phases[seq][:6]
                 total = prepare + pre + flip + post + tail
@@ -102,9 +139,13 @@ def analyze(text, *, allow_phase_prefix=False):
                 result["backend"] = dict(peer=peers.get(seq), prepare_us=prepare, pre_us=pre, flip_us=flip,
                                          post_us=post, tail_us=tail, outside_us=elapsed-total,
                                          min_checkpoint_wait_us=max(0, wait-(elapsed-pre-post)))
+                if summary is not None and seq in peers:
+                    turn = start + peers[seq]["offset_us"]
+                    result["peer_backoff"] = overlap(turn, turn + peers[seq]["turn_us"])
             stalls.append(result)
+        require(not polls, "unmatched poll gap")
         require(len(stalls) == app["stalls"], "missing submission records")
-        return dict(requests=count, ranges=len(ranges), phase_version=version,
+        return dict(requests=count, ranges=len(ranges), phase_version=version, backoffs=summary, poll_profile=profile,
                     slow_backend=driver["over_20ms"], retained_backend=len(phases),
                     phase_dropped=dropped, phase_through=through, stalls=stalls)
     except KeyError as exc:

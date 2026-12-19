@@ -2,6 +2,12 @@
 #include <stdio.h>
 #include "../userspace/deskd/input_timing.h"
 int main(void) {
+    struct drag_poll_gap gap={0};
+    drag_poll_loop(&gap,0,0);drag_poll_loop(&gap,3,1);
+    drag_poll_wait(&gap,1,300,900);drag_poll_wait(&gap,0,910,1020);
+    drag_poll_wait(&gap,1,100,1);
+    assert(gap.loops==2 && gap.events==3 && gap.paints==1);
+    assert(gap.gui==1 && gap.gui_us==600 && gap.sleeps==1 && gap.sleep_us==110);
     struct desktop_input_timing s={0};
     desktop_timing_poll(&s,100);desktop_timing_input(&s,100,110,1);
     desktop_timing_input(&s,100,120,1);desktop_timing_end(&s,100,200,500,1);

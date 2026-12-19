@@ -41,6 +41,22 @@ static inline struct drag_wait drag_wait_sample(const struct srv_sched_trace *q,
     return (struct drag_wait){q->start_us,q->end_us,q->ready_us,q->blocked_us,
                               q->dispatches,q->exclusions};
 }
+/* Completed loops between movement frames only. The current mouse
+ * scan belongs to the new frame. Wait times include redispatch. */
+struct drag_poll_gap {
+    unsigned loops,events,paints,gui,sleeps;
+    uint64_t gui_us,sleep_us;
+};
+static inline void drag_poll_loop(struct drag_poll_gap *g,unsigned events,int painted) {
+    g->loops++;
+    g->events+=events;
+    g->paints+=!!painted;
+}
+static inline void drag_poll_wait(struct drag_poll_gap *g,int gui,long begin,long end) {
+    if(begin<=0 || end<begin)return;
+    if(gui) { g->gui++; g->gui_us+=end-begin; }
+    else { g->sleeps++; g->sleep_us+=end-begin; }
+}
 struct drag_trace {
     uint64_t requests,ranges,stalls,last_move;
     struct drag_range range[DRAG_RANGES];
