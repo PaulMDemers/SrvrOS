@@ -18,10 +18,18 @@ def replay(text, binary):
     linear = 'pro112-gain: v=1 service=continuous speed=3 acceleration=0' in text
     rows = [list(map(int, l.split()[1:])) for l in text.splitlines() if l.startswith('p112 ')]
     raw, actual = [], []
+    scroll_reports = 0
     for kind, t, _, b, c, flags in rows:
         if kind != 1:
             continue
         count, button, delay = flags & 255, (flags >> 8) & 255, (flags >> 25) & 63
+        # Unpressed two-contact scroll emits only wheel deltas. The
+        # second contact is absent from the trace. Represent it as a
+        # pointer reset so the next single contact starts a fresh baseline.
+        # Do not infer wheel travel or synthesize a two-finger drag.
+        if count == 2 and not button and not c:
+            scroll_reports += 1
+            count = 0
         if count > 1 or button > 1 or flags & (15 << 17):
             raise ValueError('requires single-contact data without suppression or handoffs')
         if linear and (flags >> 31 or delay == 63):
@@ -56,7 +64,7 @@ def replay(text, binary):
                               'linear_16667us', 'accelerated_16667us')):
         steps = [b[j] for b in batches]
         policies[name] = dict(stats(steps), over100=sum(x > 100 for x in steps))
-    return dict(reports=len(raw), clock='sample' if linear else 'dispatch estimate',
+    return dict(reports=len(raw), scroll_resets=scroll_reports, clock='sample' if linear else 'dispatch estimate',
                 report_mismatches=mismatch, trailing_reports=len(pending), policies=policies,
                 peak_accelerated_scan=peak+1, linear_at_peak=batches[peak][0])
 

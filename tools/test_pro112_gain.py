@@ -38,9 +38,19 @@ class GainTest(unittest.TestCase):
         self.assertEqual(result['report_mismatches'], 0)
         self.assertEqual(compare(TRACE)['inline_reports'], 2)
 
+    def test_scroll_rebases_pointer(self):
+        text = TRACE.replace('rows=5', 'rows=7').replace(
+            'p112 1 5000', 'p112 1 3500 0 0 0 2\np112 1 4000 0 687194767360 0 1\np112 1 5000')
+        result = replay(text, self.binary)
+        self.assertEqual(result['scroll_resets'], 1)
+        self.assertEqual(result['policies']['linear']['maximum'], 20)
+        for flags in (258, 131074):
+            with self.assertRaises(ValueError):
+                replay(text.replace('3500 0 0 0 2', f'3500 0 0 0 {flags}'), self.binary)
+
     def test_refusals(self):
         for before, after in [('2162689', '2149646337'), ('2162689', '2116091905'),
-                              (' 0 0 1\n', ' 0 0 2\n'), ('687194767360', '0')]:
+                              (' 0 0 1\n', ' 0 0 3\n'), ('687194767360', '0')]:
             with self.assertRaises(ValueError):
                 replay(TRACE.replace(before, after), self.binary)
         with self.assertRaises(ValueError):

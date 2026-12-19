@@ -2222,6 +2222,41 @@ existing preferences. No global driver defaults or saved settings change.
 Keep fractional motion, button edges, gestures and handback intact.
 Record the sample time offset in the private xHCI trace for exact replay.
 
+#### Linear movement result on f204b9114f720f47 (da6db1f2f)
+
+The original preflight produced no matching session. The fresh December 19
+run on the same verified image completed 37.04 s with 277 window moves,
+two drops and three children reaped. The operator described latency as
+“basically perfect”. All 1,268 plane changes latched in one refresh and
+all 10,350 entries were restored. USB clean, Ubuntu default and both
+one-shot selections clear. Both exact-image VM cases passed.
+
+All four snapshots agreed. The 5,483-row trace was complete. Continuous
+service dispatched 2,554 reports during waits, including 731 ordered hub
+pairs. Median observed dispatch delay was 4 us. For 1,107 position-changing
+updates with a sampled report, median latest observation to frame acceptance
+was 20.94 ms, p95 25.46 ms. This excludes time before observation and panel
+scanout. Twelve position-changing dequeues had at least 45 ms from oldest
+enqueue to next frame acceptance, with a maximum of 65.78 ms.
+
+Build `build/tests/pro112-gain` and run `python3 tools/pro112_gain.py LOG`.
+Across 2,984 reports, linear replay matched every recorded pointer delta.
+The 94 unpressed two-contact scroll reports emitted no pointer motion.
+Replay treats these as baseline resets because the second coordinate is
+absent. Wheel travel is outside this comparison. Thirty trailing reports
+after the last dequeue were excluded from the 1,239 update comparison.
+
+| Largest absolute axis delta per update, logical pixels | Median | p95 | Maximum | Above 100 |
+| --- | ---: | ---: | ---: | ---: |
+| Native speed 3 linear | 11 | 32 | 77 | 0 |
+| Accelerated replay | 33 | 98 | 229 | 56 |
+
+The same update peaked under both policies. Linear output stayed identical
+with synthetic 2 ms and 16.667 ms intervals. This isolates gain sensitivity
+at fixed scan boundaries. Real hand movements can change with speed.
+Retain speed 3 linear and continuous service for the opt-in Pro11,2 trial.
+Ordinary desktops and sibling settings remain unchanged.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
