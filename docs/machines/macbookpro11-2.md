@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Battery metadata trial (pending)
+
+Branch `device/macbookpro11-2/smc-battery` starts at `81de83248` with the
+same Apps, UI and Ports pins. Scope is the SMC worker, isolated kernel
+build, host fixture and Retina staging. Check the seven distinct battery
+and AC key descriptors between complete dual-fan samples. Require all
+seven matches and another complete pair before considering a value trial.
+Keep battery values, SMC writes and EC/AML access out of this diagnostic.
+
 ### Standard offline Unified Home
 
 On MacBookPro11,2 with board `Mac-3CBD00234E554E41`, ordinary desktop
@@ -36,8 +45,9 @@ VM cases for release `de680dc681e8e6a8`, including the missing-USB refusal.
 The kernel and loader match native release `ef36a46bd3d0d9e5` byte for byte.
 All 148 initramfs entries matched except for archive timestamps and header
 checksums. Both boot configurations differ only in the release ID. The
-new package has VM evidence. The hardware record belongs to the earlier
-release. The host verifier also checks complete interleaved launch records
+promoted release passed on this unit with all 1,254 plane changes latched
+in one refresh, both fans reporting and all 262 prior files preserved.
+Battery monitoring was unavailable as expected. The host verifier also checks complete interleaved launch records
 after a split serial line in the VM.
 
 ### December 15 native Retina boot
