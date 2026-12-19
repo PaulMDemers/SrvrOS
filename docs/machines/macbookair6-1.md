@@ -234,11 +234,41 @@ were restored and input reported zero errors or overflows. No consistent
 connected penalty appeared in this sample. The operator reported smooth
 motion with no noticeable stuttering.
 
-The next private test keeps the same connection and desktop services
-running before, during and after a bounded gateway echo series. Trigger
-it once with Ctrl+Alt+G while connected. See the [test procedure](../testing.md)
-for the timing and evidence requirements. Keep `954a506cf566a6d1` as
-recovery. Native traffic results are pending.
+### Connected drag pacing under gateway traffic
+
+Private release `9eb5d3ccd9ef6eaf` at `3b4b69c5c` retains
+`954a506cf566a6d1` for recovery. The [gateway test](../testing.md)
+uses Ctrl+Alt+G once on the connected desktop. It tests sustained
+small packets to the local router. Bulk throughput remains unmeasured.
+
+In `session-00066303fbf95085-00` the operator reported correct behavior
+and a long wait for Ping OK. All 1,040 requests succeeded in 58.34 s.
+The two sustained drags under traffic averaged 58.51 updates/s. The
+post-traffic drag lasted only 2.58 s, so the full comparison failed.
+Preserve three duration rejections and one physical-click suppression.
+
+Repeat `session-0006630520b148c6-00` passed the gateway comparison.
+All four drags met the duration and connection checks. There were
+1,040 replies in 1,041 attempts over 58.98 s, with a maximum gap of
+542.83 ms between requests. The test intentionally spaces requests
+at least 50 ms apart. The maximum gap does not measure round-trip time.
+
+| Phase | Movement Hz | Intervals over 25 ms | Peak interval |
+| --- | ---: | ---: | ---: |
+| Before | 59.51 | 4/489 | 33.69 ms |
+| During, first | 58.73 | 11/509 | 40.55 ms |
+| During, second | 58.34 | 14/494 | 47.80 ms |
+| After | 57.57 | 19/451 | 33.97 ms |
+
+All 25 slow movement intervals during traffic spent over 20 ms
+in presentation. None spent over 10 ms before polling. After traffic,
+11 of 19 slow intervals spent over 10 ms before polling. No workspace
+save overlapped a drag. Timing alone cannot attribute delays to Wi-Fi.
+All 2,655 latches were on time, all 2,112 mappings were restored and
+the radio retired cleanly. The input driver reported zero errors and
+overflows. The full collector flagged two stationary contacts over
+the 200 ms tap threshold (maximum 201.946 ms) and one suppression
+during a physical click. Whether any intended tap was missed is unknown.
 
 ## Automated drag regression
 
