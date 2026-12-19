@@ -748,6 +748,13 @@ bool air_timer_early(const char *line,bool *passed) {
         console_write("ap-step: 85 HALTED uncertain PCH mapping. Restart into Ubuntu.\n");
         return false;
     }
+#ifdef SRVROS_AIR71_CONSTRAINTS
+    extern bool air71_display_power(bool *);
+    if(!admission.vm && *passed && !air71_display_power(passed)){
+        console_write("ap-step: 85 HALTED uncertain panel mapping. Restart into Ubuntu.\n");
+        return false;
+    }
+#endif
 #ifdef SRVROS_AIR71_CODEC
     extern bool air71_codec_query(void);
 #ifdef SRVROS_AIR71_CRST

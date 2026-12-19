@@ -88,3 +88,50 @@ class BoundaryTests(unittest.TestCase):
         for cpu in (1, 2, 3):
             lines.append(f"ap-peer: id={cpu} armed=1 done=1 early=0 ack=513 cmd=0 start=0 end=0 c3=0 c6=0 c7=0")
         self.assertFalse(air71_wake_trace(lines)["attempted"])
+
+
+class ConstraintTests(unittest.TestCase):
+    def test_panel_and_links(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        from air71_constraints import constraints_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "panel"
+            subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "tools/test_air71_display_power.c", "-o", exe], cwd=root, check=True)
+            panel = subprocess.check_output([exe])
+        addresses = [24, 216, 224, 225, 226, 228, 229, 512, 768, 1024, 1280,
+                     1536, 1560, 1568, 1576, 1584, 1792]
+        buses = [1, 2, 3, 5, 4, 0, 0, 0, 6, 7, 8, 57, 106, 107, 0]
+        devices = [dict(bdf=bdf, raw=268636163, aspm=0 if bdf in (228, 1280) else 2) for bdf in addresses]
+        points = []
+        rows = []
+        for n in (0, 8, 24, 32):
+            points.append(dict(after=n, us=[n*10000, n*10000+400], devices=devices))
+            rows.append(f"air71-pipe: after={n} frame={n} plane=2550137856")
+            for device, bus in zip(devices[2:], buses):
+                bdf = device["bdf"]
+                route = bus*65792 + (bdf >> 8) if bus else 0
+                link = (0x3012 << 16) | device["aspm"]
+                rows.append(f"air71-pcie: bdf={bdf} dev=1024 cap=36846610 link={link} buses={route}")
+        log = ("\n".join(rows)+"\n").encode() + panel
+
+        def check(a, b):
+            return constraints_result({"boot.log": a, "exit.log": b}, dict(points=points))
+
+        result = check(log, log)
+        links = result["boundaries"][1]["links"]
+        self.assertFalse(links["thunderbolt"]["l1_enabled"])
+        self.assertTrue(links["wifi"]["l1_enabled"])
+        self.assertEqual(result["post_handback"][0]["enabled"], [True, False, False])
+        self.assertFalse(result["post_handback"][0]["psr_enabled"])
+        for old, new in [(b"after=24", b"after=8"), (b"bdf=512", b"bdf=768"),
+                         (b"buses=131584", b"buses=65792"), (b"retired=3", b"retired=2"),
+                         (b"cap=36846610", b"cap=4294967295"), (b"us=20002", b"us=19999")]:
+            bad = log.replace(old, new)
+            with self.assertRaises(ValueError):
+                check(bad, log)
+            with self.assertRaises(ValueError):
+                check(bad, bad)

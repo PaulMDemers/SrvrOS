@@ -6422,3 +6422,16 @@ routing at the four existing scan boundaries. Pair with the active
 plane and frame counter. Inspect inherited power well requests,
 low-power watermarks and panel self refresh after graphics return.
 Keep live LTR and link residency distinct from configuration.
+
+The saved Ubuntu configuration suggests a Thunderbolt L1 constraint.
+For 00:1c.4 to 05:00.0 the advertised exit bound plus one switch
+hop is 17 us, above the 4 us tolerance of 07:00.0. Both Thunderbolt
+links have L1 off. Camera, Wi-Fi and NVMe have L1 on. See the
+[Linux latency calculation](https://github.com/torvalds/linux/blob/master/drivers/pci/pcie/aspm.c#L560-L620).
+Verify against native observations before drawing conclusions.
+
+Collect all 15 PCIe functions and pipe A at 0, 8, 24 and 32 waits.
+Check frame deltas alongside package residency. Two post-handback
+panel snapshots 20 ms apart describe the inherited configuration
+and cannot establish panel activity during a wait. Neither ASPM
+enablement nor a latency bound proves the cause of zero package C3.
