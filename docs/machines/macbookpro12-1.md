@@ -4705,3 +4705,51 @@ PYTHONPATH=tools python3 -m unittest test_pro121_graphics_isolation
 make test-intel-bdw-surface test-intel-gt-air71-desktop test-intel-gt-desktop
 make test-scanout-transfer test-intel-bdw-stolen-scanout test-intel-bdw-primary-flip
 ```
+
+### Original-plus-one flip simulation · 2026-12-18
+
+Run `make test-pro121-original-flip` for the
+[host-only model](../../tools/test_pro121_original_flip.c). The host uses
+the family damage and X-tile copy functions on full-size RAM images.
+It models the plane independently. No native admission, MMIO, GPU
+mapping, engine retirement or timer policy changes are involved. The
+simulator assumes exclusive writers, stable mappings, peer exclusion,
+route ownership, visibility and auxiliary-reader control. The actual
+Pro has no such grant.
+
+Use the original at GPU offset zero and one candidate outside the
+inherited fence and below the protected blitter. The model counts 51
+aligned starts and exercises the first and last. Only 4000 image pages
+per slot may change. It checks the 128-page translation tails and 32
+padding pages as canaries. The original's final 32 pages exist only in
+the test allocation. Save each image before drawing. The two backups
+together cost 31.25 MiB, excluding the compositor image and metadata.
+
+A programmed surface may remain pending. Require a fresh sequence,
+frame advancement and two matching live reads. Hold both buffers until
+a later sample confirms the same target and retirement of prior readers.
+The model allows 256 observations and 100 ms per transition, including
+that last check. These are synthetic bounds. It does not measure real
+time, panel output or cache visibility.
+
+| Presented frames | Total flips including handback | Return sequence |
+|---:|---:|---|
+| 0 | 0 | Verify originals |
+| 1 | 2 | Flip back to the untouched original, then restore spare |
+| 32 | 34 | Refresh and flip to spare, restore original offscreen, flip back, restore spare |
+| 33 | 34 | Restore original offscreen, flip back, restore spare |
+
+The tests decode every displayed pixel in RAM, check pending damage on both
+buffers and compare both restored images with their initial patterns.
+Cancellation before posting can discard prepared work. Once posted,
+wait for latch and retirement. A stale observation, missing frame
+advance, uncertain store, lost ownership, failed visibility or corrupt
+snapshot stops the model with both buffers retained. No retry, blind
+return flip or release is allowed in that state. Fresh fault fixtures
+are independent sessions. Backup checks detect the injected corruption
+and are not a hardware integrity guarantee.
+
+The first physical question remains whether the spare can be held
+exclusively and its contents made visible to the display. The original
+also needs all competing writers stopped before sustained reuse.
+Simulation does not authorize either step.

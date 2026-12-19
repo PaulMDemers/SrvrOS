@@ -5575,6 +5575,14 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I shared/include -idirafter userspace/lib/include $< userspace/init/http_trial.c -o $@
 
+.PHONY: test-pro121-original-flip
+test-core: test-pro121-original-flip
+test-pro121-original-flip: build/tests/pro121-original-flip$(HOST_EXE)
+	$<
+build/tests/pro121-original-flip$(HOST_EXE): tools/test_pro121_original_flip.c kernel/include/srvros/intel_bdw_surface.h kernel/include/srvros/ram_copy.h kernel/include/srvros/intel_bdw_primary_flip.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
 .PHONY: test-intel-bdw-surface
 test-core: test-intel-bdw-surface
 test-intel-bdw-surface: build/tests/intel-bdw-surface$(HOST_EXE)
