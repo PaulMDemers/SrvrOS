@@ -5754,3 +5754,14 @@ running in both samples, translation stayed off, Wi-Fi was fenced and
 EFI issued no grants. All three USB snapshots replayed. Ubuntu boot ID
 changed, next_entry cleared and installed and recovery hashes matched.
 Operator confirmed automatic return to Ubuntu.
+
+## 2026-12-19 · Unified Home integration
+
+Branch `device/macbookpro12-1/unified-home` starts at integrated main
+`2b3ce19bacb8d4f4b01c71b0bb1fe43b8b719952`. Scope covers opt-in stage
+selection and verification, kernel desktop startup and cleanup, host tests
+and a disposable exact-stage VM check. Reuse ordinary deskd Home with the
+compact app image, a writable USB workspace and the existing Pro providers.
+Preserve the inherited display, Wi-Fi fence, SSD reservations, USB timing,
+production scheduler and blocked GPU retirement and VT-d activation.
+Native acceptance is pending.
