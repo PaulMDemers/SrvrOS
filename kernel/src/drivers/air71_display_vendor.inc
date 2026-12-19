@@ -242,6 +242,9 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
     expected.command=HDMI_GET;
     expected.response=v.reply;
     if(!hda_unmap(&v.h) || vmm_virt_to_phys_in_space(a->cr3,HDA_VA,&old) ||
+#ifdef SRVROS_AIR71_WPULSE
+       (hdmi_capture.complete && !wp_route(&v)) ||
+#endif
        !gate_capture_state(a,&sample,&clean,2,v.state) || !gate_same(&expected,&sample) ||
        !well_dependencies(a,&clean) || !vendor_owned(&v,2))goto halt;
 #ifdef SRVROS_AIR71_HRESET

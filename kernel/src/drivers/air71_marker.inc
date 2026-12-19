@@ -18,7 +18,10 @@ bool air71_marker(unsigned step) {
         "A   CONTROL    Before   No request change\n",
         "A   CONTROL    After    Firmware still in control\n\n",
         "B   TRANSFER   Before   Firmware to SrvrOS and back\n",
-#ifdef SRVROS_AIR71_HRESET
+#ifdef SRVROS_AIR71_WPULSE
+        ("B   TRANSFER   After    Firmware restored and verified\n"
+         "    Watch bar through well pulse. Photograph H line if stuck.\n"),
+#elif defined(SRVROS_AIR71_HRESET)
         ("B   TRANSFER   After    Firmware restored and verified\n"
          "    HDMI reset. If stuck photograph full H line incl. time\n"),
 #elif defined(SRVROS_AIR71_HWAKE)

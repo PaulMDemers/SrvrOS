@@ -42,10 +42,22 @@ static bool panel_owner(const struct adapter *a) {
 /* The display well covers VGA, the other DDI buffers, audio and B/C
  * interrupt logic. IMR may legitimately contain all ones. Read IIR
  * without acknowledging it. Never infer authority to switch off. */
-enum panel_group { PANEL_POWER, PANEL_EDP, PANEL_VGA, PANEL_AUDIO, PANEL_IRQ };
+enum panel_group { PANEL_POWER, PANEL_EDP, PANEL_VGA, PANEL_AUDIO, PANEL_IRQ,
+#ifdef SRVROS_AIR71_WPULSE
+    PANEL_A, PANEL_B, PANEL_C, PANEL_TRANS_A, PANEL_EDP_DDI, PANEL_EDP_CTL,
+#endif
+};
 static const struct {
     unsigned page,count,offset[14];
 } panel_words[]={
+#ifdef SRVROS_AIR71_WPULSE
+    [PANEL_A]={0x70000,8,{8,0x180,0x188,0x19c,0x1a4,0x1ac,0x180,0x40}},
+    [PANEL_B]={0x71000,4,{8,0x180,0x80,0x84}},
+    [PANEL_C]={0x72000,4,{8,0x180,0x80,0x84}},
+    [PANEL_TRANS_A]={0x60000,4,{0x400,0x1c,0,0xc}},
+    [PANEL_EDP_DDI]={0x6f000,3,{0x400,0,0xc}},
+    [PANEL_EDP_CTL]={0x7f000,1,{8}},
+#endif
     [PANEL_POWER]={0x45000,14,{0x400,0x404,0x408,0x40c,0x108,0x10c,0x110,
                                0x100,0x104,0x200,0x120,0x124,0x128,0x260}},
     [PANEL_EDP]={0x64000,7,{0x800,0x840,0,0x100,0x200,0x300,0x400}},

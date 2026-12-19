@@ -19,6 +19,10 @@ static bool hr_sample(struct vendor_lease *v) {
     return !hr.wake && hr.state<=1 && vendor_owned(v,2);
 }
 
+#ifdef SRVROS_AIR71_WPULSE
+#include "air71_well_pulse.inc"
+#endif
+
 /* Two 28-GET recovery batches, charged at the slower observed rate.
  * Add 8 ms for pulse, settle, inter-pass delay and checkpoints.
  * Keep the last 25 ms for handback. This estimate can only refuse.
@@ -95,6 +99,9 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
         if(!h04_mark(v,5+2*n,differs?panel_words[g].offset[i]+1:0,differs?values[i]:0) ||
            !well_expected(g,values))return false;
     }
+#ifdef SRVROS_AIR71_WPULSE
+    if(!wp_route(v))return false;
+#endif
     if(!h04_mark(v,16,0,0) || !clean)return false;
     if(!h04_mark(v,17,0,0) || !vendor_owned(v,2))return false;
     if(!h04_mark(v,18,0,0) ||
@@ -106,6 +113,9 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     if(hp.points!=5)return false;
     uint64_t a=hp.cut[1]-hp.cut[0],b=hp.cut[3]-hp.cut[2];
     hp.estimate=8000+2*(a>b?a:b);
+#ifdef SRVROS_AIR71_WPULSE
+    hp.estimate+=3000; /* Additional well, remap and dependency work. */
+#endif
     if(!h04_mark(v,21,0,0) || !vendor_quiet(v,2,HDMI_GET))return false;
     h04.gate=timer_monotonic_us()-v->start;
     if(!h04.gate || h04.gate>=45000)return false;
@@ -120,6 +130,9 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     begin=timer_monotonic_us();
     hr.phase=3;
     if(!timer_delay_us(1100) || !hr_sample(v) || hr.control || hr.state)return false;
+#ifdef SRVROS_AIR71_WPULSE
+    if(timer_monotonic_us()-begin>=2000 || !air71_well_pulse(v))return false;
+#endif
     hr.low=timer_monotonic_us()-begin;
     if(hr.low<1100 || hr.low>=10000 || !hr_edge(v,1))return false;
     begin=timer_monotonic_us();
@@ -161,6 +174,16 @@ static void hreset_fault(void) {
 }
 static void hreset_report(void) {
     unsigned total=hdmi_capture.count+hwake.commands;
+#ifdef SRVROS_AIR71_WPULSE
+    if(hr.phase==9 && wp.routes==2 && wp.restored)
+        console_printf("air71-wpulse: v=1 active=1 routes=%u frames=%u,%u states=1,3,2,0,2,3,1 edges=%u off=%u on=%u restored=%u down_us=%u up_us=%u us=%u tsc=%u c2=%u c3=%u\n",
+        (uint64_t)wp.routes,(uint64_t)wp.frames[0],(uint64_t)wp.frames[1],
+        (uint64_t)wp.writes,(uint64_t)wp.off,(uint64_t)wp.on,(uint64_t)wp.restored,
+        wp.down,wp.up,wp.us,wp.tsc,wp.c2,wp.c3);
+    unsigned maps=wp.writes?7:(hr.phase?6:5);
+#else
+    unsigned maps=hr.phase?6:5;
+#endif
     console_printf("air71-hprof: setup=%u first=%u tag=%u second=%u wake=%u guards=%u guard_us=%u pairs=%u joined=%u reserve=%u admit=%u recovered=%u returned=%u\n",
         hp.cut[0],hp.cut[1],hp.cut[2],hp.cut[3],hp.cut[4],hp.guards,hp.owner_us,
         hp.paired,hp.joined,hp.estimate,hp.admit,hp.recovered,hp.returned);
@@ -175,6 +198,6 @@ static void hreset_report(void) {
     console_printf("air71-hdmi: v=4 pci=6,2,6 reads=%u icis_ack=%u max_us=%u complete=%u valid=1 state=%u wake=0 maps=%u retired=%u reset=%u sets=%u restored=1\n",
         (uint64_t)total-(hwake.commands+1)/2,(uint64_t)total-(hr.edges==2),
         hdmi_capture.longest,(uint64_t)hdmi_capture.complete,(uint64_t)(hr.edges?1:hwake.final),
-        (uint64_t)(hr.phase?6:5),(uint64_t)(hr.phase?6:5),(uint64_t)(hr.edges==2),
+        (uint64_t)maps,(uint64_t)maps,(uint64_t)(hr.edges==2),
         (uint64_t)(hwake.commands+1)/2);
 }

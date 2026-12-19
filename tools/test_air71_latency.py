@@ -103,6 +103,49 @@ class ConstraintTests(unittest.TestCase):
             subprocess.run([exe], check=True)
 
 
+    def test_air71_well_pulse(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        from air71_constraints import hdmi_widgets_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "widgets"
+            subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-Ishared/include", "-DSRVROS_AIR71_WPULSE", "-DSRVROS_AIR71_HRESET", "-DSRVROS_AIR71_HWAKE", "-DSRVROS_AIR71_TRANSFER", "-DSRVROS_AIR71_HDA_OWNER", "-Ikernel/include",
+                            "-DTEST_AIR71_VENDOR", "-DSRVROS_AIR71_VENDOR", "-DSRVROS_AIR71_WIDGET",
+                            "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
+                            "kernel/src/drivers/intel_hda_owner.c", "-o", exe], cwd=root, check=True)
+            logs = [subprocess.check_output([exe, str(n)]) for n in range(119)]
+        names = ("boot.log", "exit.log")
+        def parse(a, b):
+            return hdmi_widgets_result(dict(zip(names, (a, b))), hreset=True, hmark=True,
+                                       h04=True, hprof=True, joined=True, wpulse=True)
+        for n, log in enumerate(logs):
+            if n in (0, 20, 27):
+                pulse = parse(log, log)["well_pulse"]
+                self.assertEqual(pulse["c3"], 123)
+                self.assertFalse(pulse["coordinated"])
+                self.assertTrue(pulse["off_verified"] and pulse["restored"])
+            else:
+                with self.assertRaises(ValueError):
+                    parse(log, log)
+        good = logs[0]
+        with self.assertRaises(ValueError):
+            hdmi_widgets_result(dict.fromkeys(names, good), hreset=True, hmark=True,
+                                h04=True, hprof=True, joined=True)
+        for a, b in [(b"air71-wpulse:", b"x:"), (b"frames=800,802", b"frames=800,800"),
+                     (b"2,0,2", b"2,2,2"), (b"off=1 on=1", b"off=0 on=1"),
+                     (b"down_us=", b"down_us=1000"), (b"up_us=", b"up_us=1000"),
+                     (b"c3=123", b"c3=900000"), (b"maps=7 retired=7", b"maps=7 retired=6"),
+                     (b"reserve=", b"reserve=9"), (b"low=1634", b"low=1500")]:
+            bad = good.replace(a, b)
+            self.assertNotEqual(good, bad)
+            with self.assertRaises(ValueError):
+                parse(bad, bad)
+            with self.assertRaises(ValueError):
+                parse(good, bad)
+
     def test_hdmi_reset(self):
         from pathlib import Path
         import subprocess

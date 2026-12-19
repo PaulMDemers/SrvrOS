@@ -264,7 +264,7 @@ def display_vendor_result(data):
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
 
 
-def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=False, hprof=False, joined=False):
+def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=False, hprof=False, joined=False, wpulse=False):
     """Reconstruct each pass from the advertised topology, independently of the kernel."""
     prior = display_reply_result(data)
     if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
@@ -274,12 +274,27 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
     def rows(name):
         return [s for s in data[name].decode(errors="replace").splitlines()
                 if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:",
-                                 "air71-htag:", "air71-sdin:", "air71-hreset:", "air71-hmark:", "air71-h04:", "air71-hprof:"))]
+                                 "air71-htag:", "air71-sdin:", "air71-hreset:", "air71-hmark:", "air71-h04:", "air71-hprof:", "air71-wpulse:"))]
 
     log = rows("boot.log")
     if log != rows("exit.log") or not 10 <= len(log) <= 152:
         raise ValueError("Missing or conflicting HDMI capture")
     evidence = {}
+    if wpulse:
+        if not (joined and hprof and h04 and hmark and hreset) or len(log) != 149:
+            raise ValueError("Missing physical well pulse or recovery records")
+        before, after, down, up, us, tsc, c2, c3 = numbers(
+            r"air71-wpulse: v=1 active=1 routes=2 frames=(\d+),(\d+) states=1,3,2,0,2,3,1 "
+            r"edges=2 off=1 on=1 restored=1 down_us=(\d+) up_us=(\d+) us=(\d+) "
+            r"tsc=(\d+) c2=(\d+) c3=(\d+)", log[-29])
+        if (max(before, after) >= 0xffffffff or not 1 <= (after-before) % 2**32 <= 6
+                or max(down, up) >= 1000 or not 500 <= us < 1000
+                or not 1400 * us <= tsc <= 1800 * us or c2 + c3 > tsc):
+            raise ValueError("Invalid well power timing, scanout or package counters")
+        evidence["well_pulse"] = dict(frames=[before, after], off_verified=True, restored=True,
+                                      down_us=down, up_us=up, sample_us=us, tsc=tsc, c2=c2, c3=c3,
+                                      coordinated=False, active_bsp=True)
+        del log[-29]
     if joined and not hprof:
         raise ValueError("Missing HDMI ownership profile")
     if hprof:
@@ -291,7 +306,7 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
             rf"guards=(\d+) guard_us=(\d+) pairs=226 {boundary}reserve=(\d+) admit=(\d+) "
             r"recovered=(\d+) returned=(\d+)", log[-28])
         if (not 0 < setup < first < tag < second < wake < admit < 45000
-                or reserve != 8000 + 2 * max(first - setup, second - tag)
+                or reserve != (11000 if wpulse else 8000) + 2 * max(first - setup, second - tag)
                 or admit + reserve >= 75000 or not admit < recovered < 75000
                 or not recovered < returned < 100000 or not guards or cost > returned):
             raise ValueError("Invalid HDMI recovery budget or handback")
@@ -331,9 +346,12 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
                 r"air71-hreset: phase=9 edges=2 low=(\d+) settle=(\d+) presence=1 first_cmd=(\d+) icis=0", log[-4])
             if not 1100 <= low < 10000 or not 2000 <= settle < 10000 or cmd not in (0, 0x8f8100):
                 raise ValueError("Invalid display link reset timing or retained command")
+            if wpulse and low < 1100 + us + down + up:
+                raise ValueError("Power pulse exceeds link reset interval")
+            maps = 7 if wpulse else 6
             longest, = numbers(
                 r"air71-hdmi: v=4 pci=6,2,6 reads=115 icis_ack=116 max_us=(\d+) complete=1 "
-                r"valid=1 state=1 wake=0 maps=6 retired=6 reset=1 sets=2 restored=1", log[-3])
+                rf"valid=1 state=1 wake=0 maps={maps} retired={maps} reset=1 sets=2 restored=1", log[-3])
             evidence.update(low_us=low, settle_us=settle, first_cmd=cmd, presence_retained=True)
         else:
             longest, = numbers(

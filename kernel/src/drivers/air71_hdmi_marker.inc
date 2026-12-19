@@ -109,7 +109,12 @@ static bool h04_mark(struct vendor_lease *v,unsigned n,unsigned offset_plus_one,
 
 bool air71_hdmi_marker(struct vendor_lease *v,unsigned step,uint32_t a,uint32_t b) {
     static const char *const labels[]={"","DMA inhibit","Codec checks","Wake clear",
-        "Well check","Reset pulse","Link status","Reply slot","Vendor GET",
+#ifdef SRVROS_AIR71_WPULSE
+        "Route check","Well pulse",
+#else
+        "Well check","Reset pulse",
+#endif
+        "Link status","Reply slot","Vendor GET",
         "Snapshot A","Snapshot B","Final GET","DMA restore","Verified"};
     if(!step || step!=hm_step+1 || step>=sizeof labels/sizeof labels[0] ||
        v->h.initial.command!=((step==1 || step==13)?6u:2u))return false;

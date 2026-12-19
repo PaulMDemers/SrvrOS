@@ -7261,3 +7261,45 @@ Firmware well ownership was restored. Physical shutdown remains
 untested. All 318 prior files matched, offline USB checks passed,
 the used selection was cleared and Ubuntu default and recovery
 were verified. No boot armed.
+
+### Air7,1 isolated physical well qualification — v24
+
+The operator confirmed automatic Ubuntu return for 3949f4c160943fc9
+but missed the marker. Visual continuity during the powered link reset
+is still unconfirmed. The separate wpulse profile uses only the Air7,1
+workspace and EFI helper. No ordinary boot or Home changes.
+
+Keep AC and USB connected. Watch the bar through A and B including
+the HDMI reset and well pulse, until C announces the planned clear.
+Report flicker or blackout and whether Ubuntu returned automatically.
+Photograph the full H line if held for a minute and restart into Ubuntu.
+
+Keep the powered control and covered transfer as prerequisites.
+Follow the [Broadwell power domains](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_map.c)
+and [power well and IRQ sequencing](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c).
+Under the exclusive HDMI lease check the original eDP timing, route,
+plane A, inactive A/B/C transcoders and inactive B/C planes against
+the Air7,1 capture. Require the same route and advancing frames before
+PCI handback. Keep the B/C interrupts disabled and masked, pending
+bits clear, other ports quiet, VGA disabled and original watermarks.
+No interrupt acknowledgements, display modeset or Thunderbolt changes.
+
+Use the v23 codec and wake sequence. Reserve another 3000 us in
+the admission estimate for the well and remapping work. Keep the
+45/75/100 ms limits. With DMA inhibited and CRST asserted, remove
+the HDA alias and check absence. Transfer BIOS to driver with
+overlap. Drop only the last driver request. Require two complete
+all-zero reads of all four controls on each side of a 500 us sample.
+A failed read or transition cannot establish OFF. Reassert driver,
+verify ON and return to BIOS with overlap. If a driver set is lost,
+only a fresh confirmed OFF and owned alias permit one emergency BIOS
+set. Emergency recovery cannot pass. On disputed restoration retain
+exclusion and stop. Never access a switched block during the pulse.
+
+After ON, check all dependencies before remapping HDA and releasing
+reset. Require the new presence event, all four codec snapshots,
+seven retired HDA mappings and normal PCI handback. The earlier
+32 RTC-backed coordinated waits give the powered package C3 baseline.
+Report separate TSC, package C2 and C3 deltas during OFF. The BSP
+stays active after peer retirement, so a zero C3 delta in this short
+window cannot establish whether the well blocks coordinated idle.

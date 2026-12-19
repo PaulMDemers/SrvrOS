@@ -13,6 +13,10 @@ static uint32_t pipe_page[1024],mock_page[1024];
 static unsigned mode,maps,reports;
 #ifdef SRVROS_AIR71_HRESET
 static unsigned marker_calls,fault;
+#ifdef SRVROS_AIR71_WPULSE
+static unsigned wp_stores,route_reads;
+static bool dark;
+#endif
 #endif
 static bool mapped;
 static uint64_t time_us;
@@ -66,6 +70,10 @@ static bool package_graphics_bar(unsigned lo,unsigned hi,unsigned cmd,uint64_t *
 }
 static bool backing_range_reserved(uint64_t pa,unsigned size){return pa>=0xc0000000 && size==4096;}
 static bool intel_cache_probe_edp_uc_page(uint64_t pa,unsigned off,uint64_t base){
+#ifdef SRVROS_AIR71_WPULSE
+    if(off==0x70000 || off==0x71000 || off==0x72000 || off==0x60000 ||
+       off==0x6f000 || off==0x7f000)return pa==base+off;
+#endif
     return mode!=8 && pa==base+off && (off==0x45000 || off==0x64000 || off==0x44000 || off==0x41000 || off==0x65000);
 }
 static bool intel_cache_probe_context(struct x86_cache_snapshot *s){s->cpu.physical_bits=39;return true;}
@@ -73,6 +81,32 @@ static bool vmm_virt_to_phys(uint64_t va,uint64_t *p){assert(va==CAPTURE_VA && p
 static bool map_page(struct adapter *a,unsigned i,uint64_t pa){
     assert(a->gpu==&gpu && !i && !mapped);mapped=true;maps++;
     memset(mock_page,0,sizeof mock_page);
+#ifdef SRVROS_AIR71_WPULSE
+    assert(!dark);
+    if(pa>=0xc0060000 && pa!=0xc0064000 && pa!=0xc0065000){
+        maps--;
+        route_reads++;
+        if(pa==0xc0070000){
+            mock_page[2]=0x40000000;
+            mock_page[0x180/4]=0x98000400;
+            mock_page[0x188/4]=0x1600;
+            mock_page[16]=route_reads==1 || fault==108?800:802;
+        }else if(pa==0xc0071000 || pa==0xc0072000){
+            mock_page[2]=fault==107?0xc0000000:0x40000000;
+        }else if(pa==0xc0060000){
+            mock_page[256]=0x30000;
+            mock_page[7]=0x055502ff;
+        }else if(pa==0xc006f000){
+            mock_page[256]=(fault==109 && wp_stores)?0:0x82200000;
+            mock_page[0]=0x05db0555;
+            mock_page[3]=0x031f02ff;
+        }else{
+            assert(pa==0xc007f000);
+            mock_page[2]=fault==110?0:0xc0000000;
+        }
+        return true;
+    }
+#endif
     if(mode==9)return false;
     if(maps%6==2){
         mock_page[0]=1u<<31;
@@ -145,6 +179,16 @@ static bool vendor_map(uint64_t root,uint64_t va,uint64_t pa,unsigned flags);
 static bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,unsigned flags){
 #ifdef TEST_AIR71_VENDOR
     if(va!=CAPTURE_VA)return vendor_map(root,va,pa,flags);
+#endif
+#ifdef SRVROS_AIR71_WPULSE
+    if(grants==2 && route_reads==6){
+        assert(held && !mapped && flags==7 && root==1 && pa==0xc0045000 && va==CAPTURE_VA);
+        if(fault==111)return false;
+        mock_page[256]=0xc0000000;
+        mock_page[257]=mock_page[258]=mock_page[259]=0x40000000;
+        writable=mapped=true;
+        return true;
+    }
 #endif
     assert(root==1 && va==CAPTURE_VA && pa==0xc0045000 && flags==7 && held && !mapped && maps==18+18*grants);
     grants++;
@@ -246,6 +290,35 @@ static volatile uint32_t *mock_hdmi_pixels(void){
     if(fault==83 && marker_calls==5)hda_page[26]=0;
     return strip;
 }
+#ifdef SRVROS_AIR71_WPULSE
+static void mock_wp_write(void *ctx,unsigned i,uint32_t value){
+    static const unsigned reg[]={1,0,1,1,0,1};
+    static const unsigned req[]={1,0,0,1,1,0};
+    assert(ctx && held && writable && mapped && !hda_live && hda_pci==2 &&
+           edge_count==1 && !hda_page[2] && !hda_page[3] && !hda_page[26]);
+    assert(wp_stores<6 && i==reg[wp_stores] && (value>>31)==req[wp_stores]);
+    wp_stores++;
+    mock_page[256+i]=value&0x80000000;
+    if(fault==118 && wp_stores==4){
+        mock_page[257]=0;
+        return;
+    }
+    dark=wp_stores==3 && fault!=112;
+    for(unsigned n=256;n<260;n++)
+        mock_page[n]=(mock_page[n]&0x80000000)|(dark?0:0x40000000);
+    if(fault==113 && dark)mock_page[259]=0x40000000;
+    if(fault==114 && wp_stores==4)mock_page[259]=0;
+}
+static uint64_t mock_wp_counter(unsigned index){
+    assert(dark && !hda_live && wp_stores==3);
+    static unsigned reads;
+    reads++;
+    if(index==0x10)return time_us*1600;
+    assert(index==0x60d || index==0x3f8);
+    if(index==0x3f8 && reads==4)return fault==115?9999999:123;
+    return 0;
+}
+#endif
 static void mock_hdmi_edge(unsigned up){
     assert(up==edge_count && up<=1 && held && hda_write && hda_live && !mapped &&
            hda_pci==2 && hda_page[2]==1-up && !hda_page[3] && sdin_writes==1 &&
@@ -422,7 +495,11 @@ static bool hda_endpoint(void *ctx,struct intel_hda_endpoint *e){
     *e=(struct intel_hda_endpoint){0x160c8086,0x04030009,0x011a106b,mode==31?2:hda_pci,1,0,1,INTEL_HDA_BASE|4,0,true};
     return true;
 }
-static bool hda_guard(void *ctx){return ctx && held && !mapped && mode!=32 &&
+static bool hda_guard(void *ctx){return ctx && held && (!mapped
+#ifdef SRVROS_AIR71_WPULSE
+    || (writable && !hda_live && edge_count==1 && hda_pci==2)
+#endif
+    ) && mode!=32 &&
     ((struct hda_adapter *)ctx)->initial.command==hda_pci;}
 static bool hda_basic(void *ctx){return hda_guard(ctx) && hda_live;}
 static bool hda_map(void *ctx){
@@ -491,6 +568,9 @@ static bool unmap_page(struct adapter *a,unsigned i){
     assert(a && !i && mapped);if(mode==14 || (mode==21 && maps==11))return false;
 #ifdef SRVROS_AIR71_TRANSFER
     if(writable){
+#ifdef SRVROS_AIR71_WPULSE
+        if(fault!=114 || !wp_stores)
+#endif
         assert(mock_page[256]==0xc0000000 && mock_page[257]==0x40000000);
         writable=false;
     }
@@ -510,6 +590,10 @@ static uint64_t timer_monotonic_us(void){
 static bool timer_delay_us(unsigned us){
 #ifdef SRVROS_AIR71_HWAKE
 #ifdef SRVROS_AIR71_HRESET
+#ifdef SRVROS_AIR71_WPULSE
+    if(us==500 && fault==116)return false;
+    if(us==500 && fault==117)time_us+=1000;
+#endif
     if((fault==41 && us==1100) || (fault==42 && us==2000 && edge_count==2))time_us+=10000;
 #endif
     if(sdin_writes && us==25 && ++polls==4){
@@ -559,6 +643,20 @@ int main(void){
         }
     }
     assert(hr_budget(44999,30000) && !hr_budget(45000,8000) && !hr_budget(44999,30001));
+#ifdef SRVROS_AIR71_WPULSE
+    if(fault>=107){
+        assert(!pass && !safe && held && hda_pci==2 && pci_stores==1);
+        if(fault==107 || fault==110)assert(!edge_count && !wp_stores);
+        else if(fault==111)assert(edge_count==1 && !wp_stores);
+        else if(fault==108 || fault==109)assert(edge_count==2 && wp_stores==6);
+        else if(fault==118)assert(edge_count==1 && wp_stores==5 && wp.restored && !dark);
+        else if(fault==114)assert(edge_count==1 && wp_stores==4);
+        else assert(edge_count==1 && wp_stores==6 && wp.restored && !dark);
+        return 0;
+    }
+    if(pass)assert(wp_stores==6 && wp.off && wp.on && wp.restored && !dark &&
+                   wp.routes==2 && route_reads==12 && wp.c3==123);
+#endif
     if(fault>=95){
         assert(!safe && !pass && held && !edge_count && !sdin_writes && pci_stores==1);
         assert(gets==(fault==104?28u:2u) && acks==gets && !tag);
