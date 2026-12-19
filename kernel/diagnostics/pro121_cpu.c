@@ -12,6 +12,9 @@ static bool attempted, published, complete, qualified;
 bool pro121_cpu_qualified(void) {
     return qualified && published && pro121_cpu_safe();
 }
+#ifdef PRO121_CPU_WAKE
+#include "pro121_cpu_wake.inc"
+#endif
 static unsigned signature;
 static uint64_t terminal[4], faults[4];
 
@@ -60,6 +63,9 @@ static bool inventory(void) {
  * can be recorded as a refusal. An unaccounted processor blocks USB. */
 bool pro121_cpu_safe(void) {
     if (!attempted) return false;
+#ifdef PRO121_CPU_WAKE
+    if (!timer_clean) return false;
+#endif
     if (!published) return true;
     if (!complete) return false;
     for (unsigned i=1;i<4;i++) {
@@ -106,6 +112,8 @@ void pro121_cpu_run(bool correlated) {
     }
 #ifdef PRO121_PEER_C3
     if (ok) ok=peer_run();
+#elif defined(PRO121_CPU_WAKE)
+    if (ok) ok=wake_run();
 #endif
     for (unsigned i=1;i<4;i++) put(&PRO_SLOT(i).command,AP_PROBE_STOP);
     for (unsigned i=1;i<4;i++) {

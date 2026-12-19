@@ -61,7 +61,12 @@ bool pro121_save_receipt(const struct pro121_receipt *r,bool (*safe)(bool)) {
     workqueue_init();
     if (!scheduler_start_idle_worker()) return false;
     timer_wall_init();
+#ifdef PRO121_CPU_WAKE
+    extern bool pro121_lapic_ready;
+    if (!pro121_lapic_ready && !lapic_init()) return false;
+#else
     if (!lapic_init()) return false;
+#endif
     lapic_timer_init(32,10000000);
     ioapic_init();
     xhci_init();

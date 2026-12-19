@@ -11247,3 +11247,27 @@ test-pro121-peer: build/tests/pro121-peer$(HOST_EXE)
 build/tests/pro121-peer$(HOST_EXE): tools/test_pro121_peer.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_peer_c3.inc kernel/diagnostics/ap_probe.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/package_audit_core.c -o $@
+
+P121_WAKE := build/pro121-cpu-wake
+P121_WAKE_BASE := $(filter-out build/ap-probe/entry.o $(P121_EFI)/return.o build/kernel/src/arch/x86_64/idt.c.o,$(P121_CPU_COMMON) $(KERNEL_OBJ)) build/air71-cycles/entry.o build/intel-gt-wake-check-vcs1-c3/idt.o $(P121_WAKE)/return.o
+$(P121_WAKE)/return.o: kernel/diagnostics/pro121_efi_return.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_WAKE -c $< -o $@
+$(P121_WAKE)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_WAKE)/fixture.o $(P121_WAKE)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_WAKE)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -Wframe-larger-than=2048 -c $< -o $@
+$(P121_WAKE)/native.elf: $(P121_WAKE_BASE) $(P121_WAKE)/native.o $(P121_WAKE)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_WAKE)/vm.elf: $(P121_WAKE_BASE) $(P121_CPU)/vm.o $(P121_WAKE)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_WAKE)/return.d $(P121_WAKE)/native.d $(P121_WAKE)/cpu.d $(P121_WAKE)/fixture.d
+.PHONY: vm-pro121-cpu-wake
+vm-pro121-cpu-wake: $(P121_WAKE)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-wake
+.PHONY: test-pro121-cpu-wake
+test-pro121-cpu-wake:
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_cpu_wake test_pro121_peer test_pro121_cpu test_pro121_efi_report

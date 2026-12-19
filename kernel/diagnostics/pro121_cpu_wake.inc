@@ -1,0 +1,111 @@
+/* Only in the standalone Pro CPU0 diagnostic. The APIC 2 store loop is
+ * shared with the Air single-wake probe. No device IRQs or workers yet. */
+#include "air71_mwait_caps.inc"
+static void checkpoint(const char *label) {
+    console_printf("pro121-step: %s\n",label);
+    console_sync();
+}
+#define SRVROS_AIR71_AP_TIMER
+#include "air71_private_timer.inc"
+#undef SRVROS_AIR71_AP_TIMER
+
+_Static_assert(offsetof(struct slot,done)==184 && offsetof(struct slot,early)==200 &&
+               offsetof(struct slot,tsc_delta)==208,"watchdog assembly layout");
+static bool timer_clean=true;
+bool pro121_lapic_ready;
+bool lapic_init(void);
+
+static bool guarded_signal(struct slot *s,unsigned cmd,uint64_t start,bool done) {
+    for(unsigned i=0;i<1000000;i++) {
+        uint64_t us=timer_monotonic_us()-start;
+        if(us>(done?20000:1000) || get(&s->fault) || get(&s->state)!=1 || get(&s->early))
+            return false;
+        uint64_t seen=get(done?&s->done:&s->armed);
+        if(seen==cmd)return !get(&s->early);
+        if(seen!=(cmd==33?0:cmd-1))return false;
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+
+static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) {
+    bool dry=cmd==33,store=cmd==34;
+    unsigned prior=dry?0:cmd-1;
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory");
+    if((flags&512) || !jt_quiet() || get(&s->armed)!=prior || get(&s->done)!=prior ||
+       get(&s->ack)!=32 || get(&s->apic)!=2 || get(&s->early) || !air_mwait_caps())return false;
+    put(&s->tsc_delta,cycles*(store?3000:16000)/us);
+    uint64_t start=timer_monotonic_us();
+    put(&s->command,cmd);
+    if(!guarded_signal(s,cmd,start,false) || get(&s->done)!=prior)return false;
+    uint64_t elapsed=0,pending=0,fired=0;
+    if(!dry) {
+        uint64_t begin=timer_monotonic_us();
+        if(!jt_arm() || timer_monotonic_us()-start>1500)return false;
+#ifdef PRO121_CPU_FIXTURE
+        for(unsigned i=0;i<1000000;i++) {
+            if(get(&s->done)!=prior || (JR(0x270)&JT_MASK) ||
+               timer_monotonic_us()-start>18000)break;
+            __asm__ volatile("pause");
+        }
+#else
+        /* Break on pending interrupts with IF clear. Recheck both sources
+         * after MONITOR so the sole backup store cannot be lost. */
+        __asm__ volatile("monitor"::"a"(&s->done),"c"(0),"d"(0):"memory");
+        if(get(&s->done)!=prior || (JR(0x270)&0xffff0000u))return false;
+        __asm__ volatile("mwait"::"a"(0x10),"c"(1):"memory");
+#endif
+        pending=(JR(0x270)&0xffff0000u)==JT_MASK;
+        fired=get(&s->done)==cmd;
+        elapsed=timer_monotonic_us()-begin;
+        if(store && fired && !pending) {
+            /* The independent timer still has to arrive and drain. */
+            for(unsigned i=0;i<1000000 && !(JR(0x270)&JT_MASK);i++)
+                if(timer_monotonic_us()-begin>12000)break;
+        }
+        if(!(JR(0x270)&JT_MASK) || !jt_drain())return false;
+    }
+    if(!guarded_signal(s,cmd,start,true))return false;
+    uint64_t guard=timer_monotonic_us()-start;
+    console_printf("pro121-cpu-wake-row: cmd=%u elapsed=%u pending=%u fired=%u finish=%u irq=%u\n",
+                   (uint64_t)cmd,elapsed,pending,fired,guard,joint_irqs);
+    if(!jt_quiet() || joint_irqs!=cmd-32 || !air_mwait_caps())return false;
+    if(store)return fired && !pending && elapsed>=2000 && elapsed<=4000 && guard>=9000 && guard<=12000;
+    return guard>=14500 && guard<=18000 && (dry || (pending && !fired && elapsed>=9000 && elapsed<=11000));
+}
+
+static bool wake_run(void) {
+    admission.vm=false;
+#ifdef PRO121_CPU_FIXTURE
+    admission.vm=true;
+#endif
+    /* Keep only the guard running. The caller repeats STOP and verifies
+     * all terminal slots on every exit, including a partial retirement. */
+    for(unsigned id=1;id<=3;id+=2) {
+        struct slot *peer=&slots[id];
+        put(&peer->command,AP_PROBE_STOP);
+        if(!wait_value(peer,true,2,&retire[id],NULL,false) ||
+           get(&peer->ack)!=AP_PROBE_STOP || get(&peer->fault))return false;
+    }
+    struct slot *s=&slots[2];
+    unsigned a,b,c,d;
+    cpuid(5,&a,&b,&c,&d);
+    if(!admission.vm && (a!=64 || b!=64 || c!=3 || d!=0x11142120))return false;
+    if(!air_mwait_caps() || read64(0x1b)!=0xfee00900 || !(pro121_lapic_ready=lapic_init()))return false;
+    checkpoint("CPU0 timer check with APIC 2 backup");
+    uint64_t t=timer_monotonic_us(),cycles=air_mwait_tsc();
+    if(!timer_delay_us(5000))return false;
+    cycles=air_mwait_tsc()-cycles;
+    uint64_t us=timer_monotonic_us()-t;
+    if(us<5000 || us>7000 || cycles<us*100 || cycles>us*5000 ||
+       (!admission.vm && (cycles<us*2600 || cycles>us*2800)))return false;
+    bool ok=jt_prove() && joint_irqs==1;
+    for(unsigned cmd=33;ok && cmd<=35;cmd++)ok=wake_round(s,cmd,cycles,us);
+    timer_clean=jt_restore();
+    if(!ok)console_printf("pro121-step: failed armed=%u done=%u early=%u delivered=%u pending=%u\n",
+        get(&s->armed),get(&s->done),get(&s->early),joint_irqs,(uint64_t)JR(0x270));
+    console_printf("pro121-cpu-wake: synthetic=%u period=%u restored=%u pass=%u\n",
+        (uint64_t)admission.vm,(uint64_t)jt.period,(uint64_t)timer_clean,(uint64_t)(ok && timer_clean));
+    return ok && timer_clean;
+}

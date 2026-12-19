@@ -39,7 +39,10 @@ def verify(folder, refusal=False):
                 raise ValueError('prior session changed')
     session, = sessions
     logs = {n: fs.read(f'{root}/{session}/{n}') for n in report.FILES}
-    if os.environ.get('PRO121_PEER_TEST') == '1':
+    if os.environ.get('PRO121_CPU_WAKE_TEST') == '1':
+        from pro121_cpu_wake import replay
+        result = replay(session, logs, '0000000000000001', synthetic=True)['status']
+    elif os.environ.get('PRO121_PEER_TEST') == '1':
         from pro121_peer import replay
         result = replay(session, logs, '0000000000000001', synthetic=True)['status']
     elif os.environ.get('PRO121_RESIDENCY_TEST') == '1':

@@ -5479,3 +5479,37 @@ Scope on device/macbookpro12-1/cpu-park is a separate Pro diagnostic
 before USB startup. Reuse the private vector 240 timer, APIC 2 timed
 store assembly and existing EFI evidence path. No changes to normal
 timer, scheduling, USB, graphics, storage, wireless or companion pins.
+
+Build with `make test-pro121-cpu-wake`, then
+`make build/pro121-cpu-wake/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-wake`. Use the Pro parking recipe with
+`srvros.pro121-cpu-wake=once` immediately after `srvros.pro121-park=once`.
+This uses the same pins as the peer trial (branch base 95159fd9b,
+origin/main inspected at 4eaaa7dbf).
+
+The isolated boot first calibrates and drains a private 10 ms LAPIC
+interrupt while polling. APIC 2 then executes three bounded TSC loops
+with a separate iteration cap. Command 33 proves a 16 ms store while
+CPU0 polls. Command 34 targets a 3 ms monitored store before the 10 ms
+timer, then drains that timer. Command 35 requires vector 240 pending
+at 9–11 ms before the 16 ms store. Each store must complete even if the
+timer wins. The 20 ms protocol bound is checked on return. It cannot
+recover a processor if both wake sources fail. Only the native image
+uses MONITOR/MWAIT with IF clear and interrupt break enabled. APIC 1
+and 3 park before calibration. This does not measure C3 residency.
+
+Replay the three saved snapshots with `pro121_cpu_wake.replay` and
+the staged release ID. In each row elapsed is time to first observation
+after timer arm began (zero for the dry test), finish is total time
+including completion of both sources where applicable. IRQ counts
+include the initial polling delivery. Verify timer restoration before
+allowing the ordinary return path. A restoration failure blocks USB.
+First Q35 polling trial rejected a late 6,611 µs store observation.
+Keep the same bounds for subsequent runs. Physical qualification pending.
+
+A later VM refused before the first row, with the timer restored.
+After moving APIC 1 and 3 parking ahead of calibration the Q35 polling
+fixture observed the dry store at 15,967 µs, the early store at 3,022 µs
+and the private timer at 10,016 µs with backup completion at 15,971 µs.
+Timer restoration, three terminal slots, USB replay, default reboot and
+missing-record and absent-USB controls passed. Six host tests passed.

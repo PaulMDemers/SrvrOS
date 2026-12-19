@@ -14,8 +14,11 @@ for name in observer vector child launcher default; do
 done
 payload="$out/srvros.elf"
 cpu=()
-unset PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
+unset PRO121_CPU_WAKE_TEST PRO121_CPU_TEST PRO121_RESIDENCY_TEST PRO121_PEER_TEST
 case ${1:-} in
+    --cpu-wake) kernel=yes; payload=build/pro121-cpu-wake/vm.elf
+           cpu=(-smp 4,sockets=1,cores=2,threads=2)
+           export PRO121_CPU_TEST=1 PRO121_CPU_WAKE_TEST=1 ;;
     --peer) kernel=yes; payload=build/pro121-peer/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 PRO121_PEER_TEST=1 ;;
@@ -88,6 +91,9 @@ CONF
     if [[ ${1:-} == --residency ]]; then
         sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-residency=read-only /' "$tmp/limine.conf"
     fi
+    if [[ ${1:-} == --cpu-wake ]]; then
+        sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-cpu-wake=once /' "$tmp/limine.conf"
+    fi
     if [[ ${1:-} == --peer ]]; then
         sed -i 's/srvros.pro121-park=once /srvros.pro121-park=once srvros.pro121-peer=c3 /' "$tmp/limine.conf"
     fi
@@ -126,6 +132,10 @@ run_guest 33
 } | cmp - "$tmp/result"
 
 if [[ $kernel == yes ]]; then
+    if [[ ${1:-} == --cpu-wake ]]; then
+        cp "$tmp/serial" "build/pro121-cpu-wake/${tmp##*/}.serial"
+        grep -aE '^pro121-(cpu-wake:|cpu-wake-row:|cpu:|ap:)' "$tmp/serial" || true
+    fi
     if [[ ${1:-} == --peer ]]; then
         cp "$tmp/serial" "build/pro121-peer/${tmp##*/}.serial"
         grep -aE '^pro121-(c3:|c3-peer:|cpu:|ap:)' "$tmp/serial" || true
@@ -133,6 +143,9 @@ if [[ $kernel == yes ]]; then
     python3 tools/pro121_efi_disk.py verify "$tmp"
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/
+    fi
+    if [[ ${1:-} == --cpu-wake ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log build/pro121-cpu-wake/
     fi
     if [[ ${1:-} == --peer ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-peer/
