@@ -1542,3 +1542,21 @@ Host coverage includes a 4,200-file indexed directory, short and
 block-backed links, cycles, confinement, page changes and worker errors.
 The disposable ext4 VM exercises the regular supervised session and
 Files-to-Text dispatch. Physical validation of this profile is pending.
+
+### Regular desktop shutdown timing investigation
+
+On release `aecbbcc77be477ec` (SrvrOS `1ec5808b7`), the automated
+physical desktop trial discovered 1,761 doc entries. Files and Text
+exited after 61.53 seconds. Console and desktop reads were 410 and
+7,652 bytes. All eleven hashes matched Ubuntu across 13,563,356 bytes.
+The report is **FAIL**. At retirement the engines were stopped and
+CI and SACT were zero, but TFD was 0x80 and SSTS was 0x133.
+SERR 0x50000 and IS 0x400000 also appeared in the earlier successful
+idle run with TFD 0x50 and SSTS 0x630. A single final sample cannot
+distinguish a transition from a persistent fault. No replay or ATA
+writes were reported. Ubuntu and recovery verified on return. The
+failure evidence is archived under the release's `browse-return`.
+
+Scope from this checkpoint against integration baseline `6c8d5ff62`
+is Air6,2 read-only AHCI shutdown timing, receipt checks and tests.
+Keep the desktop pins, command restrictions and stopped-state gate.
