@@ -156,8 +156,7 @@ WPA2 network, local hidden input and the inherited boot framebuffer.
 
 Both runs closed the display, exited with status zero and returned to
 Ubuntu with wl bound. Keep `f4209e59e1660663` as the recovery entry.
-The ordinary Haswell tear-free desktop with laptop services still needs
-separate integration and validation.
+These two sessions exercised the boot framebuffer only.
 
 ### Combined Home trial
 
@@ -172,8 +171,30 @@ Require the v6 fixture with and without a workspace, followed by a
 native Settings connect, disconnect, reconnect and exit while connected.
 Collect both lease receipts, controller return, battery and input status,
 display latches, GPU wake and mapping restoration. Check actual panel
-motion, brightness, sound and sensor readings with the operator. Native
-coexistence is pending.
+motion, brightness, sound and sensor readings with the operator.
+
+Release `3260e961cc1f17b4` at `c70401622` passed native functional
+coexistence in `session-00066300cd2d7d74-00`. The operator reported that
+everything worked nicely. Settings connected in 10.24 seconds, disconnected
+and reconnected in 9.50 seconds. Passive discovery accounted for 9.74 and
+9.01 seconds respectively. Home exited connected. Both leases retired,
+the pool was scrubbed three times and Ubuntu reclaimed the adapter with
+wl. This session did not repeat the automated HTTP workload.
+
+In 122 seconds Home presented 2,085 frames with zero late latches,
+completed 1,699 adaptive wake cycles and restored all 2,112 mappings.
+Brightness controls responded, audio playback completed, fan and thermal
+samples updated and all 27 battery attempts succeeded. The collector
+flagged one stationary 209,997 µs contact above the 200 ms tap limit.
+There were zero input errors or overflows. Preserve this warning.
+
+Drag pacing remains open. Of 334 successive drag intervals, 304 exceeded
+25 ms and the maximum was 84.7 ms. The first 256 retained slow submissions
+had a median interval of 33.36 ms. Their median time before drawing was
+0.12 ms, drawing 9.58 ms, uploading 1.63 ms and presenting 20.99 ms.
+The trace dropped 49 additional records. These selected samples cannot
+establish a Wi-Fi regression. Compare the same window and motion with
+the radio offline and online before assigning a cause.
 
 ## Automated drag regression
 
