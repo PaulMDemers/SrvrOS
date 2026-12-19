@@ -5324,3 +5324,8 @@ design a separate guarded boot path with model, topology and reset checks
 before MP startup, protected boot memory including inherited SSD buffers,
 Wi-Fi fencing, calibrated timeouts, persistent receipts and return to
 Ubuntu. Keep the bootstrap processor available to save evidence and reset.
+
+Native follow-up on 6beab2d77: separate EFI CPU diagnostic and Q35
+persistence fixture only. Reuse Pro observation, DMA checks, USB logger
+and reset. Keep production images, Air recipes and the VM-only terminal
+guest separate. Require a one-shot guarded launcher before physical use.
