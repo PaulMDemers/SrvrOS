@@ -3,6 +3,29 @@
 Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Unified Home on Air7,2
+
+Batch 8 on `device/macbookair7-2/unified-home` starts from main
+`6c8d5ff62` after #667 with Apps `fd2ec07`, UI `4c05fc09c` and Ports
+`d1868d112`. The internal radio desktop currently returns before
+normal hot-plug and laptop service startup. Bring the supported
+services together for ordinary Home while retaining the separate
+diagnostic recipes. Cover USB media, keyboard and mouse, display keys
+and Settings, keyboard light, speaker and headphone playback, volume,
+battery, temperature and fan telemetry alongside Wi-Fi and scanout.
+Use the existing device owners and check shutdown before unmounting.
+Preserve hardware gates, recovery and the inactive states of optional
+devices. Do not add fan controls, suspend or firmware changes.
+
+First checkpoint covers the Home session, driver lifecycle and input
+controls on this Air. Changes touch the BCM4360 desktop, xHCI startup,
+Broadwell presentation, GUI, SMC, audio, deskd and associated tests.
+Keep USB radio selection (#590), shared surface work (#627) and account
+migration (#550) independent. Run host and VM regressions, both
+exact-stage Q35 handoffs and a combined native session before accepting
+the services. Keep observed playback and physical controls separate
+from synthetic receipts.
+
 ## Connected desktop power
 
 **Batch 7 result.** Ordinary Home on this Air uses the verified
