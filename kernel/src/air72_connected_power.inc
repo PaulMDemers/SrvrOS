@@ -109,7 +109,10 @@ static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uin
             }
 #endif
             ++comparison.phase;
-            comparison.settle=3;
+            /* The timed discharge desktop changes PWM only between
+             * windows 0/1 and 2/3. Keep both middle windows at one duty.
+             * Verify the actual transition brackets after collection. */
+            comparison.settle=bcm_discharge && (comparison.phase==1 || comparison.phase==3)?16:3;
 #ifndef SRVROS_AIR72_PARK
             __atomic_store_n(&comparison.adaptive,comparison_phase(comparison.phase),__ATOMIC_RELEASE);
 #endif

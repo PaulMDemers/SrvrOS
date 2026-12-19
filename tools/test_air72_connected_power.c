@@ -134,11 +134,13 @@ int main(void) {
 #ifndef SRVROS_AIR72_PARK
     comparison=(__typeof__(comparison)){0};
     bcm_discharge=true;
-    for(unsigned j=0;j<25+100+9;j++) {
+    for(unsigned j=0;j<25+100+16+3+16;j++) {
         turn();
         assert(!comparison.adaptive && !comparison.invalid);
     }
-    assert(comparison.phase==4 && comparison.window[0].first.us+109000000==comparison.window[3].last.us);
+    assert(comparison.phase==4 && comparison.window[0].first.us+135000000==comparison.window[3].last.us);
+    for(unsigned i=1;i<4;i++)assert(comparison.window[i].first.us-
+        comparison.window[i-1].last.us==(i==2?3000000:16000000));
 #endif
     test_discharge();
     puts("air72-connected-power: PASS matched windows, discontinuities, missing telemetry and epoch change");

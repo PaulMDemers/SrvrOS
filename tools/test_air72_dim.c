@@ -110,8 +110,34 @@ static void verify_timer(void) {
     assert(desk_idle_dim(true) && desk_dim_end() && !desk_pwm.pending && desk_pwm.handback==1);
 #undef TICK
 }
+static uint64_t trial_now;
+static uint64_t clock_us(void) { return trial_now++; }
+static void verify_panel_trial(void) {
+    const uint64_t start=5000000;
+    struct srv_battery_status s={.state=SRV_BATTERY_ACTIVE,
+        .flags=SRV_BATTERY_VALID|SRV_BATTERY_FRESH};
+    for (unsigned fault=0;fault<6;fault++) {
+        struct desk_panel_trial p={0};
+        unsigned n=calls;
+        for (unsigned t=0;t<180;t++) {
+            trial_now=start+t*1000000ull;
+            s.sampled_us=trial_now;
+            if (fault==2 && t==80) s.flags|=SRV_BATTERY_AC_PRESENT;
+            else s.flags&=~SRV_BATTERY_AC_PRESENT;
+            refuse=(fault==3 && t==64) || (fault==4 && t==133);
+            desk_panel_tick(&p,&s,start,trial_now,fault==1 && t==80?trial_now:start,
+                            fault==5 && t==80,change,clock_us);
+            if(!fault) assert(p.lowered==(t>=64 && t<133));
+            if(fault && t>=80 && fault!=4)assert(!p.lowered);
+        }
+        assert(p.invalid==(fault!=0) && !p.lowered && !desk_pwm.pending);
+        assert(calls==n+(fault==3?1:fault==4?3:2));
+        if(!fault)assert(p.before[0]==start+64000000 && p.after[1]==start+133000001);
+    }
+}
 int main(void) {
     verify_pwm();
     verify_timer();
+    verify_panel_trial();
     puts("air72-dim: PASS battery idle, activity, AC, stale data, exit, ownership, drift and exact duty restoration");
 }

@@ -176,7 +176,7 @@ def verify_rc6(log, rows):
         row.update(rc6_us=duration, rc6_ticks=delta, **rc6_residency(delta, duration))
 
 
-def discharge_power(log, windows):
+def discharge_power(log, windows, *, panel=False):
     """Average pack power over the same four intervals as the package counter."""
     verify_gpu_policy(log)
     def records(tag, expression):
@@ -196,6 +196,26 @@ def discharge_power(log, windows):
                      r"ua=(-?\d+) uah=(\d+) soc=(\d+)")
     if len(final) != 1 or len(spans) != 4 or not 2 <= len(points) == final[0][0] <= 128:
         raise ValueError("Incomplete discharge run")
+    if panel:
+        interval = records("desktop-panel-trial", r"start=(\d+) dim_begin=(\d+) dim_end=(\d+) "
+                           r"restore_begin=(\d+) restore_end=(\d+) invalid=0")
+        duty = records("air72-backlight", r"saved=(\d+) lower=(\d+) dims=1 restores=1 "
+                       r"refused=0 pending=0 handback=0")
+        if len(interval) != 1 or len(duty) != 1:
+            raise ValueError("Missing panel timing or hardware readback")
+        saved, lower = duty[0]
+        origin, dim, dim_done, restore, restored = interval[0]
+        if (not 139 < saved <= 2777 or lower != max(139, saved//2) or
+                not 0 < origin < origin+20_000_000 <= spans[0][1] or
+                not origin+64_000_000 <= dim <= dim_done <= origin+65_000_000 or
+                not origin+133_000_000 <= restore <= restored <= origin+134_000_000 or
+                spans[3][2] >= origin+180_000_000):
+            raise ValueError("Unexpected PWM duty or panel schedule")
+        # More than one full SMC sample interval on each side, including
+        # the interpolation points outside each clipped integration window.
+        for i, begin, end in ((0, dim, dim_done), (2, restore, restored)):
+            if spans[i][2]+5_000_000 > begin or end+5_000_000 > spans[i+1][1]:
+                raise ValueError("Panel change too close to a measurement window")
     _, attempts, rejected = final[0]
     if attempts < len(points)+rejected or attempts < points[-1][0]:
         raise ValueError("Invalid sampling totals")
@@ -221,6 +241,7 @@ def discharge_power(log, windows):
 
     samples = [((p[1]+p[2])//2, -p[4]*p[5]) for p in used]
     total = previous = 0
+    areas = []
     for index, (phase, start, end) in enumerate(spans):
         row = windows[index]
         if phase != index or start <= previous or end-start != row["us"]:
@@ -236,11 +257,21 @@ def discharge_power(log, windows):
         row["battery_mw"] = round(area/row["us"]/1e9)
         previous = end
         total += area
-    return dict(battery_mw=round(total/sum(w["us"] for w in windows)/1e9),
-                battery_samples=len(samples), first_soc=used[0][7], last_soc=used[-1][7])
+        areas.append(area)
+    result = dict(battery_mw=round(total/sum(w["us"] for w in windows)/1e9),
+                  battery_samples=len(samples), first_soc=used[0][7], last_soc=used[-1][7])
+    if panel:
+        for label, indices, duty in (("original", (0, 3), saved), ("dimmed", (1, 2), lower)):
+            length = sum(windows[i]["us"] for i in indices)
+            result[label] = dict(duty=duty, battery_mw=round(sum(areas[i] for i in indices)/length/1e9))
+        result["battery_difference_mw"] = result["original"]["battery_mw"] - result["dimmed"]["battery_mw"]
+    return result
 
 
-def compare(log, *, park=False, idle=False, rc6=False, discharge=False):
+def compare(log, *, park=False, idle=False, rc6=False, discharge=False, panel=False):
+    discharge = discharge or panel
+    if discharge and re.search(r"^(desktop-panel-trial|air72-backlight):", log, re.M):
+        panel = True
     idle = idle or rc6
     if (idle and park) or (discharge and (idle or park)):
         raise ValueError("Select one comparison")
@@ -295,7 +326,11 @@ def compare(log, *, park=False, idle=False, rc6=False, discharge=False):
             result["peer_c3_bp"] = total("peer_c3")*10000//total("peer_tsc")
         return result
     if discharge:
-        return {"discharge": {**summary(rows), **discharge_power(log, rows)}, "windows": rows}
+        report = {**summary(rows), **discharge_power(log, rows, panel=panel)}
+        if panel:
+            report["original"].update(summary([rows[0], rows[3]]))
+            report["dimmed"].update(summary(rows[1:3]))
+        return {"discharge": report, "windows": rows}
     return {"baseline": summary([rows[0], rows[3]]), policy: summary(rows[1:3]), "windows": rows}
 
 
@@ -307,6 +342,7 @@ if __name__ == "__main__":
     mode.add_argument("--idle", action="store_true")
     mode.add_argument("--rc6", action="store_true")
     mode.add_argument("--discharge", action="store_true")
+    mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
@@ -315,6 +351,6 @@ if __name__ == "__main__":
     if args.home or args.battery or args.dim:
         result = {"home": verify_home(log, battery=args.battery, dim=args.dim)}
     else:
-        result = compare(log, park=args.park, idle=args.idle, rc6=args.rc6, discharge=args.discharge)
+        result = compare(log, park=args.park, idle=args.idle, rc6=args.rc6, discharge=args.discharge, panel=args.panel)
     for mode, counters in result.items():
         print(mode, counters)

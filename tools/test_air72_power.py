@@ -75,6 +75,37 @@ class ConnectedPower(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(log.replace(old,new), discharge=True)
 
+    def test_panel_comparison(self):
+        log = "\n".join(self.rows).replace("adaptive=1", "adaptive=0") + self.gpu_log()
+        for i in range(90):
+            us = (i+1)*2000000
+            current = -900000 if 69_000_000 < us < 138_000_000 else -1000000
+            log += (f"\nair72-pack: gen={i+1} start={us-100} end={us+100} ac={int(i==0)} "
+                    f"uv=8000000 ua={current} uah=5200000 soc=84")
+        for i, start in enumerate((37, 78, 106, 147)):
+            log += f"\nair72-pack-window: phase={i} start={start}000000 end={start+25}000000"
+        log += "\nair72-pack-result: started=1 stopped=1 rows=90 overflow=0 attempts=90 rejected=0 error=0"
+        with self.assertRaises(ValueError):
+            compare(log, panel=True)
+        log += ("\ndesktop-panel-trial: start=5000000 dim_begin=69000000 dim_end=69000020 "
+                "restore_begin=138000000 restore_end=138000020 invalid=0"
+                "\nair72-backlight: saved=388 lower=194 dims=1 restores=1 refused=0 pending=0 handback=0")
+        report = compare(log, panel=True)["discharge"]
+        self.assertEqual(report["original"]["battery_mw"], 8000)
+        self.assertEqual(report["dimmed"]["battery_mw"], 7200)
+        self.assertEqual(report["battery_difference_mw"], 800)
+        self.assertEqual(report["dimmed"]["package_mw"], 3260)
+        self.assertEqual(report, compare(log, discharge=True)["discharge"])
+        for old,new in (("lower=194","lower=195"),("handback=0","handback=1"),
+                        ("restores=1","restores=0"),("dim_end=69000020","dim_end=68999999"),
+                        ("restore_end=138000020 invalid=0","restore_end=138000020 invalid=1"),
+                        ("start=37000000 end=62000000","start=41000000 end=66000000"),
+                        ("start=147000000 end=172000000","start=141000000 end=166000000"),
+                        ("ua=-900000","ua=0"),("gen=53 ","gen=52 ")):
+            self.assertIn(old, log)
+            with self.assertRaises(ValueError):
+                compare(log.replace(old,new), panel=True)
+
     def test_home_graphics(self):
         log = self.gpu_log() + (
             "\ndesktop-motion: cursor_frames=188 drag_frames=180"

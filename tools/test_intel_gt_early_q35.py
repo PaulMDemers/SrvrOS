@@ -101,7 +101,7 @@ def verify_saved(root, expected, desktop, battery=False):
             idle = rc6 or b"srvros.bcm4360=idle" in start
             assert b"air72-pack" not in final and b"smc-battery:" not in final
             assert b"air72-battery:" not in final and b"desktop-battery-source:" not in final
-            assert b"air72-backlight:" not in final
+            assert b"air72-backlight:" not in final and b"desktop-panel-trial:" not in final
             if rc6:
                 assert b"intel-idle-engine:" not in final and b"air72-rc6:" not in final
             if idle:

@@ -180,7 +180,8 @@ the unsupported radio path and must leave the SMC sampler inactive.
 Start on AC with a charged battery, fixed brightness, the existing
 workspace USB and a saved network. When the desktop appears, unplug
 only the charger within 15 seconds. Leave the lid open and Home idle
-on battery through the three-minute countdown. Reconnect AC in Ubuntu.
+on battery through the three-minute countdown. The paired trial dims
+and restores the screen automatically. Reconnect AC in Ubuntu.
 The desktop exits on its timer even if Wi-Fi or sampling fails.
 
 The test uses the read-only Air7,2 SMC battery worker. The
@@ -194,8 +195,8 @@ enabled by this test.
 
 Use `python3 -B tools/air72_power.py --discharge <exit.log>` and check
 the saved Wi-Fi, timed exit and handback reports. After 25 initial
-samples the test uses four 25-sample windows with three settling samples
-between windows. It requires consecutive discharging battery readings
+samples the test uses four 25-sample windows. The original discharge
+trial left three settling samples between windows. It requires consecutive discharging battery readings
 across the entire interval, including those gaps. It integrates the
 product of voltage and negated signed current by linear interpolation
 between sample midpoints, clipped to the four windows. The resulting
@@ -209,6 +210,27 @@ windows measured 9.333, 9.264, 9.236 and 9.200 W at the battery. Neither
 measurement isolates the display or other devices. Reported charge is
 the pack's relative state of charge. It may differ from the percentage
 Ubuntu shows for the same battery.
+
+### Paired backlight comparison
+
+Current builds of the discharge profile keep the three-minute countdown
+and fixed Wi-Fi polling. They leave 16, 3 and 16 settling samples between
+the four windows. Home requests the ordinary battery dim level at 64 s
+and restores the original duty at 133 s. The first and last windows use
+the inherited duty. The middle pair use the lower duty. This order
+balances a steady trend across the run. Keep hands off after unplugging
+the charger. The timed profile tracks input and fresh power status
+after the first 20 seconds. An interruption invalidates the comparison
+and requests a restore if needed.
+
+Use `python3 -B tools/air72_power.py --panel <exit.log>`. The report
+requires both driver readbacks and desktop timestamps at least five
+seconds clear of adjacent measurement windows. It computes each pair's
+energy over its actual duration. Positive `battery_difference_mw` means
+the pack delivered less power while dimmed. Check both directions,
+package power, polling and received packets before interpreting a
+small difference. The battery includes the package. A single run
+cannot isolate the panel or predict runtime.
 
 ### Live battery status with built-in Wi-Fi
 
@@ -254,6 +276,10 @@ an input restore on battery, matching counts of successful dims and
 restores, and no refusals, pending changes or restores deferred
 to driver handback. Readback alone cannot confirm visible brightness
 or quantify energy savings.
+
+The attended check on `fdce9c46f2e856d9` dimmed after 60.008 seconds.
+The driver reported 388, 194 and 388 in sequence. Input restored the
+original duty on battery, and the tester confirmed the visible change.
 
 ## Meaning and validity
 
