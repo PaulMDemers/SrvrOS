@@ -5902,3 +5902,13 @@ engines with no issued or active commands. SSD reservations held, with
 zero peer writes reported. Production scheduling and USB timing were
 unchanged. Next measure elapsed deferral and visible motion on an
 interactive workload before enabling this path in Unified Home.
+
+#### 2026-12-19 · Interactive inherited presentation scope
+
+Continue from the tested `e9ba0dae1` branch with main now at
+`81de83248`. Keep the exact prior Pro kernel and pins. Limit work
+to a separate deskd diagnostic, its build recipe, host and disposable
+VM checks and return evidence. Compare ordinary and scanline-aware
+motion for cursor sweeps and actual window drags. Record retry intervals
+and operator observations separately. No production scheduling, USB
+timing, GPU retirement, VT-d, SSD or Wi-Fi changes.
