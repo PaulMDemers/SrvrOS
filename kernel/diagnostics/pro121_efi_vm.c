@@ -1,11 +1,20 @@
 /* VM-only SrvrOS entry. No device startup, display attachment or live MMIO. */
 #include "pro121_efi_import.h"
 #include <limine.h>
+#include "pro121_efi_return.h"
+#include <srvros/acpi.h>
+#include <srvros/heap.h>
+#include <srvros/pci.h>
+#include <srvros/serial.h>
+#include <srvros/console.h>
+#include <srvros/timer.h>
 #include <srvros/arch.h>
 #include <srvros/pmm.h>
 #include "pro121_efi_fixture.h"
 #include <srvros/vmm.h>
 
+extern volatile struct limine_rsdp_request rsdp_request;
+extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 extern volatile uint64_t limine_base_revision[];
 extern volatile struct limine_memmap_request memmap_request;
 extern volatile struct limine_hhdm_request hhdm_request;
@@ -19,11 +28,27 @@ static _Noreturn void finish(const char *s) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
+static bool fixture_safe(bool usb) { (void)usb; return true; }
+
+static _Noreturn void save(const struct pro121_efi_expected *x,enum pro121_efi_result result) {
+    acpi_init(rsdp_request.response->address);
+    heap_init();
+    if (!timer_reference_init()) finish("clock refused\n");
+    pci_init();
+    struct pro121_receipt receipt={.expected=x,.result=result,.release=pro121_loader_release(),
+                                   .surveyed=result==PRO121_EFI_CONSISTENT};
+    if (!pro121_save_receipt(&receipt,fixture_safe)) finish("save refused\n");
+    trace("USB receipt saved and unmounted\n");
+    arch_reboot_unattended();
+}
+
 _Noreturn void pro121_efi_vm_start(void) {
     trace("SrvrOS importer\n");
     if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) || !hhdm_request.response ||
         !memmap_request.response) finish("loader refused\n");
+    serial_init();
     arch_init();
+    console_printf("cmdline: %s\n",executable_cmdline_request.response->cmdline);
     pmm_init(memmap_request.response,hhdm_request.response->offset);
     vmm_init();
     struct pro121_efi_expected expected={.synthetic=true};
@@ -33,7 +58,10 @@ _Noreturn void pro121_efi_vm_start(void) {
         if (!pro121_collect(&model,&expected)) finish("survey refused\n");
         result=pro121_efi_import(&expected,pro121_ticks());
     }
-    if (result==PRO121_EFI_MISSING) finish("PRO121 kernel import missing record refused grants=0\n");
+    if (result==PRO121_EFI_MISSING) {
+        trace("PRO121 kernel import missing record refused grants=0\n");
+        save(&expected,result);
+    }
     if (result!=PRO121_EFI_CONSISTENT) {
         char code[]="refused 0\n";
         code[8]+=(char)result;
@@ -55,5 +83,6 @@ _Noreturn void pro121_efi_vm_start(void) {
     x.release=2;
     if (pro121_efi_import(&x,pro121_ticks())!=PRO121_EFI_BINDING ||
         pro121_efi_import(&expected,pro121_ticks())!=PRO121_EFI_CONSISTENT) finish("release or recheck refused\n");
-    finish("PRO121 kernel import synthetic=1 rejects=9 grants=0\n");
+    trace("PRO121 kernel import synthetic=1 rejects=9 grants=0\n");
+    save(&expected,result);
 }

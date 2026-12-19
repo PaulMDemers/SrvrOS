@@ -1,5 +1,8 @@
 /* Dedicated Pro EFI observer. Never enter normal driver or console startup. */
 #include "pro121_efi_snapshot.h"
+#include "pro121_efi_return.h"
+#include "../src/drivers/pro121_dma_audit.h"
+#include <srvros/bootlog.h>
 #include "../src/drivers/bcm43602_probe.h"
 #include <limine.h>
 #include <srvros/acpi.h>
@@ -114,14 +117,17 @@ static bool words(unsigned offset,unsigned count,uint32_t *out) {
 }
 static const struct pro121_reader hardware={cpu,config,words,false};
 
-static bool recipe(void) {
+static bool recipe(uint64_t release) {
     const struct limine_executable_cmdline_response *r=executable_cmdline_request.response;
-    static const char required[]="srvros.storage=ram srvros.pro121-efi=observe";
+    static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
     if (!r || r->revision || !r->cmdline) return false;
-    for (unsigned i=0;i<sizeof(required);i++) if (r->cmdline[i]!=required[i]) return false;
-    return true;
+    const char *text=r->cmdline;
+    for (unsigned i=0;i<sizeof(required)-1;i++) if (*text++!=required[i]) return false;
+    for (unsigned i=0;i<16;i++)
+        if (*text++!="0123456789abcdef"[(release>>(60-4*i))&15]) return false;
+    return !*text;
 }
-static bool collect(struct pro121_efi_expected *x) {
+static bool prepare_platform(void) {
     acpi_init(rsdp_request.response->address);
     heap_init();
     if (!timer_reference_init()) return false;
@@ -139,26 +145,57 @@ static bool collect(struct pro121_efi_expected *x) {
     /* Existing inventory fence only. Never start firmware or activate translation. */
     bcm43602_inventory(false,false,BCM43602_ENGINES);
     root=vmm_kernel_address_space();
-    return root && bcm43602_engine_fenced() && admitted() && pro121_collect(&hardware,x) &&
-        opened==4123 && opened==closed && admitted() && bcm43602_engine_fenced();
+    return root && bcm43602_engine_fenced() && admitted();
 }
 
-/* RAM result for later collection. No disk, display or USB output path. */
+/* The normal desktop exit audit includes a running HDA driver. This
+ * diagnostic starts only USB. Require it to account for every DMA frame. */
+static uint64_t frames[768];
+static unsigned frame_count;
+static bool usb_range(uint64_t pa,uint64_t count) {
+    if (!pa || (pa&4095) || !count || count>768-frame_count ||
+        pa>(1ull<<39)-count*4096 || !pmm_frames_have_tag(pa,count,PMM_FRAME_DMA)) return false;
+    for (unsigned i=0;i<count;i++,pa+=4096) {
+        for (unsigned j=0;j<frame_count;j++) if (frames[j]==pa) return false;
+        frames[frame_count++]=pa;
+    }
+    return true;
+}
+static bool return_safe(bool usb) {
+    if (!bcm43602_engine_fenced() || retained || opened!=closed) return false;
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+    uint64_t before=pmm_tagged_frames(PMM_FRAME_DMA);
+    frame_count=0;
+    bool ok=admitted() && (usb ? pro121_xhci_pages(usb_range) : !before) &&
+            before==frame_count && before==pmm_tagged_frames(PMM_FRAME_DMA);
+    if (flags&(1ull<<9)) __asm__ volatile("sti":::"memory");
+    return ok;
+}
+
+/* Retain the RAM summary even when persistent reporting is unsafe. */
 volatile struct {
     unsigned status, maps, unmaps, uncertain;
 } pro121_efi_report;
 _Noreturn void pro121_efi_native_start(void) {
-    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) || !recipe() ||
+    if (!LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision) ||
         !hhdm_request.response || !memmap_request.response || !rsdp_request.response) halt_forever();
+    uint64_t release=pro121_loader_release();
+    if (!release || !recipe(release) || !bootlog_extend_capture()) halt_forever();
     arch_init();
+    console_printf("cmdline: %s\n",executable_cmdline_request.response->cmdline);
     pmm_init(memmap_request.response,hhdm_request.response->offset);
     vmm_init();
     struct pro121_efi_expected x={0};
     if (!cpu(&x.cpu,&x.smi)) halt_forever();
     enum pro121_efi_result result=pro121_efi_begin(&x,pro121_ticks());
+    bool surveyed=false;
+    bool platform=prepare_platform();
     if (result==PRO121_EFI_READY) {
         result=PRO121_EFI_LIVE;
-        if (collect(&x)) {
+        if (platform && pro121_collect(&hardware,&x) && opened==4123 &&
+            opened==closed && admitted() && bcm43602_engine_fenced()) {
+            surveyed=true;
             result=pro121_efi_import(&x,pro121_ticks());
             uint32_t id,smi;
             if (!cpu(&id,&smi) || id!=x.cpu || smi!=x.smi) result=PRO121_EFI_BINDING;
@@ -168,7 +205,12 @@ _Noreturn void pro121_efi_native_start(void) {
     pro121_efi_report.unmaps=closed;
     pro121_efi_report.uncertain=retained;
     pro121_efi_report.status=result+1;
-    console_printf("pro121-efi: status=%u maps=%u unmaps=%u uncertain=%u grants=0\n",
-        (uint64_t)result,(uint64_t)opened,(uint64_t)closed,(uint64_t)retained);
+    const struct pro121_receipt receipt={
+        .result=result,.expected=&x,.release=release,.opened=opened,.closed=closed,
+        .uncertain=retained,.surveyed=surveyed
+    };
+    if (platform && release==pro121_loader_release() && pro121_save_receipt(&receipt,return_safe))
+        arch_reboot_unattended();
+    console_write("pro121-efi-return: unsafe or incomplete, stopped before reset\n");
     halt_forever();
 }

@@ -5578,15 +5578,21 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 # Explicit only. The EFI observer and synthetic volume never enter a release.
 .PHONY: test-pro121-efi vm-pro121-efi vm-pro121-efi-kernel test-pro121-efi-import
 P121_EFI := build/pro121-efi
-test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE)
+test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE) $(P121_EFI)/return-test$(HOST_EXE)
 	$<
 	$(P121_EFI)/snapshot-test$(HOST_EXE)
+	$(P121_EFI)/return-test$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_efi_report.py
+$(P121_EFI)/return-test$(HOST_EXE): tools/test_pro121_efi_return.c kernel/diagnostics/pro121_efi_return.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
 $(P121_EFI)/snapshot-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
 $(P121_EFI)/import-test$(HOST_EXE): tools/test_pro121_efi_import.c kernel/diagnostics/pro121_efi_import.c kernel/diagnostics/pro121_efi_import.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< -o $@
+$(P121_EFI)/vm.o $(P121_EFI)/native.o $(P121_EFI)/return.o: kernel/diagnostics/pro121_efi_return.h
 $(P121_EFI)/vm.o: kernel/diagnostics/pro121_efi_fixture.h
 $(P121_EFI)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_snapshot.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -5594,9 +5600,9 @@ $(P121_EFI)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi
 $(P121_EFI)/port.o: kernel/diagnostics/intel_bdw_bcs_port.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
-$(P121_EFI)/native.elf: $(P121_EFI)/import.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+$(P121_EFI)/native.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
-$(P121_EFI)/srvros.elf: $(P121_EFI)/import.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+$(P121_EFI)/srvros.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 vm-pro121-efi-kernel: $(P121_EFI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --kernel

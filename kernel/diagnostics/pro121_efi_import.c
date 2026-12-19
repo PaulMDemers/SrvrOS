@@ -22,7 +22,7 @@ struct boot_stamp {
 static struct boot_stamp boot;
 
 /* Only the exact release directory loaded by the sibling Limine is valid. */
-static uint64_t loader_release(void) {
+uint64_t pro121_loader_release(void) {
     const struct limine_executable_file_response *r=file_request.response;
     if (!r || r->revision || !r->executable_file || !r->executable_file->path) return 0;
     const char *p=r->executable_file->path;
@@ -165,7 +165,7 @@ static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,u
     uint64_t marker=__atomic_load_n(&page->marker,__ATOMIC_ACQUIRE);
     sample(&captured,page,sizeof(captured));
     sample(&boot,witness,sizeof(boot));
-    uint64_t release=loader_release();
+    uint64_t release=pro121_loader_release();
     if (!release || boot.release!=release || boot.format!=FORMAT || boot.address!=pa ||
         !boot.start || boot.start>=boot.exited || boot.exited>=now ||
         now-boot.start>(1ull<<38)) return PRO121_EFI_BINDING;
@@ -180,7 +180,7 @@ static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,u
     if (x->release!=release || x->nonce!=boot.start || x->exited!=boot.exited || x->page!=pa)
         return PRO121_EFI_BINDING;
     enum pro121_efi_result result=validate(pa,x,begin);
-    if (marker!=captured.marker || !same(&boot,witness,sizeof(boot)) || loader_release()!=release || !same(&s,system,sizeof(s)) || !same(directory,table,bytes) ||
+    if (marker!=captured.marker || !same(&boot,witness,sizeof(boot)) || pro121_loader_release()!=release || !same(&s,system,sizeof(s)) || !same(directory,table,bytes) ||
         !same(&captured,page,sizeof(captured)) || marker!=__atomic_load_n(&page->marker,__ATOMIC_ACQUIRE))
         return PRO121_EFI_CHANGED;
     return result;

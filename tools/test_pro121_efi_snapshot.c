@@ -69,7 +69,27 @@ static bool sample_cpu(uint32_t *id,uint32_t *smi) {
     *id=fault==CPU && samples==4;
     return true;
 }
+volatile struct limine_executable_cmdline_request executable_cmdline_request;
+bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
+    return tag==PMM_FRAME_DMA && pa>=4096 && pa+count*4096<=4096*769;
+}
+static void return_inputs(void) {
+    char line[]="srvros.storage=ram srvros.pro121-efi=observe srvros.workspace-volume=8adf57e0 "
+                "srvros.pro121-return=once srvros.desktop-release=0123456789abcdef";
+    struct limine_executable_cmdline_response response={.cmdline=line};
+    executable_cmdline_request.response=&response;
+    assert(recipe(0x0123456789abcdef) && !recipe(1));
+    line[0]=0;
+    assert(!recipe(0x0123456789abcdef));
+    executable_cmdline_request.response=NULL;
+    assert(!recipe(0x0123456789abcdef));
+    assert(!usb_range(0,1) && !usb_range(1,1) && !usb_range(4096,0));
+    assert(!usb_range(4096,769) && !usb_range(1ull<<39,1) && !usb_range(769*4096,1));
+    assert(usb_range(4096,2) && !usb_range(8192,1));
+    assert(usb_range(3*4096,766) && !usb_range(4096,1));
+}
 int main(void) {
+    return_inputs();
     root=4096;
     gpu=&fake;
     assert(!allowed(0x22030,1) && !allowed(0x1000000,1) && !allowed(0x800000,1025));

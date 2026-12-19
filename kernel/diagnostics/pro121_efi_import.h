@@ -25,6 +25,7 @@ enum pro121_efi_result {
  * The boot page address is used only to check aliases. No ownership is granted. */
 /* Seed release from Limine and times from the separate boot page. The caller
  * supplies CPU, SMI and source type. READY still requires a full live survey. */
+uint64_t pro121_loader_release(void);
 enum pro121_efi_result pro121_efi_begin(struct pro121_efi_expected *,uint64_t now);
 enum pro121_efi_result pro121_efi_import(const struct pro121_efi_expected *,uint64_t now);
 #endif

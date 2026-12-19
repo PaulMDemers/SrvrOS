@@ -5053,9 +5053,8 @@ read-only, non-executable CPU window at a time with PAT index 3 verified
 as UC. Only the specified plane, fence and GGTT offsets are read.
 Check the translation and attributes around reads and verify removal.
 Uncertain teardown stops the diagnostic. No GPU page table updates,
-engine retirement, VT-d activation, SSD command or USB startup occurs.
-The diagnostic halts with a RAM report. It has no persistent return
-logger and has not been staged or booted on the Pro.
+engine retirement, VT-d activation or SSD command occurs. USB startup
+follows the observation only when the platform checks pass.
 
 The VM exercises the same collector with generated reads. Only the
 RAM-backed host test exercises the native adapter's window logic with
@@ -5069,3 +5068,50 @@ and removals on the clean path. `make test-pro121-efi` passed three
 tests. `make vm-pro121-efi-kernel` passed nine mismatch checks and a
 direct Limine missing-record boot. `make vm-pro121-efi` passed the
 EFI-only regression. No result here qualifies a native flip.
+
+### Persistent EFI observation and one-shot return
+
+The [return path](../../kernel/diagnostics/pro121_efi_return.c) is
+specific to the diagnostic ELF. It binds the exact command line to the
+release directory and retains the RAM summary. A safe refusal, including
+a missing EFI record, can also be logged. An uncertain CPU mapping,
+unbalanced teardown or failed platform guard blocks automatic reset.
+
+After collection, start only the services required for the ordinary USB
+workspace logger. Keep the 100 Hz tick and existing USB driver timing.
+Check the Pro identity, observer claim, sole kernel address space, SSD
+pins and Wi-Fi fence. Require zero DMA allocations before USB and exact
+accounting for every DMA frame by xHCI afterwards. Skip desktop, display
+attachment, audio, network and internal storage driver startup.
+
+The prepared USB workspace with serial `8adf57e0` receives cumulative
+`boot.log`, `session-a.log` and `exit.log` snapshots in a new session.
+The version 2 report includes the release, source, importer result,
+boot counters, available EFI and live fingerprints, mapping counts and
+zero grants. The exit snapshot records the checkpoint guard. Reset also
+requires successful final save, clean unmount, inactive workspace and
+a final guard check. A stopped diagnostic may need a manual restart.
+An exit file alone cannot prove unmount, reset or the OS reached.
+
+Use `python3 tools/pro121_efi_report.py SESSION_DIRECTORY RELEASE` on the
+three original files in their session directory with the independently
+expected release. It rejects synthetic sessions and returns nonzero for
+invalid reports and recorded refusals. A consistent report establishes
+neither continuous exclusion nor ownership.
+
+[Offline configuration](../../tools/pro121_efi_trial.py) generates the
+current Pro entry through `loader/PROBOOT.EFI`, sibling Limine config
+and a separate ordinary recovery entry. It does not stage or arm a boot.
+Before any physical trial verify the installed release, USB, recovery,
+Ubuntu default and generated menu. Use the existing
+[one-shot helper](../../tools/pro121_cycle.py) only after those checks.
+The kernel resets to the configured default after GRUB consumes the
+one-shot choice. It never selects an EFI boot variable itself.
+
+`make test-pro121-efi-import` includes reset fault injection and offline
+report and menu checks. `make vm-pro121-efi-kernel` uses a disposable
+GRUB environment and USB disk. It checks a synthetic match, a reset to
+a default marker, a separate missing-record session preserving the first
+and a refusal to reset without USB. Q35 substitutes a guard callback for
+the Pro hardware checks. The marker represents Ubuntu selection only.
+The physical boot and actual Ubuntu return remain untested.
