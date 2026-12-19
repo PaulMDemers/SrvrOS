@@ -5445,3 +5445,16 @@ enumeration failures persisted. Exit verified, both archives replayed
 the refusal and all 342 prior files matched. Offline checks passed for
 447 files and 832 clusters. Cleared the used ticket and verified
 Ubuntu default and recovery.
+
+#### Guarded blitter handback before coordinated idle
+
+Scope a distinct Air7,1 v11 EFI diagnostic and installer allowlist,
+host adapter, tests and collector on the existing matched pins. Reuse
+the validated state-aware ring transition under the original checked
+GT/display/audio lease. Only the exact idle enabled entry may receive
+one disable write. Zero geometry gets no write. Leave a disabled
+blitter disabled until reset. Require fresh readers, a new complete
+engine census and the unchanged disabled-engine guard before VCS1
+and coordinated waits. Preserve refusal and containment. No submission,
+ring programming, GPU reset, GGTT write, D3 transition, Home change
+or change to the v10 hardware permissions.
