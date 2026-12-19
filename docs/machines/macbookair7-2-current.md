@@ -3,6 +3,21 @@
 Updated 2026-12-19 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Sleep and wake on Air7,2
+
+Batch 9 starts from `4eaaa7dbf` on `device/macbookair7-2/sleep-wake`
+with Apps `0f24b0a`, UI `4c05fc09c` and Ports `d1868d112`. Use the
+accepted connected Home session as the baseline. Start with physical
+lid evidence, then test reversible display and keyboard blanking,
+quiet device operation and session continuity. Distinguish awake
+display blanking, software idle and firmware S3 in every result.
+Check wake, Wi-Fi, input, audio and workspace integrity across repeated
+cycles. Scope includes the SMC owner, Broadwell presentation, desktop
+and driver lifecycle, boot tools and return checks. Preserve the Pro8,1
+sleep implementation and keep its board-specific firmware gates.
+Coordinate independently of USB Wi-Fi #590, login #550 and Pro graphics
+#616. No Apps, UI or Ports pin changes planned.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
