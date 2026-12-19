@@ -25,7 +25,8 @@ static struct srv_audio_status status={.version=SRV_AUDIO_VERSION,.volume=25};
 static struct scheduler_wait_queue wake;
 static bool initialized, worker_started;
 static uint64_t pcm_phys, bdl_phys, started_us, next_jack_tick;
-static bool air62_trial, air62_speakers;
+static bool air62_trial, air62_speakers, air72_home;
+static bool home_closing,home_stopped;
 static struct audio_trial_stats trial;
 static bool jack_known, jack_present;
 static bool jack_candidate, jack_confirming;
@@ -64,7 +65,7 @@ static void relax(void *ctx) {
     else __asm__ volatile("pause":::"memory");
 }
 static bool automatic_route(void) {
-    return codec.apple && (codec.subsystem==0x106b5e00 || codec.subsystem==0x106b7b00 || (air62_trial && codec.subsystem==0x106b7200));
+    return codec.apple && ((air72_home && codec.subsystem==0x106b7e00) || codec.subsystem==0x106b5e00 || codec.subsystem==0x106b7b00 || (air62_trial && codec.subsystem==0x106b7200));
 }
 static bool speakers_blocked(void) {
     return air62_speakers && (!jack_known || jack_present);
@@ -116,7 +117,7 @@ static bool test_tone(void) {
     if(!hda_codec_mute(&codec,false) || !hda_core_start(&controller,bdl_phys,PCM_BYTES,2)) { silence();return false; }
     started_us=timer_monotonic_us();status.tests_started++;return true;
 }
-static bool jack_due(void) { return codec.apple && codec.available && timer_ticks()>=next_jack_tick; }
+static bool jack_due(void) { return !home_closing && codec.apple && codec.available && timer_ticks()>=next_jack_tick; }
 static void log_auto_jack(bool present,bool stopped,bool ok) {
     console_printf("audio-jack: present=%u output=%u playback_stopped=%u ok=%u\n",
         (uint64_t)present,(uint64_t)codec.output,(uint64_t)stopped,(uint64_t)ok);
@@ -220,7 +221,9 @@ static void service(void) {
     }
     if(ok && jack_due())ok=sample_jack();
     if(!ok) { (void)stop();codec.available=false;jack_known=false; }
-    f=lock();active_op=0;publish();unlock(f);
+    f=lock();active_op=0;publish();
+    if(home_closing && op==SRV_AUDIO_STOP && !pending_op)home_stopped=true;
+    unlock(f);
 }
 static void worker(void *arg) {
     (void)arg;
@@ -231,6 +234,7 @@ static void worker(void *arg) {
             continue;
         }
         service();
+        if(home_stopped)return;
         if(controller.playing && codec.available) scheduler_wait_timeout(&wake,requested,NULL,timer_ticks()+1);
         else scheduler_yield();
     }
@@ -265,7 +269,7 @@ static void audio_init_profile(enum hda_profile requested) {
                d->revision!=4 || pci_read_config16(d,0x2c)!=0x8086 ||
                pci_read_config16(d,0x2e)!=0x7270) continue;
         }
-        if(pro121) {
+        if(pro121 || air72_home) {
             if(d->device_id==0x9ca0 && !d->bus && d->device==0x1b && !d->function && d->revision==3 &&
                pci_read_config16(d,0x2c)==0x8086 && pci_read_config16(d,0x2e)==0x7270) { device=d;break; }
             continue;
@@ -299,7 +303,7 @@ static void audio_init_profile(enum hda_profile requested) {
         if (!coherent_dma(device)) { status.error=HDA_BAD_ARGUMENT;audio_print_status();return; }
     }
     console_printf("audio: controller=%x bar=%x\n",(uint64_t)device->device_id,physical);
-    enum hda_profile profile=(pro81||pro121)?requested:device->device_id==0x9c20?((air62_trial || air62_speakers)?HDA_AIR6_2:HDA_AIR6_1):
+    enum hda_profile profile=(pro81||pro121||air72_home)?requested:device->device_id==0x9c20?((air62_trial || air62_speakers)?HDA_AIR6_2:HDA_AIR6_1):
         device->device_id==0x8c20?HDA_PRO11_2:device->device_id==0x9ca0?HDA_AIR7:HDA_GENERIC;
     bool ok=hda_core_reset(&controller,(struct hda_io){NULL,read_reg,write_reg,now,relax}) &&
         hda_codec_discover(&codec,&controller,profile);
@@ -334,6 +338,36 @@ struct audio_trial_stats audio_trial_snapshot(struct srv_audio_status *out) {
     return result;
 }
 void audio_init(void) { audio_init_profile(HDA_GENERIC); }
+void audio_init_air72(void) {
+    if(initialized)return;
+    air72_home=true;
+    status.volume=10;
+    audio_init_profile(HDA_AIR7_2);
+}
+
+/* The worker retains DMA allocations through reboot. Let it finish the
+ * current command and perform a final synchronous mute and stream stop. */
+bool audio_home_finish(void) {
+    uint64_t f=lock();
+    if(!air72_home || !worker_started) {unlock(f);return !controller.playing;}
+    if(!home_closing) {
+        home_closing=true;
+        pending_op=SRV_AUDIO_STOP;
+        pending_value=0;
+        scheduler_wake_all(&wake);
+    }
+    unlock(f);
+    uint64_t start=timer_monotonic_us();
+    while(timer_monotonic_us()-start<2000000) {
+        f=lock();
+        bool done=home_stopped;
+        bool quiet=!stream_owner && !controller.playing && codec.muted && !pending_op && !active_op;
+        unlock(f);
+        if(done)return quiet;
+        scheduler_yield();
+    }
+    return false;
+}
 void audio_init_pro81(void) { audio_init_profile(HDA_PRO8_1); }
 void audio_init_pro121(void) { audio_init_profile(HDA_PRO12_1); }
 bool audio_pro81_quiet(void) { return hda_codec_pro81_quiet(&codec); }
@@ -514,7 +548,7 @@ int audio_request(unsigned op,unsigned value) {
        ((op==SRV_AUDIO_TEST||op==SRV_AUDIO_STOP)&&value)) return -1;
     uint64_t f=lock();
     if(air62_speakers && op==SRV_AUDIO_VOLUME && value>25) value=25;
-    if((air62_speakers && op==SRV_AUDIO_OUTPUT && value==HDA_HEADPHONES) ||
+    if(home_closing || (air62_speakers && op==SRV_AUDIO_OUTPUT && value==HDA_HEADPHONES) ||
        (op==SRV_AUDIO_TEST && speakers_blocked()) ||
        (stream_owner && op!=SRV_AUDIO_STOP) || !worker_started || !codec.available || !controller.ready ||
        (op==SRV_AUDIO_OUTPUT && value==1&&!codec.apple) || (pending_op&&op!=SRV_AUDIO_STOP)) { unlock(f);return -1; }

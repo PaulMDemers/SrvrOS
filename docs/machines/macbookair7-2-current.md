@@ -1,7 +1,321 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-19 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## Unified Home on Air7,2
+
+**Accepted for the built-in hardware on the reference 2017 Air.**
+Use ordinary Home with the private BCM4360 package on this machine.
+Select it with `make air72-home-wifi` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
+The selection is local to the build directory. The attended guide is
+optional. Use `make air72-home-offline` to return to offline staging.
+
+The physical check used source `7a720d051`, Apps `0f24b0a` (SrvrApps
+#39), UI `4c05fc09c` and Ports `d1868d112`. Release `930e07ce3746c784`,
+session `000662f67fb7a696-00`, opened the 682-byte checklist in Text.
+The operator confirmed the built-in controls worked. The release predates
+the integration of the shared Broadwell changes from #627.
+
+* Saved Wi-Fi joined in 5.96 seconds and the Wi-Fi window showed the
+  connection. Home exited connected with no recorded drops or lease loss.
+* F1 and F2 changed the panel brightness six times each. The keyboard
+  light reached 255 and switched off at exit. Both reported zero errors.
+* The volume and mute keys worked and one speaker test completed.
+  Settings showed live CPU, fan and battery data on AC. The log recorded
+  89 samples each from the CPU, fan and battery.
+* Home retired all five app launches and restored the native display
+  after 1,757 frames, including 72 drag frames. The radio, audio and
+  removable media services shut down cleanly.
+
+Headphones, a spare drive, an external keyboard and a mouse were unavailable.
+Their combined operation with the internal radio remains unverified.
+See the [earlier USB runs](#usb-hot-plug-and-removable-media) for separate
+coverage. The earlier battery and dimming runs remain the evidence for
+operation off AC.
+
+### Session behavior
+
+The internal radio path now starts the laptop services after opening
+the desktop display and before admitting radio traffic. It stops audio
+and retires hot-plug media after the clients exit. The workspace stays
+under its original owner. Dedicated power measurements retain their
+previous startup paths.
+
+* The active display owner handles F1/F2, the Settings slider and
+  temporary battery dimming. Exit restores the original PWM duty.
+* One SMC worker handles battery, fan and keyboard light. The first F5
+  establishes off on the write-only keyboard light before F6 or the
+  slider can raise it. Shutdown turns off a light that Home raised.
+  Settings > Devices shows fresh temperatures, fan and battery.
+* The PCH audio driver checks the Air7,2 controller and CS4208 routes,
+  starts at 10% and waits for a playback request. F10 toggles mute,
+  F11/F12 adjust volume and jack changes switch the output.
+* The existing xHCI worker handles spare drives, keyboards and mice.
+  Unresolved claims or flush failures prevent a clean shutdown report.
+
+Use the [combined check](../testing.md#air-bcm4360-in-ordinary-home)
+and `tools/air72_power.py --services` with the complete exit log.
+Check both exact-stage Q35 paths before the physical run. Keep observed
+playback and physical controls separate from synthetic results.
+Fan control, suspend and firmware changes remain out of scope.
+
+**First combined session, partial.** Source `725b66e3e` on the reference
+Air automatically joined the saved network in 4.98 seconds. Home exited
+connected with no drops or lease losses. System saw fresh CPU and fan
+readings. The log recorded 433 CPU samples, 272 fan and battery samples,
+430 desktop battery reads and 107 drag frames. The display, radio, audio
+and removable media services closed cleanly. Text opened blank and
+the operator explored the desktop. The dedicated Wi-Fi view, Settings
+sensor section, brightness keys, sound and removable devices were not
+exercised. This led to the optional in-guest guide used above.
+
+## Connected desktop power
+
+**Batch 7 result.** Ordinary Home on this Air uses the verified
+Broadwell engine idle limits with built-in Wi-Fi or offline services.
+The built-in Wi-Fi image also shows live battery status and dims the
+screen after a minute idle on battery. The dedicated comparisons for
+adaptive Wi-Fi polling and deeper CPU idle remain opt-in. Neither
+demonstrated a clear enough net benefit to change the default.
+[Measured power and limits](../power-telemetry.md#paired-backlight-comparison)
+cover connected idle operation. Suspend, fan control, charging policy
+and runtime estimates remain separate work.
+
+Batch 7 on `device/macbookair7-2/connected-power` starts at `981944a06`
+after #640 and #666. Measure scheduler activity and package energy in
+matched connected Home windows on the 13-inch Air. Bound idle BCM4360
+service without delaying active traffic or losing lease and link service.
+Keep Air7,1 diagnostic hardware gates separate. USB adapter selection
+in #590 is independent. Changes cover the network worker, Air owner,
+power sampling, desktop trial and checks. Require synthetic network
+and desktop checks, boot staging tests, both Q35 handoffs and native
+comparison with a retained link, responsive input and clean exit. Report
+wake counts and energy separately. No battery-life claim from AC trials.
+
+The opt-in [connected power comparison](../power-telemetry.md#air72-connected-home-comparison)
+uses the pinned Apps `fd2ec07`, UI `4c05fc09c` and Ports `a38f4d527`.
+It adds a saved-network startup with a three-minute unattended exit.
+The controller and packet worker test shorter and longer waits in one
+session. Local sends wake the worker without counting a hardware IRQ.
+The Ubuntu inventory matches the Air7,1 internal Bluetooth hub on port 3
+(`0a5c:4500`, three downstream ports), with the Air7,2 keyboard and trackpad
+on port 5 (`05ac:0291`). The comparison holds USB polling fixed. The
+Air7,1 hub experiment reduced requests without demonstrating lower power.
+Its GPU, audio and multiprocessor experiments remain model-specific.
+
+### First native comparison and secondary core scope
+
+Release `87ebea8737182536` from `0348eb8db` completed one automatic
+saved join, four windows and a timed exit. Session
+`session-000662eedc16402a-00` verified all six archived hashes, zero
+data drops or lease losses, 44 frames, clean retirement, the restored
+display, Ubuntu radio driver and recovery entry.
+
+| Policy | Polls/s | Switches/s | Delivered packets | Package mW |
+| --- | ---: | ---: | ---: | ---: |
+| Original, outside windows | 100.30 | 441.14 | 15 | 6438 |
+| Adaptive, inside windows | 51.91 | 312.80 | 4 | 6398 |
+
+The 40 mW difference is small against the traffic imbalance and drift.
+All four windows reported zero basis points for core C3 and deeper and
+package C2/C3. Leave the ordinary polling deadlines unchanged.
+
+Next on #667, isolate the secondary processors using the Limine MP
+diagnostic on the same base and pins. Ubuntu CPUID on all four logical
+CPUs returned signature `306d4`, APIC IDs 0, 2, 1, 3, leaf 5
+`40/40/3/11142120` and leaf B topology `1/2/100`, `4/4/201` in hex.
+Scope includes AP probe admission and entry, packaging, the VM harness,
+return checks and the local launcher. Require all three C1 mailbox checks
+before any deeper request, a bounded wake by an active boot processor,
+strict peer deltas, full retirement and automatic return. Test a
+four-CPU VM, refused topology and failed peers. No BSP deep waits, timer
+reprogramming, GPU changes or power-policy writes in this probe.
+
+### Native secondary core result and connected comparison
+
+Release `45ae6c8d7a524b71` from `c963ffc5a`, session
+`session-000662ef32ade3d5-00`, completed all 32 C1 exchanges and all
+32 secondary C3 requests per processor. The longest C3 round took
+3,031 us. Register E2 stayed at `0x408`, all three processors acknowledged
+terminal state 2 with no faults, and Ubuntu and recovery verified.
+APIC 2 recorded 99.35% core C3 residency during its short brackets.
+APIC 3 shares that core. The boot processor stayed active.
+
+Continue #667 on the same pinned dependencies with a separate Limine MP
+Home image, timed AP handoffs, desktop sampling, staging, VM and return
+checks. Compare monitored C1 and C3 only on the secondary processors
+while keeping the original Wi-Fi polling intervals. Require an automatic
+join, four matched energy windows, second-core counter deltas,
+unchanged configuration, bounded acknowledgements, clean desktop and
+radio teardown, and processor retirement. Ordinary Home and the Air7,1
+profiles remain independent. Check both Q35 loader paths and verify
+that simulated counters cannot be accepted as physical measurements.
+
+### Sustained secondary C3 and boot processor scope
+
+Release `5f0524bdfa0798aa` from `0ae9850b4`, session
+`session-000662f04a3c5ebd-00`, completed the four connected windows
+with one saved join, zero drops or lease losses, a timed Home exit,
+clean display and radio teardown, and verified Ubuntu recovery. All
+three secondary processors retired without faults. The slowest mailbox
+exchange took 20 us and E2 remained `0x408`. Second-core C3 reached
+99.98% in the middle windows. Boot-core C3 and deeper and package
+C2/C3 stayed at zero. With 100.34 and 100.12 polls/s respectively,
+mean package power was 6,181 mW in C1 and 6,114 mW in C3. The 67 mW
+difference is smaller than the variation within each pair. Packet counts
+were 17 and 6. This AC measurement does not establish battery savings.
+
+Continue #667 on `981944a06` with the same pins. Isolate the boot
+processor in a private Home image. Hold the peers in C3, prove timer
+wake with a secondary processor store as backup, then compare the
+existing HLT loop with interruptible C3 using the same Wi-Fi cadence.
+Scope covers the idle worker only, AP diagnostic, connected windows,
+staging, verification and host tests. Leave runnable selection, timer
+programming, ordinary Home and Air7,1 unchanged. Check failure fallback,
+both loader paths and native wake, residency and retirement receipts.
+
+### Boot core result and graphics idle scope
+
+Release `d8bfe4526c3ba65c` from `6b0ca0588`, session
+`session-000662f31a7fb301-00`, completed 64 guarded waits with no
+backup fires. All 5,011 measured MWAIT returns had the timer pending.
+The longest took 9,661 us. Boot-core C3 or deeper reached 95.05% and
+the second core recorded 99.99% C3 in the two middle windows. Package
+C2 and C3 stayed at zero. Package power averaged 6,147 mW with HLT
+and 6,123 mW with C3. This small difference does not establish savings.
+The saved network joined once, with zero drops and no lease loss.
+The display, radio and peers retired cleanly. Ubuntu recovery verified.
+
+The same trace showed RC6 enabled with a threshold of 625 and five
+engine MAX_IDLE values of 64 after GT reset. Earlier Air7,2 release
+`0de8f1147c7d3102` observed advancing RC6 residency at 10 on all five.
+Continue #667 with a private boot policy on the same base and pins.
+Use the existing early GT owner to check and initialize those five
+values once for this boot. Restore attempted writes on failure while
+ownership is valid. Never extend forcewake into Home. Add read-only
+counter sampling to the private display driver, keeping the same CPU
+comparison, Wi-Fi cadence and boot recovery. Scope includes the Air7,2
+boot recipe, staging, receipt checks, display adapter and both Q35
+paths. PR #627 concerns shared surface work. Leave its APIs and
+ordinary Home unchanged. Require native evidence before adoption.
+
+Release `cb0e7d7c0eef6050` from `a8c694d9d`, session
+`session-000662f35eafba90-00`, verified all five limits. Package power
+averaged 3,747 mW with HLT and 3,647 mW with C3. Compared with the prior
+boot that is 39% and 40% lower respectively. Packet counts differed.
+These AC runs measure the CPU package only. The nominal GPU counter
+ratio reached 100.39% in the outer windows, so withhold that residency
+percentage. In the middle pair it was 99.20%, with package C2 at
+94.67% and C3 at zero. All 5,002 measured waits returned with the
+timer pending. No loss, drops or display faults. Clean retirement and
+verified return to Ubuntu.
+
+Continue #667 on the same pins. Enable the five checked limits only
+in ordinary Air7,2 Home with built-in Wi-Fi or offline services. Keep
+the processor comparison, diagnostic profiles and peer startup separate.
+Cover recipe isolation, rollback, telemetry and both staged Q35 paths.
+Check saved Wi-Fi and interactive display under the ordinary scheduler
+on the Air before declaring this integration verified.
+
+Release `4ee6892f51531f30` from `a437e60f4` passed ordinary connected
+Home in `session-000662f3b0494517-00`. All five engine limits verified.
+The original CPU scheduler presented 1,178 frames with 659 drag frames,
+no fallback or display fault and a clean handback. The tester confirmed
+smooth movement without visible issues. The saved join, zero drops,
+zero lease losses, shutdown and Ubuntu recovery all verified.
+
+Continue #667 at the same main and dependency pins with a separate
+Air7,2 discharge profile. Measure battery voltage and signed current
+from the existing read-only SMC worker alongside package counters.
+Require the exact board, GPU, chipset, DSDT and key metadata. Keep
+ordinary Home, the older comparison profiles and the ACPI runtime
+independent. Scope covers the SMC service, connected controller,
+desktop countdown, staging, reporting, host fixtures and both Q35
+handoffs. No overlap with #652 scheduler or #627 surface work.
+Validate disconnected power, continuous Wi-Fi and a clean return
+before drawing conclusions about whole-machine idle power.
+
+Release `a4d69ef2b61a300f` from `892e384e3`, session
+`session-000662f3de4d292d-00`, completed the timed discharge run with
+the regular CPU and network policy and all five engine limits verified.
+71 consecutive discharging readings bracketed the four windows.
+Battery power averaged 9,258 mW and package power 3,814 mW. Individual
+battery windows measured 9,333, 9,264, 9,236 and 9,200 mW. The 115 SMC
+attempts had zero rejections. One saved join, zero packet drops, zero
+lease losses and clean display, SMC and radio retirement verified.
+This is a connected idle baseline on one machine. Battery charge
+reported by the SMC is relative state of charge. It can differ from
+Ubuntu's reading. No comparison to a previous discharge run is available.
+
+Continue #667 on the same pins. Connect the internal Wi-Fi Home image
+to the SMC battery cache using the existing status ABI and menu bar.
+Keep the ACPI battery runtime in its existing dedicated images and the
+offline desktop. Check that an unsupported machine never starts this
+worker, old comparison modes keep their policy, and the normal session
+quiesces it. Cover the desktop label and low-charge policy, both Q35
+handoffs and an attended AC to battery to AC cycle on the Air.
+No new register access, scheduler or shared graphics work.
+
+Release `27f84cf05699e8a8` from `45a56b871` passed ordinary Home in
+`session-000662f41fdde53a-00`. The SMC accepted 20 AC samples and 9
+battery samples without rejection. Home saw two changes in 44 fresh
+reads. The tester verified AC with a percentage, percentage alone,
+then AC again. The saved Wi-Fi link had no drops or lease losses.
+All 765 frames completed without display fault and Ubuntu recovery
+verified.
+
+Integrate main `448791bf4` (#652) into #667, including the scheduler
+and Ports `d1868d1` with unchanged Apps and UI pins. Retest the combined
+desktop. The next bounded change is battery-only idle dimming in
+ordinary Air7,2 Home with built-in Wi-Fi. Use the existing display
+owner, brightness syscall and compositor activity clock. Restore
+the exact inherited duty on input, AC, stale status or session end.
+Scope covers the Air7,2 display backend, presentation and GUI dispatch,
+desktop idle policy, native reporting and tests. No changes to the
+shared surface work in #627, panel timing or power sequencing. Require
+host checks for lost ownership, duty drift and restore, both Q35 routes
+and a reversible native check before accepting the feature.
+
+Release `fdce9c46f2e856d9` from `90067fbc2` passed the attended battery
+idle check in `session-000662f47b1f6687-00`. The desktop waited 60.008 s
+and the driver changed duty from 388 to 194 of 2777. Input restored 388
+on battery before handback. The tester confirmed the visible behavior.
+All 61 battery samples were accepted (8 AC and 53 on battery). Home
+saw both transitions and retired 281 frames plus handback without
+fault. The original collector flagged a missing connected Settings
+redraw. Only Text opened. A separate replay verified saved Wi-Fi startup,
+DHCP, traffic with zero drops or lease losses, radio retirement, display
+release and Ubuntu recovery. This run did not test Settings.
+
+Continue #667 on the same pins. Compare inherited and dimmed backlight
+power in a single three-minute discharge run on this Air. Scope covers
+the connected comparison's settling intervals, the timed desktop
+profile, reporting, tests and the local collector. Reuse the verified
+display owner and fixed Wi-Fi cadence. Reject samples spanning a duty
+change, input, charger changes during measurement or failed restores.
+Keep normal Home policy unchanged. Require both Q35 handoffs and the
+native record. Report whole-machine and package power separately.
+
+### Paired discharge result
+
+Release `2dfb26ff25e98871` from `471e1f5c6`, session
+`session-000662f4b3ce6f28-00`, completed the three-minute comparison.
+Both exact-stage Q35 handoffs passed before the native run. Under
+the regular scheduler the panel duty changed from 388 to 194 at
+64.097 s and back to 388 at 133.016 s. The nearest window boundary
+was 6.97 s away. There were 111 recorded pack samples, no rejected
+attempts and 88 consecutive discharging samples spanning the comparison.
+
+The original pair averaged 9.127 W at the battery and 3.699 W for the
+processor package. The dimmed pair averaged 8.939 W and 3.697 W.
+Each pair handled 11 packets at 100.22 polls/s. The 188 mW difference
+is about 2.1% of total draw in this run. Wi-Fi joined from the saved
+profile, received 431 data packets with zero drops and no lease loss,
+then retired cleanly. The display restored after 47 frames. All six
+archive hashes, the Ubuntu radio driver, recovery entry and independent
+payload copy verified. No further boot is pending.
 
 ## Everyday network reliability
 

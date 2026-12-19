@@ -17,7 +17,7 @@ static struct {
     bool worker,stopped,client,expired,reset_sockets;
     unsigned fin,queued,frames_tx,frames_rx;
     volatile bool dispatch;
-    uint64_t supervisor,service,turns,packets;
+    uint64_t supervisor,service,turns,packets,polls,quiet_since;
     unsigned http_arp,syn,acks,get,reset,tcp_rx,http_status,http_end;
 } lease;
 _Static_assert(STA_HTTP_TX_MAX==1+NET_HTTP_SERIES_COUNT*12,"gateway ARP and capped TCP flows");
@@ -187,7 +187,12 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
            !bytes_equal(f+54,question,sizeof question))return false;
         lease.queries++;
     }
-    return lease_seal(a,f,n,normal);
+    bool queued=lease_seal(a,f,n,normal);
+    if(queued && normal) {
+        lease.quiet_since=0;
+        if(!lease.dispatch)net_request_poll();
+    }
+    return queued;
 }
 
 static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
@@ -307,7 +312,12 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
     }
     /* Continue the device pump until any in-flight TX completion retires.
      * The stack refuses packets once the address expires. */
+    unsigned checked=link_result.protected_checked;
     uint64_t received=lease_receive(ctx,budget,verbose);
+    lease.polls++;
+    if(received || checked!=link_result.protected_checked || link_result.data_pending ||
+       !lease_idle(ctx,epoch))lease.quiet_since=0;
+    else if(!lease.quiet_since)lease.quiet_since=timer_monotonic_us();
     lease.dispatch=false;
     return received;
 }
@@ -381,9 +391,20 @@ static bool profile_link_missing(uint64_t now) {
                              now-l->last_peer_us>=8000000));
 }
 
+/* The worker still pumps STA even in an otherwise silent BSS. Never
+ * postpone a queued completion, rekey, packet backlog or departure. */
+static bool lease_quiet(void) {
+    if(!air_bcm4360_adaptive() || !personal.enabled || personal.automatic ||
+       !lease.quiet_since || !lease_serviceable() || lease.expired ||
+       link_result.data_pending || link_result.rxba_pending || link_result.link_departed ||
+       !lease_idle(&secret.wire.data,epoch))return false;
+    uint64_t now=timer_monotonic_us();
+    return now>=lease.quiet_since && now-lease.quiet_since>=500000 && !profile_link_missing(now);
+}
+
 static void lease_client(struct net_bounded_probe *p) {
     lease.supervisor=scheduler_current_thread_id();
-    lease.worker=lease.supervisor && net_bounded_connection_start_worker(p,lease_serviceable);
+    lease.worker=lease.supervisor && net_bounded_connection_start_adaptive(p,lease_serviceable,lease_quiet);
     if(!lease.worker)return;
     home_connected();
     uint64_t health_at=0;
@@ -413,7 +434,7 @@ static void lease_client(struct net_bounded_probe *p) {
                 break;
             }
         }
-        if(!air_bcm4360_home_turn()) {
+        if(!air_bcm4360_connected_turn(epoch,lease.polls,lease.delivered,link_result.peer_beacons)) {
             home.disconnect=lease_serviceable() && home_exit_disconnect();
             break;
         }

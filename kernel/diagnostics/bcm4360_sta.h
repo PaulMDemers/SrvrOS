@@ -215,6 +215,8 @@ bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
 bool air_bcm4360_packet_owner(uint64_t supervisor,uint64_t worker);
 bool air_bcm4360_home_start(void);
 bool air_bcm4360_home_turn(void);
+bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons);
+bool air_bcm4360_adaptive(void);
 bool air_bcm4360_home_exited(void);
 bool air_bcm4360_interactive(void);
 void air_bcm4360_personal(bool automatic);

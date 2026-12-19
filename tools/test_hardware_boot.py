@@ -382,7 +382,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "check"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -404,14 +404,15 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "BCM4360"):
             boot.limine_config("a"*16, boot.AIR_BCM4360 + "v55-desktop-37d8c5d0")
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
-                     "air72-bcm4360/srvros.elf", "air72-desktop/srvros.elf"):
+                     "air72-bcm4360/srvros.elf", "air72-park/srvros.elf", "air72-idle/srvros.elf",
+                     "air72-rc6/srvros.elf", "air72-desktop/srvros.elf"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*13):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*17):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -429,7 +430,46 @@ class InstallTests(unittest.TestCase):
             home = self.stage / boot.stage(desktop_volume="37d8c5d0")
             (self.root / "build/air72-bcm4360/home.enabled").touch()
             ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
+            guided = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-guide")
+            self.assertEqual(boot.verify(guided)["config_version"],boot.verify(ordinary)["config_version"])
+            self.assertEqual((guided/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
+            with tarfile.open(guided/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-check.txt").read(), boot.AIR72_HOME_GUIDE)
+            with self.assertRaisesRegex(ValueError, "already present"):
+                boot.add_air72_home_guide(guided/"initramfs.tar")
+            with tarfile.open(ordinary/"initramfs.tar") as image:
+                self.assertNotIn("Home-check.txt", image.getnames())
             auto = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
+            discharge = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="discharge")
+            power = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="power")
+            park = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="park")
+            idle = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="idle")
+            rc6 = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="rc6")
+        self.assertEqual(boot.verify(rc6)["config_version"], boot.AIR_BCM4360_RC6+"v22-desktop-0ef50236")
+        self.assertEqual((rc6 / "srvros.elf").read_text(), "air72-rc6/srvros.elf")
+        self.assertIn("srvros.bcm4360=rc6", (rc6 / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_RC6+"v22-desktop-37d8c5d0")
+        self.assertEqual(boot.verify(idle)["config_version"], boot.AIR_BCM4360_IDLE+"v22-desktop-0ef50236")
+        self.assertEqual((idle / "srvros.elf").read_text(), "air72-idle/srvros.elf")
+        self.assertIn("srvros.bcm4360=idle", (idle / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_IDLE+"v22-desktop-37d8c5d0")
+        self.assertEqual(boot.verify(park)["config_version"], boot.AIR_BCM4360_PARK+"v22-desktop-0ef50236")
+        self.assertEqual((park / "srvros.elf").read_text(), "air72-park/srvros.elf")
+        self.assertIn("srvros.bcm4360=park", (park / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_PARK+"v22-desktop-37d8c5d0")
+        self.assertNotEqual(power, ordinary)
+        self.assertEqual(boot.verify(power)["config_version"], boot.AIR_BCM4360_POWER+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=power", (power / "limine.conf").read_text())
+        self.assertEqual(boot.verify(discharge)["config_version"], boot.AIR_BCM4360_DISCHARGE+"v22-desktop-0ef50236")
+        self.assertEqual((discharge / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
+        self.assertIn("srvros.bcm4360=discharge", (discharge / "limine.conf").read_text())
+        self.assertNotIn("srvros.bcm4360=discharge", (ordinary / "limine.conf").read_text())
+        with self.assertRaisesRegex(ValueError, "reference Air7,2"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360_DISCHARGE+"v22-desktop-37d8c5d0")
+        self.assertNotIn("srvros.bcm4360=power", (ordinary / "limine.conf").read_text())
         self.assertIn("srvros.bcm4360=desktop", (ordinary / "limine.conf").read_text())
         self.assertIn("srvros.bcm4360=check", (auto / "limine.conf").read_text())
         self.assertEqual((ordinary / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
@@ -3122,6 +3162,55 @@ class InstallTests(unittest.TestCase):
             self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe',cmd)
             self.assertNotIn('srvros.bcm43602-fw=',cmd)
             self.assertNotIn('srvros.capture=',cmd)
+
+    def test_pro121_auto(self):
+        for extra in ('pro121_wake','pro121_private','pro121_wifi_start','pro121_audio','desktop_audio',
+                      'air71_cpu_wake','air72_peer_idle','air_bcm4360','ap_platform_audit'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_auto=True,**{extra:True})
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_auto=True)
+        for name in ('limine-binary/BOOTX64.EFI','pro121-auto/srvros.elf','pro121-auto/initramfs.tar'):
+            path=self.root/'build'/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text('pro121-traffic: passes= pro121-cycle: USB clean' if name.endswith('.elf') else name)
+        with tarfile.open(self.root/'build/pro121-auto/initramfs.tar', 'w') as image:
+            for name in ('./init','./srvros.exfat'):
+                image.addfile(tarfile.TarInfo(name))
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_auto=True)
+            with patch.object(boot,'PRO121_WAKE_LOADER',boot.digest(self.root/'build/limine-binary/BOOTX64.EFI')):
+                r=boot.stage(desktop_volume='8adf57e0',pro121_auto=True)
+                v=boot.verify(self.stage/r)['config_version']
+                self.assertEqual(v,'ram-usb-v1-pro121-auto-desktop-8adf57e0')
+                manual=boot.limine_config(r,v.replace('-auto-', '-wake-'))
+                self.assertEqual(boot.limine_config(r,v),manual.replace(
+                    'cooperative-efi','cooperative-efi srvros.pro121-cycle=auto'))
+
+    def test_pro121_wake(self):
+        for extra in ('pro121_private','pro121_wifi_start','pro121_audio','desktop_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_wake=True,**{extra:True})
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wake=True)
+        for name in ('limine-binary/BOOTX64.EFI','pro121-wake/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text('pro121-wake: phase=' if name.endswith('.elf') else name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_wake=True)
+            with patch.object(boot,'PRO121_WAKE_LOADER',boot.digest(self.root/'build/limine-binary/BOOTX64.EFI')):
+                r=boot.stage(desktop_volume='8adf57e0',pro121_wake=True)
+                v=boot.verify(self.stage/r)['config_version']
+                self.assertEqual(v,'ram-usb-v1-pro121-wake-desktop-8adf57e0')
+                self.assertEqual(boot.limine_config(r,v),boot.limine_config(r,v.replace('-wake-', '-private-')).replace(
+                    'srvros.pro121-private=ram','srvros.pro121-private=ram srvros.pro121-wake=cooperative-efi'))
 
     def test_basic_pro121_private(self):
         for conflict in ('pro121_fences','pro121_ggtt','pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):

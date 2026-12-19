@@ -3,6 +3,7 @@
 #include <srvros/display_profile.h>
 #include <srvros/backlight.h>
 #include <srvros/brightness_keys.h>
+#include <srvros/display_present.h>
 #include <srvros/keyboard.h>
 #include <srvros/smc.h>
 #include <srvros/mouse.h>
@@ -224,7 +225,13 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
     irq_restore(flags);return result;
 }
 static unsigned light_active;
+static bool air72_light;
 static struct gui_light_stats light_stats;
+void gui_light_air72(void) {
+    light_stats=(struct gui_light_stats){0};
+    air72_light=display_profile_is_air72_board();
+    light_active=air72_light?SRV_LIGHT_DESKTOP:0;
+}
 void gui_light_air61(void) {
     light_stats=(struct gui_light_stats){0};
     light_active=display_profile_is_air61_board()?SRV_LIGHT_AIR61_KEYS:0;
@@ -261,12 +268,18 @@ void gui_light_audio(void) {
 }
 struct gui_light_stats gui_light_stop(void) {
     light_active=false;
+    air72_light=false;
     return light_stats;
+}
+static int gui_panel_percent(unsigned percent) {
+    return air72_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
 }
 int64_t gui_brightness(uint64_t percent) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;
     if(p && server_pid && process_pid(p)==server_pid) {
-        if(percent==0 || (percent>=5 && percent<=100)) result=backlight_percent((unsigned)percent);
+        if(percent==0 || (percent>=5 && percent<=100)) result=gui_panel_percent((unsigned)percent);
+        else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
+            result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
         else if((light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
@@ -283,10 +296,10 @@ int64_t gui_brightness(uint64_t percent) {
         else if(light_active && light_active!=SRV_LIGHT_PRO121_KEYS && (percent==SRV_LIGHT_DIM || percent==SRV_LIGHT_RAISE)) {
             bool dim=percent==SRV_LIGHT_DIM;
             if(dim) light_stats.dim++; else light_stats.raise++;
-            int old=backlight_percent(0);
+            int old=gui_panel_percent(0);
             if(old>=5 && old<=100) {
                 int next=dim?(old>10?old-5:5):(old<95?old+5:100);
-                result=next==old?old:backlight_percent((unsigned)next);
+                result=next==old?old:gui_panel_percent((unsigned)next);
                 if(result==next && next!=old) {
                     if(dim) light_stats.lowered++; else light_stats.raised++;
                 }

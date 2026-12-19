@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_ORDER
+#include "arch/x86_64/pro121_order.h"
+#endif
 #include <srvros/filesystem.h>
 #include <srvros/session_scope.h>
 #include <srvros/sync_timing.h>
@@ -6022,6 +6025,9 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
     if(result<0) { process_service_end(scope);return result; }
     result=vfs_namespace_system_path(logical,storage,sizeof(storage));
     if(result<0) { process_service_end(scope);return result; }
+#ifdef SRVROS_PRO121_ORDER
+    pro121_order_open(storage);
+#endif
     if(process && process->credentials.uid) {
         const struct vfs_node *node=vfs_lookup(storage);
         unsigned access=((flags&SRV_OPEN_READ)?4:0)|((flags&SRV_OPEN_WRITE)?2:0);

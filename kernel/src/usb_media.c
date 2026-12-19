@@ -92,6 +92,17 @@ void usb_media_service(void) {
     }
 }
 
+/* Called by the hot-plug worker under the storage owner after Home
+ * clients have closed. The workspace is never in this registry. */
+bool usb_media_finish(void) {
+    for(unsigned i=0;i<SRV_USB_VOLUMES;i++)
+        if(media[i].view)media[i].state=SRV_USB_EJECTING;
+    usb_media_service();
+    for(unsigned i=0;i<SRV_USB_VOLUMES;i++)
+        if(media[i].view || media[i].state==SRV_USB_ERROR)return false;
+    return true;
+}
+
 int64_t usb_media_control(uint64_t index,uint64_t generation) {
     if(index>=SRV_USB_VOLUMES)return SRV_ERR_INVAL;
     struct removable *m=&media[index];

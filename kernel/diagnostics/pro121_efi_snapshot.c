@@ -1,0 +1,88 @@
+/* Early boot only. Mirror the Zig observer's byte order and validation.
+ * This RAM scratch never contains framebuffer contents or a GPU mapping. */
+#include "pro121_efi_snapshot.h"
+#include <srvros/sha256.h>
+
+static uint32_t chunk[1024];
+static uint32_t entries[2*1048576];
+static bool cpu_matches(const struct pro121_reader *r,const struct pro121_efi_expected *x) {
+    uint32_t id,smi;
+    return r->cpu(&id,&smi) && id==x->cpu && smi==x->smi;
+}
+
+static bool guards(const struct pro121_reader *r,uint32_t base,uint32_t *out) {
+    static const uint32_t config[][2]={
+        {0,0x162b8086},{8,0x03000009},{0x2c,0x013f106b},{0x10,0xc0000004},
+        {0x14,0},{0x18,0xb000000c},{0x1c,0}
+    };
+    static const uint32_t plane[][2]={
+        {0x6001c,0x09ff063f},{0x70180,0x98000400},{0x70188,10240},{0x7019c,0},
+        {0x701a4,0},{0x701ac,0},{0x71180,0},{0x72180,0}
+    };
+    for (unsigned i=0;i<7;i++) {
+        uint32_t value=r->config(config[i][0]);
+        if (value!=config[i][1]) return false;
+        *out++=config[i][0];
+        *out++=value;
+    }
+    if ((r->config(4)&65535)!=7 || (r->config(0x50)&65535)!=0x2c1 ||
+        (r->config(0x5c)&0xfff00000)!=base) return false;
+    for (unsigned i=0;i<8;i++) {
+        *out++=plane[i][0];
+        if (!r->words(plane[i][0],1,out) || *out++!=plane[i][1]) return false;
+    }
+    if (!r->words(0x100000,64,out) || out[0]!=1 || out[1]!=0x021ff04f) return false;
+    for (unsigned i=2;i<64;i++)
+        if (out[i]==UINT32_MAX || (!(i&1) && (out[i]&1))) return false;
+    return true;
+}
+
+static bool translation(unsigned i,uint32_t low,uint32_t high,uint32_t base,
+                        uint64_t page,uint64_t *first,unsigned *aliases) {
+    if (!(low&1)) return i>=4128 && (i<8704 || i>=16127) && i<16383;
+    uint64_t pa=((uint64_t)high<<32)|(low&0xfffff000);
+    if (high>127 || pa==page || pa==page+4096) return false;
+    if (!i) *first=pa;
+    if (i<4128 && (pa<base || pa>=base+0x4000000)) return false;
+    if (i>=8704 && i<16127) {
+        if (pa!=base+4096*(i+1)) return false;
+    } else if (pa>=base+8705*4096 && pa<base+16128*4096) return false;
+    if ((pa==*first)!=(i==0 || i>=16383)) return false;
+    if (pa==*first) (*aliases)++;
+    return true;
+}
+
+bool pro121_collect(const struct pro121_reader *r,struct pro121_efi_expected *x) {
+    if (!r || !x || !r->cpu || !r->config || !r->words || x->synthetic!=r->synthetic ||
+        !x->nonce || x->exited<=x->nonce || x->page<0x100000 || (x->page&4095) ||
+        !cpu_matches(r,x)) return false;
+    uint32_t base=r->config(0x5c)&0xfff00000;
+    if (base<0x1000000 || base>0xac000000 || x->page>=base-0x801000) return false;
+    uint32_t reference[94],check[94];
+    unsigned aliases=0;
+    if (!guards(r,base,reference)) return false;
+    for (unsigned pass=0;pass<2;pass++) {
+        uint64_t first=0;
+        aliases=0;
+        for (unsigned block=0;block<2048;block++) {
+            if (!r->words(0x800000+4096*block,1024,chunk)) return false;
+            for (unsigned j=0;j<512;j++) {
+                unsigned i=block*512+j;
+                uint32_t lo=chunk[2*j],hi=chunk[2*j+1];
+                if (!translation(i,lo,hi,base,x->page,&first,&aliases)) return false;
+                if (pass && (entries[2*i]!=lo || entries[2*i+1]!=hi)) return false;
+                entries[2*i]=lo;
+                entries[2*i+1]=hi;
+            }
+        }
+        if (aliases!=1032194 || !guards(r,base,check) || !cpu_matches(r,x)) return false;
+        for (unsigned i=0;i<94;i++) if (reference[i]!=check[i]) return false;
+    }
+    struct pro121_efi_snapshot live={.device=reference[1],.subsystem=reference[5],
+        .stolen=base,.aliases=aliases};
+    sha256_digest((const uint8_t *)reference,sizeof(reference),live.registers);
+    sha256_digest((const uint8_t *)entries,sizeof(entries),live.ggtt);
+    if (!cpu_matches(r,x)) return false;
+    x->live=live;
+    return true;
+}

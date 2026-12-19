@@ -189,7 +189,7 @@ void bcm43602_requesters_after_drivers(void) {
 }
 
 static void wifi_isolation(bool requesters,bool engines) {
-    audit_armed=false;
+    audit_armed=audit_completed=false;
     firmware_marker(false,"WIFI DMA 01  Checking PCI requester and fencing card\n");
     const struct pci_device *d=endpoint();
     if(!d || !laptop_pro121_identity() || !matches(d)) {
@@ -218,8 +218,17 @@ static void wifi_isolation(bool requesters,bool engines) {
                                           "WIFI DMA 03  Observation incomplete, no request\n");
 }
 
-bool bcm43602_engine_fenced(void) {
+static bool live_fence(void) {
     const struct pci_device *d=endpoint();
-    return audit_armed && wifi_untranslated && ssd_pin(false) && d && matches(d) &&
+    return wifi_untranslated && ssd_pin(false) && d && matches(d) &&
            pci_read_config16(d,COMMAND)==MEMORY && drained(d);
+}
+
+bool bcm43602_engine_fenced(void) {
+    return audit_armed && live_fence();
+}
+
+/* audit_owned consumes the early gate. Never reopen it for an exit check. */
+bool bcm43602_exit_fenced(void) {
+    return audit_completed && !audit_armed && live_fence();
 }

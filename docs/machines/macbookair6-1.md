@@ -1,5 +1,337 @@
 # MacBookAir6,1 — local bring-up
 
+## Automated drag regression
+
+SrvrPorts PR #26 merged the four scoped changes at `746502d`.
+The matched pin `d1868d11259b5c72c0c93de617ab3ff37a00906a` includes
+that merge and preserves the existing charger refresh and device work.
+Its source tree matches `bec28fd`. Apps and Widgets pins are unchanged.
+
+[Slow-frame tests](../testing.md#air61-slow-frame-tests) cover drawing,
+submission, a held-input pause and comparison of archived native runs.
+The two timed drags gave 170/2,151, 111/2,287 and 66/2,289 slow movement
+intervals on `8fcf70559f508b7a`, `395d9068f7f621fc` and
+`cc6fbe1e9f9a29e1` respectively. Reversing the first and last reports
+raised the regression flag. These are individual runs. The final query
+and trackpad observations have host and VM coverage only.
+
+## Query and trackpad delivery timing
+
+On SrvrOS `69410d71a` and SrvrPorts `9a2b67d`, observe ACPI query
+batches and held trackpad delivery on Air6,1 Home. Preserve EC pacing,
+queue coalescing, scheduler policy and input ABI. Join the bounded
+records to slow desktop submissions and pre-poll gaps on return.
+
+Pin SrvrPorts `bec28fd4fde6fb5952f3aafe7888b3b9641996a5`, with
+Apps `fd2ec078` and Widgets `4c05fc09` unchanged. Host checks covered
+EC, worker, battery transfer, mouse queue, pointer, input ABI and
+desktop joins. Replayed the previous three returns. The general xHCI
+suite was stopped in unrelated radio tests. The focused run
+`build/tests/xhci-host --air61-delivery tools/fixtures/apple-05ac-0291-config.bin`
+passed capture, pointer and gesture cases. Two automatic Home VM
+lifetimes each retained 41 batches covering 328 queries with no
+drops or rejected samples. Physical delivery still needs a native run.
+
+Check `battery-batches` and `air61-deliveries` for dropped records
+before using `tools/air61_submit.py`. The analyzer joins one-based batch
+IDs to overlapping pre-poll, submission and peer intervals in µs.
+Batch times include descheduling. A query can overlap multiple turns.
+Delivery IDs match dequeue times between poll and draw. After a
+trackpad primary-button dequeue, keep subsequent intervals of at least
+24 ms or with more than one empty scan. Mixed-source dequeues break
+the chain. Each row reports previous and current dequeue, oldest and
+newest enqueue, first and last decoded report dispatch since previous
+dequeue, maximum report spacing (including the preceding report),
+report and pointer-change counts, and empty scans. Dispatch begins in
+the xHCI driver. Device-side arrival time is unknown. Missing rows do
+not imply lost input. Both traces retain at most 160 rows apiece.
+
+## Fallback and input timing
+
+Rebase the scheduler draft onto SrvrOS `981944a06` with the matched
+Apps `fd2ec078`, Widgets `4c05fc09` and cooperative SrvrPorts base
+`00c1af4`. Split controller backoff from scheduler refusal, correlate
+their intervals with ACPI peer turns and count intervening desktop
+polls, events and waits. Preserve controller and desktop wait policy.
+
+Pin SrvrPorts `9a2b67de8886594f3bc3ef88d6c18c846720ffb4`. The
+scheduler, desktop, Haswell backing, workspace log, battery and EC
+host checks passed, including the Air7,1 wake variant. All three
+dedicated backing captures retained their receipts with the extra
+scheduler rows and both power init gates accounted for. Both
+automatic Air6,1 GPT desktop VM lifetimes with audio and services
+reported 150 waits and no fallback. Replay also accepted the two
+earlier native logs without the new fields.
+
+For AC comparisons use `tools/air61_submit.py`. Confirm
+`poll_profile` and zero dropped backoffs. For movement gaps over
+25 ms, `pre_poll_us` includes intervening loops. Above 10 ms,
+`poll_gap` reports those loops and their mouse events and paints,
+plus GUI and sleep calls with elapsed time including redispatch.
+The current moving scan is excluded. A gap alone cannot establish
+trackpad latency. Compare overlap with the first 160 battery
+backoffs separately for pre-poll, submission and the longest peer
+turn. These intervals can nest and must not be summed.
+
+### Native fallback timing return
+
+Release `cc6fbe1e9f9a29e1` on `d03e41df1`, session
+`session-000662f3c0ee2ff9-00`, ran 183.856 s on AC. Both installed
+payloads matched staging and all 144 earlier workspace files verified.
+All 3,253 flips latched on time. Neither drag overlapped a periodic
+save. Four button transitions, no input errors, malformed packets or
+overflows. The collector flagged two suppressed taps during physical
+clicks. One further touch was classified as movement.
+
+All 41 service attempts succeeded. Of 1,148 accepted waits and 154
+fallbacks, every fallback was a pending EC byte, none a scheduler
+refusal. All 154 records retained, median 9.205 ms including interrupts
+and redispatch. 27 started during the two drags. Across 66 movement
+gaps over 25 ms, 18 submissions overlapped backoffs. Only 10 of the
+29 longest ACPI peer turns overlapped a backoff (69.090 ms overlap
+out of 259.494 ms). Overlap alone does not establish CPU ownership.
+
+The two drags had 26 and 40 movement gaps over 25 ms, down from 48
+and 63 in the previous timed drags. Aggregate submission READY time
+in these gaps increased from 284.832 to 354.123 ms. The adjacent-loop
+metric was 42 of 2,246 intervals. Its 43.559 ms maximum at 150.472 s
+included an 18.647 ms ACPI turn with no sample backoff. The latest
+battery sample timestamp was 150.422 s. Trace EC query and SMBus event
+work after sampling before changing controller timing.
+
+All 12 pre-poll gaps over 10 ms in the slow movement records occurred
+in drag two. Of 201.123 ms total, 198.353 ms elapsed in 28 GUI waits
+including redispatch. Intervening scans reported no mouse events,
+paints or explicit sleeps. None of these gaps overlapped a sample
+backoff. Distinguishing stationary input from delayed delivery needs
+HID report and mouse queue timestamps.
+
+## Cooperative battery waits
+
+On scheduler draft base `eb3acb43b`, advance SrvrPorts from
+`a38f4d527` to `00c1af4610d0fdecdc5f2f1ab73a3b22af23cf83`.
+The display-owned Air6,1 Home battery worker can now sleep until
+the next tick between EC transfers while retaining the lease.
+Event handling, query and transport deadlines, cache policy,
+scheduler eligibility and graphics are unchanged.
+
+The shared 15-word host fixture recorded 15 cooperative waits and
+zero tick halts versus 44 tick halts before. Refused waits, stalled
+transfers and overdue samples are covered. The automatic Air6,1
+Home VM with audio, services and GPT workspace passed both lifetimes.
+Each reported 150 waits, no fallback and 9 service attempts with no
+rejections. Wait durations include time until the worker runs again.
+
+### Native comparison
+
+Release `395d9068f7f621fc` on `014a1b6c9`, session
+`session-000662f346ccd2c7-00`, ran 186.623 s on AC. The operator
+reported good performance with no missed click or pause reported.
+Collection flagged two tap suppressions during physical clicks. Six
+button transitions and three drag ranges were recorded, including
+a 14.93 s range in the initial pointer exercise. No input errors,
+malformed packets, overflows or overlapping periodic saves. All 140
+prior files and the current and previous installed payloads verified.
+
+Compare only the last two ranges (20.07 and 20.20 s) with the two
+drags below. Movement gaps over 25 ms fell from 170 to 111. Of those,
+slow backend matches fell from 157 to 28, with `acpi-work` the longest
+peer on 21 (7 and 14) versus 156. Aggregate submission READY time
+over these gaps fell from 3.339 s to 0.285 s. Phase coverage was
+complete. Across all three ranges 44 of 3,048 adjacent intervals
+exceeded 25 ms. This denominator includes the extra exercise.
+
+All 3,236 flips latched on time. The longest adjacent gap was still
+60.027 ms at 79.669 s, with 38.783 ms READY and a 19.951 ms ACPI
+turn. A separate 200.019 ms movement gap at 85.731 s included
+178.233 ms before the current loop's poll. Intervening loops and
+stationary input are possible. This does not establish input latency.
+
+All 42 service attempts succeeded with 41 extended intervals, no
+refreshes and clean retirement. The worker recorded 1,207 accepted
+waits and 122 fallbacks. To attribute the remaining ACPI turns,
+separate pending-byte backoffs from scheduler refusals and correlate
+their timestamps with long turns before changing controller timing.
+
+## Home peer timing return
+
+Release `8fcf70559f508b7a` on `27f30506b`, session
+`session-000662de0ee8c1f0-00`, ran 184.869 s on AC. The operator
+reported generally good motion with possible slower frames around
+the 28-second mark. Both drags registered. Four button transitions,
+zero input errors, zero malformed packets and zero overflows. The
+collector stopped on two suppressed taps marked physical. No missed
+click was reported. All 136 previous workspace files and both boot
+payloads verified. All 3,019 latches were on time and neither drag
+overlapped a periodic save.
+
+The strict report retained all 227 backend calls over 20 ms. Of 170
+movement gaps over 25 ms, 157 matched slow backend calls. The longest
+competing turn belonged to `acpi-work` (identity 17) on 81 of 82 such
+calls in drag one and all 75 in drag two. One belonged to `xhci-hid`.
+The median longest ACPI turn was 11.264 ms. Across the 170 gaps the
+desktop spent 3.339 s READY during submission. The recorded ACPI turns
+accounted for 1.915 s of that time, including interrupts and switching.
+The adjacent-only metric was 160 of 2,132 intervals, maximum 59.898 ms.
+
+Grouping the ACPI matches separated by at most 300 ms gives four
+clusters per drag. The last clusters were 17.29–18.10 s and
+17.98–18.71 s after drag start. The intervening quiet periods were
+4.068–4.117 s. The first checkpoint after each drag reported a battery
+sample timestamp within the last cluster (93.629 and 154.308 s from
+boot). All 39 samples succeeded, with 38 extended intervals and no
+refresh events.
+
+The leading hypothesis is battery sampling on the ACPI worker. At
+the pinned SrvrPorts revision, `home_sample_interval` selects four
+seconds after a healthy sample, and `sample_work` uses `pace` during
+controller polling. Every sixteenth pending poll can wait for a timer
+tick with HLT while the thread stays current. The trace identifies the
+worker but cannot distinguish callbacks or HLT from execution. Next
+measure sample boundaries and tick waits before changing the wait
+strategy. Preserve query deadlines, cache freshness and power events.
+
+## Native submission return and peer timing
+
+Release `8cc1d6dd688af880` on `3abc93598`, session
+`session-000662ddd2b52b77-00`, ran 184.185 s on AC. Both drags
+felt generally good with some slower frames near the end. All 3,121
+latches were on time. Neither drag overlapped a periodic workspace
+save. Four button transitions were recorded, with one tap suppressed
+during a physical click or blocked state. Input errors, malformed
+packets and overflows were zero. All 132 prior files verified.
+
+The strict report rejected overflow. Replay with
+`python3 tools/air61_submit.py --allow-phase-prefix EXIT_LOG`.
+All 217 movement gaps over 25 ms have scheduler records. Of 266 slow
+backend calls, only 256 were retained, covering through request 3109.
+Nine movement gaps lack backend coverage. The median READY wait was
+18.639 ms. In the last three seconds of each drag combined, 38 of
+44 slow frames had more than 10 ms of READY wait. On request 908,
+41.739 of 69.649 ms was READY wait, with at least 20.249 ms inside
+service checkpoints. No gate rejection occurred on these submissions.
+This measures software timing after polling, not physical input latency.
+
+The v2 follow-up records the longest peer turn between real context
+switches inside each slow Home backend call. It includes interrupts and
+switch overhead, and excludes any later wait after the backend returns.
+Use the boot-local worker identity and offset from backend start to
+locate the turn. The longest turn is a subset of waiting, not a sum of
+all turns. A missing name means no matching worker snapshot was retained.
+The v2 limit is 384 backend calls. Scheduler eligibility and quantum
+are unchanged. Next compare both drags on AC under the same workload.
+
+## Submission timing investigation
+
+Base `3be4e1b77` with return record `4b89723c4`. On the scheduler draft,
+measure deskd waits around presentation and the Air6,1 Home backend
+phases. Scope includes deskd input timing, Haswell diagnostics, tests
+and an offline report. Keep the matched pins and scheduling policy.
+On normal Air6,1 Home, two extra scheduler trace syscalls bracket each
+moving-window submission. Other render traces retain their own scope.
+The original 256 gaps over 25 ms and 256 backend calls over 20 ms were retained
+independently, with output only on exit. Match one-based request numbers
+with `python3 tools/air61_submit.py EXIT_LOG`. A missing backend row
+means the call did not exceed 20 ms only when the trace is complete.
+The final handback is excluded. A missing wait observation, overflow,
+bad clock or inconsistent match invalidates the report.
+
+Backend wall times cover preparation through copy and flush, pre-arm
+service, flip and latch verification, post-latch service, then final
+checks and wake policy. These include any time off CPU. The report
+subtracts READY and blocked time once from the scheduler span. The
+remainder includes IRQs, driver work, latch waits and syscall overhead.
+The minimum checkpoint wait is a lower bound on overlap, not another
+duration to add. Tracing may itself perturb pacing. Compare both drags
+and the slower clusters with the previous instrumented Home run.
+
+## Normal Home startup comparison
+
+Release `08bbd0427c8a959c` on `3be4e1b77`, session
+`session-000662db4c1de7ca-00`, ran for 183.997 s on AC. The operator
+reported generally responsive movement with a few subtle slowdowns
+during large movements. The collector reported no attention records.
+All 128 previous workspace files and both recovery copies verified.
+All 2,981 latches were on time. Input errors, malformed packets and
+overflows were zero. All 39 battery polls succeeded.
+
+Across the first 1,000 scheduler ticks between workspace checkpoints,
+unsuccessful searches fell from 5,683,420 to 467 and idle ticks rose
+from 0 to 436. Services became ready 0.887 s after the first checkpoint,
+down from 6.067 s. The first checkpoint itself moved from 5.994 to
+1.806 s after boot, so the full boot-time difference cannot be
+attributed to skipping the five-second countdown.
+
+During the two drags (75.108–94.175 and 135.092–154.326 s from boot),
+161 of 2,051 adjacent movement intervals exceeded 25 ms (7.85% versus
+8.13% before). The longest grew from 59.899 to 70.407 ms. Neither
+drag overlapped a periodic save. The detailed trace retained only the
+first 64 of 165 stalls, all from the first drag. In 60 of those, submit
+to completion exceeded 25 ms, including 64.283 ms in the longest
+interval. Clusters began about 4.8–4.9 s apart. The cause remains
+open. Next measurement should retain both drags and separate time
+waiting to run from display work within individual submissions.
+
+## First scheduler return and startup follow-up
+
+Release `227f8d6de89d7ff2` on `6a7b2b797`, session
+`session-000662ce11de3891-00`, ran 184.212 s on AC. All 3,027 latches
+were on time. No periodic save overlapped either drag (84.226–104.349 s
+and 144.059–163.777 s from boot). Of 2,116 adjacent movement intervals,
+172 exceeded 25 ms, maximum 59.899 ms. Only 64 of 180 stall records
+fit, all in the first drag. In 61, submit to completion exceeded 25 ms.
+All 60,740 completed READY observations had valid clocks. The two
+checkpoint windows containing the drags saw 380 and 298 waits over
+16 ms across all workers. These totals cannot attribute a frame delay
+to a worker. Input reported four button transitions and zero errors,
+malformed packets or overflows. The collector flagged one suppressed
+tap marked physical. All 124 prior files and both boot payloads verified.
+
+Between 5.994 and 16.120 s, 5,683,420 of 5,685,545 searches found no
+eligible peer. No idle ticks accrued. The normal Home path shares a
+five-second yield loop with timed drag tests even though it has no
+countdown. Next change is limited to normal Air6,1 Home startup in
+`kernel/src/main.c`. Preserve the timed trials and all readiness checks.
+Compare startup misses and service readiness (baseline 12.061 s from
+boot) on hardware because the VM bypasses the physical display path.
+
+## Scheduler latency investigation
+
+Base `3ecd8488b`, shared CPU0 scheduler and host tests. No pin changes.
+In the extended Home return below, 56 of 62 retained drag stall records
+had more than 25 ms from submit to end (median across all 62 was
+33.777 ms). The stall trace and the adjacent movement summary have
+different sample sets. Neither isolates scheduling from display work.
+
+Workspace checkpoints now include cumulative `scheduler-ready` rows
+for reschedule (including preemption), signal and timeout. Count only
+completed READY intervals since observation reset, excluding idle and
+initial admission. Time begins at the READY transition, so timeout
+latency before wakeup is outside the measure. `excluded` counts waits
+with at least one I/O gate rejection. `max_us`, `thread`, `end_us` and
+`max_excluded` describe the longest wait in each class. `invalid` counts
+clock regressions. `scheduler-scan` counts round-robin searches, slots
+examined and unsuccessful searches before fallback. Direct preferred
+handoffs skip that scan. Difference consecutive counters within one
+session to compare busy and idle periods. Maxima are cumulative.
+
+For a host comparison, build `test-io-scheduler` and run
+`SRVROS_BENCH_SEARCH=1 taskset -c 1 build/tests/io-scheduler-host`.
+Compare the instrumented parent (`66fb513b3`) with the increment and
+wrap loop. Seven alternating pairs after one warmup pair, one million
+searches per case, gave these median CPU times on this Ubuntu host.
+
+| Slots inspected | Prior ns/search | Revised ns/search |
+| ---: | ---: | ---: |
+| 1 | 17.84 | 7.23 |
+| 8 | 104.23 | 21.20 |
+| 32 (fallback) | 427.77 | 68.24 |
+
+The sub-microsecond savings cannot explain the observed stalls by
+themselves. Selection order, eligibility and time slices are unchanged.
+Next checkpoint is guest and native validation with matching drag and
+idle periods before considering any scheduling policy changes.
+
 ## Normal Home adaptive wake (extended native return verified)
 
 Ordinary v5 release `07fd2c892af89730` on `9bb0b4199`, session

@@ -266,6 +266,9 @@ report: ;
   (uint64_t)home_idle.completed,home_idle.total,home_idle.longest,home_idle.max_resume,
   (uint64_t)home_idle.off_polls,(uint64_t)home_idle.on_polls,(uint64_t)home_idle.pending,(uint64_t)home_idle.failed);
 #endif
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(air61_adaptive_home)phase_report();
+#endif
  if(air61_session)console_printf("hsw-session: client_us=%u latches=%u late=%u checkpoints=%u\n",
     r.client_us,flip_latches,flip_late,desk_checkpoints);
  console_printf("air61-service: checkpoints=%u\n",(uint64_t)desk_checkpoints);

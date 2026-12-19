@@ -4,6 +4,9 @@
 #include <string.h>
 static const char recipe[]="srvros.storage=ram srvros.workspace-volume=37d8c5d0 srvros.desktop-release=0123456789abcdef srvros.capture=intel-display srvros.intel-backing=read-only srvros.intel-cache=read-only srvros.intel-window=read-only srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only srvros.intel-firmware=read-only srvros.intel-wake=trial srvros.capture-failure=reboot";
 int main(int argc,char **argv) {
+#ifdef SRVROS_AIR_DESKTOP
+ if(argc==3 && !strcmp(argv[1],"home-idle"))return intel_gt_boot_home_idle(argv[2])?0:1;
+#endif
  if(argc==3 && !strcmp(argv[1],"gt-bootstrap"))return intel_gt_boot_gt_bootstrap_recipe(argv[2])?0:1;
  if(argc==3 && !strcmp(argv[1],"nonzero-reset"))return intel_gt_boot_nonzero_reset_recipe(argv[2])?0:1;
  if(argc==3 && !strcmp(argv[1],"entry-requester"))return intel_gt_boot_entry_requester_recipe(argv[2])?0:1;

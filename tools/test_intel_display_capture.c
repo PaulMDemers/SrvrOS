@@ -201,4 +201,5 @@ int main(int argc,char **argv) {
     f=fresh();f.rewind_start=true;assert(!run(&f,&fb,&r) && r.status==INTEL_CAPTURE_CLOCK);
     f=fresh();f.rewind_sample=true;assert(!run(&f,&fb,&r) && r.status==INTEL_CAPTURE_CLOCK);
     puts("intel-display-capture: PASS profile/format/range refusal, allowlist, stable endpoints, bounded clock, partial-map cleanup and retained failures");
+    return 0;
 }

@@ -238,6 +238,25 @@ class APTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(ap_timer_test=True, laptop_probe_volume="12345678")
 
+    def test_air72_stage(self):
+        from unittest.mock import patch
+        config = boot.limine_config("0123456789abcdef",boot.AIR72_PEER)
+        for word in ("srvros.ap-peer=air72-c3-v1","srvros.capture=ap-ownership",
+                     "srvros.capture-failure=reboot","srvros.workspace-volume=0ef50236"):
+            self.assertEqual(config.count(word),1)
+        for word in ("srvros.ap=c3-test","srvros.idle=","srvros.ap-inject","srvros.ap-protocol"):
+            self.assertNotIn(word,config)
+        with self.assertRaises(ValueError):
+            boot.limine_config("0"*16,boot.AIR72_PEER.replace("0ef50236","6ada85bb"))
+        with patch.object(boot,"air_desktop_host",return_value=boot.AIR_HOME):
+            for opts in (dict(ap_ownership_test=True),dict(hold_on_failure=True),dict(repeat=2),
+                         dict(ap_coordinated_c3=True),dict(cpu_load_capture=True),dict(ap_timer_test=True)):
+                with self.assertRaises(ValueError):
+                    boot.stage(air72_peer_idle=True,laptop_probe_volume="0ef50236",**opts)
+        with patch.object(boot,"air_desktop_host",return_value=boot.AIR71_HOME):
+            with self.assertRaisesRegex(ValueError,"MacBookAir7,2"):
+                boot.stage(air72_peer_idle=True,laptop_probe_volume="0ef50236")
+
     def test_stage(self):
         v='ram-usb-v1-ap-owner-laptop-probe-6ada85bb-auto-return'
         s=boot.limine_config('0123456789abcdef',v)

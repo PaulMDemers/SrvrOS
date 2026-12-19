@@ -7,11 +7,20 @@
 #endif
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
+#ifdef SRVROS_PRO121_AUTO
+#include "arch/x86_64/pro121_tick.h"
+#endif
+#ifdef SRVROS_PRO121_UPLOAD
+#include "drivers/pro121_upload.h"
+#endif
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
 #include <srvros/startup_journal.h>
 #include <srvros/ap_probe.h>
+#ifdef SRVROS_AIR72_PARK
+#include "../diagnostics/air72_park.h"
+#endif
 #include <srvros/intel_boot_claim.h>
 #include <srvros/intel_handoff.h>
 #include <srvros/intel_gt_preflight.h>
@@ -92,6 +101,7 @@
 #include <srvros/monitor.h>
 #include <srvros/local_auth.h>
 #include <srvros/mouse.h>
+#include "drivers/air61_delivery.h"
 #include <srvros/net.h>
 #include <srvros/pci.h>
 #include <srvros/net_device.h>
@@ -1595,9 +1605,20 @@ static bool air61_run_desktop(const char *args) {
 #ifdef SRVROS_AIR61_SERVICES
     if(air61_laptop_services) {
         bool native=display_profile_is_air61_board();
-        if(ready && native)gui_light_air61();
+        if(ready && native) {gui_light_air61();air61_delivery_begin();}
         ok=ready && battery_home_desktop_logged_session_run(
             rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
+        if(ready && native) {
+            const struct air61_deliveries *log=air61_delivery_end();
+            uint64_t n=log->total>AIR61_DELIVERIES?AIR61_DELIVERIES:log->total;
+            console_printf("air61-deliveries: retained=%u dropped=%u\n",n,log->total-n);
+            for(uint64_t i=0;i<n;i++) {
+                const struct air61_delivery *r=&log->rows[i];
+                console_printf("air61-delivery: v1 %u %u %u %u %u %u %u %u %u %u %u\n",
+                    i+1,r->previous,r->scan,r->oldest,r->newest,r->first_report,
+                    r->last_report,r->max_gap,r->reports,r->changed,r->empty);
+            }
+        }
         struct battery_service_status battery;
         battery_service_status(&battery);
         if(native) {
@@ -2595,6 +2616,9 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     ehci_desktop_return(saved && retired && network_retired && sdxc_retired && flash_retired, checkpoint_saved);
 }
 
+#ifdef SRVROS_PRO121_AUTO
+#include "drivers/pro121_wake_policy.h"
+#endif
 #ifdef SRVROS_AIR_BCM4360
 #include "air_bcm4360_prompt.inc"
 #include "air_bcm4360_input.inc"
@@ -2605,6 +2629,12 @@ void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
     const char *cmdline = kernel_cmdline();
+#ifdef SRVROS_PRO121_AUTO
+    if(!p121_recipe(cmdline)) {
+        console_write("pro121-cycle: invalid recipe, stopped\n");
+        halt_forever();
+    }
+#endif
     bool ehci_keyboard_trial = cmdline_has_token(cmdline, "srvros.ehci=keyboard-trial");
     bool ehci_keyboard_monitor = cmdline_has_token(cmdline, "srvros.ehci=keyboard-monitor");
     bool ehci_trackpad_trial = cmdline_has_token(cmdline, "srvros.ehci=trackpad-trial");
@@ -2968,7 +2998,20 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
 #ifdef SRVROS_AIR_BCM4360
-    bcm_ordinary=cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
+#ifdef SRVROS_AIR72_RC6
+    bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=rc6");
+    if(!bcm_power)halt_forever();
+#elif defined(SRVROS_AIR72_IDLE)
+    bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=idle");
+    if(!bcm_power)halt_forever();
+#elif defined(SRVROS_AIR72_PARK)
+    bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=park");
+    if(!bcm_power)halt_forever();
+#else
+    bcm_discharge=cmdline_has_token(cmdline,"srvros.bcm4360=discharge");
+    bcm_power=bcm_discharge || cmdline_has_token(cmdline,"srvros.bcm4360=power");
+#endif
+    bcm_ordinary=bcm_power || cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
     bool bcm_check=cmdline_has_token(cmdline,"srvros.bcm4360=check");
     bcm_interactive=bcm_ordinary || cmdline_has_token(cmdline,"srvros.bcm4360=home");
     bool bcm_proof=bcm_check || bcm_interactive || cmdline_has_token(cmdline,"srvros.bcm4360=wpa-proof");
@@ -3129,6 +3172,9 @@ void kmain(void) {
                            requesters?BCM43602_REQUESTERS:engines?BCM43602_ENGINES:BCM43602_NONE);
     }
     bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
+#ifdef SRVROS_PRO121_AUTO
+    const bool cycle_pro=laptop_pro121_identity();
+#endif
     bool pro121_panel=cmdline_has_token(cmdline,"srvros.pro121-display=observe");
     unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
@@ -4064,7 +4110,11 @@ void kmain(void) {
         console_sync();
         bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
             workspace_log_quiesce(5000);
+#ifdef SRVROS_AIR72_PARK
+        if(logging && ap_probe_run(cmdline)) {
+#else
         if(logging) {
+#endif
             __asm__ volatile("cli" ::: "memory");
             bool clean=air_bcm4360_probe();
             __asm__ volatile("sti" ::: "memory");
@@ -4073,7 +4123,11 @@ void kmain(void) {
                 console_sync();
                 logging=workspace_log_pause();
                 if(logging && bcm_ordinary) {
+                    if(bcm_power)power_init();
                     bcm_controller_run(NULL,NULL,NULL,true);
+                    if(!bcm_power && !bcm_battery_finish())bcm_home_safe=false;
+                    if(bcm_discharge && !discharge_finish())bcm_home_safe=false;
+                    if(bcm_power)connected_report();
                 } else if(logging && bcm_proof) {
                     uint8_t pmk[32],nonce[32];
                     enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
@@ -4102,6 +4156,9 @@ void kmain(void) {
             }
             air_bcm4360_result();
         }
+#ifdef SRVROS_AIR72_PARK
+        if(logging)air72_park_stop();
+#endif
         bool safe=air_bcm4360_retired() && bcm_home_safe;
         bool saved=logging && safe && workspace_log_stop();
         bool unmounted=saved && workspace_unmount();
@@ -4889,8 +4946,15 @@ void kmain(void) {
                             "Watch for tearing or pauses. Ubuntu returns automatically.\n");
                     }
                     console_sync();
-                    uint64_t start=timer_monotonic_us();
-                    while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                    /* Only timed trials need a lead-in for operator input.
+                     * Normal Home already checked the keyboard and trackpad. */
+#ifdef SRVROS_AIR61_HOME_DEFAULT
+                    if(!air61_session)
+#endif
+                    {
+                        uint64_t start=timer_monotonic_us();
+                        while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                    }
                 }
             }
 #endif
@@ -5252,17 +5316,41 @@ void kmain(void) {
         if (!workspace_active()) {
             console_write("desktop-trial: USB workspace unavailable; trial not started. Photograph this screen.\n");
         } else {
+#ifdef SRVROS_PRO121_AUTO
+            console_write("pro121-cycle: starting desktop, automatic return after Help\n");
+#else
             console_write("desktop-trial: opening the native desktop checklist; no timed exit.\n");
+#endif
             console_printf("desktop-trial: boot options=%s\n",cmdline);
             bool event_trial=pro121_power && pro121_keys &&
                 cmdline_has_token(cmdline,"srvros.pro121-wait=events");
+#ifdef SRVROS_PRO121_AUTO
+            /* Keep the complete diagnostic prefix even after the timing dump. */
+            if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start_capture())) {
+#else
             if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start())) {
+#endif
                 console_write("desktop-trial: NOT STARTED; diagnostics unavailable. Archive old logs in Ubuntu and retry.\n");
                 bool unmounted=workspace_unmount();
                 console_printf("desktop-trial: USB unmounted=%s\n",unmounted?"yes":"NO");
                 if(unmounted) console_write("Type reboot to return to Ubuntu.\n");
                 else console_write("USB sync/unmount failed. Photograph this screen before restarting.\n");
             } else {
+#ifdef SRVROS_PRO121_AUTO
+                unsigned cycle_status=1;
+#ifdef SRVROS_PRO121_UPLOAD
+                if(cycle_pro && bcm43602_exit_fenced())pro121_upload_open();
+#endif
+                pro121_tick_open();
+                bool exited=process_run_elf_args_status("/fat/bin/deskd","--pro121-cycle",&cycle_status);
+                pro121_tick_close();
+                bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced();
+#ifdef SRVROS_PRO121_UPLOAD
+                if(cycle_pro && !pro121_upload_close())cycle_safe=false;
+#endif
+                console_printf("pro121-cycle: desktop_returned=%u status=%u safe=%u\n",
+                    (uint64_t)exited,(uint64_t)cycle_status,(uint64_t)cycle_safe);
+#else
                 /* Device checks retain ECM but start Help; legacy network trials keep their script. */
                 bool network_trial=cmdline_has_token(cmdline,"srvros.usb-network=ecm") &&
                     !cmdline_has_token(cmdline,"srvros.desktop-check=devices");
@@ -5272,6 +5360,7 @@ void kmain(void) {
                     (scaled?"--network-trial --scale=2":"--network-trial") :
                     event_trial ? (scaled?"--pro121-events --scale=2":"--pro121-events") :
                     (scaled?"--hardware-trial --scale=2":"--hardware-trial"));
+#endif
                 audio_print_status();
                 thermal_print_status();
                 if(pro121_brightness) {
@@ -5280,7 +5369,13 @@ void kmain(void) {
                         (uint64_t)light.initial_duty,(uint64_t)light.final_duty,(uint64_t)light.writes,
                         (uint64_t)light.low,(uint64_t)light.high,(uint64_t)light.restored);
                 }
-                if(pro121_power) console_printf("pro121-power: quiesced=%u\n",(uint64_t)smc_quiesce());
+                if(pro121_power) {
+                    bool quiet=smc_quiesce();
+                    console_printf("pro121-power: quiesced=%u\n",(uint64_t)quiet);
+#ifdef SRVROS_PRO121_AUTO
+                    cycle_safe=cycle_safe && quiet;
+#endif
+                }
                 if(pro121_controls) {
                     gui_light_stop();
                     struct smc_power_trace t;
@@ -5293,13 +5388,27 @@ void kmain(void) {
                 }
                 smc_print_status();
                 xhci_print_input_summary(); /* Include gesture counters in the saved exit snapshot. */
+#ifdef SRVROS_PRO121_AUTO
+                console_printf("pro121-cycle: saving diagnostics desktop_ok=%u cleanup_ok=%u\n",
+                    (uint64_t)(exited && !cycle_status),(uint64_t)cycle_safe);
+#endif
                 bool logs_saved=workspace_log_stop();
                 console_printf("desktop-trial: diagnostics saved=%s\n",logs_saved?"yes":"NO");
                 bool unmounted = workspace_unmount();
                 console_printf("desktop-trial: desktop returned=%s USB unmounted=%s\n", exited?"yes":"NO", unmounted?"yes":"NO");
+#ifdef SRVROS_PRO121_AUTO
+                if(logs_saved && unmounted && cycle_safe &&
+                   ((!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced())) {
+                    console_write("pro121-cycle: USB clean, returning to Ubuntu\n");
+                    console_sync();
+                    arch_reboot_unattended();
+                }
+                console_write("pro121-cycle: automatic return blocked, inspect cleanup\n");
+#else
                 console_write("This is a manual trial, not an automated pass. Photograph any failure.\n");
                 if (unmounted) console_write("When finished, type reboot to return to Ubuntu.\n");
                 else console_write("USB sync/unmount failed. Photograph this screen before restarting.\n");
+#endif
             }
         }
     }

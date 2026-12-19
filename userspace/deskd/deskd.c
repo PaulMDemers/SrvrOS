@@ -2,6 +2,7 @@
 #include "trial_wait.h"
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
+#include "battery_dim.h"
 #include <srvros/desk_log.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_image_job.h>
@@ -170,6 +171,9 @@ static void ui_log(const char *format,...) {
     ui_puts(text);
 }
 #define desk_log(...) ui_log(__VA_ARGS__)
+#ifdef SRVROS_PRO121_AUTO
+#include "pro121_timer.h"
+#endif
 /* Keep both observed durations together in one bounded console record. A saved
  * bootlog tail can retain close after the original ready row has rolled out. */
 static void life_cycle_log(unsigned cycle,uint64_t pid,uint64_t ready_elapsed,
@@ -293,6 +297,7 @@ struct session {
     int parked,park_requested;
     unsigned idle_lock_minutes;
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
+    unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     struct srv_battery_status battery_status;
     int battery_result;
     struct desk_battery_alert battery_alert;
@@ -1136,6 +1141,12 @@ static void wifi_update(struct session *s) {
     if(layout && s->scene.menu.font)global_menu_rebuild(s);
     desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,44});
 }
+static uint64_t home_panel_clock(void) { return (uint64_t)srv_monotonic_us(); }
+
+static bool home_idle_dim(bool dim) {
+    return gui_brightness(dim?SRV_LIGHT_IDLE_DIM:SRV_LIGHT_RESTORE)==0;
+}
+
 static void battery_update(struct session *s,int force) {
     uint64_t now=srv_ticks();
     if(!force && now-s->battery_tick<100)return;
@@ -1147,7 +1158,14 @@ static void battery_update(struct session *s,int force) {
     struct desk_battery_view view=desk_battery_view(result?NULL:&value);
     if(view.fresh) {
         s->battery_reads++;
-        if(!s->battery_first)s->battery_first=value.generation;
+        unsigned ac=!!(value.flags&SRV_BATTERY_AC_PRESENT);
+        if(!s->battery_first) {
+            s->battery_first=value.generation;
+            s->battery_initial_ac=ac;
+        } else if(value.generation>s->battery_last && ac!=s->battery_latest_ac) {
+            s->battery_changes++;
+        }
+        s->battery_latest_ac=ac;
         s->battery_last=value.generation;
     }
     unsigned warning=desk_battery_alert_update(&s->battery_alert,result?NULL:&value);
@@ -3186,7 +3204,12 @@ int main(int argc,char **argv) {
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
     bool event_trial=argc==2 && !strcmp(argv[1],"--pro121-events");
-    int hardware_trial=event_trial || presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
+#ifdef SRVROS_PRO121_AUTO
+    bool gpu_cycle=argc==2 && !strcmp(argv[1],"--pro121-cycle");
+#else
+    const bool gpu_cycle=false;
+#endif
+    int hardware_trial=gpu_cycle || event_trial || presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
     int capacity_capture=argc==2 && !strcmp(argv[1],"--capacity-capture");
     int navigation_trial=argc==2 && !strcmp(argv[1],"--navigation-trial");
     int lifecycle_trial=argc==2 && !strcmp(argv[1],"--lifecycle-trial");
@@ -3198,7 +3221,13 @@ int main(int argc,char **argv) {
     int home_wifi=internal_home || home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
-    bool home_notify=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool discharge=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-discharge");
+    bool connected_power=discharge || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power"));
+    unsigned power_countdown=0;
+    uint64_t power_start=connected_power?(uint64_t)srv_monotonic_us():0;
+    uint64_t power_exit=power_start+180000000;
+    bool wifi_ready=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
     int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
@@ -3262,6 +3291,7 @@ int main(int argc,char **argv) {
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
+    bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
@@ -3372,6 +3402,11 @@ int main(int argc,char **argv) {
             "F1 dim    F2 brighten    F12 finish trial and save report");
         spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
     }
+    else if((wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
+            !access("/Home-check.txt",R_OK)) {
+        desk_log("deskd: opening Home hardware checklist\n");
+        spawn_app(&s,DESK_APP_TEXT,"/Home-check.txt");
+    }
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
@@ -3389,7 +3424,12 @@ int main(int argc,char **argv) {
         "Waiting for Demers2.4 before the first lid close.");
     else if(regular_lid_trial)strcpy(s.scene.notice,"Sleep 1 of 2. Close the lid for 25 seconds, then reopen it.");
     else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
-    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)s.scene.automatic_test=1;
+    if(connected_power || ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)
+        s.scene.automatic_test=1;
+    if(gpu_cycle) {
+        s.scene.automatic_test=1;
+        strcpy(s.scene.notice,"GPU diagnostics. Help will close automatically after 15 seconds. No input needed.");
+    }
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
@@ -3509,8 +3549,15 @@ int main(int argc,char **argv) {
     int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
+    static struct drag_wait drag_waits[AIR61_STALLS];
+    static struct drag_poll_gap drag_polls[AIR61_STALLS];
+    struct drag_poll_gap poll_gap={0};
+    drags.extended=air61_keys && paced && ordinary_home;
+    unsigned stall_limit=drags.extended?AIR61_STALLS:DRAG_STALLS;
     uint64_t key_pid=0,key_since=0,key_serial=0;
     s.idle_lock_minutes=s.account_session?srv_account_lock_minutes(s.home):5;
+    struct desk_dim_timer dim_timer={0};
+    struct desk_panel_trial panel_trial={0};
     uint64_t last_activity=(uint64_t)srv_monotonic_us();
     uint8_t buttons=0;
     bool resume_frame=false;
@@ -3526,7 +3573,30 @@ int main(int argc,char **argv) {
     unsigned retina_moves=0,retina_reused=0;
     int pair_focus=-1;
     unsigned switches=0;
+    uint64_t cycle_start=gpu_cycle?(uint64_t)srv_monotonic_us():0,cycle_ready=0;
+    bool cycle_done=false;
+#ifdef SRVROS_PRO121_AUTO
+    static struct timer_trial measurement;
+#endif
     while (!quit) {
+        if(gpu_cycle) {
+            uint64_t t=(uint64_t)srv_monotonic_us();
+            if(t<cycle_start || t-cycle_start>=60000000u) {
+                desk_log("pro121-cycle: desktop timeout\n");
+                failed=1;break;
+            }
+            if(!s.exiting && ((cycle_ready && t-cycle_ready>=15000000u) ||
+                             (!cycle_ready && t-cycle_start>=30000000u))) {
+                cycle_done=cycle_ready!=0;
+#ifdef SRVROS_PRO121_AUTO
+                desk_log("pro121-ready: %llu\n",(unsigned long long)cycle_start);
+#endif
+                desk_log("pro121-cycle: requesting normal exit ready=%u dwell_us=%llu\n",
+                    (unsigned)cycle_done,(unsigned long long)(cycle_ready?t-cycle_ready:0));
+                global_menu_action(&s,GLOBAL_EXIT);
+            }
+        }
+
         if(retina_broker && (uint64_t)srv_monotonic_us()-heartbeat>=500000) {
             cursor_damage(&s);
             heartbeat=(uint64_t)srv_monotonic_us();
@@ -3573,6 +3643,23 @@ int main(int argc,char **argv) {
         }
         /* Ordinary Home can start discovery after its first completed
          * presentation. Settings may open or close independently. */
+        if(connected_power && loop_now<power_exit && !s.exiting) {
+            unsigned remaining=(unsigned)((power_exit-loop_now+4999999)/5000000)*5;
+            if(remaining!=power_countdown) {
+                power_countdown=remaining;
+                snprintf(s.scene.notice,sizeof s.scene.notice,
+                    discharge ? (remaining>160 ?
+                        "Unplug the charger now. Keep USB connected. Ubuntu in %u seconds" :
+                        "Stay on battery. Screen dims then restores. Keep USB attached. Ubuntu in %u seconds") :
+                    "Power test    Leave Home idle    Returning to Ubuntu in about %u seconds",remaining);
+                desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-112,canvas.width,36});
+            }
+        }
+        if(connected_power && loop_now>=power_exit && !s.exiting) {
+            connected_power=false;
+            desk_log("air72-power-ui: timed_exit=1\n");
+            global_menu_action(&s,GLOBAL_EXIT);
+        }
         if(home_notify && frames && !s.exiting && srv_syscall0(SYS_PROC_READY)==0)home_notify=false;
         bool wifi_due=(home_check || (internal_home && !settings_ready)) && !s.exiting && loop_now>=home_next;
         bool visible=false;
@@ -4046,7 +4133,7 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
-            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
+            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || air72_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
                key.usage<=SRV_KEY_F12 &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
@@ -4066,11 +4153,11 @@ int main(int argc,char **argv) {
                     if(fn==10) level=level?0:(s.sound_last_volume?s.sound_last_volume:10);
                     if(fn==11) level=level>5?level-5:0;
                     if(fn==12) {
-                        unsigned limit=air61_keys?100:25;
+                        unsigned limit=air61_keys || air72_keys?100:25;
                         level=level+5<limit?level+5:limit;
                     }
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
-                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":"air62-audio",fn,level,result);
+                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air72_keys?"air72-audio":"air62-audio",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
                     else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
                         audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
@@ -4094,7 +4181,7 @@ int main(int argc,char **argv) {
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
                     if(air61_keys || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
                         const char *key_name=down?"F5":"F6";
-                        desk_log("%s: received %s result=%d\n",air61_keys?"air61-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        desk_log("%s: received %s result=%d\n",air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -4114,7 +4201,7 @@ int main(int argc,char **argv) {
                 }
                 bool dim=key.usage==SRV_KEY_F1;
                 int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
-                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":"air62-light",dim?"F1":"F2",percent);
+                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
                 if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                     "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 else snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -4540,6 +4627,17 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
+        if(wifi_ready || (discharge && connected_power)) {
+            /* An SMC refresh can finish between loop entry and battery_update. */
+            uint64_t now=loop_now;
+            if(s.battery_status.sampled_us>now) now=(uint64_t)srv_monotonic_us();
+            bool stop=s.exiting || buttons || s.parked || s.park_requested;
+            const struct srv_battery_status *battery=s.battery_result?NULL:&s.battery_status;
+            if(discharge)
+                desk_panel_tick(&panel_trial,battery,power_start,now,last_activity,
+                                stop,home_idle_dim,home_panel_clock);
+            else desk_dim_tick(&dim_timer,battery,now,last_activity,stop,home_idle_dim);
+        }
         if(s.account_session && !s.exiting && !s.parked && !s.park_requested &&
            loop_now>=last_activity && loop_now-last_activity>=(uint64_t)s.idle_lock_minutes*60000000) {
             desk_log("desktop-lock: idle timeout\n");
@@ -4687,12 +4785,23 @@ int main(int argc,char **argv) {
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         uint64_t before_bytes=bytes;
+#ifdef SRVROS_PRO121_AUTO
+        if(gpu_cycle && !pairs.initial && !fenced_present && s.damage.count) {
+            pairs.initial=srv_monotonic_us();
+            srv_yield();
+            pairs.returned=srv_monotonic_us();
+        }
+#endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
+        struct srv_sched_trace submit_trace;
+        int measuring=drags.extended && !render && submit && !failed && s.damage.count &&
+            fenced_present && !srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&submit_trace);
         if(!failed && s.damage.count && fenced_present && gfx_present()!=0) {
             ui_puts("deskd: gfx-present frame failed\n");failed=1;
         }
+        if(measuring && srv_sched_trace(SRV_SCHED_TRACE_END,&submit_trace))measuring=0;
         if(paced && !failed && fenced_present && s.damage.count) {
             cursor_frames+=cursor_changed;
             drag_frames+=window_moved;
@@ -4723,8 +4832,17 @@ int main(int argc,char **argv) {
                         submit-upload,moved-submit,(bytes-before_bytes+1023)/1024};
                 }
                 desktop_timing_drag(&timing,moved);
+                uint64_t before=drags.stalls;
                 desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
                     poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
+                if(drags.extended && before<stall_limit && drags.stalls>before) {
+                    drag_waits[before]=drag_wait_sample(measuring?&submit_trace:NULL,submit,moved);
+                    drag_polls[before]=poll_gap;
+                }
+                if(drags.extended) {
+                    if(moved || !drags.last_move)poll_gap=(struct drag_poll_gap){0};
+                    else drag_poll_loop(&poll_gap,timing.events,!!end);
+                }
             }
             desktop_timing_end(&timing,poll_time,render_start>0?(uint64_t)render_start:0,end>0?(uint64_t)end:0,!failed && s.damage.count);
         }
@@ -4733,6 +4851,13 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(gpu_cycle && painted && !failed && !cycle_ready) {
+            struct desktop_window *w=desktop_window_at(&s.scene,0);
+            if(w && w->pixels && w->application==DESK_APP_HELP) {
+                cycle_ready=(uint64_t)srv_monotonic_us();
+                desk_log("pro121-cycle: Help rendered, waiting 15 seconds\n");
+            }
+        }
         if(pro_apps && painted && !failed && !quit) {
             gap=(struct retina_gap){0};
             measuring=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&between)==0;
@@ -5126,6 +5251,7 @@ int main(int argc,char **argv) {
             if(srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&wait->scheduler))loop_trace.invalid++;
             else wait->valid=1;
         }
+        int track_gap=drags.extended && drags.last_move;
         int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial || ehci_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         /* A successful synchronous present already waited for the panel.
@@ -5136,9 +5262,11 @@ int main(int argc,char **argv) {
              * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
             /* Drain the worker's bounded pixel chunks promptly during a swap. */
+            long gap_start=track_gap?srv_monotonic_us():0;
             uint64_t gui_start=measuring?(uint64_t)srv_monotonic_us():0;
             int result=gui_server_wait((sleep || s.wallpaper_job.busy)?1:10);
             if(measuring)gap.gui+=(uint64_t)srv_monotonic_us()-gui_start;
+            if(track_gap)drag_poll_wait(&poll_gap,1,gap_start,srv_monotonic_us());
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
@@ -5158,7 +5286,9 @@ int main(int argc,char **argv) {
                 trial_sleeps++;
                 if(quiet)quiet_sleeps++;
             }
+            long gap_start=track_gap?srv_monotonic_us():0;
             long result=srv_sleep_ticks(1);
+            if(track_gap)drag_poll_wait(&poll_gap,0,gap_start,srv_monotonic_us());
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
         }
         if(wait) {
@@ -5168,7 +5298,26 @@ int main(int argc,char **argv) {
             wait->end=(uint64_t)srv_monotonic_us();
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
+#ifdef SRVROS_PRO121_AUTO
+        if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
+           (wait || !timer_probe_pass(&measurement,&canvas,info.width,info.height,
+                                      fenced_present,cycle_ready))) {
+            desk_log("pro121-timer: failed\n");
+            failed=1;break;
+        }
+#endif
     }
+#ifdef SRVROS_PRO121_AUTO
+    if(gpu_cycle && !pairs.retired) {
+        if(pairs.opened)desk_file_job_close(&pairs.job);
+        failed=1;
+    }
+    if(gpu_cycle && !measurement.joined) {
+        life_publish(&measurement.stop,1);
+        if(measurement.started)(void)pthread_join(measurement.thread,NULL);
+        failed=1;
+    }
+#endif
     if(event_trial) desk_log("pro121-events: ready=%llu timeouts=%llu errors=%llu ticks=%llu max_ticks=%llu\n",
         (unsigned long long)waits.ready,(unsigned long long)waits.timeouts,
         (unsigned long long)waits.errors,(unsigned long long)waits.elapsed_ticks,
@@ -5177,6 +5326,7 @@ int main(int argc,char **argv) {
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
 
     if(measuring && srv_sched_trace(SRV_SCHED_TRACE_END,&between))failed=1;
+    if(gpu_cycle && (!cycle_done || !s.exiting || s.child_errors || !frames))failed=1;
     if(air_sweep && frames!=air_limit)failed=1;
     uint64_t apps_elapsed=retina_broker?(uint64_t)srv_monotonic_us()-home_begin:0;
     if(pro_apps && (!pair_ready || frames<12 || frames>RETINA_LIMIT || !s.exiting))failed=1;
@@ -5263,15 +5413,34 @@ int main(int argc,char **argv) {
         desk_log("desktop-drag-trace: requests=%llu ranges=%llu stalls=%llu dropped=%llu\n",
             (unsigned long long)drags.requests,(unsigned long long)drags.ranges,(unsigned long long)drags.stalls,
             (unsigned long long)((drags.ranges>DRAG_RANGES?drags.ranges-DRAG_RANGES:0)+
-                                 (drags.stalls>DRAG_STALLS?drags.stalls-DRAG_STALLS:0)));
+                                 (drags.stalls>stall_limit?drags.stalls-stall_limit:0)));
         for(unsigned i=0;i<drags.ranges && i<DRAG_RANGES;i++) {
             const struct drag_range *r=&drags.range[i];
             desk_log("desktop-drag-range: first=%llu last=%llu moves=%llu first_us=%llu last_us=%llu\n",
                 (unsigned long long)r->first,(unsigned long long)r->last,(unsigned long long)r->moves,
                 (unsigned long long)r->first_us,(unsigned long long)r->last_us);
         }
-        for(unsigned i=0;i<drags.stalls && i<DRAG_STALLS;i++) {
+        if(drags.extended)desk_log("air61-poll-profile: threshold_us=10000\n");
+        for(unsigned i=0;i<drags.stalls && i<stall_limit;i++) {
             const struct drag_stall *g=&drags.stall[i];
+            /* Compact exit records keep two sustained drags in the rolling log.
+             * Column order is checked by tools/air61_submit.py. */
+            if(drags.extended) {
+                if(g->poll>g->previous && g->poll-g->previous>10000) {
+                    const struct drag_poll_gap *p=&drag_polls[i];
+                    desk_log("air61-poll: v1 %llu %u %u %u %u %u %llu %llu\n",
+                        (unsigned long long)g->seq,p->loops,p->events,p->paints,p->gui,p->sleeps,
+                        (unsigned long long)p->gui_us,(unsigned long long)p->sleep_us);
+                }
+                const struct drag_wait *w=&drag_waits[i];
+                desk_log("air61-submit: v1 %llu %llu %llu %llu %llu %llu %llu %u %u %llu %llu %llu %llu %llu %llu\n",
+                    (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,
+                    (unsigned long long)g->draw,(unsigned long long)g->upload,(unsigned long long)g->submit,
+                    (unsigned long long)g->end,g->snap_from,g->snap_to,(unsigned long long)w->start,
+                    (unsigned long long)w->end,(unsigned long long)w->ready,(unsigned long long)w->blocked,
+                    (unsigned long long)w->dispatches,(unsigned long long)w->exclusions);
+                continue;
+            }
             desk_log("desktop-drag-stall: seq=%llu prev_us=%llu poll_us=%llu draw_us=%llu upload_us=%llu submit_us=%llu end_us=%llu snap_from=%u snap_to=%u\n",
                 (unsigned long long)g->seq,(unsigned long long)g->previous,(unsigned long long)g->poll,
                 (unsigned long long)g->draw,(unsigned long long)g->upload,(unsigned long long)g->submit,
@@ -5414,6 +5583,17 @@ int main(int argc,char **argv) {
     }
     if(control_capture)desk_log("desktop-controls: completed=%s reaped=%u errors=%u cached_reads=%llu\n",!failed && s.child_reaped==1 && !s.child_errors?"yes":"NO",s.child_reaped,s.child_errors,(unsigned long long)s.battery_reads);
     if(coexist && (s.child_reaped!=1 || s.child_errors)) failed=1;
+    if(discharge)
+        desk_log("desktop-panel-trial: start=%llu dim_begin=%llu dim_end=%llu restore_begin=%llu restore_end=%llu invalid=%u\n",
+            (unsigned long long)power_start,(unsigned long long)panel_trial.before[0],
+            (unsigned long long)panel_trial.after[0],(unsigned long long)panel_trial.before[1],
+            (unsigned long long)panel_trial.after[1],(unsigned)(panel_trial.invalid || panel_trial.lowered));
+    if(wifi_ready && dim_timer.dims)
+        desk_log("desktop-battery-dim: dims=%u shortest_us=%llu input_restores=%u\n",
+            dim_timer.dims,(unsigned long long)dim_timer.shortest_us,dim_timer.input_restores);
+    if(wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
+        (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
+        s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);
     if(coexist)desk_log("desktop-battery: reads=%llu first_gen=%llu last_gen=%llu cached=yes\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last);
     if(coexist_text) desk_log("desktop-text: generated=%llu presented=%llu keyboard_sent=%llu keyboard_presented=%llu storage=%s\n",

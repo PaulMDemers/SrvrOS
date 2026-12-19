@@ -2228,7 +2228,7 @@ build/tests/pro112-gain$(HOST_EXE): tools/pro112_gain.c kernel/src/drivers/track
 test-pro112-ring: build/tests/pro112-ring$(HOST_EXE)
 	$<
 build/tests/pro112-ring$(HOST_EXE): tools/test_pro112_ring.c kernel/diagnostics/pro112_ring.inc kernel/diagnostics/pro112_pointer.h
-build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
+build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(if $(findstring pro112-ring,$@),tools/test_pro112_ring.c,$<) kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
 
@@ -3018,7 +3018,7 @@ build/tests/trackpad-pointer-host$(HOST_EXE): tools/test_trackpad_pointer.c kern
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include tools/test_trackpad_pointer.c kernel/src/drivers/trackpad_pointer.c -o $@
 
-build/tests/mouse-input-host$(HOST_EXE): tools/test_mouse_input.c kernel/src/drivers/mouse_input.c kernel/include/srvros/mouse.h shared/include/srvros/mouse_flags.h
+build/tests/mouse-input-host$(HOST_EXE): tools/test_mouse_input.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/mouse_input.c kernel/include/srvros/mouse.h shared/include/srvros/mouse_flags.h
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
 
@@ -3957,7 +3957,7 @@ build/tests/usb-ecm-host$(HOST_EXE): tools/test_usb_ecm.c kernel/src/drivers/usb
 test-core: test-sbs
 test-sbs: build/tests/sbs-host$(HOST_EXE)
 	$<
-build/tests/sbs-host$(HOST_EXE): tools/test_sbs.c kernel/src/drivers/sbs_sample.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/ec_transport.c kernel/include/srvros/sbs_sample.h kernel/include/srvros/ec_smbus.h kernel/include/srvros/ec_transport.h
+build/tests/sbs-host$(HOST_EXE): tools/test_sbs.c tools/sbs_fixture.h kernel/src/drivers/sbs_sample.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/ec_transport.c kernel/include/srvros/sbs_sample.h kernel/include/srvros/ec_smbus.h kernel/include/srvros/ec_transport.h
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_sbs.c kernel/src/drivers/sbs_sample.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/ec_transport.c -o $@
 
@@ -4008,9 +4008,9 @@ test-smc: build/tests/smc-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE
 build/tests/smc-host$(HOST_EXE): tools/test_smc.c tools/smc_model.h kernel/src/drivers/smc_transport.c kernel/include/srvros/smc_transport.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_smc.c kernel/src/drivers/smc_transport.c -o $@
-build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_smc_service.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
 
 # Explicit disposable guest fixture. Only the alternate SMC object admits its
 # synthetic transport. The ordinary kernel and ISO keep their native binding.
@@ -4196,11 +4196,13 @@ build/acpi-runtime/%.c.o: %.c $(ZIG) $(UACPI_HEADERS) Makefile
 -include $(UACPI_VM_OBJ:.o=.d)
 
 .PHONY: test-gfx-blit
-test-gfx-blit: build/tests/gfx-blit-host$(HOST_EXE)
+test-gfx-blit: build/tests/gfx-blit-host$(HOST_EXE) build/tests/gfx-blit-pro121$(HOST_EXE)
 	$<
-build/tests/gfx-blit-host$(HOST_EXE): tools/test_gfx_blit.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	build/tests/gfx-blit-pro121$(HOST_EXE)
+build/tests/gfx-blit-pro121$(HOST_EXE): private BLIT_FLAGS := -DSRVROS_PRO121_PACKED_BLIT
+build/tests/gfx-blit-host$(HOST_EXE) build/tests/gfx-blit-pro121$(HOST_EXE): tools/test_gfx_blit.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) $(BLIT_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-gfx-blit
 
 .PHONY: test-scheduler-status
@@ -4218,9 +4220,28 @@ test-core: test-serial-records
 
 .PHONY: test-power
 test-core: test-power
+test-power: build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_EXE)
+build/tests/air72-park-power$(HOST_EXE): private HOST_CC += -DSRVROS_AIR72_PARK
+build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_EXE): tools/test_air72_connected_power.c kernel/src/air72_connected_power.inc kernel/src/air72_discharge.inc kernel/include/srvros/battery_service.h kernel/include/srvros/power.h kernel/include/srvros/scheduler.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+test-power: test-air72-power-report build/tests/air72-idle-host$(HOST_EXE) build/tests/air72-dim-host$(HOST_EXE)
+build/tests/air72-dim-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
+build/tests/air72-idle-host$(HOST_EXE): tools/test_air72_idle.c kernel/src/air72_idle.inc kernel/diagnostics/air72_park.h kernel/src/arch/x86_64/lapic.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+.PHONY: test-air72-power-report
+test-air72-power-report:
+	$(PYTHON) -B -m unittest discover -s tools -p test_air72_power.py
 test-power: build/tests/power-host$(HOST_EXE) build/tests/power-service-host$(HOST_EXE) build/tests/power-platform-host$(HOST_EXE)
 	build/tests/power-host$(HOST_EXE)
 	build/tests/power-service-host$(HOST_EXE)
+	build/tests/air72-connected-power$(HOST_EXE)
+	build/tests/air72-park-power$(HOST_EXE)
+	build/tests/air72-idle-host$(HOST_EXE)
+	build/tests/air72-dim-host$(HOST_EXE)
 	build/tests/power-platform-host$(HOST_EXE)
 build/tests/power-host$(HOST_EXE): tools/test_power.c kernel/src/drivers/power_core.c kernel/include/srvros/power.h kernel/include/srvros/idle_audit.h
 	@mkdir -p $(@D)
@@ -4998,7 +5019,7 @@ test-core: test-battery-transfer
 test-battery-transfer: build/tests/battery-transfer$(HOST_EXE)
 	$<
 	$(PYTHON) tools/test_battery_protocol_records.py
-build/tests/battery-transfer$(HOST_EXE): tools/test_battery_transfer.c ports/srvros/uacpi/runtime/battery_runtime.c ports/srvros/uacpi/runtime/battery_transfer_diagnostic.h ports/srvros/uacpi/runtime/battery_protocol_diagnostic.h kernel/src/drivers/ec_transport.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/sbs_sample.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/battery-transfer$(HOST_EXE): tools/test_battery_transfer.c tools/sbs_fixture.h ports/srvros/uacpi/runtime/battery_runtime.c ports/srvros/uacpi/runtime/battery_transfer_diagnostic.h ports/srvros/uacpi/runtime/battery_protocol_diagnostic.h kernel/src/drivers/ec_transport.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/sbs_sample.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I ports/upstream/uacpi/include $< kernel/src/drivers/ec_transport.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/sbs_sample.c -Wl,--gc-sections -o $@
 
@@ -5394,7 +5415,7 @@ AIR71_ALLIDLE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o,$
 build/air71-allidle/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -c $< -o $@
-build/air71-allidle/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/air71-allidle/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -mno-sse -mno-sse2 -c $< -o $@
 build/air71-allidle/srvros.elf: $(AIR71_ALLIDLE_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
@@ -5417,6 +5438,18 @@ build/air71-cycles/srvros.elf: $(AIR71_CYCLES_OBJ) $(filter-out build/kernel/src
 build/air71-cycles/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -c $< -o $@
+
+# Air7,2 can request C3 only on the secondary processors. The BSP stays
+# active and releases the monitored mailboxes without a timer interrupt.
+AIR72_PEER_OBJ := $(filter-out build/ap-probe/probe.o build/ap-probe/entry.o,$(AP_PROBE_OBJ)) build/air72-peer/probe.o build/air72-peer/entry.o
+build/air72-peer/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR72_PEER -mno-sse -mno-sse2 -c $< -o $@
+build/air72-peer/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR72_PEER -c $< -o $@
+build/air72-peer/srvros.elf: $(AIR72_PEER_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR72_PEER_OBJ) $(AP_PROBE_BASE) -o $@
 
 AIR71_AP_OBJ := $(filter-out build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap/probe.o
 build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -5921,8 +5954,9 @@ test-desktop: test-desktop-drag
 test-desktop-drag: build/tests/desktop-drag-host$(HOST_EXE)
 	$<
 	$(PYTHON) tools/test_air_drag_report.py
+	$(PYTHON) tools/test_air61_submit.py
 	$(PYTHON) tools/test_pro81_drag_report.py
-build/tests/desktop-drag-host$(HOST_EXE): tools/test_desktop_input_timing.c userspace/deskd/input_timing.h shared/include/srvros/perf_sample.h
+build/tests/desktop-drag-host$(HOST_EXE): tools/test_desktop_input_timing.c userspace/deskd/input_timing.h shared/include/srvros/perf_sample.h shared/include/srvros/scheduler_abi.h
 	@mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
 
@@ -5941,6 +5975,82 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I shared/include -idirafter userspace/lib/include $< userspace/init/http_trial.c -o $@
 
+# Explicit only. The EFI observer and synthetic volume never enter a release.
+.PHONY: test-pro121-efi vm-pro121-efi vm-pro121-efi-kernel test-pro121-efi-import
+P121_EFI := build/pro121-efi
+test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE) $(P121_EFI)/return-test$(HOST_EXE)
+	$<
+	$(P121_EFI)/snapshot-test$(HOST_EXE)
+	$(P121_EFI)/return-test$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_efi_report.py
+$(P121_EFI)/return-test$(HOST_EXE): tools/test_pro121_efi_return.c kernel/diagnostics/pro121_efi_return.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
+$(P121_EFI)/snapshot-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
+$(P121_EFI)/import-test$(HOST_EXE): tools/test_pro121_efi_import.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_import.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
+$(P121_EFI)/vm.o $(P121_EFI)/native.o $(P121_EFI)/return.o: kernel/diagnostics/pro121_efi_return.h
+$(P121_EFI)/vm.o: kernel/diagnostics/pro121_efi_fixture.h
+$(P121_EFI)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_snapshot.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(P121_EFI)/port.o: kernel/diagnostics/intel_bdw_bcs_port.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(P121_EFI)/native.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_EFI)/srvros.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o $(P121_EFI)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+vm-pro121-efi-kernel: $(P121_EFI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --kernel
+test-pro121-efi: $(ZIG)
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/observer.zig
+vm-pro121-efi: $(ZIG)
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh
+
+.PHONY: test-pro121-post-exit
+test-core: test-pro121-post-exit
+test-pro121-post-exit: build/tests/pro121-post-exit$(HOST_EXE)
+	$<
+build/tests/pro121-post-exit$(HOST_EXE): tools/test_pro121_post_exit.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-single-lease
+test-core: test-pro121-single-lease
+test-pro121-single-lease: build/tests/pro121-single-lease$(HOST_EXE)
+	$(PYTHON) tools/pro121_single_lease.py $<
+build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-flip-ownership
+test-core: test-pro121-flip-ownership
+test-pro121-flip-ownership: build/tests/pro121-flip-ownership$(HOST_EXE)
+	$<
+build/tests/pro121-flip-ownership$(HOST_EXE): tools/test_pro121_flip_ownership.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-original-flip
+test-core: test-pro121-original-flip
+test-pro121-original-flip: build/tests/pro121-original-flip$(HOST_EXE)
+	$<
+build/tests/pro121-original-flip$(HOST_EXE): tools/test_pro121_original_flip.c kernel/include/srvros/intel_bdw_surface.h kernel/include/srvros/ram_copy.h kernel/include/srvros/intel_bdw_primary_flip.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
+.PHONY: test-intel-bdw-surface
+test-core: test-intel-bdw-surface
+test-intel-bdw-surface: build/tests/intel-bdw-surface$(HOST_EXE)
+	$<
+build/tests/intel-bdw-surface$(HOST_EXE): tools/test_intel_bdw_surface.c kernel/include/srvros/intel_bdw_surface.h kernel/include/srvros/ram_copy.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
 .PHONY: test-intel-gt-desktop
 test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) test-desktop-drag
 	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^) $(word 3,$^)
@@ -5951,7 +6061,7 @@ test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) 
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
 	@echo "Air7,1 desktop PASS (rotation, damage, recovery and fault retention)"
 build/tests/intel-gt-air71-desktop-host$(HOST_EXE): private DESK_FLAGS := -DSRVROS_AIR71_SCANOUT
-build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p build/tests
 	$(HOST_CC) $(DESK_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c -o $@
 
@@ -10373,7 +10483,10 @@ INTEL_GT_ENTRY_CHECK_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_INTEL_GT_ENTRY_C
 INTEL_GT_RING_CHECK_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS) -DSRVROS_INTEL_GT_RING_CHECK
 build/tests/air72-desktop-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP
 build/tests/air72-bcm4360-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360
-build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air72-park-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK
+build/tests/air72-idle-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK -DSRVROS_AIR72_IDLE
+build/tests/air72-rc6-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_RC6
+build/tests/air72-rc6-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP $(HOME_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/air72-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP
@@ -10451,9 +10564,62 @@ $(BCM4360_DIR)/%.o: kernel/diagnostics/%.c kernel/diagnostics/bcm4360_sta.h $(ZI
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
 -include $(addprefix $(BCM4360_DIR)/,main.d boot.d bcm4360_sta.d air_bcm4360.d bcm4360_watch.d)
-$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o,$(AIR72_DESKTOP_OBJECTS)) $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+# The radio controller opens Home itself. Use the kernel's SMC-backed
+# battery_service_status and unavailable control mailbox in this image.
+# No second (AML) battery provider or EC/SCI lifetime is needed here.
+AIR72_RADIO_OBJECTS := $(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))
+$(BCM4360_DIR)/display.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR72_DIM -Wframe-larger-than=2048 -c $< -o $@
+$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o build/air72-desktop/probe.o,$(AIR72_RADIO_OBJECTS)) $(BCM4360_DIR)/display.o $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
 	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(BCM4360_DIR)/trial-key.o
 	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(BCM4360_DIR)/trial-key.o -o $@ && chmod 600 $@
+
+# MP requests are private to the two explicit connected comparisons.
+PARK_DIR := build/air72-park
+IDLE_DIR := build/air72-idle
+RC6_DIR := build/air72-rc6
+PARK_OBJECTS := main.o boot.o probe.o entry.o
+PARK_COMMON := $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o build/intel-gt-seconds/requests.o build/kernel/src/scheduler.c.o,$(AIR72_DESKTOP_OBJECTS)) \
+        $(PARK_DIR)/requests.o $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld tools/air_bcm4360_key.py
+.PHONY: air72-home-park air72-home-idle air72-home-rc6
+air72-home-park: $(PARK_DIR)/srvros.elf
+air72-home-idle: $(IDLE_DIR)/srvros.elf
+air72-home-rc6: $(RC6_DIR)/srvros.elf
+air72-home-park air72-home-idle air72-home-rc6: build/intel-gt-early/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(addprefix $(IDLE_DIR)/,$(PARK_OBJECTS)): private IDLE_FLAGS := -DSRVROS_AIR72_IDLE
+$(addprefix $(RC6_DIR)/,boot.o main.o probe.o): private IDLE_FLAGS := -DSRVROS_AIR72_IDLE -DSRVROS_AIR72_RC6
+$(RC6_DIR)/display.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR72_RC6 -Wframe-larger-than=2048 -c $< -o $@
+$(PARK_DIR)/boot.o $(IDLE_DIR)/boot.o $(RC6_DIR)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(PARK_DIR)/main.o $(IDLE_DIR)/main.o $(RC6_DIR)/main.o: kernel/src/main.c
+$(BCM4360_DIR)/main.o $(PARK_DIR)/main.o $(IDLE_DIR)/main.o $(RC6_DIR)/main.o: kernel/src/air_bcm4360_home.inc kernel/src/air_bcm4360_owner.inc kernel/src/air72_connected_power.inc kernel/src/air72_discharge.inc
+$(PARK_DIR)/main.o $(PARK_DIR)/boot.o $(IDLE_DIR)/main.o $(IDLE_DIR)/boot.o $(RC6_DIR)/main.o $(RC6_DIR)/boot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK $(IDLE_FLAGS) -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+$(PARK_DIR)/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_SECONDS_FLAGS) -DSRVROS_AP_PROBE -c $< -o $@
+$(IDLE_DIR)/scheduler.o: kernel/src/scheduler.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR72_IDLE -c $< -o $@
+$(PARK_DIR)/probe.o $(IDLE_DIR)/probe.o $(RC6_DIR)/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR72_PEER -DSRVROS_AIR72_PARK $(IDLE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(PARK_DIR)/entry.o $(IDLE_DIR)/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR72_PEER -DSRVROS_AIR72_PARK $(IDLE_FLAGS) -c $< -o $@
+-include $(addprefix $(PARK_DIR)/,$(PARK_OBJECTS:.o=.d) requests.d)
+-include $(addprefix $(IDLE_DIR)/,$(PARK_OBJECTS:.o=.d) scheduler.d)
+$(PARK_DIR)/srvros.elf: $(PARK_COMMON) $(addprefix $(PARK_DIR)/,$(PARK_OBJECTS)) build/kernel/src/scheduler.c.o
+$(IDLE_DIR)/srvros.elf: $(PARK_COMMON) $(addprefix $(IDLE_DIR)/,$(PARK_OBJECTS) scheduler.o)
+-include $(addprefix $(RC6_DIR)/,main.d boot.d display.d probe.d)
+$(RC6_DIR)/srvros.elf: $(filter-out build/air72-desktop/probe.o,$(PARK_COMMON)) \
+        $(addprefix $(RC6_DIR)/,main.o boot.o display.o probe.o) $(IDLE_DIR)/entry.o $(IDLE_DIR)/scheduler.o
+$(PARK_DIR)/srvros.elf $(IDLE_DIR)/srvros.elf $(RC6_DIR)/srvros.elf:
+	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(@D)/trial-key.o
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) $(@D)/trial-key.o -o $@ && chmod 600 $@
 
 build/intel-gt-desktop/srvros.elf: $(subst intel-gt-scanout/,intel-gt-desktop/,$(INTEL_GT_SCANOUT_DEPS))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
@@ -10520,25 +10686,25 @@ $(JOINT_DIR)/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.
 build/intel-gt-wake-check-vcs1-pch/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -c $< -o $@
-build/intel-gt-wake-check-vcs1-pch/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-pch/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-c7s/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -c $< -o $@
-build/intel-gt-wake-check-vcs1-c7s/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-c7s/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-depth/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -c $< -o $@
-build/intel-gt-wake-check-vcs1-depth/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-depth/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -mno-sse -mno-sse2 -c $< -o $@
-build/intel-gt-wake-check-vcs1-rtc/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-rtc/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -mno-sse -mno-sse2 -c $< -o $@
-build/intel-gt-wake-check-rc6-idle/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc kernel/diagnostics/air71_gpu_ready.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-rc6-idle/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc kernel/diagnostics/air71_gpu_ready.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_RC6_IDLE -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-pch/srvros.elf: build/intel-gt-wake-check-vcs1-pch/hda-owner.o build/intel-gt-wake-check-vcs1-pch/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/intel-gt-wake-check-vcs1-pch/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-pch/,$(INTEL_GT_SCANOUT_DEPS)))
@@ -10598,6 +10764,8 @@ test-intel-gt-handoff-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-hando
 build/intel-gt-scanout/srvros.elf: $(INTEL_GT_SCANOUT_DEPS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_AIR71_SCANOUT_FLAGS) -DSRVROS_AIR71_HDA_OWNER
+build/tests/air72-home-rc6-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360
+build/tests/air72-rc6-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_AIR72_RC6
 build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_SCANOUT_FLAGS)
 build/tests/intel-gt-ring-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER
 build/tests/intel-gt-entry-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS)
@@ -10616,8 +10784,16 @@ build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-ch
 build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_RC6_IDLE
 build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_JOINT_IDLE
 build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1
-build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
+build/tests/air72-home-rc6-adapter$(HOST_EXE) build/tests/air72-rc6-adapter$(HOST_EXE) build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
 build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): tools/intel_air_scanout_fixture.inc tools/intel_gt_scanout_model.inc $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
+.PHONY: test-air72-rc6
+test-air72-rc6: build/tests/air72-rc6-adapter$(HOST_EXE) build/tests/air72-rc6-host$(HOST_EXE) build/tests/air72-home-rc6-adapter$(HOST_EXE)
+	$(word 2,$^)
+	$(PYTHON) -B tools/test_air72_rc6.py $<
+	$(PYTHON) -B tools/test_air72_rc6.py $(word 3,$^) home
+build/tests/air72-rc6-host$(HOST_EXE): tools/test_air72_rc6.c kernel/src/drivers/intel_air72_rc6.inc kernel/include/srvros/intel_gt_access.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
 .PHONY: test-intel-gt-scanout test-intel-gt-scanout-q35
 .PHONY: test-intel-gt-air71-scanout
 test-intel-gt-air71-scanout: build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE)
@@ -10669,7 +10845,7 @@ test-intel-gt-early-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-early/s
 test-intel-gt-seed: build/tests/intel-gt-seed-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_intel_gt_seed_dma.py $<
 test-core: test-intel-gt-seed
-build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-seed-adapter$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE) build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/intel_air_scanout_fixture.inc tools/test_intel_gt_memory_model.inc kernel/src/drivers/intel_display_probe.c kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
+build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-seed-adapter$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/air72-home-rc6-adapter$(HOST_EXE) build/tests/air72-rc6-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE) build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/intel_air_scanout_fixture.inc tools/test_intel_gt_memory_model.inc kernel/src/drivers/intel_display_probe.c kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(GT_DISPLAY_TEST_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(GT_SLOT_TEST_SOURCES) kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) -o $@
 build/tests/intel-gt-page-adapter$(HOST_EXE): kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
@@ -11086,9 +11262,9 @@ AIR72_FLASHROM ?= $(if $(wildcard build/air72/flashrom/usr/sbin/flashrom),$(absp
 test-air72-rehearsal: test-air72-recovery
 	$(PYTHON) tools/test_air72_recovery.py --dummy "$(AIR72_FLASHROM)"
 
-test-air72-bcm4360: build/tests/air72-bcm4360$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/air72-bcm4360-prompt$(HOST_EXE)
+test-air72-bcm4360: build/tests/air72-bcm4360$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/air72-bcm4360-prompt$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-rc6-boot$(HOST_EXE)
 	$(word 4,$^)
-	$(PYTHON) tools/test_air_bcm4360_boot.py $(word 2,$^) $(word 3,$^)
+	$(PYTHON) tools/test_air_bcm4360_boot.py $(word 2,$^) $(word 3,$^) $(word 5,$^) $(word 6,$^) $(word 7,$^)
 	@set -e; for t in ok profile board homecatalog homepassword profilestore homeprofiles homebeaconloss homeexpiry homeendurance homeempty homeabsent cycle busy partial silicon failure master overflow leak wrong pending restore legacy truncated oldcore stale unlisted unaligned capability attach blocked upfail downpending duplicate length address repeat outside high mismatch changed delay deadline poll noirq spin batch split forged eot extension drift corrupt moved partialptr otherqueue txqueue missing stalequeue airbase rxok rxreader rxbusy rxforeign rxringdirect rxringretry rxringalias rxringreceive rxringshort rxringdirty rxringfreed rxother rxactive rxpartial rxholes rxholewrite rxholeshort rxholeextra rxholedrift rxholepci rxcorrupt rxdenied rxquiet rxmacoff rxpromisc rxmacdrift rxstale rxrewind rxlength rxlatebad rxpad rxburst rxwrap rxwrapcross rxwraplarge rxwrapstall rxwrapqueue rxwraplow rxwraphigh rxwrapadvance rxwrapstale rxwraphalf rxwrapsecond rxwrapdrift rxwrapdesc rxwrapmac rxwrapfilter rxwrapmixed rxwrapinherited rxwrapnoend rxwrapwrong rxwrapearly rxwrapalias rxwraprewind rxscan joinwire rxscanfocus rxscanfocusecho rxscanfocusconflict rxscanfocusmac rxscanfocusname rxscanfocusstale rxscanfocuschannel rxscanfocusopen rxscanfocuszero rxscanfocussame rxscanfocusauth rxscanfocusunsupported rxscanfocusbad rxscanfocusempty rxscanfocusabort rxscanfocusdirty rxscanfocustx rxscanfocustxlate rxscanfocustxfail rxscanfocustxwrong rxscanfocustxlength rxscanfocustxaddr rxscanfocustxflags rxscanfocustxrepeat rxscanfocustxdenied rxscanfocustxdrop rxscanfocustxpeer rxscanfocustxwatch rxscanfocustxcancel rxscanfocustxaway rxscanfocustxreturn rxscanfocustxprobe rxscanfocustxprobepad rxscanfocustxprobesilent rxscanfocustxprobefcs rxscanfocustxprobeaddr rxscanfocustxprobersn rxscanfocustxprobessid rxscanfocustxprobeie rxscanfocustxprobebad rxscanfocustxprobechannel rxscanfocustxprobechanged rxscanfocustxprobestall rxscanfocustxprobefault rxscanfocustxprobejump rxscanfocustxprobelink rxscanfocustxprobelinkleave rxscanfocustxprobelinkvendorwideparkleave rxscanfocustxprobelinkvendorwideparkproof rxscanfocustxprobelinkvendorwideparkproofshared rxscanfocustxprobelinkvendorwideparkproofplain rxscanfocustxprobelinkvendorwideparkproofmic rxscanfocustxprobelinkvendorwideparkproofbadkey rxscanfocustxprobelinkvendorwideparkproofreplay rxscanfocustxprobelinkvendorwideparkproofwrongpeer rxscanfocustxprobelinkvendorwideparkprooftimeout rxscanfocustxprobelinkvendorwideparkproofpeer rxscanfocustxprobelinkvendorwideparkproofdata rxscanfocustxprobelinkvendorwideparkproofqos rxscanfocustxprobelinkvendorwideparkproofpayload rxscanfocustxprobelinkvendorwideparkproofds rxscanfocustxprobelinkvendorwideparkproofchannel rxscanfocustxprobelinkvendorwideparkproofpair rxscanfocustxprobelinkvendorwideparkproofpairshared rxscanfocustxprobelinkvendorwideparkproofpairreverse rxscanfocustxprobelinkvendorwideparkproofpairlate rxscanfocustxprobelinkvendorwideparkproofpairalone rxscanfocustxprobelinkvendorwideparkproofpairaction rxscanfocustxprobelinkvendorwideparkproofpairtoken rxscanfocustxprobelinkvendorwideparkproofpairpeer rxscanfocustxprobelinkvendorwideparkproofpairfragment rxscanfocustxprobelinkvendorwideparkproofpairpolicy rxscanfocustxprobelinkvendorwideparkproofpairwindow rxscanfocustxprobelinkvendorwideparkproofpairtid rxscanfocustxprobelinkvendorwideparkproofpairpayload rxscanfocustxprobelinkvendorwideparkproofpairchannel rxscanfocustxprobelinkvendorwideparkproofpairbachannel rxscanfocustxprobelinkvendorwideparkproofpairrevise rxscanfocustxprobelinkvendorwideparkproofpairdescriptor rxscanfocustxprobelinkvendorwideparkproofpairthird rxscanfocustxprobelinkvendorwideparkproofpairbar rxscanfocustxprobelinkvendorwideparkproofpairbarsame rxscanfocustxprobelinkvendorwideparkproofpairbarwrap rxscanfocustxprobelinkvendorwideparkproofpairbartoken rxscanfocustxprobelinkvendorwideparkproofpairbarstatus rxscanfocustxprobelinkvendorwideparkproofpairbarpolicy rxscanfocustxprobelinkvendorwideparkproofpairbartid rxscanfocustxprobelinkvendorwideparkproofpairbarwindow rxscanfocustxprobelinkvendorwideparkproofpairbarother rxscanfocustxprobelinkvendorwideparkproofpairbarcrc rxscanfocustxprobelinkvendorwideparkproofpairbarframe rxscanfocustxprobelinkvendorwideparkproofpairbarpeer rxscanfocustxprobelinkvendorwideparkproofpairbaraddr rxscanfocustxprobelinkvendorwideparkproofpairbarcontrol rxscanfocustxprobelinkvendorwideparkproofpairbartraffic rxscanfocustxprobelinkvendorwideparkproofpairbarfragment rxscanfocustxprobelinkvendorwideparkproofpairbaradvance rxscanfocustxprobelinkvendorwideparkproofpairbarchannel rxscanfocustxprobelinkvendorwideparkproofpairbarchange rxscanfocustxprobelinkvendorwideparkproofpairbarrepeat rxscanfocustxprobelinkvendorwideparkproofpairbarrsne rxscanfocustxprobelinkvendorwideparkproofpairbarrsneshort rxscanfocustxprobelinkvendorwideparkproofpairbarrsnelong rxscanfocustxprobelinkvendorwideparkproofpairbarwire rxscanfocustxprobelinkvendorwideparkproofpairbarwireplain rxscanfocustxprobelinkvendorwideparkproofpairbarwireboth rxscanfocustxprobelinkvendorwideparkproofpairbarwirepeer rxscanfocustxprobelinkvendorwideparkproofpairbarwireds rxscanfocustxprobelinkvendorwideparkproofpairbarwirefragment rxscanfocustxprobelinkvendorwideparkproofpairbarwireamsdu rxscanfocustxprobelinkvendorwideparkproofpairbarwirecrc rxscanfocustxprobelinkvendorwideparkproofpairbarwiremic rxscanfocustxprobelinkvendorwideparkproofpairbarwireconflict rxscanfocustxprobelinkvendorwideparkproofpairbarwireexit rxscanfocustxprobelinkvendorwideparkproofpairbarlease rxscanfocustxprobelinkvendorwideparkproofpairbarleasegateway rxscanfocustxprobelinkvendorwideparkproofpairbarleasemax rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpmic rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttppeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpstall rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpbad rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttprelease rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerspawn rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkersame rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerstarve rxscanfocustxprobelinkvendorwideparkproofpairbarleasehomeexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesexpired rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesport rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclient rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnonce rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientparkexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientparkpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnooffer rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnoack rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientlate rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientretry rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientreject rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientlost rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientchanged rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientcrash rxscanfocustxprobelinkvendorwideparkproofpairbarleaseownerspawn rxscanfocustxprobelinkvendorwideparkproofpairbarleaseownerid rxscanfocustxprobelinkvendorwideparkproofpairbarleaseowneropen rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientsyncbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientchainbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientempty rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientdns rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientstart rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoin rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejointag rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinalias rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinmic rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinup rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinsamenonce rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesstall rxscanfocustxprobelinkvendorwideparkproofpairbarleasescanexit rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaearly rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaroot rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmatag rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmapat rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmapool rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaram rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaregs rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefill rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilllow rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillworker rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilladvance rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillstale rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillhigh rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillmixed rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilldesc rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillreader rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaaction rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaearly rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaburst rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba1 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba4 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba7 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaqueue rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbatoken rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbatid rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbapeer rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbastatus rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbawindow rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbachannel rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbadrift rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaforeign rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbadelayed rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbacrc rxscanfocustxprobelinkvendorwideparkproofpairbarleasearp rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsretry rxscanfocustxprobelinkvendorwideparkproofpairbarleasednspeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsmic rxscanfocustxprobelinkvendorwideparkproofpairbarleasegroup rxscanfocustxprobelinkvendorwideparkproofpairbarleasewrong rxscanfocustxprobelinkvendorwideparkproofpairbarleaseretry rxscanfocustxprobelinkvendorwideparkproofpairbarleasemic rxscanfocustxprobelinkvendorwideparkproofpairbarleasecrc rxscanfocustxprobelinkvendorwideparkproofpairbarleasereplay rxscanfocustxprobelinkvendorwideparkproofpairbarleasetimeout rxscanfocustxprobelinkvendorwideparkproofpairbarleasestall rxscanfocustxprobelinkvendorwideparkproofpairbarleasequeue rxscanfocustxprobelinkvendorwideparkproofpairbarleasepeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasesdu rxscanfocustxprobelinkvendorwideparkproofpairbarleasetid rxscanfocustxprobelinkvendorwideparkproofpairbarleasechannel rxscanfocustxprobelinkvendorwideparkproofpairbarfourquiet rxscanfocustxprobelinkvendorwideparkproofpairbarfourgroup rxscanfocustxprobelinkvendorwideparkproofpairbarfourforeign rxscanfocustxprobelinkvendorwideparkproofpairbarfourcrc rxscanfocustxprobelinkvendorwideparkproofpairbarfourmic rxscanfocustxprobelinkvendorwideparkproofpairbarfourrepeat rxscanfocustxprobelinkvendorwideparkproofpairbarfourbytes rxscanfocustxprobelinkvendorwideparkproofpairbarfourpeer rxscanfocustxprobelinkvendorwideparkproofpairbarfourqueue rxscanfocustxprobelinkvendorwideparkproofpairbarfourtid rxscanfocustxprobelinkvendorwideparkproofpairbarfourchannel rxscanfocustxprobelinkvendorwideparkproofpairbarfournone rxscanfocustxprobelinkvendorwideparkproofpairbarfourtimeout rxscanfocustxprobelinkvendorwideparkproofpairbarfourexit rxscanfocustxprobelinkleavedeauth rxscanfocustxprobelinkleavelate rxscanfocustxprobelinkleavemalformed rxscanfocustxprobelinkleavereason rxscanfocustxprobelinkleavedeauthbad rxscanfocustxprobelinkleavehigh rxscanfocustxprobelinkleavepeer rxscanfocustxprobelinkleavebssid rxscanfocustxprobelinkleaveaway rxscanfocustxprobelinkleavetimeout rxscanfocustxprobelinkwrong rxscanfocustxprobelinkdata rxscanfocustxprobelinkpeer rxscanfocustxprobelinkcrc rxscanfocustxprobelinkdenied rxscanfocustxprobelinkreject rxscanfocustxprobelinkrsn rxscanfocustxprobelinksilent rxscanfocustxprobelinkread rxscanfocustxprobelinkstall rxscanfocustxprobelinkswap rxscanfocustxprobelinkaway rxscanfocustxprobelinksplit authwire rxscanfocustxprobelinkvendor rxscanfocustxprobelinkvendoroui rxscanfocustxprobelinkvendorversion rxscanfocustxprobelinkvendorsize rxscanfocustxprobelinkvendorseq rxscanfocustxprobelinkvendoralg homewidth rxscanfocustxprobelinkvendorwide rxscanfocustxprobelinkvendorwidesix rxscanfocustxprobelinkvendorwidepark rxscanfocustxprobelinkvendorwideparkraw rxscanfocustxprobelinkvendorwideparkswitch rxscanfocustxprobelinkvendorwideparkstart rxscanfocustxprobelinkvendorwideparkerror rxscanfocustxprobelinkvendorwideparkother rxscanfocustxprobelinkvendorwideparktx rxscanfocustxprobelinkvendorwideparkshort rxscanfocustxprobelinkvendorwideparkampdu rxscanfocustxprobelinkvendorwideparkbytes rxscanfocustxprobelinkvendorwideparkprobe rxscanfocustxprobelinkvendorwideparkchange rxscanfocustxprobelinkvendorwideparknoreply rxscanfocustxprobelinkvendorwideparknosurvey rxscanfocustxprobelinkvendorwidestaletx rxscanfocustxprobelinkvendorwideforty rxscanfocustxprobelinkvendorwidelow rxscanfocustxprobelinkvendorwidemid rxscanfocustxprobelinkvendorwidehigh rxscanfocustxprobelinkvendorwideband rxscanfocustxprobelinkvendorwidecenter rxscanfocustxprobelinkvendorwideconflict rxscanfocustxprobelinkvendorwidesurvey rxscanfocustxprobelinkvendorwideretune rxscanfocustxprobelinkvendorwidescan rxscanfocustxprobelinkvendorwideunsupported rxscanfocustxprobelinkvendorwidenoreply rank rxscandense rxscanlinked rxscanrelink rxscanpolicydeny rxscancipherdeny rxscanreadback rxscannoauth rxscanrestore rxscanpolicytx rxscanpartial rxscanparttwice rxscanpartgap rxscanpartdone rxscanpartretry rxscanpartgrow rxscanpartaway rxscanpartfail rxscanpartlate rxscanpartbad rxscanshort rxscanneverready rxscannosupp rxscanquerytx rxscansparse rxscanfilter rxscanwake rxscanmuteentry rxscanmutedpc rxscanmuteheld rxscanmuteread rxscanmutebusy rxscanmutealias rxscanmuteptr rxscanmuteerror rxscanmutewidth rxscanmuteflush rxscanmutedisable rxscanmuteforeign rxscanmutepublish rxwrapmute rxscanband rxscanabort rxscanheld rxscanaway rxscanone rxscannohome rxscanread rxscanmac rxwrapwake rxscanswap rxscannoevent rxscanskip rxscandenied rxscanactive rxscanbusy rxscanwatch rxscantx rxscantimeout rxscanerror rxscanbadch rxscanlength rxscanoffset rxscanoverflow rxscanversion rxscancache rxscanmismatch rxscaninvalid rxscancount rxlive rxlivemore rxliveendless rxlivetimeout rxlivewatch rxlivealias rxlivemissing rxlivewrong rxliveforeign rxlivetx rxlivecfg rxlivectl rxlist rxchannel rxconflict rxhidden rxunclaimed rxfcs rxtruncated rxempty rxbadindex rxerror rxstuck; do $< $$t; done
 .PHONY: test-air72-bcm4360-input
 test-air72-bcm4360-input: build/tests/air72-bcm4360-input$(HOST_EXE)
@@ -11121,9 +11297,11 @@ test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	build/tests/pro121-owner
 
 .PHONY: test-pro121-private
+test-core: test-pro121-private
 test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 	$<
-build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@set -e; for mode in collision drift partial corrupt stale lost guard; do $< $$mode; done
+build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_pair.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
@@ -11143,6 +11321,96 @@ test-pro121-gt: build/tests/pro121-gt$(HOST_EXE)
 build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro121_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+# A separate compositor and kernel keep unattended return out of manual trials.
+PRO121_AUTO_DESK := $(filter-out build/userspace/deskd/deskd.c.o,$(DESKD_OBJ))
+PRO121_AUTO_APPS := $(addprefix build/userspace/,$(addsuffix .elf,$(filter-out deskd,$(PRO81_RAM_APPS))))
+build/pro121-auto/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -c $< -o $@
+build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) deskd=$< $(foreach app,$(filter-out deskd,$(PRO81_RAM_APPS)),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+build/pro121-auto/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_UPLOAD -c $< -o $@
+build/pro121-auto/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_UPLOAD -c $< -o $@
+-include build/pro121-auto/main.d build/pro121-auto/probe.d build/pro121-auto/deskd.d
+build/pro121-auto/bcs-port.o: kernel/diagnostics/intel_bdw_bcs_port.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+-include build/pro121-auto/bcs-port.d
+build/pro121-auto/capture.o: kernel/src/drivers/intel_display_capture.c kernel/src/drivers/pro121_scanline.inc $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -c $< -o $@
+-include build/pro121-auto/capture.d
+build/pro121-auto/syscall.o: kernel/src/arch/x86_64/syscall.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_PACKED_BLIT -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_SURFACE250 -c $< -o $@
+-include build/pro121-auto/syscall.d
+build/pro121-auto/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(KERNEL_HEADERS)
+build/pro121-auto/latency.o: kernel/src/latency.c $(ZIG) $(KERNEL_HEADERS)
+build/pro121-auto/scheduler.o: kernel/src/scheduler.c $(ZIG) $(KERNEL_HEADERS)
+build/pro121-auto/idt.o build/pro121-auto/latency.o build/pro121-auto/scheduler.o:
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -DSRVROS_PRO121_SURFACE250 -c $< -o $@
+-include build/pro121-auto/scheduler.d build/pro121-auto/idt.d build/pro121-auto/latency.d
+build/pro121-auto/irq.o: kernel/src/arch/x86_64/irq.c kernel/src/arch/x86_64/pro121_tick.inc $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_FB250 -c $< -o $@
+-include build/pro121-auto/irq.d
+build/pro121-auto/order-process.o: kernel/src/process.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro121-auto/order-xhci.o: kernel/src/drivers/xhci.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro121-auto/order-process.o build/pro121-auto/order-xhci.o:
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_ORDER -c $< -o $@
+-include build/pro121-auto/order-process.d build/pro121-auto/order-xhci.d
+PRO121_AUTO_LINK := build/pro121-auto/bcs-port.o build/pro121-auto/order-process.o build/pro121-auto/order-xhci.o build/pro121-auto/main.o build/pro121-auto/probe.o build/pro121-auto/capture.o build/pro121-auto/syscall.o build/pro121-auto/irq.o build/pro121-auto/idt.o build/pro121-auto/latency.o build/pro121-auto/scheduler.o $(filter-out build/kernel/src/scheduler.c.o build/kernel/src/process.c.o build/kernel/src/drivers/xhci.c.o build/kernel/src/arch/x86_64/idt.c.o build/kernel/src/latency.c.o build/kernel/src/arch/x86_64/irq.c.o build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+# Only the disposable VM test substitutes a synthetic RAM owner.
+build/pro121-vm/owner.o: tools/pro121_vm_owner.c kernel/src/scheduler.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_DEFER -DSRVROS_PRO121_FB250 -DSRVROS_PRO121_SURFACE250 -c $< -o $@
+-include build/pro121-vm/owner.d
+build/pro121-vm/srvros.elf: $(subst build/pro121-auto/scheduler.o,build/pro121-vm/owner.o,$(PRO121_AUTO_LINK))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro121-auto/srvros.elf: $(PRO121_AUTO_LINK)
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -c $< -o $@
+-include build/pro121-wake/probe.d
+build/pro121-wake/srvros.elf: build/pro121-wake/probe.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-pro121-pipeline
+test-core: test-pro121-pipeline
+test-pro121-pipeline: build/tests/pro121-pipeline$(HOST_EXE)
+	$<
+build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/pro121_pipeline.h kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-wake
+test-core: test-pro121-wake
+test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro121_completion.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
+build/tests/pro121-wake-adapter$(HOST_EXE): tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 
 .PHONY: test-pro121-illumination
 test-core: test-pro121-illumination
@@ -11374,3 +11642,190 @@ test-pro112-daily: build/tests/pro112-daily$(HOST_EXE)
 build/tests/pro112-daily$(HOST_EXE): tools/test_pro112_daily.c kernel/diagnostics/pro112_pointer.inc kernel/diagnostics/pro112_pointer.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+# Pro12,1 isolated four-CPU VM. Never linked into a hardware stage.
+build/pro121-park/probe.o: kernel/diagnostics/pro121_park_vm.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -mno-sse -mno-sse2 -c $< -o $@
+build/pro121-park/guest.elf: build/pro121-park/probe.o build/ap-probe/entry.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-park
+vm-pro121-park: build/pro121-park/guest.elf $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) tools/pro121_park_vm.py
+-include build/pro121-park/probe.d
+
+# Guarded CPU diagnostic only. Never request secondary processors in normal images.
+P121_CPU := build/pro121-cpu
+P121_CPU_COMMON := $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/snapshot.o build/ap-probe/entry.o
+$(P121_CPU)/fixture.o: private CPU_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_CPU)/cpu.o $(P121_CPU)/fixture.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE $(CPU_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_CPU)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -Wframe-larger-than=2048 -c $< -o $@
+$(P121_CPU)/native.elf: $(P121_CPU_COMMON) $(P121_CPU)/native.o $(P121_CPU)/cpu.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_CPU)/vm.elf: $(P121_CPU_COMMON) $(P121_CPU)/vm.o $(P121_CPU)/fixture.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_CPU)/native.d $(P121_CPU)/vm.d $(P121_CPU)/cpu.d $(P121_CPU)/fixture.d
+.PHONY: vm-pro121-cpu
+vm-pro121-cpu: $(P121_CPU)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu
+$(P121_CPU)/PROBOOT.EFI: boot/pro121-handoff/cpu.zig boot/pro121-handoff/observer.zig $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
+.PHONY: test-pro121-cpu
+test-pro121-cpu: $(P121_CPU)/PROBOOT.EFI $(P121_CPU)/native.elf
+	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/cpu.zig
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_cpu test_pro121_efi_report test_pro121_park_vm
+
+# Parked CPU power measurement. Reuse the normal tick, idle worker and xHCI.
+P121_IDLE := build/pro121-residency
+P121_IDLE_BASE := $(filter-out $(P121_EFI)/return.o,$(P121_CPU_COMMON)) $(P121_IDLE)/return.o
+$(P121_IDLE)/native.o $(P121_IDLE)/return.o: $(P121_IDLE)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_PARKED_POWER -Wframe-larger-than=2048 -c $< -o $@
+$(P121_IDLE)/fixture.o: private SAMPLE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_IDLE)/fixture.o $(P121_IDLE)/measure.o: kernel/diagnostics/pro121_parked_power.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(SAMPLE_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(P121_IDLE)/native.elf: $(P121_IDLE_BASE) $(P121_IDLE)/native.o $(P121_IDLE)/measure.o $(P121_CPU)/cpu.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_IDLE)/vm.elf: $(P121_IDLE_BASE) $(P121_CPU)/vm.o $(P121_IDLE)/fixture.o $(P121_CPU)/fixture.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_IDLE)/native.d $(P121_IDLE)/return.d $(P121_IDLE)/measure.d $(P121_IDLE)/fixture.d
+.PHONY: vm-pro121-residency
+vm-pro121-residency: $(P121_IDLE)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --residency
+
+# Dedicated secondary-only C3 trial. The existing Broadwell peer entry
+# checks each AP's monitor capabilities before it accepts deep commands.
+P121_PEER := build/pro121-peer
+P121_PEER_BASE := $(filter-out build/ap-probe/entry.o,$(P121_CPU_COMMON)) build/air72-peer/entry.o
+$(P121_PEER)/fixture.o: private PEER_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_PEER)/fixture.o $(P121_PEER)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_peer_c3.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_PEER_C3 $(PEER_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_PEER)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_PEER_C3 -Wframe-larger-than=2048 -c $< -o $@
+$(P121_PEER)/native.elf: $(P121_PEER_BASE) $(P121_PEER)/native.o $(P121_PEER)/cpu.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_PEER)/vm.elf: $(P121_PEER_BASE) $(P121_CPU)/vm.o $(P121_PEER)/fixture.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_PEER)/native.d $(P121_PEER)/cpu.d $(P121_PEER)/fixture.d
+.PHONY: vm-pro121-peer
+vm-pro121-peer: $(P121_PEER)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --peer
+.PHONY: test-pro121-peer
+test-pro121-peer: build/tests/pro121-peer$(HOST_EXE)
+	$<
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_peer test_pro121_cpu test_pro121_efi_report
+build/tests/pro121-peer$(HOST_EXE): tools/test_pro121_peer.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_peer_c3.inc kernel/diagnostics/ap_probe.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/package_audit_core.c -o $@
+
+P121_WAKE := build/pro121-cpu-wake
+P121_WAKE_BASE := $(filter-out build/ap-probe/entry.o $(P121_EFI)/return.o build/kernel/src/arch/x86_64/idt.c.o,$(P121_CPU_COMMON) $(KERNEL_OBJ)) build/air71-cycles/entry.o build/intel-gt-wake-check-vcs1-c3/idt.o $(P121_WAKE)/return.o
+$(P121_WAKE)/return.o: kernel/diagnostics/pro121_efi_return.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_WAKE -c $< -o $@
+$(P121_WAKE)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_WAKE)/fixture.o $(P121_WAKE)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_WAKE)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -Wframe-larger-than=2048 -c $< -o $@
+$(P121_WAKE)/native.elf: $(P121_WAKE_BASE) $(P121_WAKE)/native.o $(P121_WAKE)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_WAKE)/vm.elf: $(P121_WAKE_BASE) $(P121_CPU)/vm.o $(P121_WAKE)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_WAKE)/return.d $(P121_WAKE)/native.d $(P121_WAKE)/cpu.d $(P121_WAKE)/fixture.d
+.PHONY: vm-pro121-cpu-wake
+vm-pro121-cpu-wake: $(P121_WAKE)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-wake
+.PHONY: test-pro121-cpu-wake
+test-pro121-cpu-wake:
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_cpu_wake test_pro121_peer test_pro121_cpu test_pro121_efi_report
+
+P121_CYCLES := build/pro121-cpu-cycles
+$(P121_CYCLES)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_CYCLES)/fixture.o $(P121_CYCLES)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_CYCLES)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -Wframe-larger-than=2048 -c $< -o $@
+$(P121_CYCLES)/native.elf: $(P121_WAKE_BASE) $(P121_CYCLES)/native.o $(P121_CYCLES)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_CYCLES)/vm.elf: $(P121_WAKE_BASE) $(P121_CPU)/vm.o $(P121_CYCLES)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_CYCLES)/native.d $(P121_CYCLES)/cpu.d $(P121_CYCLES)/fixture.d
+.PHONY: vm-pro121-cpu-cycles
+vm-pro121-cpu-cycles: $(P121_CYCLES)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-cycles
+
+P121_PAIR := build/pro121-cpu-pair
+P121_PAIR_BASE := $(filter-out build/air71-cycles/entry.o,$(P121_WAKE_BASE)) $(P121_PAIR)/entry.o
+$(P121_PAIR)/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -DSRVROS_AIR72_PEER -c $< -o $@
+$(P121_PAIR)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_PAIR)/fixture.o $(P121_PAIR)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_PAIR)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR -Wframe-larger-than=2048 -c $< -o $@
+$(P121_PAIR)/native.elf: $(P121_PAIR_BASE) $(P121_PAIR)/native.o $(P121_PAIR)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_PAIR)/vm.elf: $(P121_PAIR_BASE) $(P121_CPU)/vm.o $(P121_PAIR)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_PAIR)/native.d $(P121_PAIR)/cpu.d $(P121_PAIR)/fixture.d
+.PHONY: vm-pro121-cpu-pair
+vm-pro121-cpu-pair: $(P121_PAIR)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-pair
+
+P121_RTC := build/pro121-cpu-rtc
+P121_RTC_BASE := $(filter-out build/kernel/src/arch/x86_64/ioapic.c.o build/intel-gt-wake-check-vcs1-c3/idt.o,$(P121_PAIR_BASE)) build/air71-allidle/idt.o $(P121_RTC)/ioapic.o
+$(P121_RTC)/ioapic.o: kernel/src/arch/x86_64/ioapic.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_RTC -c $< -o $@
+$(P121_RTC)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_RTC)/fixture.o $(P121_RTC)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/pro121_rtc.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR -DPRO121_RTC $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_RTC)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR -DPRO121_RTC -Wframe-larger-than=2048 -c $< -o $@
+$(P121_RTC)/native.elf: $(P121_RTC_BASE) $(P121_RTC)/native.o $(P121_RTC)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_RTC)/vm.elf: $(P121_RTC_BASE) $(P121_CPU)/vm.o $(P121_RTC)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_RTC)/ioapic.d $(P121_RTC)/native.d $(P121_RTC)/cpu.d $(P121_RTC)/fixture.d
+.PHONY: vm-pro121-cpu-rtc
+vm-pro121-cpu-rtc: $(P121_RTC)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-rtc
+
+P121_ALL := build/pro121-cpu-all
+P121_ALL_BASE := $(filter-out $(P121_PAIR)/entry.o,$(P121_RTC_BASE)) build/air72-peer/entry.o
+$(P121_ALL)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_ALL)/fixture.o $(P121_ALL)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_all.inc kernel/diagnostics/pro121_peer_c3.inc kernel/diagnostics/early_rtc.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_PEER_C3 -DPRO121_ALL $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_ALL)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_PEER_C3 -DPRO121_ALL -Wframe-larger-than=2048 -c $< -o $@
+$(P121_ALL)/native.elf: $(P121_ALL_BASE) $(P121_ALL)/native.o $(P121_ALL)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_ALL)/vm.elf: $(P121_ALL_BASE) $(P121_CPU)/vm.o $(P121_ALL)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_ALL)/native.d $(P121_ALL)/cpu.d $(P121_ALL)/fixture.d
+.PHONY: vm-pro121-cpu-all
+vm-pro121-cpu-all: $(P121_ALL)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-all
+.PHONY: test-pro121-cpu-all
+test-pro121-cpu-all: test-pro121-peer test-ioapic
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_all test_pro121_cpu_wake

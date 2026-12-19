@@ -151,6 +151,30 @@ static void outer_tests(void)
     puts("syscall-return-host: PASS (outer interrupt return and cancellation)");
 }
 
+/* Model a diagnostic first blit taking the ordinary gated dispatch path.
+ * The production classification is unchanged. Exercise the actual IDT
+ * cancellation checks on each side of the stubbed graphics handler. */
+static void blit_exit_test(unsigned phase) {
+    struct isr_frame frame={.cs=0x23,.rax=SYS_GFX_BLIT_RECT,.rdi=0x1234000};
+    unsigned c=calls,w=waits,h=handoffs;
+    reserved_route=safe_call=false;
+    killed=phase==0;kill_while_waiting=phase==1;
+    kill_during_call=phase==2;kill_during_handoff=phase==3;
+    exit_status=0;
+    if(!setjmp(exited)) {
+        dispatch_syscall_with_cancellation(&frame);
+        assert(!"cancelled blit returned to user");
+    }
+    assert(exit_status==130 && !in_call && !user_safe);
+    assert(calls==c+(phase>=2) && handoffs==h+(phase==3));
+    assert(waits==w+(phase==0?1u:2u));
+    killed=kill_while_waiting=kill_during_call=kill_during_handoff=false;
+    frame=(struct isr_frame){.cs=0x23,.rax=SYS_GFX_BLIT_RECT};
+    dispatch_syscall_with_cancellation(&frame);
+    assert(frame.rax==42 && calls==c+(phase>=2)+1 && !user_safe);
+    assert(handoffs==h+(phase==3)+1);
+}
+
 int main(void) {
     struct isr_frame frame={.cs=0x23};
     dispatch_syscall_with_cancellation(&frame);
@@ -203,6 +227,8 @@ int main(void) {
     killed=kill_while_waiting=reserved_decline=false;
     frame.rax=SYS_READ;dispatch_syscall_with_cancellation(&frame);
     assert(reserved_effects==re+2); /* A typed/other raw operation gains no route. */
+    for(unsigned phase=0;phase<4;phase++)blit_exit_test(phase);
+    puts("blit-exit: PASS pending, parked, in handler and during handoff, clean retry");
     puts("syscall-cancel-host: PASS (pending kill, deferred I/O kill, normal return, kernel entry)");
 }
 

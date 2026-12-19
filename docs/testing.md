@@ -148,6 +148,39 @@ With the locally unpacked Ubuntu tools, prefix these commands with
 suite below. The custom SPI model has a known hardware identity error; see
 [the project review](project-review-2026-10-16.md).
 
+## Air6,1 slow-frame tests
+
+`tools/host-env.sh make test-desktop-drag` runs a deterministic 1,200-frame
+desktop timing test at 60 Hz. Two frames cost an extra refresh, one during
+drawing and one during submission. The test checks their sequence numbers,
+phase durations and the strict 25 ms threshold. Python fixtures exercise
+record joining, incomplete captures and the comparison exit status.
+
+For a staged v5 Air6,1 Home release, run the unattended disposable VM:
+
+```sh
+tools/host-env.sh python3 tools/hardware_boot_smoke.py \
+  --release "$release" --probe-check --workspace-table gpt \
+  --air61-sustained-drag --output-dir "build/review/drag-$release"
+```
+
+Use a fresh output directory. QMP presses, moves, pauses for 500 ms after
+24 movements, resumes, holds through a save deadline, releases and exits.
+The check requires a pre-poll gap of at least 300 ms early in the retained
+records and writes `air61-slow-frames.json`. It verifies the bounded prefix
+and overflow accounting. QMP spaces movements by 50 ms, so these counts
+cannot measure native frame pacing.
+
+Compare two collected native v2 submission traces with
+`python3 tools/air61_frames.py BASELINE/exit.log CANDIDATE/exit.log`.
+Use the same AC workload with two 20-second drags. The tool selects
+18–22 s ranges and compares movements over 25 ms per movement interval,
+including gaps with intervening polls. Exit 0 means equal or lower rate,
+1 flags an increase for review and 2 means invalid or incomparable evidence.
+A single pair can vary with motion. Inspect the JSON per drag and use
+`tools/air61_submit.py` for individual timestamps. Keep using the native
+collector for release, workspace and recovery checks.
+
 ## Current native desktop
 
 `make test-desktop` now covers the shared widget models/controllers, client
@@ -2788,6 +2821,31 @@ after the driver has observed periodic beacons on that association.
 For a saved-profile check, leave the network controls alone, confirm a
 connected row, then exit Home while connected. Compare the survey and
 total times with the previous image under similar RF conditions.
+
+For an attended combined Air7,2 check, add `--air-bcm4360-desktop-guide`
+to the desktop volume staging command. This adds a read-only
+`/Home-check.txt` to the staged RAM image. The same desktop boots with
+the same services and Text opens the guide instead of a blank document.
+Run `python3 tools/desktop_apps_smoke.py --air72-guide` to verify the
+guide opens in the guest and inspect `build/review/air72-guide/checklist.ppm`.
+The default image and the USB workspace do not receive the file.
+
+Keep the workspace USB and AC connected.
+After confirming the saved connection, open the regular Settings window
+and select Devices. Check F2/F1 and the brightness slider. F5 first
+establishes off on the write-only keyboard light. Try F6, then F5 again.
+At low volume check F11/F12, F10 twice and Test sound. Check headphone
+routing if available. Scroll to Power and sensors and compare with System.
+Browse and eject a second exFAT drive, then try a USB keyboard, mouse and
+wheel. Leave Wi-Fi connected and return to the console.
+
+Run `python3 tools/air72_power.py --services EXIT_LOG` on the complete
+session log. Check the saved association and USB insertion, eject and
+removal records separately. Record what was actually visible and audible.
+A clean stop with no tones or key presses only covers the service lifecycle.
+Use `python3 tools/audio_settings_smoke.py --usb-io` to exercise playback
+during file writes in a guest and `python3 tools/usb_hotplug_smoke.py --desktop`
+for the Files path.
 
 Run `make test-net-dhcp-retry test-wpa2-ccmp test-air72-bcm4360` for
 repeatable local coverage. The Air host cases use synthetic encrypted
