@@ -2945,7 +2945,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         return -1;
     }
 
-#ifdef SRVROS_PRO121_UPLOAD
+#if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
     unsigned upload_token=0;
 #endif
     for (uint64_t row = 0; row < height; row += chunk_rows) {
@@ -2979,7 +2979,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(kernel);
         }
-#ifdef SRVROS_PRO121_UPLOAD
+#if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
 #endif
 #ifdef SRVROS_PRO121_JITTER
@@ -2989,7 +2989,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #ifdef SRVROS_PRO121_JITTER
         jitter_mask_end(JITTER_BLIT);
 #endif
-#ifdef SRVROS_PRO121_UPLOAD
+#if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(ok && row+rows==height)pro121_upload_end(upload_token);
 #endif
         if (kernel != 0 && previous != kernel) {
@@ -3024,6 +3024,20 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
     struct srv_gfx_blit_rect request;
     if (abi_user_struct_size(user_request, sizeof(request), SRV_ABI_VERSION) != sizeof(request) ||
         !copy_from_user(&request, user_request, sizeof(request))) return -1;
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+    /* The paired diagnostic alone recognizes this otherwise invalid empty
+     * request. Return only a line number, never an address or mapping. */
+    if(request.x==0x44534c31 && !request.y && !request.width && !request.height &&
+       !request.pixels && !request.stride) {
+        uint64_t pid,previous=vmm_current_address_space(),kernel=vmm_kernel_address_space();
+        if(!previous || !kernel || !gfx_writer_pid(&pid) || !gui_server_is_owner(pid) ||
+           !console_framebuffer_muted_by(pid))return -1;
+        if(previous!=kernel)vmm_switch_address_space(kernel);
+        int line=pro121_current_line();
+        if(previous!=kernel)vmm_switch_address_space(previous);
+        return line;
+    }
+#endif
     return syscall_gfx_blit_copy(request, 1);
 }
 

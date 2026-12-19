@@ -5823,3 +5823,54 @@ damage once on the ordinary desktop pass. Reuse the inherited console
 blit and existing matched pins. Check RAM replay and diagnostic linkage
 before physical work. No change to production scheduling, USB, SSD,
 Wi-Fi fencing, retirement, translation or plane state.
+
+#### 2026-12-19 · One-pass retry on the inherited desktop
+
+`make pro121-scan` builds a separate kernel and deskd. Neither Unified
+Home nor the existing timing image enables the new path. Use the
+unchanged production scheduler, service windows, IRQ, process and xHCI
+objects. This image omits the timing worker and synthetic storage
+competitor. No new waits, polling loops, dedicated callbacks, GPU
+commands, remapping, plane writes or auxiliary framebuffer.
+
+After Help first displays, exercise 96 ordinary invalidations at different
+heights on the 1280 × 800 logical desktop. The existing compositor handles
+the current scene, including any real damage. Restrict decisions to the
+unfenced 2560 × 1600 inherited output at 2×. Compose the entire batch,
+then ask the paired diagnostic kernel for a Pipe A line using the otherwise
+invalid empty blit tagged `0x44534c31`. Only the current GUI writer with
+the muted console can request it. The boot observer, supervisor-only
+mappings, mode and sealed submission checks must pass. Discard a
+frame–line–frame bracket spanning a frame change or over 5 µs.
+An invalid leaf, mode or read stops sampling. A failed query or round
+trip over 50 µs falls back to the ordinary blit.
+
+Use the existing partial planner with 50 µs visibility allowance. If the
+vertical span conflicts, consider the ordinary nominal 10 ms pass only
+when both rounded endpoint predictions fit. Retain the entire damage
+list before any upload. Merge new damage, compose again and sample
+afresh. A second conflict falls back immediately. Never split a batch
+between passes or count deferred work as painted. Full-frame damage
+takes the ordinary path. No guaranteed dispatch, visibility or tear-free
+claim. The scan report counts predicted fits, deferrals, recovered and
+missed retries, fallback uploads, invalid samples and elapsed CPU
+overruns. A recovered retry means a fresh fit, not panel confirmation.
+
+Use `PYTHONPATH=tools python3 -m unittest test_pro121_partial test_pro121_upload test_pro121_scanline test_pro121_presenter test_pro121_ram`.
+The RAM adapter covers all 1,646 positions with a 5 µs sample for
+physical rows [320,640) at width 1,280. It defers 432 starts and
+immediately admits 1,214. A repeat at the same conflicting line
+uploads on the second pass. Additional cases cover merged damage,
+unavailable and stale observations, frame edges, mode loss, failed
+uploads and cleanup. Replay of session `000662dc6573df99-00`
+reproduced the 29/1,928/245 µs cost inputs. Pins are SrvrUI
+`4c05fc09c`, SrvrApps `0f24b0aac` and SrvrPorts `d1868d112`.
+
+All 26 host tests passed. `make -j2 test-pro121-scan-vm` built and
+verified disposable Q35 payload `423262a768d05a03` in temporary storage.
+Help displayed, all 96 probes ran and all 97 unavailable observations
+fell back without deferring. No damage remained pending. The saved
+exit receipt, clean exFAT check, unmount and guest reset passed.
+This VM checks the refusal path only. No native install or boot.
+Next measure real fit, recovery, missed retry and CPU overrun counts
+before considering a visual trial in Unified Home.

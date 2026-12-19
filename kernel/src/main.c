@@ -5070,9 +5070,13 @@ void kmain(void) {
 #ifdef SRVROS_PRO121_UPLOAD
                 if(cycle_pro && bcm43602_exit_fenced())pro121_upload_open();
 #endif
+#ifndef SRVROS_PRO121_SCAN_PRESENT
                 pro121_tick_open();
+#endif
                 bool exited=process_run_elf_args_status("/fat/bin/deskd","--pro121-cycle",&cycle_status);
+#ifndef SRVROS_PRO121_SCAN_PRESENT
                 pro121_tick_close();
+#endif
                 bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced();
 #ifdef SRVROS_PRO121_UPLOAD
                 if(cycle_pro && !pro121_upload_close())cycle_safe=false;

@@ -121,25 +121,87 @@ static void present(void) {
     desk_damage_init(&p.damage,1280,800);
     desk_damage_add(&p.damage,(struct desk_rect){100,100,8,8});
     struct fixture f={.expected=1,.o={sample(200),1000}};
-    assert(!pro121_present_ram(&p,1,&ops,&f,observe,50,&plan));
+    assert(!pro121_present_batch(&p,1,&ops,&f,observe,50,&plan));
     assert(plan.action==PRO121_RETRY && p.retried && !f.uploaded && !front[200][200]);
     desk_damage_add(&p.damage,(struct desk_rect){400,109,8,8});
     f=(struct fixture){.expected=2,.o={sample(299),1000}};
     f.o.scan.generation=2;
-    assert(!pro121_present_ram(&p,2,&ops,&f,observe,50,&plan));
+    assert(!pro121_present_batch(&p,2,&ops,&f,observe,50,&plan));
     assert(plan.action==PRO121_FITS && f.uploaded==2 && !p.damage.count && !p.retried);
     assert(front[200][200]==2 && front[233][815]==2 && !front[200][216] && !front[234][815]);
     desk_damage_add(&p.damage,(struct desk_rect){0,0,2,2});
     desk_damage_add(&p.damage,(struct desk_rect){1278,798,2,2});
     f=(struct fixture){.expected=2,.o={sample(500),0},.fail=1};
-    assert(pro121_present_ram(&p,1,&ops,&f,observe,50,&plan)==-1);
+    assert(pro121_present_batch(&p,1,&ops,&f,observe,50,&plan)==-1);
     assert(plan.action==PRO121_FALLBACK && f.uploaded==2 && p.damage.count==2);
     f=(struct fixture){.expected=2,.o={sample(500),0}};
-    assert(!pro121_present_ram(&p,1,&ops,&f,observe,50,&plan));
+    assert(!pro121_present_batch(&p,1,&ops,&f,observe,50,&plan));
     assert(!p.damage.count && front[0][0]==1 && front[1599][2559]==1);
-    assert(!pro121_present_ram(&p,1,&ops,&f,observe,50,&plan) && plan.action==PRO121_EMPTY);
+    assert(!pro121_present_batch(&p,1,&ops,&f,observe,50,&plan) && plan.action==PRO121_EMPTY);
 }
+/* Run the exact diagnostic adapter with a synthetic clock and panel. */
+struct present_frame {unsigned composed,uploaded;};
+static long tick,step;
+static int beam;
+static long srv_monotonic_us(void) {return tick+=step;}
+static int blitrect(uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *buf,uint64_t stride) {
+    assert(x==0x44534c31 && !y && !w && !h && !buf && !stride);
+    return beam;
+}
+static void compose_frame_rect(void *ctx,struct desk_rect r) {
+    assert(r.w>0);
+    ((struct present_frame *)ctx)->composed++;
+}
+static int upload_frame_rect(void *ctx,struct desk_rect r) {
+    assert(r.h>0);
+    ((struct present_frame *)ctx)->uploaded++;
+    return 0;
+}
+static void desk_log(const char *format,...) {assert(strstr(format,"pro121-scan:"));}
+#include "../userspace/deskd/pro121_scan_present.h"
+
+static void diagnostic(void) {
+    struct desk_damage d;
+    desk_damage_init(&d,1280,800);
+    desk_damage_add(&d,(struct desk_rect){320,160,640,160});
+    unsigned deferred=0;
+    for(beam=0;beam<1646;beam++) {
+        struct scan_trial t={0};
+        struct present_frame f={0};
+        uint64_t bytes=0;
+        step=5;
+        assert(!scan_present(&t,&f,&d,&bytes));
+        assert(f.composed==1 && !t.frame);
+        if(t.deferred) {
+            deferred++;
+            assert(!f.uploaded && !bytes && t.pending.retried);
+            /* The ordinary pass arrives at the same unsafe phase. */
+            assert(!scan_present(&t,&f,&d,&bytes));
+            assert(t.deferred==1 && t.fallback==1 && t.missed==1 && f.composed==2);
+        } else assert(t.fits==1);
+        assert(f.uploaded==1 && bytes==640*160*16 && !t.pending.retried);
+    }
+    /* 320 rows, two trailing, nine leading, 101 elapsed during the budget. */
+    assert(deferred==432);
+    struct scan_trial t={0};
+    struct present_frame f={0};
+    uint64_t bytes=0;
+    beam=400;
+    assert(!scan_present(&t,&f,&d,&bytes) && t.deferred==1);
+    desk_damage_add(&d,(struct desk_rect){1,180,4,4});
+    beam=1387;
+    assert(!scan_present(&t,&f,&d,&bytes) && t.fits==1 && t.recovered==1 && f.uploaded==2);
+    assert(bytes==(640*160+16)*16);
+    beam=-1;
+    assert(!scan_present(&t,&f,&d,&bytes) && t.invalid==1 && t.fallback==1);
+    beam=400;step=51;
+    assert(!scan_present(&t,&f,&d,&bytes) && t.invalid==2 && t.fallback==2);
+    assert(f.uploaded==6 && bytes==3*(640*160+16)*16);
+    scan_report_trial(&t);
+}
+
 int main(void) {
+    diagnostic();
     printf("profile %u %u %u\n",PRO121_SMALL_US,PRO121_WINDOW_US,PRO121_DISPATCH_US);
     geometry();reject();present();
     puts("RAM presentation passed");

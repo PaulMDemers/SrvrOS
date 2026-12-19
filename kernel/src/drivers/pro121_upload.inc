@@ -123,6 +123,19 @@ static bool upload_stamp(struct upload_stamp *s) {
     s->end=now(a);
     return s->begin && s->end>=s->begin && s->line<1646 && s->after-s->frame<=1u;
 }
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+/* No waiting for an edge. A torn bracket invalidates this opportunity.
+ * A failed mapping or mode check disables further sampling for the run. */
+int pro121_current_line(void) {
+    struct upload_stamp s;
+    if(!upload.active || upload.failed)return -1;
+    if(vmm_current_address_space()!=upload.a.cr3 || !upload_mode() || !upload_stamp(&s)) {
+        upload.failed=true;
+        return -1;
+    }
+    return s.frame==s.after && s.end-s.begin<=5 ? (int)s.line : -1;
+}
+#endif
 unsigned pro121_upload_begin(uint64_t x,uint64_t y,uint64_t w,uint64_t h,uint64_t scale) {
     if(!upload.active || upload.failed || scale!=1)return 0;
     if(upload.count==UP_LIMIT) {upload.dropped++;return 0;}
@@ -150,6 +163,10 @@ bool pro121_upload_close(void) {
             (!upload.stage?"exit-fence":!clean?"cleanup":"sample"),
             (uint64_t)upload.field,(uint64_t)upload.value,(uint64_t)clean);
     }
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+    console_printf("pro121-scan-check: active=%u valid=%u clean=%u\n",
+        (uint64_t)active,(uint64_t)valid,(uint64_t)clean);
+#else
     console_printf("pro121-blit: v=1 active=%u valid=%u clean=%u count=%u dropped=%u writes=0 schedule=0\n",
         (uint64_t)active,(uint64_t)valid,(uint64_t)clean,(uint64_t)upload.count,(uint64_t)upload.dropped);
     for(unsigned i=0;i<upload.count;i++) {
@@ -160,5 +177,6 @@ bool pro121_upload_close(void) {
             a->begin,a->end,(uint64_t)a->line,(uint64_t)a->frame,(uint64_t)a->after,
             b->begin,b->end,(uint64_t)b->line,(uint64_t)b->frame,(uint64_t)b->after);
     }
+#endif
     return clean;
 }

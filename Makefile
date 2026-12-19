@@ -10880,11 +10880,13 @@ build/pro121-auto/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS
 	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -c $< -o $@
 build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
-build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf
+build/pro121-scan/initramfs.tar: build/pro121-scan/deskd.elf
+build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
-	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) deskd=$< $(foreach app,$(filter-out deskd,$(PRO81_RAM_APPS)),$(app)=build/userspace/$(app).elf)
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) deskd=$(@D)/deskd.elf $(foreach app,$(filter-out deskd,$(PRO81_RAM_APPS)),$(app)=build/userspace/$(app).elf)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 build/pro121-auto/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -11351,3 +11353,30 @@ vm-pro121-cpu-all: $(P121_ALL)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 .PHONY: test-pro121-cpu-all
 test-pro121-cpu-all: test-pro121-peer test-ioapic
 	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_all test_pro121_cpu_wake
+
+# Paired Pro inherited scanout diagnostic. Keep normal scheduler, IRQ,
+# process and USB objects. No timer trial, packed blit or service overrides.
+PRO121_SCAN_DIR := build/pro121-scan
+PRO121_SCAN_FLAGS := -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_SCAN_PRESENT
+$(PRO121_SCAN_DIR)/main.o: kernel/src/main.c
+$(PRO121_SCAN_DIR)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(PRO121_SCAN_DIR)/probe.o: private PRO121_SCAN_FLAGS += -DSRVROS_PRO121_WAKE
+$(PRO121_SCAN_DIR)/syscall.o: kernel/src/arch/x86_64/syscall.c
+PRO121_SCAN_OBJS := $(addprefix $(PRO121_SCAN_DIR)/,main.o probe.o syscall.o)
+$(PRO121_SCAN_OBJS): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO121_SCAN_FLAGS) -c $(filter %.c,$^) -o $@
+$(PRO121_SCAN_DIR)/srvros.elf: $(PRO121_SCAN_OBJS) build/pro121-auto/bcs-port.o build/pro121-auto/capture.o $(filter-out build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+$(PRO121_SCAN_DIR)/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_SCAN_PRESENT -c $< -o $@
+$(PRO121_SCAN_DIR)/deskd.elf: $(PRO121_SCAN_DIR)/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+-include $(PRO121_SCAN_OBJS:.o=.d) $(PRO121_SCAN_DIR)/deskd.d
+.PHONY: pro121-scan
+pro121-scan: $(PRO121_SCAN_DIR)/srvros.elf $(PRO121_SCAN_DIR)/deskd.elf
+
+.PHONY: test-pro121-scan-vm
+test-pro121-scan-vm: pro121-scan $(PRO121_SCAN_DIR)/initramfs.tar
+	$(PYTHON) tools/pro121_defer_smoke.py --scan-vm

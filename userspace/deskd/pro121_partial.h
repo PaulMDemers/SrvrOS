@@ -1,6 +1,6 @@
 #ifndef DESKD_PRO121_PARTIAL_H
 #define DESKD_PRO121_PARTIAL_H
-/* Host experiment only. Sample after composition. No display register access. */
+/* RAM replay and paired Pro diagnostic only. No display register access here. */
 #include "presentation.h"
 #include <stdbool.h>
 
@@ -74,7 +74,7 @@ static inline struct pro121_plan pro121_plan_damage(const struct desk_damage *d,
     if(p.bytes>=16384000 || p.top>=p.bottom)return p;
     unsigned age=(unsigned)(sample.now_us-sample.sampled_us);
     if(pro121_fits(p,sample.line,age))p.action=PRO121_FITS;
-    else if(!retried && next_us && next_us<=1000) {
+    else if(!retried && ((next_us && next_us<=1000) || next_us==10000)) {
         /* Predict both possible line phases for the existing next pass.
          * This prediction only permits deferral, never a subsequent copy. */
         unsigned delta=(age+next_us)*537;
@@ -86,7 +86,7 @@ static inline struct pro121_plan pro121_plan_damage(const struct desk_damage *d,
     return p;
 }
 
-/* Exercise the compose -> sample -> upload sequence on RAM surfaces.
+/* Compose, sample and upload the whole batch or defer before its first store.
  * Pending regions remain owned by the caller until an entire pass succeeds. */
 struct pro121_pending {
     struct desk_damage damage;
@@ -96,7 +96,7 @@ struct pro121_opportunity {
     struct pro121_sample scan;
     unsigned next_us;
 };
-static inline int pro121_present_ram(struct pro121_pending *pending,uint64_t generation,
+static inline int pro121_present_batch(struct pro121_pending *pending,uint64_t generation,
         const struct desktop_present_ops *ops,void *context,
         struct pro121_opportunity (*observe)(void *),unsigned margin_us,
         struct pro121_plan *plan) {

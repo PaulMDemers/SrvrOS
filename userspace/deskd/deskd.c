@@ -157,7 +157,9 @@ static void ui_log(const char *format,...) {
     ui_puts(text);
 }
 #define desk_log(...) ui_log(__VA_ARGS__)
-#ifdef SRVROS_PRO121_AUTO
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+#include "pro121_scan_present.h"
+#elif defined(SRVROS_PRO121_AUTO)
 #include "pro121_timer.h"
 #endif
 /* Keep both observed durations together in one bounded console record. A saved
@@ -3516,7 +3518,9 @@ int main(int argc,char **argv) {
     bool home_ready=false;
     uint64_t cycle_start=gpu_cycle?(uint64_t)srv_monotonic_us():0,cycle_ready=0;
     bool cycle_done=false;
-#ifdef SRVROS_PRO121_AUTO
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+    static struct scan_trial scan_trial;
+#elif defined(SRVROS_PRO121_AUTO)
     static struct timer_trial measurement;
 #endif
     while (!quit) {
@@ -4683,6 +4687,18 @@ int main(int argc,char **argv) {
             s.scene.cursor_y=height/2;
             cursor_damage(&s);
         }
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+        /* Invalidate unchanged canvas regions after Help opens. No input
+         * injection, background worker or extra timer. */
+        unsigned held_damage=0;
+        bool scan_pass=gpu_cycle && cycle_ready && !s.exiting && !s.parked && !quit &&
+            !fenced_present && info.width==2560 && info.height==1600 &&
+            session_output_scale(&s)==2 && pro121_valid_damage(&s.damage);
+        if(scan_pass && !scan_trial.pending.retried && scan_trial.probes<96) {
+            unsigned i=scan_trial.probes++;
+            desk_damage_add(&s.damage,(struct desk_rect){320,(int)(i*137%640),640,160});
+        }
+#endif
         if(s.parked)s.damage.count=0;
         loop_trace_stamp(&loop_trace,LOOP_RENDER);
         struct loop_render_record *render=loop_trace.active?&loop_trace.current.render:NULL;
@@ -4705,7 +4721,15 @@ int main(int argc,char **argv) {
         struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
-#ifdef SRVROS_PRO121_AUTO
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+        if(scan_pass && s.damage.count) {
+            if(scan_present(&scan_trial,&frame,&s.damage,&bytes))failed=1;
+            if(!failed && scan_trial.pending.retried) {
+                held_damage=s.damage.count;
+                s.damage.count=0;
+            }
+        } else
+#elif defined(SRVROS_PRO121_AUTO)
         if(gpu_cycle && !pairs.initial && !fenced_present && s.damage.count) {
             pairs.initial=srv_monotonic_us();
             srv_yield();
@@ -4863,7 +4887,12 @@ int main(int argc,char **argv) {
         if(coexist_text && !coexist_script_done && coexist_ack==60) {
             coexist_script_done=1;ui_puts("desktop-text: script presented; keyboard ready\n");
         }
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+        s.damage.count=held_damage;
+        if(!held_damage)scan_trial.pending.retried=false;
+#else
         s.damage.count=0;
+#endif
         if(render) {
             if(render_scheduler && srv_sched_trace(SRV_SCHED_TRACE_END,&render->scheduler))render->valid=0;
             render_record_mark(render,4,(uint64_t)srv_monotonic_us());
@@ -5171,7 +5200,7 @@ int main(int argc,char **argv) {
             wait->end=(uint64_t)srv_monotonic_us();
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
-#ifdef SRVROS_PRO121_AUTO
+#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
            (wait || !timer_probe_pass(&measurement,&canvas,info.width,info.height,
                                       fenced_present,cycle_ready))) {
@@ -5180,7 +5209,9 @@ int main(int argc,char **argv) {
         }
 #endif
     }
-#ifdef SRVROS_PRO121_AUTO
+#ifdef SRVROS_PRO121_SCAN_PRESENT
+    if(gpu_cycle)scan_report_trial(&scan_trial);
+#elif defined(SRVROS_PRO121_AUTO)
     if(gpu_cycle && !pairs.retired) {
         if(pairs.opened)desk_file_job_close(&pairs.job);
         failed=1;

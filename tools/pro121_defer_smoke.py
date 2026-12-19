@@ -13,11 +13,29 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 assert fixture or len(sys.argv)==2
-stage=b.STAGE/r
+scan_vm=r=='--scan-vm'
+if scan_vm:
+ import shutil
+ scratch=tempfile.TemporaryDirectory()
+ stage=Path(scratch.name)/'payload'
+ (stage/'loader').mkdir(parents=True)
+ version='ram-usb-v1-pro121-auto-desktop-8adf57e0'
+ shutil.copyfile(root/'build/limine-binary/BOOTX64.EFI',stage/'loader/BOOTX64.EFI')
+ for name in ('srvros.elf','initramfs.tar'):
+  shutil.copyfile(root/'build/pro121-scan'/name,stage/name)
+ assert b'pro121-scan-check:' in (stage/'srvros.elf').read_bytes()
+ hashes={name:b.digest(stage/name) for name in b.FILES if not name.endswith('limine.conf')}
+ r=b.release_id(hashes,version)
+ for name in ('limine.conf','loader/limine.conf'):
+  (stage/name).write_text(b.limine_config(r,version))
+  hashes[name]=b.digest(stage/name)
+ (stage/'manifest.json').write_text(json.dumps(dict(release=r,sha256=hashes,config_version=version)))
+else:
+ stage=b.STAGE/r
 manifest=b.verify(stage,r)
 assert manifest['config_version']=='ram-usb-v1-pro121-auto-desktop-8adf57e0'
 logs=root/'build/review'/('auto-121-'+str(time.time_ns()))
-logs.mkdir()
+logs.mkdir(parents=True)
 print(logs,flush=True)
 with tempfile.TemporaryDirectory() as tmp:
  t=Path(tmp); volume=t/'volume'; stick=t/'usb'; esp=t/'esp'; loader=t/'boot.efi'; cfg=t/'grub.cfg'
@@ -111,6 +129,15 @@ with tempfile.TemporaryDirectory() as tmp:
    assert b'bcm43602: refused identity' in saved.read(session+'/boot.log')
    assert r.encode() in saved.read(session+'/boot.log')
    verify_exit(saved.read(session+'/exit.log').decode(errors='replace'))
+   if scan_vm:
+    end=saved.read(session+'/exit.log').decode(errors='replace')
+    match=re.findall(r'pro121-scan: probes=96 fits=0 deferred=0 fallback=(\d+) invalid=(\d+) late=0 pending=0 recovered=0 missed=0',end)
+    assert len(match)==1 and match[0][0]==match[0][1] and int(match[0][0])>=96, end[-2000:]
+    assert 'pro121-scan-check:' not in text
+    assert b.verify(stage,r)==manifest
+    print('PASS Q35 fallback',match[0],r,flush=True)
+    scratch.cleanup()
+    sys.exit(0)
    from pro121_timer import measure
    report=measure(saved.read(session+"/exit.log").decode())
    assert report["wait_samples_with_dispatch"]
