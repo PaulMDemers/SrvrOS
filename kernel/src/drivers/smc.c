@@ -27,6 +27,13 @@ static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
     {"B0RM","ui16",2},{"B0FC","ui16",2},{"BRSC","ui16",2},{"ACIN","flag",1},
 };
 static struct battery_cache battery;
+#ifdef SRVROS_PRO112_BATTERY_INFO
+/* Only the diagnostic kernel enters this stage, between paired fan reads.
+ * AC_END repeats ACIN for value sampling and has no separate descriptor. */
+enum { PRO112_KEY_INFO = 6 };
+static unsigned info_index,info_matches;
+static bool info_target;
+#endif
 static bool battery_metadata,air62_power,air72_power;
 static struct smc_power_trace power_trace;
 /* Insert a short read sequence only between complete AC-bracketed battery
@@ -140,6 +147,9 @@ static bool target(void) {
         if(d->vendor_id==0x8086 && d->class_code==6 &&
            (d->device_id==0x9cc3 || d->device_id==0x8c4b || d->device_id==0x9c43 || d->device_id==0x1c49))pch=d->device_id;
     }
+#ifdef SRVROS_PRO112_BATTERY_INFO
+    info_target=false;
+#endif
     expected_fans=0;pro81=false;pro121=false;air61_target=false;
     for(uint64_t i=0;i<acpi_table_count();i++) {
         const struct acpi_table_info *t=acpi_table_at(i);
@@ -148,7 +158,12 @@ static bool target(void) {
         if(gpu==0x1626 && pch==0x9cc3 && laptop_firmware_match(data,t->length))expected_fans=1;
         else if(laptop_pro121_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro121=true; }
         else if(laptop_air61_display_match(gpu,pch,data,t->length)) {expected_fans=1;air61_target=true;}
-        else if(laptop_pro_display_match(gpu,pch,data,t->length))expected_fans=2;
+        else if(laptop_pro_display_match(gpu,pch,data,t->length)) {
+            expected_fans=2;
+#ifdef SRVROS_PRO112_BATTERY_INFO
+            info_target=true;
+#endif
+        }
         else if(laptop_pro81_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro81=true; }
     }
     /* Matched APP0001 I/O 0x300..0x31f. Keyboard commands require a separate opt-in
@@ -733,6 +748,14 @@ static void service_transaction(void) {
         bool info=battery_mode?battery_metadata:stage==0 || stage==2 || stage==3;
         unsigned size=info?6:battery_mode?battery_keys[battery_key].size:stage==1?1:2;
         uint64_t now=timer_monotonic_us();
+#ifdef SRVROS_PRO112_BATTERY_INFO
+        if(stage==PRO112_KEY_INFO) {
+            if(info_index>=AC_END || battery_mode || sensor_phase) { fault(0x108);return; }
+            key=battery_keys[info_index].name;
+            info=true;
+            size=6;
+        } else
+#endif
         if(sensor_phase) {
             key=sensor_key();
             info=sensor_phase!=AIR_COUNT && sensor_phase!=AIR_FAN;
@@ -752,6 +775,20 @@ static void service_transaction(void) {
     if(sensor_phase) { sensor_reply();return; }
     if(battery_mode) { battery_reply();return; }
     uint64_t f=lock();snapshot.transactions++;snapshot.last_status=transport.status;unlock(f);
+#ifdef SRVROS_PRO112_BATTERY_INFO
+    if(stage==PRO112_KEY_INFO) {
+        const uint8_t *p=transport.result;
+        unsigned i=info_index++;
+        bool match=metadata(p,battery_keys[i].size,battery_keys[i].type);
+        if(match)info_matches|=1u<<i;
+        uint32_t type=((uint32_t)p[1]<<24)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<8)|p[4];
+        console_printf("pro112-smc-info: key=%s size=%u type=%x flags=%x match=%u fans=%u\n",
+            battery_keys[i].name,(uint64_t)p[0],(uint64_t)type,(uint64_t)p[5],(uint64_t)match,snapshot.samples);
+        stage=4;
+        due=timer_ticks()+100;
+        return;
+    }
+#endif
     if((stage==0 && !metadata(transport.result,1,"ui8 ")) ||
        ((stage==2 || stage==3) && !metadata(transport.result,2,"fpe2"))) { fault(0x101);return; }
     if(stage==1) {
@@ -770,6 +807,12 @@ static void service_transaction(void) {
         snapshot.sampled_us=timer_monotonic_us();snapshot.samples++;
         snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;unlock(f);
         stage=4;
+#ifdef SRVROS_PRO112_BATTERY_INFO
+        if(info_target && expected_fans==2 && !combined && !desktop_shared && !stopping && info_index<AC_END) {
+            stage=PRO112_KEY_INFO;
+            return;
+        }
+#endif
         /* One metadata-only request after the first valid fan transaction.
          * LKSB is write-only. Require an explicit off command before raising. */
         if(air61_keys && air61_target && light_enabled && snapshot.samples==1 &&
@@ -972,6 +1015,11 @@ bool smc_quiesce(void) {
 }
 void smc_print_status(void) {
     struct srv_smc_status s;smc_status(&s);
+#ifdef SRVROS_PRO112_BATTERY_INFO
+    if(stopping && !working)
+        console_printf("pro112-smc-end: count=%u mask=%u fans=%u failures=%u\n",
+            (uint64_t)info_index,(uint64_t)info_matches,s.samples,s.failures);
+#endif
     console_printf("smc: state=%u flags=%x fans=%u fan_millirpm=%u sample_us=%u samples=%u transactions=%u failures=%u error=%u phase=%u status=%x; fan control disabled, native fan reading NOT_TESTED\n",
         (uint64_t)s.state,(uint64_t)s.flags,(uint64_t)s.fan_count,(uint64_t)s.fan_millirpm,s.sampled_us,s.samples,s.transactions,s.failures,(uint64_t)s.error,(uint64_t)s.phase,(uint64_t)s.last_status);
     if(s.fan_count==2)console_printf("smc-fans: fan0_millirpm=%u fan1_millirpm=%u flags=%u sample_us=%u samples=%u\n",

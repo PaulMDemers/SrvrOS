@@ -3209,6 +3209,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     profiles = [key for key in ("unified", "home", "interactive", "apps", "forced", "live", "present", "broker", "composite", "immediate", "startup", "motion", "dual", "pair", "flip", "rehearse", "park", "wake", "route", "opregion", "gt", "bind", "series", "sample", "window",
                                 "alias", "ecam", "display")
                 if os.environ.get("SRVROS_PRO112_" + key.upper()) == "1"]
+    battery_info = os.environ.get("SRVROS_PRO112_BATTERY_INFO") == "1"
+    if battery_info and profiles != ["unified"]:
+        raise ValueError("Pro11,2 battery key inspection requires the Unified Retina trial")
     if profiles:
         if len(profiles) != 1:
             raise ValueError("Choose one Pro11,2 diagnostic")
@@ -3220,6 +3223,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             if profiles[0]=="home": token="interactive-home"
             if profiles[0]=="unified": token="interactive-home-unified"
             version = f"ram-usb-v1-retina-pro112-{token}-desktop-{desktop_volume}"
+        if battery_info:
+            profile = "battery-info"
         sources["srvros.elf"] = ROOT / "build" / ("pro112-" + profile) / "srvros.elf"
     elif pro121_wake or pro121_auto:
         image = ROOT / ("build/pro121-auto" if pro121_auto else "build/pro121-wake")

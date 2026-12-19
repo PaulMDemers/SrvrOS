@@ -904,6 +904,20 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "private PMK forbidden"):
                 boot.stage(**opts)
 
+    def test_pro112_info_requires_explicit_unified_trial(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-battery-info/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.dict(
+                boot.os.environ, {"SRVROS_PRO112_BATTERY_INFO": "1"}), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*3):
+            with self.assertRaisesRegex(ValueError, "Unified Retina"):
+                boot.stage(desktop_volume="37d8c5d0")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_UNIFIED": "1"}):
+                release = boot.stage(desktop_volume="37d8c5d0", desktop_retina=True)
+            self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-battery-info/srvros.elf")
+
     def test_ordinary_pro112_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "pro112-interactive/srvros.elf",
                      "kernel/srvros.elf", "initramfs.tar"):

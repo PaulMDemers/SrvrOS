@@ -142,6 +142,41 @@ int main(void) {
     firmware=true;devices[1].device_id=0x9cc3;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     devices[1].device_id=0x8c4b;init();assert(expected_fans==2 && snapshot.state==SRV_SMC_STARTING);
     count[0]=1;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
+#ifdef SRVROS_PRO112_BATTERY_INFO
+    static const char *names[]={"ACIN","BBIN","B0AC","B0AV","B0RM","B0FC","BRSC"};
+    static const char *types[]={"flag","flag","si16","ui16","ui16","ui16","ui16"};
+    for(unsigned trial=0;trial<4;trial++) {
+        init();info_index=info_matches=0;count[0]=2;
+        reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan_info,6);
+        for(unsigned i=0;i<7;i++) {
+            reply(fan,2);assert(stage==5 && !memcmp(m.key,"F0Ac",4));
+            reply(fan,2);assert(stage==PRO112_KEY_INFO && !memcmp(m.key,"F1Ac",4));
+            assert(snapshot.samples==i+1 && snapshot.flags==SRV_SMC_FAN_VALID);
+            if(trial==2) {
+                transport.phase=SMC_IDLE;m=(struct model){.status=4};step();clock_us+=500000;step();
+                assert(!working && snapshot.state==SRV_SMC_FAULT && !info_index && !m.commands);
+                break;
+            }
+            if(trial==3) {
+                unsigned before=m.commands;
+                assert(smc_quiesce() && !working && !info_index && m.commands==before);
+                break;
+            }
+            uint8_t desc[6]={i<2?1:2,0,0,0,0,0x80};
+            memcpy(desc+1,types[i],4);
+            if(trial==1 && i<3)desc[i==0?0:i==1?1:5]=0;
+            reply(desc,6);
+            assert(m.command==0x13 && !memcmp(m.key,names[i],4) && stage==4);
+            assert(info_index==i+1 && !battery_mode && snapshot.samples==i+1);
+        }
+        if(trial<2) {
+            assert(info_matches==(trial?120:127));
+            reply(fan,2);reply(fan,2);
+            assert(stage==4 && snapshot.samples==8 && snapshot.transactions==27 && !snapshot.failures);
+        }
+    }
+    info_index=AC_END; /* Continue with the ordinary post-inspection fan tests. */
+#endif
     init();count[0]=2;reply(count_info,6);reply(count,1);reply(fan_info,6);
     assert(stage==3 && !snapshot.samples && !memcmp(m.key,"F0Ac",4));
     reply(fan_info,6);assert(stage==4 && !memcmp(m.key,"F1Ac",4));

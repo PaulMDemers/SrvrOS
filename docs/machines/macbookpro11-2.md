@@ -19,6 +19,14 @@ and AC key descriptors between complete dual-fan samples. Require all
 seven matches and another complete pair before considering a value trial.
 Keep battery values, SMC writes and EC/AML access out of this diagnostic.
 
+Run `make test-smc pro112-battery-info` and qualify that separate kernel with
+`SRVROS_PRO112_UNIFIED=1 SRVROS_PRO112_BATTERY_INFO=1 tools/trial qualify retina --uuid "$SRVROS_USB_UUID"`.
+Leave AC connected, use System → Sensors for at least 15 seconds and
+return to console. Battery controls remain off. Check the saved exit log
+with `python3 tools/pro112_smc_info.py PATH/exit.log` alongside the usual
+Home checks. A descriptor mismatch leaves fan sampling enabled. A transport
+failure stops the worker without attempting another command.
+
 ### Standard offline Unified Home
 
 On MacBookPro11,2 with board `Mac-3CBD00234E554E41`, ordinary desktop
