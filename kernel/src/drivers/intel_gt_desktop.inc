@@ -1,8 +1,22 @@
 /* Fixed Air7,1 or Air7,2 profile. No boot-time forcewake, PCI or DMA lease is extended into
  * the scheduler. Normal device drivers own their DMA allocations. This
  * backend is the sole graphics client and never submits an engine job. */
+#ifdef SRVROS_AIR72_DIM
+#include <srvros/battery_service.h>
+#include <srvros/smc.h>
+static bool desk_idle_dim(bool dim);
+static bool desk_dim_end(void);
+static int desk_brightness(unsigned percent);
+static bool desk_dim_allowed(void)
+{
+    struct battery_service_status b;
+    smc_battery_status(&b);
+    unsigned mask=BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH|BATTERY_CACHE_STALE|BATTERY_CACHE_AC_PRESENT;
+    return b.state==BATTERY_SERVICE_ACTIVE &&
+           (b.flags&mask)==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH);
+}
+#endif
 #include "intel_bdw_desktop.inc"
-#include <srvros/service_window.h>
 
 _Static_assert(DESK_PAGES==NATIVE_FRAME_PAGES && DESK_CONTROL==NATIVE_PLANE &&
                DESK_SOURCE==NATIVE_SOURCE && DESK_STRIDE==NATIVE_STRIDE,
@@ -11,7 +25,12 @@ _Static_assert(DESK_PAGES==NATIVE_FRAME_PAGES && DESK_CONTROL==NATIVE_PLANE &&
 static const uint32_t desk_pages[]={
     0x70000,0x71000,0x72000,0x60000,0x41000,0x43000,0x6f000,0x7f000,
     0x100000,0x101000,0x44000,0x800000,0x801000,0x802000,
-    0x881000,0x882000,0x883000,0x884000,0x885000,0x886000
+    0x881000,0x882000,0x883000,0x884000,0x885000,0x886000,
+#ifdef SRVROS_AIR72_RC6
+    0x130000,0x138000
+#elif defined(SRVROS_AIR72_DIM)
+    0x48000,0xc8000
+#endif
 };
 enum { DESK_INVALIDATE=9, DESK_IRQ=10, DESK_BOOT=11, DESK_GTT=14,
        DESK_MAPS=sizeof(desk_pages)/sizeof(desk_pages[0]) };
@@ -25,7 +44,12 @@ static struct {
 } air_display;
 
 static uint64_t desk_va(unsigned index) { return DESK_BASE+4096ull*index; }
-static bool desk_writable(unsigned i) { return !i || i==DESK_INVALIDATE || i==DESK_IRQ || i>=DESK_GTT; }
+static bool desk_writable(unsigned i) {
+#ifdef SRVROS_AIR72_DIM
+    if (i==DESK_GTT+7) return true;
+#endif
+    return !i || i==DESK_INVALIDATE || i==DESK_IRQ || (i>=DESK_GTT && i<DESK_GTT+6);
+}
 static bool desk_alias(unsigned i)
 {
     return vmm_kernel_mmio_page_matches(desk.root,desk_va(i),
@@ -84,6 +108,12 @@ static bool desk_guard(void)
     }
     return true;
 }
+
+#ifdef SRVROS_AIR72_RC6
+#include "intel_air72_rc6.inc"
+#elif defined(SRVROS_AIR72_DIM)
+#include "intel_air72_dim.inc"
+#endif
 
 static bool desk_readers(void)
 {
@@ -266,8 +296,7 @@ bool intel_air_desktop_reserve(void)
 bool intel_air_desktop_open(struct limine_framebuffer *fb)
 {
     struct service_window service=service_window_begin();
-    bool ok=air_display.ready && display_present_handoff_idle() &&
-        display_access_acquire(0x4149524445534bull,&desk.token);
+    bool ok=desk_claim_display(&service,&air_display.ready);
     if (ok) {
         air_display.step=7;
         if (!display_access_pin(&desk.token)) {
@@ -320,6 +349,16 @@ bool intel_air_desktop_recent_frame(void)
 
 void intel_air_desktop_report(void)
 {
+#ifdef SRVROS_AIR72_DIM
+    console_printf("air72-brightness: changes=%u initial=%u selected=%u returned=%u errors=%u\n",
+        (uint64_t)desk_pwm.changes,(uint64_t)(desk_pwm.initial&65535),(uint64_t)(desk_pwm.selected&65535),
+        (uint64_t)desk_pwm.returned,(uint64_t)desk_pwm.errors);
+    console_printf("air72-backlight: saved=%u lower=%u dims=%u restores=%u refused=%u pending=%u handback=%u\n",
+        (uint64_t)(desk_pwm.saved&65535),(uint64_t)(desk_pwm.lower&65535),
+        (uint64_t)desk_pwm.dims,(uint64_t)desk_pwm.restores,(uint64_t)desk_pwm.refused,
+        (uint64_t)desk_pwm.pending,(uint64_t)desk_pwm.handback);
+#endif
+    console_printf("intel-desktop-claim: yields=%u\n",(uint64_t)desk.claim_yields);
     if (air_display.step!=9) {
         console_printf("intel-desktop-refusal: maps=%u claims=%u ggtt=%u expected=%x actual=%x arm=%u reason=%u polls=%u live=%x\n",
             (uint64_t)air_display.maps,(uint64_t)air_display.claims,(uint64_t)air_display.mismatch,

@@ -24,22 +24,38 @@ def postamble_bound():
     main=Path(SOURCES[0]).read_text();log=Path(SOURCES[1]).read_text();sched=Path(SOURCES[2]).read_text();fs=Path(SOURCES[3]).read_text()
     for version in (1,2,3):
         config=boot.limine_config('test',f'ram-usb-v{version}-hsw-laptop-probe-1234abcd-auto-return')
-        assert 'srvros.power=' not in config
+        assert 'srvros.power=' not in config and 'srvros.air61-services=' not in config
+        assert 'srvros.bcm4360=' not in config
         assert ('srvros.hsw-cpu-control=read-only' in config)==(version>=2)
-    assert len(re.findall(r'\bpower_init\s*\(',main))==1 and 'if(cmdline_has_token(cmdline,"srvros.power=read-only")) power_init();' in main
+    # Account for the separately gated Air6,1 and Air7,2 Home bundles.
+    # None of the BCM4360 power modes is enabled by a backing probe.
+    assert len(re.findall(r'\bpower_init\s*\(',main))==3
+    assert main.count('if(bcm_power)power_init();')==1
+    assert re.findall(r'\bbcm_(?:power|discharge)\s*=(?!=)[^;]*;',main)==[
+        *(f'bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360={mode}");'
+          for mode in ('rc6','idle','park')),
+        'bcm_discharge=cmdline_has_token(cmdline,"srvros.bcm4360=discharge");',
+        'bcm_power=bcm_discharge || cmdline_has_token(cmdline,"srvros.bcm4360=power");']
+    assert 'if(cmdline_has_token(cmdline,"srvros.power=read-only")) power_init();' in main
+    assert re.findall(r'\bair61_laptop_services\s*=(?!=)[^;]*;',main)==[
+        'air61_laptop_services=air61_session && cmdline_has_token(cmdline,"srvros.air61-services=home");']
+    assert re.search(r'#ifdef SRVROS_AIR61_SERVICES\s+if\(air61_laptop_services && '
+                     r'display_profile_is_air61_board\(\)\) \{[^{}]*\bpower_init\(\);',main)
     # Power stays disabled in this dedicated profile, so activity/worker rows
     # cannot be emitted by device_checkpoint. Other bounded reports stay intact.
     device=function(log,'device_checkpoint')
     assert 'if(power.state!=POWER_DISABLED)' in device and device.count('scheduler_print_activity();')==1
-    d=formats(device);assert len(d)==6 and d[-1].startswith('workspace-devices: power_state=')
+    d=formats(device);assert len(d)==7 and d[-2].startswith('workspace-devices: power_state=') and d[-1].startswith('workspace-idle:')
     io=formats(function(sched,'scheduler_print_io_owners'))
-    assert len(io)==5 and '#define IO_OBSERVE_ROWS 8' in sched
+    assert len(io)==7 and '#define IO_OBSERVE_ROWS 8' in sched
+    assert io[0].startswith('scheduler-scan:') and io[1].startswith('scheduler-ready:')
+    assert 'for(unsigned i=0;i<3;i++)' in function(sched,'scheduler_print_io_owners')
     costs=formats(function(fs,'exfat_print_costs'));assert len(costs)==2 and '#define EXFAT_COST_ROWS 4' in fs
     enums=Path(SOURCES[4]).read_text();assert len(re.findall(r'EXFAT_IO_(?!PHASE_COUNT)[A-Z]+',re.search(r'enum exfat_io_phase \{([^}]+)',enums)[1]))==4
     # Max uint64 widths; string allowance 32 covers bounded thread names,
     # operation names, save names and the short scope label.
-    total=sum(len(render(x,32)) for x in d[:-1])
-    total+=sum(n*len(render(x,32)) for n,x in zip((1,8,1,9,1),io))
+    total=sum(len(render(x,32)) for x in d)
+    total+=sum(n*len(render(x,32)) for n,x in zip((1,3,1,8,1,9,1),io))
     total+=4*len(render(costs[0],32))+16*len(render(costs[1],32))
     for name,mult in [('report_save',1),('report_transfers',3)]:
         body=function(log,name) if name=='report_save' else function(log,name)

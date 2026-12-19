@@ -360,6 +360,9 @@ struct desk_rect desktop_battery_rect(int width,const char *clock) {
 struct desk_rect desktop_sound_rect(int width,const char *clock) {
     struct desk_rect r=desktop_battery_rect(width,clock);return (struct desk_rect){r.x-72,0,68,44};
 }
+struct desk_rect desktop_wifi_rect(int width,const char *clock) {
+    struct desk_rect r=desktop_sound_rect(width,clock);return (struct desk_rect){r.x-108,0,104,44};
+}
 struct desk_rect desktop_alert_rect(int width,const char *clock) {
     struct desk_rect r=desktop_clock_rect(width,clock);return (struct desk_rect){r.x-94,0,90,44};
 }
@@ -401,7 +404,7 @@ void desktop_draw(struct desk_canvas *c,const struct desktop_scene *s) {
     int inline_order[DESKD_WINDOWS];int *order=s->order?s->order:inline_order;
     desktop_stack(s,order);desktop_draw_ordered(c,s,order,1);
 }
-void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
+static void draw_layers(struct desk_canvas *c,const struct desktop_scene *s,
     const int *order,int occlusion) {
     const struct desk_theme *t=scene_theme(s);
     struct desk_rect desktop={0,0,c->width,c->height};
@@ -421,6 +424,10 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
         if(unread) snprintf(label,sizeof(label),"Alerts %u",unread);else strcpy(label,"Alerts");
         desk_label_draw(c,(struct desk_rect){alerts.x+6,12,alerts.w-12,24},&desk_font_16,label,t->text);
         if(s->battery[0]) desk_label_draw(c,(struct desk_rect){alerts.x-144,12,140,24},&desk_font_16,s->battery,t->muted);
+        if(s->wifi[0]) {
+            struct desk_rect w=desktop_wifi_rect(c->width,s->clock);
+            desk_label_draw(c,(struct desk_rect){w.x+4,12,w.w-8,24},&desk_font_16,s->wifi,t->text);
+        }
         if(s->sound_visible) {
             struct desk_rect sound=desktop_sound_rect(c->width,s->clock);
             desk_label_draw(c,(struct desk_rect){sound.x+6,12,sound.w-12,24},&desk_font_16,"Sound",t->text);
@@ -511,6 +518,10 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
         int skip_content=occlusion && !skip_body && content_covered(s,order,n,c->clip);
         draw_window(c,w,order[n]==s->focus,s->apps,t,skip_body,skip_content);
     }
+}
+
+static void draw_overlays(struct desk_canvas *c,const struct desktop_scene *s) {
+    const struct desk_theme *t=scene_theme(s);
     if(s->snap_preview) for(unsigned i=0;i<4;i++) {
         struct desk_rect r=snap_corner(s->snap_frame,i);
         if(r.w<4 || r.h<4)continue;
@@ -525,6 +536,14 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
                 struct desk_rect banner={16,c->height-112,c->width-32,36};
                 desk_fill(c,banner,t->border);
                 desk_fill(c,desk_widget_inset(banner,1),t->surface);
+                if(s->connection_frame && c->width>=480) {
+                    struct desk_rect track=desktop_connection_track(c->width,c->height);
+                    unsigned phase=(s->connection_frame-1)%128;
+                    desk_fill(c,track,t->border);
+                    track.x+=2*(int)(phase<=64?phase:128-phase);
+                    track.w=32;
+                    desk_fill(c,track,t->accent);
+                }
             }
             desk_text(c,&desk_font_16,24,c->height-98,s->notice,0x2674b8);
         }
@@ -535,6 +554,51 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
     }
     if(s->apps) desk_popup_draw(c,&s->context,t);
     desktop_cursor_draw(c,s->cursor_x,s->cursor_y,s->cursor_icon,s->cursor_scale,s->cursor_shape);
+}
+
+void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
+    const int *order,int occlusion) {
+    draw_layers(c,s,order,occlusion);
+    draw_overlays(c,s);
+}
+
+/* Borrow only the current top client's opaque pixels. Never translate a
+ * composed framebuffer: title glass, shadow, cursor and dock depend on the
+ * new position. Leave partial publications and mixed geometry to the oracle. */
+int desktop_draw_translation(struct desk_canvas *c,const struct desktop_scene *s,const int *order) {
+    int top=desktop_capacity(s)-1;
+    if(top<0 || s->focus<0 || order[top]!=s->focus || desk_canvas_scale(c)!=2)return 0;
+    const struct desktop_window *w=desktop_window_at(s,s->focus);
+    struct desk_rect r=w->frame,clip=c->clip;
+    if(!w->visible || w->minimized || !w->pixels || r.w<128 || r.h<=45 ||
+       w->width!=r.w-2 || w->height!=r.h-45 || w->scale>2)return 0;
+    struct desk_rect body={r.x+1,r.y+44,w->width,w->height};
+    struct desk_rect b=desk_intersect(clip,body);
+    if(b.w<=0 || b.h<=0)return 0;
+    struct desk_rect strips[]={
+        {clip.x,clip.y,clip.w,b.y-clip.y},
+        {clip.x,b.y+b.h,clip.w,clip.y+clip.h-b.y-b.h},
+        {clip.x,b.y,b.x-clip.x,b.h},
+        {b.x+b.w,b.y,clip.x+clip.w-b.x-b.w,b.h}
+    };
+    for(unsigned i=0;i<4;i++)if(strips[i].w && strips[i].h) {
+        desk_clip(c,strips[i]);
+        draw_layers(c,s,order,1);
+    }
+    c->clip=clip;
+    for(int y=0;y<b.h*2;y++) {
+        uint32_t *out=c->pixels+(size_t)(2*b.y+y)*c->stride+2*b.x;
+        if(w->scale==2) {
+            const uint32_t *in=w->pixels+(size_t)(2*(b.y-body.y)+y)*2*w->width+2*(b.x-body.x);
+            for(int x=0;x<b.w*2;x++)out[x]=in[x];
+        } else {
+            const uint32_t *in=w->pixels+(size_t)(b.y-body.y+y/2)*w->width+(b.x-body.x);
+            for(int x=0;x<b.w;x++)out[2*x]=out[2*x+1]=in[x];
+        }
+    }
+    c->pixel_writes+=(uint64_t)b.w*b.h*4;
+    draw_overlays(c,s);
+    return 1;
 }
 
 enum { CURSOR_GRID=17,CURSOR_CENTER=8 };

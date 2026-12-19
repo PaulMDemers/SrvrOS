@@ -18,7 +18,14 @@ static struct limine_memmap_response response;
 volatile struct limine_memmap_request memmap_request;
 uint64_t pci_device_count(void){return 3;}
 const struct pci_device *pci_device_at(uint64_t i){return i<3?devices+i:NULL;}
+#ifdef SRVROS_PRO112_DISPLAY
+uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){
+ if(mode==1)return 0x0a268086;
+ return d->device==2?(off==0?0x0d268086:off==8?0x03000008:0x012e106b):d->device==0?0x0d048086:0x8c4b8086;
+}
+#else
 uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){if(mode==1)return 0;return d->device==2?(off==0?0x0a268086:off==8?0x03000009:0x011a106b):d->device==0?0x0a048086:0x9c438086;}
+#endif
 uint64_t acpi_table_count(void){table_lookups++;return mode==2?2:1;}
 const struct acpi_table_info *acpi_table_at(uint64_t i){(void)i;return &info;}
 void *pmm_phys_to_virt(uint64_t pa){return pa==info.physical_address?bytes:NULL;}

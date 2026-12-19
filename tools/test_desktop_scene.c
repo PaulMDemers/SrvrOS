@@ -182,6 +182,29 @@ static void native_density_scene(void) {
         draw_damage(&tiled2,&s,&damage);
         desk_clip(&full2,(struct desk_rect){0,0,W,H});desktop_draw(&full2,&s);
         assert(!memcmp(a,b,(count+2*GUARD)*sizeof(*a)));
+        int order[DESKD_WINDOWS];desktop_stack(&s,order);
+        s.apps=1;s.menu.open=-1;s.cursor_x=256;s.cursor_y=201;
+        /* Include a refreshed front at the same address, clipping at both
+         * edges, dock overlap, glass, snap corners and a cursor on the body. */
+        const int positions[][2]={{157,139},{-45,52},{430,268},{61,100}};
+        for(unsigned j=0;j<4;j++) {
+            s.windows[1].frame.x=positions[j][0];s.windows[1].frame.y=positions[j][1];
+            source_b[GUARD+137]^=0xabcdef;
+            desk_clip(&full2,(struct desk_rect){0,0,W,H});
+            desktop_draw_ordered(&full2,&s,order,0);
+            int hits=0;
+            for(int y=0;y<H;y+=157)for(int x=0;x<W;x+=211) {
+                desk_clip(&tiled2,(struct desk_rect){x,y,211,157});
+                if(desktop_draw_translation(&tiled2,&s,order))hits++;
+                else desktop_draw_ordered(&tiled2,&s,order,1);
+            }
+            assert(hits && !memcmp(a,b,(count+2*GUARD)*sizeof(*a)));
+        }
+        desk_clip(&tiled2,(struct desk_rect){0,0,W,H});
+        s.windows[1].width--;
+        assert(!desktop_draw_translation(&tiled2,&s,order));
+        s.windows[1].width++;s.windows[1].minimized=1;
+        assert(!desktop_draw_translation(&tiled2,&s,order));
     }
     free(source_b);free(source_a);free(b);free(a);
     puts("desktop-scene-density: PASS 2x tiled and partial redraw, mixed fronts, physical stride guards");
@@ -200,7 +223,28 @@ static void scroll_feedback(void) {
     assert(strstr(scene.notice,"Both directions seen"));
 }
 
+static void connection_indicator(void) {
+    struct desktop_scene s={.focus=-1,.apps=1,.automatic_test=1,.notice="Connecting to Wi-Fi"};
+    struct desk_canvas a,b;
+    assert(!desk_canvas_init(&a,full,W,H,S) && !desk_canvas_init(&b,tiles,W,H,S));
+    desk_theme_configure_style(&s.theme,0,0,0,16);
+    desk_menu_init(&s.menu);
+    struct desk_rect r=desktop_connection_track(W,H);
+    desktop_draw(&b,&s);
+    const unsigned frames[]={1,65,66,128,129,0};
+    for(unsigned i=0;i<sizeof frames/sizeof *frames;i++) {
+        s.connection_frame=frames[i];
+        desk_clip(&a,(struct desk_rect){0,0,W,H});
+        desktop_draw(&a,&s);
+        assert(memcmp(full+r.y*S+r.x,tiles+r.y*S+r.x,r.w*sizeof *full));
+        desk_clip(&b,r);
+        desktop_draw(&b,&s);
+        assert(!memcmp(full,tiles,sizeof full));
+    }
+}
+
 int main(void) {
+    connection_indicator();
     scroll_feedback();
     for (unsigned i=0;i<310*260;i++) front[i]=i;
     struct desktop_scene s={.focus=1,.cursor_x=195,.cursor_y=180};

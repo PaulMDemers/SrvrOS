@@ -60,6 +60,19 @@ int main(void) {
     assert(display_profile_scale(1920, 1200) == 1);
     assert(display_profile_scale(2880, 1599) == 1);
 
+    assert(!display_profile_is_pro112_board());
+    size_t pro112 = write_table("Apple Inc.", "MacBookPro11,2");
+    static const char board112[] = {2, 6, 0, 0, 1, 2};
+    static const char fields112[] = "Apple Inc.\0Mac-3CBD00234E554E41\0";
+    memcpy(firmware + TABLE + pro112, board112, sizeof board112);
+    memcpy(firmware + TABLE + pro112 + sizeof board112, fields112, sizeof fields112);
+    entry32(pro112 + sizeof board112 + sizeof fields112);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_pro112_board() && !display_profile_is_pro81_board());
+    firmware[TABLE + pro112 + sizeof board112 + sizeof fields112 - 3] ^= 1;
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_pro112_board() && display_profile_scale(2880, 1800) == 2);
+
     /* The physical Pro keeps the SMBIOS entry and table in ACPI NVS. */
     region.type = LIMINE_MEMMAP_ACPI_NVS;
     display_profile_init(&smbios, &map, hhdm);
@@ -108,6 +121,39 @@ int main(void) {
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_scale(2880, 1800) == 1);
     assert(!display_profile_is_air61() && !display_profile_is_pro81());
+    assert(!display_profile_is_air72_board());
+    board = write_table("Apple Inc.", "MacBookAir7,2");
+    memcpy(firmware + TABLE + board, record, sizeof record);
+    memcpy(firmware + TABLE + board + sizeof record, strings, sizeof strings);
+    entry32(board + sizeof record + sizeof strings);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air72_board());
+    memcpy(firmware + TABLE + board + sizeof record, "Apple Inc.\0Mac-937CB26E2E02BB01\0", sizeof strings);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air72_board() && !display_profile_is_pro81_board());
+    /* Supply matching SMBIOS 2 and 3 tables, then contradict one at a time. */
+    size_t air72_length = board + sizeof record + sizeof strings;
+    entry64(air72_length);
+    memcpy(firmware + 128, firmware + ENTRY, 24);
+    memcpy(firmware + 512, firmware + TABLE, air72_length);
+    firmware[128 + 17] = 2;
+    set_checksum(firmware + 128, 24, 5);
+    smbios.entry_64 = firmware + 128;
+    entry32(air72_length);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air72_board());
+    firmware[512 + board - 3] = '1';
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air72_board());
+    firmware[512 + board - 3] = '2';
+    firmware[TABLE + board + sizeof record + sizeof strings - 3] = 'X';
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air72_board());
+    smbios.entry_32 = NULL;
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air72_board());
+    smbios.entry_32 = firmware + ENTRY;
+    smbios.entry_64 = NULL;
     entry32(write_table("Apple Inc.", "MacBookAir6,1"));
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_air61() && display_profile_scale(2880, 1800) == 1);

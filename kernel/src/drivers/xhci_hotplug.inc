@@ -154,6 +154,7 @@ static void hotplug_step(void) {
         if(hotplug_hub(&xhci.devices[i],now))return;
 }
 
+static bool hotplug_finishing,hotplug_clean;
 static void hotplug_worker(void *arg) {
     (void)arg;
     struct scheduler_wait_queue wait={0};
@@ -163,6 +164,13 @@ static void hotplug_worker(void *arg) {
         if(!xhci_input_probe_active && !xhci.command_pending && !xhci.command_failed &&
            !xhci.sync_users && !xhci.poll_users && !xhci.diagnostic_users &&
            !strict_control.device && !scheduler_io_active() && scheduler_io_begin()) {
+            if(hotplug_finishing) {
+                hotplug_clean=usb_media_finish();
+                scheduler_io_end();
+                hotplug_enabled=false;
+                event_irq_restore(flags);
+                return;
+            }
             hotplug_step();
             scheduler_io_end();
         }
@@ -172,10 +180,27 @@ static void hotplug_worker(void *arg) {
     }
 }
 
-void xhci_hotplug_start(void) {
-    if(hotplug_enabled || !xhci.operational || !xhci.controller_owned || xhci.stopping)return;
+bool xhci_hotplug_finish(void) {
+    uint64_t flags=event_irq_save();
+    if(!hotplug_enabled) {event_irq_restore(flags);return !hotplug_finishing || hotplug_clean;}
+    hotplug_finishing=true;
+    event_irq_restore(flags);
+    uint64_t start=timer_monotonic_us();
+    while(timer_monotonic_us()-start<5000000) {
+        flags=event_irq_save();
+        bool done=!hotplug_enabled,ok=hotplug_clean;
+        event_irq_restore(flags);
+        if(done)return ok;
+        scheduler_yield();
+    }
+    return false;
+}
+
+bool xhci_hotplug_start(void) {
+    if(hotplug_enabled || hotplug_finishing || !xhci.operational || !xhci.controller_owned || xhci.stopping)return false;
     if(!xhci_poll_worker_started)
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid",xhci_poll_worker,0,xhci_io_service_ready);
     hotplug_enabled=xhci_poll_worker_started && scheduler_spawn("usb-hotplug",hotplug_worker,NULL);
     console_printf("usb-hotplug: enabled=%u\n",(uint64_t)hotplug_enabled);
+    return hotplug_enabled;
 }

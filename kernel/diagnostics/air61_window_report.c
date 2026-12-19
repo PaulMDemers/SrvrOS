@@ -4,6 +4,13 @@
 #include <srvros/console.h>
 #include <srvros/timer.h>
 #include <stddef.h>
+#ifdef SRVROS_PRO112_WINDOW
+#define WINDOW_MAGIC "W2PRO112"
+#define WINDOW_BYTES 60000u
+#else
+#define WINDOW_MAGIC "W1AIR610"
+#define WINDOW_BYTES 33000u
+#endif
 static uint8_t chunk[512];static unsigned used,total,chunks;static bool failed,reported;
 static char reported_session[28];
 static const char *session_name(const char *p) {
@@ -22,7 +29,7 @@ static void flush(void) {
  out[at]=0;console_printf("hsw-window-data: v=1 chunk=%u data=%s\n",(uint64_t)chunks++,out);used=0;
 }
 static void put(uint64_t value,unsigned n) {
- if(n>33000-total){failed=true;return;}
+ if(n>WINDOW_BYTES-total){failed=true;return;}
  for(unsigned i=0;i<n;i++){chunk[used++]=(uint8_t)(value>>(8*i));total++;if(used==512)flush();}
 }
 static void bytes(const uint8_t *p,unsigned n){for(unsigned i=0;i<n;i++)put(p[i],1);}
@@ -44,7 +51,7 @@ static void gate(const struct ecam_boot_gate_result *g){
   for(unsigned phase=0;phase<2;phase++) {
    const struct ecam_boot_policy *p=g->policy+phase;
    put(p->extended_max,4);put(p->nx_edx,4);put(p->apic,4);
-   for(unsigned i=0;i<4;i++)put(p->ids[i],4);
+   for(unsigned i=0;i<ECAM_BOOT_CPUS;i++)put(p->ids[i],4);
    put(p->present_mask,4);put(p->launch_mask,4);
    const uint64_t controls[]={p->cr4,p->irq,p->revision,p->flags,p->count,p->bsp};words(controls,6);
   }
@@ -66,7 +73,7 @@ bool haswell_air61_window_report(const char *directory){
  console_printf("hsw-window: v=1 state=%u complete=%u session=%s epoch=%u root=%x\n",(uint64_t)r->state,(uint64_t)ok,s,r->token.epoch,r->token.root);
  used=total=chunks=0;failed=false;
  if(ok){
-  bytes((const uint8_t *)"W1AIR610",8);put(r->state,4);
+  bytes((const uint8_t *)WINDOW_MAGIC,8);put(r->state,4);
   const uint64_t values[]={r->token.owner,r->token.epoch,r->token.root,r->pdpt,r->frames[0],r->frames[1],r->hhdm,r->begin,r->end};words(values,9);
   const unsigned counters[]={r->words,r->private_writes,r->parent_attempts,r->unlink_attempts,r->invalidations,r->frees};for(unsigned i=0;i<6;i++)put(counters[i],4);
   put(e->linked,1);put(e->retired,1);put(r->claimed,1);

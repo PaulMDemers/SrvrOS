@@ -21,7 +21,7 @@ static AIR61_SAMPLE_CODE bool read_check(void *ctx,unsigned pass,unsigned phase)
  (void)ctx;if(pass>=2 || phase>2)return false;
  bool ok=pass?air61_read_gate_check1(phase):air61_read_gate_check0(phase);
  if(ok && !pass && !phase){
-#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+#ifdef AIR61_PRIME_TEXT
   ok=air61_read_gate_touch0();
 #endif
   if(ok)ok=air61_read_gate_touch1();

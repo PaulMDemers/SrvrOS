@@ -27,7 +27,7 @@ static void gate(const struct ecam_boot_gate_result *g){
   for(unsigned phase=0;phase<2;phase++) {
    const struct ecam_boot_policy *p=g->policy+phase;
    put(p->extended_max,4);put(p->nx_edx,4);put(p->apic,4);
-   for(unsigned i=0;i<4;i++)put(p->ids[i],4);
+   for(unsigned i=0;i<ECAM_BOOT_CPUS;i++)put(p->ids[i],4);
    put(p->present_mask,4);put(p->launch_mask,4);
    const uint64_t controls[]={p->cr4,p->irq,p->revision,p->flags,p->count,p->bsp};words(controls,6);
   }
@@ -51,7 +51,11 @@ static bool packed_u16(uint8_t *out,unsigned cap,unsigned *at,unsigned n){return
 static unsigned zeroes(unsigned at){unsigned n=0;while(at+n<total && !raw[at+n] && n<32767)n++;return n;}
 static bool pack(uint8_t *out,unsigned cap,unsigned *written){
  unsigned dest=0;const char magic[]=
-#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+#ifdef SRVROS_PRO112_SAMPLE
+ "Z3PRO112";
+#elif defined(SRVROS_PRO112_SERIES)
+ "Z0PRO112";
+#elif defined(SRVROS_AIR61_REGISTER_SAMPLE)
  "Z2AIR610";
 #else
  "Z1AIR610";
@@ -75,7 +79,11 @@ bool haswell_air61_read_encode(const char *session,uint8_t *out,unsigned cap,uns
  const struct air61_read_series_result *series=vmm_air61_read_window_result();
  if(series->state!=AIR61_READ_COMPLETE || series->busy || !series->attempted || series->fault || series->started!=2 || series->retired!=2 || !air61_read_gates_equal())return false;
  encoded=true;total=0;failed=false;
- #ifdef SRVROS_AIR61_REGISTER_SAMPLE
+ #ifdef SRVROS_PRO112_SAMPLE
+ bytes((const uint8_t *)"R3PRO112",8);
+#elif defined(SRVROS_PRO112_SERIES)
+ bytes((const uint8_t *)"R0PRO112",8);
+#elif defined(SRVROS_AIR61_REGISTER_SAMPLE)
  bytes((const uint8_t *)"R2AIR610",8);
 #else
  bytes((const uint8_t *)"R1AIR610",8);
@@ -89,14 +97,22 @@ bool haswell_air61_read_encode(const char *session,uint8_t *out,unsigned cap,uns
   const struct air61_window_evidence *e=&v->evidence;
   const struct hac_result *c=&v->census;
   const struct ecam_boot_gate_result *g=pass?air61_read_gate_result1():air61_read_gate_result0();
-  if(r->state!=AIR61_WINDOW_RETIRED || r->claimed || r->fault || !e->linked || !e->retired || v->slots!=12 || v->source_coalescings!=1 || g->phases!=2 || g->firmware_bytes!=3996 || c->status!=1 || c->pages>64 || c->bytes[0]>4096 || c->bytes[1]>4096)return false;
+  if(r->state!=AIR61_WINDOW_RETIRED || r->claimed || r->fault || !e->linked || !e->retired || v->slots!=12 || v->source_coalescings!=1 || g->phases!=2 || g->firmware_bytes!=3996 || c->status!=1 || c->pages>64 || c->bytes[0]>HAC_DATA_CAP || c->bytes[1]>HAC_DATA_CAP)return false;
   for(unsigned p=0;p<2;p++)for(unsigned q=0;q<2;q++)if(g->firmware[p].sample[q].count>128)return false;
   unsigned length_at=total;put(0,4);unsigned begin=total;
   #ifdef SRVROS_AIR61_REGISTER_SAMPLE
   if(v->attempts!=12 || v->reads!=12)return false;
+#ifdef SRVROS_PRO112_SAMPLE
+  bytes((const uint8_t *)"R3PAS112",8);
+#else
   bytes((const uint8_t *)"R2PASS61",8);
+#endif
+#else
+#ifdef SRVROS_PRO112_SERIES
+  bytes((const uint8_t *)"R0PAS112",8);
 #else
   bytes((const uint8_t *)"R1PASS61",8);
+#endif
 #endif
   put(r->state,4);
   const uint64_t values[]={r->token.owner,r->token.epoch,r->token.root,r->pdpt,r->frames[0],r->frames[1],r->hhdm,r->begin,r->end};words(values,9);
@@ -109,7 +125,7 @@ bool haswell_air61_read_encode(const char *session,uint8_t *out,unsigned cap,uns
   const unsigned cc[]={c->status,c->pages,c->prepare_reads,c->prepare_pages,c->reads[0],c->reads[1],c->bytes[0],c->bytes[1],c->target_leaves};for(unsigned i=0;i<9;i++)put(cc[i],4);
   const uint64_t times[]={c->begin,c->prepare_end,c->end};words(times,3);
   bytes(c->data[0],c->bytes[0]);bytes(c->data[1],c->bytes[1]);gate(g);
-  if(failed || total-begin>33000)return false;
+  if(failed || total-begin>AIR61_PASS_CAP)return false;
   patch32(length_at,total-begin);
   put(v->slots,4);put(v->source_coalescings,4);put(v->slot_begin,8);put(v->slot_end,8);
   const unsigned costs[]={r->clock_samples,r->raw_loads,r->guard_checks,r->ram_checks,r->logical_reads,r->logical_stores,r->census_reads};for(unsigned i=0;i<7;i++)put(costs[i],4);

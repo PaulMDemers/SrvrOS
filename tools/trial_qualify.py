@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import hashlib
 import inspect
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -32,7 +33,15 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
             raise ValueError("Selected checkout lacks the Retina staging recipe")
         release = boot.stage(desktop_retina=True, desktop_volume=volume)
         manifest = boot.verify(stage / release, release)
-        if manifest["config_version"] != f"ram-usb-v1-retina-desktop-{volume}":
+        profile = next(("-pro112-"+name for name in ("series","sample","wake","park","rehearse","flip","pair","dual","motion","startup","immediate","composite","broker","present","live","forced","apps","interactive")
+                        if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
+        if os.environ.get("SRVROS_PRO112_HOME") == "1":
+            profile = "-pro112-interactive-home"
+        if os.environ.get("SRVROS_PRO112_UNIFIED") == "1":
+            profile = "-pro112-interactive-home-unified"
+        if any(os.environ.get("SRVROS_PRO112_"+key) == "1" for key in ("BIND", "GT", "OPREGION", "ROUTE")):
+            profile = "-pro112-series"
+        if manifest["config_version"] != f"ram-usb-v1-retina{profile}-desktop-{volume}":
             raise ValueError("Staged configuration differs from the requested Retina recipe")
         write_json(run / "stage.json", dict(release=release, manifest=manifest,
                    manifest_sha256=boot.digest(stage / release / "manifest.json")))
@@ -106,6 +115,14 @@ def qualify(source, volume, parent, stage_parent, qemu):
                 run_step(case, source, stage, run, volume, qemu, release)
                 result = json.loads((run / case / RESULT).read_text())
                 validate_vm(case, result, staged)
+                if staged["manifest"].get("config_version","").startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
+                    from pro112_broker import verify
+                    serial = run / case / RESULT.with_name("hardware-grub-serial.log")
+                    if "-pro112-interactive-home-" in staged["manifest"]["config_version"]:
+                        from pro112_broker import verify_home
+                        result["broker"] = verify_home(serial.read_text(errors="replace"), missing=case=="missing")
+                    else:
+                        result["broker"] = verify(serial.read_text(errors="replace"), vm=True, interactive="-pro112-interactive-" in staged["manifest"]["config_version"], apps="-pro112-apps-" in staged["manifest"]["config_version"], forced="-pro112-forced-" in staged["manifest"]["config_version"], live="-pro112-live-" in staged["manifest"]["config_version"], queued="-pro112-present-" in staged["manifest"]["config_version"])
                 receipt["cases"][case] = result
             except (OSError, ValueError, RuntimeError) as exc:
                 receipt["cases"][case] = {"status": "failed", "error": str(exc)}

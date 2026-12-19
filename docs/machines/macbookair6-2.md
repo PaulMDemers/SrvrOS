@@ -2179,3 +2179,13 @@ After integration, develop and exercise AHCI writes solely in disposable
 QEMU storage. Keep native SSD access read-only and preserve the installed
 payload and recovery path. Checked open device work including #673,
 #672, #671 and #669.
+
+### Read-only integration checks
+
+Merged Apps #41 (c831f78, tree identical to tested 22a52b5) with UI
+4c05fc0, ports d1868d1 and OS baseline 81de83248. The paired build
+passed 426 boot and SSD tests, storage, both desktop ext4 mounts, EFI
+FAT32, Files, file service, deskfs and metadata restore checks. The
+disposable QEMU volume retained its hash across both normal desktop
+exits and the linked-document test. The physical result above is for
+the earlier installed release. This integration did not replace it.

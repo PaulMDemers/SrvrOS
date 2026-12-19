@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-11-30. Air Edimax results updated 2026-12-15. SrvrOS is an experimental x86_64 desktop OS with a shell and
+Updated 2026-11-30. Air7,2 results updated 2026-12-19. SrvrOS is an experimental x86_64 desktop OS with a shell and
 server capabilities. This page describes the current source baseline.
 Check the source commit of an image before assuming it contains a change;
 there is no supported stable binary release yet.
@@ -254,6 +254,7 @@ lifetime and crash recovery remain under audit.
 | exFAT / USB workspace | Repeated physical read/write/flush/remount and shell workflows passed; no journal or power-loss durability guarantee |
 | Internal storage | AHCI available in VM; laptop test profiles use a RAM boot image and USB workspace, not an internal-disk installation |
 | Networking | e1000 and small IPv4 stack exercised in QEMU; CDC ECM USB driver has VM coverage, captured Pro adapter DHCP/DNS/HTTP and cable-status UI accepted; Air matched-adapter DHCP/DNS/HTTP and cable down/recovery accepted |
+| Air7,2 ordinary Home | [Accepted built-in profile](machines/macbookair7-2-current.md#unified-home-on-air72) with saved BCM4360 Wi-Fi, native display, screen and keyboard brightness, speaker playback, battery, CPU and fan readings. External accessories remain a separate check. |
 | Audio | HDA speaker volume/tone behavior confirmed on the Air; PCM file playback completed on hardware with zero reported underruns; prompted headphone/speaker controls reported successful in the v58 trial |
 | Brightness / sensors | Panel adjustment and live CPU temperature/fan readings confirmed; no automatic fan-control service |
 | Battery / AC / suspend | Air7,2 native ordinary Home battery service, AC transitions and cached indicator accepted; default startup remains opt-in. No accepted suspend/resume |

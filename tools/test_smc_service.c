@@ -1,6 +1,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <srvros/battery_snapshot.h>
+#include <srvros/desk_battery.h>
 #define SRVROS_SMC_HOST_TEST
 #include "../kernel/src/drivers/smc.c"
 #include "smc_model.h"
@@ -11,10 +13,12 @@ static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_reference_ready(void) { return true; }
-static bool air_board;
+static bool air_board,reference_board;
+static uint32_t subsystem=0x011b106b;
+bool display_profile_is_air72_board(void) { return reference_board; }
 bool display_profile_is_air62_board(void) { return air_board; }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
-    assert(p==devices && reg==0x2c);return 0x011b106b;
+    assert(p==devices && reg==0x2c);return subsystem;
 }
 bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8_t *d,size_t n) {
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
@@ -232,6 +236,81 @@ int main(void) {
     assert(!working && battery.value.state==BATTERY_SERVICE_UNAVAILABLE);
     devices[0].device=2;devices[0].device_id=0x0a26;
     devices[1].device=31;devices[1].subclass=1;
+    initialized=false;assert(!smc_air72_battery_init());
+    reference_board=true;
+    initialized=false;assert(!smc_air72_battery_init());
+    devices[0].device_id=0x1626;
+    initialized=false;assert(!smc_air72_battery_init());
+    devices[1].device_id=0x9cc3;subsystem=0x011a106b;
+    initialized=false;assert(!smc_air72_battery_init());
+    subsystem=0x011b106b;firmware=false;
+    initialized=false;assert(!smc_air72_battery_init());
+    firmware=true;initialized=false;battery_key=0;battery_generation=0;
+    assert(smc_air72_battery_init() && !smc_air72_battery_init() && !smc_air62_battery_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);reply(info,6);
+        assert(m.command==0x13 && !memcmp(m.key,battery_keys[i].name,4));
+    }
+    uint16_t discharge[AC_END+1]={1,1,0,7850,5400,6200,87,1};
+    battery_sample(discharge);
+    commands=m.commands;
+    battery_service_status(&power);
+    struct srv_battery_status visible=battery_snapshot(&power);
+    struct desk_battery_view view=desk_battery_view(&visible);
+    assert(view.fresh && !strcmp(view.label,"AC · 87%") && m.commands==commands);
+    assert(power_trace.phase==1);
+    discharge[AC_BEGIN]=discharge[AC_END]=0;
+    discharge[CURRENT]=(uint16_t)-870;
+    battery_sample(discharge);battery_service_status(&power);
+    visible=battery_snapshot(&power);view=desk_battery_view(&visible);
+    assert(view.fresh && !strcmp(view.label,"87%") && strstr(view.detail,"Discharging"));
+    assert(power_trace.phase==2);
+    assert(power.flags==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH));
+    assert(power.sample.current_ua==-870000 && power.sample.voltage_uv==7850000);
+    discharge[AC_END]=1;battery_sample(discharge);battery_service_status(&power);
+    assert(power.error==BATTERY_SERVICE_AC_CHANGED && (power.flags&BATTERY_CACHE_STALE));
+    visible=battery_snapshot(&power);view=desk_battery_view(&visible);
+    assert(!view.fresh && !strchr(view.label,'%') && power_trace.phase==2);
+    discharge[AC_BEGIN]=1;discharge[CURRENT]=450;
+    battery_sample(discharge);battery_service_status(&power);
+    visible=battery_snapshot(&power);view=desk_battery_view(&visible);
+    assert(view.fresh && !strcmp(view.label,"AC · 87%") && strstr(view.detail,"Charging"));
+    assert(power_trace.phase==3 && power_trace.ac_samples==2 && power_trace.battery_samples==1);
+    clock_us+=BATTERY_SERVICE_FRESH_US+1;
+    battery_service_status(&power);visible=battery_snapshot(&power);
+    assert(!desk_battery_view(&visible).fresh);
+    puts("air72: PASS SMC cache to desktop, AC, discharge, torn read, recharge and expiry");
+    assert(smc_quiesce() && !working);
+    initialized=stopping=false;battery_key=0;
+    power_trace=(struct smc_power_trace){0};
+    snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+    assert(smc_air72_home_init() && !smc_air72_home_init() && !smc_air72_battery_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);reply(info,6);
+    }
+    battery_sample(discharge);assert(sensor_phase==AIR_COUNT_INFO);
+    reply(count_info,6);count[0]=1;reply(count,1);reply(fan_info,6);
+    reply((uint8_t[]){0x12,0xc0},2);
+    assert(snapshot.fan_millirpm==1200000 && sensor_phase==AIR_LIGHT_INFO);
+    assert(smc_air62_light_key(true)<0);
+    reply((uint8_t[]){2,'{','l','k','b',0x50},6);
+    assert(smc_air62_light_key(true)==-3 && smc_air62_slider(100)==-3);
+    light_index=7;
+    transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+    assert(!smc_air62_light_key(false));check_light(0);
+    assert(power_trace.light_baseline && smc_air62_light_key(true)==16);check_light(16);
+    assert(power_trace.light_level==16);
+    assert(smc_quiesce() && !power_trace.light_level && power_trace.light_auto_off);
+    light_commands=light_index=0;
+    air_sensors=fan_ready=light_enabled=full_range=require_off=false;
+    initialized=stopping=false;battery_key=0;
+    assert(smc_air72_battery_init());
+    uint8_t wrong[6]={2,'u','i','1','6',0x80};reply(wrong,6);
+    assert(!working && battery.value.state==BATTERY_SERVICE_FAULTED && m.command==0x13);
+    air72_power=reference_board=false;devices[0].device_id=0x0a26;devices[1].device_id=0x9c43;
+    battery_generation=0;battery_key=0;
     initialized=false;assert(!smc_air62_battery_init());
     initialized=false;air_board=true;firmware=false;assert(!smc_air62_battery_init());
     initialized=false;firmware=true;power_trace=(struct smc_power_trace){0};

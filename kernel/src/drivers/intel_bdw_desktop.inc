@@ -1,16 +1,19 @@
-#include <srvros/ram_copy.h>
+#include <srvros/intel_bdw_surface.h>
 /* Fixed-mode Broadwell backend. The original surface is a third, read-only
  * recovery target. The two private slots keep their translations for the
  * whole presentation session. Only a completed retirement changes front. */
 #include <srvros/display_present.h>
 #include <srvros/display_access.h>
+#include <srvros/service_window.h>
 #include <srvros/intel_bdw_primary_flip.h>
 #include <srvros/intel_bdw_private_frame.h>
 
 #ifdef SRVROS_AIR71_SCANOUT
+#define DESK_PANEL BDW_PANEL_AIR71
 enum { DESK_WIDTH=1366, DESK_HEIGHT=768, DESK_PAGES=BDW_AIR71_PRIVATE_PAGES };
 #define DESK_CONTROL 0x98000400u
 #else
+#define DESK_PANEL BDW_PANEL_AIR72
 enum { DESK_WIDTH=1440, DESK_HEIGHT=900, DESK_PAGES=BDW_PRIVATE_PAGES };
 #define DESK_CONTROL 0xd8000400u
 #endif
@@ -40,9 +43,9 @@ static struct {
     uint64_t requests, exceptions, noops, arm_time, tiles_before, checkpoint_max;
     struct desk_gap trace[DESK_TRACE_LIMIT];
     bool events, previous_rotation;
-    unsigned fallback;
+    unsigned fallback,claim_yields;
     uint32_t *image[2];
-    uint16_t dirty[2][DESK_ROWS];
+    struct bdw_damage damage;
     unsigned front,target;
     bool prepared,active,bound,fault,changed;
     void (*checkpoint)(void *);
@@ -62,6 +65,30 @@ static uint64_t desk_clock(void);
 static bool desk_wait(void);
 static void desk_flush(uint32_t *);
 static void desk_fence(void);
+
+/* An interrupted console presenter can still hold a shared reference
+ * after its last paint. Drop the I/O gate and restore interrupts before
+ * giving it CPU time. No token, pin or MMIO operation spans this wait.
+ * Exclusive owners and busy presentation sessions are never displaced. */
+static bool desk_claim_display(struct service_window *window,const bool *ready)
+{
+    uint64_t start=desk_clock();
+    desk.claim_yields=0;
+    while (*ready && display_present_handoff_idle()) {
+        if (display_access_acquire(0x4149524445534bull,&desk.token)) return true;
+        if (!display_access_allowed() || !window->held || !(window->flags&512) ||
+            desk.claim_yields>=64 || desk_clock()-start>=100000) return false;
+        service_window_end(*window);
+        if (scheduler_io_active()) {
+            *window=service_window_begin();
+            return false;
+        }
+        ++desk.claim_yields;
+        scheduler_yield();
+        *window=service_window_begin();
+    }
+    return false;
+}
 
 /* Broadwell PRM 2c pp. 354–355, 1255. Poll the sticky primary
  * completion event with CPU delivery disabled. Do not consume inherited
@@ -317,6 +344,9 @@ static bool desk_switch(unsigned target)
 
 static bool desk_prepare(uint64_t physical,uint32_t width,uint32_t height)
 {
+    struct bdw_surface_plan p=bdw_surface_plan(DESK_PANEL);
+    if (width!=p.width || height!=p.height || p.columns*512!=DESK_STRIDE ||
+        p.pages!=DESK_PAGES || p.bands!=1) return false;
     if (desk.prepared || desk.fault || physical!=0xb0000000 || width!=DESK_WIDTH || height!=DESK_HEIGHT ||
         !desk.image[0] || !desk.image[1] || desk.image[0]==desk.image[1] ||
         !desk_live(DESK_ORIGINAL) || !desk_vector(false)) return false;
@@ -330,17 +360,13 @@ static void desk_checkpoint(void (*fn)(void *),void *arg) { desk.checkpoint=fn;d
 
 static void desk_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h)
 {
-    if (!desk_active() || !w || !h || x>=DESK_WIDTH || y>=DESK_HEIGHT) return;
-    if (w>DESK_WIDTH-x) w=DESK_WIDTH-x;
-    if (h>DESK_HEIGHT-y) h=DESK_HEIGHT-y;
-    unsigned first=x/128,last=(x+w-1)/128;
-    uint16_t bits=((2u<<last)-1)&~((1u<<first)-1);
-    /* Damage stays pending on each surface until that surface is updated. */
-    for (unsigned row=y/8;row<=(y+h-1)/8;row++) {
-        desk.dirty[0][row]|=bits;
-        desk.dirty[1][row]|=bits;
-    }
-    desk.changed=true;
+    if (desk_active() && bdw_damage_add(&desk.damage,DESK_PANEL,x,y,w,h)) desk.changed=true;
+}
+
+static bool desk_row_held(void)
+{
+    if (desk.checkpoint) desk.checkpoint(desk.arg);
+    return desk_live(desk.front);
 }
 
 static enum intel_gt_write desk_exchange(unsigned slot,unsigned i,uint64_t old,uint64_t next);
@@ -388,22 +414,9 @@ static bool desk_frame(const void *src,uint64_t pitch)
     }
     if (!desk_event_idle() || !desk_vector(true)) return desk_fail();
     unsigned back=desk.front==0 ? 1 : 0;
-    const uint32_t *pixels=src;
-    for (unsigned row=0;row<DESK_ROWS;row++) {
-        unsigned bits=desk.dirty[back][row];
-        if (!bits) continue;
-        if (desk.checkpoint) desk.checkpoint(desk.arg);
-        if (!desk_live(desk.front)) return desk_fail();
-        for (unsigned col=0;col<DESK_COLS;col++) if (bits&(1u<<col)) {
-            uint32_t *tile=desk.image[back]+1024*(row*DESK_COLS+col);
-            unsigned width=col+1==DESK_COLS ? DESK_WIDTH-col*128 : 128;
-            for (unsigned y=0;y<8 && row*8+y<DESK_HEIGHT;y++)
-                ram_copy(tile+y*128,pixels+(row*8+y)*DESK_WIDTH+col*128,width*4);
-            desk_flush(tile);
-            ++desk.tiles;
-        }
-        desk.dirty[back][row]=0;
-    }
+    const struct bdw_band target={desk.image[back],DESK_PAGES};
+    if (!bdw_surface_update(DESK_PANEL,&desk.damage,back,&target,1,src,pitch*DESK_HEIGHT,
+                            desk_row_held,desk_flush,&desk.tiles)) return desk_fail();
     desk_fence();
     if (!desk_switch(back)) return desk_fail();
     ++desk.frames;
@@ -413,6 +426,9 @@ static bool desk_frame(const void *src,uint64_t pitch)
 
 static bool desk_end(void)
 {
+#ifdef SRVROS_AIR72_DIM
+    if (!desk_dim_end()) return desk_fail();
+#endif
     if (!desk_active() || !desk.bound || !desk_live(desk.front) ||
         (desk.front!=DESK_ORIGINAL && !desk_switch(DESK_ORIGINAL)) ||
         !desk_live(DESK_ORIGINAL) || !desk_event_stop() || !desk_bind(false)) return desk_fail();
@@ -421,6 +437,9 @@ static bool desk_end(void)
 }
 
 static const struct display_present_backend desk_backend={
+#ifdef SRVROS_AIR72_DIM
+    .idle_dim=desk_idle_dim,.brightness=desk_brightness,
+#endif
     .prepare=desk_prepare,.available=desk_available,.active=desk_active,
     .begin=desk_begin,.frame=desk_frame,.end=desk_end,.damage=desk_damage,.set_checkpoint=desk_checkpoint
 };

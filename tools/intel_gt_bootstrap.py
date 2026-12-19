@@ -234,7 +234,11 @@ def bootstrap_result(text,*,native=False):
         matrix=[[q['raw'] for q in pci if q['n']==n] for n in range(4)]
         if any(b['pci'+str(n)]!=9 for n in range(4)) or [row[1]&65535 for row in matrix]!=[7,3,3,7] or matrix[0]!=matrix[3] or matrix[1]!=matrix[2] or any(matrix[1][i]!=(matrix[0][i]&(~4 if i==1 else 0xffffffff)) for i in range(9)):raise ValueError('Bootstrap requester restoration')
         from intel_gpu_hold import _prefix
-        if not all(_prefix(row) for row in matrix) or any(row[8] for row in matrix):raise ValueError('Bootstrap requester exact AF profile')
+        # Match the projected v25 entry independently of the PCI words being checked.
+        from intel_display_capture import capture_result
+        capture = capture_result(view)
+        subsystem = 0x011a106b if capture and 'air71_layout' in capture else 0x011b106b
+        if not all(_prefix(row,subsystem) for row in matrix) or any(row[8] for row in matrix):raise ValueError('Bootstrap requester exact AF profile')
         planes=[[q['raw'] for q in display if q['n']==n] for n in range(2)]
         if planes[0]!=planes[1] or any(v==0xffffffff for v in planes[0]):raise ValueError('Bootstrap display preservation')
         for pipe in range(3):

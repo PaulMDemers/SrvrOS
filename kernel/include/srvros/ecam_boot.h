@@ -4,6 +4,11 @@
 #include <stdint.h>
 #include <srvros/haswell_firmware.h>
 #include <srvros/x86_cache.h>
+#ifdef SRVROS_PRO112_ECAM
+#define ECAM_BOOT_CPUS 8u
+#else
+#define ECAM_BOOT_CPUS 4u
+#endif
 #define ECAM_BOOT_VA 0xffffc00300000000ull
 #define ECAM_BOOT_PA 0xe0000000ull
 #define ECAM_BOOT_BYTES (156ull<<20)
@@ -73,7 +78,7 @@ struct ecam_boot_gate_result {
  struct x86_cache_snapshot cache[2];
  struct hfw_result firmware[2];
  struct ecam_boot_policy {
-  uint32_t extended_max,nx_edx,apic,ids[4],present_mask,launch_mask;
+  uint32_t extended_max,nx_edx,apic,ids[ECAM_BOOT_CPUS],present_mask,launch_mask;
   uint64_t cr4,irq,revision,flags,count,bsp;
  } policy[2];
 };

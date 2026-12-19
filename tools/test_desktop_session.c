@@ -117,6 +117,12 @@ static void *test_registry_alloc(size_t bytes) {
 static void test_registry_free(void *p,size_t bytes) {
     assert(registry_live && registry_live_bytes>=bytes);registry_live--;registry_live_bytes-=bytes;free(p);
 }
+static struct srv_wifi_snapshot wifi_mock;
+long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *out) {
+    assert(!owner);
+    *out=wifi_mock;
+    return 0;
+}
 static struct srv_battery_status battery_mock;
 static int battery_mock_error;
 long srv_battery_status(struct srv_battery_status *out) { *out=battery_mock;return battery_mock_error; }
@@ -196,6 +202,29 @@ void srv_puts(const char *text) {
     else fputs(text,stdout);
 }
 static void wifi_input_edges(void) {
+    struct srv_wifi_snapshot status={.owner=1,.count=1,.flags=SRV_WIFI_CONNECTED};
+    assert(!strcmp(wifi_label(&status),"Wi-Fi linked"));
+    status.row[0].link=SRV_WIFI_LINK_QUIET;
+    assert(!strcmp(wifi_label(&status),"Checking…"));
+    status.flags=SRV_WIFI_SCANNING;
+    assert(!strcmp(wifi_label(&status),"Scanning…"));
+    struct desk_rect w=desktop_wifi_rect(1440,"12:34");
+    assert(w.x+w.w<desktop_sound_rect(1440,"12:34").x);
+    static struct lifecycle_worker jobs;
+    static struct session menu;
+    menu.worker=&jobs;menu.scene.apps=1;menu.scene.focus=-1;
+    desk_damage_init(&menu.damage,1440,900);desk_menu_init(&menu.scene.menu);
+    strcpy(menu.scene.clock,"12:34");
+    wifi_mock=(struct srv_wifi_snapshot){.owner=1,.count=1,.flags=SRV_WIFI_CONNECTED};
+    wifi_update(&menu);
+    assert(!strcmp(menu.scene.wifi,"Wi-Fi linked"));
+    global_menu_rebuild(&menu);
+    assert(menu.scene.menu.bar.x+menu.scene.menu.bar.w<=w.x);
+    assert(global_click(&menu,w.x+8,17) && menu.launch_requests==1);
+    assert(jobs.launch[0].application==DESK_APP_SETTINGS && !strcmp(jobs.launch[0].path,"--wifi"));
+    wifi_mock=(struct srv_wifi_snapshot){0};
+    wifi_update(&menu);
+    assert(!*menu.scene.wifi);
     static struct session s;
     s.scene.windows[0].application=DESK_APP_SETTINGS;
     s.scene.windows[1].application=DESK_APP_NETWORK;
@@ -618,6 +647,35 @@ static void resize_hit_stacking(void) {
     desk_damage_init(&s.damage,800,600);s.scene.cursor_x=99;s.scene.cursor_y=200;
     cursor_shape(&s,DESKTOP_RESIZE_LEFT);assert(s.scene.cursor_shape==DESKTOP_RESIZE_LEFT && s.damage.count);
     desk_damage_init(&s.damage,800,600);cursor_shape(&s,0);assert(!s.scene.cursor_shape && s.damage.count);
+}
+static void overlapping_resize_refusal(void) {
+    struct session s={.scene={.focus=0}};desk_damage_init(&s.damage,800,600);
+    struct client *c=&s.clients[0];
+    struct desktop_window *w=&s.scene.windows[0];
+    c->pid=42;c->window=DESK_DEFAULT_WINDOW;
+    w->frame=(struct desk_rect){30,70,402,325};
+    uint32_t *old=cache_prepare(&s,0,400,280);assert(old);old[0]=99;
+    w->pixels=old;w->width=400;w->height=280;
+    assert(resize_apply(&s,0,(struct desk_rect){30,70,402,345}));
+    struct desk_packet commit=desk_packet_new(DESK_COMMIT);
+    commit.generation=c->generation;commit.width=400;commit.height=300;
+    commit.surface=7;commit.serial=1;
+    assert(resize_apply(&s,0,(struct desk_rect){30,70,402,365}));
+    incoming(&s,42,&commit); /* 300 high client canvas never became the front. */
+    assert(c->release.type==DESK_RELEASE && w->pixels==old && c->awaiting);
+    c->release.type=0;c->configure=0;c->sent_generation=c->generation;
+    struct desk_packet p=desk_packet_new(DESK_RESIZE_REFUSED);
+    p.generation=c->generation;p.width=400;p.height=300;p.value=1;
+    incoming(&s,42,&p);
+    assert(c->configure && c->generation==p.generation+1 && w->frame.h==325);
+    assert(w->pixels==old && old[0]==99);
+    c->configure=0;c->sent_generation=c->generation;
+    p.generation=c->generation;incoming(&s,42,&p);
+    assert(!c->configure && c->generation==p.generation); /* no refusal loop */
+    commit.generation=c->generation;commit.height=280;commit.serial++;
+    incoming(&s,42,&commit);
+    assert(!c->awaiting && w->pixels!=old && w->pixels[0]==0x123456);
+    cache_free(&s);
 }
 static void resize_refusal(void) {
     struct session s={.scene={.focus=0}};desk_damage_init(&s.damage,800,600);
@@ -1470,7 +1528,7 @@ int main(int argc,char **argv) {
     assert(loop_sample(&loop_last,&loop_max,100100)==100000);
     assert(loop_sample(&loop_last,&loop_max,800100)==700000);
     assert(loop_max==700000);
-    buffer_budget();resize_refusal();resize_hit_stacking();
+    buffer_budget();resize_refusal();overlapping_resize_refusal();resize_hit_stacking();
     idle_admission();
     battery_ui_notifications();
     pointer_cancel_keeps_keyboard();

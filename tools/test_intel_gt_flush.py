@@ -32,6 +32,13 @@ def observe(mode, position=0, *, entry=None, binary=ROOT / TARGET):
 
 
 class FlushAcknowledgements(unittest.TestCase):
+    def test_bootstrap_requester_bound_to_display_profile(self):
+        text = observe('pass')
+        self.assertIsNotNone(bootstrap_result(text))
+        self.assertEqual(text.count('i=3 raw=0x11b106b'), 4)
+        with self.assertRaisesRegex(ValueError, 'Bootstrap requester exact AF profile'):
+            bootstrap_result(text.replace('i=3 raw=0x11b106b', 'i=3 raw=0x11a106b'))
+
     def test_arbiter_readback_brackets_reset_without_granting_authority(self):
         text = observe('pass')
         report = bootstrap_result(text)

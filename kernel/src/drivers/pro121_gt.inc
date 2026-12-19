@@ -58,7 +58,7 @@ static bool p121_fw_endpoint(void *ctx,struct intel_fw_endpoint *out) {
     g->nvs=overlaps==1;
     return g->nvs;
 }
-static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
+static bool p121_gt_page_ok(struct pro121_gt *g,uint64_t pa) {
     struct backing_adapter *a=g->a;
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
     struct x86_cache_snapshot fresh;
@@ -66,7 +66,6 @@ static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
     struct vmm_alias_inventory inv={0};
     struct vmm_unmapped_detail detail={0};
     unsigned m,p,e;
-    uint64_t old;
     g->refusal=1;
     if(!p121_gt_guard(g))return false;
     g->refusal=2;
@@ -99,6 +98,13 @@ static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
         if(g->view && view!=g->view)return false;
         g->view=view;
     }
+    g->refusal=0;
+    return true;
+}
+static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
+    struct backing_adapter *a=g->a;
+    uint64_t old;
+    if(!p121_gt_page_ok(g,pa))return false;
     g->refusal=8;
     if(!vmm_map_page_in_space(a->common.cr3,BACKING_VA,pa,
            VMM_PAGE_NO_EXECUTE|(g->firmware?0:VMM_PAGE_CACHE_DISABLE))) {
@@ -153,6 +159,13 @@ static bool p121_gt_acquire(struct pro121_gt *g) {
     }
     return true;
 }
+#ifdef SRVROS_PRO121_WAKE
+#include "pro121_wake.inc"
+#ifdef SRVROS_PRO121_AUTO
+#include "pro121_hdau.inc"
+#include "pro121_peers.inc"
+#endif
+#endif
 static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *cpu,
                             uint32_t asls,uint32_t swsci) {
     struct pro121_gt g={.a=a,.cpu=cpu,.asls=asls,.swsci=swsci};
@@ -167,6 +180,19 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
         (void)intel_fw_observe(&fw,&(struct intel_fw_io){
             &g,p121_gt_guard,p121_fw_endpoint,p121_fw_map,p121_gt_read,p121_gt_unmap,now});
     }
+    /* Wake uses the same page validator. Keep the passive receipt immutable. */
+    const unsigned passive_view=g.view,passive_refusal=g.refusal;
+#ifdef SRVROS_PRO121_WAKE
+    struct p121_wake trial={.g=&g,.fw=&fw};
+    p121_run_wake(&trial,&gt);
+#ifdef SRVROS_PRO121_AUTO
+    struct p121_hdau hdau={.g=&g};
+    struct p121_peer_pass peers[2]={0};
+    p121_peer_sample(&trial,peers);
+    p121_hdau_observe(&hdau,&trial);
+    p121_peer_sample(&trial,peers+1);
+#endif
+#endif
     if(g.uncertain || a->mapped || gt.retained || fw.retained ||
        g.retired!=gt.maps+fw.maps || !display_access_release(&g.token,true)) {
         console_write("pro121-gt: retained, stopped\n");
@@ -179,9 +205,16 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
     console_printf("pro121-gt: status=%u maps=%u request=%u ack=%u swsci=%u nvs=%u\n",
         (uint64_t)gt.status,(uint64_t)gt.maps,(uint64_t)gt.sample[0].requests,
         (uint64_t)gt.sample[0].ack,(uint64_t)(swsci&65535),(uint64_t)g.nvs);
-    console_printf("pro121-gt: view=%u refusal=%u\n",(uint64_t)g.view,(uint64_t)g.refusal);
+    console_printf("pro121-gt: view=%u refusal=%u\n",(uint64_t)passive_view,(uint64_t)passive_refusal);
     console_printf("pro121-gt: fw=%u maps=%u major=%u boxes=%u nonzero=%u retired=%u fenced=%u engine_reads=0 writes=0 grant=0\n",
         (uint64_t)fw.status,(uint64_t)fw.maps,(uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[5]>>24:0),
         (uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[6]:0),(uint64_t)nonzero,
         (uint64_t)g.retired,(uint64_t)a->fenced());
+#ifdef SRVROS_PRO121_WAKE
+    p121_report_wake(&trial);
+#ifdef SRVROS_PRO121_AUTO
+    p121_hdau_report(&hdau.result);
+    for(unsigned i=0;i<2;i++)p121_peer_report(peers+i,i);
+#endif
+#endif
 }

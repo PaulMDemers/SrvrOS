@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise native desktop applications and persisted files in a disposable VM."""
+import argparse
 import os
 from collections import Counter
 import re
@@ -37,14 +38,23 @@ def selection_color(path, x, y):
 
 def main():
     root=Path(__file__).resolve().parents[1]
-    out=root/"build/review/desktop-apps"
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--air72-guide",action="store_true",help="Check the attended Home guide in Text")
+    guide=parser.parse_args().air72_guide
+    out=root/"build/review"/("air72-guide" if guide else "desktop-apps")
     out.mkdir(parents=True,exist_ok=True)
     output=b"";consumed=0
     port=choose_port(30001,38000)
     with tempfile.TemporaryDirectory(prefix="srvros-apps-") as directory:
         tmp=Path(directory)
         shutil.copyfile(root/"build/srvros.exfat",tmp/"disk.exfat")
-        iso=build_iso(str(root),str(tmp),1280,800,os.environ.copy())
+        ram=None
+        if guide:
+            from hardware_boot import add_air72_home_guide, AIR72_HOME_GUIDE
+            ram=tmp/"guide.tar"
+            shutil.copyfile(root/"build/initramfs.tar",ram)
+            add_air72_home_guide(ram)
+        iso=build_iso(str(root),str(tmp),1280,800,os.environ.copy(),initramfs_path=ram)
         command=["qemu-system-x86_64","-M","q35","-m","512M","-cdrom",str(iso),"-boot","d",
             "-drive",f"if=none,id=disk,file={tmp/'disk.exfat'},format=raw",
             "-device","ich9-ahci,id=ahci","-device","ide-hd,drive=disk,bus=ahci.0",
@@ -103,6 +113,19 @@ def main():
                     time.sleep(.5);qmp.call("screendump",{"filename":str(out/f"{name}.ppm")})
                 wait(b"srv> ",100)
                 serial.sendall(b"run /fat/bin/deskd --apps-trace\n")
+                if guide:
+                    wait(b"deskd: opening Home hardware checklist")
+                    wait(b"desktools: starting role=text")
+                    # The first window commit can precede the asynchronous read.
+                    wait(b"file-result role=text op=1 status=0 bytes="+str(len(AIR72_HOME_GUIDE)).encode())
+                    if b"deskd: commit" not in output:wait(b"deskd: commit")
+                    shot("checklist")
+                    shortcut("f10");shortcut("end");shortcut("ret")
+                    wait(b"deskd: exited",60);wait(b"srv> ")
+                    assert b"failure=1" not in output and b"exception:" not in output
+                    serial.close();qmp.stream.close();qmp.sock.close()
+                    print("PASS Home checklist opened in Text and desktop exited")
+                    return
                 wait(b"desktools: starting role=text");wait(b"deskd: commit")
                 original=re.findall(rb"deskd: opened pid=(\d+) window=\d+ id=(\d+) parent=0",output)
                 assert len(original)==1, "Expected the original Text window"
@@ -118,7 +141,12 @@ def main():
                 shortcut("ctrl-o");ready_modal(b"picker ready mode=1");shot("open-picker")
                 type_text("desktop-smoke");qmp.key("ret");wait(b"file-result role=text op=1 status=0");shortcut("ctrl-end")
                 # Close with unsaved changes, then Escape must preserve the window.
-                type_text(" More.");shortcut("ctrl-w");shot("unsaved-dialog")
+                type_text(" More.");shortcut("ctrl-w")
+                # The previous picker's retirement may follow its file result.
+                # Consume the new dialog's first frame before waiting for its
+                # own retirement and the editor's return to keyboard focus.
+                wait(b"deskd: commit pid="+text_pid+b" generation=1 ")
+                shot("unsaved-dialog")
                 qmp.key("esc");modal_closed();type_text(" Kept.");shortcut("ctrl-s")
                 wait(b"file-result role=text op=2 status=0")
                 # Files lists asynchronously; open a saved file using its location field.

@@ -1,0 +1,183 @@
+"""Early C7s observer only. Quiet control bits do not grant D3 ownership."""
+import re
+from intel_joint import joint_capture, ENDPOINT
+
+
+def pch_samples(lines):
+    if len(lines) != 3 or lines[0] != "air71-audio: v=1 pch=216 command=6 pm=8 pcm=0 samples=2 retired=1 writes=0":
+        raise ValueError("PCH identity, ownership or mapping handback")
+    keys = "us cap ctrl wake irq corb rirb position streams run reset interrupts".split()
+    samples = []
+    for n, line in enumerate(lines[1:]):
+        match = re.fullmatch(f"air71-audio: n={n} " + " ".join(k + r"=([0-9]{1,20})" for k in keys), line)
+        if not match:
+            raise ValueError("PCH sample layout")
+        s = dict(zip(keys, map(int, match.groups())))
+        if not 0 < s["us"] < 2**64 or any(s[k] >= 2**width-1 for k, width in
+                zip(keys[1:], (16, 32, 16, 32, 8, 8, 32))):
+            raise ValueError("Invalid PCH register")
+        cap = s["cap"]
+        count = (cap >> 12) + ((cap >> 8) & 15) + ((cap >> 3) & 31)
+        if not 1 <= count <= 30 or cap & 6 == 6:
+            raise ValueError("Invalid stream capabilities")
+        if s["ctrl"] & 1:
+            if s["streams"] != count or max(s["run"], s["reset"], s["interrupts"]) >= 1 << count:
+                raise ValueError("Stream control coverage")
+            s["dma_enabled"] = bool(s["run"] or (s["corb"] | s["rirb"]) & 2 or s["position"] & 1)
+        else:
+            if any(s[k] for k in keys[3:]):
+                raise ValueError("Unexpected controls while in reset")
+            s["dma_enabled"] = None
+        samples.append(s)
+    a, b = samples
+    if not 1000 <= b["us"] - a["us"] <= 20000:
+        raise ValueError("PCH sampling interval")
+    return dict(samples=samples, stable=all(a[k] == b[k] for k in keys[1:]),
+                bus_master=True, pcm_owner=False, power_state="D0", d3_authorized=False)
+
+
+def audio_result(data):
+    def evidence(name):
+        return [line for line in data[name].decode(errors="replace").splitlines()
+                if line.startswith(("air71-audio:", "intel-ring-entry-hda:", "intel-ring-entry-owner:"))]
+    lines = evidence("boot.log")
+    if lines != evidence("exit.log"):
+        raise ValueError("Audio records disagree")
+    pch = [line for line in lines if line.startswith("air71-audio:")]
+    if len(pch) == 1 and re.fullmatch(r"air71-audio: v=1 refused=[1-4] writes=0", pch[0]):
+        return dict(complete=False, refusal=pch[0])
+    audio = pch_samples(pch)
+    joint = joint_capture("\n".join(lines).replace("intel-ring-entry-hda:", "intel-joint-hda:")
+                          .replace("intel-ring-entry-owner:", "intel-joint-summary:"), subsystem=0x011a106b)
+    if not joint:
+        raise ValueError("Missing display audio lease")
+    owner, phases = joint["summary"], joint["phases"]
+    expected = dict(entry=1, admission=0, state=4, reason=0, pinned=0, retained=0,
+                    hda_state=2, hda_reason=0, hda_complete=1, hda_phases=3, hda_checks=1,
+                    hda_attempts=2, hda_writes=2, hda_pins=0, hda_retained=0,
+                    root_maps=1, root_retired=1, borrows=4, returns=4, inspection=0)
+    if any(owner[k] != v for k, v in expected.items()) or len(phases) != 4:
+        raise ValueError("Incomplete display audio handback")
+    if not 0 < owner["begin"] <= owner["hda_begin"] < owner["hda_end"] <= owner["end"] <= audio["samples"][0]["us"]:
+        raise ValueError("Audio ownership timeline")
+    last = owner["hda_begin"]
+    for phase, command in zip(phases, (6, 2, 2, 6)):
+        summary, endpoint = phase["summary"], phase["endpoint"]
+        if (not phase["quiet"] or endpoint["command"] != command or
+                any(endpoint[k] != phases[0]["endpoint"][k] for k in ENDPOINT if k != "command") or
+                not last <= summary["begin"] < summary["end"] <= owner["hda_end"]):
+            raise ValueError("Display audio activity or endpoint changed")
+        last = summary["end"]
+    return dict(complete=True, pch=audio, display=dict(quiet=True, power_state="D0",
+                commands=[6, 2, 2, 6], lease_released=True, d3_authorized=False))
+
+
+def pch_comparison(lines, cpu, latency):
+    """Join verified command intervals with C7s waits, excluding guard time."""
+    records = [line for line in lines if line.startswith("ap-pch:")]
+    if len(records) != 17 or len(cpu) != 32:
+        raise ValueError("Missing PCH brackets")
+    match = re.fullmatch(r"ap-pch: v=1 stage=24 rounds=16 stores=2 safe=1 complete=1 "
+                         r"us=(\d{1,6}),(\d{1,6}),(\d{1,6}),(\d{1,6})", records[0])
+    if not match:
+        raise ValueError("Incomplete PCH inhibit or restoration")
+    begin, disable, restore, end = map(int, match.groups())
+    points = latency["points"]
+    if not (points[1]["us"][1] <= begin < disable < restore < end <= points[2]["us"][0]
+            and restore-disable <= 150000 and end-begin <= 240000):
+        raise ValueError("PCH controls outside phase")
+    for point in points:
+        devices = [d for d in point["devices"] if d["bdf"] == 216]
+        if len(devices) != 1 or devices[0]["power_state"] or not devices[0]["bus_master"]:
+            raise ValueError("PCH baseline or restored command changed")
+    last = begin
+    brackets = []
+    for n, line in enumerate(records[1:], 9):
+        row = cpu[n-1]
+        command = 2 if 13 <= n <= 20 else 6
+        m = re.fullmatch(rf"ap-pch: n={n} command={command} us=(\d{{1,6}}),(\d{{1,6}})", line)
+        if not m or row["round"] != n or row["hint"] != 0x32:
+            raise ValueError("Wrong PCH command or C7s round")
+        a, b = map(int, m.groups())
+        r = row["rc6"]
+        if not (last <= a <= r["us"][0] < r["us"][3]+r["burst"][-1][0] <= b <= end and b-a <= 16000):
+            raise ValueError("PCH command does not bracket idle")
+        low, high = ((begin, disable) if n <= 12 else
+                     (disable, restore) if n <= 20 else (restore, end))
+        if not low <= a < b <= high:
+            raise ValueError("PCH command overlaps transition")
+        brackets.append(dict(round=n, command=command, us=[a, b]))
+        last = b
+    phases = {}
+    for label, group in (("enabled", cpu[8:12]), ("inhibited", cpu[12:20]), ("restored", cpu[20:24])):
+        sums = {k: sum(row[k] for row in group) for k in ("tsc", "tsc2", "c7_0", "c7_2", "p2", "p3", "p6", "p7")}
+        percent = {k: round(100*sums[k]/sums["tsc2" if k == "c7_2" else "tsc"], 4)
+                   for k in ("c7_0", "c7_2", "p2", "p3", "p6", "p7")}
+        phases[label] = dict(rounds=len(group), totals=sums, percent=percent)
+    return dict(brackets=brackets, inhibited_us=restore-disable, phases=phases, restored=True)
+
+
+def link_result(data, audio):
+    """Report pending events intact. A stable latch can still be pending."""
+    def records(name):
+        return [line for line in data[name].decode(errors="replace").splitlines()
+                if line.startswith(("air71-audio:", "air71-link:"))]
+
+    rows = records("boot.log")
+    if len(rows) != 5 or rows != records("exit.log"):
+        raise ValueError("Missing or conflicting PCH link receipts")
+    fields = "pmc pmcsr state intsts icis corbsts rirbsts wp rp rwp ssync bases tags formats buffers status".split()
+    widths = (16, 16, 16, 32, 16, 8, 8, 16, 16, 16, 32, 3, 8, 8, 8, 8)
+    samples = []
+    for n, a in enumerate(audio["samples"]):
+        match = re.fullmatch(f"air71-link: n={n} " + " ".join(k + r"=([0-9]{1,10})" for k in fields),
+                             rows[2*n+2])
+        if not match or a["cap"] != 0x4401 or a["streams"] != 8 or not a["ctrl"] & 1:
+            raise ValueError("PCH link layout or reset")
+        s = dict(zip(fields, map(int, match.groups())))
+        if (any(s[k] >= 1 << w for k, w in zip(fields, widths)) or s["pmcsr"] != 8 or
+                not 1 <= s["pmc"] & 7 <= 3 or s["state"] & 0x8000 or s["intsts"] == 0xffffffff or
+                s["icis"] == 65535 or max(s["corbsts"], s["rirbsts"]) == 255):
+            raise ValueError("Invalid PCH link registers")
+        s.update(pme_d3hot=bool(s["pmc"] & 0x4000), pme_enabled=bool(s["pmcsr"] & 256),
+                 pme_pending=bool(s["pmcsr"] & 0x8000), enabled_events=a["wake"] & s["state"],
+                 unsolicited_enabled=bool(a["ctrl"] & 256), busy=bool(s["icis"] & 1),
+                 response_valid=bool(s["icis"] & 2))
+        samples.append(s)
+    return dict(samples=samples, stable=audio["stable"] and samples[0] == samples[1],
+                codec_power="unknown", d3_authorized=False)
+
+
+def response_result(data, pch, link):
+    """IC and IR can outlive their issuer. Never infer current codec power."""
+    def records(name):
+        return [line for line in data[name].decode(errors="replace").splitlines()
+                if line.startswith(("air71-link:", "air71-response:"))]
+
+    rows = records("boot.log")
+    if len(rows) != 4 or rows != records("exit.log"):
+        raise ValueError("Missing or conflicting retained response records")
+    fields = "corbsize rirbsize threshold observed command response".split()
+    samples = []
+    for n, (a, s) in enumerate(zip(pch["samples"], link["samples"])):
+        match = re.fullmatch(f"air71-response: n={n} " + " ".join(k + r"=([0-9]{1,10})" for k in fields),
+                             rows[2*n+1])
+        if not match or not rows[2*n].startswith(f"air71-link: n={n} "):
+            raise ValueError("Unpaired retained response")
+        r = dict(zip(fields, map(int, match.groups())))
+        if (r["corbsize"] != 0x42 or r["rirbsize"] != 0x42 or r["threshold"] > 255 or
+                r["observed"] > 1 or max(r["command"], r["response"]) >= 2**32):
+            raise ValueError("Unexpected PCH ring or response fields")
+        if r["observed"]:
+            if (s["icis"] != 2 or a["ctrl"] != 1 or a["corb"] or a["rirb"] or
+                    a["dma_enabled"] or a["reset"]):
+                raise ValueError("Response without idle valid status")
+            cmd = r["command"]
+            r.update(codec=cmd >> 28, node=(cmd >> 20) & 255,
+                     verb12=(cmd >> 8) & 4095, payload8=cmd & 255)
+        elif r["command"] or r["response"]:
+            raise ValueError("Unobserved command or response")
+        samples.append(r)
+    stable = link["stable"] and samples[0] == samples[1]
+    return dict(samples=samples, stable=stable, captured=bool(stable and samples[0]["observed"]),
+                attribution="unknown", codec_power="unknown", d3_authorized=False)

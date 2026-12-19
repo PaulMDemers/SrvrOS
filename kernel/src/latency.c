@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_JITTER
+#include "arch/x86_64/pro121_jitter.h"
+#endif
 /* Opt-in diagnostics for this single-CPU kernel. No allocation or logging in
  * the measured paths. Reference reads add overhead to the reported intervals. */
 #include <srvros/latency.h>
@@ -41,10 +44,16 @@ void latency_work_record(enum latency_work_site site,uint64_t start,bool entry_m
     restore_irq(flags);
 }
 void latency_enter(enum latency_site site) {
+#ifdef SRVROS_PRO121_JITTER
+    if(site!=LATENCY_AHCI && (unsigned)site<LATENCY_SITE_COUNT) jitter_mask_begin(site);
+#endif
     if (!measured.enabled || (unsigned)site >= LATENCY_SITE_COUNT) return;
     if (depths[site]++ == 0) starts[site] = timer_monotonic_us();
 }
 void latency_leave(enum latency_site site) {
+#ifdef SRVROS_PRO121_JITTER
+    if(site!=LATENCY_AHCI && (unsigned)site<LATENCY_SITE_COUNT) jitter_mask_end(site);
+#endif
     if (!measured.enabled || (unsigned)site >= LATENCY_SITE_COUNT || !depths[site]) return;
     if (--depths[site] == 0) record(&measured.critical[site], timer_monotonic_us() - starts[site]);
 }

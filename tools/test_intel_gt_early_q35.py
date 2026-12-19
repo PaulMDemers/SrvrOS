@@ -85,12 +85,57 @@ def verify_saved(root, expected, desktop, battery=False):
     fixture = ExfatFixture(volume.read_bytes())
     base = "srvros-work/Logs"
     sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
-    if expected == AUTO:
+    if expected in (AUTO, BCM):
         assert len(sessions) == 1, sessions
         start = fixture.read(f"{base}/{sessions[0]}/boot.log")
         final = fixture.read(f"{base}/{sessions[0]}/exit.log")
         assert RELEASE.encode() in start and RELEASE.encode() in final
-        assert AUTO.encode() in final and b"deskd: exited" not in final
+        assert expected.encode() in final and b"deskd: exited" not in final
+        if expected == BCM:
+            assert b"Saving the startup log before checking the card" in start
+            assert b"air-bcm4360-checkpoint:" not in start
+            assert b"Opening one receive window" not in final
+            assert b"Listening for beacons and servicing" not in final
+            assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
+            rc6 = b"srvros.bcm4360=rc6" in start
+            idle = rc6 or b"srvros.bcm4360=idle" in start
+            assert b"air72-pack" not in final and b"smc-battery:" not in final
+            assert b"air72-battery:" not in final and b"desktop-battery-source:" not in final
+            assert b"air72-backlight:" not in final and b"desktop-panel-trial:" not in final
+            assert b"air72-home:" not in final and b"air72-brightness:" not in final
+            if rc6:
+                assert b"intel-idle-engine:" not in final and b"air72-rc6:" not in final
+            if idle:
+                assert final.count(b"air72-guard: mode=vm ") == 1
+                assert b" rounds=64 " in final and b"early=0 fired=0 passed=1" in final
+                assert b"air72-idle: phase=" not in final
+            if idle or b"srvros.bcm4360=park" in start:
+                from hardware_ap_owner import ap_owner_result
+                owner = ap_owner_result(final.decode(errors="replace"))
+                assert owner and owner["mode"] == "vm" and owner["cpus"] == 4
+                assert final.count(b"air72-park: mode=vm edges=8 config=0 complete=1") == 1
+                assert b"air72-park: phase=" not in final
+            if idle or b"srvros.bcm4360=park" in start or b"srvros.bcm4360=discharge" in start or b"srvros.bcm4360=power" in start or b"srvros.bcm4360=desktop" in start or b"srvros.bcm4360=check" in start:
+                assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
+                assert b"proof_step=" not in final
+            if b"srvros.bcm4360=home" in start:
+                assert b"Interactive Home." in start and b"Automatic Wi-Fi input" not in final
+                assert b"Input is hidden." not in final and b"proof_step=" not in final
+            if b"srvros.bcm4360=wpa-proof" in start:
+                assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
+                assert b"WPA2 trial" in start and b"WPA2 peer check" not in final and b"proof_step=" not in final
+            if b"srvros.bcm4360=associate" in start:
+                assert b"Association trial" in start and b"link_stage=" not in final
+            if b"srvros.bcm4360=probe-once" in start:
+                assert b"Single probe trial" in start and b"probe_sent=" not in final
+            if b"srvros.bcm4360=tx-hold" in start:
+                assert b"Held TX trial" in start
+            if b"srvros.bcm4360=receive" in start:
+                assert b"Receive-only trial" in start
+            assert final.count(b"air-bcm4360: timer_escape=1") == 1
+            assert final.count(b"air-bcm4360: rx_publish=deferred") == 1
+            assert b"air-bcm4360-checkpoint: phase=profile clean=0 retired=1" in final
+            assert b"init: started pid=" not in final and b"Attaching the driver" not in final
         return
     if expected == HOME:
         assert len(sessions) == 2, sessions
@@ -109,6 +154,7 @@ def verify_saved(root, expected, desktop, battery=False):
     assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
 
 
+BCM = "air-bcm4360-result: match=1 phase=profile retired=1 ready=0"
 AUTO = "air-edimax-auto-result: available=0 parked=1 prepared=0 published=0 visible=0 return_safe=0"
 HOME = "desktop-home: display=framebuffer early=efi-seed"
 
@@ -220,9 +266,10 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    auto = home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
-        expected = AUTO
+        expected = BCM if bcm else AUTO
     present = home or expected == PRESENT
     observe = present or expected == OBSERVER
     progress = trace.seed(RELEASE) if observe else {}
@@ -230,13 +277,24 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     if observe:
         symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
         if home:
-            assert " T battery_home_desktop_session_run" in symbols
+            mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
+            if bcm and not mp and b"air72-battery: started=" in ((stage or BUILD / KERNEL) / "srvros.elf").read_bytes():
+                assert " T smc_air72_battery_init" in symbols
+                if " T smc_air72_home_init" in symbols:
+                    for name in ("display_present_brightness", "gui_light_air72", "audio_init_air72",
+                                 "audio_home_finish", "xhci_hotplug_start", "xhci_hotplug_finish",
+                                 "usb_media_finish"):
+                        assert " T " + name + "\n" in symbols, name
+                assert " W battery_service_status" in symbols and " T smc_battery_status" in symbols
+                assert " W battery_control_request" in symbols and " T battery_home_desktop_session_run" not in symbols
+            else:
+                assert " T battery_home_desktop_session_run" in symbols
             assert " T desktop_home_session_run" in symbols
         else:
             assert "intel_observation_report" in symbols
         ring = "gt-bootstrap-ring-check-v1" in recipe
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
-        wake = entry or "gt-bootstrap-wake-check-v1" in recipe
+        wake = entry or "gt-bootstrap-wake-check-v1" in recipe or "gt-bootstrap-wake-check-vcs1-v1" in recipe or "gt-bootstrap-wake-check-vcs1-pch-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c7s-v1" in recipe or "gt-bootstrap-wake-check-vcs1-depth-v1" in recipe or "gt-bootstrap-wake-check-vcs1-rtc-v1" in recipe or "gt-bootstrap-wake-check-rc6-idle-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c3-v1" in recipe
         assert ("intel_ring_entry_run" in symbols) == (present or entry)
         assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
         assert ("intel_air_desktop_open" in symbols) == (home or "gt-desktop-v" in recipe)
@@ -251,6 +309,16 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                      f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
                      "-device", "usb-storage,drive=stick,bus=xhci.0"]
     if home:
+        rc6 = "srvros.bcm4360=rc6" in recipe.split()
+        if "srvros.bcm4360=discharge" in recipe.split():
+            assert " T smc_air72_battery_init" in symbols and " t air72_idle_install" in symbols
+        assert ("intel_air72_rc6_edge" in symbols) == rc6
+        idle = rc6 or "srvros.bcm4360=idle" in recipe.split()
+        park = idle or "srvros.bcm4360=park" in recipe.split()
+        assert ("air72_idle_edge" in symbols) == idle
+        assert ("ap_probe_request" in symbols) == park
+        if park:
+            extra.extend(["-smp", "4"])
         extra.extend(["-qmp", f"unix:{root / 'qmp'},server=on,wait=off"])
     if stage is None:
         (root / "loader").mkdir()
@@ -289,7 +357,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             if observe:
                 terminal = "laptop-capture: returning to Ubuntu" if helper else "laptop-capture: HALTED"
             if auto:
-                terminal = "air-edimax-auto: saved=1 unmounted=1"
+                terminal = "air-bcm4360: saved=1 unmounted=1" if bcm else "air-edimax-auto: saved=1 unmounted=1"
                 assert vm.wait(timeout=90) == 0
             elif home:
                 exercise_home(root, serial, vm, usb_hotplug, battery)
@@ -388,7 +456,7 @@ if __name__ == "__main__":
         present = manifest["config_version"].startswith((boot.AIR_PROGRESS, boot.AIR_PRESENT))
         observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
         home = manifest["config_version"].startswith(boot.AIR_HOME_PREFIXES)
-        if check_usb and (not home or "srvros.usb-network=edimax5" in RECIPE):
+        if check_usb and (not home or "srvros.bcm4360=" in RECIPE or "srvros.usb-network=edimax5" in RECIPE):
             raise ValueError("Use an ordinary offline Home release for USB testing")
         if home and "srvros.battery=on" in RECIPE and manifest["config_version"] != combined:
             raise ValueError("The physical battery provider needs a supported ACPI machine")

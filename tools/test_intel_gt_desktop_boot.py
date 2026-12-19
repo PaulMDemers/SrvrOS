@@ -25,12 +25,17 @@ for version in (22, 53, 54, 55):
                  home.replace(token, ""), home+" "+token, home+" srvros.capture=intel-display",
                  home+" srvros.audio=hda", home.replace("desktop-release=", "desktop-release=X")):
         assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == home else 1)
+        assert subprocess.run([sys.argv[2], "home-idle", line]).returncode == (0 if line == home else 1)
 print("PASS ordinary Home and diagnostic boot options are mutually exclusive")
 
 cfg = boot.limine_config("0123456789abcdef", boot.AIR_EDIMAX + "v22-desktop-37d8c5d0")
 home = cfg.split("cmdline: ", 1)[1].splitlines()[0]
 network = "srvros.usb-network=edimax5"
 assert network in home and "ecm" not in home
+for adapter in ("edimax5", "edimax5-auto", "edimax5-replug", "edimax5-surprise"):
+    line = home.replace("edimax5", adapter)
+    assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == 0
+    assert subprocess.run([sys.argv[2], "home-idle", line]).returncode == 1
 for line in (home, home.replace(token, ""), home + " " + network, home + " srvros.battery=on",
              home + " srvros.usb-network=ecm", home.replace("session", "trial"),
              home + " srvros.capture=wifi-firmware", home.replace("srvros.audio=hda", "")):

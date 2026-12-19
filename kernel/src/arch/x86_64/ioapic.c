@@ -104,7 +104,14 @@ static bool route_gsi(uint8_t irq, uint32_t gsi, uint8_t vector, uint16_t acpi_f
     return true;
 }
 
+#ifdef PRO121_RTC
+/* Private diagnostic link only. Inspect IRQ8 before ordinary startup
+ * masks all routes. Reuse this mapping in the normal return sequence. */
+bool pro121_map_ioapic(void) {
+    if (ioapic) return true;
+#else
 bool ioapic_init(void) {
+#endif
     const struct acpi_ioapic_info *info = acpi_ioapic();
     uint32_t physical = IOAPIC_DEFAULT_PHYS;
 
@@ -135,6 +142,13 @@ bool ioapic_init(void) {
         (uint64_t)physical,
         (uint64_t)gsi_base);
 
+#ifdef PRO121_RTC
+    return true;
+}
+
+bool ioapic_init(void) {
+    if (!pro121_map_ioapic()) return false;
+#endif
     for (uint32_t i = 0; i <= max_redirection_entry; i++) {
         write_reg(IOAPIC_REDTBL_BASE + i * 2, IOAPIC_REDIR_MASKED);
         write_reg(IOAPIC_REDTBL_BASE + i * 2 + 1, 0);

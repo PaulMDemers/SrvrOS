@@ -1,6 +1,16 @@
 # Disk installation and recovery
 
-## MacBookAir6,2 internal SSD probe
+## MacBookAir6,2 read-only desktop
+
+The [standard Air6,2 desktop](machines/macbookair6-2.md#standard-desktop-with-read-only-smart-and-live-read-statistics-v18)
+runs from RAM and mounts the matched Ubuntu partition at `/ssd` for
+public file access. It uses a verified USB workspace for reports.
+The `ssd health` console command shows a boot-time SMART snapshot and
+live transfer counters. Shutdown requires the existing unmount and
+controller retirement checks. No internal writes or journal replay
+are enabled. This profile does not install SrvrOS on the SSD.
+
+### Earlier Air6,2 probes
 
 Use the [Air6,2 raw read recipe](machines/macbookair6-2.md#first-ssd-read-recipe)
 for the captured 113 GiB SD0128F with EFI starting at LBA 4096. The

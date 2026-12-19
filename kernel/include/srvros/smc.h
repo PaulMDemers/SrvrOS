@@ -43,6 +43,8 @@ struct smc_power_trace {
     unsigned light_slider,light_limits,light_merged,light_unready,light_busy,light_first;
 };
 bool smc_air62_battery_init(void);
+bool smc_air72_battery_init(void);
+bool smc_air72_home_init(void);
 bool smc_air62_sensors_init(void);
 bool smc_air62_light_init(void);
 bool smc_air62_range_init(bool attended);

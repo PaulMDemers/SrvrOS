@@ -11,12 +11,12 @@
 
 static unsigned fault,attempts,connects,disconnects,owner,state,requests;
 static long now;
-static bool surprise,live,sent,received,wrote,reopened;
+static bool internal,surprise,live,sent,received,wrote,reopened;
 static unsigned char file[4096];
 
 static int test_open(const char *name,int flags,...) {
     char path[128];
-    snprintf(path,sizeof path,"/work/srvros-work/Logs/session-0123456789abcdef-00/edimax-%u.bin",requests);
+    snprintf(path,sizeof path,"/work/srvros-work/Logs/session-0123456789abcdef-00/%s-%u.bin",internal?"bcm4360":"edimax",requests);
     assert(!strcmp(path,name) && live && sent && !received);
     if(flags==O_RDONLY){assert(wrote);reopened=true;}
     else assert(flags==(O_WRONLY|O_CREAT|O_EXCL) && !wrote);
@@ -65,9 +65,9 @@ long srv_wifi_disconnect(const struct srv_wifi_select *req){
     assert(!live && req->index==SRV_WIFI_NONE && req->owner==owner && requests==6+owner);
     disconnects++;state=SRV_WIFI_CLOSED;return SRV_WIFI_OK;
 }
-long srv_net_dns(const char *host,uint32_t *ip){assert(!strcmp(host,"example.com"));*ip=1;return 0;}
+long srv_net_dns(const char *host,uint32_t *ip){assert(!strcmp(host,"example.com"));*ip=fault==11?0xc0a80101:0xc0000201;return 0;}
 long srv_net_connect(uint32_t ip,uint16_t port,uint64_t flags){
-    assert(ip==1 && port==80 && flags==SRV_FD_NONBLOCK && !live && state==SRV_WIFI_CONNECTED);
+    assert(ip==0xc0000201 && port==80 && flags==SRV_FD_NONBLOCK && !live && state==SRV_WIFI_CONNECTED);
     live=true;sent=received=wrote=reopened=false;requests++;return 11;
 }
 long srv_net_error(int fd){assert(fd==11 && live);return SRV_NETERR_NONE;}
@@ -87,8 +87,21 @@ long srv_socket_try_io(int fd,uint64_t op,void *p,size_t n,struct srv_socket_pee
     assert(strlen(msg)<n);memcpy(p,msg,strlen(msg));return (long)strlen(msg);
 }
 long srv_close(int fd){assert(fd==11 && live);live=false;return 0;}
+static unsigned echoes;
+static long last_echo;
+long srv_net_ping(uint32_t ip,uint16_t sequence,uint64_t timeout,uint64_t *elapsed){
+    assert(internal && requests==6 && !live && ip==0xc0a80101 && timeout==25 && !elapsed);
+    assert(!echoes || now-last_echo>=50000);
+    last_echo=now;
+    ++echoes;
+    assert(sequence==0x5100+echoes);
+    now+=echoes==7?100000:10000;
+    return fault==12 || echoes==9?-1:0;
+}
 long srv_net_status_info(struct srv_net_status_info *info){
-    *info=(struct srv_net_status_info){.worker_started=1,.pending_count=fault==10};return 0;
+    *info=(struct srv_net_status_info){.worker_started=1,.pending_count=fault==10,
+        .dhcp_configured=1,.local_ip=0xc0a80102,
+        .router_ip=fault==13?0xc0000202:fault==14 && echoes>=6?0xc0a80103:0xc0a80101};return 0;
 }
 int main(void){
     assert(air_edimax_replug_main("/work/srvros-work/Logs/session-../../x",false)==1);
@@ -102,5 +115,19 @@ int main(void){
     surprise=true;owner=1;requests=7;now=1;fault=state=attempts=connects=disconnects=0;
     assert(!air_edimax_replug_main("/work/srvros-work/Logs/session-0123456789abcdef-00",true));
     assert(connects==1 && disconnects==1 && requests==8 && !live);
+    internal=true;
+    const char *dir="/work/srvros-work/Logs/session-0123456789abcdef-00";
+    assert(air_home_http_main(dir,3)==2 && air_home_http_main("../other",1)==2);
+    for(fault=0;fault<=14;fault++) {
+        if(fault==6 || fault==7)continue;
+        state=SRV_WIFI_CONNECTED;requests=echoes=0;now=1;
+        assert(air_home_http_main(dir,1)==(fault?3:0));
+        if(fault==11)assert(!requests);
+        if(fault==12)assert(echoes==4 && requests==6);
+        if(fault==13)assert(!echoes && requests==6);
+        if(fault==14)assert(echoes==6 && requests==6);
+        if(!fault)assert(now>=77000000 && !air_home_http_main(dir,2) && requests==8 && echoes==1041);
+        assert(!live);
+    }
     puts("PASS Air HTTP pacing, in-flight file verification, replacement, stale owner, HTTP, file and TCP failure paths");
 }

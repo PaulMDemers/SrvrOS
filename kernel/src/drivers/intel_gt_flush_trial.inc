@@ -1185,6 +1185,56 @@ static bool air_idle_restore(struct wake_adapter *a, struct intel_gt_access *g)
 
 #include "intel_gt_park_trial.inc"
 
+#if defined(SRVROS_AIR_DESKTOP) && !defined(SRVROS_AIR71_HOME) && !defined(SRVROS_AIR72_RC6)
+#define SRVROS_AIR72_HOME_RC6
+#endif
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
+/* The same reset owner that qualified the five post-reset ports initializes
+ * their volatile idle limits before giving up forcewake. No later Home
+ * code can reopen this owner. Leave RC control, target and threshold alone. */
+static bool air72_idle_installed;
+static bool air72_idle_profile(void)
+{
+    static const uint32_t timers[]={0x280000,125000,25,0};
+    if (!gt_bootstrap_native.complete || gt_bootstrap_native.failed ||
+        gt_flush.samples!=4 || !gt_idle_samples[0].end || !gt_idle_samples[1].end ||
+        !air_park.sampled || !air_park.returned || air_park.at_return[0]!=PARK_RC6 ||
+        air_park.at_return[1]!=park_target()) return false;
+    for (unsigned n=0;n<4;n++) {
+        const uint32_t *words=gt_flush.raw[n];
+        if (words[13]!=PARK_AUTO || words[14]!=PARK_RC6 || words[15]!=625) return false;
+        if (gt_idle_samples[0].words[n]!=timers[n] || gt_idle_samples[1].words[n]!=timers[n])
+            return false;
+    }
+    for (unsigned i=0;i<INTEL_ENGINE_COUNT;i++) {
+        if (gt_idle_samples[0].words[4+i]!=(i==PARK_VCS1?64u:10u) ||
+            gt_idle_samples[1].words[4+i]!=64) return false;
+    }
+    return true;
+}
+
+static bool air72_idle_install(struct wake_adapter *a,struct intel_gt_access *g,unsigned grants,bool recipe)
+{
+    bool applied=recipe && grants==GT_ACCESS_REQUIRED && !a->uncertain &&
+        !air_idle.attempted && air72_idle_profile() && air_idle_apply(a,g);
+    /* Re-read all five together under the same guarded owner. A rejected
+     * prefix restores only its own stores, in reverse engine order. */
+    for (unsigned i=0;applied && i<INTEL_ENGINE_COUNT;i++) {
+        applied=air_idle_port(a,i) && air_idle_load(i)==10;
+    }
+    applied=applied && air_idle_owned(a,g);
+    if (!applied && air_idle.attempted && !air_idle_restore(a,g)) {
+        a->uncertain=true;
+        return false;
+    }
+    if (!intel_gt_access_close(g)) {
+        if (applied) a->uncertain=true;
+        return false;
+    }
+    air72_idle_installed=applied;
+    return true;
+}
+#else
 static bool air_idle_trial(struct wake_adapter *a, struct intel_gt_access *g, unsigned grants)
 {
     bool applied = grants == GT_ACCESS_REQUIRED && air_idle_apply(a,g);
@@ -1204,6 +1254,7 @@ static bool air_idle_trial(struct wake_adapter *a, struct intel_gt_access *g, un
         !air_idle_restore(a,r) || !intel_gt_access_close(r)) a->uncertain = true;
     return true; /* The reset owner's own closing receipt is independent. */
 }
+#endif
 
 static bool air_audio_released(void *context)
 {

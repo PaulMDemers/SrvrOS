@@ -333,6 +333,23 @@ def main():
             b"max_log=16384\n"),
     ]
     help_files = [
+        ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
+         b"Speed 3, acceleration on. Use disposable notes. No sleep.\n\n"
+         b"Command-Space opens apps. Try Help, Files and Calculator.\n"
+         b"Type and edit in Text. Scroll Help. Switch between apps.\n"
+         b"Drag, resize, close and reopen windows. Try small targets.\n"
+         b"Leave it idle for a minute, then move and drag again.\n"
+         b"Watch for jumps, lag, trails and missed clicks.\n\n"
+         b"At 10 min done, use SrvrOS > Return to console.\n"
+         b"Ctrl-Alt-Esc exits early. Discard any edits.\n"
+         b"If halted, photograph the screen and power off without retry.\n"),
+        ("retina.txt", b"Retina desktop trial - about 15 seconds\n\n"
+         b"Drag Text aside, then click and drag Help.\n"
+         b"Release each window. Resize Text if time permits.\n"
+         b"Watch for trails, flicker or a split image.\n\n"
+         b"Leave both windows open. Avoid editing or saving.\n"
+         b"Keep USB connected until Ubuntu returns automatically.\n"
+         b"If halted, photograph the screen and power off without retrying.\n"),
         ("shell.txt",
             b"srvsh shell\n"
             b"\n"

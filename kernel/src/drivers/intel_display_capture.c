@@ -1,5 +1,8 @@
 #include "pro121_display.h"
 #include <srvros/intel_display_capture.h>
+#ifdef SRVROS_PRO121_AUTO
+#include "pro121_scanline.inc"
+#endif
 
 /* Linux 028ef9c96e96 display register definitions, Broadwell only. All offsets
  * are in the first 2MiB MMIO block; no GGTT, status W1C, AUX or forcewake reads. */
@@ -62,6 +65,41 @@ static enum intel_air71_recipe observation_recipe(const char *line) {
                     "srvros.intel-firmware=read-only srvros.intel-wake=trial "
                     "srvros.intel-engines=read-only srvros.intel-completion=read-only "
                     "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1"))return AIR71_EFI_WAKE;
     if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
                     "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
                     "srvros.intel-firmware=read-only srvros.intel-wake=trial "
@@ -352,11 +390,20 @@ static bool capture_display(bool pro121,struct intel_capture_result *r,const str
     uint64_t start=io->now(io->ctx),previous=start;
     if(start<r->sample[0].end_us) {r->status=INTEL_CAPTURE_CLOCK;goto done;}
     bool elapsed=false;
+#ifdef SRVROS_PRO121_AUTO
+    if(pro121) {
+        if(!scan_mode(&r->sample[0])) {r->status=INTEL_CAPTURE_UNSTABLE;goto done;}
+        scan=(struct pro121_trace){.start=start,.anchor=start,.next=start};
+    }
+#endif
     for(unsigned spin=0;spin<1000000;spin++) {
         uint64_t now=io->now(io->ctx);
         if(now<previous || now-start>100000) {r->status=INTEL_CAPTURE_CLOCK;goto done;}
         previous=now;
         if(now-start>=20000) {elapsed=true;break;}
+#ifdef SRVROS_PRO121_AUTO
+        if(pro121 && !scan_step(io,now)) {r->status=INTEL_CAPTURE_UNSTABLE;goto done;}
+#endif
     }
     if(!elapsed) {r->status=INTEL_CAPTURE_CLOCK;goto done;}
     if(!io->identity(io->ctx,&r->after) || !same(&r->before,&r->after)) {
@@ -400,6 +447,9 @@ static bool capture_display(bool pro121,struct intel_capture_result *r,const str
 done:
     for(unsigned i=r->mapped;i>0;i--) if(!io->unmap(io->ctx,i-1)) r->retained|=1u<<(i-1);
     if(r->retained) r->status=INTEL_CAPTURE_RETAINED_MAPPING;
+#ifdef SRVROS_PRO121_AUTO
+    if(pro121 && r->status==INTEL_CAPTURE_OBSERVED)scan_report();
+#endif
     return r->status==INTEL_CAPTURE_OBSERVED;
 }
 const char *intel_capture_status_name(enum intel_capture_status s) {

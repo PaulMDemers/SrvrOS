@@ -1,9 +1,9 @@
 # Read-only CPU power telemetry
 
-Status, 2026-10-19: **native read-only telemetry accepted on the reference Air7,2**
-for the bounded desktop capture below. Interactive desktop profiles do not enable this provider.
-Ordinary desktop staging does not enable it. This is measurement groundwork
-before changing CPU frequency or idle-state policy.
+**Native CPU telemetry is accepted for bounded measurements on the
+reference Air7,2.** Ordinary Home on this model leaves the CPU
+measurement service off. The Air7,2 graphics idle settings and battery display have separate
+hardware checks and do not depend on enabling CPU counters.
 
 ## Scope and gate
 
@@ -26,6 +26,282 @@ The initial Linux capture on this Air confirms those five registers are readable
 units `0xa0e03`, and a nominal 2,200 MHz reference. It was taken during development
 load; its derived 6,010 mW / 1,424 MHz interval is a decoder fixture, not a SrvrOS
 idle result or an OS comparison.
+
+## Air7,2 connected Home comparison
+
+Use `make -j3 air72-home-wifi` with the local STA object and an existing
+opt-in saved network. The private image stays on the device. Only
+`tools/hardware_boot.py stage --desktop-volume <workspace-uuid> --air-bcm4360-power`
+selects this comparison. Follow the usual host checks and both exact-release
+Q35 handoffs before a one-shot trial. Ordinary launches retain the original
+poll interval. Neither the automatic credential input nor Settings is needed.
+
+Keep AC, brightness, lid, USB devices and access point unchanged. Leave Home
+idle until the countdown ends at three minutes. After automatic association
+the controller ignores ten initial readings, records four windows of 25
+consecutive intervals and leaves three settling readings between windows.
+The two outside windows use one tick for both packet and controller waits.
+The inside windows use up to three ticks for the worker after half a second
+of quiet and five ticks for the controller. The 100 Hz timer continues.
+Socket state, DNS, DHCP, pending frames, link events and local sends retain
+fast service. No device interrupt capability is inferred. The short polling
+interval still bounds unsolicited inbound traffic during quiet periods.
+
+Run `python3 -B tools/air72_power.py <session-log>` on the collected trace.
+The report computes milliwatts from total microjoules and measured energy
+time for each policy. Poll and switch rates use their own elapsed time.
+Each window includes active MHz from APERF/MPERF deltas and mean one-second
+residency in basis points for core C3 and deeper, package C2 and package C3.
+Reject gaps, stale telemetry, lost associations, data drops and incomplete
+teardown. Compare the two pairs individually and inspect packet and beacon
+counts for workload drift. Lower switch or poll counts alone do not establish
+an energy improvement. Repeat on hardware before changing ordinary defaults.
+Battery discharge, display power, storage and input under load require
+separate measurements.
+
+### Secondary core comparison
+
+Build the private image with `make -j3 air72-home-park` and stage with
+`--desktop-volume 0EF5-0236 --air-bcm4360-park`. Only this comparison
+adds the Limine MP request to connected Home. Use the same three-minute
+conditions and the usual one-shot checks. The boot processor runs Home
+with one-tick Wi-Fi service throughout. Before attaching the radio, the
+three secondary threads must complete 32 monitored C1 exchanges each.
+Eight subsequent commands bracket the four windows. At the ends of
+windows zero and two the threads switch hints for the next settling
+interval. They use C1 in the outside windows and C3 in the middle two.
+Each thread rechecks the command after MONITOR and re-arms on unrelated
+wakes. The boot processor can release any thread by writing its mailbox.
+Each acknowledgement has a 20 ms deadline. A failed exchange releases
+all peers and invalidates the comparison. Slots and stacks stay reserved
+through reset. The test does not change timer or MSR policy.
+
+Run `python3 -B tools/air72_power.py --park <session-log>`. Require the
+three processors to retire, E2 to remain at `0x408`, and all eight
+acknowledgements per processor. APIC 2 provides the C3 and TSC deltas
+for the second physical core. APIC 3 shares those counters. The first
+core can stay busy on the boot processor even while APIC 1 requests C3.
+Check attempts separately from residency. Q35 exercises all commands
+with PAUSE and produces no hardware residency rows.
+
+### Boot core comparison
+
+The separate `make -j3 air72-home-idle` image accepts only the
+`--desktop-volume 0EF5-0236 --air-bcm4360-idle` profile. Keep the
+connected comparison setup. Before radio startup the boot processor
+checks the existing calibrated periodic timer, ARAT and interrupt break.
+APIC 2 first demonstrates a 3 ms store to a monitored cache line, then
+provides a 16 ms backup for each of 32 C1 and 32 C3 waits. The boot
+processor cancels that store after each wake. Require at least 24 timer
+interrupts pending per hint, advancing ticks and no backup fires. The
+VM exercises the mailbox and cancellation with PAUSE only.
+
+During measurement, all three peers use C3. The boot processor uses
+the existing HLT loop in windows zero and three. Only the two middle
+windows use MWAIT with interrupt break after a second ready check.
+I/O scopes retain HLT. The scheduler uses the unchanged periodic timer
+for wakeup during these windows. The startup backup is no longer active.
+A 20 ms duration check runs on return and cannot wake a stalled CPU.
+Timer drift, lost tick progress, long waits, excessive attempts and
+invalid sampling disable the trial policy. There are no timer, RTC
+or processor power policy writes.
+
+Check `python3 -B tools/air72_power.py --idle <session-log>` for the
+wake proof, HLT and MWAIT counts, pending timer observations, longest
+wait, residency and energy. A pending timer is a snapshot at return.
+Other interrupts can also wake a wait. The regular desktop keeps its
+original scheduler and loader requests.
+
+### Graphics idle during the boot core comparison
+
+Build `make -j3 air72-home-rc6` and stage only the reference Air7,2
+with `--desktop-volume 0EF5-0236 --air-bcm4360-rc6`. Repeat the same
+three-minute connected comparison. This private kernel initializes the
+five Broadwell engine MAX_IDLE limits to 10 for this boot. That value
+matches [Gen8 i915 initialization](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_rc6.c#L198-L219)
+and the earlier five-engine trial on this unit.
+
+The existing reset owner must finish the native display exercise,
+return every port, verify the inherited RC controls, and capture all
+five reset values of 64. Each write gets a posting read. The owner
+checks all five again before closing. A failed write or readback
+triggers reverse restoration under that owner. An uncertain handoff
+blocks Home. On success the volatile settings stay in effect across
+desktop close until reset. No new forcewake request or RC control,
+threshold, context or target write is added.
+
+The comparison kernel maps the ACK and residency pages read-only.
+At each of eight boundaries it checks the display lease, PCI command,
+BAR and mappings, then samples the counter between clear ACK reads.
+Use `python3 -B tools/air72_power.py --rc6 <session-log>` to verify
+the boot changes, CPU wake evidence, counter order and nominal RC6
+residency at 1.28 microseconds per tick. The outer and inner windows
+both use the GPU policy. Compare package power to matching CPU modes
+in the earlier boot, accounting for cross-boot workload and thermal
+differences. Package energy excludes some system loads. Only a
+separate discharge test can establish a battery-life improvement.
+
+The report retains the nominal ratio in `rc6_nominal_bp`. If counter
+time exceeds wall time by up to 1%, the clocks disagree near saturation
+and `rc6_bp` is unavailable. Larger discrepancies invalidate the run.
+For example, on Air7,2 release `cb0e7d7c0eef6050` the outer pair reached
+a nominal 100.39%. The inner pair measured 99.20% and package C2 reached
+94.67%. Package power fell from 6,123 to 3,647 mW across the two C3 runs
+on AC. Traffic differed between boots.
+
+### Ordinary Air7,2 Home
+
+The regular offline and built-in Wi-Fi desktop recipes now use the
+same guarded initialization when calibration matches. Other recipes
+retain their existing behavior. A calibration mismatch leaves the
+original limits alone. A fully verified rollback also permits ordinary
+presentation. The dedicated comparison requires all five settings.
+The regular driver adds no sampling pages or per-frame reads, and the
+regular scheduler has no experimental CPU startup or idle waits.
+
+For the interactive check, open Wi-Fi from the top bar, wait for the
+saved network to connect, drag the window for 10–15 seconds, then
+return to the console while connected. After Ubuntu collects the
+session, run `python3 -B tools/air72_power.py --home <exit.log>` to
+verify the boot writes, window movement, paced flips and display
+release. Check the Wi-Fi join and retirement receipts separately.
+This checks interactive operation. It does not measure energy.
+
+### Battery discharge in connected Air7,2 Home
+
+The ordinary desktop passed the interactive check on release
+`4ee6892f51531f30`. The separate discharge profile keeps its GPU policy,
+single boot processor and regular network cadence. Build with
+`make -j3 air72-home-wifi` and stage with
+`--desktop-volume 0EF5-0236 --air-bcm4360-discharge` on the reference
+machine only. Run both exact-stage Q35 handoffs first. These exercise
+the unsupported radio path and must leave the SMC sampler inactive.
+
+Start on AC with a charged battery, fixed brightness, the existing
+workspace USB and a saved network. When the desktop appears, unplug
+only the charger within 15 seconds. Leave the lid open and Home idle
+on battery through the three-minute countdown. The paired trial dims
+and restores the screen automatically. Reconnect AC in Ubuntu.
+The desktop exits on its timer even if Wi-Fi or sampling fails.
+
+The test uses the read-only Air7,2 SMC battery worker. The
+board, GPU subsystem, chipset, DSDT and key metadata must match. The
+worker brackets each set of current, voltage, charge and state-of-charge
+reads with ACIN. It rejects an AC transition inside a set. The network
+controller copies fresh cache entries into a bounded array. It performs
+no port access and emits the records after radio retirement and SMC
+quiescence. No battery AML runtime, charger policy or fan control is
+enabled by this test.
+
+Use `python3 -B tools/air72_power.py --discharge <exit.log>` and check
+the saved Wi-Fi, timed exit and handback reports. After 25 initial
+samples the test uses four 25-sample windows. The original discharge
+trial left three settling samples between windows. It requires consecutive discharging battery readings
+across the entire interval, including those gaps. It integrates the
+product of voltage and negated signed current by linear interpolation
+between sample midpoints, clipped to the four windows. The resulting
+battery mW estimate includes the screen, USB drive and other loads.
+The package counter is a separate measurement. Neither reading
+establishes runtime or a change in battery life from a single boot.
+
+The first accepted discharge run, release `a4d69ef2b61a300f`, measured
+9.258 W at the battery and 3.814 W for the package. The four connected
+windows measured 9.333, 9.264, 9.236 and 9.200 W at the battery. Neither
+measurement isolates the display or other devices. Reported charge is
+the pack's relative state of charge. It may differ from the percentage
+Ubuntu shows for the same battery.
+
+### Paired backlight comparison
+
+Current builds of the discharge profile keep the three-minute countdown
+and fixed Wi-Fi polling. They leave 16, 3 and 16 settling samples between
+the four windows. Home requests the ordinary battery dim level at 64 s
+and restores the original duty at 133 s. The first and last windows use
+the inherited duty. The middle pair use the lower duty. This order
+balances a steady trend across the run. Keep hands off after unplugging
+the charger. The timed profile tracks input and fresh power status
+after the first 20 seconds. An interruption invalidates the comparison
+and requests a restore if needed.
+
+Use `python3 -B tools/air72_power.py --panel <exit.log>`. The report
+requires both driver readbacks and desktop timestamps at least five
+seconds clear of adjacent measurement windows. It computes each pair's
+energy over its actual duration. Positive `battery_difference_mw` means
+the pack delivered less power while dimmed. Check both directions,
+package power, polling and received packets before interpreting a
+small difference. The battery includes the package. A single run
+cannot isolate the panel or predict runtime.
+
+#### Air7,2 result on 2026-12-18
+
+Release `2dfb26ff25e98871` completed the paired comparison with saved
+Wi-Fi. Each row covers about 25 seconds. The battery column includes
+the package and other loads.
+
+| Window | Panel duty out of 2777 | Battery mW | Package mW | Packets |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 388 | 9158 | 3753 | 4 |
+| Dimmed | 194 | 8939 | 3704 | 8 |
+| Dimmed | 194 | 8939 | 3691 | 3 |
+| Restored | 388 | 9096 | 3645 | 7 |
+
+Time-weighted battery power fell from 9127 to 8939 mW, about 2.1%.
+Package power averaged 3699 and 3697 mW respectively. Both pairs
+handled 11 packets at 100.22 polls/s. The battery reading fell on
+dimming and rose on restore even as package power drifted down.
+Reintegrating the same samples after trimming 1, 2, 3 or 5 seconds
+from each end of each window gave differences of 188–191 mW. This
+checks sensitivity to the boundaries within a single run. The result
+applies to these two duty levels under connected idle conditions.
+
+### Live battery status with built-in Wi-Fi
+
+The ordinary Air7,2 internal-radio image uses the same SMC cache for
+the menu bar, settings and low-charge notifications. It starts one
+worker when Home opens and quiesces it after the radio returns. If the
+machine or key metadata fails the checks, Home can continue without
+a percentage. The existing status syscall only copies cached data.
+The image omits the separate AML battery runtime and its start/stop
+controls. The offline desktop and dedicated ACPI profiles keep their
+existing providers. The older timed CPU and Wi-Fi comparisons leave
+the SMC worker off.
+
+For the live check, start on AC and keep the workspace USB connected.
+Open Wi-Fi from the menu bar and wait for the saved connection and
+an AC label with a percentage. Unplug only the charger. Wait for the
+percentage without AC. Reconnect the charger and wait for AC to
+return. Exit Home while connected. After collection run
+`python3 -B tools/air72_power.py --battery <exit.log>`. The report
+requires two source transitions from fresh desktop readings, a matching
+SMC cycle, verified GPU limits and a clean handback. A rejected sample
+across a source transition may temporarily show stale status. A stale
+sample cannot advance the test.
+
+### Battery idle dimming on Air7,2
+
+In ordinary Home with the internal radio, 60 seconds without keyboard
+or pointer activity on fresh battery power requests half the inherited
+panel duty, with a floor of 139 out of 2777. A held pointer button
+inhibits dimming. The display owner checks cached power again, the
+live scanout lease, PCI mapping, PWM route and period before changing
+only the PCH duty field. Input, AC, stale data or desktop shutdown
+requests the exact saved duty. The driver also checks for a pending
+restore before releasing the display. It refuses to overwrite an
+unexpected duty or to brighten a panel already at the floor.
+
+For the attended check, follow the AC cycle above but wait 70–80 seconds
+without input after the AC label disappears. Move the pointer and check
+that the original brightness returns before reconnecting AC. Run
+`python3 -B tools/air72_power.py --dim <exit.log>`. The verifier also
+requires at least 30 battery samples, a minimum idle time of 60 seconds,
+an input restore on battery, matching counts of successful dims and
+restores, and no refusals, pending changes or restores deferred
+to driver handback. Readback alone cannot confirm visible brightness
+or quantify energy savings.
+
+The attended check on `fdce9c46f2e856d9` dimmed after 60.008 seconds.
+The driver reported 388, 194 and 388 in sequence. Input restored the
+original duty on battery, and the tester confirmed the visible change.
 
 ## Meaning and validity
 
@@ -110,7 +386,7 @@ consumed, and offline read-only exFAT checking was clean (165 directories,
 
 Linux preflight observed AC connected; SrvrOS retained its firmware backlight
 level of 14%. Linux's pre-reboot brightness setting is not the native level.
-There is no live SrvrOS AC/battery observation yet. This short post-boot sample
+This earlier capture had no live SrvrOS AC or battery reading. Its short post-boot sample
 includes periodic device/USB logging and is not thermal equilibrium, whole-laptop
 power, battery life or an energy-saving claim. The later screenshot write lies
 outside the measured window. No CPU policy or native EC/SCI settings changed.

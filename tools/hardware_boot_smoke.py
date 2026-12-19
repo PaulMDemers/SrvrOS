@@ -200,6 +200,43 @@ def make_disk(path, loader, source, release, extra_files=None, *, ubuntu_grub=No
         stream.write(gpt_header(backup, 1, 34, backup - 33, backup - 32, 128, crc, guid))
 
 
+def retina_tabbed_settings(version, text):
+    # Unified Home ships four Settings tabs in the unnamed VM workspace.
+    # The Settings startup line can interleave with deskd's focus report.
+    # Only choose click coordinates here. Still require each scale receipt.
+    return (version.startswith("ram-usb-v1-retina-pro112-interactive-home-unified-desktop-")
+            or "desktools: settings pages=4" in text)
+
+
+def settings_refocused(text, pid):
+    """A Text close can interrupt the serial focus line during its write."""
+    marker = f"deskd: focused pid={pid} "
+    if marker in text:
+        return True
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        prefix, sep, detail = line.partition("app-timing: ")
+        if not sep or not prefix or not marker.startswith(prefix):
+            continue
+        if not re.fullmatch(r"pid=\d+ role=2 window=1 stage=close-ack edge=event at_us=\d+ elapsed_us=0 lane=0", detail):
+            continue
+        for j in range(i+1, min(len(lines), i+14)):
+            suffix = lines[j]
+            # The canvas worker can itself interrupt the UI's dispose timing.
+            # Skip a continuation only when both timing records reconstruct.
+            outer, nested, inner = lines[j-1].rpartition("app-timing: ")
+            if nested and outer.startswith("app-timing: "):
+                owner = re.escape(detail.split()[0])
+                if (re.fullmatch(owner + r" role=2 window=1 stage=canvas-unmap edge=(begin|end) at_us=\d+ elapsed_us=\d+ lane=1", inner)
+                        and re.fullmatch("app-timing: " + owner + r" role=2 window=1 stage=window-dispose edge=end at_us=\d+ elapsed_us=\d+ lane=0", outer+suffix)):
+                    continue
+            if re.fullmatch(re.escape(marker) + r"window=1 identity=[1-9]\d*", prefix + suffix):
+                return True
+            if not re.fullmatch(r"(?:(?:app-timing: |text-runtime: |app-phase-sched: ).{1,512}|[0-9 ]*(?:lane|ane|ne|e)?=0)", suffix) or "deskd:" in suffix:
+                break
+    return False
+
+
 def wait_for(log, predicate, process, seconds):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -349,7 +386,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ap-c3-sim",action="store_true",help="VM-only coordination rehearsal; no C3 or residency MSRs")
     parser.add_argument("--ap-cpus",type=int,choices=(1,2,4,6),default=4)
-    parser.add_argument("--ap-inject",choices=("missing","fault","c3-missing","c3-early","c3-fault"))
+    parser.add_argument("--ap-inject",choices=("rtc-missing","missing","fault","c3-missing","c3-early","c3-fault"))
     parser.add_argument("--efi-probe-fault", choices=("missing-helper", "missing-acpi", "missing-acpi-vector"), help="exercise boot handoff variants only in the disposable VM image")
     parser.add_argument("--ubuntu-efi", type=Path, help="boot this Ubuntu shimx64.efi and grubx64.efi pair in OVMF")
     parser.add_argument("--boot-wait", type=float, default=180)
@@ -494,11 +531,18 @@ def main():
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
     hsw_capture=bool(air61_session) or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
-    ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
+    ap_single=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-single-"))
+    ap_cycles=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-cycles-"))
+    ap_allidle=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-allidle-"))
+    ap_timer=ap_allidle or ap_cycles or ap_single or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
+    air72_peer=manifest.get("config_version")==boot.AIR72_PEER
+    ap_capture=ap_timer or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
+    if args.ap_inject=="rtc-missing" and not (ap_allidle and args.ap_cpus==4):
+        parser.error("RTC injection requires the four-processor RTC diagnostic")
     if args.ap_inject and not (ap_capture or (coord_capture and args.ap_c3_sim)): parser.error("AP injection requires AP diagnostic/simulation")
-    if args.ap_inject and args.ap_inject.startswith("c3-") and not args.ap_c3_sim: parser.error("C3 injections require simulation")
+    if args.ap_inject and args.ap_inject.startswith("c3-") and not (args.ap_c3_sim or air72_peer): parser.error("C3 injections require simulation")
     cpu_load_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v35-","ram-usb-v1-mwait-","ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     audio_listen=bool(probe and manifest["config_version"].startswith("ram-usb-v1-audio-listen-"))
     idle_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v23-"))
@@ -781,11 +825,90 @@ def main():
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
                     print(f"Air6 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
                     return
+                apps_trial = "-pro112-apps-" in manifest["config_version"]
+                interactive = "-pro112-interactive-" in manifest["config_version"]
+                pro112_home = "-pro112-interactive-home-" in manifest["config_version"]
+                if (interactive or apps_trial or manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-")) and not (pro112_home and args.retina_missing_workspace):
+                    marker = "pro112-desktop-ready:" if interactive else "pro112-apps-ready:" if apps_trial else "air61-drag-ready:"
+                    startup = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+                        qmp.settimeout(5)
+                        qmp.connect(str(qmp_path))
+                        qmp.recv(4096)
+                        qmp_command(qmp, {"execute":"qmp_capabilities"})
+                        def drag_event(kind, **data):
+                            qmp_command(qmp, {"execute":"input-send-event", "arguments":{
+                                "events":[{"type":kind,"data":data}]}})
+                            time.sleep(0.05)
+                        if apps_trial or interactive:
+                            rect = re.search(marker+r".* text=\d+ x=(\d+) y=(\d+)", startup)
+                            assert rect
+                            x, y = map(int, rect.groups())
+                            for axis, distance in (("x", x+160-24), ("y", y+18-56)):
+                                while distance:
+                                    step = max(-64, min(64, distance))
+                                    drag_event("rel", axis=axis, value=step)
+                                    distance -= step
+                        drag_event("btn", button="left", down=True)
+                        for delta in [9]*12 + [-9]*12:
+                            drag_event("rel", axis="x", value=delta)
+                        drag_event("btn", button="left", down=False)
+                        if interactive:
+                            def desktop_key(key):
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                  "arguments":{"command-line":"sendkey "+key}})
+                                time.sleep(.3)
+                            if pro112_home:
+                                assert "pro112-home-apps: v=1" in startup
+                                for key in ("h","o","m","e","ctrl-s"):
+                                    desktop_key(key)
+                                wait_for(serial, lambda s: "picker ready mode=2" in s, process, 30)
+                                desktop_key("ret")
+                                wait_for(serial, lambda s: "file-result role=text op=2 status=0" in s, process, 30)
+                            desktop_key("meta_l-spc")
+                            for key in ("h","e","l","p","ret"):
+                                desktop_key(key)
+                            wait_for(serial, lambda s: "deskhelp: page=" in s, process, 20)
+                            if pro112_home or "pro112-ordinary: v=1" in startup:
+                                wait_for(serial, lambda s: "pro112-draw: app=help " in s, process, 20)
+                                desktop_key("pgdn")
+                                wait_for(serial, lambda s: "deskhelp: scroll=" in s, process, 20)
+                                desktop_key("home")
+                            for key in ("alt-tab","alt-tab","f10","end","ret"):
+                                desktop_key(key)
+                        elif apps_trial:
+                            # Switch to Help and back without relying on window overlap.
+                            for _ in range(2):
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                  "arguments":{"command-line":"sendkey alt-tab"}})
+                                time.sleep(.6)
                 if args.retina_missing_workspace:
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "retina-trial: workspace unavailable; desktop skipped" in text
-                    assert "deskd: ready" not in text and process.wait(timeout=30) == 0
+                    if pro112_home:
+                        from pro112_broker import verify_home
+                        verify_home(text,missing=True)
+                    elif manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
+                        # One off-screen deskd must finish before workspace discovery.
+                        # The normal desktop must still be skipped without the USB.
+                        from pro112_broker import verify
+                        verify(text, vm=True, interactive="-pro112-interactive-" in manifest["config_version"], apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
+                        assert text.count("deskd: ready")==1 and text.count("run: entering pid=")>=1
+                        if interactive:
+                            assert text.index("pro112-desktop:") < text.index("pro112-tree:") < text.index("init: started")
+                        elif apps_trial:
+                            assert text.index("pro112-apps:") < text.index("pro112-tree:") < text.index("init: started")
+                        elif "-pro112-forced-" in manifest["config_version"]:
+                            assert (text.index("deskd: ready") < text.index("run: pid=1 exited status=137") <
+                                    text.index("init: started") < text.index("retina-trial: workspace unavailable"))
+                        else:
+                            assert (text.index("deskd: ready") < text.index("pro112-drag:" if "-pro112-live-" in manifest["config_version"] else "pro112-client:") <
+                                    text.index("deskd: exited frames=180 ") < text.index("init: started") <
+                                    text.index("retina-trial: workspace unavailable"))
+                    else:
+                        assert "deskd: ready" not in text
+                    assert process.wait(timeout=30) == 0
                     result = dict(status="PASS", release=release, manifest_sha256=boot.digest(source/"manifest.json"),
                                   retina_missing_workspace=retina_desktop, sound_missing_workspace=sound_trial, returned=True)
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
@@ -931,6 +1054,10 @@ def main():
                             pointer_event("btn", button="left", down=True)
                             cycles = 16 if args.air61_sustained_drag else 8 if home_trial else 1
                             for step, delta in enumerate(([9]*12 + [-9]*12)*cycles):
+                                # Exercise the retained slow-frame prefix before it fills.
+                                if (args.air61_sustained_drag and step == 24 and
+                                        manifest["config_version"].startswith("ram-usb-v5-air61-home-")):
+                                    time.sleep(0.5)
                                 # Hold still beyond Home's quiet interval while a save
                                 # is due. Resuming must remain in the same drag range.
                                 if (args.air61_sustained_drag and step == 288 and
@@ -1189,6 +1316,10 @@ def main():
                                 stats=re.search(r"workspace-home: deferred_checks=(\d+) periodic_attempts=(\d+)",exit_log)
                                 assert stats and int(stats[1])>40 and int(stats[2])==len(saves)
                                 assert "forced=1" not in exit_log
+                                if manifest["config_version"].startswith("ram-usb-v5-air61-home-"):
+                                    from air61_frames import check_vm
+                                    report = check_vm(exit_log)
+                                    (logs / "air61-slow-frames.json").write_text(json.dumps(report, indent=2)+"\n")
                             assert re.search(r"air61-fixture: prepared=1 frames=[1-9]\d* exited=1 clean=1", exit_log)
                             assert re.search(r"air61-system-end: services=\d+ retired=1", exit_log)
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
@@ -1262,9 +1393,35 @@ def main():
                         from hardware_ap_owner import ap_owner_result
                         exit_log=shared_receipt(stored.read(folder+"/exit.log").decode())
                         result=ap_owner_result(exit_log)
-                        if args.ap_cpus in (1,6):
+                        if ap_timer:
+                            from hardware_ap_owner import air71_timer_result
+                            if args.ap_inject=="rtc-missing":
+                                assert "ap-step: 61 " in exit_log and "ap-step: 62 " not in exit_log
+                                assert "ap-rtc: mode=vm-poll edges=0 gap=0 post=0 restored=1 rounds=0 fault=0" in exit_log
+                                assert "ap-idle:" not in exit_log and "laptop-capture: completed=NO" in exit_log
+                                assert "delivered=33 irqs=33 restored=1 pass=0" in exit_log
+                            elif args.ap_inject or args.ap_cpus!=4:
+                                assert "ap-timer:" not in exit_log and "laptop-capture: completed=NO" in exit_log
+                            else:
+                                assert air71_timer_result(exit_log,vm=True,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) and "laptop-capture: completed=yes" in exit_log
+                                assert air71_timer_result(exit_log,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) is None
+                        if air72_peer:
+                            from hardware_ap_c3 import air72_peer_result
+                            peer_result=air72_peer_result(exit_log, vm=True)
+                            assert air72_peer_result(exit_log) is None
+                            if args.ap_cpus!=4 or args.ap_inject:
+                                assert peer_result is None and "laptop-capture: completed=NO" in exit_log
+                            else:
+                                assert peer_result and peer_result["secondary_core_c3_bp"] is None
+                        if args.ap_cpus in (1,6) or (air72_peer and args.ap_cpus!=4):
                             assert result is None and "ap-owner: v=1 admitted=0 reason=identity-topology" in exit_log
-                        elif args.ap_inject:
+                        elif air72_peer and args.ap_inject and args.ap_inject.startswith("c3-"):
+                            assert "ap-c3: v=1 mode=vm-simulation" in exit_log
+                            assert "completed=NO retained=yes" in exit_log
+                            retired=re.findall(r"^ap-owner-cpu: .* rounds=32 .* state=(\d+) fault=(\d+) waits=",exit_log,re.M)
+                            expected=[("2","0")]*2+[("3","1") if args.ap_inject=="c3-fault" else ("2","0")]
+                            assert sorted(retired)==expected
+                        elif args.ap_inject and args.ap_inject!="rtc-missing":
                             assert result is None and "ap-owner: completed=NO" in exit_log
                             assert ("state=3 fault=1" if args.ap_inject=="fault" else "rounds=0") in exit_log
                         else: assert result and result['mode']=='vm' and result['cpus']==args.ap_cpus
@@ -1938,7 +2095,7 @@ def main():
                             settings_pid = int(re.findall(r"deskd: geometry pid=(\d+)",text)[-1])
                             shortcut("meta_l-alt-down")
                             resized=wait_for(serial,lambda s:f"deskd: zoom pid={settings_pid} maximized=1" in s,process,20)
-                            tabbed_settings="desktools: settings pages=4" in resized
+                            tabbed_settings=retina_tabbed_settings(manifest["config_version"], resized)
                             if tabbed_settings:
                                 w=min(logical[0]-16,1442)
                                 click((logical[0]-w)//2+17+(w-34)*7//8,128)
@@ -1959,9 +2116,9 @@ def main():
                             shortcut("meta_l-w")
                             wait_for(serial,lambda s:"deskterm: exited failure=0" in s,process,30)
                         shortcut("meta_l-spc");type_text("Text new app");ui.key("ret")
-                        text = wait_for(serial,lambda s:"desktools: starting role=text" in s,process,30)
+                        text = wait_for(serial,lambda s:"desktools: starting role=text" in s.split("init: started")[-1],process,30)
                         if args.retina_fractional:
-                            opened_text = text.index("desktools: starting role=text")
+                            opened_text = text.rindex("desktools: starting role=text")
                             wait_for(serial,lambda s:"deskd: commit pid=" in s[opened_text:],process,30)
                         payload = "Retina fractional Aa09" if args.retina_fractional else "Retina 2x Aa09" if retina_desktop else "Pro scaled desktop USB test."
                         filename = "retina-fractional-proof.txt" if args.retina_fractional else "retina-scaling-proof.txt" if retina_desktop else "Untitled.txt"
@@ -1969,13 +2126,13 @@ def main():
                         if retina_desktop:
                             shortcut("ctrl-l");type_text("/work/srvros-work/" + filename)
                         shortcut("ctrl-s")
-                        wait_for(serial,lambda s:"picker ready mode=2" in s,process,30);ui.key("ret")
-                        wait_for(serial,lambda s:"file-result role=text op=2 status=0" in s,process,60)
+                        wait_for(serial,lambda s:"picker ready mode=2" in s.split("init: started")[-1],process,30);ui.key("ret")
+                        wait_for(serial,lambda s:"file-result role=text op=2 status=0" in s.split("init: started")[-1],process,60)
                         if retina_desktop:
                             shortcut("ctrl-o")
                             wait_for(serial,lambda s:"picker ready mode=1" in s,process,30)
                             shortcut("tab");type_text(filename);ui.key("ret")
-                            wait_for(serial,lambda s:"file-result role=text op=1 status=0" in s,process,30)
+                            wait_for(serial,lambda s:"file-result role=text op=1 status=0" in s.split("init: started")[-1],process,30)
                         shortcut("meta_l-shift-3")
                         text=wait_for(serial,lambda s:"deskd: screenshot saved status=0 path=/work/" in s,process,60)
                         shot=re.search(r"deskd: screenshot saved status=0 path=(/work/[^\s]+)",text)[1]
@@ -1983,7 +2140,7 @@ def main():
                             offset = len(text)
                             shortcut("ctrl-w")
                             wait_for(serial,lambda s:"exited role=text failure=0" in s[offset:],process,30)
-                            wait_for(serial,lambda s:f"deskd: focused pid={settings_pid} " in s[offset:],process,20)
+                            wait_for(serial,lambda s:settings_refocused(s[offset:], settings_pid),process,20)
                             try:
                                 select_scale(175,2,"keep")
                             except RuntimeError:
@@ -2000,6 +2157,8 @@ def main():
                             stream.seek(2048*512);volume.write_bytes(stream.read(128*1024*1024))
                         check_clean_image(volume);stored=ExfatFixture(volume.read_bytes())
                         assert stored.read("srvros-work/" + filename)==payload.encode()
+                        if pro112_home:
+                            assert stored.read("srvros-work/Untitled.txt")==b"home"
                         if network_desktop: assert b"sent=4 received=4 lost=0" in stored.read("srvros-work/network-ping.txt")
                         if network_desktop:
                             assert stored.read('srvros-work/network-trial.txt')==b'started\ncompleted\n'

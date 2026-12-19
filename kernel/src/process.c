@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_ORDER
+#include "arch/x86_64/pro121_order.h"
+#endif
 #include <srvros/filesystem.h>
 #include <srvros/session_scope.h>
 #include <srvros/sync_timing.h>
@@ -2736,12 +2739,18 @@ bool process_run_elf_args(const char *path, const char *args) {
 }
 
 bool process_run_elf_args_status(const char *path, const char *args, unsigned *status) {
+    return process_lifetime_run(0,path,args,status);
+}
+
+/* Same foreground execution, with kernel supervision of the entire tree. */
+bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsigned *status) {
+    if(token && process_current()) return false;
     if(status) *status=1;
     if (path == NULL || path[0] == '\0') {
         return false;
     }
 
-    struct process *process = alloc_process(path, false);
+    struct process *process = alloc_process_lifetime(path,false,token);
     if (process == NULL) {
         console_write("run: process table full\n");
         return false;
@@ -6016,6 +6025,9 @@ int64_t process_file_open_flags(struct process *process,const char *path,uint64_
     if(result<0) { process_service_end(scope);return result; }
     result=vfs_namespace_system_path(logical,storage,sizeof(storage));
     if(result<0) { process_service_end(scope);return result; }
+#ifdef SRVROS_PRO121_ORDER
+    pro121_order_open(storage);
+#endif
     if(process && process->credentials.uid) {
         const struct vfs_node *node=vfs_lookup(storage);
         unsigned access=((flags&SRV_OPEN_READ)?4:0)|((flags&SRV_OPEN_WRITE)?2:0);
@@ -9159,7 +9171,15 @@ static int64_t process_mmap_impl(struct process *process,
     }
 
     uint64_t next = base + mapped_length;
-    process->mmap_next = next < USER_MMAP_LIMIT ? next : USER_MMAP_BASE;
+    /* A growing replacement may skip a hole just smaller than the request.
+     * Remember it: retiring the old buffer can extend that hole. Advancing
+     * past both buffers on every resize strands empty page tables until exit.
+     * Explicit placements and contiguous allocations keep their usual cursor. */
+    uint64_t cursor = process->mmap_next;
+    if (address || (flags & SRV_MAP_FIXED) || cursor < USER_MMAP_BASE ||
+        base <= cursor || !mmap_range_free(process, cursor, PAGE_SIZE)) {
+        process->mmap_next = next < USER_MMAP_LIMIT ? next : USER_MMAP_BASE;
+    }
     return (int64_t)base;
 }
 

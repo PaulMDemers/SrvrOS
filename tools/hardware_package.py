@@ -1,6 +1,6 @@
 """Read-only package context; observations do not identify a causal blocker."""
 import re
-from hardware_ap_c3 import ap_c3_result
+from hardware_ap_c3 import ap_c3_result, air71_c3_result
 
 def irtl_decode(raw):
     unit=(raw>>10)&7
@@ -11,14 +11,27 @@ def package_result(text):
     try:return _parse(text)
     except (ValueError,KeyError,OverflowError):return None
 
-def _parse(text):
+def air71_package_result(text):
+    """Join the outer package C2 brackets to this Air's native C3 rounds."""
+    try:
+        result = _parse(text, air71=True)
+        if not result:
+            return None
+        result['package_c2_basis_points'] = result['package_c2_ticks'] * 10000 // result['bracket_tsc']
+        result['rounds_with_c2'] = sum(row['c2'] > 0 for row in result['rounds'])
+        return result
+    except (ValueError, KeyError, OverflowError):
+        return None
+
+
+def _parse(text, *, air71=False):
     heads=[x for x in text.splitlines() if x.startswith('ap-package:')]
     if len(heads)!=1:return None
     m=re.fullmatch(r'ap-package: v=1 epoch=(\d+) rounds=32 fault=0 irtl=(\d+),(\d+) snap_us=(\d+),(\d+) devices=(\d+) policy_writes=0 gpu_rc6=unknown platform_permission=unknown completed=yes',heads[0])
     if not m:return None
     epoch,a,b,start_us,end_us,count=map(int,m.groups())
     if not 0<epoch<2**64 or not 0<=a==b<2**64 or not 0<start_us<end_us<2**64 or not 1<=count<=128:return None
-    coord=ap_c3_result(text)
+    coord=air71_c3_result(text, package=True) if air71 else ap_c3_result(text)
     if not coord or coord['mode']!='native' or coord['epoch']!=epoch:return None
     rounds=[]
     for line in (s for s in text.splitlines() if s.startswith('ap-package-round:')):

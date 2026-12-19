@@ -1,3 +1,7 @@
+#ifdef SRVROS_PRO121_JITTER
+#include "pro121_jitter.h"
+#include "pro121_order.h"
+#endif
 #include <srvros/filesystem.h>
 #include <srvros/ram_copy.h>
 #include <srvros/sync_timing.h>
@@ -1317,6 +1321,9 @@ static int64_t syscall_open(const char *user_path) {
     char path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+#ifdef SRVROS_PRO121_JITTER
+    pro121_order_open(path);
+#endif
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
         error=vfs_check_access(path,credentials.uid,credentials.gid,4);
@@ -1337,7 +1344,14 @@ static int64_t syscall_open(const char *user_path) {
 static int64_t syscall_open_mode(const char *user_path, uint64_t flags) {
     char path[MAX_PATH_LENGTH];
     if (!copy_user_string(user_path,path,sizeof(path))) return SRV_ERR_FAULT;
-    return process_file_open_flags(process_current(),path,flags);
+#ifdef SRVROS_PRO121_JITTER
+    pro121_open_request(path);
+#endif
+    int64_t result=process_file_open_flags(process_current(),path,flags);
+#ifdef SRVROS_PRO121_JITTER
+    pro121_open_return(result>=0);
+#endif
+    return result;
 }
 
 static int64_t syscall_close(uint64_t fd) {
@@ -2814,7 +2828,8 @@ static int64_t syscall_gfx_info(struct syscall_gfx_info *info) {
     copy.blue_mask_shift = display.blue_mask_shift;
     copy.flags = intel_gfx_flags() | (display_present_available() ? 0x10ull : 0) |
         (display_mode_switch_available() ? 0x20ull : 0) |
-        (display_present_active() ? 0x40ull : 0);
+        (display_present_active() ? 0x40ull : 0) |
+        (display_present_pro112_desktop() ? 0x80ull : 0);
     copy.accel_backend = intel_gfx_backend();
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : -1;
 }
@@ -2895,6 +2910,9 @@ static int64_t syscall_gfx_fill_rect(uint64_t x, uint64_t y, uint64_t width, uin
     return ok ? 0 : -1;
 }
 
+#ifdef SRVROS_PRO121_UPLOAD
+#include "../../drivers/pro121_upload.h"
+#endif
 static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint64_t scale,struct service_window *window) {
     uint64_t x = request.x;
     uint64_t y = request.y;
@@ -2928,6 +2946,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         return -1;
     }
 
+#ifdef SRVROS_PRO121_UPLOAD
+    unsigned upload_token=0;
+#endif
     for (uint64_t row = 0; row < height; row += chunk_rows) {
         uint64_t pid;
         if (!gfx_writer_pid(&pid)) { kfree(copy); return -1; }
@@ -2935,6 +2956,16 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         if (rows > chunk_rows) {
             rows = chunk_rows;
         }
+#ifdef SRVROS_PRO121_PACKED_BLIT
+        /* No inter-row gaps. Keep page checks inside copy_from_user and
+         * the original chunk, writer and service checkpoint boundaries. */
+        if (stride == width) {
+            if (!copy_from_user(copy, pixels + row * stride, rows * row_bytes)) {
+                kfree(copy);
+                return -1;
+            }
+        } else
+#endif
         for (uint64_t copy_row = 0; copy_row < rows; copy_row++) {
             const uint32_t *source = pixels + (row + copy_row) * stride;
             if (!copy_from_user(copy + copy_row * width, source, row_bytes)) {
@@ -2949,7 +2980,19 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(kernel);
         }
+#ifdef SRVROS_PRO121_UPLOAD
+        if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
+#endif
+#ifdef SRVROS_PRO121_JITTER
+        jitter_mask_begin(JITTER_BLIT);
+#endif
         ok = console_blit_rgb_scaled_for(pid, x, y + row * scale, width, rows, copy, width, scale);
+#ifdef SRVROS_PRO121_JITTER
+        jitter_mask_end(JITTER_BLIT);
+#endif
+#ifdef SRVROS_PRO121_UPLOAD
+        if(ok && row+rows==height)pro121_upload_end(upload_token);
+#endif
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(previous);
         }
@@ -2966,7 +3009,15 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 
 static int64_t syscall_gfx_blit_copy(struct srv_gfx_blit_rect request,uint64_t scale) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+    unsigned frame=pro121_frame_begin(window.held);
+    window_begin(WIN_FRAMEBUFFER);
+#endif
     int64_t result=syscall_gfx_blit_copy_impl(request,scale,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+    pro121_frame_end(frame,result);
+#endif
     service_window_end(window);return result;
 }
 
@@ -3033,7 +3084,13 @@ static int64_t syscall_gui_surface_create_impl(struct srv_gui_surface_create *us
 
 static int64_t syscall_gui_surface_create(struct srv_gui_surface_create *user_request) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+    window_begin(WIN_CREATE);
+#endif
     int64_t result=syscall_gui_surface_create_impl(user_request,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+#endif
     service_window_end(window);return result;
 }
 
@@ -3107,7 +3164,13 @@ static int64_t syscall_gui_surface_blit_impl(const struct srv_gui_surface_rect *
 
 static int64_t syscall_gui_surface_blit(const struct srv_gui_surface_rect *user_request) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+    window_begin(WIN_BLIT);
+#endif
     int64_t result=syscall_gui_surface_blit_impl(user_request,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+#endif
     service_window_end(window);return result;
 }
 
@@ -3173,7 +3236,19 @@ static int64_t syscall_gui_surface_copy_impl(const struct srv_gui_surface_rect *
 
 static int64_t syscall_gui_surface_copy(const struct srv_gui_surface_rect *user_request) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+#ifdef SRVROS_PRO121_SURFACE250
+    unsigned surface=pro121_surface_begin(window.held);
+#endif
+    window_begin(WIN_COPY);
+#endif
     int64_t result=syscall_gui_surface_copy_impl(user_request,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+#ifdef SRVROS_PRO121_SURFACE250
+    pro121_surface_end(surface,result);
+#endif
+#endif
     service_window_end(window);return result;
 }
 
@@ -3535,7 +3610,19 @@ static int64_t syscall_net_list(uint64_t index, struct srv_net_info *info) {
 
 /* Cache and queued operations only. The native owner runs RF/USB and IP. */
 static int64_t syscall_wifi(uint64_t op,uint64_t owner,void *user) {
-    if(op==SRV_WIFI_SELECT || op==SRV_WIFI_CONNECT || op==SRV_WIFI_DISCONNECT) {
+    if(op==SRV_WIFI_JOIN_PSK || op==SRV_WIFI_JOIN_SAVE) {
+        struct srv_wifi_join join;
+        int result=SRV_WIFI_INVALID;
+        if(!owner && copy_from_user(&join,user,sizeof join)) {
+            uint64_t flags=irq_save();
+            result=op==SRV_WIFI_JOIN_SAVE?wifi_service_join_save(&join):wifi_service_join(&join);
+            irq_restore(flags);
+        }
+        volatile uint8_t *bytes=(volatile uint8_t *)&join;
+        for(unsigned i=0;i<sizeof join;i++)bytes[i]=0;
+        return result;
+    }
+    if(op==SRV_WIFI_SELECT || op==SRV_WIFI_CONNECT || op==SRV_WIFI_DISCONNECT || op==SRV_WIFI_RESCAN || op==SRV_WIFI_FORGET) {
         struct srv_wifi_select request;
         if(owner || !copy_from_user(&request,user,sizeof request))return SRV_WIFI_INVALID;
         uint64_t flags=irq_save();
@@ -3835,12 +3922,22 @@ static bool sleep_finished(void *arg) {
     return timer_ticks()-wait->start>=wait->ticks || process_should_exit_current() || process_signal_pending_current();
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../../air71_cpu_wake.h"
+/* Only inspect the private argument of this exact predicate while live. */
+bool air71_short_sleep(bool (*condition)(void *), void *arg) {
+    return condition==sleep_finished && arg && ((const struct sleep_wait *)arg)->ticks==1;
+}
+#endif
 struct signal_sleep_elapsed { uint64_t us,ticks;bool mono_valid; };
 static int64_t syscall_sleep_ticks_measured(uint64_t ticks,struct signal_sleep_elapsed *elapsed) {
     uint64_t start=timer_ticks();
     if(ticks>UINT64_MAX-start)return -1;
     bool mono=elapsed && timer_reference_ready();uint64_t start_us=mono?timer_monotonic_us():0;
     struct sleep_wait wait={start,ticks};int64_t result=0;
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_SLEEP);
+#endif
 #ifndef SRVROS_SYSCALL_SLEEP_HOST_TEST
     __asm__ volatile ("sti" : : : "memory");
 #endif
@@ -3856,6 +3953,9 @@ static int64_t syscall_sleep_ticks_measured(uint64_t ticks,struct signal_sleep_e
             if(mono && end>=start_us)elapsed->us=end-start_us;
             else {elapsed->mono_valid=false;elapsed->us=0;}
         }
+#ifdef SRVROS_PRO121_JITTER
+        window_event(WIN_WAKE);
+#endif
         irq_restore(irq);return result;
     }
 }
@@ -4177,7 +4277,8 @@ static int64_t syscall_path_context(uint64_t operation,const char *input,char *o
         return link_query(operation,path,out,capacity);
     if(operation!=SRV_PATH_CHDIR && (!out || !capacity ||
         !user_buffer_ok(out,capacity>sizeof(result)?sizeof(result):capacity,true))) return SRV_ERR_FAULT;
-    int64_t error=process_path_context(operation,path,result,capacity>sizeof(result)?sizeof(result):capacity);
+    int64_t error=process_path_context(operation,operation==SRV_PATH_GETCWD?NULL:path,
+        result,capacity>sizeof(result)?sizeof(result):capacity);
     if(error || operation==SRV_PATH_CHDIR) return error;
     uint64_t size=0;while(result[size]) size++;size++;
     return copy_to_user(out,result,size)?0:SRV_ERR_FAULT;
@@ -4893,6 +4994,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_GFX_CONSOLE_MUTE:
         frame->rax = (uint64_t)syscall_gfx_console_mute(frame->rdi);
+#ifdef SRVROS_PRO121_JITTER
+        if(!frame->rax && frame->rdi==1)pro121_order_claim();
+#endif
         return;
     case SYS_GFX_CONSOLE_MUTED:
         frame->rax = (uint64_t)syscall_gfx_console_muted();

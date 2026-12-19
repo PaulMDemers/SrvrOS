@@ -25,23 +25,23 @@ AIR61_SAMPLE_CODE bool FN(air61_read_gate_ram)(uint64_t pa){return eg_ram_page(N
 static AIR61_SAMPLE_CODE bool touch_private(void *base,unsigned length){
  volatile uint8_t *p=base;
  for(unsigned at=0;at<length;at+=4096){if(!vmm_air61_read_window_prime_room())return false;p[at]=p[at];
-#if defined(SRVROS_ECAM_GATE_HOST_TEST) && defined(SRVROS_AIR61_REGISTER_SAMPLE)
+#if defined(SRVROS_ECAM_GATE_HOST_TEST) && defined(AIR61_PRIME_TEXT)
  extern void air61_sample_test_gate_touch(unsigned,const void *);air61_sample_test_gate_touch(AIR61_READ_GATE_INSTANCE,(const void *)(p+at));
 #endif
  }
  if(!vmm_air61_read_window_prime_room())return false;
  p[length-1]=p[length-1];
-#if defined(SRVROS_ECAM_GATE_HOST_TEST) && defined(SRVROS_AIR61_REGISTER_SAMPLE)
+#if defined(SRVROS_ECAM_GATE_HOST_TEST) && defined(AIR61_PRIME_TEXT)
  extern void air61_sample_test_gate_touch(unsigned,const void *);air61_sample_test_gate_touch(AIR61_READ_GATE_INSTANCE,(const void *)(p+length-1));
 #endif
-#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+#ifdef AIR61_PRIME_TEXT
  return vmm_air61_read_window_prime_room();
 #else
  return true;
 #endif
 }
 AIR61_SAMPLE_CODE bool FN(air61_read_gate_touch)(void){
-#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+#ifdef AIR61_PRIME_TEXT
  bool ready=AIR61_READ_GATE_INSTANCE==0?(eg_started && !eg_broken && eg.phases==1):!eg_started;
 #else
  bool ready=!eg_started;

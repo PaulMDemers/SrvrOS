@@ -1,7 +1,8 @@
-/* Exact Air6,1 pre-PCI admission. AP ELF only; explicit v5 pre-PCI dispatcher.
+/* Exact-unit pre-PCI admission for private Air and Pro diagnostics.
  * Legacy CF8 selection is restored; no PCI config-data/firmware/policy writes.
  * These observations authorize only equivalent ECAM representation, not VT-d. */
 #include <srvros/ecam_boot.h>
+#include "haswell_observer_profile.h"
 #include <srvros/acpi.h>
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
@@ -38,9 +39,9 @@ static struct ecam_boot_policy eg_last_policy;
 static bool eg_policy_ready[2];
 struct eg_mp_input {
  uint64_t revision,flags,count,bsp;
- struct {uint32_t id;bool present,launched;} cpu[4];
+ struct {uint32_t id;bool present,launched;} cpu[ECAM_BOOT_CPUS];
 };
-static const uint8_t eg_dmar_pin[32]={0xaa,0xfa,0x82,0x6c,0xe5,0x0c,0x10,0x38,0x8f,0x2c,0x41,0x98,0xde,0x9a,0x42,0x9a,0xb5,0x1a,0x55,0x73,0xad,0x1c,0x5d,0x28,0x56,0xea,0x32,0xed,0x07,0x8b,0x63,0x07};
+static const uint8_t eg_dmar_pin[32]=HFW_DMAR_SHA256;
 static const uint8_t eg_mcfg_pin[60]={
  0x4d,0x43,0x46,0x47,0x3c,0,0,0,1,0x58,0x41,0x50,0x50,0x4c,0x45,0x20,
  0x41,0x70,0x70,0x6c,0x65,0x30,0x30,0,1,0,0,0,0x4c,0x6f,0x6b,0x69,
@@ -71,12 +72,12 @@ static AIR61_SAMPLE_CODE uint64_t eg_flags(void){uint64_t v;__asm__ volatile("pu
 extern volatile struct limine_mp_request ap_probe_request;
 static AIR61_SAMPLE_CODE bool eg_mp_input_read(struct eg_mp_input *out) {
  const struct limine_mp_response *r=ap_probe_request.response;
- if(!r || r->revision || r->flags || !r->cpus || r->cpu_count!=4 || r->bsp_lapic_id)return false;
+ if(!r || r->revision || r->flags || !r->cpus || r->cpu_count!=ECAM_BOOT_CPUS || r->bsp_lapic_id)return false;
  *out=(struct eg_mp_input){.revision=r->revision,.flags=r->flags,.count=r->cpu_count,.bsp=r->bsp_lapic_id};
  unsigned mask=0;
- for(unsigned i=0;i<4;i++) {
+ for(unsigned i=0;i<ECAM_BOOT_CPUS;i++) {
   const struct limine_mp_info *p=r->cpus[i];
-  if(!p || p->lapic_id>=4 || (mask&(1u<<p->lapic_id)) || (p->lapic_id && p->goto_address))return false;
+  if(!p || p->lapic_id>=ECAM_BOOT_CPUS || (mask&(1u<<p->lapic_id)) || (p->lapic_id && p->goto_address))return false;
   mask|=1u<<p->lapic_id;
   out->cpu[i].present=true;out->cpu[i].id=p->lapic_id;out->cpu[i].launched=p->goto_address!=NULL;
  }
@@ -85,16 +86,16 @@ static AIR61_SAMPLE_CODE bool eg_mp_input_read(struct eg_mp_input *out) {
 #endif
 static AIR61_SAMPLE_CODE bool eg_mp(struct ecam_boot_policy *p) {
  struct eg_mp_input r;
- if(!eg_mp_input_read(&r) || r.revision || r.flags || r.count!=4 || r.bsp)return false;
+ if(!eg_mp_input_read(&r) || r.revision || r.flags || r.count!=ECAM_BOOT_CPUS || r.bsp)return false;
  unsigned mask=0;
  p->revision=r.revision;p->flags=r.flags;p->count=r.count;p->bsp=r.bsp;
- for(unsigned i=0;i<4;i++) {
+ for(unsigned i=0;i<ECAM_BOOT_CPUS;i++) {
   unsigned id=r.cpu[i].id;
-  if(!r.cpu[i].present || id>=4 || (mask&(1u<<id)) || (id && r.cpu[i].launched))return false;
+  if(!r.cpu[i].present || id>=ECAM_BOOT_CPUS || (mask&(1u<<id)) || (id && r.cpu[i].launched))return false;
   mask|=1u<<id;
   p->ids[i]=id;p->present_mask|=(unsigned)r.cpu[i].present<<i;p->launch_mask|=(unsigned)r.cpu[i].launched<<i;
  }
- return mask==15;
+ return mask==(1u<<ECAM_BOOT_CPUS)-1;
 }
 static AIR61_SAMPLE_CODE uint64_t eg_now(void *ctx){(void)ctx;return timer_monotonic_us();}
 static AIR61_SAMPLE_CODE bool eg_cpu(void *ctx,struct x86_cache_cpu *cpu) {
@@ -102,17 +103,17 @@ static AIR61_SAMPLE_CODE bool eg_cpu(void *ctx,struct x86_cache_cpu *cpu) {
  cpu->vendor[0]=b;cpu->vendor[1]=d;cpu->vendor[2]=c;
  if(b!=0x756e6547 || d!=0x49656e69 || c!=0x6c65746e)return false;
  eg_cpuid(1,&a,&b,&c,&d);cpu->signature=a;cpu->features=d;
- if(a!=0x40651 || b>>24 || (d&0x11028)!=0x11028)return false;
+ if(a!=HFW_SIGNATURE || b>>24 || (d&0x11028)!=0x11028)return false;
  struct ecam_boot_policy p={.apic=b>>24};
  eg_cpuid(0x80000000,&a,&b,&c,&d);if(a<0x80000008)return false;p.extended_max=a;
  eg_cpuid(0x80000001,&a,&b,&c,&d);if((d&((1u<<20)|(1u<<26)))!=((1u<<20)|(1u<<26)))return false;p.nx_edx=d;
  eg_cpuid(0x80000008,&a,&b,&c,&d);cpu->physical_bits=a&255;cpu->cr0=eg_cr0();
  p.cr4=eg_cr4();p.irq=eg_flags();
  if(cpu->physical_bits!=39 || cpu->cr0&(3ull<<29) || (cpu->cr0&0x80010001ull)!=0x80010001ull || p.cr4!=0x620 || (p.irq&512) || !eg_mp(&p))return false;
- if(eg_phase<2 && eg_policy_ready[eg_phase]) {
-  const struct ecam_boot_policy *old=eg.policy+eg_phase;
+ if(eg_policy_ready[0]) {
+  const struct ecam_boot_policy *old=&eg.policy[0];
   if(p.extended_max!=old->extended_max || p.nx_edx!=old->nx_edx || p.apic!=old->apic || p.cr4!=old->cr4 || p.revision!=old->revision || p.flags!=old->flags || p.count!=old->count || p.bsp!=old->bsp || p.present_mask!=old->present_mask || p.launch_mask!=old->launch_mask)return false;
-  for(unsigned i=0;i<4;i++)if(p.ids[i]!=old->ids[i])return false;
+  for(unsigned i=0;i<ECAM_BOOT_CPUS;i++)if(p.ids[i]!=old->ids[i])return false;
  }
  eg_last_policy=p;return true;
 }

@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_JITTER
+#include "pro121_jitter.h"
+#endif
 #include <srvros/capture_write_timing.h>
 #include <srvros/syscall.h>
 #include <srvros/syscall_numbers.h>
@@ -184,6 +187,14 @@ void idt_init(void) {
     }
     idt_set_gate(8, irq0_legacy_stub, IDT_GATE_INTERRUPT);
     idt_set_gate(9, irq1_legacy_stub, IDT_GATE_INTERRUPT);
+#ifdef SRVROS_AIR71_ALLIDLE
+    extern void allidle_rtc_irq(void);
+    idt_set_gate(241, allidle_rtc_irq, IDT_GATE_INTERRUPT);
+#endif
+#if defined(SRVROS_AIR71_JOINT_IDLE) || defined(SRVROS_AIR71_ALLIDLE)
+    extern void joint_timer_irq(void);
+    idt_set_gate(240, joint_timer_irq, IDT_GATE_INTERRUPT);
+#endif
     idt_set_gate(0x80, isr128, IDT_GATE_USER_INTERRUPT);
 #if defined(SRVROS_USER_FRAME_COPY_GUEST_TEST) || defined(SRVROS_SIGNAL_CONTEXT_GUEST_TEST)
     /* Disposable test kernel only: admit the private CPL3 INT3 probe. */
@@ -199,6 +210,13 @@ void idt_init(void) {
 }
 
 static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
+#ifdef SRVROS_PRO121_JITTER
+    bool startup_blit=(frame->cs & 3)==3 && frame->rax==SYS_GFX_BLIT_RECT;
+#ifdef SRVROS_PRO121_DEFER
+    bool defer_blit=startup_blit && pro121_defer_first();
+#endif
+    if(startup_blit)pro121_startup_blit(1);
+#endif
     scheduler_io_syscall(frame->rax);
     scheduler_io_set_user_safe(false);
     syscall_gate_trace(frame);
@@ -216,6 +234,11 @@ static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
      * backends never inherit it, and the copy dispatch revalidates the lease. */
     bool reserved=(frame->cs & 3)==3 && syscall_reserved_append_candidate(frame);
     bool safe=(frame->cs & 3)==3 && (reserved || syscall_io_safe(frame));
+#ifdef SRVROS_PRO121_DEFER
+    /* Take the ordinary gated syscall route, including cancellation checks,
+     * fresh user copy and post-handler handoff, only for a busy first blit. */
+    if(defer_blit)safe=false;
+#endif
     if (!safe) {
         uint64_t start=scheduler_io_active()?latency_clock():0;
         uint64_t gate_at=write_at?process_capture_write_clock():0;
@@ -227,6 +250,9 @@ static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
         scheduler_io_wait();
         process_exit(process_current_kill_status());
     }
+#ifdef SRVROS_PRO121_DEFER
+    if(defer_blit)pro121_defer_admitted();
+#endif
     scheduler_io_set_user_safe(safe);
     uint64_t handler_at=write_at?process_capture_write_clock():0;
     if(reserved) {
@@ -235,6 +261,9 @@ static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
     int64_t write_result=(int64_t)frame->rax;
 #ifndef SRVROS_SYSCALL_CANCEL_HOST_TEST
     __asm__ volatile ("cli" : : : "memory");
+#endif
+#ifdef SRVROS_PRO121_JITTER
+    if(startup_blit)pro121_startup_blit(0);
 #endif
     scheduler_io_set_user_safe(false);
     if(!reserved)process_capture_write_record(CAP_WRITE_HANDLER,handler_at);
@@ -281,7 +310,25 @@ static bool dispatch_user_fault(struct isr_frame *frame) {
     return true;
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../../air71_cpu_wake.h"
+_Static_assert(IRQ_VECTOR_BASE == 32 && IRQ_COUNT == 16, "unexpected IRQ layout");
+#endif
 static void isr_dispatch_inner(struct isr_frame *frame) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    air71_halt_frame(frame->vector,frame->cs,frame->rip);
+    if (frame->vector == IRQ_VECTOR_BASE) {
+        air71_tick=(struct tick_observation){
+            .timer=air71_counting && !(frame->cs & 3) && frame->rip==(uintptr_t)air71_after_hlt
+        };
+    }
+    if (air71_counting && (frame->vector!=IRQ_VECTOR_BASE || !air71_tick.timer)) {
+        forecast_interrupt(&air71_wakes.forecast);
+        preidle_cancel(&air71_wakes.preidle,&air71_wakes.preidle.interrupted);
+    }
+    if (air71_counting)
+        wake_record(&air71_wakes, frame->vector, frame->cs, frame->rip, (uintptr_t)air71_after_hlt);
+#endif
     if (frame->vector == 255) {
         return;
     }
@@ -500,6 +547,9 @@ static void signal_private_common_return(struct isr_frame *frame,bool test) {
 #endif
 
 void isr_dispatch(struct isr_frame *frame) {
+#ifdef SRVROS_PRO121_JITTER
+    uint64_t observation=jitter_enter(frame->vector,frame->rax,(frame->cs&3)==3,frame->rflags);
+#endif
     bool user_timer_return=false;
     bool user=(frame->cs & 3)==3;
     if(user) {
@@ -564,4 +614,7 @@ void isr_dispatch(struct isr_frame *frame) {
         if(user_timer_return)scheduler_preempt_user_return_tick();
         scheduler_user_enter();
     }
+#ifdef SRVROS_PRO121_JITTER
+    jitter_leave(observation);
+#endif
 }

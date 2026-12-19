@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-15. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,36 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Standard offline Unified Home
+
+On MacBookPro11,2 with board `Mac-3CBD00234E554E41`, ordinary desktop
+staging selects the [tested offline Unified Home recipe](#offline-unified-home-on-the-internal-display).
+Build with the pinned Apps, UI and Ports checkouts. Use the compact UUID
+of the prepared USB workspace. The following commands build and stage
+only. They do not install, arm a boot or change the Ubuntu default.
+
+```sh
+make pro112-home
+python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"
+```
+
+Use the internal display and keep the workspace attached until Ubuntu
+returns. Home uses the 2× Retina presenter and persistent USB files.
+Return to console restores the display, saves logs and reboots. The
+previous attended firmware-display check remains available with explicit
+`--desktop-retina`. Keep its command separate from the Home selector.
+Do not substitute a sibling model's power, Wi-Fi or illumination profile.
+
+The promotion build at `60b33eb8c` pins Apps `eb854b480` (SrvrApps #40),
+UI `4c05fc09` and Ports `d1868d112`. Ordinary staging matched both exact-image
+VM cases for release `de680dc681e8e6a8`, including the missing-USB refusal.
+The kernel and loader match native release `ef36a46bd3d0d9e5` byte for byte.
+All 148 initramfs entries matched except for archive timestamps and header
+checksums. Both boot configurations differ only in the release ID. The
+new package has VM evidence. The hardware record belongs to the earlier
+release. The host verifier also checks complete interleaved launch records
+after a split serial line in the VM.
 
 ### December 15 native Retina boot
 
@@ -30,11 +60,2450 @@ selectors clear. The operator deliberately limited this run to a boot check.
 It recorded no keyboard input, fractional scale changes, proof file or
 screenshot. The VM exercised those desktop workflows separately.
 
-Next, establish the Pro11,2 Haswell display layout from this unit's boot
-evidence. Compare the firmware surface with the PCI aperture and panel
-timing before attempting any presentation changes. Coordinate with the
-Air6,1 Haswell work in PR #567. Keep the firmware framebuffer active and
-leave other models' display ownership and register gates unchanged.
+### First tear-free display check
+
+Base `cf3f14639`. The Pro11,2 Retina trial now checks the inherited CPU
+framebuffer mapping. This is the prerequisite for comparing the firmware
+surface with the active Haswell plane. The Air6,1 work in PR #567 has a
+different GPU and panel. Its register and backing observations do not
+establish our layout.
+
+On this board, Ubuntu reports Intel `8086:0d26` revision 08 at 00:02.0,
+subsystem `106b:012e`, a 4 MiB MMIO BAR at 0xa0000000 and a 256 MiB
+prefetchable aperture at 0x90000000. The internal eDP panel's preferred
+2880 × 1800 mode has a 337.75 MHz pixel clock and totals of 3040 × 1852
+(59.99 Hz). Its 52 blank lines correspond to about 468 µs. These are
+Linux reference timings. Measure the live SrvrOS pipe before using a
+blanking interval for presentation.
+
+Linux fb0 reports a pitch of 11,520 bytes. The native SrvrOS capture
+has 256 additional bytes per row. The full stride spans 21,196,800 bytes
+or 5,175 4 KiB pages. The probe checks the exact SMBIOS product and board,
+cached PCI identity and BAR2, pixel layout, alignment, aperture bounds and
+each CPU page translation. It neither reads GPU registers nor alters
+mappings. A diagnostic refusal leaves the ordinary Retina workflow intact.
+
+Run `make test-display-profile test-pro112-surface` and the
+[Retina rehearsal](../ubuntu-device-agent-setup.md#qualify-a-retina-candidate).
+
+#### Native framebuffer mapping verified
+
+On December 15, source `1487b220e`, release `b87a7e68eb649b92`, session
+`session-000662b3c7990a0b-00` passed the CPU aperture check. The boot,
+both rolling snapshots and the verified exit snapshot preserved the same
+report from the single page walk. BAR2 was `0x9000000c`. The 5,175 CPU
+pages were contiguous from aperture offset zero. At pitch 11,776 the
+21,196,800-byte range is `[0x90000000, 0x91437000)`. The probe took no
+display ownership.
+
+The desktop started at 2× and finished at 1.5×. The physical mode remained
+2880 × 1800. All seven prior workspace files matched, offline replay and
+exFAT checks passed, and Ubuntu returned with both one-shot selectors
+clear. Recovery `b9104e58fb899f42` matched its archive.
+
+The CPU view does not establish physical contiguity behind the graphics
+translation table, tiling, a spare buffer or flip safety.
+
+#### Native scanout inspection · December 15
+
+Private Retina kernel `d0f5289b6`, release `10e9e8437e2d0ef7`, session
+`session-000662b42205ed92-00`. Both exact-image VM cases passed. The
+native boot log captured two matching register snapshots around five
+consecutive frame edges. All ten temporary mappings were retired. The
+observer made no GPU writes and took no display ownership.
+
+- The internal eDP panel used pipe A. DDI control was `0x82010006`,
+  transcoder configuration `0xc0000008`. Source and active dimensions
+  were 2880 × 1800 with totals of 3040 × 1852.
+- The primary plane was enabled, X-tiled, format 6, control `0x98000400`.
+  Stride was 11,776 bytes. Programmed and live surface offsets, linear
+  and tile offsets, cursor control and cursor base were all zero.
+  The CPU aperture check again matched 5,175 pages at offset zero.
+- Only fence 0 of 32 was valid. Raw `0x021ff05b00000001` describes an
+  X-tiled range `[0, 0x02200000)` with the same stride. Its 34 MiB cover
+  the 21,196,800-byte surface but cannot fit two such surfaces.
+- Frames 1367–1371 each sampled scanline 1799 just after the transition.
+  First and last clock brackets were 75,634–75,636 and 142,311–142,313 µs.
+  Four intervals bound the mean period to 16,668.75–16,669.75 µs
+  (about 59.99 Hz on the guest clock). The 52 blanking lines imply
+  roughly 468 µs per frame. This does not measure a safe copy interval.
+
+The desktop returned normally in the log. Live collection and archive
+replay matched all four log hashes. Only the complete boot log retained
+the probe. Both collectors marked the exit snapshot incomplete because
+it held 65,396 of 65,536 bytes. Both rolling logs independently show
+`bootlog_snapshot_lines` skipped exactly 140 bytes to the next newline
+at byte 52,291 and match every overlapping byte of the exit log.
+All 12 prior workspace files matched. Offline exFAT was clean, Ubuntu
+remained default with both selectors clear and recovery
+`b9104e58fb899f42` verified. Visual smoothness remains unassessed.
+
+#### Native read-only GGTT audit · December 15
+
+**No second scanout allocation is justified by the inherited mappings.**
+Private kernel `9219017f8`, release `a41dff05acf4561d`, session
+`session-000662b45f2dae6a-00`. Both exact-image VM cases passed.
+Pipe A, the X-tiled plane, fence 0 and the 59.99 Hz timing agreed with
+the preceding trial. Two complete reads of the CPU-visible aperture
+matched entry by entry (131,072 reads, hash `0xad82373354149e21`).
+Both the GGTT and stolen memory had explicit firmware reservations.
+All 74 temporary mappings retired. The probe changed no GPU registers
+or translations and took no ownership.
+
+| Aperture pages, end exclusive | Present | Stolen mappings | Aliases of live pages |
+| --- | ---: | ---: | ---: |
+| Live [0, 5175) | 5,175 | 5,175 | 0 |
+| Remaining fence 0 [5175, 8704) | 3,529 | 3,529 | 0 |
+| Outside fence 0 [8704, 65536) | 56,832 | 51,768 | 44,088 |
+
+The live entries decode to consecutive physical pages in
+`[0x7ba00000, 0x7ce37000)`. The rest of fence 0 continues to
+`0x7dc00000` exclusive and falls 1,646 pages short of a second frame.
+All 65,536 aperture entries were present. All 16,384 stolen pages were
+represented. Beyond fence 0 the counts leave 7,680 distinct additional
+stolen pages and 5,064 mappings outside stolen memory. The summaries
+cannot establish a consecutive run there, exclusive use or permission
+to overwrite any of those pages. Aliases count entries, not distinct
+live pages. Mapped memory may be idle.
+
+Next, identify the exact mapping runs and their consumers, including
+aliases beyond the aperture. Evaluate whether SrvrOS can reserve and
+pin its own backing pages and acquire a dedicated GGTT range with a
+verified restoration path. Keep translations, fences and scanout
+unchanged until those ownership checks pass.
+
+All four saved logs agreed on the probe. Live and offline collection
+matched the snapshot hashes and verified the exit. All 16 prior files
+were unchanged. Recovery `b9104e58fb899f42` matched its archive.
+Offline exFAT was clean. Ubuntu remained the default with both one-shot
+selectors clear.
+
+##### Reproducing the aperture audit at 9219017f8
+
+Build with `make build/pro112-display/srvros.elf all`. Set
+`SRVROS_PRO112_DISPLAY=1` only for `tools/trial qualify retina` with
+the workspace UUID. Require `pro112-display: v=1 status=observed`, two
+matching display snapshots and five consecutive frame edges. The GGTT
+build must retire all 74 mappings (10 display and 64 table pages).
+Require `pro112-ggtt: v=1 status=observed`, 131,072 reads and two passes.
+The Ubuntu PCI values agree on GGC `0x211`, a 2 MiB table starting at
+`0x7b800000` and 64 MiB stolen memory at `[0x7ba00000, 0x7fa00000)`.
+The three range summaries use aperture page intervals [0, 5175),
+[5175, 8704) and [8704, 65536). Duplicate and alias counts cover only
+stolen pages within this aperture. The remaining GGTT is unobserved.
+The gap search covers only pages outside fence 0 and conveys no
+ownership. Check the firmware map coverage flags independently.
+
+Bound four periods using the first and last timestamp brackets.
+Decode all 32 fence pairs and compare the enabled plane's tiling, stride,
+offset and live address against the CPU view before considering flips.
+
+#### Native full-table and memory ownership audit · December 15
+
+**A boot-long RAM reservation looks feasible. GPU use remains unproved.**
+Private kernel `35c64042b`, release `dc78eb625b96146e`, session
+`session-000662b4984d660f-00`. Both exact-image VM cases passed. On
+hardware, two reads of the 2 MiB GGTT matched across all 524,288
+entries. All 522 temporary mappings retired. The decoder reconstructed
+all five runs and reproduced both hashes (full `892f97d9cbd22101`,
+aperture `5ad4cba1e5b22101`). Each interval below excludes its end.
+
+| GGTT pages | Decoded mapping |
+| --- | --- |
+| [0, 16384) | Consecutive from `0x7ba00000`, including live pages [0, 5175) |
+| [16384, 16385) | First live page |
+| [16385, 21449) | Consecutive from `0x6bb3e000` to `0x6cf06000`, owner unknown |
+| [21449, 65536) | First live page repeated 44,087 times |
+| [65536, 524288) | First live page repeated 458,752 times |
+
+All entries were present. These represent 21,448 distinct addresses.
+The long repeated runs cannot establish that their slots are unused.
+The aperture hash changed since the prior boot despite matching counts.
+Revalidate the actual entries on every boot.
+
+The probe searched 2 MiB-aligned bases in usable Limine RAM below
+`0x7b800000`. It excluded every decoded present GGTT address. The PMM
+reported all 5,175 pages in `[0x00800000, 0x01c37000)` free on both
+checks. This is a snapshot in two chunks per check (4,096 + 1,079),
+subject to races and DMA remapping. Never hardcode that base. No pages
+were claimed or pinned and no GPU state changed.
+
+The host PMM test with a synthetic free range confirmed that
+`pmm_alloc_frames_above_tagged` with `PMM_FRAME_RESERVED` can hold this
+size, skip it on a later DMA allocation and reject a free within it.
+That allocator takes a lower bound and can return a different base.
+The existing `pmm_pin_boot_dma` protects a specific inherited pair of
+pages. Neither API supplies an exact, reversible display reservation.
+
+Next, test an atomic exact-range reservation with an owner and explicit
+release on the host, including conflict, partial free and rollback cases.
+Validate the RAM-only reservation on this unit before any translation
+changes. GPU use also needs DMA reachability, control of the selected
+GGTT slots, cache coherency and a tested restoration path.
+
+All four archived logs agreed. The desktop returned after Help scrolling
+with 1,482 trackpad reports and zero malformed reports or errors. The
+same hub port 1 and 2 descriptor failures occurred on the previous
+three boots. Collector attention lines were application scheduling
+records with zero invalid samples. Live and offline exit checks passed.
+All 20 prior files were unchanged and both EFI payloads matched their
+archives. The offline exFAT check found a clean filesystem. GRUB
+verification confirmed Ubuntu remains the default. Firmware boot order
+was unchanged and both one-shot selectors were clear.
+
+#### Native reversible RAM reservation · December 15
+
+**The private Pro11,2 allocator held and released all 5,175 frames.**
+Source `eb6ccfc8a`, release `e7f387583da2314d`, session
+`session-000662b50a442dcd-00`. Host conflict, overlap, stale ticket,
+release and reuse tests passed, including the sanitizer run. Both
+exact-image Retina VM cases passed. The actual reservation ran on the Mac.
+
+Two identical reads of all 524,288 GGTT entries produced five runs
+and hash `7c94dca12f76e8e5`. The 5,064-page mapping starting at index
+16,385 moved from `0x6bb3e000` to `0x6bb4c000` since the preceding
+boot. Select RAM afresh every time. No decoded entry overlapped the
+selected range `[0x00800000, 0x01c37000)`. All 522 temporary mappings
+were retired before the allocator trial.
+
+| Phase | Free 4 KiB frames | Change from baseline |
+| --- | ---: | ---: |
+| Before | 4,051,052 | 0 |
+| Held | 4,045,877 | −5,175 |
+| Released | 4,051,052 | 0 |
+
+The allocator checked bitmap, tags and counts under a single boot CPU
+interrupt guard. The trial wrote no payload bytes or GPU registers.
+The reservation ended before desktop startup. This establishes a
+short-lived allocator transaction only. Next, test a reservation across
+ordinary allocation activity with interrupts enabled and verified cleanup
+on failure and exit. Keep GPU programming out of that trial. SMP safety,
+DMA reachability, GGTT ownership and flips remain unverified.
+
+All four archived logs agreed. Live and offline collection verified the
+exit. All 24 prior files and both EFI payloads matched. The trackpad
+reported 693 packets with no malformed reports or errors. The two
+previously observed hub child enumeration failures recurred.
+Ubuntu returned with both one-shot selectors clear. The privileged
+GRUB check confirmed Ubuntu remains the default and offline exFAT was clean.
+
+#### Native desktop reservation lifetime · December 15
+
+**The 5,175-page reservation survived desktop activity and was released
+on exit.** Private kernel `d232b5a19`, release `e28325746a637dbd`,
+session `session-000662b62aeebbad-00`. Both exact-image VM cases passed.
+The host tests exercised allocation pressure, corrupted tags, interrupted
+startup and cleanup. The native run exercised a normal return.
+
+Both full GGTT reads matched, all 522 windows retired and no decoded
+entry overlapped the selected range `[0x00800000, 0x01c37000)`. The PMM
+checked every page at launch, at both periodic saves and on release.
+Interrupts were enabled on entry to the launch and periodic checks.
+
+| Transition | Free pages before | Free pages after | Change |
+| --- | ---: | ---: | ---: |
+| Claim | 4,051,050 | 4,045,875 | −5,175 |
+| Release | 4,030,569 | 4,035,744 | +5,175 |
+
+Other allocations changed between transitions. The release delta and
+per-page checks establish restoration of this range only. Six windows
+opened, Help scrolled, the desktop reported 1,011 frames and all six
+child processes exited successfully. The two periodic checks preceded
+snapshots at 12.33 and 22.32 seconds on the guest clock. The exit
+snapshot at 29.60 seconds was earlier than the requested 30 seconds of
+desktop use. No long-duration or SMP claim is made.
+
+Live and archived collection agreed on all hashes and flagged the exit
+tail as incomplete. The 65,434-byte tail started at byte 1,026 of 66,460.
+All three earlier logs confirm the first newline after the nominal
+boundary at byte 924 and match the reconstructed stream byte for byte
+through their respective ends. The release and desktop return are both
+in the original exit log. The collector flagged 42 scheduler rows with
+zero invalid samples and a tap rejected for a physical click. The
+trackpad reported 1,698 packets with zero errors. Known hub enumeration
+failures on ports 1 and 2 recurred. All 28 prior workspace files were
+unchanged. Both installed EFI payloads matched the independent archives.
+Ubuntu returned with both one-shot selectors clear. The privileged
+check confirmed Ubuntu as default and a clean exFAT workspace.
+
+No payload writes, GPU programming or DMA handoff occurred in this test.
+Next, exercise CPU-only buffer access and verify contents across a
+longer desktop session before attempting any GPU mapping.
+
+#### Native CPU-only pattern trial · December 15
+
+**All seven full pattern comparisons and the final zero check passed.**
+Private kernel `5f9d07860`, release `7f6b90b458938a8c`, session
+`session-000662b661695d16-00`. Both exact-image VM cases passed.
+The full GGTT audit matched across two reads and all 522 temporary
+mappings retired. The PMM reserved 5,175 pages at
+`[0x00800000, 0x01c37000)` after a fresh exclusion check.
+
+The CPU checked 2,649,600 64-bit words per pass through the kernel
+direct map, including row padding. Fill readback, launch, four periodic
+checks with interrupts enabled and exit all matched. After the worker
+quiesced, the kernel verified zeroes across the same span before release.
+Free frames increased from 4,008,449 to 4,013,624 on release, exactly
+5,175. The probe made no GPU writes or scanout changes. This validates
+CPU access only. Device visibility and display ownership remain open.
+
+Seven windows opened. The desktop reported 1,276 frames, and all seven
+children exited with status zero. The guest clock advanced 43.31 seconds
+between boot and exit snapshots, short of the 60-second target. At
+shutdown, immediately after Terminal reported a successful exit,
+`deskd` logged `reason=surface-copy` for PID 14. The log cannot distinguish
+a size rejection from a failed copy. Preserve this observation for a
+separate teardown check. The trackpad reported 2,562 packets with zero
+errors. The known hub port 1 and 2 enumeration failures recurred.
+
+Live collection and archived replay matched every snapshot hash. Both
+flagged the exit tail as incomplete. Both rolling logs confirm the kernel
+skipped 77 bytes to the first full line at byte 18,123. The reconstructed
+83,582-byte stream matches all three earlier snapshots through their
+respective ends. The original exit tail contains the final pattern,
+clear and release receipts. All 32 prior files were unchanged, offline
+exFAT was clean, both EFI images matched their archives and Ubuntu
+remained default with both one-shot selectors clear.
+
+#### Native CPU shadow presentation · December 15
+
+**CPU copy integrity and cleanup passed for one Help session.**
+Private kernel `82633eeb7`, release `b8fb468bc1efbeda`, session
+`session-000662b6f2e82485-00`. Both exact-image VM cases passed on
+retry after two interleaved serial lines obscured the Settings focus
+marker. The Pro11,2 reused the Pro8,1 presentation session and adapted
+the Air7,2 and Pro8,1 damage masks to 23 columns of 128 × 8 tiles with
+a 64-pixel last column. Scanout stayed on the firmware buffer throughout.
+
+The desktop and presenter each counted 771 frames. The presenter copied
+232,880,640 pixels across 227,792 tiles into pitched RAM and made
+350,332,928 pixel comparisons including 25 full images with zero faults.
+Both periodic padding checks and the exit check passed. The single
+presentation session ended idle. After verified clearing, free frames
+rose from 4,008,484 to 4,013,659, returning all 5,175 pages. There were
+no GPU register or GGTT writes. Device visibility, mapping ownership
+and tear-free flips remain untested.
+
+The operator saw slight slowness and no stale or corrupt pixels. Help
+moved and resized twice. The compositor discarded 106 obsolete commits
+and accepted the final resize. Software draw and blit time averaged
+20.661 ms and peaked at 151.532 ms. This exceeds the 16.67 ms refresh
+budget on average. The timing includes diagnostic work and excludes
+scanout. The boot and exit snapshots were 27.15 seconds apart. The
+planned 45-second run and Text coverage remain open. The previous
+multi-window run used a different workload, so the cost of verification
+alone is unknown. The known hub port 1 and 2 enumeration failures recurred.
+
+Live collection and offline replay verified all four snapshots. The
+36 prior files were unchanged, offline exFAT was clean, both EFI images
+matched their archives and Ubuntu remained default with both one-shot
+selectors clear.
+
+#### GGTT binding preflight
+
+Base `5695ab9fc`. Rehearse partial and complete binding rollback on
+host copies of this unit's captured table. Reuse the Air6,1 firmware
+sampler in the private Pro11,2 kernel with separate build-time PCI and
+DMAR pins. Compare the firmware table and physical memory catalog twice.
+No VT-d register access, GGTT stores, DMA publication or plane changes.
+A matching firmware table cannot authorize a binding. A native write
+requires a separate proof of translation, slot ownership and quiescence.
+
+#### Native DMA firmware preflight · December 15
+
+**The firmware capture and CPU shadow passed. Hardware binding remains blocked.**
+Source `9d55a91d0`, release `4f7a382e7aa121c4`, session
+`session-000662b7a468bf6a-00`. Both exact-image VM cases passed after
+two retries for interleaved serial output. Two native samples matched
+all 36 Limine entries and the complete 136-byte Ubuntu DMAR at physical
+address `0x7ad5f000`. The GPU scope is segment 0 device `00:02.0`.
+
+| DMAR resource | Native physical range | Limine coverage |
+| --- | --- | --- |
+| Graphics remapping unit | [0xfed90000, 0xfed91000) | No entry intersects |
+| Include-all unit | [0xfed91000, 0xfed92000) | No entry intersects |
+| GPU reserved region | [0x7b800000, 0x7fa00000) | Reserved within [0x7b000000, 0x7fa00000) |
+
+The reserved region covers the GGTT and stolen RAM. The CPU shadow
+[0x00800000, 0x01c37000) is usable RAM outside that region. Neither
+native translation state nor device reachability follows from this map.
+Next, check the chipset resource decode, conflicting aliases and CPU
+cache types before admitting any VT-d register reads. Keep the separate
+GGTT slot and quiescence checks closed. No VT-d register reads or GPU
+programming occurred.
+
+Both full GGTT reads agreed (hash `3083eb81816682cf`). All 524,288
+entries were present. Running `tools/pro112_binding.py` with the boot
+log and `--require-firmware` restored a host copy byte for byte after
+0, 1, 2,587, 5,174 and 5,175 simulated stores. This grants no slots.
+
+Help, Text and Files exited normally over a 63.04-second snapshot
+interval. Text closed with 47 bytes. The presenter checked 2,230 frames
+including 70 full comparisons, with zero faults. Six periodic padding
+checks and the exit check passed. Verified clearing and release returned
+5,175 frames. Software draw and blit averaged 9.428 ms and peaked at
+150.295 ms. Visual smoothness was not reported. The trackpad logged
+3,993 reports without errors. Hub ports 1 and 2 still failed enumeration.
+
+Live and archived collectors matched all hashes and receipts but marked
+the 65,535-byte exit tail incomplete. The first byte at the nominal
+64 KiB boundary was a newline. The exit tail starts at byte 8,838 and
+matches 58,820 bytes of the last rolling snapshot. All four original
+snapshots agree across the reconstructed 74,373 bytes. All 40 prior
+files and both EFI images matched. Offline exFAT was clean, Ubuntu
+remained default and both one-shot selectors were clear.
+
+#### Shared Haswell cache preflight
+
+Integration base `6b56c0ee0` includes main through `d3198a9a6` (#619)
+and its SrvrApps pin `1de274664`. Share the Haswell firmware and CPU
+cache probes and host verification across the private Retina and Air
+builds. Retain exact board, PCI, CPU and DMAR checks. No verified Air6,2
+DMAR pin is in this checkout. Reject that machine for native probing
+until independent capture and review. No Air display takeover code,
+VT-d register reads, mapping changes for VT-d or new GPU writes on Pro.
+Next checkpoint is two stable PAT/MTRR snapshots and page-table walks
+bracketed by matching firmware observations.
+
+The Pro uses CPUID `0x40661` and the Air6,1 uses `0x40651`. Both
+use a 39-bit physical address check and the same two reserved neighbors
+around the firmware-declared graphics and peer VT-d units. The gap
+remains a candidate only. The probe walks the CPU direct map at
+`HHDM + 0xfed90000` and a proposed unused window before and after
+each cache sample. It reads page-table RAM only and never dereferences
+the target. An absent direct path does not exclude other aliases.
+
+Run `python3 tools/haswell_inventory.py CAPTURE` on a Linux export from
+each machine. An unpinned Air6,2 result is inventory only. For this Pro's
+private Retina boot use `python3 tools/pro112_binding.py BOOT_LOG --require-cache`
+to check firmware, PAT, MTRRs, the page walks and the offline rollback.
+Keep the ordinary Retina kernel and Air6,1 takeover build independent.
+`make test-pro112-cache test-haswell-cache-context` exercises both decoders.
+
+#### Native shared Haswell cache observation · December 15
+
+**Both Pro11,2 cache samples passed the shared checks.** Source
+`8737a37ba`, release `80b9c7ebd996a2f9`, session
+`session-000662b8759f56a6-00`. Both exact-image VM cases passed.
+Two complete firmware captures bracketed the cache checks. All four
+DMAR copies matched the unit pin and all 36 Limine entries agreed.
+
+| Observation | Pro11,2 | [Air6,1 reference](../macbookair6-1-dma-inventory.md#native-cachecontext-observation-2026-11-05-closeout) |
+| --- | --- | --- |
+| CPU signature | `0x40661` | `0x40651` |
+| PAT | `0x0000010500070406` | `0x0000010500070406` |
+| MTRR capability / default | `0xd0a` / `0xc06` | `0xd0a` / `0xc06` |
+| MSR / page-table reads per sample | 37 / 8 | 37 / 8 |
+| Sample durations | 52 / 47 µs | 63 / 58 µs |
+| Direct map and proposed window | Both absent at level two | Both absent at level two |
+
+All eight walks agreed for the respective addresses. On the Pro the
+variable MTRR covering [0x80000000, 0x100000000) was uncacheable.
+At `0xfed90000` the modeled effective type was uncacheable for PAT
+indices 0, 2 and 3. No actual target leaf was present at either path.
+The probe made no VT-d loads, created no VT-d mapping and wrote no MSRs.
+The next check is a bounded alias census and NX verification with the
+kernel as the sole address space before user startup. Resource ownership,
+window creation and retirement still need independent validation before
+the first register sample. All 524,288 GGTT entries remained present.
+
+The boot and exit snapshots were 24.92 seconds apart. Help moved and
+exited normally. The CPU shadow recorded 721 frames, 23 full checks,
+463,861,248 pixel comparisons and zero faults. Both periodic padding
+checks and the exit check passed. All 5,175 frames were cleared and
+released. Draw and blit time averaged 18.289 ms and peaked at 384.743 ms.
+The trackpad recorded 1,662 reports without errors. The known hub port
+1 and 2 enumeration failures recurred.
+
+Live collection and archived replay matched all four snapshots and
+verified the 40,466-byte exit. Each earlier snapshot is an exact prefix.
+All 44 prior USB files and both installed EFI payloads matched.
+Ubuntu booted with the original firmware order and no pending one-shot.
+Offline exFAT and GRUB checks passed. Ubuntu remained default. Only
+Help launched. Text and the 30-second activity target remain unverified
+in this build.
+
+**Offline PCI configuration mapping check.** The Ubuntu MCFG matches
+the [Air6,1 layout](../macbookair6-1-dma-inventory.md) byte for byte.
+The native log confirms one allocation and successful ECAM configuration.
+For this archived segment 0 window (buses 0–155), the current Pro mapper
+uses 39,936 separate 4 KiB pages. The source-derived minimum of 81 page
+tables exceeds the alias census limit of 64. This is a lower bound,
+not an observed graph. Both Pro cache snapshots yielded effective UC
+at PAT index 2 for each 4 KiB page across all 78 proposed 2 MiB regions.
+Before running the census, adapt the Air's checked early ECAM path to
+the Pro, validate fresh machine and memory guards and verify adoption.
+No native large-page mapping or window was tested in this run.
+
+#### Pro11,2 large-page ECAM trial · December 16
+
+Base `c9da52a5a` with main through `d3198a9a6`. Keep the newer FAT
+work separate. Reuse the Air6,1 ECAM boot gate, VMM publication and PCI
+adoption in a private Retina ELF with the Pro CPU, PCI, DMAR and eight
+logical processor checks. Retain the Air's four-processor policy. Scope
+is 78 CPU large pages for the existing 156 MiB PCI configuration window,
+with no VT-d window, GPU mapping or scanout programming. Require stable
+pre-PCI checks, one adoption and a clean desktop return. The complete
+alias census remains a separate checkpoint.
+
+Build `build/pro112-ecam/srvros.elf` and use only `SRVROS_PRO112_ECAM=1`
+with the Retina qualification. The ordinary and previous private ELFs
+do not request multiprocessor information. The dedicated image checks
+this board, BSP 0, IDs 0–7, parked secondary CPUs, the exact DMAR and
+MCFG and both cache snapshots. A refusal before publication leaves the
+ordinary PCI mapper available. An uncertain publication or failed
+adoption halts before USB. Photograph the halt and restart into Ubuntu.
+A normal desktop alone cannot establish that PCI used large pages.
+
+Run `make test-ecam-boot test-pro112-ecam` for both profiles. After
+collection run `python3 tools/pro112_ecam.py SESSION_DIRECTORY`. The v6
+receipt in `ecam.log` records eight processor IDs, full page-directory
+contents, upper-table changes, the mapping registry, firmware and cache
+evidence. Compare it with the later observations in `boot.log` and the
+matching reference in `exit.log`. Keep Air v5 and Pro v6 separate.
+
+**Native result.** Release `713673338e2e23ac` from `c8426a462`,
+session `session-000662c454730814-00`, passed ECAM adoption. All five
+logs matched their archived copies. The v6 decoder verified eight CPUs,
+78 large pages, 39,936 equivalent 4 KiB pages and 56,606 µs elapsed.
+The CPU shadow completed 3,049 frames with zero comparison faults and
+returned all 5,175 pages cleanly. No VT-d reads or GPU writes occurred.
+The full alias census remains open. Exit was verified, exFAT was clean,
+Ubuntu remained first with no pending selection and recovery
+`b9104e58fb899f42` was verified.
+
+**Open resize regression.** Heavy bottom-edge resizing left Text's
+contents apparently unresponsive while window resizing and close still
+worked. The last logged main-window commit was generation 130 at
+823 × 240. The final 802 × 837 outer frame needed 800 × 792 content.
+The desktop released 155 stale commits for PID 8 across the run.
+Text still opened a child dialog and exited normally. The log cannot
+distinguish unsent input from edits hidden by a stale front buffer.
+
+There were 69 process page-map failures in one address space at
+`0x2f200000`, a 2 MiB boundary 249 spans above USER_MMAP_BASE.
+The log does not associate that address space with a PID. Test repeated
+surface replacement with and without ECAM, recording PID, table count,
+mapping failure reason and requested versus committed generation.
+Check the 256-table limit and empty tables retained after unmap before
+changing memory policy. Require typing and clicking to work after the
+last resize and verify the final content size.
+
+#### Text resize investigation · December 16
+
+Use `dc0dfef10` with its unchanged companion pins. Reviewed main through
+`9aa417e0b` (FAT and Air Home changes remain separate). Reproduce repeated
+bottom-edge resizing, check the process mmap search and VMM table usage,
+and exercise input and save after replacement with the desktop VM tests.
+Scope the correction to the failing allocation or desktop path. Retest
+the same ECAM configuration before continuing the alias census.
+
+**Reproduction and fix.** The ordinary VM with temporary failure logging
+identified Text PID 8 at the limit of 256 tracked page tables. Its first
+failed page was `0x2f200000`, matching the native failure address. The
+slower VM drag rolled back to 720 × 768, so it reproduced exhaustion
+without reproducing the complete input symptom. A separate desktop
+fixture reproduced an ignored refusal after a stale frame release.
+The refused client retained a different canvas from the displayed one.
+
+`22b4b7704` preserves an available mmap gap when growing past a live
+buffer. The 601-size host sequence reached 31 MiB instead of 1,535 MiB
+of virtual span. The page-table limit is unchanged. `d83573e9d` retries
+the displayed geometry on an overlapping resize refusal and bounds
+that retry. The process service, desktop session and desk app host
+tests passed. The temporary logging was removed.
+
+`f5c1522b5` adds the VM stress case in [testing](../testing.md). With
+Apps `1de274664`, UI `4c05fc09c` and Ports `6c30b9a75`, the 1920 × 1080
+drag reached generation 366 (720 × 845) without mapping failure or
+rollback. Clicking below the former content area and typing worked.
+Both files matched exactly. The 800 × 600 arrangement test also passed.
+
+Release `ce034ef7637d3a4c` from the clean stress-test commit passed both
+Retina VM workspace cases using the same Pro ECAM option.
+
+**Native resize stress passed, exit evidence incomplete.** Session
+`session-000662c4a7992197-00` ran at 2×. The operator could no longer
+reproduce the input freeze and chose Return to console. Through 72.36 s
+all seven recorded drag endings had a matching next Text frame. The
+last was generation 858, 1260 × 511 inside a 1262 × 556 window.
+There were 774 stale releases, no page-map failures (previously 69)
+and no resize refusals or forced restores. The last two bottom-edge
+drags reached generations 235 and 681. The early ECAM report matched
+the periodic reference.
+
+All four available files matched their archived copies. Live and
+archive collection reported a missing `exit.log`. The last snapshot
+used 124,395 of 131,072 bytes. Only 6,677 remained, versus 10,570
+from the first close request through the end of the earlier ECAM run.
+The extended logger refuses a lost prefix. Overflow is likely but
+unconfirmed. Close/reopen, final shadow comparison and RAM release
+lack complete log evidence. The USB was clean, recovery verified,
+Ubuntu first and no one-shot selection pending. Preserve this run
+separately from the shorter close/reopen check.
+
+**Short return verified.** On the same release, session
+`session-000662c4c5856d6a-00` saved all five logs. Live collection
+and archive replay verified the 115,234-byte exit snapshot. Text
+committed 720 × 900 at generation 15 after bottom-edge growth.
+The two Text processes closed documents of 36 and 7 bytes and both
+exited with status 0. No page-map failures or resize rollbacks appeared.
+This confirms nonempty input after reopen. The log does not time
+individual keystrokes against the resize. The collector flagged two
+tap rejections classified as physical clicks.
+
+The decoder verified all 78 ECAM leaves, 1,027 shadow frames with zero
+faults and clean release of 5,175 pages. No VT-d reads or GPU writes.
+The 57 prior workspace files were unchanged, exFAT clean, recovery
+verified, Ubuntu first and no one-shot selection pending. Together
+with the operator's stress result this closes the observed Text resize
+regression on this unit. The longer run still lacks its own exit log.
+Next graphics checkpoint is the full memory-alias census.
+
+#### Managed-root census and VT-d inspection · December 16
+
+Base `d6eb11cd2`, unchanged companion pins. Reviewed main through
+`a0b600140`. Keep newer FAT, Air Home and Broadwell work separate.
+Reuse the Haswell RAM-only walker and cache guards in a separate Pro
+ELF after ECAM adoption, before display setup and user roots. Decode
+both DRHD pages, prospective cache policy and ECAM continuity offline.
+Keep the shared Air parser pinned to its own model. Require native
+evidence and a fresh live resource and retirement check before register
+sampling. No VT-d mappings, GPU writes or DMA ownership in this step.
+
+Build `build/pro112-alias/srvros.elf` and set only
+`SRVROS_PRO112_ALIAS=1` for Retina qualification. This variant uses a
+256 KiB capture. A single guarded preparation and two exact passes
+share 100 ms, with at most 64 tables and 32,768 entries per traversal.
+A refusal allows the CPU desktop to continue. A working desktop is
+insufficient evidence of a complete census.
+
+Run `make test-pro112-alias test-pro112-ecam test-pro112-cache test-haswell-alias-context`.
+After return use `python3 tools/pro112_alias.py SESSION_DIRECTORY`.
+The decoder verifies both passes, both DRHD physical addresses and
+the ECAM path from the same session. Review any alias before proceeding.
+An empty list covers only that managed root at capture time. The
+prospective uncached leaf is a model, not a device mapping. A separate
+zero-load mapping and retirement trial must precede VT-d register reads.
+
+**First native census refused.** Release `709808e64118a472` from
+`f5d349aa2`, session `session-000662c53ccab2c7-00`, prepared 41 tables
+(20,992 entries) in 12,881 µs. Pass one filled 4,096 encoded bytes
+while encoding table 40 after 20,480 reads. Pass two never started.
+No alias conclusion follows from the partial count. No VT-d reads
+or GPU writes occurred. All five logs matched archived copies.
+Exit was verified, 831 shadow frames had zero faults and 5,175 pages
+were released cleanly. Recovery was verified, USB clean, Ubuntu first
+and no one-shot boot pending. Archive replay retained the refusal.
+
+**Retry scope.** Keep the same base and companion pins after reviewing
+main through `fef6d69cf`. The private Pro census now allows 16 KiB per
+encoded pass (32 chunks). Air retains 4 KiB. The time, RAM source, table
+and read bounds and exact two-pass comparison are unchanged. A synthetic
+41-table case reproduces the old cutoff and passes with the Pro budget.
+An instrumented host adapter with the local DMAR pin and synthetic tables
+round-tripped 14,895 bytes per pass. Native completion remains pending.
+
+**Native census complete.** Release `cd4cedf7b7e03285` from `d9582fb02`,
+session `session-000662c55f2f9953-00`. Preparation and two identical
+passes covered 41 tables and 20,992 entries per traversal in 38,117 µs.
+Each encoded pass used 4,365 bytes. The sole managed root had 13,481
+4 KiB, 1,577 2 MiB and 13 1 GiB leaves. Neither DRHD page had an alias.
+All 78 ECAM leaves matched. Root entry 384 uniquely referenced the
+directory pointer table and its slot 7 was zero. PAT3 modeled strong UC.
+No VT-d loads, translation-state observation or ownership grant.
+All five logs matched and replay passed. 893 shadow frames had zero
+faults and 5,175 pages were released cleanly. The 67 prior workspace
+files were unchanged, exFAT clean, Ubuntu first, no pending selection
+and recovery verified.
+
+#### VT-d temporary mapping qualification · December 16
+
+Use the above base with unchanged pins. Reviewed main through
+`64dce9ecf` and open work. Keep newer FAT and other machines separate.
+Adapt the Air window gate, VMM and retained evidence for a private
+eight-CPU Pro test. Recheck the live graph, ownership of the two new
+page tables and exact slot before publication. Verify removal, TLB
+invalidation and both frees before continuing. No register access.
+A failed or uncertain cleanup must halt before USB. Preserve earlier
+images and the Air's smaller receipt limits.
+
+Build with `make test-pro112-window build/pro112-window/srvros.elf` and
+qualify with `SRVROS_PRO112_WINDOW=1 tools/trial qualify retina --uuid 0e535900`.
+Only this private kernel attempts the temporary 4 KiB supervisor RO/NX
+PAT3 mapping of 0xfed90000. It rejects a shared parent and reserves
+time for cleanup before publication within the 100 ms limit. No
+register sampler is linked. Photograph any `WINDOW BOOT HALTED` or
+`ECAM BOOT HALTED` screen and restart into Ubuntu without retrying.
+Preserve window.log with the other five logs. Run
+`python3 tools/pro112_window.py SESSION_DIRECTORY` to check the Pro
+receipt against the earlier ECAM, graph, firmware and cache samples.
+A retired window alone cannot establish translation state or GPU ownership.
+
+#### Temporary graphics VT-d mapping result · December 16
+
+Source `be43425c6`, release `710e9bfb982c9fbc`, session
+`session-000662c5a4827c6b-00`. Both exact-image VM checks passed.
+The initial post-PCI census found no aliases of either DRHD in the
+managed kernel root. The fresh mapping census covered 41 tables and
+20,992 entries per traversal with matching 4,419-byte passes.
+The complete operation took 64,582 µs within the 100,000 µs limit.
+The retained proof verifies one parent link, one unlink, two TLB
+invalidations, both private table frames freed and the claim released.
+No target reads or writes. Translation state and DMA ownership remain
+unknown. Any subsequent sample requires fresh admission.
+
+All six logs matched and replay verified the exit snapshot. The sole
+attention line was `hsw-window-failure: reason=none gate=none words=52165`.
+The CPU shadow path completed 917 frames with zero faults and released
+5,175 pages cleanly. All 72 prior workspace files were unchanged.
+Ubuntu remained first with no pending boot, recovery verified and exFAT clean.
+
+#### Graphics DRHD read-only scope · December 16
+
+Keep the tested Pro base and matched submodules. Reviewed main through
+`0ec80b77f` (FAT changes) and open work including #567 and #627.
+Reuse the Air read-only VMM, two fresh gates, serializer and host
+decoder in an isolated Retina image. Require the Pro topology, cache,
+firmware and managed-root evidence on this boot. Read only graphics
+DRHD0 VER, CAP, ECAP, GSTS and RTADDR twice with the existing brackets.
+No DRHD1 access, writes, root dereference, GPU programming or ownership.
+Verify both retirements and the same-session evidence independently.
+Keep the Air profile, ordinary kernels and recovery unchanged.
+
+Build `make test-pro112-sample build/pro112-series/srvros.elf build/pro112-sample/srvros.elf`.
+Qualify each private kernel separately with `tools/trial qualify retina --uuid 0e535900`.
+First set only `SRVROS_PRO112_SERIES=1` for two independent mapping
+lifetimes and all 24 path checks with no target loads. This differs from
+the single-window test in its pre-set accessed bits, fresh per-slot checks,
+independent retirement and 20–100 ms gap. Verify the native result with
+`python3 tools/pro112_sample.py --qualification SESSION_DIRECTORY`.
+Only after that passes, use `SRVROS_PRO112_SAMPLE=1` for the separate
+read-enabled image and omit `--qualification` on replay. Each ELF requires
+its own unique vtd-window option. The read image repeats cache and EFER
+admission before each load and after each batch. Use the same short Help
+scroll and Return to console. Retain window.log and all five other logs.
+Photograph any `READ QUALIFICATION HALTED` or `ECAM BOOT HALTED` screen,
+then restart Ubuntu without retrying. Never infer ownership or follow
+the observed root address from these samples.
+
+#### Two-pass qualification refused · December 16
+
+Source `c0f33ae3b`, release `7c54c29c3e698d01`, session
+`session-000662c5e478504c-00`. Both temporary mappings retired in
+69,814 and 69,508 µs with a 68,977 µs gap between slot batches. All
+24 paths were checked without register access. Strict offline replay
+rejected the cross-pass graph. The only difference was PT 0x7af01000
+entry 126 changing from 0x62ab1001 to 0x62ab1021 at virtual address
+0xffffffff8027e000. The CPU set the accessed bit on the second gate's
+code page. Preserve this as a failed qualification. Six snapshots matched,
+846 frames had zero faults, 5,175 pages were released, all 78 prior files
+were intact, exFAT was clean and Ubuntu and recovery were verified.
+
+Reviewed main through `60b6bb883`. Retain the same Pro base and enable
+the sampler's bounded code and both-gate preparation in the isolated
+Pro no-load qualification too. Validate both sides of each first touch
+inside the original deadline. Keep exact graph equality, all budgets,
+the separate tokens and the register-free qualification binary.
+
+#### Primed qualification interrupted by USB input failure · December 16
+
+Source `d8fa1a1aa`, release `6dbabfb2ddb19c91`, session
+`session-000662c60d6b5483-00`. The operator reported no pointer
+movement at the desktop. Port 12 identified Apple 05ac:0262 but its
+full configuration descriptor transfer failed with completion code 1.
+No USB keyboard or mouse registered. Help committed a frame and the
+scheduler and periodic USB snapshots continued through 52.65 seconds.
+No exit snapshot, desktop return or final RAM release proof. Both
+rolling references independently replay the two exact 42-table graphs
+and retirements (70,940 and 70,805 µs, slot gap 70,297 µs, zero target
+loads). This is partial evidence only. Five logs matched, 84 prior
+files unchanged, exFAT clean, Ubuntu default and recovery verified.
+
+Reviewed main through `408dee48a` and the open device work. Keep the same
+Pro base. Gate private two-pass desktop launch on the built-in keyboard
+and trackpad endpoints together. On absence, skip the UI, quiesce logging,
+release the reservation, persist a failed return and reboot to Ubuntu.
+Add Apple descriptor failure detail without retrying or accepting a short
+transfer. Repeat the zero-load trial before considering register reads.
+
+#### Two-pass mapping qualification passed · December 16
+
+Source `1536fb912`, release `adceb47e78450528`, session
+`session-000662c6e4dd4260-00`. Strict replay matched both 42-table
+graphs, all 24 slot paths and both retirements. Lifetimes were 71,255
+and 69,074 µs with a 68,560 µs slot gap and no register access.
+The integrated keyboard registered with zero reports, so typing remains
+untested. The trackpad delivered 1,952 reports with no errors. This
+boot did not reproduce the intermittent descriptor failure. The desktop
+returned cleanly after 680 shadow frames with zero faults and released
+5,175 pages. Six logs matched, all 89 prior files were unchanged, exFAT
+was clean, Ubuntu first, no next boot selected and recovery verified.
+
+Reviewed main through `63fea3e62` (ext2). Retain the tested base and
+input guard for the separately qualified Pro read-only sampler. Require
+fresh live checks on both graphics DRHD0 windows and retain the raw
+bracketed values. No other unit, root traversal, command or GPU write.
+
+#### Native graphics VT-d sampler passed · December 16
+
+Source `6f6f664cd`, release `9c85cbbba845558f`, session
+`session-000662c7039ed95e-00`. Both exact-image VM cases passed.
+The private Pro reader completed 24 of 24 aligned 32-bit reads on
+graphics DRHD0 at `0xfed90000`, with no target writes. The two sets
+of bracketed observations matched across a 68,218 µs gap. Both 42-table
+graphs matched exactly. Both temporary mappings retired and the claims
+were released in 69,623 and 69,248 µs respectively.
+
+| Register | Observed in both passes |
+| --- | --- |
+| VER | `0x00000010` |
+| CAP | `0x00c0000020660462` |
+| ECAP | `0x0000000000f0101a` |
+| GSTS | `0x00000000` |
+| RTADDR | `0x0000000000000000` |
+
+All five match the [Air6,1 observation](../macbookair6-1-vtd-read-caller-audit.md#captured-capability-interpretation-2026-11-07).
+Graphics translation, queued invalidation and interrupt remapping were
+disabled at the sampled endpoints. RTADDR was zero and was never followed.
+DRHD1 was untouched. These snapshots cannot prove continuous state, idle
+GPU engines, firmware exclusion or GGTT ownership.
+
+The independent GGTT observation still found no gap. The repeated
+first-page mapping inside the aperture began at page 21,448 on this
+boot, one page earlier than the December 15 full-table record. Recheck
+each boot. Before changing any entry, audit active consumers, exclusion
+and rollback for a proposed slot range. Leave scanout unchanged.
+
+The built-in trackpad produced 2,325 reports with zero errors. The
+keyboard registered with no reports. The CPU presenter checked 731
+frames with zero faults and released all 5,175 pages. Desktop exit
+and all six snapshots verified. All 95 prior files were unchanged.
+Offline exFAT was clean, Ubuntu remained first, both one-shot selectors
+were clear and recovery release `b9104e58fb899f42` was verified.
+
+### December 16 · Pro11,2 GGTT ownership and RAM rollback trial
+
+Unit on #616 from 93a4b5e21. Reviewed main 21be5df47 and the Air work
+on #567. Keep the preceding companion pins and known-good recovery.
+Test a single software lease over a RAM copy at the Air's 320 MiB offset,
+sized for the Retina buffer. Require a stable complete table, exclusions,
+interrupted rollback, live PMM ticket through desktop exit and exact restore
+before release. Keep all device slots unowned. No GGTT, GT, VT-d or plane
+stores and no scanout switch. Use the no-read VT-d profile and input guard.
+Collect the full session and check Ubuntu recovery before escalating.
+
+Build with `make build/pro112-bind/srvros.elf test-pro112-display` and
+qualify via `SRVROS_PRO112_BIND=1 tools/trial qualify retina --uuid 0e535900`.
+This uses the series no-read configuration. Verify the staged ELF digest
+against the bind build. Replay with `python3 tools/pro112_lease.py SESSION`.
+The 15 prior complete boot logs with PMM holds all reconstruct the same
+458,752 upper aliases of live page zero. Five earlier captures lack required
+records. Slot 81,920 is a RAM fixture only. Its 5,175 entries span six PTE
+pages. Compare all 6,146 words including both neighbors and page padding.
+Neither alias repetition nor a disabled graphics translation sample proves
+firmware or engine retirement. Require a separate ownership decision,
+cache and invalidation protocol, and retention on uncertain publication
+before any live bind. This trial intentionally releases only unpublished RAM.
+
+Native result for `7eb8f152676fadbd` from `0bf523626` in
+`retina-cnl1bnpn`, session `session-000662c7455d5c48-00`. Both exact-image
+VM cases passed. The two full GGTT reads matched (hash `5fe7baed76f08d3a`).
+Every upper slot still aliased live page zero. Ticket 1 held 5,175 pages
+at `0x800000`. The RAM trial undid 2,587 entries, then held the full
+mapping at slot 81,920 (hash `9122d378ddd1abc8`). After 1,557 shadow
+frames with zero faults it restored 5,175 entries, checked 6,146 words
+(hash `8ad6521562b2ca65`) and returned exactly 5,175 cleared frames.
+Both no-read VT-d windows retired. No device binding or display switch.
+
+Keyboard and trackpad logged 109 and 2,662 reports respectively with zero
+errors. Hub slot 2 ports 1 and 2 again failed descriptor reads as on the
+preceding sample. No operator assessment recorded. All six logs matched
+on replay, exit verified and all 101 prior files were unchanged. Clean
+offline exFAT, Ubuntu first, no pending selector, recovery `b9104e58fb899f42`
+verified. Next inspect Pro-specific GT wake state and firmware consumers
+before considering the Air's engine parking or device writes.
+
+### December 16 · Pro11,2 GT and firmware preflight
+
+Unit #616 at 3ef92992f. Reviewed main 2fa55e9ba, Air #567 and #627.
+Keep the same companion pins. Extend the shared GT preflight with the
+Pro BAR and a private no-read VT-d Retina image. Sample only request,
+acknowledgement, ASLS and SWSCI around a CPU-only RAM rehearsal, classify
+the OpRegion extent without following firmware pointers and return
+automatically. Exercise engine capture on host fixtures only. No forcewake,
+engine, plane, GGTT or firmware writes. Preserve Ubuntu and recovery.
+
+Build `make build/pro112-gt/srvros.elf test-pro112-display test-intel-gt-preflight test-air61-wake`.
+Use `SRVROS_PRO112_GT=1 tools/trial qualify retina --uuid 0e535900` and
+verify the private ELF digest. Only the Pro skips the desktop. The GT
+trial uses the series configuration with VT-d loads compiled out.
+After successful qualification and display retirement it samples
+0xa188 and 0x130044 twice per phase through separate read-only mappings.
+Replay `python3 tools/pro112_gt.py SESSION`. Expect boot, ECAM, window
+and exit evidence. No periodic snapshot or scale change is required.
+Even stable zero values do not authorize engine access. Check the Pro's
+own ASLS and memory catalog before considering an OpRegion header read.
+
+Release `b2d52650d9cfdf7e` from 32069df1f, run `retina-xwpnkx26`,
+session `session-000662c772f54077-00`. Both VM cases passed. Both native
+phases took 48 us and read two zero request/ack pairs each. Eight
+mappings retired. ASLS 0x7ad18190 and SWSCI 0x8000 matched. The nominal
+8 KiB region fits in ACPI NVS [0x7ad14000,0x7ad53000). All three pages
+shared a single 2 MiB direct-map leaf with write-back policy. No prior
+aliases for the eight candidate GT pages. No engine reads or GPU writes.
+RAM pattern, restore and 5,175-page release passed. All four logs matched,
+107 prior files intact. The initial offline ECAM check incorrectly
+required a desktop exit. Replayed the unchanged logs with explicit
+automatic-mode validation. The two hub child descriptor failures recurred.
+Clean exFAT, Ubuntu first, no pending one-shot, recovery verified.
+
+### December 16 · Pro11,2 firmware readiness
+
+Continue #616 with the same pins, private GT image and automatic return.
+Add the shared Intel OpRegion observer behind exact Pro endpoint, catalog,
+direct-map and cache checks. Read only fixed header and advertised status
+words twice. No mailbox call, additional firmware mapping, forcewake,
+engine access or hardware writes. Verify replay against the GT evidence.
+
+Build `make build/pro112-opregion/srvros.elf test-pro112-display test-intel-gt-firmware`.
+Use `SRVROS_PRO112_OPREGION=1 tools/trial qualify retina --uuid 0e535900`.
+Check the staged ELF digest against that build. The same unattended GT
+recipe now also requires two stable samples through the existing supervisor
+2 MiB write-back leaf at 0xffff80007ad18000. Use
+`python3 tools/pro112_opregion.py SESSION` on the four logs. Skipped
+mailboxes are unknown. Even a full Air idle-field match grants no ownership.
+
+Native `5203b820d12c1ffc` from 45cd8a96c, `retina-n18w7t2w`,
+session `session-000662c7a8190d50-00`. Automatic return verified. Both
+13-word observations (111 and 102 us) matched, version 0x02000000,
+mailbox mask 0x1f and six zero status fields. All three cache checks
+passed, both direct-map views closed, no new firmware mapping. Four
+request/ack pairs were zero, all eight GT mappings retired. RAM-only
+rollback verified 6,146 words and returned all 5,175 cleared frames.
+No engine reads, GPU writes, forcewake request or ownership grant.
+All four logs matched on replay, 111 prior files intact. Hub child
+descriptor failures on ports 1 and 2 recurred. Clean exFAT, Ubuntu
+first, both one-shot selectors empty, recovery b9104e58fb899f42 verified.
+
+The Air's firmware idle fields match, but its display route does not.
+Of the 26 controls in `hsw_wake_route`, the Pro snapshot covers four.
+Pro/Air values differ at 0x7f008 (0xc0000008/0xc0000018), 0x6f400
+(0x82010006/0x82200000) and 0x70180 (0x98000400/0x98004400).
+Cursor A control is zero on both. Capture all 26 controls twice with
+the shared well guards before defining a Pro-specific route check.
+Keep engine inspection gated on a separate bounded wake transaction.
+
+### December 16 · Pro11,2 display route qualification
+
+Unit #616 from 0db93669a. Reviewed main 5900c25cf and #567 / #627.
+Keep existing companion pins. Add a private automatic Pro11,2 image
+and offline verifier for the shared 26 Haswell display controls. Bracket
+the GGTT census with two well-guarded reads and cross-check the four
+existing eDP/plane/cursor values. Require an independent boot to confirm
+a candidate profile. No forcewake request, engine reads, display writes,
+GPU memory grant or route changes. Keep Ubuntu and recovery intact.
+
+Build `make test-pro112-display build/pro112-route/srvros.elf`. Qualify
+`SRVROS_PRO112_ROUTE=1 tools/trial qualify retina --uuid 0e535900`
+and verify the private ELF digest. Use the internal panel only and
+keep the native configuration fixed across independent one-shot boots.
+Expect two complete 26-word samples, unchanged power wells, 526 retired
+display/GGTT mappings and the full unattended OpRegion and RAM evidence.
+Run `python3 tools/pro112_route.py SESSION` for a candidate, then
+`python3 tools/pro112_route.py SESSION --compare SECOND_SESSION`.
+Check distinct recorded boot IDs and matching release separately. Reject
+drift without adding masks or inferring ownership.
+
+First native capture `e24fd3b003d41c43` from 7c44ddc1f, run
+`retina-hm1u4fsp`, session `session-000662c8021e90bc-00`. Both 26-control
+reads matched (12 and 15 us), all four wells stayed stable, all 526
+mappings retired and 5,175 cleared RAM pages were released. GT and
+OpRegion checks passed. Four logs verified, all 115 prior files intact.
+The two USB hub child descriptor failures recurred. Clean exFAT, Ubuntu
+first, no pending selectors, recovery verified.
+
+The internal-panel candidate in `kernel/diagnostics/pro112_route_profile.h`
+differs from the Air at the three previously identified controls plus
+0x64000 (Pro 0x80000017, Air 0x80000011). Host tests reject all 832
+single-bit changes and the Air vector. The predicate is host-tested only.
+Keep the same installed observer for independent confirmation before
+using the candidate in any native check. No wake or engine authority.
+
+### December 16 · Pro11,2 internal-panel route confirmed
+
+Independent run `retina-hq5o8gw5`, session `session-000662c8130c3002-00`,
+used the same installed release `e24fd3b003d41c43` and manifest as
+`retina-hm1u4fsp` with distinct Ubuntu boot IDs. Both 26-word observations
+(17 and 15 us) exactly matched the first boot's two observations. All four
+power wells matched before and after each pass. The host-compiled
+`pro112_route_pair_matches` accepted both recorded pairs including raw
+offsets and timing checks. Use this exact profile for the MacBookPro11,2
+internal panel only. Reject unknown configurations and recheck identity,
+route and firmware state in the current boot before any future wake trial.
+
+All 526 display/GGTT mappings and eight wake mappings retired. OpRegion
+observations matched the idle profile. The RAM rehearsal released all
+5,175 cleared frames. No engine reads or GPU writes occurred. The two
+hub child descriptor failures recurred. All four log hashes matched,
+119 prior files were unchanged and the exit snapshot verified. Offline
+exFAT clean, Ubuntu first, both one-shot selectors clear, recovery verified.
+The installed observer only captures evidence. The profile check was
+replayed on the host and grants no forcewake, engine or GGTT authority.
+
+### December 16 · Pro11,2 temporary GT wake and four-engine observation
+
+Unit #616 from faebe7741. Reviewed main 6fd6a369d, #567 and #627,
+retaining the matched companion pins. Private unattended image and
+dedicated command line only. Reuse the Air Haswell wake core under
+Pro-specific PCI, cache, firmware, root, mapping and route guards.
+Allow a single masked kernel request and withdrawal. Sample the four
+engine register sets and blitter context twice while acknowledged.
+No engine, GGTT, plane, firmware or VT-d programming. Never retry an
+uncertain release. Halt visibly on uncertainty. Keep Ubuntu first and
+the known-good recovery image. Replay both VM cases and host faults
+before a native attempt.
+
+Build `make build/pro112-wake/srvros.elf test-pro112-display test-air61-wake`.
+Use `SRVROS_PRO112_WAKE=1 tools/trial qualify retina --uuid 0e535900` and
+check the private ELF digest and exact `srvros.pro112-wake=once` recipe.
+Only the verified Pro internal panel can enter the transaction. The
+firmware and GT observers above run first. Their zero-write receipts
+describe only those stages. The separate wake receipt must show two
+masked stores to 0xa188, two identical 22-word samples and confirmed
+withdrawal with request and acknowledgement both clear. Only the
+request page is writable. The observer retires it first. The confirmed
+route and idle OpRegion fields are required before and after the core.
+On uncertain withdrawal, photograph the halt and power off, with no
+second attempt. Otherwise allow automatic USB save and Ubuntu return.
+
+Replay `python3 tools/pro112_wake.py SESSION`. A successful observation
+can include enabled rings. Equal head and tail offsets do not establish
+engine quiescence, backing ownership or permission to change the GGTT.
+
+Native result for `dbdfd1715de588e5` at `9c171b447`, session
+`session-000662c89af18d36-00`. Both exact-image VM cases passed on
+repeat. The first workspace-present run split the Settings focus marker
+across serial messages and timed out. Four archived snapshots replayed
+successfully, with all 123 prior workspace files unchanged.
+
+The single transaction took 233 µs. Request and ACK went from 0/0 to
+1/1 and back to 0/0 (72 acquire polls, one release poll). Both 22-word
+observations matched. Both surrounding checks passed, all eight wake
+mappings retired and the 5,175 RAM pages returned cleanly. No engine,
+GGTT or display writes. RCS, VCS and VECS ring registers were zero.
+BCS remained enabled with control `0xf001`, mode `0x200` (idle),
+head, tail and ACTHD all `0x868`. Its 64 KiB ring starts at GGTT
+`0x03ef0000`, unlike the Air6,1 address `0x01ef0000`.
+
+Offline reconstruction of the two-pass boot GGTT found exactly 16 valid
+entries for those physical pages, each at its expected index, with raw
+words `0x7f8f0001` through `0x7f8ff001` in 4 KiB steps. No other valid
+GGTT entry aliased those pages. The RAM-only trial slot at `0x14000000`
+is disjoint. Require a fresh live check before any future handoff.
+Next, validate the Pro-specific ring and backing profile with repeat
+observations and read-only FIFO and fault checks. Leave BCS enabled.
+
+The recurring xHCI descriptor failures on slots 4 and 5 did not prevent
+automatic save and return. exFAT clean, Ubuntu default, firmware order
+`0000,0080`, both one-shot selections empty, recovery `b9104e58fb899f42`.
+
+### December 16 · Pro11,2 blitter qualification
+
+Unit #616 from b22cc016c. Reviewed main cf5e97b5e (ext3), Air #567
+and Broadwell #627. Pins unchanged. Extend the private Pro wake observer
+and replay tests with the Pro ring profile, backing and alias checks,
+FIFO debug and capacity and four engine fault registers. Keep the Air
+path unchanged. Compare independent boots of one qualified image with
+one temporary request per boot. No fault clearing, engine control,
+GGTT changes, display programming or ownership transfer.
+
+Release `50182200aeb47f6f` from `b0c433cf8` passed both VM cases and
+two independent internal-panel boots. Replay with
+`python3 tools/pro112_wake.py SECOND_SESSION --compare FIRST_SESSION`.
+The v2 wake receipt extends the original 22 words with GT FIFO debug
+and free space (0x120000 and 0x120008) and four ring fault registers
+(0x4094, 0x4194, 0x4394 and 0x4294 in RCS, VCS, VECS and BCS order).
+The profile requires more than 20 free entries, zero raw debug and fault
+words, and an aligned, nonzero consumed position below 64 KiB.
+
+| Session | Forcewake | Acquire / release polls | FIFO free | BCS head, tail and ACTHD |
+|---|---:|---:|---:|---:|
+| `session-000662cb014dcd7e-00` | 316 µs | 72 / 1 | 63 | `0x970` |
+| `session-000662cb16586376-00` | 261 µs | 72 / 1 | 63 | `0x970` |
+
+All four 28-word samples matched exactly across the two boots. All eight
+archived snapshots agree. Debug and all four fault words were zero.
+RCS, VCS and VECS were disabled. BCS was enabled and reported idle
+(control `0xf001`, mode `0x200`). Each boot confirmed the same 16 unique
+GGTT mappings at `0x03ef0000` in the two-pass snapshot. Keep the position
+variable across boots since the earlier wake-only image yielded `0x868`.
+
+Each boot used one masked wake request and withdrawal, verified both
+bits clear, retired all nine wake mappings and released 5,175 RAM pages.
+No engine writes or fault clears. The xHCI slot 4 and 5 descriptor
+failures recurred on both boots. All 127 and 131 pre-existing files
+respectively were unchanged. These observations do not establish
+exclusive control. Before considering a separate blitter disable trial,
+rehearse the Air handoff and failure paths on the host with the Pro
+profile, including refusal on stale backing, FIFO drift or new faults.
+
+### December 16 · Pro11,2 single blitter disable trial
+
+Unit #616 from 9219fe96f. Reviewed main b7d1f9cfd (ext4), Air #567
+and Broadwell #627. Companion pins unchanged. Private kernel, exact
+one-shot boot recipe, Pro profile and live ring PTE check only. Adapt
+the Air BCS handoff under temporary wake, test refusal and post-store
+halts on host, qualify both VM cases and run one monitored native boot.
+No restore write, retry, fault clear, GGTT write, plane change or
+ownership grant. Leave the ring disabled until reset. Power off on
+uncertainty. Keep Ubuntu first and the known-good recovery image.
+
+Build `make build/pro112-park/srvros.elf test-pro112-park test-air61-park`.
+Qualify with `SRVROS_PRO112_PARK=1 tools/trial qualify retina --uuid 0e535900`.
+Check the dedicated ELF and `srvros.pro112-park=once` command line. The
+older wake recipe cannot trigger a disable. Only the request and BCS
+pages are writable. Verify the 16 live PTEs against the prior census,
+resample the Pro profile and check the consumed offsets under wake.
+One 32-bit store of `0xf000` at BAR0 + `0x2203c` clears the ring valid
+bit. Require the control readback and two more complete checks including
+the route, ring PTEs, FIFO, faults and unchanged offsets. FIFO free space
+may vary above 20. On any uncertainty after the store, photograph the
+halt and power off without retry. Never write the original control back.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Expect three backing checks,
+one attempt, two verifications, zero restores, confirmed wake withdrawal
+and ten wake mappings retired. The two logged engine snapshots precede
+the disable. The park receipt records its separate readback and checks.
+Controlled refusal can still save logs and return, so verify the receipt.
+
+Native pass on release `c409f4cdc10a3c9e` at `745757bf4`, session
+`session-000662cb6b767e05-00`. Air and Pro host tests, 424 Python tests
+and both exact-image VM cases passed. Host injections covered stale
+backing, mapping failures, FIFO pressure, faults, movement, lost wake,
+failed readback, late drift, release and cleanup failures.
+
+All four archived snapshots agreed. Both pre-disable 28-word samples
+and the two sets of 26 route controls matched both BCS qualification
+boots. BCS head, tail and ACTHD were `0x970`. One engine store changed
+control from `0xf001` to `0xf000`. Readback and both full postchecks
+passed. All three live backing checks passed, FIFO free stayed at 63
+and debug and fault words stayed clear. Zero restore writes. The 549 µs
+transaction took 72 acquire polls and one release poll. Request and
+acknowledgement cleared, ten wake mappings retired and 5,175 RAM pages
+returned. No GGTT or plane programming. No ownership grant.
+
+The two-pass GGTT census **preceded** the disable. Against both prior
+boots, exactly 5,064 entries differed at indices 16,385 through 21,448.
+The 16 BCS pages, proposed slot and its guards matched. Use a fresh
+per-boot journal for any future off-screen bind and restore rehearsal.
+No post-disable full-table census was taken.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+a verified exit snapshot. All 135 existing workspace files were unchanged.
+exFAT clean, Ubuntu default, order `0000,0080`, both one-shot selections
+empty and recovery `b9104e58fb899f42` retained.
+
+### December 16 · Pro11,2 off-screen GGTT binding rehearsal
+
+Unit #616 from 6864cc768. Reviewed main b43929236 (ext4), #567 and
+#627. Matched companion pins unchanged. Dedicated Pro-only image with
+fresh graphics VT-d samples, reserved RAM, cache writeback, full GGTT
+journal, one idle BCS disable and one guarded 5,175-entry bind and
+reverse restore at 0x14000000. Verify each store, both invalidation
+posting reads, untouched neighbors and final restoration. Retain RAM
+until reset. No aperture accesses, plane writes, retry or claim of
+exclusive ownership. Halt on uncertainty after disable. Exercise host
+injections and both VM cases before one monitored machine boot.
+
+Build `make build/pro112-rehearse/srvros.elf test-pro112-rehearse test-air61-rehearse`.
+Use `SRVROS_PRO112_REHEARSE=1 tools/trial qualify retina --uuid 0e535900`.
+Verify the exact private ELF, `srvros.vtd-window=pro112-read-only` and
+`srvros.pro112-rehearse=once`. Boot once with only the internal panel,
+AC and the log USB connected. Photograph a halt and power off without
+retrying. A controlled refusal can return normally.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Require two matching
+graphics DRHD samples, write-back RAM and uncached MMIO, one BCS
+disable, three slot comparisons covering 6,146 words each, two posted
+invalidations, 5,175 binds and 5,175 reverse restores. Both full-table
+comparisons must match the initial two-pass census. The longer wake
+budget (200 ms) applies only to this image. Verify withdrawal and
+19 retired mappings. The RAM journal rollback and pattern scrub leave
+the physical pages reserved until reset. A posting read is insufficient
+evidence to recycle those pages. No scanout or GPU access to the new
+surface is requested.
+
+Native pass on release `f6873104c22dfbfc` from `1da965e84`, session
+`session-000662cbcc8e2ddf-00`. Both VM configurations, the host bind
+and retention injections and 424 Python tests passed. All 56 expected
+receipts were present. All four archived snapshots agree on the wake,
+engine, disable and GGTT results.
+
+Both graphics DRHD samples completed 12 loads with translation disabled
+and retired cleanly. BCS was idle at `0x868`. One disable read back
+`0xf000` and passed both postchecks. FIFO free was 63 in all three
+reported checks. Forcewake took 16,741 µs including the binding rehearsal
+(71 acquire polls, one release poll). Both bits cleared, all 19 mappings
+retired, and no display plane was written.
+
+Bound 5,175 pages from physical `0x00800000` at GGTT `0x14000000`.
+All 5,175 entries were restored in reverse order. Both invalidation
+posting reads, three 6,146-word slot checks and both full 524,288-entry
+comparisons passed against this boot's census (hash `0xe3186593d0349e21`).
+Against the park and first BCS boots only indices 16,385 through 21,448
+differed. The CPU pattern checks and scrub covered 2,649,600 words each.
+The reservation stayed intact through exit for reset-only reclamation.
+
+The recurring slot 4 and 5 xHCI descriptor errors did not block the exit
+snapshot. All 139 prior files were unchanged. exFAT clean, Ubuntu first,
+order `0000,0080`, both one-shot selections empty and recovery
+`b9104e58fb899f42` intact.
+
+No scanout from the private buffer has been demonstrated. Before a
+visible trial, test the Pro-specific tiled layout at 11,776 bytes per
+row, check the Air flip guard of 128 trailing valid entries for both
+surfaces and exercise latch and restoration failures on the host.
+Never unbind a buffer still potentially selected for scanout.
+
+### Pro11,2 first visible Retina flip
+
+Unit #616 from ca968dde8. Reviewed main f705df140 (ext4), Air #567
+and Broadwell #627. Matched pins unchanged. Dedicated one-shot kernel
+only. Test a CPU-generated X-tiled card, check both GGTT spans and 128
+trailing entries each, switch the primary surface once for 60 frames
+and restore firmware scanout for at least three frames before rollback.
+No mode, fence or stride changes. Halt without retry or unbinding on
+an uncertain latch. Exercise host failures and qualify both VM cases
+before one monitored native boot with the internal panel only.
+
+Build `make build/pro112-flip/srvros.elf test-pro112-flip test-air61-flip`
+and qualify `SRVROS_PRO112_FLIP=1 tools/trial qualify retina --uuid 0e535900`.
+Require the exact ELF and `srvros.pro112-flip=once` with read-only VT-d
+sampling. The test card is X tiled (23 by 225 tiles of 128 by 8 pixels).
+Expect white SRVROS lettering on navy, six color bars, a striped edge
+and a continuous white border for about one second. Check all four
+edges and the return to the firmware surface. On a halt or a stuck
+card, photograph the panel, power off completely and boot Ubuntu
+without retrying.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Require three comparisons
+of 5,303 entries on both sides, two surface writes, one counter advance
+and live-address latch per write within four frames, holds of at least
+60 and three frames, the full reverse restore, both full-table checks,
+25 retired wake mappings and reservation through reset. The wake limit
+is 1.5 seconds. Counter and address telemetry cannot prove pixel layout
+or sustained tear-free motion. Record visual confirmation separately.
+
+### Retina flip visual follow-up
+
+Source `14f7fc274`, release `6271129fb5f4d5e5`, run `retina-4g51t33g`,
+session `000662cc0de648d1-00`. Four snapshots agreed on 62 records.
+Flip counter 3 → 4 → 5, both latches in one frame, holds 60 and 3.
+All three span checks, 5,175 reverse restores, both table comparisons
+and 25 mapping retirements passed. Forcewake elapsed 1,090,067 µs.
+All 143 prior files unchanged, exFAT clean, Ubuntu default, no one-shot.
+The operator saw a possible green or purple grid. The card drew two
+blue pixels every 120 pixels. The quarter-size preview sampled offset
+two and missed both lines. Color and layout remain unconfirmed.
+
+#616 follow-up after reviewing main `097ce8006` (Air idle wake).
+Keep pins and the single flip transaction. Use a uniform navy background
+without grid lines, 300 frames (about five seconds), three restored
+frames and a six-second Pro diagnostic wake bound. Verify version 2
+and preserve version 1 replay. Check lettering, six solid bars, border
+and any residual grid before considering motion.
+
+### Pro11,2 static Retina scanout confirmed
+
+Source `213c9e3f8`, release `2a5b6cbb10245b2b`, run `retina-tcuf6n0l`,
+session `000662cc2dca8d41-00`. The operator confirmed the five-second
+card looked correct and identified the previously reported colors
+as the graphic's border. No unexpected grid reported.
+
+All four snapshots agreed on the 62 wake and flip records. Both changes
+latched in one frame (1404 → 1405 and 1705 → 1706), counter 3 → 4 → 5.
+The private surface held for 300 frames and firmware for three before
+rollback. Three checks of both 5,303-page spans passed. All 5,175 GGTT
+entries were restored, both full-table checks passed and RAM stayed
+pinned until reset. Forcewake elapsed 5,102,874 µs, release verified,
+25 mappings retired. The recurring xHCI slot 4 descriptor failure did
+not prevent USB capture. The exit log contained all expected markers
+and all 147 prior files were unchanged.
+
+exFAT clean, Ubuntu default, order 0000,0080 and no one-shot pending.
+This confirms static scanout and return on the internal panel. Motion
+remains untested. Before alternating two private surfaces, qualify two
+disjoint Retina slots including prefetch coverage and rollback. The
+Air's 8 MiB spacing would overlap a single 5,175-page Retina surface.
+
+### Pro11,2 preparation for alternating scanout
+
+#616, reviewed main `3ecd8488b` (ext4) and Air idle wake #651.
+Keep current pins. First prove both 5,175-page surfaces fit in one
+atomic PMM reservation, with separate 24 MiB GGTT slots modeled in
+RAM. Check CPU fill and scrub, inactive padding and 128 prefetch
+entries per slot, interrupted rollback, alias rejection and release.
+Use the automatic GT, firmware, route and read-only VT-d observations.
+Exclude forcewake, blitter, GGTT and plane stores from the pair image.
+No desktop changes. Verify native evidence before live publication.
+
+Build `make build/pro112-pair/srvros.elf test-pro112-pair` and qualify
+`SRVROS_PRO112_PAIR=1 tools/trial qualify retina --uuid 0e535900`.
+Replay `python3 tools/pro112_pair.py SESSION PRIOR_STATIC_SESSION`.
+Require a 10,350-page reservation, partial rollback after 7,762 entries,
+both packed physical spans modeled at 0x14000000 and 0x15800000,
+12,290 journal words verified, 5,299,200 words scrubbed and the entire
+reservation released. No card is expected.
+
+### Pro11,2 paired RAM trial confirmed
+
+Source `e89a3ff38`, release `cca256eb80901ba0`, run `retina-kt2h155p`,
+session `000662cc6727f742-00`. Four archived snapshots agree on 70
+route, GT, sample, reservation, bind and fill records. All 26 controls
+match the five-second static trial. Both GT samples were quiet and
+the VT-d sampler completed 24 reads with no writes.
+
+The PMM reserved 10,350 pages starting at `0x02200000`. The second
+packed surface began at `0x03637000`. These addresses are specific to
+this boot. The RAM model used slots `0x14000000` and `0x15800000`,
+rolled back after 7,762 entries and then restored all 10,350 entries.
+Independent replay matched the bound and restored hashes over 12,290
+words, including the tails and outer neighbors. Fill, launch, exit and
+clear each checked 5,299,200 64-bit words. Release returned exactly
+10,350 pages. No live GPU mappings changed. The firmware still maps
+the upper slots as aliases. No free GGTT range or ownership inferred.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+capture. All 151 prior workspace files remained unchanged.
+exFAT clean, Ubuntu default, firmware order 0000,0080, no pending
+one-shot. Next test both bindings off-screen with full cache coverage,
+guarded readback and reverse restoration before attempting motion.
+
+### Pro11,2 off-screen dual binding
+
+#616 from `6fa1ef0cf`. Reviewed main `ad5ab33b4` (volume writes).
+No pin changes. Dedicated one-shot kernel only. Extend the verified
+pair layout to the temporary GGTT transaction. Cover both physical
+spans with WB checks, pin through reset, disable the idle blitter once
+and restore mappings in reverse order. Preserve both tails, outer
+neighbors and the active firmware plane. Keep the RAM-only image
+separate. Test partial failures and both VM cases before a native
+trial. Halt on uncertain handback. No motion or desktop in this step.
+
+Build `make build/pro112-dual/srvros.elf test-pro112-dual` and qualify
+`SRVROS_PRO112_DUAL=1 tools/trial qualify retina --uuid 0e535900`.
+Use the exact `srvros.pro112-dual=once` recipe with the read-only VT-d
+sampler. Replay `python3 tools/pro112_wake.py SESSION`. Require slots
+0x14000000 and 0x15800000, 10,350 binds and reverse restores, two
+invalidations, three 12,290-word checks, both full table comparisons,
+25 mapping retirements, zero plane writes and RAM retained until reset.
+The CPU verifies the contents and the kernel reads back the GGTT entries.
+This does not test GPU fetches or motion. Wait for automatic USB save
+and Ubuntu return. Photograph any halt, power off and do not retry.
+
+### Pro11,2 live off-screen dual binding confirmed
+
+Source `6b28e8c8a`, release `3ea38d879655d369`, run `retina-r1fwgzbs`,
+session `000662cca5d4107f-00`. All four archived snapshots agree on
+62 wake, engine and binding records. All 26 route controls match the
+RAM-only trial. The graphics VT-d sample completed 24 reads without
+writes. All four engine fault words and FIFO debug were zero. The
+idle blitter was disabled once with two verified postchecks.
+
+Both slots at `0x14000000` and `0x15800000` were bound and restored
+in reverse order. All 10,350 entries, three 12,290-word comparisons,
+two invalidations and both full-table comparisons passed. There were
+zero plane writes. Forcewake elapsed 32,017 µs, release verified, all
+25 temporary mappings retired. The CPU checked 5,299,200 words at
+fill, launch, exit and clear. All 10,350 pages remained pinned until
+reset. This verifies the translations and CPU memory checks. Reading
+the second surface through the display engine remains untested.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+capture. All 155 prior workspace files remained unchanged.
+exFAT clean, Ubuntu default, order 0000,0080, no pending one-shot.
+No separate visual assessment was recorded. Next verify a bounded
+alternating animation on the internal display, including the live
+address and counter on each latch and firmware restoration before
+reverse unbinding.
+
+### Pro11,2 bounded Retina motion
+
+#616 from `f7fa783e3`. Reviewed main `024acdac6` (ext directory
+writes) and the Air motion path. Pins unchanged. One dedicated kernel
+will draw a white-edged orange bar on alternating X-tiled surfaces for
+300 frames, then restore firmware scanout before reverse unbinding.
+Require inactive-only CPU updates, cache flushes, all three prefetch
+spans, every live address and count, frame timing and full teardown.
+Keep the off-screen and single-card builds separate. Exercise failures
+and qualify both VM cases before testing only the internal panel.
+No compositor integration or change to normal desktop builds.
+
+Build `make build/pro112-motion/srvros.elf test-pro112-motion` and
+qualify `SRVROS_PRO112_MOTION=1 tools/trial qualify retina --uuid 0e535900`.
+The `srvros.pro112-motion=once` image uses read-only VT-d sampling.
+Expect two round trips in about five seconds, with a straight orange
+bar, white edges and a navy background. Watch for horizontal splits,
+trails or pauses. Photograph a halt or stuck image and power off
+without retry. Automatic USB save and return, no desktop.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Require 301 latches,
+302 coverage checks, 31 retired mappings and confirmed return to
+firmware for at least three frames. Record missed refreshes separately
+from operator observations. A shortened animation can restore early
+after seven seconds but fails full replay. The wake bound is eight
+seconds. Both RAM buffers remain pinned until reset.
+
+### Pro11,2 first native alternating motion
+
+Source `87a8bd345`, release `d5148810ee53422b`, run `retina-j4pp32ap`,
+session `000662ccfb0b56f0-00`. Four archived snapshots agree on all
+139 wake, binding and motion records. The panel edges were about
+16.67 ms apart. All 300 animation frames and the return to firmware
+latched in one refresh each, counter 3 → 304. No missed refreshes in
+the 299 intervals between animation frames. The firmware surface held
+for three more frames before reverse unbinding.
+
+All 302 checks of the three 5,303-page spans passed. Both complete
+table comparisons matched this boot's snapshot. An aperture run at
+index 16,385 differed from the previous boot, outside the two private
+slots. All 10,350 entries were restored and all 26 routing controls
+matched the off-screen trial. Forcewake elapsed 5,092,701 µs and
+released cleanly. All 31 mappings retired. All four engine fault
+words and FIFO debug were zero. The CPU checked 5,299,200 words at
+fill, launch, exit and clear. RAM stayed pinned until reset.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+capture. All 159 prior workspace files remained unchanged.
+exFAT clean, Ubuntu default, order 0000,0080, no pending one-shot.
+
+The operator reported smooth motion overall with a possible slight
+tear in the first fraction of a second. The first 24 flips showed
+no cadence anomaly. Frame counters cannot exclude a visible split
+within a refresh. Startup visual acceptance remains open. A follow-up
+should separate the switch from firmware, the first switch between
+identical stationary private images and the onset of motion. Record
+the scanline around the initial flips. No desktop workload ran.
+
+### Pro11,2 motion startup isolation
+
+#616 from `85f2ced9e`. Reviewed main `bc3ecb7f0` (ext orphan recovery).
+Keep pins and normal desktop unchanged. Compare against the first
+300-frame motion capture. Separate firmware handoff, the first swap
+between identical stationary images, and movement. Sample the existing
+pipe A scanline register and monotonic clock around early surface
+changes and the return. Preserve the original timeout, live address,
+counter, prefetch, cleanup and rollback requirements. No timing,
+mode or stride programming. Test failure cases and both VM paths
+before one automatic internal-panel trial.
+
+Build `make build/pro112-startup/srvros.elf test-pro112-startup` and
+qualify `SRVROS_PRO112_STARTUP=1 tools/trial qualify retina --uuid 0e535900`.
+Use `srvros.pro112-startup=once`. The first and second private images
+show the same stationary bar for 36 extra refreshes each. Watch for
+a split on entry, a disturbance halfway through the initial 1.2 seconds,
+or a break when the bar starts moving. Automatic return. Photograph
+any halt or stuck picture, power off and boot Ubuntu without retry.
+
+Replay `python3 tools/pro112_wake.py SESSION`. For flips 0 through 11 and
+300, the trace brackets the surface store and posting read, the last
+old address poll if available, first new address poll and accepted
+counter and frame. Phase 0 is empty when the first poll sees the new
+address. Lines are raw pipe A observations and timestamps are monotonic
+microseconds. Polling bounds the transition between reads. It cannot
+identify the precise display latch line or establish visual continuity.
+The original 300-frame trial remains available separately.
+
+### Pro11,2 startup timing result · December 17
+
+Release `ab979e02e5b5c9c1` from `63e9a88cf` passed both VM boot cases
+and one internal-panel trial. The operator reported smooth motion
+throughout, including entry, the stationary swap and motion onset.
+All four snapshots agreed on 191 graphics records. Exit verified.
+
+| Change | Store line | Last old → first new line | Frame counter | Poll bracket |
+| --- | ---: | ---: | ---: | ---: |
+| Firmware to stationary | 1534 | 1790 → 1801 | 1566 → 1567 | 107 µs |
+| Identical stationary swap | 294 | 1795 → 1807 | 1603 → 1604 | 107 µs |
+| First movement | 311 | 1788 → 1800 | 1640 → 1641 | 106 µs |
+| Firmware return | 196 | 1789 → 1801 | 1938 → 1939 | 106 µs |
+
+All 13 sampled transitions straddled or touched raw line 1799,
+where five earlier frame counter changes were observed. Each bracket
+was 106–107 µs wide. These bounds describe live address observations,
+not an exact panel latch time. All 301 changes latched within one
+refresh. The two holds added 36 refreshes each. No refresh was missed
+across 300 private frames and handback. Firmware held for three more
+refreshes before cleanup.
+
+All 302 span checks passed. Both GGTT comparisons matched, all 10,350
+entries were restored and backing RAM stayed pinned until reset.
+Forcewake released, all 31 mappings retired and all 26 route controls
+matched the prior motion trial. The recurring xHCI slot 4 and 5
+descriptor failures did not block capture. All 163 prior files were
+unchanged. exFAT clean, Ubuntu default, order 0000,0080, no one-shot.
+
+The earlier possible split did not recur with the pauses. Repeat the
+original immediate motion with the same scanline instrumentation
+before attributing the difference to startup timing. No desktop ran.
+
+### Pro11,2 immediate motion comparison
+
+#616 from `50a308683`. Reviewed main `87056bfbc` (ext recovery).
+Keep the same companion pins, scanline probes, rollback checks and
+firmware hold. Restore the original motion phase with no private
+surface holds. Use a separate Pro11,2 recipe, kernel and replay
+validation. No ordinary desktop, Air or display mode changes.
+Run host failure tests and both VM cases before one automatic
+internal-panel capture with `srvros.pro112-immediate=once`.
+
+### Pro11,2 immediate motion result · December 17
+
+Release `8136e7a582ef40e9` from `e14bf7b17` passed both exact-image VM
+checks on rerun. The first workspace-present check timed out on a
+truncated focus marker. One internal-panel trial followed. The operator
+reported smooth motion. The earlier possible startup split did not recur.
+
+| Change | Store line | Last old → first new line | Frame counter | Poll bracket |
+| --- | ---: | ---: | ---: | ---: |
+| Firmware to first image | 860 | 1790 → 1802 | 1562 → 1563 | 105 µs |
+| First movement | 290 | 1791 → 1803 | 1563 → 1564 | 106 µs |
+| Firmware return | 195 | 1790–1791 → 1802 | 1862 → 1863 | 107 µs |
+
+Movement began one refresh after entry (16.573–16.784 ms between
+observed address transitions), compared with 74 refreshes in the
+paused run. All 13 poll brackets included line 1799, the frame edge
+observed in five earlier samples. Polling cannot pinpoint a latch or
+rule out a transient visual artifact. All 301 intervals matched the
+original animation. No stationary holds or missed refreshes across
+300 images. Firmware held three refreshes before cleanup.
+
+All four snapshots agreed on 191 graphics records. Exit verified.
+All 302 span checks and both GGTT comparisons passed. All 10,350
+entries were restored and RAM remained pinned until reset. Forcewake
+released, all 31 mappings retired and all 26 routing controls matched
+the paused run. Recurring xHCI slot 4 and 5 descriptor failures did
+not prevent capture. All 167 prior files remained unchanged. exFAT
+clean, Ubuntu default, order 0000,0080, no pending one-shot.
+
+This validates immediate motion for the bounded diagnostic. The
+desktop compositor was outside this trial. Next compare a bounded
+sequence of compositor frames using the same two surfaces and rollback.
+
+### Pro11,2 bounded compositor trial
+
+#616 from `9c88a6170`. Reviewed main `81286f990` (ext recovery).
+Run the deskd scene compositor on scripted window content in the
+isolated diagnostic, keeping the sole boot root and existing pins.
+Exercise alternating X-tiled buffers with per-buffer damage, movement,
+resize and scrolling. Preserve the timed handback, live checks and
+reverse GGTT restore. No userspace clients, input, Air changes or
+normal desktop activation. Check full-frame equivalence on the host,
+rollback faults and both exact-image VM paths before native use.
+
+Build `make build/pro112-composite/srvros.elf test-pro112-composite`
+and qualify `SRVROS_PRO112_COMPOSITE=1 tools/trial qualify retina --uuid 0e535900`.
+The dedicated image accepts only `srvros.pro112-composite=once` with
+the read-only VT-d recipe. It links the existing deskd scene renderer
+and widget drawing code with the kernel ABI and uses fixed local
+content. Each 1440×900 logical frame expands twofold into X tiles.
+Each slot retains its own previous window bounds. Host tests compare
+all 300 tiled frames including padding against unclipped full redraws.
+
+Watch Text move over Reference, grow and shrink, then scroll (100
+frames each). No input. Expect firmware restoration after about five
+seconds, USB capture and automatic return. If halted, photograph,
+power off and return to Ubuntu without retry. Replay with
+`python3 tools/pro112_wake.py SESSION`. Require 300 frames, no
+producer refusal, 301 verified flips, 13 timing records and complete
+cleanup. A time limit or rejected draw before the plane store can
+shorten the run and return to firmware. Reject shortened trials even
+after clean recovery. Uncertain live state still stops the transaction
+without removing possibly active mappings.
+
+### Pro11,2 bounded compositor result · December 17
+
+Release `141399c2b1c43690` from `008441fff` passed both VM boot paths
+and one automatic internal-panel run. The operator reported smooth
+motion. The deskd scene renderer produced 300 frames with no refusals.
+Drag, resize and scroll each completed 100 frames with zero extra
+refreshes. All 301 surface changes including handback latched in one
+refresh. The interval sequence matched the immediate bar trial.
+
+All 13 live-address poll brackets included raw line 1799 and spanned
+105–107 µs. On flip 5 the last old-address poll crossed lines 1798–1799.
+The driver reads LIVE before FRAME. Both that poll and the first new
+address poll at line 1810 reported frame 1393, one after arm. This
+bounds the change without identifying the precise latch line.
+
+Firmware held for three more refreshes. All 302 span checks and both
+GGTT comparisons passed. All 10,350 entries were restored. Forcewake
+released after 5,091,380 µs and all 31 temporary mappings retired.
+FIFO debug and all four fault words were zero. All 26 route controls
+matched the immediate trial. RAM passed the exit and clear checks and
+remained pinned until reset.
+
+All four snapshots agreed on 192 graphics records. Exit verified.
+Recurring xHCI slot 4 and 5 descriptor failures did not block capture.
+All 171 prior files were unchanged. exFAT clean, Ubuntu default,
+order 0000,0080, no pending one-shot.
+
+This run exercised normal automatic rollback. Producer refusal was
+tested on the host only. The scene used scripted content in the sole
+boot root. Before interactive scanout, test the display broker with
+userspace address spaces, bounded client exit and RAM-backed surfaces.
+
+### Pro11,2 RAM display broker
+
+#616 from `4cceaef41`. Reviewed main `e4b6889e5` (ext4 operations).
+Keep companion pins fixed. Adapt the Air6,1 pre-init window fixture
+and display_present owned backend to the Pro geometry. Use a private
+RAM framebuffer and staging, a bounded deskd client and two alternating
+X-tiled RAM images. Test owner exclusion, kernel-root callbacks, child
+reaping, token retirement and cleanup in QEMU before a native trial.
+No GT, GGTT or plane programming. Preserve the normal Air workload.
+
+Build `make build/initramfs.tar build/pro112-broker/srvros.elf test-pro112-broker`.
+Qualify with `SRVROS_PRO112_BROKER=1 tools/trial qualify retina --uuid 0e535900`.
+The private image blocks the Intel boot client. With the exact
+`srvros.pro112-broker=ram` recipe, deskd runs before init with a real
+window client. The 180 presentations are off-screen. No trackpad input
+or visible window is expected on the laptop. Keep USB attached until
+automatic return. Photograph a halt and power off without retry.
+
+Both VM paths require the RAM session. With a workspace the VM also
+runs the regular Retina smoke test after cleanup. Without one it must
+skip that second desktop. Replay native evidence using
+`python3 tools/pro112_broker.py SESSION`. Require 179 moves, one child
+reaped, eight full comparisons, one owner, no faults and verified
+retirement of the staging allocation, both images and the display lease.
+
+### Pro11,2 RAM broker result · December 17
+
+Release `a52c832643e8e6f4` from `037b5815f` passed both VM paths on
+rerun and one native off-screen trial. The first workspace-present
+qualification timed out on an interleaved Settings focus message in
+the later desktop smoke test. The same payload passed on rerun.
+
+The boot and exit logs agree. Before init, deskd (PID 1) acquired
+one presentation lease at 2880×1800, logical 1440×900. The kernel
+rejected a competing lease and premature release. The client (PID 3)
+published a window, exited with status zero and was reaped. Both VMs
+and the laptop recorded 180 frames, 179 moves, 133,220 damage calls,
+94,862 copied tiles and eight full comparisons. No broker fault.
+
+The broker ended the session once, confirmed release of 5,063 staging
+pages and returned to the sole kernel address space. It unregistered
+the backend, released both pins and the lease, rejected the retired
+token, cleared both images and verified all 10,350 pages free. Init
+started after deskd exited. The native interactive desktop was skipped
+as intended. No GPU programming or scanout timing test occurred.
+
+Software draw and blit averaged 5.573 ms with a 17.459 ms maximum.
+The 178 drag intervals peaked at 8.708 ms. The recurring xHCI slot 4
+and 5 descriptor failures did not block capture. Exit verified and all
+175 prior workspace files were unchanged.
+
+Ubuntu booted first (0000,0080) with no pending one-shot. The
+privileged GRUB check confirmed Ubuntu default and offline exFAT was clean (49 directories, 180 files).
+
+### Pro11,2 queued userspace presentation trial
+
+Opt-in once, internal panel only. Capture the broker's 180 real deskd
+frames in bounded kernel RAM. Require client exit, staging retirement,
+exclusive kernel root and complete capture before live hardware changes.
+Play forward and retrace 120 frames with the existing dual-slot guards,
+idle blitter disable until reset, firmware flip back and GGTT restoration.
+Abort on incomplete capture, retain and halt on uncertain GPU state.
+No interactive lease or GPU mappings in userspace. Qualify the exact
+image in both VM modes with RAM replay before native testing.
+
+### December 17 · queued userspace scanout result
+
+Release `edaaec848f46cb1f` from `106849a65`, session
+`session-000662cf2d657fd2-00`. Both exact-image VM cases and the native
+run captured 180 deskd frames, 179 moves and 25,146 distinct tiles.
+The first VM build rejected frame 42 at its 16,384-tile limit and freed
+the queue. The revised trial reserves space for 98,304 tiles. A Settings
+geometry line was interrupted during VM qualification. Both cases passed
+on the unchanged rerun.
+
+The client exited, staging and the RAM pair were freed and stale access
+was denied before scanout. The fresh 46-table walk found no BAR0 alias.
+All 26 route controls matched the earlier compositor trial. The panel
+showed 180 forward frames and 120 in reverse order. All 301 plane changes
+including firmware handback latched in one refresh, with no missed
+intervals. The first motion interval was bracketed at 16.603–16.816 ms.
+Firmware scanout held for three additional refreshes.
+
+Both GGTT comparisons passed, all 10,350 entries were restored and
+all 31 wake mappings retired. The queue was freed. Both scanout surfaces
+were cleared and pinned until reset, with the blitter disabled until
+reset. Four snapshots were saved, exit verified and all 177 prior files
+were unchanged. The recurring xHCI slot 4 and 5 descriptor failures
+did not prevent capture. This proves queued playback after client
+retirement. Concurrent interactive presentation remains untested.
+
+The operator reported smooth motion. Ubuntu remained first (0000,0080)
+with neither one-shot set. The offline exFAT check was clean with
+50 directories and 184 files.
+
+### Pro11,2 bounded interactive lease
+
+Private pre-init trial on the internal panel. Adapt Air6,1's deskd drag
+and broker callbacks to Retina X tiles and the existing Pro wake,
+blitter and dual-slot guards. Permit kernel-root publication only inside
+a pinned broker lease. Keep sole-root checks for setup and GGTT teardown.
+Exercise 180 live frames and restore firmware on exit or clean refusal.
+Retain and halt on uncertain hardware. Test the client in RAM in both VM
+modes and inject failures in host fixtures. No system services, indefinite
+lease, ordinary boot changes or companion pin changes.
+
+### December 17 · live drag with button held at exit
+
+Release `c9dd7a398fd5c708` from `12404f399`, session
+`session-000662db59c63626-00`. The host fixtures exercised early
+exit, frame refusal, lost token and uncertain latch. Both exact-image
+VM cases passed with 24 moves, a release and 128 unchanged frames.
+Earlier testing caught a rejection of unchanged frames after both slots
+were initialized. A stale client marker was corrected and a split serial
+focus message required an unchanged rerun.
+
+Native deskd submitted 180 frames through 360 service checkpoints.
+The window moved 102 times from frame 19 through 179. The operator
+missed the release cue issued on frame 30. The button remained down
+at exit. This exercised automatic handback during a drag. A normal
+drop and visual assessment remain open.
+
+The first frame held for 53 refresh intervals during the input wait.
+All subsequent intervals, including firmware return, took one refresh.
+All 181 latch waits were one refresh. There were 53 gaps over 25 ms
+between window movements while held, including frames without motion.
+The 48 consecutive movement intervals peaked at 16.719 ms. These
+measure different events from presentation cadence.
+
+Both mirrors matched scanout memory, the client was reaped and
+staging and mirrors were freed. Firmware held for three more refreshes.
+All 10,350 GGTT entries were restored, the two table comparisons
+passed and both scanout buffers were cleared and pinned until reset.
+The blitter stayed disabled until reset. All 26 route controls matched
+the queued trial. Four snapshots agreed, exit verified and all 181 prior
+files were unchanged. Ubuntu was first (0000,0080), neither one-shot
+was set and exFAT was clean (51 directories, 188 files).
+
+Repeat on the same image to check drag release and visual behavior.
+
+### December 17 · live drag and release confirmed
+
+Repeat of `c9dd7a398fd5c708` in session `session-000662dbb7645a46-00`.
+The operator reported normal movement and drop. The window moved 41
+times from frame 47 to 126. The cue appeared in the client record on
+frame 77 and a single release registered on frame 126. The remaining
+54 presentations had no further window movement. The trackpad ended
+with no contacts or buttons, 119 reports and zero malformed packets
+or errors.
+
+All 181 plane changes latched in one refresh. The longer intervals
+of 72, 5, 5 and 14 refreshes leading into frames 2–5 account for all
+92 extra refreshes before the drag. From the first move through firmware
+return, every interval was one refresh. Consecutive moves peaked at
+16.696 ms across 19 intervals. There were 21 gaps over 25 ms between
+moves while held (maximum 216.649 ms). Frames continued during those
+gaps. The logs cannot establish whether the finger was moving throughout.
+
+Both final buffers matched their mirrors. All 360 service checkpoints
+completed and the client was reaped. Firmware scanout held for three
+additional refreshes. All 10,350 GGTT entries were restored, both table
+comparisons passed and all 31 wake mappings retired. Staging and mirrors
+were freed. Scanout pages were cleared and retained until reset with
+the blitter disabled. All 26 routing controls matched the held drag.
+Four snapshots agreed, exit verified and all 185 prior files remained
+unchanged. Ubuntu was first (0000,0080), no one-shot remained and
+offline exFAT was clean (52 directories, 192 files).
+
+This accepts a bounded live drag with normal release and handback on
+this internal panel. Client failure paths were exercised in host fixtures.
+A native forced client exit and sustained desktop use remain untested.
+
+### Pro11,2 forced owner exit and sustained desktop scope
+
+First isolate involuntary lease retirement. The private image runs a
+childless deskd cursor sweep, signals only its pinned foreground owner
+after successful presentation 90 and observes the normal process cleanup
+path. Require status 137, no client END, exact firmware handback, memory
+retirement and USB recovery. Exercise the same exit in both VM modes
+using RAM. Do not inject a fault into a pending plane transition.
+
+After native verification, extend the bounded live broker to a timed
+multi-application session using the Air client and lifecycle patterns.
+Keep child retirement and hardware rollback independently verified.
+No changes to ordinary boot, the Air recipes or companion pins.
+
+### Pro11,2 forced exit accepted on December 17
+
+Release 3bcbe4b3e6ef1ab7 (retina-y4py47u8) terminated PID 1 after frame
+90 with status 137. Kernel teardown ended the lease once, freed staging,
+denied stale access and restored the firmware plane. All 91 latches took
+one refresh. The first submission interval took two refreshes and the
+remaining intervals took one each. Both GGTT comparisons passed with all
+10,350 entries restored and backing retained until reset. Four matching
+logs, 189 prior files unchanged, clean exFAT, Ubuntu first and no next
+entry. This covered the childless owner. The next private profile uses
+a foreground process lifetime to contain and drain application descendants
+before checking sole-root return.
+
+### Pro11,2 timed multi-application handback accepted on December 17
+
+Release `de135490915853bd` from `0a272f91d` passed both exact-image VM
+cases (retina-twlpajd4). Each recorded a drop, two focus switches and
+retirement of the full process tree. Native run retina-9glvi5tb used
+the internal 2880 × 1800 panel at 2×, RAM storage and the private
+`srvros.pro112-apps=once` profile. Over 14.564 seconds deskd presented
+582 frames, 103 drag updates, two drops and two focus changes. The operator
+reported generally normal behavior and automatic return to Ubuntu.
+
+The operator had started another action at timeout. The last deskd event
+had the primary button down. The later trackpad capture showed no button
+or contact and no malformed reports or errors. Replay this specific case
+with `python3 tools/pro112_wake.py SESSION --held-exit`. Default replay
+and VM qualification still require release. Text and Help exited with
+status zero, deskd reaped both, and the supervised tree went from a peak
+of six to zero. This is a timed cooperative exit during input. Forced
+exit was tested separately on a childless owner.
+
+All 583 plane writes including handback latched in one refresh. Both
+buffers compared correctly, all 10,350 GGTT entries were restored, both
+table comparisons passed and the cleared backing stayed pinned until
+reset. All 26 routing controls matched the forced trial. Four snapshots
+agreed, 193 prior files were unchanged, exFAT was clean and Ubuntu stayed
+first with neither one-shot selection armed.
+
+Frame delivery still needs work. Across requests 72–118, 46 intervals
+spanned 81 refreshes (about 34 updates/s). Across 203–258, all 55
+intervals took two refreshes (about 30 updates/s). The drag trace retained
+64 of 87 gaps over 25 ms. Use the complete plane intervals for cadence.
+Next measure composition, upload, tile packing, cache flush, coverage
+and latch wait separately before changing any rollback checks.
+
+### Pro11,2 drag timing scope
+
+Instrument the private timed Text and Help recipe only. Join deskd
+composition and upload intervals to broker packing, both service
+checkpoints, tiled copy with cache flush, coverage and latch wait by
+presentation number. Buffer the trace and report after handback. Compare
+against retina-9glvi5tb. Preserve the session limit, rollback checks,
+normal boot behavior, Air builds and companion pins. No tuning in this run.
+
+### Pro11,2 native drag timing on December 17
+
+Release `7edc6f7b444250a0` (retina-7361z75k, VM receipt retina-vfaghcnh)
+produced 344 presentations, 170 moves, two drops and one focus change.
+Both VM cases supplied 24 matched drag samples. Run
+`python3 tools/pro112_pipeline.py SESSION` for the native breakdown.
+All four logs agreed. The trackpad button was up on exit. Both clients
+were reaped, the six-process tree drained, all 345 flips including
+handback latched in one refresh, and both table comparisons confirmed
+restoration of all 10,350 GGTT entries. The USB retained 197 prior files
+unchanged. Clean exFAT, Ubuntu first, no one-shot selections.
+
+The two drags delivered 32.1 and 29.2 updates/s (previously 34.1 and
+30.0). Excluding the initial move of each drag leaves 168 intervals.
+All 13 one-refresh intervals reached the pre-store timestamp within
+16.28 ms. All 155 others took at least 16.73 ms to reach that point.
+Observed refresh period was 16.67 ms. The measurement includes gaps
+between calls, and does not establish the exact hardware latch deadline.
+
+| Median | One refresh (13) | Two refreshes (153) |
+|---|---:|---:|
+| Composition including stack setup | 5.93 ms | 10.97 ms |
+| Upload | 1.52 ms | 2.18 ms |
+| Tile packing | 0.39 ms | 0.77 ms |
+| Copy and cache flush | 2.56 ms | 5.27 ms |
+| Coverage checks | 2.21 ms | 2.21 ms |
+| Tiles copied | 768 | 1,593 |
+| Previous latch acceptance to arm | 13.15 ms | 23.22 ms |
+| Arm to latch acceptance | 3.58 ms | 10.13 ms |
+
+Stage medians are independent. The two longer intervals (three and six
+refreshes) included 26.9 and 62.7 ms of unattributed pre-arm time.
+All six drag audits took two refreshes. Tile copy and flush together
+cost about 3.31 microseconds per tile in the two-refresh group.
+Even subtracting that entire stage arithmetically leaves 84 of the
+153 two-refresh intervals over budget. Prioritize measuring avoided
+redraw of unchanged content during translation, then reduce redundant
+tile copies. Compare identical scenes against full rendering and retain
+both buffers' damage histories, cursor, occlusion and rollback checks.
+No optimization or visual acceptance is claimed by this trace.
+
+### Pro11,2 drag reuse scope
+
+Use the current sealed surface for the opaque part of the focused
+window during translation. Redraw exposed regions and overlays, with
+the ordinary scene renderer as the pixel oracle. Compare dirty tiles
+against the inactive slot's own mirror and publish only changed cache
+lines after both initial full copies. Keep full audits, fences, coverage,
+automatic handback and final comparisons. Limit activation to the private
+timed apps trial. Compare with retina-7361z75k. No companion pin changes.
+
+### Pro11,2 native drag reuse result · December 17
+
+Release `a55bada8f3ed873a` from `c44cf381a` passed both exact-image
+VM checks. The first two physical captures (retina-wde8zxzy and
+retina-qxjphtqn) had no trackpad reports or moves. Both restored 10,350
+entries. Exclude both from timing. The operator reran the installed
+image without a new preflight. Live collection correctly found two
+matches since the second preflight. The previously saved idle session
+`000662de2e20937d-00` accounted for one. Verified both against USB
+byte for byte and replayed the sole new session `000662de3b7b3a83-00`
+separately. All four logs and required receipts passed archive replay.
+
+| Native timed apps | Before (retina-7361z75k) | Reuse (rerun) |
+| --- | ---: | ---: |
+| Text / Help wall fps | 32.1 / 29.2 | 57.4 / 56.0 |
+| Consecutive moves in one refresh | 13/168 | 308/320 |
+| Median upload size (KiB) | 7133 | 7126 |
+| Median composition (ms) | 10.74 | 1.85 |
+| Median copy and flush (ms) | 5.16 | 2.83 |
+| Median time to arm (ms) | 22.37 | 10.39 |
+
+These are manual gestures with similar median damage sizes. Both drops
+registered and all 327 moves reused the focused surface. On consecutive
+moves, 16,998,636 of 25,659,136 candidate cache lines needed writing
+and flushing (33.75% avoided). Eleven intervals took two refreshes.
+Sequence 440 took four with 38.78 ms unattributed before arm and a
+one-refresh latch. Split out scheduling and event processing next.
+
+The operator reported good visuals. Both apps and the process tree
+retired after 475 frames. All 26 route controls matched, all 10,350
+entries were restored and both table comparisons passed. Ubuntu remained
+first with no pending selection and exFAT checked clean. This evidence
+covers the private bounded trial only.
+
+### Pro11,2 frame spike investigation scope
+
+Of twelve slow consecutive moves, three included full audits. The other
+nine left 8.66–38.78 ms outside measured stages. Trace the deskd interval
+between present return and the next input poll with scheduler accounting
+and GUI wait timing. Extend only the private apps diagnostic to 20 seconds
+with a larger trace buffer and broker frame cap. Keep the 26-second
+hardware deadline, isolation, audits and rollback. Touch deskd, the Pro
+trial kernel and replay tools only. No companion changes.
+
+### Pro11,2 extended desktop and frame timing · December 17
+
+Release `5871734689a724a2` from `7d5b2ce3b` passed both VM cases
+(retina-owwjresw, 24 scripted moves each). Native retina-u6ozffdq ran
+20.054 seconds with 571 submissions. The operator reported smooth motion.
+Both drops registered, all 399 moves reused the window surface and all
+704 trackpad reports were error-free. Wall rates were 59.74 and 57.85 fps.
+The gestures were manual and the median upload was smaller than on the
+previous run (6590 vs 7126 KiB).
+
+| Consecutive moves | Count | One refresh | Median packing |
+| --- | ---: | ---: | ---: |
+| Ordinary delta | 382 | 382 | 0.665 ms |
+| Delta with full mirror check | 13 | 8 | 6.241 ms |
+
+Sequences 420, 450, 480, 510 and 540 took two refreshes. All five
+occurred in the second drag. Time to arm was 16.894–18.297 ms, and
+each latched in one refresh once armed. The longest measured interval
+between the scheduler trace start after present and its end before
+render was 248 µs across all moves (8 µs resolution). Peak ready and
+blocked times were 56 and 16 µs. These overlap GUI and client work.
+The prior 38.78 ms outlier did not recur and remains unattributed.
+Target the volatile pixel comparison in `b112_pack` next. Retain full
+coverage including edge padding, fault rejection and the 30-frame cadence.
+
+All four snapshots agreed, both apps exited and the six-process tree
+retired. Both GGTT comparisons passed with 10,350 entries restored and
+all 26 route controls matched. All 213 prior files were unchanged.
+The USB checked clean and Ubuntu remained first without a pending boot.
+This run covers the private timed apps profile only.
+
+### Pro11,2 one-minute audit trial scope
+
+Benchmark exact wide reads against the scalar RAM mirror check including
+every padding word. Keep the audit cadence, per-frame guards and full
+rollback comparisons. Extend the private Pro apps profile in deskd, the
+kernel, capture and verifier only. Keep earlier timing profiles and Air
+limits unchanged. Exercise corruption and retirement in RAM before native
+testing. No companion changes.
+
+### Pro11,2 one-minute desktop result · December 18
+
+Release `f837fef28232361c` from `38ece42d0` passed both VM cases
+(retina-1o_ohank, 24 automated moves each) and ran for 60.007 seconds
+on the internal panel (retina-0elt002a). Both drops registered and all
+694 moves reused the window surface. Wall rates across the two manual
+drags were 59.66 and 59.26 fps. The driver recorded 1,550 trackpad reports,
+zero errors and 444 scroll events.
+
+| Consecutive drag updates | 20 s scalar | 60 s paired reads |
+| --- | ---: | ---: |
+| Single-refresh intervals | 390/395 | 686/688 |
+| Single-refresh intervals with full check | 8/13 | 23/23 |
+| Median packing with full check | 6.241 ms | 3.159 ms |
+| Median packing without full check | 0.665 ms | 0.667 ms |
+| Longest time to arm with full check | 18.297 ms | 15.660 ms |
+
+Packing includes delta work. The same 30-frame cadence and edge padding
+checks ran in both trials. Sequences 796 and 876 took two refreshes with
+17.832 and 7.744 ms in GUI waits respectively. Neither ran a full check.
+Scheduler ready time was at most 80 µs. Sequence 876 was the last move
+before the second drop. These timings do not distinguish input cadence
+from event delivery delays. Four other gaps between moves each contained
+one intervening presentation, with both intervals lasting one refresh.
+
+All 1,269 plane writes including handback latched in one refresh. The
+broker completed 44 checks over 1,268 submissions. Both apps and the
+six-process tree retired. All 10,350 entries were restored, both GGTT
+comparisons passed and all 26 routing controls matched. Four snapshots
+agreed and all 217 prior workspace files were unchanged.
+The operator reported no issues. Ubuntu remained first with no pending
+boot selection and exFAT checked clean. Acceptance is limited to this
+private internal-panel trial. Ordinary desktop startup remains unchanged.
+
+### Pro11,2 opt-in interactive desktop scope
+
+Add a dedicated one-shot Retina build with normal deskd app launching
+and user-requested return. Keep the timed profiles intact. Replace
+per-frame logs in the new build with bounded state and renew the
+progress deadline only after a verified latch. Retain the internal-only
+display checks, tree drain, display handback and GGTT cleanup. Exercise
+the desktop in both VM cases and inject client and latch failures in
+the host harness. No companion changes or ordinary startup changes.
+
+### Interactive Retina desktop · December 18
+
+The private `SRVROS_PRO112_INTERACTIVE=1` build requires the dedicated
+Retina recipe, exact `srvros.pro112-interactive=once` token and native
+hardware gates. Ordinary boot and the timed apps image are unchanged.
+Use `make test-pro112-interactive`, build `build/pro112-interactive/srvros.elf`
+and `build/initramfs.tar`, then run `tools/trial qualify retina` with
+the flag and the unit's workspace UUID. Keep the established preflight,
+one-shot GRUB and return checks. Use `tools/pro112_wake.py` on the saved
+session. No native acceptance from VM evidence.
+
+The desktop opens Text, uses a volatile RAM home and accepts ordinary
+launcher and menu requests. Command-Space opens the launcher. Exercise
+Help, app switching, dragging, resizing and scrolling. Avoid valuable
+documents. Use Return to console to end the session (Ctrl-Alt-Escape
+requests the same close). Keep AC, the workspace USB and the internal
+panel connected. No suspend, external output or persistent login is
+qualified here. Photograph a halt and power off without retrying.
+
+The GT stays awake during the session. A 68-second progress budget
+renews only after a confirmed live flip with cleanup margin remaining.
+This guards display operations, not a hung CPU. A 500 ms idle heartbeat
+keeps the lease checked. Each publication retains route, coverage and
+latch checks. Fixed storage records initial and recent plane state and
+a histogram of latch waits. There is no timed user exit. Client teardown
+attempts handback before restoring mappings. Uncertain hardware state
+halts with buffers retained. The pre-init session returns to Ubuntu
+after log collection. Files in the RAM home disappear on restart.
+
+Release `2004fa9dd75901d3` at `8fa026137` passed VM qualification
+retina-i_dm1_u1 with and without the workspace. Each case recorded
+24 reused moves, a drop, Help launched through the app launcher,
+four focus switches and a menu exit with both children reaped. The
+host simulation covered 4,500 submissions, client exit, frame refusal,
+deadline pressure and uncertain hardware failures.
+
+### Interactive native result and cursor issue · December 18
+
+Release `2004fa9dd75901d3`, run retina-elo6t_ut, ran 209.246 seconds
+on the internal panel. The operator reported successful app use and
+exit, with consistent perceived cursor lag (estimated 300 ms) and
+occasional jumps. Pointer responsiveness remains open.
+
+The broker recorded 7,075 submissions, 237 audits, 860 moves with
+surface reuse, 15 drops and 41 focus changes. All 7,076 plane changes
+including handback latched within one refresh of arming. The desktop
+reaped 17 children with zero errors, and the process tree went from
+a peak of 13 to zero. GT wake released, both GGTT comparisons passed,
+10,350 entries were restored and 26 route controls matched. The four
+snapshots agreed and all 221 prior files were unchanged. Ubuntu
+remained first with no one-shot selection. USB exFAT checked clean.
+
+| Timing sample | Mean | Maximum |
+| --- | ---: | ---: |
+| Oldest queued mouse event to dequeue | 1.925 ms | 47.092 ms |
+| Consecutive motion polls | 18.515 ms | 51.331 ms |
+| First consumed input to completed presentation | 16.970 ms | 65.247 ms |
+| Contact report dispatch gap | 15.258 ms | 3,528.480 ms |
+
+The final capture had 9,782 reports and no malformed reports or
+transfer errors. Contact gaps include stationary touches. These
+independent aggregates cannot establish finger-to-panel latency or
+identify jump events. The latch histogram omits time before arming.
+Next trace report completion, dispatch, raw and transformed deltas,
+event coalescing, consumption and latch on the same timeline. Compare
+steady one-finger motion and reversals with a USB mouse if available.
+
+### December 18 cursor latency investigation
+
+Rebased the tear-free branch onto 981944a06 with its matched submodules.
+The previous interactive run had consistent perceived delay and occasional
+jumps despite one-refresh latches. Trace the built-in trackpad from xHCI
+event visibility through motion conversion, mouse dequeue and verified
+presentation in the private Pro11,2 interactive kernel. Keep normal input
+policy, the display transaction, RAM home and recovery constraints unchanged.
+No sibling board acceptance is implied.
+
+#### Interactive result on 2158b79e3ef868bc (548e57921)
+
+Both staged workspace cases passed. Native RAM desktop ran for 21.44 s,
+with 372 window moves, 10 drops, 787 accepted client frames, 788 single-refresh
+latches including handback and 10,350 restored entries. Ubuntu default,
+empty one-shot selectors and clean exFAT verified. Original collector marked
+the literal end line missing because it only recognizes prefixes and version
+tokens. Kept that result, checked the literal terminator in all four hashed
+logs and replayed a separate copy with the v=1 header selector. All four
+snapshots yield identical results with `python3 tools/pro112_pointer.py LOG`.
+
+Of 1,226 reports, none malformed or errored. All 758 trackpad dequeues
+matched the accumulated motion. No displacement on lift or first contact.
+Of 25 steps exceeding 60 logical px on either axis, 16 combined movements.
+The largest was (211,-6) while held, combining reports 662 (93,-1) and
+663 (118,-5) about 8 ms apart, with raw X changes of 496 and 627 units.
+These are requested logical deltas before clipping, not measured screen travel.
+
+Oldest enqueue to next accepted frame in ms (median / p95 / max) was
+16.60 / 16.73 / 33.60 unheld (334), 16.63 / 30.09 / 54.34 held (424).
+Only one reached 45 ms. Of 767 motion reports with a preceding frame,
+561 were dispatched within 200 us after acceptance. The head-only probe
+yielded no associated timestamps. USB residence remains unknown. A missing observation cannot be counted as
+zero. Next sample a bounded prefix of cycle-valid ring entries, match the
+pending slot, endpoint and transfer address and record visibility through
+dispatch. Separate this from any gain change. The operator estimate of
+45–80 ms includes time outside the recorded queue-to-frame interval.
+
+#### Event ring and flip wait study
+
+Keep the 548e57921 desktop and gain policy. In the private interactive
+kernel only, observe the next eight owned xHCI events during live latch
+waits. Alternate 120-frame observation and service blocks, consuming only
+a successful matching internal trackpad event at the dequeue position.
+No extra servicing during handback, no general USB worker or scheduler
+checkpoint inside the latch loop. Compare motion delivery, queue delay,
+batching, frame latches and rollback on the same machine.
+
+#### Ring result on e5ac14d71a3445db (8fc330232)
+
+The exact-image VM checks passed on retry after interleaved serial text.
+The 37.51 s native desktop submitted 1,340 frames, with 625 moves and five
+drops. All 1,341 changes latched in one refresh, 10,350 entries restored,
+USB clean, Ubuntu default and both one-shot selections clear. Four snapshots
+matched. The 4,096-row trace filled after covering 1,282 frames. Across
+27,052 probes the head was always another event. All 1,177 timestamped
+reports in the trace were exactly one behind it. Neither phase serviced
+any reports inline. Median observed residence was about 13.8 ms, with
+about 30.5 ms from first observation to acceptance of the next frame
+following dequeue. These exclude time before observation and panel scanout.
+
+Next test the specific hypothesis of a pending internal hub status reply
+in front of the trackpad. Ubuntu shows 0a5c:4500 on root port 8. Only allow
+the verified successful pair in FIFO order in the existing private wait.
+Keep unrelated events, topology changes, errors and cleanup with the worker.
+
+#### Ordered hub and trackpad result on 5c2a913608dbbdf2 (7c6c63dd1)
+
+Both exact-image VM cases passed. On December 19 the 38.07 s native session
+recorded 603 moves and seven drops. All 1,278 plane changes including handback
+latched in one refresh. Both slots restored (10,350 entries), the desktop
+retired cleanly, the USB filesystem checked clean and Ubuntu remained default
+with no one-shot entry. Four snapshots agreed. No malformed reports or input
+errors among 2,256 reports. The 4,775-row trace did not fill.
+
+The event ahead was the built-in hub's status reply. Every sampled other
+head matched it. Active blocks serviced 1,159 trackpad events during waits,
+386 immediately after the hub reply, with a maximum service cost of 16 us.
+Passive blocks serviced zero. Replay with tools/pro112_ring.py uses the
+newest enqueue time to split pending batches across button edges. It checks
+inline dispatch at dispatch time, attributing latency by first observation.
+Two reports crossed from passive into active waits. All 1,248 mouse dequeues
+reconciled. Six queue-to-frame intervals over 45 ms occurred with outward
+motion at (0,0) in the relative position replay. Those intervals include
+waiting for another reason to redraw.
+
+| Observed interval, median / p95 in ms | Passive | Active |
+| --- | --- | --- |
+| Ring observation to dispatch | 13.754 / 16.275 | 0.004 / 0.007 |
+| Observed motion report to next acceptance after dequeue | 30.463 / 39.277 | 22.904 / 30.561 |
+| Latest observed motion per position-changing update to acceptance | 30.460 / 39.047 | 20.660 / 24.338 |
+
+The last row excludes transition frames and the following frame, and requires
+consistent observed mode within a batch (575 passive, 546 active). These are
+software times from a sampled ring, excluding earlier input and panel scanout.
+The operator performed different movements in each block. Median motion
+reports per scan rose from one to two. The largest active delta (411,-33)
+combined six reports. Keep this opt-in. Next replay identical raw motion at
+different service cadences to separate acceleration based on dispatch gaps
+from accumulated per-frame displacement before changing pointer policy.
+
+#### December 19 acceleration and batching experiment
+
+Keep the ordered USB service experiment active through all live flips.
+Compare fixed speed 3 linear input with the existing accelerated driver
+on the same single-contact traces and queue boundaries. The private
+interactive RAM desktop selects its initial speed and acceleration through
+existing preferences. No global driver defaults or saved settings change.
+Keep fractional motion, button edges, gestures and handback intact.
+Record the sample time offset in the private xHCI trace for exact replay.
+
+#### Linear movement result on f204b9114f720f47 (da6db1f2f)
+
+The original preflight produced no matching session. The fresh December 19
+run on the same verified image completed 37.04 s with 277 window moves,
+two drops and three children reaped. The operator described latency as
+“basically perfect”. All 1,268 plane changes latched in one refresh and
+all 10,350 entries were restored. USB clean, Ubuntu default and both
+one-shot selections clear. Both exact-image VM cases passed.
+
+All four snapshots agreed. The 5,483-row trace was complete. Continuous
+service dispatched 2,554 reports during waits, including 731 ordered hub
+pairs. Median observed dispatch delay was 4 us. For 1,107 position-changing
+updates with a sampled report, median latest observation to frame acceptance
+was 20.94 ms, p95 25.46 ms. This excludes time before observation and panel
+scanout. Twelve position-changing dequeues had at least 45 ms from oldest
+enqueue to next frame acceptance, with a maximum of 65.78 ms.
+
+Build `build/tests/pro112-gain` and run `python3 tools/pro112_gain.py LOG`.
+Across 2,984 reports, linear replay matched every recorded pointer delta.
+The 94 unpressed two-contact scroll reports emitted no pointer motion.
+Replay treats these as baseline resets because the second coordinate is
+absent. Wheel travel is outside this comparison. Thirty trailing reports
+after the last dequeue were excluded from the 1,239 update comparison.
+
+| Largest absolute axis delta per update, logical pixels | Median | p95 | Maximum | Above 100 |
+| --- | ---: | ---: | ---: | ---: |
+| Native speed 3 linear | 11 | 32 | 77 | 0 |
+| Accelerated replay | 33 | 98 | 229 | 56 |
+
+The same update peaked under both policies. Linear output stayed identical
+with synthetic 2 ms and 16.667 ms intervals. This isolates gain sensitivity
+at fixed scan boundaries. Real hand movements can change with speed.
+Retain speed 3 linear and continuous service for the opt-in Pro11,2 trial.
+Ordinary desktops and sibling settings remain unchanged.
+
+### December 19 sustained desktop trial
+
+Scope on the tested linear speed 3 branch is a ten-minute opt-in RAM
+desktop with continuous in-flip USB servicing. Replace the limited raw
+pointer trace with bounded minute summaries in pro112_pointer.inc, add
+a deskd elapsed cue and an image checklist, and test the summaries and
+return verifier in tools and Makefile. Keep the display transaction,
+input policy, normal desktop and recovery path unchanged.
+
+#### Sustained return and pointer choice
+
+Trial bc66e84d77d9208a from 2a013de10 used the tested branch with
+origin/main observed at 4eaaa7dbf. The operator enabled acceleration and
+preferred the response. Next checkpoint on PR #616 is to start this
+opt-in desktop with the preferred setting, retaining continuous USB
+service. Scope is deskd startup, the private xHCI report flag and
+pro112_pointer diagnostics, the guest checklist and daily replay tests.
+Keep stored settings, siblings and the shared boot path unchanged.
+Verify mixed-profile evidence separately from fixed-profile acceptance.
+
+#### December 19 sustained results and preferred startup
+
+Session `session-0006630103af3ed4-00` ran for 640.27 s. The operator
+reported good responsiveness and preferred acceleration after enabling it
+in Settings. Use speed 3 with acceleration on and continuous service for
+future opt-in Pro11,2 desktop builds. Speed 3 is retained from startup.
+The exact slider position after editing was not independently recorded.
+
+* All four saved snapshots agree on 12,059 desktop frames, 480 reused moves,
+  15 drops, 59 switches and 14 reaped clients across ten distinct app IDs.
+  One of 12,060 plane changes took two refreshes. The rest took one.
+  All 10,350 mappings were restored, both table comparisons passed,
+  all 26 routing controls matched and no clients remained.
+* Of 24,559 trackpad reports counted during presentation, 18,350 were
+  serviced in flip waits. Minute index 6 had no reports and index 7 had
+  1,829. The final driver capture showed no errors or malformed reports.
+  Nine of 8,588 dequeues exceeded 100 on one axis. This does not measure
+  visible jumps or end-to-end latency.
+* This was mixed use. The v1 profile_changes field counts 12,519 reports
+  outside linear speed 3, not individual setting transitions. Replay with
+  `tools/pro112_daily.py --mixed` leaves fixed_profile and complete false.
+  All other goals passed. The v2 diagnostic counts departures from
+  accelerated speed 3. It still permits changes through Settings.
+* The initial VM pair rejected interleaved readiness output. After a fresh
+  line was added, one scale change timed out. Both cases passed on unchanged
+  retry. Native live and archive collection both returned 1 for the literal
+  end marker, unsupported by the generic marker parser. All four hashes
+  matched, exit was verified and the dedicated parser found the end line
+  exactly once in each log. Use versioned headers in future manifests and
+  check termination in the daily parser. Keep the original failures.
+* Ubuntu returned first with no next entry or BootNext. The read-only exFAT
+  check was clean and all 241 prior files were intact. The installed v1
+  diagnostic still starts linear. The accelerated startup needs a fresh
+  native check on the next release.
+
+#### Accelerated startup and ordinary desktop integration
+
+Release 4fb87aa1229291ce (f805f58c7) completed 92.28 s in session
+`session-0006630157ab33ca-00`. The operator reported good response and
+heavier Help rendering. All 7,741 pointer reports matched accelerated
+speed 3, 5,778 were handled in flip waits and all 308 moves reused content.
+All 2,872 plane writes latched in one refresh. All 10,350 mappings were
+restored and all four archived logs agreed. This was a short startup check.
+
+PR #616 next checkpoint against the tested branch (main observed at
+2b3ce19ba) is the ordinary apps desktop in RAM under the existing guarded
+broker. Scope is pro112_broker.inc, deskd startup and presentation, Help
+timing, VM checks and return tools. Preserve model gates, process lifetime,
+rollback and continuous input. Persistent Home requires later workspace
+and service lifetime checks. Do not switch on writes in standard kernels.
+Expose the prepared broker through an additive gfx_info flag in display_present,
+the x86 syscall and user gfx header so the launch uses ordinary --apps.
+Bound draw and submit timing to Help and Text under that flag. The accelerated
+return check found clean exFAT, Ubuntu first and both one-shot fields empty.
+
+#### December 19 ordinary RAM desktop return
+
+Release `31fb53a9eb7a1ea7` used SrvrOS `410c24b81`, SrvrApps `64bdbaf1`,
+SrvrUI `4c05fc09` and ports `a38f4d52`. Host display, pointer, Help, broker
+and 65 Python checks passed. Both exact-image VMs launched ordinary apps,
+reused 24 moves, scrolled Help and returned cleanly.
+
+Native session `session-0006630345abb0ca-00` confirmed the ordinary
+`--apps --scale=2` entry under the guarded broker for 66.28 s. All 359
+moves reused content, with three drops and eight focus switches. All
+1,790 plane changes latched in one refresh including handback. The tree
+drained, the stale lease was rejected and all 10,350 entries were restored.
+The 4,513 reports in the presentation interval kept speed 3 and acceleration.
+3,260 were serviced in flip waits. Driver totals showed no errors or malformed
+reports. All four snapshots matched archived hashes. All 249 prior files
+were unchanged. exFAT was clean, Ubuntu first, no next entry or BootNext.
+This two-app comparison did not exercise the ten-minute endurance goals.
+
+Mean per redraw from cumulative counters, using the first 96 draws before
+Help shrank and a later interval at its smaller size.
+
+| App and draw range | Logical pixels | Draw ms | Submit ms | Draw ms per logical megapixel |
+| --- | ---: | ---: | ---: | ---: |
+| Text 1–96 | 345600 | 2.11 | 1.95 | 6.10 |
+| Help 1–96 | 410400 | 3.11 | 1.82 | 7.58 |
+| Help 129–256 | 151200 | 1.34 | 0.56 | 8.88 |
+
+Help logged 295 scroll changes. Its first 96 draws cost 24% more per pixel
+than Text. These are wall times including scheduling. Workloads differed,
+the counters sample every 32 draws after the first, and submit ends at
+the surface copy and IPC. They do not establish a specific rendering cause
+or input latency. Text remained at the original area at every checkpoint,
+so matching resize work is unverified. Compare identical sizes and scripted
+scrolls before changing the document renderer.
+
+The ordinary app entry is still opt-in and RAM-backed. Persistent Home
+has a separate workspace and service lifecycle. Verify that the single
+kernel address space checks before binding and after client retirement
+can remain intact before allowing a writable session.
+
+### Pro11,2 persistent Home integration
+
+PR #616, tested ordinary baseline 410c24b81, main observed at 2b3ce19ba.
+Add an opt-in interactive Home recipe to main.c, the Pro11,2 broker,
+wake parser, deskd and the hardware boot, qualification and return tools.
+Use the existing mounted workspace hold and Home paths within the sole
+pre-init process lifetime. Require a matched writable volume before entry,
+drain clients and restore scanout before releasing the mount. Keep normal
+RAM qualification intact. Check VM save/readback, absent workspace refusal,
+and native USB persistence and recovery. No sibling or Wi-Fi changes.
+
+#### December 19 native Home acceptance
+
+The first VM image (1500fbc2f831ef0f) halted after client retirement.
+The sole-root check requires interrupts disabled. Commit `3b130a680`
+limits that exclusion to the observation and restores flags before USB
+sync. Release `2db4b8fd7bdcc864` passed both exact-image cases. The VM
+read back the new note from the unmounted image and the missing-volume
+case refused before display entry. The failed build stayed off the laptop.
+
+Native session `session-000663038214badb-00` passed a 54.76 s opt-in
+Home session on the internal 2880×1800 panel at 2×. Text saved in
+`/work/srvros-work` and reopened seven bytes. After Ubuntu returned,
+the read-only collector verified the expected new file and contents.
+All 253 previous files matched, including desktop.conf. All four
+snapshot hashes matched on archive replay.
+
+* All 628 desktop frames and the handback latched in one refresh.
+  All 135 moves reused window content. One drop and six switches
+  registered. Help logged 99 scroll changes.
+* All 1,650 trackpad reports matched speed 3 with acceleration.
+  1,126 were serviced during flips. The driver reported no malformed
+  input or errors. Hub slot 2 ports 1 and 2 again failed descriptor
+  enumeration as on both preceding boots. Those devices remain unresolved.
+* The six-process tree drained, both GGTT comparisons passed and all
+  10,350 entries were restored. Home flushed and the mount hold released
+  before init started. Ubuntu's read-only check found clean exFAT,
+  Ubuntu first and no pending GRUB or firmware boot selection.
+
+Acceptance covers USB-backed Home under the guarded pre-init broker.
+The desktop session uses a RAM system image and no internal-disk writes.
+This run did not test an extended Home workload, reopening the note from
+a second SrvrOS boot, or visual quality by operator confirmation.
+
+### Pro11,2 Unified Home scope
+
+On PR #616 integrate main 2b3ce19ba and its Apps and Ports pins with
+the accepted persistent pre-init broker. Add a distinct offline Home
+profile with the Pro's supported hardware controls. Inspect display
+ownership and PWM restoration, audio DMA lifetime, CPU and SMC fan
+readout in the kernel, deskd, staging and verification tools. Preserve
+old trial commands, USB Home, accelerated input and rollback. Keep the
+unmerged Wi-Fi work separate. Verify host and exact-image VM cases
+before attempting this hardware combination.
+
+### Offline Unified Home on the internal display
+
+Build `build/pro112-interactive/srvros.elf` and `build/initramfs.tar` from
+the matched checkout. Use `SRVROS_PRO112_UNIFIED=1 tools/trial qualify retina --uuid 0e535900`
+for this unit. The private `srvros.pro112-interactive=full` recipe keeps
+the existing USB hold and 2x desktop, speed 3 with acceleration, and
+continuous in-flip input service. The earlier `once` and `home` recipes
+remain available without these providers. The VM covers Home access,
+client cleanup and missing-volume refusal.
+
+On the internal panel, try F1/F2 and the Settings brightness slider.
+Only the pinned presenter may change the validated 1953-period PCH duty.
+At exit verify the original duty was restored and both PWM mappings
+retired. F10 toggles mute and F11/F12 adjust speaker volume, initially
+10%, capped at 25%. Leave the headphone socket empty. Check System →
+Sensors for CPU temperature and left/right fan speeds. Confirm service
+shutdown, display restoration, USB sync and unchanged existing documents
+after returning to Ubuntu. No EC/battery probing, fan writes, keyboard
+lighting, sleep or Wi-Fi work is part of this profile.
+
+**December 19 hardware result.** Source `9954b867f`, Apps `75d37497`,
+UI `4c05fc09`, Ports `d1868d112`, release `ef36a46bd3d0d9e5`, session
+`00066303f78392ef-00`. Both exact-image VM cases passed on rerun after
+a split serial line led the first Settings automation to time out.
+The operator reported everything worked well. This was a 33.86-second
+controls check with Text, System and Settings.
+
+- All 674 plane changes, including handback, latched in one refresh.
+  All 10,350 GGTT entries were restored. The client tree drained.
+  All 105 moves reused content and one drop registered. Of 1,877 trackpad
+  reports, 1,323 were serviced during flips. None departed from speed 3
+  with acceleration.
+- Six decreases and six increases changed panel duty. Hardware readback
+  verified restoration from 508 to the initial 505. Both PWM pages retired.
+  Fourteen speaker key requests succeeded, including mute and a return to
+  nonzero volume. One speaker test completed. Output was muted on teardown.
+- System reported fresh CPU and fan samples. Final package temperature
+  was 65 °C. The fans read 2,157 and 1,995 RPM with no SMC failures.
+- All four snapshots matched on replay. The original collector missed
+  the panel marker because it only recognized versioned or colon-terminated
+  labels. The corrected collector checked the exact readiness token without
+  changing the preboot record. All 258 prior files including the Home note
+  were unchanged. Text recorded no file opens and Help did not launch in
+  this run. The same two hub child enumeration failures as the previous
+  Home run appeared before the built-in keyboard and trackpad came up.
+- Ubuntu verified the exFAT filesystem clean, the pinned recovery image
+  intact and Ubuntu first with both one-shot selectors clear.
 
 ### December 1 Wi-Fi handoff
 
