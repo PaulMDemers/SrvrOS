@@ -2159,6 +2159,24 @@ No extra servicing during handback, no general USB worker or scheduler
 checkpoint inside the latch loop. Compare motion delivery, queue delay,
 batching, frame latches and rollback on the same machine.
 
+#### Ring result on e5ac14d71a3445db (8fc330232)
+
+The exact-image VM checks passed on retry after interleaved serial text.
+The 37.51 s native desktop submitted 1,340 frames, with 625 moves and five
+drops. All 1,341 changes latched in one refresh, 10,350 entries restored,
+USB clean, Ubuntu default and both one-shot selections clear. Four snapshots
+matched. The 4,096-row trace filled after covering 1,282 frames. Across
+27,052 probes the head was always another event. All 1,177 timestamped
+reports in the trace were exactly one behind it. Neither phase serviced
+any reports inline. Median observed residence was about 13.8 ms, with
+about 30.5 ms from first observation to acceptance of the next frame
+following dequeue. These exclude time before observation and panel scanout.
+
+Next test the specific hypothesis of a pending internal hub status reply
+in front of the trackpad. Ubuntu shows 0a5c:4500 on root port 8. Only allow
+the verified successful pair in FIFO order in the existing private wait.
+Keep unrelated events, topology changes, errors and cleanup with the worker.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
