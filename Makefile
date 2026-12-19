@@ -3962,11 +3962,13 @@ build/acpi-runtime/%.c.o: %.c $(ZIG) $(UACPI_HEADERS) Makefile
 -include $(UACPI_VM_OBJ:.o=.d)
 
 .PHONY: test-gfx-blit
-test-gfx-blit: build/tests/gfx-blit-host$(HOST_EXE)
+test-gfx-blit: build/tests/gfx-blit-host$(HOST_EXE) build/tests/gfx-blit-pro121$(HOST_EXE)
 	$<
-build/tests/gfx-blit-host$(HOST_EXE): tools/test_gfx_blit.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	build/tests/gfx-blit-pro121$(HOST_EXE)
+build/tests/gfx-blit-pro121$(HOST_EXE): private BLIT_FLAGS := -DSRVROS_PRO121_PACKED_BLIT
+build/tests/gfx-blit-host$(HOST_EXE) build/tests/gfx-blit-pro121$(HOST_EXE): tools/test_gfx_blit.c kernel/src/arch/x86_64/syscall.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) $(BLIT_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 test-core: test-gfx-blit
 
 .PHONY: test-scheduler-status
@@ -10901,7 +10903,7 @@ build/pro121-auto/capture.o: kernel/src/drivers/intel_display_capture.c kernel/s
 -include build/pro121-auto/capture.d
 build/pro121-auto/syscall.o: kernel/src/arch/x86_64/syscall.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_SURFACE250 -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_PACKED_BLIT -DSRVROS_PRO121_JITTER -DSRVROS_PRO121_SURFACE250 -c $< -o $@
 -include build/pro121-auto/syscall.d
 build/pro121-auto/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(KERNEL_HEADERS)
 build/pro121-auto/latency.o: kernel/src/latency.c $(ZIG) $(KERNEL_HEADERS)

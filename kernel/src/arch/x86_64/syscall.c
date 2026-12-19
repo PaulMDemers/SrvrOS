@@ -2955,6 +2955,16 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         if (rows > chunk_rows) {
             rows = chunk_rows;
         }
+#ifdef SRVROS_PRO121_PACKED_BLIT
+        /* No inter-row gaps. Keep page checks inside copy_from_user and
+         * the original chunk, writer and service checkpoint boundaries. */
+        if (stride == width) {
+            if (!copy_from_user(copy, pixels + row * stride, rows * row_bytes)) {
+                kfree(copy);
+                return -1;
+            }
+        } else
+#endif
         for (uint64_t copy_row = 0; copy_row < rows; copy_row++) {
             const uint32_t *source = pixels + (row + copy_row) * stride;
             if (!copy_from_user(copy + copy_row * width, source, row_bytes)) {
