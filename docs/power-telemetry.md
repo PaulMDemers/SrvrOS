@@ -1,9 +1,9 @@
 # Read-only CPU power telemetry
 
-Status, 2026-10-19: **native read-only telemetry accepted on the reference Air7,2**
-for the bounded desktop capture below. Interactive desktop profiles do not enable this provider.
-Ordinary desktop staging does not enable it. This is measurement groundwork
-before changing CPU frequency or idle-state policy.
+**Native CPU telemetry is accepted for bounded measurements on the
+reference Air7,2.** Ordinary Home on this model leaves the CPU
+measurement service off. The Air7,2 graphics idle settings and battery display have separate
+hardware checks and do not depend on enabling CPU counters.
 
 ## Scope and gate
 
@@ -231,6 +231,28 @@ the pack delivered less power while dimmed. Check both directions,
 package power, polling and received packets before interpreting a
 small difference. The battery includes the package. A single run
 cannot isolate the panel or predict runtime.
+
+#### Air7,2 result on 2026-12-18
+
+Release `2dfb26ff25e98871` completed the paired comparison with saved
+Wi-Fi. Each row covers about 25 seconds. The battery column includes
+the package and other loads.
+
+| Window | Panel duty out of 2777 | Battery mW | Package mW | Packets |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 388 | 9158 | 3753 | 4 |
+| Dimmed | 194 | 8939 | 3704 | 8 |
+| Dimmed | 194 | 8939 | 3691 | 3 |
+| Restored | 388 | 9096 | 3645 | 7 |
+
+Time-weighted battery power fell from 9127 to 8939 mW, about 2.1%.
+Package power averaged 3699 and 3697 mW respectively. Both pairs
+handled 11 packets at 100.22 polls/s. The battery reading fell on
+dimming and rose on restore even as package power drifted down.
+Reintegrating the same samples after trimming 1, 2, 3 or 5 seconds
+from each end of each window gave differences of 188–191 mW. This
+checks sensitivity to the boundaries within a single run. The result
+applies to these two duty levels under connected idle conditions.
 
 ### Live battery status with built-in Wi-Fi
 

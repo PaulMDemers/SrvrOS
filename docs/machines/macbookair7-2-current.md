@@ -5,6 +5,16 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Connected desktop power
 
+**Batch 7 result.** Ordinary Home on this Air uses the verified
+Broadwell engine idle limits with built-in Wi-Fi or offline services.
+The built-in Wi-Fi image also shows live battery status and dims the
+screen after a minute idle on battery. The dedicated comparisons for
+adaptive Wi-Fi polling and deeper CPU idle remain opt-in. Neither
+demonstrated a clear enough net benefit to change the default.
+[Measured power and limits](../power-telemetry.md#paired-backlight-comparison)
+cover connected idle operation. Suspend, fan control, charging policy
+and runtime estimates remain separate work.
+
 Batch 7 on `device/macbookair7-2/connected-power` starts at `981944a06`
 after #640 and #666. Measure scheduler activity and package energy in
 matched connected Home windows on the 13-inch Air. Bound idle BCM4360
@@ -219,6 +229,25 @@ display owner and fixed Wi-Fi cadence. Reject samples spanning a duty
 change, input, charger changes during measurement or failed restores.
 Keep normal Home policy unchanged. Require both Q35 handoffs and the
 native record. Report whole-machine and package power separately.
+
+### Paired discharge result
+
+Release `2dfb26ff25e98871` from `471e1f5c6`, session
+`session-000662f4b3ce6f28-00`, completed the three-minute comparison.
+Both exact-stage Q35 handoffs passed before the native run. Under
+the regular scheduler the panel duty changed from 388 to 194 at
+64.097 s and back to 388 at 133.016 s. The nearest window boundary
+was 6.97 s away. There were 111 recorded pack samples, no rejected
+attempts and 88 consecutive discharging samples spanning the comparison.
+
+The original pair averaged 9.127 W at the battery and 3.699 W for the
+processor package. The dimmed pair averaged 8.939 W and 3.697 W.
+Each pair handled 11 packets at 100.22 polls/s. The 188 mW difference
+is about 2.1% of total draw in this run. Wi-Fi joined from the saved
+profile, received 431 data packets with zero drops and no lease loss,
+then retired cleanly. The display restored after 47 frames. All six
+archive hashes, the Ubuntu radio driver, recovery entry and independent
+payload copy verified. No further boot is pending.
 
 ## Everyday network reliability
 
