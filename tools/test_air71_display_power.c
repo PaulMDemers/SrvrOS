@@ -44,7 +44,21 @@ static unsigned bootstrap_smi_count(unsigned n){return n+(mode==6 && maps==2);}
 static void package_pci_read(struct package_pci_snapshot *s,int c,void *p){
     assert(!c && p==&gpu);*s=(struct package_pci_snapshot){1,0x16268086,0x030000,1,mode==7?3:0,7};
 }
+#ifdef SRVROS_AIR71_TRANSFER
+#include <srvros/intel_display_hda.h>
+static unsigned hda_pci=6;
+#endif
 static uint32_t pci_read_config32(const struct pci_device *p,unsigned off){
+#ifdef SRVROS_AIR71_HRESET
+    if(p==&audio){
+        assert(off==4 || off==16 || off==20);
+        static unsigned boundaries;
+        if(off==4)boundaries++;
+        if(fault==105 && boundaries==1 && off==16)return 0;
+        if(fault==106 && boundaries==2 && off==20)return 1;
+        return off==4?hda_pci:off==16?(INTEL_HDA_BASE|4):0;
+    }
+#endif
     assert(p==&gpu);return off==16?0xc0000004:off==20?0:0x011a106b;
 }
 static bool package_graphics_bar(unsigned lo,unsigned hi,unsigned cmd,uint64_t *base){
@@ -164,7 +178,7 @@ static uint32_t hda_page[1024];
 static volatile uintptr_t hda_address=(uintptr_t)hda_page;
 #define HDA_VA hda_address
 static bool trial_mapping_fault,hda_live;
-static unsigned captures,hda_pci=6;
+static unsigned captures;
 static bool hda_write;
 #ifdef TEST_AIR71_VENDOR
 #ifndef SRVROS_AIR71_HRESET
@@ -197,6 +211,19 @@ static unsigned pair_calls;
 static void mock_pair_gap(void){
     assert(hda_pci==2 && hda_page[26]==2 && held && !mapped && hda_live && hda_write);
     pair_calls++;
+    /* First shared reply, second pair. No acknowledgement on drift. */
+    if(pair_calls==4){
+        if(fault==95)hda_page[25]^=1;
+        if(fault==96)hda_page[24]^=1;
+        if(fault==97)hda_page[26]=1;
+        if(fault==98)hda_page[3]=0;
+        if(fault==99)trial_mapping_fault=true;
+        if(fault==100)time_us+=75000;
+        if(fault==101)air_boot.seed_smi++;
+        if(fault==102)hda_pci=6;
+    }
+    if(pair_calls==3 && fault==103)hda_pci=6;
+    if(pair_calls==55 && fault==104)hda_pci=6; /* last reply, standalone close */
     if(pair_calls!=2)return; /* first GET carried forward, before ACK */
     if(fault==86)hda_page[25]^=1;
     if(fault==87)hda_page[24]^=1;
@@ -532,6 +559,11 @@ int main(void){
         }
     }
     assert(hr_budget(44999,30000) && !hr_budget(45000,8000) && !hr_budget(44999,30001));
+    if(fault>=95){
+        assert(!safe && !pass && held && !edge_count && !sdin_writes && pci_stores==1);
+        assert(gets==(fault==104?28u:2u) && acks==gets && !tag);
+        return 0;
+    }
     if(fault>=86){
         assert(!pass && !edge_count);
         if(fault==92){
@@ -566,7 +598,7 @@ int main(void){
     }
     assert(pass==(!fault || fault==20 || fault==27));
     if(pass){
-        assert(hp.points==5 && hp.paired==226 && pair_calls==226 && hp.guards>0);
+        assert(hp.points==5 && hp.paired==226 && hp.joined==104 && pair_calls==226 && hp.guards>0);
         assert(hp.admit>=h04.gate && hp.admit+hp.estimate<75000 &&
                hp.recovered<75000 && hp.returned<100000);
         for(unsigned n=0;n<5;n++){

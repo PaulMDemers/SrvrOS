@@ -36,7 +36,7 @@ static bool widget_get(struct vendor_lease *v,unsigned node,unsigned op,uint32_t
     return true;
 }
 
-static bool widget_pass(struct vendor_lease *v) {
+static bool widget_queries(struct vendor_lease *v) {
     uint32_t x,range,func;
     if(!widget_get(v,0,0xf0000,&x) || x!=0x80862808 ||
        !widget_get(v,0,0xf0002,&x) || x!=0x100000 ||
@@ -77,6 +77,29 @@ static bool widget_pass(struct vendor_lease *v) {
         }
     }
     return true;
+}
+
+static bool widget_pass(struct vendor_lease *v) {
+#ifdef SRVROS_AIR71_HRESET
+    if(v->snapshot || v->open_reply || v->first_after_reset)return false;
+    v->snapshot=true;
+    bool ok=widget_queries(v);
+    v->snapshot=false;
+    /* Close even on an early topology refusal. Never turn a failed
+     * transfer into a clean refusal or export a provisional result. */
+    if(v->open_reply){
+        v->open_reply=false;
+        if(v->stage!=6 || !vendor_owned(v,2) || !vendor_slot(2,v->last) ||
+           *(volatile const uint32_t *)(HDA_VA+0x64)!=v->reply ||
+           *(volatile const uint16_t *)(HDA_VA+0x68)!=2){
+            v->stage=2;
+            return false;
+        }
+    }
+    return ok;
+#else
+    return widget_queries(v);
+#endif
 }
 
 #ifdef SRVROS_AIR71_HWAKE

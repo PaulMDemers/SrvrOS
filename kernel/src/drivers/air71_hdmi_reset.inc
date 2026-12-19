@@ -161,9 +161,9 @@ static void hreset_fault(void) {
 }
 static void hreset_report(void) {
     unsigned total=hdmi_capture.count+hwake.commands;
-    console_printf("air71-hprof: setup=%u first=%u tag=%u second=%u wake=%u guards=%u guard_us=%u pairs=%u reserve=%u admit=%u recovered=%u returned=%u\n",
+    console_printf("air71-hprof: setup=%u first=%u tag=%u second=%u wake=%u guards=%u guard_us=%u pairs=%u joined=%u reserve=%u admit=%u recovered=%u returned=%u\n",
         hp.cut[0],hp.cut[1],hp.cut[2],hp.cut[3],hp.cut[4],hp.guards,hp.owner_us,
-        hp.paired,hp.estimate,hp.admit,hp.recovered,hp.returned);
+        hp.paired,hp.joined,hp.estimate,hp.admit,hp.recovered,hp.returned);
     for(unsigned i=0;i<h04.count;i++)
         console_printf("air71-h04: n=%u elapsed_us=%u\n",(uint64_t)i+1,h04.at[i]);
     console_printf("air71-h04: count=%u paint_us=%u gate_us=%u\n",

@@ -116,37 +116,45 @@ class ConstraintTests(unittest.TestCase):
                             "-DTEST_AIR71_VENDOR", "-DSRVROS_AIR71_VENDOR", "-DSRVROS_AIR71_WIDGET",
                             "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
                             "kernel/src/drivers/intel_hda_owner.c", "-o", exe], cwd=root, check=True)
-            logs = [subprocess.check_output([exe, str(n)]) for n in range(95)]
+            logs = [subprocess.check_output([exe, str(n)]) for n in range(107)]
         names = ("boot.log", "exit.log")
         for n, log in enumerate(logs):
             if n in (0, 20, 27):
-                result = hdmi_widgets_result(dict.fromkeys(names, log), hreset=True, hmark=True, h04=True, hprof=True)
+                result = hdmi_widgets_result(dict.fromkeys(names, log), hreset=True, hmark=True, h04=True, hprof=True, joined=True)
                 self.assertTrue(result["reset_tested"] and result["presence_retained"])
                 self.assertEqual(len(result["passes"]), 4)
                 self.assertEqual(result["gets"], 115)
                 self.assertEqual(result["owner_checkpoints"], 13)
                 self.assertEqual(result["profile"]["paired"], 226)
+                self.assertEqual(result["profile"]["joined"], 104)
                 self.assertLess(result["profile"]["returned_us"], 100000)
                 self.assertEqual(len(result["preparation"]["elapsed_us"]), 21)
                 self.assertLess(result["preparation"]["gate_us"], 45000)
             else:
                 with self.assertRaises(ValueError):
-                    hdmi_widgets_result(dict.fromkeys(names, log), hreset=True, hmark=True, h04=True, hprof=True)
+                    hdmi_widgets_result(dict.fromkeys(names, log), hreset=True, hmark=True, h04=True, hprof=True, joined=True)
         with self.assertRaises(ValueError):
             hdmi_widgets_result(dict.fromkeys(names, logs[0]), hwake=True)
         timed = b"".join(line for line in logs[0].splitlines(True) if not line.startswith(b"air71-hprof:"))
         self.assertTrue(hdmi_widgets_result(dict.fromkeys(names, timed), hreset=True, hmark=True, h04=True)["reset_tested"])
         with self.assertRaises(ValueError):
-            hdmi_widgets_result(dict.fromkeys(names, timed), hreset=True, hmark=True, h04=True, hprof=True)
+            hdmi_widgets_result(dict.fromkeys(names, timed), hreset=True, hmark=True, h04=True, hprof=True, joined=True)
         marked = b"".join(line for line in timed.splitlines(True) if not line.startswith(b"air71-h04:"))
         self.assertTrue(hdmi_widgets_result(dict.fromkeys(names, marked), hreset=True, hmark=True)["reset_tested"])
         with self.assertRaises(ValueError):
-            hdmi_widgets_result(dict.fromkeys(names, marked), hreset=True, hmark=True, h04=True, hprof=True)
+            hdmi_widgets_result(dict.fromkeys(names, marked), hreset=True, hmark=True, h04=True, hprof=True, joined=True)
         legacy = dict.fromkeys(names, marked.replace(b"air71-hmark: v=1 steps=13\n", b""))
         self.assertTrue(hdmi_widgets_result(legacy, hreset=True)["reset_tested"])
         with self.assertRaises(ValueError):
-            hdmi_widgets_result(legacy, hreset=True, hmark=True, h04=True, hprof=True)
+            hdmi_widgets_result(legacy, hreset=True, hmark=True, h04=True, hprof=True, joined=True)
+        prior = dict.fromkeys(names, logs[0].replace(b" joined=104", b""))
+        self.assertTrue(hdmi_widgets_result(prior, hreset=True, hmark=True, h04=True, hprof=True)["reset_tested"])
+        with self.assertRaises(ValueError):
+            hdmi_widgets_result(prior, hreset=True, hmark=True, h04=True, hprof=True, joined=True)
+        with self.assertRaises(ValueError):
+            hdmi_widgets_result(dict.fromkeys(names, logs[0]), hreset=True, hmark=True, h04=True, hprof=True)
         for old, new in [(b"pairs=226", b"pairs=225"), (b"reserve=", b"reserve=1"),
+                         (b"joined=104", b"joined=103"),
                          (b"admit=", b"admit=9"), (b"recovered=", b"recovered=8"),
                          (b"returned=", b"returned=1"), (b"guard_us=", b"guard_us=9"),
                          (b"air71-h04: n=2 ", b"air71-h04: n=3 "),
@@ -160,9 +168,9 @@ class ConstraintTests(unittest.TestCase):
             bad = logs[0].replace(old, new)
             self.assertNotEqual(bad, logs[0])
             with self.assertRaises(ValueError):
-                hdmi_widgets_result(dict.fromkeys(names, bad), hreset=True, hmark=True, h04=True, hprof=True)
+                hdmi_widgets_result(dict.fromkeys(names, bad), hreset=True, hmark=True, h04=True, hprof=True, joined=True)
             with self.assertRaises(ValueError):
-                hdmi_widgets_result(dict(zip(names, (bad, logs[0]))), hreset=True, hmark=True, h04=True, hprof=True)
+                hdmi_widgets_result(dict(zip(names, (bad, logs[0]))), hreset=True, hmark=True, h04=True, hprof=True, joined=True)
 
     def test_hdmi_wake(self):
         from pathlib import Path

@@ -7212,3 +7212,31 @@ are not measured recovery. Target the repeated codec read batches
 next, preserving both snapshots and the 25 ms handback reserve.
 All 318 prior files matched, USB inspection passed, used selection
 cleared, Ubuntu default and recovery verified. No boot armed.
+
+### Powered HDMI repeated reads — v23
+
+On Air7,1 only, group the two pairs of observations of the same
+completed GET between consecutive queries in a widget snapshot.
+The full ownership audit opens before the first controller scan
+and closes before acknowledgement. Keep four controller scans and
+four live reply reads. Across the topology decision, check the
+PCI command and both BAR halves directly, along with the root,
+mapping, tokens, IRQ exclusion, SMI generation and lease. Close
+the final reply separately, including on early topology refusal.
+No grouping across a write, poll, delay, marker or snapshot boundary.
+The disabled tag, vendor queries and SDIN0 write keep their own checks.
+
+Compared with 374ec16f7 the host fixture counted 1091 versus 1195
+full HDA guard calls through reset entry and 1630 versus 1838 overall.
+The direct PCI checks cost time too. Measure native timing before
+drawing conclusions. Require 226 reply pairs and 104 joined boundaries
+(26 per snapshot) in both logs, with 115 GETs, two tag SETs and 116
+immediate acknowledgements. Require both pre-reset snapshots and both
+post-reset snapshots, including the original inter-pass delay.
+
+Keep the well powered. Keep the 45 ms admission gate, projected and
+observed recovery below 75 ms, 25 ms handback reserve and 100 ms
+ownership limit. No change to the installer profile or ordinary Home.
+Leave AC and USB attached. Watch the bar through A and B until C
+clears it. If held for a minute, photograph the entire H line
+including P, A, T, B and W and restart into Ubuntu.

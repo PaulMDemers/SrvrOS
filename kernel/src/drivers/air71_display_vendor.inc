@@ -7,7 +7,7 @@ struct vendor_lease {
     struct adapter *panel;
     unsigned bits,stage,state;
 #ifdef SRVROS_AIR71_HRESET
-    bool first_after_reset;
+    bool first_after_reset,snapshot,open_reply;
 #endif
     uint64_t start,elapsed;
     uint32_t last,reply;
@@ -16,7 +16,7 @@ struct vendor_lease {
 #ifdef SRVROS_AIR71_HRESET
 /* Cumulative microseconds from the one and only lease origin. */
 static struct {
-    uint64_t cut[5],owner_us,guards,paired,estimate,admit,recovered,returned;
+    uint64_t cut[5],owner_us,guards,paired,joined,estimate,admit,recovered,returned;
     unsigned points;
 } hp;
 static bool hp_cut(struct vendor_lease *v,unsigned n){
@@ -69,27 +69,42 @@ static bool vendor_quiet(struct vendor_lease *v,unsigned status,uint32_t command
            vendor_owned(v,2) && vendor_slot(status,command);
 }
 #ifdef SRVROS_AIR71_HRESET
-/* Two full controller scans and two matching reply reads in one
- * read-only bracket. Never carry proof across a store, poll or call
- * to another client. Recheck the slot after the closing ownership
- * check. Inherited SET and tag mutations use the original path. */
-static bool vendor_pair(struct vendor_lease *v,uint32_t cmd,uint32_t *out){
+/* Inside a snapshot only, bracket the completed GET and the next
+ * pre-ACK pair together. Four controller scans, four reply reads,
+ * one opening and one closing PCI/cache audit. No store, poll,
+ * marker, delay or external client inside this read-only interval. */
+static bool vendor_local(struct vendor_lease *v){
+    return v->h.mapped && hda_irq_off() && !trial_mapping_fault &&
+           display_access_held(&v->h.gt.token) && display_access_held(&well_token) &&
+           bootstrap_smi_count(BOOT_SMI_START)==air_boot.seed_smi &&
+           vmm_kernel_mmio_page_matches(v->panel->cr3,HDA_VA,INTEL_HDA_BASE,v->bits,true);
+}
+/* Recheck DMA inhibition and the live BAR on both sides of the
+ * topology decision, even while the full audit is still open. */
+static bool vendor_boundary(struct vendor_lease *v){
+    return vendor_local(v) && !joint_terminal() &&
+           timer_monotonic_us()-v->start<100000 &&
+           vmm_diagnostic_sole_kernel_root(v->panel->cr3) &&
+           (pci_read_config32(v->h.device,4)&0xffff)==2 &&
+           pci_read_config32(v->h.device,16)==v->h.initial.bar &&
+           pci_read_config32(v->h.device,20)==v->h.initial.bar_high;
+}
+static bool vendor_pair(struct vendor_lease *v,uint32_t cmd,uint32_t *out,bool completion){
+    bool join=v->open_reply, defer=completion && v->snapshot;
+    if(join && (!v->snapshot || completion || cmd!=v->last || !vendor_boundary(v)))return false;
     volatile const uint32_t *reply=(volatile const uint32_t *)(HDA_VA+0x64);
-    if(!v->h.mapped || !(cmd&0x80000) || !vendor_owned(v,2) ||
+    if(!v->h.mapped || !(cmd&0x80000) || (!join && !vendor_owned(v,2)) ||
        !vendor_controls(v) || !vendor_slot(2,cmd))return false;
     uint32_t value=*reply;
 #ifdef TEST_AIR71_VENDOR
     mock_pair_gap();
 #endif
-    /* No callbacks in the native pair. Still verify local exclusion,
-     * SMI generation and the writable UC alias at the midpoint. */
-    if(value==UINT32_MAX || !hda_irq_off() || trial_mapping_fault ||
-       !display_access_held(&v->h.gt.token) || !display_access_held(&well_token) ||
-       bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi ||
-       !vmm_kernel_mmio_page_matches(v->panel->cr3,HDA_VA,INTEL_HDA_BASE,v->bits,true) ||
-       !vendor_controls(v) || !vendor_owned(v,2) ||
+    if(value==UINT32_MAX || !vendor_local(v) || !vendor_controls(v) ||
+       !(defer ? vendor_boundary(v) : vendor_owned(v,2)) ||
        !vendor_slot(2,cmd) || *reply!=value ||
        *(volatile const uint16_t *)(HDA_VA+0x68)!=2)return false;
+    v->open_reply=defer;
+    if(join)hp.joined++;
     hp.paired++;
     *out=value;
     return true;
@@ -115,11 +130,14 @@ static bool vendor_transfer(struct vendor_lease *v,uint32_t command) {
     volatile const uint16_t *status=(volatile const uint16_t *)(HDA_VA+0x68);
     volatile const uint32_t *response=(volatile const uint32_t *)(HDA_VA+0x64);
 #ifdef SRVROS_AIR71_HRESET
+    if(v->open_reply && (!v->snapshot || !(command&0x80000) ||
+       !(v->last&0x80000) || v->first_after_reset))return false;
     /* CRST invalidates the retained immediate reply. The only command
      * admitted from this empty slot is the opening vendor query. */
     if((command&0x80000) && (v->last&0x80000) && !v->first_after_reset){
         uint32_t previous;
-        if(!vendor_pair(v,v->last,&previous) || previous!=v->reply)return false;
+        if(!vendor_pair(v,v->last,&previous,false) || previous!=v->reply ||
+           (v->snapshot && timer_monotonic_us()-v->start>=75000))return false;
         v->stage=3;
         vendor_status(2);
     }else if(v->first_after_reset){
@@ -149,7 +167,7 @@ static bool vendor_transfer(struct vendor_lease *v,uint32_t command) {
         if(s==2){
 #ifdef SRVROS_AIR71_HRESET
             if(command&0x80000){
-                if(!vendor_pair(v,command,&v->reply))return false;
+                if(!vendor_pair(v,command,&v->reply,true))return false;
             }else
 #endif
             {

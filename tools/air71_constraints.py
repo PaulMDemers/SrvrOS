@@ -264,7 +264,7 @@ def display_vendor_result(data):
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
 
 
-def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=False, hprof=False):
+def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=False, hprof=False, joined=False):
     """Reconstruct each pass from the advertised topology, independently of the kernel."""
     prior = display_reply_result(data)
     if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
@@ -280,12 +280,15 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
     if log != rows("exit.log") or not 10 <= len(log) <= 152:
         raise ValueError("Missing or conflicting HDMI capture")
     evidence = {}
+    if joined and not hprof:
+        raise ValueError("Missing HDMI ownership profile")
     if hprof:
         if not h04 or len(log) != 148:
             raise ValueError("Missing HDMI profile")
+        boundary = "joined=104 " if joined else ""
         setup, first, tag, second, wake, guards, cost, reserve, admit, recovered, returned = numbers(
             r"air71-hprof: setup=(\d+) first=(\d+) tag=(\d+) second=(\d+) wake=(\d+) "
-            r"guards=(\d+) guard_us=(\d+) pairs=226 reserve=(\d+) admit=(\d+) "
+            rf"guards=(\d+) guard_us=(\d+) pairs=226 {boundary}reserve=(\d+) admit=(\d+) "
             r"recovered=(\d+) returned=(\d+)", log[-28])
         if (not 0 < setup < first < tag < second < wake < admit < 45000
                 or reserve != 8000 + 2 * max(first - setup, second - tag)
@@ -296,6 +299,8 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
                                    second_us=second-tag, wake_us=wake-second, guards=guards,
                                    guard_us=cost, paired=226, reserve_us=reserve, admit_us=admit,
                                    recovered_us=recovered, returned_us=returned)
+        if joined:
+            evidence["profile"]["joined"] = 104
         del log[-28]
     if h04:
         if not hmark or len(log) != 147:

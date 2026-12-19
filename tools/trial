@@ -983,7 +983,8 @@ def collect(run_dir, archive):
                     if widget:
                         from air71_constraints import hdmi_widgets_result
                         report["air71_hdmi_widgets"] = hdmi_widgets_result(
-                            data, hwake=hwake, hreset=hreset, hmark=hmark, h04=h04, hprof=hprof)
+                            data, hwake=hwake, hreset=hreset, hmark=hmark, h04=h04, hprof=hprof,
+                            joined=run.get("hdmi_joined", False))
                     elif vendor:
                         from air71_constraints import display_vendor_result
                         report["air71_display_vendor"] = display_vendor_result(data)
