@@ -6919,3 +6919,34 @@ does not qualify link reset.
 Simulated checks covered both orders, missing optional controls,
 invalid spans and roles, capability drift and changing power
 readings. Native roles and settings remain to be measured.
+
+### Air7,1 two-node HDMI capture return
+
+Release 9b70ddb8eee5c51b at f7668770c, session-000663033b5c7dad-00.
+One matching session, verified exit. Both passes matched, 56 GETs
+and 56 immediate acknowledgements, maximum 11 us. Opening and
+closing vendor parameters zero. Codec 0x80862808 revision 0x100000,
+subsystem 0x80860101, AFG type 1, node range 0x00020002.
+
+| Node | Role | Supported power | Power | Captured settings |
+| --- | --- | --- | --- | --- |
+| 1 | Function group | 0xc0000009 | 0x233 | Requested and actual D3, clock stop OK |
+| 2 | Converter 0x6611 | 0x80000009 | 0x33 | Stream/channel 0, format 0x31, digital 0x800001 |
+| 3 | Pin 0x40778d | 0x80000009 | 0x33 | Control 0x40, sense 0, unsolicited enable and tag zero |
+
+Pin capabilities 0x09000094, default 0x18560010. Connection 0
+selects the sole converter at node 2. Output amp left 0x00 and
+right 0x80, reproducible in both passes. Preserve the asymmetry
+and output enable when checking restoration. See the [HDA register definitions](https://github.com/torvalds/linux/blob/master/include/sound/hda_verbs.h).
+The codec reported D3 while the PCI controller remained in D0.
+STATESTS 1 persisted with WAKEEN 0. No wake acknowledgement,
+SET, reset or well shutdown. PCI command 6/2/6, five display
+audio mappings retired, firmware request restored. All seven
+software checkpoints completed.
+
+All 32 waits passed. Package C2 99.4212%, C3 zero. Both archive
+replays verified. All 314 prior workspace files and both copies
+of the 47 rotated files matched. USB clean, used request cleared,
+Ubuntu default and recovery verified. Before resetting the link,
+qualify SDIN0 event handling and ensure the captured settings can
+be verified or restored while the display well remains powered.
