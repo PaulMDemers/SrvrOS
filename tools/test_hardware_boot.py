@@ -3155,7 +3155,8 @@ class InstallTests(unittest.TestCase):
             self.assertNotIn('srvros.capture=',cmd)
 
     def test_pro121_auto(self):
-        for extra in ('pro121_wake','pro121_private','pro121_wifi_start','pro121_audio','desktop_audio'):
+        for extra in ('pro121_wake','pro121_private','pro121_wifi_start','pro121_audio','desktop_audio',
+                      'air71_cpu_wake','air72_peer_idle','air_bcm4360','ap_platform_audit'):
             with self.assertRaises(ValueError):
                 boot.stage(desktop_volume='8adf57e0',pro121_auto=True,**{extra:True})
         with self.assertRaises(ValueError):
