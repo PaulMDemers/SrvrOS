@@ -330,7 +330,7 @@ def main():
     ]
     help_files = [
         ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
-         b"Use disposable notes. Do not sleep or change pointer settings.\n\n"
+         b"Speed 3, acceleration on. Use disposable notes. No sleep.\n\n"
          b"Command-Space opens apps. Try Help, Files and Calculator.\n"
          b"Type and edit in Text. Scroll Help. Switch between apps.\n"
          b"Drag, resize, close and reopen windows. Try small targets.\n"

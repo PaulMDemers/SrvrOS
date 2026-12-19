@@ -3300,9 +3300,9 @@ int main(int argc,char **argv) {
         else desktop_preferences_init_path(&s.preferences,machine_path);
         desktop_preferences_pointer_defaults(&s.preferences,gui_pointer_config(0,0));
         if (interactive) {
-            /* Only this diagnostic's RAM session starts at unity gain. */
+            /* Preferred Pro11,2 RAM profile. Settings remains live. */
             s.preferences.value.pointer_speed=3;
-            s.preferences.value.pointer_acceleration=0;
+            s.preferences.value.pointer_acceleration=1;
         }
         preferences_changed(&s);
     }

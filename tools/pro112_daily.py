@@ -2,10 +2,10 @@
 import json
 from pathlib import Path
 import re
-import sys
+import argparse
 
 
-def analyze(text):
+def analyze(text, *, mixed=False):
     def rows(label):
         result = []
         for line in re.findall(r'^pro112-' + label + r': (.*)$', text, re.M):
@@ -23,9 +23,13 @@ def analyze(text):
     passive, active = rows('ring')
     idle, hub = rows('hubpair')
     bins = rows('minute')
-    if (text.splitlines().count('pro112-daily: end') != 1 or summary['v'] != 1
-            or summary['errors'] or summary['profile_changes']
-            or text.splitlines().count('pro112-gain: v=1 service=continuous speed=3 acceleration=0') != 1):
+    version = summary['v']
+    off = summary['profile_changes' if version == 1 else 'off_profile_reports']
+    profile = f'pro112-gain: v={version} service=continuous speed=3 acceleration={version-1}'
+    if (version not in (1, 2) or text.splitlines().count('pro112-daily: end') != 1
+            or summary['errors'] or (off and not mixed)
+            or off > sum(m['reports'] for m in bins)
+            or [line for line in text.splitlines() if line.startswith('pro112-gain:')] != [profile]):
         raise ValueError('missing or inconsistent daily profile')
     if (passive['mode'] or passive['probes'] or passive['served'] or idle['mode']
             or active['mode'] != 1 or not active['probes'] or hub['mode'] != 1
@@ -41,12 +45,17 @@ def analyze(text):
             or sum(m['inline'] for m in bins) > active['served']):
         raise ValueError('inconsistent minute totals')
     apps = sorted(set(re.findall(r'^desktop-bundle: launched id=srvros\.([\w.-]+)', text, re.M)))
-    goals = dict(ten_minutes=span >= 600000000, multiple_apps=len(apps) >= 3,
+    goals = dict(fixed_profile=off == 0, ten_minutes=span >= 600000000, multiple_apps=len(apps) >= 3,
                  drag_drop=desktop['drops'] > 0, in_flip_input=any(m['inline'] for m in bins),
                  later_input=any(m['reports'] for m in bins[8:]))
-    return dict(goals=goals, complete=all(goals.values()), apps=apps, span_us=span,
+    return dict(initial_acceleration=version == 2, off_profile_reports=off,
+                goals=goals, complete=all(goals.values()), apps=apps, span_us=span,
                 served=active['served'], service_max_us=active['max_us'], minutes=bins)
 
 
 if __name__ == '__main__':
-    print(json.dumps(analyze(Path(sys.argv[1]).read_text()), indent=2))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('log', type=Path)
+    parser.add_argument('--mixed', action='store_true', help='Report profile deviations as an unmet goal')
+    args = parser.parse_args()
+    print(json.dumps(analyze(args.log.read_text(), mixed=args.mixed), indent=2))

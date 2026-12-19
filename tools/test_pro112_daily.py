@@ -26,3 +26,17 @@ class Daily(unittest.TestCase):
                 analyze(TRACE.replace(key, key + '9', 1))
         with self.assertRaises(ValueError):
             analyze(TRACE.split('pro112-daily: end')[0])
+
+    def test_accelerated_and_mixed(self):
+        accelerated = (TRACE.replace('v=1', 'v=2').replace('acceleration=0', 'acceleration=1')
+                       .replace('profile_changes', 'off_profile_reports'))
+        self.assertTrue(analyze(accelerated)['complete'])
+        for trace, key in ((TRACE, 'profile_changes'), (accelerated, 'off_profile_reports')):
+            changed = trace.replace(key + '=0', key + '=10')
+            with self.assertRaises(ValueError):
+                analyze(changed)
+            result = analyze(changed, mixed=True)
+            self.assertFalse(result['complete'])
+            self.assertEqual(result['off_profile_reports'], 10)
+            with self.assertRaises(ValueError):
+                analyze(trace.replace(key + '=0', key + '=500'), mixed=True)

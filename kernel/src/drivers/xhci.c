@@ -3960,7 +3960,7 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                  * profile (for example after changing Settings). */
                 uint64_t offset=sample_us-dispatch_us;
                 unsigned timing=(unsigned)(offset<63?offset:63)<<25;
-                if (speed!=3 || (options&SRV_POINTER_ACCELERATION)) timing|=1u<<31;
+                if (speed!=3 || !(options&SRV_POINTER_ACCELERATION)) timing|=1u<<31;
                 const struct apple_trackpad_contact *first=t->frame.contacts;
                 ptr112_record(1,dispatch_us,observed,
                     t->frame.count?ptr112_xy(first->x,first->y):0,ptr112_xy(motion.dx,motion.dy),

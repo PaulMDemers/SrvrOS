@@ -45,8 +45,8 @@ void ptr112_record(unsigned kind,uint64_t now,uint64_t a,uint64_t b,uint64_t c,u
 
 static void ptr112_dump(void) {
     ptr112_ring_dump();
-    console_write("pro112-gain: v=1 service=continuous speed=3 acceleration=0\n");
-    console_printf("pro112-daily: v=1 bins=%u span_us=%u errors=%u profile_changes=%u\n",
+    console_write("pro112-gain: v=2 service=continuous speed=3 acceleration=1\n");
+    console_printf("pro112-daily: v=2 bins=%u span_us=%u errors=%u off_profile_reports=%u\n",
                    (uint64_t)ptr112_end+1,ptr112_last-ptr112_start,ptr112_errors,ptr112_profile);
     for (unsigned i=0;i<=ptr112_end;i++) {
         const struct ptr112_minute *m=&ptr112_bins[i];

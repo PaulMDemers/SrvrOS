@@ -2277,6 +2277,41 @@ pro112_pointer diagnostics, the guest checklist and daily replay tests.
 Keep stored settings, siblings and the shared boot path unchanged.
 Verify mixed-profile evidence separately from fixed-profile acceptance.
 
+#### December 19 sustained results and preferred startup
+
+Session `session-0006630103af3ed4-00` ran for 640.27 s. The operator
+reported good responsiveness and preferred acceleration after enabling it
+in Settings. Use speed 3 with acceleration on and continuous service for
+future opt-in Pro11,2 desktop builds. Speed 3 is retained from startup.
+The exact slider position after editing was not independently recorded.
+
+* All four saved snapshots agree on 12,059 desktop frames, 480 reused moves,
+  15 drops, 59 switches and 14 reaped clients across ten distinct app IDs.
+  One of 12,060 plane changes took two refreshes. The rest took one.
+  All 10,350 mappings were restored, both table comparisons passed,
+  all 26 routing controls matched and no clients remained.
+* Of 24,559 trackpad reports counted during presentation, 18,350 were
+  serviced in flip waits. Minute index 6 had no reports and index 7 had
+  1,829. The final driver capture showed no errors or malformed reports.
+  Nine of 8,588 dequeues exceeded 100 on one axis. This does not measure
+  visible jumps or end-to-end latency.
+* This was mixed use. The v1 profile_changes field counts 12,519 reports
+  outside linear speed 3, not individual setting transitions. Replay with
+  `tools/pro112_daily.py --mixed` leaves fixed_profile and complete false.
+  All other goals passed. The v2 diagnostic counts departures from
+  accelerated speed 3. It still permits changes through Settings.
+* The initial VM pair rejected interleaved readiness output. After a fresh
+  line was added, one scale change timed out. Both cases passed on unchanged
+  retry. Native live and archive collection both returned 1 for the literal
+  end marker, unsupported by the generic marker parser. All four hashes
+  matched, exit was verified and the dedicated parser found the end line
+  exactly once in each log. Use versioned headers in future manifests and
+  check termination in the daily parser. Keep the original failures.
+* Ubuntu returned first with no next entry or BootNext. The read-only exFAT
+  check was clean and all 241 prior files were intact. The installed v1
+  diagnostic still starts linear. The accelerated startup needs a fresh
+  native check on the next release.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
