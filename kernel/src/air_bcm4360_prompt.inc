@@ -20,11 +20,19 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
                   "Input is hidden. Use the US keyboard layout. The password is never saved.\n"
                   "An empty Return skips this test. The prompt closes after two minutes.\n\n"
                   "1. Leave power and the workspace drive connected.\n");
+#ifdef SRVROS_AIR61_WIFI
+    if(interactive)console_write(
+        "2. Open System > Settings > Wi-Fi and connect. Drag Settings while connecting.\n"
+        "3. Check Sensors, brightness and audio. Disconnect and reconnect in Settings.\n"
+        "4. Leave Wi-Fi connected. Idle for 30 seconds, then drag a window again.\n"
+        "5. Save work and press Ctrl+Alt+Esc to return to Ubuntu.\n\nPassword: ");
+#else
     if(interactive)console_write(
         "2. In Settings select the network and click Connect. Move the pointer in circles.\n"
         "3. When Connected, click Disconnect. Wait for Disconnected, then reconnect.\n"
         "4. Drag Settings while connecting. Once Connected, leave Wi-Fi on and choose\n"
         "   SrvrOS > Return to console. Note any pauses. Ubuntu will restart.\n\nPassword: ");
+#endif
     else {
         console_write(handshake_only ?
                       "2. The Air checks WPA2 without IP traffic, disconnects and restarts.\n" :

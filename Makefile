@@ -11738,6 +11738,23 @@ AIR61_SERVICES_OBJ := $(filter-out build/air61-desktop/main.o build/air61-deskto
 air61-services: build/air61-services/srvros.elf build/air61-home/initramfs.tar
 build/air61-services/srvros.elf: $(AIR61_SERVICES_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_SERVICES_OBJ) -o $@
+
+# Private STA image only. Retain the Air6,1 display, battery and audio objects.
+build/air61-wifi/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_HOME_DEFAULT -DSRVROS_AIR61_HOME_IDLE -DSRVROS_AIR61_SERVICES -DSRVROS_AIR61_WIFI -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
+-include build/air61-wifi/main.d
+AIR61_WIFI_OBJ := $(filter-out build/air61-services/main.o,$(AIR61_SERVICES_OBJ)) build/air61-wifi/main.o $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o)
+.PHONY: air61-wifi test-air61-wifi
+test-air61-wifi: build/tests/air61-wifi$(HOST_EXE)
+	$<
+build/tests/air61-wifi$(HOST_EXE): tools/test_air61_wifi.c kernel/src/air61_wifi.inc kernel/src/air_bcm4360_owner.inc kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -pthread -Wall -Wextra -Werror -O2 $< -o $@
+air61-wifi: build/air61-wifi/srvros.elf build/air61-home/initramfs.tar
+build/air61-wifi/srvros.elf: $(AIR61_WIFI_OBJ) kernel/linker.ld tools/air_bcm4360_key.py
+	@umask 077; $(PYTHON) -B tools/air_bcm4360_key.py --compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $(@D)/trial-key.o
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_WIFI_OBJ) $(@D)/trial-key.o -o $@ && chmod 600 $@
 .PHONY: test-air61-idle
 test-core: test-air61-idle
 build/air61-idle/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

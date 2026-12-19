@@ -2105,8 +2105,20 @@ cleared=1 retired=1`, display closure, clean controller return and Ubuntu
 driver recovery. A second explicit Disconnect tests manual cleanup and
 leaves the exit-while-connected check outstanding. This profile runs
 without automated HTTP requests or USB test samples. Network selection
-beyond the configured peer and ordinary Wi-Fi Home remain disabled on
-Air6,1.
+beyond the configured peer remains disabled on Air6,1.
+
+For an opt-in Air6,1 session with the native Haswell presenter, battery
+supervisor and normal services, build `make air61-wifi test-air61-wifi`
+using the local STA dependency. Stage with `--desktop-volume UUID
+--air-bcm4360-desktop`. Verify the v6 Home image in the same sustained
+drag and missing-workspace fixtures used for v5. A VM must never reach
+the password prompt or attach the card. On hardware, empty Return
+continues offline. Otherwise open Wi-Fi in Settings, connect, drag the
+window, check the brightness and volume keys and inspect Sensors.
+Disconnect and reconnect, idle for 30 seconds, drag again, then exit
+with Ctrl+Alt+Esc while connected. Require both the radio exit receipts
+above and native Home service retirement, adaptive wake and full display
+handback. Keep the proprietary image and logs local.
 
 For unattended Air7,2 trials the local Ubuntu launcher uses
 `tools/air_bcm4360_key.py` with the verified private proof image.

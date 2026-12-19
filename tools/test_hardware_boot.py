@@ -699,8 +699,8 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 9):
-            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check", "home"}:
+                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 10):
+            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check", "home", "desktop"}:
                 with self.assertRaisesRegex(ValueError, "attach/prepare"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
             trial = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="attach")
@@ -712,6 +712,16 @@ class InstallTests(unittest.TestCase):
             wpa = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="wpa-proof")
             check = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
             home = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="home")
+            kernel = self.root / "build/air61-wifi/srvros.elf"
+            kernel.parent.mkdir()
+            kernel.write_text("private combined kernel")
+            combined = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop")
+        self.assertEqual(boot.verify(combined)["config_version"], "ram-usb-v6-air61-home-37d8c5d0")
+        self.assertEqual((combined / "srvros.elf").read_text(), kernel.read_text())
+        cfg = (combined / "limine.conf").read_text()
+        self.assertIn("srvros.air61-wifi=home", cfg)
+        self.assertEqual(cfg.replace(" srvros.air61-wifi=home", ""),
+                         boot.limine_config(combined.name, "ram-usb-v5-air61-home-37d8c5d0"))
         self.assertEqual(boot.verify(home)["config_version"], boot.AIR61_BCM4360_HOME+"v22-desktop-37d8c5d0")
         self.assertIn("srvros.bcm4360=home", (home / "limine.conf").read_text())
         self.assertEqual(boot.verify(check)["config_version"], boot.AIR61_BCM4360_CHECK+"v22-desktop-37d8c5d0")

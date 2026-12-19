@@ -159,6 +159,22 @@ Ubuntu with wl bound. Keep `f4209e59e1660663` as the recovery entry.
 The ordinary Haswell tear-free desktop with laptop services still needs
 separate integration and validation.
 
+### Combined Home trial
+
+Keep the tested isolated Home payload as recovery. Stage v6 explicitly
+with `--air-bcm4360-desktop`. The private kernel uses the v5 Home
+service bundle and Haswell adaptive wake path. Radio attachment precedes
+the GPU handoff. The controller maps both BARs before the foreground
+starts init, then waits for the normal supervisor to retire its children.
+The ordinary v5 image stays available without the proprietary object.
+
+Require the v6 fixture with and without a workspace, followed by a
+native Settings connect, disconnect, reconnect and exit while connected.
+Collect both lease receipts, controller return, battery and input status,
+display latches, GPU wake and mapping restoration. Check actual panel
+motion, brightness, sound and sensor readings with the operator. Native
+coexistence is pending.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.
