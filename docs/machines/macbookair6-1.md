@@ -69,6 +69,17 @@ to the configured Home network on channel 161. Require a matching
 reply and clean shutdown as specified in docs/testing.md. No connection,
 credentials or ordinary desktop networking are enabled by this trial.
 
+Single-probe release `2f373d8b1c8c5472` at `67cbb51cc` passed in
+`session-000662f500b5286b-00`. Queue 3 advanced from 0x2000 to 0x2010
+on channel 161. The driver received one addressed, matching reply,
+cancelled cleanly and restored policy. All 475 receive mappings and one
+transmit mapping were released. Ubuntu rebound wl.
+
+The next trial permits management frames for one bounded association
+and disconnect with the configured Home AP. The Air6,1 profile table
+does not admit credentialed modes. Check the peer replies, confirmed
+disconnect, PCIe and MAC state and all mapping counts before proceeding.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.

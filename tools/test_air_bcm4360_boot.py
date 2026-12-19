@@ -73,6 +73,7 @@ check(trial, proof, True)
 check(trial, proof+" srvros.bcm4360=associate", False)
 check(trial, proof+" srvros.usb-network=ecm", False)
 assoc = recipe(boot.AIR_BCM4360_ASSOC)
+assert recipe(boot.AIR61_BCM4360_ASSOC) == assoc
 check(normal, assoc, False)
 check(trial, assoc, True)
 check(trial, assoc+" srvros.bcm4360=probe-once", False)

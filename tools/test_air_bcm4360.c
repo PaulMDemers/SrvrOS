@@ -2697,7 +2697,8 @@ int main(int argc,char **argv) {
         cfg[0xb4/4]=(fatal?0x16u:0x13u)<<16;
     bool air61_hold=air61_rx && tx_case();
     bool air61_probe=air61_rx && probe_case();
-    bool clean=air_bcm4360_probe(air61_probe ? AIR_BCM_PROBE :
+    bool air61_assoc=air61_rx && link_case();
+    bool clean=air_bcm4360_probe(air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
@@ -2723,8 +2724,9 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(STA_RECEIVE);
         air_bcm4360_prepare(air61_hold ? STA_PASSIVE : STA_TX_HOLD);
         air_bcm4360_prepare(air61_probe ? STA_TX_HOLD : STA_PROBE_ONCE);
-        air_bcm4360_prepare(STA_ASSOCIATE);
-        assert(!preparing && !grants && calls==1);
+        air_bcm4360_prepare(air61_assoc ? STA_PROBE_ONCE : STA_ASSOCIATE);
+        air_bcm4360_personal(false);
+        assert(!preparing && !personal.enabled && !prove_mode && !grants && calls==1);
     } else if(air61_test) {
         assert(!maps && !bus && !controller && !timers && retired);
         if(IS("air61prepare")) {

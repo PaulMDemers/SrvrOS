@@ -222,7 +222,7 @@ bool air_bcm4360_home_exited(void);
 bool air_bcm4360_interactive(void);
 void air_bcm4360_personal(bool automatic);
 bool air_bcm4360_home_stop(void);
-enum air_bcm_scope { AIR_BCM_ATTACH, AIR_BCM_PREPARE, AIR_BCM_PASSIVE, AIR_BCM_HOLD, AIR_BCM_PROBE, AIR_BCM_TRANSFER };
+enum air_bcm_scope { AIR_BCM_ATTACH, AIR_BCM_PREPARE, AIR_BCM_PASSIVE, AIR_BCM_HOLD, AIR_BCM_PROBE, AIR_BCM_ASSOC, AIR_BCM_TRANSFER };
 bool air_bcm4360_probe(enum air_bcm_scope scope);
 void air_bcm4360_prepare(enum sta_mode mode);
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client);

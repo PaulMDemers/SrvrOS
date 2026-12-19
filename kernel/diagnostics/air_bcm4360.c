@@ -24,7 +24,21 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 static const struct air_layout { uint32_t ram,regs; }
     air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
-static enum air_bcm_scope air61_scope;
+/* Air6,1 permissions are tied to the exact boot recipe. The attach
+ * profile has no second claim. Credentialed profiles have no entry. */
+static const struct air61_profile {
+    const char *name;
+    enum sta_mode mode;
+    bool dma, hold, probe, associate;
+} air61_profiles[]={
+    [AIR_BCM_ATTACH]  ={.name="attach-only"},
+    [AIR_BCM_PREPARE] ={.name="prepare",.mode=STA_PREPARE},
+    [AIR_BCM_PASSIVE] ={.name="passive",.mode=STA_PASSIVE,.dma=true},
+    [AIR_BCM_HOLD]    ={.name="tx-hold",.mode=STA_TX_HOLD,.dma=true,.hold=true},
+    [AIR_BCM_PROBE]   ={.name="probe-once",.mode=STA_PROBE_ONCE,.dma=true,.hold=true,.probe=true},
+    [AIR_BCM_ASSOC]   ={.name="associate",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true},
+};
+static const struct air61_profile *air61_trial;
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
 static struct sta_scan scan,focused;
@@ -224,8 +238,7 @@ static struct {
     unsigned entry, isolated, ack, baseline, detached, reclaim, listen, final;
 } air61_pcie;
 static bool air61_dma_trial(void) {
-    return layout==&air61 && (air61_scope==AIR_BCM_PASSIVE || air61_scope==AIR_BCM_HOLD ||
-                             air61_scope==AIR_BCM_PROBE);
+    return layout==&air61 && air61_trial && air61_trial->dma;
 }
 static unsigned device_status(void) { return pci_read_config16(card,cap_pcie+10); }
 static bool air61_baseline(void) {
@@ -262,9 +275,9 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
-    if(layout==&air61 && (!air61_dma_trial() || !passive || association_mode ||
-       probe_once_mode!=(air61_scope==AIR_BCM_PROBE) ||
-       tx_hold!=(air61_scope==AIR_BCM_HOLD || air61_scope==AIR_BCM_PROBE)))return false;
+    if(layout==&air61 && (!air61_dma_trial() || !passive ||
+       association_mode!=air61_trial->associate || probe_once_mode!=air61_trial->probe ||
+       tx_hold!=air61_trial->hold))return false;
     if(!receiving || !preparing || !probe_passed || exposed || !retired ||
        !identity(card) || rejected || cfg_read(cap_pcie)!=cap_header ||
        pci_read_config16(card,4)!=(MEM|INTX_OFF) || (pci_read_config16(card,cap_pm+4)&3) ||
@@ -517,11 +530,7 @@ static void run_stage(void) {
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
     if(!matched || !layout)return;
-    if(layout==&air61 && !preparing)console_write(air61_scope==AIR_BCM_PROBE ?
-        "air-bcm4360: board=air61 mode=probe-once\n" : air61_scope==AIR_BCM_HOLD ?
-        "air-bcm4360: board=air61 mode=tx-hold\n" : air61_scope==AIR_BCM_PASSIVE ?
-        "air-bcm4360: board=air61 mode=passive\n" : air61_scope==AIR_BCM_PREPARE ?
-        "air-bcm4360: board=air61 mode=prepare\n" : "air-bcm4360: board=air61 mode=attach-only\n");
+    if(layout==&air61 && !preparing)console_printf("air-bcm4360: board=air61 mode=%s\n",air61_trial->name);
     phase="pci";
     for(uint64_t i=0;i<pci_device_count();i++) {
         const struct pci_device *p=pci_device_at(i);
@@ -593,10 +602,9 @@ bool air_bcm4360_probe(enum air_bcm_scope scope) {
     probed=true;
     bool a=display_profile_is_air72_board(), b=display_profile_is_air61_wifi_board();
     if(a && !b)layout=&air72;
-    if(b && !a && (scope==AIR_BCM_ATTACH || scope==AIR_BCM_PREPARE ||
-                   scope==AIR_BCM_PASSIVE || scope==AIR_BCM_HOLD || scope==AIR_BCM_PROBE)) {
+    if(b && !a && (unsigned)scope<sizeof air61_profiles/sizeof *air61_profiles && air61_profiles[scope].name) {
         layout=&air61;
-        air61_scope=scope;
+        air61_trial=&air61_profiles[scope];
     }
     phase="watchdog";
     console_write("air-bcm4360: rx_publish=deferred\n");
@@ -966,10 +974,8 @@ static void restart_radio(uint64_t root) {
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
     if(layout==&air61) {
-        if(!(air61_scope==AIR_BCM_PREPARE && mode==STA_PREPARE) &&
-           !(air61_scope==AIR_BCM_PASSIVE && mode==STA_PASSIVE) &&
-           !(air61_scope==AIR_BCM_HOLD && mode==STA_TX_HOLD) &&
-           !(air61_scope==AIR_BCM_PROBE && mode==STA_PROBE_ONCE))return;
+        if(prove_mode || personal.enabled || !air61_trial ||
+           air61_trial==&air61_profiles[AIR_BCM_ATTACH] || mode!=air61_trial->mode)return;
     } else if(layout!=&air72)return;
     preparing=true;receiving=mode!=STA_PREPARE;
     association_mode=mode==STA_ASSOCIATE;

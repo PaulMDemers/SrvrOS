@@ -1585,7 +1585,8 @@ workspace UUID. Run attach first and accept the native receipts below
 before staging prepare. After a clean preparation and Ubuntu recovery,
 use `--air-bcm4360-receive` for the bounded passive check below.
 Air6,1 permits a single directed probe after the held transmit trial.
-Association and later profiles remain disabled.
+After a verified reply, the association trial can connect and disconnect
+without keys. Credentialed profiles remain disabled.
 
 Run `make test-air72-bcm4360 test-display-profile` for the synthetic
 controller, platform callbacks, board identity and boot option checks.
@@ -1976,6 +1977,8 @@ the expected peer and station. Only aggregate evidence is logged.
 #### Air BCM4360 association and disconnect
 
 Stage the private desktop volume with `--air-bcm4360-associate`.
+For Air6,1 require a successful single probe and the same configured
+network and channel. Preserve that release as recovery.
 Require the association banner and missing-board refusal on both VM
 paths. Ordinary Home must reject the token. Keep the Air near the
 configured Home AP on channel 161. This unattended trial can transmit
