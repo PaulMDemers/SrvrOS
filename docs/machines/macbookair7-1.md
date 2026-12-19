@@ -5973,3 +5973,23 @@ before=1 ack=1 after=0 release=0. Earlier archives use the original
 collector path. The host model injected all 23 failures, checked
 containment and acknowledgement counts, and passed 508 focused tests.
 Native outcome pending. Keep DMA inhibited through reboot and D3 blocked.
+
+### Air7,1 native halt at check 208
+
+Release dc3affe507759433 at 5c8ec72f2. The local photo shows
+Audio 80–82 followed by check=208 observed=1 low_us=0 and
+STATESTS before=1 ack=1 after=1 release=unread. Stage 2 halted
+with zero recovery commands. This matches host fault case 64.
+After verified reset assertion, the initial delay, owner, GCTL and
+WAKEEN checks passed. The single SDIN0 acknowledgement was issued.
+The immediate read still reported 1. The 100 us delay, low duration
+assignment and reset release were never reached. This observation
+cannot distinguish delayed clearing, a retained bit or reassertion.
+Next investigate with bounded read-only samples after that same write,
+retaining containment for the unexpected readback. No retry write,
+reset release on ambiguity or D3 transition.
+
+EFI helper loaded. No new USB session or exit snapshot. Both archive
+replays matched. Photo and receipts retained locally, 358 prior files
+unchanged, USB clean. Service verified current and recovery images and
+Ubuntu default. Used one-time request cleared.
