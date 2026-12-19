@@ -102,6 +102,7 @@ def verify_saved(root, expected, desktop, battery=False):
             assert b"air72-pack" not in final and b"smc-battery:" not in final
             assert b"air72-battery:" not in final and b"desktop-battery-source:" not in final
             assert b"air72-backlight:" not in final and b"desktop-panel-trial:" not in final
+            assert b"air72-home:" not in final and b"air72-brightness:" not in final
             if rc6:
                 assert b"intel-idle-engine:" not in final and b"air72-rc6:" not in final
             if idle:
@@ -279,6 +280,11 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
             if bcm and not mp and b"air72-battery: started=" in ((stage or BUILD / KERNEL) / "srvros.elf").read_bytes():
                 assert " T smc_air72_battery_init" in symbols
+                if " T smc_air72_home_init" in symbols:
+                    for name in ("display_present_brightness", "gui_light_air72", "audio_init_air72",
+                                 "audio_home_finish", "xhci_hotplug_start", "xhci_hotplug_finish",
+                                 "usb_media_finish"):
+                        assert " T " + name + "\n" in symbols, name
                 assert " W battery_service_status" in symbols and " T smc_battery_status" in symbols
                 assert " W battery_control_request" in symbols and " T battery_home_desktop_session_run" not in symbols
             else:

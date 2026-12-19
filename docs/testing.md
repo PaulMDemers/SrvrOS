@@ -2817,6 +2817,31 @@ For a saved-profile check, leave the network controls alone, confirm a
 connected row, then exit Home while connected. Compare the survey and
 total times with the previous image under similar RF conditions.
 
+For an attended combined Air7,2 check, add `--air-bcm4360-desktop-guide`
+to the desktop volume staging command. This adds a read-only
+`/Home-check.txt` to the staged RAM image. The same desktop boots with
+the same services and Text opens the guide instead of a blank document.
+Run `python3 tools/desktop_apps_smoke.py --air72-guide` to verify the
+guide opens in the guest and inspect `build/review/air72-guide/checklist.ppm`.
+The default image and the USB workspace do not receive the file.
+
+Keep the workspace USB and AC connected.
+After confirming the saved connection, open the regular Settings window
+and select Devices. Check F2/F1 and the brightness slider. F5 first
+establishes off on the write-only keyboard light. Try F6, then F5 again.
+At low volume check F11/F12, F10 twice and Test sound. Check headphone
+routing if available. Scroll to Power and sensors and compare with System.
+Browse and eject a second exFAT drive, then try a USB keyboard, mouse and
+wheel. Leave Wi-Fi connected and return to the console.
+
+Run `python3 tools/air72_power.py --services EXIT_LOG` on the complete
+session log. Check the saved association and USB insertion, eject and
+removal records separately. Record what was actually visible and audible.
+A clean stop with no tones or key presses only covers the service lifecycle.
+Use `python3 tools/audio_settings_smoke.py --usb-io` to exercise playback
+during file writes in a guest and `python3 tools/usb_hotplug_smoke.py --desktop`
+for the Files path.
+
 Run `make test-net-dhcp-retry test-wpa2-ccmp test-air72-bcm4360` for
 repeatable local coverage. The Air host cases use synthetic encrypted
 packets and a virtual clock. Run individual cases using

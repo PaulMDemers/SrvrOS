@@ -208,6 +208,14 @@ static void dynamic_queues(void) {
 }
 
 static unsigned dim_calls;
+static bool air72_board;
+bool display_profile_is_air72_board(void) { return air72_board; }
+static int panel=14;
+int display_present_brightness(uint64_t pid,unsigned percent) {
+    assert(pid==1 && air72_board);
+    if(percent) panel=(int)percent;
+    return panel;
+}
 bool display_present_idle_dim(uint64_t pid,bool dim) {
     assert(pid==1 && dim==(dim_calls==0));
     ++dim_calls;
@@ -226,6 +234,15 @@ static void protocol_tests(void) {
     assert(gui_brightness(SRV_LIGHT_IDLE_DIM)==0);
     current_pid=2;assert(gui_brightness(SRV_LIGHT_RESTORE)==-1);current_pid=1;
     assert(gui_brightness(SRV_LIGHT_RESTORE)==0 && dim_calls==2);
+    gui_light_air72();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    air72_board=true;gui_light_air72();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_DESKTOP);
+    assert(gui_brightness(0)==14 && gui_brightness(SRV_LIGHT_RAISE)==19);
+    assert(gui_brightness(6)==6 && gui_brightness(SRV_LIGHT_DIM)==5);
+    current_pid=2;assert(gui_brightness(55)<0 && panel==5);current_pid=1;
+    struct gui_light_stats air72=gui_light_stop();
+    assert(air72.lowered==1 && air72.raised==1 && brightness_calls==2);
+    air72_board=false;
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     assert(gui_brightness(SRV_LIGHT_DIM)==-1);
     gui_light_air61();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
