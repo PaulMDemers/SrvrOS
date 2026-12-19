@@ -2817,7 +2817,15 @@ For a saved-profile check, leave the network controls alone, confirm a
 connected row, then exit Home while connected. Compare the survey and
 total times with the previous image under similar RF conditions.
 
-For the combined Air7,2 check, keep the workspace USB and AC connected.
+For an attended combined Air7,2 check, add `--air-bcm4360-desktop-guide`
+to the desktop volume staging command. This adds a read-only
+`/Home-check.txt` to the staged RAM image. The same desktop boots with
+the same services and Text opens the guide instead of a blank document.
+Run `python3 tools/desktop_apps_smoke.py --air72-guide` to verify the
+guide opens in the guest and inspect `build/review/air72-guide/checklist.ppm`.
+The default image and the USB workspace do not receive the file.
+
+Keep the workspace USB and AC connected.
 After confirming the saved connection, open the regular Settings window
 and select Devices. Check F2/F1 and the brightness slider. F5 first
 establishes off on the write-only keyboard light. Try F6, then F5 again.

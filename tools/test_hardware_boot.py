@@ -382,7 +382,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "check", "power"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -412,7 +412,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*16):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*17):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -430,6 +430,15 @@ class InstallTests(unittest.TestCase):
             home = self.stage / boot.stage(desktop_volume="37d8c5d0")
             (self.root / "build/air72-bcm4360/home.enabled").touch()
             ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
+            guided = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-guide")
+            self.assertEqual(boot.verify(guided)["config_version"],boot.verify(ordinary)["config_version"])
+            self.assertEqual((guided/"srvros.elf").read_bytes(), (ordinary/"srvros.elf").read_bytes())
+            with tarfile.open(guided/"initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-check.txt").read(), boot.AIR72_HOME_GUIDE)
+            with self.assertRaisesRegex(ValueError, "already present"):
+                boot.add_air72_home_guide(guided/"initramfs.tar")
+            with tarfile.open(ordinary/"initramfs.tar") as image:
+                self.assertNotIn("Home-check.txt", image.getnames())
             auto = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
             discharge = self.stage / boot.stage(desktop_volume="0ef50236", air_bcm4360="discharge")
             power = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="power")

@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-19 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Unified Home on Air7,2
@@ -31,6 +31,17 @@ and `tools/air72_power.py --services` with the complete exit log.
 Check both exact-stage Q35 paths before the physical run. Keep observed
 playback and physical controls separate from synthetic results.
 Fan control, suspend and firmware changes remain out of scope.
+
+**First combined session, partial.** Source `725b66e3e` on the reference
+Air automatically joined the saved network in 4.98 seconds. Home exited
+connected with no drops or lease losses. System saw fresh CPU and fan
+readings. The log recorded 433 CPU samples, 272 fan and battery samples,
+430 desktop battery reads and 107 drag frames. The display, radio, audio
+and removable media services closed cleanly. Text opened blank and
+the operator explored the desktop. The dedicated Wi-Fi view, Settings
+sensor section, brightness keys, sound and removable devices were not
+exercised. Use the attended guide in the next image and check the Text
+read result as well as the actual controls.
 
 ## Connected desktop power
 
