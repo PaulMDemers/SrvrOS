@@ -1,4 +1,4 @@
-/* v21, codec 0 only. Capture live values under the powered v20 lease.
+/* v21/v22, codec 0 only. Capture live values under the powered v20 lease.
  * Do not enable the hidden pin pairs or trigger presence detection.
  * Hold the transcript until all mappings and the token are retired. */
 struct hdmi_word { uint32_t command,reply; };
@@ -29,7 +29,7 @@ static bool widget_get(struct vendor_lease *v,unsigned node,unsigned op,uint32_t
         (slot && (cap&0x200) && kind==4 && (op==0xf000c || op==0xf1c00 || op==0xf0700 ||
          op==0xf0900 || op==0xf0100 || op==0xf000e || op==0xf0200 ||
          op==0xba000 || op==0xb8000)) || (node==8 && op==0xf8100);
-    if(!allowed || !vendor_read(v,(node<<20)|op))return false;
+    if(!allowed || !vendor_transfer(v,(node<<20)|op))return false;
     hdmi_capture.words[hdmi_capture.count++]=(struct hdmi_word){v->last,v->reply};
     if(v->elapsed>hdmi_capture.longest)hdmi_capture.longest=v->elapsed;
     *out=v->reply;
@@ -79,23 +79,35 @@ static bool widget_pass(struct vendor_lease *v) {
     return true;
 }
 
+#ifdef SRVROS_AIR71_HWAKE
+#include "air71_hdmi_wake.inc"
+#endif
+
 bool air71_hdmi_widgets(struct vendor_lease *v) {
     uint32_t param;
     if(!widget_get(v,8,0xf8100,&param))return false;
     /* An unexpected but completed response can be handed back normally.
      * A disputed transfer cannot. Stop at the first topology mismatch. */
     if(param)return true;
+#ifdef SRVROS_AIR71_HWAKE
+    return air71_hdmi_wake(v);
+#else
     bool ok=widget_pass(v) && widget_pass(v);
     if(v->stage!=6)return false;
     if(!widget_get(v,8,0xf8100,&param))return false;
     hdmi_capture.complete=ok && !param;
     return true;
+#endif
 }
 static void widget_report(void) {
     for(unsigned i=0;i<hdmi_capture.count;i++)
         console_printf("air71-hget: i=%u cmd=%u value=%u\n",(uint64_t)i,
                        (uint64_t)hdmi_capture.words[i].command,(uint64_t)hdmi_capture.words[i].reply);
+#ifdef SRVROS_AIR71_HWAKE
+    hwake_report();
+#else
     console_printf("air71-hdmi: v=2 pci=6,2,6 gets=%u ack=%u max_us=%u complete=%u valid=1 state=1 wake=0 maps=5 retired=5 reset=0 set=0 restored=1\n",
                    (uint64_t)hdmi_capture.count,(uint64_t)hdmi_capture.count,
                    hdmi_capture.longest,(uint64_t)hdmi_capture.complete);
+#endif
 }

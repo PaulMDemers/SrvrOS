@@ -103,6 +103,42 @@ class ConstraintTests(unittest.TestCase):
             subprocess.run([exe], check=True)
 
 
+    def test_hdmi_wake(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        from air71_constraints import hdmi_widgets_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "widgets"
+            subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-DSRVROS_AIR71_HWAKE", "-DSRVROS_AIR71_TRANSFER", "-DSRVROS_AIR71_HDA_OWNER", "-Ikernel/include",
+                            "-DTEST_AIR71_VENDOR", "-DSRVROS_AIR71_VENDOR", "-DSRVROS_AIR71_WIDGET",
+                            "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
+                            "kernel/src/drivers/intel_hda_owner.c", "-o", exe], cwd=root, check=True)
+            logs = [subprocess.check_output([exe, str(n)]) for n in range(25)]
+        names = ("boot.log", "exit.log")
+        for n, log in enumerate(logs):
+            if n in (0, 20):
+                result = hdmi_widgets_result(dict.fromkeys(names, log), hwake=True)
+                self.assertEqual(result["state_immediate"], int(n == 20))
+                self.assertEqual(result["gets"], 59)
+                self.assertTrue(result["wake_acknowledged"])
+            else:
+                with self.assertRaises(ValueError):
+                    hdmi_widgets_result(dict.fromkeys(names, log), hwake=True)
+        with self.assertRaises(ValueError):
+            hdmi_widgets_result(dict.fromkeys(names, logs[0]))
+        for old, new in [(b"ack=1 immediate", b"ack=2 immediate"), (b"tag=62", b"tag=63"),
+                         (b"reasserted=0", b"reasserted=1"), (b"value=64", b"value=65"),
+                         (b"us=4023", b"us=3999"), (b"reads=59", b"reads=60")]:
+            bad = logs[0].replace(old, new)
+            self.assertNotEqual(bad, logs[0])
+            with self.assertRaises(ValueError):
+                hdmi_widgets_result(dict.fromkeys(names, bad), hwake=True)
+            with self.assertRaises(ValueError):
+                hdmi_widgets_result(dict(zip(names, (bad, logs[0]))), hwake=True)
+
     def test_hdmi_widgets(self):
         from pathlib import Path
         import subprocess

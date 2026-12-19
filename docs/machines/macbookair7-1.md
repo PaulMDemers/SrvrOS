@@ -6950,3 +6950,29 @@ of the 47 rotated files matched. USB clean, used request cleared,
 Ubuntu default and recovery verified. Before resetting the link,
 qualify SDIN0 event handling and ensure the captured settings can
 be verified or restored while the display well remains powered.
+
+### Powered HDMI wake and restoration qualification (v22)
+
+Use the marked transfer with the display well continuously powered.
+After firmware handback, require the same exclusive PCI 6/2/6 lease
+and the exact 27 command/reply pairs from 9b70ddb8eee5c51b. Recheck
+pin 3 reporting disabled and tag zero. Change only that disabled tag
+to 62, read it back, restore zero and verify it. Repeat the full
+snapshot including the unequal amp settings. Require a final zero
+vendor response. An ignored tag write does not qualify. Stop on
+uncertain ownership, transaction or restoration.
+
+Only then acknowledge the inherited SDIN0 bit once, with the link
+running and WAKEEN zero. This consumes an indication, which cannot
+be restored like a setting. Sample immediately and poll read-only
+at 25 us delays for at least 4 ms and under 10 ms. Reject any
+observed return or persistent assertion without another write.
+Verify both handback snapshots, all five mapping retirements and
+both USB logs (59 GETs, two SETs and 61 immediate status clears).
+The lease remains bounded at 100 ms, each command under 5 ms.
+
+Watch the marker through A and B until the planned C clear. Capture
+any halt. This checks one reversible codec setting and preservation
+of the rest. It does not qualify recovery from reset, physical well
+shutdown or package C3 entry. No hidden output, power, watermark
+or Thunderbolt changes.

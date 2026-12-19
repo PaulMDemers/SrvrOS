@@ -1,11 +1,11 @@
-/* Air7,1 v20 and v21 only. No general codec command interface. The firmware
+/* Air7,1 HDMI leases. No general codec command interface. The firmware
  * SET is evidence, never a recovery command. Leave the GET reply valid. */
 #define HDMI_GET 0x008f8100u
 #define HDMI_PRIOR 0x00878100u
 struct vendor_lease {
     struct hda_adapter h;
     struct adapter *panel;
-    unsigned bits,stage;
+    unsigned bits,stage,state;
     uint64_t start,elapsed;
     uint32_t last,reply;
 };
@@ -23,7 +23,7 @@ static bool vendor_quiet(struct vendor_lease *v,unsigned status,uint32_t command
     volatile const uint8_t *b=(volatile const uint8_t *)HDA_VA;
     volatile const uint16_t *w=(volatile const uint16_t *)HDA_VA;
     volatile const uint32_t *l=(volatile const uint32_t *)HDA_VA;
-    if(w[0]!=0x3001 || l[2]!=1 || w[6] || w[7]!=1 || w[8] || l[8] || l[9] ||
+    if(w[0]!=0x3001 || l[2]!=1 || w[6] || w[7]!=v->state || w[8] || l[8] || l[9] ||
        l[0x34/4] || l[0x40/4] || l[0x44/4] || b[0x4c] || b[0x4d] || b[0x4e]!=66 ||
        l[0x50/4] || l[0x54/4] || w[0x5a/2] || b[0x5c] || b[0x5d] || b[0x5e]!=66 ||
        l[0x70/4] || l[0x74/4])return false;
@@ -42,7 +42,11 @@ static void vendor_status(uint16_t value) {
     *(volatile uint16_t *)(HDA_VA+0x68)=value;
 #endif
 }
-static bool vendor_read(struct vendor_lease *v,uint32_t command) {
+static bool vendor_transfer(struct vendor_lease *v,uint32_t command) {
+#ifdef SRVROS_AIR71_HWAKE
+    if(!(command&0x80000) && (v->last!=0x3f0800 ||
+       !((command==0x37083e && !v->reply) || (command==0x370800 && v->reply==62))))return false;
+#endif
 #ifndef SRVROS_AIR71_WIDGET
     if(command!=HDMI_GET || v->last!=HDMI_PRIOR)return false;
 #endif
@@ -87,7 +91,7 @@ static bool vendor_read(struct vendor_lease *v,uint32_t command) {
  * never re-enable DMA on stale evidence or retry a disputed store. */
 bool air71_display_vendor(struct adapter *a,bool *passed) {
     static bool attempted;
-    struct vendor_lease v={.panel=a,.start=timer_monotonic_us()};
+    struct vendor_lease v={.panel=a,.state=1,.start=timer_monotonic_us()};
     struct x86_cache_snapshot cache;
     struct gate_status sample={0},expected={.state=1,.icis=2,.command=HDMI_PRIOR,
                                            .corbsize=66,.rirbsize=66};
@@ -120,18 +124,19 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
 #ifdef SRVROS_AIR71_WIDGET
     if(!air71_hdmi_widgets(&v) || v.last!=HDMI_GET)goto halt;
 #else
-    if(!vendor_read(&v,HDMI_GET))goto halt;
+    if(!vendor_transfer(&v,HDMI_GET))goto halt;
 #endif
     v.stage=6;
+    expected.state=v.state;
     expected.command=HDMI_GET;
     expected.response=v.reply;
     if(!hda_unmap(&v.h) || vmm_virt_to_phys_in_space(a->cr3,HDA_VA,&old) ||
-       !gate_capture_at(a,&sample,&clean,2) || !gate_same(&expected,&sample) ||
+       !gate_capture_state(a,&sample,&clean,2,v.state) || !gate_same(&expected,&sample) ||
        !well_dependencies(a,&clean) || !vendor_owned(&v,2))goto halt;
     v.stage=7;
     pci_write_config16(v.h.device,4,6);
     v.h.initial.command=6;
-    if(!vendor_owned(&v,6) || !gate_capture(a,&sample,&clean) ||
+    if(!vendor_owned(&v,6) || !gate_capture_state(a,&sample,&clean,6,v.state) ||
        !gate_same(&expected,&sample) || !well_dependencies(a,&clean) ||
        !vendor_owned(&v,6))goto halt;
     v.stage=8;

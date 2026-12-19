@@ -264,7 +264,7 @@ def display_vendor_result(data):
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
 
 
-def hdmi_widgets_result(data):
+def hdmi_widgets_result(data, *, hwake=False):
     """Reconstruct each pass from the advertised topology, independently of the kernel."""
     prior = display_reply_result(data)
     if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
@@ -273,16 +273,32 @@ def hdmi_widgets_result(data):
 
     def rows(name):
         return [s for s in data[name].decode(errors="replace").splitlines()
-                if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:"))]
+                if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:",
+                                 "air71-htag:", "air71-sdin:"))]
 
     log = rows("boot.log")
     if log != rows("exit.log") or not 10 <= len(log) <= 152:
         raise ValueError("Missing or conflicting HDMI capture")
-    count, ack, longest = numbers(
-        r"air71-hdmi: v=2 pci=6,2,6 gets=(\d+) ack=(\d+) max_us=(\d+) complete=1 "
-        r"valid=1 state=1 wake=0 maps=5 retired=5 reset=0 set=0 restored=1", log[-3])
-    if count != ack or count != len(log)-8 or longest >= 5000:
-        raise ValueError("Invalid HDMI command count or deadline")
+    evidence = {}
+    if hwake:
+        if len(log) != 67 or log[-5] != "air71-htag: commands=4 tag=62 restored=0 enable=0":
+            raise ValueError("Missing disabled HDMI tag round trip")
+        immediate, elapsed = numbers(
+            r"air71-sdin: before=1 ack=1 immediate=([01]) final=0 reasserted=0 us=(\d+)", log[-4])
+        longest, = numbers(
+            r"air71-hdmi: v=3 pci=6,2,6 reads=59 icis_ack=61 max_us=(\d+) complete=1 "
+            r"valid=1 wake=0 maps=5 retired=5 reset=0 sets=2 restored=1", log[-3])
+        if not 4000 <= elapsed < 10000 or longest >= 5000:
+            raise ValueError("Invalid HDMI acknowledgement or command interval")
+        count = 57  # Two additional tag readbacks are reported separately.
+        evidence = dict(tag_sequence=[0, 62, 0], sets=2, state_immediate=immediate,
+                        state_final=0, observation_us=elapsed, state_writes=1)
+    else:
+        count, ack, longest = numbers(
+            r"air71-hdmi: v=2 pci=6,2,6 gets=(\d+) ack=(\d+) max_us=(\d+) complete=1 "
+            r"valid=1 state=1 wake=0 maps=5 retired=5 reset=0 set=0 restored=1", log[-3])
+        if count != ack or count != len(log)-8 or longest >= 5000:
+            raise ValueError("Invalid HDMI command count or deadline")
     index = 0
 
     def read(node, op):
@@ -341,10 +357,20 @@ def hdmi_widgets_result(data):
 
     if read(8, 0xf8100):
         raise ValueError("Unexpected HDMI vendor configuration")
-    first, second = scan(), scan()
+    first = scan()
+    if hwake and read(3, 0xf0800) != 0:
+        raise ValueError("Unexpected initial HDMI event tag")
+    second = scan()
+    if hwake:
+        baseline = (0x80862808, 0x100000, 0x10001, 1, 0x20002, 0x6611, 0x40778d,
+                    0x80860101, 0xc0000009, 0x233, 0x80000009, 0x33, 0, 0x31,
+                    0x800001, 0x80000009, 0x33, 0, 0x9000094, 0x18560010, 0x40,
+                    0, 0, 0x80, 1, 2, 0)
+        if first != second or tuple(int(row.split("value=")[1]) for row in log[6:33]) != baseline:
+            raise ValueError("HDMI configuration differs from the qualified snapshot")
     if any(first["widgets"][n]["caps"] != second["widgets"][n]["caps"] for n in (2, 3)):
         raise ValueError("HDMI capabilities changed between passes")
     if read(8, 0xf8100) or index != count:
         raise ValueError("Invalid final HDMI vendor query")
-    return dict(passes=[first, second], stable=first == second, gets=count, longest_us=longest,
-                pci_restored=True, retained_get=True, wake_acknowledged=False, reset_tested=False)
+    return dict(passes=[first, second], stable=first == second, gets=59 if hwake else count, longest_us=longest,
+                pci_restored=True, retained_get=True, wake_acknowledged=hwake, reset_tested=False, **evidence)
