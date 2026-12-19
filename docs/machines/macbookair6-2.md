@@ -2018,3 +2018,20 @@ ext4 USB image containing 300 document directories and a symbolic link.
 It checked Files navigation, Text loading, both application exits,
 unmount and an unchanged image hash. This covers the desktop path only.
 The physical trial must separately verify AHCI reads and shutdown.
+
+### Integrated desktop return and standard desktop scope (2026-12-19)
+
+Release `b9fe455eae1de399` passed on this Air6,2. The integrated automatic
+session counted 1,761 doc entries, 410 console bytes and 7,652 desktop
+bytes. The return checker matched the Ubuntu references and verified
+shutdown in two polls over 39 us with no busy samples, no terminal
+reset, no mounted internal volume and zero ATA writes. The USB report
+and launch evidence are archived locally. This does not exercise the
+timeout recovery branch.
+
+On device/macbookair6-2/ssd-read, promote the same guarded mount into
+the attended Air6,2 desktop profile. Scope is boot configuration, kernel
+dispatch, monitor diagnostics, receipt checking and tests. Preserve
+other profiles and the existing AHCI and ext4 gates. Matched Apps
+d184b64, UI 4c05fc0 and ports a38f4d5 stay pinned. Checked main
+4eaaa7dbf and open device work including Air7,2 sleep before starting.
