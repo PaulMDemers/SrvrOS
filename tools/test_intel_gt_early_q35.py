@@ -265,8 +265,12 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             assert "intel_observation_report" in symbols
         ring = "gt-bootstrap-ring-check-v1" in recipe
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
-        wake = entry or "gt-bootstrap-wake-check-v1" in recipe or "gt-bootstrap-wake-check-vcs1-v1" in recipe or "gt-bootstrap-wake-check-vcs1-bcs-v1" in recipe or "gt-bootstrap-wake-check-vcs1-pch-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c7s-v1" in recipe or "gt-bootstrap-wake-check-vcs1-depth-v1" in recipe or "gt-bootstrap-wake-check-vcs1-rtc-v1" in recipe or "gt-bootstrap-wake-check-rc6-idle-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c3-v1" in recipe
-        assert ("intel_ring_entry_run" in symbols) == (present or entry)
+        bcs_idle = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1" in recipe.split()
+        wake = entry or bcs_idle or "gt-bootstrap-wake-check-v1" in recipe or "gt-bootstrap-wake-check-vcs1-v1" in recipe or "gt-bootstrap-wake-check-vcs1-pch-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c7s-v1" in recipe or "gt-bootstrap-wake-check-vcs1-depth-v1" in recipe or "gt-bootstrap-wake-check-vcs1-rtc-v1" in recipe or "gt-bootstrap-wake-check-rc6-idle-v1" in recipe or "gt-bootstrap-wake-check-vcs1-c3-v1" in recipe
+        assert ("intel_ring_entry_run" in symbols) == (present or entry or bcs_idle)
+        assert ("air_bcs_store_allowed" in symbols) == bcs_idle
+        if bcs_idle:
+            assert all(name in symbols for name in ("intel_blitter_disable", "intel_completion_observe", "ring_write"))
         assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
         assert ("intel_air_desktop_open" in symbols) == (home or "gt-desktop-v" in recipe)
         assert "intel_ring_transition_run" not in symbols
@@ -358,6 +362,8 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 assert "intel-native-return:" not in log
                 assert log.count("intel-entry-check: stage=0") == (2 if entry else 0)
                 assert log.count("intel-ring-check: attempts=0 writes=0") == (2 if ring else 0)
+                if bcs_idle:
+                    assert "air71-transition:" not in log and "air71-post-" not in log
                 if wake:
                     assert log.count("intel-wake-check: grants=0 maps=0 retired=0") == 2
                     assert "intel-wake-census-row:" not in log
