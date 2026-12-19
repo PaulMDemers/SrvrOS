@@ -2149,6 +2149,16 @@ pending slot, endpoint and transfer address and record visibility through
 dispatch. Separate this from any gain change. The operator estimate of
 45–80 ms includes time outside the recorded queue-to-frame interval.
 
+#### Event ring and flip wait study
+
+Keep the 548e57921 desktop and gain policy. In the private interactive
+kernel only, observe the next eight owned xHCI events during live latch
+waits. Alternate 120-frame observation and service blocks, consuming only
+a successful matching internal trackpad event at the dequeue position.
+No extra servicing during handback, no general USB worker or scheduler
+checkpoint inside the latch loop. Compare motion delivery, queue delay,
+batching, frame latches and rollback on the same machine.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
