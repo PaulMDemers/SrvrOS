@@ -13,6 +13,9 @@ def recipe(prefix):
 def check(program, args, accept):
     result = subprocess.run([program, "gt-bootstrap", args], timeout=5)
     assert result.returncode == (0 if accept else 1), (program, args, result)
+    ordinary = accept and args in (recipe(boot.AIR_HOME), recipe(boot.AIR_BCM4360_DESKTOP))
+    result = subprocess.run([program, "ordinary-home", args], timeout=5)
+    assert result.returncode == (0 if ordinary else 1), (program, args, result)
 
 
 trial, normal, park, idle, rc6 = sys.argv[1:]

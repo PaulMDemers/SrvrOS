@@ -1,6 +1,6 @@
 import unittest
 
-from air72_power import compare
+from air72_power import compare, verify_home
 
 
 class ConnectedPower(unittest.TestCase):
@@ -42,12 +42,30 @@ class ConnectedPower(unittest.TestCase):
                     f"total_us={24000000*a} peak_us={10045*a}")
         return log
 
-    def test_graphics_policy(self):
-        log = self.boot_log()
-        log += ("\nintel-idle-change: v=1 captured=31 attempted=31 verified=31 persisted=0 returned=0 "
+    def gpu_log(self):
+        log = ("\nintel-idle-change: v=1 captured=31 attempted=31 verified=31 persisted=0 returned=0 "
                 "apply_end=123456 restore_begin=0 restore_end=0 closed=0")
         for i in range(5):
             log += f"\nintel-idle-engine: v=1 n={i} saved=0x0040 applied=0x000a at_return=0x0 restored=0x0"
+        return log
+
+    def test_home_graphics(self):
+        log = self.gpu_log() + (
+            "\ndesktop-motion: cursor_frames=188 drag_frames=180"
+            "\nintel-desktop-pace: fast=199 slow=2 polling=0 fallback=0"
+            "\nintel-desktop: v=1 step=9 sessions=1 frames=200 retired=201 tiles=4801 stores=5936 "
+            "invalidations=2 front=2 bound=0 active=0 fault=0 released=1")
+        self.assertEqual(verify_home(log), dict(frames=200, retired=201, drag_frames=180))
+        for old, new in (("drag_frames=180", "drag_frames=0"), ("fault=0", "fault=1"),
+                         ("polling=0", "polling=1"), ("fallback=0", "fallback=1"),
+                         ("verified=31", "verified=30"), ("retired=201", "retired=200"),
+                         ("fast=199", "fast=198"), ("released=1", "released=1 released=1"),
+                         ("released=1", "released=1\nair72-power: windows=4 invalid=0")):
+            with self.assertRaises(ValueError):
+                verify_home(log.replace(old, new))
+
+    def test_graphics_policy(self):
+        log = self.boot_log() + self.gpu_log()
         for i in range(8):
             us = 10000000 + 28000000*(i//2) + 25000000*(i%2)
             ticks = (0xffff0000 + i*19000000) & 0xffffffff
@@ -56,6 +74,14 @@ class ConnectedPower(unittest.TestCase):
         result = compare(log, rc6=True)
         self.assertEqual(result["boot_c3"]["rc6_bp"], 9727)
         self.assertEqual(result["windows"][0]["rc6_ticks"], 19000000)
+        fast = log
+        for i in range(1, 8, 2):
+            fast = fast.replace(f"ticks={(0xffff0000 + i*19000000) & 0xffffffff} ",
+                                f"ticks={(0xffff0000 + i*19000000 + 610000) & 0xffffffff} ")
+        excess = compare(fast, rc6=True)
+        for row in [excess["baseline"], excess["boot_c3"], *excess["windows"]]:
+            self.assertIsNone(row["rc6_bp"])
+            self.assertEqual(row["rc6_nominal_bp"], 10040)
         with self.assertRaises(ValueError):
             compare(log, idle=True)
         for old, new in (("applied=0x000a", "applied=0x0040"), ("edges=8", "edges=7"),

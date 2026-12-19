@@ -192,13 +192,13 @@ static bool bf(const char *mode,unsigned n) {
  }return yes;
 }
 #ifdef SRVROS_INTEL_GT_FLUSH
-#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR71_VCS1)
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6) || defined(SRVROS_AIR71_VCS1)
 static uint32_t model_max_idle[5]={10,10,10,64,10};
 #else
 static uint32_t model_max_idle[5]={14,15,16,17,18};
 #endif
 static unsigned model_idle_stores;
-#ifdef SRVROS_AIR72_RC6
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
 static bool model_timer_drift;
 #endif
 static uint32_t model_park_vcs1 = PARK_VCS1_INHERITED;
@@ -412,7 +412,7 @@ static uint32_t intel_display_test_idle_load(unsigned i) {
     if (i==3 && model_idle_stores==1 && !vcs1.applied && !strcmp(bootstrap_mode,"timer-apply")) return 11;
     if (i==3 && model_idle_stores==2 && !strcmp(bootstrap_mode,"timer-restore")) return 10;
 #endif
-#ifdef SRVROS_AIR72_RC6
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
     if(air_idle.verified==31 && !air_idle.restore_begin &&
        (bf("rc6-drift",i+1) || bf("rc6-lost",i+1)))return 64;
 #endif
@@ -434,7 +434,7 @@ static void intel_display_test_idle_store(unsigned i,uint32_t value) {
 #ifdef SRVROS_AIR71_VCS1
     assert(i==3 && model_idle_stores<2 && value==(model_idle_stores?64:10));
 #else
-#ifdef SRVROS_AIR72_RC6
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
     assert(value==10 || value==64);
     if(value==10)assert(i==model_idle_stores);
     else {
@@ -481,7 +481,7 @@ static void intel_display_test_cold_sample(unsigned n, uint32_t *core, uint32_t 
     if (n >= 6) assert(joint.scope.state == IHG_CLOSED && joint.h.initial.command == 6 && !joint_terminal());
     assert(park_model[0] == PARK_AUTO && !air_park.active);
     if (n >= 2 && n <= 5) assert(joint.scope.state == IHG_ACTIVE && joint.h.initial.command == 2);
-#ifdef SRVROS_AIR72_RC6
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
     assert(n<2);
     for(unsigned i=0;i<5;i++)assert(model_max_idle[i]==(i==3?64u:10u));
 #else
@@ -1444,6 +1444,17 @@ static bool intel_display_test_bootstrap_display(unsigned p,unsigned i,uint32_t 
  return !bf("display-read",bdisplay);
 }
 static bool intel_display_test_bootstrap_expected(void) {
+#ifdef SRVROS_AIR72_HOME_RC6
+ bool control=!strcmp(bootstrap_mode,"power-control");
+ wake_cmd.cmdline=control
+   ? "srvros.storage=ram srvros.workspace-volume=37d8c5d0 srvros.desktop-release=0123456789abcdef "
+     "srvros.desktop=session srvros.trackpad=gestures srvros.laptop-services=brightness srvros.audio=hda "
+     "srvros.sensors=cpu srvros.smc=read-only srvros.bcm4360=power"
+   : "srvros.storage=ram srvros.workspace-volume=37d8c5d0 srvros.desktop-release=0123456789abcdef "
+     "srvros.desktop=session srvros.trackpad=gestures srvros.laptop-services=brightness srvros.audio=hda "
+     "srvros.sensors=cpu srvros.smc=read-only srvros.bcm4360=desktop";
+ return strcmp(bootstrap_mode,"rc6-lost")!=0;
+#endif
 #ifdef SRVROS_INTEL_GT_PRESENT
  if(!strncmp(bootstrap_mode,"aux-",4))return false;
  if(!strcmp(bootstrap_mode,"peer-cost") || !strcmp(bootstrap_mode,"bank-cost") ||
@@ -2183,7 +2194,7 @@ static bool intel_display_test_primary_read(uint32_t offset,uint32_t *out) {
  if (idle_reads < 18 && offset == idle_offsets[idle_reads % 9]) {
   assert(!range_pa && gt_flush_live() && gt_flush.samples == 2 * (idle_reads / 9));
   *out = ++idle_reads;
-#ifdef SRVROS_AIR72_RC6
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
   static const uint32_t timers[]={0x280000,125000,25,0,10,10,10,64,10,
                                   0x280000,125000,25,0,64,64,64,64,64};
   if(idle_reads==10) {
@@ -2716,7 +2727,12 @@ int main(int argc,char **argv) {
  }
 #ifdef SRVROS_INTEL_GT_SCANOUT
 #ifdef SRVROS_INTEL_GT_PRESENT
-#ifdef SRVROS_AIR72_RC6
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
+ if(!strcmp(bootstrap_mode,"power-control")) {
+  assert(!air72_idle_installed && !model_idle_stores && !air_idle.attempted);
+  assert(!wake_ack && !intel_gt_wake_retained());
+  return code;
+ }
  if(!strcmp(bootstrap_mode,"pass")) {
   assert(air72_idle_installed && air_idle.verified==31 && air_idle.attempted==31);
   assert(model_idle_stores==5 && !air_idle.returned && !wake_ack && !intel_gt_wake_retained());

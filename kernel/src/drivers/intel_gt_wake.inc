@@ -1286,6 +1286,10 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #else
 #ifdef SRVROS_AIR72_RC6
                     closed = air72_idle_install(&a,&owner,grants,f.recipe);
+#elif defined(SRVROS_AIR72_HOME_RC6)
+                    closed = f.recipe && intel_gt_boot_ordinary_home(cmd->cmdline)
+                        ? air72_idle_install(&a,&owner,grants,true)
+                        : intel_gt_access_close(&owner);
 #else
                     closed = SKIP_IDLE_TRIAL ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
 #endif
@@ -1387,6 +1391,12 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #ifdef SRVROS_INTEL_GT_PRESENT
 #ifdef SRVROS_AIR72_RC6
     complete = complete && air72_idle_installed && air_idle.verified==31 && !air_idle.returned;
+#elif defined(SRVROS_AIR72_HOME_RC6)
+    /* A different calibration can still use the original desktop. Any
+     * uncertain write or incomplete rollback must block presentation. */
+    complete = complete && (air72_idle_installed
+        ? air_idle.verified==31 && !air_idle.returned
+        : !air_idle.attempted || (air_idle.restore_end && air_idle.returned==air_idle.attempted));
 #else
     complete = complete && !air_idle.attempted;
 #endif

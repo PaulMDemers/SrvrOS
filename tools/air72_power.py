@@ -56,7 +56,7 @@ def verify_park(log, rows, idle):
         row.update(peer_tsc=tsc, peer_c3=core, attempts=attempts, peer_c3_bp=core*10000//tsc)
 
 
-def verify_rc6(log, rows):
+def verify_gpu_policy(log):
     changes = [s for s in log.splitlines() if s.startswith("intel-idle-change:")]
     engines = [s for s in log.splitlines() if s.startswith("intel-idle-engine:")]
     if len(changes) != 1 or not re.fullmatch(
@@ -69,6 +69,51 @@ def verify_rc6(log, rows):
         if not re.fullmatch(rf"intel-idle-engine: v=1 n={n} saved=0x0*40 applied=0x0*a "
                             r"at_return=0(?:x0+)? restored=0(?:x0+)?", line):
             raise ValueError("Unexpected engine configuration")
+
+
+def verify_home(log):
+    """Check a single interactive Air7,2 session with the regular scheduler."""
+    verify_gpu_policy(log)
+    if re.search(r"^(?:air72-(?:guard|park|power|rc6|idle)|ap-owner):", log, re.M):
+        raise ValueError("Unexpected diagnostic session")
+
+    def fields(tag):
+        rows = [s for s in log.splitlines() if s.startswith(tag + ":")]
+        if len(rows) != 1:
+            raise ValueError("Missing or duplicate " + tag)
+        pairs = [part.split("=", 1) for part in rows[0].split()[1:]]
+        values = {k: int(v, 0) for k, v in pairs}
+        if len(values) != len(pairs) or any(v < 0 for v in values.values()):
+            raise ValueError("Invalid " + tag)
+        return values
+
+    desk = fields("intel-desktop")
+    frames, tiles = desk.get("frames", 0), desk.get("tiles", 0)
+    if (frames < 3 or not 2*1356 <= tiles <= 1356*frames or
+            desk != dict(v=1, step=9, sessions=1, frames=frames, retired=frames+1,
+                         tiles=tiles, stores=5936, invalidations=2, front=2,
+                         bound=0, active=0, fault=0, released=1)):
+        raise ValueError("Incomplete Air7,2 desktop handback")
+    pace = fields("intel-desktop-pace")
+    if (pace.get("polling") != 0 or pace.get("fallback") != 0 or
+            pace.get("slow", 0) < 2 or pace.get("fast", 0) < 1 or
+            pace["fast"] + pace["slow"] != frames+1):
+        raise ValueError("Incomplete paced presentation")
+    motion = fields("desktop-motion")
+    if not all(0 < motion.get(k, 0) <= frames for k in ("cursor_frames", "drag_frames")):
+        raise ValueError("Missing interactive window movement")
+    return dict(frames=frames, drag_frames=motion["drag_frames"], retired=frames+1)
+
+
+def rc6_residency(ticks, duration):
+    # Distinct clocks can disagree near full residency. Keep the nominal
+    # ratio for diagnosis without reporting an impossible percentage.
+    nominal = ticks*12800//duration
+    return dict(rc6_nominal_bp=nominal, rc6_bp=nominal if ticks*128 <= duration*100 else None)
+
+
+def verify_rc6(log, rows):
+    verify_gpu_policy(log)
     lines = [s for s in log.splitlines() if s.startswith("air72-rc6:")]
     if len(lines) != 9 or lines[-1] != "air72-rc6: installed=1 verified=31 edges=8":
         raise ValueError("Missing GPU measurement")
@@ -91,7 +136,7 @@ def verify_rc6(log, rows):
         # and physically inconsistent spans even when the endpoints look valid.
         if abs(duration-row["us"]) > 100000 or delta*1280 > duration*1010:
             raise ValueError("Inconsistent GPU residency")
-        row.update(rc6_us=duration, rc6_ticks=delta, rc6_bp=delta*12800//duration)
+        row.update(rc6_us=duration, rc6_ticks=delta, **rc6_residency(delta, duration))
 
 
 def compare(log, *, park=False, idle=False, rc6=False):
@@ -138,7 +183,7 @@ def compare(log, *, park=False, idle=False, rc6=False):
                     switches_per_s=round(total("switches") * 1e6 / total("us"), 2),
                     packets=total("packets"), beacons=total("beacons"))
         if rc6:
-            result["rc6_bp"] = total("rc6_ticks")*12800//total("rc6_us")
+            result.update(rc6_residency(total("rc6_ticks"), total("rc6_us")))
         if idle:
             result.update(boot_c3plus_bp=total("core_c3plus_bp")//2,
                           pkg_c2_bp=total("pkg_c2_bp")//2, pkg_c3_bp=total("pkg_c3_bp")//2,
@@ -156,7 +201,9 @@ if __name__ == "__main__":
     mode.add_argument("--park", action="store_true")
     mode.add_argument("--idle", action="store_true")
     mode.add_argument("--rc6", action="store_true")
+    mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     args = parser.parse_args()
-    result = compare(args.log.read_text(errors="replace"), park=args.park, idle=args.idle, rc6=args.rc6)
+    log = args.log.read_text(errors="replace")
+    result = {"home": verify_home(log)} if args.home else compare(log, park=args.park, idle=args.idle, rc6=args.rc6)
     for mode, counters in result.items():
         print(mode, counters)

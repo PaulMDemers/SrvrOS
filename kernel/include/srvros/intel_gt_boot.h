@@ -54,4 +54,7 @@ bool intel_gt_boot_startup_transfer_recipe(const char *);
 bool intel_gt_boot_startup_buffers_recipe(const char *);
 bool intel_gt_boot_nonzero_reset_recipe(const char *);
 bool intel_gt_boot_gt_bootstrap_recipe(const char *);
+#ifdef SRVROS_AIR_DESKTOP
+bool intel_gt_boot_ordinary_home(const char *);
+#endif
 #endif

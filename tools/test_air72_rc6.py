@@ -17,4 +17,9 @@ for fixture in ("air-enabled", "disabled"):
                 assert "captured=31 attempted=31 verified=31 persisted=0 returned=0" in text
             elif case != "rc6-lost":
                 assert "intel-wake-summary:" in text and "intel-idle-change:" in text
+    if sys.argv[2:] == ["home"]:
+        result = subprocess.run([sys.argv[1], "power-control", "1", fixture], timeout=30,
+                                capture_output=True, text=True, check=True)
+        assert "captured=0 attempted=0 verified=0" in result.stdout
+        assert "intel-present: stop=restored" in result.stdout
     print("PASS", fixture, "39 graphics idle policy cases including rollback and lost stores")

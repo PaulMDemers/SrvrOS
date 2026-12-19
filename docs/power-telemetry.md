@@ -130,7 +130,7 @@ blocks Home. On success the volatile settings stay in effect across
 desktop close until reset. No new forcewake request or RC control,
 threshold, context or target write is added.
 
-Home maps the ACK and residency pages read-only in the display owner.
+The comparison kernel maps the ACK and residency pages read-only.
 At each of eight boundaries it checks the display lease, PCI command,
 BAR and mappings, then samples the counter between clear ACK reads.
 Use `python3 -B tools/air72_power.py --rc6 <session-log>` to verify
@@ -140,6 +140,32 @@ both use the GPU policy. Compare package power to matching CPU modes
 in the earlier boot, accounting for cross-boot workload and thermal
 differences. Package energy excludes some system loads. Only a
 separate discharge test can establish a battery-life improvement.
+
+The report retains the nominal ratio in `rc6_nominal_bp`. If counter
+time exceeds wall time by up to 1%, the clocks disagree near saturation
+and `rc6_bp` is unavailable. Larger discrepancies invalidate the run.
+For example, on Air7,2 release `cb0e7d7c0eef6050` the outer pair reached
+a nominal 100.39%. The inner pair measured 99.20% and package C2 reached
+94.67%. Package power fell from 6,123 to 3,647 mW across the two C3 runs
+on AC. Traffic differed between boots.
+
+### Ordinary Air7,2 Home
+
+The regular offline and built-in Wi-Fi desktop recipes now use the
+same guarded initialization when calibration matches. Other recipes
+retain their existing behavior. A calibration mismatch leaves the
+original limits alone. A fully verified rollback also permits ordinary
+presentation. The dedicated comparison requires all five settings.
+The regular driver adds no sampling pages or per-frame reads, and the
+regular scheduler has no experimental CPU startup or idle waits.
+
+For the interactive check, open Wi-Fi from the top bar, wait for the
+saved network to connect, drag the window for 10–15 seconds, then
+return to the console while connected. After Ubuntu collects the
+session, run `python3 -B tools/air72_power.py --home <exit.log>` to
+verify the boot writes, window movement, paced flips and display
+release. Check the Wi-Fi join and retirement receipts separately.
+This checks interactive operation. It does not measure energy.
 
 ## Meaning and validity
 

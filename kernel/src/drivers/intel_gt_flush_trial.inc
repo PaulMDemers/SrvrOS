@@ -1185,7 +1185,10 @@ static bool air_idle_restore(struct wake_adapter *a, struct intel_gt_access *g)
 
 #include "intel_gt_park_trial.inc"
 
-#ifdef SRVROS_AIR72_RC6
+#if defined(SRVROS_AIR_DESKTOP) && !defined(SRVROS_AIR71_HOME) && !defined(SRVROS_AIR72_RC6)
+#define SRVROS_AIR72_HOME_RC6
+#endif
+#if defined(SRVROS_AIR72_RC6) || defined(SRVROS_AIR72_HOME_RC6)
 /* The same reset owner that qualified the five post-reset ports initializes
  * their volatile idle limits before giving up forcewake. No later Home
  * code can reopen this owner. Leave RC control, target and threshold alone. */
