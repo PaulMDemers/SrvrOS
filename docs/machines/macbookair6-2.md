@@ -2084,3 +2084,20 @@ on one disposable read-only ext4 mount. Both sessions opened Files at
 `/ssd` and exited to Console. Paging, the linked Text document,
 unmount and the unchanged disk hash also passed. Native acceptance
 remains pending.
+
+### Standard desktop return and health scope (2026-12-19)
+
+Release `5289d0ee31fe50f2` passed the attended trial. The operator
+confirmed paging, both documents and reopening Files. The report
+verified two launches and exits, 410 console bytes, 9,151 desktop
+bytes and readiness in 40 us over two polls. No busy sample, terminal
+reset, remaining mount or ATA write was recorded. Evidence is in the
+release's local browse-return archive.
+
+On device/macbookair6-2/ssd-read, generalize the read-only AHCI data
+path and remove selected-file dependencies from normal browsing.
+Add read-only SMART and read timing diagnostics. Keep device identity,
+GPT, filesystem and shutdown safeguards and the older capture profiles.
+Scope includes AHCI, ext4 lazy mount, boot, monitor and evidence tools.
+Checked main 2b3ce19ba and open device work including #671 and #669.
+Pins remain Apps d184b64, UI 4c05fc0 and ports a38f4d5.
