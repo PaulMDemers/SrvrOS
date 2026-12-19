@@ -200,6 +200,26 @@ shared surface work in #627, panel timing or power sequencing. Require
 host checks for lost ownership, duty drift and restore, both Q35 routes
 and a reversible native check before accepting the feature.
 
+Release `fdce9c46f2e856d9` from `90067fbc2` passed the attended battery
+idle check in `session-000662f47b1f6687-00`. The desktop waited 60.008 s
+and the driver changed duty from 388 to 194 of 2777. Input restored 388
+on battery before handback. The tester confirmed the visible behavior.
+All 61 battery samples were accepted (8 AC and 53 on battery). Home
+saw both transitions and retired 281 frames plus handback without
+fault. The original collector flagged a missing connected Settings
+redraw. Only Text opened. A separate replay verified saved Wi-Fi startup,
+DHCP, traffic with zero drops or lease losses, radio retirement, display
+release and Ubuntu recovery. This run did not test Settings.
+
+Continue #667 on the same pins. Compare inherited and dimmed backlight
+power in a single three-minute discharge run on this Air. Scope covers
+the connected comparison's settling intervals, the timed desktop
+profile, reporting, tests and the local collector. Reuse the verified
+display owner and fixed Wi-Fi cadence. Reject samples spanning a duty
+change, input, charger changes during measurement or failed restores.
+Keep normal Home policy unchanged. Require both Q35 handoffs and the
+native record. Report whole-machine and package power separately.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
