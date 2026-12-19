@@ -441,6 +441,14 @@ actual workspace partition-table type. Startup does not adjust the panel;
 Settings offers 5–100% only when the captured mode and period still match.
 Physical visible adjustment remains a separate acceptance check.
 
+On the captured MacBookPro11,2 board, build `make pro112-home` and stage
+with `python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
+This selects [offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home)
+with 2× page flipping, accelerated input, brightness, speaker controls
+and read-only CPU and fan sensors. Keep the internal display active and
+the USB workspace attached. Use the exact-stage VM and recovery checks
+before installing a new release.
+
 Use `--desktop-volume "$SRVROS_USB_UUID" --desktop-retina` for the Pro's
 attended default-scale trial. It requests the 2880 × 1800 panel mode and
 lets the firmware profile choose the scale. Help opens the full checklist

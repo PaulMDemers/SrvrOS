@@ -7409,6 +7409,9 @@ $(PRO112_INTERACTIVE_OBJ) $(PRO112_APPS_OBJ) $(PRO112_FORCED_OBJ) $(PRO112_LIVE_
 build/pro112-composite/srvros.elf: $(PRO112_COMPOSITE_OBJ) $(PRO112_SCENE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 $(PRO112_INTERACTIVE_OBJ): private CFLAGS += -DSRVROS_PRO112_POINTER
+.PHONY: pro112-home
+pro112-home: build/pro112-interactive/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+
 build/pro112-interactive/srvros.elf: $(PRO112_INTERACTIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/drivers/mouse_input.c.o build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 build/pro112-apps/srvros.elf: $(PRO112_APPS_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))

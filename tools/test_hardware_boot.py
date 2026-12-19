@@ -17,6 +17,19 @@ import hardware_boot as boot
 
 
 class SmokeReleaseTests(unittest.TestCase):
+    def test_pro112_board_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dmi = Path(tmp)
+            self.assertFalse(boot.pro112_desktop_host(dmi))
+            (dmi/"product_name").write_text("MacBookPro11,2\n")
+            (dmi/"board_name").write_text("Mac-3CBD00234E554E41\n")
+            self.assertTrue(boot.pro112_desktop_host(dmi))
+            (dmi/"product_name").write_text("MacBookPro11,3")
+            self.assertFalse(boot.pro112_desktop_host(dmi))
+            (dmi/"product_name").write_text("MacBookPro11,2")
+            (dmi/"board_name").write_text("unknown")
+            self.assertFalse(boot.pro112_desktop_host(dmi))
+
     def test_release_selection_before_vm_start(self):
         import hardware_boot_smoke as smoke
 
@@ -556,6 +569,32 @@ class InstallTests(unittest.TestCase):
                 tar.addfile(tarfile.TarInfo(private.NAME))
             with self.assertRaisesRegex(ValueError, "private PMK forbidden"):
                 boot.stage(**opts)
+
+    def test_ordinary_pro112_home(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-interactive/srvros.elf",
+                     "kernel/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        volume = "37d8c5d0"
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*5):
+            other = boot.stage(desktop_volume=volume)
+            self.pro112_host.return_value = True
+            ordinary = boot.stage(desktop_volume=volume)
+            basic = boot.stage(desktop_volume=volume, desktop_basic=True)
+            retina = boot.stage(desktop_volume=volume, desktop_retina=True)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_UNIFIED": "1"}):
+                explicit = boot.stage(desktop_volume=volume, desktop_retina=True)
+        self.assertEqual(ordinary, explicit)
+        self.assertEqual(len({ordinary, basic, retina, other}), 4)
+        for release in (ordinary, basic, retina, other):
+            folder = self.stage / release
+            boot.verify(folder)
+            self.assertEqual("srvros.pro112-interactive=full" in (folder/"limine.conf").read_text(),
+                             release == ordinary)
+            self.assertEqual((folder/"srvros.elf").read_text(),
+                             "pro112-interactive/srvros.elf" if release == ordinary else "kernel/srvros.elf")
 
     def test_ordinary_air61_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
@@ -2226,6 +2265,7 @@ class InstallTests(unittest.TestCase):
         self.fail_update = False
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
+        self.pro112_host = self.stack.enter_context(patch.object(boot, "pro112_desktop_host", return_value=False))
         self.air61_host = self.stack.enter_context(patch.object(boot, "air61_desktop_host", return_value=False))
         self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,

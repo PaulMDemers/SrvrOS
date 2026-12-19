@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-15. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,26 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Standard offline Unified Home
+
+On MacBookPro11,2 with board `Mac-3CBD00234E554E41`, ordinary desktop
+staging selects the [tested offline Unified Home recipe](#offline-unified-home-on-the-internal-display).
+Build with the pinned Apps, UI and Ports checkouts. Use the compact UUID
+of the prepared USB workspace. The following commands build and stage
+only. They do not install, arm a boot or change the Ubuntu default.
+
+```sh
+make pro112-home
+python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"
+```
+
+Use the internal display and keep the workspace attached until Ubuntu
+returns. Home uses the 2× Retina presenter and persistent USB files.
+Return to console restores the display, saves logs and reboots. The
+previous attended firmware-display check remains available with explicit
+`--desktop-retina`. Keep its command separate from the Home selector.
+Do not substitute a sibling model's power, Wi-Fi or illumination profile.
 
 ### December 15 native Retina boot
 
@@ -2427,13 +2447,7 @@ old trial commands, USB Home, accelerated input and rollback. Keep the
 unmerged Wi-Fi work separate. Verify host and exact-image VM cases
 before attempting this hardware combination.
 
-Promotion scope on #616. Rebase against main and publish the matched
-SrvrApps draw timing change before pinning it. Route ordinary desktop staging
-to the tested offline recipe only on this model and board. Check default
-and explicit profiles in hardware_boot tests, then compare a fresh stage
-to the accepted VM and native payload before integration.
-
-#### Offline Unified Home on the internal display
+### Offline Unified Home on the internal display
 
 Build `build/pro112-interactive/srvros.elf` and `build/initramfs.tar` from
 the matched checkout. Use `SRVROS_PRO112_UNIFIED=1 tools/trial qualify retina --uuid 0e535900`

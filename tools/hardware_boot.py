@@ -609,6 +609,14 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
 AIR61_HOME_RE = re.compile(r"ram-usb-v[12345]-air61-home-([0-9a-f]{8})")
 
 
+def pro112_desktop_host(dmi=Path("/sys/class/dmi/id")):
+    try:
+        return ((dmi / "product_name").read_text().strip() == "MacBookPro11,2" and
+                (dmi / "board_name").read_text().strip() == "Mac-3CBD00234E554E41")
+    except OSError:
+        return False
+
+
 def air61_desktop_host():
     try:
         dmi = Path("/sys/class/dmi/id")
@@ -3087,6 +3095,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"ram-usb-v5-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-services/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+    elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and pro112_desktop_host():
+        # Use the same kernel and command as the qualified offline Home trial.
+        version = f"ram-usb-v1-retina-pro112-interactive-home-unified-desktop-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / "build/pro112-interactive/srvros.elf"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)
         sources["srvros.elf"] = ROOT / "build/air71-desktop/srvros.elf"
@@ -3705,7 +3717,7 @@ def main():
                             help="Air6,1 Home battery comparison with drag-aware wake release")
     idle_group.add_argument("--air61-idle-trial", action="store_true",
                         help="Air6,1 isolated Home trial with bounded forcewake releases between frames")
-    parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air6,1 and Air7,2)")
+    parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air6,1, Air7,2 and Pro11,2)")
     parser.add_argument("--laptop-probe-volume", type=compact_volume_uuid, help="stage unattended laptop diagnostics on this prepared USB UUID")
     parser.add_argument("--desktop-power-test",action="store_true",help="automatic Air battery desktop idle/app/recovery power capture")
     parser.add_argument("--power-telemetry",action="store_true",help="opt-in read-only CPU energy/frequency diagnostics during --desktop-idle-capture; completion is not power acceptance")
