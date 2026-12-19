@@ -70,7 +70,23 @@ def analyze(display, exclusion, dma):
     private = [[p, p + span] for p in PRIVATE]
     if any(lo < APERTURE or hi > fence['entries'] - 1 for lo, hi in private):
         raise ValueError('private proposal overlaps aperture or guard')
-    return dict(session=exclusion['session'], release=exclusion['release'], state=init['state'],
+    # The Air desktop exchanges translations at these GPU offsets. Compare
+    # spacing only. These slots are aliases on the Pro, never allocations.
+    air_pitch = (0x10800000 - 0x10200000) // PAGE
+    available = ring - start
+    minimum = layout['required_translations']
+    # Keep the second start aligned even if its final 32 padding pages
+    # could be dropped. Never shrink the 128-translation fetch tail.
+    second = (start + minimum + 63) & ~63
+    comparison = dict(air_slot_pitch_pages=air_pitch,
+                      air71_margin_pages=air_pitch - (11*96 + 128),
+                      air72_margin_pages=air_pitch - (12*113 + 128),
+                      pro_overlap_at_air_pitch_pages=span - air_pitch,
+                      external_pages=available, external_surfaces=available // span,
+                      minimum_pair_shortfall_pages=second + minimum - ring,
+                      original_required_for_rotation=available // span == 1,
+                      existing_flip_allowed=False)
+    return dict(existing_mappings=comparison, session=exclusion['session'], release=exclusion['release'], state=init['state'],
                 shared_unit=peers['unit'], shared_masters=len(peers['other_functions']),
                 enabled_bridges=len(peers['bridges']),
                 possible_linear_writes=dict(first_image_page_aliases=linear(*aliases),

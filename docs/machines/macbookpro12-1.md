@@ -4619,3 +4619,89 @@ locates the estimated tick relative to transfer start and counts preceding
 transfers without service. Inspect gap epochs and ticks before grouping
 these into a burst. Endpoint IF does not establish continuous masking.
 Neither hardware completion nor timer assertion is timestamped.
+
+### Display-only flips with inherited mappings · 2026-12-18
+
+**Decision.** The observed Pro layout has space for one additional
+full-resolution image in the verified external run. It cannot reproduce
+the Air desktop's two private slots while leaving the original in reserve.
+An original-plus-one experiment is geometrically plausible. Neither
+mapping ownership nor permission to write a spare follows from this result.
+
+Compared upstream `981944a06` with Pro `302233922`. The two Air profiles
+share [desktop rotation](../../kernel/src/drivers/intel_bdw_desktop.inc)
+and [platform operations](../../kernel/src/drivers/intel_gt_desktop.inc).
+At session start they check both translation vectors, exchange GGTT
+entries for private RAM, invalidate and verify. During rotation they
+update the back image with the CPU, arm Pipe A, check completion and
+retire prior readers before reuse. At exit they return to the original
+and restore both vectors. The fixed mappings during rotation depend on
+that setup. A separate [existing-mapping diagnostic](../../kernel/diagnostics/intel_bdw_existing_flip.c)
+requires a live transfer, visibility and reader retirement even with zero
+GGTT writes. The [Air7,2 v55 result](../intel-bdw-stolen-scanout.md#native-v55-ownership-gate-result)
+stopped at firmware transfer.
+
+| Profile | GPU | Pixels | Pitch in bytes | X tiles per row × rows | Pages per slot |
+|---|---|---|---:|---|---:|
+| Air7,1 | 1626 | 1366 × 768 | 5632 | 11 × 96 | 1184 |
+| Air7,2 | 1626 | 1440 × 900 | 6144 | 12 × 113 | 1484 |
+| Pro12,1 | 162b | 2560 × 1600 | 10240 | 20 × 200 | 4160 |
+
+Each profile includes 128 extra translations. The Pro reserves another
+32 pages for alignment. The Air GPU offsets 0x10200000 and 0x10800000
+are 1536 pages apart. Reusing them for Pro slots would overlap by 2624
+pages. On this Pro those offsets also alias the first visible tile.
+The upstream 16-bit damage mask cannot cover 20 columns. The local
+[family helper](../../kernel/include/srvros/intel_bdw_surface.h) handles
+20 columns in RAM, but the desktop still requires one allocation band.
+Both the desktop binding and the [primary flip validator](../../kernel/diagnostics/intel_bdw_primary_flip.c)
+are specific to 1626. Preserve their refusal of unsupported devices.
+Each Air passed all 22 host desktop modes on upstream and on this branch.
+A separate host check used the Pro ID, 2560 × 1600 source, 10240-byte
+pitch, original offset zero and each aligned spare offset in turn.
+The unmodified primary validator rejected all 51 before device callbacks.
+This tests software admission only.
+
+#### Replay of three Pro boots
+
+| Release | Session | Blitter state |
+|---|---|---|
+| `6008690d3e1cfb1d` | `000662f39709d973-00` | Firmware queue preserved |
+| `b79a37ce661aa30c` | `000662f3c51cf31b-00` | Disabled |
+| `3efb02c544bd2fb6` | `000662f3f527ab7e-00` | Disabled |
+
+Each replay preserved the whole X fence [0,8704) and the 64 KiB blitter
+[16111,16127). The external run [8704,16111) provides 7407 pages. Its
+51 aligned candidate starts overlap. The first candidate [8704,12864)
+is backed by graphics-reserved pages [8705,12865). Two slots would
+need another 913 pages. Even ending the second immediately after its
+fetch tail leaves an 881-page deficit. The unused-looking area inside
+the inherited fence was excluded from the spare scan. No claim about
+its availability follows from the fence size.
+
+#### Narrowest remaining experiment
+
+First simulate a single flip and return with the original image untouched,
+a saved copy of the candidate and failed completion paths. Sustained
+rotation with only these two targets would need exclusive control of
+all original-image writers including the console, and separate recovery
+for the original content. The flip binding has one byte count for both
+targets. Use the proven common 4128-page translation extent when modeling
+the pair. The extra 32 alignment pages of the spare are outside the
+verified boot image and fetch tail. Prove that the old target stopped being read
+before drawing into it. Retain both surfaces on ambiguous completion.
+The [inherited mapping audit](macbookpro12-1-vtd.md#can-the-graphics-unit-alone-isolate-the-pro)
+still requires firmware handoff, protection from peer writes, prior
+traffic completion and cache visibility. The Pro's temporary CPU guard
+and link-only PSR sample do not supply those guarantees. Keeping GGTT
+entries fixed removes the translation exchange and its invalidation
+step. It does not establish ownership. No native provider is enabled.
+
+Replay from SrvrOS with the archived session folder including exit.log.
+
+```sh
+python3 tools/pro121_graphics_isolation.py --release "$release" "$session"
+PYTHONPATH=tools python3 -m unittest test_pro121_graphics_isolation
+make test-intel-bdw-surface test-intel-gt-air71-desktop test-intel-gt-desktop
+make test-scanout-transfer test-intel-bdw-stolen-scanout test-intel-bdw-primary-flip
+```

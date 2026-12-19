@@ -38,6 +38,11 @@ class GraphicsIsolationTests(unittest.TestCase):
             self.assertEqual(result['linear_spare_choices'], 51)
             self.assertEqual(result['last_start_page'], 11904)
             self.assertEqual(result['two_surface_shortfall_pages'], 913)
+            self.assertEqual(result['existing_mappings'], dict(
+                air_slot_pitch_pages=1536, air71_margin_pages=352, air72_margin_pages=52,
+                pro_overlap_at_air_pitch_pages=2624, external_pages=7407,
+                external_surfaces=1, minimum_pair_shortfall_pages=881,
+                original_required_for_rotation=True, existing_flip_allowed=False))
             self.assertEqual(result['private_gpu_pages'], [[65536, 69696], [69760, 73920]])
             for key in ('graphics_only_sufficient', 'native_vtd_allowed', 'mapping_allowed',
                         'native_retirement_allowed', 'private_ram_peer_exclusion_proven',
