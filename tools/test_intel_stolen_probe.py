@@ -41,16 +41,24 @@ class StolenProbe(unittest.TestCase):
     def test_boot_dispatch_controls(self):
         target='build/tests/boot-stolen';cc,flags,sources=recipe(target)
         original=(ROOT/'kernel/src/boot_system_init.inc').read_text()
+        # Multiple capture profiles share the deferral message. Mutate only
+        # the stolen-memory branch and fail loudly if its shape changes.
+        guard='#elif defined(SRVROS_INTEL_STOLEN_CAPTURE)'
+        start=original.index(guard)
+        end=original.index('#elif',start+len(guard))
+        branch=original[start:end]
         controls={
-            'lost-preinit-deferral':('no user services\\n");\n        return false;','no user services\\n");\n        return true;',[]),
+            'lost-preinit-deferral':('return false;', 'return true;', []),
             'token-only-admission':('if(intel_stolen_probe_recipe(cmdline))','if(cmdline && strstr(cmdline,"srvros.intel-stolen=read-only"))',[]),
-            'ordinary-boot-deferral':('#ifdef SRVROS_INTEL_STOLEN_CAPTURE','#if 1',['-DSRVROS_STOLEN_BOOT_ORDINARY']),
+            'ordinary-boot-deferral':(guard,'#elif 1',['-DSRVROS_STOLEN_BOOT_ORDINARY']),
         }
         with tempfile.TemporaryDirectory(prefix='stolen-boot-controls-') as d:
             for name,(old,new,extra) in controls.items():
                 with self.subTest(control=name):
-                    self.assertIn(old,original)
-                    source=Path(d)/(name+'.inc');source.write_text(original.replace(old,new,1));binary=Path(d)/name
+                    self.assertEqual(branch.count(old),1)
+                    source=Path(d)/(name+'.inc')
+                    source.write_text(original[:start]+branch.replace(old,new)+original[end:])
+                    binary=Path(d)/name
                     compile_fixture(target,output=binary,declaration=(cc,[*flags,*extra,'-DSRVROS_STOLEN_BOOT_INIT_FILE="'+str(source)+'"'],sources))
                     p=subprocess.run([str(binary)],capture_output=True,timeout=120)
                     self.assertNotEqual(p.returncode,0,'Undetected boot control '+name)

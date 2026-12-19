@@ -5784,3 +5784,14 @@ silently restored both bytes and rights. This proves software exclusion
 under the simulated provider contract only. The Pro still lacks a
 hardware provider that excludes firmware and DMA for the entire lease.
 No native flip, mapping change, GPU retirement or VT-d activation.
+
+Validation at `8e8400bcd` passed the transfer suite, Pro slot ownership,
+single lease, original-plus-one flip, post-exit baseline, Broadwell GGTT
+and boot-stolen tests. The native probe object also compiled. The
+stolen-memory fixture now models display pinning. Of ten probe tests,
+nine passed initially. Two controls in the remaining test targeted an
+unrelated deferral message and an obsolete preprocessor guard. After
+scoping them to the stolen-memory branch, the full dispatch-controls
+test passed separately. Address and undefined behavior sanitizers passed
+the clean lease, entry 4096, final entry, retirement-tail drift and
+checkpoint 400 cases.
