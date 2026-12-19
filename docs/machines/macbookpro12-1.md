@@ -4443,3 +4443,33 @@ validates both receipt sequences. One fixture run had interleaved output.
 Another encountered SYS_EXEC before fixture injection and exhausted the
 64-entry startup trace. Neither was accepted as a six-level test. Native
 timing and contention remain unverified for this budget.
+
+### Native framebuffer service comparison (18 December 2026)
+
+Release `5ef884921f07f82d`, session `session-000662f174b36a21-00`,
+compared with `913724592602ab1e`. All three receipts and the recovery
+image verified. The passing VM and native runs used the same staged image.
+At startup a 512-byte workspace read completed 23.59 us after entry.
+The registered desktop resumed 7.18 us after release and gained admission
+48.85 us after entry. The first copy took 4636.41 us with 267 checkpoints
+and 17 yields. Across 60 budgeted uploads the trace counted 5509 checks,
+344 yields and a maximum 267 us elapsed at a checkpoint.
+
+| Measure | Previous | 250 us trial |
+| --- | ---: | ---: |
+| Median of 16 owned repeat copies (us) | 4540.76 | 4556.59 |
+| Yield count across repeats | 16 | 272 |
+| Time inside yields including switches (us) | 56.13 | 128.87 |
+| Share of repeat copy time | 0.077% | 0.177% |
+| Longest tick gap enclosing repeats (us) | 10001.63 | 10000.89 |
+| Longest tick gap overall (us) | 11724.15 | 11689.05 |
+| Mean IRQ0 service (us) | 3.17 | 3.30 |
+| Peak IRQ0 service (us) | 18.82 | 20.75 |
+
+Both boots recorded 1541 ticks. In both, the longest gap crossed the
+nominal tick inside SYS_GUI_SURFACE_COPY. The trial's surface copy window
+lasted 1923.64 us and ended 4.47 us before interrupt entry. Investigate
+this separate path before attributing system-wide jitter to framebuffer
+uploads. These are entry gaps and service durations. Hardware delivery
+latency, a hard upper bound and tear-free presentation remain unverified.
+No production budget, USB schedule or device gate changed.
