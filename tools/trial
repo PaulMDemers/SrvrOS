@@ -412,6 +412,19 @@ def air71_idle_result(startup, final, copies):
                 target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
 
 
+def air71_pci_prep_result(data):
+    rows = [[s for s in data[name].decode(errors="replace").splitlines()
+             if s.startswith("ap-pci-prep:")] for name in ("boot.log", "exit.log")]
+    require(rows[0] == rows[1] and len(rows[0]) == 1, "Missing or conflicting PCI timing")
+    m = re.fullmatch(r"ap-pci-prep: v=1 begin_us=(\d{1,20}) end_us=(\d{1,20}) complete=([01])", rows[0][0])
+    require(m, "Invalid PCI timing")
+    begin, end, complete = map(int, m.groups())
+    require(max(begin, end) < 2**64 and (not complete or
+            (900000 <= begin < 920000 and begin < end < 980000)), "PCI preparation outside slot")
+    return dict(begin_us=begin, end_us=end, duration_us=end-begin if end > begin else None,
+                complete=bool(complete))
+
+
 def air71_ready_result(data):
     """Keep a refused RTC gate readable even without a complete wake report."""
     boot_rows, exit_rows = [[s for s in data[name].decode(errors="replace").splitlines()
@@ -961,6 +974,14 @@ def collect(run_dir, archive):
     complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
     if "intel_display" in report:
         complete = complete and report["intel_display"]["observation_complete"]
+    if "ap-pci-prep:" in run.get("expected_receipts", []):
+        try:
+            require(efi and run["profile"].startswith(boot.AIR_VCS1_BCS), "Wrong PCI preparation profile")
+            report["air71_pci_prep"] = air71_pci_prep_result(data)
+            complete = complete and report["air71_pci_prep"]["complete"]
+        except ValueError as exc:
+            report["air71_pci_prep"] = dict(error=str(exc))
+            complete = False
     if "ap-ready:" in run.get("expected_receipts", []):
         try:
             require(efi and run["profile"].startswith(boot.AIR_VCS1_BCS), "Wrong RTC readiness profile")

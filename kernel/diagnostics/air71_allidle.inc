@@ -43,11 +43,20 @@ static bool rtc_enabled(void) {
     return rtc_route(241) && rtc_read_reg(0xb)==(backstop.saved|0x10) &&
            (irq_legacy_pic_mask()&256);
 }
+#ifdef SRVROS_AIR71_BCS_IDLE
+#include "air71_pci_prep.inc"
+#endif
 static bool rtc_edge(uint64_t *gap) {
     uint64_t start=timer_monotonic_us();
     for(unsigned i=0;i<30000000;i++) {
         uint64_t now=timer_monotonic_us();
         if(now-start>1150000)return false;
+#ifdef SRVROS_AIR71_BCS_IDLE
+        if(gap==&backstop.gap && !pci_prep.complete && now-backstop.last>=900000) {
+            if(!pci_prep_run(now-backstop.last))return false;
+            continue; /* Timestamp the edge only with a fresh poll. */
+        }
+#endif
         if(JR(0x270)&RTC_IRR) {
             if(!rtc_ack_edge() || !rtc_enabled() || !jt_quiet())return false;
             if(gap) {
@@ -73,7 +82,12 @@ static bool rtc_begin(void) {
     if(!rtc_enabled())return false;
     /* Q35 fault rehearsal masks only the temporary route. */
     if(simulate_lost_rtc && !ioapic_mask_gsi(8,true))return false;
-    return rtc_edge(NULL) && rtc_edge(&backstop.gap) && allidle_rtc_irqs==2;
+    if(!rtc_edge(NULL) || !rtc_edge(&backstop.gap) || allidle_rtc_irqs!=2)return false;
+#ifdef SRVROS_AIR71_BCS_IDLE
+    return pci_prep.complete;
+#else
+    return true;
+#endif
 }
 static bool rtc_release(void) {
     if(!backstop.owned)return true;
@@ -275,6 +289,8 @@ static bool allidle_run(unsigned *delivered) {
 }
 static void allidle_report(void) {
 #ifdef SRVROS_AIR71_BCS_IDLE
+    console_printf("ap-pci-prep: v=1 begin_us=%u end_us=%u complete=%u\n",
+                   pci_prep.begin,pci_prep.end,(uint64_t)pci_prep.complete);
     ready_report();
 #endif
 #ifdef SRVROS_AIR71_C7S

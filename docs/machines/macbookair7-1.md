@@ -5556,3 +5556,17 @@ device check after edge two and preserve the 400000 us guard, the
 independent interrupt, all rollback paths and the 32-round schedule.
 Touch only diagnostic startup, its checks and this record on unchanged
 pins. No normal Home, installer or device permission changes.
+
+The BCS image schedules the existing PCI scan once at age 900000 to
+919999 us after RTC edge one. Require timer and RTC routes quiet before
+and after, end below 980000 us, then poll again for the independently
+verified second edge. No synthetic timestamp or change to the original
+990000 to 1010000 us gap check. Fallback cleanup enumerates only if
+the scan never ran. The paired `ap-pci-prep:` duration measures work
+moved out of the critical interval. Compare all three `ap-ready:`
+ages with the prior return and check the 32 wait and rollback receipts.
+Keep the strict 400000 us admission limit pending native timing evidence.
+
+Host tests passed for timing boundaries, lost ownership, IRQ changes,
+duplicate attempts, both simulated BCS paths and handoff cleanup.
+500 focused regressions passed. Native timing and acceptance are pending.

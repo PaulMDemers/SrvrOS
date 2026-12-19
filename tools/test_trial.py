@@ -30,6 +30,21 @@ def framed(name, body, limit=65536, stamp=100):
 
 
 class TrialTest(unittest.TestCase):
+    def test_pci_prep(self):
+        row = b"ap-pci-prep: v=1 begin_us=900000 end_us=979999 complete=1"
+
+        def parse(a, b=None):
+            return trial.air71_pci_prep_result({"boot.log": a, "exit.log": a if b is None else b})
+
+        self.assertEqual(parse(row)["duration_us"], 79999)
+        self.assertFalse(parse(row[:-1] + b"0")["complete"])
+        for bad in (b"", row+b"\n"+row, row.replace(b"900000", b"920000"),
+                    row.replace(b"979999", b"980000"), row.replace(b"979999", b"899999")):
+            with self.assertRaises(ValueError):
+                parse(bad)
+        with self.assertRaises(ValueError):
+            parse(row, row[:-1]+b"0")
+
     def test_rtc_readiness(self):
         rows = [f"ap-ready: v=1 stage={stage} timed=1 age_us=399999 failed=none value=0"
                 for stage in ("blitter", "vcs1", "wait")]
