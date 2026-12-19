@@ -5420,3 +5420,10 @@ EFI matched with zero grants. Both AHCI samples were running and idle,
 SSD pins installed, translation off and Wi-Fi fenced. USB receipts and
 recovery verified. Ubuntu boot ID changed and next_entry cleared. The
 operator has not yet confirmed whether the return was unattended.
+
+The operator confirmed unattended return from d531d97144284cad.
+Next isolate the first coordinated C3 test to the three secondary
+processors. Retain the tested Pro CPU base, dedicated EFI guard, stock
+scheduler and xHCI. Scope covers a separate AP probe build, USB receipts,
+replay and Q35 controls. CPU0 stays active throughout the bounded holds.
+No boot CPU MWAIT until independent backup wake is qualified on this Pro.
