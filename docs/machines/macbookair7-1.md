@@ -5744,3 +5744,24 @@ Recheck them inside the tag batch. Preserve every existing ownership,
 clock, rollback and wake guard. Limit writes to the same disabled-tag
 pair. Version the diagnostic evidence, preserve old archive replay
 and test drift and loss of handback. No D3hot or Home changes.
+
+### Inactive tag trial — routes evidence v2
+
+Keep the v13 hardware permissions and exact 708h payloads. Replace
+the prior fixed-speaker guard with native 0x400000f0 on pin 0x11.
+Require both full inventories to match, then re-read all fields for
+DAC 02, headphone 10, speaker 12 and pin 11 in that order. Require
+the observed muted source, inactive headphone and target controls,
+absent sense and zero tag, and unchanged speaker route. All 29 reads
+must finish within the original tag preparation deadline, with the
+target F08h as the last reply. Do not write the speaker. Verify the
+disabled tag 0 to 62 to 0 and compare a third inventory. Uncertain
+completion still stops startup. No power transition or event enable.
+
+The collector preserves v1 archive replay and checks v2 counts against
+the actual widget capabilities. The prior native 35-node and GPIO
+fixture produced 708 route commands including both simulated SETs,
+2124 stores and a matched final inventory. The model refused the
+former Linux pin layout, active pin, live route changes, slow checks,
+busy commands and failed readback. 504 focused tests passed.
+Native restoration is pending.

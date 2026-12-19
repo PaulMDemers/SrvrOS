@@ -63,13 +63,39 @@ static bool route_same(unsigned pass) {
     return true;
 }
 
+/* The running Linux pin overrides are not the pre-driver configuration.
+ * Match the complete native rows, including the other consumer of DAC 02.
+ * Read 11 last so the final command before the SET is its zero F08h. */
+static unsigned tag_reads;
+static bool inactive_path(void) {
+    static const struct {
+        unsigned id,words[R_WORDS];
+    } expected[]={
+        {2,{[R_CAP]=0xd043d,[R_OUT]=0xffff}},
+        {16,{[R_CAP]=0x40058d,[R_COUNT]=1,[R_LIST]=2,[R_PINCAP]=0x1c,
+             [R_DEFAULT]=0x002b4020,[R_OUT]=0xc2c2}},
+        {18,{[R_CAP]=0x400501,[R_COUNT]=1,[R_LIST]=3,[R_PINCAP]=0x50,
+             [R_DEFAULT]=0x90100110,[R_PIN]=0x40}},
+        {17,{[R_CAP]=0x400581,[R_COUNT]=1,[R_LIST]=2,[R_PINCAP]=0x54,
+             [R_DEFAULT]=0x400000f0}}
+    };
+    if(!route_same(1))return false;
+    for(unsigned i=0;i<sizeof expected/sizeof expected[0];i++)
+        for(unsigned k=0;k<R_WORDS;k++)
+            if(routes[0].node[expected[i].id][k]!=expected[i].words[k])return false;
+    for(unsigned i=0;i<sizeof expected/sizeof expected[0];i++){
+        unsigned live[R_WORDS]={0};
+        if(!route_node(expected[i].id,live))return false;
+        for(unsigned k=0;k<R_WORDS;k++)if(live[k]!=expected[i].words[k])return false;
+    }
+    return true;
+}
+
 static bool tag_trial(void) {
-    const unsigned *pin=routes[0].node[17];
-    unsigned v,reply;
-    if(!route_same(1) || pin[R_CAP]!=0x400581 || pin[R_UNSOL] ||
-       pin[R_COUNT]!=1 || (pin[R_LIST]&255)!=2 || pin[R_PINCAP]!=0x54 ||
-       (pin[R_DEFAULT]>>30)!=2 || (pin[R_SENSE]&0x80000000u) ||
-       !route_read(17,0xf0800,&v) || v || timer_monotonic_us()-cs71.start>=20000)return false;
+    unsigned before=cs71.commands,reply;
+    bool eligible=inactive_path();
+    tag_reads=cs71.commands-before;
+    if(!eligible || tag_reads!=29 || timer_monotonic_us()-cs71.start>=20000)return false;
     /* 708h, enable=0 throughout. Only the captured zero tag is restorable.
      * If command completion is ambiguous, do not send a blind rollback. */
     tag_owed=true;
@@ -158,8 +184,8 @@ __attribute__((noinline)) bool air71_route_query(void) {
     }
     for(unsigned p=0;p<passes;p++)route_report(p);
     bool same=passes==3 && route_same(1) && route_same(2);
-    console_printf("air71-routes: v=1 passes=%u batches=%u commands=%u stores=%u sets=%u tag=%u returned=%u same=%u verified=%u d3=0\n",
-        (uint64_t)passes,(uint64_t)batches,(uint64_t)cs71.commands-90,(uint64_t)cs71.stores-270,
+    console_printf("air71-routes: v=2 rechecks=%u passes=%u batches=%u commands=%u stores=%u sets=%u tag=%u returned=%u same=%u verified=%u d3=0\n",
+        (uint64_t)tag_reads,(uint64_t)passes,(uint64_t)batches,(uint64_t)cs71.commands-90,(uint64_t)cs71.stores-270,
         (uint64_t)sets,(uint64_t)temporary,(uint64_t)returned,(uint64_t)same,(uint64_t)(same && tested));
     return true;
 }

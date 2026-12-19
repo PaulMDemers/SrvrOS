@@ -54,9 +54,9 @@ static void mock_status(unsigned v){
 #include "../kernel/src/drivers/air71_codec.inc"
 int main(void){
 #ifdef SRVROS_AIR71_ROUTES
-    for(mode=20;mode<=40;mode++){
+    for(mode=20;mode<=48;mode++){
         memset(routes,0,sizeof routes);
-        batches=sets=temporary=returned=tag_writes=0;
+        tag_reads=batches=sets=temporary=returned=tag_writes=0;
         tag_owed=false;tag=mode==39?129:0;
 #else
     for(mode=20;mode<=31;mode++){
@@ -80,7 +80,7 @@ int main(void){
         if(mode==20 || mode>=32){
             assert(ok && !mapped && !tag_owed && batches==10);
             assert(tag==(mode==39?129:0));
-            assert(tag_writes==((mode==32 || mode==34 || mode==39 || mode==40)?0:mode==35?1:2));
+            assert(tag_writes==((mode==32 || mode==34 || mode>=39)?0:mode==35?1:2));
             assert(route_same(1)==(mode!=32) && route_same(2)==(mode!=32 && mode!=33));
             assert(air_audio_read(0x60,4)==0xf0002 && air_audio_read(0x64,4)==0x100300);
             assert(mock_mmio[14]==1 && mock_mmio[0x5d]==1 && mock_mmio[0x68]==2);

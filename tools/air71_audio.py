@@ -258,19 +258,38 @@ def route_result(data):
                               pin=pin, sense=sense, unsolicited=bool(unsol & 128), tag=unsol & 63,
                               stream=stream, format=fmt, output_amp=out, input_amps=amps[:inputs]))
         images.append(dict(gpio=gpio, nodes=nodes))
-    match = re.fullmatch(r"air71-routes: v=1 passes=3 batches=10 commands=([0-9]{1,4}) stores=([0-9]{1,5}) "
+    match = re.fullmatch(r"air71-routes: v=(?:1|2 rechecks=([0-9]{1,2})) passes=3 batches=10 commands=([0-9]{1,4}) stores=([0-9]{1,5}) "
                          r"sets=([012]) tag=(0|62) returned=0 same=([01]) verified=([01]) d3=0", rows[0][-1])
     if not match:
         raise ValueError("Missing route handback")
-    total, stores, sets, tag, same, verified = map(int, match.groups())
+    total, stores, sets, tag, same, verified = map(int, match.groups()[1:])
     target = images[0]["nodes"][17-2]
     eligible = (images[0] == images[1] and target["caps"] == 0x400581 and not target["unsolicited"]
                 and not target["tag"] and target["connections"] == [2] and target["pin_caps"] == 0x54
                 and target["config"] >> 30 == 2 and not target["sense"] & 0x80000000)
+    extra = {}
+    allowed = {0, 1} if not sets else {1+sets*2}
+    if match[1] is not None:
+        rechecks = int(match[1])
+        # Bind the two pre-write images to the native firmware rows.
+        expected = {
+            2: [0xd043d,0,0,0,0,0,0,0,0,0,0,0xffff,0,0,0],
+            16: [0x40058d,1,2,0,0x1c,0x002b4020,0,0,0,0,0,0xc2c2,0,0,0],
+            17: [0x400581,1,2,0,0x54,0x400000f0,0,0,0,0,0,0,0,0,0],
+            18: [0x400501,1,3,0,0x50,0x90100110,0x40,0,0,0,0,0,0,0,0],
+        }
+        native = images[0] == images[1] and all(
+            rows[0][n-1] == f"air71-route: p=0 n={n} d=" + ",".join(map(str, words))
+            for n, words in expected.items())
+        if rechecks > 29 or (rechecks and not native):
+            raise ValueError("Recheck without matching native audio routes")
+        eligible = native and rechecks == 29
+        allowed = {rechecks + sets*2}
+        extra = dict(rechecks=rechecks, native_match=native)
     if (same != (images[0] == images[1] == images[2]) or stores != total*3 or
             tag != (62 if sets == 2 else 0) or (sets and not eligible) or
-            total-commands not in ({0, 1} if not sets else {1+sets*2}) or
+            total-commands not in allowed or
             (verified and (sets != 2 or not same))):
         raise ValueError("Unverified tag change, counts or inventory comparison")
     return dict(baseline=images[0], changed=[] if same else images[1:], stable=bool(same),
-                sets=sets, tag=tag, restored=bool(verified), d3_authorized=False)
+                sets=sets, tag=tag, restored=bool(verified), d3_authorized=False, **extra)

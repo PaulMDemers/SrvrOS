@@ -160,17 +160,25 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(parse(good)["baseline"]["nodes"][4]["selected"], 23)
         for i in (32, 33, 34, 35, 37, 39):
             self.assertFalse(parse(logs[i-20])["restored"])
-        # Air7,1 firmware describes 0x11 as disconnected before OS pin overrides.
-        native = parse(logs[40-20])
+        native = parse(good)
         self.assertEqual(native["baseline"]["nodes"][0x11-2]["config"], 0x400000f0)
         self.assertEqual(native["baseline"]["nodes"][0x12-2]["config"], 0x90100110)
-        self.assertTrue(native["stable"])
-        self.assertEqual(native["sets"], 0)
-        self.assertFalse(native["restored"])
+        self.assertEqual((native["rechecks"], native["sets"]), (29, 2))
+        self.assertTrue(native["stable"] and native["native_match"])
+        for i in range(40, 49):
+            refused = parse(logs[i-20])
+            self.assertFalse(refused["restored"])
+            self.assertEqual(refused["sets"], 0)
+            self.assertEqual(refused["native_match"], i >= 45)
+        # Old fixed-pin policy must not reinterpret the archived zero-SET run.
+        old = logs[41-20].replace(b"v=2 rechecks=0", b"v=1")
+        self.assertNotIn("rechecks", parse(old))
+        self.assertFalse(parse(old)["restored"])
         for i in (36, 38):
             with self.assertRaises(ValueError):
                 parse(logs[i-20])
-        for old, new in [(b"tag=62", b"tag=0"), (b"returned=0", b"returned=1"),
+        for old, new in [(b"rechecks=29", b"rechecks=28"), (b"1073742064", b"2416967696"),
+                         (b"2416967952", b"2416967953"), (b"tag=62", b"tag=0"), (b"returned=0", b"returned=1"),
                          (b"n=4 d=", b"n=5 d="), (b"ctrl=8,1,0", b"ctrl=8,1,1"),
                          (b"batches=10", b"batches=9"), (b"sets=2", b"sets=0"),
                          (b"d3=0", b"d3=1"), (b"same=1", b"same=0")]:

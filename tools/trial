@@ -1031,6 +1031,8 @@ def collect(run_dir, archive):
         try:
             require("afg" in report["air71_codec"], "Missing v12 power handback")
             report["air71_routes"] = route_result(data)
+            if run.get("inactive_pin_trial"):
+                require("rechecks" in report["air71_routes"], "Missing inactive pin recheck evidence")
             complete = complete and report["air71_routes"]["restored"]
         except ValueError as exc:
             report["air71_routes"] = dict(error=str(exc), d3_authorized=False)
