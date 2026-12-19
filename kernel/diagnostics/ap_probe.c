@@ -696,17 +696,46 @@ bool air_timer_early(const char *line,bool *passed) {
     }
 #endif
     wake_report();
+#ifdef SRVROS_AIR71_CRST
+    extern bool air71_audio_begin(void);
+    extern bool air71_audio_step(const char *);
+    extern void air71_audio_halt(void);
+    bool show_audio=!admission.vm && *passed;
+    if(show_audio && !air71_audio_begin()){
+        *passed=false; /* No reset without visible progress. */
+        console_write("ap-step: 80 REFUSED audio panel unavailable.\n");
+        return true;
+    }
+#endif
     extern bool air71_audio_audit(void);
     if(!admission.vm && !air71_audio_audit()) {
+#ifdef SRVROS_AIR71_CRST
+        air71_audio_halt();
+#endif
         console_write("ap-step: 85 HALTED uncertain PCH mapping. Restart into Ubuntu.\n");
         return false;
     }
 #ifdef SRVROS_AIR71_CODEC
     extern bool air71_codec_query(void);
+#ifdef SRVROS_AIR71_CRST
+    if(show_audio && !air71_audio_step("Audio 81  Checking codec, routes and controller restart\n")){
+        *passed=false;
+        return true;
+    }
+#endif
     if(!admission.vm && *passed && !air71_codec_query()){
+#ifdef SRVROS_AIR71_CRST
+        air71_audio_halt();
+#endif
         console_write("ap-step: 85 HALTED uncertain codec transaction. Restart into Ubuntu.\n");
         return false;
     }
+#ifdef SRVROS_AIR71_CRST
+    if(show_audio){
+        air71_audio_step("Audio 89  Diagnostic returned. Preparing USB logs.\n");
+        (void)timer_delay_us(2000000);
+    }
+#endif
 #endif
 #endif
     return true;

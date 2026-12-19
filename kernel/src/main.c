@@ -989,6 +989,9 @@ static void boot_virtio_gpu_probe(void) {
 
 #ifdef SRVROS_INTEL_GT_EARLY
 #include "drivers/intel_gt_early.inc"
+#ifdef SRVROS_AIR71_CRST
+#include "drivers/air71_audio_panel.inc"
+#endif
 #ifdef SRVROS_AIR71_VCS1_RTC
 /* Enter only from the verified RTC interval. Normal device startup stays
  * blocked until graphics, RTC, local timer and AP ownership all return. */

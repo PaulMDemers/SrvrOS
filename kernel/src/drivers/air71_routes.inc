@@ -213,7 +213,9 @@ __attribute__((noinline)) bool air71_route_query(void) {
             console_write("air71-crst: refused native baseline mismatch\n");
             return true;
         }
+        if(!air71_audio_step("Audio 82  Inhibiting DMA, resetting link and checking SDIN0\n"))return true;
         if(!air71_link_reset()){
+            air71_audio_halt();
             console_printf("air71-crst: HALTED stage=%u commands=%u low=%u settle=%u last=%u\n",
                 (uint64_t)crst.stage,(uint64_t)crst.commands,crst.low,crst.settle,(uint64_t)crst.last);
             return false;

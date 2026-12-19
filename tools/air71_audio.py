@@ -353,3 +353,16 @@ def crst_result(data):
             reset_flags.append(n)
     return dict(low_us=low, settle_us=settle, sdin0=[1, 0, 1], bus_master=False,
                 settings_reset=reset_flags, format_writes=sets, restored=True, d3_authorized=False)
+
+
+def audio_progress(data):
+    """Logged sequence, independent of the user's physical observations."""
+    rows = [[s for s in data[name].splitlines() if s.startswith(b"Audio 8")]
+            for name in ("boot.log", "exit.log")]
+    if rows[0] != rows[1] or len(rows[0]) != 9:
+        raise ValueError("Missing or conflicting audio progress")
+    steps = [80, 81, 82, 83, 84, 85, 86, 87, 89]
+    for row, step in zip(rows[0], steps):
+        if not row.startswith(b"Audio %d  " % step) or len(row) > 63:
+            raise ValueError("Invalid or unordered audio progress")
+    return steps

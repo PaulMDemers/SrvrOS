@@ -1,6 +1,8 @@
 /* Terminal v15 observer. No other HDA consumer until machine reset.
  * HDA 1.0a 3.3.7-9. Only the old SDIN0 latch is acknowledged, while
  * RESET# is asserted. Never clear the new presence bit or enable DMA. */
+extern bool air71_audio_step(const char *);
+extern void air71_audio_halt(void);
 static struct {
     uint64_t start,low,settle;
     unsigned commands,last,reply,stage,sets,power[25],final[25];
@@ -85,10 +87,12 @@ static unsigned link_changes(const struct cs71_image *s,bool report) {
 
 static bool link_recover(void) {
     crst.stage=4;
+    if(!air71_audio_step("Audio 83  Reset released. SDIN0 returned. Checking identity\n"))return false;
     if(!link_expect(0,0xf0000,0x10134208) || !link_expect(0,0xf0002,0x100300) ||
        !link_expect(0,0xf0004,0x10001) || !link_expect(1,0xf0004,0x20023) ||
        !link_expect(1,0xf2000,0x106b7d00))return false;
     crst.stage=5;
+    if(!air71_audio_step("Audio 84  Reading power, GPIO and routes\n"))return false;
     bool power_same=true;
     for(unsigned n=1;n<=24;n++){
         if(!link_command(n,0xf0500,&crst.power[n]) || (crst.power[n]&~0x4ffu))return false;
@@ -96,6 +100,7 @@ static bool link_recover(void) {
     }
     if(!link_image(&crst.image[0]))return false;
     crst.stage=6;
+    if(!air71_audio_step("Audio 85  Comparing settings and checking format restore\n"))return false;
     /* Only replay the exact muted, unassigned speaker converter format
      * if it is the sole loss. Never write pins, gain, GPIO or power. */
     const unsigned *dac=routes[0].node[3];
@@ -107,6 +112,7 @@ static bool link_recover(void) {
            !link_expect(3,0x24011,0) || !link_expect(3,0xa0000,0x4011))return false;
     }
     crst.stage=7;
+    if(!air71_audio_step("Audio 86  Verifying power and routes\n"))return false;
     for(unsigned n=1;n<=24;n++)
         if(!link_command(n,0xf0500,&crst.final[n]) || (crst.final[n]&~0x4ffu))return false;
     if(!link_image(&crst.image[1]) || !link_expect(0,0xf0002,0x100300))return false;
@@ -182,6 +188,12 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
     if(crst.uncertain || !link_quiet() || !vmm_virt_to_phys(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA ||
        !vmm_unmap_page(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA || vmm_virt_to_phys(AIR_PCH_VA,&pa) ||
        !air_audio_command_guard_mode(pch.dev,pch.root,false,2,false))return false;
+    if(!completed){
+        air71_audio_halt();
+        console_printf("Audio 87  Incomplete stage=%u last=%u reply=%u\n",
+            (uint64_t)crst.stage,(uint64_t)crst.last,(uint64_t)crst.reply);
+        console_set_framebuffer_muted(true);
+    }else air71_audio_step("Audio 87  Codec scan complete. DMA remains disabled.\n");
     unsigned before=crst.stage>=6?link_changes(&crst.image[0],true):0;
     unsigned after=completed?link_changes(&crst.image[1],false):0;
     if(crst.stage>=6)for(unsigned n=1;n<=24;n++)

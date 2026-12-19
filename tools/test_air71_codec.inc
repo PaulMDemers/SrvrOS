@@ -15,6 +15,7 @@ static unsigned issued;
 static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
 #ifdef SRVROS_AIR71_CRST
 static unsigned edges,acks,format;
+#include "test_air71_panel.inc"
 static void mock_edge(unsigned value){
     assert(command==2 && value==edges && mock_mmio[14]==1-value);
     edges++;
@@ -125,7 +126,7 @@ int main(void){
 #ifdef SRVROS_AIR71_ROUTES
 #ifdef SRVROS_AIR71_RESTART
 #ifdef SRVROS_AIR71_CRST
-    for(mode=20;mode<=76;mode++){
+    for(mode=20;mode<=77;mode++){
         if(mode>20 && mode<62)continue;
         memset(&crst,0,sizeof crst);
         edges=acks=0;format=mode==76?0:0x4011;link_live=false;
@@ -153,16 +154,20 @@ int main(void){
         mock_mmio[0x4e]=mock_mmio[0x5e]=66;mock_mmio[0x5d]=1;
         word(0x60,0xf0002);word(0x64,mode==21?0:0x100300);word(0x68,2);
         printf("case=%u\n",mode);
+#ifdef SRVROS_AIR71_CRST
+        test_audio_begin();
+#endif
         assert(air71_audio_audit() && !mapped);
         if(mode==31)mock_mmio[0x4c]=2;
         bool ok=air71_codec_query();
 #ifdef SRVROS_AIR71_CRST
-        if(mode==76){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
+        if(mode==76 || mode==77){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
         assert(writes==5 && command==2 && !tag && edges);
         assert(acks==(mode==62 || mode==63?0u:1u));
         assert(crst.sets==(mode==20 || mode==72?1u:0u));
         if(mode==20 || mode==68 || mode==74){
             assert(ok && !mapped && crst.stage==8 && mock_mmio[14]==1);
+            assert(air71_audio_step("Audio 89  Diagnostic returned. Preparing USB logs.\n"));
             assert(link_changes(&crst.image[1],false)==(mode==74?2u:0u));
         }else if(mode==72 || mode==73)assert(ok && !mapped && crst.stage<8);
         else assert(!ok && mapped);

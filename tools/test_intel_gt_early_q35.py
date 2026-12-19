@@ -267,6 +267,8 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
         crst = "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-crst-v1" in recipe.split()
         assert ("air71_link_reset" in symbols) == crst
+        if crst and "air71_audio_begin" in symbols:
+            assert "air71_audio_step" in symbols and "air71_audio_halt" in symbols
         restart = crst or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1" in recipe.split()
         assert ("air71_controller_cycle" in symbols) == restart
         routes = restart or "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1" in recipe.split()
@@ -371,7 +373,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 assert log.count("intel-entry-check: stage=0") == (2 if entry else 0)
                 assert log.count("intel-ring-check: attempts=0 writes=0") == (2 if ring else 0)
                 if bcs_idle:
-                    assert "air71-crst" not in log and "air71-restart:" not in log and "air71-route" not in log and "air71-codec:" not in log and "air71-power:" not in log
+                    assert "Audio 80  " not in log and "air71-crst" not in log and "air71-restart:" not in log and "air71-route" not in log and "air71-codec:" not in log and "air71-power:" not in log
                     assert "air71-transition:" not in log and "air71-post-" not in log
                 if wake:
                     assert log.count("intel-wake-check: grants=0 maps=0 retired=0") == 2

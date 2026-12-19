@@ -155,6 +155,11 @@ class RoutesTest(unittest.TestCase):
             return crst_result({"boot.log": log, "exit.log": log if other is None else other})
 
         good = logs[0]
+        from air71_audio import audio_progress
+        self.assertEqual(audio_progress({"boot.log": good, "exit.log": good}), [*range(80, 88), 89])
+        for broken in (good.replace(b"Audio 82", b"Audio 83"), good.replace(b"Audio 85", b"")):
+            with self.assertRaises(ValueError):
+                audio_progress({"boot.log": broken, "exit.log": broken})
         self.assertEqual(check(good)["format_writes"], 1)
         self.assertEqual(check(logs[7])["format_writes"], 0)
         for i, log in enumerate(logs):

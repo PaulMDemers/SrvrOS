@@ -5890,3 +5890,26 @@ returned panel after verified graphics, timer and processor retirement.
 Keep reset and wake timing unchanged, show the last reached phase on
 containment, check progress evidence, and retain the black-screen
 attempt separately. No additional controller permissions.
+
+### Air7,1 v15 visible reset rehearsal
+
+The CRST image now attaches a double-size console only after verified
+graphics release, timer handback and AP retirement. Require painted
+cells before entering reset. Bulk logs remain in RAM. Screen updates
+are outside the reset pulse and wake acknowledgement interval.
+
+Audio 80 marks handback, 81 the audit and codec checks, 82 the DMA
+inhibit and reset attempt. On a contained halt, stage 1 covers inhibit
+and reset assertion, 2 the low interval and old SDIN0 acknowledgement,
+3 release readback completed and new presence being checked. Audio 83
+marks fresh presence, 84 power and routes, 85 comparison and optional
+format restore, 86 verification, 87 scan outcome and 89 return to
+device startup. Hold for two seconds before normal console attachment.
+An incomplete result can still return for USB logging. A blank panel
+before 80 gives no evidence of link reset. Photograph a halt or note
+the last line. Keep AC and USB connected and leave the jack empty.
+
+508 focused host tests passed including refused attachment, failed
+paint, no flush under reset, and conflicting or missing checkpoint
+records. Both blitter rehearsals and PCH/RTC/handoff checks passed.
+Native visibility and reset outcome remain pending.
