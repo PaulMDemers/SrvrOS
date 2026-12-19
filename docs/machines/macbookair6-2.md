@@ -1803,3 +1803,11 @@ Ubuntu EFI, installed payload and recovery verified on return with the
 GRUB one-shot cleared. Only the new report and workspace metadata
 changed on USB. No offline USB filesystem check ran on return.
 The verified records are archived under the release's `browse-return`.
+
+### Repeated SSD shutdown trial scope
+
+From `2465938b2` against main `95159fd9b`, prepare repeated Air6,2
+automated desktop trials using the same kernel, initramfs and bootloader
+as `2391479272de552b`. Scope is the release naming in hardware boot
+tooling, tests and evidence comparison. Keep each USB report and all
+previous failure records. Preserve one-shot selection and Ubuntu recovery.
