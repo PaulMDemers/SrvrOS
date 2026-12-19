@@ -138,6 +138,8 @@ with tempfile.TemporaryDirectory() as tmp:
     usb=usb_replay(end.decode(),report['repeated']['cost'])
     (logs/'usb-gap.json').write_text(json.dumps(usb,indent=2))
     paired['service']['usb_gap']={k:usb[k] for k in ('transfers','yields','waits')}
+    if b'pro121-usb-flags:' in elf.read_bytes():
+     paired['service']['usb_gap']['if_enabled']=usb['if_enabled']
     print('USB coverage',paired['service']['usb_gap'],flush=True)
    print('Combined',paired['attempts'],paired['usb_overlap'],flush=True)
    (logs/'paired.json').write_text(json.dumps(paired,indent=2))

@@ -10,6 +10,7 @@ static struct {
     unsigned count;
     uint64_t first,last;
     struct tick_anchor begin,middle,end;
+    unsigned char saved_if[TICK_CAP]; /* 0 missing, 1 clear, 2 set */
     struct tick_pair samples[TICK_CAP];
 } tick_audit;
 

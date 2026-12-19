@@ -74,11 +74,14 @@ void jitter_mask_end(unsigned site) {
 
 /* A syscall envelope can include IF=1. Do not count it as a masked span.
  * Never retain user addresses, arguments or an unbounded syscall number. */
-uint64_t jitter_enter(uint64_t vector,uint64_t number,unsigned user) {
+uint64_t jitter_enter(uint64_t vector,uint64_t number,unsigned user,uint64_t flags) {
     if(!jitter_enabled() || !jitter_masked())return 0;
     ++jitter.epoch;
     window_dispatch(vector);
-    if(vector==32) {jitter.pending.user=user;return 0;}
+    if(vector==32) {
+        if(tick_audit.count<TICK_CAP)tick_audit.saved_if[tick_audit.count]=1+((flags>>9)&1);
+        jitter.pending.user=user;return 0;
+    }
     if(vector==128) {
         jitter.pending.calls++;
         jitter.code=257+(number<256?(unsigned)number:256);

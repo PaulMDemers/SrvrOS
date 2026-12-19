@@ -522,7 +522,7 @@ static void signal_private_common_return(struct isr_frame *frame,bool test) {
 
 void isr_dispatch(struct isr_frame *frame) {
 #ifdef SRVROS_PRO121_JITTER
-    uint64_t observation=jitter_enter(frame->vector,frame->rax,(frame->cs&3)==3);
+    uint64_t observation=jitter_enter(frame->vector,frame->rax,(frame->cs&3)==3,frame->rflags);
 #endif
     bool user_timer_return=false;
     bool user=(frame->cs & 3)==3;

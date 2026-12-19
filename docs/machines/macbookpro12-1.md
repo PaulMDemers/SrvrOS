@@ -4571,3 +4571,26 @@ a USB yield or wait. The host fixture exercises a yield followed by a
 wait on the same command, checks the tick join and rejects malformed
 records. Native correlation is pending. Both graphics budgets and the
 existing hardware gates remain in force.
+
+### USB poll and yield interrupt-enable observations
+
+Release 6008690d3e1cfb1d recorded 271 transfers, 36 yields and no waits.
+Five of the eight longest intervals crossed the nominal tick in a poll
+during the session-a.log save. Their IRQ0 entries followed the service
+boundary by 0.96–1.19 µs. The worst gap was 10.983 ms. The original
+timestamp helper required IF clear, which limits that evidence.
+
+The automatic Pro version 2 trace reads RFLAGS.IF independently of the
+timestamp at poll start, service entry, service return and transfer
+completion. A resumed poll starts with the service return sample.
+Fast transfers contribute to the aggregate entry and finish counts.
+For each IRQ0 in a service interval, record the interrupted context's
+saved IF bit by tick index. The raw encoding reserves zero for missing
+data, one for clear and two for set. The replay exposes ordinary 0/1
+bits and keeps version 1 evidence separate. A service interval may
+include a task switch. Samples cannot prove continuous masking, identify
+the interrupted task on their own or measure timer assertion time.
+
+Use the same automatic build and both VM checks above. Exercise both
+flag values and malformed traces with test_pro121_usb_gap.py. Keep
+the USB loop, scheduler, controller and device ownership unchanged.

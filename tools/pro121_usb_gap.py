@@ -10,9 +10,17 @@ def replay(text, cost):
     if len(headers) != 1:
         raise ValueError('missing or duplicate USB gap summary')
     version, started, finished, count, bad, tail = headers[0]
-    if (version != 1 or bad or not started or started != finished or not tail
+    if (version not in (1, 2) or bad or not started or started != finished or not tail
             or count != len(spans) or count > 128):
         raise ValueError('incomplete USB gap capture')
+    summary = table(text, 'usb-flags', 2)
+    flags = table(text, 'usb-if', 5)
+    irq = table(text, 'usb-irq', 3)
+    if version == 1 and (summary or flags or irq):
+        raise ValueError('mixed USB versions')
+    if version == 2 and (len(summary) != 1 or max(summary[0]) > started or len(flags) != count):
+        raise ValueError('incomplete USB IF capture')
+    irq_pos = starts = finishes = serviced = 0
     refs = table(text, 'ref', 4)
     report = cost['report']
     rate = report['tick']['tsc']
@@ -59,7 +67,32 @@ def replay(text, cost):
             remaining_us=(done-resume)/mhz, epochs=epochs, ticks=after-before,
             observed_after_check_us=observed-now if observed else None,
             logger=next((name for name,a,b in loggers if a <= start <= now <= b),None)))
+        if version == 2:
+            ordinal, initial, leave_if, resumed, final = flags[i]
+            if ordinal != i or max(flags[i][1:]) > 1:
+                raise ValueError('invalid USB IF boundaries')
+            if again:
+                if initial != flags[i-1][3] or final != flags[i-1][4] or before < prev[17]:
+                    raise ValueError('inconsistent USB IF continuation')
+            else:
+                if prev and before < prev[17]:
+                    raise ValueError('overlapping USB tick ranges')
+                starts += initial
+                finishes += final
+                serviced += 1
+            saved = []
+            for n in range(before, after):
+                if irq_pos >= len(irq) or irq[irq_pos][:2] != [i, n] or irq[irq_pos][2] not in (1, 2):
+                    raise ValueError('missing or invalid saved IRQ0 IF')
+                saved.append(irq[irq_pos][2] - 1)
+                irq_pos += 1
+            results[-1]['if_bits'] = dict(poll=initial, leave=leave_if, resume=resumed,
+                                          finish=final, irq0_saved=saved)
         prev = row
+    if version == 2 and (irq_pos != len(irq) or
+            not starts <= summary[0][0] <= starts + started - serviced or
+            not finishes <= summary[0][1] <= finishes + started - serviced):
+        raise ValueError('inconsistent USB IF totals')
     if pos != len(calls):
         raise ValueError('missing storage yield')
     gaps = []
@@ -79,6 +112,14 @@ def replay(text, cost):
             item.update(span=s[0], poll_covers_nominal=s[9] <= stop < s[10],
                         poll_to_tick_us=(entry-s[10])/mhz,
                         uninterrupted_epoch=s[14]==0)
+            if version == 2:
+                bits = results[s[0]]['if_bits']
+                item.update(poll_if=bits['poll'], leave_if=bits['leave'],
+                            irq0_saved_if=bits['irq0_saved'][index-s[16]], resume_if=bits['resume'])
         gaps.append(item)
-    return dict(transfers=started, yields=pos, waits=count-pos, max_tail_us=tail/mhz,
+    result = dict(transfers=started, yields=pos, waits=count-pos, max_tail_us=tail/mhz,
                 spans=results, longest=gaps)
+    if version == 2:
+        result['if_enabled'] = dict(start=summary[0][0], finish=summary[0][1],
+                                    irq0_samples=len(irq), irq0_set=sum(v[2]-1 for v in irq))
+    return result

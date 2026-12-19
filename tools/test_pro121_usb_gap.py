@@ -38,3 +38,28 @@ workspace-cost: version=3 name=session-a.log start_us=9000 end_us=32000 bytes=1
             self.assertIn(old,self.text)
             with self.subTest(old=old),self.assertRaises(ValueError):
                 replay(self.text.replace(old,new),self.cost)
+
+    def test_if(self):
+        r = replay(self.text,self.cost)
+        self.assertEqual(r['if_enabled'], dict(start=0,finish=0,irq0_samples=1,irq0_set=1))
+        self.assertEqual(r['spans'][0]['if_bits'],dict(poll=0,leave=0,resume=1,finish=0,irq0_saved=[1]))
+        self.assertEqual(r['spans'][1]['if_bits'],dict(poll=1,leave=1,resume=0,finish=0,irq0_saved=[]))
+        self.assertEqual(r['longest'][0]['irq0_saved_if'],1)
+        clear = replay(self.text.replace('usb-irq: 0 1 2','usb-irq: 0 1 1'),self.cost)
+        self.assertEqual(clear['longest'][0]['irq0_saved_if'],0)
+
+    def test_if_invalid(self):
+        for old,new in [('usb-if: 0','usb-if: 1'),('usb-if: 1 1','usb-if: 1 0'),
+                        ('usb-if: 0 0','usb-if: 0 2'),('usb-irq: 0 1 2','usb-irq: 0 1 0'),
+                        ('usb-irq: 0 1 2','usb-irq: 0 2 2'),('usb-flags: 0','usb-flags: 1'),
+                        ('usb-if:', 'missing:'),('usb-irq:', 'missing:'),('usb-gap: 2','usb-gap: 1')]:
+            self.assertIn(old,self.text)
+            with self.subTest(old=old),self.assertRaises(ValueError):
+                replay(self.text.replace(old,new),self.cost)
+
+    def test_legacy(self):
+        legacy = '\n'.join(line for line in self.text.splitlines()
+                           if not line.startswith(('pro121-usb-if:', 'pro121-usb-irq:', 'pro121-usb-flags:')))
+        r = replay(legacy.replace('usb-gap: 2','usb-gap: 1'),self.cost)
+        self.assertNotIn('if_enabled',r)
+        self.assertNotIn('irq0_saved_if',r['longest'][0])
