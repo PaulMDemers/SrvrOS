@@ -53,6 +53,15 @@ bool air_bcm4360_home_turn(void) {
     return !__atomic_load_n(&air61_radio.done,__ATOMIC_ACQUIRE);
 }
 
+/* The Air7,2 connected power comparison owns its adaptive radio policy.
+ * Keep the Air6,1 lease on the same one-tick wait as discovery. */
+bool air_bcm4360_adaptive(void) { return false; }
+
+bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons) {
+    (void)epoch;(void)polls;(void)packets;(void)beacons;
+    return air_bcm4360_home_turn();
+}
+
 bool air_bcm4360_home_exited(void) {
     return bcm_is_owner() && bcm_state()==BCM_RUNNING && bcm_desktop_stop();
 }

@@ -59,11 +59,13 @@ void air_bcm4360_personal(bool automatic) {(void)automatic;abort();}
 void air_bcm4360_prove(uint8_t p[32],uint8_t n[32],bool dhcp,uint8_t next[32],bool client) {
     assert(owner && dhcp && client && *p==1 && *n==2 && *next==3);
     assert(air_bcm4360_home_start());
-    while(air_bcm4360_home_turn()) {}
+    assert(!air_bcm4360_adaptive());
+    while(air_bcm4360_connected_turn(1,2,3,4)) {}
     assert(air_bcm4360_home_exited()==clean);
     assert(air_bcm4360_home_stop()==clean);
 }
 int main(void) {
+    assert(!air_bcm4360_connected_turn(1,2,3,4));
     busy=true;air61_wifi_prepare();assert(!air61_radio.armed);busy=false;
     skip=true;air61_wifi_prepare();assert(!air61_radio.armed && !air61_radio.pmk[0]);skip=false;
     for(int i=0;i<3;i++) {
