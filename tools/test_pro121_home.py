@@ -1,0 +1,38 @@
+"""Lock the native offline gate to the exact staged Home profile."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import hardware_boot as boot
+
+
+class ProHomeTests(unittest.TestCase):
+    def test_exclusive(self):
+        for other in (dict(pro121_events=True), dict(pro121_auto=True),
+                      dict(desktop_network=True), dict(desktop_scale=2),
+                      dict(pro121_wifi_start=True)):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                boot.stage(pro121_home=True, desktop_volume="8adf57e0", **other)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_home=True, desktop_volume="12345678")
+
+    def test_native_gate(self):
+        version = "ram-usb-v1-pro121-home-desktop-8adf57e0"
+        self.assertEqual(boot.DESKTOP_RE.fullmatch(version)[1], "8adf57e0")
+        config = boot.limine_config("0123456789abcdef", version)
+        line = config.split("cmdline: ")[1].splitlines()[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "recipe"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Werror", "-I", boot.ROOT,
+                            "-x", "c", "-", "-o", exe], input=b'''
+#include "kernel/src/drivers/pro121_home.h"
+int main(int argc, char **argv) {
+    return argc != 2 || !pro121_home_recipe(argv[1]);
+}
+''', check=True)
+            subprocess.run([exe, line], check=True)
+            for bad in (line + " srvros.bcm43602-fw=start", line + " srvros.desktop=trial",
+                        line.replace("8adf57e0", "12345678"), line.replace("012345", "01234G"),
+                        line.replace("dma=engines", "dma=observe"), line[:-1], ""):
+                self.assertEqual(subprocess.run([exe, bad]).returncode, 1, bad)
