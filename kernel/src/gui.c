@@ -225,12 +225,17 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
     irq_restore(flags);return result;
 }
 static unsigned light_active;
-static bool air72_light;
+static bool broker_light;
 static struct gui_light_stats light_stats;
 void gui_light_air72(void) {
     light_stats=(struct gui_light_stats){0};
-    air72_light=display_profile_is_air72_board();
-    light_active=air72_light?SRV_LIGHT_DESKTOP:0;
+    broker_light=display_profile_is_air72_board();
+    light_active=broker_light?SRV_LIGHT_DESKTOP:0;
+}
+void gui_light_pro112(void) {
+    light_stats=(struct gui_light_stats){0};
+    broker_light=display_profile_is_pro112_board();
+    light_active=broker_light?SRV_LIGHT_PRO112_KEYS:0;
 }
 void gui_light_air61(void) {
     light_stats=(struct gui_light_stats){0};
@@ -268,11 +273,11 @@ void gui_light_audio(void) {
 }
 struct gui_light_stats gui_light_stop(void) {
     light_active=false;
-    air72_light=false;
+    broker_light=false;
     return light_stats;
 }
 static int gui_panel_percent(unsigned percent) {
-    return air72_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
+    return broker_light?display_present_brightness(server_pid,percent):backlight_percent(percent);
 }
 int64_t gui_brightness(uint64_t percent) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;

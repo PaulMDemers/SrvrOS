@@ -37,6 +37,8 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
                         if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
         if os.environ.get("SRVROS_PRO112_HOME") == "1":
             profile = "-pro112-interactive-home"
+        if os.environ.get("SRVROS_PRO112_UNIFIED") == "1":
+            profile = "-pro112-interactive-home-unified"
         if any(os.environ.get("SRVROS_PRO112_"+key) == "1" for key in ("BIND", "GT", "OPREGION", "ROUTE")):
             profile = "-pro112-series"
         if manifest["config_version"] != f"ram-usb-v1-retina{profile}-desktop-{volume}":

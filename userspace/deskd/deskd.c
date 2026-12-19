@@ -3290,13 +3290,15 @@ int main(int argc,char **argv) {
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
+    bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
     bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
-    s.speaker_keys=ordinary_desktop && light_mode==SRV_LIGHT_DESKTOP && bar_audio.codec_vendor==0x10134208 &&
-        bar_audio.codec_subsystem==0x106b7200 && !(bar_audio.capabilities&SRV_AUDIO_CAP_HEADPHONES);
+    s.speaker_keys=bar_audio.codec_vendor==0x10134208 && !(bar_audio.capabilities&SRV_AUDIO_CAP_HEADPHONES) &&
+        ((ordinary_desktop && light_mode==SRV_LIGHT_DESKTOP && bar_audio.codec_subsystem==0x106b7200) ||
+         (pro112_keys && bar_audio.codec_subsystem==0x106b5e00));
     if(s.speaker_keys) s.scene.sound_visible=true;
     s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
     s.keyboard_range=s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
@@ -3304,7 +3306,7 @@ int main(int argc,char **argv) {
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
-    s.light_keys=air61_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.light_keys=pro112_keys || air61_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
@@ -4157,7 +4159,7 @@ int main(int argc,char **argv) {
                         level=level+5<limit?level+5:limit;
                     }
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
-                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air72_keys?"air72-audio":"air62-audio",fn,level,result);
+                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air72_keys?"air72-audio":pro112_keys?"pro112-audio":"air62-audio",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
                     else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
                         audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");

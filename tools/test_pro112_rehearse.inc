@@ -122,6 +122,10 @@ static void wake_test112(void) {
 #ifdef SRVROS_PRO112_INTERACTIVE
     char *mode=strstr(cmd,"interactive=once");
     assert(mode);
+    memcpy(mode+12,"full",4);
+    assert(pro112_wake_recipe(cmd));
+    mode[15]='x';
+    assert(!pro112_wake_recipe(cmd));
     memcpy(mode+12,"home",4);
     assert(pro112_wake_recipe(cmd));
     mode[15]='x';

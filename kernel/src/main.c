@@ -4203,8 +4203,10 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_INTERACTIVE
     /* The reaper owns another address space. Keep the Home client inside
      * the existing pre-init lifetime and log only after display teardown. */
+    extern bool xhci_pro112_trial_input_ready(void);
+    bool full112=cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
     bool home112=pro112_wake_recipe(cmdline) &&
-        cmdline_has_token(cmdline,"srvros.pro112-interactive=home");
+        (full112 || cmdline_has_token(cmdline,"srvros.pro112-interactive=home"));
     if (home112) {
         if (timer_running && !workspace_active()) {
             workspace_boot(cmdline);
@@ -4214,7 +4216,28 @@ void kmain(void) {
             console_write("pro112-home: refused before display entry\n");
         } else {
             console_write("pro112-home: v=1 mounted=1 held=1\n");
+            unified112=full112 && display_profile_is_pro112_board() && qualified112 &&
+                xhci_pro112_trial_input_ready() && workspace_mount_hold_valid(home112_hold);
+            if (unified112) {
+                thermal_init();
+                smc_init();
+                audio_init_pro112_home();
+                gui_light_pro112();
+            }
             live112_run();
+            bool quiet112=true;
+            if (unified112) {
+                struct gui_light_stats keys=gui_light_stop();
+                bool muted=audio_home_finish();
+                bool stopped=smc_quiesce();
+                thermal_print_status();
+                smc_print_status();
+                audio_print_status();
+                console_printf("pro112-unified: v=1 lowered=%u raised=%u muted=%u stopped=%u\n",
+                    (uint64_t)keys.lowered,(uint64_t)keys.raised,(uint64_t)muted,(uint64_t)stopped);
+                quiet112=muted && stopped;
+                unified112=false;
+            }
             /* Sole-root observation requires IRQ exclusion. Restore the
              * caller's flags before entering the workspace I/O gate. */
             uint64_t home_flags;
@@ -4223,7 +4246,7 @@ void kmain(void) {
                 display_present_handoff_idle() && display_access_allowed();
             __asm__ volatile("pushq %0; popfq"::"r"(home_flags):"memory","cc");
             if (!idle || !workspace_mount_hold_valid(home112_hold) || !workspace_sync() ||
-                !workspace_mount_hold_release(home112_hold)) {
+                !workspace_mount_hold_release(home112_hold) || !quiet112) {
                 console_write("Home retirement or USB sync failed. Photograph screen and power off.\n");
                 console_sync();
                 halt_forever();

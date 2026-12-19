@@ -2427,6 +2427,26 @@ old trial commands, USB Home, accelerated input and rollback. Keep the
 unmerged Wi-Fi work separate. Verify host and exact-image VM cases
 before attempting this hardware combination.
 
+#### Offline Unified Home candidate
+
+Build `build/pro112-interactive/srvros.elf` and `build/initramfs.tar` from
+the matched checkout. Use `SRVROS_PRO112_UNIFIED=1 tools/trial qualify retina --uuid 0e535900`
+for this unit. The private `srvros.pro112-interactive=full` recipe keeps
+the existing USB hold and 2x desktop, speed 3 with acceleration, and
+continuous in-flip input service. The earlier `once` and `home` recipes
+remain available without these providers. The VM covers Home access,
+client cleanup and missing-volume refusal. Hardware acceptance is pending.
+
+On the internal panel, try F1/F2 and the Settings brightness slider.
+Only the pinned presenter may change the validated 1953-period PCH duty.
+At exit verify the original duty was restored and both PWM mappings
+retired. F10 toggles mute and F11/F12 adjust speaker volume, initially
+10%, capped at 25%. Leave the headphone socket empty. Check System →
+Sensors for CPU temperature and left/right fan speeds. Confirm service
+shutdown, display restoration, USB sync and unchanged existing documents
+after returning to Ubuntu. No EC/battery probing, fan writes, keyboard
+lighting, sleep or Wi-Fi work is part of this profile.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

@@ -28,3 +28,14 @@ class Home(unittest.TestCase):
         for bad in ('workspace: ready', 'deskd: gfx-present begin', 'pro112-tree:', HOME):
             with self.assertRaises(ValueError):
                 verify_home(ABSENT+bad, missing=True)
+
+    def test_unified_handback(self):
+        panel = "pro112-panel: ready=1 initial=1200 final=1191 writes=2 restored=1 retired=1"
+        services = "pro112-unified: v=1 lowered=1 raised=1 muted=1 stopped=1"
+        log = HOME.replace("workspace: flushed", f"{panel}\n{services}\nworkspace: flushed")
+        self.assertEqual(verify_home(log, vm=False, unified=True)["panel_writes"], 2)
+        for bad in ("initial=1200", "restored=1", "muted=1", "stopped=1", "ready=1", "writes=2"):
+            with self.assertRaises(ValueError):
+                verify_home(log.replace(bad, "bad"), vm=False, unified=True)
+        with self.assertRaises(ValueError):
+            verify_home(ABSENT + panel, missing=True)

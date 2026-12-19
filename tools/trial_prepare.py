@@ -52,7 +52,7 @@ def qualification(path):
     volume = host.volume_id(receipt["workspace_uuid"])
     require(boot.RELEASE_RE.fullmatch(release) and manifest["release"] == release and
             manifest["config_version"] in {f"ram-usb-v1-retina{profile}-desktop-{volume}"
-                                           for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair", "-pro112-dual", "-pro112-motion", "-pro112-startup", "-pro112-immediate", "-pro112-composite", "-pro112-broker", "-pro112-present", "-pro112-live", "-pro112-forced", "-pro112-apps", "-pro112-interactive", "-pro112-interactive-home")}, "Wrong recipe, volume or release")
+                                           for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair", "-pro112-dual", "-pro112-motion", "-pro112-startup", "-pro112-immediate", "-pro112-composite", "-pro112-broker", "-pro112-present", "-pro112-live", "-pro112-forced", "-pro112-apps", "-pro112-interactive", "-pro112-interactive-home", "-pro112-interactive-home-unified")}, "Wrong recipe, volume or release")
     require(set(manifest["sha256"]) == set(boot.FILES) and
             all(re.fullmatch(r"[0-9a-f]{64}", h) for h in manifest["sha256"].values()), "Invalid payload hashes")
     inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}

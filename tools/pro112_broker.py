@@ -5,12 +5,14 @@ from pathlib import Path
 import re
 
 
-def verify_home(text, *, missing=False, vm=True):
+def verify_home(text, *, missing=False, vm=True, unified=False):
     """The pre-init lease must live entirely inside one workspace hold."""
     refused = "pro112-home: refused before display entry"
     begin = "pro112-home: v=1 mounted=1 held=1"
     launch = "pro112-home-apps: v=1 scale=2 workspace=1"
     end = "pro112-home-end: v=1 idle=1 synced=1 released=1"
+    if vm and ("pro112-panel:" in text or "pro112-unified:" in text):
+        raise ValueError("Native providers on VM")
     if missing:
         if (not vm or text.splitlines().count(refused) != 1 or
                 "retina-trial: workspace unavailable; desktop skipped" not in text or
@@ -27,7 +29,20 @@ def verify_home(text, *, missing=False, vm=True):
     positions = [text.index(marker) for marker in markers]
     if positions != sorted(positions) or "workspace: unmounted" in text[:text.index(end)]:
         raise ValueError("Home lifetime order")
-    return dict(verify(text, vm=vm, interactive=True), home=True, synced=True)
+    proof = dict(verify(text, vm=vm, interactive=True), home=True, synced=True)
+    if unified:
+        panel, = (s for s in text.splitlines() if s.startswith("pro112-panel:"))
+        providers, = (s for s in text.splitlines() if s.startswith("pro112-unified:"))
+        p = re.fullmatch(r"pro112-panel: ready=1 initial=(\d+) final=(\d+) writes=(\d+) restored=1 retired=1", panel)
+        k = re.fullmatch(r"pro112-unified: v=1 lowered=(\d+) raised=(\d+) muted=1 stopped=1", providers)
+        if not p or not k or not text.index("pro112-tree:") < text.index(panel) < text.index(providers) < text.index(end):
+            raise ValueError("Unified Home handback")
+        initial, final, writes = map(int, p.groups())
+        lowered, raised = map(int, k.groups())
+        if not (0 < initial <= 1953 and 0 < final <= 1953 and (writes or initial == final)):
+            raise ValueError("Invalid Pro11,2 panel duty")
+        proof.update(panel_writes=writes, lowered=lowered, raised=raised, muted=True, stopped=True)
+    return proof
 
 
 def verify_forced(text, vm):

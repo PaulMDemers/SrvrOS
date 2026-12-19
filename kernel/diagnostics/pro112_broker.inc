@@ -18,6 +18,7 @@ static unsigned replay112,unique112;
 static bool qualified112;
 #ifdef SRVROS_PRO112_INTERACTIVE
 static uint64_t home112_hold;
+static bool unified112;
 #endif
 #endif
 #ifdef SRVROS_PRO112_LIVE
@@ -143,9 +144,12 @@ static void b112_retired(bool restored) {
         !display_present_owned_staging(broker112.pid) &&
         b112_tags(broker112.staging,B112_STAGE_PAGES,PMM_FRAME_FREE);
 }
+#ifdef SRVROS_PRO112_INTERACTIVE
+#include "pro112_panel.inc"
+#endif
 static const struct display_present_backend b112_backend={
 #ifdef SRVROS_PRO112_INTERACTIVE
-    .pro112_desktop=true,
+    .pro112_desktop=true,.brightness=pwm112_level,
 #endif
 #ifdef SRVROS_PRO112_LIVE
     .set_checkpoint=live112_checkpoint,
@@ -350,7 +354,13 @@ bool live112_pinned(void) {
     return broker112.active && !broker112.vm && b112_context();
 }
 bool live112_client(void) {
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (unified112) pwm112_open();
+#endif
     broker112_run();
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (unified112 && !pwm112_close()) return false;
+#endif
     /* Client status is evidence, never a reason to skip safe rollback. */
     return !broker112.active && !broker112.vm && display_present_handoff_idle() &&
         display_access_allowed() && vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space());
@@ -369,7 +379,8 @@ static void live112_run(void) {
     console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
     if (!input || !qualified112) return;
 #ifdef SRVROS_PRO112_INTERACTIVE
-    if (home112_hold)
+    if (unified112) console_write("Unified Home. Test brightness, volume and Settings. Keep USB attached. Return to console to finish.\n");
+    else if (home112_hold)
         console_write("USB Home. Save a NEW note in Text, reopen it, then Return to console. Leave USB attached. Power off if halted.\n");
     else console_write("RAM desktop. Drag Text. Open Help with Command-Space, scroll and resize. Return to console to restore and reboot. Power off if halted.\n");
 #elif defined(SRVROS_PRO112_APPS)
