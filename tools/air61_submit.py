@@ -100,6 +100,47 @@ def analyze(text, *, allow_phase_prefix=False):
                                        for start, stop, kind in backoffs if kind == reason)
                     for reason in ("pending", "refused")}
 
+        def capture(tag, row_tag, names):
+            if not lines(tag) and not lines(row_tag):
+                return None
+            header = one(tag)
+            n = header["retained"]
+            require(n <= 160 and (not header["dropped"] or n == 160), "invalid " + tag)
+            rows = [dict(zip(names, values)) for _, values in records(row_tag, len(names)+1, n)]
+            require(len(rows) == n, "missing " + row_tag)
+            return dict(**header, rows=rows)
+
+        batches = capture("battery-batches", "battery-batch",
+                          ("queued", "start", "end", "reads", "events", "methods",
+                           "read_us", "event_us", "method_us", "ticks"))
+        deliveries = capture("air61-deliveries", "air61-delivery",
+                             ("previous", "scan", "oldest", "newest", "first_report",
+                              "last_report", "max_gap", "reports", "changed", "empty"))
+        last = 0
+        for b in batches["rows"] if batches else ():
+            require(0 < b["queued"] <= b["start"] <= b["end"] and last <= b["start"]
+                    and 1 <= b["reads"] <= 8 and b["events"] + b["methods"] <= b["reads"]
+                    and b["read_us"] + b["event_us"] + b["method_us"] <= b["end"] - b["start"]
+                    and (b["events"] or not b["event_us"]) and (b["methods"] or not b["method_us"]),
+                    "invalid query batch")
+            last = b["end"]
+        last = 0
+        for d in deliveries["rows"] if deliveries else ():
+            require(0 < d["previous"] <= d["scan"] and last <= d["previous"]
+                    and 0 < d["oldest"] <= d["newest"] <= d["scan"]
+                    and (d["empty"] > 1 or d["scan"] - d["previous"] >= 24000)
+                    and d["changed"] <= d["reports"]
+                    and (0 < d["first_report"] <= d["last_report"] <= d["scan"] if d["reports"]
+                         else not (d["first_report"] or d["last_report"] or d["max_gap"])),
+                    "invalid trackpad delivery")
+            last = d["scan"]
+
+        def query_overlap(a, z):
+            # Wall overlap only. A query can itself be descheduled.
+            return {i: min(z, b["end"]) - max(a, b["start"])
+                    for i, b in enumerate(batches["rows"], 1)
+                    if min(z, b["end"]) > max(a, b["start"])}
+
         stalls = []
         for seq, row in records("air61-submit", 15, count):
             (prev, poll, draw, upload, submit, end, snap_from, snap_to,
@@ -130,6 +171,12 @@ def analyze(text, *, allow_phase_prefix=False):
             if summary is not None:
                 result["pre_poll_backoff"] = overlap(prev, poll)
                 result["submit_backoff"] = overlap(submit, end)
+            if batches:
+                result["pre_poll_queries"] = query_overlap(prev, poll)
+                result["submit_queries"] = query_overlap(submit, end)
+            if deliveries:
+                result["delivery_ids"] = [i for i, d in enumerate(deliveries["rows"], 1)
+                                          if poll <= d["scan"] <= draw]
             if seq in phases:
                 start, prepare, pre, flip, post, tail = phases[seq][:6]
                 total = prepare + pre + flip + post + tail
@@ -139,13 +186,18 @@ def analyze(text, *, allow_phase_prefix=False):
                 result["backend"] = dict(peer=peers.get(seq), prepare_us=prepare, pre_us=pre, flip_us=flip,
                                          post_us=post, tail_us=tail, outside_us=elapsed-total,
                                          min_checkpoint_wait_us=max(0, wait-(elapsed-pre-post)))
-                if summary is not None and seq in peers:
+                if seq in peers:
                     turn = start + peers[seq]["offset_us"]
-                    result["peer_backoff"] = overlap(turn, turn + peers[seq]["turn_us"])
+                    turn_end = turn + peers[seq]["turn_us"]
+                    if summary is not None:
+                        result["peer_backoff"] = overlap(turn, turn_end)
+                    if batches:
+                        result["peer_queries"] = query_overlap(turn, turn_end)
             stalls.append(result)
         require(not polls, "unmatched poll gap")
         require(len(stalls) == app["stalls"], "missing submission records")
         return dict(requests=count, ranges=len(ranges), phase_version=version, backoffs=summary, poll_profile=profile,
+                    batches=batches, deliveries=deliveries,
                     slow_backend=driver["over_20ms"], retained_backend=len(phases),
                     phase_dropped=dropped, phase_through=through, stalls=stalls)
     except KeyError as exc:

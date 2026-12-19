@@ -777,6 +777,10 @@ void mouse_inject_usb(unsigned source,int32_t x,int32_t y,int32_t wx,int32_t wy,
 }
 void mouse_cancel_usb(unsigned source) {last_usb_mouse=source;usb_mouse_buttons=0;usb_mouse_cancels++;}
 void mouse_inject_trackpad_tap(uint8_t button) { tap_injected++;last_tap=button;mouse_inject_trackpad(0,0,button);mouse_inject_trackpad(0,0,0); }
+static unsigned delivery_reports,delivery_changed;
+void air61_delivery_report(uint64_t dispatch,bool changed) {
+    (void)dispatch;delivery_reports++;delivery_changed+=changed;
+}
 void mouse_inject_trackpad_scroll(int32_t x,int32_t y,int32_t wx,int32_t wy,uint8_t buttons) {
     mouse_inject_trackpad(x,y,buttons); last_pointer.wheel_x=wx; last_pointer.wheel_y=wy;
 }
@@ -1317,7 +1321,9 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     struct xhci_trb e={.parameter_low=0xb000,.status=(13u<<24)|(APPLE_TRACKPAD_REPORT_MAX-66),
         .control=(32u<<10)|(1u<<24)|(7u<<16)};
     d->bulk_pending=true; d->bulk_dci=3; d->bulk_trb=0xd000;
+    delivery_reports=delivery_changed=0;
     dispatch_transfer_event(&e);
+    assert(delivery_reports==pointer && delivery_changed==pointer);
     assert(pointer_injected==(pointer?1u:0u));
     if (pointer) assert(last_pointer.buttons==1 && !last_pointer.dx && !last_pointer.dy);
     assert(t->reports==1 && t->contact_reports==1 && t->button_reports==1);
@@ -1327,6 +1333,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     dispatch_transfer_event(&e); assert(t->reports==1); /* Old pointer ignored. */
     e.parameter_low=0xb010; e.control=(32u<<10)|(1u<<24)|(5u<<16);
     dispatch_transfer_event(&e); assert(t->reports==1 && t->pending); /* Wrong DCI ignored. */
+    assert(delivery_reports==pointer);
     e.parameter_low=0xa000; e.status=(13u<<24)|56;
     unsigned before=injected; dispatch_transfer_event(&e);
     assert(injected==before+1 && !d->interrupt_pending && t->pending && d->bulk_pending);
@@ -10115,6 +10122,13 @@ static void test_repeated_init(void) {
 }
 #include "test_xhci_uvc.inc"
 int main(int argc, char **argv) {
+    if(argc==3 && !strcmp(argv[1],"--air61-delivery")) {
+        test_trackpad(argv[2],false,false,0x0291);
+        test_trackpad(argv[2],true,false,0x0291);
+        test_trackpad(argv[2],true,true,0x0291);
+        puts("Air6,1 trackpad dispatch: PASS");
+        return 0;
+    }
     if(argc==3 && !strcmp(argv[1],"--rtl8822bu-firmware")){test_rtl8822bu_firmware(argv[2],NULL,false);return 0;}
     if(argc==4 && !strcmp(argv[1],"--rtl8822bu-phy")){test_rtl8822bu_firmware(argv[2],argv[3],false);return 0;}
     if(argc==4 && !strcmp(argv[1],"--rtl8822bu-passive")){test_rtl8822bu_firmware(argv[2],argv[3],true);return 0;}

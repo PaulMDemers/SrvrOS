@@ -1,5 +1,36 @@
 # MacBookAir6,1 — local bring-up
 
+## Query and trackpad delivery timing
+
+On SrvrOS `69410d71a` and SrvrPorts `9a2b67d`, observe ACPI query
+batches and held trackpad delivery on Air6,1 Home. Preserve EC pacing,
+queue coalescing, scheduler policy and input ABI. Join the bounded
+records to slow desktop submissions and pre-poll gaps on return.
+
+Pin SrvrPorts `bec28fd4fde6fb5952f3aafe7888b3b9641996a5`, with
+Apps `fd2ec078` and Widgets `4c05fc09` unchanged. Host checks covered
+EC, worker, battery transfer, mouse queue, pointer, input ABI and
+desktop joins. Replayed the previous three returns. The general xHCI
+suite was stopped in unrelated radio tests. The focused run
+`build/tests/xhci-host --air61-delivery tools/fixtures/apple-05ac-0291-config.bin`
+passed capture, pointer and gesture cases. Two automatic Home VM
+lifetimes each retained 41 batches covering 328 queries with no
+drops or rejected samples. Physical delivery still needs a native run.
+
+Check `battery-batches` and `air61-deliveries` for dropped records
+before using `tools/air61_submit.py`. The analyzer joins one-based batch
+IDs to overlapping pre-poll, submission and peer intervals in µs.
+Batch times include descheduling. A query can overlap multiple turns.
+Delivery IDs match dequeue times between poll and draw. After a
+trackpad primary-button dequeue, keep subsequent intervals of at least
+24 ms or with more than one empty scan. Mixed-source dequeues break
+the chain. Each row reports previous and current dequeue, oldest and
+newest enqueue, first and last decoded report dispatch since previous
+dequeue, maximum report spacing (including the preceding report),
+report and pointer-change counts, and empty scans. Dispatch begins in
+the xHCI driver. Device-side arrival time is unknown. Missing rows do
+not imply lost input. Both traces retain at most 160 rows apiece.
+
 ## Fallback and input timing
 
 Rebase the scheduler draft onto SrvrOS `981944a06` with the matched

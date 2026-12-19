@@ -240,6 +240,19 @@ def main():
                         if args.air61 and args.case=='normal':
                             pacing=re.findall(rb'battery-home-waits: waits=(\d+) fallback=(\d+) total_us=(\d+) max_us=(\d+)',output)
                             assert len(pacing)==2,pacing
+                            batches=output.split(b'battery-batches: ')[1:]
+                            assert len(batches)==2
+                            for batch in batches:
+                                header=re.match(rb'retained=(\d+) dropped=0\b',batch)
+                                rows=re.findall(rb'battery-batch: v1 ([0-9 ]+)',batch)
+                                assert header and len(rows)==int(header[1])>0
+                                previous=0
+                                for i,row in enumerate(rows,1):
+                                    index,queued,start,end,reads,events,methods,read_us,event_us,method_us,ticks=map(int,row.split())
+                                    assert index==i and 0<queued<=start<=end and previous<=start
+                                    assert 1<=reads<=8 and events+methods<=reads
+                                    assert read_us+event_us+method_us<=end-start
+                                    previous=end
                             backoffs=re.findall(rb'battery-backoffs: pending=(\d+) refused=(\d+) retained=(\d+) dropped=(\d+)',output)
                             assert len(backoffs)==2,backoffs
                             for (waits,fallback,total,peak),counts in zip(pacing,backoffs):

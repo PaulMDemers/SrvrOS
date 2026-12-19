@@ -35,6 +35,7 @@ static struct usb_counts *worker_pass;
 #include <srvros/console.h>
 #include <srvros/keyboard.h>
 #include <srvros/mouse.h>
+#include "air61_delivery.h"
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/scheduler.h>
@@ -3935,6 +3936,7 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                 t->pointer.vertical_study=vertical_study;
                 bool changed=trackpad_pointer_configured(&t->pointer,&t->frame,trackpad_gestures,typing,
                     sample_us,speed,options,&motion);
+                air61_delivery_report(dispatch_us,changed);
                 t->vertical_commits+=motion.vertical_commit;
                 t->tap_pending_frames+=t->frame.count==2 && t->pointer.tap_armed;
                 t->typing_two_frames+=t->frame.count==2 && motion.typing_suppressed;

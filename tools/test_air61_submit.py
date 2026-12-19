@@ -62,6 +62,25 @@ battery-backoff: v1 2 77000 78010 0
         with self.assertRaises(ValueError):
             analyze(log.rsplit("battery-backoff:", 1)[0])
 
+    def test_query_and_delivery(self):
+        log = LOG + """battery-batches: retained=2 dropped=0
+battery-batch: v1 1 1300 1400 1600 2 1 1 50 90 50 0
+battery-batch: v1 2 49000 50000 53000 1 1 0 50 2900 0 1
+air61-deliveries: retained=1 dropped=0
+air61-delivery: v1 1 49000 78005 77000 77500 52000 77490 15000 3 2 2
+"""
+        result = analyze(log)
+        a, b = result["stalls"]
+        self.assertEqual(a["submit_queries"], {1: 100})
+        self.assertEqual(b["pre_poll_queries"], {2: 2000})
+        self.assertEqual(b["delivery_ids"], [1])
+        self.assertEqual(a["delivery_ids"], [])
+        for bad, replacement in (("2900", "3100"), ("3 2 2", "1 2 2"),
+                                 ("77500", "79000"), ("retained=1", "retained=2"),
+                                 ("49000 50000", "51000 50000"), ("dropped=0", "dropped=1")):
+            with self.assertRaises(ValueError):
+                analyze(log.replace(bad, replacement))
+
     def test_phase_prefix_only(self):
         partial = LOG.replace("over_20ms=2 dropped=0", "over_20ms=3 dropped=1")
         with self.assertRaises(ValueError):

@@ -168,6 +168,21 @@ int main(int argc,char **argv) {
     home_intervals();
     if(argc==2&&!strcmp(argv[1],"--protocol-clean")){reset();protocol_failure_report("retired",1);fputs(report,stdout);return 0;}
     if(argc==2&&!strcmp(argv[1],"--protocol-failure")){protocol_tests();fputs(report,stdout);return 0;}
+    reset();
+    struct query_batch b={.queued=100,.start=150};
+    query_step(&b,150,220,320,true,true);
+    query_step(&b,330,360,410,false,true);
+    query_step(&b,420,440,450,false,false);
+    pace(16);query_record(&b);
+    assert(b.reads==3 && b.events==1 && b.methods==1 && b.end==450);
+    assert(b.read_us==120 && b.event_us==100 && b.method_us==50 && b.ticks==1);
+    for(unsigned i=1;i<=QUERY_BATCH_LIMIT;i++) {
+        struct query_batch next={.start=500+i,.ticks=runtime.pace_ticks};
+        query_record(&next);
+    }
+    assert(runtime.query_batches==QUERY_BATCH_LIMIT+1 && query_batches[0].start==150);
+    assert(query_batches[QUERY_BATCH_LIMIT-1].start==499+QUERY_BATCH_LIMIT);
+    reset();assert(!runtime.query_batches && !runtime.pace_ticks);
     sample_tests();
     reset();uint8_t value=0;
     assert(transfer(false,0,&value,true)&&value==0x10);
