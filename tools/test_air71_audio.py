@@ -140,6 +140,33 @@ class CodecTest(unittest.TestCase):
 
 
 class RoutesTest(unittest.TestCase):
+    def test_restart(self):
+        from air71_audio import restart_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "routes"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DTEST_CODEC", "-DSRVROS_AIR71_PCH",
+                            "-DSRVROS_AIR71_RESTART", "-DSRVROS_AIR71_CODEC", "-DSRVROS_AIR71_ROUTES", "tools/test_air71_audio.c",
+                            "-o", exe], cwd=root, check=True)
+            logs = re.split(rb"case=[0-9]+\n", subprocess.check_output([exe]))[1:]
+
+        def check(log, other=None):
+            return restart_result({"boot.log": log, "exit.log": log if other is None else other})
+
+        good = logs[0]
+        self.assertTrue(check(good)["restored"])
+        for old, new in [(b"checks=5", b"checks=4"), (b"us=1100", b"us=1099"),
+                         (b"retained=62", b"retained=63"), (b"6,2,0,2,6", b"6,2,0,6,6"),
+                         (b"verified=1", b"verified=0")]:
+            with self.assertRaises(ValueError):
+                check(good.replace(old, new))
+        with self.assertRaises(ValueError):
+            check(good, good.replace(b"us=1100", b"us=1101"))
+        for log in logs[49-20:]:
+            with self.assertRaises(ValueError):
+                check(log)
+
     def test_route_restore(self):
         from air71_audio import route_result
         root = Path(__file__).resolve().parents[1]

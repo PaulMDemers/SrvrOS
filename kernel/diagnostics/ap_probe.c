@@ -358,7 +358,10 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_ROUTES
+#ifdef SRVROS_AIR71_RESTART
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_ROUTES)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_CODEC)

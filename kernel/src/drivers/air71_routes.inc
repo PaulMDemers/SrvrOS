@@ -91,6 +91,10 @@ static bool inactive_path(void) {
     return true;
 }
 
+#ifdef SRVROS_AIR71_RESTART
+#include "air71_restart.inc"
+#endif
+
 static bool tag_trial(void) {
     unsigned before=cs71.commands,reply;
     bool eligible=inactive_path();
@@ -104,6 +108,9 @@ static bool tag_trial(void) {
     if(temporary==0){tag_owed=false;return false;}
     if(temporary!=62)return false;
     bool accepted=reply==0;
+#ifdef SRVROS_AIR71_RESTART
+    if(accepted && !air71_controller_cycle())return false;
+#endif
     sets++;
     if(!cs71_transfer(17,0x70800,&reply) || reply ||
        !route_read(17,0xf0800,&returned) || returned)return false;
@@ -187,5 +194,9 @@ __attribute__((noinline)) bool air71_route_query(void) {
     console_printf("air71-routes: v=2 rechecks=%u passes=%u batches=%u commands=%u stores=%u sets=%u tag=%u returned=%u same=%u verified=%u d3=0\n",
         (uint64_t)tag_reads,(uint64_t)passes,(uint64_t)batches,(uint64_t)cs71.commands-90,(uint64_t)cs71.stores-270,
         (uint64_t)sets,(uint64_t)temporary,(uint64_t)returned,(uint64_t)same,(uint64_t)(same && tested));
+#ifdef SRVROS_AIR71_RESTART
+    if(tested)console_printf("air71-restart: v=1 cmd=6,2,0,2,6 writes=%u checks=%u us=%u retained=%u\n",
+        (uint64_t)restart71.writes,(uint64_t)restart71.checks,restart71.elapsed,(uint64_t)restart71.tag);
+#endif
     return true;
 }

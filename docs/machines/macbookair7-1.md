@@ -5792,3 +5792,22 @@ ownership and DMA state before resuming, carry the verified inactive
 pin tag through the pause and restore it with full route comparisons.
 No link reset, stream start, wake acknowledgement, D3 or Home changes.
 Scope includes the dedicated image, installer, collector and fault tests.
+
+### Air7,1 v14 D0 audio restart rehearsal
+
+The isolated --intel-gt-vcs1-restart-air71 profile runs only after
+processor, timer, graphics and prior PCH handback. With the inactive
+pin reporting disabled and tag 62 confirmed, inhibit mastering, stop
+memory decode for 1 ms and restore decode. Compare two quiet snapshots
+before restoring mastering. Check command 6/2/0/2/6, four ring base
+words, stopped engines, IRQ, wake and retained PIO state. Read tag 62
+again before restoring zero. Require all three route images to agree.
+Leave STATESTS and RIRBSTS latched. Repeated assertions on the same
+sticky bit cannot be distinguished. Drift or an uncertain write during
+the cycle leaves an outstanding tag and forces containment. No firmware
+address replay, CRST, D3 or active stream support.
+
+506 focused tests passed. The host model exercised all four dropped
+config stores, altered flags, DMA base drift, stream activity, timeout
+and tag loss. Both blitter startup replays, PCH and handoff tests passed.
+Native confirmation remains pending.

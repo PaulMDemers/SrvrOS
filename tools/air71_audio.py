@@ -213,7 +213,7 @@ def codec_result(data, link, response):
                 d3_authorized=False)
 
 
-def route_result(data):
+def route_result(data, *, restart=False):
     """v13 compares actual readbacks. Never interpret latched bits as new events."""
     rows = [[s for s in data[name].decode(errors="replace").splitlines()
              if s.startswith("air71-route")] for name in ("boot.log", "exit.log")]
@@ -284,7 +284,7 @@ def route_result(data):
         if rechecks > 29 or (rechecks and not native):
             raise ValueError("Recheck without matching native audio routes")
         eligible = native and rechecks == 29
-        allowed = {rechecks + sets*2}
+        allowed = {rechecks + sets*2 + int(restart and verified)}
         extra = dict(rechecks=rechecks, native_match=native)
     if (same != (images[0] == images[1] == images[2]) or stores != total*3 or
             tag != (62 if sets == 2 else 0) or (sets and not eligible) or
@@ -293,3 +293,19 @@ def route_result(data):
         raise ValueError("Unverified tag change, counts or inventory comparison")
     return dict(baseline=images[0], changed=[] if same else images[1:], stable=bool(same),
                 sets=sets, tag=tag, restored=bool(verified), d3_authorized=False, **extra)
+
+
+def restart_result(data):
+    """Require both logs and the independent post-restore codec inventory."""
+    rows = [[s for s in data[name].splitlines() if s.startswith(b"air71-restart")]
+            for name in ("boot.log", "exit.log")]
+    if len(rows[0]) != 1 or rows[0] != rows[1]:
+        raise ValueError("Missing or conflicting restart evidence")
+    match = re.fullmatch(rb"air71-restart: v=1 cmd=6,2,0,2,6 writes=4 checks=5 us=([0-9]{4}) retained=62", rows[0][0])
+    if not match or int(match[1]) < 1100:
+        raise ValueError("Invalid restart sequence or duration")
+    routes = route_result(data, restart=True)
+    if not routes["restored"] or routes.get("rechecks") != 29:
+        raise ValueError("Missing verified native tag restoration")
+    return dict(command=[6, 2, 0, 2, 6], elapsed_us=int(match[1]), tag_retained=62,
+                restored=True, d3_authorized=False)

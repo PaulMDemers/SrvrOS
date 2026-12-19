@@ -116,6 +116,7 @@ def capture_result(text, *, pro121=False):
                 raise ValueError('Air7,1 requires one diagnostic command')
             option = options.pop()
             if option.endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1',
+                                ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-restart-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-routes-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-codec-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1',
@@ -126,13 +127,14 @@ def capture_result(text, *, pro121=False):
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1',
                                 ' srvros.intel-ring=gt-bootstrap-ring-check-v1')):
-                from hardware_boot import AIR_OBSERVER, AIR_VCS1_ROUTES, AIR_VCS1_CODEC, AIR_VCS1_BCS, AIR_VCS1_PCH, AIR_VCS1_C7S, AIR_VCS1_DEPTH, AIR_VCS1_RTC, AIR_RC6_IDLE, AIR_VCS1_C3, AIR_VCS1, AIR_WAKE_CHECK, AIR_RING_CHECK, limine_config
+                from hardware_boot import AIR_OBSERVER, AIR_VCS1_RESTART, AIR_VCS1_ROUTES, AIR_VCS1_CODEC, AIR_VCS1_BCS, AIR_VCS1_PCH, AIR_VCS1_C7S, AIR_VCS1_DEPTH, AIR_VCS1_RTC, AIR_RC6_IDLE, AIR_VCS1_C3, AIR_VCS1, AIR_WAKE_CHECK, AIR_RING_CHECK, limine_config
                 ids_match = re.match(r'srvros\.storage=ram srvros\.workspace-volume=([0-9a-f]{8}) '
                                      r'srvros\.desktop-release=([0-9a-f]{16}) ', option)
                 if not ids_match:
                     raise ValueError('missing EFI observer identity')
                 volume, release = ids_match.groups()
                 prefix = (AIR_RING_CHECK if option.endswith('gt-bootstrap-ring-check-v1') else
+                          AIR_VCS1_RESTART if option.endswith('gt-bootstrap-wake-check-vcs1-restart-v1') else
                           AIR_VCS1_ROUTES if option.endswith('gt-bootstrap-wake-check-vcs1-routes-v1') else
                           AIR_VCS1_CODEC if option.endswith('gt-bootstrap-wake-check-vcs1-codec-v1') else
                           AIR_VCS1_BCS if option.endswith('gt-bootstrap-wake-check-vcs1-bcs-v1') else

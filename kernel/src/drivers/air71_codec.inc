@@ -8,15 +8,17 @@ static struct {
     bool uncertain;
 } cs71;
 
-static bool cs71_quiet(void) {
+static bool cs71_quiet_at(unsigned command) {
     struct air_audio_point a={0};
     struct air_link l={0};
-    return air_audio_command_guard_mode(pch.dev,pch.root,true,6,true) &&
+    return air_audio_command_guard_mode(pch.dev,pch.root,true,command,true) &&
            air_audio_sample(&a) && air_link_sample(pch.dev,&a,&l) &&
            codec_signature(&a,&l,cs71.last,cs71.reply) &&
            bootstrap_smi_count(BOOT_SMI_START)==air_boot.seed_smi &&
            timer_monotonic_us()-cs71.start<100000;
 }
+
+static bool cs71_quiet(void) { return cs71_quiet_at(6); }
 
 static void cs71_status(uint16_t value) {
 #ifdef TEST_CODEC

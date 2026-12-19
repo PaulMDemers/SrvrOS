@@ -51,10 +51,37 @@ static void mock_status(unsigned v){
     word(0x64,reply);
     mock_mmio[0x68]=2;
 }
+#ifdef SRVROS_AIR71_RESTART
+static unsigned writes;
+void pci_write_config16(const struct pci_device *d,uint8_t off,uint16_t value){
+    static const unsigned seq[]={6,2,0,2,6};
+    assert(mapped && writable && d==&mock_pch && off==4 && writes<4);
+    assert(command==seq[writes] && value==seq[writes+1] && (tag==62 || (mode==61 && writes>=2)));
+    if(mode==49+(writes++))return;
+    command=value;
+    if(writes==2){
+        if(mode==53)mock_mmio[14]=3;
+        if(mode==54)mock_mmio[14]=0;
+        if(mode==55)mock_mmio[0x5d]=0;
+        if(mode==56)mock_mmio[0x40]=2;
+        if(mode==57)mock_mmio[0x80]=2;
+        if(mode==58)clock_us+=10000;
+        if(mode==59)mock_mmio[12]=1;
+        if(mode==60)mock_mmio[0x24]=1;
+        if(mode==61)tag=3;
+    }
+}
+#endif
 #include "../kernel/src/drivers/air71_codec.inc"
 int main(void){
 #ifdef SRVROS_AIR71_ROUTES
+#ifdef SRVROS_AIR71_RESTART
+    for(mode=20;mode<=61;mode++){
+        memset(&restart71,0,sizeof restart71);
+        writes=0;command=6;
+#else
     for(mode=20;mode<=48;mode++){
+#endif
         memset(routes,0,sizeof routes);
         tag_reads=batches=sets=temporary=returned=tag_writes=0;
         tag_owed=false;tag=mode==39?129:0;
@@ -76,6 +103,14 @@ int main(void){
         bool ok=air71_codec_query();
         if(mode>=24 && mode<=27){assert(!ok && mapped && cs71.uncertain);continue;}
 #ifdef SRVROS_AIR71_ROUTES
+#ifdef SRVROS_AIR71_RESTART
+        if(mode>=49){
+            assert(!ok && mapped && tag_owed && tag_writes==1);
+            assert(writes==(mode<=52?mode-48:mode==58?2:mode==61?4:3));
+            continue;
+        }
+        if(mode==20)assert(writes==4 && command==6 && restart71.tag==62);
+#endif
         if(mode==36 || mode==38){assert(!ok && mapped && tag_owed);continue;}
         if(mode==20 || mode>=32){
             assert(ok && !mapped && !tag_owed && batches==10);
