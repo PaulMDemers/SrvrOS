@@ -5226,3 +5226,13 @@ ownership suites passed, and the archived continuity audit reproduced the
 same result. These checks establish ordering only. A provider that silently
 loses protection cannot be repaired by another scan. Without independent
 enforcement, continue presentation through the inherited framebuffer.
+
+### Integration checkpoint · 2026-12-19
+
+Reconcile PR #627 with main at 6c8d5ff62. Scope covers the Broadwell
+CPU surface helpers, opt-in Pro diagnostics, shared scheduler and
+desktop hooks, boot recipes and regression tests. Preserve the existing
+Air paths and new companion pins. Keep native ownership and shared
+translation blocked. Next check the matched build and guest boot,
+then assess inherited presentation, idle residency, fenced networking
+and outstanding peripheral tests separately from native acceptance.
