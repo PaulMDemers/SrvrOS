@@ -231,8 +231,14 @@ zero events accounted for 47.275 ms before polling. Drawing took
 finger motion at that point. Both connections obtained addresses and
 retired cleanly. All 2,357 latches were on time, all 2,112 mappings
 were restored and input reported zero errors or overflows. No consistent
-connected penalty appeared in this sample. Sustained network traffic
-remains untested.
+connected penalty appeared in this sample. The operator reported smooth
+motion with no noticeable stuttering.
+
+The next private test keeps the same connection and desktop services
+running before, during and after a bounded gateway echo series. Trigger
+it once with Ctrl+Alt+G while connected. See the [test procedure](../testing.md)
+for the timing and evidence requirements. Keep `954a506cf566a6d1` as
+recovery. Native traffic results are pending.
 
 ## Automated drag regression
 

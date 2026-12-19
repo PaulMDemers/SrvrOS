@@ -299,6 +299,9 @@ struct session {
     uint64_t battery_tick,battery_reads,battery_first,battery_last;
     unsigned battery_initial_ac,battery_latest_ac,battery_changes;
     unsigned wifi_flags;
+    long gateway_pid;
+    bool gateway_started,gateway_passed;
+    uint64_t gateway_notice_until;
     struct srv_battery_status battery_status;
     int battery_result;
     struct desk_battery_alert battery_alert;
@@ -1132,12 +1135,41 @@ static const char *wifi_label(const struct srv_wifi_snapshot *v) {
     if(v->flags&SRV_WIFI_FAILED)return "Join failed";
     return "Wi-Fi idle";
 }
+/* Only the Air6,1 capture shortcut starts this child. Keep all synchronous
+ * network calls off the compositor and reap at the existing status cadence. */
+static void gateway_start(struct session *s) {
+    struct srv_wifi_snapshot view;
+    if(s->gateway_started || s->exiting || srv_wifi_snapshot(0,&view)!=SRV_WIFI_OK ||
+       !(view.flags&SRV_WIFI_CONNECTED) || strcmp(view.adapter,"Broadcom BCM4360"))return;
+    char *args[]={"/init","--air-gateway",NULL};
+    struct srv_exec_request request={.path=args[0],.argv=args,.flags=SRV_EXEC_BACKGROUND,
+        .stdin_fd=0,.stdout_fd=1,.stderr_fd=2};
+    long pid=srv_exec(&request);
+    s->gateway_started=true;
+    if(pid>0)s->gateway_pid=pid;
+    else s->gateway_notice_until=srv_ticks()+600;
+    desk_log("air61-gateway: started=%u\n",(unsigned)(pid>0));
+}
+
 static void wifi_update(struct session *s) {
     if(!s->scene.apps || s->damage.width<800)return;
     struct srv_wifi_snapshot v;
     int available=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK;
     s->wifi_flags=available?v.flags:0;
     const char *label=available?wifi_label(&v):"";
+    if(s->gateway_pid) {
+        uint64_t status=1;
+        long done=srv_wait(s->gateway_pid,&status,SRV_WAIT_NOHANG);
+        if(done==s->gateway_pid) {
+            s->gateway_pid=0;
+            s->gateway_passed=status==0;
+            s->gateway_notice_until=srv_ticks()+600;
+            desk_log("air61-gateway: exited=1 status=%llu\n",(unsigned long long)status);
+        }
+    }
+    if(s->gateway_pid)label="Pinging";
+    else if(s->gateway_notice_until && (uint64_t)srv_ticks()<s->gateway_notice_until)
+        label=s->gateway_passed?"Ping OK":"Ping failed";
     if(!strcmp(label,s->scene.wifi))return;
     int layout=!s->scene.wifi[0]!=!label[0];
     strcpy(s->scene.wifi,label);
@@ -4331,6 +4363,12 @@ int main(int argc,char **argv) {
                 !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT)) && key.usage==0x0f) { /* HID L */
                 global_menu_action(&s,GLOBAL_SWITCH_USER);continue;
             }
+            if(drags.extended && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT) &&
+               (key.modifiers&SRV_KEY_CTRL) && (key.modifiers&SRV_KEY_ALT) &&
+               !(key.modifiers&(SRV_KEY_SHIFT|SRV_KEY_META)) && key.usage==0x0a) { /* HID G */
+                gateway_start(&s);
+                continue;
+            }
             if((key.flags&SRV_KEY_DOWN_EVENT) && (key.modifiers&SRV_KEY_CTRL) &&
                 (key.modifiers&SRV_KEY_ALT) && key.usage==SRV_KEY_ESCAPE) {
                 if(ehci_topcase_trial) desk_log("ehci-desktop-ui: keyboard-exit=1\n");
@@ -5420,6 +5458,12 @@ int main(int argc,char **argv) {
         failed=1;
     }
 #endif
+    if(s.gateway_pid) {
+        uint64_t status;
+        srv_kill(s.gateway_pid);
+        while(srv_wait(s.gateway_pid,&status,0)==SRV_ERR_INTR) {}
+        desk_log("air61-gateway: cancelled=1\n");
+    }
     if(event_trial) desk_log("pro121-events: ready=%llu timeouts=%llu errors=%llu ticks=%llu max_ticks=%llu\n",
         (unsigned long long)waits.ready,(unsigned long long)waits.timeouts,
         (unsigned long long)waits.errors,(unsigned long long)waits.elapsed_ticks,

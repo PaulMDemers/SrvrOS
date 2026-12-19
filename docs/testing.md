@@ -183,8 +183,8 @@ collector for release, workspace and recovery checks.
 
 For the Air6,1 Wi-Fi comparison use AC and the same overlapping windows.
 Drag Settings continuously left and right for eight seconds with the
-radio idle after discovery. Release, connect, wait two seconds after
-Connected and repeat. Disconnect, reconnect and repeat after the same
+radio idle after discovery. Release, connect, wait at least 15 seconds,
+verify Connected and repeat. Disconnect, reconnect and repeat after the same
 settling time. Leave Wi-Fi connected and idle for 30 seconds before
 Ctrl+Alt+Esc. Review `python3 tools/air61_frames.py --drag-costs EXIT_LOG`.
 Each summary counts movement intervals after the first frame, gaps over
@@ -194,6 +194,24 @@ with changed flags from steady-state comparisons. Movement frequency
 depends on pointer input. It is distinct from panel refresh rate.
 These totals survive saturation of the individual stall records.
 The stricter two-run comparison still requires complete stall evidence.
+
+For the Air6,1 sustained traffic comparison, use the private Wi-Fi Home
+image. Connect once and leave Settings open. After Connected, drag for
+eight seconds and release. Press Ctrl+Alt+G once. While the menu bar
+says Pinging, drag for ten seconds, release for five seconds and repeat
+the ten-second drag. Wait for Ping OK or failure (allow 90 seconds).
+Drag for eight seconds, release, idle 30 seconds and press Ctrl+Alt+Esc.
+The child sends at most one echo every 50 ms to the private DHCP gateway,
+with a target of 1,040 replies. It stops after four consecutive misses,
+a lease address change, 1,060 attempts or an 80-second window. This
+measures packet processing during movement, not bulk throughput.
+
+Run `python3 tools/air61_frames.py --gateway EXIT_LOG` alongside the
+native collector. Require a successful child and stable connected flags
+for all sustained ranges (at least five seconds and 30 intervals), with
+one before traffic, two within the request timestamps and one after
+completion. Inspect peak request spacing and movement gaps separately.
+Run `make test-air-http` for the simulated lease and gateway cases.
 
 ## Current native desktop
 

@@ -22,11 +22,11 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
                   "1. Leave power and the workspace drive connected.\n");
 #ifdef SRVROS_AIR61_WIFI
     if(interactive)console_write(
-        "2. Open Settings > Wi-Fi. Wait for scanning to finish. Do not connect yet.\n"
-        "3. Drag Settings left and right continuously for 8 seconds. Release.\n"
-        "4. Connect. Once Connected, wait 2 seconds. Repeat the same 8-second drag.\n"
-        "5. Disconnect and reconnect. Wait 2 seconds, repeat the drag, then idle 30 seconds.\n"
-        "6. Stay connected and press Ctrl+Alt+Esc to return to Ubuntu.\n\nPassword: ");
+        "2. In Settings > Wi-Fi, connect. Wait for Connected, then drag Settings for 8 seconds.\n"
+        "3. Press Ctrl+Alt+G once for local gateway traffic. Watch the top bar.\n"
+        "4. While Pinging, drag for 10 seconds, pause 5 seconds, drag for 10 seconds.\n"
+        "5. Wait for Ping OK or failure (up to 90 seconds). Stay connected.\n"
+        "6. Drag for 8 seconds, idle 30 seconds, then Ctrl+Alt+Esc for Ubuntu.\n\nPassword: ");
 #else
     if(interactive)console_write(
         "2. In Settings select the network and click Connect. Move the pointer in circles.\n"

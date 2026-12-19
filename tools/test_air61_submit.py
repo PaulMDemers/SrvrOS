@@ -1,7 +1,7 @@
 import unittest
 
 from air61_submit import analyze
-from air61_frames import check_vm, compare, drag_costs
+from air61_frames import check_vm, compare, drag_costs, gateway_drags
 
 
 LOG = """desktop-drag-trace: requests=8 ranges=2 stalls=2 dropped=0
@@ -18,6 +18,27 @@ hsw-desktop: frames=8
 
 
 class SubmitTests(unittest.TestCase):
+    def test_gateway_coverage(self):
+        log = """air61-gateway: started=1
+air-gateway-period: first_us=10000000 last_us=61950000 peak_gap_us=50000
+air-gateway: attempts=1040 replies=1040 span_us=51960000
+air61-gateway: exited=1 status=0
+desktop-drag-trace: requests=1204 ranges=4 stalls=0 dropped=0
+"""
+        for i, start in enumerate((1, 12000000, 32000000, 64000000)):
+            first = 301*i+1
+            log += f"desktop-drag-range: first={first} last={first+300} moves=301 first_us={start} last_us={start+6000000}\n"
+            log += f"air61-drag-cost: first={first} wifi=11 changed=0 slow=0 peak_us=20000 samples=300 draw_us=300000 upload_us=400000 present_us=5100000\n"
+        self.assertEqual(len(gateway_drags(log)["during"]), 2)
+        for old, new in (("replies=1040", "replies=1039"), ("changed=0", "changed=1"),
+                         ("wifi=11", "wifi=7"), ("status=0", "status=1"),
+                         ("12000000", "8000000"), ("18000000", "14000000"),
+                         ("peak_gap_us=50000", "peak_gap_us=1")):
+            with self.assertRaises(ValueError):
+                gateway_drags(log.replace(old, new))
+        with self.assertRaisesRegex(ValueError, "crosses"):
+            gateway_drags(log.replace("12000000", "8000000").replace("18000000", "14000000"))
+
     def test_drag_costs_with_partial_stall_detail(self):
         log = """desktop-drag-trace: requests=300 ranges=1 stalls=299 dropped=43
 desktop-drag-range: first=1 last=300 moves=300 first_us=100 last_us=11960100

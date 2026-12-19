@@ -88,9 +88,10 @@ long srv_socket_try_io(int fd,uint64_t op,void *p,size_t n,struct srv_socket_pee
 }
 long srv_close(int fd){assert(fd==11 && live);live=false;return 0;}
 static unsigned echoes;
+static bool standalone;
 static long last_echo;
 long srv_net_ping(uint32_t ip,uint16_t sequence,uint64_t timeout,uint64_t *elapsed){
-    assert(internal && requests==6 && !live && ip==0xc0a80101 && timeout==25 && !elapsed);
+    assert(internal && requests==(standalone?0:6) && !live && ip==0xc0a80101 && timeout==25 && !elapsed);
     assert(!echoes || now-last_echo>=50000);
     last_echo=now;
     ++echoes;
@@ -128,6 +129,13 @@ int main(void){
         if(fault==14)assert(echoes==6 && requests==6);
         if(!fault)assert(now>=77000000 && !air_home_http_main(dir,2) && requests==8 && echoes==1041);
         assert(!live);
+    }
+    standalone=true;
+    for(fault=0;fault<=14;fault=fault?fault+1:12) {
+        requests=echoes=0;now=1;
+        assert(air_gateway_trial_main()==(fault!=0));
+        assert(!requests && !live);
+        assert(echoes==(fault==12?4u:fault==13?0u:fault==14?6u:1041u));
     }
     puts("PASS Air HTTP pacing, in-flight file verification, replacement, stale owner, HTTP, file and TCP failure paths");
 }
