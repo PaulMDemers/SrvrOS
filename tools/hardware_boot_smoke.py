@@ -2089,8 +2089,8 @@ def main():
                         if retina_desktop:
                             shortcut("ctrl-l");type_text("/work/srvros-work/" + filename)
                         shortcut("ctrl-s")
-                        wait_for(serial,lambda s:"picker ready mode=2" in s,process,30);ui.key("ret")
-                        wait_for(serial,lambda s:"file-result role=text op=2 status=0" in s,process,60)
+                        wait_for(serial,lambda s:"picker ready mode=2" in s.split("init: started")[-1],process,30);ui.key("ret")
+                        wait_for(serial,lambda s:"file-result role=text op=2 status=0" in s.split("init: started")[-1],process,60)
                         if retina_desktop:
                             shortcut("ctrl-o")
                             wait_for(serial,lambda s:"picker ready mode=1" in s,process,30)

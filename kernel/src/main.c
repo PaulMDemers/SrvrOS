@@ -4158,9 +4158,14 @@ void kmain(void) {
         } else {
             console_write("pro112-home: v=1 mounted=1 held=1\n");
             live112_run();
-            if (!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) ||
-                !display_present_handoff_idle() || !display_access_allowed() ||
-                !workspace_mount_hold_valid(home112_hold) || !workspace_sync() ||
+            /* Sole-root observation requires IRQ exclusion. Restore the
+             * caller's flags before entering the workspace I/O gate. */
+            uint64_t home_flags;
+            __asm__ volatile("pushfq; popq %0; cli":"=r"(home_flags)::"memory");
+            bool idle=vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) &&
+                display_present_handoff_idle() && display_access_allowed();
+            __asm__ volatile("pushq %0; popfq"::"r"(home_flags):"memory","cc");
+            if (!idle || !workspace_mount_hold_valid(home112_hold) || !workspace_sync() ||
                 !workspace_mount_hold_release(home112_hold)) {
                 console_write("Home retirement or USB sync failed. Photograph screen and power off.\n");
                 console_sync();
