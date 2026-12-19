@@ -7152,3 +7152,38 @@ run or establish the cost of any individual check.
 Profile the earlier codec, guard and mapping work before changing
 the reset budget. Retain the recovery time reserved by the 75 ms
 widget cutoff and 100 ms lease. Powered link recovery remains untested.
+
+### Powered HDMI preparation and recovery budget
+
+Repeat v23 with the same 100 ms lease, 45 ms admission limit,
+75 ms widget cutoff and 5 ms command limit. Two adjacent GET reply
+observations now share one read-only ownership bracket. Both full
+controller scans and both command, status and reply samples remain.
+Check IRQ exclusion, SMI generation, both tokens and the UC mapping
+again between samples. Recheck ownership before any store. Never
+carry a check across a poll, write or marker. The inherited SET and
+tag writes keep their original checks. No new hardware operations.
+
+Host comparison with 0d2e49c14 counted 1431 versus 1195 mock HDA
+guard calls through reset entry, 61 codec commands and 61 immediate
+acknowledgements in each. This includes mock HDA census work. Native
+elapsed time remains to be measured. The new guard counter covers
+vendor ownership checks only. Its duration overlaps the phase totals.
+
+Keep AC and USB connected. Watch the bar through A and B. If stuck
+for a minute, photograph the whole H line and restart into Ubuntu.
+The strip shows five durations in microseconds, P for setup, A for
+the first 28 reads, T for the disabled tag round trip, B for the
+second 28 reads and W for the wake check including its marker.
+The USB profile records cumulative boundaries from lease acquisition.
+All 21 H04 checkpoints remain. At H04U, R shows the recovery estimate.
+
+Charge twice the slower measured batch plus an 8 ms allowance for
+the pulse, settle, inter-pass delay and checkpoints. This estimate
+can only refuse admission. Check again immediately before the first
+edge. Require projected and observed recovery below 75 ms to reserve
+25 ms for handback. A projection refusal before H05 takes the verified
+no-reset handback with DMA still inhibited until the readbacks match.
+Never accept that as a successful reset. Disputed state still halts.
+Require both logs to agree on timing, all four codec snapshots and
+the original event, mapping, power and ownership checks.

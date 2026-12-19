@@ -193,6 +193,21 @@ static unsigned tag,sdin_writes,polls;
 #ifdef SRVROS_AIR71_HRESET
 static unsigned edge_count;
 static uint32_t strip[32*1408];
+static unsigned pair_calls;
+static void mock_pair_gap(void){
+    assert(hda_pci==2 && hda_page[26]==2 && held && !mapped && hda_live && hda_write);
+    pair_calls++;
+    if(pair_calls!=2)return; /* first GET carried forward, before ACK */
+    if(fault==86)hda_page[25]^=1;
+    if(fault==87)hda_page[24]^=1;
+    if(fault==88)hda_page[26]=1;
+    if(fault==89)hda_page[3]=0;
+    if(fault==90)trial_mapping_fault=true;
+    if(fault==91)time_us+=100000;
+    if(fault==92)time_us+=22000;
+    if(fault==93)air_boot.seed_smi++;
+    if(fault==94)hda_pci=6;
+}
 static volatile uint32_t *mock_hdmi_pixels(void){
     assert(held && muted && !mapped && edge_count!=1);
     marker_calls++;
@@ -516,6 +531,18 @@ int main(void){
             assert(strip[y*HM_STRIDE+x]==color);
         }
     }
+    assert(hr_budget(44999,30000) && !hr_budget(45000,8000) && !hr_budget(44999,30001));
+    if(fault>=86){
+        assert(!pass && !edge_count);
+        if(fault==92){
+            assert(safe && !held && pci_stores==2 && hda_pci==6 && !hda_live &&
+                   !tag && sdin_writes==1 && gets==61 && acks==61 && !hp.admit);
+            assert(h04.gate<45000 && h04.gate+hp.estimate>=75000);
+        }else{
+            assert(!safe && held && !sdin_writes && gets==1 && acks==1 && pci_stores==1);
+        }
+        return 0;
+    }
     if(fault>=46){
         static const unsigned stop[]={18,19,20,21,1,2,3};
         unsigned n=fault<=66?fault-46:fault<=72?5+2*(fault-67):
@@ -538,6 +565,15 @@ int main(void){
         return 0;
     }
     assert(pass==(!fault || fault==20 || fault==27));
+    if(pass){
+        assert(hp.points==5 && hp.paired==226 && pair_calls==226 && hp.guards>0);
+        assert(hp.admit>=h04.gate && hp.admit+hp.estimate<75000 &&
+               hp.recovered<75000 && hp.returned<100000);
+        for(unsigned n=0;n<5;n++){
+            assert(hm_previous[41+7*n]=="PATBW"[n]);
+            assert(strtoul(hm_previous+42+7*n,NULL,10)==hp.cut[n]-(n?hp.cut[n-1]:0));
+        }
+    }
     if(pass)assert(hm_step==13 && marker_calls==34 && h04.count==21 && h04.gate<45000);
     if(fault==25 || fault==26 || fault==28 || fault==30 || fault==33 || fault==41)
         assert(hm_step==5);

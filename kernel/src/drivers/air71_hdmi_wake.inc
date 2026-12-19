@@ -101,6 +101,9 @@ bool air71_hdmi_wake(struct vendor_lease *v) {
         if(v->stage!=6)return false;
         return widget_get(v,8,0xf8100,&x);
     }
+#ifdef SRVROS_AIR71_HRESET
+    if(!hp_cut(v,1))return false;
+#endif
     if(!widget_get(v,3,0xf0800,&x))return false;
     if(x)return widget_get(v,8,0xf8100,&x);
     if(!hwake_step(v) || !hwake_step(v))return false;
@@ -109,12 +112,18 @@ bool air71_hdmi_wake(struct vendor_lease *v) {
     if(!hwake.tag)return widget_get(v,8,0xf8100,&x);
     if(hwake.tag!=62 || !hwake_step(v) || !hwake_step(v))return false;
     hwake.restored=v->reply;
+#ifdef SRVROS_AIR71_HRESET
+    if(!hp_cut(v,2))return false;
+#endif
     if(hwake.restored || !widget_pass(v) || !hwake_match(29) ||
        !widget_get(v,8,0xf8100,&x) || x)return false;
 #ifdef SRVROS_AIR71_HRESET
-    if(!air71_hdmi_marker(v,3,hwake.tag,hwake.restored))return false;
+    if(!hp_cut(v,3) || !air71_hdmi_marker(v,3,hwake.tag,hwake.restored))return false;
 #endif
     if(!hwake_ack(v))return false;
+#ifdef SRVROS_AIR71_HRESET
+    if(!hp_cut(v,4))return false;
+#endif
     hdmi_capture.complete=!hwake.final && !hwake.reasserted;
     return true;
 }

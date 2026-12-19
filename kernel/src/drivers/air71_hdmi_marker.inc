@@ -3,7 +3,7 @@
  * handoff, flush callback or lease release. Do not paint in the reset
  * pulse, on a disputed command, or during fault handling. */
 #include <srvros/font5x7.h>
-enum { HM_Y=640, HM_ROWS=32, HM_STRIDE=1408, HM_PAGES=44, HM_COLS=41 };
+enum { HM_Y=640, HM_ROWS=32, HM_STRIDE=1408, HM_PAGES=44, HM_COLS=75 };
 _Static_assert(HM_Y*HM_STRIDE*4%4096==0 && HM_ROWS*HM_STRIDE*4==4096*HM_PAGES &&
                HM_Y+HM_ROWS<=768 && HM_COLS*18<=1366,"HDMI marker bounds");
 static unsigned hm_step;
@@ -32,7 +32,14 @@ static volatile uint32_t *hm_pixels(struct vendor_lease *v) {
 }
 
 /* Keep all painting behind the same lease and alias checks. */
-static bool hm_draw(struct vendor_lease *v,const char *line) {
+static bool hm_draw(struct vendor_lease *v,char *line) {
+    /* Keep the phase costs on screen through any later terminal stop.
+     * P setup, A first 28 GETs, T tag round trip, B second 28, W wake. */
+    for(unsigned n=0;n<hp.points;n++){
+        unsigned x=hp.cut[n]-(n?hp.cut[n-1]:0);
+        line[41+7*n]="PATBW"[n];
+        for(unsigned i=0;i<5;i++,x/=10)line[46+7*n-i]='0'+x%10;
+    }
     volatile uint32_t *fb=hm_pixels(v);
     if(!fb)return false;
     /* Repaint changed glyphs only. Commit the phase digits last. */
@@ -67,7 +74,7 @@ static bool h04_mark(struct vendor_lease *v,unsigned n,unsigned offset_plus_one,
         "Power read","Power compare","eDP read","eDP compare",
         "VGA read","VGA compare","Audio read","Audio compare",
         "IRQ read","IRQ compare","Power2 read","Power2 compare",
-        "Clean pages","Owner","Remap HDA","Quiet after","Deadline","H05 entry"
+        "Clean pages","Owner","Remap HDA","Quiet after","Deadline","Recovery budget"
     };
     uint64_t start=timer_monotonic_us(),age=start-v->start;
     if(hm_step!=4 || n!=h04.count+1 || n>H04_COUNT || age>=100000 ||
@@ -88,8 +95,8 @@ static bool h04_mark(struct vendor_lease *v,unsigned n,unsigned offset_plus_one,
         for(unsigned i=0;i<8;i++)
             line[33+i]="0123456789ABCDEF"[value>>(28-4*i)&15];
     }else{
-        line[30]='+';
-        for(unsigned i=0,x=h04.paint;i<5;i++,x/=10)line[35-i]='0'+x%10;
+        line[30]=n==21?'R':'+';
+        for(unsigned i=0,x=n==21?hp.estimate:h04.paint;i<5;i++,x/=10)line[35-i]='0'+x%10;
         line[36]='u';line[37]='s';
     }
     if(!hm_draw(v,line))return false;

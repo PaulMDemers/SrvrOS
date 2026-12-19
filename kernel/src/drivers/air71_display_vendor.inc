@@ -13,19 +13,39 @@ struct vendor_lease {
     uint32_t last,reply;
 };
 
+#ifdef SRVROS_AIR71_HRESET
+/* Cumulative microseconds from the one and only lease origin. */
+static struct {
+    uint64_t cut[5],owner_us,guards,paired,estimate,admit,recovered,returned;
+    unsigned points;
+} hp;
+static bool hp_cut(struct vendor_lease *v,unsigned n){
+    uint64_t age=timer_monotonic_us()-v->start;
+    if(n>=5 || n!=hp.points || age>=100000 || (n && age<hp.cut[n-1]))return false;
+    hp.cut[hp.points++]=age;
+    return true;
+}
+#endif
 static bool vendor_owned(struct vendor_lease *v,unsigned command) {
     uint64_t t=timer_monotonic_us();
-    return v->start && t>=v->start && t-v->start<100000 &&
+    bool ok=v->start && t>=v->start && t-v->start<100000 &&
            !trial_mapping_fault && !joint_terminal() && panel_owner(v->panel) &&
            v->h.initial.command==command && hda_guard(&v->h) &&
            (!v->h.mapped || vmm_kernel_mmio_page_matches(v->panel->cr3,HDA_VA,
                                                         INTEL_HDA_BASE,v->bits,true));
+#ifdef SRVROS_AIR71_HRESET
+    uint64_t end=timer_monotonic_us();
+    if(end<t || end-v->start>=100000)return false;
+    hp.guards++;
+    hp.owner_us+=end-t;
+#endif
+    return ok;
 }
 #ifdef SRVROS_AIR71_HRESET
 #include "air71_hdmi_marker.inc"
 #endif
-static bool vendor_quiet(struct vendor_lease *v,unsigned status,uint32_t command) {
-    if(!v->h.mapped || !vendor_owned(v,2))return false;
+/* Call only inside a live ownership bracket. */
+static bool vendor_controls(struct vendor_lease *v) {
     volatile const uint8_t *b=(volatile const uint8_t *)HDA_VA;
     volatile const uint16_t *w=(volatile const uint16_t *)HDA_VA;
     volatile const uint32_t *l=(volatile const uint32_t *)HDA_VA;
@@ -38,8 +58,43 @@ static bool vendor_quiet(struct vendor_lease *v,unsigned status,uint32_t command
         if(w[base/2] || b[base+2]!=4 || b[base+3] || l[base/4+2] ||
            w[base/2+6] || l[base/4+6] || l[base/4+7])return false;
     }
-    return vendor_owned(v,2) && l[0x60/4]==command && w[0x68/2]==status;
+    return true;
 }
+static bool vendor_slot(unsigned status,uint32_t command){
+    return *(volatile const uint32_t *)(HDA_VA+0x60)==command &&
+           *(volatile const uint16_t *)(HDA_VA+0x68)==status;
+}
+static bool vendor_quiet(struct vendor_lease *v,unsigned status,uint32_t command) {
+    return v->h.mapped && vendor_owned(v,2) && vendor_controls(v) &&
+           vendor_owned(v,2) && vendor_slot(status,command);
+}
+#ifdef SRVROS_AIR71_HRESET
+/* Two full controller scans and two matching reply reads in one
+ * read-only bracket. Never carry proof across a store, poll or call
+ * to another client. Recheck the slot after the closing ownership
+ * check. Inherited SET and tag mutations use the original path. */
+static bool vendor_pair(struct vendor_lease *v,uint32_t cmd,uint32_t *out){
+    volatile const uint32_t *reply=(volatile const uint32_t *)(HDA_VA+0x64);
+    if(!v->h.mapped || !(cmd&0x80000) || !vendor_owned(v,2) ||
+       !vendor_controls(v) || !vendor_slot(2,cmd))return false;
+    uint32_t value=*reply;
+#ifdef TEST_AIR71_VENDOR
+    mock_pair_gap();
+#endif
+    /* No callbacks in the native pair. Still verify local exclusion,
+     * SMI generation and the writable UC alias at the midpoint. */
+    if(value==UINT32_MAX || !hda_irq_off() || trial_mapping_fault ||
+       !display_access_held(&v->h.gt.token) || !display_access_held(&well_token) ||
+       bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi ||
+       !vmm_kernel_mmio_page_matches(v->panel->cr3,HDA_VA,INTEL_HDA_BASE,v->bits,true) ||
+       !vendor_controls(v) || !vendor_owned(v,2) ||
+       !vendor_slot(2,cmd) || *reply!=value ||
+       *(volatile const uint16_t *)(HDA_VA+0x68)!=2)return false;
+    hp.paired++;
+    *out=value;
+    return true;
+}
+#endif
 
 static void vendor_status(uint16_t value) {
 #ifdef TEST_AIR71_VENDOR
@@ -62,7 +117,12 @@ static bool vendor_transfer(struct vendor_lease *v,uint32_t command) {
 #ifdef SRVROS_AIR71_HRESET
     /* CRST invalidates the retained immediate reply. The only command
      * admitted from this empty slot is the opening vendor query. */
-    if(v->first_after_reset){
+    if((command&0x80000) && (v->last&0x80000) && !v->first_after_reset){
+        uint32_t previous;
+        if(!vendor_pair(v,v->last,&previous) || previous!=v->reply)return false;
+        v->stage=3;
+        vendor_status(2);
+    }else if(v->first_after_reset){
         if(command!=HDMI_GET || v->state!=1 || v->reply || *response ||
            !vendor_quiet(v,0,v->last) || *response || *status)return false;
         v->first_after_reset=false;
@@ -87,10 +147,17 @@ static bool vendor_transfer(struct vendor_lease *v,uint32_t command) {
         v->elapsed=timer_monotonic_us()-issued;
         if(v->elapsed>=5000 || s>2)return false;
         if(s==2){
-            if(!vendor_quiet(v,2,command))return false;
-            v->reply=*response;
-            if(v->reply==UINT32_MAX || !vendor_quiet(v,2,command) ||
-               *response!=v->reply || *status!=2)return false;
+#ifdef SRVROS_AIR71_HRESET
+            if(command&0x80000){
+                if(!vendor_pair(v,command,&v->reply))return false;
+            }else
+#endif
+            {
+                if(!vendor_quiet(v,2,command))return false;
+                v->reply=*response;
+                if(v->reply==UINT32_MAX || !vendor_quiet(v,2,command) ||
+                   *response!=v->reply || *status!=2)return false;
+            }
             v->last=command;
             v->stage=6;
             return true;
@@ -142,7 +209,7 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
     v.h.mapped=true;
     v.last=HDMI_PRIOR;
 #ifdef SRVROS_AIR71_HRESET
-    if(!air71_hdmi_marker(&v,2,v.last,v.state))goto halt;
+    if(!air71_hdmi_marker(&v,2,v.last,v.state) || !hp_cut(&v,0))goto halt;
 #endif
 #ifdef SRVROS_AIR71_WIDGET
     if(!air71_hdmi_widgets(&v) || v.last!=HDMI_GET)goto halt;
@@ -170,6 +237,8 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
        !vendor_owned(&v,6))goto halt;
 #ifdef SRVROS_AIR71_HRESET
     if(hdmi_capture.complete && !air71_hdmi_marker(&v,13,v.last,v.state))goto halt;
+    hp.returned=timer_monotonic_us()-v.start;
+    if(hp.returned>=100000)goto halt;
 #endif
     v.stage=8;
 done:

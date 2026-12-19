@@ -19,6 +19,14 @@ static bool hr_sample(struct vendor_lease *v) {
     return !hr.wake && hr.state<=1 && vendor_owned(v,2);
 }
 
+/* Two 28-GET recovery batches, charged at the slower observed rate.
+ * Add 8 ms for pulse, settle, inter-pass delay and checkpoints.
+ * Keep the last 25 ms for handback. This estimate can only refuse.
+ * The original per-command, reset, widget and lease limits still apply. */
+static bool hr_budget(uint64_t age,uint64_t reserve){
+    return age<45000 && reserve>=8000 && reserve<75000-age;
+}
+
 /* A posted write is never retried. Do not write any other register
  * with the link down. Bound the wait by elapsed time and iterations. */
 static bool hr_edge(struct vendor_lease *v,unsigned up) {
@@ -28,6 +36,10 @@ static bool hr_edge(struct vendor_lease *v,unsigned up) {
     volatile uint32_t *ctl=(volatile uint32_t *)(HDA_VA+8);
     uint64_t start=timer_monotonic_us();
     if(!start || start-v->start>=70000 || *ctl!=1-up)return false;
+    if(!up){
+        hp.admit=start-v->start;
+        if(!hr_budget(hp.admit,hp.estimate))return false;
+    }
     hr.edges++;
 #ifdef TEST_AIR71_VENDOR
     mock_hdmi_edge(up);
@@ -91,9 +103,18 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     v->h.mapped=true;
     if(!h04_mark(v,19,0,0) || !vendor_quiet(v,2,HDMI_GET))return false;
     if(!h04_mark(v,20,0,0) || h04.at[19]>=45000)return false;
+    if(hp.points!=5)return false;
+    uint64_t a=hp.cut[1]-hp.cut[0],b=hp.cut[3]-hp.cut[2];
+    hp.estimate=8000+2*(a>b?a:b);
     if(!h04_mark(v,21,0,0) || !vendor_quiet(v,2,HDMI_GET))return false;
     h04.gate=timer_monotonic_us()-v->start;
     if(!h04.gate || h04.gate>=45000)return false;
+    if(!hr_budget(h04.gate,hp.estimate)){
+        /* No edge or disputed transaction. Refuse via the proven v22
+         * mapped handback with the original reply and status checks. */
+        hdmi_capture.complete=false;
+        return true;
+    }
     hr.phase=2;
     if(!air71_hdmi_marker(v,5,v->state,v->reply) || !hr_edge(v,0))return false;
     begin=timer_monotonic_us();
@@ -124,6 +145,8 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     if(!widget_get(v,8,0xf8100,&x) || !air71_hdmi_marker(v,11,v->last,x) ||
        x || hdmi_capture.count!=113 ||
        !vendor_quiet(v,2,HDMI_GET))return false;
+    hp.recovered=timer_monotonic_us()-v->start;
+    if(hp.recovered>=75000)return false;
     hr.phase=9;
     return true;
 }
@@ -138,6 +161,9 @@ static void hreset_fault(void) {
 }
 static void hreset_report(void) {
     unsigned total=hdmi_capture.count+hwake.commands;
+    console_printf("air71-hprof: setup=%u first=%u tag=%u second=%u wake=%u guards=%u guard_us=%u pairs=%u reserve=%u admit=%u recovered=%u returned=%u\n",
+        hp.cut[0],hp.cut[1],hp.cut[2],hp.cut[3],hp.cut[4],hp.guards,hp.owner_us,
+        hp.paired,hp.estimate,hp.admit,hp.recovered,hp.returned);
     for(unsigned i=0;i<h04.count;i++)
         console_printf("air71-h04: n=%u elapsed_us=%u\n",(uint64_t)i+1,h04.at[i]);
     console_printf("air71-h04: count=%u paint_us=%u gate_us=%u\n",
@@ -149,6 +175,6 @@ static void hreset_report(void) {
     console_printf("air71-hdmi: v=4 pci=6,2,6 reads=%u icis_ack=%u max_us=%u complete=%u valid=1 state=%u wake=0 maps=%u retired=%u reset=%u sets=%u restored=1\n",
         (uint64_t)total-(hwake.commands+1)/2,(uint64_t)total-(hr.edges==2),
         hdmi_capture.longest,(uint64_t)hdmi_capture.complete,(uint64_t)(hr.edges?1:hwake.final),
-        (uint64_t)(hr.edges?6:5),(uint64_t)(hr.edges?6:5),(uint64_t)(hr.edges==2),
+        (uint64_t)(hr.phase?6:5),(uint64_t)(hr.phase?6:5),(uint64_t)(hr.edges==2),
         (uint64_t)(hwake.commands+1)/2);
 }

@@ -264,7 +264,7 @@ def display_vendor_result(data):
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
 
 
-def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=False):
+def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=False, hprof=False):
     """Reconstruct each pass from the advertised topology, independently of the kernel."""
     prior = display_reply_result(data)
     if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
@@ -274,12 +274,29 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
     def rows(name):
         return [s for s in data[name].decode(errors="replace").splitlines()
                 if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:",
-                                 "air71-htag:", "air71-sdin:", "air71-hreset:", "air71-hmark:", "air71-h04:"))]
+                                 "air71-htag:", "air71-sdin:", "air71-hreset:", "air71-hmark:", "air71-h04:", "air71-hprof:"))]
 
     log = rows("boot.log")
     if log != rows("exit.log") or not 10 <= len(log) <= 152:
         raise ValueError("Missing or conflicting HDMI capture")
     evidence = {}
+    if hprof:
+        if not h04 or len(log) != 148:
+            raise ValueError("Missing HDMI profile")
+        setup, first, tag, second, wake, guards, cost, reserve, admit, recovered, returned = numbers(
+            r"air71-hprof: setup=(\d+) first=(\d+) tag=(\d+) second=(\d+) wake=(\d+) "
+            r"guards=(\d+) guard_us=(\d+) pairs=226 reserve=(\d+) admit=(\d+) "
+            r"recovered=(\d+) returned=(\d+)", log[-28])
+        if (not 0 < setup < first < tag < second < wake < admit < 45000
+                or reserve != 8000 + 2 * max(first - setup, second - tag)
+                or admit + reserve >= 75000 or not admit < recovered < 75000
+                or not recovered < returned < 100000 or not guards or cost > returned):
+            raise ValueError("Invalid HDMI recovery budget or handback")
+        evidence["profile"] = dict(setup_us=setup, first_us=first-setup, tag_us=tag-first,
+                                   second_us=second-tag, wake_us=wake-second, guards=guards,
+                                   guard_us=cost, paired=226, reserve_us=reserve, admit_us=admit,
+                                   recovered_us=recovered, returned_us=returned)
+        del log[-28]
     if h04:
         if not hmark or len(log) != 147:
             raise ValueError("Missing HDMI preparation checkpoints")
@@ -289,6 +306,8 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
         if (times != sorted(times) or not 4000 <= times[0] <= times[-1] <= gate < 45000
                 or paint > gate - times[0]):
             raise ValueError("Invalid H04 timing or reset admission")
+        if hprof and (times[0] < wake or admit < gate):
+            raise ValueError("HDMI profile outside H04 interval")
         evidence["preparation"] = dict(elapsed_us=times, paint_us=paint, gate_us=gate)
         del log[-27:-5]
     if hmark:
@@ -315,6 +334,8 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=Fal
             longest, = numbers(
                 r"air71-hdmi: v=3 pci=6,2,6 reads=59 icis_ack=61 max_us=(\d+) complete=1 "
                 r"valid=1 wake=0 maps=5 retired=5 reset=0 sets=2 restored=1", log[-3])
+        if hprof and (wake-second < elapsed or recovered-admit < low+settle+1000):
+            raise ValueError("HDMI profile too short for recorded delays")
         if h04 and times[0] < elapsed:
             raise ValueError("H04 precedes completion of the wake observation")
         if not 4000 <= elapsed < 10000 or longest >= 5000:

@@ -940,6 +940,10 @@ def collect(run_dir, archive):
             vendor = widget or run["profile"].startswith(boot.AIR_VCS1_VENDOR)
             hmark = "air71-hmark:" in run.get("expected_receipts", [])
             h04 = "air71-h04:" in run.get("expected_receipts", [])
+            hprof = "air71-hprof:" in run.get("expected_receipts", [])
+            if not (hprof and h04 and hmark and hreset) and any(
+                    b"air71-hprof:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("Unexpected HDMI recovery profile")
             if not (h04 and hmark and hreset) and any(
                     b"air71-h04:" in data[name] for name in ("boot.log", "exit.log")):
                 raise ValueError("Unexpected H04 timing records")
@@ -979,7 +983,7 @@ def collect(run_dir, archive):
                     if widget:
                         from air71_constraints import hdmi_widgets_result
                         report["air71_hdmi_widgets"] = hdmi_widgets_result(
-                            data, hwake=hwake, hreset=hreset, hmark=hmark, h04=h04)
+                            data, hwake=hwake, hreset=hreset, hmark=hmark, h04=h04, hprof=hprof)
                     elif vendor:
                         from air71_constraints import display_vendor_result
                         report["air71_display_vendor"] = display_vendor_result(data)
