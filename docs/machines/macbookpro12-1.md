@@ -5471,4 +5471,11 @@ simultaneous idle. Package power savings remain unmeasured.
 
 All three snapshots replayed consistently. Ubuntu boot ID changed,
 GRUB next_entry cleared and installed and recovery hashes matched.
-Unattended reset awaits operator confirmation.
+Operator confirmed automatic return to Ubuntu.
+
+### CPU0 wake qualification
+
+Scope on device/macbookpro12-1/cpu-park is a separate Pro diagnostic
+before USB startup. Reuse the private vector 240 timer, APIC 2 timed
+store assembly and existing EFI evidence path. No changes to normal
+timer, scheduling, USB, graphics, storage, wireless or companion pins.
