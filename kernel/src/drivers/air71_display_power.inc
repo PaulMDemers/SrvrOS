@@ -94,7 +94,7 @@ static void well_store(void *ctx,unsigned index,uint32_t value) {
     (void)ctx;
     *(volatile uint32_t *)(CAPTURE_VA+0x400+4*index)=value;
 }
-static bool well_expected(unsigned g,const uint32_t *values) {
+static unsigned well_difference(unsigned g,const uint32_t *values) {
     static const uint32_t expected[][14]={
         [PANEL_POWER]={0xc0000000,0x40000000,0x40000000,0x40000000,0,0,0,7895096,7895096,7895096},
         [PANEL_EDP]={0,0,2147483665u,0,0,0,128},
@@ -102,8 +102,11 @@ static bool well_expected(unsigned g,const uint32_t *values) {
         [PANEL_AUDIO]={0},
         [PANEL_IRQ]={0,UINT32_MAX,0,0,0,UINT32_MAX,0,0}
     };
-    for(unsigned i=0;i<panel_words[g].count;i++)if(values[i]!=expected[g][i])return false;
-    return true;
+    for(unsigned i=0;i<panel_words[g].count;i++)if(values[i]!=expected[g][i])return i;
+    return panel_words[g].count;
+}
+static bool well_expected(unsigned g,const uint32_t *values) {
+    return well_difference(g,values)==panel_words[g].count;
 }
 static bool well_dependencies(struct adapter *a,bool *clean) {
     uint32_t values[14];

@@ -7098,3 +7098,36 @@ display exclusion and the powered well unchanged.
 No USB session. Both archive replays agree. All 318 prior files
 were unchanged. USB inspection passed, used selection cleared,
 Ubuntu default and recovery verified. No next boot armed.
+
+### Powered HDMI repeat with H04 timing
+
+Keep the v23 reset profile, the verified firmware well request,
+the same six panel reads and the 45 ms preparation and 100 ms
+lease limits. The display owner paints a suffix on H04 before
+each operation. Each line shows decimal microseconds since the
+start of the HDMI lease. The plus field shows time spent in prior
+H04 markers, including their guards. A comparison mismatch replaces
+it with the hexadecimal page offset and observed register value.
+
+| Code | Check |
+| --- | --- |
+| H04A, B, C | Quiet controller, unmap HDA, verify the mapping is absent |
+| H04D, E | First power page read and comparison |
+| H04F, G | eDP read and comparison |
+| H04H, I | VGA read and comparison |
+| H04J, K | Display audio read and comparison |
+| H04L, M | Interrupt read and comparison |
+| H04N, O | Second power page read and comparison |
+| H04P, Q | Clean page retirement and controller ownership |
+| H04R, S | Remap HDA and verify quiet controller |
+| H04T, U | Deadline sample, final quiet and elapsed checks before H05 |
+
+The last painted code bounds the stop. The display itself requires
+ownership, valid mappings and time remaining. A failed prerequisite
+can leave the preceding code visible. H04U precedes the final clock
+read. All marker overhead counts toward admission. Do not subtract
+it or raise the limit. Require 21 ordered times, paint duration and
+a final gate time below 45000 us in both logs for a pass. No new
+display mapping or writes during the reset pulse. Keep the original
+A/B bar in view until C. Photograph the full H line if stuck for
+one minute, then restart into Ubuntu.

@@ -11,6 +11,9 @@ static uint32_t pipe_page[1024],mock_page[1024];
 #define BOOT_SMI_START 0
 #define INTEL_BOOT_OBSERVER 1
 static unsigned mode,maps,reports;
+#ifdef SRVROS_AIR71_HRESET
+static unsigned marker_calls,fault;
+#endif
 static bool mapped;
 static uint64_t time_us;
 struct pci_device {unsigned bus,device,function;} gpu={0,2,0};
@@ -91,6 +94,16 @@ static bool map_page(struct adapter *a,unsigned i,uint64_t pa){
     }else if(pa==0xc0064000){
         mock_page[0]=2147483665u;mock_page[0x400/4]=128;mock_page[0x840/4]=0;
     }else if(pa==0xc0041000)mock_page[0]=2147494144u;
+#ifdef SRVROS_AIR71_HRESET
+    /* At the six H04 read entries, independently inject a rejected read
+     * or one unexpected value, including the eDP register at offset 0. */
+    if(marker_calls>=8 && marker_calls<=18 && !(marker_calls&1)){
+        unsigned n=(marker_calls-8)/2;
+        static const unsigned off[]={0x100,0,0,0xc0,0x410,0x104};
+        if(fault==67+n)mock_page[off[n]/4]^=1;
+        if(fault==73+n)mock_page[off[n]/4]=UINT32_MAX;
+    }
+#endif
     if(mode==22 && maps==11)mock_page[0x418/4]=1;
     if(mode==23 && maps==17)mock_page[0x41c/4]=1;
     if((mode==24 && maps==29) || (mode==30 && maps==47))mock_page[0x424/4]=0;
@@ -154,10 +167,17 @@ static bool trial_mapping_fault,hda_live;
 static unsigned captures,hda_pci=6;
 static bool hda_write;
 #ifdef TEST_AIR71_VENDOR
-static unsigned fault,pci_stores,acks,gets;
+#ifndef SRVROS_AIR71_HRESET
+static unsigned fault;
+#endif
+static unsigned pci_stores,acks,gets;
 static bool vendor_map(uint64_t root,uint64_t va,uint64_t pa,unsigned flags){
     assert(held && !mapped && !hda_live && hda_pci==2 && root==1 &&
            pa==INTEL_HDA_BASE && va==HDA_VA && flags==7 && captures==6);
+#ifdef SRVROS_AIR71_HRESET
+    if(marker_calls==22 && fault==79)return false;
+    if(marker_calls==22 && fault==80)hda_page[26]=0;
+#endif
     if(fault==3)return false;
     if(fault==4)hda_page[3]=0;
     return hda_write=hda_live=true;
@@ -171,13 +191,17 @@ static void pci_write_config16(const struct pci_device *dev,unsigned off,unsigne
 #ifdef SRVROS_AIR71_HWAKE
 static unsigned tag,sdin_writes,polls;
 #ifdef SRVROS_AIR71_HRESET
-static unsigned edge_count,marker_calls;
+static unsigned edge_count;
 static uint32_t strip[32*1408];
 static volatile uint32_t *mock_hdmi_pixels(void){
     assert(held && muted && !mapped && edge_count!=1);
     marker_calls++;
-    if((fault==43 && marker_calls==1) || (fault==44 && marker_calls==5) ||
-       (fault==45 && marker_calls==6))return NULL;
+    if((fault==43 && marker_calls==1) || (fault==44 && marker_calls==26) ||
+       (fault==45 && marker_calls==27) ||
+       (fault>=46 && fault<=66 && marker_calls==fault-41))return NULL;
+    if(fault==81 && marker_calls==23)time_us+=45000;
+    if(fault==82 && marker_calls==25)time_us+=45000;
+    if(fault==83 && marker_calls==5)hda_page[26]=0;
     return strip;
 }
 static void mock_hdmi_edge(unsigned up){
@@ -390,6 +414,9 @@ static bool hda_map(void *ctx){
     return ((struct hda_adapter *)ctx)->mapped=hda_live=true;
 }
 static bool hda_unmap(void *ctx){
+#ifdef SRVROS_AIR71_HRESET
+    if(fault==84 && marker_calls==6)return false;
+#endif
     assert(hda_basic(ctx));if(mode==35)return false;
     hda_write=false;
     ((struct hda_adapter *)ctx)->mapped=hda_live=false;return true;
@@ -403,7 +430,11 @@ static bool hda_read(void *ctx,unsigned off,unsigned width,uint32_t *out){
     return true;
 }
 static bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *old){
-    assert(root==1 && va==HDA_VA && old);return hda_live;
+    assert(root==1 && va==HDA_VA && old);
+#ifdef SRVROS_AIR71_HRESET
+    if(fault==85 && marker_calls==7)return true;
+#endif
+    return hda_live;
 }
 static uint64_t now(void *ctx){assert(ctx);return ++time_us;}
 #endif
@@ -485,6 +516,21 @@ int main(void){
             assert(strip[y*HM_STRIDE+x]==color);
         }
     }
+    if(fault>=46){
+        static const unsigned stop[]={18,19,20,21,1,2,3};
+        unsigned n=fault<=66?fault-46:fault<=72?5+2*(fault-67):
+                   fault<=78?4+2*(fault-73):stop[fault-79];
+        assert(!pass && !safe && held && !edge_count && pci_stores==1 &&
+               hda_pci==2 && sdin_writes==1 && hm_step==4 && h04.count==n);
+        if(n){
+            assert(hm_previous[3]=='A'+(int)n-1 && !memcmp(hm_previous+26,"us",2));
+            assert(strtoul(hm_previous+21,NULL,10)==h04.at[n-1]);
+        }
+        if(fault==68)assert(!memcmp(hm_previous+29,"000 80000010",12));
+        if(fault==81)assert(h04.at[19]>=45000);
+        if(fault==82)assert(h04.gate>=45000);
+        return 0;
+    }
     if(fault>=43){
         assert(!pass && hm_step==(fault==43?0u:fault==44?4u:5u));
         assert(pci_stores==(fault==43?0u:1u) && edge_count==(fault==45?2u:0u));
@@ -492,7 +538,7 @@ int main(void){
         return 0;
     }
     assert(pass==(!fault || fault==20 || fault==27));
-    if(pass)assert(hm_step==13 && marker_calls==13);
+    if(pass)assert(hm_step==13 && marker_calls==34 && h04.count==21 && h04.gate<45000);
     if(fault==25 || fault==26 || fault==28 || fault==30 || fault==33 || fault==41)
         assert(hm_step==5);
     if(fault==29 || fault==31 || fault==42)assert(hm_step==6);

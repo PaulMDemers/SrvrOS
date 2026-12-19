@@ -69,13 +69,31 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     if(!air71_hdmi_marker(v,4,hwake.immediate,hwake.final))return false;
     hr.phase=1;
     /* Retire the writable audio mapping before the fresh well census. */
-    if(!vendor_quiet(v,2,HDMI_GET) || !hda_unmap(&v->h) ||
-       vmm_virt_to_phys_in_space(v->panel->cr3,HDA_VA,&old) ||
-       !well_dependencies(v->panel,&clean) || !clean || !vendor_owned(v,2) ||
+    if(!h04_mark(v,1,0,0) || !vendor_quiet(v,2,HDMI_GET))return false;
+    if(!h04_mark(v,2,0,0) || !hda_unmap(&v->h))return false;
+    if(!h04_mark(v,3,0,0) || vmm_virt_to_phys_in_space(v->panel->cr3,HDA_VA,&old))return false;
+    /* Same six pages and comparisons as well_dependencies. Never paint
+     * with a panel mapping active or after uncertain page retirement. */
+    for(unsigned n=0;n<6;n++){
+        unsigned g=n==5?PANEL_POWER:n;
+        uint32_t values[14];
+        if(!h04_mark(v,4+2*n,0,0) || !panel_page(v->panel,g,values,&clean))return false;
+        unsigned i=well_difference(g,values);
+        bool differs=i<panel_words[g].count;
+        if(!h04_mark(v,5+2*n,differs?panel_words[g].offset[i]+1:0,differs?values[i]:0) ||
+           !well_expected(g,values))return false;
+    }
+    if(!h04_mark(v,16,0,0) || !clean)return false;
+    if(!h04_mark(v,17,0,0) || !vendor_owned(v,2))return false;
+    if(!h04_mark(v,18,0,0) ||
        !vmm_map_page_in_space(v->panel->cr3,HDA_VA,INTEL_HDA_BASE,
           VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE))return false;
     v->h.mapped=true;
-    if(!vendor_quiet(v,2,HDMI_GET) || timer_monotonic_us()-v->start>=45000)return false;
+    if(!h04_mark(v,19,0,0) || !vendor_quiet(v,2,HDMI_GET))return false;
+    if(!h04_mark(v,20,0,0) || h04.at[19]>=45000)return false;
+    if(!h04_mark(v,21,0,0) || !vendor_quiet(v,2,HDMI_GET))return false;
+    h04.gate=timer_monotonic_us()-v->start;
+    if(!h04.gate || h04.gate>=45000)return false;
     hr.phase=2;
     if(!air71_hdmi_marker(v,5,v->state,v->reply) || !hr_edge(v,0))return false;
     begin=timer_monotonic_us();
@@ -120,6 +138,10 @@ static void hreset_fault(void) {
 }
 static void hreset_report(void) {
     unsigned total=hdmi_capture.count+hwake.commands;
+    for(unsigned i=0;i<h04.count;i++)
+        console_printf("air71-h04: n=%u elapsed_us=%u\n",(uint64_t)i+1,h04.at[i]);
+    console_printf("air71-h04: count=%u paint_us=%u gate_us=%u\n",
+        (uint64_t)h04.count,h04.paint,h04.gate);
     console_printf("air71-hmark: v=1 steps=%u\n",(uint64_t)hm_step);
     console_printf("air71-hreset: phase=%u edges=%u low=%u settle=%u presence=%u first_cmd=%u icis=%u\n",
         (uint64_t)hr.phase,(uint64_t)hr.edges,hr.low,hr.settle,(uint64_t)hr.state,

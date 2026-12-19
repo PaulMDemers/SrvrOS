@@ -20,7 +20,7 @@ bool air71_marker(unsigned step) {
         "B   TRANSFER   Before   Firmware to SrvrOS and back\n",
 #ifdef SRVROS_AIR71_HRESET
         ("B   TRANSFER   After    Firmware restored and verified\n"
-         "    HDMI reset. If stuck photograph H code and both values\n"),
+         "    HDMI reset. If stuck photograph full H line incl. time\n"),
 #elif defined(SRVROS_AIR71_HWAKE)
         ("B   TRANSFER   After    Firmware restored and verified\n"
          "    Checking HDMI tag restoration and pending wake status\n"),

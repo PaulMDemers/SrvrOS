@@ -264,7 +264,7 @@ def display_vendor_result(data):
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
 
 
-def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False):
+def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False, h04=False):
     """Reconstruct each pass from the advertised topology, independently of the kernel."""
     prior = display_reply_result(data)
     if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
@@ -274,12 +274,23 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False):
     def rows(name):
         return [s for s in data[name].decode(errors="replace").splitlines()
                 if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:",
-                                 "air71-htag:", "air71-sdin:", "air71-hreset:", "air71-hmark:"))]
+                                 "air71-htag:", "air71-sdin:", "air71-hreset:", "air71-hmark:", "air71-h04:"))]
 
     log = rows("boot.log")
     if log != rows("exit.log") or not 10 <= len(log) <= 152:
         raise ValueError("Missing or conflicting HDMI capture")
     evidence = {}
+    if h04:
+        if not hmark or len(log) != 147:
+            raise ValueError("Missing HDMI preparation checkpoints")
+        times = [numbers(rf"air71-h04: n={n} elapsed_us=(\d+)", row)[0]
+                 for n, row in enumerate(log[-27:-6], 1)]
+        paint, gate = numbers(r"air71-h04: count=21 paint_us=(\d+) gate_us=(\d+)", log[-6])
+        if (times != sorted(times) or not 4000 <= times[0] <= times[-1] <= gate < 45000
+                or paint > gate - times[0]):
+            raise ValueError("Invalid H04 timing or reset admission")
+        evidence["preparation"] = dict(elapsed_us=times, paint_us=paint, gate_us=gate)
+        del log[-27:-5]
     if hmark:
         if not hreset or len(log) != 125 or log[-5] != "air71-hmark: v=1 steps=13":
             raise ValueError("Missing or incomplete HDMI owner checkpoints")
@@ -304,6 +315,8 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False):
             longest, = numbers(
                 r"air71-hdmi: v=3 pci=6,2,6 reads=59 icis_ack=61 max_us=(\d+) complete=1 "
                 r"valid=1 wake=0 maps=5 retired=5 reset=0 sets=2 restored=1", log[-3])
+        if h04 and times[0] < elapsed:
+            raise ValueError("H04 precedes completion of the wake observation")
         if not 4000 <= elapsed < 10000 or longest >= 5000:
             raise ValueError("Invalid HDMI acknowledgement or command interval")
         count = 113 if hreset else 57  # Two additional tag readbacks are reported separately.
