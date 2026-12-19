@@ -5505,7 +5505,7 @@ including completion of both sources where applicable. IRQ counts
 include the initial polling delivery. Verify timer restoration before
 allowing the ordinary return path. A restoration failure blocks USB.
 First Q35 polling trial rejected a late 6,611 µs store observation.
-Keep the same bounds for subsequent runs. Physical qualification pending.
+Keep the same bounds for subsequent runs.
 
 A later VM refused before the first row, with the timer restored.
 After moving APIC 1 and 3 parking ahead of calibration the Q35 polling
@@ -5513,3 +5513,19 @@ fixture observed the dry store at 15,967 µs, the early store at 3,022 µs
 and the private timer at 10,016 µs with backup completion at 15,971 µs.
 Timer restoration, three terminal slots, USB replay, default reboot and
 missing-record and absent-USB controls passed. Six host tests passed.
+
+Native release `b3730d8ef41118ec` (source `2cf3bcfd6`, session
+`000662ffb9f35529-00`) passed the single CPU0 wake trial. The dry
+APIC 2 store completed at 15,999 µs. The deliberate store woke CPU0
+at 3,000 µs with no timer pending. The private timer then drained.
+In the timer trial CPU0 returned at 9,999 µs with vector 240 pending
+and no backup store yet. APIC 2 completed at 16,000 µs. All three
+interrupts drained, the timer restored and APs 1–3 parked without
+faults. The return path calibrated the standard 100 Hz tick.
+
+All three USB snapshots replayed. The EFI observation issued no grants,
+both SSD engines remained running in both samples, translation stayed
+off and Wi-Fi remained fenced. Ubuntu boot ID changed, next_entry was
+empty and recovery hashes matched. Automatic return awaits operator
+confirmation. Repeat guarded wakes with core residency counters before
+drawing conclusions about sustained idle or power savings.
