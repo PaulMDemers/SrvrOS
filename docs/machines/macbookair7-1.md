@@ -6976,3 +6976,24 @@ any halt. This checks one reversible codec setting and preservation
 of the rest. It does not qualify recovery from reset, physical well
 shutdown or package C3 entry. No hidden output, power, watermark
 or Thunderbolt changes.
+
+### v22 native return — powered HDMI qualification passed
+
+Release `ecffe26975e87023`, source `6ebcbfac2`, single session
+`session-00066303680cb71e-00`. Operator confirmed continuous marker
+visibility until the planned C clear and automatic Ubuntu return.
+Both logs and both archived replays agree. Firmware request restored,
+PCI command 6/2/6, all five mappings retired. The disabled pin 3 tag
+read back 0/62/0, both full snapshots matched the v21 baseline and
+the final vendor GET returned zero. 59 GETs, two SETs, 61 immediate
+status acknowledgements, longest command 17 us. The single SDIN0
+acknowledgement cleared immediately with no reassertion observed in
+4066 us. No wake enable or link reset.
+
+All 32 timer wakes passed without backup. Package C2 99.4221%, C3
+zero with the well powered. All 316 prior files unchanged, USB clean,
+used request cleared, Ubuntu default and recovery verified. Next
+qualify actual display audio link reset with the well held on.
+Reconcile any new event separately and verify codec and controller
+recovery against the captured configuration before considering
+physical well shutdown.
