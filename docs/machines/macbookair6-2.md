@@ -1779,3 +1779,27 @@ on clean and persistent PHY baselines, busy clearing during polling,
 persistent busy and residual completion interrupts at retirement.
 Storage, Files, ext4, receipt and boot-tool checks passed. Physical
 baseline validation and the cause of busy remain open.
+
+### Physical completion baseline return
+
+Release `2391479272de552b` at `1792714f8` **passed** on the Air6,2.
+The last read (sequence 2467, command 3227, LBA 135355518) transferred
+512 of 512 bytes. PxIS went from 0x400021 before acknowledgement to
+0x400000 before issue and back to 0x400021 at completion. SERR stayed
+0x50000. TFD was 0x50 and SSTS 0x133 before and after the read.
+
+After the idle period, the first shutdown poll classified the pair as
+`read-ready`. After ST cleared, PxIS was 0x400000 and the second poll
+was ready. Both samples showed TFD 0x50 and SSTS 0x630. Readiness took
+39 microseconds total. Neither poll observed busy, so recovery from a
+busy state remains unverified on hardware. The retired port had both
+engines stopped, CI and SACT zero and no residual completion bits.
+
+The desktop exited after 61.56 seconds including idle. Files discovered
+1,761 doc entries. The console read 410 bytes and Text read 7,652.
+All eleven SHA-256 values matched 13,563,356 bytes of Ubuntu references.
+The internal mount was released with no journal replay or ATA writes.
+Ubuntu EFI, installed payload and recovery verified on return with the
+GRUB one-shot cleared. Only the new report and workspace metadata
+changed on USB. No offline USB filesystem check ran on return.
+The verified records are archived under the release's `browse-return`.
