@@ -42,6 +42,17 @@
 #include <srvros/calendar.h>
 
 #include <srvros/account_lock.h>
+#include <srvros/retina_trace.h>
+
+/* Wall times overlap scheduler times. Accumulate through unpainted loops. */
+enum { RETINA_LIMIT=3700 };
+struct retina_gap {
+    uint64_t span,blocked,ready,gui,service,loops,dispatches;
+};
+struct retina_drag_sample {
+    struct retina_gap gap;
+    uint64_t seq,input,compose,upload,present,kib;
+};
 
 struct present_frame {
     struct desk_canvas *canvas;
@@ -52,11 +63,14 @@ struct present_frame {
     struct loop_render_record *timing;
     uint32_t *fractional_band;
     uint64_t *first_upload;
+    int translate,reused;
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
     uint64_t begin=f->timing?(uint64_t)srv_monotonic_us():0;
-    desk_clip(f->canvas,rect);desktop_draw_ordered(f->canvas,f->scene,f->order,1);
+    desk_clip(f->canvas,rect);
+    if(f->translate && desktop_draw_translation(f->canvas,f->scene,f->order))f->reused=1;
+    else desktop_draw_ordered(f->canvas,f->scene,f->order,1);
     if(f->timing)render_record_rect(f->timing,0,begin,(uint64_t)srv_monotonic_us(),(uint64_t)rect.w*rect.h);
 }
 static int upload_frame_rect(void *context,struct desk_rect r) {
@@ -2327,8 +2341,17 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
     if(p->type==DESK_DISPLAY) {display_received(s,i,p);return;}
     if(p->type==DESK_RESIZE_REFUSED) {
         if(s->display.trial && c->awaiting && p->generation==c->generation)s->display.abort=1;
-        if(c->awaiting && p->generation==c->generation && w->pixels &&
-           p->width==(unsigned)w->width && p->height==(unsigned)w->height) {
+        if(!c->awaiting || p->generation!=c->generation || !w->pixels)return;
+        /* A stale commit may have been released after the client replaced
+         * its canvas. Its retained size can then differ from our front.
+         * Reissue the published geometry once, never client-supplied bounds.
+         * If that recovery itself fails, do not generate a configure loop. */
+        int same_front=p->width==(unsigned)w->width && p->height==(unsigned)w->height;
+        int overlapping=c->sent_generation==p->generation && !c->configure &&
+            !s->display.trial && p->value==session_scale(s) &&
+            p->width>=280 && p->width<=DESK_MAX_WIDTH && p->height>=240 && p->height<=DESK_MAX_HEIGHT &&
+            (w->frame.w!=w->width+2 || w->frame.h!=w->height+45);
+        if(same_front || overlapping) {
             struct desk_rect origin=c->resize_origin,restore=c->resize_restore;int maximized=c->resize_maximized;
             damage_window(s,i);
             if(configure(s,i,w->width,w->height)) {
@@ -3099,16 +3122,25 @@ int main(int argc,char **argv) {
     /* The emulated RAM path runs without the native wake lease. */
     int air_long=argc==2 && (!strcmp(argv[1],"--air61-sustained") || !strcmp(argv[1],"--air61-sustained-ram"));
     unsigned air_limit=air_long?900:180;
-    int air_drag=air_long || (argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram")));
-    int air_ram=argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram"));
+    int pro_apps=argc==2 && !strcmp(argv[1],"--pro112-apps");
+    int interactive=argc==2 && !strcmp(argv[1],"--pro112-desktop");
+    int retina_broker=pro_apps || interactive;
+    int bounded_apps=air_home || pro_apps;
+    int pro_live=argc==2 && (!strcmp(argv[1],"--pro112-live") || !strcmp(argv[1],"--pro112-live-ram"));
+    int air_drag=pro_live || air_long || (argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram")));
+    int pro_ram=argc==2 && !strcmp(argv[1],"--pro112-broker-ram");
+    int air_ram=pro_ram || (pro_live && !strcmp(argv[1],"--pro112-live-ram")) || (argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram")));
     int air_window=air_drag || air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
-    int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
+    int pro_forced=argc==2 && !strcmp(argv[1],"--pro112-forced");
+    int air_sweep=pro_forced || air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
     uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
     unsigned air_moves=0,air_releases=0,air_prompt_frame=0,air_release_frame=0;
     uint64_t air_visible=0,air_first=0,air_last=0,air_gap=0,air_gap_end=0;
     unsigned air_auto=0,air_slow=0;
     int air_step=6;
-    if((air_sweep || air_home) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
+    if((air_sweep || bounded_apps || interactive) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) ||
+       ((pro_ram || pro_live || pro_forced || retina_broker) ? (info.width!=2880 || info.height!=1800 || scale!=2) :
+                  (info.width!=1366 || info.height!=768 || scale!=1))))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
@@ -3161,7 +3193,7 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
-    int apps=session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
+    int apps=retina_broker || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
@@ -3301,6 +3333,7 @@ int main(int argc,char **argv) {
     else if(audio_io || capacity_capture) { /* Launch serially after each rendered admission below. */ }
     else if(navigation_trial) spawn_app(&s,DESK_APP_HELP,"window-navigation-trial");
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
+    else if(pro_apps) spawn_app(&s,DESK_APP_HELP,"text");
     else if(air_sweep) {
         s.scene.automatic_test=1;
         if(air_window) {
@@ -3325,6 +3358,7 @@ int main(int argc,char **argv) {
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
+    if(interactive) strcpy(s.scene.notice,"RAM session. Command-Space opens apps. Drag and scroll. Return to console exits.");
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
@@ -3454,7 +3488,7 @@ int main(int argc,char **argv) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
-    int paced=air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
+    int paced=retina_broker || air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
     int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
@@ -3464,14 +3498,26 @@ int main(int argc,char **argv) {
     uint8_t buttons=0;
     bool resume_frame=false;
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
-    uint64_t home_begin=air_home?(uint64_t)srv_monotonic_us():0;
+    uint64_t home_begin=(bounded_apps || interactive)?(uint64_t)srv_monotonic_us():0;
     unsigned home_moves=0,home_drops=0;
-    bool home_ready=false;
+    bool home_ready=false,pair_ready=false;
+    uint64_t heartbeat=home_begin,pair_since=0;
+    static struct retina_drag_sample retina_drag[RETINA_LIMIT];
+    struct retina_gap gap={0};
+    struct srv_sched_trace between={0};
+    bool measuring=false;
+    unsigned retina_moves=0,retina_reused=0;
+    int pair_focus=-1;
+    unsigned switches=0;
     while (!quit) {
-        if(air_home) {
+        if(retina_broker && (uint64_t)srv_monotonic_us()-heartbeat>=500000) {
+            cursor_damage(&s);
+            heartbeat=(uint64_t)srv_monotonic_us();
+        }
+        if(bounded_apps) {
             uint64_t age=(uint64_t)srv_monotonic_us()-home_begin;
-            if(frames>=900 || age>=17500000u){failed=1;break;}
-            if(!s.exiting && (frames>=880 || age>=14500000u))
+            if(frames>=(pro_apps?RETINA_LIMIT:900) || age>=(pro_apps?63000000u:17500000u)){failed=1;break;}
+            if(!s.exiting && (frames>=(pro_apps?RETINA_LIMIT-20:880) || age>=(pro_apps?60000000u:14500000u)))
                 global_menu_action(&s,GLOBAL_EXIT);
         }
         if(s.parked) {
@@ -3735,6 +3781,10 @@ int main(int argc,char **argv) {
         }
         loop_trace_stamp(&loop_trace,LOOP_SERVICE);
         service(&s);
+        if(measuring) {
+            gap.service+=(uint64_t)srv_monotonic_us()-message_begin;
+            gap.loops++;
+        }
         loop_trace_stamp(&loop_trace,LOOP_TRIAL);
         if(audio_io && !audio_io_attended) {
             if(s.capture_finished>stress_shot_seen) {
@@ -4081,7 +4131,7 @@ int main(int argc,char **argv) {
                 (key.modifiers&SRV_KEY_ALT) && key.usage==SRV_KEY_ESCAPE) {
                 if(ehci_topcase_trial) desk_log("ehci-desktop-ui: keyboard-exit=1\n");
                 ehci_wifi_exit=ehci_wifi_trial;
-                if(s.session_child || (ordinary_home && fenced_present) || ehci_wifi_trial || ehci_sdxc_trial || ehci_cursor_trial)global_menu_action(&s,GLOBAL_EXIT);else quit=1;
+                if(interactive || s.session_child || (ordinary_home && fenced_present) || ehci_wifi_trial || ehci_sdxc_trial || ehci_cursor_trial)global_menu_action(&s,GLOBAL_EXIT);else quit=1;
                 break;
             }
             if(coexist_text) {
@@ -4400,7 +4450,7 @@ int main(int argc,char **argv) {
             if (!(e.buttons&MOUSE_LEFT)) {
                 if(drag>=0) {
                     capture_releases++;
-                    if(air_home && drag_moved && !(e.flags&MOUSE_CANCEL))home_drops++;
+                    if((bounded_apps || interactive) && drag_moved && !(e.flags&MOUSE_CANCEL))home_drops++;
                     if(air_drag && drag==0 && drag_moved && !(e.flags&MOUSE_CANCEL))air_releases++;
                     if(pro81_present) desk_log("pro81-release: drag=%u poll_us=%llu moved=%u snap=%u\n",
                         capture_starts,(unsigned long long)poll_time,(unsigned)drag_moved,s.scene.snap_preview);
@@ -4597,6 +4647,17 @@ int main(int argc,char **argv) {
             render_scheduler=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&render->scheduler)==0;
             if(!render_scheduler)render->valid=0;
         }
+        if(measuring && s.damage.count) {
+            if(srv_sched_trace(SRV_SCHED_TRACE_END,&between) || between.invalid) {
+                failed=1;
+                break;
+            }
+            measuring=false;
+            gap.span=between.end_us-between.start_us;
+            gap.blocked=between.blocked_us;
+            gap.ready=between.ready_us;
+            gap.dispatches=between.dispatches;
+        }
         long render_start=(io_mode || timed) && s.damage.count?srv_monotonic_us():0;
         /* No scene mutation/dispatch during this frame. Sort once, then borrow
          * the registry scratch order for all damage rectangles. */
@@ -4605,9 +4666,10 @@ int main(int argc,char **argv) {
         unsigned output_scale=session_output_scale(&s);
         s.scene.wallpaper_output_scale=output_scale;
         uint64_t upload=0;
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL,retina_broker && window_moved,0};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
+        uint64_t before_bytes=bytes;
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
@@ -4637,6 +4699,12 @@ int main(int argc,char **argv) {
             }
             if(paced) {
                 uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
+                if(pro_apps && moved && s.damage.count && retina_moves<RETINA_LIMIT) {
+                    retina_reused+=frame.reused;
+                    retina_drag[retina_moves++]=(struct retina_drag_sample){
+                        gap,frames+1,(uint64_t)render_start-poll_time,upload-(uint64_t)render_start,
+                        submit-upload,moved-submit,(bytes-before_bytes+1023)/1024};
+                }
                 desktop_timing_drag(&timing,moved);
                 desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
                     poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
@@ -4648,12 +4716,51 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
-        if(air_home && painted && !failed) {
+        if(pro_apps && painted && !failed && !quit) {
+            gap=(struct retina_gap){0};
+            measuring=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&between)==0;
+            if(!measuring){failed=1;break;}
+        }
+        if(interactive && painted && !failed) {
+            if(window_moved) {home_moves++;retina_reused+=frame.reused;}
+            if(!home_ready) {
+                struct desktop_window *w=desktop_window_at(&s.scene,0);
+                if(w && w->pixels && w->application==DESK_APP_TEXT) {
+                    home_ready=true;
+                    desk_log("pro112-desktop-ready: text=%llu x=%d y=%d\n",
+                        (unsigned long long)session_client(&s,0)->pid,w->frame.x,w->frame.y);
+                }
+            }
+            if(s.scene.focus>=0) {
+                if(pair_focus>=0 && pair_focus!=s.scene.focus)switches++;
+                pair_focus=s.scene.focus;
+            }
+        }
+        if(bounded_apps && painted && !failed) {
             if(window_moved)home_moves++;
             struct desktop_window *w=desktop_window_at(&s.scene,0);
-            if(!home_ready && w && w->pixels && w->application==DESK_APP_TEXT) {
+            if(!home_ready && w && w->pixels && w->application==(pro_apps?DESK_APP_HELP:DESK_APP_TEXT)) {
                 home_ready=true;
-                desk_log("air61-home-ready: x=%d y=%d width=%d height=%d\n",w->frame.x,w->frame.y,w->frame.w,w->frame.h);
+                if(pro_apps) spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/retina.txt");
+                else desk_log("air61-home-ready: x=%d y=%d width=%d height=%d\n",w->frame.x,w->frame.y,w->frame.w,w->frame.h);
+            }
+            if(pro_apps && home_ready && w && w->pixels && w->application==DESK_APP_HELP) {
+                struct desktop_window *h=desktop_window_at(&s.scene,1);
+                if(h && h->pixels && h->application==DESK_APP_TEXT) {
+                    /* Keep the readiness line out of Text's asynchronous file-open burst. */
+                    uint64_t now=(uint64_t)srv_monotonic_us();
+                    if(!pair_since)pair_since=now;
+                    if(!pair_ready && now-pair_since>=500000) {
+                        pair_ready=true;
+                        desk_log("pro112-apps-ready: help=%llu text=%llu x=%d y=%d\n",
+                            (unsigned long long)session_client(&s,0)->pid,(unsigned long long)session_client(&s,1)->pid,
+                            h->frame.x,h->frame.y);
+                    }
+                    if(s.scene.focus==0 || s.scene.focus==1) {
+                        if(pair_focus>=0 && pair_focus!=s.scene.focus)switches++;
+                        pair_focus=s.scene.focus;
+                    }
+                }
             }
         }
         if(air_long && air_auto && painted && !failed) {
@@ -5012,7 +5119,9 @@ int main(int argc,char **argv) {
              * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
             /* Drain the worker's bounded pixel chunks promptly during a swap. */
+            uint64_t gui_start=measuring?(uint64_t)srv_monotonic_us():0;
             int result=gui_server_wait((sleep || s.wallpaper_job.busy)?1:10);
+            if(measuring)gap.gui+=(uint64_t)srv_monotonic_us()-gui_start;
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
@@ -5050,7 +5159,10 @@ int main(int argc,char **argv) {
     if(pro121_keys || event_trial) desk_log("pro121-wait: sleeps=%llu quiet=%llu\n",
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
 
+    if(measuring && srv_sched_trace(SRV_SCHED_TRACE_END,&between))failed=1;
     if(air_sweep && frames!=air_limit)failed=1;
+    uint64_t apps_elapsed=retina_broker?(uint64_t)srv_monotonic_us()-home_begin:0;
+    if(pro_apps && (!pair_ready || frames<12 || frames>RETINA_LIMIT || !s.exiting))failed=1;
     if(air_home) {
         if(!home_ready || !frames || frames>900 || !s.exiting)failed=1;
         desk_log("air61-home: frames=%llu moves=%u drops=%u buttons=%u elapsed_us=%llu\n",
@@ -5208,6 +5320,51 @@ int main(int argc,char **argv) {
         desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",
             settings_ready,wifi_check.phase,s.child_reaped,s.child_errors);
     }
+    if(interactive) {
+        if(!home_ready || !s.exiting || !present_lease || !s.child_reaped || s.child_errors)failed=1;
+        desk_log("pro112-desktop: frames=%llu moves=%u reused=%u drops=%u switches=%u elapsed_us=%llu reaped=%u errors=%u exit=%u clean=%u\n",
+            (unsigned long long)frames,home_moves,retina_reused,home_drops,switches,
+            (unsigned long long)apps_elapsed,s.child_reaped,s.child_errors,(unsigned)s.exiting,(unsigned)!failed);
+    }
+    if(pro_apps) {
+        if(s.child_reaped<2 || s.child_errors || !present_lease)failed=1;
+        /* The plane has been handed back and child logging has stopped. */
+        for(unsigned i=0;i<retina_moves;i+=10) {
+            char data[10*6*3+1],*p=data;
+            for(unsigned j=i;j<i+10 && j<retina_moves;j++) {
+                const struct retina_drag_sample *r=&retina_drag[j];
+                p=retina_field(p,r->seq);
+                p=retina_field(p,r->input);
+                p=retina_field(p,r->compose);
+                p=retina_field(p,r->upload);
+                p=retina_field(p,r->present);
+                p=retina_field(p,r->kib);
+            }
+            *p=0;
+            desk_log("pipe112-u: %u %s\n",i+1,data);
+        }
+        desk_log("gap112-profile: seconds=60 limit=3700 unit_us=8\n");
+        for(unsigned i=0;i<retina_moves;i+=7) {
+            char data[7*8*3+1],*p=data;
+            for(unsigned j=i;j<i+7 && j<retina_moves;j++) {
+                const struct retina_gap *g=&retina_drag[j].gap;
+                p=retina_field(p,retina_drag[j].seq);
+                p=retina_field(p,g->span/8);
+                p=retina_field(p,g->blocked/8);
+                p=retina_field(p,g->ready/8);
+                p=retina_field(p,g->gui/8);
+                p=retina_field(p,g->service/8);
+                p=retina_field(p,g->loops);
+                p=retina_field(p,g->dispatches);
+            }
+            *p=0;
+            desk_log("gap112-u: %u %s\n",i+1,data);
+        }
+        desk_log("reuse112-user: moves=%u reused=%u\n",retina_moves,retina_reused);
+        desk_log("pro112-apps: frames=%llu moves=%u drops=%u switches=%u buttons=%u elapsed_us=%llu reaped=%u errors=%u clean=%u\n",
+            (unsigned long long)frames,home_moves,home_drops,switches,(unsigned)buttons,
+            (unsigned long long)apps_elapsed,s.child_reaped,s.child_errors,(unsigned)!failed);
+    }
     if(air_drag) {
         /* No input still permits a clean hardware return. Score the
          * operator exercise separately from the presentation lease. */
@@ -5217,11 +5374,11 @@ int main(int argc,char **argv) {
             (unsigned long long)air_gap,(unsigned long long)air_gap_end);
         desk_log("air61-cue: prompt_frame=%u release_frame=%u buttons=%u\n",
             air_prompt_frame,air_release_frame,(unsigned)buttons);
-        desk_log("air61-drag: frames=%llu moves=%u releases=%u reaped=%u errors=%u\n",
+        desk_log("%s: frames=%llu moves=%u releases=%u reaped=%u errors=%u\n",pro_live?"pro112-drag":"air61-drag",
             (unsigned long long)frames,air_moves,air_releases,s.child_reaped,s.child_errors);
     } else if(air_window) {
         if(air_moves!=179 || s.child_reaped!=1 || s.child_errors)failed=1;
-        desk_log("air61-window: frames=%llu moves=%u reaped=%u errors=%u\n",
+        desk_log("%s: frames=%llu moves=%u reaped=%u errors=%u\n",pro_ram?"pro112-client":"air61-window",
             (unsigned long long)frames,air_moves,s.child_reaped,s.child_errors);
     }
     if(capacity_capture) {

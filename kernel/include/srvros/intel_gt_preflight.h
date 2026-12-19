@@ -20,5 +20,6 @@ struct intel_gt_preflight_io {
 };
 bool intel_gt_preflight(struct intel_gt_preflight_result *,const struct intel_gt_preflight_io *);
 bool intel_gt_preflight_air61(struct intel_gt_preflight_result *,const struct intel_gt_preflight_io *);
+bool intel_gt_preflight_pro112(struct intel_gt_preflight_result *,const struct intel_gt_preflight_io *);
 bool intel_gt_preflight_probe_report(void);
 #endif

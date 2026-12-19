@@ -27,12 +27,12 @@ def catalog_valid(rows):
 
 def firmware_result(text):
     try:
-        return _parse(text)
+        return _parse(text, IDENTITY, PIN, "laptop-capture: completed=yes")
     except (ValueError, KeyError, IndexError, struct.error):
         return None
 
 
-def _parse(text):
+def _parse(text, identity, pin, completion):
     summaries = [line for line in text.splitlines() if line.startswith('hsw-firmware:')]
     if len(summaries) != 1:
         return None
@@ -54,18 +54,18 @@ def _parse(text):
         return dict(status='REFUSED' if status == 2 else 'FAILED', source_status=status,
                     source_completed=False, native_translation_observed=False,
                     mmio_reads=0, hardware_authority=False, ownership=False)
-    if not 1 <= count <= 128 or len(records) != 6 or text.count('laptop-capture: completed=yes\n') != 1 or 'laptop-capture: completed=NO' in text:
+    if not 1 <= count <= 128 or len(records) != 6 or text.count(completion + '\n') != 1 or 'laptop-capture: completed=NO' in text:
         return None
     samples = []
     for phase in (0, 1):
         meta = struct.unpack('<6I3Q', canonical(records['meta', phase], 48))
-        if meta[:5] != IDENTITY or meta[5] != count:
+        if meta[:5] != identity or meta[5] != count:
             raise ValueError('identity/count')
         pa, begin, end = meta[6:]
         if not pa or pa + 136 >= 1 << 64 or not 0 < begin < end or end - begin > 100000:
             raise ValueError('table/time')
         raw = canonical(records['dmar', phase], 136)
-        if raw[:4] != b'DMAR' or int.from_bytes(raw[4:8], 'little') != 136 or raw[8] != 1 or sum(raw) % 256 or hashlib.sha256(raw).hexdigest() != PIN:
+        if raw[:4] != b'DMAR' or int.from_bytes(raw[4:8], 'little') != 136 or raw[8] != 1 or sum(raw) % 256 or hashlib.sha256(raw).hexdigest() != pin:
             raise ValueError('complete pinned DMAR')
         data = canonical(records['map', phase], count * 24)
         rows = list(struct.iter_unpack('<3Q', data))
@@ -79,6 +79,6 @@ def _parse(text):
                             dmar_base64=records['dmar', phase], catalog=rows))
     intersections = {hex(base): [list(row) for row in samples[0]['catalog'] if row[0] < base + 4096 and base < row[0] + row[1]] for base in (0xfed90000, 0xfed91000)}
     return dict(status='OBSERVED', source_status=1, source_completed=True, count=count,
-                dmar_sha256=PIN, samples=samples, drhd_catalog_intersections=intersections,
+                dmar_sha256=pin, samples=samples, drhd_catalog_intersections=intersections,
                 native_translation_observed=False, mmio_reads=0, hardware_authority=False,
                 ownership=False, pin=False, scope='Complete pinned firmware/catalog observations only; no VT-d state or resource admission')

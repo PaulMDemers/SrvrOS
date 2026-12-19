@@ -23,7 +23,7 @@ static uint32_t feature_mask;
 void eg_test_cpuid(uint32_t leaf,uint32_t *a,uint32_t *b,uint32_t *c,uint32_t *d) {
  *a=*b=*c=*d=0;
  if(!leaf){*a=1;*b=0x756e6547;*d=0x49656e69;*c=0x6c65746e;}
- else if(leaf==1){*a=foreign_cpu?0x306d4:0x40651;*d=feature_mask;}
+ else if(leaf==1){*a=foreign_cpu?0x306d4:HFW_SIGNATURE;*d=feature_mask;}
  else if(leaf==0x80000000)*a=0x80000008;
  else if(leaf==0x80000001)*d=no_nx?0:(1u<<20)|(1u<<26);
  else {assert(leaf==0x80000008);*a=wrong_width?40:39;}
@@ -48,12 +48,21 @@ uint32_t eg_test_port_read(uint16_t port) {
  assert(port==0xcfc && (selector&0x80000000u));port_reads++;
  if(foreign_identity)return 0xffffffff;
  unsigned device=(selector>>11)&31,offset=selector&255;
+#ifdef SRVROS_PRO112_ECAM
+ if(!device){assert(!offset);return 0x0d048086;}
+ if(device==31){assert(!offset);return 0x8c4b8086;}
+ assert(device==2);
+ if(!offset)return 0x0d268086;
+ if(offset==8)return 0x03000008;
+ assert(offset==0x2c);return 0x012e106b;
+#else
  if(!device){assert(!offset);return 0x0a048086;}
  if(device==31){assert(!offset);return 0x9c438086;}
  assert(device==2);
  if(!offset)return 0x0a268086;
  if(offset==8)return 0x03000009;
  assert(offset==0x2c);return 0x011a106b;
+#endif
 }
 void eg_test_port_write(uint16_t port,uint32_t value){assert(port==0xcf8);port_writes++;selector=value;}
 bool timer_reference_ready(void){return !no_reference;}
@@ -70,8 +79,8 @@ static void setup(void) {
  map_entries[1]=(struct limine_memmap_entry){.base=0x2006000,.length=2*4096,.type=2};
  for(unsigned i=0;i<2;i++)map_ptrs[i]=map_entries+i;
  map_response=(struct limine_memmap_response){.entry_count=2,.entries=map_ptrs};memmap_request.response=&map_response;
- mp_input=(struct eg_mp_input){.count=4};
- for(unsigned i=0;i<4;i++){mp_input.cpu[i].id=i;mp_input.cpu[i].present=true;}
+ mp_input=(struct eg_mp_input){.count=ECAM_BOOT_CPUS};
+ for(unsigned i=0;i<ECAM_BOOT_CPUS;i++){mp_input.cpu[i].id=i;mp_input.cpu[i].present=true;}
  table_info[0]=(struct acpi_table_info){.signature="DMAR",.physical_address=0x2006000,.length=136,.revision=1};
  table_info[1]=(struct acpi_table_info){.signature="MCFG",.physical_address=0x2007000,.length=60,.revision=1};
  allocation=(struct srv_acpi_mcfg_allocation){.present=true,.base_address=ECAM_BOOT_PA,.end_bus=155};
@@ -81,6 +90,20 @@ static void setup(void) {
 }
 #ifndef ECAM_GATE_FIXTURE_LIBRARY
 int main(void) {
+#ifdef SRVROS_PRO112_ECAM
+ for(unsigned i=0;i<5;i++){
+  setup();
+  if(i==0)mp_input.count=4;
+  if(i==1)mp_input.cpu[7].id=3;
+  if(i==2)mp_input.cpu[7].launched=true;
+  if(i==3)mp_input.cpu[7].id=8;
+  if(i==4)mp_input.cpu[7].present=false;
+  assert(!haswell_ecam_boot_prepare() && !allocs && !stores && !msrs && !port_reads);
+ }
+ setup();assert(haswell_ecam_boot_prepare());
+ mp_input.cpu[7].launched=true;
+ assert(!haswell_ecam_boot_handoff() && !frees && eb.r.state==ECAM_POISONED);
+#endif
  setup();assert(haswell_ecam_boot_prepare());
  assert(eg.phases==2 && eg.cache_reads[0]==49 && eg.cache_reads[1]==49 && eg.efer_reads==2 && msrs==100);
  assert(eg.config_reads==20 && eg.selector_writes==40 && port_reads==20 && port_writes==40 && selector==0x12340000);

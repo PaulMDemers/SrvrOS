@@ -9,6 +9,9 @@
 void air61_read_test_phase(unsigned pass,unsigned phase){(void)pass;eg_phase=phase;}
 uint64_t eg_test_irq_save(void){uint64_t f=irq_flags;irq_flags&=~512ull;return f;}
 void eg_test_irq_restore(uint64_t f){irq_flags=f;}
+#if defined(SRVROS_PRO112_SERIES) && !defined(SRVROS_AIR61_REGISTER_SAMPLE)
+#include "test_air61_sample_priming.inc"
+#endif
 #ifndef AIR61_REGISTER_SAMPLE_FIXTURE
 void window_test_halt(void){fflush(stdout);fprintf(stderr,"fault=%s\n",rw.result.fault);abort();}
 #endif
@@ -18,7 +21,7 @@ int sample_producer_main(int argc,char **argv){
 int main(int argc,char **argv){
 #endif
  setup();memset(&rw,0,sizeof(rw));
-#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+#ifdef AIR61_PRIME_TEXT
  extern void air61_sample_test_setup_text(void);air61_sample_test_setup_text();
 #endif
  unsigned count=argc>1 && !strcmp(argv[1],"max")?128:5;
@@ -44,9 +47,22 @@ int main(int argc,char **argv){
 #ifdef SRVROS_AIR61_REGISTER_SAMPLE
  assert(haswell_air61_register_sample());
 #else
+#ifdef SRVROS_PRO112_SERIES
+ if(argc>1 && !strcmp(argv[1],"dirty-text")){
+  text_fail_at=16;text_fault_kind=4;
+  assert(!haswell_air61_read_qualify());
+  assert(rw.result.state==AIR61_READ_REFUSED && !strcmp(rw.result.fault,"text-leaf"));
+  assert(!rw.pass[0].view.window.claimed && !rw.pass[0].view.window.parent_attempts && allocs==1);
+  assert(!haswell_air61_read_qualify() && text_reads==16);
+  puts("dirty code page refused");return 0;
+ }
+#endif
  assert(haswell_air61_read_qualify());
 #endif
  assert(rw.result.state==AIR61_READ_COMPLETE && rw.result.retired==2 && frees==4);
+#if defined(AIR61_PRIME_TEXT) && !defined(SRVROS_AIR61_REGISTER_SAMPLE)
+ assert(text_reads==16 && gate_touches[0]>16 && gate_touches[1]>16);
+#endif
  clock_ticks+=16000000;
  assert(haswell_ecam_boot_report("session-0000000000000001-00"));
 #ifdef SRVROS_AIR61_REGISTER_SAMPLE

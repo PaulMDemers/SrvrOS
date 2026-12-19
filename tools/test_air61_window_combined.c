@@ -27,6 +27,15 @@ int main(int argc,char **argv){
  assert(haswell_ecam_boot_prepare() && haswell_ecam_boot_handoff() && haswell_ecam_boot_adopt(ECAM_BOOT_VA,ECAM_BOOT_PA,ECAM_BOOT_BYTES));
  if(argc>1 && !strcmp(argv[1],"ad-transition"))pages[4][2]|=32;
  clock_ticks+=160000;
+#ifdef SRVROS_PRO112_WINDOW
+ if(argc>1 && !strcmp(argv[1],"shared-parent")){
+  pages[0][385]=pages[0][384];
+  assert(!haswell_air61_window_run());
+  assert(aw.r.state==AIR61_WINDOW_REFUSED && !aw.r.parent_attempts && !aw.r.frees);
+  assert(aw.r.fault && !strcmp(aw.r.fault,"shared-parent"));
+  return 0;
+ }
+#endif
  assert(haswell_air61_window_run());
  assert(aw.r.state==AIR61_WINDOW_RETIRED && aw.r.frees==2 && aw.evidence.retired);
  clock_ticks+=16000000;

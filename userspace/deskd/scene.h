@@ -80,6 +80,8 @@ void desktop_draw(struct desk_canvas *c,const struct desktop_scene *s);
 /* Borrow one desktop_stack() result for an immutable frame's damage clips.
  * Occlusion=0 retains the unculled pixel oracle; neither path allocates or
  * changes scene/cache lifetime. Order must cover desktop_capacity(s) entries. */
+/* Returns zero without drawing if the ordinary renderer is needed. */
+int desktop_draw_translation(struct desk_canvas *,const struct desktop_scene *,const int *order);
 void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
     const int *order,int occlusion);
 /* Registry/scratch storage belongs to the compositor. Scene code never allocates. */
