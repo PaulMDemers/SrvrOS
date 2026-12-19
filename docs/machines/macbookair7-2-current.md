@@ -78,6 +78,19 @@ by a successful inventory. See the [Air sleep audit](../air72-sleep.md).
 The test prints progress and returns automatically after saving the
 USB log. Preserve the existing Pro and Q35 gates.
 
+**Awake inventory verified on the reference Air.** Release
+`90633a32718113b3` from `89cf688af` saved one session. The five
+collected hashes matched. SrvrOS found the expected 64-byte FACS at
+`0x8ad06000` in ACPI NVS with both vectors clear, free low page
+`0x1000`, and sole kernel root `0x8af32000`. PM1 control, lid status,
+lid wake enable and EC query enable all read zero. Ubuntu returned
+with the recovery entry intact. Wake sources still need arming.
+
+The next opt-in `--air72-s3-rehearse` trial tests a private wake page
+while awake. Native rehearsal is pending. Only the disposable Q35
+guest can request S3 through this new path. The existing Pro8,1
+firmware gates and return path remain separate.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**

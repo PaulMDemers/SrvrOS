@@ -3876,18 +3876,21 @@ void kmain(void) {
     if(bcm_trial) {
         workspace_boot(cmdline);
         const struct initramfs_file *survey=initramfs_find("/Air72-S3.readonly");
-        if(survey && bcm_ordinary && !bcm_power) {
+        const struct initramfs_file *trial=initramfs_find("/Air72-S3.rehearse");
+        if((survey || trial) && bcm_ordinary && !bcm_power) {
             console_set_framebuffer_muted(false);
             console_clear();
             console_write("SrvrOS   |   Checking sleep resources. Keep AC and USB attached.\n");
             console_sync();
             bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
                 workspace_log_quiesce(5000);
-            if(logging && survey->size==1 && survey->data[0]=='1') {
-                console_write("Reading firmware tables and wake resources. No sleep request.\n");
+            const struct initramfs_file *marker=survey ? survey : trial;
+            if(logging && !(survey && trial) && marker->size==1 && marker->data[0]=='1') {
+                console_write(trial ? "Testing a temporary wake page. No sleep request.\n" :
+                    "Reading firmware tables and wake resources. No sleep request.\n");
                 console_sync();
                 __asm__ volatile("cli" ::: "memory");
-                s3_air72_preflight(memmap_request.response);
+                s3_air72_preflight(memmap_request.response, trial!=NULL);
                 __asm__ volatile("sti" ::: "memory");
                 console_write("Saving the report.\n");
                 console_sync();

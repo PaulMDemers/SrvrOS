@@ -143,6 +143,9 @@ s3_wake_end:
 .balign 8
 .Lreturn_stack: .quad 0
 .Lreturn_cr4: .quad 0
+.Lreturn_cr3: .quad 0
+.global s3_resume_wake_cr3
+s3_resume_wake_cr3: .quad 0
 .global s3_resume_firmware_pat
 s3_resume_firmware_pat: .quad 0
 .Lreturn_gdtr: .skip 10
@@ -165,6 +168,8 @@ s3_fixture_enter:
     pushq %r14
     pushq %r15
     movq %rsp, .Lreturn_stack(%rip)
+    movq %cr3, %rax
+    movq %rax, .Lreturn_cr3(%rip)
     movq %cr4, %rax
     movq %rax, .Lreturn_cr4(%rip)
     sgdt .Lreturn_gdtr(%rip)
@@ -196,6 +201,19 @@ s3_fixture_enter:
     xorl %eax, %eax
     jmp .Lunwind
 .size s3_fixture_enter, . - s3_fixture_enter
+
+/* Only the private trampoline targets this higher-half entry. Both roots
+ * share this code and data. Restore the kernel root before using a stack,
+ * preserving the firmware PAT in EDI:ESI. */
+.global s3_private_resume
+.type s3_private_resume, @function
+s3_private_resume:
+    movq %cr3, %rax
+    movq %rax, s3_resume_wake_cr3(%rip)
+    movq .Lreturn_cr3(%rip), %rax
+    movq %rax, %cr3
+    jmp s3_fixture_resume
+.size s3_private_resume, . - s3_private_resume
 
 .type s3_fixture_resume, @function
 s3_fixture_resume:

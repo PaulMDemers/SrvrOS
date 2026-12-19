@@ -9,6 +9,23 @@ class ConnectedPower(unittest.TestCase):
                "air72-s3-events: pm1=0x0000000000000001 lid_status=0 lid_enable=0 ec_enable=1\n"
                "air72-s3: inventory=1 context=1 sleep=0\n")
         self.assertTrue(verify_s3_inventory(log)["context"])
+        row = ("s3-rehearsal: low=0x1000 private=0x2100000 kernel=0x800000 "
+               "bytes=478 readback=1 retired=1 facs_same=1 sleep=0\n")
+        recorded = verify_s3_inventory(log + row, rehearsal=True)
+        self.assertTrue(recorded["retired"])
+        self.assertEqual(recorded["private_root"], 0x2100000)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(log + row)
+        for bad in (log, row + log, log + row * 2, log + row + "s3-private:"):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, rehearsal=True)
+        for old, new in (("0x2100000", "0x800000"), ("0x2100000", "0x8ad06000"),
+                         ("0x2100000", "0x100000000"), ("0x2100000", "0x2100001"),
+                         ("kernel=0x800000", "kernel=0x700000"), ("low=0x1000", "low=0x2000"),
+                         ("bytes=478", "bytes=4097"), ("readback=1", "readback=0"),
+                         ("retired=1", "retired=0"), ("facs_same=1", "facs_same=0"), ("sleep=0","sleep=1")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(log + row.replace(old, new), rehearsal=True)
         self.assertFalse(verify_s3_inventory(log.replace("clear=1", "clear=0").replace("context=1", "context=0"))["context"])
         for old, new in (("sleep=0","sleep=1"),("low=0x1000","low=0xa0000"),("cpu=1","cpu=0"),
                          ("mapped=1","mapped=0"),("nvs=1","nvs=0"),("0x8ad06000","0x8ad06001"),

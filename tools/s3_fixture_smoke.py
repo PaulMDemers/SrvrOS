@@ -108,9 +108,11 @@ def main():
             try:
                 monitor = QMP(qmp)
                 try:
-                    wait_for(serial, lambda log: "s3-fixture: " in log, vm, 45)
+                    wait_for(serial, lambda log: "s3-fixture: enter vector=" in log or "s3-fixture: refused" in log, vm, 45)
                     first = serial.read_text(errors="replace")
-                    assert "s3-fixture: enter vector=" in first, first.splitlines()[-4:]
+                    assert "s3-private: damaged_rejected=1 retired=1" in first
+                    entered = re.search(r"^s3-fixture: enter vector=(0x[0-9a-f]+) root=(0x[0-9a-f]+)$", first, re.M)
+                    assert entered, first.splitlines()[-4:]
                     assert "s3-fixture: root_admission=1" in first
                     assert "usb-storage:" not in first
                     for _ in range(100):
@@ -134,6 +136,18 @@ def main():
                     pat = re.search(r"^s3-fixture: pat_saved=(0x[0-9a-f]+) pat_firmware=(0x[0-9a-f]+) "
                                     r"pat_resumed=(0x[0-9a-f]+) pat_restored=1$", final, re.M)
                     assert pat and int(pat[1], 16) == int(pat[3], 16) != int(pat[2], 16)
+                    rehearsal = re.findall(
+                        r"^s3-rehearsal: low=(0x[0-9a-f]+) private=(0x[0-9a-f]+) kernel=(0x[0-9a-f]+) "
+                        r"bytes=([0-9]+) readback=1 retired=1 facs_same=1 sleep=0$", first, re.M)
+                    assert len(rehearsal) == 1
+                    low, private, kernel, size = (int(x, 0) for x in rehearsal[0])
+                    assert 0 < low < 0xa0000 and 0 < private <= 0xffffffff and 0 < size <= 4096
+                    assert len({low, private, kernel}) == 3 and not (low | private | kernel) % 4096
+                    resumed = re.findall(r"^s3-private: expected=(0x[0-9a-f]+) observed=(0x[0-9a-f]+) retired=1$",
+                                         final, re.M)
+                    assert len(resumed) == 1 and resumed[0][0] == resumed[0][1]
+                    assert entered[2] == resumed[0][0] and int(entered[2], 0) not in (0, kernel)
+                    assert 0 < int(entered[1], 0) < 0xa0000
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
                     assert "s3-fixture: retained_root=1 runtime_clock=1" in final
                     assert "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1" in final
@@ -171,6 +185,9 @@ def main():
         assert b"s3-fixture: resumed=1" in report and b"q35-s3-usb: bar_restored=1" in report
         assert b"s3-fixture: retained_root=1 runtime_clock=1" in report
         assert b"s3-interrupts: timer_delivered=1" in report
+        assert b"s3-private: damaged_rejected=1 retired=1" in report
+        assert b"readback=1 retired=1 facs_same=1 sleep=0" in report
+        assert ("s3-private: expected=%s observed=%s retired=1" % resumed[0]).encode() in report
         assert b"s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in report
         assert b"s3-fixture: rtc_post_group=1" in report
         assert b"s3-fixture: rtc_wak_group=1" in report
