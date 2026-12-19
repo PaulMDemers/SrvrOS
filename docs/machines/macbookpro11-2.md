@@ -10,15 +10,27 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Bounded SMC value inspection (pending)
+### Desktop battery monitoring (pending)
 
-On the same device branch and pins, extend the SMC worker, isolated
-kernel target, staging and host tests to read three sets of values
-between dual-fan pairs after validating the seven descriptors. Compare
-AC, presence, current, voltage, capacities and charge percentage to
-Ubuntu before and after the boot. Keep readings private until validated.
-Ubuntu on AC reported Full and 75% with 6298 of 6483 mAh remaining.
-Record both percentage sources separately. No EC, charger or fan control.
+On this branch and the same pinned dependencies, expose coherent SMC
+samples through the existing battery status ABI in a separate Unified
+Home kernel. Check the menu, Sensors, both fans, AC removal and return,
+stale data handling and shutdown. Leave charger and fan control alone.
+
+### Bounded SMC value inspection on AC
+
+Release `c7cfb26b3d704497` at `0c086d741` passed both exact-image VM
+cases and returned three coherent samples on hardware. SMC readings
+were 12.636–12.637 V, 0 mA and 6297 of 6482 mAh. All were within the
+range of six Ubuntu reference samples around the boot. BRSC reported
+98% each time, consistent with 97.15% calculated from current full
+capacity. Ubuntu reported Full and 75%, numerically close to 6297 of
+8440 mAh design capacity (74.61%). The reason for that difference is
+unconfirmed. Use the directly reported relative charge for the desktop.
+
+All 89 SMC transactions succeeded with 27 fan pairs. The display restored
+10,350 mappings and all 272 prior files matched. Ubuntu remained first,
+both one-shot selections were clear and exFAT was clean.
 
 ### Battery key metadata verified on AC
 
