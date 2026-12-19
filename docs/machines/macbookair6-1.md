@@ -17,7 +17,7 @@ automatic Air6,1 GPT desktop VM lifetimes with audio and services
 reported 150 waits and no fallback. Replay also accepted the two
 earlier native logs without the new fields.
 
-On the next AC return use `tools/air61_submit.py`. Confirm
+For AC comparisons use `tools/air61_submit.py`. Confirm
 `poll_profile` and zero dropped backoffs. For movement gaps over
 25 ms, `pre_poll_us` includes intervening loops. Above 10 ms,
 `poll_gap` reports those loops and their mouse events and paints,
@@ -26,6 +26,39 @@ The current moving scan is excluded. A gap alone cannot establish
 trackpad latency. Compare overlap with the first 160 battery
 backoffs separately for pre-poll, submission and the longest peer
 turn. These intervals can nest and must not be summed.
+
+### Native fallback timing return
+
+Release `cc6fbe1e9f9a29e1` on `d03e41df1`, session
+`session-000662f3c0ee2ff9-00`, ran 183.856 s on AC. Both installed
+payloads matched staging and all 144 earlier workspace files verified.
+All 3,253 flips latched on time. Neither drag overlapped a periodic
+save. Four button transitions, no input errors, malformed packets or
+overflows. The collector flagged two suppressed taps during physical
+clicks. One further touch was classified as movement.
+
+All 41 service attempts succeeded. Of 1,148 accepted waits and 154
+fallbacks, every fallback was a pending EC byte, none a scheduler
+refusal. All 154 records retained, median 9.205 ms including interrupts
+and redispatch. 27 started during the two drags. Across 66 movement
+gaps over 25 ms, 18 submissions overlapped backoffs. Only 10 of the
+29 longest ACPI peer turns overlapped a backoff (69.090 ms overlap
+out of 259.494 ms). Overlap alone does not establish CPU ownership.
+
+The two drags had 26 and 40 movement gaps over 25 ms, down from 48
+and 63 in the previous timed drags. Aggregate submission READY time
+in these gaps increased from 284.832 to 354.123 ms. The adjacent-loop
+metric was 42 of 2,246 intervals. Its 43.559 ms maximum at 150.472 s
+included an 18.647 ms ACPI turn with no sample backoff. The latest
+battery sample timestamp was 150.422 s. Trace EC query and SMBus event
+work after sampling before changing controller timing.
+
+All 12 pre-poll gaps over 10 ms in the slow movement records occurred
+in drag two. Of 201.123 ms total, 198.353 ms elapsed in 28 GUI waits
+including redispatch. Intervening scans reported no mouse events,
+paints or explicit sleeps. None of these gaps overlapped a sample
+backoff. Distinguishing stationary input from delayed delivery needs
+HID report and mouse queue timestamps.
 
 ## Cooperative battery waits
 
