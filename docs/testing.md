@@ -1668,6 +1668,13 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
+For the Air6,1 passive trial inspect `pcie_entry`, `isolated`, `ack`,
+`baseline` and `detached` in the attach checkpoint. Only identical
+0x12 or 0x13 entry and isolated values allow ack=2. Verify exact
+readback and require bits 0x2e clear from baseline through `pcie_final`,
+including `pcie_reclaim`, `pre_listen` and `pcie_status`. Keep the
+previous clean preparation release on a retry with `--keep-previous`.
+
 The receive, held TX, single-probe and association profiles request PCI bus
 mastering. Select `--air-bcm4360-receive` for passive discovery.
 Stage each separately and verify both paths on the exact release. Q35

@@ -46,7 +46,8 @@ static uint32_t rom[]={
 };
 static unsigned maps, frees, calls, detaches, writes, delays;
 static const char *scenario;
-static bool air61_rx;
+static bool air61_rx,sticky_status,late_status,startup_status;
+static unsigned status_writes;
 static bool rx_mode;
 static unsigned grants;
 static bool user_roots;
@@ -64,6 +65,13 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) { assert(p==&
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 uint8_t pci_read_config8(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
+    if(off==0xb6) {
+        assert(p==&dev && air61_rx && !preparing && !maps && !calls && !status_writes);
+        assert(v==2 && (cfg[1]&0xffff)==0x402 && !grants);
+        status_writes++;
+        if(!sticky_status)cfg[0xb4/4]&=~(2u<<16);
+        return;
+    }
     assert(p==&dev && off==4);
     if(v&MASTER) {
         assert(rx_mode && grants==epoch-1+rejoin.surveyed+rejoin.retries && v==0x406 && maps==PAGES && radio_result.verified==256);
@@ -2265,6 +2273,7 @@ void wlc_init(void *core) {
         head[1]=head[2]&0xffff;
         head[4]=0x20000000|head[1];
     }
+    if(startup_status)cfg[0xb4/4]=0x13u<<16;
     if(IS("rxholedrift"))regs[0x2e8/4]=0;
     if(IS("drift"))regs[0x224/4]=ptr;
     if(IS("corrupt") || IS("rxcorrupt"))descriptors[2]++;
@@ -2652,7 +2661,12 @@ int main(int argc,char **argv) {
     if(IS("joinwire")) { test_join_wire();puts("PASS BCM4360 joinwire");return 0; }
     if(IS("rank")) { scenario="rxscandense";test_rank();puts("PASS BCM4360 rank");return 0; }
     air61_rx=!strncmp(scenario,"air61-rxscan",12);
-    if(air61_rx)scenario+=6;
+    bool inherited=IS("air61-rxscan-stale"),fatal=IS("air61-rxscan-fatal");
+    sticky_status=IS("air61-rxscan-sticky");
+    late_status=IS("air61-rxscan-late");
+    startup_status=IS("air61-rxscan-startup");
+    if(inherited || fatal || sticky_status || late_status || startup_status)scenario="rxscan";
+    else if(air61_rx)scenario+=6;
     rx_mode=strncmp(scenario,"rx",2)==0;
     aperture=(uintptr_t)bars;
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
@@ -2679,10 +2693,29 @@ int main(int argc,char **argv) {
         if(IS("air61live"))cfg[6]^=0x400000;
         if(IS("air61sub"))cfg[11]++;
     }
+    if(inherited || sticky_status || late_status || fatal)
+        cfg[0xb4/4]=(fatal?0x16u:0x13u)<<16;
     bool clean=air_bcm4360_probe(air61_rx ? AIR_BCM_PASSIVE : IS("air61tx") ? AIR_BCM_TRANSFER :
         IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
     if(air61_rx) {
+        assert(status_writes==(unsigned)(inherited || sticky_status || late_status));
+        if(fatal || sticky_status) {
+            assert(!clean && retired && !grants && !calls && !maps && !(cfg[1]&MASTER));
+            assert(!strcmp(phase,"pcie-baseline"));return 0;
+        }
         assert(clean && layout==&air61);
+        if(inherited || late_status)assert(air61_pcie.baseline==0x11);
+        if(startup_status) {
+            air_bcm4360_prepare(STA_PASSIVE);
+            assert(!passed && retired && !grants && !status_writes && air61_pcie.listen==0x13);
+            assert(!radio_result.attempted && !maps && detaches==2 && !radio_result.allocated);return 0;
+        }
+        if(late_status) {
+            cfg[0xb4/4]|=2u<<16;
+            air_bcm4360_prepare(STA_PASSIVE);
+            assert(!passed && retired && !grants && calls==1 && status_writes==1);
+            assert(air61_pcie.reclaim==0x13 && !maps && !(cfg[1]&MASTER));return 0;
+        }
         air_bcm4360_prepare(STA_RECEIVE);
         air_bcm4360_prepare(STA_TX_HOLD);
         air_bcm4360_prepare(STA_PROBE_ONCE);

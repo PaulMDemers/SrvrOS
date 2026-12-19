@@ -31,6 +31,22 @@ only. Check the RX completions, empty TX queues, restored MAC control,
 PCI fence and reserved pool before accepting reception. Transmission,
 association and ordinary desktop networking remain disabled on this unit.
 
+Passive release `b7e9a6e7a4b61bcc` at `434ef2a89` failed in
+`session-000662f4aff1549c-00`. Device Status 0x13 blocked bus mastering
+after the beacon filter changed. No RX producer or TX mapping was
+published. The second attach escaped without filter restoration or
+vendor teardown (256 active buffers, 21 timers). The PCI owner retired
+and Ubuntu rebound wl. Preserve the preparation release as recovery.
+
+The initial Ubuntu inventory also showed NonFatalErr+. Its origin is
+unknown. For passive reception only, sample Device Status before the
+first PCI command change and again after masking INTx and draining with
+bus mastering off. Only matching 0x12 or 0x13 permits a single halfword
+write of 2 to Device Status. Require exact readback with that bit cleared.
+Check after detach, on reclaim, before the beacon filter, at the DMA
+grant and on exit. A persistent or recurrent nonfatal error blocks
+acceptance. Fatal errors and unsupported requests are never acknowledged.
+
 ## Automated drag regression
 
 SrvrPorts PR #26 merged the four scoped changes at `746502d`.

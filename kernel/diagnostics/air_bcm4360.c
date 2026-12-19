@@ -217,6 +217,41 @@ static bool dma_admitted(void) {
     return dma_owner.passes==1 && home_dma_valid();
 }
 
+/* Only this one-shot Air6,1 passive trial may acknowledge a nonfatal
+ * latch already present before ownership. Do not clear a new error or
+ * retry a failed write. Device Status is W1C, adjacent to Device Control. */
+static struct {
+    unsigned entry, isolated, ack, baseline, detached, reclaim, listen, final;
+} air61_pcie;
+static bool passive_trial(void) {
+    return layout==&air61 && air61_scope==AIR_BCM_PASSIVE;
+}
+static unsigned device_status(void) { return pci_read_config16(card,cap_pcie+10); }
+static bool passive_baseline(void) {
+    if(preparing) {
+        air61_pcie.reclaim=device_status();
+        return !(air61_pcie.reclaim&0x2e);
+    }
+    unsigned status=device_status();
+    air61_pcie.isolated=status;
+    if(air61_pcie.entry&0x2e) {
+        if((status!=0x12 && status!=0x13) || status!=air61_pcie.entry ||
+           !identity(card) || cfg_read(cap_pcie)!=cap_header ||
+           pci_read_config16(card,4)!=(MEM|INTX_OFF) || device_status()!=status)return false;
+        air61_pcie.ack=2;
+        pci_write_config16(card,cap_pcie+10,2);
+        air61_pcie.baseline=device_status();
+        return air61_pcie.baseline==(status&~2u);
+    }
+    air61_pcie.baseline=status;
+    return !(status&0x2e);
+}
+static bool passive_before_listen(void) {
+    air61_pcie.listen=device_status();
+    radio_result.pcie_status=air61_pcie.listen;
+    return !(air61_pcie.listen&0x2e);
+}
+
 /* This is private to the PCI owner. STA configuration writes cannot
  * reach the command register. A pool ever exposed to the device stays
  * reserved until reboot, including on failed command readback. */
@@ -423,6 +458,7 @@ static void attach(uint64_t root) {
             .physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
+            .before_listen=passive_trial() && receiving?passive_before_listen:NULL,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
             .proof=prove_mode && !rejoin.surveying?&secret.wire:NULL,
             .link=association_mode && !rejoin.surveying?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
@@ -498,9 +534,14 @@ static void run_stage(void) {
        !vmm_diagnostic_sole_kernel_root(root))return;
     if(preparing && (command&(MASTER|INTX_OFF))!=INTX_OFF)return;
     unsigned leave=command&~MASTER;
+    if(passive_trial() && !preparing)air61_pcie.entry=device_status();
     phase="fence";
     retired=fence(leave|INTX_OFF|MEM);
     if(!retired) { (void)fence(leave|INTX_OFF);return; }
+    if(passive_trial()) {
+        phase="pcie-baseline";
+        if(!passive_baseline())return;
+    }
     phase="mapping";
     unsigned count=0;
     const uint64_t flags=VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH|VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE;
@@ -534,6 +575,12 @@ static void run_stage(void) {
     /* Retain INTx masking after touching the core. No SrvrOS interrupt
      * handler is registered for this card. Do not restore inherited BME. */
     if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
+    if(passive_trial()) {
+        unsigned status=device_status();
+        if(preparing)air61_pcie.final=status;
+        else air61_pcie.detached=status;
+        if(status&0x2e) { passed=false;phase="pcie-status"; }
+    }
 }
 
 bool air_bcm4360_probe(enum air_bcm_scope scope) {
@@ -551,6 +598,9 @@ bool air_bcm4360_probe(enum air_bcm_scope scope) {
     console_printf("air-bcm4360: timer_escape=%u\n",(uint64_t)tested);
     if(!tested)return false;
     run_stage();
+    if(passive_trial())console_printf("air-bcm4360: pcie_entry=%x isolated=%x ack=%x baseline=%x detached=%x\n",
+        (uint64_t)air61_pcie.entry,(uint64_t)air61_pcie.isolated,(uint64_t)air61_pcie.ack,
+        (uint64_t)air61_pcie.baseline,(uint64_t)air61_pcie.detached);
     probe_passed=passed && retired;
     console_printf("air-bcm4360-checkpoint: phase=%s clean=%u retired=%u translated=%u reclaimed=%u refused=%u allocated=%u\n",
         phase,(uint64_t)probe_passed,(uint64_t)retired,(uint64_t)translated,(uint64_t)air_result.reclaimed,
@@ -1012,6 +1062,8 @@ static void report_step(const char *session,const struct sta_result *r) {
         session,U(r->step),U(r->timed_out),U(r->callbacks),U(r->last_reg),U(r->last_delay),U(r->reads),U(r->writes));
 }
 void air_bcm4360_result(void) {
+    if(passive_trial())console_printf("air-bcm4360: pcie_reclaim=%x pre_listen=%x pcie_final=%x\n",
+        U(air61_pcie.reclaim),U(air61_pcie.listen),U(air61_pcie.final));
     report_step("attach",&air_result);
     if(preparing)report_step("radio",&radio_result);
     if(home.attempted)

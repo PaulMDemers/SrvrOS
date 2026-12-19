@@ -144,6 +144,7 @@ struct sta_bus {
     void (*progress)(unsigned step,const char *name);
     bool (*watch)(int (*fn)(void *),void *,int *,struct sta_result *);
     void (*watch_stop)(void);
+    bool (*before_listen)(void);
     bool (*master)(bool);
     struct sta_scan *scan,*focused;
     const char *target;
