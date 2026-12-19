@@ -1,0 +1,361 @@
+/* MacBookPro12,1 host-only lease rehearsal. Synthetic provider inputs,
+ * private arrays and the real software gates. No device or kernel entry.
+ * One process per case: a fault never resets or releases its resources. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <srvros/intel_bdw_bcs_port.h>
+#include <srvros/scanout_handoff.h>
+
+#define ENDPOINT 0xc0000000ull,0xb0000000ull,0x10000000ull,8704ull*4096
+enum { IMAGE=4000, FETCH=4128, PAGES=4160, FIRST=8704, RING=16111,
+       SPARE=FIRST*4096, CHUNK=64, WORDS=1024 };
+_Static_assert(FIRST%64==0 && FIRST+PAGES<RING && PAGES==FETCH+32,"Pro spare");
+static const struct scanout_space_range spare={FIRST,PAGES},ring={RING,16};
+static const uint64_t generation=73;
+static const unsigned owner=0x121;
+static struct scanout_interval firmware,range;
+static struct scanout_space_pool pool;
+static struct scanout_space arena;
+static struct scanout_space_token token;
+static struct display_access_token display;
+static uint64_t gate,serial,ring_serial;
+static uint64_t baseline[PAGES];
+/* No original image pointer exists. Only its translation observations are
+ * represented. Every image copy below has a fixed destination and extent. */
+static uint32_t image[PAGES * WORDS],saved[IMAGE * WORDS];
+static struct {
+    uint64_t original[FETCH],spare[PAGES],epoch,now;
+    unsigned rights,alias_count,programmed,live[2],frame,receipt;
+    bool writers_blocked,previous_dma_complete,route,visible,spare_idle;
+} source;
+static struct {
+    unsigned checks,backed,painted,restored,posts;
+    uint64_t previous_time;
+    bool mapped,failed,closed,injected;
+} trial;
+static const char *mode;
+static unsigned revoke_at;
+static unsigned revoked_backed,revoked_painted,revoked_posts,revoked_restored;
+static bool fault(const char *name) {
+    if(strcmp(mode,name))return false;
+    assert(!trial.injected);
+    trial.injected=true;
+    return true;
+}
+/* Synthetic distinct page identities, including all fetch/padding entries. */
+static uint64_t entry(unsigned page) { return ((uint64_t)(page+1)<<12)|1; }
+static uint32_t pattern(unsigned i) { return 0xd1326000u ^ (i*17u); }
+
+static bool originals(void) {
+    for(unsigned i=0;i<FETCH;i++)
+        if(source.original[i]!=entry(i))return false;
+    for(unsigned i=0;i<PAGES;i++)
+        if(source.spare[i]!=entry(FIRST+i))return false;
+    return true;
+}
+static bool provider(void) {
+    return source.epoch==generation && source.rights==HANDOFF_ALL &&
+           source.previous_dma_complete && source.route && source.writers_blocked &&
+           source.alias_count==(unsigned)trial.mapped && originals();
+}
+static bool software(void) {
+    return display_access_pinned(&display) && display.owner==owner &&
+           scanout_boot_gate_held(&range,gate) && intel_bdw_bcs_port_sealed() &&
+           range.serial==serial && firmware.serial==ring_serial &&
+           scanout_interval_boot_framebuffer_matches(ENDPOINT) &&
+           scanout_interval_held(&firmware,ENDPOINT,ring) &&
+           scanout_interval_held(&range,ENDPOINT,spare) &&
+           arena.state==SPACE_ACTIVE && arena.owner==owner &&
+           arena.originals==baseline && arena.original_range.first==FIRST &&
+           arena.original_range.pages==PAGES && token.object==&arena &&
+           token.epoch==arena.epoch && token.pages==PAGES && token.first==FIRST &&
+           token.slot<SCANOUT_SPACE_LEASES && arena.leases[token.slot].use==SPACE_EXPOSED &&
+           scanout_space_verify_original(&arena,&token,PAGES-1,baseline[PAGES-1]);
+}
+static bool check(void) {
+    if(trial.failed || trial.closed)return false;
+    ++trial.checks;
+    /* Simulate a transient loss followed by reacquisition. Rights are
+     * identical again, but the original provider generation is gone. */
+    if(trial.checks==revoke_at) {
+        trial.injected=true;
+        revoked_backed=trial.backed;
+        revoked_painted=trial.painted;
+        revoked_posts=trial.posts;
+        revoked_restored=trial.restored;
+        ++source.epoch;
+    }
+    ++source.now;
+    if(!software() || !provider() || memcmp(baseline,source.spare,sizeof baseline) ||
+       source.now<=trial.previous_time || source.now>100000)
+        return false;
+    trial.previous_time=source.now;
+    return true;
+}
+static bool original_live(void) {
+    return !source.programmed && !source.live[0] && !source.live[1] && source.spare_idle;
+}
+static bool open_lease(void) {
+    if(trial.failed || trial.closed || gate || !provider() || !original_live())return false;
+    /* No external callbacks in this serialized acquisition. Only the RAM
+     * provider above supplies simulated rights. Never open a native transfer. */
+    if(!display_access_acquire(owner,&display))return false;
+    if(!display_access_pin(&display))goto unlock;
+    gate=scanout_boot_gate_enter(&range,ENDPOINT);
+    if(!gate)goto unpin;
+    if(!scanout_interval_claim(&range,ENDPOINT,spare))goto leave;
+    serial=range.serial;
+    memcpy(baseline,source.spare,sizeof baseline);
+    if(!scanout_space_open_transferred(&arena,&pool,owner,SCANOUT_SPACE_PAGES,
+          spare,(struct scanout_space_range){0,FIRST},baseline))goto drop;
+    if(!scanout_space_reserve(&arena,owner,arena.epoch,PAGES,64,&token))goto close;
+    for(unsigned i=0;i<PAGES;i++)
+        assert(scanout_space_verify_original(&arena,&token,i,source.spare[i]));
+    if(scanout_space_expose(&arena,&token))return true;
+    assert(scanout_space_release(&arena,&token));
+close:
+    assert(scanout_space_close(&arena,owner,arena.epoch));
+drop:
+    scanout_interval_release(&range);
+leave:
+    assert(scanout_boot_gate_leave(&range,gate));gate=0;
+unpin:
+    assert(display_access_unpin(&display));
+unlock:
+    assert(display_access_release(&display,true));
+    return false;
+}
+static bool pixels_ok(void) {
+    return check() && trial.mapped && original_live();
+}
+static bool alias(bool enable) {
+    if(!check() || !original_live() || trial.mapped==enable)return false;
+    trial.mapped=enable;
+    source.alias_count=enable;
+    return check();
+}
+enum operation { BACKUP, PAINT, RESTORE };
+static bool copy_image(enum operation op) {
+    if(op!=BACKUP && trial.backed!=IMAGE)return false;
+    if(op!=BACKUP)source.visible=false;
+    if(op==RESTORE) {
+        if(trial.posts!=2 || !pixels_ok())return false;
+        for(unsigned i=0;i<IMAGE*WORDS;i++)if(saved[i]!=pattern(i))return false;
+    }
+    for(unsigned page=0;page<IMAGE;page+=CHUNK) {
+        unsigned count=IMAGE-page<CHUNK?IMAGE-page:CHUNK;
+        if(page==CHUNK) {
+            if(op==BACKUP && fault("backup-alias"))source.alias_count++;
+            if(op==PAINT && fault("paint-peer"))source.rights&=~HANDOFF_DMA;
+            if(op==RESTORE && fault("restore-reader"))source.spare_idle=false;
+        }
+        if(!pixels_ok())return false;
+        unsigned pos=page*WORDS;
+        size_t bytes=count*4096u;
+        if(op==BACKUP) {
+            memcpy(saved+pos,image+pos,bytes);
+            trial.backed+=count;
+        } else if(op==PAINT) {
+            memset(image+pos,0x35,bytes);
+            trial.painted+=count;
+        } else {
+            memcpy(image+pos,saved+pos,bytes);
+            trial.restored+=count;
+        }
+        if(!pixels_ok())return false;
+    }
+    return true;
+}
+static bool publish(bool restoring) {
+    if(!pixels_ok())return false;
+    if(!fault(restoring?"restore-visibility":"paint-visibility"))source.visible=true;
+    if(!source.visible)return false;
+    for(unsigned i=0;i<IMAGE*WORDS;i++)
+        if(image[i]!=(restoring?pattern(i):0x35353535u))return false;
+    return alias(false);
+}
+
+/* Plane observations are synthetic. A post does not update the live base.
+ * Both leases remain held beyond the latch until a separate reader check. */
+static bool flip(bool returning) {
+    unsigned from=returning?SPARE:0,to=returning?0:SPARE;
+    unsigned frame=source.frame;
+    if(fault(returning?"reverse-epoch":"forward-epoch"))source.epoch++;
+    if(!check() || trial.mapped || !source.visible || trial.posts!=(unsigned)returning ||
+       source.programmed!=from || source.live[0]!=from || source.live[1]!=from ||
+       source.spare_idle==returning || trial.painted!=IMAGE)return false;
+    ++trial.posts;
+    source.programmed=to;
+    source.spare_idle=false;
+    if(fault(returning?"reverse-uncertain":"forward-uncertain"))return false;
+    if(fault(returning?"reverse-firmware":"forward-firmware"))source.rights&=~HANDOFF_FIRMWARE;
+    if(!check())return false;
+    source.now+=16667;
+    ++source.frame;
+    source.live[0]=source.live[1]=to;
+    source.receipt=trial.posts;
+    if(fault(returning?"reverse-stale":"forward-stale"))--source.receipt;
+    if(fault(returning?"reverse-mixed":"forward-mixed"))source.live[1]=from;
+    if(fault(returning?"reverse-timeout":"forward-timeout"))source.now+=100000;
+    if(!check() || source.receipt!=trial.posts || source.programmed!=to ||
+       source.live[0]!=to || source.live[1]!=to || source.frame==frame)return false;
+    if(fault(returning?"reverse-reader":"forward-reader"))source.rights&=~HANDOFF_READERS;
+    if(fault(returning?"reverse-drift":"forward-drift"))source.live[0]=from;
+    if(!check() || source.live[0]!=to || source.live[1]!=to)return false;
+    source.spare_idle=returning;
+    return true;
+}
+
+static bool round_trip(void) {
+    if(!check())return false;
+    if(fault("old-write"))source.previous_dma_complete=false;
+    if(fault("competing-writer"))source.writers_blocked=false;
+    if(fault("unretired"))source.spare_idle=false;
+    if(!alias(true) || !copy_image(BACKUP))return false;
+    if(fault("backup-corrupt"))saved[IMAGE*WORDS-1]^=1;
+    if(!pixels_ok() || memcmp(saved,image,sizeof saved))return false;
+    if(fault("engine"))source.rights&=~HANDOFF_ENGINES;
+    if(fault("image-entry"))source.spare[IMAGE-1]^=4096;
+    if(fault("entry-4096"))source.spare[4096]^=4096;
+    if(fault("fetch-end"))source.spare[FETCH-1]^=4096;
+    if(fault("padding"))source.spare[FETCH]^=4096;
+    if(fault("last-entry"))source.spare[PAGES-1]^=4096;
+    if(fault("primary-entry"))source.original[0]^=4096;
+    if(fault("primary-tail"))source.original[FETCH-1]^=4096;
+    if(fault("snapshot"))baseline[0]^=4096;
+    if(fault("clock"))source.now=0;
+    if(!copy_image(PAINT) || !publish(false))return false;
+    if(fault("route"))source.route=false;
+    if(!flip(false))return false;
+    if(fault("while-live"))source.spare[0]^=4096;
+    if(!flip(true))return false;
+    if(fault("late-backup"))saved[0]^=1;
+    if(fault("late-translation"))source.spare[PAGES-1]^=4096;
+    if(!alias(true) || !copy_image(RESTORE))return false;
+    if(fault("verify"))image[IMAGE*WORDS-1]^=1;
+    if(!publish(true))return false;
+    if(fault("close-cache"))source.rights&=~HANDOFF_CACHE;
+    if(fault("close-alias"))++source.alias_count;
+    if(fault("close-reader"))source.spare_idle=false;
+    if(fault("close-identity"))source.original[FETCH-1]^=4096;
+    if(!check() || trial.mapped || !original_live() || trial.restored!=IMAGE)return false;
+    /* Serialized commit. No callback or observer transition between final
+     * validation and release. Unmodified PTEs and no simulated readers. */
+    assert(scanout_space_retire(&arena,&token,SCANOUT_SPACE_RETIRE_ALL));
+    assert(scanout_space_release(&arena,&token));
+    assert(scanout_space_close(&arena,owner,arena.epoch) && arena.state==SPACE_CLOSED);
+    scanout_interval_release(&range);
+    assert(scanout_boot_gate_leave(&range,gate));
+    assert(display_access_unpin(&display) && display_access_release(&display,true));
+    trial.closed=true;
+    return true;
+}
+
+static bool run(void) {
+    if(trial.failed || trial.closed)return false;
+    if(round_trip())return true;
+    trial.failed=true;
+    assert(scanout_space_quarantine(&arena,&token));
+    return false;
+}
+
+struct scenario { const char *name; unsigned backup,paint,posts,restore; };
+#define BEFORE(name) {name,IMAGE,0,0,0}
+#define FORWARD(name) {name,IMAGE,IMAGE,1,0}
+#define REVERSE(name) {name,IMAGE,IMAGE,2,0}
+#define END(name) {name,IMAGE,IMAGE,2,IMAGE}
+static const struct scenario cases[]={
+    END("clean"),
+    {"old-write",0,0,0,0},{"competing-writer",0,0,0,0},{"unretired",0,0,0,0},
+    {"backup-alias",CHUNK,0,0,0},BEFORE("backup-corrupt"),BEFORE("engine"),
+    BEFORE("image-entry"),BEFORE("entry-4096"),BEFORE("fetch-end"),
+    BEFORE("padding"),BEFORE("last-entry"),BEFORE("primary-entry"),
+    BEFORE("primary-tail"),BEFORE("snapshot"),BEFORE("clock"),
+    {"paint-peer",IMAGE,CHUNK,0,0},{"paint-visibility",IMAGE,IMAGE,0,0},
+    {"route",IMAGE,IMAGE,0,0},{"forward-epoch",IMAGE,IMAGE,0,0},
+    FORWARD("forward-uncertain"),FORWARD("forward-firmware"),FORWARD("forward-stale"),
+    FORWARD("forward-mixed"),FORWARD("forward-timeout"),FORWARD("forward-reader"),
+    FORWARD("forward-drift"),FORWARD("while-live"),FORWARD("reverse-epoch"),
+    REVERSE("reverse-uncertain"),REVERSE("reverse-firmware"),REVERSE("reverse-stale"),
+    REVERSE("reverse-mixed"),REVERSE("reverse-timeout"),REVERSE("reverse-reader"),
+    REVERSE("reverse-drift"),REVERSE("late-backup"),REVERSE("late-translation"),
+    {"restore-reader",IMAGE,IMAGE,2,CHUNK},END("verify"),END("restore-visibility"),
+    END("close-cache"),END("close-alias"),END("close-reader"),END("close-identity")
+};
+#define COUNT (sizeof cases/sizeof cases[0])
+
+int main(int argc,char **argv) {
+    assert(argc==2);
+    mode=argv[1];
+    if(!strcmp(mode,"--cases")) {
+        for(unsigned i=0;i<COUNT;i++)puts(cases[i].name);
+        return 0;
+    }
+    unsigned k=0;
+    while(k<COUNT && strcmp(mode,cases[k].name))++k;
+    if(k==COUNT) {
+        char *end=NULL;
+        unsigned long n=strtoul(mode,&end,10);
+        assert(*mode && !*end && n && n<=100000);
+        revoke_at=(unsigned)n;
+    }
+    assert(intel_bdw_bcs_port_seal());
+    assert(scanout_interval_protect_boot_framebuffer(ENDPOINT));
+    assert(scanout_interval_import_firmware(&firmware,ENDPOINT,ring));
+    ring_serial=firmware.serial;
+    for(unsigned i=0;i<FETCH;i++)source.original[i]=entry(i);
+    for(unsigned i=0;i<PAGES;i++)source.spare[i]=entry(FIRST+i);
+    for(unsigned i=0;i<PAGES*WORDS;i++)image[i]=pattern(i);
+    source.epoch=generation;
+    source.writers_blocked=source.previous_dma_complete=source.route=source.spare_idle=true;
+    for(unsigned bit=1;bit<=HANDOFF_CACHE;bit<<=1) {
+        source.rights=HANDOFF_ALL^bit;
+        assert(!open_lease() && !gate && display_access_allowed());
+    }
+    source.rights=HANDOFF_ALL;
+    assert(open_lease() && software() && !open_lease());
+    assert(!display_access_enter() && !display_access_release(&display,true));
+    assert(!scanout_space_release(&arena,&token));
+    struct scanout_space_token stale=token;
+    ++stale.epoch;
+    assert(!scanout_space_verify_original(&arena,&stale,0,baseline[0]));
+    struct scanout_interval other={0};
+    assert(!scanout_interval_claim(&other,ENDPOINT,spare));
+    bool ok=run();
+    assert(ok==(k==0) && trial.injected==!ok);
+    if(revoke_at) {
+        assert(trial.checks==revoke_at && trial.backed==revoked_backed &&
+               trial.painted==revoked_painted && trial.posts==revoked_posts &&
+               trial.restored==revoked_restored);
+    } else {
+        const struct scenario *s=&cases[k];
+        assert(trial.backed==s->backup && trial.painted==s->paint &&
+               trial.posts==s->posts && trial.restored==s->restore);
+    }
+    if(ok) {
+        assert(trial.closed && !trial.mapped && original_live() && originals());
+        assert(display_access_allowed() && !scanout_boot_gate_held(&range,gate));
+        assert(scanout_interval_claim(&other,ENDPOINT,spare));
+        scanout_interval_release(&other);
+        printf("single lease PASS pages=%u checks=%u posts=%u restored=%u fault_cases=%zu native=0\n",
+               PAGES,trial.checks,trial.posts,trial.restored,COUNT-1);
+    } else {
+        assert(trial.failed);
+        assert(arena.state==SPACE_FAULT && !scanout_space_release(&arena,&token));
+        assert(!display_access_enter() && display_access_pinned(&display));
+        assert(scanout_boot_gate_held(&range,gate) && scanout_interval_held(&range,ENDPOINT,spare));
+        assert(!scanout_interval_claim(&other,ENDPOINT,spare));
+        assert(!run() && !open_lease() && !trial.closed);
+    }
+    assert(scanout_interval_held(&firmware,ENDPOINT,ring));
+    /* Every untouched word, including all 160 non-image pages, is intact.
+     * Verify the exact partial-write prefix, even in retained cases. */
+    bool corrupted=!strcmp(mode,"verify");
+    for(unsigned i=0;i<PAGES*WORDS;i++) {
+        uint32_t expected=i<trial.painted*WORDS && i>=trial.restored*WORDS?0x35353535u:pattern(i);
+        if(corrupted && i==IMAGE*WORDS-1)expected^=1;
+        assert(image[i]==expected);
+    }
+}

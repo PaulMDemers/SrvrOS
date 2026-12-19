@@ -4845,3 +4845,55 @@ The next useful host experiment is a single continuous, read-only
 reservation of the full candidate vector with simulated proof loss
 between stages. The first hardware dependency remains an actual source
 of firmware and peer exclusion. A larger software record cannot supply it.
+
+### Host-only single-flip ownership model · 2026-12-18
+
+Run `make test-pro121-single-lease`. The [fixture](../../tools/test_pro121_single_lease.c)
+links the real software display lock, boot gate, interval registry,
+scanout space allocator and blitter submission seal. A synthetic provider
+supplies the hardware assurances. Only ordinary process RAM is accessible.
+The host binary contains no original framebuffer pointer or MMIO backend.
+
+The model records all 4160 entries of the first spare in one immutable
+33,280-byte baseline. It imports the complete range into the lower-level
+scanout space under a simulated handoff. It never opens the production
+transfer object, whose 4096-entry limit remains in place. The original
+fence and 16-page firmware ring stay reserved throughout. No translation
+is installed, invalidated or restored by the fixture.
+
+The provider must hold a single generation from admission to handback.
+It attests firmware, engine, DMA, reader and cache rights along with
+writer exclusion, prior DMA completion and the display route. The model
+checks the pinned token, boot gate, both interval serials, lease identity,
+alias count, monotonic clock and all 4128 original and 4160 spare entries.
+Admission checks the expected synthetic vectors before copying the spare
+baseline. Later checks also compare the live spare with the saved vector.
+
+| Phase | Required evidence |
+|---|---|
+| Backup | Original live, spare idle, one controlled alias, verified backup |
+| Paint | Same lease on both sides of every chunk, fresh visibility and readback |
+| Forward and return | Alias closed, distinct completion sequence, frame advance, matching programmed and live addresses, subsequent reader check |
+| Restore | Original live again, spare readers gone, backup intact, same controlled view and visibility checks |
+| Release | Both translations unchanged, spare restored, no open alias, full final check under serialization |
+
+Backup, paint and restoration each process the 4000 image pages in
+chunks of at most 64 pages. Check all 128 fetch-tail and 32 padding
+pages for untouched contents. A successful round trip makes two
+simulated posts. A failure after exposure quarantines the lease,
+preserves the pin and backup, and stops further work. No speculative
+return follows an uncertain post.
+
+The [runner](../../tools/pro121_single_lease.py) starts each case in a
+fresh process. It checks 44 targeted failures and separately changes
+the provider generation at each of the successful run's 400 checkpoints.
+It checks the exact partial image and the number of pages copied and
+posts issued at failure. The existing rotation model separately tests
+asynchronous completion, reader delays and bounded polling.
+
+Continuous protection is a provider assumption between checkpoints.
+A loss and reacquisition must invalidate the generation even when the
+rights look identical again. Snapshots alone cannot establish this.
+The tests provide no physical ownership, timing, visibility or flip
+qualification. Production scheduling, USB, the SSD, Wi-Fi fencing,
+GPU retirement and VT-d are unchanged.
