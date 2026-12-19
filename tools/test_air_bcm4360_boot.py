@@ -54,6 +54,7 @@ assert recipe(boot.AIR61_BCM4360_RECEIVE) == receive
 held = recipe(boot.AIR_BCM4360_HOLD)
 assert recipe(boot.AIR61_BCM4360_HOLD) == held
 probe = recipe(boot.AIR_BCM4360_PROBE)
+assert recipe(boot.AIR61_BCM4360_PROBE) == probe
 proof = recipe(boot.AIR_BCM4360_PROOF)
 interactive = recipe(boot.AIR_BCM4360_HOME)
 assert interactive == proof.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=home")

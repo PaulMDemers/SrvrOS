@@ -224,7 +224,8 @@ static struct {
     unsigned entry, isolated, ack, baseline, detached, reclaim, listen, final;
 } air61_pcie;
 static bool air61_dma_trial(void) {
-    return layout==&air61 && (air61_scope==AIR_BCM_PASSIVE || air61_scope==AIR_BCM_HOLD);
+    return layout==&air61 && (air61_scope==AIR_BCM_PASSIVE || air61_scope==AIR_BCM_HOLD ||
+                             air61_scope==AIR_BCM_PROBE);
 }
 static unsigned device_status(void) { return pci_read_config16(card,cap_pcie+10); }
 static bool air61_baseline(void) {
@@ -261,8 +262,9 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
-    if(layout==&air61 && (!air61_dma_trial() || !passive || probe_once_mode || association_mode ||
-       tx_hold!=(air61_scope==AIR_BCM_HOLD)))return false;
+    if(layout==&air61 && (!air61_dma_trial() || !passive || association_mode ||
+       probe_once_mode!=(air61_scope==AIR_BCM_PROBE) ||
+       tx_hold!=(air61_scope==AIR_BCM_HOLD || air61_scope==AIR_BCM_PROBE)))return false;
     if(!receiving || !preparing || !probe_passed || exposed || !retired ||
        !identity(card) || rejected || cfg_read(cap_pcie)!=cap_header ||
        pci_read_config16(card,4)!=(MEM|INTX_OFF) || (pci_read_config16(card,cap_pm+4)&3) ||
@@ -515,7 +517,8 @@ static void run_stage(void) {
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
     if(!matched || !layout)return;
-    if(layout==&air61 && !preparing)console_write(air61_scope==AIR_BCM_HOLD ?
+    if(layout==&air61 && !preparing)console_write(air61_scope==AIR_BCM_PROBE ?
+        "air-bcm4360: board=air61 mode=probe-once\n" : air61_scope==AIR_BCM_HOLD ?
         "air-bcm4360: board=air61 mode=tx-hold\n" : air61_scope==AIR_BCM_PASSIVE ?
         "air-bcm4360: board=air61 mode=passive\n" : air61_scope==AIR_BCM_PREPARE ?
         "air-bcm4360: board=air61 mode=prepare\n" : "air-bcm4360: board=air61 mode=attach-only\n");
@@ -591,7 +594,7 @@ bool air_bcm4360_probe(enum air_bcm_scope scope) {
     bool a=display_profile_is_air72_board(), b=display_profile_is_air61_wifi_board();
     if(a && !b)layout=&air72;
     if(b && !a && (scope==AIR_BCM_ATTACH || scope==AIR_BCM_PREPARE ||
-                   scope==AIR_BCM_PASSIVE || scope==AIR_BCM_HOLD)) {
+                   scope==AIR_BCM_PASSIVE || scope==AIR_BCM_HOLD || scope==AIR_BCM_PROBE)) {
         layout=&air61;
         air61_scope=scope;
     }
@@ -965,7 +968,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     if(layout==&air61) {
         if(!(air61_scope==AIR_BCM_PREPARE && mode==STA_PREPARE) &&
            !(air61_scope==AIR_BCM_PASSIVE && mode==STA_PASSIVE) &&
-           !(air61_scope==AIR_BCM_HOLD && mode==STA_TX_HOLD))return;
+           !(air61_scope==AIR_BCM_HOLD && mode==STA_TX_HOLD) &&
+           !(air61_scope==AIR_BCM_PROBE && mode==STA_PROBE_ONCE))return;
     } else if(layout!=&air72)return;
     preparing=true;receiving=mode!=STA_PREPARE;
     association_mode=mode==STA_ASSOCIATE;

@@ -1584,7 +1584,8 @@ Staging selects the compact image on the exact board. Use the local
 workspace UUID. Run attach first and accept the native receipts below
 before staging prepare. After a clean preparation and Ubuntu recovery,
 use `--air-bcm4360-receive` for the bounded passive check below.
-Air6,1 refuses profiles that request transmission or association.
+Air6,1 permits a single directed probe after the held transmit trial.
+Association and later profiles remain disabled.
 
 Run `make test-air72-bcm4360 test-display-profile` for the synthetic
 controller, platform callbacks, board identity and boot option checks.
@@ -1668,7 +1669,7 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
-For Air6,1 receive and held TX trials inspect `pcie_entry`, `isolated`, `ack`,
+For Air6,1 DMA trials inspect `pcie_entry`, `isolated`, `ack`,
 `baseline` and `detached` in the attach checkpoint. Only identical
 0x12 or 0x13 entry and isolated values allow ack=2. Verify exact
 readback and require bits 0x2e clear from baseline through `pcie_final`,
@@ -1911,7 +1912,7 @@ This profile returns automatically without launching Home.
 Use `--air-bcm4360-tx-hold` alone with the private desktop volume.
 On Air6,1 require a successful passive trial with a live peer matching
 the configured Home network on this unit. Preserve that release for
-recovery. This is the last enabled Air6,1 profile.
+recovery.
 Both Q35 paths must identify the held trial, refuse the missing board,
 save the result and return. On the Air require the same attach, scan,
 station, live peer, replay and restoration checks as the receive trial.
@@ -1937,6 +1938,8 @@ A held request proves neither transmission nor association.
 #### Air BCM4360 single directed probe
 
 Stage `--air-bcm4360-probe-once` with the private desktop volume.
+On Air6,1 require the successful held trial and confirm the active Ubuntu
+network and channel still match the Home configuration before launch.
 Verify the single-probe banner, missing-board refusal and saved return
 on both Q35 paths. On the Air, keep the workspace drive attached and
 stay near the configured Home network. This trial transmits its SSID

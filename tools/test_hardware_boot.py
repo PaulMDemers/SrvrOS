@@ -699,14 +699,17 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 4):
-            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold"}:
+                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 5):
+            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once"}:
                 with self.assertRaisesRegex(ValueError, "attach/prepare"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
             trial = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="attach")
             radio = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="prepare")
             rx = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="receive")
             held = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="tx-hold")
+            probe = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="probe-once")
+        self.assertEqual(boot.verify(probe)["config_version"], boot.AIR61_BCM4360_PROBE+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=probe-once", (probe / "limine.conf").read_text())
         self.assertEqual(boot.verify(held)["config_version"], boot.AIR61_BCM4360_HOLD+"v22-desktop-37d8c5d0")
         self.assertIn("srvros.bcm4360=tx-hold", (held / "limine.conf").read_text())
         self.assertEqual(boot.verify(rx)["config_version"], boot.AIR61_BCM4360_RECEIVE+"v22-desktop-37d8c5d0")

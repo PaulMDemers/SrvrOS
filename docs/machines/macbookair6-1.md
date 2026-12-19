@@ -28,8 +28,8 @@ Ubuntu reclaimed the device with wl.
 
 The separate receive trial permits bus mastering for passive discovery
 only. Check the RX completions, empty TX queues, restored MAC control,
-PCI fence and reserved pool before accepting reception. Transmission,
-association and ordinary desktop networking remain disabled on this unit.
+PCI fence and reserved pool before accepting reception. Transmission and
+association are disabled in this profile.
 
 Passive release `b7e9a6e7a4b61bcc` at `434ef2a89` failed in
 `session-000662f4aff1549c-00`. Device Status 0x13 blocked bus mastering
@@ -39,7 +39,7 @@ vendor teardown (256 active buffers, 21 timers). The PCI owner retired
 and Ubuntu rebound wl. Preserve the preparation release as recovery.
 
 The initial Ubuntu inventory also showed NonFatalErr+. Its origin is
-unknown. For passive reception only, sample Device Status before the
+unknown. For the DMA trials, sample Device Status before the
 first PCI command change and again after masking INTx and draining with
 bus mastering off. Only matching 0x12 or 0x13 permits a single halfword
 write of 2 to Device Status. Require exact readback with that bit cleared.
@@ -57,10 +57,17 @@ mappings, mapped no TX packets, restored MAC and policy, stopped RX
 and fenced PCI. The network service published and removed a 64-row
 snapshot across both bands. Ubuntu returned with wl bound.
 
-Next, stage the separate held transmit trial only after verifying the
-local configured network and channel match. Keep the same PCIe guards.
-The first outgoing descriptor must stay parked until cancellation and
-cleanup. No credentials, transmit release or association are enabled.
+Held TX release `81e4c0622b9f4b74` at `63f8e523b` passed in
+`session-000662f4e371076f-00`. A single 269-byte queue 3 probe with a
+128-byte header requested a 16-byte advance. The driver verified the
+descriptor and kept the queue parked. Cancellation returned zero.
+All 460 receive mappings and the single TX mapping were released,
+policy was restored and Ubuntu rebound wl.
+
+The separate single-probe profile permits that frame to be sent once
+to the configured Home network on channel 161. Require a matching
+reply and clean shutdown as specified in docs/testing.md. No connection,
+credentials or ordinary desktop networking are enabled by this trial.
 
 ## Automated drag regression
 
