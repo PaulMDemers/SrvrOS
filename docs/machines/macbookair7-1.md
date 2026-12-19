@@ -6804,3 +6804,32 @@ the first PCI write. Require both logs to agree on the original
 and firmware handback. Decode bits 0 and 1 independently and keep
 all other bits. The live vendor value and link recovery remain
 unverified until their respective native trials.
+
+### Air7,1 exclusive display audio vendor GET return
+
+Release 515784dc54affe10 at b4256060c. Sessions
+session-0006630197ab4ae0-00 and session-00066302e3d853bf-00,
+with Ubuntu between them. Separate boot and exit pairs verified
+against their own snapshots. Only the latest EFI trace remained
+available for both replays.
+
+In both runs, all 16 inherited pairs matched 0x00878100/0.
+With bus mastering inhibited, GET 0x008f8100 returned 0 in 21 us.
+The additional pin/converter and DP 1.2 feature bits were clear,
+as were all other bits. Each run consumed one immediate reply,
+left the GET response valid, preserved STATESTS 1 and WAKEEN 0,
+retired five mappings and verified PCI command 6/2/6. No SET,
+link reset or physical power removal. Both powered transfers
+restored the firmware request. All seven software checkpoints
+completed in each session.
+
+Both runs completed 32 waits. Package C2 was 99.4217% and
+99.4235%, package C3 zero. All 355 earlier files were intact.
+Both external archive replays matched. USB check clean, used
+request cleared, Ubuntu default and recovery verified.
+
+Before a powered link reset, capture codec identity, active
+widget and pin settings, power states and unsolicited event
+configuration under the same exclusion. Establish how to handle
+the pending SDIN0 event. Use the observed vendor value for the
+post-reset comparison. Do not replay the inherited SET.
