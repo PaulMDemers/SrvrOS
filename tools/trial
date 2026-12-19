@@ -412,7 +412,43 @@ def air71_idle_result(startup, final, copies):
                 target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
 
 
-def air71_bcs_result(startup, final, copies):
+def air71_transition_result(startup, final, copies, source, last_us):
+    """Bind the original BCS state to a fresh census before the first idle sample."""
+    from intel_completion_audit import completion_result, W
+
+    def evidence(lines):
+        return [s for s in lines if s.startswith(("air71-transition:", "air71-post-"))]
+
+    rows = evidence(startup)
+    block = rows[:14]
+    require(len(block) == 14 and copies in (1, 2) and rows == block * copies == evidence(final),
+            "Missing or conflicting blitter handback")
+    mask = source["summary"]["enabled"]
+    require(mask in (0, 16), "Unexpected enabled engines")
+    writes = int(mask == 16)
+    require(block[0] == f"air71-transition: kind={1 if writes else 2} reason=0 readers=2 samples=4 "
+            f"attempts={writes} writes={writes} epoch=0,{writes} returned=1 complete=1",
+            "Incomplete blitter shutdown or incorrect ownership epoch")
+    post = completion_result("\n".join(block[1:]).replace("air71-post-", "intel-completion-"))
+    first = air71_vcs1_result(startup, final, copies, rtc=True)["samples"][0]
+    require(post and post["contexts"] == source["contexts"] and
+            source["summary"]["end_us"] <= last_us < post["summary"]["begin_us"] <
+            post["summary"]["end_us"] <= first["begin"], "Stale or late post-shutdown census")
+    for audit, enabled in ((source, mask), (post, 0)):
+        s = audit["summary"]
+        require(s["complete"] and s["reads"] == 92 and s["enabled"] == enabled and s["parser_idle"] == 3
+                and not (s["pending"] or s["flip_wait"] or s["tlb_pending"]) and
+                all(c["v"] == 2 and c["c3"] == 512 and c["c5"] == 0 for c in audit["contexts"]),
+                "Incomplete or busy engine census")
+        for row in audit["rows"]:
+            start = 0x3eef000 if writes and row["engine"] == 4 else 0
+            ctl = (0xf000 | int(bool(enabled))) if start else 0
+            require(row["v"] == 2 and tuple(row[k] for k in W) == (0, 0, start, ctl, 1, 0, 0, 0),
+                    "Unexpected ring state across shutdown")
+    return dict(writes=writes, post=post["summary"], returned=True)
+
+
+def air71_bcs_result(startup, final, copies, *, handoff=False):
     """Compare the first guarded BCS read to both census passes and the last read."""
     from intel_completion_audit import completion_result
 
@@ -442,7 +478,12 @@ def air71_bcs_result(startup, final, copies):
     middle = [[r[f"w{i}"] for i in range(8)] for r in census["rows"] if r["engine"] == 4]
     require(len(middle) == 2 and middle[0] == middle[1], "Unstable BCS census")
     stable = points[0]["words"] == middle[0] == points[1]["words"]
-    if not stable or summary["enabled"] or any(p["smi_delta"] for p in points):
+    transition = None
+    if handoff:
+        require(stable and not any(p["smi_delta"] for p in points), "Unstable pre-shutdown BCS")
+        air71_wake_result(startup, final, copies, vcs1=True)
+        transition = air71_transition_result(startup, final, copies, census, points[1]["us"])
+    elif not stable or summary["enabled"] or any(p["smi_delta"] for p in points):
         require(block[2] == "air71-vcs1: original=0 applied=0 persisted=0 restored=0 stores=0 leases=1 wake_writes=3 complete=0"
                 and block[3] == "intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
                 "opened=1 checked=1 closed=1 writes=3 state=3 reason=0 restored=1 complete=0 reset=0 ggtt=0 flip=0",
@@ -450,7 +491,8 @@ def air71_bcs_result(startup, final, copies):
     else:
         air71_wake_result(startup, final, copies, vcs1=True)
     return dict(points=points, census=middle, stable=stable, enabled_mask=summary["enabled"],
-                pending_mask=summary["pending"], parser_idle=summary["parser_idle"])
+                pending_mask=summary["pending"], parser_idle=summary["parser_idle"],
+                **({"transition": transition} if transition else {}))
 
 
 def air71_wake_result(startup, final, copies, *, full=False, vcs1=False):
@@ -657,7 +699,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                       observation_complete=False, scanout_ownership=False, physical_tearfree=False)
         if wake_trace or any(line.startswith("ap-wake:") for line in final):
             from hardware_ap_owner import air71_wake_trace
-            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
+            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
             def evidence(log):
                 return [line for line in log if line.startswith(("ap-", "air71-vcs1:"))]
             require(evidence(startup) == evidence(final), "Conflicting wake traces")
@@ -667,7 +709,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH))
+            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH))
             depth = c7s or profile.startswith(boot.AIR_VCS1_DEPTH)
             rtc = depth or profile.startswith(boot.AIR_VCS1_RTC)
             paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
@@ -676,6 +718,8 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
             vcs1 = profile.startswith(boot.AIR_VCS1)
             require(writes == ("9" if vcs1 else "3") and len(later) == len(rows), "Wrong forcewake write or report count")
             source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
+            if profile.startswith(boot.AIR_VCS1_BCS):
+                result["blitter"] = air71_bcs_result(startup, final, len(rows), handoff=True)["transition"]
             if vcs1:
                 traffic = idle = True
                 result["vcs1"] = air71_vcs1_result(startup, final, len(rows), combined=profile.startswith(boot.AIR_VCS1_C3), rtc=rtc)
@@ -700,7 +744,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                         from hardware_ap_owner import air71_latency_result
                         result["latency"] = c7s and air71_latency_result(final, cpu)
                         require(result["latency"], "Missing or inconsistent device latency snapshots")
-                    if profile.startswith(boot.AIR_VCS1_PCH):
+                    if profile.startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_BCS)):
                         from air71_audio import pch_comparison
                         require(result.get("latency") and result.get("wake_trace"), "Missing PCH prerequisites")
                         result["pch_comparison"] = pch_comparison(final, cpu, result["latency"])
@@ -805,7 +849,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))
@@ -896,21 +940,21 @@ def collect(run_dir, archive):
         complete = complete and report["intel_display"]["observation_complete"]
     if "air71-bcs:" in run.get("expected_receipts", []):
         try:
-            require(efi and run["profile"].startswith(boot.AIR_VCS1_PCH), "Wrong BCS observer profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_BCS)), "Wrong BCS observer profile")
             logs = [data[name].decode(errors="replace").splitlines() for name in ("boot.log", "exit.log")]
             copies = sum(s.startswith("intel-handoff-check:") for s in logs[0])
-            report["air71_bcs"] = air71_bcs_result(*logs, copies)
+            report["air71_bcs"] = air71_bcs_result(*logs, copies, handoff=run["profile"].startswith(boot.AIR_VCS1_BCS))
         except ValueError as exc:
             report["air71_bcs"] = dict(error=str(exc))
             complete = False
-    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith(boot.AIR_VCS1_PCH)):
+    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_BCS))):
         from air71_audio import audio_result
         try:
-            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong audio profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_BCS, boot.AIR_VCS1_PCH)), "Wrong audio profile")
             report["air71_audio"] = audio_result(data)
             if "air71-link:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
                 from air71_audio import link_result
-                require(run["profile"].startswith(boot.AIR_VCS1_PCH), "Wrong link profile")
+                require(run["profile"].startswith((boot.AIR_VCS1_PCH, boot.AIR_VCS1_BCS)), "Wrong link profile")
                 report["air71_audio"]["link"] = link_result(data, report["air71_audio"]["pch"])
             if "air71-response:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
                 from air71_audio import response_result

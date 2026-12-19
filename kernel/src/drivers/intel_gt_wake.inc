@@ -390,6 +390,9 @@ static bool wake_map_admitted(struct wake_adapter *a,unsigned i) {
     /* The state-aware profile adds just the blitter control page.
      * The wake and disabled-only checks retain a single writable alias. */
 #ifdef SRVROS_AIR71_VCS1
+#ifdef SRVROS_AIR71_BCS_IDLE
+    if(i==7)flags|=VMM_PAGE_WRITABLE;
+#endif
     if(i==6)flags|=VMM_PAGE_WRITABLE; /* Air7,1-only admission before mapping */
 #elif defined(SRVROS_INTEL_GT_RING_CHECK)
     if(i==7)flags|=VMM_PAGE_WRITABLE;
@@ -789,6 +792,9 @@ static void wake_census_report(void)
 #ifdef SRVROS_AIR71_VCS1
 #ifdef SRVROS_AIR71_PCH
         bcs_origin_report();
+#ifdef SRVROS_AIR71_BCS_IDLE
+        air_bcs_report();
+#endif
 #endif
         vcs1_report();
 #endif

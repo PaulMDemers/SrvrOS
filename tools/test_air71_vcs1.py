@@ -7,6 +7,7 @@ import sys
 trial = runpy.run_path(str(Path(__file__).with_name("trial")))
 combined = "--combined" in sys.argv
 rtc = "--rtc" in sys.argv
+bcs = "--bcs" in sys.argv
 
 
 def parse(start, final, copies):
@@ -14,6 +15,8 @@ def parse(start, final, copies):
 
 
 def run(mode):
+    if bcs and mode == "timer-engine":
+        return subprocess.check_output([sys.argv[1], "ring-busy:1", "0", "air-enabled"], text=True, timeout=20)
     return subprocess.check_output([sys.argv[1], mode, "0"], text=True, timeout=20)
 
 
@@ -74,7 +77,7 @@ if rtc:
         assert ("stores=0 " if mode=="rtc-missing" else "restored=64 stores=2") in report
     print("PASS RTC prerequisite refusal and rollback after interrupted waits")
 
-if "air71-bcs:" in log:
+if "air71-bcs:" in log and not bcs:
     origin = trial["air71_bcs_result"]
 
     def reject_bcs(start, end):
@@ -107,3 +110,41 @@ if "air71-bcs:" in log:
         damaged = log.replace(old, new, 1).splitlines() * 2
         reject_bcs(damaged, damaged)
     print("PASS guarded BCS entry, stable enabled refusal, drift at either edge, missing reads and corrupt logs")
+
+if bcs:
+    def handback(start, end):
+        return trial["air71_bcs_result"](start, end, 2, handoff=True)["transition"]
+
+    def refuse(start, end):
+        try:
+            handback(start, end)
+        except ValueError:
+            return
+        raise AssertionError("accepted inconsistent blitter transition")
+
+    assert handback(rows, rows)["writes"] == 0
+    for mode in ("pass", "ring-busy:1", "ring-float:2", "ring-read:1", "ring-reader-read:1",
+                 "ring-smi", "ring-store-none", "ring-store-uncertain", "ring-census-drift:109",
+                 "ring-reader-drift:28", "rtc-missing", "origin-first", "origin-last", "origin-fail",
+                 "origin-float", "traffic-fault"):
+        report = subprocess.check_output([sys.argv[1], mode, "0", "air-enabled"], text=True, timeout=20)
+        history = report.splitlines() * 2
+        if mode != "pass":
+            assert "stores=0 " in report and "complete=0 reset=0 ggtt=0 flip=0" in report
+            refuse(history, history)
+            if mode in ("ring-census-drift:109", "ring-reader-drift:28", "ring-store-uncertain"):
+                assert "returned=0 complete=0" in report and "restored=0 complete=0" in report
+            else:
+                assert "writes=0 epoch=" in report
+            continue
+        result = handback(history, history)
+        assert result["writes"] == 1 and result["post"]["enabled"] == 0
+        refuse(history, rows)
+        for old, new in (("epoch=0,1", "epoch=0,0"), ("returned=1 complete=1", "returned=0 complete=1"),
+                         ("61440,1,0,0,0", "61441,1,0,0,0"), ("air71-post-row:", "missing:"),
+                         ("readers=2 samples=4", "readers=1 samples=4"), ("attempts=1 writes=1", "attempts=2 writes=1"),
+                         ("smi_delta=0", "smi_delta=1"), ("air71-post-summary:", "intel-wake-census-summary:")):
+            assert old in report
+            bad = report.replace(old, new).splitlines() * 2
+            refuse(bad, bad)
+    print("PASS zero or one disable, fresh 92-word census, ownership, SMI, reader faults and containment")

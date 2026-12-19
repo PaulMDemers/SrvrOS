@@ -5458,3 +5458,29 @@ engine census and the unchanged disabled-engine guard before VCS1
 and coordinated waits. Preserve refusal and containment. No submission,
 ring programming, GPU reset, GGTT write, D3 transition, Home change
 or change to the v10 hardware permissions.
+
+Use `--intel-gt-vcs1-bcs-air71` with workspace 6ADA-85BB. This v11
+image adds a writable BCS control page to the v10 diagnostic. The
+original blitter observations, source census and live ownership
+checks must agree. The ring entry core checks two reader snapshots,
+four blitter samples, the source epoch and a fresh paired census.
+Only the observed empty ring at 0x03eef000 with control 0xf001
+may change to 0xf000. A zeroed ring stays zero. No attempt to
+re-enable a firmware ring is permitted. No reset or new GPU work.
+
+Require matching air71-transition and air71-post records in both logs.
+The enabled case must return ownership with one write and epoch 0 to 1.
+The zeroed case must return with zero writes and epoch 0 unchanged.
+Compare all 92 post-census words with the source, allowing only the
+enable bit to clear, and check the interval precedes the first VCS1
+baseline sample. A clean refusal or uncertain return cannot admit idle.
+Uncertain state retains the existing containment path. After an admitted
+handback require all 32 RTC-backed waits, PCH command restoration,
+VCS1 restoration and the existing paired audio and GPU receipts.
+A zeroed native entry does not validate the physical disable path.
+
+Both modeled startup states passed the paired collector rehearsal.
+The model refused busy, drifting or unreadable entry, SMI at the
+store, missing RTC, failed or uncertain writes, changed post-census
+and reader mismatch. The 498 focused tests passed. Native evidence
+remains pending.

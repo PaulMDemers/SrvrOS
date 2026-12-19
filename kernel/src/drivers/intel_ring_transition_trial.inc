@@ -29,6 +29,9 @@ static bool ring_read(void *ctx,uint32_t out[INTEL_BCS_WORDS]) {
 #if defined(SRVROS_INTEL_GT_RING_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
 static bool entry_store_allowed(void);
 #endif
+#ifdef SRVROS_AIR71_BCS_IDLE
+static bool air_bcs_store_allowed(void);
+#endif
 static enum intel_gt_write ring_write(void *ctx,uint32_t value) {
 #if defined(SRVROS_INTEL_GT_ENTRY_CHECK) && !defined(SRVROS_INTEL_GT_RING_CHECK)
  /* Defense in depth. Ring registers also have read-only CPU mappings. */
@@ -47,6 +50,8 @@ static enum intel_gt_write ring_write(void *ctx,uint32_t value) {
  if(!ring_guard(e) || r->parent!=g || r->source!=e->c || !intel_ring_transition_store_ready(r))return GT_WRITE_NONE;
 #if defined(SRVROS_INTEL_GT_RING_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
  if(!entry_store_allowed())return GT_WRITE_NONE;
+#elif defined(SRVROS_AIR71_BCS_IDLE)
+ if(!air_bcs_store_allowed())return GT_WRITE_NONE;
 #endif
  e->store_checks=1;r->store_previous=r->bcs.last_us;r->store_at=now(e->a);uint64_t at=r->store_at;
  if(!at || at<r->last || at<r->bcs.last_us || at<r->bcs.begin_us || at-r->bcs.begin_us>100000 ||

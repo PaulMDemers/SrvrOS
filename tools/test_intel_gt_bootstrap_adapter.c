@@ -1186,6 +1186,10 @@ static void intel_display_test_bootstrap_smi_cpuid(uint32_t leaf,uint32_t *a,uin
  }
 }
 static uint32_t intel_display_test_bootstrap_smi_count(unsigned point) {
+#ifdef SRVROS_AIR71_BCS_IDLE
+ if(point==BOOT_SMI_START && ring_native.result.store_calls && !strcmp(bootstrap_mode,"ring-smi"))
+  return air_boot.seed_smi+1;
+#endif
 #ifdef SRVROS_INTEL_GT_RING_CHECK
  if(point==BOOT_SMI_START && !strcmp(bootstrap_mode,"ring-smi"))return air_boot.seed_smi+1;
 #endif
@@ -1442,7 +1446,12 @@ static bool intel_display_test_bootstrap_expected(void) {
 #ifdef AIR71_IDLE_CENSUS
  traffic_fault=!strcmp(bootstrap_mode,"traffic-fault");
 #ifdef SRVROS_AIR71_VCS1
+#ifdef SRVROS_AIR71_BCS_IDLE
+ if(!ring_fixture_air)ring_ctl=0;
+ if(!strncmp(bootstrap_mode,"ring-",5))engine_mode=bootstrap_mode;
+#else
  if(strcmp(bootstrap_mode,"timer-engine")) ring_ctl=0;
+#endif
 #ifdef SRVROS_AIR71_PCH
  if(!strncmp(bootstrap_mode,"origin-",7))engine_mode=bootstrap_mode;
 #endif
@@ -2620,7 +2629,23 @@ int main(int argc,char **argv) {
 #endif
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
  wake_census_report();
- assert(!ring_native.result.object && !gt_bootstrap_native.object && !native.stage && !native.stores &&
+#ifdef SRVROS_AIR71_BCS_IDLE
+ assert(ring_writes<=1 && (!ring_writes || (ring_fixture_air && ring_ctl==INTEL_BCS_DISABLED)));
+ if(!strcmp(bootstrap_mode,"pass") || model_idle_stores) {
+  const struct intel_ring_transition *r=&ring_native.result;
+  assert(r->complete && r->returned && !r->uncertain && r->readers_bound && r->post_bound);
+  assert(r->post.complete && !r->post.enabled && r->post.reads==92 && ring_reads==4);
+  assert(ring_writes==(unsigned)ring_fixture_air && r->epoch_after==ring_writes);
+ }
+ if(!strncmp(bootstrap_mode,"ring-",5)) {
+  assert(!model_idle_stores && !vcs1.complete);
+  if(!strcmp(bootstrap_mode,"ring-store-uncertain") || !strcmp(bootstrap_mode,"ring-census-drift:109"))
+   assert(ring_writes==1 && intel_gt_wake_retained() && !display_access_allowed());
+ }
+#else
+ assert(!ring_native.result.object);
+#endif
+ assert(!gt_bootstrap_native.object && !native.stage && !native.stores &&
         !bcommands && !bwrites && !pulses && !model_arms && !air_idle.attempted && gpu_command==7);
 #ifdef AIR71_IDLE_CENSUS
 #ifdef SRVROS_AIR71_VCS1

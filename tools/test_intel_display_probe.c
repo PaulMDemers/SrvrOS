@@ -214,8 +214,8 @@ static bool intel_display_test_engine_read(unsigned e,unsigned w,uint32_t *v) {
  if(e==4 && w==3)*v=ring_ctl;
 #ifdef SRVROS_AIR71_PCH
  if(e==4 && w==3) {
-  if(engine_calls==4 && !strcmp(engine_mode,"origin-first"))*v=0xf001;
-  if(engine_calls==70 && !strcmp(engine_mode,"origin-last"))*v=0xf001;
+  if(engine_calls==4 && !strcmp(engine_mode,"origin-first"))*v^=0xf001;
+  if(engine_calls==70 && !strcmp(engine_mode,"origin-last"))*v^=0xf001;
   if(engine_calls==4 && !strcmp(engine_mode,"origin-float"))*v=UINT32_MAX;
   if(engine_calls==70 && !strcmp(engine_mode,"origin-fail"))return false;
  }
@@ -878,7 +878,9 @@ bool vmm_map_page_in_space(uint64_t space,uint64_t v,uint64_t p,uint64_t flags) 
     if(!strcmp(engine_mode,"interval-map-slot") && v==BACKING_VA+0x1d000)return false;
     if(v==BACKING_VA+0x1d000)assert(!writable && flags==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));
 #endif
-#ifdef SRVROS_INTEL_GT_RING_CHECK
+#ifdef SRVROS_AIR71_BCS_IDLE
+    if(v>=WAKE_VA && v<WAKE_VA+WAKE_MAPS*4096)writable=v==WAKE_VA || v==WAKE_VA+6*4096 || v==WAKE_VA+7*4096;
+#elif defined(SRVROS_INTEL_GT_RING_CHECK)
     if(v>=WAKE_VA && v<WAKE_VA+WAKE_MAPS*4096)writable=v==WAKE_VA || v==WAKE_VA+7*4096;
 #elif defined(SRVROS_AIR71_VCS1)
     if(v>=WAKE_VA && v<WAKE_VA+WAKE_MAPS*4096)writable=v==WAKE_VA || v==WAKE_VA+6*4096;
@@ -1562,6 +1564,8 @@ int main(int argc,char **argv) {
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-ring-check-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-entry-check-v1",completion_recipe);
+#elif defined(SRVROS_AIR71_BCS_IDLE)
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-vcs1-bcs-v1",completion_recipe);
 #elif defined(SRVROS_AIR71_PCH)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1",completion_recipe);
 #elif defined(SRVROS_AIR71_C7S)
