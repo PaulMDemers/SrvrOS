@@ -5,9 +5,38 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Unified Home on Air7,2
 
-Batch 8 candidate on `device/macbookair7-2/unified-home` starts from
-main `6c8d5ff62` after #667 and pins Apps `0f24b0a` (SrvrApps #39),
-UI `4c05fc09c` and Ports `d1868d112`. Native acceptance is pending.
+**Accepted for the built-in hardware on the reference 2017 Air.**
+Use ordinary Home with the private BCM4360 package on this machine.
+Select it with `make air72-home-wifi` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
+The selection is local to the build directory. The attended guide is
+optional. Use `make air72-home-offline` to return to offline staging.
+
+The physical check used source `7a720d051`, Apps `0f24b0a` (SrvrApps
+#39), UI `4c05fc09c` and Ports `d1868d112`. Release `930e07ce3746c784`,
+session `000662f67fb7a696-00`, opened the 682-byte checklist in Text.
+The operator confirmed the built-in controls worked. The release predates
+the integration of the shared Broadwell changes from #627.
+
+* Saved Wi-Fi joined in 5.96 seconds and the Wi-Fi window showed the
+  connection. Home exited connected with no recorded drops or lease loss.
+* F1 and F2 changed the panel brightness six times each. The keyboard
+  light reached 255 and switched off at exit. Both reported zero errors.
+* The volume and mute keys worked and one speaker test completed.
+  Settings showed live CPU, fan and battery data on AC. The log recorded
+  89 samples each from the CPU, fan and battery.
+* Home retired all five app launches and restored the native display
+  after 1,757 frames, including 72 drag frames. The radio, audio and
+  removable media services shut down cleanly.
+
+Headphones, a spare drive, an external keyboard and a mouse were unavailable.
+Their combined operation with the internal radio remains unverified.
+See the [earlier USB runs](#usb-hot-plug-and-removable-media) for separate
+coverage. The earlier battery and dimming runs remain the evidence for
+operation off AC.
+
+### Session behavior
+
 The internal radio path now starts the laptop services after opening
 the desktop display and before admitting radio traffic. It stops audio
 and retires hot-plug media after the clients exit. The workspace stays
@@ -40,8 +69,7 @@ readings. The log recorded 433 CPU samples, 272 fan and battery samples,
 and removable media services closed cleanly. Text opened blank and
 the operator explored the desktop. The dedicated Wi-Fi view, Settings
 sensor section, brightness keys, sound and removable devices were not
-exercised. Use the attended guide in the next image and check the Text
-read result as well as the actual controls.
+exercised. This led to the optional in-guest guide used above.
 
 ## Connected desktop power
 
