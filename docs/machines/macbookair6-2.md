@@ -2161,3 +2161,21 @@ read correlation and terminal recovery refusals. The disposable QEMU
 desktop test confirmed two opens and exits, paging, a linked document
 and an unchanged ext4 image. These checks do not establish the physical
 SMART result or exercise a real controller timeout.
+
+### Health return and integration scope (2026-12-19)
+
+On the physical Air6,2, release `b5b7837a005abed3` passed the return
+checker. SMART status was OK with 13 attributes, 53 °C, 3,724 hours
+and 25,954 power cycles. Two desktop opens and exits completed. The
+1,198 live reads transferred 720,384 bytes with no errors. Readiness
+took 39 us and two polls, with no terminal reset or ATA writes. The
+matching report is archived under the release's browse-return directory.
+This is evidence for the read-only profile only.
+
+Consolidate the matched Files and read-only OS changes against Apps
+eb854b4 and OS 81de83248. Resolve shared build, boot and deskd overlap
+while preserving other device profiles and the current ports/UI pins.
+After integration, develop and exercise AHCI writes solely in disposable
+QEMU storage. Keep native SSD access read-only and preserve the installed
+payload and recovery path. Checked open device work including #673,
+#672, #671 and #669.
