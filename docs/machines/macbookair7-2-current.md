@@ -180,6 +180,26 @@ quiesces it. Cover the desktop label and low-charge policy, both Q35
 handoffs and an attended AC to battery to AC cycle on the Air.
 No new register access, scheduler or shared graphics work.
 
+Release `27f84cf05699e8a8` from `45a56b871` passed ordinary Home in
+`session-000662f41fdde53a-00`. The SMC accepted 20 AC samples and 9
+battery samples without rejection. Home saw two changes in 44 fresh
+reads. The tester verified AC with a percentage, percentage alone,
+then AC again. The saved Wi-Fi link had no drops or lease losses.
+All 765 frames completed without display fault and Ubuntu recovery
+verified.
+
+Integrate main `448791bf4` (#652) into #667, including the scheduler
+and Ports `d1868d1` with unchanged Apps and UI pins. Retest the combined
+desktop. The next bounded change is battery-only idle dimming in
+ordinary Air7,2 Home with built-in Wi-Fi. Use the existing display
+owner, brightness syscall and compositor activity clock. Restore
+the exact inherited duty on input, AC, stale status or session end.
+Scope covers the Air7,2 display backend, presentation and GUI dispatch,
+desktop idle policy, native reporting and tests. No changes to the
+shared surface work in #627, panel timing or power sequencing. Require
+host checks for lost ownership, duty drift and restore, both Q35 routes
+and a reversible native check before accepting the feature.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
