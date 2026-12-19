@@ -5675,4 +5675,24 @@ Pro single and paired images rebuilt. Q35 first declined the 18,866 µs
 dry store before RTC use. The unchanged retry passed the masked loss
 control, four edges and polling wake at 7,804 µs before the 16,232 µs
 store, restoration, USB replay, default boot and missing record and USB
-controls (session 00066300e1049817-00). Physical acceptance pending.
+controls (session 00066300e1049817-00).
+
+Native release `036f229611dac3f5` (source `1b3f1da50`, session
+`00066300eb6d0b1e-00`) passed one aligned RTC wake with both threads
+on core 0 requesting C3 and APIC 2 active. The four IRQ8 edges were
+1,000,411, 1,000,082 and 1,000,083 µs apart. CPU0 began waiting
+992,011 µs after edge two. With the LAPIC countdown masked and stopped,
+vector 241 woke CPU0 after 8,071 µs. APIC 2 completed at 15,998 µs.
+The local timer IRQ count stayed at one from the polling proof.
+Both threads measured 21,720,096 core 0 C3 ticks, or 99.79% and
+99.65% over their respective overlapping windows. All APs parked
+without faults. RTC B, GSI8 and local timer restoration passed and
+the standard 100 Hz timer calibrated.
+
+The operator confirmed automatic return. Ubuntu initially timed out
+enumerating the USB device. After reconnecting, all three snapshots
+replayed and prior workspace files matched except for expected metadata.
+The boot ID changed, next_entry cleared and recovery hashes matched.
+Both SSD engines remained running at both samples, translation was off,
+Wi-Fi was fenced and EFI issued no grants. A simultaneous all-core
+wait and package power measurements remain untested.
