@@ -2080,6 +2080,37 @@ four focus switches and a menu exit with both children reaped. The
 host simulation covered 4,500 submissions, client exit, frame refusal,
 deadline pressure and uncertain hardware failures.
 
+### Interactive native result and cursor issue · December 18
+
+Release `2004fa9dd75901d3`, run retina-elo6t_ut, ran 209.246 seconds
+on the internal panel. The operator reported successful app use and
+exit, with consistent perceived cursor lag (estimated 300 ms) and
+occasional jumps. Pointer responsiveness remains open.
+
+The broker recorded 7,075 submissions, 237 audits, 860 moves with
+surface reuse, 15 drops and 41 focus changes. All 7,076 plane changes
+including handback latched within one refresh of arming. The desktop
+reaped 17 children with zero errors, and the process tree went from
+a peak of 13 to zero. GT wake released, both GGTT comparisons passed,
+10,350 entries were restored and 26 route controls matched. The four
+snapshots agreed and all 221 prior files were unchanged. Ubuntu
+remained first with no one-shot selection. USB exFAT checked clean.
+
+| Timing sample | Mean | Maximum |
+| --- | ---: | ---: |
+| Oldest queued mouse event to dequeue | 1.925 ms | 47.092 ms |
+| Consecutive motion polls | 18.515 ms | 51.331 ms |
+| First consumed input to completed presentation | 16.970 ms | 65.247 ms |
+| Contact report dispatch gap | 15.258 ms | 3,528.480 ms |
+
+The final capture had 9,782 reports and no malformed reports or
+transfer errors. Contact gaps include stationary touches. These
+independent aggregates cannot establish finger-to-panel latency or
+identify jump events. The latch histogram omits time before arming.
+Next trace report completion, dispatch, raw and transformed deltas,
+event coalescing, consumption and latch on the same timeline. Compare
+steady one-finger motion and reversals with a USB mouse if available.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
