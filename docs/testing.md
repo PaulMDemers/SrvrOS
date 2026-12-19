@@ -1586,7 +1586,7 @@ before staging prepare. After a clean preparation and Ubuntu recovery,
 use `--air-bcm4360-receive` for the bounded passive check below.
 Air6,1 permits a single directed probe after the held transmit trial.
 After a verified reply, the association trial can connect and disconnect
-without keys. Credentialed profiles remain disabled.
+without keys. The separate WPA2 trial on this unit requires local input.
 
 Run `make test-air72-bcm4360 test-display-profile` for the synthetic
 controller, platform callbacks, board identity and boot option checks.
@@ -2078,7 +2078,15 @@ unsupported board before reading any Wi-Fi input. On the Air, keep AC
 and the workspace connected. Expect an automatic return to Ubuntu.
 Never put credentials in chat, a launch command, a serial monitor or logs.
 
-For unattended trials the local Ubuntu launcher uses
+On Air6,1 use the local keyboard prompt only. Confirm the displayed
+network is yours before typing. Use the US layout and press Return.
+Empty Return or two minutes without completion skips the check. This
+profile bypasses automatic file input and runs one handshake without
+IP traffic. Require `phase=handshake-complete retired=1 ready=1` and
+check key removal, erasure and disconnect. Keep the association release
+as recovery. Desktop and reconnect modes remain disabled on Air6,1.
+
+For unattended Air7,2 trials the local Ubuntu launcher uses
 `tools/air_bcm4360_key.py` with the verified private proof image.
 Run `make test-air72-bcm4360-input` with Python cryptography installed
 to exercise the writer and kernel reader together using synthetic data.

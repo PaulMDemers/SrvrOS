@@ -2698,7 +2698,9 @@ int main(int argc,char **argv) {
     bool air61_hold=air61_rx && tx_case();
     bool air61_probe=air61_rx && probe_case();
     bool air61_assoc=air61_rx && link_case();
-    bool clean=air_bcm4360_probe(air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
+    bool air61_wpa=air61_rx && proof_case();
+    bool clean=air_bcm4360_probe(air61_wpa ? AIR_BCM_WPA :
+        air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
@@ -2725,6 +2727,12 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(air61_hold ? STA_PASSIVE : STA_TX_HOLD);
         air_bcm4360_prepare(air61_probe ? STA_TX_HOLD : STA_PROBE_ONCE);
         air_bcm4360_prepare(air61_assoc ? STA_PROBE_ONCE : STA_ASSOCIATE);
+        if(air61_wpa) {
+            uint8_t key[32]={1},challenge[32]={2};
+            air_bcm4360_prepare(STA_ASSOCIATE);
+            air_bcm4360_prove(key,challenge,true,NULL,false);
+            for(unsigned i=0;i<32;i++)assert(!key[i] && !challenge[i]);
+        }
         air_bcm4360_personal(false);
         assert(!preparing && !personal.enabled && !prove_mode && !grants && calls==1);
     } else if(air61_test) {

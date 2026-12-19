@@ -75,10 +75,19 @@ on channel 161. The driver received one addressed, matching reply,
 cancelled cleanly and restored policy. All 475 receive mappings and one
 transmit mapping were released. Ubuntu rebound wl.
 
-The next trial permits management frames for one bounded association
-and disconnect with the configured Home AP. The Air6,1 profile table
-does not admit credentialed modes. Check the peer replies, confirmed
-disconnect, PCIe and MAC state and all mapping counts before proceeding.
+Association release `1cfa556acd70cc72` at `d7a60e35f` passed in
+`session-000662f519bde186-00`. The AP accepted the station on primary
+161, width 80 MHz. All five management transmissions completed. The
+local disassociation used reason 8 with both peer checks and release
+confirmed. All 476 mappings were retired. Ubuntu rebound wl. The
+collector initially flagged the routine leave reason. A strict
+receipt check and replay confirmed the result.
+
+The Air6,1 WPA2 trial uses only the local hidden keyboard prompt and
+the existing Air handshake path. No automatic file input, DHCP, DNS,
+HTTP, reconnect or desktop integration is enabled. Preserve the
+successful association release. Require verified key installation,
+removal, disconnect and clean retirement before enabling IP traffic.
 
 ## Automated drag regression
 

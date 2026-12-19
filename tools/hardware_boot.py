@@ -83,7 +83,7 @@ AIR_BCM4360_MODES = {
     "tx-hold": (AIR_BCM4360_HOLD, "Begin a Home join with the transmit producer held"),
     "probe-once": (AIR_BCM4360_PROBE, "Check a single directed Home probe and response"),
     "associate": (AIR_BCM4360_ASSOC, "Associate with the configured peer and disconnect"),
-    "wpa-proof": (AIR_BCM4360_PROOF, "Run automated Home WPA2, DHCP, traffic and reconnect checks"),
+    "wpa-proof": (AIR_BCM4360_PROOF, "Check WPA2 (Air6,1 local prompt only, Air7,2 includes DHCP, traffic and reconnect)"),
     "home": (AIR_BCM4360_HOME, "Open interactive Air Home with the private BCM4360 provider"),
 }
 AIR71_HOME = "ram-usb-air71-"
@@ -93,9 +93,11 @@ AIR61_BCM4360_RECEIVE = "ram-usb-air61-bcm4360-receive-"
 AIR61_BCM4360_HOLD = "ram-usb-air61-bcm4360-tx-hold-"
 AIR61_BCM4360_PROBE = "ram-usb-air61-bcm4360-probe-once-"
 AIR61_BCM4360_ASSOC = "ram-usb-air61-bcm4360-associate-"
+AIR61_BCM4360_WPA = "ram-usb-air61-bcm4360-wpa-proof-"
 AIR61_RADIO = {"attach": AIR61_BCM4360, "prepare": AIR61_BCM4360_PREPARE,
                "receive": AIR61_BCM4360_RECEIVE, "tx-hold": AIR61_BCM4360_HOLD,
-               "probe-once": AIR61_BCM4360_PROBE, "associate": AIR61_BCM4360_ASSOC}
+               "probe-once": AIR61_BCM4360_PROBE, "associate": AIR61_BCM4360_ASSOC,
+               "wpa-proof": AIR61_BCM4360_WPA}
 AIR_HOME_PREFIXES = (AIR_HOME, AIR71_HOME, *AIR61_RADIO.values())
 AIR_EDIMAX = AIR_HOME + "edimax-"
 AIR_EDIMAX_AUTO = AIR_EDIMAX + "auto-"
@@ -3290,7 +3292,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if air_bcm4360 and home != AIR_HOME:
         if (home or air_bcm4360 not in AIR61_RADIO or not air61_desktop_host()
                 or version != f"ram-usb-v22-desktop-{desktop_volume}"):
-            raise ValueError("BCM4360 requires MacBookAir7,2 or MacBookAir6,1 attach/prepare/receive/tx-hold/probe-once/associate")
+            raise ValueError("BCM4360 requires MacBookAir7,2 or MacBookAir6,1 attach/prepare/receive/tx-hold/probe-once/associate/wpa-proof")
         home = AIR61_RADIO[air_bcm4360]
     if air_edimax_package and home != AIR_HOME:
         raise ValueError("Edimax Home requires MacBookAir7,2")

@@ -4226,7 +4226,9 @@ void kmain(void) {
         if(logging) {
 #endif
             __asm__ volatile("cli" ::: "memory");
-            bool clean=air_bcm4360_probe(bcm_proof ? AIR_BCM_TRANSFER :
+            bool handshake_only=bcm_proof && !bcm_check && !bcm_interactive;
+            bool clean=air_bcm4360_probe(handshake_only ? AIR_BCM_WPA :
+                bcm_proof ? AIR_BCM_TRANSFER :
                 bcm_assoc ? AIR_BCM_ASSOC :
                 bcm_probe ? AIR_BCM_PROBE :
                 bcm_hold ? AIR_BCM_HOLD :
@@ -4243,13 +4245,22 @@ void kmain(void) {
                     if(!bcm_power && !bcm_battery_finish())bcm_home_safe=false;
                     if(bcm_discharge && !discharge_finish())bcm_home_safe=false;
                     if(bcm_power)connected_report();
+                } else if(logging && handshake_only && display_profile_is_air61_wifi_board()) {
+                    uint8_t pmk[32],nonce[32];
+                    if(bcm_local_prompt(pmk,nonce,true)) {
+                        console_write("BCM4360  Checking WPA2 and disconnecting. No IP traffic.\n");
+                        console_sync();
+                        __asm__ volatile("cli" ::: "memory");
+                        air_bcm4360_prove(pmk,nonce,false,NULL,false);
+                        __asm__ volatile("sti" ::: "memory");
+                    } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
                 } else if(logging && bcm_proof) {
                     uint8_t pmk[32],nonce[32];
                     enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
                     if(input==BCM_AUTOMATIC)
                         console_write(bcm_interactive?"BCM4360  Automatic Wi-Fi input consumed. Opening interactive Home.\n":
                             "BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
-                    if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
+                    if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce,false))) {
                         uint8_t next_nonce[32];
                         if(wpa2_nonce_generate(next_nonce)) {
                             console_printf("air-bcm4360: interactive=%u\n",(uint64_t)bcm_interactive);
