@@ -3430,6 +3430,7 @@ int main(int argc,char **argv) {
     bool discharge=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-discharge");
     bool connected_power=discharge || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power"));
     unsigned power_countdown=0;
+    bool sleep_guide=false;
     uint64_t power_start=connected_power?(uint64_t)srv_monotonic_us():0;
     uint64_t power_exit=power_start+180000000;
     bool saved_check=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-saved-check");
@@ -3646,6 +3647,12 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,s.audio_trial?"F8 Test    F10 Mute    F11/F12 Volume    F9 Finish":s.keyboard_light_trial?"Keyboard light    F5 off first    F6 up    F5 down    F12 finish":
             "F1 dim    F2 brighten    F12 finish trial and save report");
         spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
+    }
+    else if((wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
+            (sleep_guide=!access("/Sleep-check.txt",R_OK))) {
+        ordinary_lid_poll=wifi_ready;
+        desk_log("deskd: opening Home sleep checklist\n");
+        spawn_app(&s,DESK_APP_TEXT,"/Sleep-check.txt");
     }
     else if(!daily_home && (air61_keys || wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
             !access("/Home-check.txt",R_OK)) {
@@ -5236,14 +5243,30 @@ int main(int argc,char **argv) {
             if (result < 0) {
                 if(ehci_lid_trial) {failed=1;quit=1;}
                 ordinary_lid_poll=false;
+                if(sleep_guide) {
+                    strcpy(s.scene.notice,"Lid sensor unavailable. Leave the lid open and return to console.");
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
+                }
             } else if (result == 2) {
-                strcpy(s.scene.notice,wifi_lid_trial && !wifi_lid_link_ready?
+                strcpy(s.scene.notice,sleep_guide?
+                    "Sleep interrupted. Reopen the lid and wait for audio and files to finish.":
+                    wifi_lid_trial && !wifi_lid_link_ready?
                     "Sleep deferred. Reopen the lid and wait for Wi-Fi before closing it again.":
                     "Sleep deferred. Close any workspace files, then reopen and close the lid.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                 continue;
             } else if (result == 1) {
                 lid_cycles++;
+                if(sleep_guide) {
+                    last_activity=(uint64_t)srv_monotonic_us();
+                    struct srv_wifi_snapshot wifi;
+                    bool online=srv_wifi_snapshot(0,&wifi)==SRV_WIFI_OK && (wifi.flags&SRV_WIFI_CONNECTED);
+                    desk_log("deskd: Home awake cycle=%u connected=%u\n",lid_cycles,(unsigned)online);
+                    strcpy(s.scene.notice,!online?"Awake. Check Wi-Fi in the top bar.":
+                        lid_cycles==1?"Awake 1 of 2. Check both lights and the trackpad before closing again.":
+                        "Awake. Check Wi-Fi and try Test sound before returning to console.");
+                    resume_frame=true;
+                }
                 if(ordinary_lid_poll) {
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
                     continue;
