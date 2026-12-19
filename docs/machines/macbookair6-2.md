@@ -1960,3 +1960,13 @@ receipt and workspace metadata changed on USB. No offline USB check
 ran on return. The archived `browse-return/series.json` compares the
 three passes. None exercised terminal COMRESET. The earlier intermittent
 timeout remains unexplained and physical reset recovery remains unverified.
+
+### Read-only SSD desktop integration scope
+
+From `96c69b5e7` against main `4eaaa7dbf`, add an explicit Air6,2
+regular desktop session with a read-only internal volume. Scope covers
+boot tooling, session dispatch, Files navigation and return verification.
+Start from Apps `ff35230` on the device branch, with UI and ports
+unchanged. Preserve the board and disk checks, USB evidence, shutdown
+deadline, terminal recovery and diagnostic profiles. Next checkpoint
+is an automated session through the Internal SSD shortcut.
