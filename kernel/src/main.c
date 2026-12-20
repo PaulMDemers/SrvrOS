@@ -1383,6 +1383,10 @@ static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_WLAN
         if (display_profile_is_pro112_board() && !sound_trial) {
             launch=false;
+#ifdef SRVROS_PRO112_FENCE
+            extern void pro112_fence_exit(void);
+            pro112_fence_exit();
+#endif
             boot_status("pro112-wlan: saving baseline and returning to Ubuntu\n");
         }
 #endif
@@ -3300,6 +3304,11 @@ void kmain(void) {
         bool retired=captured && haswell_air61_register_sample();
         console_printf("pro112-peer: unit=1 attempted=%u retired=%u sample=1 writes=0 attach=0\n",
             (uint64_t)captured,(uint64_t)retired);
+#ifdef SRVROS_PRO112_FENCE
+        extern void pro112_fence_once(bool, const char *);
+        boot_status("Pro11,2: checking BCM4360 bus-master disable until reset\n");
+        pro112_fence_once(retired, cmdline);
+#endif
 #else
         bool retired=captured && haswell_air61_read_qualify();
         console_printf("pro112-peer: unit=1 attempted=%u retired=%u reads=0 writes=0 attach=0\n",

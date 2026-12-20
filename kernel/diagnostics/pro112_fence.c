@@ -1,0 +1,124 @@
+/* Standalone RAM trial. No BAR access, W1C acknowledgements or DMA grant.
+ * Reset, never a second Command write, returns ownership to the next OS. */
+#include <srvros/air61_read_window.h>
+#include <srvros/console.h>
+#include <srvros/pci.h>
+#include <srvros/timer.h>
+#include <srvros/vmm.h>
+
+extern bool pro112_aer_fence_ready(void);
+enum { INITIAL = 0x0006, FENCED = 0x0402, PENDING = 0x20 };
+static bool attempted, passed;
+static unsigned writes, polls;
+static const struct pci_device *card, *port;
+
+static bool recipe(const char *s) {
+    /* Only the unmodified RAM Retina command line, no other clients. */
+    const char *pattern = "srvros.storage=ram srvros.workspace-volume=######## srvros.trackpad=gestures "
+                          "srvros.desktop=retina-trial srvros.desktop-release=################";
+    if (!s) return false;
+    for (; *pattern; pattern++,s++) {
+        if (*pattern != '#') {
+            if (*s != *pattern) return false;
+        } else if (!((*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f'))) return false;
+    }
+    return !*s;
+}
+
+static bool remapper(void) {
+    const struct air61_read_series_result *r = vmm_air61_read_window_result();
+    if (!r || r->state != AIR61_READ_COMPLETE || r->retired != 2 || r->busy ||
+        !vmm_diagnostic_sole_kernel_root(r->root)) return false;
+    /* Exact dmar1 VER, CAP, ECAP and GSTS from the preceding native run.
+     * RTADDR may move. The reader checks both brackets and pass equality. */
+    for (unsigned i=0; i<2; i++) {
+        const struct air61_read_pass_result *p = vmm_air61_read_window_pass(i);
+        if (!p || p->window.claimed || p->window.state != AIR61_WINDOW_RETIRED ||
+            p->window.frees != 2 || p->reads != 12 || p->attempts != 12 ||
+            p->evidence.pt[80] != AIR61_READ_LEAF) return false;
+        const uint32_t *v = p->values;
+        if (v[0] != 0x41000000 || v[1] != 0x10 || v[2] != 0xd20080 ||
+            v[3] != 0x20660462 || v[4] != v[2] || v[5] || v[6] != 0xf010da ||
+            v[7] || v[11] != v[0]) return false;
+    }
+    return true;
+}
+
+static bool route(void) {
+    uint64_t n = pci_device_count();
+    if (!n || n >= PCI_MAX_DEVICES) return false;
+    for (uint64_t i=0; i<n; i++) {
+        const struct pci_device *d = pci_device_at(i);
+        if (!d) return false;
+        if (!d->bus && d->device == 28 && d->function == 2) {
+            if (port) return false;
+            port = d;
+        }
+        if (d->bus == 2) {
+            if (card || d->device || d->function) return false;
+            card = d;
+        }
+    }
+    return port && card;
+}
+
+static bool check(unsigned phase, unsigned command) {
+    static const struct { uint8_t off; uint32_t value; } upstream[] = {
+        {0,0x8c148086},{8,0x060400d5},{0x18,0x20200},{0x20,0xa060a040},
+        {4,0x100007},{0x40,0x01428010},{0x48,0x0011000e},{0x50,0x70110043}
+    }, endpoint[] = {
+        {0,0x43a014e4},{8,0x02800003},{0x2c,0x0134106b},
+        {0x10,0xa0600004},{0x14,0},{0x18,0xa0400004},{0x1c,0},
+        {0x34,0x48},{0x48,0xfe035801},{0x4c,0x4108},{0x58,0x806805},
+        {0x68,0x44ac09},{0xac,0x20010},{0xbc,0x10110143}
+    };
+    for (unsigned i=0; i<sizeof upstream/sizeof upstream[0]; i++)
+        if (pci_read_config32(port,upstream[i].off) != upstream[i].value) return false;
+    for (unsigned i=0; i<sizeof endpoint/sizeof endpoint[0]; i++)
+        if (pci_read_config32(card,endpoint[i].off) != endpoint[i].value) return false;
+    uint32_t aer[7];
+    for (unsigned i=0; i<7; i++) {
+        if (!pci_read_extended_config32(card,0x100+4*i,&aer[i])) return false;
+        if (!i && aer[0] != 0x13c10001) return false;
+    }
+    uint32_t status = pci_read_config32(card,0xb4), cmd = pci_read_config32(card,4);
+    console_printf("pro112-fence-state: phase=%u command=%x device=%x ue=%x ce=%x us=%u\n",
+        (uint64_t)phase,(uint64_t)cmd,(uint64_t)status,(uint64_t)aer[1],(uint64_t)aer[4],timer_monotonic_us());
+    return cmd == (0x08100000u | command) && status == 0x00123c10 &&
+        aer[1] == 0x8000 && !aer[2] && aer[3] == 0x62030 &&
+        aer[4] == 0x2000 && aer[5] == 0x2000 && aer[6] == 0xaf;
+}
+
+static bool run(bool ready, const char *cmdline) {
+    if (!ready || !recipe(cmdline) || !timer_reference_ready() || !pro112_aer_fence_ready() ||
+        !remapper() || !route() || !check(0, INITIAL) ||
+        pci_read_config16(card,0xb6) != 0x12 || pci_read_config16(card,4) != INITIAL) return false;
+    /* Air fence: preserve MEM, clear MASTER, mask legacy INTx. Never touch
+     * the adjacent status halfword. Permit no retry or automatic re-enable. */
+    writes++;
+    pci_write_config16(card,4,FENCED);
+    if (pci_read_config16(card,4) != FENCED) return false;
+    for (unsigned i=0; i<1000; i++) {
+        uint16_t status = pci_read_config16(card,0xb6);
+        polls++;
+        if ((status & ~PENDING) != 0x12) return false;
+        if (!(status & PENDING))
+            return check(1,FENCED) && timer_delay_us(20000) && check(2,FENCED);
+        if (!timer_delay_us(10)) return false;
+    }
+    return false;
+}
+
+void pro112_fence_once(bool ready, const char *cmdline) {
+    if (attempted) return;
+    attempted = true;
+    passed = run(ready,cmdline);
+    console_printf("pro112-fence: writes=%u polls=%u held=%u attach=0\n",
+        (uint64_t)writes,(uint64_t)polls,(uint64_t)passed);
+}
+
+void pro112_fence_exit(void) {
+    bool held = passed && check(3,FENCED);
+    console_printf("pro112-fence-end: writes=%u held=%u restore=reset attach=0\n",
+                   (uint64_t)writes,(uint64_t)held);
+}

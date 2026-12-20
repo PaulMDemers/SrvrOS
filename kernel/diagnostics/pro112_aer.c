@@ -66,3 +66,19 @@ void pro112_aer_capture(bool after) {
     console_printf("pro112-aer-end: before=%u after=%u writes=0\n",
         (uint64_t)complete[0],(uint64_t)complete[1]);
 }
+
+/* Only the command-only trial consumes this exact pre/post scan history.
+ * Require the known sticky flags without acknowledging any of them. */
+bool pro112_aer_fence_ready(void) {
+    for (unsigned i=0; i<2; i++) {
+        const struct aer_snapshot *p = &samples[i][0], *e = &samples[i][1];
+        if (!complete[i] || p->header || p->command != 0x00100007 ||
+            p->device != 0x0011000e || p->link != 0x70110043 ||
+            !e->extended || e->header != 0x13c10001 || e->command != 0x08100006 ||
+            e->device != 0x00123c10 || e->link != 0x10110143 ||
+            e->ue != 0x8000 || e->mask || e->severity != 0x62030 ||
+            e->ce != 0x2000 || e->correctable_mask != 0x2000 || e->control != 0xaf)
+            return false;
+    }
+    return true;
+}

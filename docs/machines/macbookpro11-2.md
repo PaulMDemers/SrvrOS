@@ -20,6 +20,16 @@ recovery. Keep the card fenced until reset. No BAR mapping or loads,
 status acknowledgement, radio, driver, remapper programming or Home
 change. PCI observations alone cannot establish internal engine idle.
 
+Build `make pro112-fence test-pro112-fence` and qualify with
+`SRVROS_PRO112_FENCE=1` using the RAM Retina recipe. The exact Pro
+admission requires matching PCI/AER, empty BAR mappings and two retired
+include-all samples. Command changes from `0006` to `0402` only.
+The Air-style drain allows 1,000 polls with 10 µs waits. A delayed
+check follows after at least 20 ms, and a final check precedes exit.
+Rejections and readback failures do not trigger a retry. Replay
+`python3 tools/pro112_fence.py <session-directory>`. Separately compare
+the Ubuntu driver, PCI route, command, D0 and link after reset.
+
 ### BCM4360 DMA isolation check · 20 December 2026
 
 **Driver remains detached.** Source `f960e3dbe`, release

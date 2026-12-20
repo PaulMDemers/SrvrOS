@@ -1,0 +1,131 @@
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+#include <inttypes.h>
+#include "../kernel/diagnostics/pro112_aer.c"
+#include "../kernel/diagnostics/pro112_fence.c"
+
+static const char args[] = "srvros.storage=ram srvros.workspace-volume=12345678 srvros.trackpad=gestures "
+                           "srvros.desktop=retina-trial srvros.desktop-release=0123456789abcdef";
+static struct pci_device devices[] = {{.device=28,.function=2},{.bus=2},{.bus=2}};
+static unsigned count, stores, pending;
+static bool ignored, stopped, emit, late;
+static uint64_t now;
+static struct air61_read_series_result series;
+static struct air61_read_pass_result passes[2];
+static uint32_t rp[64] = {
+    [0]=0x8c148086,[1]=0x100007,[2]=0x060400d5,[6]=0x20200,[8]=0xa060a040,
+    [16]=0x1428010,[18]=0x11000e,[20]=0x70110043
+};
+static uint32_t ep[64] = {
+    [0]=0x43a014e4,[1]=0x8100006,[2]=0x02800003,[4]=0xa0600004,[6]=0xa0400004,
+    [11]=0x0134106b,[13]=0x48,[18]=0xfe035801,[19]=0x4108,[22]=0x806805,
+    [26]=0x44ac09,[43]=0x20010,[45]=0x123c10,[47]=0x10110143
+};
+static uint32_t ext[] = {0x13c10001,0x8000,0,0x62030,0x2000,0x2000,0xaf};
+uint64_t pci_device_count(void) { return count; }
+const struct pci_device *pci_device_at(uint64_t i) { return devices+i; }
+uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
+    assert(!(off&3));
+    return (d->bus ? ep : rp)[off/4];
+}
+uint16_t pci_read_config16(const struct pci_device *d,uint8_t off) {
+    assert(d == devices+1 && (off == 4 || off == 0xb6));
+    if (off == 4) return ep[1];
+    if (stores && pending) { pending--; return 0x32; }
+    return ep[45] >> 16;
+}
+bool pci_read_extended_config32(const struct pci_device *d,uint16_t off,uint32_t *out) {
+    assert(off>=256 && off<=280 && !(off&3));
+    *out = d->bus ? ext[(off-256)/4] : 0;
+    return true;
+}
+void pci_write_config16(const struct pci_device *d,uint8_t off,uint16_t v) {
+    assert(d==devices+1 && off==4 && v==0x402 && ep[1]==0x08100006 && !stores);
+    stores++;
+    if (!ignored) ep[1]=(ep[1]&0xffff0000)|v;
+}
+bool timer_reference_ready(void) { return true; }
+bool timer_delay_us(uint64_t us) {
+    assert(us==10 || us==20000);
+    now+=us;
+    if (late) ep[1] |= 4;
+    return !stopped;
+}
+uint64_t timer_monotonic_us(void) { return ++now; }
+bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==4096; }
+const struct air61_read_series_result *vmm_air61_read_window_result(void) { return &series; }
+const struct air61_read_pass_result *vmm_air61_read_window_pass(unsigned i) { return &passes[i]; }
+void console_printf(const char *fmt, ...) {
+    if (!emit) return;
+    va_list args;
+    va_start(args, fmt);
+    while (*fmt) {
+        if (*fmt != '%') putchar(*fmt);
+        else {
+            fmt++;
+            assert(*fmt == 'x' || *fmt == 'u');
+            printf(*fmt == 'x' ? "0x%016" PRIx64 : "%" PRIu64, va_arg(args, uint64_t));
+        }
+        fmt++;
+    }
+    va_end(args);
+}
+static void reset(void) {
+    attempted=passed=ignored=stopped=late=false;
+    card=port=NULL;
+    stores=writes=polls=pending=0;
+    count=2;
+    ep[1]=0x08100006;
+    ep[45]=0x123c10;
+    ext[1]=0x8000;
+    series=(struct air61_read_series_result){.root=4096,.state=AIR61_READ_COMPLETE,.retired=2};
+    for (unsigned i=0; i<2; i++) {
+        memset(&passes[i],0,sizeof passes[i]);
+        passes[i].window.state=AIR61_WINDOW_RETIRED;
+        passes[i].window.frees=2;
+        passes[i].attempts=passes[i].reads=12;
+        passes[i].evidence.pt[80]=0x80000000fed91039ull;
+        uint32_t v[]={0x41000000,16,0xd20080,0x20660462,0xd20080,0,0xf010da,0,0,0x12345000,0,0x41000000};
+        memcpy(passes[i].values,v,sizeof v);
+    }
+    pro112_aer_capture(false);
+    pro112_aer_capture(true);
+}
+static void trial(bool success,unsigned expected) {
+    pro112_fence_once(true,args);
+    assert(passed==success && stores==expected);
+    pro112_fence_once(true,args);
+    pro112_fence_exit();
+    assert(stores==expected && writes==expected);
+}
+int main(int argc,char **argv) {
+    reset();
+    if (argc==2) {
+        emit=true;
+        pro112_fence_once(true,args);
+        if (!strcmp(argv[1],"lost")) ep[1]|=4;
+        pro112_fence_exit();
+        return 0;
+    }
+    trial(true,1);
+    assert(polls==1 && ep[1]==0x08100402);
+    reset(); pending=999; trial(true,1); assert(polls==1000);
+    reset(); pending=1000; trial(false,1); assert(polls==1000);
+    reset(); ignored=true; trial(false,1);
+    reset(); stopped=true; trial(false,1);
+    reset(); late=true; trial(false,1);
+    reset(); count=3; trial(false,0);
+    reset(); series.retired=1; trial(false,0);
+    reset(); passes[1].values[0]|=0x80000000; trial(false,0);
+    reset(); passes[0].evidence.pt[80]^=4096; trial(false,0);
+    reset(); samples[0][1].ce=0; trial(false,0);
+    reset(); ext[1]=0; trial(false,0);
+    reset(); ep[1]|=0x400; trial(false,0);
+    reset(); ep[45]|=0x200000; trial(false,0);
+    reset(); ep[11]=0x0117106b; trial(false,0); ep[11]=0x0134106b;
+    reset(); pro112_fence_once(true,"srvros.storage=ram"); trial(false,0);
+    reset(); pro112_fence_once(false,args); trial(false,0);
+    puts("Pro11,2 fence: admission, 16-bit store, timeout, delayed drift and no retry passed");
+}

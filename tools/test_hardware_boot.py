@@ -4492,6 +4492,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_remap_private_kernel(self):
         self.check_pro112_private_kernel("remap")
 
+    def test_pro112_fence_private_kernel(self):
+        self.check_pro112_private_kernel("fence")
+
     def check_pro112_private_kernel(self, profile):
         for name in ("limine-binary/BOOTX64.EFI", f"pro112-{profile}/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
