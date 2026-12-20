@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Native BCM4360 baseline · scope
+
+On the same inventory branch, add an isolated RAM Retina image using
+the accepted Pro ECAM handoff. Sample RP03 and ARPT configuration twice
+before attachment and inspect CPU page tables for the Linux-sized BAR
+ranges. Save receipts to the trial USB and return automatically. No BAR
+sizing, device mapping, selector changes, error acknowledgement, DMA
+setup, private driver linkage or radio traffic. Keep Home unchanged.
+
 ### Internal BCM4360 inventory · 19 December 2026
 
 Branch `device/macbookpro11-2/bcm4360-inventory` starts from `70224da1b`
