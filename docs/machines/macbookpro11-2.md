@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 shadow identification · scope
+
+Continue #681 from 1cbaeec59 on the matched pins with origin/main
+86f982578 inspected. Add an isolated board ID diagnostic, host faults
+and replay to the fixed ChipCommon trial. Require the accepted status
+profile, fence and selector checks. Read only revision-11 signature,
+format, subsystem IDs and board revision twice. No board dump, MMIO
+writes, STA, DMA enablement, OTP selection or serial ROM commands.
+
 ### BCM4360 ChipCommon validation · 20 December 2026
 
 Source `0189a1c21` continues #681 on the same matched pins, with
