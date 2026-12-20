@@ -10,14 +10,36 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 shadow identification · scope
+### BCM4360 shadow identification · 20 December 2026
 
-Continue #681 from 1cbaeec59 on the matched pins with origin/main
-86f982578 inspected. Add an isolated board ID diagnostic, host faults
-and replay to the fixed ChipCommon trial. Require the accepted status
-profile, fence and selector checks. Read only revision-11 signature,
-format, subsystem IDs and board revision twice. No board dump, MMIO
-writes, STA, DMA enablement, OTP selection or serial ROM commands.
+Source `b0e47043c` continues #681 on the same pins with origin/main
+`86f982578` inspected. Build `make pro112-boardid test-pro112-boardid`
+and qualify Retina with `SRVROS_PRO112_BOARDID=1`. Replay via
+`python3 tools/pro112_boardid.py SESSION`.
+
+The unattended image requires Command `0402`, the five recorded PCI
+selectors, the same chip, ROM pointer and both full ChipCommon samples.
+Four SROM control checks bracket two passes of 16-bit shadow reads.
+Each pass follows the [Broadcom revision 11 word layout](https://android.googlesource.com/kernel/msm/%2B/b25668b0a8d7683319d5d8210b417dbb205d1c7f/drivers/net/wireless/bcmdhd/include/bcmsrom_fmt.h).
+
+| Word | BAR0 offset | Check |
+| --- | --- | --- |
+| 64 | `3880` | Signature `0634` |
+| 233 | `39d2` | Format 11, stable upper byte |
+| 2 | `3804` | Subsystem product `0134` |
+| 3 | `3806` | Subsystem vendor `106b` |
+| 65 | `3882` | Matching nonzero, non-erased revision |
+
+The status-only count remains 12. The mapping total includes those 12
+loads, four guards and ten shadow loads. Failure suppresses revision
+output. No full-image CRC verification, serial commands, selector or
+MMIO writes, driver attachment or bus-master re-enable. A matching
+shadow does not establish STA GET_REVINFO or IOMMU isolation.
+
+The register, cleanup and PCI fence fixtures passed under ASan and
+UBSan. Log replay rejected incomplete and inconsistent evidence.
+Release `975b331e6d009086` passed both exact-stage workspace VM cases.
+Physical validation is pending.
 
 ### BCM4360 ChipCommon validation · 20 December 2026
 
