@@ -6603,3 +6603,28 @@ activity before requesting reboot. Preserve per-client counters and
 the boot ID. Use this run's collect.py to distinguish enabled and
 disabled inheritance without treating the workload as proof of either.
 No native reset, retirement, VT-d change or mapping grant.
+
+#### Controlled copy return · 00066316d21ee63a-00
+
+The workload succeeded but the blitter was disabled at every sample.
+On the launching Ubuntu boot 11 matched clients showed zero copy
+delta over 5.022 s. After three warm-ups, the five measured clients
+verified 15 private 4096-byte copies and closed. Counters were 4720,
+15280, 8480, 26080 and 3600 ns (58,160 ns total). The journal reached
+reboot.target 4.015 s after helper exit. This leaves the intervening
+driver and firmware state unknown.
+
+On release `67797f99737744c2` the five BCS samples from 2,072 to
+111,238 µs showed zero head, tail, start and control. All five engine
+queues matched baseline `00066316b1196537-00`. Both control passes
+from 68,933 to 76,005 µs read zero on all five engines and GDRST.
+Wake released at 113,116 µs, all 16 aliases retired and the protected
+64 KiB interval stayed reserved. No hardware reset or retirement
+authority follows. The enabled control baseline remains outstanding.
+
+The collector verified all three cumulative logs, changed boot ID,
+empty GRUB one-shot, EFI and recovery hashes. The desktop and cleanup
+reported success. Only .srvros/meta changed among existing USB files.
+SSD buffers stayed pinned with both engines running, shared translation
+stayed off at both samples and Wi-Fi remained fenced. Peer replay
+still denies retirement. Preserve the same restrictions.
