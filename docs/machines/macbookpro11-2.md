@@ -10,14 +10,36 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 primary selector restoration · scope
+### BCM4360 primary selector restoration · 20 December 2026
 
-Continue #681 on the accepted pins with a separate RAM Retina kernel,
-host fault injection and log replay. After the Pro PCI fence, switch
-only PCI offset `80` from `18001000` to the observed ROM address
-`1810a000` and restore the saved value. Require unchanged companion
-selectors, status and fence through exit. No BAR mapping, ROM read,
-driver, radio, DMA enable or Home changes.
+**Primary window switch and restoration passed on this unit.** Source
+`9eca46ec0`, release `c4af368072e75880`, session
+`session-0006630b0988dc2d-00`. Build with
+`make pro112-winswitch test-pro112-winswitch`, qualify the RAM Retina
+recipe with `SRVROS_PRO112_WINSWITCH=1` and replay with
+`python3 tools/pro112_winswitch.py <session-directory>`.
+
+After one Command write from `0006` to `0402`, Transactions Pending
+was clear at the first poll. The trial saved `18001000` at PCI offset
+`80`, selected `1810a000` and read it back. The second selector write
+restored `18001000`. Immediate, 20 ms delayed and pre-exit readbacks
+matched. Companion window checks passed, the existing AER flags stayed
+unchanged and bus mastering remained disabled through the exit check.
+
+The trial did not map the BARs, read the ROM, attach a driver or
+operate the radio. Both VT-d samples showed translation disabled.
+The selector result does not establish DMA isolation or engine idle.
+
+Ubuntu restored Command `0006`, D0, link, BARs, `bcma-pci-bridge`,
+three BCMA cores and IOMMU group state. Both USB hub child descriptor
+failures recurred. All four logs replayed and all 308 prior files matched.
+All five window fields matched in both Ubuntu samples before and both
+samples after the trial. The exFAT check passed. Ubuntu remained first
+with both one-shot overrides clear.
+
+Next combine the read-only BAR mapping and selector rollback for a
+bounded enumeration ROM read. Verify the Pro core layout before using
+any wrapper addresses and keep bus mastering disabled.
 
 ### BCM4360 selector and fixed ChipCommon identification · 20 December 2026
 
