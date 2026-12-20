@@ -227,6 +227,22 @@ AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources"
              "Reopening workspace")
 
 
+def verify_dispatch(log, result):
+    rows = [s for s in log.splitlines() if s.startswith(("s3-dispatch", "air72-resources"))]
+    if len(rows) != 2 or rows[1] != "air72-resources: functions=26 bridges=11 stable=1 sleep=0":
+        raise ValueError("Missing CPU return or PCI resource verification")
+    match = re.fullmatch(r"s3-dispatch: private=(0x[0-9a-f]{1,16}) observed=(0x[0-9a-f]{1,16}) "
+                         r"kernel=(0x[0-9a-f]{1,16}) pm1=0x0{0,15}1 lid=0x0{1,16} returned=1 sleep=0", rows[0])
+    if not match or not (0 <= log.find("air72-step: 5 ") < log.index(rows[0]) < log.find("s3-vector:") <
+                         log.find("air72-step: 7 ") < log.index(rows[1]) < log.find("s3-interrupts: phase=awake-paused")):
+        raise ValueError("Invalid CPU return or misplaced PCI check")
+    root, live, kernel = (int(s, 16) for s in match.groups())
+    if (not 0 < root <= 0xffffffff or root % 4096 or root != live or kernel != result["root"] or
+            root in (kernel, result["low"], result["facs"] & ~4095)):
+        raise ValueError("Wrong wake return address space")
+    return dict(dispatch_root=root, cpu_returned=True, pci_bridges_checked=11)
+
+
 def verify_controller_window(log):
     rows = [line for line in log.splitlines() if line.startswith("air72-controller")]
     if len(rows) != 2 or rows[0] != "air72-controller: begin=1 gn28=0 gn46=0 ecss=0 sleep=0":
@@ -475,11 +491,15 @@ def verify_wake_pci(log, lines, peers=False, joined=False):
 
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
                         vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False,
-                        peers=False, joined=False, prepared=False, methods=False, controller_trial=False):
+                        peers=False, joined=False, prepared=False, methods=False, controller_trial=False, return_trial=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
+    if return_trial:
+        controller_trial = True
+    elif any(line.startswith(("s3-dispatch", "air72-resources")) for line in log.splitlines()):
+        raise ValueError("Unexpected wake dispatch")
     if controller_trial:
         methods = True
     elif any(line.startswith("air72-controller") for line in log.splitlines()):
@@ -726,6 +746,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             if vector or samples:
                 result.update(verify_vector(log, samples, result))
                 if controller_trial:
+                    if return_trial:
+                        result.update(verify_dispatch(log, result))
                     pads = result["gpio"]
                     if not pads["stable"] or pads["pad28"] != 0 or pads["pad46"] != 0:
                         raise ValueError("Unexpected GPIO baseline for physical controller interval")
@@ -1092,6 +1114,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-return", action="store_true", help="verify awake CPU return and PCI resources")
     mode.add_argument("--s3-controller", action="store_true", help="require physical ECSS and GN46 preparation and rollback")
     mode.add_argument("--s3-methods", action="store_true", help="require private Air firmware transition and hardware handback")
     mode.add_argument("--s3-prepared", action="store_true", help="require private Darwin policy, delayed timer pause and console checkpoints")
@@ -1118,13 +1141,13 @@ if __name__ == "__main__":
     log = args.log.read_text(errors="replace")
     if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
-            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared or args.s3_methods or args.s3_controller):
+            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared or args.s3_methods or args.s3_controller or args.s3_return):
         result = {"inventory": verify_s3_inventory(
             log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm,
             xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector,
             connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route, wake=args.s3_wake,
             peers=args.s3_peers, joined=args.s3_joined, prepared=args.s3_prepared, methods=args.s3_methods,
-            controller_trial=args.s3_controller)}
+            controller_trial=args.s3_controller, return_trial=args.s3_return)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

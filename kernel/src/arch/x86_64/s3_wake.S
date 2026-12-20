@@ -115,6 +115,8 @@ s3_wake_long:
     movw %ax, %ss
     movw %ax, %ds
     movw %ax, %es
+.global s3_wake_dispatch
+s3_wake_dispatch:
     jmp *s3_wake_return(%rip)
 .balign 8
 s3_wake_return:
@@ -152,6 +154,7 @@ s3_resume_firmware_pat: .quad 0
 .Lreturn_idtr: .skip 10
 .Lreturn_ports: .long 0
 .Lreturn_rtc_base: .byte 0
+.Lawake: .byte 0
 .balign 2
 .global s3_resume_pm1_status, s3_resume_lid_status
 s3_resume_pm1_status: .word 0
@@ -160,7 +163,7 @@ s3_resume_lid_status: .byte 0
 .text
 .global s3_fixture_enter, s3_fixture_resume
 .type s3_fixture_enter, @function
-s3_fixture_enter:
+.macro save_context
     pushq %rbp
     pushq %rbx
     pushq %r12
@@ -174,6 +177,10 @@ s3_fixture_enter:
     movq %rax, .Lreturn_cr4(%rip)
     sgdt .Lreturn_gdtr(%rip)
     sidt .Lreturn_idtr(%rip)
+.endm
+s3_fixture_enter:
+    save_context
+    movb $0, .Lawake(%rip)
     movl %r8d, .Lreturn_ports(%rip)
     movb %cl, .Lreturn_rtc_base(%rip)
     wbinvd
@@ -201,6 +208,26 @@ s3_fixture_enter:
     xorl %eax, %eax
     jmp .Lunwind
 .size s3_fixture_enter, . - s3_fixture_enter
+
+/* Awake only. Jump into the copied page at its final indirect branch.
+ * Use the actual private-root return, status sampler and stack unwind.
+ * No sleep write, segment reload, POST or alarm access on this path. */
+.global s3_test_dispatch
+.type s3_test_dispatch, @function
+s3_test_dispatch:
+    save_context
+    movb $1, .Lawake(%rip)
+    movb $0, .Lreturn_rtc_base(%rip)
+    movl %edx, .Lreturn_ports(%rip)
+    movq %rdi, %r8
+    movq %rsi, %r9
+    movl $0x277, %ecx
+    rdmsr
+    movl %eax, %esi
+    movl %edx, %edi
+    movq %r8, %cr3
+    jmp *%r9
+.size s3_test_dispatch, . - s3_test_dispatch
 
 /* Only the private trampoline targets this higher-half entry. Both roots
  * share this code and data. Restore the kernel root before using a stack,
@@ -252,9 +279,12 @@ s3_fixture_resume:
     movq %rax, %cr4
     lgdt .Lreturn_gdtr(%rip)
     lidt .Lreturn_idtr(%rip)
+    cmpb $0, .Lawake(%rip)
+    jne .Lreturned
     rtc_stage .Lreturn_rtc_base(%rip), S3_RTC_STACK
     movb $0xa4, %al
     outb %al, $0x80
+.Lreturned:
     movl $1, %eax
 .Lunwind:
     popq %r15

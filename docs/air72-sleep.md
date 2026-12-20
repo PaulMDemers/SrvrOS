@@ -876,6 +876,50 @@ source rollback. Require verified ECSS 3 on both sides, final zero,
 verified GPIO restoration, no retry and the full peers result. The
 older `--s3-methods` profile refuses the new controller records.
 
+Release `4fd47057e8b4f2c6` completed the physical controller trial
+awake. After 100048 us the Air read ECSS 3 on both sides of the
+published interval. The controller cleared on the first attempt and
+both pad bytes matched. The timer delivered interrupts and USB reopened
+with the original sector on port 13.
+
+### Executing the 64-bit wake return while awake
+
+The storage-only `--air72-s3-return` profile adds one controlled
+transfer while the vector is live at step 5. Keep AC and only the
+direct workspace USB attached. Empty the SD slot, leave the lid open
+and avoid all input. Photograph the last checkpoint and error after a
+60-second stop. A CPU fault or failed rollback can require a manual
+power cycle. The Air never writes the PM1 sleep command in this trial.
+
+The wake page remains absent from the normal kernel address space.
+The test saves the live stack, descriptor tables, CR3 and CR4, selects
+the private page tables and jumps to the final indirect branch of
+the copied page. The normal resume code records the incoming CR3,
+restores the kernel page tables, samples PM1 and lid status and returns
+to the saved stack. Require the expected private CR3, original PAT,
+unchanged image, kernel root and isolated wake sources. This exercises
+the high memory handback described in the
+[Linux x86 wake implementation](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/acpi/wakeup_64.S#L17-L44).
+It skips firmware entry, 16-bit and 32-bit startup, segment reload,
+POST, RTC and actual power loss. In Q35, run the same dispatch before
+a separate firmware S3 transition.
+
+With bus mastering paused for the three peers, snapshot commands and
+bridge routing. Compare all 26 enumerated identities, headers and BAR
+sets and all 11 bridge bus and address windows. Exclude the changing
+secondary status halfword. Recheck around the transfer, before interrupt
+delivery and before returning DMA permissions. A detected mismatch
+blocks handback even if a later sample matches. Do not program replacement
+BARs or bridge windows. A stable result establishes continuity only for
+the awake interval.
+
+Run `make test-air72-peers test-air72-power-report` and
+`python3 tools/s3_fixture_smoke.py` with the rebuilt generic kernel.
+On return use `python3 tools/air72_power.py --s3-return EXIT_LOG`.
+Require exactly one dispatch between step 5 and the vector result,
+one resource check at step 7, the previous controller checks and all
+nine steps. The controller-only verifier rejects the newer trace.
+
 ## Remaining sleep work
 
 Before Air S3,

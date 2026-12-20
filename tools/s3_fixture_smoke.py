@@ -146,6 +146,12 @@ def main():
                         r"^s3-rehearsal: low=(0x[0-9a-f]+) private=(0x[0-9a-f]+) kernel=(0x[0-9a-f]+) "
                         r"bytes=([0-9]+) readback=1 retired=1 facs_same=1 sleep=0$", first, re.M)
                     assert len(rehearsal) == 1
+                    dispatch = re.findall(
+                        r"^s3-dispatch: private=(0x[0-9a-f]+) observed=(0x[0-9a-f]+) kernel=(0x[0-9a-f]+) "
+                        r"pm1=(0x[0-9a-f]+) lid=0x0+ returned=1 sleep=0$", first, re.M)
+                    assert len(dispatch) == 1 and dispatch[0][0] == dispatch[0][1]
+                    assert dispatch[0][2] == rehearsal[0][2] and int(dispatch[0][3], 16) < 65535
+                    assert first.index("s3-rehearsal:") < first.index("s3-dispatch:") < first.index("s3-vector:")
                     vectors = [line for line in first.splitlines() if line.startswith("s3-vector")]
                     assert vectors == [f"s3-vector: low={rehearsal[0][0]} published=1 checked=1 "
                                        "withdrawn=1 retired=1 facs_same=1 sleep=0"]

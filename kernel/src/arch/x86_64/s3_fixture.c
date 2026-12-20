@@ -34,6 +34,8 @@ extern volatile uint64_t s3_resume_firmware_pat;
 extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native, uint8_t rtc_base, uint32_t ports);
 extern void s3_fixture_resume(void);
 extern void s3_private_resume(void);
+extern const uint8_t s3_wake_dispatch[];
+extern bool s3_test_dispatch(uint64_t root, uint64_t target, uint32_t ports);
 extern volatile uint64_t s3_resume_wake_cr3;
 void gdt_resume_tss(void);
 
@@ -494,10 +496,17 @@ struct air72_interval {
     struct air_peer_hold *peers;
     const struct air72_sources *sources;
     struct s3_timer_window timer;
-    bool visited, before, live, retired, passed;
+    struct air_routes routes;
+    bool execute, route_fault, visited, before, live, retired, passed;
 };
 
 static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t port, struct air72_interval *interval);
+
+/* A transient mismatch must not be erased by a later successful read. */
+static bool air72_routes_intact(struct air72_interval *interval) {
+    if (!air_routes_check(&interval->routes, false)) interval->route_fault = true;
+    return !interval->route_fault;
+}
 
 static bool air72_interval_ready(const struct air72_interval *interval) {
     return scheduler_s3_parked() && lapic_periodic_timer_paused() &&
@@ -526,6 +535,11 @@ static bool air72_armed_vector(void *context, const struct air72_sources *source
 
 static void air72_run_interval(struct air72_interval *interval, bool controller) {
     s3_air72_progress(3);
+    if (interval->execute && !air_routes_check(&interval->routes, true)) {
+        interval->route_fault = true;
+        console_write("air72-resources: refused=capture sleep=0\n");
+        return;
+    }
     struct air72_controller owner = {.decoded=air72_gpio_decoded};
     const struct air72_checkpoint checkpoint = {air72_armed_vector, interval, controller ? &owner : NULL};
     interval->passed = air72_event_checkpoint(pmm_phys_to_virt(interval->facs), &checkpoint);
@@ -533,6 +547,12 @@ static void air72_run_interval(struct air72_interval *interval, bool controller)
      * enable interrupts with ACPI mode or a wake source left armed. */
     s3_air72_progress(7);
     bool safe = !owner.unsafe && !inw(0x1804) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
+    if (interval->execute) {
+        bool stable = air72_routes_intact(interval);
+        console_printf("air72-resources: functions=%u bridges=%u stable=%u sleep=0\n",
+            (uint64_t)AIR_FUNCTIONS, (uint64_t)AIR_BRIDGES, (uint64_t)stable);
+        safe = safe && stable;
+    }
     bool timer = s3_interrupts_finish(&interval->timer, safe);
     interval->passed = timer && interval->passed;
 }
@@ -614,7 +634,8 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=board sleep=0\n");
         return;
     }
-    bool controller = check == AIR72_CONTROLLER;
+    bool execute = check == AIR72_RETURN;
+    bool controller = execute || check == AIR72_CONTROLLER;
     bool peers = controller || check == AIR72_PEERS;
     if (peers && !air_prepared) return;
     if (peers) air_prepared = false;
@@ -668,7 +689,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
             console_printf("air72-peers: acquired=%u checked=%u attempted=%x verified=%x bus=%u\n",
                 (uint64_t)acquired, (uint64_t)hold.checked, (uint64_t)hold.attempted,
                 (uint64_t)hold.verified, (uint64_t)hold.failed_bus);
-        struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold};
+        struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold, .execute=execute};
         if (peers && acquired) {
             air72_sleep_fields(map, gpu);
             air72_run_interval(&interval, controller);
@@ -683,7 +704,10 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         if (peers) {
             bool held = acquired && air_peers_check(&hold, false) && interval.passed &&
                 interval.visited && interval.retired && hold.checked == 5;
-            bool restored = air_peers_restore(&hold);
+            /* Do not restore bus mastering through a changed bridge.
+             * Check once more after the timer has delivered interrupts. */
+            bool resources = !execute || !acquired || air72_routes_intact(&interval);
+            bool restored = resources && air_peers_restore(&hold);
             for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
                 const struct air_peer_spec *s = &air_peers[i];
                 console_printf("air72-peer: bus=%u cap=%x status=%x expected=%x\n",
@@ -812,6 +836,27 @@ static bool wake_page_readback(const struct wake_page *w) {
     return matches;
 }
 
+/* Execute the final branch of the copied image in long mode. The shared
+ * resume entry must observe the private root, restore the saved kernel
+ * root and stack and sample the platform's wake status before returning.
+ * The Q35 fixture runs this before its separate firmware transition. */
+static bool test_wake_dispatch(const struct wake_page *page, uint32_t ports) {
+    uintptr_t offset = (uintptr_t)s3_wake_dispatch - (uintptr_t)s3_wake_start;
+    if (offset >= wake_size() || !vmm_kernel_root_current(page->kernel) ||
+        !image_matches(pmm_phys_to_virt(page->low))) return false;
+    uint64_t pat = s3_read_pat();
+    s3_resume_pm1_status = UINT16_MAX;
+    s3_resume_lid_status = UINT8_MAX;
+    s3_resume_firmware_pat = ~pat;
+    s3_resume_wake_cr3 = 0;
+    bool returned = s3_test_dispatch(page->root, page->low + offset, ports);
+    uint32_t status = s3_resume_pm1_status | ((uint32_t)s3_resume_lid_status << 16);
+    return returned && vmm_kernel_root_current(page->kernel) && s3_resume_wake_cr3 == page->root &&
+        s3_resume_firmware_pat == pat && s3_read_pat() == pat &&
+        (ports == S3_STATUS_AIR72 ? status == 1 : ports == S3_STATUS_Q35 && status < UINT16_MAX) &&
+        image_matches(pmm_phys_to_virt(page->low));
+}
+
 static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port) {
     return rehearse_vector(facs, candidate, vector_port, NULL);
 }
@@ -846,6 +891,8 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
     if (wake_page_prepare(&w, candidate, cr0, s3_read_pat(), 0))
         readback = wake_page_readback(&w);
     bool published = false, checked = false, withdrawn = false;
+    bool execute = interval ? interval->execute : vector_port == 0x604;
+    bool dispatched = false;
     if (vector_port && readback) {
         struct s3_vector v = {pmm_phys_to_virt(facs), before, (uint32_t)w.low, false};
         uint16_t control = inw(vector_port);
@@ -859,6 +906,14 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
             interval->live = checked && air72_interval_ready(interval) && s3_vector_matches(&v);
             checked = interval->live;
         }
+        if (execute && checked) {
+            dispatched = (!interval || air72_routes_intact(interval)) &&
+                test_wake_dispatch(&w, interval ? S3_STATUS_AIR72 : S3_STATUS_Q35);
+            checked = dispatched && s3_vector_matches(&v) && inw(vector_port) == control &&
+                (!interval || (air72_sources_ready(interval->sources) &&
+                 lapic_periodic_timer_paused() && scheduler_s3_parked() &&
+                 air72_routes_intact(interval)));
+        }
         withdrawn = published && s3_vector_withdraw(&v);
         if (!withdrawn && (published || !s3_vector_matches(&v))) {
             console_write("s3-vector: ownership changed. Wake page retained. Photograph and restart manually.\n");
@@ -866,6 +921,10 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
             for (;;) __asm__ volatile ("cli; hlt");
         }
     }
+    if (execute)
+        console_printf("s3-dispatch: private=%x observed=%x kernel=%x pm1=%x lid=%x returned=%u sleep=0\n",
+            w.root, s3_resume_wake_cr3, w.kernel, (uint64_t)s3_resume_pm1_status,
+            (uint64_t)s3_resume_lid_status, (uint64_t)dispatched);
     bool retired = wake_page_release(&w) && s3_root_admitted(w.kernel, false);
     bool same = true;
     for (unsigned i = 0; i < sizeof before; ++i) if (before[i] != data[i]) same = false;

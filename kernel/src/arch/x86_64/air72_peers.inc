@@ -124,3 +124,44 @@ static bool air_peers_restore(struct air_peer_hold *hold) {
     }
     return ok;
 }
+
+/* Captured after peer DMA permissions are removed. Compare resources
+ * against enumeration and keep the bridge windows separately. Never
+ * write configuration to try to recreate a missing or moved function. */
+enum { AIR_FUNCTIONS = 26, AIR_BRIDGES = 11 };
+struct air_routes {
+    uint16_t command[AIR_FUNCTIONS];
+    uint32_t window[AIR_BRIDGES][7];
+    bool captured;
+};
+
+static bool air_routes_check(struct air_routes *saved, bool capture) {
+    if (saved->captured == capture || pci_device_count() != AIR_FUNCTIONS) return false;
+    unsigned bridges = 0;
+    for (unsigned i = 0; i < AIR_FUNCTIONS; ++i) {
+        const struct pci_device *p = pci_device_at(i);
+        if (!p || pci_read_config32(p, 0) != ((uint32_t)p->device_id << 16 | p->vendor_id) ||
+            pci_read_config8(p, 0x0e) != p->header_type) return false;
+        bool bridge = p->class_code == 6 && p->subclass == 4;
+        if ((p->header_type & 127) != (unsigned)bridge) return false;
+        uint16_t command = pci_read_config16(p, 4);
+        if (command == UINT16_MAX || (!capture && saved->command[i] != command)) return false;
+        if (capture) saved->command[i] = command;
+        for (unsigned k = 0; k < (bridge ? 2u : 6u); ++k)
+            if (pci_read_config32(p, 0x10 + 4*k) != p->bar[k]) return false;
+        if (!bridge) continue;
+        if (bridges >= AIR_BRIDGES) return false;
+        for (unsigned k = 0; k < 7; ++k) {
+            /* Bus numbers, I/O range (exclude secondary status),
+             * memory, prefetchable memory and upper address fields. */
+            uint32_t word = pci_read_config32(p, 0x18 + 4*k);
+            if (k == 1) word &= 0xffff;
+            if (capture) saved->window[bridges][k] = word;
+            else if (saved->window[bridges][k] != word) return false;
+        }
+        ++bridges;
+    }
+    if (bridges != AIR_BRIDGES) return false;
+    saved->captured = true;
+    return true;
+}

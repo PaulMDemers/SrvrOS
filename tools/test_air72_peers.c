@@ -76,7 +76,46 @@ static void originals(void) {
            cfg[18][1] == 0x100006 && cfg[25][1] == 0x100007 && cfg[3][1] == 2);
 }
 
+static void test_routes(void) {
+    struct air_peer_hold hold = setup();
+    for (unsigned i = 0; i < AIR_FUNCTIONS; ++i) {
+        if (!cfg[i][0]) cfg[i][0] = ((i+1) << 16) | 0x8086;
+        dev[i].vendor_id = cfg[i][0];
+        dev[i].device_id = cfg[i][0] >> 16;
+        if (i >= 4 && i < 4 + AIR_BRIDGES) {
+            dev[i].class_code = 6;
+            dev[i].subclass = 4;
+            dev[i].header_type = 1;
+            cfg[i][3] = 1 << 16;
+        }
+    }
+    assert(air_peers_begin(&hold));
+    struct air_routes state = {0};
+    assert(!air_routes_check(&state, false) && air_routes_check(&state, true));
+    assert(!air_routes_check(&state, true) && air_routes_check(&state, false));
+    cfg[4][7] ^= 1u << 31; /* secondary status is volatile */
+    assert(air_routes_check(&state, false));
+    for (unsigned i = 0; i < AIR_FUNCTIONS; ++i) {
+        unsigned end = dev[i].header_type ? 13 : 10;
+        for (unsigned k = 0; k < end; ++k) {
+            if (k == 2) continue;
+            uint32_t bit = k == 3 ? (1u << 16) : 1;
+            cfg[i][k] ^= bit;
+            assert(!air_routes_check(&state, false));
+            cfg[i][k] ^= bit;
+        }
+    }
+    --count;
+    assert(!air_routes_check(&state, false));
+    ++count;
+    assert(air_routes_check(&state, false) && writes == 3);
+    assert(air_peers_restore(&hold));
+    assert(!air_routes_check(&state, false));
+    puts("air72-resources: PASS commands, endpoints, bridge windows and status isolation");
+}
+
 int main(void) {
+    test_routes();
     struct air_peer_hold hold = setup();
     pending = 3;
     assert(air_peers_begin(&hold) && writes == 3 && hold.checked == 2 && delay == 3);

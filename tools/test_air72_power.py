@@ -216,6 +216,22 @@ class ConnectedPower(unittest.TestCase):
         physical = current.replace("pad28=0xa1 pad46=0xa5","pad28=0x0 pad46=0x0").replace(
             "air72-step: 4 ", begin+"air72-step: 4 ").replace("air72-sources:", finish_controller+"air72-sources:")
         self.assertEqual(verify_s3_inventory(physical, controller_trial=True)["controller_delay_us"], 100000)
+        dispatch = ("s3-dispatch: private=0x2110000 observed=0x2110000 kernel=0x800000 "
+                    "pm1=0x1 lid=0x0 returned=1 sleep=0\n")
+        resources = "air72-resources: functions=26 bridges=11 stable=1 sleep=0\n"
+        resumed = physical.replace("s3-vector:",dispatch+"s3-vector:").replace(
+            "s3-interrupts: phase=awake-paused",resources+"s3-interrupts: phase=awake-paused")
+        self.assertTrue(verify_s3_inventory(resumed, return_trial=True)["cpu_returned"])
+        with self.assertRaisesRegex(ValueError, "Unexpected wake dispatch"):
+            verify_s3_inventory(resumed, controller_trial=True)
+        for bad in (physical, resumed+dispatch, resumed+resources, resumed.replace(dispatch,"")+dispatch,
+                    resumed.replace(resources,"")+resources, resumed.replace("bridges=11","bridges=10"),
+                    *(resumed.replace(dispatch, dispatch.replace(k,v)) for k,v in (
+                        ("observed=0x2110000","observed=0x0"), ("0x2110000","0x800000"), ("0x2110000","0x1000"),
+                        ("kernel=0x800000","kernel=0x900000"), ("pm1=0x1","pm1=0x8001"), ("lid=0x0","lid=0x1"),
+                        ("returned=1","returned=0")))):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, return_trial=True)
         with self.assertRaisesRegex(ValueError, "Unexpected physical"):
             verify_s3_inventory(physical, methods=True)
         for bad in (current, physical+begin, physical+finish_controller, physical.replace("pad46=0x0", "pad46=0x4"),
