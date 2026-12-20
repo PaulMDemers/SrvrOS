@@ -11393,3 +11393,11 @@ build/pro121-motion/deskd.elf: build/pro121-motion/deskd.o $(USER_CRT0_OBJ) $(PR
 .PHONY: test-pro121-motion-vm
 test-pro121-motion-vm: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-motion/initramfs.tar
 	$(PYTHON) tools/pro121_defer_smoke.py --motion-vm
+
+build/tests/pro121-drag$(HOST_EXE): userspace/deskd/pro121_partial.h userspace/deskd/presentation.h tools/test_pro121_drag.c shared/include/srvros/desktop_protocol.h userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/scene.h userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/menus.c userspace/widgets/render/desk_font_2x.inc
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I $(DESK_WIDGETS_INCLUDE) -idirafter userspace/lib/include tools/test_pro121_drag.c userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/menus.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
+
+.PHONY: test-pro121-drag
+test-pro121-drag: build/tests/pro121-drag$(HOST_EXE)
+	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_drag

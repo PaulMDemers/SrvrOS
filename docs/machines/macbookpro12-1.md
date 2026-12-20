@@ -5990,3 +5990,64 @@ study to host fixtures, saved motion evidence and this record. Exercise
 the tested compositor's damage merger and planner in RAM. Compare smaller
 updates under common scan deadlines. No kernel, desktop, scheduler,
 device, USB timing or boot changes.
+
+#### 2026-12-19 · Drag retry timing and strip sensitivity
+
+The [replay](../../tools/pro121_drag.py) verifies the saved exit log
+by digest and rechecks the motion counters. There were 43 drag retries,
+39 with new motion and 18 misses. Therefore 14–18 misses had new
+motion. Motion can stay inside existing damage, so this does not
+prove growth. The retry gaps totalled 582,123 µs and peaked at
+20,444 µs. At most seven gaps of 12 ms or more would allow a total
+of only 7 × 20,444 + 36 × 11,999 = 575,072 µs. At least eight gaps
+were therefore 12 ms or longer. Individual phases, geometry, timing
+and outcomes were not paired in the native log.
+
+The [RAM fixture](../../tools/test_pro121_drag.c) renders the real
+desktop scene with synthetic clients at 2×. Help opens at (32,64)
+with a 760 × 540 client. A 16 logical pixel horizontal movement merges
+the old and new window damage and pointer into 784 × 593, including
+frame and shadow. The planner covers physical rows [128,1320) and
+budgets 3,321 µs. Sweep all 1,646 initial lines with a 5 µs query,
+the existing 50 µs visibility margin and the nominal line clock.
+Both rounded phases must fit for a successful prediction. Counts
+describe possible phases, not a distribution of native drag events.
+
+| Logical damage | Fits now | Retry candidates | Recover at 10 ms | 10.5 ms | 11 ms | 12 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 784 × 593 | 115 | 110 | 110 | 65 | 16 | 0 |
+| 404 × 593 | 224 | 219 | 219 | 174 | 125 | 26 |
+| 784 × 323 | 794 | 653 | 653 | 609 | 560 | 461 |
+| 404 × 323 | 853 | 654 | 654 | 609 | 560 | 461 |
+
+Even allowing every accepted first query age, ±50 µs of sample
+placement uncertainty and the most favorable second age, no predicted
+Help retry fits between 12 and 20.444 ms with unchanged geometry.
+Separately, growing the retry rectangle from 784 × 593 to 800 × 605
+reduces recovery at 10 ms from 110 to 79. Widening alone to 800 × 593
+retains all 110 at that gap. These are independent mechanisms that
+could account for misses. Assigning actual misses requires paired data.
+
+All 35 complete partitions across seven scenes reproduced the full
+redraw pixel for pixel. Copying only the two outer edges left 298,291
+stale physical pixels even with the sparse text pattern. Smaller
+windows really change less area. Slicing the same window still copies
+all its pixels. Four top-to-bottom strips sharing one completion point
+reduced immediate fits from 115 to 107 due to additional call costs.
+With hypothetical independent strip visibility, each cumulative copy
+deadline targets the same refresh and immediate fits rise to 337.
+Charging an extra 500 µs reduces that to 288. No independent visibility
+bound or native strip policy is established.
+
+Keep ordinary presentation. A follow-up diagnostic should pair each
+retry with both line samples, pre/post damage extents and cost, time
+waiting versus recomposing, and the result of testing the original
+rectangle at the new phase. This would separate timing misses from
+damage growth without changing the rendering order or USB timing.
+
+From the SrvrOS checkout run the host checks and archive replay.
+
+```sh
+make test-pro121-drag
+python3 tools/pro121_drag.py ../hardware-macbookpro12-1/motion-c771a4e287fbd802/session-00066308d05d79e4-00/exit.log
+```
