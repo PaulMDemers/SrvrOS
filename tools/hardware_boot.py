@@ -2052,7 +2052,10 @@ def verify_air62_browse_archive(path, home=False):
         if archive.getnames() != ["./init", "./srvros.exfat"]:
             raise ValueError("Missing Air6,2 SSD desktop archive")
         init, volume = archive.getmembers()
-        if (not init.isfile() or not volume.isfile() or volume.size != (54 if home else 40) * 1024 * 1024 or
+        # Existing Home installations include the long audio fixture. Verify
+        # both layouts during upgrades, keeping the SSD-first image distinct.
+        sizes = (36 << 20, 54 << 20) if home else (40 << 20,)
+        if (not init.isfile() or not volume.isfile() or volume.size not in sizes or
                 archive.extractfile(init).read(4) != b"\x7fELF" or
                 archive.extractfile(volume).read(11)[3:] != b"EXFAT   "):
             raise ValueError("Invalid Air6,2 SSD desktop image")
