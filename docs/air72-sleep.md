@@ -57,6 +57,15 @@ establish the OS selection or the initial values on a native boot.
 No native ECSS, GPIO, port 80 or graphics field writes are authorized
 by this result.
 
+The lid replay also runs the captured Darwin `_PRW`, `_PSW`, EC
+`_Q20` and `_LID` methods for all four lid and AC combinations. Only
+the initialized private controller model accepts the exact LID0
+switch requests with argument 0 or 1. Check that the synthetic wake
+byte changes from `0xa4` to `0xa5` and back, that the query sends one
+lid notification and that the lid and graphics fields both match
+the modeled lid. The offline replay does not identify a pending
+physical EC query or establish S3 wake.
+
 ## Awake inventory
 
 Run `make test-laptop-resources test-air72-power-report air72-home-wifi`.
@@ -476,7 +485,9 @@ writing the new event table address. The first Q35 attempt with DMA
 disabled during that write failed at the ring check. See sections 4.2 and 5.4.1 of the
 [xHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
 
-Every port must match the prior device, speed and configuration. The
+Each active port must match its prior device, speed and configuration.
+The internal reader can remain offline only in the specific disconnected
+state described in the [lid survey](#awake-lid-route-survey). The
 serial stays out of the logs. Only the workspace gets bulk endpoints.
 The new transport must match capacity, sector size and the first sector
 before taking over the read-only block device. The workspace then runs
@@ -547,14 +558,33 @@ Both can be false in a valid survey. Check `reader_retrained` to see
 if the internal reader needed extra time. The strict `--s3-lid` verifier
 rejects survey logs. Neither profile requests S3.
 
-The photo also showed port 14 in Polling with a connect change
-(`0x202e0`) during the post-reset rebuild. Port 2 was the workspace.
-When the previous unconfigured Apple 05ac:8406 reader loses its link,
-allow up to 2,000 bounded polls for 101 consecutive stable samples
-before assigning its new slot. Require the workspace to be addressed
-and live at its original speed and port throughout the recovery checks.
-Unexpected device identity, port faults, timeout or a disk mismatch
-still stop recovery with the workspace unmounted.
+Release `c115a6bd6c12b0ac` captured all five phases. The EC SCI flag
+rose when the lid closed and remained set. The lid status bit in GPE
+0x70 stayed clear, including the settled sample. PM1 remained `0x8001`.
+The photo shows ACPI and timer restoration. Neither boot got as far
+as writing the exit log.
+
+Enlarging both post-reset photos corrected the port 14 reading to
+`0x2002e0` (PRC, powered, Polling, disconnected). The earlier
+`0x202e0` (CSC) case uses a different bit. The workspace was on USB 2
+port 2 on the first boot and USB 3 port 13 on the second.
+
+After HCRST has invalidated the old slots, require the workspace to
+be addressed at its original speed and port. For the unconfigured
+Apple 05ac:8406 reader on port 14 with zero software reset attempts,
+wait up to 2,000 polls in that exact PRC state. If a SuperSpeed link
+returns, acknowledge the completion, require 101 consecutive stable
+samples and compare fresh descriptors. If it stays disconnected the
+entire time, keep its old allocation pinned and give it no new slot.
+The other three devices must be present and the reader must still
+be disconnected at final verification. No other missing device,
+port fault, timed-out reconnect or disk mismatch qualifies.
+
+Check `reader_offline` and `resumed_devices` in the report. Three
+resumed devices require a single matching offline-reader record,
+both device counts and all normal disk checks. This temporary omission
+applies only to the workspace-only reset test. It cannot establish
+that the reader would work after wake in Home.
 
 ## Remaining sleep work
 

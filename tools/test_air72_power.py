@@ -158,6 +158,20 @@ class ConnectedPower(unittest.TestCase):
         missing = survey()
         self.assertFalse(verify_s3_inventory(missing, route=True)["reader_retrained"])
         trained = "xhci: reset-reader port=14 prior=0x202e0 start=0x2e0 final=0x1203 trained=1\n"
+        offline = "xhci: offline-reader port=14 portsc=0x00000000002002e0 polls=2000 slot=0\n"
+        partial = missing.replace(rebuilt, offline + rebuilt).replace("devices=4", "devices=3").replace(
+            "resumed=4", "resumed=3")
+        recovery = verify_s3_inventory(partial, route=True)
+        self.assertEqual(recovery["resumed_devices"], 3)
+        self.assertTrue(recovery["reader_offline"])
+        self.assertFalse(recovery["reader_readdressed"] or recovery["reader_retrained"])
+        for bad in (partial.replace(offline, ""), partial + offline, partial.replace(offline, trained + offline),
+                    partial.replace("2002e0", "202e0"), partial.replace("slot=0", "slot=1"),
+                    partial.replace("devices=3", "devices=4"), partial.replace("resumed=3", "resumed=4"),
+                    partial.replace("polls=2000", "polls=20"), partial.replace("port=14", "port=13"),
+                    partial.replace("serial=1", "serial=0"), partial.replace(offline, "") + offline):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, route=True)
         recovered = missing.replace(rebuilt, trained + rebuilt)
         self.assertTrue(verify_s3_inventory(recovered, route=True)["reader_retrained"])
         for bad in (missing + trained, trained + missing, recovered + trained, recovered.replace("trained=1", "trained=0"),

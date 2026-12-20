@@ -131,7 +131,7 @@ static unsigned sleep_ticks,sleep_stops,sleep_bells,sleep_reads;
 static unsigned sleep_saves,sleep_restores,sleep_peer_bells,sleep_resume_tick,sleep_disk_resume;
 static bool sleep_air;
 static enum { READER_STABLE,READER_REJOIN,READER_GONE,READER_CHANGED,READER_CONFIG,
-              READER_CSC,READER_RESET,READER_DISABLE,READER_DISK,READER_OTHER } reader_fault;
+              READER_CSC,READER_RESET,READER_DISABLE,READER_DISK,READER_OTHER,READER_PRC_REJOIN } reader_fault;
 static unsigned reader_tick,reader_disabled,reader_requests;
 static const uint8_t reader_device[18]={18,1,0,3,0,0,0,9,0xac,5,6,0x84,1,0,0,0,0,1};
 static const uint8_t reader_config[18]={9,2,18,0,1,1,0,128,1,9,4,0,0,0,8,6,80,0};
@@ -139,7 +139,7 @@ static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL
               SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME } sleep_fault;
 static uint32_t xhci_test_read32(uint64_t offset) {
     if(sleep_air && reader_tick && sleep_ticks>=reader_tick && reader_fault!=READER_GONE) {
-        *(uint32_t *)(registers+xhci.op_base+port_offset(13))=0x21203;
+        *(uint32_t *)(registers+xhci.op_base+port_offset(13))=reader_fault==READER_PRC_REJOIN?0x221203:0x21203;
         reader_tick=0;
     }
     if(sleep_model && offset==xhci.rt_base)return sleep_ticks++ & 0x3fff;
@@ -222,6 +222,12 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
                 reader_tick=sleep_ticks+200;
             }
         }
+        return;
+    }
+    if(link && sleep_air && reader_fault==READER_PRC_REJOIN && (value&XHCI_PORTSC_PRC)) {
+        assert(offset==xhci.op_base+port_offset(13) && reader_disabled==1);
+        assert((value&(XHCI_PORTSC_CHANGE_MASK|XHCI_PORTSC_PR|XHCI_PORTSC_PED))==XHCI_PORTSC_PRC);
+        *(uint32_t *)(registers+offset)&=~XHCI_PORTSC_PRC;
         return;
     }
     if(link && sleep_air && reader_fault && (value&XHCI_PORTSC_CSC)) {
@@ -10198,7 +10204,7 @@ static void test_rebuild_reader(void) {
         reader_disabled=1;
         reader_fault=READER_REJOIN;
         reader_tick=320;
-        *port=0x202e0; /* Air 62c108b99ceeb5ab, reconnect still polling after HCRST. */
+        *port=0x202e0; /* Separate CSC case, with or without prior acknowledgement. */
         xhci.ports[13].reset_attempts=1;
         xhci.ports[13].reset_portsc=*port;
         switch(fault) {
@@ -10215,10 +10221,51 @@ static void test_rebuild_reader(void) {
         case 11: disk=NULL;break;
         case 12: *port=0x20e03;break;
         }
-        assert(sleep_retrain_reader(reader,disk)==(fault<2));
+        const struct xhci_device *offline=NULL;
+        assert(sleep_retrain_reader(reader,disk,&offline)==(fault<2) && !offline);
         assert(!reader_requests && !sleep_reads && !freed);
         if(fault<2)assert(!reader_tick && *port==0x1203 && xhci.ports[13].portsc==0x1203);
     }
+    for(unsigned speed=3;speed<=4;speed++)for(unsigned fault=0;fault<10;fault++) {
+        if(speed==4)sleep_air_fixture();else sleep_high_speed_fixture(2);
+        struct xhci_device *reader=&xhci.devices[3],*disk=&xhci.devices[0];
+        const struct xhci_device *offline=NULL;
+        uint32_t *port=(uint32_t *)(registers+xhci.op_base+port_offset(13));
+        reader->slot_disabled=true;
+        reader_disabled=1;
+        reader_fault=READER_GONE;
+        *port=0x2002e0; /* Air c115a6bd6c12b0ac: PRC, no CSC, zero reset attempts. */
+        xhci.ports[13].portsc=*port;
+        switch(fault) {
+        case 1: reader_fault=READER_PRC_REJOIN;reader_tick=320;break;
+        case 2: reader_fault=READER_REJOIN;reader_tick=320;break;
+        case 3: xhci.ports[13].reset_attempts=1;break;
+        case 4: *port|=XHCI_PORTSC_CSC;break;
+        case 5: *port|=XHCI_PORTSC_PR;break;
+        case 6: *port|=1u<<3;break;
+        case 7: reader->configured=true;break;
+        case 8: disk->slot_disabled=true;break;
+        case 9: *port|=XHCI_PORTSC_WRC;break;
+        }
+        assert(sleep_retrain_reader(reader,disk,&offline)==(fault<=2));
+        assert(!reader_requests && !sleep_reads && !freed);
+        if(fault) {
+            assert(!offline);
+            if(fault<=2)assert(!reader_tick && *port==0x1203);
+            continue;
+        }
+        assert(offline==reader && *port==0x2002e0 && sleep_ticks>=18000);
+        reader->present=false;
+        xhci.addressed_devices=xhci.enable_slot_completions=3;
+        assert(sleep_topology_except(disk,XHCI_SLEEP_AIR72,0,NULL,offline));
+        assert(!sleep_topology(disk,XHCI_SLEEP_AIR72,0));
+        *port=0x1203;
+        assert(!sleep_topology_except(disk,XHCI_SLEEP_AIR72,0,NULL,offline));
+        *port=0x2002e0;
+        xhci.devices[1].present=false;
+        assert(!sleep_topology_except(disk,XHCI_SLEEP_AIR72,0,NULL,offline));
+    }
+    puts("xhci-rebuild: PASS Air 0x2002e0 on both buses, delayed PRC, isolated reader and drift");
     puts("xhci-rebuild: PASS delayed port 14, acknowledged disconnect, absent, stale, unsafe and disk changes");
 }
 

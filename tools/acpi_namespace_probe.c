@@ -304,11 +304,14 @@ static bool audit_contract(const struct acpi_ec_resources *r) {
 static uacpi_status evaluate_request(const char *request,bool modeled,uacpi_object **result) {
     if(!strchr(request,':'))return uacpi_eval_simple(NULL,request,result);
     if(!modeled || (strcmp(request,"\\_TTS:3") && strcmp(request,"\\_PTS:3") &&
-                    strcmp(request,"\\_WAK:3") && strcmp(request,"\\_TTS:0")))
+                    strcmp(request,"\\_WAK:3") && strcmp(request,"\\_TTS:0") &&
+                    strcmp(request,"\\_SB.LID0._PSW:1") && strcmp(request,"\\_SB.LID0._PSW:0")))
         return UACPI_STATUS_DENIED;
-    char name[6]={0};
-    memcpy(name,request,5);
-    uacpi_object *state=uacpi_object_create_integer(request[6]-'0');
+    const char *argument=strchr(request,':');
+    char name[sizeof("\\_SB.LID0._PSW")]={0};
+    if((size_t)(argument-request)>=sizeof(name))return UACPI_STATUS_DENIED;
+    memcpy(name,request,argument-request);
+    uacpi_object *state=uacpi_object_create_integer(argument[1]-'0');
     if(!state)return UACPI_STATUS_OUT_OF_MEMORY;
     uacpi_object_array args={.objects=&state,.count=1};
     printf("sleep-model: begin=%s hardware_access=none\n",request);

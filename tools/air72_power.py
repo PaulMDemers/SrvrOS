@@ -294,10 +294,16 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         raise ValueError("Unexpected attended lid test")
     if lid:
         reset = True
+    offline = [line for line in log.splitlines() if line.startswith("xhci: offline-reader")]
+    resumed = 3 if offline else 4
+    if offline and (not reset or len(offline) != 1 or not re.fullmatch(
+            r"xhci: offline-reader port=14 portsc=0x0{0,10}2002e0 polls=2000 slot=0", offline[0]) or
+            not reader or not 0 <= log.find("air72-events: tables=") < log.index(offline[0]) < log.index(reader[0])):
+        raise ValueError("Missing or inconsistent offline SD reader evidence")
     if reset:
         connect = True
         link = verify_workspace_link(log)
-        if reader != ["xhci-reset: halted=1 cleared=1 fresh=1 devices=4 "
+        if reader != [f"xhci-reset: halted=1 cleared=1 fresh=1 devices={resumed} "
                       f"port={link['workspace_port']} speed={link['workspace_speed_id']} "
                       "serial=1 descriptors=1 geometry=1 sector=1"]:
             raise ValueError("Missing or inconsistent USB controller rebuild")
@@ -305,7 +311,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if retrain:
         match = re.fullmatch(r"xhci: reset-reader port=14 prior=(0x[0-9a-f]+) start=(0x[0-9a-f]+) "
                              r"final=(0x[0-9a-f]+) trained=1", retrain[0])
-        if (not reset or len(retrain) != 1 or not match or not
+        if (offline or not reset or len(retrain) != 1 or not match or not
                 log.find("air72-events: tables=") < log.index(retrain[0]) < log.index(reader[0])):
             raise ValueError("Unexpected or failed SD reader retraining")
         prior, start, final = (int(value, 16) for value in match.groups())
@@ -326,7 +332,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if state:
         xhci = True
         if controller != ["xhci-state: ports=4 stopped=6 saved=1",
-                          f"xhci-state: restored={int(not reset)} command_ring=1 resumed=4"]:
+                          f"xhci-state: restored={int(not reset)} command_ring=1 resumed={resumed}"]:
             raise ValueError("Missing native controller state save or restore")
         if not reset and reader not in (["xhci-reader: port=14 readdressed=0"], ["xhci-reader: port=14 readdressed=1"]):
             raise ValueError("Missing or failed SD reader resume")
@@ -427,9 +433,9 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         result.update(xhci_restarted=True, endpoints_stopped=3, link_resumed=True, sector_match=True)
     if state:
         result.update(controller_restored=not reset, controller_reset=reset, root_links=4, endpoints_stopped=6,
-                      reader_readdressed=reset or reader[0].endswith("=1"))
+                      reader_readdressed=not offline if reset else reader[0].endswith("=1"))
         if reset:
-            result.update(reader_retrained=bool(retrain))
+            result.update(reader_retrained=bool(retrain), reader_offline=bool(offline), resumed_devices=resumed)
         if irq or interrupts:
             result.update(irq_result)
             if lid:

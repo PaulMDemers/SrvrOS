@@ -82,6 +82,28 @@ class NamespaceTests(unittest.TestCase):
             self.assertNotEqual(bad.returncode,0)
             self.assertNotIn('READ =',bad.stdout)
 
+    def test_lid_switch_arguments_require_initialized_model(self):
+        aml=self.variant('Device (PCI0) {', r"""
+            Device (LID0) {
+                Name (_HID, EisaId ("PNP0C0D"))
+                Method (_LID, 0) { Return (One) }
+                Method (_PSW, 1) { \VAL0 = Arg0 }
+            }
+            Device (PCI0) {""")
+        ec=self.folder/'lid-ec.bin'
+        ec.write_bytes(bytes(256))
+        opts=dict(aml=aml,contract=self.contract(),initialize=True,ec_model=ec)
+        switch=r'\_SB.LID0._PSW'
+        run=self.probe(switch+':1','READ',switch+':0','READ',**opts)
+        self.assertEqual(run.returncode,0,run.stderr+run.stdout)
+        self.assertEqual([s for s in run.stdout.splitlines() if s.startswith("READ =")],
+                         ["READ = 0x1","READ = 0x0"])
+        for request in (switch+':2',switch+':01',switch+':1:0',r'\_SB.LID1._PSW:1',r'\_SB.LID0._LID:1'):
+            bad=self.probe(request,'READ',**opts)
+            self.assertNotEqual(bad.returncode,0)
+            self.assertNotIn('READ =',bad.stdout)
+        self.assertNotEqual(self.probe(switch+':1',aml=aml).returncode,0)
+
     def test_connected_ec_lifecycle(self):
         aml=self.variant('Device (SMB0) {', """
             Name (REGC, Zero)

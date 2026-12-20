@@ -18,7 +18,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0):
+def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0, lid=False):
     with tempfile.TemporaryDirectory(prefix="air72-aml-") as name:
         folder = Path(name)
         def model(key, data):
@@ -36,6 +36,8 @@ def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0):
         ec = bytearray(256)
         ec[0x10] = inherited
         ec[0x60] = status
+        if lid:
+            ec[0x68] = 0xa4  # Preserve neighboring bits across _PSW.
         pci = model("pci", bytes(256))
         base = 0xa74 if missing_gpio else 0x800
         data = bytearray([0xa5]) * (0xc00 - base)
@@ -51,9 +53,13 @@ def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0):
                 "--region", f"0xfed1c000:{model('rcrb', bytes(16384))}"]
         for device in ("1f.3", "3.0", "1f.0"):
             args.extend(["--pci", f"0:0:{device}:{pci}"])
-        args.extend([tables["DSDT"], *(tables[f"SSDT{i}"] for i in range(1, 9)), "--",
-                     r"\OSDW", r"\_S3", r"\_TTS:3", r"\SLTP", r"\_PTS:3", r"\_WAK:3",
-                     r"\_TTS:0", r"\SLTP", r"\EICM", r"\S3S4"])
+        args.extend([tables["DSDT"], *(tables[f"SSDT{i}"] for i in range(1, 9)), "--", r"\OSDW"])
+        if lid:
+            args.extend([r"\_SB.LID0._PRW", r"\_SB.LID0._PSW:1", r"\_SB.PCI0.LPCB.EC._Q20",
+                         r"\_SB.LID0._LID", r"\_SB.LID0._PSW:0"])
+        else:
+            args.extend([r"\_S3", r"\_TTS:3", r"\SLTP", r"\_PTS:3", r"\_WAK:3",
+                         r"\_TTS:0", r"\SLTP", r"\EICM", r"\S3S4"])
         return subprocess.run(args, capture_output=True, text=True, timeout=6)
 
 
@@ -107,6 +113,32 @@ def verify(result, status, pads=(0xa5, 0xa5)):
             and writes == expected, "Unexpected memory or PCI access")
 
 
+def verify_lid(result, status):
+    """Exercise the captured lid methods without assuming which EC query was pending on hardware."""
+    log = result.stdout
+    require(result.returncode == 0 and "ec-model: connect=PASS" in log and
+            "ec-model: disconnect=PASS" in log and "probe: tables=9 denied=0" in log and
+            log.endswith("remaining_allocated=0 errors=0\n"), "Offline lid evaluation refused")
+    opened = status & 1
+    require([line for line in log.splitlines() if line.startswith("\\")] == [
+        r"\OSDW = 0x1", r"\_SB.LID0._PRW = [0x70, 0x4]", r"\_SB.LID0._PSW:1 = <no return>",
+        r"\_SB.PCI0.LPCB.EC._Q20 = <no return>", rf"\_SB.LID0._LID = {opened:#x}",
+        r"\_SB.LID0._PSW:0 = <no return>"], "Unexpected wake route or lid state")
+    trace = log.split(r"\OSDW = 0x1", 1)[1].split("ec-contract:", 1)[0]
+    reads = [f"ec-model: read address=60 width=8 value={status:02x}"] * 2
+    require([line for line in trace.splitlines() if line.startswith("ec-model:")] == [
+        "ec-model: read address=68 width=8 value=a4", "ec-model: write address=68 width=8 value=a5",
+        *reads, r"ec-model: notify path=\_SB_.LID0 value=80", *reads,
+        "ec-model: read address=68 width=8 value=a5", "ec-model: write address=68 width=8 value=a4"],
+        "Unexpected lid query, notification or wake switch update")
+    writes = [(int(a, 16), int(v, 16)) for a, v in re.findall(
+        r"memory-model: write address=0x([0-9a-f]+) width=8 before=\S+ value=0x([0-9a-f]+)", trace)]
+    mirrors = [(0x8ad28a9f, opened), (0x100001ac, opened), (0x100001ad, 0),
+               (0x100001ae, 0), (0x100001af, 0)]
+    require(writes == mirrors * 2 and trace.count("memory-model: write") == len(writes) and
+            "pci-model:" not in trace and "io-model:" not in trace, "Unexpected lid register effects")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -117,6 +149,8 @@ def main():
             "Expected the reference Air7,2 firmware capture")
     for status in (0, 1, 2, 3):
         verify(run(tables, status), status)
+        verify_lid(run(tables, status, lid=True), status)
+    print("air72-aml-lid: PASS wake switch, query, notification and lid mirrors, hardware_access=none")
     verify(run(tables, 3, inherited=5), 3)
     # Exercise both GPIO transitions even when the default fixture
     # already has the intended output value on one of these pins.

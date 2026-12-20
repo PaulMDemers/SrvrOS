@@ -194,14 +194,23 @@ Release `62c108b99ceeb5ab` from `dfb9a0882` produced a startup
 snapshot in `session-00066309850f5b17-00`. All four saved hashes and
 Ubuntu recovery verified. The console photo showed close, arm, reopen
 and rollback with unchanged status `0x8001`. It showed USB rebuild
-stopped on the internal reader (port 14, `0x202e0`). The USB workspace
+stopped on the internal reader (port 14, `0x2002e0`). The USB workspace
 on port 2 remained unmounted. There was no exit log or sleep request.
 
-The next [awake lid survey](../air72-sleep.md#awake-lid-route-survey)
-records EC and GPE status separately and allows the unconfigured
-reader time to reconnect. Wait for **CLOSE THE LID NOW**, close once
-for five seconds, then reopen and leave open. Physical S3 and ordinary
-Home remain unchanged.
+Release `c115a6bd6c12b0ac` from `53a6a8160` recorded startup in
+`session-00066309deb87fe8-00`. All four saved hashes and Ubuntu recovery
+verified. The console showed all five samples. The EC SCI flag rose
+on close. The lid GPE stayed clear through the half-second sample
+after reopen. Arming, rollback and the timer check completed. USB
+rebuild stopped on port 14 again, with the workspace on port 13
+at SuperSpeed. There was no exit log or physical sleep request.
+
+Enlarged photos of both post-reset failures show `0x2002e0` (PRC).
+The previous transcription omitted a zero. The next
+[awake lid survey](../air72-sleep.md#awake-lid-route-survey) allows
+only this disconnected internal reader to remain without a slot.
+Wait for **CLOSE THE LID NOW**, close once for five seconds, then
+reopen and leave open. Keep the SD slot empty. Ordinary Home is unchanged.
 
 ## Unified Home on Air7,2
 

@@ -5232,10 +5232,22 @@ static bool sleep_air_disk(const struct xhci_device *d) {
         d->bulk_ep[0].packet==1024 && d->bulk_ep[1].packet==1024;
 }
 
+/* Exact Air post-HCRST state. Power and reset completion, no
+ * connection or enabled port. Distinct from CSC (0x202e0). */
+#define AIR_READER_POLLING (XHCI_PORTSC_PRC|XHCI_PORTSC_PP|(7u<<5))
+
+static bool sleep_inactive_reader(const struct xhci_device *old) {
+    return workspace_only && old->slot_disabled && old->port_id==14 && old->speed==4 &&
+        old->vendor_id==0x05ac && old->product_id==0x8406 && !old->configured &&
+        !old->storage.block && !old->control_pending && old->descriptor_buffer;
+}
+
 /* The storage-only boot addresses the other root devices but leaves
  * them unconfigured. Their only running endpoint is the default pipe. */
 static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode mode,uint32_t target,
-                                  const struct xhci_device *retired) {
+                                  const struct xhci_device *retired,const struct xhci_device *offline) {
+    if(offline && (mode!=XHCI_SLEEP_AIR72 || retired || target || offline->present ||
+       !sleep_inactive_reader(offline) || op_read32(port_offset(13))!=AIR_READER_POLLING))return false;
     if(mode==XHCI_SLEEP_LINK)return sleep_port_at(disk,target);
     bool air=mode==XHCI_SLEEP_AIR72;
     if(air) {
@@ -5263,11 +5275,13 @@ static bool sleep_topology_except(struct xhci_device *disk,enum xhci_sleep_mode 
     }
     for(unsigned i=0;i<xhci.port_count;i++)
         if(!(ports&(1u<<i)) && (op_read32(port_offset(i))&XHCI_PORTSC_CCS))return false;
-    return xhci.addressed_devices==(air?4u:1u)+(retired!=NULL);
+    if(offline && (!disk->port_id || disk->port_id>xhci.port_count ||
+       ports!=((1u<<(disk->port_id-1))|(1u<<2)|(1u<<4))))return false;
+    return xhci.addressed_devices==(air?4u:1u)+(retired!=NULL)-(offline!=NULL);
 }
 
 static bool sleep_topology(struct xhci_device *disk,enum xhci_sleep_mode mode,uint32_t target) {
-    return sleep_topology_except(disk,mode,target,NULL);
+    return sleep_topology_except(disk,mode,target,NULL,NULL);
 }
 
 /* A connection change on resume invalidates the reader's old address,
@@ -5475,18 +5489,40 @@ static bool sleep_same_device(const struct xhci_device *old,const struct xhci_de
  * its link during root reset and return later, as it can after CRS.
  * Wait only on this reader, before assigning a new slot. The workspace
  * must already have returned at its original speed and root port. */
-static bool sleep_retrain_reader(struct xhci_device *old,struct xhci_device *disk) {
-    if(!workspace_only || !xhci.operational || !old->slot_disabled || old->port_id!=14 ||
-       old->speed!=4 || old->vendor_id!=0x05ac || old->product_id!=0x8406 ||
-       old->configured || old->storage.block || old->control_pending || !old->descriptor_buffer ||
-       !disk || disk==old || !disk->addressed || disk->slot_disabled || !sleep_port_at(disk,0))return false;
+static bool sleep_retrain_reader(struct xhci_device *old,struct xhci_device *disk,
+                                 const struct xhci_device **offline) {
+    if(!xhci.operational || !sleep_inactive_reader(old) || !disk || disk==old || !disk->addressed ||
+       disk->slot_disabled || !sleep_port_at(disk,0))return false;
     struct xhci_port_state *port=&xhci.ports[old->port_id-1];
     uint64_t offset=port_offset(old->port_id-1);
     uint32_t p=op_read32(offset);
     /* reset_port_mode may already have acknowledged the disconnect.
      * Never treat an unrelated reset failure as a connection change. */
     uint32_t last=port->reset_attempts?port->reset_portsc:port->portsc;
-    bool changed=(p&XHCI_PORTSC_CSC) || (!(last&XHCI_PORTSC_CCS) && sleep_reader_change(last));
+    bool polling=p==AIR_READER_POLLING && !port->reset_attempts;
+    if(polling) {
+        /* Never reset or address a disconnected port. A reader that stays
+         * in Polling for the whole window owns no slot after HCRST. Keep
+         * its old allocation pinned and omit it from this one-shot boot. */
+        for(unsigned i=0;i<2000 && p==AIR_READER_POLLING;i++) {
+            if(!wait_microframes(9) || !sleep_port_at(disk,0))return false;
+            p=op_read32(offset);
+        }
+        if(p==AIR_READER_POLLING) {
+            if(!drain_replacement_events() || !sleep_port_at(disk,0) || op_read32(offset)!=p)return false;
+            *offline=old;
+            console_printf("xhci: offline-reader port=14 portsc=%x polls=2000 slot=0\n",(uint64_t)p);
+            return true;
+        }
+        /* A returning SuperSpeed link may still have PRC latched. Only
+         * acknowledge that completion, never initiate another reset. */
+        if(!(p&XHCI_PORTSC_CCS) || !sleep_reader_change(p&~XHCI_PORTSC_PRC))return false;
+        if(p&XHCI_PORTSC_PRC) {
+            op_write32(offset,portsc_neutral(p)|XHCI_PORTSC_PRC);
+            p=op_read32(offset);
+        }
+    }
+    bool changed=polling || (p&XHCI_PORTSC_CSC) || (!(last&XHCI_PORTSC_CCS) && sleep_reader_change(last));
     if(!changed || !sleep_reader_change(p))return false;
     bool trained=sleep_reader_train(offset) && drain_replacement_events() &&
         sleep_port_at(disk,0) && sleep_port_at(old,0);
@@ -5501,7 +5537,8 @@ static bool sleep_retrain_reader(struct xhci_device *old,struct xhci_device *dis
  * Pin the previous DMA allocations until reboot. No old ring, slot or
  * endpoint doorbell may be used to recover the new controller. */
 static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_device **disk,
-        uint16_t pci,const struct sleep_serial *serial,const uint8_t *before,bool lost) {
+        uint16_t pci,const struct sleep_serial *serial,const uint8_t *before,bool lost,
+        const struct xhci_device **offline) {
     struct xhci_device *prior[XHCI_MAX_PORTS]={0},*new_disk=NULL;
     unsigned count=0;
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
@@ -5552,12 +5589,13 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
         struct xhci_port_state *port=&xhci.ports[i];
         bool ready=(port->portsc&XHCI_PORTSC_PED) && port_speed(port->portsc)==old->speed &&
             (port->reset_attempts || reset_port(i)) && workspace_port_check(i,false) && sleep_port_at(old,0);
-        if(!ready && !sleep_retrain_reader(old,new_disk)) {
+        if(!ready && !sleep_retrain_reader(old,new_disk,offline)) {
             console_printf("xhci: rebuild port=%u portsc=%x reset=%x attempts=%u\n",
                 (uint64_t)i+1,(uint64_t)op_read32(port_offset(i)),(uint64_t)port->reset_portsc,
                 (uint64_t)port->reset_attempts);
             return "reset-link";
         }
+        if(old==*offline)continue;
         struct xhci_device *fresh=allocate_device_record();
         if(!fresh)return "reset-record";
         *fresh=(struct xhci_device){.present=true,.hotplug_managed=true,.port_id=old->port_id,
@@ -5687,9 +5725,10 @@ static bool sleep_cycle(struct block_device *parent,void (*while_halted)(void),e
         if(!sleep_registers(paused,halt) || !sleep_idle(parent) || !sleep_topology(disk,mode,XHCI_PORTSC_U3))goto done;
     }
     struct xhci_device *retired=NULL;
+    const struct xhci_device *offline=NULL;
     if(cold) {
         offset=0; /* No port reads if reset fails to complete. */
-        stage=sleep_cold_resume(&disk,pci,&serial,before,suspend!=NULL);
+        stage=sleep_cold_resume(&disk,pci,&serial,before,suspend!=NULL,&offline);
         if(stage)goto done;
         offset=port_offset(disk->port_id-1);
         goto resumed;
@@ -5706,7 +5745,7 @@ static bool sleep_cycle(struct block_device *parent,void (*while_halted)(void),e
     stage="exit-u3";
     if(!sleep_topology(disk,mode,XHCI_PORTSC_U3) || !sleep_set_link(offset,0,disk->speed) ||
        (state && !sleep_peer_links(disk,0,mode==XHCI_SLEEP_AIR72?&retired:NULL)) ||
-       !sleep_idle_except(parent,retired) || !sleep_topology_except(disk,mode,0,retired) ||
+       !sleep_idle_except(parent,retired) || !sleep_topology_except(disk,mode,0,retired,offline) ||
        !sleep_registers(pci,run))goto done;
     if(mode==XHCI_SLEEP_AIR72)console_printf("xhci-reader: port=14 readdressed=%u\n",(uint64_t)(retired!=NULL));
     db_write32(disk->slot_id,1);
@@ -5716,7 +5755,7 @@ static bool sleep_cycle(struct block_device *parent,void (*while_halted)(void),e
 resumed:
     stage="resume-read";
     if(!parent->read(parent,0,after,sizeof(after)) || !sleep_idle_except(parent,retired) ||
-       !sleep_topology_except(disk,mode,0,retired) || !sleep_registers(pci,run))goto done;
+       !sleep_topology_except(disk,mode,0,retired,offline) || !sleep_registers(pci,run))goto done;
     stage="sector-changed";
     for(unsigned i=0;i<sizeof(before);i++)if(before[i]!=after[i])goto done;
     ok=true;
@@ -5726,7 +5765,7 @@ resumed:
 done:
     if(!ok) {
         if(workspace_only)xhci.operational=false;
-        console_printf("xhci-sleep: failed=%s port=%u speed=%u portsc=%x\n",stage,
+        console_printf("xhci-sleep: failed=%s disk_port=%u speed=%u disk_portsc=%x\n",stage,
             (uint64_t)(disk?disk->port_id:0),(uint64_t)(disk?disk->speed:0),offset?(uint64_t)op_read32(offset):0);
         if(disk && disk->bulk_failed)storage_bulk_diagnostics(disk);
     }
