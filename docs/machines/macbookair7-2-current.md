@@ -256,6 +256,21 @@ awake Air7,2 PCIe, USB, interrupt, ACPI and firmware vector checks
 in one interval. Update the opt-in peers profile and verification.
 No physical sleep request or change to ordinary Home or Pro8,1.
 
+Release `f1506c64f39803a9` at `cfc79f7a5` saved only startup in
+`session-00066314c1002cde-00`. Four hashes, the USB 3 workspace on port
+13 and Ubuntu recovery verified. No exit report or last phase is
+available. Combined arming, rollback and USB return are unverified.
+The captured XHC1._PS0 loops while any SuperSpeed port reports
+powered Polling. The offline replay reached its access limit on
+0x202e0 and 0x2202e0. This method did not run in that trial.
+
+Next scope on `86f982578` with unchanged companion revisions covers
+the Air S3 rehearsal, progress recording across the USB outage,
+separation of preparation from the timer stop, and offline firmware
+and reader checks. Use the Pro8,1 code as a reference. Keep its
+hardware policy and the ordinary desktop unchanged. Verify the
+revised path on this Air before relying on it for physical sleep.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
