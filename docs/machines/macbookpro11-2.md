@@ -10,6 +10,14 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 error timing and isolation · scope
+
+Continue #681 on the tested inventory pins. Add an opt-in PCI observer
+at ECAM adoption and after the generic scan. Compare RP03 and ARPT
+status, masks and first-error fields. Then qualify the include-all
+remapper independently. No status clears, BAR access, driver start,
+DMA changes or radio operations. Standard Home remains unchanged.
+
 ### Native BCM4360 baseline · 19 December 2026
 
 Source `dddacfa30`, release `1402e14f65c8aab1`, session
