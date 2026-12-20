@@ -939,7 +939,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     controls=require_controls or 'pro121-controls:' in text
     if controls:
         if auto:
-            raise ValueError('unexpected controls in automatic image')
+            from pro121_cycle import verify_exit
+            verify_exit(text)
         require_port=True
     init=require_port or require_init or "pro121-init:" in text or "pro121-port:" in text
     blitter=init or require_blitter or "pro121-bcs:" in text

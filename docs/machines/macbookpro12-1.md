@@ -6522,3 +6522,13 @@ previous port checks. No physical reset controls were sampled.
 The ELF linked and its symbol table includes the observer. No VM
 or native boot, installation or reboot was performed. Pins remained
 SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac`, SrvrPorts `d1868d112`.
+
+### Automated reset-control observation · 20 December 2026
+
+From `8d9ef8494` against integration `86f982578`. Add a separate
+automatic controls build with the existing timed Help and cleanup
+path. Exclude timer experiments, upload scheduling and scanout
+changes. Scope includes the build, conditional main and deskd
+paths, Pro receipt validation, staging and disposable guest check.
+No GPU reset, retirement, VT-d activation, USB timing change,
+SSD operation or Wi-Fi enablement.

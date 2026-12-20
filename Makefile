@@ -10892,7 +10892,7 @@ build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121
 build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf
 build/pro121-scan/initramfs.tar: build/pro121-scan/deskd.elf
 build/pro121-motion/initramfs.tar: build/pro121-motion/deskd.elf
-build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/pro121-controls-auto/initramfs.tar build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
@@ -11458,3 +11458,24 @@ test-pro121-controls: build/tests/pro121-controls$(HOST_EXE)
 build/tests/pro121-controls$(HOST_EXE): tools/test_pro121_controls.c tools/test_intel_completion_audit.c kernel/src/drivers/pro121_controls.inc kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c -o $@
+
+# Timed Help and clean return only. No diagnostic scheduler, upload or IRQ objects.
+P121_CA := build/pro121-controls-auto
+P121_CA_FLAGS := -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_CONTROLS
+$(P121_CA)/main.o: kernel/src/main.c
+$(P121_CA)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_CA)/probe.o: private P121_CA_FLAGS += -DSRVROS_PRO121_WAKE
+$(P121_CA)/main.o $(P121_CA)/probe.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_CA_FLAGS) -c $(filter %.c,$^) -o $@
+$(P121_CA)/srvros.elf: $(P121_CA)/main.o $(P121_CA)/probe.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+$(P121_CA)/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) $(P121_CA_FLAGS) -c $< -o $@
+$(P121_CA)/deskd.elf: $(P121_CA)/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+$(P121_CA)/initramfs.tar: $(P121_CA)/deskd.elf
+-include $(P121_CA)/main.d $(P121_CA)/probe.d $(P121_CA)/deskd.d
+.PHONY: pro121-controls-auto
+pro121-controls-auto: $(P121_CA)/srvros.elf $(P121_CA)/initramfs.tar

@@ -12,7 +12,8 @@ from pro121_cycle import verify_exit
 if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
-assert fixture or len(sys.argv)==2
+controls=sys.argv[2:]==['--controls']
+assert fixture or controls or len(sys.argv)==2
 sweep_vm=r=='--sweep-vm'
 phase_vm=sweep_vm or r=='--phase-vm'
 motion=phase_vm or r=='--motion-vm'
@@ -39,6 +40,9 @@ if scan_vm:
 else:
  stage=b.STAGE/r
 manifest=b.verify(stage,r)
+if controls:
+ assert not scan_vm and not manifest['git_dirty']
+ assert b'pro121-controls: batches=' in (stage/'srvros.elf').read_bytes()
 assert manifest['config_version']=='ram-usb-v1-pro121-auto-desktop-8adf57e0'
 logs=root/'build/review'/('auto-121-'+str(time.time_ns()))
 logs.mkdir(parents=True)
@@ -175,6 +179,18 @@ with tempfile.TemporaryDirectory() as tmp:
    assert b'bcm43602: refused identity' in saved.read(session+'/boot.log')
    assert r.encode() in saved.read(session+'/boot.log')
    verify_exit(saved.read(session+'/exit.log').decode(errors='replace'),motion=motion)
+   if controls:
+    assert 'pro121-controls:' not in text and 'pro121-timer:' not in text
+    assert 'pro121-scan:' not in text and 'pro121-scan-check:' not in text
+    assert b.verify(stage,r)==manifest
+    end=logs/'vm-exit.log'
+    end.write_bytes(saved.read(session+'/exit.log'))
+    proof=dict(status='PASS',release=r,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),
+               exit_sha256=b.digest(end),serial_sha256=b.digest(serial),pro121_refused=True,
+               saved=True,unmounted=True,automatic_reset=True)
+    (logs/'hardware-grub-result.json').write_text(json.dumps(proof,indent=2))
+    print('PASS Q35 automatic control observation refusal and clean reset',r,flush=True)
+    sys.exit(0)
    if motion:
     from pro121_retry import retry_report
     if phase_vm:

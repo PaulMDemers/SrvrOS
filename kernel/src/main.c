@@ -5070,7 +5070,7 @@ void kmain(void) {
 #ifdef SRVROS_PRO121_UPLOAD
                 if(cycle_pro && bcm43602_exit_fenced())pro121_upload_open();
 #endif
-#ifndef SRVROS_PRO121_SCAN_PRESENT
+#if !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS)
                 pro121_tick_open();
 #endif
 #ifdef SRVROS_PRO121_PHASE
@@ -5081,7 +5081,7 @@ void kmain(void) {
 #ifdef SRVROS_PRO121_PHASE
                 pro121_phase_close();
 #endif
-#ifndef SRVROS_PRO121_SCAN_PRESENT
+#if !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS)
                 pro121_tick_close();
 #endif
                 bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced();

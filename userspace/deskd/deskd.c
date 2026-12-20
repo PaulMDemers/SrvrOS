@@ -162,7 +162,7 @@ static void ui_log(const char *format,...) {
 #ifdef SRVROS_PRO121_MOTION
 #include "pro121_motion.h"
 #endif
-#elif defined(SRVROS_PRO121_AUTO)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
 #include "pro121_timer.h"
 #endif
 /* Keep both observed durations together in one bounded console record. A saved
@@ -3540,7 +3540,7 @@ int main(int argc,char **argv) {
 #endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     static struct scan_trial scan_trial;
-#elif defined(SRVROS_PRO121_AUTO)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
     static struct timer_trial measurement;
 #endif
     while (!quit) {
@@ -4824,7 +4824,7 @@ int main(int argc,char **argv) {
                 s.damage.count=0;
             }
         } else
-#elif defined(SRVROS_PRO121_AUTO)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
         if(gpu_cycle && !pairs.initial && !fenced_present && s.damage.count) {
             pairs.initial=srv_monotonic_us();
             srv_yield();
@@ -5305,7 +5305,7 @@ int main(int argc,char **argv) {
             wait->end=(uint64_t)srv_monotonic_us();
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
-#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT)
+#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS)
         if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
            (wait || !timer_probe_pass(&measurement,&canvas,info.width,info.height,
                                       fenced_present,cycle_ready))) {
@@ -5319,7 +5319,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_MOTION
     if(gpu_cycle)motion_report(&movement);
 #endif
-#elif defined(SRVROS_PRO121_AUTO)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
     if(gpu_cycle && !pairs.retired) {
         if(pairs.opened)desk_file_job_close(&pairs.job);
         failed=1;
