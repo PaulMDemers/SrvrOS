@@ -310,11 +310,18 @@ mirrors and graphics CLID matched. All nine awake steps passed, with
 USB 3 port 13 reopened, both snapshots, five hashes and recovery verified.
 No physical S3 was requested.
 
-Next scope on `86f982578` with unchanged pins adds a separate Air7,2
-controller rehearsal. Test GN46 sensing and ECSS around the verified
-armed interval, retain independent rollback and verify both snapshots.
-Changes cover Air events, S3 fixture, boot markers and verification.
-Keep the existing peers profile and Home unchanged. No PM1 sleep request.
+Release `4fd47057e8b4f2c6` at `5e826dac0` passed the controller
+rehearsal in `session-0006631715aa5e36-00`. GN46 was held through
+a 100048 us delay. ECSS read 3 on both sides of vector publication,
+then zero without retry. Both pads, wake sources, timer, PCI commands
+and USB 3 workspace on port 13 recovered. Both logs, five hashes and
+the recovery image verified. This was an awake test.
+
+Next scope on `86f982578` with unchanged pins covers executing the
+64-bit wake return from the temporary page, validating PCI resources
+before handback, Q35 S3 regression, the Air staging profile and return
+verification. Keep the Pro wake path, previous Air profiles and ordinary
+Home behavior intact. No Air PM1 sleep request.
 
 ## Unified Home on Air7,2
 
