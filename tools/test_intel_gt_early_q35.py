@@ -184,6 +184,18 @@ def exercise_home_usb(root, serial, vm, ui, generation):
     print("PASS live Home USB cycle", generation, flush=True)
 
 
+def exercise_air71_keys(ui, serial, vm, session):
+    # A non-Air VM must receive the keys without issuing panel or codec writes.
+    # Each receipt also makes the next key independent of the UI poll interval.
+    for key in ("f2", "f1", "f12", "f11", "f10", "f10"):
+        marker = (f"air71-light: key={key.upper()} percent=-1" if key in ("f1", "f2")
+                  else f"air71-keys: {key.upper()} pressed")
+        before = serial.read_text(errors="replace").count(marker)
+        ui.key(key)
+        wait_for(serial, lambda text: text.count(marker) == before + 1, vm, 15)
+    print("PASS Air7,1 brightness and audio key delivery, session", session, flush=True)
+
+
 def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=False, services=False):
     ui = QMP(root/"qmp")
     try:
@@ -196,6 +208,8 @@ def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=Fals
                 wait_for(serial, lambda s: sum(line.startswith(prefix) and line.endswith(" final=0")
                                                for line in s.splitlines()) >= 2, vm, 45)
             time.sleep(1)
+            if services:
+                exercise_air71_keys(ui, serial, vm, count)
             if usb_hotplug:
                 exercise_home_usb(root, serial, vm, ui, count)
             ui.mouse(60, 45)
@@ -218,6 +232,10 @@ def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=Fals
     assert log.count(HOME) == 2 and "workspace: unmounted; USB writes disabled" in log
     if services:
         assert log.count("desktop-session: providers brightness=1 audio=1 thermal=1 smc=1 ethernet=1;") == 1
+        assert log.count("air71-keys: dim=1 raise=1 lowered=0 raised=0") == 2
+        assert log.count("air71-keys: F10 pressed") == 4
+        assert log.count("air71-keys: F11 pressed") == log.count("air71-keys: F12 pressed") == 2
+        assert "air71-audio:" not in log
         assert log.count("air71-brightness: changes=0 initial=0 selected=0 returned=0 errors=0") == 2
     if model:
         from battery_home_monitor_smoke import check_rollups

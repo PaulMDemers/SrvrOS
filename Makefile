@@ -2369,7 +2369,13 @@ build/tests/console-host$(HOST_EXE): tools/test_console.c kernel/src/console.c s
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections kernel/src/display_access.c -o $@
 
-.PHONY: test-keyboard test-clock
+.PHONY: test-keyboard test-clock test-volume-keys
+test-volume-keys: build/tests/volume-keys-host$(HOST_EXE)
+	$<
+build/tests/volume-keys-host$(HOST_EXE): tools/test_volume_keys.c userspace/deskd/volume_keys.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
 test-keyboard: build/tests/keyboard-host$(HOST_EXE)
 	$<
 test-clock: build/tests/clock-host$(HOST_EXE)
@@ -2417,7 +2423,7 @@ test-air61-ssd-probe:
 	$(PYTHON) -m unittest discover -s tools -p 'test_air61_ssd_*.py'
 
 .PHONY: test-core
-test-core: test-console test-keyboard test-clock test-storage test-xhci
+test-core: test-console test-keyboard test-volume-keys test-clock test-storage test-xhci
 
 .PHONY: test-latency test-workqueue test-serial
 test-latency: build/tests/latency-host$(HOST_EXE)

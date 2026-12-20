@@ -1051,7 +1051,9 @@ static bool home_open(void) {
 #ifdef SRVROS_AIR71_HOME
     const char *backend="air71";
 #ifdef SRVROS_AIR71_SERVICES
-    if (home_attached && cmdline_has_token(home_options,"srvros.laptop-services=brightness"))
+    /* On framebuffer fallback keep audio keys and report unavailable
+     * brightness through the same presenter gate. Never write PWM directly. */
+    if (clean && cmdline_has_token(home_options,"srvros.laptop-services=brightness"))
         gui_light_air71();
 #endif
 #else
@@ -1064,7 +1066,9 @@ static bool home_open(void) {
 
 static bool home_close(void) {
 #ifdef SRVROS_AIR71_SERVICES
-    (void)gui_light_stop();
+    struct gui_light_stats keys=gui_light_stop();
+    console_printf("air71-keys: dim=%u raise=%u lowered=%u raised=%u\n",
+        (uint64_t)keys.dim,(uint64_t)keys.raise,(uint64_t)keys.lowered,(uint64_t)keys.raised);
 #endif
     bool ok=!home_attached || intel_air_desktop_close();
     if (ok) home_attached=false;

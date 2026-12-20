@@ -13,8 +13,8 @@ fault or fallback and 44 battery attempts with no rejections. The operator
 confirmed acceptable motion, battery label changes and automatic Ubuntu
 return. All 326 prior files matched. No whole-session pacing claim.
 
-The next checkpoint on `device/macbookair7-1/desktop` is **v55, pending
-native verification**. Keep the same app, widget and ports pins. Scope
+The v55 profile on `device/macbookair7-1/desktop` keeps the same app,
+widget and ports pins. Scope
 covers the Air7,1 Home build, display owner, Settings, codec admission,
 boot profile, installer and tests. The v55 kernel alone adds manual
 brightness under the active presenter. It checks GPU subsystem 106b:011a,
@@ -41,6 +41,37 @@ Use Control + Option + Escape and wait for each log save. Run `desktop home`
 after the first exit and `reboot` after the second. Check both log tails,
 PWM restoration, PCM completion, fan and CPU samples, battery retirement,
 display handback and Ubuntu return. No Ethernet adapter is attached.
+
+### Services return and function keys
+
+Release `0fd72abcc6f1ad72` from `5302b15f3` returned one session on
+2026-12-19. All 334 previous files matched. Live and archived logs matched
+the same exit snapshot. The general collector recognizes prefix markers,
+so the longer receipt strings in this handoff did not all match. Replay
+of the four overlapping snapshots verified the release, display and
+battery service lifetimes. The display handed back after 935 frames
+without fault or fallback. The battery worker retired after 27 attempts
+without errors. Fan and CPU readings reached 80 samples each. The
+speaker test completed at 10% and the operator reported hearing it.
+Settings read 16% twice. No submitted PCM data, panel duty change or
+second session was recorded. Those checks remain open.
+
+The next v55 trial on the same branch adds an Air7,1 mode to the GUI
+brightness interface and desktop keyboard dispatch. Keep the companion
+pins and boot profile unchanged. F1 and F2 use the owned panel path.
+Shift+F1 opens Help. F10 toggles mute and F11/F12 change volume in
+five-point steps while idle. Volume Up stops at 25% and leaves higher
+settings unchanged. No keyboard illumination, automatic dimming or
+new SMC writes. The framebuffer fallback must refuse brightness.
+
+Run `make test-keyboard test-volume-keys test-air71-brightness` and the
+v55 model and exact-stage rehearsals above. On AC with the workspace
+attached, try F2 then F1 in Settings → Devices. Try the slider and
+return to the original setting. Pause between F12, F11, F10 and F10.
+Check the level and try the tone at 10%. Exit and reopen with
+`desktop home`, repeat, then exit and reboot. Compare the key requests
+and resulting levels with the panel restoration and audio state in each
+session. The USB guard tracks boot selection separately from Home re-entry.
 
 ## Identity and scope
 
