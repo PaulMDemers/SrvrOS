@@ -10,6 +10,21 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Include-all remapper rehearsal · 20 December 2026
+
+Source `18ded26af`, release `99da057b1a1274be`, session
+`session-00066309df175074-00`. Both 45-table passes mapped the
+include-all page at `0xfed91000` with no register loads or writes.
+Both mappings retired, all four page-table frames were released,
+and boot, ECAM, window and exit evidence matched. All 288 prior
+workspace files were unchanged. Both AER flags persisted across
+enumeration. This establishes no DMA permission.
+
+Next scope on #681 is a separate two-pass read-only image using the
+same window and the Haswell status sampler. Read only VER, CAP, ECAP,
+GSTS and RTADDR. Check the unit identity against Ubuntu. Do not follow
+the table pointer, program the unit, enable the radio or attach STA.
+
 ### BCM4360 enumeration boundaries · 20 December 2026
 
 Source `85d7b9e96`, release `fab40cd565a42038`, session
