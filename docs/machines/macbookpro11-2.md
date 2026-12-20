@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 private attach model · scope
+
+Continue #681 on the accepted pins. Exercise the STA adapter with
+host-only Pro bus, board, selector and register fixtures derived from
+the accepted inventory. Test rejection and resource retirement with
+synthetic revision data, then check the pinned private object locally.
+No native build or installation, real PCI access, DMA grant, radio or
+changes to Air device admission. The Pro STA board revision is unknown.
+
 ### BCM4360 enumeration ROM · 20 December 2026
 
 **Two 76-word passes matched on this unit.** Source `02fd6d68e`,
