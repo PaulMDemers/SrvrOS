@@ -10,13 +10,36 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 ChipCommon validation · scope
+### BCM4360 ChipCommon validation · 20 December 2026
 
-Continue #681 from c061f494b with its matched pins (origin/main
-86f982578 inspected). Extend the hosted STA board-data fixture and
-test a separate fixed-window capability/status inventory using the
-accepted selector image gates. No real SPROM/OTP data, MMIO writes,
-selector changes, DMA enablement or native driver attachment.
+Source `0189a1c21` continues #681 on the same matched pins, with
+`origin/main` at `86f982578` when inspected. Build `make pro112-ccinfo`
+and qualify Retina with `SRVROS_PRO112_CCINFO=1`. Replay with
+`python3 tools/pro112_ccinfo.py SESSION`. This unattended RAM fixture
+uses the existing bus-master fence and fixed BAR0 page. After the ID
+and EROM pointer match, two passes compare capabilities, chip status
+and extended capabilities. PMU capabilities require local PMU and the
+SROM control read requires the SPROM capability. Absent optional fields
+are recorded as null. Reject busy SROM, dead reads, drift, unexpected
+selectors or incomplete cleanup. No ChipControl, board data, selector
+writes, radio, DMA grant or native STA. Reference the Linux BCMA
+[register definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h),
+[PMU detection](https://github.com/torvalds/linux/blob/master/drivers/bcma/driver_chipcommon_pmu.c)
+and [SPROM presence check](https://github.com/torvalds/linux/blob/master/drivers/bcma/sprom.c).
+
+Host tests passed for conditional reads, failure paths, replay, staging,
+EROM regression and the synthetic attach suite including ASan/UBSan.
+The expanded host model accepts validated wrapper pages through both
+`70` and legacy `ac`. Two private replays each read 518 halfwords over
+all 234 synthetic shadow words at fixed BAR0 `3800..39d3`. Only the
+candidate subsystem pair was populated. The first denied register read
+was PCIe Gen2 `+800`. All four attempted MMIO writes were blocked.
+Cleanup passed after error 1 before GET_REVINFO. This establishes an
+access pattern only. Actual board storage, vendor and revision remain
+unconfirmed.
+
+Release `21bf9ac3928b0a4e` passed the exact-stage VM checks with and
+without the workspace. Physical validation is pending.
 
 ### BCM4360 private attach model · 20 December 2026
 
