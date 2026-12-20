@@ -3,7 +3,7 @@
 Updated 2026-12-20. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
-## Built-in BCM4360 attach and retirement
+## Built-in BCM4360 attach, radio preparation and retirement
 
 Native attach and detach passed on release `089a77fa27f4dc2e`
 at `8f0978c4d`. The single matching session recorded BCM4360 rev 3,
@@ -15,10 +15,21 @@ and INTx masked. The watchdog passed. Ubuntu reclaimed the connected
 adapter with `wl`. All 355 prior workspace files matched, both USB
 allocation checks passed, and the used ticket was cleared.
 
-Before the driver ran, xHCI failed to enumerate two children on the
-internal Bluetooth hub. Track separately from PCI Wi-Fi. The next
-checkpoint is a bounded radio preparation and shutdown. Reception,
-scanning and association remain untested.
+Native radio preparation passed on release `35904a060a553479`
+at `9c9508749`. One matching session saved the first clean detach
+before the second PCI claim. Radio startup reported two bands and
+38 channels with no power policy error. Seven rings passed inspection.
+The driver held the receive producer unchanged, verified all 256 staged
+buffers and released all 256 mappings. No transmit mappings, pending
+work, live allocations, packets, timers or timeouts remained. Both
+handbacks read 0x0402. Ubuntu reconnected with `wl`. All 357 prior
+workspace files matched. Both offline allocation checks passed.
+The ticket was cleared and Ubuntu remains the default.
+
+On both trials xHCI failed to enumerate two children on the internal
+Bluetooth hub before PCI Wi-Fi startup. Track separately. The next
+checkpoint is bounded receive-only operation. Packet reception, scanning
+and association remain untested.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
