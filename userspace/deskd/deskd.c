@@ -4770,8 +4770,12 @@ int main(int argc,char **argv) {
 #endif
             if(scan_present(&scan_trial,&frame,&s.damage,&bytes))failed=1;
 #ifdef SRVROS_PRO121_MOTION
-            if(!failed)motion_record(&movement,motion_kind,&scan_trial,prior_fallback,prior_invalid,prior_late,
-                movement.deferred_at?srv_monotonic_us():0);
+            if(!failed) {
+                long end=movement.deferred_at?srv_monotonic_us():0;
+                retry_record(movement.phase,motion_kind,&s.damage,scan_trial.sample,
+                    scan_trial.pending.retried,scan_trial.fallback==prior_fallback,end);
+                motion_record(&movement,motion_kind,&scan_trial,prior_fallback,prior_invalid,prior_late,end);
+            }
 #endif
             if(!failed && scan_trial.pending.retried) {
                 held_damage=s.damage.count;
@@ -5242,7 +5246,13 @@ int main(int argc,char **argv) {
                 if(quiet)quiet_sleeps++;
             }
             long gap_start=track_gap?srv_monotonic_us():0;
+#ifdef SRVROS_PRO121_MOTION
+            if(gpu_cycle)retry_sleep_begin(movement.phase);
+#endif
             long result=srv_sleep_ticks(1);
+#ifdef SRVROS_PRO121_MOTION
+            if(gpu_cycle)retry_sleep_end(result);
+#endif
             if(track_gap)drag_poll_wait(&gap,0,gap_start,srv_monotonic_us());
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
         }
@@ -5363,6 +5373,9 @@ int main(int argc,char **argv) {
     if(!s.capture_owner && s.capture.busy && life_state(&worker.capture.state)==LIFE_IDLE)(void)life_capture_submit(&worker,&s.capture,-1);
     ui_logger=NULL;
     if(life_stop(&worker)){srv_puts("deskd: lifecycle worker join failed\n");return 1;}
+#ifdef SRVROS_PRO121_MOTION
+    if(gpu_cycle)retry_report();
+#endif
     if(paced)desk_log("desktop-drag: intervals=%llu over_25ms=%llu max_us=%llu max_end_us=%llu\n",
         (unsigned long long)timing.drag_gaps,(unsigned long long)timing.drag_late,
         (unsigned long long)timing.drag_max,(unsigned long long)timing.drag_max_end);

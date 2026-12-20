@@ -6060,3 +6060,37 @@ drag with its second sample, damage and elapsed scheduler intervals.
 Keep the prior scan kernel, production desktop, scheduling policy,
 USB timing and device fences unchanged. Check the exact release in
 a disposable VM before a one-shot interactive trial.
+
+#### 2026-12-19 · Individual drag retry trial prepared
+
+Keep the same 47-second A/B motion sequence. During B, a drag that
+defers saves its query and the damage as seen by the planner. Trace
+the ordinary one-tick sleep, subsequent desktop work and recomposition
+separately with the existing current-thread scheduler interface.
+Each interval reports elapsed, blocked and ready time. The residual
+includes bookkeeping and interruptions. Gaps outside the three
+intervals remain separate. Sampling adds overhead. No wait is inserted.
+
+Compare the first and second lines, sample ages, horizontal bounds,
+rounded vertical bounds, rectangle and row counts, bytes and cost.
+Recheck the original geometry and budget against the second sample
+after the upload decision. A miss where the original still fits
+isolates the effect of damage on admission. Otherwise timing alone
+was sufficient to miss with the original geometry. This comparison
+cannot exclude indirect effects of growth on recomposition time.
+Only capture retries originating in actual window displacement.
+Buffer up to 160 pairs in RAM and print after the lifecycle worker
+stops. Reject drops, incomplete traces, incoherent pairs, decisions
+that fail independent replay and discrepancies with phase aggregates.
+
+Run `make test-pro121-motion-vm` and
+`PYTHONPATH=tools python3 -m unittest test_pro121_retry`.
+Read a physical receipt with `python3 tools/pro121_retry.py EXIT_LOG`.
+40 host tests passed including successful, timing and growth cases
+and invalid receipt rejection. Q35 release `5582359366448342`
+recorded 24 motion batches in each round, 52 expected fallbacks
+and a valid ordinary sleep trace in phase 3. The saved logs, clean
+unmount and guest reset passed. Q35 has no physical scan samples.
+The scan kernel hash matches the prior native motion trial. Pins
+remain SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac`, SrvrPorts
+`d1868d112`. Physical paired measurements remain pending.

@@ -2,7 +2,13 @@
  * prediction for retry selection, never authority to present next time. */
 #include "pro121_partial.h"
 
+#ifdef SRVROS_PRO121_MOTION
+#include "pro121_retry.h"
+#endif
 struct scan_trial {
+#ifdef SRVROS_PRO121_MOTION
+    struct pro121_sample sample;
+#endif
     struct pro121_pending pending;
     struct present_frame *frame;
     uint64_t generation,begin;
@@ -16,15 +22,22 @@ static int scan_upload(void *ctx,struct desk_rect r) {
 }
 static struct pro121_opportunity scan_observe(void *ctx) {
     struct scan_trial *t=ctx;
+#ifdef SRVROS_PRO121_MOTION
+    retry_compose_end();
+#endif
     long begin=srv_monotonic_us();
     int line=blitrect(0x44534c31,0,0,0,NULL,0);
     long end=srv_monotonic_us();
     bool valid=line>=0 && line<PRO121_LINES && begin>0 && end>=begin && end-begin<=PRO121_AGE_US;
     if(!valid)t->invalid++;
     t->begin=begin;
-    return (struct pro121_opportunity){
+    struct pro121_opportunity o={
         .scan={.generation=t->generation,.sampled_us=begin,.now_us=end,.line=line,.coherent=valid},
         .next_us=10000};
+#ifdef SRVROS_PRO121_MOTION
+    t->sample=o.scan;
+#endif
+    return o;
 }
 static int scan_present(struct scan_trial *t,struct present_frame *frame,
         const struct desk_damage *damage,uint64_t *bytes) {
@@ -34,6 +47,9 @@ static int scan_present(struct scan_trial *t,struct present_frame *frame,
     t->pending.damage=*damage;
     t->frame=frame;
     t->generation++;
+#ifdef SRVROS_PRO121_MOTION
+    retry_compose_begin();
+#endif
     int result=pro121_present_batch(&t->pending,t->generation,&ops,t,scan_observe,50,&p);
     t->frame=NULL;
     if(result)return result;

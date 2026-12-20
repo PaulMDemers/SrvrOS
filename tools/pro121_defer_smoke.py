@@ -158,8 +158,8 @@ with tempfile.TemporaryDirectory() as tmp:
    assert r.encode() in saved.read(session+'/boot.log')
    verify_exit(saved.read(session+'/exit.log').decode(errors='replace'),motion=motion)
    if motion:
-    from pro121_motion import analyze
-    result=analyze(saved.read(session+'/exit.log').decode(),vm=True)
+    from pro121_retry import retry_report
+    result=retry_report(saved.read(session+'/exit.log').decode(),vm=True)
     assert 'pro121-scan-check:' not in text and b.verify(stage,r)==manifest
     print('PASS Q35 motion',result['counts'],r,flush=True)
     scratch.cleanup()
