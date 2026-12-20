@@ -51,13 +51,23 @@ Ubuntu reconnected with `wl`. All 363 prior files matched and both
 offline allocation checks passed. The expanded USB guard at
 `0eccf231a` recorded one new session and the used ticket was cleared.
 
-On all four trials xHCI failed to enumerate two children on the
+Native passive discovery passed on release `220060420ea72d31`
+at `05671e5e9`. The 4.54 s scan visited all 38 allowed channels
+(13 at 2.4 GHz and 25 at 5 GHz). It found 63 access points on 11
+channels, 21 on the lower band and 42 on the higher band. The service
+verified 37 visible and 26 hidden entries, all with signal readings
+from −91 to −21 dBm. Of the 63 entries, 52 advertised RSN, five
+advertised WPA and 15 matched the PSK/CCMP candidate checks. These
+counts overlap. There were no stale, invalid or rejected records.
+The service removed the catalog. All 354 RX mappings were released
+after 98 refills, with zero TX mappings. The filter was restored,
+RX stopped and both PCI handbacks read 0x0402. Ubuntu recovered
+with `wl` and carrier up. All 366 prior files matched, both offline
+checks passed and the used one-shot request was cleared.
+Association and data transfer remain untested on this Air.
+
+On all five trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
-The next isolated profile uses the driver's supported channels for
-passive discovery. It reads back passive mode before starting the
-wildcard scan. After PCI handback it verifies anonymous signal and
-security observations through the read-only Wi-Fi service and removes
-the catalog. Native discovery and association remain unverified.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
