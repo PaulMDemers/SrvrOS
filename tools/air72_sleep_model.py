@@ -18,7 +18,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5)):
+def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0):
     with tempfile.TemporaryDirectory(prefix="air72-aml-") as name:
         folder = Path(name)
         def model(key, data):
@@ -34,6 +34,7 @@ def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5)):
         pnvs = bytearray(83)
         struct.pack_into("<HHHB", pnvs, 75, 0x3000, 1, 0x3001, 1)
         ec = bytearray(256)
+        ec[0x10] = inherited
         ec[0x60] = status
         pci = model("pci", bytes(256))
         base = 0xa74 if missing_gpio else 0x800
@@ -80,6 +81,14 @@ def verify(result, status, pads=(0xa5, 0xa5)):
     # initialization I/O trace separately so a firmware change cannot
     # silently turn a read-only snapshot into a different starting state.
     init = log.split("sleep-model: begin=", 1)[0]
+    # The reference EC._REG(3,1) establishes the awake state before
+    # sampling lid/AC. Check the sequence separately from _PTS and _WAK.
+    require([line for line in init.splitlines() if line.startswith("ec-model:")] ==
+            ["ec-model: write address=10 width=8 value=00",
+             *[f"ec-model: read address=60 width=8 value={status:02x}"] * 3,
+             r"ec-model: notify path=\_SB_.ADP1 value=80",
+             "ec-model: connect=PASS api=0 errors=0 warnings=0 denied=0 hardware_access=none"],
+            "Unexpected EC connection traffic")
     require([line for line in init.splitlines() if line.startswith("io-model:")] ==
             [*update(0xa74, b, b | 4), *update(0xb90, 0xa5, 0xad)], "Unexpected initialization GPIO access")
     b |= 4
@@ -108,6 +117,7 @@ def main():
             "Expected the reference Air7,2 firmware capture")
     for status in (0, 1, 2, 3):
         verify(run(tables, status), status)
+    verify(run(tables, 3, inherited=5), 3)
     # Exercise both GPIO transitions even when the default fixture
     # already has the intended output value on one of these pins.
     for pads in ((0x04, 0), (0xfb, 0xff)):
@@ -118,7 +128,7 @@ def main():
         gpio = sample["gpio"]
         require(gpio["stable"], "No stable GPIO sample for replay")
         pads = gpio["pad28"], gpio["pad46"]
-        verify(run(tables, 3, pads=pads), 3, pads)
+        verify(run(tables, 3, pads=pads, inherited=sample.get("ecss_initial", 0)), 3, pads)
         print(f"air72-aml: captured GPIO replay passed, changed28={int(bool(pads[0]&4))} "
               f"init_changed46={int(not (pads[1] & 4))} hardware_access=none")
     refused = run(tables, 3, missing_gpio=True)

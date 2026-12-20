@@ -379,7 +379,7 @@ field does not establish that firmware branch.
 
 ## Reversible firmware wake address
 
-The next `--air72-s3-state` image adds a second wake page rehearsal.
+The `--air72-s3-state` image adds a second wake page rehearsal.
 Keep the same charger, direct workspace and open lid setup with the
 SD slot empty. The test temporarily changes the 32-bit waking vector
 in ACPI NVS RAM. It leaves the extended vector, global lock and sleep
@@ -412,11 +412,47 @@ vector success. For stable GPIO samples, run
 Only the two sampled pad bytes initialize the offline GPIO model.
 It verifies the initialization writes separately, including the
 Darwin GN46 update before sleep preparation. All other regions remain
-synthetic. The physical test makes no ECSS, GPIO or graphics writes.
+synthetic. This profile makes no ECSS, GPIO or graphics writes.
+
+Release `fd0f2a44705e72c2` stopped at ECSS 5 before either lid cycle.
+The unread second byte was printed as 255. The old verifier attributed
+the missing lid cycles to USB. Both controller checkpoints, four resumed
+links, the matched physical sector and the reopened workspace were
+present. This was the first physical high-speed USB 2 recovery on port
+2. ACPI rollback completed. No waking vector was published.
+
+## EC startup before lid arming
+
+The captured Air EC device declares an eight-bit ECSS field at offset
+0x10. When the EC region connects, `_REG(3,1)` assigns zero before
+reading lid and charger state. Disconnect leaves ECSS alone. Waiting for
+a zero before establishing that awake state can block startup. Verify
+the initial write and three reads in the offline replay, including a
+run seeded with 5. Keep those accesses separate from `_PTS` and `_WAK`.
+
+The separate `--air72-s3-connect` image performs only this ECSS startup
+assignment. Ordinary Home and `--air72-s3-state` do not use the new
+write path. The test requires the audited board and firmware, USB
+halt, masked interrupts, the measured ACPI route and enables, AC,
+an open lid and a disarmed wake byte. Two matching ECSS reads must
+surround a fresh lid and wake check. A zero needs no write. A stable
+5 permits one zero write with a bounded completion wait. No other
+initial value is accepted. Never replay 5 or retry a failed transaction.
+Check zero, lid, AC, wake byte and routing again before arming. Verify
+ECSS is still zero on both sides of the two lid cycles.
+
+Stage with `python3 tools/hardware_boot.py stage --air72-s3-connect --desktop-volume "$SRVROS_USB_UUID"`.
+Use the same exact-stage checks and open-lid setup. The test leaves
+ECSS awake and makes no GPIO or graphics writes or system sleep request.
+Run `python3 tools/air72_power.py --s3-connect EXIT_LOG` to check the
+complete report. Use the offline replay above for stable GPIO samples.
+It seeds the EC model with the observed initial byte. An accepted
+report establishes this field transition only. Native execution of
+the remaining EC region effects and the sleep methods is separate.
 
 ## Remaining sleep work
 
-The wake address test awaits physical verification. Before Air S3,
+The EC startup and wake address test awaits physical verification. Before Air S3,
 verify firmware preparation and wake handling, interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this

@@ -136,26 +136,29 @@ static bool read_field(struct ec_transport *ec, uint8_t address, uint8_t *byte) 
     }
 }
 
-/* The EC transport has separate command, address and value phases. A
- * scoped write binding admits only the EWLO byte. All other transactions
- * retain the read-only callbacks, including the inventory and event trial. */
+/* Only the lid wake byte and the zero-only ECSS connect operation have
+ * a write binding. Validate command, address and value independently. */
+static bool permitted_write(const struct ec_transport *ec) {
+    return ec->write && (ec->address == EC_WAKE || (ec->address == EC_SLEEP && !ec->value));
+}
+
 static void wake_command(void *ctx, uint8_t value) {
     struct ec_transport *ec = ctx;
-    if (ec->phase == EC_COMMAND && ec->write && ec->address == EC_WAKE && value == 0x81)
+    if (ec->phase == EC_COMMAND && permitted_write(ec) && value == 0x81)
         outb(EC_COMMAND_PORT, value);
 }
 
 static void wake_data(void *ctx, uint8_t value) {
     struct ec_transport *ec = ctx;
-    if (ec->write && ec->address == EC_WAKE &&
-        ((ec->phase == EC_ADDRESS && value == EC_WAKE) || (ec->phase == EC_VALUE && value == ec->value)))
+    if (permitted_write(ec) &&
+        ((ec->phase == EC_ADDRESS && value == ec->address) || (ec->phase == EC_VALUE && value == ec->value)))
         outb(EC_DATA, value);
 }
 
-static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
-    if ((live & 1) == (unsigned)enable || inw(PM_CONTROL) != 1 ||
+static bool write_field(struct ec_transport *ec, uint8_t address, uint8_t value) {
+    if ((address != EC_WAKE && (address != EC_SLEEP || value)) || inw(PM_CONTROL) != 1 ||
         (inb(EC_COMMAND_PORT) & EC_BUSY) || !masked()) return false;
-    if (!ec_transport_begin(ec, true, EC_WAKE, live ^ 1, timer_monotonic_us(), 20000)) return false;
+    if (!ec_transport_begin(ec, true, address, value, timer_monotonic_us(), 20000)) return false;
     struct ec_io saved = ec->io;
     ec->io = (struct ec_io){ec, ec_status, ec_data, wake_command, wake_data};
     int rc;
@@ -169,10 +172,36 @@ static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
     return rc > 0 && !(inb(EC_COMMAND_PORT) & EC_BUSY);
 }
 
+static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
+    return (live & 1) != (unsigned)enable && write_field(ec, EC_WAKE, live ^ 1);
+}
+
 static bool active_unchanged(const struct snapshot *active) {
     struct snapshot now = {0};
     return snapshot(&now) && now.control == 1 && now.fixed == active->fixed &&
         same_routes(active, &now) && same_enables(active, &now) && !(inb(GPE_STATUS+LID_BYTE) & 1);
+}
+
+/* Air EC._REG(3,1) assigns ECSS=0 before sampling lid and AC. This
+ * storage-only owner implements just that field effect, not the AML
+ * namespace notifications. Never replay an inherited sleep value.
+ * Refuse unstable inputs and do not retry an uncertain transaction. */
+static bool connect_ec(const struct snapshot *active, struct ec_transport *ec, uint8_t wake) {
+    uint8_t first=255, confirm=255, after=255, lid=0, live=0;
+    bool ready = !(wake & 1) && wake != 0xfe && active_unchanged(active) &&
+        read_field(ec, EC_SLEEP, &first) && (first==0 || first==5) &&
+        read_field(ec, EC_LID, &lid) && (lid & 3)==3 &&
+        read_field(ec, EC_WAKE, &live) && live==wake &&
+        read_field(ec, EC_SLEEP, &confirm) && confirm==first && active_unchanged(active);
+    bool write = ready && first==5;
+    bool done = ready && (!write || write_field(ec, EC_SLEEP, 0));
+    bool verified = done && read_field(ec, EC_SLEEP, &after) && !after &&
+        read_field(ec, EC_LID, &lid) && (lid & 3)==3 &&
+        read_field(ec, EC_WAKE, &live) && live==wake && active_unchanged(active);
+    console_printf("air72-connect: initial=%u confirm=%u requested=%u completed=%u readback=%u verified=%u poisoned=%u\n",
+        (uint64_t)first, (uint64_t)confirm, (uint64_t)write, (uint64_t)(write && done),
+        (uint64_t)after, (uint64_t)verified, (uint64_t)ec->poisoned);
+    return verified;
 }
 
 /* Preserve unrelated bits even on a failed readback. When arming, also
@@ -220,7 +249,10 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     return ok;
 }
 
-static bool roundtrip(const volatile uint8_t *facs, bool arm, bool check_sleep) {
+static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
+    bool check_sleep = check == AIR72_IRQ || check == AIR72_CONNECT;
+    bool arm = check_sleep || check == AIR72_ARM;
+    if (!arm && check != AIR72_EVENTS) return false;
     struct snapshot before = {0}, active = {0}, final = {0};
     uint8_t original[64];
     for (unsigned i = 0; i < sizeof original; ++i) original[i] = facs[i];
@@ -256,18 +288,19 @@ static bool roundtrip(const volatile uint8_t *facs, bool arm, bool check_sleep) 
     ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
     uint8_t lid = 0, wake = 0, lid2 = 0, wake2 = 0;
     bool read = admitted && read_field(&ec, EC_LID, &lid) && read_field(&ec, EC_WAKE, &wake);
-    /* ECSS is an eight-bit field in the audited DSDT. Never write it
-     * from the awake path. Require idle on both sides of wake arming. */
+    bool profile = !before.fixed && active.fixed == POWER_BUTTON && before.pic == 0xffff &&
+        before.low == 0x10000 && !before.high && !pack(before.gpe) &&
+        pack(before.gpe+8) == 0x0004004000000000ull;
+    if (check == AIR72_CONNECT)
+        read = read && profile && (lid & 3) == 3 && connect_ec(&active, &ec, wake);
+    /* Require idle on both sides of arming, even after successful initialization. */
     uint8_t start_sleep = 0xff, end_sleep = 0xff;
     if (check_sleep)
         read = read && arm && read_field(&ec, EC_SLEEP, &start_sleep) && !start_sleep;
     bool toggled = read && (lid & 3) == 3 && lid_roundtrip(&active, NULL, 0);
     /* Admit writes only under the exact rollback profile from this Air. */
     if (arm && toggled) {
-        toggled = !before.fixed && active.fixed == POWER_BUTTON && before.pic == 0xffff &&
-            before.low == 0x10000 && !before.high && !pack(before.gpe) &&
-            pack(before.gpe+8) == 0x0004004000000000ull &&
-            arm_cycle(&active, &ec, wake, 1) && arm_cycle(&active, &ec, wake, 2);
+        toggled = profile && arm_cycle(&active, &ec, wake, 1) && arm_cycle(&active, &ec, wake, 2);
     }
     bool stable = toggled && read_field(&ec, EC_WAKE, &wake2) && read_field(&ec, EC_LID, &lid2) &&
         wake == wake2 && (lid2 & 3) == 3;
@@ -301,9 +334,9 @@ static bool roundtrip(const volatile uint8_t *facs, bool arm, bool check_sleep) 
     return stable && restored;
 }
 
-bool air72_event_check(const volatile uint8_t *facs, bool arm, bool check_sleep) {
+bool air72_event_check(const volatile uint8_t *facs, enum air72_s3_check check) {
     bool tables = air_tables();
-    bool pass = tables && roundtrip(facs, arm, check_sleep);
+    bool pass = tables && roundtrip(facs, check);
     console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
     return pass;
 }

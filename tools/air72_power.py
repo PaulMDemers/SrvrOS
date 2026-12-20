@@ -123,27 +123,40 @@ def verify_s3_events(rows, inventory, arm):
                 ewlo=ewlo, lid_gpe_restored=True, gpe0=gpe0, gpe1=gpe1)
 
 
-def verify_s3_arm(log, rows):
+def verify_s3_workspace(log, usb=(), controller=(), reader=()):
+    """Check USB independently, even when the firmware check stops before arming."""
+    mounts = [line for line in log.splitlines() if line.startswith((
+        "workspace: ready at ", "workspace: unmounted", "air72-s3-usb:", "xhci-sleep",
+        "xhci-state", "xhci-reader", "workspace-log: durable snapshot=boot.log",
+        "workspace-log: snapshot=exit.log"))]
+    tickets = [line for line in mounts if line.startswith("air72-s3-usb:")]
+    start = re.fullmatch(r"air72-s3-usb: revoked=1 generation=([1-9][0-9]*)", tickets[0]) if len(tickets) == 2 else None
+    if not start or int(start[1]) >= (1 << 64) - 1:
+        raise ValueError("Missing workspace suspension ticket")
+    ready = "workspace: ready at /work/srvros-work"
+    recovery = [*controller[:1], usb[0], *reader, *controller[1:], usb[1]] if usb else []
+    expected = [ready, "workspace-log: durable snapshot=boot.log", "workspace: unmounted; USB writes disabled",
+                tickets[0], *recovery, ready, f"air72-s3-usb: held=1 reopened=1 generation={start[1]}",
+                "workspace-log: snapshot=exit.log"]
+    if any(" monotonic_us=" not in line for line in mounts if line.startswith("workspace-log:")) or [
+            line.split(" monotonic_us=", 1)[0] if line.startswith("workspace-log:") else line
+            for line in mounts] != expected:
+        raise ValueError("USB recovery checkpoints or workspace generation changed")
+    return int(start[1])
+
+
+def verify_s3_arm(log, rows, generation):
     if len(rows) != 12:
         raise ValueError("Missing or duplicate wake arming records")
-    start = re.fullmatch(r"air72-s3-usb: revoked=1 generation=([1-9][0-9]*)", rows[0])
-    if not start or int(start[1]) >= (1 << 64) - 1 or rows[-1] != (
-            f"air72-s3-usb: held=1 reopened=1 generation={start[1]}"):
-        raise ValueError("Workspace was not held through the arming window")
     for cycle in (1, 2):
         if rows[5+cycle] != (f"air72-arm: cycle={cycle} ready=1 wrote=1 checked=1 paired=1 "
                              "cleared=1 retry=0 restored=1 poisoned=0 pass=1"):
             raise ValueError("Failed or out-of-order lid arming cycle")
-    boundaries = [line for line in log.splitlines() if line.startswith((
-        "workspace: ready at ", "workspace: unmounted", "workspace-log: durable snapshot=boot.log",
-        "workspace-log: snapshot=exit.log", "air72-s3-usb:", "air72-arm:"))]
-    if len(boundaries) != 9 or boundaries[0] != "workspace: ready at /work/srvros-work" or not (
-            boundaries[1].startswith("workspace-log: durable snapshot=boot.log ") and
-            boundaries[2:8] == ["workspace: unmounted; USB writes disabled", rows[0], rows[6],
-                                rows[7], boundaries[0], rows[-1]] and
-            boundaries[8].startswith("workspace-log: snapshot=exit.log ")):
-        raise ValueError("Missing durable checkpoint or workspace reopening")
-    return dict(arm_cycles=2, workspace_generation=int(start[1]), reopened=True)
+    if not (rows[0].startswith("air72-s3-usb: revoked=") and rows[-1].startswith("air72-s3-usb: held=") and
+            log.index(rows[0]) < log.index(rows[6]) < log.index(rows[7]) <
+            log.rfind("workspace: ready at /work/srvros-work")):
+        raise ValueError("Arming outside workspace suspension")
+    return dict(arm_cycles=2, workspace_generation=generation, reopened=True)
 
 
 def verify_workspace_link(log):
@@ -236,7 +249,7 @@ def verify_vector(log, lines, result):
 
 
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
-                        vector=False):
+                        vector=False, connect=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
@@ -247,6 +260,10 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     reader = [line for line in log.splitlines() if line.startswith("xhci-reader")]
     interrupts = [line for line in log.splitlines() if line.startswith(("air72-fields", "s3-irq", "s3-interrupts"))]
     samples = [line for line in log.splitlines() if line.startswith(("s3-vector", "air72-ecss", "air72-gpio", "air72-igdm"))]
+    connection = [line for line in log.splitlines() if line.startswith("air72-connect")]
+    if connection and not (connect or vector or irq or state):
+        raise ValueError("Unexpected EC connection")
+    vector = vector or connect or bool(connection)
     if samples and not (state or irq or vector):
         raise ValueError("Unexpected firmware samples")
     irq = irq or vector or bool(samples)
@@ -262,8 +279,27 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         raise ValueError("Unexpected controller state operation")
     if xhci:
         if usb != ["xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1",
-                   "xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1"] or len(rows) != 12:
+                   "xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1"]:
             raise ValueError("Missing or failed xHCI halt and restart")
+        generation = verify_s3_workspace(log, usb, controller, reader)
+        if connect or connection:
+            if len(connection) != 1:
+                raise ValueError("Missing or duplicate EC connection. USB recovered.")
+            match = re.fullmatch(r"air72-connect: initial=([05]) confirm=\1 requested=([01]) completed=\2 "
+                                 r"readback=0 verified=1 poisoned=0", connection[0])
+            if not match or int(match[2]) != (match[1] == "5"):
+                raise ValueError("Failed or inconsistent EC initialization. " + connection[0][:140] + ". USB recovered.")
+            initial = int(match[1])
+        for sample in samples:
+            if sample.startswith("air72-ecss:") and sample != "air72-ecss: before=0 after=0 idle=1":
+                # The native checker initializes both samples to 255 and
+                # rejects that byte. An absent read is not an observed state.
+                detail = sample.removeprefix("air72-ecss: ").replace("=255", "=unavailable")
+                raise ValueError("ECSS check failed during wake arming. " + detail[:96] + ". USB recovered.")
+        if len(rows) != 12:
+            raise ValueError("Missing or failed Air wake arming or workspace recovery")
+        if (connect or connection) and not log.index(rows[5]) < log.index(connection[0]) < log.index(rows[6]):
+            raise ValueError("Misplaced EC connection")
         if not (log.index(rows[0]) < log.index(usb[0]) < log.index(rows[1]) and
                 log.index(rows[-2]) < log.index(usb[1]) < log.rfind("workspace: ready at /work/srvros-work")):
             raise ValueError("USB controller did not stay halted across wake arming")
@@ -276,7 +312,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     elif usb:
         raise ValueError("Unexpected xHCI test")
     if arm:
-        arming = verify_s3_arm(log, rows)
+        arming = verify_s3_arm(log, rows, generation if xhci else verify_s3_workspace(log))
         rows = rows[1:6] + rows[8:-1]
         event_check = True
     if len(rows) != (8 if event_check else 4 if rehearsal else 3):
@@ -324,6 +360,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             result.update(verify_workspace_link(log))
             if vector or samples:
                 result.update(verify_vector(log, samples, result))
+                if connect or connection:
+                    result.update(ecss_initial=initial, ecss_initialized=initial == 5)
     return result
 
 
@@ -684,6 +722,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-connect", action="store_true", help="require Air ECSS initialization before wake vector checks")
     mode.add_argument("--s3-vector", action="store_true", help="require awake wake vector publication and withdrawal")
     mode.add_argument("--s3-irq", action="store_true", help="require the parked interrupt and timer rehearsal")
     mode.add_argument("--s3-state", action="store_true", help="verify Air xHCI save and restore across lid arming")
@@ -698,8 +737,8 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or args.s3_state or args.s3_irq or args.s3_vector:
-        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector)}
+    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector, connect=args.s3_connect)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

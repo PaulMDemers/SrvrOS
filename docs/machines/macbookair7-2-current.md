@@ -145,17 +145,28 @@ Release `d75295cfa9d70e1e` from `f705f31c9` passed on port 13 at
 SuperSpeed with 1024-byte bulk packets. The timer delivered three
 ticks after restoration. Both lid cycles passed, all four USB links
 resumed, the sector matched and the workspace reopened. All five
-hashes and Ubuntu recovery verified. High-speed USB 2 remains covered
-by the host model only. GNVS reported OSYS and PWRS zero, LIDS one
-and TCNT four. The old graphics check used a relative PCI offset, so
+hashes and Ubuntu recovery verified. GNVS reported OSYS and PWRS
+zero, LIDS one and TCNT four. The old graphics check used a relative PCI offset, so
 this result says nothing about the graphics lid field.
 
 This branch includes main `81de83248` (#616) with Apps `eb854b4`, UI
-`4c05fc09c` and Ports `d1868d112`. The next storage-only test checks
-reversible FACS vector publication, EC sleep state and firmware field
-access. Scope is the Air event code, private wake page, Q35 fixture
-and return verifier. Keep ordinary Home and Pro8,1 unchanged. No Air
-sleep request, firmware method execution or change to companion pins.
+`4c05fc09c` and Ports `d1868d112`.
+
+Release `fd0f2a44705e72c2` from `c8664b8f7`
+verified the direct high-speed workspace on port 2 with 512-byte bulk
+packets. All four USB links resumed, the physical sector matched, the
+workspace reopened and all five hashes and Ubuntu recovery verified.
+The overall run failed before lid arming. ECSS read 5 on entry. The
+reported 255 was an unread placeholder. ACPI rollback passed. Neither
+the wake vector nor the timer test ran.
+
+The next storage-only test checks the ECSS initialization performed
+by the captured EC `_REG` method before lid arming. Scope is the Air
+event code, the isolated image marker, return checker and AML model.
+Keep `--air72-s3-state` as the read-only ECSS comparison. Use the
+separate `--air72-s3-connect` image to initialize only stable 5 to
+zero and verify it. No change to Home, Pro8,1 or companion pins.
+The Air remains awake.
 
 ## Unified Home on Air7,2
 

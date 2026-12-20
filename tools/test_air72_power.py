@@ -106,6 +106,30 @@ class ConnectedPower(unittest.TestCase):
                     new.replace(fields + vector, vector + fields), new.replace(vector, "") + vector):
             with self.assertRaises(ValueError):
                 verify_s3_inventory(bad, vector=True)
+        # The physical USB2 run stopped at inherited ECSS=5 before
+        # either arm cycle. Its USB halt and resume both succeeded.
+        refusal = new.replace(cycles, "").replace(ecss, "air72-ecss: before=5 after=255 idle=0\n")
+        with self.assertRaisesRegex(ValueError, "ECSS check failed.*before=5 after=unavailable.*USB recovered"):
+            verify_s3_inventory(refusal, vector=True)
+        for bad in (refusal.replace("reopened=1", "reopened=0"), refusal.replace("reopened=1 generation=1",
+                    "reopened=1 generation=2"), refusal.replace(reader + restore, restore + reader)):
+            with self.assertRaisesRegex(ValueError, "USB recovery checkpoints"):
+                verify_s3_inventory(bad, vector=True)
+        connection = "air72-connect: initial=5 confirm=5 requested=1 completed=1 readback=0 verified=1 poisoned=0\n"
+        initialized = new.replace(cycles, connection + cycles)
+        inherited = verify_s3_inventory(initialized, connect=True)
+        self.assertTrue(inherited["ecss_initialized"] and inherited["ecss_initial"] == 5)
+        zero = initialized.replace(connection, "air72-connect: initial=0 confirm=0 requested=0 completed=0 "
+                                   "readback=0 verified=1 poisoned=0\n")
+        self.assertFalse(verify_s3_inventory(zero, connect=True)["ecss_initialized"])
+        for bad in (new, initialized + connection, connection + new, new + connection,
+                    initialized.replace("confirm=5", "confirm=3"), initialized.replace("requested=1", "requested=0"),
+                    initialized.replace("completed=1", "completed=0"), initialized.replace("readback=0", "readback=5"),
+                    initialized.replace("verified=1", "verified=0"), initialized.replace("poisoned=0", "poisoned=1", 1),
+                    initialized.replace("initial=5 confirm=5", "initial=3 confirm=3"),
+                    zero.replace("requested=0 completed=0", "requested=1 completed=1")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, connect=True)
         absent = irq.replace(fields, "air72-fields: gnvs=0\n")
         self.assertFalse(verify_s3_inventory(absent, irq=True)["firmware_fields"]["gnvs"])
         for bad in (irq.replace("igdm=1", "igdm=0"), irq.replace(fields, ""), state, irq + timer, irq.replace(timer + reader, reader + timer),

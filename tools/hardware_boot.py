@@ -745,7 +745,8 @@ If dark after opening, press Esc to wake.
 AIR72_PREFLIGHT = "Air72-S3.readonly"
 AIR72_PREFLIGHT_MODES = {"s3-preflight": AIR72_PREFLIGHT, "s3-rehearse": "Air72-S3.rehearse",
                           "s3-events": "Air72-S3.events", "s3-arm": "Air72-S3.arm",
-                          "s3-xhci": "Air72-S3.xhci", "s3-state": "Air72-S3.state"}
+                          "s3-xhci": "Air72-S3.xhci", "s3-state": "Air72-S3.state",
+                          "s3-connect": "Air72-S3.connect"}
 AIR72_MARKERS = {Path(name): mode for mode, name in AIR72_PREFLIGHT_MODES.items()}
 AIR72_GUIDES = {Path("Home-check.txt"), Path("Sleep-check.txt")}
 
@@ -4258,6 +4259,9 @@ def main():
     bcm_group.add_argument(bcm4360_option("s3-events"), dest="air_bcm4360",
                            action="store_const", const="s3-events",
                            help="Check Air7,2 ACPI mode, EC lid reads and lid GPE rollback while awake")
+    bcm_group.add_argument(bcm4360_option("s3-connect"), dest="air_bcm4360",
+                           action="store_const", const="s3-connect",
+                           help="Initialize Air7,2 ECSS to awake, verify lid arming, wake address, timer and USB without sleeping")
     bcm_group.add_argument(bcm4360_option("s3-state"), dest="air_bcm4360",
                            action="store_const", const="s3-state",
                            help="Rehearse powered xHCI and CPU timer recovery on Air7,2 with the lid open")

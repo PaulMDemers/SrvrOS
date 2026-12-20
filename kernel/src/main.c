@@ -2775,6 +2775,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 #ifdef SRVROS_AIR_BCM4360
 static void air72_arm_with_usb_halted(void) {
     s3_air72_preflight(memmap_request.response,
+        initramfs_find("/Air72-S3.connect") ? AIR72_CONNECT :
         initramfs_find("/Air72-S3.state") ? AIR72_IRQ : AIR72_ARM);
 }
 #endif
@@ -3915,9 +3916,12 @@ void kmain(void) {
     bool storage_only=false;
 #ifdef SRVROS_AIR_BCM4360
     const struct initramfs_file *usb_link=initramfs_find("/Air72-S3.xhci");
-    const struct initramfs_file *usb_state=initramfs_find("/Air72-S3.state");
+    const struct initramfs_file *state_only=initramfs_find("/Air72-S3.state");
+    const struct initramfs_file *connect=initramfs_find("/Air72-S3.connect");
+    const struct initramfs_file *usb_state=connect ? connect : state_only;
+    unsigned usb_markers=!!usb_link + !!state_only + !!connect;
     const struct initramfs_file *usb_sleep=usb_state ? usb_state : usb_link;
-    storage_only=bcm_ordinary && !bcm_power && (!!usb_link + !!usb_state)==1 && usb_sleep->size==1 &&
+    storage_only=bcm_ordinary && !bcm_power && usb_markers==1 && usb_sleep->size==1 &&
         usb_sleep->data[0]=='1' && !initramfs_find("/Air72-S3.readonly") &&
         !initramfs_find("/Air72-S3.rehearse") && !initramfs_find("/Air72-S3.events") &&
         !initramfs_find("/Air72-S3.arm");
@@ -4534,8 +4538,9 @@ void kmain(void) {
             bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
                 workspace_log_quiesce(5000);
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
-            if(logging && (!!survey + !!trial + !!events + !!arm + !!usb_link + !!usb_state)==1 && marker->size==1 && marker->data[0]=='1') {
-                console_write(usb_state ? "Testing USB, wake address and timer. Keep lid open. No sleep request.\n" :
+            if(logging && (!!survey + !!trial + !!events + !!arm + usb_markers)==1 && marker->size==1 && marker->data[0]=='1') {
+                console_write(connect ? "Checking EC startup, lid wake, wake address and timer. Keep lid open. No sleep request.\n" :
+                    usb_state ? "Testing USB, wake address and timer. Keep lid open. No sleep request.\n" :
                     usb_sleep ? "Testing USB halt and restart. Keep the lid open. No sleep request.\n" :
                     arm ? "Testing lid wake settings twice. Keep the lid open. No sleep request.\n" :
                     events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :

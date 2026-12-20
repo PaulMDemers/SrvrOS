@@ -3845,7 +3845,7 @@ build/tests/s3-vector-host$(HOST_EXE): tools/test_s3_vector.c kernel/src/arch/x8
 test-power: test-air72-events
 test-air72-events: build/tests/air72-events-host$(HOST_EXE)
 	$<
-build/tests/air72-events-host$(HOST_EXE): tools/test_air72_events.c kernel/src/arch/x86_64/air72_events.c kernel/src/arch/x86_64/air72_events.h kernel/src/drivers/ec_transport.c kernel/include/srvros/ec_transport.h
+build/tests/air72-events-host$(HOST_EXE): tools/test_air72_events.c kernel/include/srvros/arch.h kernel/src/arch/x86_64/air72_events.c kernel/src/arch/x86_64/air72_events.h kernel/src/drivers/ec_transport.c kernel/include/srvros/ec_transport.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_air72_events.c kernel/src/drivers/ec_transport.c -o $@
 

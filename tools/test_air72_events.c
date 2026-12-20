@@ -19,7 +19,8 @@ enum fault {
     NORMAL, INTERRUPTS_ON, BAD_GSI, PIC_OPEN, APIC_OPEN, IN_SERVICE, ENTRY_TIMEOUT, EXIT_TIMEOUT,
     CLOCK_FAILURE, LOST_ROUTE, ACTIVE_CHANGE, EC_NO_REPLY, STALE_OUTPUT, CLOSED, ON_BATTERY,
     LID_PENDING, LID_STUCK, LID_CHANGED, FACS_CHANGED, WAKE_CHANGED, FIXED_CHANGED, REPAIR_FAILED,
-    ARM_DROPPED, ARM_NEIGHBOR, ARM_PENDING, ARM_LOST, ARM_GPE_STUCK, ARM_CLEAR_RETRY, ARM_CLEAR_DROPPED, ARM_TIMEOUT, SLEEP_BUSY, SLEEP_DRIFT, SLEEP_TIMEOUT
+    ARM_DROPPED, ARM_NEIGHBOR, ARM_PENDING, ARM_LOST, ARM_GPE_STUCK, ARM_CLEAR_RETRY, ARM_CLEAR_DROPPED, ARM_TIMEOUT, SLEEP_BUSY, SLEEP_DRIFT, SLEEP_TIMEOUT,
+    CONNECT_DRIFT, CONNECT_DROP, CONNECT_TIMEOUT, CONNECT_WAKE, CONNECT_LID, CONNECT_READ_TIMEOUT
 };
 static struct {
     enum fault fault;
@@ -27,7 +28,8 @@ static struct {
     uint8_t status[16], enables[16], facs[64], ec_address;
     unsigned requests, exits, repairs, commands, reads, toggles;
     bool address_expected, available, writing, need_value;
-    unsigned writes, paired, ecss_reads;
+    unsigned writes, paired, ecss_reads, ecss_writes;
+    uint8_t ecss;
     uint8_t wake;
     uint64_t time;
 } m;
@@ -63,7 +65,7 @@ static uint16_t inw(uint16_t port) {
 }
 static uint8_t inb(uint16_t port) {
     if (port==EC_COMMAND_PORT) {
-        if (m.fault==ARM_TIMEOUT && m.writes) return 2;
+        if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
         return m.fault==STALE_OUTPUT || m.available;
     }
     if (port==EC_DATA) {
@@ -72,8 +74,10 @@ static uint8_t inb(uint16_t port) {
         ++m.reads;
         if (m.ec_address==EC_SLEEP) {
             ++m.ecss_reads;
-            return m.fault==SLEEP_BUSY || (m.fault==SLEEP_DRIFT && m.ecss_reads==2) ? 3 : 0;
+            if (m.fault==CONNECT_DRIFT && m.ecss_reads==2) return 0;
+            return m.fault==SLEEP_BUSY || (m.fault==SLEEP_DRIFT && m.ecss_reads==2) ? 3 : m.ecss;
         }
+        if (m.ec_address==EC_LID && m.fault==CONNECT_LID && m.ecss_reads) return 2;
         if (m.ec_address==EC_LID) return m.fault==CLOSED ? 2 : m.fault==ON_BATTERY ? 1 : 3;
         if (m.enables[LID_BYTE]&1) {
             assert(m.wake&1);
@@ -111,6 +115,15 @@ static void outb(uint16_t port, uint8_t value) {
         m.address_expected=true;
     } else if (port==EC_DATA) {
         if (m.need_value) {
+            if (m.ec_address==EC_SLEEP) {
+                assert(m.writing && !value && m.ecss==5 && m.ecss_reads==2 && !m.ecss_writes);
+                assert(!m.writes && !m.toggles && !(m.enables[LID_BYTE]&1));
+                ++m.ecss_writes;
+                m.need_value=false;
+                if (m.fault!=CONNECT_DROP) m.ecss=0;
+                if (m.fault==CONNECT_WAKE) m.wake^=2;
+                return;
+            }
             assert(m.ec_address==EC_WAKE && m.writing && value==(m.wake^1));
             assert(!(m.enables[LID_BYTE]&1));
             ++m.writes;
@@ -122,12 +135,12 @@ static void outb(uint16_t port, uint8_t value) {
             if (m.fault==ARM_PENDING && m.writes==1) m.status[LID_BYTE]|=1;
             return;
         }
-        assert(m.address_expected && (value==EC_WAKE || (!m.writing && (value==EC_LID || value==EC_SLEEP))));
+        assert(m.address_expected && (value==EC_WAKE || value==EC_SLEEP || (!m.writing && value==EC_LID)));
         m.address_expected=false;
         m.ec_address=value;
         m.need_value=m.writing;
         m.available=!m.writing && m.fault!=EC_NO_REPLY &&
-            !(value==EC_SLEEP && m.fault==SLEEP_TIMEOUT);
+            !(value==EC_SLEEP && (m.fault==SLEEP_TIMEOUT || (m.fault==CONNECT_READ_TIMEOUT && m.ecss_writes)));
     } else {
         assert(port==GPE_ENABLE+LID_BYTE);
         assert(value==(m.enables[LID_BYTE]^1));
@@ -161,17 +174,17 @@ static void arm_reset(enum fault fault) {
 }
 static void arm_tests(void) {
     arm_reset(NORMAL);
-    assert(roundtrip(m.facs, true, false) && m.writes==4 && m.wake==0xa4 && m.paired==2);
+    assert(roundtrip(m.facs, AIR72_ARM) && m.writes==4 && m.wake==0xa4 && m.paired==2);
     assert(m.toggles==6 && m.enables[14]==4 && m.exits==1 && m.repairs==1);
     arm_reset(NORMAL);
     m.wake|=1;
-    assert(!roundtrip(m.facs, true, false) && m.writes==0 && m.wake==0xa5);
+    assert(!roundtrip(m.facs, AIR72_ARM) && m.writes==0 && m.wake==0xa5);
     arm_reset(NORMAL);
     m.enables[5]=4;
-    assert(!roundtrip(m.facs, true, false) && !m.writes);
+    assert(!roundtrip(m.facs, AIR72_ARM) && !m.writes);
     for (enum fault f=ARM_DROPPED; f<=ARM_TIMEOUT; ++f) {
         arm_reset(f);
-        assert(!roundtrip(m.facs, true, false) && m.exits==1 && !m.control && m.enables[14]==4);
+        assert(!roundtrip(m.facs, AIR72_ARM) && m.exits==1 && !m.control && m.enables[14]==4);
         if (f==ARM_CLEAR_RETRY || f==ARM_CLEAR_DROPPED) assert(m.writes==3);
         else assert(m.writes>0 && m.writes<=2);
         if (f==ARM_NEIGHBOR) assert(m.wake==0xb4);
@@ -180,15 +193,74 @@ static void arm_tests(void) {
         if (f==ARM_TIMEOUT) assert(m.writes==1 && m.time>=20000);
     }
     arm_reset(NORMAL);
-    assert(roundtrip(m.facs, true, true) && m.ecss_reads==2 && m.writes==4 && m.wake==0xa4);
+    assert(roundtrip(m.facs, AIR72_IRQ) && m.ecss_reads==2 && m.writes==4 && m.wake==0xa4);
     for (enum fault f=SLEEP_BUSY; f<=SLEEP_TIMEOUT; ++f) {
         arm_reset(f);
-        assert(!roundtrip(m.facs, true, true) && !m.control && m.exits==1 && m.repairs==1);
+        assert(!roundtrip(m.facs, AIR72_IRQ) && !m.control && m.exits==1 && m.repairs==1);
         assert(m.wake==0xa4 && m.writes==(f==SLEEP_DRIFT?4u:0u));
         if (f==SLEEP_TIMEOUT) assert(m.time>=20000);
     }
     puts("air72-ecss: PASS idle, nonzero entry, changed state and read timeout with ACPI rollback");
     puts("air72-arm: PASS two paired cycles, inherited enables, neighboring flags, stale and timed out writes");
+}
+static void connect_tests(void) {
+    for (unsigned initial=0; initial<=255; ++initial) {
+        arm_reset(NORMAL);
+        m.ecss=initial;
+        bool expected = initial==0 || initial==5;
+        assert(roundtrip(m.facs, AIR72_CONNECT)==expected);
+        assert(m.ecss_writes==(initial==5) && m.ecss==(expected?0:initial));
+        assert(m.writes==(expected?4u:0u) && m.wake==0xa4 && !m.control && !m.fixed && m.repairs==1);
+        if (expected) assert(m.ecss_reads==5 && m.paired==2);
+    }
+    for (enum fault f=CONNECT_DRIFT; f<=CONNECT_READ_TIMEOUT; ++f) {
+        arm_reset(f);
+        m.ecss=5;
+        assert(!roundtrip(m.facs, AIR72_CONNECT));
+        assert(!m.writes && !m.toggles && !m.control && !m.fixed && m.repairs==1);
+        assert(m.ecss_writes==(unsigned)(f!=CONNECT_DRIFT && f!=CONNECT_LID));
+        if (f==CONNECT_TIMEOUT || f==CONNECT_READ_TIMEOUT) assert(m.time>=20000);
+    }
+    for (enum fault f=INTERRUPTS_ON; f<=ON_BATTERY; ++f) {
+        if (f==EXIT_TIMEOUT) continue;
+        arm_reset(f);
+        m.ecss=5;
+        assert(!roundtrip(m.facs, AIR72_CONNECT) && !m.ecss_writes && !m.writes);
+    }
+    arm_reset(NORMAL);
+    m.ecss=5;
+    assert(!roundtrip(m.facs, AIR72_IRQ) && !m.ecss_writes && !m.writes);
+    arm_reset(NORMAL);
+    m.ecss=5;
+    m.enables[0]=4;
+    assert(!roundtrip(m.facs, AIR72_CONNECT) && !m.ecss_writes);
+    arm_reset(NORMAL);
+    m.ecss=5;
+    m.wake|=1;
+    assert(!roundtrip(m.facs, AIR72_CONNECT) && !m.ecss_writes);
+    /* Exercise both the high-level policy and each transport callback
+     * with a live port and valid transport so other guards cannot mask it. */
+    arm_reset(NORMAL);
+    m.control=1;
+    struct ec_transport ec;
+    ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
+    assert(!write_field(&ec,EC_SLEEP,3) && !write_field(&ec,EC_SLEEP,5) && !write_field(&ec,EC_LID,0));
+    for (unsigned val=1; val<=255; ++val) {
+        ec.write=true;
+        ec.address=EC_SLEEP;
+        ec.value=val;
+        ec.phase=EC_COMMAND;
+        wake_command(&ec,0x81);
+        ec.phase=EC_ADDRESS;
+        wake_data(&ec,EC_SLEEP);
+        ec.phase=EC_VALUE;
+        wake_data(&ec,val);
+    }
+    assert(!m.commands && !m.ecss_writes);
+    arm_reset(EXIT_TIMEOUT);
+    m.ecss=5;
+    assert(!roundtrip(m.facs, AIR72_CONNECT) && m.ecss_writes==1 && !m.ecss && m.exits==1);
+    puts("air72-connect: PASS all 256 inherited bytes, dropped write, drift, timeout, prior profile and no replay");
 }
 static void capture(const char *dir) {
     for (unsigned i=0; i<8; ++i) {
@@ -223,17 +295,17 @@ static void capture(const char *dir) {
 }
 int main(int argc, char **argv) {
     reset(NORMAL);
-    assert(!air72_event_check(m.facs, false, false));
+    assert(!air72_event_check(m.facs, AIR72_EVENTS));
     assert(!m.requests);
-    assert(roundtrip(m.facs, false, false));
+    assert(roundtrip(m.facs, AIR72_EVENTS));
     assert(m.requests==1 && m.exits==1 && m.repairs==1 && m.commands==4 && m.reads==4);
     assert(!m.control && !m.fixed && m.toggles==2 && m.enables[LID_BYTE]==0x80 && m.enables[0]==0x40);
     reset(NORMAL);
     m.fixed=POWER_BUTTON;
-    assert(roundtrip(m.facs, false, false) && !m.repairs && m.fixed==POWER_BUTTON);
+    assert(roundtrip(m.facs, AIR72_EVENTS) && !m.repairs && m.fixed==POWER_BUTTON);
     for (enum fault f=INTERRUPTS_ON; f<=REPAIR_FAILED; ++f) {
         reset(f);
-        assert(!roundtrip(m.facs, false, false));
+        assert(!roundtrip(m.facs, AIR72_EVENTS));
         assert(m.requests==m.exits);
         if (f<=IN_SERVICE || f==STALE_OUTPUT || f==LID_PENDING) assert(!m.requests);
         else assert(m.requests==1);
@@ -252,9 +324,10 @@ int main(int argc, char **argv) {
         if (i==5) m.facs[24]=1;
         if (i==6) m.facs[36]=1;
         if (i==7) m.facs[0]=0;
-        assert(!roundtrip(m.facs, false, false) && !m.requests);
+        assert(!roundtrip(m.facs, AIR72_EVENTS) && !m.requests);
     }
     arm_tests();
+    connect_tests();
     if (argc==2) capture(argv[1]);
     puts("air72-events: PASS masked mode, read-only EC, lid enable rollback and fault injection");
 }
