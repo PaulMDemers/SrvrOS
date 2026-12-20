@@ -10,14 +10,41 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 selector and fixed ChipCommon identification · scope
+### BCM4360 selector and fixed ChipCommon identification · 20 December 2026
 
-Continue #681 with the existing pins in a separate RAM Retina image.
-Sample the five Air window fields before and after the PCI fence,
-bracket fixed ChipCommon reads with unchanged selector and status
-checks, and reuse the accepted BAR cleanup. Limit BAR reads to the
-fixed ID and, after an exact match, the EROM pointer. No selector
-writes, ROM traversal, driver, DMA enable, radio or Home changes.
+**Both fixed reads passed without a selector write.** Source
+`159b50c69`, release `cd3d34f84ffc58ab`, session
+`session-0006630accf983fb-00`. Build with
+`make pro112-selector test-pro112-selector`, qualify the RAM Retina
+recipe with `SRVROS_PRO112_SELECTOR=1` and replay with
+`python3 tools/pro112_selector.py <session-directory>`.
+
+All four native checkpoints matched the Ubuntu window samples.
+PCI offset `80` held `18001000`, consistent with D11 in the Air
+layout. Offset `70` held `18101000`. Offsets `74`, `78` and `84`
+were zero. The [fixed ChipCommon page](https://github.com/torvalds/linux/blob/master/drivers/bcma/host_pci.c)
+allowed two 32-bit reads while the primary window stayed in place.
+
+| BAR0 offset | Physical address | Register | Observed |
+| --- | --- | --- | --- |
+| `0x3000` | `0xa0603000` | ChipCommon ID | `0x15034360` (BCM4360 rev 3) |
+| `0x30fc` | `0xa06030fc` | Enumeration ROM pointer | `0x1810a000` |
+
+Both values match the Air's silicon checks. The probe did not follow
+the pointer. Command stayed `0402` through exit after one PCI write,
+and the existing AER flags stayed unchanged. Both VT-d samples showed
+translation disabled. All 520 page mappings retired, with 1,040
+invalidations, three frames freed and no remaining BAR aliases.
+No driver attachment, radio operation or DMA isolation acceptance.
+
+Ubuntu restored Command `0006`, link, D0, BARs, `bcma-pci-bridge`,
+three cores and IOMMU group state. Two USB hub child descriptor
+failures recurred. All four logs replayed and 304 prior files matched.
+The exFAT check passed. Ubuntu remained first and both overrides cleared.
+
+Next rehearse saving, switching and restoring only the primary selector
+with bus mastering disabled and no BAR loads. Verify exact restoration
+before attempting a bounded read of the Pro's enumeration ROM.
 
 ### BCM4360 BAR mapping rehearsal · 20 December 2026
 
