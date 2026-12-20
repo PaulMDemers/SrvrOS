@@ -14,6 +14,9 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
 #ifdef SRVROS_PRO112_CCINFO
              BAD_CAP, BUSY, DRIFT, NO_OPTIONAL, INFO_LOSS,
 #endif
+#ifdef SRVROS_PRO112_BOARDID
+             PROFILE, OTP, SIG, FORMAT, SSID, SVID, BLANK, ERASED, CHANGED, CRC_DRIFT, DROPPED, LAST_BUSY,
+#endif
              AFTER };
 static enum fault fault;
 static jmp_buf halted;
@@ -22,6 +25,20 @@ static uint64_t ram[5][512];
 static unsigned allocated, freed, calls, flushes;
 #ifndef SRVROS_PRO112_EROM
 static unsigned reports;
+#endif
+#ifdef SRVROS_PRO112_BOARDID
+static uint16_t shadow_load(uint64_t va) {
+    static const unsigned offsets[]={0x3880,0x39d2,0x3804,0x3806,0x3882};
+    static const uint16_t data[]={0x634,0xee0b,0x134,0x106b,0x7a01};
+    unsigned i=board.loads%5;
+    assert(board.loads<10 && va==SLOT_BASE+offsets[i] && board.guards==1+2*(board.loads/5));
+    assert(flushes==520 && !freed && ram[1][7]==0x2002023);
+    if (board.loads==6 && fault==CRC_DRIFT) return data[i]^0x100;
+    if (i==4 && fault==BLANK) return 0;
+    if ((i<4 && fault==SIG+i) || (fault==CHANGED && board.loads==9)) return data[i]^1;
+    if (i==4 && fault==ERASED) return UINT16_MAX;
+    return data[i];
+}
 #endif
 static const uint64_t base=0x2000000;
 
@@ -42,10 +59,24 @@ static uint32_t fixed_read(uint64_t va) {
         return fault==BAD_ID ? 0xffffffff : 0x15034360;
     }
 #ifdef SRVROS_PRO112_CCINFO
+#ifdef SRVROS_PRO112_BOARDID
+    if (trial.loads==12) {
+        assert(va==SLOT_BASE+0x3190 && board.guards<=4);
+        return fault==LAST_BUSY && board.guards==4?0x80000023:0x23;
+    }
+#endif
     if (trial.loads>=2) {
         static const unsigned offsets[]={4,0x2c,0xac,0x604,0x190};
         unsigned i=(trial.loads-2)%(fault==NO_OPTIONAL?3:5);
         assert(va==SLOT_BASE+0x3000+offsets[i]);
+#ifdef SRVROS_PRO112_BOARDID
+        if (fault!=NO_OPTIONAL && fault!=BAD_CAP && fault!=BUSY && fault!=DRIFT) {
+            static const unsigned profile[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
+            if (fault==PROFILE && i==1) return 1;
+            if (fault==OTP && i==4) return 0x33;
+            return profile[i];
+        }
+#endif
         if (!i) return fault==BAD_CAP?UINT32_MAX:fault==NO_OPTIONAL?0x10000000:0x50000000;
         if (i==2 && fault==NO_OPTIONAL) return 0x40;
         if (i==4 && fault==BUSY) return 0x80000001;
@@ -82,12 +113,24 @@ void console_printf(const char *fmt,...) {
 #ifdef SRVROS_PRO112_CCINFO
     if (strstr(fmt,"pro112-ccinfo:")) { assert(freed==3 && !ram[1][7]);return; }
 #endif
+#ifdef SRVROS_PRO112_BOARDID
+    if (strstr(fmt,"pro112-boardid:")) {
+        va_list args;
+        va_start(args,fmt);
+        assert(va_arg(args,uint64_t)==(fault==GOOD));
+        assert(va_arg(args,uint64_t)==board.guards);
+        assert(va_arg(args,uint64_t)==board.loads);
+        for (unsigned i=0;i<2;i++) assert(va_arg(args,uint64_t)==(fault==GOOD?0x7a01:0));
+        va_end(args);
+        return;
+    }
+#endif
     assert(trial.attempted && !reports++);
     va_list ap;
     va_start(ap,fmt);
     for (unsigned i=0;i<7;i++) (void)va_arg(ap,uint64_t);
     assert(va_arg(ap,uint64_t)==(fault==GOOD
-#ifdef SRVROS_PRO112_CCINFO
+#if defined(SRVROS_PRO112_CCINFO) && !defined(SRVROS_PRO112_BOARDID)
         || fault==NO_OPTIONAL
 #endif
     ));
@@ -95,6 +138,9 @@ void console_printf(const char *fmt,...) {
 }
 bool pro112_fence_held(void) {
 #ifdef SRVROS_PRO112_CCINFO
+#ifdef SRVROS_PRO112_BOARDID
+    if (fault==DROPPED && board.loads==3) return false;
+#endif
     if (fault==INFO_LOSS && trial.loads==4) return false;
 #endif
 #ifdef SRVROS_PRO112_SELECTOR
@@ -175,6 +221,9 @@ int main(void) {
     struct limine_memmap_entry *entry=&range;
     struct limine_memmap_response map={.entry_count=1,.entries=&entry};
     for (fault=GOOD;fault<=AFTER;fault++) {
+#ifdef SRVROS_PRO112_BOARDID
+        memset(&board,0,sizeof board);
+#endif
         memset(&trial,0,sizeof trial);
         memset(ram,0,sizeof ram);
         memset(&pass,0,sizeof pass);
@@ -191,6 +240,14 @@ int main(void) {
         pro112_barmap_once(&map);
         pro112_barmap_once(&map);
         assert(reports==1);
+#ifdef SRVROS_PRO112_BOARDID
+        if (fault>=SIG && fault<=BLANK) assert(board.loads==1u+fault-SIG);
+        else if (fault==ERASED) assert(board.loads==5);
+        else if (fault==CRC_DRIFT) assert(board.loads==7);
+        else if (fault==DROPPED) assert(board.loads==3);
+        else if (fault==GOOD || fault==CHANGED || fault==LAST_BUSY || fault==AFTER) assert(board.loads==10);
+        else assert(!board.loads);
+#endif
         if (fault==NOT_HELD) assert(!calls && !allocated);
         assert(fault!=FOREIGN && fault!=LOST_TAG && allocated==freed);
         assert(ram[1][7]==(fault==OCCUPIED?3:0));
@@ -202,6 +259,9 @@ int main(void) {
         else if (fault==BUSY) assert(trial.loads==7);
         else if (fault==NO_OPTIONAL) assert(trial.loads==8);
         else if (fault==INFO_LOSS) assert(trial.loads==4);
+#ifdef SRVROS_PRO112_BOARDID
+        else if (fault>=PROFILE) assert(trial.loads==12);
+#endif
         else if (fault==GOOD || fault==AFTER || fault==DRIFT) assert(trial.loads==12);
 #else
         else if (fault==GOOD || fault==AFTER) assert(trial.loads==2);

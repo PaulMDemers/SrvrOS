@@ -142,6 +142,9 @@ static bool sample_info(uint64_t link) {
 }
 #endif
 
+#ifdef SRVROS_PRO112_BOARDID
+#include "pro112_boardid.inc"
+#endif
 static bool identify(uint64_t link) {
     if (!parents(link) || !exact() || !controls()) return false;
     trial.chip=fixed_read(SLOT_BASE+0x3000);
@@ -201,6 +204,9 @@ static bool transact(const struct limine_memmap_response *map) {
     if (trial.verified) trial.verified=identify(link);
 #ifdef SRVROS_PRO112_CCINFO
     if (trial.verified) trial.verified=sample_info(link);
+#ifdef SRVROS_PRO112_BOARDID
+    if (trial.verified) trial.verified=board_identity(link);
+#endif
 #endif
 #ifdef SRVROS_PRO112_EROM
     if (trial.verified) {
@@ -256,6 +262,12 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
             (uint64_t)info[i][3],(uint64_t)info[i][4]);
 #endif
     unsigned total=trial.loads;
+#ifdef SRVROS_PRO112_BOARDID
+    total+=board.loads+board.guards;
+    console_printf("pro112-boardid: ok=%u guards=%u words=%u rev0=%x rev1=%x writes=0 attach=0\n",
+        (uint64_t)ok,(uint64_t)board.guards,(uint64_t)board.loads,
+        (uint64_t)(ok?board.rev[0]:0),(uint64_t)(ok?board.rev[1]:0));
+#endif
 #ifdef SRVROS_PRO112_EROM
     total+=rom_loads;
 #endif

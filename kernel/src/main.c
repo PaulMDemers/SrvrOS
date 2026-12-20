@@ -3318,6 +3318,8 @@ void kmain(void) {
         extern void pro112_barmap_once(const struct limine_memmap_response *);
 #ifdef SRVROS_PRO112_EROM
         boot_status("Pro11,2: comparing two Wi-Fi ROM reads and restoring BAR0\n");
+#elif defined(SRVROS_PRO112_BOARDID)
+        boot_status("Pro11,2: checking five Wi-Fi board words twice with bus mastering off\n");
 #elif defined(SRVROS_PRO112_CCINFO)
         boot_status("Pro11,2: comparing Wi-Fi capabilities and status, no board data reads\n");
 #elif defined(SRVROS_PRO112_SELECTOR)

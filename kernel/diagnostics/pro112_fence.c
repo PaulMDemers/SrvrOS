@@ -75,6 +75,9 @@ static bool windows(unsigned phase) {
         if (!phase) initial_windows[i]=v[i];
         if (v[i]==UINT32_MAX || initial_windows[i]!=v[i]) stable=false;
     }
+#ifdef SRVROS_PRO112_BOARDID
+    stable=stable && v[0]==0x18001000 && v[1]==0x18101000 && !v[2] && !v[3] && !v[4];
+#endif
     stable=stable && !(v[0]&4095) && pci_read_config32(card,0x80)==v[0];
     if (phase<4)
         console_printf("pro112-selector: phase=%u w80=%x w70=%x w74=%x w78=%x w84=%x stable=%u writes=0\n",

@@ -165,6 +165,11 @@ int main(int argc,char **argv) {
         reset();
     }
 #endif
+#ifdef SRVROS_PRO112_BOARDID
+    trial(false,0); /* aligned but unexpected selector pair */
+    ep[32]=0x18001000; ep[28]=0x18101000;
+    reset();
+#endif
     if (argc==2) {
         emit=true;
         pro112_fence_once(true,args);
