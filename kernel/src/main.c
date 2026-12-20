@@ -4587,6 +4587,7 @@ void kmain(void) {
                         display_profile_is_air72_board() ? XHCI_SLEEP_AIR72 : XHCI_SLEEP_Q35;
                     if(!storage_only || !revoked || !xhci_sleep_rehearse(
                             block_parent(workspace_parked_device()),air72_arm_with_usb_halted,mode)) {
+                        if (peer_trial) s3_air72_complete();
                         console_write("USB test incomplete. Photograph the screen and restart manually.\n");
                         console_sync();
                         halt_forever();
@@ -4596,11 +4597,7 @@ void kmain(void) {
                         arm ? AIR72_ARM : events ? AIR72_EVENTS : trial ? AIR72_REHEARSE : AIR72_INVENTORY);
                 if (peer_trial) {
                     s3_air72_progress(9);
-                    if (!s3_air72_complete()) {
-                        console_write("Alarm ownership changed. Photograph the screen and restart manually.\n");
-                        console_sync();
-                        halt_forever();
-                    }
+                    s3_air72_complete();
                 }
                 bool held=revoked && workspace_sleep_parked(ticket);
                 __asm__ volatile("sti" ::: "memory");

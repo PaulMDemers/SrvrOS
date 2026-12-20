@@ -19,7 +19,7 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map);
 enum air72_s3_check { AIR72_INVENTORY, AIR72_REHEARSE, AIR72_EVENTS, AIR72_ARM, AIR72_IRQ, AIR72_CONNECT, AIR72_LID, AIR72_ROUTE, AIR72_WAKE, AIR72_PEERS };
 bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map);
 void s3_air72_progress(unsigned stage);
-bool s3_air72_complete(void);
+void s3_air72_complete(void);
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check);
 bool s3_pro81_preflight(const struct limine_memmap_response *map);
 bool s3_pro81_mode_roundtrip(void);

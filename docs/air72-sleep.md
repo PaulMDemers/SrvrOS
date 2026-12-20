@@ -747,13 +747,18 @@ on the private copy. Require S3 types 5/5, lid GPE 0x70 and XHC1 GPE
 0x6d. Close the interpreter and check the physical OSYS bytes against
 their original values. A refusal skips arming and USB shutdown.
 
-The trial saves the policy result and the original disabled RTC alarm
-in the durable boot log. It requires 24-hour BCD, an inactive alarm
-and PM1 RTC wake disabled. It borrows only the alarm seconds byte. Each
-write checks ownership and readback. The clock and RTC wake enables
-stay unchanged. A hard stop can leave the disabled alarm seconds changed.
-Photograph the last visible step. The tag is only a hint, since firmware
-or a later OS can change it.
+Release `fb0dc43809fd6f07` reached private policy cleanup and then
+refused before USB shutdown. The old trace required a writable,
+disabled RTC alarm. It logged neither the physical OSYS comparison
+nor the alarm admission result. The disabled alarm reported by Ubuntu
+changed across the reboot even though SrvrOS never wrote a checkpoint.
+
+The Air trial now uses only the console and in-memory kernel log for
+progress. Require the original physical OSYS bytes and zero fixed
+enables before USB shutdown. The durable startup snapshot records
+both checks. On refusal, read the policy and console rows from that
+snapshot. The trial leaves the RTC alarm alone. If the drive cannot
+reopen, photograph the last step and the error line before restarting.
 
 | Step | Operation starting |
 | --- | --- |
@@ -765,19 +770,20 @@ or a later OS can change it.
 | 6 | Restore wake sources after checking vector withdrawal |
 | 7 | Restart and check the timer |
 | 8 | Rebuild USB after PCI rollback |
-| 9 | Restore the disabled alarm before reopening the workspace |
+| 9 | Finish recording the USB outage and reopen the workspace |
 
 Only park the scheduler after 25 stable samples in the second arm cycle.
 Recheck isolated enables, routing, PM1 status, EC status, timer and
-PCI devices before and during publication. No EC commands, PM writes
-or alarm updates occur with a live vector. Retire the low page and
+PCI devices before and during publication. No EC commands or PM writes
+occur with a live vector. Retire the low page and
 verify the original FACS. Restore wake sources and leave ACPI mode
 before accepting timer interrupts. Keep USB halted until PCIe rollback.
 
 Use `python3 tools/air72_power.py --s3-prepared EXIT_LOG` to require
-the private policy, nine ordered steps, restored alarm, four PCIe checks
+the private policy, nine ordered console steps, four PCIe checks
 through publication and a fifth after timer delivery. Compare the plan
-with the saved startup and the returned disabled alarm. Older logs use
+with the saved startup. A skipped step fails validation even when the
+workspace can reopen and record the failure. Older logs use
 `--s3-joined` for the combined interval or `--s3-peers` for sequential
 checks. None of these trials requests S3.
 

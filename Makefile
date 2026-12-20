@@ -3846,7 +3846,7 @@ build/tests/s3-vector-host$(HOST_EXE): tools/test_s3_vector.c kernel/src/arch/x8
 test-power: test-air72-trace
 test-air72-trace: build/tests/air72-trace-host$(HOST_EXE)
 	$<
-build/tests/air72-trace-host$(HOST_EXE): tools/test_air72_trace.c kernel/src/arch/x86_64/air72_progress.inc kernel/src/arch/x86_64/s3_alarm.h
+build/tests/air72-trace-host$(HOST_EXE): tools/test_air72_trace.c kernel/src/arch/x86_64/air72_progress.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 

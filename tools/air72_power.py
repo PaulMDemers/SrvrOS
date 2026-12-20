@@ -227,35 +227,32 @@ AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources"
              "Reopening workspace")
 
 
-def air_trace_plan(log):
-    rows = [line for line in log.splitlines() if line.startswith(("air72-policy", "air72-trace: original"))]
-    if len(rows) != 2 or rows[0] != "air72-policy: private=1 irq=1 darwin=1 s3=1 lid=1 usb=1 closed=1":
+def verify_air_plan(log):
+    rows = [line for line in log.splitlines() if line.startswith(("air72-policy", "air72-trace: console"))]
+    policy = "air72-policy: private=1 irq=1 darwin=1 s3=1 lid=1 usb=1 closed=1"
+    if not rows or rows[0] != policy:
         raise ValueError("Missing private Air firmware preparation. " + " ".join(rows)[:250])
-    plan = re.fullmatch(r"air72-trace: original=0x([0-9]{1,16}) base=0x0*([1-5])0 inactive=1", rows[1])
+    if len(rows) < 2 or not rows[1].startswith("air72-trace: console="):
+        raise ValueError("Private policy passed but no console plan was recorded. " + " ".join(rows[1:])[:160])
+    plan = re.fullmatch(r"air72-trace: console=1 osys_same=([01]) fixed=0x([0-9a-f]{1,16})", rows[1])
     if not plan:
-        raise ValueError("Invalid Air alarm plan")
-    original, group = map(int, plan.groups())
-    h, m, s = original // 10000, original // 100 % 100, original % 100
-    if h >= 24 or m >= 60 or s >= 60 or group != (s // 10) % 5 + 1:
-        raise ValueError("Invalid inactive alarm or overlapping trace group")
-    return h, m, s, group * 10
-
-
-def air_trace_hint(startup, alarm):
-    """A surviving alarm tag can narrow a stop, never prove completion."""
-    h, m, s, base = air_trace_plan(startup)
-    if (h, m) == tuple(alarm[:2]) and 1 <= alarm[2] - base <= len(AIR_STEPS):
-        return AIR_STEPS[alarm[2] - base - 1]
-    return None
+        raise ValueError("Malformed Air preparation record")
+    if plan[1] != "1":
+        raise ValueError("Physical OSYS changed during private evaluation. " + rows[1])
+    if int(plan[2], 16):
+        raise ValueError("PM1 wake enables already set. " + rows[1])
+    if len(rows) != 2:
+        raise ValueError("Repeated or refused preparation. " + " ".join(rows)[:250])
+    return rows[1]
 
 
 def verify_air_progress(log):
-    air_trace_plan(log)
+    plan = verify_air_plan(log)
     rows = [line for line in log.splitlines() if line.startswith(("air72-trace", "air72-step"))]
     steps = [f"air72-step: {i} {name}" for i, name in enumerate(AIR_STEPS, 1)]
-    if (len(rows) != 11 or rows[1:-1] != steps or
-            rows[-1] != "air72-trace: stage=9 failed=0 restored=1"):
-        raise ValueError("Missing Air checkpoint or alarm rollback. " + " ".join(rows)[-380:])
+    if (len(rows) != 11 or rows[0] != plan or rows[1:-1] != steps or
+            rows[-1] != "air72-trace: stage=9 complete=1"):
+        raise ValueError("Incomplete Air console trace. " + " ".join(rows)[-380:])
     anchors = ("air72-s3-usb: revoked=", "xhci-sleep: idle=", "air72-fields:", "air72-arm: cycle=1",
                "s3-irq: parked=", "s3-vector:", "air72-events: tables=", "air72-pci: count=",
                "xhci-sleep: held=")
@@ -263,7 +260,7 @@ def verify_air_progress(log):
             "s3-vector:", "air72-interval:", "s3-interrupts: phase=awake-paused", "xhci-reset:", rows[-1])
     if not (log.index(rows[0]) < log.find("workspace-log: durable snapshot=boot.log ") < log.find(anchors[0]) and
             log.index(rows[-1]) < log.rfind("workspace: ready at /work/srvros-work")):
-        raise ValueError("Alarm plan or restoration outside workspace transaction")
+        raise ValueError("Console plan or completion outside workspace transaction")
     for left, step, right in zip(anchors, steps, ends):
         if not 0 <= log.find(left) < log.index(step) < log.find(right):
             raise ValueError("Misplaced Air checkpoint " + step)
@@ -674,7 +671,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             if wake:
                 result.update(verify_wake_pci(log, pci, peers, joined))
                 if prepared:
-                    result.update(private_policy=True, alarm_restored=True, steps=len(AIR_STEPS))
+                    result.update(private_policy=True, console_trace=True, steps=len(AIR_STEPS))
                 result.update(wake_baseline=baseline, wake_acknowledged=bool(baseline & 0x8000),
                               wake_samples=25, wake_sources_restored=True)
             if lid:
@@ -1047,7 +1044,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
-    mode.add_argument("--s3-prepared", action="store_true", help="require private Darwin policy, delayed timer pause and alarm cleanup")
+    mode.add_argument("--s3-prepared", action="store_true", help="require private Darwin policy, delayed timer pause and console checkpoints")
     mode.add_argument("--s3-joined", action="store_true", help="require vector checks inside the armed interval")
     mode.add_argument("--s3-peers", action="store_true", help="verify awake PCIe pause and restore")
     mode.add_argument("--s3-wake", action="store_true", help="verify isolated awake lid and power button sources")

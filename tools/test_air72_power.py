@@ -1,6 +1,6 @@
 import unittest
 
-from air72_power import AIR_STEPS, air_trace_hint, compare, verify_home, verify_sleep, verify_s3_inventory
+from air72_power import AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
@@ -180,8 +180,8 @@ class ConnectedPower(unittest.TestCase):
         combined = "".join(lines).replace("air72-events-start:", before+"air72-events-start:").replace(
             "air72-sources:", publication+interval+"air72-sources:").replace("held=1 checked=3", "held=1 checked=5")
         policy = ("air72-policy: private=1 irq=1 darwin=1 s3=1 lid=1 usb=1 closed=1\n"
-                  "air72-trace: original=0x185426 base=0x30 inactive=1\n")
-        finish = "air72-trace: stage=9 failed=0 restored=1\n"
+                  "air72-trace: console=1 osys_same=1 fixed=0x0000000000000000\n")
+        finish = "air72-trace: stage=9 complete=1\n"
         rows = combined.splitlines(keepends=True)
         pause = "".join(row for row in rows if row.startswith(("s3-interrupts: phase=awake-before", "s3-irq: parked=")))
         prepared = policy + combined.replace(pause, "").replace("s3-vector:", pause+"s3-vector:")
@@ -195,17 +195,20 @@ class ConnectedPower(unittest.TestCase):
             else:
                 prepared = prepared.replace(anchor, step+anchor)
         self.assertEqual(verify_s3_inventory(prepared, prepared=True)["steps"], 9)
-        self.assertTrue(verify_s3_inventory(prepared, peers=True)["alarm_restored"])
-        for i, label in enumerate(AIR_STEPS, 1):
-            self.assertEqual(air_trace_hint(policy, (18, 54, 30+i)), label)
+        self.assertTrue(verify_s3_inventory(prepared, peers=True)["console_trace"])
+        for i in range(1, len(AIR_STEPS)+1):
             with self.assertRaises(ValueError):
                 verify_s3_inventory(prepared.replace(f"air72-step: {i} ", ""), prepared=True)
-        for unowned in ((17, 54, 32), (18, 55, 34), (18, 54, 30), (18, 54, 26), (18, 54, 40)):
-            self.assertIsNone(air_trace_hint(policy, unowned))
+        for changed, message in (("osys_same=0 fixed=0x0", "Physical OSYS changed"),
+                                 ("osys_same=1 fixed=0x400", "PM1 wake enables")):
+            with self.assertRaisesRegex(ValueError, message):
+                verify_air_plan(policy.split("osys_same=")[0]+changed+"\nair72-policy: preparation refused.\n")
+        with self.assertRaisesRegex(ValueError, "Private policy passed but no console plan"):
+            verify_air_plan(policy.split("air72-trace:")[0]+"air72-policy: preparation refused.\n")
         late = prepared.replace(policy, "").replace("air72-s3-usb: revoked=", policy+"air72-s3-usb: revoked=")
-        for bad in (combined, late, prepared+finish, prepared.replace("failed=0 restored=1", "failed=1 restored=1"),
-                    prepared.replace("darwin=1", "darwin=0"), prepared.replace("0x185426", "0x186026"),
-                    prepared.replace("base=0x30", "base=0x20"), prepared.replace("0x185426", "0x245426"),
+        for bad in (combined, late, prepared+finish, prepared.replace("stage=9 complete=1", "stage=9 complete=0"),
+                    prepared.replace("darwin=1", "darwin=0"), prepared.replace("osys_same=1", "osys_same=0"),
+                    prepared.replace("console=1", "console=0"), prepared.replace("console=1", "original=0x123456"),
                     prepared.replace(pause, "").replace("air72-events-start:", pause+"air72-events-start:"),
                     prepared.replace(finish, "")+finish):
             with self.assertRaises(ValueError):

@@ -564,11 +564,11 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map) {
         !contains_nvs(map, gnvs) || !contains_nvs(map, gnvs + 0x281) ||
         !hhdm_matches(gnvs) || !hhdm_matches(gnvs + 0x281)) return false;
     uint8_t lo = bytes[0], hi = bytes[1];
-    if (!air72_snapshot_policy(rsdp, map) || bytes[0] != lo || bytes[1] != hi) return false;
-    uint64_t flags;
-    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
-    air_prepared = air_trace_plan();
-    if (flags & 512) __asm__ volatile ("sti" ::: "memory");
+    if (!air72_snapshot_policy(rsdp, map)) {
+        console_write("air72-policy: refused=namespace\n");
+        return false;
+    }
+    air_prepared = air_trace_plan(bytes[0] == lo && bytes[1] == hi, inw(0x1802));
     return air_prepared;
 }
 

@@ -3,83 +3,50 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdarg.h>
 
-static uint8_t regs[16];
-static uint16_t enabled;
-static unsigned writes;
-static bool drop;
-static uint16_t inw(uint16_t port) { assert(port == 0x1802); return enabled; }
-static uint8_t rtc_alarm_read(uint8_t index) {
-    assert(index == 1 || index == 3 || index == 5 || index == 11);
-    return regs[index];
+static char last[160];
+static bool visible = true;
+static void console_printf(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    /* The kernel consumes 64-bit integers with %u and %x. */
+    if (strstr(fmt, "stage=")) {
+        uint64_t stage = va_arg(args, uint64_t);
+        uint64_t complete = va_arg(args, uint64_t);
+        snprintf(last, sizeof last, fmt, (unsigned)stage, (unsigned)complete);
+    }
+    va_end(args);
 }
-static void rtc_alarm_write_second(uint8_t second) {
-    assert(!enabled && regs[11] == 2);
-    writes++;
-    if (!drop) regs[1] = second;
-}
-static void console_printf(const char *fmt, ...) { (void)fmt; }
-static void console_write(const char *msg) { (void)msg; }
-static bool console_sync(void) { return true; }
+static bool console_sync(void) { return visible; }
 
-#include "../kernel/src/arch/x86_64/s3_alarm.h"
+/* Intentionally provide no port I/O or RTC hooks. */
 #include "../kernel/src/arch/x86_64/air72_progress.inc"
 
-static void reset(unsigned second) {
-    memset(&air_trace, 0, sizeof air_trace);
-    regs[1] = second;
-    regs[3] = 0x59;
-    regs[5] = 0x23;
-    regs[11] = 2;
-    enabled = writes = 0;
-    drop = false;
-}
-
 int main(void) {
-    for (unsigned original = 0; original < 256; original++) {
-        reset(original);
-        bool valid = original < 0x60 && original % 16 < 10;
-        assert(air_trace_plan() == valid && !writes);
-        if (!valid) continue;
+    assert(!air_trace_plan(false, 0));
+    for (unsigned enabled = 1; enabled <= UINT16_MAX; enabled++)
+        assert(!air_trace_plan(true, enabled));
+    s3_air72_progress(1);
+    assert(!air_trace.stage);
+    for (unsigned fault = 0; fault <= 13; fault++) {
+        memset(&air_trace, 0, sizeof air_trace);
+        last[0] = 0;
+        assert(air_trace_plan(true, 0));
+        assert(!air_trace_plan(true, 0));
         for (unsigned stage = 1; stage <= 9; stage++) {
+            if (stage == fault) continue;
+            visible = !(fault == 10 && stage == 4);
             s3_air72_progress(stage);
-            assert(writes == stage && regs[1] != original && rtc_bcd(regs[1], 0x59));
-            assert(regs[1] == (air_trace.base | stage));
+            if (fault == 11) s3_air72_progress(stage);
+            if (fault == 12) s3_air72_progress(10);
+            if (fault == 13) break;
         }
-        assert(s3_air72_complete() && writes == 10 && regs[1] == original);
-        assert(!air_trace_plan());
+        s3_air72_complete();
+        assert(!air_trace.planned && !air_trace_plan(true, 0));
+        assert(!strcmp(last, fault == 0 ? "air72-trace: stage=9 complete=1\n" :
+            fault == 13 ? "air72-trace: stage=1 complete=0\n" :
+            fault == 9 ? "air72-trace: stage=8 complete=0\n" : "air72-trace: stage=9 complete=0\n"));
     }
-    for (unsigned fault = 0; fault < 7; fault++) {
-        reset(0x12);
-        assert(air_trace_plan());
-        s3_air72_progress(1);
-        switch (fault) {
-        case 0: regs[1]++; break; /* Even another valid stage is foreign. */
-        case 1: regs[3]--; break;
-        case 2: regs[5]--; break;
-        case 3: enabled = 0x400; break;
-        case 4: regs[11] |= 0x20; break;
-        case 5: regs[11] |= 0x80; break;
-        case 6: regs[11] |= 4; break;
-        }
-        s3_air72_progress(2);
-        assert(air_trace.failed && !s3_air72_complete() && writes == 1);
-    }
-    reset(0x22);
-    enabled = 0x400;
-    assert(!air_trace_plan() && !writes);
-    reset(0x22);
-    regs[11] |= 0x20;
-    assert(!air_trace_plan() && !writes);
-    reset(0x22);
-    assert(air_trace_plan());
-    drop = true;
-    s3_air72_progress(1);
-    assert(air_trace.failed && s3_air72_complete() && writes == 1);
-    reset(0x22);
-    assert(air_trace_plan());
-    s3_air72_progress(1);
-    s3_air72_progress(1);
-    assert(air_trace.failed && writes == 1 && s3_air72_complete());
-    puts("air72-trace: PASS all alarm seconds, nine stages, ownership drift, disabled-only admission and rollback");
+    puts("air72-trace: PASS console only, OSYS drift, fixed enables, all nine omissions and display failure");
 }
