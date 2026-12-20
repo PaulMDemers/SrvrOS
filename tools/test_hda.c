@@ -261,6 +261,14 @@ int main(void) {
         assert(hda_core_reset(&h,io(&m)));
         assert(!hda_codec_discover(&c,&h,fault==5?HDA_AIR7:HDA_PRO11_2) && m.mutations==0);
     }
+    for(unsigned pins=0;pins<2;pins++) {
+        init(&m);m.vendor=0x10134208;m.subsystem=0x106b7e00;m.firmware_pins=pins;
+        assert(hda_core_reset(&h,io(&m)));
+        assert(!hda_codec_discover(&c,&h,HDA_AIR7_1) && !m.mutations);
+        init(&m);m.vendor=0x10134208;m.subsystem=0x106b7d00;m.firmware_pins=pins;
+        assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,HDA_AIR7_1));
+        assert(c.muted && c.routes==2 && !m.stream[4] && !m.pin_control[0x13]);
+    }
     for(unsigned air72=0;air72<2;air72++) for(unsigned pins=0;pins<2;pins++) {
         init(&m);m.vendor=0x10134208;m.subsystem=air72?0x106b7e00:0x106b7d00;m.firmware_pins=pins;
         assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,air72?HDA_AIR7_2:HDA_AIR7));

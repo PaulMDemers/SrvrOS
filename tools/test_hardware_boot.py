@@ -1052,7 +1052,7 @@ class InstallTests(unittest.TestCase):
     def check_ordinary_air_desktop(self, prefix, kernel, helper):
         self.air_host.return_value = prefix
         for name in ("limine-binary/BOOTX64.EFI", f"{helper}/AIRBOOT.EFI",
-                     f"{kernel}/srvros.elf", "initramfs.tar"):
+                     f"{kernel}/srvros.elf", "air71-services/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
@@ -1071,7 +1071,8 @@ class InstallTests(unittest.TestCase):
             m = boot.verify(stage)
             self.assertTrue(m["config_version"].startswith(prefix))
             self.assertTrue(m["source_bound"])
-            self.assertEqual((stage / "srvros.elf").read_text(), f"{kernel}/srvros.elf")
+            expected = "air71-services" if prefix == boot.AIR71_HOME and opts.get("desktop_services") else kernel
+            self.assertEqual((stage / "srvros.elf").read_text(), f"{expected}/srvros.elf")
             self.assertEqual((stage / boot.AIR_HANDOFF).read_text(), f"{helper}/AIRBOOT.EFI")
             cfg = (stage / "limine.conf").read_text()
             self.assertIn("srvros.desktop=session", cfg)

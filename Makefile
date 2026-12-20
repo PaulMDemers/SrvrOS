@@ -4268,6 +4268,12 @@ build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 test-power: test-air72-power-report build/tests/air72-idle-host$(HOST_EXE) build/tests/air72-dim-host$(HOST_EXE)
+.PHONY: test-air71-brightness
+test-air71-brightness: build/tests/air71-brightness-host$(HOST_EXE)
+	$<
+build/tests/air71-brightness-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_SERVICES -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
 build/tests/air72-dim-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
@@ -10746,6 +10752,21 @@ build/air71-desktop/capture.o build/intel-gt-air71-desktop/capture.o: kernel/src
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -c $< -o $@
 INTEL_AIR71_DESKTOP_DEPS := build/intel-gt-air71-desktop/capture.o $(foreach obj,$(filter-out build/kernel/src/drivers/intel_display_capture.c.o,$(INTEL_GT_AIR71_QUALIFIED)),$(if $(filter main.o access.o probe.o boot.o,$(notdir $(obj))),$(subst intel-gt-air71-scanout/,intel-gt-air71-desktop/,$(obj)),$(obj)))
 AIR71_HOME_OBJ := $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-air71-desktop/,air71-desktop/,$(INTEL_AIR71_DESKTOP_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ)
+# Only v55 maps the two PWM pages under the native presenter.
+.PHONY: air71-services
+air71-services: build/air71-services/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+AIR71_SERVICES_OBJ := $(filter-out build/air71-desktop/main.o build/air71-desktop/probe.o,$(AIR71_HOME_OBJ)) build/air71-services/main.o build/air71-services/probe.o
+build/air71-services/main.o: kernel/src/main.c kernel/src/air_home_wifi.inc kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc
+build/air71-services/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc)
+build/air71-services/main.o build/air71-services/probe.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_SERVICES -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include build/air71-services/main.d build/air71-services/probe.d
+build/air71-services/vm.elf: $(AIR71_SERVICES_OBJ) build/acpi-air71-battery/battery_vm_platform.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/air71-services/srvros.elf: $(AIR71_SERVICES_OBJ) build/acpi-air71-battery/battery_native_platform.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
 build/air71-desktop/vm.elf: $(AIR71_HOME_OBJ) build/acpi-air71-battery/battery_vm_platform.o
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/air71-desktop/srvros.elf: $(AIR71_HOME_OBJ) build/acpi-air71-battery/battery_native_platform.o

@@ -17,7 +17,7 @@ diagnostic = boot.limine_config(release, desktop).split('cmdline: ')[1].splitlin
 staged = None
 if len(sys.argv) == 5:
     staged = boot.verify(boot.STAGE / release, release)['config_version']
-    assert staged in (boot.AIR71_HOME + f'v{v}-desktop-6ada85bb' for v in (22, 54))
+    assert staged in (boot.AIR71_HOME + f'v{v}-desktop-6ada85bb' for v in (22, 54, 55))
 for version in (22, 53, 54, 55):
     profile = boot.AIR71_HOME + f'v{version}-desktop-6ada85bb'
     config = boot.limine_config(release, profile)
@@ -31,6 +31,10 @@ for version in (22, 53, 54, 55):
     line = config.split('cmdline: ')[1].splitlines()[0]
     assert 'srvros.desktop=session' in line and 'srvros.capture' not in line
     assert ('srvros.battery=on' in line) == (version in (54, 55))
+    services = "srvros.laptop-services=brightness srvros.audio=hda srvros.sensors=cpu srvros.smc=read-only srvros.usb-network=ecm"
+    assert line.endswith(services) == (version == 55)
+    if staged == profile:
+        assert (b'air71-brightness: changes=' in kernel) == (version == 55)
     check(trial, 'air71-scanout', line, False)
     for mode, binary in [('gt-bootstrap', parser), ('air71-scanout', home)]:
         check(binary, mode, line, True)

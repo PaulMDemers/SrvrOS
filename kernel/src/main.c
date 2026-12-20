@@ -1050,6 +1050,10 @@ static bool home_open(void) {
     bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
 #ifdef SRVROS_AIR71_HOME
     const char *backend="air71";
+#ifdef SRVROS_AIR71_SERVICES
+    if (home_attached && cmdline_has_token(home_options,"srvros.laptop-services=brightness"))
+        gui_light_air71();
+#endif
 #else
     const char *backend="air72";
 #endif
@@ -1059,6 +1063,9 @@ static bool home_open(void) {
 }
 
 static bool home_close(void) {
+#ifdef SRVROS_AIR71_SERVICES
+    (void)gui_light_stop();
+#endif
     bool ok=!home_attached || intel_air_desktop_close();
     if (ok) home_attached=false;
     console_printf("desktop-home: options=%s\n",home_options);
@@ -4493,10 +4500,18 @@ void kmain(void) {
         smc_air61_keys_init();
     }
 #endif
+#ifndef SRVROS_AIR71_SERVICES
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
+#endif
     if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
         audio_init_pro121();
-    else if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
+    else if(cmdline_has_token(cmdline,"srvros.audio=hda")) {
+#ifdef SRVROS_AIR71_SERVICES
+        audio_init_air71();
+#else
+        audio_init();
+#endif
+    }
     if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
        cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);

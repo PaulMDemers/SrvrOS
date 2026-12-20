@@ -254,7 +254,7 @@ static bool coherent_dma(const struct pci_device *device) {
 }
 
 static void audio_init_profile(enum hda_profile requested) {
-    bool pro81=requested==HDA_PRO8_1,pro121=requested==HDA_PRO12_1;
+    bool pro81=requested==HDA_PRO8_1,pro121=requested==HDA_PRO12_1,air71=requested==HDA_AIR7_1;
     if(initialized) return;
     initialized=true;status.state=SRV_AUDIO_UNAVAILABLE;
     if(pro121 && !laptop_pro121_identity()) {
@@ -275,7 +275,7 @@ static void audio_init_profile(enum hda_profile requested) {
                pci_read_config32(d,0x2c)==0x72708086) { device=d;break; }
             continue;
         }
-        if(pro121 || air72_home) {
+        if(pro121 || air71 || air72_home) {
             if(d->device_id==0x9ca0 && !d->bus && d->device==0x1b && !d->function && d->revision==3 &&
                pci_read_config16(d,0x2c)==0x8086 && pci_read_config16(d,0x2e)==0x7270) { device=d;break; }
             continue;
@@ -309,7 +309,7 @@ static void audio_init_profile(enum hda_profile requested) {
         if (!coherent_dma(device)) { status.error=HDA_BAD_ARGUMENT;audio_print_status();return; }
     }
     console_printf("audio: controller=%x bar=%x\n",(uint64_t)device->device_id,physical);
-    enum hda_profile profile=(pro81||pro121||air72_home)?requested:device->device_id==0x9c20?((air62_trial || air62_speakers)?HDA_AIR6_2:HDA_AIR6_1):
+    enum hda_profile profile=(pro81||pro121||air71||air72_home)?requested:device->device_id==0x9c20?((air62_trial || air62_speakers)?HDA_AIR6_2:HDA_AIR6_1):
         device->device_id==0x8c20?HDA_PRO11_2:device->device_id==0x9ca0?HDA_AIR7:HDA_GENERIC;
     bool ok=hda_core_reset(&controller,(struct hda_io){NULL,read_reg,write_reg,now,relax}) &&
         hda_codec_discover(&codec,&controller,profile);
@@ -349,6 +349,11 @@ void audio_init_pro112_home(void) {
     pro112_home=true;
     status.volume=10;
     audio_init_profile(HDA_PRO11_2);
+}
+void audio_init_air71(void) {
+    if(initialized)return;
+    status.volume=10;
+    audio_init_profile(HDA_AIR7_1);
 }
 void audio_init_air72(void) {
     if(initialized)return;

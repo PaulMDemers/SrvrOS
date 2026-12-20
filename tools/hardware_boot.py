@@ -3357,7 +3357,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["srvros.elf"] = ROOT / "build/pro112-battery-desktop/srvros.elf"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)
-        sources["srvros.elf"] = ROOT / "build/air71-desktop/srvros.elf"
+        kernel = "air71-services" if desktop_services else "air71-desktop"
+        sources["srvros.elf"] = ROOT / "build" / kernel / "srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-air71/AIRBOOT.EFI"
     elif home == AIR_HOME:
         # Only an explicit local package selection opts ordinary Home into

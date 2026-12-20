@@ -227,6 +227,12 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
 static unsigned light_active;
 static bool broker_light;
 static struct gui_light_stats light_stats;
+void gui_light_air71(void) {
+    /* Settings only. Do not enable another model's hotkey or dimming policy. */
+    light_stats=(struct gui_light_stats){0};
+    broker_light=true;
+    light_active=0;
+}
 void gui_light_air72(void) {
     light_stats=(struct gui_light_stats){0};
     broker_light=display_profile_is_air72_board();

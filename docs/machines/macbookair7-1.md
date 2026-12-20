@@ -1,7 +1,46 @@
 # MacBookAir7,1 / A1465
 
-Updated 2026-12-16. Linux inventory complete. Console and diagnostic VM
+Updated 2026-12-19. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
+
+## Home services trial, 2026-12-19
+
+On the merged baseline `0cc06a506`, v54 release `ceb607aebcfe0e1b`
+passed normal Home, console return and `desktop home` on one mount.
+The long first session rotated its log. The shorter repeat provided
+overlapping snapshots of both sessions, 1,721 display frames, no display
+fault or fallback and 44 battery attempts with no rejections. The operator
+confirmed acceptable motion, battery label changes and automatic Ubuntu
+return. All 326 prior files matched. No whole-session pacing claim.
+
+The next checkpoint on `device/macbookair7-1/desktop` is **v55, pending
+native verification**. Keep the same app, widget and ports pins. Scope
+covers the Air7,1 Home build, display owner, Settings, codec admission,
+boot profile, installer and tests. The v55 kernel alone adds manual
+brightness under the active presenter. It checks GPU subsystem 106b:011a,
+both mappings, route, period and readback. It restores the exact original
+duty before releasing the plane. No automatic dimming. The onboard
+controller must match 00:1b.0, 8086:9ca0 rev 03, subsystem 8086:7270.
+The CS4208 must match 106b:7d00. Start muted at 10% volume. Temperature,
+read-only SMC fan telemetry and USB ECM discovery persist across exits.
+No radio, charger control or diagnostic power transitions.
+
+Build `make air71-services build/air71-services/vm.elf build/srvros-x86_64.iso`.
+Run `make test-air71-brightness test-hda test-air71-home`. Rehearse with
+`tools/test_intel_gt_early_q35.py --air71-services-model`, then stage
+`tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --desktop-battery --desktop-services`
+and exercise both EFI paths with `tools/test_intel_gt_early_q35.py --release RELEASE`.
+Use the installed USB guard, preserve the recovery image and keep the
+charger and workspace connected.
+
+On each visit check the AC label, drag a window and change Settings brightness
+up one step and back. Test speakers at 10%, then 25% only if clear. Stop on
+distortion. Check left and right with `playwav /fat/share/examples/stereo.wav`.
+Observe System → Sensors for 30 seconds and try Pause and Refresh.
+Use Control + Option + Escape and wait for each log save. Run `desktop home`
+after the first exit and `reboot` after the second. Check both log tails,
+PWM restoration, PCM completion, fan and CPU samples, battery retirement,
+display handback and Ubuntu return. No Ethernet adapter is attached.
 
 ## Identity and scope
 

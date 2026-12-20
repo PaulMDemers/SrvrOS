@@ -184,7 +184,7 @@ def exercise_home_usb(root, serial, vm, ui, generation):
     print("PASS live Home USB cycle", generation, flush=True)
 
 
-def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=False):
+def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=False, services=False):
     ui = QMP(root/"qmp")
     try:
         for count in (1, 2):
@@ -216,6 +216,9 @@ def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=Fals
     log = serial.read_text(errors="replace")
     assert "init: readiness=ready" in log and "init: deferred=" not in log
     assert log.count(HOME) == 2 and "workspace: unmounted; USB writes disabled" in log
+    if services:
+        assert log.count("desktop-session: providers brightness=1 audio=1 thermal=1 smc=1 ethernet=1;") == 1
+        assert log.count("air71-brightness: changes=0 initial=0 selected=0 returned=0 errors=0") == 2
     if model:
         from battery_home_monitor_smoke import check_rollups
         check_rollups(serial.read_bytes(), 2)
@@ -232,7 +235,8 @@ def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=Fals
 def run_battery_model(root, recipe):
     # Pass the model DSDT as data so OVMF retains its own DSDT.
     from displayd_resolution_smoke import build_iso
-    kernel = BUILD / "air71-desktop/vm.elf"
+    services = "srvros.laptop-services=brightness" in recipe.split()
+    kernel = BUILD / ("air71-services" if services else "air71-desktop") / "vm.elf"
     iso = build_iso(str(boot.ROOT), str(root), 1280, 800, os.environ.copy(),
                     kernel, BUILD / "initramfs.tar", recipe)
     workspace(root, recipe)
@@ -252,7 +256,7 @@ def run_battery_model(root, recipe):
            "-serial", f"file:{serial}", "-display", "none", "-monitor", "none", "-no-reboot", *extra]
     with subprocess.Popen(cmd) as vm:
         try:
-            exercise_home(root, serial, vm, battery=True, model=True)
+            exercise_home(root, serial, vm, battery=True, model=True, services=services)
         finally:
             if vm.poll() is None:
                 vm.terminate()
@@ -392,7 +396,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 terminal = "air-bcm4360: saved=1 unmounted=1" if bcm else "air-edimax-auto: saved=1 unmounted=1"
                 assert vm.wait(timeout=90) == 0
             elif home:
-                exercise_home(root, serial, vm, usb_hotplug, battery)
+                exercise_home(root, serial, vm, usb_hotplug, battery, services=battery and "srvros.laptop-services=brightness" in recipe.split())
                 if usb_hotplug:
                     check_clean_image(root / "spare.img")
                 terminal = "workspace: unmounted"
@@ -473,7 +477,10 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
 
 if __name__ == "__main__":
     combined = boot.AIR71_HOME + "v54-desktop-6ada85bb"
-    if sys.argv[1:] == ["--air71-battery-model"]:
+    services_profile = boot.AIR71_HOME + "v55-desktop-6ada85bb"
+    if sys.argv[1:] in (["--air71-battery-model"], ["--air71-services-model"]):
+        if sys.argv[1] == "--air71-services-model":
+            combined = services_profile
         RECIPE = boot.limine_config(RELEASE, combined).split("cmdline: ")[1].splitlines()[0]
         with tempfile.TemporaryDirectory(prefix="home-model-") as tmp:
             run_battery_model(Path(tmp), RECIPE)
@@ -493,7 +500,7 @@ if __name__ == "__main__":
         home = manifest["config_version"].startswith(boot.AIR_HOME_PREFIXES)
         if check_usb and (not home or "srvros.bcm4360=" in RECIPE or "srvros.usb-network=edimax5" in RECIPE):
             raise ValueError("Use an ordinary offline Home release for USB testing")
-        if home and "srvros.battery=on" in RECIPE and manifest["config_version"] != combined:
+        if home and "srvros.battery=on" in RECIPE and manifest["config_version"] not in (combined, services_profile):
             raise ValueError("The physical battery provider needs a supported ACPI machine")
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
