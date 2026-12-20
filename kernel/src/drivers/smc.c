@@ -28,7 +28,7 @@ static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
 };
 static struct battery_cache battery;
 #ifdef SRVROS_PRO112_BATTERY_INFO
-/* Only the diagnostic kernel enters this stage, between paired fan reads.
+/* Pro11,2 Home and its diagnostics inspect keys between paired fan reads.
  * AC_END repeats ACIN for value sampling and has no separate descriptor. */
 enum { PRO112_KEY_INFO = 6 };
 static unsigned info_index,info_matches;
