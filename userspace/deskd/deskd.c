@@ -294,7 +294,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    bool air71_range,light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
+    bool air61_light,air71_range,light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -2491,7 +2491,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
                         desk_log("air71-slider: requested=%u result=%d\n",p->width-1,requested);
                 }
                 int level=gui_brightness(SRV_LIGHT_KBD_QUERY);
-                c->brightness_reply.height=level==-1?3:level==-2 && (s->range_trial || s->air71_range)?2:1;
+                c->brightness_reply.height=level==-1?3:level==-2 && (s->range_trial || s->air61_light || s->air71_range)?2:1;
                 c->brightness_reply.width=level>=0?(unsigned)level+1:0;
             }
         }
@@ -3474,7 +3474,8 @@ int main(int argc,char **argv) {
          (pro112_keys && bar_audio.codec_subsystem==0x106b5e00));
     if(s.speaker_keys) s.scene.sound_visible=true;
     s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
-    s.keyboard_range=s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.air61_light=air61_keys;
+    s.keyboard_range=air61_keys || s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
     s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
@@ -3585,7 +3586,7 @@ int main(int argc,char **argv) {
             "F1 dim    F2 brighten    F12 finish trial and save report");
         spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
     }
-    else if((wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
+    else if((air61_keys || wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
             !access("/Home-check.txt",R_OK)) {
         desk_log("deskd: opening Home hardware checklist\n");
         spawn_app(&s,DESK_APP_TEXT,"/Home-check.txt");
@@ -4824,7 +4825,7 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
-        if(wifi_ready || (discharge && connected_power)) {
+        if(air61_keys || wifi_ready || (discharge && connected_power)) {
             /* An SMC refresh can finish between loop entry and battery_update. */
             uint64_t now=loop_now;
             if(s.battery_status.sampled_us>now) now=(uint64_t)srv_monotonic_us();
@@ -5801,10 +5802,10 @@ int main(int argc,char **argv) {
             (unsigned long long)power_start,(unsigned long long)panel_trial.before[0],
             (unsigned long long)panel_trial.after[0],(unsigned long long)panel_trial.before[1],
             (unsigned long long)panel_trial.after[1],(unsigned)(panel_trial.invalid || panel_trial.lowered));
-    if(wifi_ready && dim_timer.dims)
+    if((air61_keys || wifi_ready) && dim_timer.dims)
         desk_log("desktop-battery-dim: dims=%u shortest_us=%llu input_restores=%u\n",
             dim_timer.dims,(unsigned long long)dim_timer.shortest_us,dim_timer.input_restores);
-    if(wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
+    if(air61_keys || wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
         s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);
     if(coexist)desk_log("desktop-battery: reads=%llu first_gen=%llu last_gen=%llu cached=yes\n",

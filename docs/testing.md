@@ -2898,6 +2898,35 @@ separately. Verify the first bootstrap TX count and final connection's
 DHCP, Ethernet and worker totals. Keep all eight file, teardown and
 Ubuntu recovery checks. The records contain counts and durations only.
 
+#### Air6,1 Unified Home
+
+On the matched Air6,1, `make air61-home-wifi` selects the private
+saved-network build for ordinary staging. `make air61-home-offline`
+clears that selection after building offline Home. Use
+`python3 tools/hardware_boot.py stage --desktop-volume UUID` for either.
+A leftover Wi-Fi kernel alone does not enable the private package.
+The [saved-network privacy notes](#air61-saved-networks) apply.
+
+Run `make test-smc test-backlight test-power test-display-present test-air61-wifi`.
+For a guided connected session add `--air-bcm4360-desktop-profiles-guide`
+to staging. Only that staged RAM image gets the checklist. Check sustained
+drag and missing-workspace recovery in QEMU before installation.
+
+1. Start on AC with a saved network. Confirm automatic connection.
+   Press F5 to establish off on the write-only keyboard light, wait two
+   seconds, then raise to full with F6. Lower one step and move the
+   Settings > Devices keyboard slider to midrange. Leave it on for exit.
+2. Try F1 and F2. Set the panel above half brightness. Unplug AC and
+   confirm battery status. Leave the keyboard and trackpad untouched
+   for 75 seconds. Confirm a dim and move the pointer to restore.
+3. Wait for a second dim. Restore AC without touching the controls.
+   Confirm restoration, drag a window and exit with Ctrl+Alt+Esc.
+4. Verify `air61-keys` peak 255 and final zero, slider and automatic
+   off counts, two matched panel dims and restores, no panel errors,
+   original duty at handback, at least 60 seconds per idle interval and
+   an input restore. Check the AC transitions, Wi-Fi lease, service
+   shutdown and display retirement alongside the visible results.
+
 #### Air6,1 saved networks
 
 For the matched Air6,1 only, use the private STA dependency and

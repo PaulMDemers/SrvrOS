@@ -292,7 +292,7 @@ int64_t gui_brightness(uint64_t percent) {
         else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
             result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
-        else if((light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+        else if((light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
             result=smc_air62_slider(percent==SRV_LIGHT_KBD_QUERY?-1:(int)(percent-SRV_LIGHT_KBD_SET));
         else if((light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AIR71_KEYLIGHT || light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||

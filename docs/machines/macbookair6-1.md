@@ -1,5 +1,19 @@
 # MacBookAir6,1 — local bring-up
 
+## Unified Home controls and battery idle dimming
+
+Branch `device/macbookair6-1/unified-home` starts at `db4e238eb` with
+Apps `c831f780`, UI `4c05fc09` and Ports `d1868d11`. Scope covers the
+Air6,1 SMC keyboard light, Settings, the Haswell panel duty under the
+existing display lease, and local connected or offline staging. The
+battery source remains the Air6,1 ACPI service. Preserve the two-boot
+Wi-Fi release `14a29ac3c1550661` for recovery.
+
+[Combined physical check](../testing.md#air61-unified-home) pending.
+The earlier 64/255 result remains the verified keyboard range until
+the full-range command, visible response and final off state are checked.
+Confirm the input and AC restores separately.
+
 ## Saved networks in tear-free Home
 
 Branch `device/macbookair6-1/wifi-profiles` was rebased onto `70224da1b`

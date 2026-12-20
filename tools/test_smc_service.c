@@ -259,7 +259,7 @@ int main(void) {
     for(unsigned pass=0;pass<2;pass++) {
         initialized=stopping=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
         smc_air61_keys_init();
-        assert(air61_target && light_enabled && require_off && !full_range);
+        assert(air61_target && light_enabled && require_off && full_range);
         reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
         assert(probe.kind==SMC_PROBE_KEYBOARD && probe.state==SMC_PROBE_PENDING);
         uint8_t info[]={2,'{','l','k','b',pass?0x50:0x40};reply(info,6);
@@ -268,13 +268,18 @@ int main(void) {
         if(pass) {
             light_index=7;
             transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+            assert(smc_air62_slider(-1)==-2 && smc_air62_slider(255)==-3);
             assert(smc_air62_light_key(true)==-3 && !light_commands);
             assert(!smc_air62_light_key(false));check_light(0);
-            assert(smc_air62_light_key(true)==32);check_light(32);
+            assert(smc_air62_light_key(true)==16);check_light(16);
+            assert(smc_air62_slider(255)==255);check_light(255);
+            assert(smc_air62_light_key(false)==240);check_light(240);
+            assert(smc_air62_slider(101)==101);check_light(101);
+            assert(smc_air62_slider(-1)==101 && power_trace.light_peak==255);
             assert(smc_quiesce() && power_trace.light_auto_off==1 && !light_wire[5]);
         } else assert(smc_air62_light_key(false)<0 && !light_commands);
     }
-    air61_keys=light_enabled=require_off=false;light_commands=0;
+    air61_keys=light_enabled=require_off=full_range=false;light_commands=0;
     devices[0].device_id=0x1626;devices[0].device=2;
     devices[1].device_id=0x9cc3;devices[1].device=31;devices[1].subclass=1;
     for(unsigned pass=0;pass<4;pass++) {

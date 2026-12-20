@@ -675,7 +675,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-profiles", "check", "power"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-profiles", "desktop-profiles-guide", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -699,7 +699,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 11):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 15):
             for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check", "home", "desktop"}:
                 with self.assertRaisesRegex(ValueError, "attach/prepare"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
@@ -717,6 +717,18 @@ class InstallTests(unittest.TestCase):
             kernel.write_text("private combined kernel")
             combined = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop")
             saved = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles")
+            offline = self.root / "build/air61-services/srvros.elf"
+            offline.parent.mkdir()
+            offline.write_text("offline kernel")
+            fallback = self.stage / boot.stage(desktop_volume="37d8c5d0")
+            self.assertEqual((fallback / "srvros.elf").read_bytes(), offline.read_bytes())
+            (kernel.parent / "home.enabled").touch()
+            self.assertEqual(boot.stage(desktop_volume="37d8c5d0"), saved.name)
+            self.assertEqual(boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop"), combined.name)
+            guided = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles-guide")
+            with tarfile.open(guided / "initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-check.txt").read(), boot.AIR61_HOME_GUIDE)
+            self.assertNotEqual(guided, saved)
             with patch.object(boot, "air61_desktop_host", return_value=False):
                 with self.assertRaisesRegex(ValueError, "MacBookAir6,1"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles")

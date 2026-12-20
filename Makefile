@@ -11828,6 +11828,12 @@ build/air61-wifi/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixtu
 	$(CC) $(CFLAGS) -DSRVROS_AIR61_HOME_DEFAULT -DSRVROS_AIR61_HOME_IDLE -DSRVROS_AIR61_SERVICES -DSRVROS_AIR61_WIFI -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
 -include build/air61-wifi/main.d
 AIR61_WIFI_OBJ := $(filter-out build/air61-services/main.o,$(AIR61_SERVICES_OBJ)) build/air61-wifi/main.o $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o)
+.PHONY: air61-home-wifi air61-home-offline
+air61-home-wifi: air61-wifi
+	@touch build/air61-wifi/home.enabled
+air61-home-offline: air61-services
+	@rm -f build/air61-wifi/home.enabled
+
 .PHONY: air61-wifi test-air61-wifi
 test-air61-wifi: build/tests/air61-wifi$(HOST_EXE)
 	$<
