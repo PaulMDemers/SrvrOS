@@ -6147,3 +6147,66 @@ Start at `bfa2b61a0`, fetched main `db4e238eb`. Replay the verified
 42 drag pairs offline with estimated time to the next tick and prior
 recomposition measurements. Compare false deferrals and lost fits.
 No desktop, kernel, scheduler, USB, storage, Wi-Fi or boot changes.
+
+#### 2026-12-20 · Offline tick and recomposition predictor
+
+[Replay](../../tools/pro121_tick_retry.py) verifies the archived
+`5582359366448342` exit digest and all 42 paired drag decisions.
+The cohort consists only of updates the existing planner deferred.
+The experiment can veto a retry, never admit a new one. Report lost
+successful retries and retained failed retries separately. A fresh
+line check would still be required before uploading.
+
+The original tick phase is unknown. Use sleep trace start relative
+to the first sample plus measured blocked duration as an optimistic
+proxy for the wake edge. This includes bookkeeping, can reflect
+other wakes and is available only after the decision. Model sleep
+entry at first query age plus 5 µs. In the offset sweep, an edge at
+or before sleep entry rolls to the following 10 ms tick. Estimate
+recomposition by multiplying first damage bytes by median prior
+recomposition time per byte. Add median remaining time after the
+proxy wake, excluding recomposition. The first 21 samples give
+1,522 µs per million bytes and 137 µs remaining. The tolerance test
+keeps a retry if some gap in the stated interval fits both rounded
+lines with a 50 µs sample age. The edge variant considers the adjacent
+wake too within 250 µs of sleep entry, using ±1 ms tolerance.
+
+In chronological replay the cost models retain the first retry and
+learn only from previously retained samples. The frozen comparison
+calibrates on the first 21 observed retries and scores the final 21
+without updates. The latter contain only five successful retries.
+
+| Filter | Kept of 22 successes | Avoided of 20 misses | Frozen kept of 5 | Frozen avoided of 16 |
+| --- | ---: | ---: | ---: | ---: |
+| Existing | 22 | 0 | 5 | 0 |
+| Wake within 5 ms | 22 | 18 | 5 | 15 |
+| Byte-scaled point estimate | 20 | 17 | 4 | 15 |
+| Byte-scaled ±1 ms | 22 | 17 | 5 | 15 |
+| Also consider adjacent wake | 22 | 15 | 5 | 13 |
+
+The simple cutoff benefits from a gap in observed phases. All
+recoveries had proxy waits of 89–1,753 µs, all timing misses
+7,445–9,903 µs. Both damage-driven misses had short waits.
+These results cannot predict live savings or subsequent input.
+
+For each of the final 21 rows, sweep 100 phases in 100 µs steps.
+Translate the observed second line by the change in wake time,
+holding damage and post-wake work fixed. Score ambiguous rounding
+separately. All 2,100 baseline cases agreed at both endpoints.
+At zero phase error the half-tick rule retained 931 of 1,981
+unhelpful retries, the ±1 ms filter 139 and the adjacent-wake
+variant 184. All three retained all 119 modeled successes.
+With a −250 µs error the ±1 ms filter kept 103 successes and
+the adjacent-wake variant 119. At −500 µs the latter kept 103.
+This is a sensitivity study on one session. The tolerances are
+exploratory, not bounds. Next capture tick phase at decision and
+compare predictions in observation-only mode on independent drags.
+Leave production presentation unchanged.
+
+23 host checks passed. Reproduce with the existing drag fixture.
+
+```sh
+make test-pro121-drag
+PYTHONPATH=tools python3 -m unittest test_pro121_tick_retry test_pro121_retry test_pro121_drag test_pro121_partial test_pro121_scanline
+python3 tools/pro121_tick_retry.py ../hardware-macbookpro12-1/retry-5582359366448342/session-00066309fc88f6d4-00/exit.log
+```
