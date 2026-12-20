@@ -303,6 +303,10 @@ def run_battery_model(root, recipe):
            "-device", "usb-storage,drive=stick,bus=xhci.0",
            "-qmp", f"unix:{root / 'qmp'},server=on,wait=off",
            "-serial", f"file:{serial}", "-display", "none", "-monitor", "none", "-no-reboot", *extra]
+    # QMP key-down on the default PS/2 keyboard does not produce typematic
+    # make codes. Exercise the same USB HID repeat clock as the laptop.
+    if keyboard_profile(recipe) == "range":
+        cmd.extend(["-device", "usb-kbd,bus=xhci.0"])
     with subprocess.Popen(cmd) as vm:
         try:
             exercise_home(root, serial, vm, battery=True, model=True, services=services,
@@ -405,6 +409,8 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         assert ("ap_probe_request" in symbols) == park
         if park:
             extra.extend(["-smp", "4"])
+        if keyboard_profile(recipe) == "range":
+            extra.extend(["-device", "usb-kbd,bus=xhci.0"])
         extra.extend(["-qmp", f"unix:{root / 'qmp'},server=on,wait=off"])
     if stage is None:
         (root / "loader").mkdir()
