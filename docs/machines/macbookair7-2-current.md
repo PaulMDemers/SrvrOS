@@ -235,12 +235,18 @@ slot. All three required devices returned. The disk stayed on USB 3
 port 13. PM1 changed from 0x8001 to 1 with 25 paired samples,
 three timer ticks and all 26 PCI command words unchanged. No S3.
 
-Next scope on `4ec9163fe` with unchanged companion pins covers an
-opt-in Air7,2 PCIe rehearsal around the awake wake-source check,
-its boot profile, reporting, fault injection and exact-stage tests.
-Temporarily clear bus mastering on the unattached camera, Wi-Fi and
-Thunderbolt NHI only. Sample the internal SSD without changing it.
-No bridge, display, ordinary Home or Pro11,2 driver changes.
+Release `f4220e3259697d09` at `50af7bcb7` saved only startup in
+`session-0006631409a46f29-00`. Four hashes and Ubuntu recovery
+verified. The photo shows three timer ticks, PCIe held=1 checked=3
+restored=1 and 26 PCI functions. USB stopped at `reset-reader-status`.
+The workspace was on USB 2 port 2 at high speed. That stop covers
+the disk link as well as the reader. No live port sample, exit log,
+workspace reopening or physical S3 was established.
+
+Next scope on `86f982578` with unchanged companion pins covers
+workspace-only Air7,2 xHCI link settling after controller reset,
+per-port reporting and fault tests in the same awake PCIe profile.
+Retain disk identity and fault checks. No ordinary Home changes.
 
 ## Unified Home on Air7,2
 
