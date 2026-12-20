@@ -3285,15 +3285,26 @@ void kmain(void) {
         bool clean=r->state==ECAM_ACTIVE && pro112_wlan_baseline(memmap_request.response);
         console_printf("pro112-wlan: baseline=%s attach=0 BAR_access=0\n", clean?"complete":"review");
 #ifdef SRVROS_PRO112_PEER
+#ifdef SRVROS_PRO112_SAMPLE
+        extern bool haswell_air61_register_sample(void);
+        boot_status("Pro11,2: checking Wi-Fi VT-d translation status twice, read only\n");
+#else
         extern bool haswell_air61_read_qualify(void);
         boot_status("Pro11,2: checking Wi-Fi VT-d mapping and removal without register loads\n");
+#endif
         bool captured=clean && r->invalidations==39936 && timer_reference_ready() &&
             cmdline_tokens_unique(cmdline) && haswell_alias_context_run();
         console_printf("pro112-alias: v=1 phase=post-pci complete=%u vt_d_reads=0 gpu_writes=0\n",(uint64_t)captured);
         console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
+#ifdef SRVROS_PRO112_SAMPLE
+        bool retired=captured && haswell_air61_register_sample();
+        console_printf("pro112-peer: unit=1 attempted=%u retired=%u sample=1 writes=0 attach=0\n",
+            (uint64_t)captured,(uint64_t)retired);
+#else
         bool retired=captured && haswell_air61_read_qualify();
         console_printf("pro112-peer: unit=1 attempted=%u retired=%u reads=0 writes=0 attach=0\n",
             (uint64_t)captured,(uint64_t)retired);
+#endif
 #endif
         boot_status("Pro11,2: BCM4360 check finished, starting USB log collection\n");
 #endif

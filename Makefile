@@ -7591,36 +7591,46 @@ build/tests/pro112-series-gate%.o: tools/test_air61_read_gate.c kernel/diagnosti
 build/tests/pro112-series$(HOST_EXE): tools/test_air61_read_combined.c tools/test_air61_sample_priming.inc tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-series-gate0.o build/tests/pro112-series-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
 	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
 # Pro11,2 WLAN include-all remapper rehearsal. Keep the graphics image separate.
-.PHONY: pro112-peer test-pro112-peer
+.PHONY: pro112-peer pro112-remap test-pro112-peer
+pro112-remap: build/pro112-remap/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 pro112-peer: build/pro112-peer/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 PRO112_PEER_OBJ := $(addprefix build/pro112-peer/,$(PRO112_SERIES_NAMES) alias-core.o)
-build/pro112-peer/main.o: kernel/src/main.c
-build/pro112-peer/main.o: private PEER_FLAGS := -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_ECAM
-build/pro112-peer/workspace_log.o: kernel/src/workspace_log.c
-build/pro112-peer/workspace_log.o: private PEER_FLAGS := $(filter-out -DSRVROS_PRO112_DISPLAY,$(PRO112_SERIES_FLAGS))
-build/pro112-peer/alias-core.o: kernel/diagnostics/haswell_alias_core.c
-build/pro112-peer/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc
-build/pro112-peer/vmm.o: CFLAGS += -DSRVROS_AIR61_READ_WINDOW
-build/pro112-peer/bridge.o: kernel/diagnostics/air61_read_gate.c
-build/pro112-peer/report.o: kernel/diagnostics/air61_read_report.c
-build/pro112-peer/envelope.o: kernel/diagnostics/air61_read_envelope.c
-build/pro112-peer/gate0.o build/pro112-peer/gate1.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
-build/pro112-peer/gate0.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=0
-build/pro112-peer/gate1.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=1
-$(PRO112_PEER_OBJ): private PEER_FLAGS ?= $(PRO112_SERIES_FLAGS)
-$(PRO112_PEER_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+PRO112_REMAP_OBJ := $(addprefix build/pro112-remap/,$(PRO112_SERIES_NAMES) alias-core.o)
+$(PRO112_REMAP_OBJ): private REMAP_FLAGS := -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
+build/pro112-remap/main.o build/pro112-peer/main.o: kernel/src/main.c
+build/pro112-remap/main.o build/pro112-peer/main.o: private PEER_FLAGS := -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_ECAM
+build/pro112-remap/workspace_log.o build/pro112-peer/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-remap/workspace_log.o build/pro112-peer/workspace_log.o: private PEER_FLAGS := $(filter-out -DSRVROS_PRO112_DISPLAY,$(PRO112_SERIES_FLAGS))
+build/pro112-remap/alias-core.o build/pro112-peer/alias-core.o: kernel/diagnostics/haswell_alias_core.c
+build/pro112-remap/vmm.o build/pro112-peer/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc
+build/pro112-remap/vmm.o build/pro112-peer/vmm.o: CFLAGS += -DSRVROS_AIR61_READ_WINDOW
+build/pro112-remap/bridge.o build/pro112-peer/bridge.o: kernel/diagnostics/air61_read_gate.c
+build/pro112-remap/report.o build/pro112-peer/report.o: kernel/diagnostics/air61_read_report.c
+build/pro112-remap/envelope.o build/pro112-peer/envelope.o: kernel/diagnostics/air61_read_envelope.c
+build/pro112-remap/gate0.o build/pro112-remap/gate1.o build/pro112-peer/gate0.o build/pro112-peer/gate1.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-remap/gate0.o build/pro112-peer/gate0.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=0
+build/pro112-remap/gate1.o build/pro112-peer/gate1.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=1
+$(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ): private PEER_FLAGS ?= $(PRO112_SERIES_FLAGS)
+$(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(PEER_FLAGS) -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
--include $(PRO112_PEER_OBJ:.o=.d)
-build/pro112-peer/srvros.elf: $(PRO112_PEER_OBJ) $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+	$(CC) $(CFLAGS) $(PEER_FLAGS) $(REMAP_FLAGS) -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_PEER_OBJ:.o=.d) $(PRO112_REMAP_OBJ:.o=.d)
+build/pro112-peer/srvros.elf: $(PRO112_PEER_OBJ)
+build/pro112-remap/srvros.elf: $(PRO112_REMAP_OBJ)
+build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+build/tests/pro112-remap-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PEER $(PRO112_SAMPLE_HOST_FLAGS) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-remap$(HOST_EXE): tools/test_air61_register_sample.c tools/test_air61_sample_priming.inc tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-remap-gate0.o build/tests/pro112-remap-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) -DSRVROS_PRO112_PEER $(PRO112_SAMPLE_HOST_FLAGS) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
 build/tests/pro112-peer-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_PEER $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
 build/tests/pro112-peer$(HOST_EXE): tools/test_air61_read_combined.c tools/test_air61_sample_priming.inc tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-peer-gate0.o build/tests/pro112-peer-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
 	$(HOST_CC) -DSRVROS_PRO112_PEER $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
-test-pro112-peer: build/tests/pro112-peer$(HOST_EXE)
+test-pro112-peer: build/tests/pro112-peer$(HOST_EXE) build/tests/pro112-remap$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_peer.py
 
 .PHONY: test-pro112-sample

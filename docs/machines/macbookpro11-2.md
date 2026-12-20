@@ -20,7 +20,11 @@ and boot, ECAM, window and exit evidence matched. All 288 prior
 workspace files were unchanged. Both AER flags persisted across
 enumeration. This establishes no DMA permission.
 
-Next scope on #681 is a separate two-pass read-only image using the
+Ubuntu remained first, no boot override was armed and exFAT was clean.
+Build the separate sampler with `make pro112-remap test-pro112-peer`,
+qualify with `SRVROS_PRO112_REMAP=1` and replay with
+`python3 tools/pro112_peer.py <session-directory> --sample`.
+The sampler is a separate two-pass read-only image using the
 same window and the Haswell status sampler. Read only VER, CAP, ECAP,
 GSTS and RTADDR. Check the unit identity against Ubuntu. Do not follow
 the table pointer, program the unit, enable the radio or attach STA.
