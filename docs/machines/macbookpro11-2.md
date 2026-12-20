@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 post-PHY polling scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Replay the captured
+ChipCommon +190 and bound subsequent polling offline. Pins unchanged.
+No hardware access, native attachment, applied MMIO writes, DMA or boot.
+
 ### BCM4360 allocation and PHY exchange · 20 December 2026
 
 The host fixture traced one allocation after the synthetic version
