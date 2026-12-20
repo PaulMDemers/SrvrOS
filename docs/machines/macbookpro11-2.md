@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 PHY exchange scope · 20 December 2026
+
+Continuing #681 with host allocation accounting and bounded +3fc/+3fe
+replay in tools/test_pro112_attach.c. Pins unchanged. No hardware, native
+attachment, applied MMIO writes, DMA or boot.
+
 ### BCM4360 offline PHY version gate · 20 December 2026
 
 On the synthetic R11 path after the scratch comparison, changing the
