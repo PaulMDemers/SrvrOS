@@ -5982,3 +5982,11 @@ no clear visible benefit from retrying. Retain ordinary presentation.
 For further drag work, distinguish immediate fallback reasons and
 record damage dimensions and elapsed recomposition time before
 changing retry policy.
+
+#### 2026-12-19 · Drag retry investigation scope
+
+Continue from `ae1661977` with fetched main `db4e238eb`. Limit this
+study to host fixtures, saved motion evidence and this record. Exercise
+the tested compositor's damage merger and planner in RAM. Compare smaller
+updates under common scan deadlines. No kernel, desktop, scheduler,
+device, USB timing or boot changes.
