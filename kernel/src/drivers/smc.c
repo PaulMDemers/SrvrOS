@@ -569,7 +569,9 @@ int smc_air62_slider(int level) {
     if(level>=0) return request_light(level,false);
     uint64_t f=lock();
     int value=-1;
-    if(full_range && light_ready())
+    if(full_range && light_ready() && !light_closing && air71_keys && !power_trace.light_baseline)
+        value=-2;
+    else if(full_range && light_ready() && !light_closing)
         value=light_pending || light_busy?(int)light_target:
             power_trace.light_baseline?(int)power_trace.light_level:-2;
     unlock(f);
@@ -1028,10 +1030,11 @@ static void smc_start(bool read_battery,bool with_power) {
     if(!battery_mode)smc_print_status();
 }
 void smc_init(void) { smc_start(false,false); }
-void smc_air71_keys_init(void) {
+void smc_air71_keys_init(bool range) {
     if(initialized)return;
     air71_keys=true;
     smc_init();
+    if(air71_target && light_enabled && working)full_range=range;
 }
 /* The GUI is detached. Discard queued changes and let the sole worker
  * finish any in-flight command, then return to dark at a transaction

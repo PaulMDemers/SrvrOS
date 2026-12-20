@@ -3,6 +3,47 @@
 Updated 2026-12-20. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Full keyboard brightness in Home, 2026-12-20
+
+On `device/macbookair7-1/desktop`, keep the existing companion pins and
+use the Settings → Devices keyboard slider already provided by desktools.
+The `--air71-keylight-range` option replaces `--air71-keylight` in the
+stage command below. It selects `srvros.smc=air71-range`. The limited
+and read-only profiles keep their original permissions. The same hardware
+and LKSB checks apply. The slider stays disabled until an explicit F5
+off command completes on each visit. It shows the requested level because
+the device is write-only. F5 and F6 repeat in steps of 16 with a final
+step to 255. New requests can replace pending ones while one worker
+serializes the controller writes. Exit cancels pending input and sends
+off if needed before display handback.
+
+Run `make test-smc test-keyboard test-settings test-slider test-air71-home`
+and `build/tests/gui-host`, then use `--air71-range-model` and both
+exact EFI paths. On AC with the workspace attached, start dark. In
+Settings → Devices press F5, hold F6 to full, release and hold F5 to
+dark. Verify repeat stops on release. Drag keyboard brightness low, high
+and halfway. Leave it halfway. Exit with Control + Option + Escape,
+check for dark keys and wait for the save. Run `desktop home` and repeat
+if dark. Exit, wait for the save, then `reboot`. Compare the repeat and
+slider receipts with both exits and the observed light levels.
+
+### Remaining desktop checks
+
+The built-in BCM4360 is the main gap against the
+[Air7,2 Home reference](macbookair7-2-current.md). Ubuntu on this unit
+reports 03:00.0, 14e4:43a0 rev 03, subsystem 106b:0117, BAR0 at
+0xc1200000 (32 KiB) and BAR2 at 0xc1000000 (2 MiB). These match the
+reference inventory. This does not qualify the radio for Air7,1.
+Start with board admission and clean attach and retirement, then test
+discovery, connection, lease acquisition, reconnect and desktop exit.
+The keyboard profile leaves the radio alone.
+
+Other follow-up checks include idle dimming and activity restore on
+battery, stereo WAV playback and headphone changes, and hot-plug media
+while the workspace remains mounted. Lid sleep and resume require a
+separate power trial. Finish with a combined Home session, reopen and
+return to Ubuntu.
+
 ## Keyboard lighting trial, 2026-12-20
 
 The operator confirmed the panel and audio hotkeys on release

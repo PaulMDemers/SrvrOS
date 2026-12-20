@@ -1,6 +1,7 @@
 """Boot the isolated early kernel on a disposable, non-Air OVMF machine."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -184,6 +185,13 @@ def exercise_home_usb(root, serial, vm, ui, generation):
     print("PASS live Home USB cycle", generation, flush=True)
 
 
+def keyboard_profile(recipe):
+    tokens = recipe.split()
+    if "srvros.smc=air71-range" in tokens:
+        return "range"
+    return "limited" if "srvros.smc=air71-keys" in tokens else None
+
+
 def exercise_air71_keys(ui, serial, vm, session, keylight):
     # A non-Air VM must receive the keys without issuing panel or codec writes.
     # Each receipt also makes the next key independent of the UI poll interval.
@@ -195,10 +203,26 @@ def exercise_air71_keys(ui, serial, vm, session, keylight):
         before = serial.read_text(errors="replace").count(marker)
         ui.key(key)
         wait_for(serial, lambda text: text.count(marker) == before + 1, vm, 15)
+    if keylight == "range":
+        for key in ("f6", "f5"):
+            marker = f"air71-repeat: {key.upper()} result=-1"
+            before = serial.read_text(errors="replace").count(marker)
+            event = {"type":"key", "data":{"down":True, "key":{"type":"qcode", "data":key}}}
+            ui.call("input-send-event", {"events":[event]})
+            try:
+                wait_for(serial, lambda text: text.count(marker) >= before + 2, vm, 10)
+            finally:
+                event["data"]["down"] = False
+                ui.call("input-send-event", {"events":[event]})
+            time.sleep(.3)
+            released = serial.read_text(errors="replace").count(marker)
+            time.sleep(.25)
+            assert serial.read_text(errors="replace").count(marker) == released
+        print("PASS F5/F6 repeat and release on unsupported controller", session, flush=True)
     print("PASS Air7,1 brightness and audio key delivery, session", session, flush=True)
 
 
-def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=False, services=False, keylight=False):
+def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=False, services=False, keylight=None):
     ui = QMP(root/"qmp")
     try:
         for count in (1, 2):
@@ -232,7 +256,10 @@ def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=Fals
     log = serial.read_text(errors="replace")
     assert "init: readiness=ready" in log and "init: deferred=" not in log
     assert log.count(HOME) == 2 and "workspace: unmounted; USB writes disabled" in log
-    if keylight:
+    if keylight == "range":
+        summaries = re.findall(r"air71-keylight: F5=(\d+) F6=(\d+) checked=0 match=0", log)
+        assert len(summaries) == 2 and all(int(n) >= 4 for pair in summaries for n in pair)
+    elif keylight:
         assert log.count("air71-keylight: F5=1 F6=1 checked=0 match=0") == 2
     if services:
         assert log.count("desktop-session: providers brightness=1 audio=1 thermal=1 smc=1 ethernet=1;") == 1
@@ -279,7 +306,7 @@ def run_battery_model(root, recipe):
     with subprocess.Popen(cmd) as vm:
         try:
             exercise_home(root, serial, vm, battery=True, model=True, services=services,
-                          keylight="srvros.smc=air71-keys" in recipe.split())
+                          keylight=keyboard_profile(recipe))
         finally:
             if vm.poll() is None:
                 vm.terminate()
@@ -419,7 +446,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 terminal = "air-bcm4360: saved=1 unmounted=1" if bcm else "air-edimax-auto: saved=1 unmounted=1"
                 assert vm.wait(timeout=90) == 0
             elif home:
-                exercise_home(root, serial, vm, usb_hotplug, battery, keylight="srvros.smc=air71-keys" in recipe.split(),
+                exercise_home(root, serial, vm, usb_hotplug, battery, keylight=keyboard_profile(recipe),
                               services=battery and "srvros.laptop-services=brightness" in recipe.split())
                 if usb_hotplug:
                     check_clean_image(root / "spare.img")
@@ -503,7 +530,10 @@ if __name__ == "__main__":
     combined = boot.AIR71_HOME + "v54-desktop-6ada85bb"
     services_profile = boot.AIR71_HOME + "v55-desktop-6ada85bb"
     keys_profile = boot.AIR71_HOME + "v55-keys-desktop-6ada85bb"
-    if sys.argv[1:] in (["--air71-battery-model"], ["--air71-services-model"], ["--air71-keylight-model"]):
+    range_profile = boot.AIR71_HOME + "v55-range-desktop-6ada85bb"
+    if sys.argv[1:] in (["--air71-range-model"], ["--air71-battery-model"], ["--air71-services-model"], ["--air71-keylight-model"]):
+        if sys.argv[1] == "--air71-range-model":
+            combined = range_profile
         if sys.argv[1] == "--air71-keylight-model":
             combined = keys_profile
         if sys.argv[1] == "--air71-services-model":
@@ -527,7 +557,7 @@ if __name__ == "__main__":
         home = manifest["config_version"].startswith(boot.AIR_HOME_PREFIXES)
         if check_usb and (not home or "srvros.bcm4360=" in RECIPE or "srvros.usb-network=edimax5" in RECIPE):
             raise ValueError("Use an ordinary offline Home release for USB testing")
-        if home and "srvros.battery=on" in RECIPE and manifest["config_version"] not in (combined, services_profile, keys_profile):
+        if home and "srvros.battery=on" in RECIPE and manifest["config_version"] not in (combined, services_profile, keys_profile, range_profile):
             raise ValueError("The physical battery provider needs a supported ACPI machine")
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:

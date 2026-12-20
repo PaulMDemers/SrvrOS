@@ -227,10 +227,11 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
 static unsigned light_active;
 static bool broker_light;
 static struct gui_light_stats light_stats;
-void gui_light_air71(bool keyboard) {
+void gui_light_air71(bool keyboard,bool range) {
     light_stats=(struct gui_light_stats){0};
     broker_light=true;
-    light_active=keyboard?SRV_LIGHT_AIR71_KEYLIGHT:SRV_LIGHT_AIR71_KEYS;
+    light_active=!keyboard?SRV_LIGHT_AIR71_KEYS:
+        range?SRV_LIGHT_AIR71_RANGE:SRV_LIGHT_AIR71_KEYLIGHT;
 }
 void gui_light_air72(void) {
     light_stats=(struct gui_light_stats){0};
@@ -291,10 +292,10 @@ int64_t gui_brightness(uint64_t percent) {
         else if(percent==SRV_LIGHT_IDLE_DIM || percent==SRV_LIGHT_RESTORE)
             result=display_present_idle_dim(server_pid,percent==SRV_LIGHT_IDLE_DIM)?0:-1;
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
-        else if((light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+        else if((light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
             result=smc_air62_slider(percent==SRV_LIGHT_KBD_QUERY?-1:(int)(percent-SRV_LIGHT_KBD_SET));
-        else if((light_active==SRV_LIGHT_AIR71_KEYLIGHT || light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
+        else if((light_active==SRV_LIGHT_AIR71_RANGE || light_active==SRV_LIGHT_AIR71_KEYLIGHT || light_active==SRV_LIGHT_AIR61_KEYS || light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
                  light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
             /* Record the physical event even if the worker refuses it. */

@@ -294,7 +294,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
+    bool air71_range,light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -2485,10 +2485,13 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             /* Width encodes the keyboard command plus one. Zero queries.
              * Height advertises available, awaiting baseline or unavailable. */
             if(s->keyboard_range) {
-                if(p->width && p->width<=256 && focus && !p->value)
-                    gui_brightness(SRV_LIGHT_KBD_SET+p->width-1);
+                if(p->width && p->width<=256 && focus && !p->value) {
+                    int requested=gui_brightness(SRV_LIGHT_KBD_SET+p->width-1);
+                    if(s->air71_range)
+                        desk_log("air71-slider: requested=%u result=%d\n",p->width-1,requested);
+                }
                 int level=gui_brightness(SRV_LIGHT_KBD_QUERY);
-                c->brightness_reply.height=level==-1?3:level==-2 && s->range_trial?2:1;
+                c->brightness_reply.height=level==-1?3:level==-2 && (s->range_trial || s->air71_range)?2:1;
                 c->brightness_reply.width=level>=0?(unsigned)level+1:0;
             }
         }
@@ -3459,7 +3462,8 @@ int main(int argc,char **argv) {
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
-    bool air71_keylight=light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
+    s.air71_range=light_mode==SRV_LIGHT_AIR71_RANGE;
+    bool air71_keylight=s.air71_range || light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
     bool air71_keys=air71_keylight || light_mode==SRV_LIGHT_AIR71_KEYS;
     bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
@@ -3470,7 +3474,7 @@ int main(int argc,char **argv) {
          (pro112_keys && bar_audio.codec_subsystem==0x106b5e00));
     if(s.speaker_keys) s.scene.sound_visible=true;
     s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
-    s.keyboard_range=s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.keyboard_range=s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
     s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
@@ -4360,8 +4364,11 @@ int main(int argc,char **argv) {
                     bool down=key.usage==SRV_KEY_F5;
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
                     if(air61_keys || air71_keylight || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
+                        if(s.air71_range && (key.flags&SRV_KEY_REPEAT) && level==-4) continue;
                         const char *key_name=down?"F5":"F6";
-                        desk_log("%s: received %s result=%d\n",air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        if(s.air71_range && (key.flags&SRV_KEY_REPEAT))
+                            desk_log("air71-repeat: %s result=%d\n",key_name,level);
+                        else desk_log("%s: received %s result=%d\n",air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),

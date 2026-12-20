@@ -262,7 +262,8 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
 #ifdef SRVROS_AIR71_HOME
-        if (equal(start,n,"srvros.smc=air71-keys")) bit=1u<<13;
+        if (equal(start,n,"srvros.smc=air71-keys") || equal(start,n,"srvros.smc=air71-range"))
+            bit=1u<<13;
 #endif
 #ifdef SRVROS_AIR_BCM4360
 #ifdef SRVROS_AIR72_RC6

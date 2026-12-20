@@ -1043,6 +1043,15 @@ class InstallTests(unittest.TestCase):
             self.assertEqual((trial / "limine.conf").read_text(),
                              cfg.replace(release, adaptive).replace("home-idle-trial", "home-adaptive-trial"))
 
+    def test_air71_range_isolation(self):
+        for host,extra in ((boot.AIR_HOME, {}), (None, {}), (boot.AIR71_HOME, dict(air71_keylight=True)),
+                           (boot.AIR71_HOME, dict(desktop_services=False)), (boot.AIR71_HOME, dict(desktop_basic=True))):
+            self.air_host.return_value=host
+            opts=dict(desktop_battery=True, desktop_services=True, air71_keylight_range=True)
+            opts.update(extra)
+            with self.assertRaisesRegex(ValueError,"Keyboard light"):
+                boot.stage(desktop_volume="6ada85bb", **opts)
+
     def test_air71_keyboard_isolation(self):
         for host,extra in ((boot.AIR_HOME,{}),(None,{}),(boot.AIR71_HOME,dict(desktop_basic=True)),
                            (boot.AIR71_HOME,dict(desktop_battery=False)),(boot.AIR71_HOME,dict(repeat=2))):
@@ -1067,8 +1076,9 @@ class InstallTests(unittest.TestCase):
             path.write_text(name)
         for opts in ({}, dict(desktop_basic=True), dict(desktop_battery=True),
                      dict(desktop_battery=True, desktop_services=True),
-                     dict(desktop_battery=True, desktop_services=True, air71_keylight=True)):
-            if opts.get("air71_keylight") and prefix != boot.AIR71_HOME:
+                     dict(desktop_battery=True, desktop_services=True, air71_keylight=True),
+                     dict(desktop_battery=True, desktop_services=True, air71_keylight_range=True)):
+            if (opts.get("air71_keylight") or opts.get("air71_keylight_range")) and prefix != boot.AIR71_HOME:
                 continue
             with patch.object(boot, "ROOT", self.root), patch.object(
                     boot.subprocess, "check_output", side_effect=["a"*40, ""]), patch.object(
@@ -1082,6 +1092,7 @@ class InstallTests(unittest.TestCase):
             stage = self.stage / release
             m = boot.verify(stage)
             self.assertTrue(m["config_version"].startswith(prefix))
+            self.assertEqual("srvros.smc=air71-range" in (stage/"limine.conf").read_text(),bool(opts.get("air71_keylight_range")))
             self.assertEqual("srvros.smc=air71-keys" in (stage/"limine.conf").read_text(),bool(opts.get("air71_keylight")))
             self.assertTrue(m["source_bound"])
             expected = "air71-services" if prefix == boot.AIR71_HOME and opts.get("desktop_services") else kernel

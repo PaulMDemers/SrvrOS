@@ -17,8 +17,8 @@ diagnostic = boot.limine_config(release, desktop).split('cmdline: ')[1].splitlin
 staged = None
 if len(sys.argv) == 5:
     staged = boot.verify(boot.STAGE / release, release)['config_version']
-    assert staged in (boot.AIR71_HOME + f'v{v}-desktop-6ada85bb' for v in (22, 54, 55, '55-keys'))
-for version in (22, 53, 54, 55, '55-keys'):
+    assert staged in (boot.AIR71_HOME + f'v{v}-desktop-6ada85bb' for v in (22, 54, 55, '55-keys', '55-range'))
+for version in (22, 53, 54, 55, '55-keys', '55-range'):
     profile = boot.AIR71_HOME + f'v{version}-desktop-6ada85bb'
     config = boot.limine_config(release, profile)
     if profile == staged:
@@ -30,13 +30,14 @@ for version in (22, 53, 54, 55, '55-keys'):
         assert b'air71\0' in kernel and b'gt-desktop-v3 srvros.trackpad=gestures' not in kernel
     line = config.split('cmdline: ')[1].splitlines()[0]
     assert 'srvros.desktop=session' in line and 'srvros.capture' not in line
-    assert ('srvros.battery=on' in line) == (version in (54, 55, '55-keys'))
+    assert ('srvros.battery=on' in line) == (version in (54, 55, '55-keys', '55-range'))
     services = "srvros.laptop-services=brightness srvros.audio=hda srvros.sensors=cpu srvros.smc=read-only srvros.usb-network=ecm"
-    keys = version == '55-keys'
+    keys = version in ('55-keys', '55-range')
     if keys:
-        services = services.replace('read-only', 'air71-keys')
+        services = services.replace('read-only', 'air71-range' if version == '55-range' else 'air71-keys')
         for bad in (line.replace('srvros.battery=on', ''), line + ' srvros.smc=read-only',
-                    line.replace('srvros.audio=hda', ''), line + ' srvros.smc=air71-keys'):
+                    line.replace('srvros.audio=hda', ''), line + ' srvros.smc=air71-keys',
+                    line + ' srvros.smc=air71-range'):
             check(home, 'air71-scanout', bad, False)
     assert line.endswith(services) == (version == 55 or keys)
     if staged == profile:
