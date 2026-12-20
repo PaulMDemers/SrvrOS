@@ -61,12 +61,70 @@ void osl_writew(uint16_t value,volatile uint16_t *p) {
     offered=value;
     checked_writew(value,p);
 }
+/* Separate from the trace-only baseline. Mirror only the two halfwords
+ * at object selector 0x10000 in private scratch. A store always returns
+ * false to model_register, so the normal refusal is still recorded. */
+enum { PATTERN_START=87, CONTROL=0x04000400 };
+struct pattern_trial {
+    uint16_t words[2],original[2];
+    unsigned step,fault,control;
+    bool final_read;
+    bool drop,deny_control;
+};
+static struct pattern_trial *pattern;
+static bool pattern_request(uintptr_t p,unsigned n,bool write) {
+    struct pattern_trial *t=pattern;
+    unsigned off=p-(uintptr_t)regs;
+    assert(!missing && cfg[1]==baseline[1] && p==(uintptr_t)regs+off);
+    assert(cfg[0x80/4]==CC+4096 && cfg[0x70/4]==WRAP+4096);
+    unsigned step=t->step++;
+    if(step<36) {
+        /* Six pairs: save, test A, check A, test B, check B, restore.
+         * Each halfword is preceded by a selector request and a read. */
+        if(step%3!=2) {
+            assert(n==4 && off==0x160 && write==(step%3==0));
+            if(write)assert(offered==0x10000);
+            return false;
+        }
+        unsigned pair=step/6,lane=(step/3)%2;
+        assert(n==2 && off==0x164+2*lane && write==(pair%2!=0));
+        if(write) {
+            static const uint16_t tests[][2]={{0x55aa,0xaa55},{0xaa55,0x55aa}};
+            uint16_t expected=pair==5?t->original[lane]:tests[pair/2][lane];
+            assert(offered==expected);
+            t->words[lane]=(uint16_t)offered;
+            return false;
+        }
+        uint16_t value=t->words[lane];
+        if(pair && t->fault==pair-1+lane) {
+            if(t->drop)return false;
+            value^=1;
+        }
+        memcpy(regs+off,&value,2);
+        return true;
+    }
+    if(step==36) {
+        assert(write && n==4 && off==0x18c && !offered);
+        return false;
+    }
+    if(step==37) {
+        assert(!write && n==4 && off==0x120);
+        if(t->deny_control)return false;
+        memcpy(regs+off,&t->control,4);
+        return true;
+    }
+    /* No modelling beyond the control check. */
+    if(step==38)assert(!write && n==4 && off==0x15c);
+    t->final_read=!write && n==2 && off==0x3e0;
+    return false;
+}
 static bool trace_request(uintptr_t p,unsigned n,bool write) {
+    if(pattern && cursor==PATTERN_START)return pattern_request(p,n,write);
     assert(cursor<REQUESTS && (n==2 || n==4));
     unsigned off=p-(uintptr_t)regs,bank=cfg[0x80/4];
     assert(!missing && cfg[1]==baseline[1] && p==(uintptr_t)regs+off);
     struct request *r=&reference[cursor];
-    if(!inject_pmu && !clear_at)
+    if(!pattern && !inject_pmu && !clear_at)
         *r=(struct request){bank,cfg[0x70/4],off,n,write?offered:0,write};
     assert(r->primary==bank && r->secondary==cfg[0x70/4]);
     assert(r->off==off && r->width==n && r->write==write);
@@ -478,6 +536,39 @@ int main(void) {
     printf("PASS Pro11,2 synthetic admission, unknown revision rejection, %u attach cases and retry\n",RESTORE_FAIL+1);
 }
 #else
+static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
+    reset_fixture();
+    synthetic_shadow(FULL_OK,false,0x0634,true);
+    pi_model=ctl_model=tracing=true;
+    pi_word=0x3801;
+    ctl_input[0]=0x12340000;
+    pmu_input=UINT32_MAX;
+    struct pattern_trial t={.fault=fault,.drop=drop,.control=control,.deny_control=deny_control};
+    memcpy(t.original,&seed,sizeof seed);
+    memcpy(t.words,t.original,sizeof t.words);
+    pattern=&t;
+    assert(!run(0x200));
+    pattern=NULL;
+    assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
+    assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
+    bool advanced=!fault && !deny_control && (control&0x7fffffff)==CONTROL;
+    if(fault) {
+        bool first=fault<=2;
+        assert(t.step==(first?18:30));
+        assert(t.words[0]==(first?0x55aa:0xaa55) && t.words[1]==(first?0xaa55:0x55aa));
+        assert(denied_writes==(first?42:48));
+        assert(report.reads==(first?334u:336u)-drop);
+    } else {
+        assert(!memcmp(t.words,t.original,sizeof t.words));
+        assert(advanced?(t.step==10090 && t.final_read):t.step==38);
+        assert(denied_writes==(advanced?67:53) && report.reads==337u-deny_control);
+    }
+    assert(report.error==(advanced?17:14) && !report.writes && !report.timed_out);
+    assert(report.refused==BAD_REG && report.detail==0x28 && !ops.master);
+    assert(!report.attached && !report.queried && !report.allocated && !report.timers);
+    assert(!report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
+    memset(&t,0,sizeof t);
+}
 int main(void) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
@@ -604,5 +695,22 @@ int main(void) {
         assert(!report.timers && !report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
     }
     puts("PASS post-shadow baseline + 68 PMU replays, GPIO zeros, PMU OR 0x200, 20 poll runs, 3 clear points");
+    assert(reference[83].off==0x120 && reference[83].write && reference[83].value==CONTROL);
+    const uint32_t seed=0x56781234;
+    for(unsigned fault=1;fault<=4;fault++) {
+        pattern_case(seed,fault,false,CONTROL,false);
+        pattern_case(seed,fault,true,CONTROL,false);
+    }
+    pattern_case(seed,0,false,CONTROL,true);
+    pattern_case(seed,0,false,0,false);
+    pattern_case(seed,0,false,UINT32_MAX,false);
+    for(unsigned i=0;i<32;i++) {
+        uint32_t changed=CONTROL^(UINT32_C(1)<<i);
+        pattern_case(seed,0,false,changed,false);
+        if(i<31)pattern_case(seed,0,false,changed|0x80000000,false);
+    }
+    const uint32_t seeds[]={seed,0,UINT32_MAX,0x55aaaa55,0xaa5555aa};
+    for(unsigned i=0;i<sizeof seeds/sizeof *seeds;i++)pattern_case(seeds[i],0,false,CONTROL,false);
+    puts("PASS 79 pattern trials, both readback pairs, restore and control mismatch paths");
 }
 #endif

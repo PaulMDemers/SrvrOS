@@ -10,11 +10,39 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 pattern scope · 20 December 2026
+### BCM4360 pattern readback · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Model the two pattern
-halfwords in host scratch memory and compare error 14 paths. Pins unchanged.
-No native attachment, hardware, DMA, applied MMIO writes or boot.
+The pinned host replay on the synthetic R11 image exposed two checks
+that can end in error 14. The test compares the first 87 compressed
+requests with the denied-read baseline. With selectors `18001000` and
+`18101000` it mirrors two halfwords in per-run scratch. Each access
+requires a `+160` selector request of `00010000` and a read there.
+The adapter still rejects every MMIO store. Offsets here are hex.
+
+| Scratch operation at +164 and +166 | Observed outcome |
+| --- | --- |
+| Save original, request 55aa / aa55, read both | Either missing or corrupted half ends in 14 |
+| Request aa55 / 55aa, read both | Either missing or corrupted half ends in 14 |
+| Both pairs matched | Driver requests both original words back, then zero at +18c and a 32-bit read at +120 |
+
+**Failed comparisons did not request restoration.** The last pattern
+remained in scratch until the harness discarded it. Any future physical
+test would need independent cleanup. None is enabled here.
+
+A denied +120 read, zero, all ones and every single-bit change to
+bits 0–30 of `04000400` or `84000400` ended in 14. Both unchanged
+values progressed, so the high bit made no difference in this sweep.
+The replay then requested +15c, repeated wrapper activity and ended
+with a denied 16-bit read at +3e0 and error 17. That final request
+alone does not establish the cause. Next isolate those reads offline.
+
+All 79 cases passed, including five starting word pairs. Reuse the
+host targets below. Public admission, prior private replay, PCIe and
+shadow identity regressions passed. ASan and UBSan passed on both
+host harnesses (vendor object uninstrumented). Each case checked
+selector return, no applied MMIO writes, no DMA callback, no successful
+attachment or revision query and clean resource retirement. No native
+changes, hardware access, pin changes or boot.
 
 ### BCM4360 post-shadow requests · 20 December 2026
 
