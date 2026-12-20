@@ -94,10 +94,11 @@ def verify_saved(root, expected, desktop, battery=False):
         assert expected.encode() in final and b"deskd: exited" not in final
         if expected == BCM:
             assert b"Saving the startup log before checking the card" in start
-            if b"Air7,1 Wi-Fi attach only" in start or b"Air7,1 radio preparation" in start:
+            if b"Air7,1 Wi-Fi attach only" in start or b"Air7,1 radio preparation" in start or b"Air7,1 Receive-only trial" in start:
                 assert b"air71-wifi: ordinary network worker deferred" in start
                 assert b"air71-wifi: attach-only 03:00.0" not in final
                 assert b"air71-wifi: prepare 03:00.0" not in final
+                assert b"air71-wifi: receive 03:00.0" not in final
                 assert b"air-bcm4360: session=radio" not in final
             assert b"air-bcm4360-checkpoint:" not in start
             assert b"Opening one receive window" not in final
@@ -342,9 +343,9 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         if home:
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
             profile = boot.verify(stage, RELEASE)["config_version"] if stage else ""
-            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE)):
-                prepare = profile.startswith(boot.AIR71_PREPARE)
-                mode = "prepare" if prepare else "attach"
+            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE, boot.AIR71_RECEIVE)):
+                prepare = profile.startswith((boot.AIR71_PREPARE, boot.AIR71_RECEIVE))
+                mode = "receive" if profile.startswith(boot.AIR71_RECEIVE) else "prepare" if prepare else "attach"
                 assert bcm and recipe.split().count("srvros.bcm4360=" + mode) == 1
                 for name in ("air_bcm4360_prepare", "sta_prepare"):
                     assert (" T " + name + "\n" in symbols) == prepare, name

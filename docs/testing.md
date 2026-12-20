@@ -1623,8 +1623,8 @@ the separate Air7,1 image with `make -j2 test-air71-prepare air71-prepare`.
 Use the radio preparation instructions below. Require a nonzero band
 and channel count, successful power policy (`mpc_error=0`), and both
 Air7,1 PCI handbacks. If stage 20 cannot save the checkpoint, startup
-must stop before the second claim. Stop after preparation on Air7,1.
-Packet reception and later modes still require separate qualification.
+must stop before the second claim. After verifying native radio preparation and Ubuntu driver recovery,
+follow the Air7,1 receive instructions below.
 
 On MacBookAir6,1 build `make build/air61-home/initramfs.tar` as well.
 Staging selects the compact image on the exact board. Use the local
@@ -1717,6 +1717,22 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
+On Air7,1 build `make -j2 test-air71-receive air71-receive` and stage
+with `--air-bcm4360-receive` and the local desktop volume. Rehearse the
+exact release through both Q35 paths. This unit uses one fixed-channel
+batch. Require channel 161 readback, the queue and PCI checks below,
+and a saved attach checkpoint before enabling bus mastering. The polling
+loop stops at eight or more completions, 8,000 polls or one second.
+There is no scan, deferred service, refill, transmit or connection.
+The state machine must stop RX, disable bus mastering and restore the
+filter before inspecting the frames. Require at least one valid beacon
+FCS, zero TX mappings, 256 RX mappings and matching unmaps, zero live
+resources, a reserved DMA pool and `phase=received retired=1 ready=1`.
+Check both PCI handbacks for 0x0402 and verify Ubuntu Wi-Fi recovery.
+A quiet window or bad checksum alone cannot establish reception. On an
+uncertain stop, photograph the last screen and restart into Ubuntu.
+The scan, wrap and refill procedures below apply to other profiles.
+
 For Air6,1 DMA trials inspect `pcie_entry`, `isolated`, `ack`,
 `baseline` and `detached` in the attach checkpoint. Only identical
 0x12 or 0x13 entry and isolated values allow ack=2. Verify exact
@@ -1729,7 +1745,7 @@ mastering. Select `--air-bcm4360-receive` for passive discovery.
 Stage each separately and verify both paths on the exact release. Q35
 must refuse before opening the receive window. The Air repeats the
 attach and radio checks above, initially holding the receive producer.
-The current receive build requests a passive network scan, with no
+The Air6,1 and Air7,2 receive builds request a passive network scan, with no
 transmit mappings, credentials or association. Earlier fixed-channel
 builds tried channel 161 when listed by the board. Their wrap and
 beacon checks remain in the host model.

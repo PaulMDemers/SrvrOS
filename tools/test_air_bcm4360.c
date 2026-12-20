@@ -58,7 +58,8 @@ static void *tx_mem[5];
 static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
 bool display_profile_is_air61_wifi_board(void) { return air61_rx || !strncmp(scenario,"air61",5); }
-bool display_profile_is_air71_board(void) { return !strncmp(scenario,"air71",5); }
+static bool air71_rx;
+bool display_profile_is_air71_board(void) { return air71_rx || !strncmp(scenario,"air71",5); }
 bool display_profile_is_air72_board(void) {
     if(display_profile_is_air71_board())return IS("air71both");
     return !IS("profile") && (!display_profile_is_air61_wifi_board() || IS("air61both"));
@@ -1906,7 +1907,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
     }
     if(cmd==217) { *(unsigned *)data=IS("air71nochannels")?0:34;((unsigned *)data)[1]=161;return 0; }
     if(cmd==30) { assert(rx_mode && *(unsigned *)data==161);return 0; }
-    if(cmd==29) { assert(rx_mode);*(unsigned *)data=IS("rxscannohome")?0:parked_case()?1:scan_case()?6:161;return 0; }
+    if(cmd==29) { assert(rx_mode);*(unsigned *)data=(IS("rxscannohome") || IS("rxwrongchannel"))?0:parked_case()?1:scan_case()?6:161;return 0; }
     if(cmd==37) { *(unsigned *)data=(IS("blocked") || IS("air71blocked"))?1:0;return 0; }
     assert(cmd==98 && n==68);
     *(struct sta_revision *)data=(struct sta_revision){.vendor=0x14e4,.device=0x43a0,
@@ -2704,6 +2705,8 @@ int main(int argc,char **argv) {
     startup_status=IS("air61-rxscan-startup");
     if(inherited || fatal || sticky_status || late_status || startup_status)scenario="rxscan";
     else if(air61_rx && !air61_settings)scenario+=6;
+    air71_rx=!strncmp(scenario,"air71-rx",8);
+    if(air71_rx)scenario+=6;
     rx_mode=strncmp(scenario,"rx",2)==0;
     aperture=(uintptr_t)bars;
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
@@ -2745,11 +2748,35 @@ int main(int argc,char **argv) {
     bool clean=air_bcm4360_probe(air61_settings ? AIR_BCM_PROFILES : air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
-        air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
+        air61_hold ? AIR_BCM_HOLD : air61_rx || air71_rx ||
+        (single_batch && (IS("air71both") || IS("air71sub") || IS("air71bar"))) ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         prepare_trial ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
 #ifdef SRVROS_AIR71_ATTACH
-#ifdef SRVROS_AIR71_PREPARE
+#ifdef SRVROS_AIR71_RECEIVE
+    if(air71_rx) {
+        assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
+        for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=STA_RECEIVE)air_bcm4360_prepare(m);
+        assert(!preparing && !grants && calls==1 && !receive_master(true));
+        air_bcm4360_prepare(STA_RECEIVE);
+        air_bcm4360_prepare(STA_RECEIVE);
+        const struct sta_result *r=&radio_result;
+        bool grant=!IS("rxringdirty") && !IS("rxholepci") && !IS("rxwrongchannel");
+        bool success=IS("rxok") || IS("rxpad") || IS("rxburst") || IS("rxholes");
+        assert(grants==grant && exposed==grant && frees==2-grants && calls==2);
+        assert(!maps && !watching && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
+        assert(!r->tx_maps && !r->rounds && !r->refilled && r->polls<=8000);
+        assert(!grant || r->fenced);
+        assert(retired==!(IS("rxstuck") || IS("rxmacdrift")));
+        assert(passed==success);
+        if(success)assert(r->beacon_fcs && r->stopped && r->filter_restored && r->published &&
+                          r->rx_maps==256 && r->unmaps==256 && !r->packets && !r->timers && !r->allocated &&
+                          !r->pending && !r->down_pending && detaches==2 && !strcmp(phase,"received"));
+        if(IS("rxfcs"))assert(r->checked_frames && r->beacons && !r->beacon_fcs);
+        if(IS("rxquiet"))assert(r->polls==8000 && r->stopped && !r->completed);
+        if(IS("rxburst"))assert(r->polls<8000 && r->checked_frames==8);
+        if(IS("rxstuck"))assert(!r->stopped && detaches==1);
+#elif defined(SRVROS_AIR71_PREPARE)
     if(IS("air71prepare") || IS("air71changed") || IS("air71lost") || IS("air71blocked") ||
        IS("air71nochannels") || IS("air71checkpoint")) {
         assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);

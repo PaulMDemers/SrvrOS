@@ -3137,7 +3137,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_PREPARE
+#ifdef SRVROS_AIR71_RECEIVE
+    console_write("SrvrOS   |   Air7,1 Receive-only trial. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_PREPARE)
     console_write("SrvrOS   |   Air7,1 radio preparation. Leave AC and USB connected.\n");
 #else
     console_write("SrvrOS   |   Air7,1 Wi-Fi attach only. Leave AC and USB connected.\n");
@@ -4304,14 +4306,22 @@ void kmain(void) {
     if(attach_log) {
         __asm__ volatile("cli" ::: "memory");
 #ifdef SRVROS_AIR71_PREPARE
+#ifdef SRVROS_AIR71_RECEIVE
+        bool clean=air_bcm4360_probe(AIR_BCM_PASSIVE);
+        const enum sta_mode mode=STA_RECEIVE;
+        const char *checkpoint="BCM4360  20  Saving clean attach before one receive window. No transmit.\n";
+#else
         bool clean=air_bcm4360_probe(AIR_BCM_PREPARE);
+        const enum sta_mode mode=STA_PREPARE;
+        const char *checkpoint="BCM4360  20  Saving clean attach before radio startup. No packet transfer.\n";
+#endif
         __asm__ volatile("sti" ::: "memory");
         if(clean && air_bcm4360_retired()) {
-            console_write("BCM4360  20  Saving clean attach before radio startup. No packet transfer.\n");
+            console_write(checkpoint);
             console_sync();
             if(workspace_log_pause()) {
                 __asm__ volatile("cli" ::: "memory");
-                air_bcm4360_prepare(STA_PREPARE);
+                air_bcm4360_prepare(mode);
                 __asm__ volatile("sti" ::: "memory");
             } else console_write("BCM4360  Checkpoint failed. Radio skipped.\n");
         }

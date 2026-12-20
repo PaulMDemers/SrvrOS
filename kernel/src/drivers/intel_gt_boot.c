@@ -265,7 +265,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         if (equal(start,n,"srvros.smc=air71-keys") || equal(start,n,"srvros.smc=air71-range"))
             bit=1u<<13;
 #endif
-#ifdef SRVROS_AIR71_PREPARE
+#ifdef SRVROS_AIR71_RECEIVE
+        if (equal(start,n,"srvros.bcm4360=receive")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_PREPARE)
         if (equal(start,n,"srvros.bcm4360=prepare")) bit=1u<<12;
 #elif defined(SRVROS_AIR71_ATTACH)
         if (equal(start,n,"srvros.bcm4360=attach")) bit=1u<<12;

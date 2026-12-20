@@ -41,8 +41,14 @@ the radio. Require supported bands and channels, power confirmation,
 verified receive buffers with the producer held, and a clean stop and
 detach. Bus mastering stays disabled and interrupts remain masked.
 No scans, network credentials or connection. Keep the local STA object
-and linked images private. Review the native result and Ubuntu recovery
-before considering a receive window.
+and linked images private.
+
+The separate [single receive window](../testing.md#air-bcm4360-bounded-receive-service)
+targets channel 161 (Ubuntu reported 5805 MHz). It temporarily grants
+PCI bus mastering with INTx masked for one validated posting of 256
+buffers. The exposed pool stays reserved until reboot. Record completion,
+beacon and valid FCS counts, filter restoration, both PCI handbacks and
+Ubuntu recovery before expanding to passive discovery.
 
 ## Full keyboard brightness in Home, 2026-12-20
 
