@@ -206,11 +206,24 @@ rebuild stopped on port 14 again, with the workspace on port 13
 at SuperSpeed. There was no exit log or physical sleep request.
 
 Enlarged photos of both post-reset failures show `0x2002e0` (PRC).
-The previous transcription omitted a zero. The next
-[awake lid survey](../air72-sleep.md#awake-lid-route-survey) allows
-only this disconnected internal reader to remain without a slot.
-Wait for **CLOSE THE LID NOW**, close once for five seconds, then
-reopen and leave open. Keep the SD slot empty. Ordinary Home is unchanged.
+The previous transcription omitted a zero. Release `2cfb4f48a7a7735f` at `c3bb41d99` completed the awake survey
+in `session-0006630a22132748-00`. All four USB devices came back
+without the reader fallback. The port 13 SuperSpeed workspace matched
+its serial, configuration, geometry and first sector, then reopened.
+Both snapshots, five receipt hashes, Ubuntu recovery and the offline
+firmware replay with the captured GPIO bytes verified.
+
+Across five samples PM1 stayed at `0x8001`. The EC SCI flag rose on
+close and stayed high while GPE 0x70 remained clear. The timer and
+wake vector checks passed. This is a completed observation with no
+fresh lid wake signal. It does not establish physical S3.
+
+The next automatic wake-source rehearsal isolates the lid and fixed
+power button while awake and checks selective acknowledgment of the
+inherited PM1 wake flag. Scope covers the Air event owner, isolated
+boot selection and verification. Base `db4e238eb` with unchanged
+companion pins. Require a clean status window, rollback, USB reopen
+and Ubuntu recovery. Keep the lid open and AC attached throughout.
 
 ## Unified Home on Air7,2
 
