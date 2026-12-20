@@ -10,11 +10,41 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 post-shadow scope · 20 December 2026
+### BCM4360 post-shadow requests · 20 December 2026
 
-Continuing #681 with host-only request tracing in tools/test_pro112_attach.c
-from ChipCommon +058 onward. Pins unchanged. No native attachment,
-hardware access, DMA, applied MMIO writes or boot.
+Host-only R11 replay with PCIe word `3801`. The [Linux ChipCommon
+definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h)
+name the initial core offsets below. Values are attempted stores in a
+synthetic replay. Denied reads supply all ones, and no write feeds a read.
+
+| Relative offset | Requests after the single ChipControl writeback |
+| --- | --- |
+| 058, 05c | GPIO pull-up and pull-down, one 32-bit zero each |
+| 600 | PMU control read then write of input OR 0200 in all 68 input cases |
+| 608, 66c | PMU status read, crystal measurement request 80000000, read, zero |
+| 1e0, 620, 628 | Read 1e0, select resource 6, request timer 00200001 |
+| 660, 664 | Select PLL indices 6 and e, request 09048562 for each |
+
+Later requests included BAR0 offsets 3600, 061c and 21e0, followed by a
+primary selection of 18001000. With secondary selector 18101000 the
+replay polled BAR0 +1804 ([wrapper reset status +804](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)).
+The baseline made 20 runs of 501 denied reads. Injecting zero only on
+sample 1, 2 or 500 of each run yielded 20, 40 or 10,000 total polls.
+The final sequence used +160 and attempted halfword patterns 55aa at
++164 and aa55 at +166 before denied readbacks. Error 14 persisted with
+short polls. These observations do not establish the physical reset
+state, safe GPIO values or a unique reason for the error.
+
+The baseline denied 10,064 reads and 42 writes including ChipControl.
+The private test compares the 105 requests after collapsing poll runs,
+including both selectors, widths, directions and attempted values.
+All 72 cases preserved the sequence except for the predicted PMU value
+and poll lengths. No applied MMIO writes, DMA callback, revision query
+or outstanding allocations. Run the host targets below. Public and
+private harness sanitizer checks passed (vendor object uninstrumented),
+as did PCIe and shadow identity regressions. Pins and native code
+unchanged. Next isolate the final pattern readback in host scratch
+memory while continuing to deny all device writes.
 
 ### BCM4360 synthetic shadow scans · 20 December 2026
 

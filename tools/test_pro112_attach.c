@@ -9,9 +9,13 @@
 #define SRVROS_PRO112_ATTACH_MODEL
 /* Interpose only in this host translation unit. Every request still
  * goes through the adapter's normal validation and write denial. */
+#ifdef PRO112_PRIVATE
+#define osl_writew checked_writew
+#endif
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
 #undef osl_writel
+#undef osl_writew
 
 enum { CC=0x18000000, WRAP=0x18100000, ROM=0x1810a000, ID=0x15034360 };
 static const unsigned baseline[64]={
@@ -39,7 +43,68 @@ static bool ctl_model;
 static uint32_t ctl_input[3];
 static unsigned ctl_reads,ctl_matches;
 static const unsigned boundary[]={0,234,454,518};
+#ifdef PRO112_PRIVATE
+/* Replay the denied-read stream first. Compare every later BAR request
+ * against it, including both selectors and all 16/32-bit write values.
+ * Collapse each status poll run to one slot, checking its length
+ * separately. No requested write supplies data to a later read. */
+enum { REQUESTS=105 };
+struct request {
+    unsigned primary,secondary,off,width,value;
+    bool write;
+};
+static struct request reference[REQUESTS];
+static bool tracing,inject_pmu;
+static unsigned cursor,poll_runs,poll_length,clear_at;
+static uint32_t pmu_input,offered;
+void osl_writew(uint16_t value,volatile uint16_t *p) {
+    offered=value;
+    checked_writew(value,p);
+}
+static bool trace_request(uintptr_t p,unsigned n,bool write) {
+    assert(cursor<REQUESTS && (n==2 || n==4));
+    unsigned off=p-(uintptr_t)regs,bank=cfg[0x80/4];
+    assert(!missing && cfg[1]==baseline[1] && p==(uintptr_t)regs+off);
+    struct request *r=&reference[cursor];
+    if(!inject_pmu && !clear_at)
+        *r=(struct request){bank,cfg[0x70/4],off,n,write?offered:0,write};
+    assert(r->primary==bank && r->secondary==cfg[0x70/4]);
+    assert(r->off==off && r->width==n && r->write==write);
+    if(off==0x1804) {
+        assert(!write && n==4 && bank==CC+4096 && cfg[0x70/4]==WRAP+4096);
+        poll_length++;
+        if(poll_length<(clear_at?clear_at:501))return false;
+        poll_runs++;
+        poll_length=0;
+        cursor++;
+        if(!clear_at)return false;
+        memset(regs+off,0,4);
+        return true;
+    }
+    assert(!poll_length);
+    if(cursor<5) {
+        const unsigned offsets[]={0x58,0x5c,0x600,0x600,0x608};
+        assert(bank==CC && n==4 && off==offsets[cursor]);
+        assert(write==(cursor<2 || cursor==3));
+        if(cursor<2)assert(!offered);
+    }
+    if(n==2) {
+        assert(bank==CC+4096 && (off==0x164 || off==0x166));
+        if(write)assert(offered==(off==0x164?0x55aa:0xaa55));
+    }
+    if(write)assert(offered==(cursor==3?(pmu_input|0x200):r->value));
+    unsigned index=cursor++;
+    if(inject_pmu && index==2) {
+        memcpy(regs+0x600,&pmu_input,4);
+        return true;
+    }
+    return false;
+}
+#endif
 void osl_writel(uint32_t value,volatile uint32_t *p) {
+#ifdef PRO112_PRIVATE
+    offered=value;
+#endif
     if(pi_model && pi_word==0x3801 && cfg[0x80/4]==CC && (uintptr_t)p==(uintptr_t)regs+0x28) {
         unsigned reads=ctl_model?ctl_reads:denied_reads;
         assert(cc_writes<3 && reads==cc_writes+1);
@@ -162,7 +227,14 @@ static bool readable(uintptr_t p,unsigned n,bool write) {
 static unsigned next_bank,next_offset,next_width,next_after;
 static bool next_write;
 static bool model_register(uintptr_t p,unsigned n,bool write) {
-    if(readable(p,n,write))return true;
+    bool allowed=readable(p,n,write);
+#ifdef PRO112_PRIVATE
+    if(tracing && cc_writes) {
+        assert(cc_writes==1 && shadow_reads==WORDS && !allowed);
+        if(trace_request(p,n,write))return true;
+    }
+#endif
+    if(allowed)return true;
     if(ctl_model && !next_bank &&
        !(write && cfg[0x80/4]==CC && p==(uintptr_t)regs+0x28 && n==4)) {
         next_after=cc_writes;
@@ -196,6 +268,10 @@ static struct sta_bus ops={
     .read=read_cfg,.write=write_cfg,.now=clock_us,.delay=delay_us
 };
 static void reset_fixture(void) {
+#ifdef PRO112_PRIVATE
+    tracing=inject_pmu=false;
+    cursor=poll_runs=poll_length=clear_at=0;
+#endif
     memcpy(cfg,baseline,sizeof cfg);
     memset(regs,255,sizeof regs);
     memset(ram,255,sizeof ram);
@@ -506,5 +582,27 @@ int main(void) {
                !report.timed_out && !memcmp(cfg,baseline,sizeof cfg));
     }
     puts("PASS 34 synthetic shadow replays, prefix checksums, signatures and erased first word");
+    const unsigned clear_samples[]={1,2,500};
+    for(unsigned i=0;i<69+sizeof clear_samples/sizeof *clear_samples;i++) {
+        reset_fixture();
+        synthetic_shadow(FULL_OK,false,0x0634,true);
+        pi_model=ctl_model=true;
+        pi_word=0x3801;
+        ctl_input[0]=0x12340000;
+        tracing=true;
+        inject_pmu=i>0 && i<=68;
+        pmu_input=inject_pmu?patterns[i-1]:UINT32_MAX;
+        if(i>=69)clear_at=clear_samples[i-69];
+        assert(!run(0x200));
+        assert(cursor==REQUESTS && poll_runs==20 && !poll_length);
+        assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
+        assert(report.reads==330u+inject_pmu+(clear_at?20:0));
+        assert(denied_reads==44u-inject_pmu+20*(clear_at?clear_at-1:501));
+        assert(denied_writes==42 && !report.writes && report.error==14);
+        assert(report.refused==BAD_REG && report.detail==0x28 && !report.timed_out);
+        assert(!ops.master && !report.attached && !report.queried && !report.allocated);
+        assert(!report.timers && !report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
+    }
+    puts("PASS post-shadow baseline + 68 PMU replays, GPIO zeros, PMU OR 0x200, 20 poll runs, 3 clear points");
 }
 #endif
