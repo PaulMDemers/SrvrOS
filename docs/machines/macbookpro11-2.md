@@ -49,7 +49,9 @@ frames freed and no MMIO writes or native driver attachment occurred.
 
 All four archived logs matched. All 328 prior files were unchanged.
 The two previously observed USB hub child descriptor failures recurred.
-Ubuntu restored Command `0006`, link and driver binding.
+Ubuntu restored Command `0006`, link and driver binding. Both postboot
+PCI snapshots matched the preboot selectors and status. exFAT was
+clean, Ubuntu remained first and neither one-shot boot was set.
 
 The host regression now sweeps both low-bit patterns `456` and `801`.
 Only `3456` and `3801` avoided a PCIe shadow write request across the
