@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 post-shadow scope · 20 December 2026
+
+Continuing #681 with host-only request tracing in tools/test_pro112_attach.c
+from ChipCommon +058 onward. Pins unchanged. No native attachment,
+hardware access, DMA, applied MMIO writes or boot.
+
 ### BCM4360 synthetic shadow scans · 20 December 2026
 
 The offline STA replay with PCIe word `3801` supports a fallback
