@@ -609,7 +609,7 @@ AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})
 # Numbered v14 runs change the release and receipt name only. Keep
 # group 1 as the volume for the boot recipe and the VM refusal check.
 AIR62_SSD_RE = re.compile(
-    r"ram-usb-(?:v(?:[1-9]|1[0-8])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
+    r"ram-usb-(?:v(?:[1-9]|1[0-9]|20)-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -1281,15 +1281,17 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                    f"srvros.workspace-volume={air61_work[1]} srvros.ssd-fixture={air61_work[2]}")
     elif air62_ssd := AIR62_SSD_RE.fullmatch(version):
         revision = int(version.split("-")[2][1:])
-        mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18)
+        mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18, 19, 20)
                 else "srvros.capture=air62-ssd-read-only")
         cmdline = (f"srvros.storage=ram {mode} "
                    f"srvros.workspace-volume={air62_ssd[1]} srvros.ssd-release={release}")
-        if revision in (17, 18):
+        if revision in (17, 18, 19, 20):
             # The regular Air6,2 session has no capture or trial selector.
             cmdline = cmdline.replace("srvros.ssd-release=", "srvros.desktop-release=")
-            if revision == 18:
+            if revision >= 18:
                 cmdline += " srvros.ssd-health=read"
+            if revision >= 19:
+                cmdline += " srvros.air62-home=" + ("trial" if revision == 19 else "daily")
         elif revision in (13, 14, 15, 16):
             cmdline += " srvros.ssd-browse=files" if revision in (14, 16) else " srvros.ssd-browse=desktop"
         elif revision in (11, 12):
@@ -2048,12 +2050,15 @@ def add_bcm4331_assets(image, profile, station, key):
         image.addfile(item, io.BytesIO(data))
 
 
-def verify_air62_browse_archive(path):
+def verify_air62_browse_archive(path, home=False):
     with tarfile.open(path, "r:") as archive:
         if archive.getnames() != ["./init", "./srvros.exfat"]:
             raise ValueError("Missing Air6,2 SSD desktop archive")
         init, volume = archive.getmembers()
-        if (not init.isfile() or not volume.isfile() or volume.size != 40 * 1024 * 1024 or
+        # Existing Home installations include the long audio fixture. Verify
+        # both layouts during upgrades, keeping the SSD-first image distinct.
+        sizes = (36 << 20, 54 << 20) if home else (40 << 20,)
+        if (not init.isfile() or not volume.isfile() or volume.size not in sizes or
                 archive.extractfile(init).read(4) != b"\x7fELF" or
                 archive.extractfile(volume).read(11)[3:] != b"EXFAT   "):
             raise ValueError("Invalid Air6,2 SSD desktop image")
@@ -2193,7 +2198,7 @@ def verify(directory, expected_release=None):
             if checklist is not None and image.extractfile(files[-1]).read() not in accepted:
                 raise ValueError("Missing EHCI desktop checklist")
     if AIR62_SSD_RE.fullmatch(version) and int(version.split("-")[2][1:]) >= 8:
-        verify_air62_browse_archive(directory / "initramfs.tar")
+        verify_air62_browse_archive(directory / "initramfs.tar", home=int(version.split("-")[2][1:]) >= 19)
     elif AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"
         if archive.stat().st_size != len(EMPTY_INITRAMFS) or archive.read_bytes() != EMPTY_INITRAMFS:
@@ -2253,7 +2258,16 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
           ehci_display_volume=None, ehci_display_run=None, ehci_display_mode=None, compact_trackpad=False, regular_trackpad=False, air62_light=False, air62_power=False, air62_sensors=False, air62_keys=False, air62_range=False, air62_audio=False,
           pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False,
           air71_cpu_wake=False,
-          air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None):
+          air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None,
+          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False):
+    if air62_ssd_first and air62_desktop_volume is None:
+        raise ValueError("SSD-first requires the Air6,2 desktop volume")
+    if air62_home_trial and air62_home_volume is None:
+        raise ValueError("Air6,2 Home trial requires a workspace")
+    if air62_home_volume is not None:
+        if air62_desktop_volume is not None:
+            raise ValueError("Choose one Air6,2 profile")
+        air62_desktop_volume = air62_home_volume
     if air62_desktop_volume is not None:
         if (air62_ssd_probe_volume is not None or air62_ssd_run is not None or air62_ssd_partition_read or
                 air62_ssd_efi_fat32 or air62_ssd_ext4_super or air62_ssd_ext4_walk or air62_ssd_ext4_files or
@@ -3173,7 +3187,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                     5 if air62_ssd_ext4_walk else 4 if air62_ssd_ext4_super else
                     3 if air62_ssd_efi_fat32 else 2 if air62_ssd_partition_read else 1)
         if air62_desktop_volume is not None:
-            revision = 18
+            revision = 18 if air62_ssd_first else 19 if air62_home_trial else 20
         elif air62_ssd_session:
             revision = 16 if air62_ssd_auto else 15
         version62 = air62_ssd_version(revision, air62_ssd_probe_volume, air62_ssd_run)
@@ -3292,7 +3306,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["initramfs.tar"] = ROOT / "build/air61-desktop/initramfs.tar"
     elif haswell_slots:
         sources["initramfs.tar"] = ROOT / "build/air61-slots/initramfs.tar"
-    if air62_ssd_browse:
+    if air62_desktop_volume is not None and not air62_ssd_first:
+        sources["initramfs.tar"] = ROOT / "build/air62-home-image/initramfs.tar"
+    elif air62_ssd_browse:
         sources["initramfs.tar"] = ROOT / "build/air62-ssd-image/initramfs.tar"
     if compact_trackpad:
         if not TRACKPAD_RE.fullmatch(version) or not version.startswith(("ram-usb-v10-", "ram-usb-v11-", "ram-usb-v12-", "ram-usb-v50-", "ram-usb-v150-", "ram-usb-v151-","ram-usb-v152-","ram-usb-v153-","ram-usb-v154-","ram-usb-v155-","ram-usb-v156-")):
@@ -3796,8 +3812,13 @@ def compact_volume_uuid(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("stage", "install"))
+    parser.add_argument("--air62-home-volume", type=compact_volume_uuid, metavar="UUID",
+                        help="Air6,2 persistent USB Home with optional read-only SSD")
+    parser.add_argument("--air62-home-trial", action="store_true", help="open the Home acceptance checklist")
     parser.add_argument("--air62-desktop-volume", type=compact_volume_uuid, metavar="UUID",
-                        help="stage the standard Air6,2 desktop with read-only Internal SSD and USB diagnostics")
+                        help="stage the regular Air6,2 desktop with persistent USB Home and optional read-only SSD")
+    parser.add_argument("--air62-ssd-first", action="store_true",
+                        help="use the earlier v18 read-only SSD-first desktop with --air62-desktop-volume")
     parser.add_argument("--air62-ssd-run", type=int, metavar="N",
                         help="stage one repeated automatic desktop trial with a separate receipt (2-99)")
     parser.add_argument("--air62-ssd-session", action="store_true",
@@ -4421,11 +4442,23 @@ def main():
     parser.add_argument("--storage-command-trace",action="store_true",help="attribute existing filesystem commands; requires --storage-only-capture")
     parser.add_argument("--air61-work-proof", help="pin both GPT hashes for the internal work partition")
     args = parser.parse_args()
-    if args.air62_desktop_volume is not None:
-        if args != parser.parse_args(["stage", "--air62-desktop-volume", args.air62_desktop_volume]):
+    if args.air62_home_volume is not None or args.air62_home_trial:
+        if not args.air62_home_volume or args != parser.parse_args(
+                ["stage", "--air62-home-volume", args.air62_home_volume] +
+                (["--air62-home-trial"] if args.air62_home_trial else [])):
+            parser.error("Air6,2 Home requires a standalone stage with --air62-home-volume")
+        try:
+            stage(air62_home_volume=args.air62_home_volume, air62_home_trial=args.air62_home_trial)
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"hardware-boot: {error}\n")
+        return
+    if args.air62_desktop_volume is not None or args.air62_ssd_first:
+        if not args.air62_desktop_volume or args != parser.parse_args(
+                ["stage", "--air62-desktop-volume", args.air62_desktop_volume] +
+                (["--air62-ssd-first"] if args.air62_ssd_first else [])):
             parser.error("--air62-desktop-volume requires a standalone stage")
         try:
-            stage(air62_desktop_volume=args.air62_desktop_volume)
+            stage(air62_desktop_volume=args.air62_desktop_volume, air62_ssd_first=args.air62_ssd_first)
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"hardware-boot: {error}\n")
         return

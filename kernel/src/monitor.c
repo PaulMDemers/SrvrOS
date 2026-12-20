@@ -65,6 +65,15 @@ static char monitor_history[MONITOR_HISTORY_MAX][LINE_MAX];
 static uint64_t monitor_history_count;
 static bool poweroff_pending;
 static bool monitor_running;
+/* Only the exact board-gated profile can pin the boot workspace. Never
+ * acquire a replacement volume after a failed or missing boot mount. */
+static struct {
+    const char *cmdline;
+    char release[16];
+    uint64_t hold;
+    bool trial, attempted;
+} home62;
+
 static bool ssd_session, ssd_auto, ssd_general, ssd_regular, ssd_integrated;
 static uint64_t ssd_doc_entries;
 static uint64_t ssd_desktop_us, ssd_listing_files;
@@ -1387,6 +1396,11 @@ static const char *ssd_output = ssd_receipt;
 
 /* A regular desktop may be reopened on another boot of the same
  * release. Automated trials always require the exact unused receipt. */
+static void ssd_set_release(const char release[16]) {
+    char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
+    for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
+}
+
 static bool ssd_select_output(bool attended) {
     static char next[sizeof(ssd_receipt) + 3];
     ssd_output = ssd_receipt;
@@ -1478,8 +1492,7 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
     bool integrated = mode != AIR62_CAPTURE;
     if ((mode == AIR62_STANDARD || mode == AIR62_HEALTH) && automatic) return false;
     if (integrated && (!desktop || !general)) return false;
-    char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
-    for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
+    ssd_set_release(release);
     if (!workspace_active() || !fs_is_writable("/work") || !ssd_select_output(integrated && !automatic)) return false;
     uint64_t start = bootlog_total();
     console_printf("air62-ssd: profile %s\n", cmdline);
@@ -1509,7 +1522,10 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
         if (verified) console_write("air62-ssd-volume: desktop=session path=/ssd mode=ro places=yes\n");
     }
     if (!ssd_append(start) || !verified) {
-        if (ssd_finish(false)) workspace_unmount();
+        if (ssd_finish(false)) {
+            if (home62.hold && workspace_mount_hold_release(home62.hold)) home62.hold=0;
+            workspace_unmount();
+        }
         return false;
     }
     ssd_auto = automatic;
@@ -1554,7 +1570,10 @@ static bool ssd_open_desktop(bool automatic) {
     if (!ssd_session || ssd_retired || !ahci_air62_browsing() ||
         !workspace_active() || !vfs_lookup("/ssd") || fs_is_writable("/ssd")) return false;
     const char *args = ssd_regular ? "--apps" : "--apps-trace";
-    if (automatic)
+    if (home62.cmdline) {
+        if (automatic || !workspace_mount_hold_valid(home62.hold)) return false;
+        args = "--air62-home";
+    } else if (automatic)
         args = ssd_integrated ? "--ssd-places" : ssd_regular ? "--ssd-files" :
                ssd_general ? "--ssd-explore" : "--ssd-auto";
     uint64_t before = ext4_selected_bytes("/ssd");
@@ -1582,8 +1601,72 @@ static void ssd_command(const char *args) {
     ssd_checklist();
 }
 
+void monitor_air62_home(const char *cmdline, const char release[16], bool trial) {
+    home62.cmdline = cmdline;
+    home62.trial = trial;
+    for (unsigned i=0; i<16; i++) home62.release[i]=release[i];
+    home62.hold = workspace_mount_hold_acquire();
+}
+
+static void home62_desktop(const char *mode) {
+    bool temporary = streq(mode, "ram");
+    bool attach = streq(mode, "ssd");
+    if (*mode && !temporary && !attach) {
+        console_write("Usage: desktop | desktop ram | desktop ssd\n");
+        return;
+    }
+    if (temporary && home62.attempted) {
+        console_write("SSD session owns storage. Reboot before temporary recovery.\n");
+        return;
+    }
+    if (!temporary && (!home62.hold || !workspace_mount_hold_valid(home62.hold) ||
+                       !fs_is_writable("/work"))) {
+        console_write("Persistent Home unavailable. Type desktop ram for a temporary session or reboot.\n");
+        return;
+    }
+    if (attach && !home62.attempted) {
+        /* No AHCI access until the operator opts in and the receipt has
+         * a destination. Refuse retries once controller ownership changes. */
+        struct fs_info space;
+        ssd_set_release(home62.release);
+        if (!ssd_select_output(true) || !workspace_sync() || vfs_lookup("/ssd") ||
+            !fs_statfs("/work",&space) || !space.block_size ||
+            space.blocks_available <= sizeof(ssd_report)/space.block_size) {
+            console_write("SSD unavailable. Check USB space, reports and mounts. Controller untouched.\n");
+            return;
+        }
+        home62.attempted = true;
+        if (!monitor_air62_ssd(home62.cmdline, home62.release, false, true, true, AIR62_HEALTH)) {
+            console_write("SSD startup refused. Photograph screen and restart manually.\n");
+            console_sync();
+            for (;;) __asm__ volatile("cli; hlt");
+        }
+    }
+    if (ssd_session) {
+        ssd_command("desktop");
+    } else {
+        unsigned status=1;
+        const char *args = temporary ? "--air62-ram" :
+            home62.trial ? "--air62-home-trial" : "--air62-home";
+        uint64_t start=timer_monotonic_us();
+        bool ok=process_run_elf_args_status("/fat/bin/deskd",args,&status) && !status;
+        console_printf("air62-home: desktop=%s storage=%s elapsed_us=%u\n",
+            ok?"closed":"FAILED",temporary?"temporary":"workspace",timer_monotonic_us()-start);
+        if (ok && !temporary) home62.trial=false;
+    }
+    if (!temporary && !workspace_sync()) console_write("Home sync failed. Keep USB attached.\n");
+    console_write("desktop to reopen Home, desktop ssd for read-only Internal SSD, reboot to return to Ubuntu.\n");
+}
+
 static bool prepare_power_transition(const char *action) {
     if (ssd_session && !ssd_finish(true)) return false;
+    if (home62.hold) {
+        if (!workspace_sync() || !workspace_mount_hold_release(home62.hold)) {
+            console_write("Home flush or release failed. Keep USB attached.\n");
+            return false;
+        }
+        home62.hold=0;
+    }
     if (workspace_active() && !workspace_unmount()) {
         console_printf("%s: workspace could not be unmounted\n", action);
         return false;
@@ -1660,7 +1743,9 @@ static void run_command(char *line) {
         args = trim(args);
     }
 
-    if (ssd_session && streq(command, "ssd")) {
+    if (home62.cmdline && ssd_session && streq(command,"ssd") && streq(args,"desktop")) {
+        home62_desktop("");
+    } else if (ssd_session && streq(command, "ssd")) {
         ssd_command(args);
     } else if (streq(command, "help")) {
         print_help();
@@ -1734,7 +1819,8 @@ static void run_command(char *line) {
     } else if (streq(command, "workspace")) {
         command_workspace(args);
     } else if (streq(command, "desktop")) {
-        if (ssd_session && ssd_integrated && (!args || !*args)) ssd_command("desktop");
+        if (home62.cmdline) home62_desktop(args);
+        else if (ssd_session && ssd_integrated && (!args || !*args)) ssd_command("desktop");
         else if(args && streq(args,"battery"))desktop_battery_session_run();
         else if(args && streq(args,"home"))desktop_home_session_run();
         else console_write("usage: desktop home | desktop battery (requires mounted Home and battery runtime kernel)\n");
@@ -1844,7 +1930,8 @@ void monitor_run(void) {
 
     __atomic_store_n(&monitor_running, true, __ATOMIC_RELEASE);
     console_write("\nsrvros monitor ready. Type 'help'.\n");
-    if (ssd_session && ssd_auto) ssd_automatic_run();
+    if (home62.cmdline) home62_desktop("");
+    else if (ssd_session && ssd_auto) ssd_automatic_run();
     else if (ssd_session && ssd_regular) ssd_command("desktop");
     else if (ssd_session) ssd_checklist();
     for (;;) {

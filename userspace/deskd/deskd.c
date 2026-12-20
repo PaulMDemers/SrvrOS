@@ -1,3 +1,4 @@
+#include <sys/stat.h>
 #include "power_trial.h"
 #include "trial_wait.h"
 #include <srvros/desk_battery.h>
@@ -308,6 +309,7 @@ struct session {
     uint64_t battery_notice_serial;
     uint64_t launch_notice_serial,launch_notice_at,last_launch_pid;
     struct desktop_preferences_store preferences;
+    bool usb_home, save_failed, discard_settings;
     uint64_t clock_tick,exit_wait,exit_started_us,launch_requests,launch_started,launch_refused,last_exec_us;
     int64_t wall_clock_us;
     unsigned sound_last_volume;
@@ -1107,7 +1109,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1289,6 +1291,9 @@ static void preferences_changed(struct session *s) {
     }
     clock_update(s,1);
     for(int n=0;n<session_capacity(s);n++) if(session_client(s,n)->pid) session_client(s,n)->preferences_dirty=1;
+    if(s->usb_home && s->preferences.status==DESK_PREF_SAVED)
+        desk_log("air62-home: applied accent=%u cursor=%u\n",
+            s->preferences.value.theme_accent,s->scene.cursor_icon);
     if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u cursor_icon=%u cursor_scale=%u wallpaper_layout=%u\n",
         (unsigned long long)s->preferences.revision,s->preferences.status,s->preferences.value.text_size,
         s->preferences.value.utc_offset_minutes,s->preferences.value.clock_flags,s->preferences.value.wallpaper,
@@ -1517,7 +1522,9 @@ static void global_menu_rebuild(struct session *s) {
         {GLOBAL_SWITCH_USER,launching,"Switch User…","Cmd-Shift-L"},
         {GLOBAL_SHUTDOWN,!session_can_poweroff(s) || s->exiting?DESK_MENU_DISABLED:0,"Shut Down",""},
         {GLOBAL_SWITCH_PROFILE,!s->session_child || s->exiting?DESK_MENU_DISABLED:0,"Switch Profile…",""},
-        {GLOBAL_CANCEL_END,!s->session_child || !s->exiting?DESK_MENU_DISABLED:0,"Cancel ending session",""},
+        {GLOBAL_RETRY_SETTINGS,0,"Retry saving settings",""},
+        {GLOBAL_DISCARD_SETTINGS,0,"Exit without saving settings",""},
+        {GLOBAL_CANCEL_END,(!s->session_child && !s->usb_home) || !s->exiting?DESK_MENU_DISABLED:0,"Cancel ending session",""},
         {GLOBAL_EXIT,s->session_child && s->exiting?DESK_MENU_DISABLED:0,"Return to console",""}
     };
     struct desk_menu_item inline_items[DESK_MENU_ITEMS]={0};
@@ -1526,6 +1533,9 @@ static void global_menu_rebuild(struct session *s) {
     unsigned count=0;
     for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
         unsigned id=system_items[n].id;
+        if(s->usb_home && (id==GLOBAL_SWITCH_PROFILE || id==GLOBAL_SHUTDOWN || id==GLOBAL_PROFILES))continue;
+        if((id==GLOBAL_RETRY_SETTINGS || id==GLOBAL_DISCARD_SETTINGS) &&
+           (!s->usb_home || !s->save_failed || s->exiting))continue;
         if(id==GLOBAL_RESTART && !s->account_session)continue;
         if(id==GLOBAL_SOUND && !s->scene.sound_visible)continue;
         if(s->account_session && id==GLOBAL_SWITCH_PROFILE)continue;
@@ -1586,7 +1596,7 @@ static void global_menu_rebuild(struct session *s) {
     if(s->scene.launcher_open) launcher_catalog(s);
 }
 static void session_end_cancel(struct session *s,const char *reason,uint64_t pid) {
-    s->exiting=0;s->end_action=0;
+    s->exiting=0;s->end_action=0;s->discard_settings=false;s->exit_wait=0;
     /* Requests waiting for queue space can be withdrawn. Already queued or
      * delivered closes may still finish and cannot be rolled back here. */
     for(int i=0;i<session_capacity(s);i++)session_client(s,i)->close_request_pending=0;
@@ -1634,6 +1644,21 @@ static void global_menu_action(struct session *s,uint32_t id) {
         struct desk_packet p=desk_packet_new(DESK_MENU_ACTION);p.value=id;p.serial=session_client(s,i)->menus.revision;
         queue_input(s,i,p);return;
     }
+    if(s->usb_home && !s->exiting && s->save_failed) {
+        if(id==GLOBAL_RETRY_SETTINGS) {
+            if(desktop_preferences_retry(&s->preferences)) {
+                s->save_failed=false;
+                strcpy(s->scene.notice,"Retrying the save with the original file version.");
+                global_menu_rebuild(s);
+            } else strcpy(s->scene.notice,"Cannot retry safely. Preserve the USB file or exit without saving settings.");
+            desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+            return;
+        }
+        if(id==GLOBAL_DISCARD_SETTINGS && !s->preferences.job.busy && !s->preferences.finish_retiring) {
+            s->discard_settings=true;
+            id=GLOBAL_EXIT;
+        }
+    }
     if(id==GLOBAL_LAUNCHER) launcher_open(s);
     else if(id==GLOBAL_CALENDAR) calendar_open(s);
     else if(id==GLOBAL_NOTIFICATIONS) notifications_open(s);
@@ -1661,7 +1686,7 @@ static void global_menu_action(struct session *s,uint32_t id) {
             desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
         } else s->park_requested=id==GLOBAL_LOCK_SCREEN?SRV_SCOPE_DESKTOP_LOCK:SRV_SCOPE_DESKTOP_PARK;
     }
-    else if(id==GLOBAL_CANCEL_END && s->session_child && s->exiting) {
+    else if(id==GLOBAL_CANCEL_END && (s->session_child || s->usb_home) && s->exiting) {
         session_end_cancel(s,"user",0);
     }
     else if((id==GLOBAL_EXIT && (!s->session_child || !s->exiting)) ||
@@ -1683,7 +1708,7 @@ static void global_menu_action(struct session *s,uint32_t id) {
         s->end_action=id==GLOBAL_SWITCH_PROFILE?DESKTOP_SESSION_SWITCH:
             id==GLOBAL_SHUTDOWN?DESKTOP_SESSION_SHUTDOWN:
             id==GLOBAL_RESTART?DESKTOP_SESSION_RESTART:DESKTOP_SESSION_CONSOLE;
-        if(s->session_child) {
+        if(s->session_child || s->usb_home) {
             for(int i=0;i<children_capacity(s);i++)*session_child_cooperative(s,i)=1;
             for(int i=0;i<session_capacity(s);i++)if(session_client(s,i)->pid)session_client(s,i)->cooperative_close=1;
             strcpy(s->scene.notice,id==GLOBAL_SHUTDOWN?"Shutting down. Save or discard open work, or cancel to stay.":
@@ -2487,7 +2512,7 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
     }
     if(p->type==DESK_CANCEL_CLOSE) {
         c->close_requested=0;
-        if(s->session_child && s->exiting) {
+        if((s->session_child || s->usb_home) && s->exiting) {
             session_end_cancel(s,"app",pid);
         }
         s->exiting=0;global_menu_rebuild(s);return;
@@ -2763,7 +2788,7 @@ static void service(struct session *s) {
             /* An owned GUI app failing during this close wave differs from
              * a shell command/descendant's legitimate nonzero exit. Keep the
              * current profile for review; a later explicit switch can retry. */
-            if(s->session_child && s->exiting && status &&
+            if((s->session_child || s->usb_home) && s->exiting && status &&
                *session_child_apps(s,i)>=DESK_APP_FILES && *session_child_apps(s,i)<=DESK_APP_COUNT) {
                 uint64_t pid=*session_children(s,i);
                 session_end_cancel(s,"app-exit",pid);
@@ -3153,9 +3178,15 @@ int main(int argc,char **argv) {
         for(int j=i;j<argc;j++)argv[j]=argv[j+1];
         argc--;i--;
     }
+    bool home_checklist=argc==2 && !strcmp(argv[1],"--air62-home-trial");
+    bool usb_home=home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
+    bool temporary_home=argc==2 && !strcmp(argv[1],"--air62-ram");
+    if(usb_home && (access(DESK_WORKSPACE_HOME "/.workspace",R_OK) || access(DESK_WORKSPACE_HOME,W_OK))) {
+        srv_puts("deskd: prepared USB Home unavailable\n");return 1;
+    }
     int ssd_places=argc==2 && !strcmp(argv[1],"--ssd-places");
     int ssd_files=ssd_places || (argc==2 && !strcmp(argv[1],"--ssd-files"));
-    for(int i=1;i<argc;i++)if(!ssd_files && strcmp(argv[i],"--apps") && strcmp(argv[i],"--apps-trace") &&
+    for(int i=1;i<argc;i++)if(!usb_home && !ssd_files && strcmp(argv[i],"--apps") && strcmp(argv[i],"--apps-trace") &&
         strcmp(argv[i],"--trace") && strcmp(argv[i],"--choose-profile") &&
         strncmp(argv[i],"--profile=",10) && strncmp(argv[i],"--scale=",8) &&
         strncmp(argv[i],"--profile-transfer-stop=",24))supervised_desktop=0;
@@ -3165,7 +3196,15 @@ int main(int argc,char **argv) {
         if(result!=DESKTOP_SESSION_NOTSUP)return result;
         srv_puts("deskd: scoped switching unavailable in this diagnostic lifetime\n");
     }
-    if(ssd_files)argv[1]="--apps";
+    if(usb_home) {
+        const char *documents=DESK_WORKSPACE_HOME "/Documents";
+        struct stat info;
+        if((mkdir(documents,0755)<0 && errno!=EEXIST) || stat(documents,&info) || !S_ISDIR(info.st_mode)) {
+            srv_puts("deskd: USB Documents unavailable. Check Home or use desktop ram.\n");
+            return 1;
+        }
+    }
+    if(usb_home || temporary_home || ssd_files)argv[1]="--apps";
     struct srv_profile_session selected_profile={0};char portable_path[160];const char *profile_home=NULL;
     const char *profile_transfer_stop=NULL;
     for(int i=1;i<argc;i++)if(!strncmp(argv[i],"--profile-transfer-stop=",24)) {
@@ -3355,7 +3394,7 @@ int main(int argc,char **argv) {
     bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
-    int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
+    int home_apps=usb_home || power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
     int pool_wait=argc==2 && !strcmp(argv[1],"--file-pool-wait-smoke");
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
@@ -3389,7 +3428,7 @@ int main(int argc,char **argv) {
     int stress_volume=audio_io?stress_volume_request():0;
     if(stress_volume<0){ui_puts("audio-io: result=FAIL reason=volume-override\n");return 1;}
     if (gfx_console_mute(1)!=0) return 1;
-    struct session s={.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
+    struct session s={.usb_home=usb_home,.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
         .trace=ehci_trial || retina_trial || wifi_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
     if(account_home) {
         s.home=account_home;s.account_session=1;
@@ -3484,7 +3523,13 @@ int main(int argc,char **argv) {
         ui_logger=NULL;(void)life_stop(&worker);(void)desk_launch_owner_finish(&worker.owner);gfx_console_mute(0);return 1;
     }
     s.capture_owner=&capture_worker;
-    if(wifi_radio_failed)
+    if(usb_home || temporary_home) {
+        strcpy(s.scene.notice,temporary_home?"Temporary desktop. Settings will not survive reboot.":
+            !access("/ssd",R_OK)?"Home on USB. Internal SSD is read-only in Files.":"Home on USB. Keep the drive connected.");
+        desk_log("air62-home: location=%s preferences=%s supervised=%u\n",s.home,s.preferences.path,session_child);
+        if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");
+    }
+    else if(wifi_radio_failed)
         strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
     else if(wifi_discovery_failed)
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
@@ -4469,11 +4514,14 @@ int main(int argc,char **argv) {
             int live=0;for(unsigned n=0;n<LIFE_LAUNCH_SLOTS;n++)live|=life_state(&worker.launch[n].state)!=LIFE_IDLE;
             for(int i=0;i<session_capacity(&s);i++) live|=session_client(&s,i)->pid!=0;
             if(!live && !s.wallpaper_removal.phase) {
-                if(s.session_child) {
-                    int saved=desktop_preferences_finish(&s.preferences,srv_ticks());
-                    if(saved<0) {
+                if(s.session_child || usb_home) {
+                    if(!s.exit_wait)s.exit_wait=srv_ticks();
+                    int saved=s.discard_settings?1:desktop_preferences_finish(&s.preferences,srv_ticks());
+                    if(saved<0 || (!saved && usb_home && srv_ticks()-s.exit_wait>1500)) {
+                        s.save_failed=usb_home;
                         session_end_cancel(&s,"preferences",0);
-                        strcpy(s.scene.notice,"Session kept: preferences could not be saved. Check Settings before trying again.");
+                        strcpy(s.scene.notice,usb_home?"Settings not saved. Stay here or use the SrvrOS menu to retry or discard.":
+                            "Session kept: preferences could not be saved. Check Settings before trying again.");
                         desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
                     } else {
                         int children=0;
@@ -4990,6 +5038,8 @@ int main(int argc,char **argv) {
             io_trial_text_present(&s.io,session_client(&s,i)->pid,session_client(&s,i)->present_input);
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
+        if (painted && !frames && (usb_home || temporary_home))
+            desk_log("air62-home: first-frame boot_us=%llu\n",(unsigned long long)srv_monotonic_us());
         if (painted) frames++;
         if(gpu_cycle && painted && !failed && !cycle_ready) {
             struct desktop_window *w=desktop_window_at(&s.scene,0);
@@ -5758,6 +5808,8 @@ int main(int argc,char **argv) {
             (unsigned long long)coexist_loops,(unsigned long long)coexist_gap,
             (unsigned long long)coexist_sent,(unsigned long long)coexist_ack,(unsigned long long)(frames-coexist_frames),coexist_workspace?"workspace":coexist_files?"image":"ram");
     }
+    if(usb_home)desk_log("air62-home: preferences=%s\n",s.discard_settings?"discarded":
+        s.preferences.finish_complete?"saved":"incomplete");
     if(apps) {
         if(s.preferences.dirty) desk_log("deskd: preferences were not fully saved (status=%u)\n",s.preferences.status);
         uint64_t retire_start=srv_ticks();int preferences_retired=!s.preferences.initialized;

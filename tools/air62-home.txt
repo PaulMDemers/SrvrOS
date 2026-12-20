@@ -1,0 +1,26 @@
+Air6,2 Home trial   |   Keep AC and the workspace USB connected
+
+Home is on the workspace USB. The internal SSD starts inactive.
+Use the SrvrOS menu to return to Console. Never pull the USB live.
+
+Boot A
+1. In Settings choose a distinctive accent and a larger cursor.
+   Try typing, tapping and scrolling. Check both brightness controls.
+2. Create Home-test.txt in Home/Documents with Text. Write a short sentence,
+   save, close and reopen it. Take a screenshot with Cmd-Shift-3.
+3. Return to Console immediately after changing the clock format.
+   Type desktop and confirm the changes and file survived reopening.
+4. Return to Console. Type desktop ssd to enable read-only browsing.
+   In Files choose Internal SSD, page through /ssd/usr/share/doc
+   and open /ssd/usr/share/common-licenses/LGPL in Text.
+5. Return to Console. Type cat /ssd/etc/os-release then ssd health.
+   Type desktop and open /ssd/usr/share/common-licenses/BSD in Files.
+   Return to Console.
+   Type reboot. Wait for Ubuntu. Photograph any refusal or stall.
+
+Boot B
+Check the accent, cursor, clock, document and screenshot before edits.
+Repeat steps 4 and 5. Report any missing settings or save warnings.
+
+If a save fails, keep the session open and check the USB status.
+Retry only after checking the problem. Discard loses unsaved settings.

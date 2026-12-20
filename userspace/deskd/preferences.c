@@ -157,7 +157,7 @@ int desktop_preferences_poll(struct desktop_preferences_store *s,uint64_t now) {
                 s->status=DESK_PREF_SESSION_ONLY;s->writable=0;return 1;
             }
             s->existing=s->job.response.status==DESK_FILE_OK;
-            s->disk_crc=s->job.response.crc;s->writable=1;
+            s->disk_crc=s->job.response.crc;s->writable=1;s->baseline_known=1;
             /* A slow initial read cannot undo settings already changed by the user. */
             if(s->dirty_mask) desk_preferences_merge(&loaded,&s->value,s->dirty_mask);
             if(memcmp(&loaded,&s->value,sizeof(loaded))) { s->value=loaded;s->revision++; }
@@ -204,6 +204,15 @@ int desktop_preferences_finish(struct desktop_preferences_store *s,uint64_t now)
     if(retired<0)return -1;
     if(!retired){s->finish_retiring=1;return 0;}
     s->initialized=0;s->finish_complete=1;
+    return 1;
+}
+/* Explicit retry only. Retain the original create-only or expected CRC
+ * condition so an uncertain write cannot overwrite another revision. */
+int desktop_preferences_retry(struct desktop_preferences_store *s) {
+    if(!s || s->portable_path || !s->baseline_known || !s->dirty || !s->initialized ||
+       s->loading || s->job.busy || s->job.broken || s->finish_retiring || s->finish_requested ||
+       s->status!=DESK_PREF_SESSION_ONLY)return 0;
+    s->writable=1;s->status=DESK_PREF_SAVING;
     return 1;
 }
 void desktop_preferences_finish_cancel(struct desktop_preferences_store *s) {

@@ -2044,7 +2044,7 @@ The old SSD probe and automation flags are not part of this command.
 
 ```sh
 make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
-python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0
+python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0 --air62-ssd-first
 ```
 
 The system runs from RAM. The standard profile binds the desktop release
@@ -2109,7 +2109,7 @@ approved SanDisk workspace.
 
 ```sh
 make -j3 build/kernel/srvros.elf build/air62-ssd-image/initramfs.tar
-python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0
+python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0 --air62-ssd-first
 ```
 
 The v18 command line adds `srvros.ssd-health=read`. The read window is
@@ -2189,3 +2189,117 @@ FAT32, Files, file service, deskfs and metadata restore checks. The
 disposable QEMU volume retained its hash across both normal desktop
 exits and the linked-document test. The physical result above is for
 the earlier installed release. This integration did not replace it.
+
+### Air6,2 persistent Home scope
+
+On device/macbookair6-2/persistent-home from 300e05a0e, pair Apps c831f78,
+UI 4c05fc0 and ports d1868d1. Add a workspace-backed Home, explicit
+temporary recovery desktop and optional read-only SSD browsing. Scope
+includes staging, the monitor, deskd and preference lifecycle tests.
+Preserve v18, all hardware admission checks and shutdown ownership.
+No Wi-Fi, sleep, SSD write or sibling profile changes.
+
+### Persistent Home desktop and first physical acceptance
+
+The v19 attended profile and v20 daily profile share the same 36 MiB
+RAM image, app bundles, screenshot worker, image worker and wallpaper
+assets. The earlier v18 SSD-first session retains its own image and
+admission rules. Select one standalone recipe on the matching host.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-home-image/initramfs.tar
+tools/host-env.sh python3 -B tools/air62_home_smoke.py
+python3 -B tools/hardware_boot.py stage --air62-home-volume 554B-27A0 --air62-home-trial
+```
+
+Omit the final trial flag for the same v20 image as the regular desktop. Never combine
+these recipes with a capture, automatic SSD test or a different Home
+profile. The [attended checklist](../../tools/air62-home.txt) opens
+in Text on the first successful v19 launch. The daily session opens
+at the desktop. Use the dock to open Files at Home.
+
+The kernel checks the board and exact command line, then pins the
+matched, marked exFAT workspace mounted at boot. Home is
+`/work/srvros-work`. Use Documents for user files. Existing diagnostic
+logs stay in place. The desktop applies the saved desktop.conf, including
+cursor, pointer behavior, clock, appearance and wallpaper preferences.
+The default input configuration applies when no file exists. Ignore
+saved display dimensions from another panel. Brightness, keyboard
+illumination and audio remain live controls with their existing bounds.
+
+**Return to console** waits for preference completion. A failed save
+keeps the session available. Correct the problem and retry from the
+SrvrOS menu. Retry preserves the original file version check. Invalid
+or externally changed files cannot be overwritten by retry. Explicitly
+exiting without saving settings abandons unsaved edits. Keep the USB
+attached until unmount succeeds. The monitor synchronizes after desktop
+exit and before releasing the volume for power transitions.
+
+- `desktop` reopens the workspace session. If the boot volume was
+  unavailable, do not substitute another USB. Use `desktop ram` for a
+  temporary desktop before SSD admission or return to Ubuntu. The RAM
+  system image is read-only and changes in memory are temporary.
+- `desktop ssd` requests read-only admission. No AHCI probe is needed
+  to start Home. The monitor checks report space and flushes the USB
+  before attempting the same v18 hardware, SMART and ext4 checks.
+  A missing report destination leaves AHCI untouched. Once started,
+  a rejected probe still stops the trial. Do not retry an uncertain
+  controller. A successful mount is available through Internal SSD in
+  Files and stays mounted across desktop exits. `ssd health` reports
+  the snapshot and live read statistics.
+- `reboot` follows the existing open-file checks, unmount, controller
+  retirement and report path when SSD access was requested. The USB
+  must flush and unmount successfully. No SSD report is expected for a
+  Home-only boot. Ubuntu remains the normal boot target.
+
+Collect the v19 launch reference with the same flags as v18. Use
+`--home trial` in addition to `--standard --health` and all prior
+shutdown evidence flags at check time. For v20 use `--home daily`.
+Keep each launch's evidence separate and use the new numbered report
+when repeating a release. Compare the saved document, screenshot and
+settings after boot A with the same workspace on boot B. Check the
+values in Settings before making edits. Require two successful SSD
+desktop launches per checklist, clean retirement, zero ATA writes,
+USB unmount and unchanged Ubuntu recovery. Neither VM rehearsal nor
+an ordinary CLOSED report counts as physical acceptance.
+
+Local preflight on the matched pins passed 442 boot and SSD tests,
+43 workspace inspection tests, file services, storage, settings,
+preferences, image and capture tests. Three Q35 processes exercised
+the actual Home image through the ordinary VM monitor. The first saved
+Graphite, a triangle cursor and a screenshot. The second applied both
+preferences and opened the checklist. The third refused exit on damaged
+settings, preserved the damaged bytes on explicit discard, refused USB
+Home after unmount and exited a temporary desktop. The physical results follow.
+
+### Regular Air6,2 desktop with persistent Home (v20)
+
+The attended v19 release `6b67658eac9be055` passed both boots. Boot A
+saved preferences, Documents/Home-test.txt and a 1440×900 screenshot.
+The operator reopened Home and skipped the optional SSD steps on A.
+On B the operator confirmed restoration before editing. All three files
+matched byte for byte. Two SSD desktop sessions exited normally, with
+410 console bytes, 9,151 desktop bytes, 1,198 reads without errors,
+SMART OK, no replay, zero ATA writes and successful controller retirement.
+Ubuntu returned with the one-shot cleared and recovery intact.
+
+The regular staging command now selects daily Home. The scope is the
+Air6,2 profile selector, its tests and the Q35 Home rehearsal on the
+existing app, widget and port pins. The Home image retains the stereo sample
+and omits the two-minute battery workload fixture. This lets the EFI
+partition hold two Home releases and the pinned recovery while keeping
+the installer’s 32 MiB reserve. The kernel, AHCI driver and recovery
+policy are unchanged.
+
+```sh
+make -j3 build/kernel/srvros.elf build/air62-home-image/initramfs.tar
+python3 -B tools/hardware_boot.py stage --air62-desktop-volume 554B-27A0
+```
+
+Daily Home starts without the trial checklist. For the first physical
+v20 run, capture the instructions before reboot. Check that the desktop
+opens directly, review the saved preferences, document and screenshot,
+then follow steps 4 and 5 of the [Home checklist](../../tools/air62-home.txt).
+Use the daily receipt check above. Physical v20 acceptance is pending.
+The earlier v18 SSD-first image remains available with
+`--air62-desktop-volume 554B-27A0 --air62-ssd-first` and its own build target.

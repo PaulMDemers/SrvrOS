@@ -1176,7 +1176,8 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         release[i] = *p++;
     }
     if (standard) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
-        (!*p || (scratch_take(&p, " srvros.ssd-health=read") && !*p));
+        (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
+         (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily")) && !*p))));
     if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
         (scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
@@ -3193,8 +3194,10 @@ void kmain(void) {
     char ssd_release[16];
     bool ssd_session = cmdline_has_token(cmdline, "srvros.ssd=read-only");
     bool standard_desktop = ssd_session && !ssd_browse;
-    if (ssd_browse || ssd_session) {
-        if (!display_profile_is_air62_board() ||
+    bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
+    bool home62 = home_trial || cmdline_has_token(cmdline,"srvros.air62-home=daily");
+    if (ssd_browse || ssd_session || home62) {
+        if ((home62 && !standard_desktop) || !display_profile_is_air62_board() ||
             !air62_ssd_profile(cmdline,false,false,false,false,false,false,true,ssd_release)) {
             console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
             console_sync();
@@ -5422,7 +5425,15 @@ void kmain(void) {
     }
     /* The SSD mount spans desktop exits and reopens. The monitor owns
      * retirement and the USB report for every power transition. */
-    if (ssd_browse) {
+    if (home62) {
+        boot_set_framebuffer_quiet(false);
+        if (!init_ready || !timer_running) {
+            console_write("Air6,2 Home requires init and timer. Restart manually.\n");
+            console_sync();
+            halt_forever();
+        }
+        monitor_air62_home(cmdline, ssd_release, home_trial);
+    } else if (ssd_browse) {
         boot_set_framebuffer_quiet(false);
         if (!init_ready || !timer_running ||
             !monitor_air62_ssd(cmdline, ssd_release, ssd_auto, ssd_general, ssd_desktop,
@@ -5433,7 +5444,9 @@ void kmain(void) {
             halt_forever();
         }
     }
-    if (ssd_session) {
+    if (home62) {
+        console_write("Air6,2 Home. Internal SSD inactive. Keep the workspace USB connected.\n");
+    } else if (ssd_session) {
         console_write("desktop-session: Internal SSD mounted read-only at /ssd. Keep the workspace USB connected.\n");
     } else if (cmdline_has_token(cmdline, "srvros.desktop=session")) {
         console_printf("desktop-session: providers brightness=%u audio=%u thermal=%u smc=%u ethernet=%u; kernel services persist across desktop exit\n",
