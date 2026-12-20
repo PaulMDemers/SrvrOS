@@ -6881,3 +6881,24 @@ node and matched 11 clients over 5.206 s with zero copy delta. The
 launcher requires three warm-ups and 15 verified private 4 KiB copies
 with positive aggregate i915 copy activity and closed resources before
 arming one boot. Only the guarded SrvrOS sample can classify the result.
+
+**Controlled repeat, session `00066317c33dcc86-00`.** The 11 matched
+Ubuntu clients showed zero copy delta over 5.021 s. Three warm-ups
+preceded 15 verified private copies across five clients (57,920 ns of
+measured copy activity). The helper closed its resources. Ubuntu
+reached reboot.target 3.831 s after helper exit. This journal interval
+does not establish the GPU state at firmware entry.
+
+The first guarded read again showed a disabled legacy ring. Wake
+acknowledgement was at 2,038 µs, the sample ran from 2,039 to
+2,041 µs and release completed at 3,626 µs. All six words matched
+the disabled baseline. All three descriptors and mapping fingerprints
+matched across boots on independent replay. The local collector's
+initial display delta compared a tuple to a JSON list. The corrected
+comparison is in `comparison.json` alongside the original report.
+
+The 64 KiB reservation remained protected, all 16 wake and 4,123
+survey mappings closed, Wi-Fi stayed fenced and both VT-d observations
+showed translation off. The return checkpoint passed, the Ubuntu boot
+ID changed, GRUB next_entry cleared and standard releases verified.
+No enabled result or ownership grant. No further boot armed.
