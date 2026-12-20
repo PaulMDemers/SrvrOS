@@ -3841,6 +3841,14 @@ build/tests/s3-vector-host$(HOST_EXE): tools/test_s3_vector.c kernel/src/arch/x8
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_s3_vector.c -o $@
 
+.PHONY: test-air72-peers
+test-power: test-air72-peers
+test-air72-peers: build/tests/air72-peers-host$(HOST_EXE)
+	$<
+build/tests/air72-peers-host$(HOST_EXE): tools/test_air72_peers.c kernel/src/arch/x86_64/air72_peers.inc kernel/include/srvros/pci.h kernel/include/srvros/timer.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_air72_peers.c -o $@
+
 .PHONY: test-air72-events
 test-power: test-air72-events
 test-air72-events: build/tests/air72-events-host$(HOST_EXE)

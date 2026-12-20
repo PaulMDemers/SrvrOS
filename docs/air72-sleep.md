@@ -651,6 +651,52 @@ not establish the reader's identity after reset. This diagnostic
 policy does not apply to normal hotplug, live controller state
 restore or Q35.
 
+Release `d3e511adf3ee05cc` completed the awake run on the Air. The
+reader reported `0x201203`, no reset attempts and no new slot. The
+workspace on SuperSpeed port 13 reopened with the original identity,
+geometry and first sector. PM1 went from `0x8001` to 1 and stayed
+there across 25 samples. The timer delivered three ticks. All 26 PCI
+command words matched before and after. Both snapshots and Ubuntu
+recovery were verified.
+
+## Awake PCIe pause and restore
+
+Use `--air72-s3-peers` only for an unattended awake boot with the
+lid open, AC connected, the SD slot empty and the direct workspace
+drive as the only external device. This separate profile adds a PCIe
+check around the wake-source rehearsal. The workspace must be
+unmounted and xHCI halted. Home and the Wi-Fi driver stay detached.
+
+| PCI function | Device | Command before | During | After |
+| --- | --- | --- | --- | --- |
+| 02:00.0 | FaceTime camera | 6 | 2 | 6 |
+| 03:00.0 | BCM4360 | 6 | 2 | 6 |
+| 04:00.0 | Samsung SSD | 6 | 6 | 6 |
+| 07:00.0 | Thunderbolt NHI | 7 | 3 | 7 |
+
+Check the function, subsystem, class, revision, BARs, PCIe capability
+chain, command and Device Status before the first write. Only the
+three listed changes use 16-bit Command writes. Wait up to 1,000
+ten-microsecond intervals per changed endpoint for Transactions
+Pending to clear. Check all four again before the wake-source test
+and after timer delivery. Reverse every attempted change, including
+one with an uncertain readback. Avoid writes to changed identities or
+unexpected command words. If a command cannot be restored, halt with
+the workspace parked. Photograph the screen before restarting.
+
+Run `make test-air72-peers test-air72-power-report` and
+`python3 tools/air72_power.py --s3-peers EXIT_LOG`. Require the
+acquisition and restoration records around the awake test, both
+inventories, the reader isolation record and verified disk recovery.
+A failed initial check skips the wake-source work. A saved log alone
+does not indicate success.
+
+The [Linux PCI core](https://github.com/torvalds/linux/blob/master/drivers/pci/pci.c)
+also checks the PCIe Transactions Pending bit. A clear sample does
+not prove that posted writes reached memory or that a device will
+survive power loss. This test never changes the SSD or bridge
+commands and cannot replace driver suspend callbacks in Home.
+
 ## Remaining sleep work
 
 Before Air S3,

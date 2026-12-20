@@ -135,6 +135,47 @@ class ConnectedPower(unittest.TestCase):
         marker = "xhci: isolated-reader port=14 portsc=0x2202e0 attempts=0 slot=0\n"
         isolated = tested.replace(rebuilt, marker+rebuilt).replace("devices=4", "devices=3").replace(
             "resumed=4", "resumed=3")
+        # Captured PCI identities and command words, simulated pause.
+        functions = (
+            (0x0, 0x16048086, 0x600, 0x6), (0x10, 0x16268086, 0x300, 0x7),
+            (0x18, 0x160c8086, 0x403, 0x6), (0xa0, 0x9cb18086, 0xc03, 0x2),
+            (0xa8, 0x9ce08086, 0x801, 0x6), (0xac, 0x9ce68086, 0xc80, 0x6),
+            (0xb0, 0x9cba8086, 0x780, 0x6), (0xd8, 0x9ca08086, 0x403, 0x6),
+            (0xe0, 0x9c908086, 0x604, 0x7), (0xe1, 0x9c928086, 0x604, 0x7),
+            (0xe2, 0x9c948086, 0x604, 0x7), (0xe4, 0x9c988086, 0x604, 0x7),
+            (0xe5, 0x9c9a8086, 0x604, 0x7), (0xf8, 0x9cc38086, 0x601, 0x7),
+            (0xfb, 0x9ca28086, 0xc05, 0x3), (0xfe, 0x9ca48086, 0x1180, 0x6),
+            (0x200, 0x157014e4, 0x480, 0x6), (0x300, 0x43a014e4, 0x280, 0x6),
+            (0x400, 0xa801144d, 0x106, 0x6), (0x500, 0x156b8086, 0x604, 0x7),
+            (0x600, 0x156b8086, 0x604, 0x7), (0x618, 0x156b8086, 0x604, 0x7),
+            (0x620, 0x156b8086, 0x604, 0x7), (0x628, 0x156b8086, 0x604, 0x7),
+            (0x630, 0x156b8086, 0x604, 0x7), (0x700, 0x156a8086, 0x880, 0x7),
+        )
+        inventory = "".join(f"air72-pci: index={i} bdf={bdf:#x} id={identity:#x} class={kind:#x} "
+                            f"before={cmd:#x} after={cmd:#x} valid=1\n"
+                            for i, (bdf, identity, kind, cmd) in enumerate(functions)) + "air72-pci: count=26 sleep=0\n"
+        acquire = "air72-peers: acquired=1 checked=2 attempted=0xb verified=0xb bus=0\n"
+        held = "".join(f"air72-peer: bus={bus} cap=0x90 status=0x0 expected={cmd:#x}\n"
+                       for bus, cmd in ((2, 2), (3, 2), (4, 6), (7, 3)))
+        restored = "air72-peers: held=1 checked=3 restored=1 bus=0 sleep=0\n"
+        trial = isolated.replace("pci: devices=2 ", "pci: devices=26 ").replace(pci, held+restored+inventory)
+        trial = trial.replace("air72-events-start:", acquire+"air72-events-start:")
+        results = verify_s3_inventory(trial, peers=True)["pcie_peers"]
+        self.assertEqual([d["bus"] for d in results if d["paused"]], [2, 3, 7])
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(trial, wake=True)
+        for checked, bus, expected in ((0, 4, "preflight refused for SSD"), (1, 3, "command change refused for Wi-Fi")):
+            refused = trial.replace(acquire, f"air72-peers: acquired=0 checked={checked} attempted=0x0 "
+                                    f"verified=0x0 bus={bus}\n").replace(source, "")
+            with self.assertRaisesRegex(ValueError, expected):
+                verify_s3_inventory(refused, peers=True)
+        for bad in (isolated, trial+held, trial.replace(acquire, ""), trial.replace("verified=0xb", "verified=0xf"),
+                    trial.replace("checked=3 restored=1", "checked=3 restored=0"), trial.replace("0x43a014e4", "0x1"),
+                    trial.replace("status=0x0 expected", "status=0x20 expected"), trial.replace("cap=0x90", "cap=0x91"),
+                    trial.replace("expected=0x6", "expected=0x2"), trial.replace(held+restored, restored+held),
+                    trial.replace(acquire, "") + acquire, trial.replace(marker, "")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, peers=True)
         for status in (0x2202e0, 0x2002e0, 0x202e0, 0x1203, 0x221203, 0x2a0, 0):
             reader_report = verify_s3_inventory(isolated.replace("0x2202e0", hex(status)), wake=True, isolate=True)
             self.assertTrue(reader_report["reader_isolated"])

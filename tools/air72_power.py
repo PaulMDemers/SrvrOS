@@ -275,7 +275,33 @@ def verify_lid_route(log, lines, signal, before, after, fresh):
     return dict(samples=samples, late=late)
 
 
-def verify_wake_pci(log, lines):
+def verify_air_peers(log, devices):
+    lines = [line for line in log.splitlines() if line.startswith("air72-peer")]
+    if (len(devices) != 26 or len(lines) != 6 or not re.fullmatch(
+            r"air72-peers: acquired=1 checked=2 attempted=0x0{0,15}b verified=0x0{0,15}b bus=0", lines[0])
+            or lines[-1] != "air72-peers: held=1 checked=3 restored=1 bus=0 sleep=0"):
+        raise ValueError("Incomplete PCIe pause or rollback. " + " ".join(lines)[:480])
+    positions = [log.index(line) for line in lines]
+    if not (0 <= log.find("s3-rehearsal:") < positions[0] < log.find("air72-events-start:") <
+            log.find("air72-sources:") < log.find("s3-irq: unparked=1 pass=1 sleep=0") <
+            positions[1] < positions[-1] < log.find("air72-pci:")):
+        raise ValueError("Misplaced PCIe pause or rollback")
+    peers = ((2, 0x157014e4, 0x480, 6, 2), (3, 0x43a014e4, 0x280, 6, 2),
+             (4, 0xa801144d, 0x106, 6, 6), (7, 0x156a8086, 0x880, 7, 3))
+    results = []
+    for line, (bus, identity, kind, original, held) in zip(lines[1:-1], peers):
+        match = re.fullmatch(rf"air72-peer: bus={bus} cap=(0x[0-9a-f]{{1,16}}) status=(0x[0-9a-f]{{1,16}}) "
+                             rf"expected=0x0{{0,15}}{held}", line)
+        if not match or devices.get(bus << 8) != (identity, kind, original):
+            raise ValueError("Unexpected PCIe endpoint or command")
+        cap, status = (int(v, 16) for v in match.groups())
+        if not 0x40 <= cap <= 0xf4 or cap & 3 or status > 0xffff or status & 0x26:
+            raise ValueError("Invalid PCIe capability, error or pending transaction")
+        results.append(dict(bus=bus, express=cap, status=status, paused=held != original))
+    return results
+
+
+def verify_wake_pci(log, lines, peers=False):
     count = re.findall(r"^pci: devices=(\d+) config=ecam$", log, re.M)
     if (len(count) != 1 or not 1 <= int(count[0]) <= 128 or len(lines) != int(count[0])+1 or
             lines[-1] != f"air72-pci: count={count[0]} sleep=0"):
@@ -298,17 +324,33 @@ def verify_wake_pci(log, lines):
             devices.get(0xa0, ())[:2] == (0x9cb18086, 0x0c03) and devices[0xa0][2] & 6 == 2 and
             devices.get(0x10, ())[:2] == (0x16268086, 0x0300)):
         raise ValueError("Missing Air GPU or halted USB controller")
-    return dict(pci_functions=len(devices), bus_master_enabled=[
+    result = dict(pcie_peers=verify_air_peers(log, devices)) if peers else {}
+    return dict(**result, pci_functions=len(devices), bus_master_enabled=[
         f"{bdf>>8:02x}:{(bdf>>3)&31:02x}.{bdf&7} {identity&65535:04x}:{identity>>16:04x}"
         for bdf, (identity, _, command) in devices.items() if command & 4])
 
 
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
-                        vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False):
+                        vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False, peers=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
+    if peers:
+        wake = isolate = True
+        # A refused acquisition deliberately skips the EC and timer work.
+        # Preserve its cause instead of reporting missing wake samples.
+        failed = re.search(r"^air72-peers: acquired=0 checked=([012]) attempted=(0x[0-9a-f]+) "
+                           r"verified=(0x[0-9a-f]+) bus=(\d+)$", log, re.M)
+        if failed:
+            phase = ("preflight", "command change", "hold")[int(failed[1])]
+            bus = int(failed[4])
+            name = {0: "inventory or xHCI", 2: "camera", 3: "Wi-Fi", 4: "SSD", 7: "Thunderbolt"}.get(bus, "unknown")
+            endpoint = next((row for row in log.splitlines() if row.startswith(f"air72-peer: bus={bus} ")), "")
+            rollback = next((row for row in log.splitlines() if row.startswith("air72-peers: held=")), "")
+            raise ValueError(f"PCIe {phase} refused for {name}. {failed[0]} {endpoint[:128]} {rollback[:128]}")
+    elif any(line.startswith("air72-peer") for line in log.splitlines()):
+        raise ValueError("Unexpected PCIe pause")
     rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
     usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
     controller = [line for line in log.splitlines() if line.startswith("xhci-state")]
@@ -499,7 +541,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         if irq or interrupts:
             result.update(irq_result)
             if wake:
-                result.update(verify_wake_pci(log, pci))
+                result.update(verify_wake_pci(log, pci, peers))
                 result.update(wake_baseline=baseline, wake_acknowledged=bool(baseline & 0x8000),
                               wake_samples=25, wake_sources_restored=True)
             if lid:
@@ -872,6 +914,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-peers", action="store_true", help="verify awake PCIe pause and restore")
     mode.add_argument("--s3-wake", action="store_true", help="verify isolated awake lid and power button sources")
     mode.add_argument("--s3-route", action="store_true", help="verify awake lid route samples and USB rebuild")
     mode.add_argument("--s3-lid", action="store_true", help="require the attended lid signal and USB rebuild")
@@ -893,11 +936,12 @@ if __name__ == "__main__":
     log = args.log.read_text(errors="replace")
     if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
-            args.s3_lid or args.s3_route or args.s3_wake):
+            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers):
         result = {"inventory": verify_s3_inventory(
             log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm,
             xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector,
-            connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route, wake=args.s3_wake)}
+            connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route, wake=args.s3_wake,
+            peers=args.s3_peers)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

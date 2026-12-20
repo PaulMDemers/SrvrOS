@@ -14,6 +14,7 @@
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 #include "air72_events.h"
+#include "air72_peers.inc"
 #include "io.h"
 #include "ioapic.h"
 #include "lapic.h"
@@ -543,6 +544,8 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
+    bool peers = check == AIR72_PEERS;
+    if (peers) check = AIR72_WAKE;
     bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID || check == AIR72_ROUTE || check == AIR72_WAKE;
     if (check == AIR72_EVENTS || check == AIR72_ARM || timer_check) {
         if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
@@ -552,7 +555,13 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         }
         struct air_pci_sample samples[PCI_MAX_DEVICES]={0};
         if(check==AIR72_WAKE)air72_pci_sample(samples,false);
-        bool passed = air72_event_check(data, check);
+        struct air_peer_hold hold = {0};
+        bool acquired = !peers || air_peers_begin(&hold);
+        if (peers)
+            console_printf("air72-peers: acquired=%u checked=%u attempted=%x verified=%x bus=%u\n",
+                (uint64_t)acquired, (uint64_t)hold.checked, (uint64_t)hold.attempted,
+                (uint64_t)hold.verified, (uint64_t)hold.failed_bus);
+        bool passed = acquired && air72_event_check(data, check);
         if (timer_check && passed && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
             /* A freshly observed lid event may still be latched. Its
@@ -560,6 +569,22 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
             if (data[32] == 1 && !inw(0x1804) && (check == AIR72_LID || check == AIR72_ROUTE || !(inb(0x188e)&1)) &&
                 !(inb(0x189e)&1) && !(inb(0x1899)&0x40) && s3_rehearse(facs, low, 0x1804))
                 s3_interrupts_rehearse();
+        }
+        if (peers) {
+            bool held = acquired && air_peers_check(&hold, false);
+            bool restored = air_peers_restore(&hold);
+            for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
+                const struct air_peer_spec *s = &air_peers[i];
+                console_printf("air72-peer: bus=%u cap=%x status=%x expected=%x\n",
+                    (uint64_t)s->bus, (uint64_t)hold.express[i], (uint64_t)hold.status[i], (uint64_t)s->held);
+            }
+            console_printf("air72-peers: held=%u checked=%u restored=%u bus=%u sleep=0\n",
+                (uint64_t)held, (uint64_t)hold.checked, (uint64_t)restored, (uint64_t)hold.failed_bus);
+            if (!restored) {
+                console_write("PCI restore incomplete. Workspace parked. Photograph the screen and restart manually.\n");
+                console_sync();
+                for (;;) __asm__ volatile ("cli; hlt");
+            }
         }
         if(check==AIR72_WAKE)air72_pci_sample(samples,true);
     }
