@@ -269,7 +269,34 @@ static bool wait_lid(struct ec_transport *ec, bool open, unsigned limit, unsigne
     return false;
 }
 
-static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, uint8_t original) {
+/* A runtime EC notification and LID0._PRW are separate observations.
+ * Capture the entire status bank without acknowledging any event or
+ * consuming the EC query. No console traffic while the route is armed. */
+struct lid_route {
+    uint64_t low,high;
+    uint32_t status;
+    bool sci;
+};
+
+static bool sample_route(struct lid_route *sample) {
+    uint8_t bank[16],status=inb(EC_COMMAND_PORT);
+    for(unsigned i=0;i<16;i++) bank[i]=inb(GPE_STATUS+i);
+    sample->low=pack(bank);
+    sample->high=pack(bank+8);
+    sample->sci=(status&0x20)!=0;
+    sample->status=s3_read_status(S3_STATUS_AIR72);
+    return !(status&EC_BUSY) && (sample->status&0xffff)!=0xffff &&
+        bank[LID_BYTE]!=0xff && (sample->status>>16)==bank[LID_BYTE];
+}
+
+static void log_route(const char *phase,const struct lid_route *s) {
+    console_printf("air72-route: phase=%s pm1=%x gpe0=%x gpe1=%x sci=%u\n",
+        phase,(uint64_t)(s->status&0xffff),s->low,s->high,(uint64_t)s->sci);
+}
+
+static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, uint8_t original, bool survey) {
+    struct lid_route start={0},closed_sample={0},armed_sample={0},open_sample={0},late={0};
+    bool captured=!survey || (sample_route(&start) && !(start.status&(1u<<16)));
     console_write("\n*** CLOSE THE LID NOW ***\n"
                   "Count to five, then open it and leave it open.\n"
                   "Awake signal test. Keep AC and USB attached. No buttons needed.\n");
@@ -278,7 +305,9 @@ static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, u
     bool early=false;
     uint8_t before=0,armed=0,live=0,final=0,lid=0,sleep=255;
     bool closed=console_sync() && wait_lid(ec,false,2250,&down,&closed_status,&early);
-    bool ready=closed && !early && !(original&1) && original!=0xfe && active_unchanged(active) &&
+    if(survey)captured=captured && closed && sample_route(&closed_sample) &&
+        closed_sample.status==closed_status;
+    bool ready=captured && closed && !early && !(original&1) && original!=0xfe && active_unchanged(active) &&
         read_field(ec,EC_SLEEP,&sleep) && !sleep && read_field(ec,EC_WAKE,&before) && before==original &&
         read_field(ec,EC_LID,&lid) && (lid&3)==2 && active_unchanged(active);
     bool wrote=ready && set_ewlo(ec,before,true);
@@ -289,8 +318,18 @@ static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, u
     if (verified) outb(GPE_ENABLE+LID_BYTE,saved|1);
     bool paired=verified && inb(GPE_ENABLE+LID_BYTE)==(saved|1) &&
         read_field(ec,EC_WAKE,&live) && live==armed && !(inb(GPE_STATUS+LID_BYTE)&1);
+    if(survey)captured=captured && paired && sample_route(&armed_sample) &&
+        !(armed_sample.status&(1u<<16));
     /* Even on an early event, wait for reopen before returning to USB. */
     bool opened=closed && !ec->poisoned && wait_lid(ec,true,1500,&up,&opened_status,&early);
+    if(survey) {
+        captured=captured && opened && sample_route(&open_sample) && open_sample.status==opened_status;
+        /* Observe a delayed assertion separately from the first stable
+         * open. Do not call an old PM1 WAK_STS a fresh wake. */
+        for(unsigned i=0;captured && i<25;i++)
+            captured=timer_delay_us(20000) && read_field(ec,EC_LID,&lid) && (lid&3)==3;
+        captured=captured && sample_route(&late);
+    }
     uint8_t enabled=inb(GPE_ENABLE+LID_BYTE);
     if (verified && (enabled&1)) outb(GPE_ENABLE+LID_BYTE,enabled&~1u);
     bool masked_again=inb(GPE_ENABLE+LID_BYTE)==saved;
@@ -304,17 +343,29 @@ static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, u
         snapshot(&now) && same_routes(active,&now) && same_enables(active,&now) &&
         now.control==active->control && now.fixed==active->fixed &&
         read_field(ec,EC_SLEEP,&sleep) && !sleep && read_field(ec,EC_LID,&lid) && (lid&3)==3;
-    bool pass=closed && paired && enabled==(saved|1) && opened && up>=25 && !early &&
-        (opened_status&(1u<<16)) && live==armed && cleared && !retry && restored;
+    bool observed=captured && closed && paired && enabled==(saved|1) && opened && up>=25 && !early &&
+        live==armed && cleared && !retry && restored;
+    bool pass=observed && (opened_status&(1u<<16));
+    if(survey) {
+        log_route("initial",&start);
+        log_route("closed",&closed_sample);
+        log_route("armed",&armed_sample);
+        log_route("open",&open_sample);
+        log_route("settled",&late);
+        console_printf("air72-route: captured=%u observed=%u signal=%u late=%u sleep=0\n",
+            (uint64_t)captured,(uint64_t)observed,(uint64_t)pass,
+            (uint64_t)(observed && !pass && (late.status&(1u<<16))));
+    }
     console_printf("air72-lid: closed=%u down=%u paired=%u opened=%u up=%u early=%u before=%x after=%x cleared=%u retry=%u restored=%u pass=%u sleep=0\n",
         (uint64_t)closed,(uint64_t)down,(uint64_t)paired,(uint64_t)opened,(uint64_t)up,(uint64_t)early,
         (uint64_t)closed_status,(uint64_t)opened_status,(uint64_t)cleared,(uint64_t)retry,
         (uint64_t)restored,(uint64_t)pass);
-    return pass;
+    return survey ? observed : pass;
 }
 
 static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
-    bool connect = check == AIR72_CONNECT || check == AIR72_LID;
+    bool attend = check == AIR72_LID || check == AIR72_ROUTE;
+    bool connect = check == AIR72_CONNECT || attend;
     bool check_sleep = check == AIR72_IRQ || connect;
     bool arm = check_sleep || check == AIR72_ARM;
     if (!arm && check != AIR72_EVENTS) return false;
@@ -375,7 +426,7 @@ static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
         console_printf("air72-ecss: before=%u after=%u idle=%u\n",
             (uint64_t)start_sleep, (uint64_t)end_sleep, (uint64_t)stable);
     }
-    if (stable && check==AIR72_LID) stable=lid_signal(&active,&ec,wake);
+    if (stable && attend) stable=lid_signal(&active,&ec,wake,check==AIR72_ROUTE);
     bool exited = mode(false);
     bool route_ok = snapshot(&final) && same_routes(&before, &final);
     bool enables = same_enables(&before, &final);

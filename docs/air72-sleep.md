@@ -520,6 +520,42 @@ saved exit log with `python3 tools/air72_power.py --s3-lid EXIT_LOG`.
 A positive result establishes an awake signal on this unit. Only a
 later wake through the installed vector can establish resume from S3.
 
+## Awake lid route survey
+
+Release `62c108b99ceeb5ab` detected the close and reopen at samples
+203 and 276. It armed the lid while closed, disarmed and restored the
+original enables. Both packed samples read `0x8001`. PM1 WAK_STS was
+already set and GPE 0x70 stayed clear at those samples. The Air's DSDT
+handles awake notifications through EC query `_Q20` and `ELSW` on the
+EC path (GPE 0x4e). The lid's `_PRW` names GPE 0x70 and `_PSW` controls
+EWLO. The [ACPI wake description](https://uefi.org/specs/ACPI/6.6/07_Power_and_Performance_Mgmt.html)
+does not guarantee that an awake lid opening exercises the sleep route.
+
+Use `--air72-s3-route` with the same setup and prompt as the attended
+test. Keep the lid open after the single five-second close. This image
+stays awake and records PM1, both banks of GPE status and the EC SCI
+flag before prompting, after closing, after arming, on stable reopen
+and after 25 more 20 ms intervals. It leaves the query pending and
+does not clear event status. The five samples print after disarming.
+An EC flag alone does not identify the event that raised it.
+
+Run `python3 tools/air72_power.py --s3-route EXIT_LOG`. The survey
+requires all five consistent samples, the closed-lid arm, stable reopen,
+rollback and verified USB recovery. Read `lid_signal` for a fresh GPE
+at reopen and `lid_route.late` for one first seen at the settled sample.
+Both can be false in a valid survey. Check `reader_retrained` to see
+if the internal reader needed extra time. The strict `--s3-lid` verifier
+rejects survey logs. Neither profile requests S3.
+
+The photo also showed port 14 in Polling with a connect change
+(`0x202e0`) during the post-reset rebuild. Port 2 was the workspace.
+When the previous unconfigured Apple 05ac:8406 reader loses its link,
+allow up to 2,000 bounded polls for 101 consecutive stable samples
+before assigning its new slot. Require the workspace to be addressed
+and live at its original speed and port throughout the recovery checks.
+Unexpected device identity, port faults, timeout or a disk mismatch
+still stop recovery with the workspace unmounted.
+
 ## Remaining sleep work
 
 Before Air S3,

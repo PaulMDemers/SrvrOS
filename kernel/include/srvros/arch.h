@@ -16,7 +16,7 @@ void arch_enable_interrupts(void);
 void arch_test_breakpoint(void);
 bool s3_q35_ready(void);
 bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map);
-enum air72_s3_check { AIR72_INVENTORY, AIR72_REHEARSE, AIR72_EVENTS, AIR72_ARM, AIR72_IRQ, AIR72_CONNECT, AIR72_LID };
+enum air72_s3_check { AIR72_INVENTORY, AIR72_REHEARSE, AIR72_EVENTS, AIR72_ARM, AIR72_IRQ, AIR72_CONNECT, AIR72_LID, AIR72_ROUTE };
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check);
 bool s3_pro81_preflight(const struct limine_memmap_response *map);
 bool s3_pro81_mode_roundtrip(void);

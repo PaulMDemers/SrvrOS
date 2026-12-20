@@ -133,6 +133,45 @@ class ConnectedPower(unittest.TestCase):
                     observed.replace("paired=1 opened", "paired=0 opened"), observed.replace("after=0x10100", "after=0xff0100")):
             with self.assertRaises(ValueError):
                 verify_s3_inventory(bad, lid=True)
+        def survey(fresh=0, late=0):
+            phases = ("initial", "closed", "armed", "open", "settled")
+            rows = ""
+            for phase in phases:
+                opened = phase in ("open", "settled")
+                high = (1 << 14) if opened else 0
+                if (fresh and opened) or (late and phase == "settled"):
+                    high |= 1 << 48
+                rows += f"air72-route: phase={phase} pm1=0x8001 gpe0=0x0 gpe1={high:#x} sci={int(opened)}\n"
+            rows += f"air72-route: captured=1 observed=1 signal={fresh} late={late} sleep=0\n"
+            return observed.replace("air72-lid:", rows+"air72-lid:").replace(
+                "before=0x100 after=0x10100 cleared=1 retry=0 restored=1 pass=1",
+                f"before=0x8001 after={0x8001 | (fresh << 16):#x} cleared=1 retry=0 restored=1 pass={fresh}")
+
+        for fresh, late in ((0,0), (0,1), (1,0)):
+            route_log = survey(fresh, late)
+            observation = verify_s3_inventory(route_log, route=True)
+            self.assertEqual(observation["lid_signal"], bool(fresh))
+            self.assertEqual(observation["lid_route"]["late"], bool(late))
+            self.assertTrue(observation["lid_route"]["samples"]["open"]["ec"])
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(route_log, lid=True)
+        missing = survey()
+        self.assertFalse(verify_s3_inventory(missing, route=True)["reader_retrained"])
+        trained = "xhci: reset-reader port=14 prior=0x202e0 start=0x2e0 final=0x1203 trained=1\n"
+        recovered = missing.replace(rebuilt, trained + rebuilt)
+        self.assertTrue(verify_s3_inventory(recovered, route=True)["reader_retrained"])
+        for bad in (missing + trained, trained + missing, recovered + trained, recovered.replace("trained=1", "trained=0"),
+                    recovered.replace("final=0x1203", "final=0x202e0"), recovered.replace("port=14 prior", "port=2 prior")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, route=True)
+        for bad in (observed, missing + "air72-route:\n", missing.replace("phase=open", "phase=initial"),
+                    missing.replace("phase=armed", "phase=open"), missing.replace("signal=0", "signal=1"),
+                    missing.replace("late=0 sleep", "late=1 sleep"), missing.replace("pm1=0x8001", "pm1=0x1"),
+                    missing.replace("after=0x8001", "after=0x18001"), missing.replace("gpe0=0x0", "gpe0=0x10000000000000000"),
+                    missing.replace("gpe1=0x0", "gpe1=0x1000000000000"), missing.replace("sci=1", "sci=2"),
+                    missing.replace("observed=1", "observed=0"), missing.replace("restored=1 pass=0","restored=1 pass=1")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, route=True)
         result = verify_s3_inventory(cold, reset=True)
         self.assertTrue(result["controller_reset"] and not result["controller_restored"])
         with self.assertRaises(ValueError):

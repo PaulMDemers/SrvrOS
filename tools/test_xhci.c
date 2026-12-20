@@ -10189,7 +10189,41 @@ static void test_high_speed_disk(void) {
     puts("xhci-media: PASS Air USB2 ports 1/2, timed resume, reader recovery, speed and companion changes refused");
 }
 
+static void test_rebuild_reader(void) {
+    for(unsigned fault=0;fault<13;fault++) {
+        sleep_high_speed_fixture(2);
+        struct xhci_device *reader=&xhci.devices[3],*disk=&xhci.devices[0];
+        uint32_t *port=(uint32_t *)(registers+xhci.op_base+port_offset(13));
+        reader->slot_disabled=true;
+        reader_disabled=1;
+        reader_fault=READER_REJOIN;
+        reader_tick=320;
+        *port=0x202e0; /* Air 62c108b99ceeb5ab, reconnect still polling after HCRST. */
+        xhci.ports[13].reset_attempts=1;
+        xhci.ports[13].reset_portsc=*port;
+        switch(fault) {
+        case 1: *port&=~XHCI_PORTSC_CSC;break;
+        case 2: reader_fault=READER_GONE;break;
+        case 3: *port|=XHCI_PORTSC_PRC;break;
+        case 4: *port|=1u<<3;break;
+        case 5: reader->port_id=13;break;
+        case 6: reader->configured=true;break;
+        case 7: reader->slot_disabled=false;break;
+        case 8: reader->product_id++;break;
+        case 9: op_write32(port_offset(1),0);break;
+        case 10: *port=0x1203;xhci.ports[13].reset_portsc=*port;break;
+        case 11: disk=NULL;break;
+        case 12: *port=0x20e03;break;
+        }
+        assert(sleep_retrain_reader(reader,disk)==(fault<2));
+        assert(!reader_requests && !sleep_reads && !freed);
+        if(fault<2)assert(!reader_tick && *port==0x1203 && xhci.ports[13].portsc==0x1203);
+    }
+    puts("xhci-rebuild: PASS delayed port 14, acknowledged disconnect, absent, stale, unsafe and disk changes");
+}
+
 static void test_controller_image(void) {
+    test_rebuild_reader();
     test_high_speed_disk();
     struct block_device *disk=sleep_air_fixture();
     assert(xhci_sleep_rehearse(disk,sleep_check,XHCI_SLEEP_AIR72));

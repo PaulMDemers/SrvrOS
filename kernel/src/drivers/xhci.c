@@ -5471,6 +5471,32 @@ static bool sleep_same_device(const struct xhci_device *old,const struct xhci_de
         bytes_equal(old->descriptor_buffer,fresh->descriptor_buffer,n);
 }
 
+/* HCRST discarded every slot. The unconfigured Air reader can drop
+ * its link during root reset and return later, as it can after CRS.
+ * Wait only on this reader, before assigning a new slot. The workspace
+ * must already have returned at its original speed and root port. */
+static bool sleep_retrain_reader(struct xhci_device *old,struct xhci_device *disk) {
+    if(!workspace_only || !xhci.operational || !old->slot_disabled || old->port_id!=14 ||
+       old->speed!=4 || old->vendor_id!=0x05ac || old->product_id!=0x8406 ||
+       old->configured || old->storage.block || old->control_pending || !old->descriptor_buffer ||
+       !disk || disk==old || !disk->addressed || disk->slot_disabled || !sleep_port_at(disk,0))return false;
+    struct xhci_port_state *port=&xhci.ports[old->port_id-1];
+    uint64_t offset=port_offset(old->port_id-1);
+    uint32_t p=op_read32(offset);
+    /* reset_port_mode may already have acknowledged the disconnect.
+     * Never treat an unrelated reset failure as a connection change. */
+    uint32_t last=port->reset_attempts?port->reset_portsc:port->portsc;
+    bool changed=(p&XHCI_PORTSC_CSC) || (!(last&XHCI_PORTSC_CCS) && sleep_reader_change(last));
+    if(!changed || !sleep_reader_change(p))return false;
+    bool trained=sleep_reader_train(offset) && drain_replacement_events() &&
+        sleep_port_at(disk,0) && sleep_port_at(old,0);
+    console_printf("xhci: reset-reader port=14 prior=%x start=%x final=%x trained=%u\n",
+        (uint64_t)last,(uint64_t)p,(uint64_t)op_read32(offset),(uint64_t)trained);
+    if(!trained)return false;
+    port->portsc=op_read32(offset);
+    return sleep_port_valid(port->portsc) && !(port->portsc&XHCI_PORTSC_PLS);
+}
+
 /* One-shot, workspace-only rehearsal. HCRST invalidates ALL slot IDs.
  * Pin the previous DMA allocations until reboot. No old ring, slot or
  * endpoint doorbell may be used to recover the new controller. */
@@ -5524,10 +5550,12 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
             continue;
         }
         struct xhci_port_state *port=&xhci.ports[i];
-        if(!(port->portsc&XHCI_PORTSC_PED) || port_speed(port->portsc)!=old->speed ||
-           (!port->reset_attempts && !reset_port(i)) || !workspace_port_check(i,false) ||
-           !sleep_port_at(old,0)) {
-            console_printf("xhci: rebuild port=%u portsc=%x\n",(uint64_t)i+1,(uint64_t)op_read32(port_offset(i)));
+        bool ready=(port->portsc&XHCI_PORTSC_PED) && port_speed(port->portsc)==old->speed &&
+            (port->reset_attempts || reset_port(i)) && workspace_port_check(i,false) && sleep_port_at(old,0);
+        if(!ready && !sleep_retrain_reader(old,new_disk)) {
+            console_printf("xhci: rebuild port=%u portsc=%x reset=%x attempts=%u\n",
+                (uint64_t)i+1,(uint64_t)op_read32(port_offset(i)),(uint64_t)port->reset_portsc,
+                (uint64_t)port->reset_attempts);
             return "reset-link";
         }
         struct xhci_device *fresh=allocate_device_record();

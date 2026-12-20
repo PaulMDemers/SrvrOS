@@ -513,7 +513,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
-    bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID;
+    bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID || check == AIR72_ROUTE;
     if (check == AIR72_EVENTS || check == AIR72_ARM || timer_check) {
         if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
             !s3_root_admitted(root, false) || !timer_reference_ready()) {
@@ -525,7 +525,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
             air72_sleep_fields(map, gpu);
             /* A freshly observed lid event may still be latched. Its
              * enable must be off. This image never requests sleep. */
-            if (data[32] == 1 && !inw(0x1804) && (check == AIR72_LID || !(inb(0x188e)&1)) &&
+            if (data[32] == 1 && !inw(0x1804) && (check == AIR72_LID || check == AIR72_ROUTE || !(inb(0x188e)&1)) &&
                 !(inb(0x189e)&1) && !(inb(0x1899)&0x40) && s3_rehearse(facs, low, 0x1804))
                 s3_interrupts_rehearse();
         }

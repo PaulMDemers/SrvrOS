@@ -190,12 +190,18 @@ timer delivery, the five receipt hashes and Ubuntu recovery verified.
 The integrated Q35 guest now carries a previously mounted workspace
 across S3. Its evidence is independent of the Air boot.
 
-The next isolated test checks the physical lid signal. Keep the Air
-open until the on-screen prompt, close once for five seconds, then
-reopen. See the [awake lid procedure](../air72-sleep.md#attended-lid-signal).
-Scope includes the shared early status reads, the Air event owner,
-USB state loss in Q35, staging and verification. No physical sleep
-request, ordinary Home change or companion pin change.
+Release `62c108b99ceeb5ab` from `dfb9a0882` produced a startup
+snapshot in `session-00066309850f5b17-00`. All four saved hashes and
+Ubuntu recovery verified. The console photo showed close, arm, reopen
+and rollback with unchanged status `0x8001`. It showed USB rebuild
+stopped on the internal reader (port 14, `0x202e0`). The USB workspace
+on port 2 remained unmounted. There was no exit log or sleep request.
+
+The next [awake lid survey](../air72-sleep.md#awake-lid-route-survey)
+records EC and GPE status separately and allows the unconfigured
+reader time to reconnect. Wait for **CLOSE THE LID NOW**, close once
+for five seconds, then reopen and leave open. Physical S3 and ordinary
+Home remain unchanged.
 
 ## Unified Home on Air7,2
 

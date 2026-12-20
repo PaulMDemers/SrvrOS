@@ -22,7 +22,7 @@ enum fault {
     ARM_DROPPED, ARM_NEIGHBOR, ARM_PENDING, ARM_LOST, ARM_GPE_STUCK, ARM_CLEAR_RETRY, ARM_CLEAR_DROPPED, ARM_TIMEOUT, SLEEP_BUSY, SLEEP_DRIFT, SLEEP_TIMEOUT,
     CONNECT_DRIFT, CONNECT_DROP, CONNECT_TIMEOUT, CONNECT_WAKE, CONNECT_LID, CONNECT_READ_TIMEOUT,
     NO_CLOSE, NO_OPEN, NO_SIGNAL, LID_EARLY, LID_LATE_EARLY, LID_BOUNCE, LID_FAST,
-    LID_NO_AC, LID_NO_SCREEN, LID_DROP_ARM, LID_DROP_CLEAR, LID_NO_GPE, LID_BAD_STATUS
+    LID_NO_AC, LID_NO_SCREEN, LID_DROP_ARM, LID_DROP_CLEAR, LID_NO_GPE, LID_BAD_STATUS, LID_DELAYED, LID_QUERY, LID_REBOUND, LID_SNAPSHOT_DRIFT
 };
 static struct {
     enum fault fault;
@@ -36,6 +36,7 @@ static struct {
     uint64_t time;
     bool prompt;
     unsigned samples;
+    bool route;
 } m;
 
 static struct acpi_table_info tables[8];
@@ -49,8 +50,9 @@ void console_write(const char *s) {
 }
 bool console_sync(void) { return m.prompt && m.fault!=LID_NO_SCREEN; }
 uint32_t s3_read_status(uint32_t ports) {
-    assert(ports==((0x188eu<<16)|0x1800u) && m.prompt);
-    return m.fault==LID_BAD_STATUS ? 0xffffff : ((uint32_t)m.status[LID_BYTE]<<16)|0x100;
+    assert(ports==((0x188eu<<16)|0x1800u) && (m.prompt || (m.route && !m.samples && m.writes==4)));
+    /* A pre-existing WAK_STS on the Air remains set at both samples. */
+    return m.fault==LID_BAD_STATUS ? 0xffffff : ((uint32_t)m.status[LID_BYTE]<<16)|(m.route?0x8001:0x100);
 }
 static bool masked(void) { return m.fault != INTERRUPTS_ON; }
 uint16_t irq_legacy_pic_mask(void) { return m.fault == PIC_OPEN ? 0xfdff : 0xffff; }
@@ -72,8 +74,10 @@ bool timer_delay_us(uint64_t delay) {
     assert(m.time <= (m.prompt ? 80000000 : 200000));
     if (m.prompt && delay==20000) {
         ++m.samples;
+        if (m.fault==LID_DELAYED && m.samples==110) m.status[LID_BYTE]|=1;
+        if (m.fault==LID_QUERY && m.samples==90) m.status[EC_BYTE]|=0x40;
         if ((m.fault==LID_EARLY && m.samples==5) || (m.fault==LID_LATE_EARLY && m.samples==24) ||
-            (m.samples==90 && m.fault!=NO_SIGNAL && m.fault!=NO_CLOSE && m.fault!=NO_OPEN &&
+            (m.samples==90 && m.fault!=NO_SIGNAL && m.fault!=LID_DELAYED && m.fault!=LID_QUERY && m.fault!=NO_CLOSE && m.fault!=NO_OPEN &&
              m.fault!=LID_FAST && m.enables[LID_BYTE]&1) || (m.samples==17 && m.fault==LID_FAST))
             m.status[LID_BYTE]|=1;
     }
@@ -86,6 +90,7 @@ static uint16_t inw(uint16_t port) {
 static uint8_t inb(uint16_t port) {
     if (port==EC_COMMAND_PORT) {
         if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
+        if(m.fault==LID_QUERY && m.samples>=90) return 0x20|m.available;
         return m.fault==STALE_OUTPUT || m.available;
     }
     if (port==EC_DATA) {
@@ -99,6 +104,7 @@ static uint8_t inb(uint16_t port) {
         }
         if (m.ec_address==EC_LID && m.fault==CONNECT_LID && m.ecss_reads) return 2;
         if (m.ec_address==EC_LID && m.prompt) {
+            if (m.fault==LID_REBOUND && m.samples>=100 && m.samples<=105) return 2;
             if (m.fault==LID_NO_AC && m.samples==29) return 0;
             if (m.fault==NO_CLOSE || m.samples<10 || (m.fault==LID_BOUNCE && m.samples==12)) return 3;
             return m.fault==NO_OPEN || m.samples<(m.fault==LID_FAST?17u:90u) ? 2 : 3;
@@ -112,6 +118,7 @@ static uint8_t inb(uint16_t port) {
         return (m.fault==WAKE_CHANGED && m.reads==3) ? 0x80 : m.wake;
     }
     assert(port>=GPE_STATUS && port<GPE_ENABLE+16);
+    if (m.fault==LID_SNAPSHOT_DRIFT && m.samples==94 && port==GPE_STATUS+LID_BYTE) return 0;
     return port<GPE_ENABLE ? m.status[port-GPE_STATUS] : m.enables[port-GPE_ENABLE];
 }
 static void outb(uint16_t port, uint8_t value) {
@@ -369,6 +376,22 @@ int main(int argc, char **argv) {
         if (fault==LID_DROP_CLEAR) assert(m.writes==7);
     }
     puts("air72-lid: PASS closed arming, early and missing signals, bounce, timeouts and independent rollback");
+    for(unsigned i=0; i<=LID_SNAPSHOT_DRIFT-NO_CLOSE+1; ++i) {
+        enum fault fault=i ? (enum fault)(NO_CLOSE+i-1) : NORMAL;
+        arm_reset(fault);
+        m.route=true;
+        m.ecss=5;
+        bool complete=roundtrip(m.facs,AIR72_ROUTE);
+        assert(complete==(fault==NORMAL || fault==NO_SIGNAL || fault==LID_BOUNCE ||
+                          fault==LID_DELAYED || fault==LID_QUERY));
+        assert(m.wake==0xa4 && m.enables[LID_BYTE]==4 && !m.control && !m.ecss);
+        if (complete) {
+            assert(m.samples==119 && m.paired==3 && m.writes==6);
+            assert(m.status[LID_BYTE]==(fault!=NO_SIGNAL && fault!=LID_QUERY));
+            assert(m.status[EC_BYTE]==(fault==LID_QUERY?0x40:0));
+        }
+    }
+    puts("air72-route: PASS inherited 0x8001, independent EC, absent, delayed, bounce and drift");
     if (argc==2) capture(argv[1]);
     puts("air72-events: PASS masked mode, read-only EC, lid enable rollback and fault injection");
 }

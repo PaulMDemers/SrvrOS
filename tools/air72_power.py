@@ -248,8 +248,35 @@ def verify_vector(log, lines, result):
                           pad46=b if enabled else None))
 
 
+def verify_lid_route(log, lines, signal, before, after, fresh):
+    """Keep an attended observation separate from proof of a fresh wake event."""
+    if len(lines) != 6:
+        raise ValueError("Missing or duplicate lid route samples")
+    cursor = log.index("*** CLOSE THE LID NOW ***")
+    samples = {}
+    for line, phase in zip(lines, ("initial", "closed", "armed", "open", "settled")):
+        fields = re.fullmatch(rf"air72-route: phase={phase} pm1=(0x[0-9a-f]+) gpe0=(0x[0-9a-f]+) "
+                              r"gpe1=(0x[0-9a-f]+) sci=([01])", line)
+        if not fields or log.index(line) <= cursor:
+            raise ValueError("Missing or misplaced lid route phase")
+        cursor = log.index(line)
+        pm1, low, high, sci = (int(value, 0) for value in fields.groups())
+        lid_byte = (high >> 48) & 255
+        status = pm1 | (lid_byte << 16)
+        if (pm1 >= 0xffff or max(low, high) >= 1 << 64 or lid_byte == 255 or
+                (phase in ("initial", "closed", "armed") and lid_byte & 1) or
+                (phase == "closed" and status != before) or (phase == "open" and status != after)):
+            raise ValueError("Invalid or inconsistent lid route status")
+        samples[phase] = dict(pm1=pm1, gpe0=low, gpe1=high, ec=bool(high & (1 << 14)), sci=bool(sci))
+    late = not fresh and bool(samples["settled"]["gpe1"] & (1 << 48))
+    if (lines[-1] != f"air72-route: captured=1 observed=1 signal={fresh} late={int(late)} sleep=0" or
+            not cursor < log.index(lines[-1]) < log.index(signal)):
+        raise ValueError("Inconsistent lid route summary")
+    return dict(samples=samples, late=late)
+
+
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
-                        vector=False, connect=False, reset=False, lid=False):
+                        vector=False, connect=False, reset=False, lid=False, route=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
@@ -259,6 +286,10 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     controller = [line for line in log.splitlines() if line.startswith("xhci-state")]
     reader = [line for line in log.splitlines() if line.startswith(("xhci-reader", "xhci-reset"))]
     signal = [line for line in log.splitlines() if line.startswith("air72-lid")]
+    routes = [line for line in log.splitlines() if line.startswith("air72-route")]
+    if routes and not route:
+        raise ValueError("Unexpected lid route survey")
+    lid = lid or route
     if signal and not lid:
         raise ValueError("Unexpected attended lid test")
     if lid:
@@ -270,6 +301,18 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                       f"port={link['workspace_port']} speed={link['workspace_speed_id']} "
                       "serial=1 descriptors=1 geometry=1 sector=1"]:
             raise ValueError("Missing or inconsistent USB controller rebuild")
+    retrain = [line for line in log.splitlines() if line.startswith("xhci: reset-reader")]
+    if retrain:
+        match = re.fullmatch(r"xhci: reset-reader port=14 prior=(0x[0-9a-f]+) start=(0x[0-9a-f]+) "
+                             r"final=(0x[0-9a-f]+) trained=1", retrain[0])
+        if (not reset or len(retrain) != 1 or not match or not
+                log.find("air72-events: tables=") < log.index(retrain[0]) < log.index(reader[0])):
+            raise ValueError("Unexpected or failed SD reader retraining")
+        prior, start, final = (int(value, 16) for value in match.groups())
+        # Connected, enabled and powered in SuperSpeed U0. Allow PLC only.
+        link_bits = (1 << 31) | (0xfe0000 & ~(1 << 22)) | 0x3ffb
+        if max(prior, start, final) > 0xffffffff or final & link_bits != 0x1203:
+            raise ValueError("Invalid post-reset SD reader link")
     interrupts = [line for line in log.splitlines() if line.startswith(("air72-fields", "s3-irq", "s3-interrupts"))]
     samples = [line for line in log.splitlines() if line.startswith(("s3-vector", "air72-ecss", "air72-gpio", "air72-igdm"))]
     connection = [line for line in log.splitlines() if line.startswith("air72-connect")]
@@ -298,17 +341,20 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             if len(signal)!=1:
                 raise ValueError("Missing or duplicate attended lid observation. USB recovered.")
             edge = re.fullmatch(r"air72-lid: closed=1 down=(\d+) paired=1 opened=1 up=(\d+) early=0 "
-                                r"before=(0x[0-9a-f]+) after=(0x[0-9a-f]+) cleared=1 retry=0 restored=1 pass=1 sleep=0",
+                                r"before=(0x[0-9a-f]+) after=(0x[0-9a-f]+) cleared=1 retry=0 restored=1 pass=([01]) sleep=0",
                                 signal[0])
             if not edge:
                 raise ValueError("Lid signal unconfirmed. USB recovered. " + signal[0][:220])
-            down, up, before, after = (int(value, 0) for value in edge.groups())
+            down, up, before, after, fresh = (int(value, 0) for value in edge.groups())
             if (not 5 <= down <= 2250 or not 25 <= up <= 1500 or before >= 0xff0000 or after >= 0xff0000 or
-                    before & (1<<16) or not after & (1<<16) or (before&65535)==65535 or (after&65535)==65535 or
+                    before & (1<<16) or fresh != bool(after & (1<<16)) or (not fresh and not route) or
+                    (before&65535)==65535 or (after&65535)==65535 or
                     log.count("*** CLOSE THE LID NOW ***")!=1 or not
                     log.find("air72-ecss: before=0") < log.find("*** CLOSE THE LID NOW ***") <
                     log.index(signal[0]) < log.find("air72-events-active:")):
                 raise ValueError("Inconsistent lid wake timing, order or status")
+            if route:
+                routing = verify_lid_route(log, routes, signal[0], before, after, fresh)
         if connect or connection:
             if len(connection) != 1:
                 raise ValueError("Missing or duplicate EC connection. USB recovered.")
@@ -382,11 +428,15 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if state:
         result.update(controller_restored=not reset, controller_reset=reset, root_links=4, endpoints_stopped=6,
                       reader_readdressed=reset or reader[0].endswith("=1"))
+        if reset:
+            result.update(reader_retrained=bool(retrain))
         if irq or interrupts:
             result.update(irq_result)
             if lid:
-                result.update(lid_signal=True, close_samples=down, reopen_samples=up,
+                result.update(lid_signal=bool(fresh), close_samples=down, reopen_samples=up,
                               status_closed=before, status_open=after)
+                if route:
+                    result.update(lid_route=routing)
             result.update(verify_workspace_link(log))
             if vector or samples:
                 result.update(verify_vector(log, samples, result))
@@ -752,6 +802,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-route", action="store_true", help="verify awake lid route samples and USB rebuild")
     mode.add_argument("--s3-lid", action="store_true", help="require the attended lid signal and USB rebuild")
     mode.add_argument("--s3-reset", action="store_true", help="require EC initialization and a full USB rebuild")
     mode.add_argument("--s3-connect", action="store_true", help="require Air ECSS initialization before wake vector checks")
@@ -769,8 +820,13 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or args.s3_lid:
-        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector, connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid)}
+    if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
+            args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
+            args.s3_lid or args.s3_route):
+        result = {"inventory": verify_s3_inventory(
+            log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm,
+            xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector,
+            connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}
