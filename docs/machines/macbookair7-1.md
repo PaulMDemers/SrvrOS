@@ -80,14 +80,24 @@ TX mapping were released with no outstanding callbacks or timers.
 Ubuntu reconnected with `wl`. All 369 prior files matched, both
 offline checks passed and the used ticket was cleared.
 
-No frame was sent. The next isolated [single probe](../testing.md#air-bcm4360-single-directed-probe)
-uses this observed request format. Require the configured Home network
-on channel 161 in Ubuntu and verify channel 161 again at publication.
-The startup channel can differ. Publish one descriptor at most.
-Record consumption, matching responses and teardown independently.
-No association, key input or automatic retry.
+The held trial sent no frame. The following [single probe](../testing.md#air-bcm4360-single-directed-probe)
+passed on release `55f6f21668ba450f` at `3e95c49f8`. The live and
+scan channels both read 161 before publication. Queue 3 accepted one
+269-byte directed probe with a 128-byte header. The producer advanced
+from 0xa000 to 0xa010 and the idle reader reached 0x2000a010 without
+a fault. Three new frames included one FCS-valid probe response
+addressed to the station from the selected AP with matching SSID and
+RSN. The result was `phase=probe-reply retired=1 ready=1`.
 
-On all six trials xHCI failed to enumerate two children on the
+Cancellation succeeded. The controller returned to channel 1 and
+restored its station policy and receive filter. RX stopped, both PCI
+handbacks read 0x0402 and all 474 RX mappings and one TX mapping
+were released. No live allocations, pending callbacks or timers remained.
+Ubuntu reconnected with `wl`. All 372 prior files matched, both offline
+checks passed and the used request was cleared. Association remains
+untested.
+
+On all seven trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
