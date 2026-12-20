@@ -3137,7 +3137,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_PROBE
+#ifdef SRVROS_AIR71_ASSOC
+    console_write("SrvrOS   |   Air7,1 Association trial. Channel 161. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_PROBE)
     console_write("SrvrOS   |   Air7,1 Single probe trial. Channel 161. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_HOLD)
     console_write("SrvrOS   |   Air7,1 Held TX trial. No packet sent. Leave AC and USB connected.\n");
@@ -4315,7 +4317,11 @@ void kmain(void) {
         __asm__ volatile("cli" ::: "memory");
 #ifdef SRVROS_AIR71_PREPARE
 #ifdef SRVROS_AIR71_RECEIVE
-#ifdef SRVROS_AIR71_PROBE
+#ifdef SRVROS_AIR71_ASSOC
+        bool clean=air_bcm4360_probe(AIR_BCM_ASSOC);
+        const enum sta_mode mode=STA_ASSOCIATE;
+        const char *checkpoint="BCM4360  20  Saving attach before association and disconnect. No credentials or IP.\n";
+#elif defined(SRVROS_AIR71_PROBE)
         bool clean=air_bcm4360_probe(AIR_BCM_PROBE);
         const enum sta_mode mode=STA_PROBE_ONCE;
         const char *checkpoint="BCM4360  20  Saving attach before one directed probe. No association or credentials.\n";

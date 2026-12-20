@@ -2584,6 +2584,69 @@ static void desktop_boundaries(void) {
     result=NULL;
 }
 
+static int check_association(void) {
+    bool ok=IS("rxscanfocustxprobelinkleavedeauth") || IS("rxscanfocustxprobelinkleavelate") ||
+        IS("rxscanfocustxprobelinkleavemalformed") || IS("rxscanfocustxprobelinkvendorwideparkleave") ||
+        IS("rxscanfocustxprobelinkvendorwidepark") || IS("rxscanfocustxprobelinkvendorwideparkraw") ||
+        IS("rxscanfocustxprobelinkvendorwideparkswitch") || IS("rxscanfocustxprobelinkvendorwidesix") || IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
+        IS("rxscanfocustxprobelinkvendor") || IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
+    struct sta_link *l=&link_result;
+    if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u maps=%u unmaps=%u rx=%u status=%u detail=%x service=%u\n",
+        phase,l->stage,l->check,proposal.maps,proposal.unmaps,radio_result.consumed,radio_result.refused,radio_result.detail,radio_result.service_gate);
+    assert(passed==ok && retired && !maps && !bus && !held_buffer && !session_os && !(cfg[1]&MASTER));
+    assert(probe_result.matching==1 && radio_result.stopped && radio_result.fenced);
+    if(ok) {
+        assert(l->associated && l->disconnected && l->auth_reply && l->assoc_reply && l->callbacks==3u+vendor_case()+departure_case());
+        assert(l->auth_format==(vendor_case()?2u:1u) && l->auth_check==5 && !l->blocked_stage);
+        assert(l->eapol==1 && l->published==3u+vendor_case()+departure_case() && l->freed==l->published);
+        assert(l->tx_only==departure_case()+(unsigned)(vendor_case() || IS("rxscanfocustxprobelinksplit")));
+        assert(l->services==3+l->tx_only+IS("rxscanfocustxprobelinkleavelate"));
+        assert(l->m1==!IS("rxscanfocustxprobelinkleavemalformed"));
+        if(IS("rxscanfocustxprobelinkleavemalformed"))assert(l->listen_polls>=990 && l->listen_polls<=1000);
+        if(IS("rxscanfocustxprobelinkleavelate"))assert(l->listen_polls==3);
+        assert(l->leave==departure_case() && l->leave_released==departure_case());
+        if(l->leave)assert(l->leave_peer==3 && l->leave_reason==(l->kind==0xc0?3:8) && l->leave_polls==1);
+        assert(binding.ready && scan.policy_restored && networks.removed);
+        assert(l->primary==161 && l->channel_checks==l->auth+l->assoc+l->leave);
+        if(wide_case()) {
+            if(IS("rxscanfocustxprobelinkvendorwidesix")) {
+                assert(radio_result.ring_count==6 && radio_result.ring_frees==6 && radio_result.ring_live==5);
+                assert(radio_result.ring_prior==1 && radio_result.ring_heads==15);
+            }
+            assert(l->home_checks==(parked_case()?IS("rxscanfocustxprobelinkvendorwideparkswitch")?1:2+l->leave:0));
+            assert(l->probe_spec==0xd0a1 && l->tx_spec==(IS("rxscanfocustxprobelinkvendorwideforty")?0xd99f:0xe39b));
+            assert(spec_reads==2+l->leave && l->peer_spec==0xe39b && l->probe_center==155);
+            assert(l->width==(IS("rxscanfocustxprobelinkvendorwideforty")?40:80));
+        } else assert(!spec_reads && l->width==20);
+    } else if(departure_case()) {
+        assert(l->associated && l->disconnected && scan.policy_restored && radio_result.filter_restored);
+        assert(!radio_result.refused && !l->leave_released && l->freed==4 && proposal.phase==5);
+        if(IS("rxscanfocustxprobelinkleavetimeout")) {
+            assert(l->leave && l->published==4 && !l->blocked_stage && l->leave_polls==200);
+        } else {
+            assert(!l->leave && l->blocked_stage==6 && l->published==3 && l->finished==3);
+            assert(l->leave_peer==(IS("rxscanfocustxprobelinkleavepeer")?2u:IS("rxscanfocustxprobelinkleavebssid")?1u:3u));
+        }
+    } else if(wide_case()) {
+        assert(l->blocked_stage==4 && l->check==6 && l->auth_format==2);
+        assert(l->published==2 && l->finished==2 && l->freed==3 && !l->auth);
+        assert(proposal.phase==5 && proposal.idle && scan.policy_restored && radio_result.filter_restored);
+        assert(!radio_result.refused && !l->channel_checks && !l->associated);
+    } else if(vendor_case()) {
+        assert(l->blocked_stage==3 && !l->auth_format && l->auth_check>0 && l->auth_check<5);
+        assert(l->probes==2 && !l->auth && l->published==2 && l->queued==3 && l->freed==3);
+        assert(proposal.phase==5 && proposal.idle && scan.policy_restored && radio_result.filter_restored);
+        assert(proposal.maps==3 && proposal.unmaps==3 && !radio_result.refused);
+    } else if(IS("rxscanfocustxprobelinkstall"))assert(!stops && l->published==2 && l->finished==1);
+    else if(IS("rxscanfocustxprobelinkrsn"))assert(l->published==2 && !l->assoc);
+    else if(IS("rxscanfocustxprobelinkread") || IS("rxscanfocustxprobelinkreject"))assert(l->published==3 && !l->associated);
+    else if(IS("rxscanfocustxprobelinkcrc") || IS("rxscanfocustxprobelinkpeer") ||
+            IS("rxscanfocustxprobelinkdenied") || IS("rxscanfocustxprobelinksilent"))assert(l->published==2 && !l->auth_reply);
+    else assert(l->published==1 && !l->auth);
+    printf("PASS BCM4360 %s\n",scenario);
+    return 0;
+}
+
 static int check_probe_once(void) {
     bool ok=IS("rxscanfocustxprobe") || IS("rxscanfocustxprobepad");
     bool blocked=IS("rxscanfocustxprobebad") || IS("rxscanfocustxprobechanged") ||
@@ -2806,7 +2869,7 @@ int main(int argc,char **argv) {
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold || (air71_hold && (air71_rx || IS("air71both") || IS("air71sub") || IS("air71bar"))) ?
-        (air71_probe?AIR_BCM_PROBE:AIR_BCM_HOLD) : air61_rx || air71_rx ||
+        (air71_assoc?AIR_BCM_ASSOC:air71_probe?AIR_BCM_PROBE:AIR_BCM_HOLD) : air61_rx || air71_rx ||
         (air71_receive && (IS("air71both") || IS("air71sub") || IS("air71bar"))) ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         prepare_trial ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
@@ -2815,13 +2878,16 @@ int main(int argc,char **argv) {
     if(air71_rx) {
         assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
         if(air71_hold) {
-            enum sta_mode allowed=air71_probe?STA_PROBE_ONCE:STA_TX_HOLD;
+            enum sta_mode allowed=air71_assoc?STA_ASSOCIATE:air71_probe?STA_PROBE_ONCE:STA_TX_HOLD;
             for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=(int)allowed)air_bcm4360_prepare(m);
             assert(!preparing && !grants && calls==1 && !receive_master(true));
             air_bcm4360_prepare(allowed);
             air_bcm4360_prepare(allowed);
             assert(grants==1 && exposed && frees==1 && calls==2 && !watching && (cfg[1]&INTX_OFF));
-            assert(probe_once_mode==air71_probe && !association_mode && !link_result.published);
+            assert(probe_once_mode==air71_probe && association_mode==air71_assoc);
+            assert(air71_assoc || !link_result.published);
+            assert(!prove_mode && !client_mode && !link_result.proof_step && !link_result.m2 &&
+                !link_result.m4 && !link_result.data_mode && !link_result.data_tx);
             assert(!probe_result.sent || (air71_probe && probe_result.channel==161 &&
                 (!probe_result.scan_channel || probe_result.scan_channel==161)));
             if(probe_result.consumed) {
@@ -2832,9 +2898,16 @@ int main(int argc,char **argv) {
             for(unsigned i=0;i<sizeof discovery;i++)assert(!((uint8_t *)&discovery)[i]);
             for(unsigned i=0;i<sizeof scan.data/sizeof *scan.data;i++)assert(!scan.data[i] && !focused.data[i]);
             for(unsigned i=0;i<sizeof live_join;i++)assert(!((uint8_t *)&live_join)[i]);
-            if(passed)assert(!strcmp(phase,air71_probe?"probe-reply":"tx-held") && detaches==2 && radio_result.filter_restored &&
+            if(air71_assoc && passed) {
+                assert(link_result.stage==7 && link_result.check==8 && !link_result.read_error);
+                assert(radio_result.tx_maps==link_result.finished && link_result.finished==link_result.published);
+                assert(radio_result.unmaps==radio_result.rx_maps+radio_result.tx_maps);
+                assert(!link_result.auth_status && !link_result.assoc_status && proposal.idle);
+            }
+            if(passed)assert(!strcmp(phase,air71_assoc?"associated":air71_probe?"probe-reply":"tx-held") && detaches==2 && radio_result.filter_restored &&
                 !radio_result.allocated && !radio_result.active && !radio_result.timers && !radio_result.pending &&
                 !radio_result.down_pending && !radio_result.packets && !radio_result.refused);
+            if(air71_assoc)return check_association();
             return air71_probe?check_probe_once():check_held_tx();
         }
         for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=(air71_discover?STA_PASSIVE:STA_RECEIVE))air_bcm4360_prepare(m);
@@ -3397,68 +3470,7 @@ int main(int argc,char **argv) {
         printf("PASS BCM4360 %s\n",scenario);
         return 0;
     }
-    if(link_case()) {
-        bool ok=IS("rxscanfocustxprobelinkleavedeauth") || IS("rxscanfocustxprobelinkleavelate") ||
-            IS("rxscanfocustxprobelinkleavemalformed") || IS("rxscanfocustxprobelinkvendorwideparkleave") ||
-            IS("rxscanfocustxprobelinkvendorwidepark") || IS("rxscanfocustxprobelinkvendorwideparkraw") ||
-            IS("rxscanfocustxprobelinkvendorwideparkswitch") || IS("rxscanfocustxprobelinkvendorwidesix") || IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
-            IS("rxscanfocustxprobelinkvendor") || IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
-        struct sta_link *l=&link_result;
-        if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u maps=%u unmaps=%u rx=%u status=%u detail=%x service=%u\n",
-            phase,l->stage,l->check,proposal.maps,proposal.unmaps,radio_result.consumed,radio_result.refused,radio_result.detail,radio_result.service_gate);
-        assert(passed==ok && retired && !maps && !bus && !held_buffer && !session_os && !(cfg[1]&MASTER));
-        assert(probe_result.matching==1 && radio_result.stopped && radio_result.fenced);
-        if(ok) {
-            assert(l->associated && l->disconnected && l->auth_reply && l->assoc_reply && l->callbacks==3u+vendor_case()+departure_case());
-            assert(l->auth_format==(vendor_case()?2u:1u) && l->auth_check==5 && !l->blocked_stage);
-            assert(l->eapol==1 && l->published==3u+vendor_case()+departure_case() && l->freed==l->published);
-            assert(l->tx_only==departure_case()+(unsigned)(vendor_case() || IS("rxscanfocustxprobelinksplit")));
-            assert(l->services==3+l->tx_only+IS("rxscanfocustxprobelinkleavelate"));
-            assert(l->m1==!IS("rxscanfocustxprobelinkleavemalformed"));
-            if(IS("rxscanfocustxprobelinkleavemalformed"))assert(l->listen_polls>=990 && l->listen_polls<=1000);
-            if(IS("rxscanfocustxprobelinkleavelate"))assert(l->listen_polls==3);
-            assert(l->leave==departure_case() && l->leave_released==departure_case());
-            if(l->leave)assert(l->leave_peer==3 && l->leave_reason==(l->kind==0xc0?3:8) && l->leave_polls==1);
-            assert(binding.ready && scan.policy_restored && networks.removed);
-            assert(l->primary==161 && l->channel_checks==l->auth+l->assoc+l->leave);
-            if(wide_case()) {
-                if(IS("rxscanfocustxprobelinkvendorwidesix")) {
-                    assert(radio_result.ring_count==6 && radio_result.ring_frees==6 && radio_result.ring_live==5);
-                    assert(radio_result.ring_prior==1 && radio_result.ring_heads==15);
-                }
-                assert(l->home_checks==(parked_case()?IS("rxscanfocustxprobelinkvendorwideparkswitch")?1:2+l->leave:0));
-                assert(l->probe_spec==0xd0a1 && l->tx_spec==(IS("rxscanfocustxprobelinkvendorwideforty")?0xd99f:0xe39b));
-                assert(spec_reads==2+l->leave && l->peer_spec==0xe39b && l->probe_center==155);
-                assert(l->width==(IS("rxscanfocustxprobelinkvendorwideforty")?40:80));
-            } else assert(!spec_reads && l->width==20);
-        } else if(departure_case()) {
-            assert(l->associated && l->disconnected && scan.policy_restored && radio_result.filter_restored);
-            assert(!radio_result.refused && !l->leave_released && l->freed==4 && proposal.phase==5);
-            if(IS("rxscanfocustxprobelinkleavetimeout")) {
-                assert(l->leave && l->published==4 && !l->blocked_stage && l->leave_polls==200);
-            } else {
-                assert(!l->leave && l->blocked_stage==6 && l->published==3 && l->finished==3);
-                assert(l->leave_peer==(IS("rxscanfocustxprobelinkleavepeer")?2u:IS("rxscanfocustxprobelinkleavebssid")?1u:3u));
-            }
-        } else if(wide_case()) {
-            assert(l->blocked_stage==4 && l->check==6 && l->auth_format==2);
-            assert(l->published==2 && l->finished==2 && l->freed==3 && !l->auth);
-            assert(proposal.phase==5 && proposal.idle && scan.policy_restored && radio_result.filter_restored);
-            assert(!radio_result.refused && !l->channel_checks && !l->associated);
-        } else if(vendor_case()) {
-            assert(l->blocked_stage==3 && !l->auth_format && l->auth_check>0 && l->auth_check<5);
-            assert(l->probes==2 && !l->auth && l->published==2 && l->queued==3 && l->freed==3);
-            assert(proposal.phase==5 && proposal.idle && scan.policy_restored && radio_result.filter_restored);
-            assert(proposal.maps==3 && proposal.unmaps==3 && !radio_result.refused);
-        } else if(IS("rxscanfocustxprobelinkstall"))assert(!stops && l->published==2 && l->finished==1);
-        else if(IS("rxscanfocustxprobelinkrsn"))assert(l->published==2 && !l->assoc);
-        else if(IS("rxscanfocustxprobelinkread") || IS("rxscanfocustxprobelinkreject"))assert(l->published==3 && !l->associated);
-        else if(IS("rxscanfocustxprobelinkcrc") || IS("rxscanfocustxprobelinkpeer") ||
-                IS("rxscanfocustxprobelinkdenied") || IS("rxscanfocustxprobelinksilent"))assert(l->published==2 && !l->auth_reply);
-        else assert(l->published==1 && !l->auth);
-        printf("PASS BCM4360 %s\n",scenario);
-        return 0;
-    }
+    if(link_case())return check_association();
     if(probe_case())return check_probe_once();
     if(tx_case())return check_held_tx();
     bool twice=IS("rxlive") || IS("rxlivemore");

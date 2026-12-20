@@ -2094,6 +2094,16 @@ the expected peer and station. Only aggregate evidence is logged.
 #### Air BCM4360 association and disconnect
 
 Stage the private desktop volume with `--air-bcm4360-associate`.
+On Air7,1 require a verified channel 161 probe reply and clean shutdown.
+Build `make -j2 test-air71-associate air71-associate` and stage on
+`6ADA-85BB`. Confirm the onboard adapter is connected to the configured
+network on channel 161 in Ubuntu before arming. Keep AC and the workspace
+USB connected. Expect a saved attach checkpoint, a bounded management
+exchange and automatic return to Ubuntu. Verify the original channel,
+station policy, filter, PCI command and Ubuntu link after the run.
+Check both response status fields individually and match all TX mappings
+against the completed frame count. Record any blocked stage separately
+from the disconnect result.
 For Air6,1 require a successful single probe and the same configured
 network and channel. Preserve that release as recovery.
 Require the association banner and missing-board refusal on both VM

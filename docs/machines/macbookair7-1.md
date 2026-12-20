@@ -97,6 +97,13 @@ Ubuntu reconnected with `wl`. All 372 prior files matched, both offline
 checks passed and the used request was cleared. Association remains
 untested.
 
+The next isolated [association and disconnect](../testing.md#air-bcm4360-association-and-disconnect)
+trial uses the configured network on channel 161. Require successful
+open system authentication and association responses from the chosen
+peer, a matching BSSID readback, then disconnection and restoration of
+the startup channel and station policy. Verify that every transmitted
+descriptor is retired. The trial does not install keys or start IP.
+
 On all seven trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
