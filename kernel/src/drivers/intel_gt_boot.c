@@ -265,7 +265,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         if (equal(start,n,"srvros.smc=air71-keys") || equal(start,n,"srvros.smc=air71-range"))
             bit=1u<<13;
 #endif
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR71_ATTACH
+        if (equal(start,n,"srvros.bcm4360=attach")) bit=1u<<12;
+#elif defined(SRVROS_AIR_BCM4360)
 #ifdef SRVROS_AIR72_RC6
         if (equal(start,n,"srvros.bcm4360=rc6")) bit=1u<<12;
 #elif defined(SRVROS_AIR72_IDLE)
@@ -291,7 +293,7 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
-#ifdef SRVROS_AIR_BCM4360
+#if defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR71_ATTACH)
     return seen==(base|(services&~(1u<<7))|(1u<<12));
 #else
 #ifdef SRVROS_AIR71_HOME

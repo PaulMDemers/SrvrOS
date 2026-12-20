@@ -117,6 +117,15 @@ int main(void) {
     firmware[TABLE + board + sizeof record + sizeof strings - 3] ^= 1;
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_pro81() && !display_profile_is_pro81_board());
+    board = write_table("Apple Inc.", "MacBookAir7,1");
+    memcpy(firmware + TABLE + board, record, sizeof record);
+    memcpy(firmware + TABLE + board + sizeof record, "Apple Inc.\0Mac-9F18E312C5C2BF0B\0", sizeof strings);
+    entry32(board + sizeof record + sizeof strings);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air71_board() && !display_profile_is_air72_board());
+    firmware[TABLE + board + sizeof record + sizeof strings - 3] ^= 1;
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air71_board());
     entry32(write_table("Apple Inc.", "MacBookAir7,2"));
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_scale(2880, 1800) == 1);

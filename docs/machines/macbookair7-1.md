@@ -6,6 +6,9 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 ## Built-in BCM4360 attach and retirement
 
 Branch `device/macbookair7-1/bcm4360` starts from merged `86f982578`.
+Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
+with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
+Follow [Air BCM4360 attach](../testing.md#air-bcm4360-attach).
 The first checkpoint is a private, unattended attach, revision query and
 detach on this unit only. Scope includes the SMBIOS board gate, shared
 Broadcom PCI owner, boot and image selection, installer, VM and host

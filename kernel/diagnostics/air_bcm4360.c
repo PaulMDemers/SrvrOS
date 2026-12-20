@@ -22,7 +22,7 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 /* Each board has a contiguous 2 MiB RAM BAR followed by 32 KiB of
  * registers. Never derive an MMIO address from an unverified device. */
 static const struct air_layout { uint32_t ram,regs; }
-    air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
+    air71={0xc1000000u,0xc1200000u}, air72={0xc1000000u,0xc1200000u}, air61={0xb0400000u,0xb0600000u};
 static const struct air_layout *layout;
 /* Air6,1 permissions are tied to the exact boot recipe. The attach
  * profile has no second claim. Ordinary desktop has no entry. */
@@ -279,6 +279,7 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
+    if(layout==&air71)return false;
     if(layout==&air61 && (!air61_dma_trial() || !passive ||
        association_mode!=air61_trial->associate || probe_once_mode!=air61_trial->probe ||
        tx_hold!=air61_trial->hold))return false;
@@ -453,7 +454,15 @@ static bool pool_scrub(uint64_t root) {
     return true;
 }
 
+/* Keep the private Air7,1 image free of Home callbacks and key storage.
+ * Even an erroneous second-stage request cannot install a DMA callback. */
+#ifdef SRVROS_AIR71_ATTACH
+static const bool attach_only=true;
+#else
+static const bool attach_only=false;
+#endif
 static void attach(uint64_t root) {
+    if(attach_only && (preparing || receiving || exposed || layout!=&air71))return;
     bool reuse=preparing && rejoin.enabled && (epoch>1 || rejoin.surveyed);
     phase="pool";
     if(reuse) {
@@ -479,20 +488,20 @@ static void attach(uint64_t root) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .before_listen=air61_dma_trial() && receiving?air61_before_listen:NULL,
-            .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .master=!attach_only && receiving?receive_master:NULL,.scan=passive?&scan:NULL,
             .proof=prove_mode && !rejoin.surveying?&secret.wire:NULL,
             .link=association_mode && !rejoin.surveying?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
             .probe=probe_once_mode && !rejoin.surveying?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold && !rejoin.surveying?&proposal:NULL,.join=tx_hold && !rejoin.surveying?live_join.request:NULL,
-            .scan_turn=lease.requested?home_scan_turn:NULL,
-            .connect_turn=client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
-            .prepare_peer=passive?home_prepare_peer:NULL,
+            .scan_turn=!attach_only && lease.requested?home_scan_turn:NULL,
+            .connect_turn=!attach_only && client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
+            .prepare_peer=!attach_only && passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=(const char *)target_name(),.personal=personal.enabled,
             .retry_empty_focus=layout==&air61 && rejoin.surveying && !personal.enabled,
             .target_size=target_size(),.target_channel=target_channel(),
             .beacon=receiving && !passive?observe_beacon:NULL
         };
-        if(preparing) {
+        if(!attach_only && preparing) {
             if(lease.requested) {
                 dma_owner.root=root;
                 dma_owner.physical=pool;
@@ -545,6 +554,10 @@ static void run_stage(void) {
         }
     }
     if(!card || !capabilities())return;
+    if(layout==&air71)
+        console_printf("air71-wifi: attach-only 03:00.0 id=%x revision=%u subsystem=%x regs=%x ram=%x\n",
+            (uint64_t)pci_read_config32(card,0),(uint64_t)card->revision,
+            (uint64_t)pci_read_config32(card,0x2c),(uint64_t)layout->regs,(uint64_t)layout->ram);
     uint64_t root=vmm_kernel_address_space();
     command=pci_read_config16(card,4);
     power=pci_read_config16(card,cap_pm+4);
@@ -582,8 +595,8 @@ static void run_stage(void) {
                cfg_write(WINDOW,original[0]) && identity(card) &&
                pci_read_config16(card,4)==(leave|INTX_OFF|MEM) && drained())attach(root);
         }
-        if(rejoin.surveying && passed && retired)park_survey(root);
-        if(rejoin.enabled && preparing && passed && retired)restart_radio(root);
+        if(!attach_only && rejoin.surveying && passed && retired)park_survey(root);
+        if(!attach_only && rejoin.enabled && preparing && passed && retired)restart_radio(root);
         if(!restore_windows())retired=false;
     }
     while(count) {
@@ -594,6 +607,13 @@ static void run_stage(void) {
     /* Retain INTx masking after touching the core. No SrvrOS interrupt
      * handler is registered for this card. Do not restore inherited BME. */
     if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
+    if(layout==&air71) {
+        unsigned final=pci_read_config16(card,4);
+        if(final!=(leave|INTX_OFF) || exposed || preparing || rejected)retired=false;
+        console_printf("air71-wifi: final_command=%x master=%u interrupts_masked=%u exposed=%u retired=%u\n",
+            (uint64_t)final,(uint64_t)!!(final&MASTER),(uint64_t)!!(final&INTX_OFF),
+            (uint64_t)exposed,(uint64_t)retired);
+    }
     if(air61_dma_trial()) {
         unsigned status=device_status();
         if(preparing)air61_pcie.final=status;
@@ -605,12 +625,17 @@ static void run_stage(void) {
 bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
+#ifdef SRVROS_AIR71_ATTACH
+    if(scope==AIR_BCM_ATTACH && display_profile_is_air71_board() &&
+       !display_profile_is_air72_board() && !display_profile_is_air61_wifi_board())layout=&air71;
+#else
     bool a=display_profile_is_air72_board(), b=display_profile_is_air61_wifi_board();
     if(a && !b)layout=&air72;
     if(b && !a && (unsigned)scope<sizeof air61_profiles/sizeof *air61_profiles && air61_profiles[scope].name) {
         layout=&air61;
         air61_trial=&air61_profiles[scope];
     }
+#endif
     phase="watchdog";
     console_write("air-bcm4360: rx_publish=deferred\n");
     bool tested=bcm4360_watch_test();

@@ -58,7 +58,9 @@ static void *tx_mem[5];
 static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
 bool display_profile_is_air61_wifi_board(void) { return air61_rx || !strncmp(scenario,"air61",5); }
+bool display_profile_is_air71_board(void) { return !strncmp(scenario,"air71",5); }
 bool display_profile_is_air72_board(void) {
+    if(display_profile_is_air71_board())return IS("air71both");
     return !IS("profile") && (!display_profile_is_air61_wifi_board() || IS("air61both"));
 }
 uint64_t pci_device_count(void) { return 1; }
@@ -2713,7 +2715,8 @@ int main(int argc,char **argv) {
     if(IS("legacy"))rom[10]=0x4bf82001;
     if(IS("truncated"))rom[21]=0x13d;
     if(IS("oldcore"))rom[6]=0x1d004211;
-    if(IS("board"))cfg[11]++;
+    if(IS("board") || IS("air71sub"))cfg[11]++;
+    if(IS("air71bar"))cfg[6]^=0x400000;
     if(IS("cycle"))cfg[0xac/4]=0x4810;
     if(IS("busy"))cfg[0xb4/4]=32<<16;
     if(IS("silicon"))cc[0]=0x4331;
@@ -2740,7 +2743,19 @@ int main(int argc,char **argv) {
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
-        IS("air61prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
+        IS("air61prepare") || IS("air71prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
+#ifdef SRVROS_AIR71_ATTACH
+    if(IS("air71attach")) {
+        assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
+        assert(!strcmp(phase,"detached") && cfg[WINDOW/4]==COMMON+4096);
+        assert(!(cfg[1]&MASTER) && (cfg[1]&INTX_OFF) && !maps && !bus && !controller && !timers);
+        assert(!air_bcm4360_probe(AIR_BCM_ATTACH) && !receive_master(true));
+        air_bcm4360_prepare(STA_PREPARE);
+        air_bcm4360_personal(true);
+        assert(!preparing && !personal.enabled && !exposed && !grants && calls==1);
+    } else assert(!clean && !calls && !writes && !maps && !grants);
+    return 0;
+#endif
     if(air61_rx) {
         assert(status_writes==(unsigned)(inherited || sticky_status || late_status));
         if(fatal || sticky_status) {

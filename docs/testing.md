@@ -1611,6 +1611,16 @@ when no device has yet been successfully addressed.
 
 ### Air BCM4360 attach
 
+On MacBookAir7,1 use the private attach-only image. Run
+`make -j2 test-air71-attach test-display-profile test-air72-bcm4360-local air71-attach`
+then use the stage and Q35 commands below with the local workspace UUID.
+The Air7,1 image accepts only the attach recipe. Check the two
+`air71-wifi:` lines in the saved session against the Ubuntu inventory
+and require `master=0 interrupts_masked=1 exposed=0 retired=1` in
+addition to the common checks below. Verify that Ubuntu reclaimed
+03:00.0 with `wl`. Stop here on this model. Later radio modes require
+separate qualification.
+
 On MacBookAir6,1 build `make build/air61-home/initramfs.tar` as well.
 Staging selects the compact image on the exact board. Use the local
 workspace UUID. Run attach first and accept the native receipts below
