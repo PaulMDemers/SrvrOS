@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 pattern scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Model the two pattern
+halfwords in host scratch memory and compare error 14 paths. Pins unchanged.
+No native attachment, hardware, DMA, applied MMIO writes or boot.
+
 ### BCM4360 post-shadow requests · 20 December 2026
 
 Host-only R11 replay with PCIe word `3801`. The [Linux ChipCommon
