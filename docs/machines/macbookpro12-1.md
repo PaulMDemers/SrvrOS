@@ -6051,3 +6051,12 @@ From the SrvrOS checkout run the host checks and archive replay.
 make test-pro121-drag
 python3 tools/pro121_drag.py ../hardware-macbookpro12-1/motion-c771a4e287fbd802/session-00066308d05d79e4-00/exit.log
 ```
+
+#### 2026-12-19 · Paired drag retry instrumentation scope
+
+From `4f40ebb7b` with fetched main `db4e238eb`, instrument the
+motion-only compositor and its host/VM checks. Pair each deferred
+drag with its second sample, damage and elapsed scheduler intervals.
+Keep the prior scan kernel, production desktop, scheduling policy,
+USB timing and device fences unchanged. Check the exact release in
+a disposable VM before a one-shot interactive trial.
