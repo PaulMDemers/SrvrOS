@@ -29,7 +29,10 @@ enum { SHADOW=0x3800, WORDS=234 };
 static bool board_model,visited[WORDS];
 static unsigned shadow_reads;
 static const unsigned fields[]={4,0x2c,0xac,0x604,0x190};
-static unsigned values[]={0x50000000,0,0,1,3};
+/* Two fixed-window passes on Pro11,2 release 21bf9ac3928b0a4e.
+ * No shadow bytes came from the machine. */
+static const unsigned measured[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
+static unsigned values[sizeof measured/sizeof *measured];
 static bool available(unsigned i) {
     if(i==3)return (values[0]&0x10000000) && !(values[2]&0x40);
     if(i==4)return values[0]&0x40000000;
@@ -118,6 +121,7 @@ static void reset_fixture(void) {
     memcpy(regs+0x30fc,&ptr,4);
     switches=restores=denied_reads=denied_writes=first_bank=0;
     pcie_writes=cc_writes=0;
+    memcpy(values,measured,sizeof values);
     board_model=false;
     shadow_reads=0;
     memset(visited,0,sizeof visited);
@@ -222,10 +226,10 @@ int main(void) {
         values[4]=invalid[i];
         assert(!readable(p,2,false));
     }
-    values[4]=3;
+    values[4]=measured[4];
     values[0]=1;
     assert(!readable(p,2,false));
-    values[0]=0x50000000;
+    values[0]=measured[0];
     assert(write_cfg(0x70,WRAP+7*4096) && cfg[0x70/4]==WRAP+7*4096);
     assert(!write_cfg(0x70,WRAP+8*4096) && !write_cfg(0x70,WRAP+1));
     assert(write_cfg(0x80,CC));
@@ -236,7 +240,7 @@ int main(void) {
     assert(!readable((uintptr_t)regs+0x28,4,false));
     values[2]=0x40;
     assert(!readable((uintptr_t)regs+0x604,4,false));
-    values[2]=0;
+    values[2]=measured[2];
     for(unsigned i=0;i<76;i++)rom[i]=0xfeed0000+i;
     reset_fixture();
     assert(!run(0x300) && !sta_prepare(&ops,&report));
@@ -293,6 +297,7 @@ int main(void) {
             for(unsigned j=0;j<WORDS;j++)covered+=visited[j];
             printf("synthetic shadow reads=%u covered=%u denied=%u writes blocked=%u bank=%x\n",
                    shadow_reads,covered,denied_reads,denied_writes,first_bank);
+            assert(report.reads==612 && report.error==1);
             assert(covered==WORDS && shadow_reads==518 && report.refused==BAD_REG);
             assert(first_bank==CC+0x3000 && report.detail==0x800 && !restores);
             assert(denied_reads==4 && denied_writes==4 && pcie_writes==1 && cc_writes==3);

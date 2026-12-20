@@ -35,11 +35,35 @@ all 234 synthetic shadow words at fixed BAR0 `3800..39d3`. Only the
 candidate subsystem pair was populated. The first denied register read
 was PCIe Gen2 `+800`. All four attempted MMIO writes were blocked.
 Cleanup passed after error 1 before GET_REVINFO. This establishes an
-access pattern only. Actual board storage, vendor and revision remain
+access pattern only. Actual board contents, vendor and revision remain
 unconfirmed.
 
 Release `21bf9ac3928b0a4e` passed the exact-stage VM checks with and
-without the workspace. Physical validation is pending.
+without the workspace. **Native fixed-window validation passed** in
+`session-000663147e7eb1f0-00`. Two passes agreed on all five fields.
+
+| ChipCommon field | Offset | Value |
+| --- | --- | --- |
+| Capabilities | `004` | `58680001` |
+| Chip status | `02c` | `00000a4d` |
+| Extended capabilities | `0ac` | `00000003` |
+| PMU capabilities | `604` | `10a22b11` |
+| SROM control | `190` | `00000023` |
+
+SROM reports present with the 4K size code. OTP is present but
+unselected and the controller was idle. Twelve loads included the
+fixed ID and pointer. No shadow reads or MMIO writes occurred.
+All five selectors matched through exit, Command stayed at `0402`
+after fencing and the PCIe error flags were unchanged. Both mappings
+retired with three frames freed. All four logs matched the archive and
+all 316 prior files matched. Ubuntu restored Command `0006`, selectors,
+driver and link. exFAT was clean, Ubuntu first, no pending boot.
+
+Replaying the measured fields with synthetic board data twice reproduced
+the same access counts and refusals. The host test now uses these
+measurements. Next assess a bounded, read-only shadow identity check
+without capturing calibration data or personal identifiers. Keep PCIe
+Gen2 `+800`, ChipControl, DMA and native attachment blocked.
 
 ### BCM4360 private attach model · 20 December 2026
 
