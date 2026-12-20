@@ -10,11 +10,37 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 ChipControl scope · 20 December 2026
+### BCM4360 ChipControl offline replay · 20 December 2026
 
-Continuing #681 on the device branch. Trace +0x28 requests in the
-host-only tools/test_pro112_attach.c fixture with synthetic inputs.
-Pins unchanged. No native attachment, hardware access, DMA or boot.
+With the measured PCIe word `3801` and the incomplete synthetic board
+image, each 32-bit ChipCommon `+0x28` read preceded one ascending run
+of 16-bit shadow reads. Each attempted write repeated that pass's input.
+
+| Pass | Shadow word indices | Cumulative reads at write |
+| --- | --- | ---: |
+| 1 | 0–233 | 234 |
+| 2 | 0–219 | 454 |
+| 3 | 0–63 | 518 |
+
+When reads were denied, all three requests carried the adapter's
+`ffffffff` fallback. In 68 rotating and four stable replays each pass
+saw zero, all ones, alternating bits and every single-set and single-clear
+bit. All 216 requests matched, including when the previous pass had a
+different value. The host wrapper forwarded every request to the usual
+denial path. Each scripted replay accepted 616 reads, rejected exactly
+three writes and ended at error 1 before revision query. Selector,
+allocation, timer and packet cleanup passed. No DMA callback was present.
+
+Run `make test-pro112-attach test-pro112-pciepi test-pro112-shadowid`
+and the private `test-pro112-attach-local` recipe below. Both host
+harness variants also passed ASan and UBSan (vendor object uninstrumented).
+Only the host fixture changed. No native attachment or hardware access.
+
+This resembles saving and restoring a value around shadow reads.
+The live register value, write side effects and sequence with valid
+board data remain unknown. Keep writes prohibited. Next compare the
+incomplete fixture with a valid synthetic board image offline before
+drawing conclusions about retries or the attach failure.
 
 ### BCM4360 PCIe Gen2 shadow word 0 · 20 December 2026
 

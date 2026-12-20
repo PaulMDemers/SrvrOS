@@ -7,7 +7,11 @@
 #include <stdio.h>
 #include <string.h>
 #define SRVROS_PRO112_ATTACH_MODEL
+/* Interpose only in this host translation unit. Every request still
+ * goes through the adapter's normal validation and write denial. */
+#define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
+#undef osl_writel
 
 enum { CC=0x18000000, WRAP=0x18100000, ROM=0x1810a000, ID=0x15034360 };
 static const unsigned baseline[64]={
@@ -30,6 +34,21 @@ static bool missing,stall,fail_restore;
 enum { SHADOW=0x3800, WORDS=234 };
 static bool board_model,visited[WORDS];
 static unsigned shadow_reads;
+/* Script three independent read results. Never feed a write back. */
+static bool ctl_model;
+static uint32_t ctl_input[3];
+static unsigned ctl_reads,ctl_matches;
+static const unsigned boundary[]={0,234,454,518};
+void osl_writel(uint32_t value,volatile uint32_t *p) {
+    if(pi_model && pi_word==0x3801 && cfg[0x80/4]==CC && (uintptr_t)p==(uintptr_t)regs+0x28) {
+        unsigned reads=ctl_model?ctl_reads:denied_reads;
+        assert(cc_writes<3 && reads==cc_writes+1);
+        assert(shadow_reads==boundary[reads]);
+        assert(value==(ctl_model?ctl_input[cc_writes]:UINT32_MAX));
+        ctl_matches++;
+    }
+    checked_writel(value,p);
+}
 static const unsigned fields[]={4,0x2c,0xac,0x604,0x190};
 /* Two fixed-window passes on Pro11,2 release 21bf9ac3928b0a4e. */
 static const unsigned measured[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
@@ -81,11 +100,22 @@ static bool readable(uintptr_t p,unsigned n,bool write) {
     }
     if(board_model && n==2 && off>=SHADOW && off<SHADOW+2*WORDS && !(off&1) &&
        available(4) && !(values[4]&0x80000010) && (values[4]&7)==3) {
+        if(ctl_model) {
+            assert(ctl_reads==cc_writes+1 && ctl_reads<=3);
+            assert(shadow_reads<boundary[ctl_reads]);
+            assert((off-SHADOW)/2==shadow_reads-boundary[cc_writes]);
+        }
         visited[(off-SHADOW)/2]=true;
         shadow_reads++;
         return true;
     }
     if(n!=4)return false;
+    if(ctl_model && board_model && cfg[0x80/4]==CC && off==0x28) {
+        assert(ctl_reads<3 && cc_writes==ctl_reads && shadow_reads==boundary[ctl_reads]);
+        memcpy(regs+off,&ctl_input[ctl_reads],4);
+        ctl_reads++;
+        return true;
+    }
     if(board_model && cfg[0x80/4]==CC)
         for(unsigned i=0;i<5;i++)if(off==fields[i])return available(i);
     if(off==0x3000 || off==0x30fc)return true;
@@ -131,6 +161,8 @@ static void reset_fixture(void) {
     switches=restores=denied_reads=denied_writes=first_bank=0;
     pcie_writes=cc_writes=0;
     memcpy(values,measured,sizeof values);
+    ctl_model=false;
+    ctl_reads=ctl_matches=0;
     pi_reads=0;
     pi_model=false;
     board_model=false;
@@ -262,6 +294,21 @@ int main(void) {
         assert(!readable((uintptr_t)regs+fields[i],4,true));
     }
     assert(!readable((uintptr_t)regs+0x28,4,false));
+    reset_fixture();
+    fixture_board();
+    assert(write_cfg(0x80,CC));
+    uintptr_t ctl=(uintptr_t)regs+0x28;
+    ctl_model=true;
+    ctl_input[0]=0x12345678;
+    assert(!readable(ctl,4,true) && !readable(ctl,2,false) && !readable(ctl,1,false));
+    assert(!readable(ctl-4,4,false) && !readable(ctl+0x3000,4,false));
+    assert(write_cfg(0x80,CC+4096) && !readable(ctl,4,false));
+    assert(write_cfg(0x80,CC));
+    cfg[1]|=4;
+    assert(!readable(ctl,4,false));
+    cfg[1]=baseline[1];
+    assert(!ctl_reads && readable(ctl,4,false) && !memcmp(regs+0x28,ctl_input,4));
+    ctl_model=false;
     values[2]=0x40;
     assert(!readable((uintptr_t)regs+0x604,4,false));
     values[2]=measured[2];
@@ -330,6 +377,7 @@ int main(void) {
                    shadow_reads,covered,denied_reads,denied_writes,first_bank);
             if(pi_model) {
                 printf("PI input=%04x reads=%u blocked PI writes=%u\n",pi_word,pi_reads,pcie_writes);
+                if(pi_word==0x3801)assert(ctl_matches==3);
                 assert(pi_reads==1 && pcie_writes==((pi_word>>12)!=3));
                 assert(first_bank==(pcie_writes?CC+0x3000:CC));
                 assert(report.detail==(pcie_writes?0x800:0x28));
@@ -352,5 +400,30 @@ int main(void) {
             !report.allocated && !report.timers && !report.packets && !report.pending &&
             !report.timed_out && !report.writes && !memcmp(cfg,baseline,sizeof cfg));
     }
+    /* Rotate the inputs so a stale value from a previous pass fails.
+     * Each pass sees all single-set and single-clear bits plus four
+     * constant patterns. Also exercise stable inputs across passes. */
+    uint32_t patterns[68]={0,UINT32_MAX,0x55555555,0xaaaaaaaa};
+    for(unsigned i=0;i<32;i++) {
+        patterns[4+i]=UINT32_C(1)<<i;
+        patterns[36+i]=~patterns[4+i];
+    }
+    for(unsigned i=0;i<72;i++) {
+        reset_fixture();
+        fixture_board();
+        pi_model=true;
+        pi_word=0x3801;
+        ctl_model=true;
+        for(unsigned j=0;j<3;j++)ctl_input[j]=patterns[i<68?(i+j)%68:i-68];
+        assert(!run(0x200));
+        assert(ctl_matches==3 && ctl_reads==3 && cc_writes==3 && denied_writes==3 && !denied_reads);
+        assert(shadow_reads==518 && pi_reads==1 && !pcie_writes && !restores);
+        assert(report.reads==616 && !report.writes && report.error==1);
+        assert(first_bank==CC && report.refused==BAD_REG && report.detail==0x28);
+        assert(!report.attached && !report.queried && !report.allocated && !report.timers &&
+               !report.packets && !report.pending && !report.timed_out && !ops.master);
+        assert(!memcmp(cfg,baseline,sizeof cfg));
+    }
+    puts("PASS ChipControl 72 replays, 234/220/64 words, 216 matching writes denied");
 }
 #endif
