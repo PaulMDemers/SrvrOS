@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-20. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,37 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### BCM4360 DMA isolation check · 20 December 2026
+
+**Driver remains detached.** Source `f960e3dbe`, release
+`dc2b973cd5ace2ff`, session `session-00066309fd6dfa72-00`.
+The two sets of 12 register reads matched, with a 71,864 µs gap
+between sampling intervals. Both temporary windows retired and released
+their claims. There were no remapper writes or BCM4360 BAR accesses.
+
+| Include-all unit at `0xfed91000` | Native observation |
+| --- | --- |
+| VER, CAP, ECAP | `10`, `00d2008020660462`, `f010da` matched Ubuntu dmar1 |
+| GSTS | `41000000` in all four bracket reads, translation disabled |
+| RTADDR | Nonzero and stable. No table walk or ownership inference |
+| Requester `0200` | PCI command `0006` before and after enumeration, bus mastering enabled |
+
+The two samples show no active VT-d translation for this unit at those
+times. They cannot establish continuous state, DMA activity, quiescence
+or isolation by other mechanisms. The Linux IOMMU group describes Ubuntu
+only. Both PCIe error flags were unchanged across enumeration. All four
+logs replayed and all 292 prior USB files matched. Two USB hub children
+again failed descriptor enumeration without disrupting log storage.
+The Transactions Pending bit was clear in all four endpoint Device
+Status observations (`0012`). Ubuntu remained first with neither boot
+override armed, recovery verified and exFAT clean.
+
+**Next checkpoint.** Before adapting the Air attach path, inventory
+outstanding transactions and design a separate, bounded bus-master
+disable and readback test on the exact Pro endpoint. Check quiescence
+and recovery before driver initialization. Keep packet DMA disabled.
+Do not reprogram the shared remapper or follow the inherited root.
 
 ### Include-all remapper rehearsal · 20 December 2026
 
