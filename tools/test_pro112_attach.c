@@ -23,10 +23,28 @@ static unsigned switches,restores,denied_reads,denied_writes,first_bank;
 static bool seen[76];
 static unsigned pcie_writes,cc_writes;
 static bool missing,stall,fail_restore;
+/* Host-only shadow fixture. Bound to the 234 halfwords seen in the
+ * STA replay (Linux SSB_SPROMSIZE_WORDS_R11). No real calibration data. */
+enum { SHADOW=0x3800, WORDS=234 };
+static bool board_model,visited[WORDS];
+static unsigned shadow_reads;
+static const unsigned fields[]={4,0x2c,0xac,0x604,0x190};
+static unsigned values[]={0x50000000,0,0,1,3};
+static bool available(unsigned i) {
+    if(i==3)return (values[0]&0x10000000) && !(values[2]&0x40);
+    if(i==4)return values[0]&0x40000000;
+    return true;
+}
+static void fixture_board(void) {
+    board_model=true;
+    /* PCI product/vendor in a deliberately incomplete image. */
+    const uint16_t pair[]={0x134,0x106b};
+    memcpy(regs+SHADOW+4,pair,sizeof pair);
+}
 static unsigned read_cfg(unsigned off) { return missing ? UINT32_MAX : cfg[off/4]; }
 static bool write_cfg(unsigned off,unsigned value) {
     if(missing || cfg[1]!=baseline[1] || (value&4095))return false;
-    if(off==0xac) {
+    if(off==0xac || (board_model && off==0x70)) {
         /* STA's legacy secondary window aliases a PCIe capability on Gen2. */
         if(value-WRAP>=8*4096)return false;
         cfg[0x70/4]=value;
@@ -39,14 +57,25 @@ static bool write_cfg(unsigned off,unsigned value) {
             unsigned id=ID,ptr=ROM;
             memcpy(regs,&id,4);
             memcpy(regs+0xfc,&ptr,4);
+            if(board_model)for(unsigned i=0;i<5;i++)
+                if(available(i))memcpy(regs+fields[i],&values[i],4);
         }
     } else return false;
     switches++;
     return true;
 }
 static bool readable(uintptr_t p,unsigned n,bool write) {
-    if(missing || write || n!=4 || cfg[1]!=baseline[1])return false;
+    if(missing || write || cfg[1]!=baseline[1])return false;
     uintptr_t off=p-(uintptr_t)regs;
+    if(board_model && n==2 && off>=SHADOW && off<SHADOW+2*WORDS && !(off&1) &&
+       available(4) && !(values[4]&0x80000010) && (values[4]&7)==3) {
+        visited[(off-SHADOW)/2]=true;
+        shadow_reads++;
+        return true;
+    }
+    if(n!=4)return false;
+    if(board_model && cfg[0x80/4]==CC)
+        for(unsigned i=0;i<5;i++)if(off==fields[i])return available(i);
     if(off==0x3000 || off==0x30fc)return true;
     if(cfg[0x80/4]==ROM && off<sizeof rom) {
         seen[off/4]=true;
@@ -89,6 +118,9 @@ static void reset_fixture(void) {
     memcpy(regs+0x30fc,&ptr,4);
     switches=restores=denied_reads=denied_writes=first_bank=0;
     pcie_writes=cc_writes=0;
+    board_model=false;
+    shadow_reads=0;
+    memset(visited,0,sizeof visited);
     memset(seen,0,sizeof seen);
     missing=stall=fail_restore=false;
     expected_revision=0;
@@ -179,6 +211,32 @@ int wlc_ioctl(void *core,int cmd,void *buf,int n,void *iface) {
 unsigned wlc_detach(void *core) { detaches++;return scenario==PENDING; }
 static bool never_master(bool enable) { assert(false);return false; }
 int main(void) {
+    reset_fixture();
+    fixture_board();
+    uintptr_t p=(uintptr_t)regs+SHADOW;
+    assert(!readable(p-2,2,false) && !readable(p+WORDS*2,2,false));
+    assert(!readable(p+1,2,false) && !readable(p,4,false) && !readable(p,2,true));
+    assert(readable(p,2,false) && readable(p+WORDS*2-2,2,false));
+    const unsigned invalid[]={0,1,2,7,0x13,0x80000003};
+    for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++) {
+        values[4]=invalid[i];
+        assert(!readable(p,2,false));
+    }
+    values[4]=3;
+    values[0]=1;
+    assert(!readable(p,2,false));
+    values[0]=0x50000000;
+    assert(write_cfg(0x70,WRAP+7*4096) && cfg[0x70/4]==WRAP+7*4096);
+    assert(!write_cfg(0x70,WRAP+8*4096) && !write_cfg(0x70,WRAP+1));
+    assert(write_cfg(0x80,CC));
+    for(unsigned i=0;i<5;i++) {
+        assert(readable((uintptr_t)regs+fields[i],4,false));
+        assert(!readable((uintptr_t)regs+fields[i],4,true));
+    }
+    assert(!readable((uintptr_t)regs+0x28,4,false));
+    values[2]=0x40;
+    assert(!readable((uintptr_t)regs+0x604,4,false));
+    values[2]=0;
     for(unsigned i=0;i<76;i++)rom[i]=0xfeed0000+i;
     reset_fixture();
     assert(!run(0x300) && !sta_prepare(&ops,&report));
@@ -222,14 +280,23 @@ int main(void) {
 int main(void) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
-    for(int i=0;i<3;i++) {
+    for(int i=0;i<5;i++) {
         reset_fixture();
+        if(i>=3)fixture_board();
         missing=i==0;
         assert(!run(0x200));
         printf("private missing=%d error=%u peak=%u reads=%u writes=%u refused=%u detail=%x switches=%u restores=%u\n",
             missing,report.error,report.peak,report.reads,report.writes,report.refused,report.detail,switches,restores);
         if(missing)assert(!report.reads && !switches && !restores);
-        else {
+        else if(board_model) {
+            unsigned covered=0;
+            for(unsigned j=0;j<WORDS;j++)covered+=visited[j];
+            printf("synthetic shadow reads=%u covered=%u denied=%u writes blocked=%u bank=%x\n",
+                   shadow_reads,covered,denied_reads,denied_writes,first_bank);
+            assert(covered==WORDS && shadow_reads==518 && report.refused==BAD_REG);
+            assert(first_bank==CC+0x3000 && report.detail==0x800 && !restores);
+            assert(denied_reads==4 && denied_writes==4 && pcie_writes==1 && cc_writes==3);
+        } else {
             for(unsigned j=0;j<76;j++)assert(seen[j]);
             assert(report.refused==BAD_REG && first_bank==CC && report.detail==0x2c);
             assert(report.reads==89 && denied_reads==527 && denied_writes==4 && restores==1);

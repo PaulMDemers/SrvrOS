@@ -11,6 +11,9 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
 #ifdef SRVROS_PRO112_SELECTOR
              BAD_ID, BAD_ROM, MID_LOSS, LATE_LOSS,
 #endif
+#ifdef SRVROS_PRO112_CCINFO
+             BAD_CAP, BUSY, DRIFT, NO_OPTIONAL, INFO_LOSS,
+#endif
              AFTER };
 static enum fault fault;
 static jmp_buf halted;
@@ -38,6 +41,17 @@ static uint32_t fixed_read(uint64_t va) {
         assert(va==0xffffc001c0003000ull);
         return fault==BAD_ID ? 0xffffffff : 0x15034360;
     }
+#ifdef SRVROS_PRO112_CCINFO
+    if (trial.loads>=2) {
+        static const unsigned offsets[]={4,0x2c,0xac,0x604,0x190};
+        unsigned i=(trial.loads-2)%(fault==NO_OPTIONAL?3:5);
+        assert(va==SLOT_BASE+0x3000+offsets[i]);
+        if (!i) return fault==BAD_CAP?UINT32_MAX:fault==NO_OPTIONAL?0x10000000:0x50000000;
+        if (i==2 && fault==NO_OPTIONAL) return 0x40;
+        if (i==4 && fault==BUSY) return 0x80000001;
+        return (fault==DRIFT && trial.loads==11)?7:3;
+    }
+#endif
     assert(trial.loads==1 && va==0xffffc001c00030fcull);
     return fault==BAD_ROM ? 0 : 0x1810a000;
 }
@@ -65,14 +79,24 @@ static void invalidate(uint64_t va) {
 #ifndef SRVROS_PRO112_EROM
 void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-cc:")) return;
+#ifdef SRVROS_PRO112_CCINFO
+    if (strstr(fmt,"pro112-ccinfo:")) { assert(freed==3 && !ram[1][7]);return; }
+#endif
     assert(trial.attempted && !reports++);
     va_list ap;
     va_start(ap,fmt);
     for (unsigned i=0;i<7;i++) (void)va_arg(ap,uint64_t);
-    assert(va_arg(ap,uint64_t)==(fault==GOOD));
+    assert(va_arg(ap,uint64_t)==(fault==GOOD
+#ifdef SRVROS_PRO112_CCINFO
+        || fault==NO_OPTIONAL
+#endif
+    ));
     va_end(ap);
 }
 bool pro112_fence_held(void) {
+#ifdef SRVROS_PRO112_CCINFO
+    if (fault==INFO_LOSS && trial.loads==4) return false;
+#endif
 #ifdef SRVROS_PRO112_SELECTOR
     if ((fault==MID_LOSS && trial.loads==1) || (fault==LATE_LOSS && trial.loads==2)) return false;
 #endif
@@ -172,7 +196,16 @@ int main(void) {
         assert(ram[1][7]==(fault==OCCUPIED?3:0));
 #ifdef SRVROS_PRO112_SELECTOR
         if (fault==BAD_ID || fault==MID_LOSS) assert(trial.loads==1);
-        else if (fault==GOOD || fault==AFTER || fault==BAD_ROM || fault==LATE_LOSS) assert(trial.loads==2);
+        else if (fault==BAD_ROM || fault==LATE_LOSS) assert(trial.loads==2);
+#ifdef SRVROS_PRO112_CCINFO
+        else if (fault==BAD_CAP) assert(trial.loads==3);
+        else if (fault==BUSY) assert(trial.loads==7);
+        else if (fault==NO_OPTIONAL) assert(trial.loads==8);
+        else if (fault==INFO_LOSS) assert(trial.loads==4);
+        else if (fault==GOOD || fault==AFTER || fault==DRIFT) assert(trial.loads==12);
+#else
+        else if (fault==GOOD || fault==AFTER) assert(trial.loads==2);
+#endif
         else assert(!trial.loads);
 #else
         assert(!trial.loads);

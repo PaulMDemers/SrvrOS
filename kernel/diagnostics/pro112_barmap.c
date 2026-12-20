@@ -120,6 +120,28 @@ bool pro112_erom_word(unsigned index,uint32_t *out) {
 }
 #endif
 
+#ifdef SRVROS_PRO112_CCINFO
+/* Linux BCMA chipcommon rev 43. Fixed BAR slice only. Never issue a
+ * serial ROM command, read the shadow, or access CHIPCTL. */
+static uint32_t info[2][5];
+static bool sample_info(uint64_t link) {
+    static const unsigned offsets[]={4,0x2c,0xac,0x604,0x190};
+    for (unsigned pass=0;pass<2;pass++) {
+        uint32_t *row=info[pass];
+        for (unsigned i=0;i<5;i++) {
+            if (i==3 && (!(row[0]&0x10000000) || (row[2]&0x40))) continue;
+            if (i==4 && !(row[0]&0x40000000)) continue;
+            if (!controls() || !parents(link) || !exact()) return false;
+            row[i]=fixed_read(SLOT_BASE+0x3000+offsets[i]);
+            trial.loads++;
+            if (row[i]==UINT32_MAX || (!i && !row[i]) ||
+                (i==4 && (row[i]&0x80000000)) || (pass && row[i]!=info[0][i])) return false;
+        }
+    }
+    return controls() && parents(link) && exact();
+}
+#endif
+
 static bool identify(uint64_t link) {
     if (!parents(link) || !exact() || !controls()) return false;
     trial.chip=fixed_read(SLOT_BASE+0x3000);
@@ -177,6 +199,9 @@ static bool transact(const struct limine_memmap_response *map) {
     trial.verified=parents(link) && exact() && controls() && exact();
 #if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
     if (trial.verified) trial.verified=identify(link);
+#ifdef SRVROS_PRO112_CCINFO
+    if (trial.verified) trial.verified=sample_info(link);
+#endif
 #ifdef SRVROS_PRO112_EROM
     if (trial.verified) {
         reading=true;
@@ -223,6 +248,12 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
 #if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
     console_printf("pro112-cc: fixed=12288 id=%x erom=%x loads=%u writes=0\n",
         (uint64_t)trial.chip,(uint64_t)trial.erom,(uint64_t)trial.loads);
+#endif
+#ifdef SRVROS_PRO112_CCINFO
+    if (ok) for (unsigned i=0;i<2;i++)
+        console_printf("pro112-ccinfo: pass=%u cap=%x status=%x ext=%x pmu=%x srom=%x writes=0 board_reads=0\n",
+            (uint64_t)i,(uint64_t)info[i][0],(uint64_t)info[i][1],(uint64_t)info[i][2],
+            (uint64_t)info[i][3],(uint64_t)info[i][4]);
 #endif
     unsigned total=trial.loads;
 #ifdef SRVROS_PRO112_EROM
