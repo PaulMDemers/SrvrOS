@@ -286,6 +286,22 @@ validation. Remove the RTC dependency, retain physical OSYS and PM1
 checks, and distinguish refusal reasons before the USB outage.
 The Pro and Q35 RTC users and ordinary Home are unchanged.
 
+Release `674f86f2e3f829c5` at `b728e3eb6` completed all nine console
+steps in `session-00066316b119fefa-00`. Both snapshots and five hashes
+verified. The second lid arm held across 25 samples, timer pause and
+live vector checks. All 26 PCI command words matched on return, with
+five PCIe checks and three timer ticks. The disk on USB 3 port 13
+returned at 0x1203. The empty reader remained unassigned at 0x2202e0.
+The original sector matched, the workspace reopened and Ubuntu recovery
+verified. No physical sleep request was issued.
+
+Next scope on `86f982578` with unchanged pins covers the Air7,2 kernel
+interpreter, private operation regions, firmware transition testing and
+return verification in the peers profile. Exercise the pinned Apple
+methods with interrupts enabled before USB shutdown. Preserve the
+physical event checks and ordinary Home. No live AML writes, flash
+changes or hardware S3 request in this rehearsal.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
