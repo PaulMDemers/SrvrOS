@@ -3459,7 +3459,8 @@ int main(int argc,char **argv) {
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
-    bool air71_keys=light_mode==SRV_LIGHT_AIR71_KEYS;
+    bool air71_keylight=light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
+    bool air71_keys=air71_keylight || light_mode==SRV_LIGHT_AIR71_KEYS;
     bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
@@ -3591,7 +3592,9 @@ int main(int argc,char **argv) {
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(air71_keys && !s.scene.notice[0])
-        strcpy(s.scene.notice,"F1/F2 Brightness    F10 Mute    F11/F12 Volume    Shift+F1 Help");
+        strcpy(s.scene.notice,air71_keylight?
+            "F1/F2 Display    F5/F6 Keyboard (start dark, F5 first)    F10-F12 Sound":
+            "F1/F2 Brightness    F10 Mute    F11/F12 Volume    Shift+F1 Help");
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(pro81_present)strcpy(s.scene.notice,pro81_reopen ?
@@ -4346,7 +4349,7 @@ int main(int argc,char **argv) {
                !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
                (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && !s.audio_trial && key.usage==SRV_KEY_F12) ||
-                ((air61_keys || pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
+                ((air61_keys || air71_keylight || pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
                 bool repeating_light=(s.keyboard_range || pro121_keys) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F12) {
@@ -4356,9 +4359,9 @@ int main(int argc,char **argv) {
                 if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
                     bool down=key.usage==SRV_KEY_F5;
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
-                    if(air61_keys || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
+                    if(air61_keys || air71_keylight || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
                         const char *key_name=down?"F5":"F6";
-                        desk_log("%s: received %s result=%d\n",air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        desk_log("%s: received %s result=%d\n",air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),

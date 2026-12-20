@@ -261,6 +261,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
             if (equal(start,n,names[i])) bit=1u<<i;
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
+#ifdef SRVROS_AIR71_HOME
+        if (equal(start,n,"srvros.smc=air71-keys")) bit=1u<<13;
+#endif
 #ifdef SRVROS_AIR_BCM4360
 #ifdef SRVROS_AIR72_RC6
         if (equal(start,n,"srvros.bcm4360=rc6")) bit=1u<<12;
@@ -290,6 +293,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
 #ifdef SRVROS_AIR_BCM4360
     return seen==(base|(services&~(1u<<7))|(1u<<12));
 #else
+#ifdef SRVROS_AIR71_HOME
+    if (seen&(1u<<13)) return seen==(base|(services&~(1u<<6))|(1u<<8)|(1u<<13));
+#endif
     if (seen&(1u<<11)) return seen==(base|(services&~(1u<<7))|(1u<<11));
     seen&=~(1u<<8);
     return seen==base || seen==(base|services);

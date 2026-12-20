@@ -1,7 +1,36 @@
 # MacBookAir7,1 / A1465
 
-Updated 2026-12-19. Linux inventory complete. Console and diagnostic VM
+Updated 2026-12-20. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
+
+## Keyboard lighting trial, 2026-12-20
+
+The operator confirmed the panel and audio hotkeys on release
+`5db1e58a7d697a0b` (source `b248d95c0`). One Home session recorded
+21 brightness changes, original duty restored, 448 display frames and
+15 battery attempts without errors. All 338 prior files matched.
+The generic collector interpreted the volume receipt as an audio power
+diagnostic. Independent replay of the archived Home stream verified
+the session and exit hashes. Reopening remains to be tested with these keys.
+
+On `device/macbookair7-1/desktop`, add `--air71-keylight` to the v55
+stage command below. This selects `srvros.smc=air71-keys` in place of
+the read-only SMC token. Keep the app, widget and ports pins unchanged.
+Run `make test-smc test-air71-home`, use the `--air71-keylight-model`
+rehearsal and verify both exact EFI paths. The existing fan worker must
+match the Air7,1 GPU, subsystem, PCH, firmware, one fan and exact LKSB
+metadata (two bytes, type `{lkb`, flags 0x50). No fan control or slider.
+The keyboard light is write-only. A successful transaction cannot prove
+the illumination level.
+
+Keep AC and USB connected. If the keyboard is already lit, exit without
+testing. In a dim room press F5 to establish off, F6 twice, F5 twice
+and F6 once, two seconds apart. Expect levels 0, 32, 64, 32, 0 and 32
+out of 255. Exit with Control + Option + Escape and check for dark keys.
+Wait for log save and repeat with `desktop home` if dark. Exit, wait for
+save and type `reboot`. Compare `air71-keylight-input` requests and the
+exit summary with visual results. F5/F6 counts are per visit, worker
+totals are cumulative. Require clean handback on both visits.
 
 ## Home services trial, 2026-12-19
 

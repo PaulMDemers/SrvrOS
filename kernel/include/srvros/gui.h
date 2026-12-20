@@ -61,7 +61,7 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value);
 struct gui_light_stats { unsigned dim,raise,lowered,raised,kbd_dim,kbd_raise; };
 void gui_light_pro121(void);
 void gui_light_air61(void);
-void gui_light_air71(void);
+void gui_light_air71(bool keyboard);
 void gui_light_air72(void);
 void gui_light_pro112(void);
 void gui_light_start(void);

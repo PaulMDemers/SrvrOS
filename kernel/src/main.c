@@ -1054,7 +1054,7 @@ static bool home_open(void) {
     /* On framebuffer fallback keep audio keys and report unavailable
      * brightness through the same presenter gate. Never write PWM directly. */
     if (clean && cmdline_has_token(home_options,"srvros.laptop-services=brightness"))
-        gui_light_air71();
+        gui_light_air71(cmdline_has_token(home_options,"srvros.smc=air71-keys"));
 #endif
 #else
     const char *backend="air72";
@@ -1065,8 +1065,19 @@ static bool home_open(void) {
 }
 
 static bool home_close(void) {
+    bool finished=true;
 #ifdef SRVROS_AIR71_SERVICES
     struct gui_light_stats keys=gui_light_stop();
+    if(cmdline_has_token(home_options,"srvros.smc=air71-keys")) {
+        finished=smc_air71_light_finish();
+        struct smc_power_trace t;
+        smc_power_trace_read(&t);
+        console_printf("air71-keylight: F5=%u F6=%u checked=%u match=%u flags=%x up=%u down=%u peak=%u level=%u auto_off=%u off=%u errors=%u finished=%u\n",
+            (uint64_t)keys.kbd_dim,(uint64_t)keys.kbd_raise,(uint64_t)t.keyboard_checked,
+            (uint64_t)t.keyboard_match,(uint64_t)t.keyboard_attributes,(uint64_t)t.light_up,
+            (uint64_t)t.light_down,(uint64_t)t.light_peak,(uint64_t)t.light_level,
+            (uint64_t)t.light_auto_off,(uint64_t)t.light_off,(uint64_t)t.light_errors,(uint64_t)finished);
+    }
     console_printf("air71-keys: dim=%u raise=%u lowered=%u raised=%u\n",
         (uint64_t)keys.dim,(uint64_t)keys.raise,(uint64_t)keys.lowered,(uint64_t)keys.raised);
 #endif
@@ -1075,7 +1086,7 @@ static bool home_close(void) {
     console_printf("desktop-home: options=%s\n",home_options);
     xhci_print_input_summary();
     intel_air_desktop_report();
-    return ok;
+    return ok && finished;
 }
 extern bool intel_air_desktop_recent_frame(void);
 static const struct desktop_display home_display={
@@ -4533,6 +4544,10 @@ void kmain(void) {
         if(pro121_controls) gui_light_pro121();
     }
     else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
+#ifdef SRVROS_AIR71_SERVICES
+    else if(cmdline_has_token(cmdline,"srvros.smc=air71-keys") &&
+            intel_gt_boot_gt_bootstrap_recipe(cmdline)) smc_air71_keys_init();
+#endif
     if(cmdline_has_token(cmdline,"srvros.capture-write-timing=on")) {
         console_printf("capture-write-timing: enabled=%s capacity=8\n",process_capture_write_timing_enable()?"yes":"NO");
         console_printf("launch-trace: enabled=%s\n",scheduler_launch_trace_enable()?"yes":"NO");
@@ -5472,7 +5487,8 @@ void kmain(void) {
             (uint64_t)cmdline_has_token(cmdline,"srvros.laptop-services=brightness"),
             (uint64_t)cmdline_has_token(cmdline,"srvros.audio=hda"),
             (uint64_t)cmdline_has_token(cmdline,"srvros.sensors=cpu"),
-            (uint64_t)cmdline_has_token(cmdline,"srvros.smc=read-only"),
+            (uint64_t)(cmdline_has_token(cmdline,"srvros.smc=read-only") ||
+                       cmdline_has_token(cmdline,"srvros.smc=air71-keys")),
             (uint64_t)cmdline_has_token(cmdline,"srvros.usb-network=ecm"));
         if(cmdline_has_token(cmdline,"srvros.battery=on") && cmdline_has_token(cmdline,"srvros.desktop-power=on")) {
             bool ok=desktop_battery_power_session_run();

@@ -73,7 +73,8 @@ POWER_PROFILE = 'ram-usb-v1-air71-power-laptop-probe-6ada85bb-auto-return'
 EFI_HOME_PROFILE = boot.AIR71_HOME + 'v22-desktop-6ada85bb'
 EFI_BATTERY_HOME_PROFILE = boot.AIR71_HOME + 'v54-desktop-6ada85bb'
 EFI_SERVICES_HOME_PROFILE = boot.AIR71_HOME + 'v55-desktop-6ada85bb'
-EFI_PROFILES = (EFI_SERVICES_HOME_PROFILE, EFI_PROFILE, EFI_SCANOUT_PROFILE, EFI_DESKTOP_PROFILE, EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, *EFI_CENSUS)
+EFI_KEYS_HOME_PROFILE = boot.AIR71_HOME + 'v55-keys-desktop-6ada85bb'
+EFI_PROFILES = (EFI_KEYS_HOME_PROFILE, EFI_SERVICES_HOME_PROFILE, EFI_PROFILE, EFI_SCANOUT_PROFILE, EFI_DESKTOP_PROFILE, EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, *EFI_CENSUS)
 EFI_HASH = '56ea1c33d529b127aa71c9061469152a79536b875c64fb3156bcaa42720eb2bc'
 PROFILE = re.compile(r'ram-usb-v1-intel-[a-z0-9-]{1,64}-laptop-probe-6ada85bb-auto-return')
 # Wire order is fixed. No caller-controlled file names, archives or shell fragments.
@@ -158,7 +159,7 @@ def verify_trial(folder, release):
                 re.fullmatch('[0-9a-f]{40}', manifest.get('git_head', '')), 'missing diagnostic source binding')
     require(set(manifest) == fields
             and manifest['release'] == release
-            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, EFI_SERVICES_HOME_PROFILE, CPU_PROFILE, MWAIT_PROFILE, AP_ALLIDLE_PROFILE, AP_CYCLES_PROFILE, AP_SINGLE_PROFILE, AP_TIMER_PROFILE, AP_OWNER_PROFILE, AP_C3_PROFILE, AP_PACKAGE_PROFILE, AP_PLATFORM_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
+            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, EFI_SERVICES_HOME_PROFILE, EFI_KEYS_HOME_PROFILE, CPU_PROFILE, MWAIT_PROFILE, AP_ALLIDLE_PROFILE, AP_CYCLES_PROFILE, AP_SINGLE_PROFILE, AP_TIMER_PROFILE, AP_OWNER_PROFILE, AP_C3_PROFILE, AP_PACKAGE_PROFILE, AP_PLATFORM_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
             and set(manifest['sha256']) == set(payload_limits(manifest)) - {'manifest.json'}
             and manifest['sha256']['loader/BOOTX64.EFI'] == LOADER_HASH,
             'only pinned-loader diagnostics and standard Home for this workspace are allowed')
