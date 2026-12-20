@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 synthetic image scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Compare shadow scan
+lengths with controlled synthetic contents and checksums. Pins unchanged.
+No native driver, hardware, DMA, boot or ChipControl write permission.
+
 ### BCM4360 ChipControl offline replay · 20 December 2026
 
 With the measured PCIe word `3801` and the incomplete synthetic board
