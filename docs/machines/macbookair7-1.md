@@ -32,6 +32,18 @@ save and type `reboot`. Compare `air71-keylight-input` requests and the
 exit summary with visual results. F5/F6 counts are per visit, worker
 totals are cumulative. Require clean handback on both visits.
 
+Release `1e70be0baa884aa6` from `107966110` returned two Home visits
+in one boot. The operator confirmed the new hotkeys worked. Both visits
+matched LKSB flags 0x50 and reached 64. Of 41 presses, 24 requests
+were accepted, 15 reached a limit and two F6 presses found the worker
+busy. Both exits recorded level zero without errors. The first used
+automatic off and the second was already at zero. Physical shutoff
+was not separately confirmed. The general collector could identify
+only the first visit. Replay of all six overlapping snapshots verified
+both visits against the same release, both display handbacks and seven
+battery samples without rejection. All 342 prior files matched. The
+used request was cleared and Ubuntu remains the default.
+
 ## Home services trial, 2026-12-19
 
 On the merged baseline `0cc06a506`, v54 release `ceb607aebcfe0e1b`
