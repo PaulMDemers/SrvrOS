@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 radio ID scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Simulate the two
+D11 radio ID responses offline with existing layout limits. Pins unchanged.
+No hardware, applied MMIO writes, native attachment or DMA.
+
 ### BCM4360 OTP layout extension and D11 return · 20 December 2026
 
 The [Broadcom ChipCommon header](https://github.com/StreamUnlimited/broadcom-bcmdhd-4359/blob/master/include/sbchipc.h)
