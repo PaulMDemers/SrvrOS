@@ -10,12 +10,35 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Desktop battery monitoring (pending)
+### Desktop battery monitoring in the opt-in Unified Home kernel
 
-On this branch and the same pinned dependencies, expose coherent SMC
-samples through the existing battery status ABI in a separate Unified
-Home kernel. Check the menu, Sensors, both fans, AC removal and return,
-stale data handling and shutdown. Leave charger and fan control alone.
+Release `9bd472ea25cb6dc0` at `85f660435` passed both exact-image VM cases.
+All four native logs agree on an AC → battery → AC cycle. The desktop
+received 215 fresh cache reads (126 on AC, 89 on battery). All 40 samples
+were accepted. The SMC worker completed 425 transactions without error,
+reported 47 fan pairs and stopped at a transaction boundary. All 461 plane
+changes latched within one refresh. All 10,350 GGTT entries were restored
+and all 276 prior workspace files matched. The operator confirmed the
+menu and Sensors displayed correctly through both source changes. The
+USB checked clean, Ubuntu remained first and neither GRUB nor firmware
+had a pending one-shot selection.
+
+ACIN changed at samples 10 and 26. Current still read 0 mA at disconnect
+and −1806 mA on the first reconnected sample, then 0 mA at sample 30.
+ACIN indicates adapter presence. Current alone cannot establish the
+adapter state. The logged BRSC readings stayed at 98%. Both capacity
+counters shifted from 6292 of 6480 mAh to 6694 of 6891 mAh. All three
+Ubuntu samples after reboot confirmed the latter values (97.14%) while
+reporting 80% in the separate capacity field. Treat the counters as gauge
+estimates. This short trial does not qualify low-charge behavior.
+
+Build with `make test-smc pro112-battery-desktop` and qualify using
+`SRVROS_PRO112_UNIFIED=1 SRVROS_PRO112_BATTERY_DESKTOP=1 tools/trial qualify retina --uuid "$SRVROS_USB_UUID"`.
+Allow 15 seconds on AC for the seven key checks and first sample, then
+15 seconds each on battery and reconnected AC. Verify with
+`python3 tools/pro112_smc_info.py --desktop PATH/exit.log` alongside the
+ordinary Home checks. Monitoring runs automatically. Start and Stop remain
+unavailable. Ordinary staging still uses the fan-only SMC build.
 
 ### Bounded SMC value inspection on AC
 
