@@ -6348,3 +6348,22 @@ translation lifetime and reuse. Record evidence and limits in this
 machine record and a companion note. No device writes, trial launch,
 display takeover, GPU retirement, VT-d activation or USB timing changes.
 The prepared drag sweep remains unlaunched.
+
+#### 2026-12-20 · Linux allocator comparison result
+
+The [i915 acquisition audit](macbookpro12-1-i915.md) found a console
+at stolen offset 4 KiB and two pinned, non-stolen 16 MiB desktop
+objects in Ubuntu. Neither desktop address transfers to the firmware
+mapping. The installed Broadwell driver attempts an early engine
+reset and disables graphics IOMMU translation through a chipset quirk
+shared by both Air models and the Pro. Ubuntu's shared remapper
+was active. These are separate from the SrvrOS boot evidence.
+
+Prefer the Air architecture for the next RAM model, retaining the
+original plus two independent private slots. Keep native admission
+closed. Replay of `c52f5528e7050136` yielded zero grants. The host
+surface, original-plus-one and ownership checks passed, as did
+10,000 modeled primary flip cases, compiled negative controls, sanitizer
+and isolation checks, and 22 desktop modes on each Air profile.
+Checked recorded pins SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac` and
+SrvrPorts `d1868d112`. No runtime changes or physical trial.
