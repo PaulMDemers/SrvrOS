@@ -29,8 +29,7 @@ enum { SHADOW=0x3800, WORDS=234 };
 static bool board_model,visited[WORDS];
 static unsigned shadow_reads;
 static const unsigned fields[]={4,0x2c,0xac,0x604,0x190};
-/* Two fixed-window passes on Pro11,2 release 21bf9ac3928b0a4e.
- * No shadow bytes came from the machine. */
+/* Two fixed-window passes on Pro11,2 release 21bf9ac3928b0a4e. */
 static const unsigned measured[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
 static unsigned values[sizeof measured/sizeof *measured];
 static bool available(unsigned i) {
@@ -40,9 +39,12 @@ static bool available(unsigned i) {
 }
 static void fixture_board(void) {
     board_model=true;
-    /* PCI product/vendor in a deliberately incomplete image. */
-    const uint16_t pair[]={0x134,0x106b};
-    memcpy(regs+SHADOW+4,pair,sizeof pair);
+    /* Release 06d536d5505f3b15. Only observed identity fields, no
+     * calibration, MAC or real CRC. Leave all other bytes erased. */
+    const uint16_t pair[]={0x0112,0x106b},header[]={0x0634,0x2420};
+    memcpy(regs+SHADOW+2*2,pair,sizeof pair);
+    memcpy(regs+SHADOW+2*64,header,sizeof header);
+    regs[SHADOW+2*233]=11;
 }
 static unsigned read_cfg(unsigned off) { return missing ? UINT32_MAX : cfg[off/4]; }
 static bool write_cfg(unsigned off,unsigned value) {
@@ -217,6 +219,11 @@ static bool never_master(bool enable) { assert(false);return false; }
 int main(void) {
     reset_fixture();
     fixture_board();
+    assert(read_cfg(0x2c)==0x0134106b);
+    const uint8_t ids[]={0x12,0x01,0x6b,0x10},identity[]={0x34,0x06,0x20,0x24};
+    assert(!memcmp(regs+SHADOW+4,ids,sizeof ids));
+    assert(!memcmp(regs+SHADOW+128,identity,sizeof identity));
+    assert(regs[SHADOW+466]==11 && regs[SHADOW+467]==0xff);
     uintptr_t p=(uintptr_t)regs+SHADOW;
     assert(!readable(p-2,2,false) && !readable(p+WORDS*2,2,false));
     assert(!readable(p+1,2,false) && !readable(p,4,false) && !readable(p,2,true));

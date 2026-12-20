@@ -27,7 +27,28 @@ with `SRVROS_PRO112_SHADOWID=1` and replay via
 failed prior run. Stable mismatches, empty IDs, product/vendor drift,
 failure cleanup, sanitizer checks and boot/exit comparisons were tested
 offline. Release `06d536d5505f3b15` passed both VM cases and
-staging checks. Physical observation is pending.
+staging checks. **Native shadow observation passed** in session
+`session-00066316b24baf7e-00`. Both passes found signature `0634`,
+format 11, shadow vendor/product `106b:0112` and revision `2420`.
+PCI remained `106b:0134`. This explains the prior product rejection.
+Keep both identities separate. The bounded read cannot verify the
+whole-image CRC or establish which board the private driver will report.
+
+The four SROM guards and ten shadow loads completed with no selector
+or MMIO writes. Command stayed `0402` through exit after fencing.
+PCIe error flags did not change. Both mappings retired, three frames
+were freed and all four archived logs matched. Two hub child descriptor
+failures recurred as in the prior two trials. All 324 preexisting files
+matched. Ubuntu restored Command `0006`, selectors, link and driver.
+exFAT was clean, Ubuntu first and neither one-shot selection was set.
+
+The host fixture now uses the observed identity fields with remaining
+bytes erased. Two private replays still encountered PCIe Gen2 `+800`
+as the first blocked register. Each covered 234 synthetic shadow words
+in 518 reads and blocked four writes before error 1 and clean retirement.
+The 28 synthetic cases and sanitizer checks passed. Next review the
+PCIe Gen2 access offline before considering any additional hardware
+reads. Keep native STA and DMA disabled during diagnostics.
 
 ### BCM4360 shadow identification · 20 December 2026
 
