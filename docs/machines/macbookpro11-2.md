@@ -10,6 +10,16 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 bus-master disable · scope
+
+Continue #681 on the accepted remapper sampler pins. Use a separate
+RAM trial to clear bus mastering and mask INTx at 02:00.0 with one
+Command halfword write after fresh admission. Check readback, bounded
+Transactions Pending drain, delayed and pre-exit status, and Ubuntu
+recovery. Keep the card fenced until reset. No BAR mapping or loads,
+status acknowledgement, radio, driver, remapper programming or Home
+change. PCI observations alone cannot establish internal engine idle.
+
 ### BCM4360 DMA isolation check · 20 December 2026
 
 **Driver remains detached.** Source `f960e3dbe`, release
