@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 ChipControl scope · 20 December 2026
+
+Continuing #681 on the device branch. Trace +0x28 requests in the
+host-only tools/test_pro112_attach.c fixture with synthetic inputs.
+Pins unchanged. No native attachment, hardware access, DMA or boot.
+
 ### BCM4360 PCIe Gen2 shadow word 0 · 20 December 2026
 
 Source `53a0172c3` continues #681 from 8b6aafd3d with unchanged pins,
