@@ -16,10 +16,22 @@ static enum fault fault;
 static jmp_buf halted;
 static struct air61_read_pass_result pass;
 static uint64_t ram[5][512];
-static unsigned allocated, freed, calls, flushes, reports;
+static unsigned allocated, freed, calls, flushes;
+#ifndef SRVROS_PRO112_EROM
+static unsigned reports;
+#endif
 static const uint64_t base=0x2000000;
 
-#ifdef SRVROS_PRO112_SELECTOR
+#ifdef SRVROS_PRO112_EROM
+extern uint32_t test_erom_read(unsigned);
+static uint32_t fixed_read(uint64_t va) {
+    assert(flushes==520 && !freed && ram[1][7]==0x2002023);
+    if (trial.loads==0) { assert(va==SLOT_BASE+0x3000); return 0x15034360; }
+    if (trial.loads==1) { assert(va==SLOT_BASE+0x30fc); return 0x1810a000; }
+    assert(reading && va>=SLOT_BASE && va<SLOT_BASE+1024 && !(va&3));
+    return test_erom_read((va-SLOT_BASE)/4);
+}
+#elif defined(SRVROS_PRO112_SELECTOR)
 static uint32_t fixed_read(uint64_t va) {
     assert(flushes==520 && !freed && ram[1][7]==0x2002023);
     if (!trial.loads) {
@@ -38,6 +50,9 @@ static void invalidate(uint64_t va) {
         assert(ram[1][7]==(0x2002003|READ_A) && ram[2][0]==(0x2003003|READ_A) && ram[2][1]==0x2004003);
         for (unsigned j=0;j<512;j++) {
             if (j>=2) assert(!ram[2][j]);
+#ifdef SRVROS_PRO112_EROM
+            if (!j) { assert(ram[3][0]==0x80000000a0600039ull); continue; }
+#endif
             assert(ram[3][j]==(j<8?0x80000000a0600019ull+j*4096+(j==3?READ_A:0):0));
             assert(ram[4][j]==0x80000000a0400019ull+j*4096);
         }
@@ -47,6 +62,7 @@ static void invalidate(uint64_t va) {
     if (flushes>=520) assert(!ram[1][7]);
     flushes++;
 }
+#ifndef SRVROS_PRO112_EROM
 void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-cc:")) return;
     assert(trial.attempted && !reports++);
@@ -62,6 +78,7 @@ bool pro112_fence_held(void) {
 #endif
     return fault!=NOT_HELD && !(fault==LOST && ram[1][7]) && !(fault==AFTER && freed);
 }
+#endif
 bool air61_sample_cache1(struct air61_sample_admission *a) {
     a->cache.cpu.physical_bits=39; a->cache.cpu.cr0=0x10000; a->efer=0x800;
     return true;
@@ -72,11 +89,15 @@ bool x86_cache_range(const struct x86_cache_snapshot *s,uint64_t pa,uint32_t n,u
     *m=*p=0; *e=fault==CACHE && n==512; *checks=1;
     return true;
 }
+#ifndef SRVROS_PRO112_EROM
 const struct air61_read_pass_result *vmm_air61_read_window_pass(unsigned i) {
     assert(i==1); return &pass;
 }
+#endif
 uint64_t vmm_kernel_address_space(void) {return base;}
+#ifndef SRVROS_PRO112_EROM
 bool vmm_diagnostic_sole_kernel_root(uint64_t r) {return r==base;}
+#endif
 bool vmm_diagnostic_kernel_physical_unmapped(uint64_t r,const struct vmm_physical_span *b,
  unsigned n,unsigned bits,const struct vmm_alias_ram *ranges,unsigned count,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
@@ -103,6 +124,28 @@ void pmm_free_frame(uint64_t pa) {
     for (unsigned j=0;j<512;j++) assert(!ram[(pa-base)/4096][j]);
     freed++;
 }
+#ifdef SRVROS_PRO112_EROM
+bool test_erom_map(struct air61_read_pass_result *p) {
+    struct limine_memmap_entry range={.base=base,.length=sizeof ram,.type=LIMINE_MEMMAP_USABLE};
+    struct limine_memmap_entry *entry=&range;
+    struct limine_memmap_response map={.entry_count=1,.entries=&entry};
+    memset(&trial,0,sizeof trial);
+    memset(ram,0,sizeof ram);
+    allocated=freed=flushes=calls=rom_loads=0;
+    pass=*p;
+    pass.evidence.retired=true;
+    pass.window.pdpt=base+4096;
+    ram[0][384]=pass.evidence.root_retired[384]=pass.window.pdpt|0x23;
+    *p=pass;
+    uint32_t v;
+    assert(!pro112_erom_word(0,&v));
+    pro112_barmap_once(&map);
+    pro112_barmap_once(&map);
+    assert(!pro112_erom_word(0,&v));
+    assert(trial.removed && trial.absent && !ram[1][7] && flushes==1040 && freed==3);
+    return trial.verified;
+}
+#else
 int main(void) {
     struct limine_memmap_entry range={.base=base,.length=sizeof ram,.type=LIMINE_MEMMAP_USABLE};
     struct limine_memmap_entry *entry=&range;
@@ -140,3 +183,4 @@ int main(void) {
     }
     puts("BAR map host tests passed");
 }
+#endif

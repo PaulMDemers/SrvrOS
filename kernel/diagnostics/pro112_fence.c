@@ -1,4 +1,4 @@
-/* Standalone RAM trial. No BAR access, W1C acknowledgements or DMA grant.
+/* Standalone RAM trial. No W1C acknowledgements or DMA grant.
  * Reset, never a second Command write, returns ownership to the next OS. */
 #include <srvros/air61_read_window.h>
 #include <srvros/console.h>
@@ -152,7 +152,7 @@ void pro112_fence_once(bool ready, const char *cmdline) {
     passed = run(ready,cmdline);
     console_printf("pro112-fence: writes=%u polls=%u held=%u attach=0\n",
         (uint64_t)writes,(uint64_t)polls,(uint64_t)passed);
-#ifdef SRVROS_PRO112_WINSWITCH
+#if defined(SRVROS_PRO112_WINSWITCH) && !defined(SRVROS_PRO112_EROM)
     rehearse();
 #endif
 }
@@ -171,6 +171,11 @@ void pro112_fence_exit(void) {
 
 #ifdef SRVROS_PRO112_BARMAP
 bool pro112_fence_held(void) {
-    return passed && writes==1 && check(4,FENCED);
+    if (!passed || writes!=1 || !check(4,FENCED)) return false;
+#ifdef SRVROS_PRO112_EROM
+    return window_set(D11_PAGE);
+#else
+    return true;
+#endif
 }
 #endif

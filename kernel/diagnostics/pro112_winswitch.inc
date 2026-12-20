@@ -1,4 +1,4 @@
-/* Dedicated Pro11,2 RAM image. PCI configuration only. The ROM address
+/* Dedicated Pro11,2 RAM image. Only the EROM build reads BAR0. The ROM address
  * is the value observed via fixed ChipCommon, never caller supplied. */
 static struct {
     uint32_t saved, selected, restored, delayed;
@@ -27,6 +27,10 @@ static bool can_restore(void) {
         pci_read_config32(card,PRIMARY)==ROM_PAGE;
 }
 
+#ifdef SRVROS_PRO112_EROM
+#include "pro112_erom.inc"
+#endif
+
 static void switch_and_restore(void) {
     if (!passed || writes!=1 || sw.stores || !remapper() ||
         !check(4,FENCED) || !window_set(D11_PAGE)) return;
@@ -37,6 +41,9 @@ static void switch_and_restore(void) {
     pci_write_config32(card,PRIMARY,ROM_PAGE);
     sw.selected=pci_read_config32(card,PRIMARY);
     sw.target_ok=sw.selected==ROM_PAGE && check(4,FENCED) && window_set(ROM_PAGE);
+#ifdef SRVROS_PRO112_EROM
+    if (sw.target_ok) rom.match=capture_rom();
+#endif
     /* No console, delay or early return between selection and rollback. */
     if (can_restore()) {
         sw.stores++;
@@ -46,6 +53,18 @@ static void switch_and_restore(void) {
     sw.restore_ok=sw.restored==sw.saved && check(4,FENCED) && window_set(sw.saved);
 }
 
+#ifdef SRVROS_PRO112_EROM
+/* Called only by the verified mapping owner under IRQ exclusion. */
+bool pro112_erom_switch(void) {
+    if (sw.stores) return false;
+    switch_and_restore();
+    return sw.restore_ok && sw.target_ok && sw.stores==2 && rom.match;
+}
+
+/* Delay and log only after the mapping has been retired. */
+void pro112_erom_finish(void) {
+    report_rom();
+#else
 static void rehearse(void) {
 #ifndef PRO112_SWITCH_HOST_TEST
     uint64_t flags;
@@ -55,12 +74,19 @@ static void rehearse(void) {
 #ifndef PRO112_SWITCH_HOST_TEST
     if (flags&512) __asm__ volatile("sti":::"memory");
 #endif
+#endif
     if (sw.restore_ok && timer_delay_us(20000)) {
         sw.delayed=pci_read_config32(card,PRIMARY);
         sw.ok=sw.delayed==sw.saved && check(4,FENCED) && window_set(sw.saved) &&
               sw.target_ok && sw.stores==2;
     }
-    console_printf("pro112-switch: saved=%x selected=%x restored=%x delayed=%x writes=%u target_ok=%u restore_ok=%u ok=%u loads=0 attach=0\n",
+    console_printf("pro112-switch: saved=%x selected=%x restored=%x delayed=%x writes=%u target_ok=%u restore_ok=%u ok=%u loads=%u attach=0\n",
         (uint64_t)sw.saved,(uint64_t)sw.selected,(uint64_t)sw.restored,(uint64_t)sw.delayed,
-        (uint64_t)sw.stores,(uint64_t)sw.target_ok,(uint64_t)sw.restore_ok,(uint64_t)sw.ok);
+        (uint64_t)sw.stores,(uint64_t)sw.target_ok,(uint64_t)sw.restore_ok,(uint64_t)sw.ok,
+#ifdef SRVROS_PRO112_EROM
+        (uint64_t)rom.loads
+#else
+        (uint64_t)0
+#endif
+    );
 }

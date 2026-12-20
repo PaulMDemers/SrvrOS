@@ -1,6 +1,6 @@
 /* Boot CPU only, before AP or userspace startup. Borrow the same empty
  * PDPT slot just retired by the second remapper sample. No BAR pointer
- * escapes. Only the selector image reads the fixed ChipCommon page. */
+ * escapes. Selector and EROM images verify the fixed ChipCommon page. */
 #include <srvros/air61_read_qualification.h>
 #include <srvros/console.h>
 #include <srvros/pmm.h>
@@ -14,7 +14,7 @@ extern bool pro112_fence_held(void);
 #define RO_UC_NX (VMM_PAGE_NO_EXECUTE | 0x19ull)
 /* Pre-set A on precisely the fixed read path so exact readback and
  * compare-and-unlink remain valid after the CPU walks these tables. */
-#ifdef SRVROS_PRO112_SELECTOR
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
 #define READ_A 0x20ull
 #else
 #define READ_A 0ull
@@ -81,7 +81,11 @@ static bool parents(uint64_t expected) {
 static uint64_t word(unsigned table,unsigned i) {
     if (!table) return i<2 ? trial.frame[i+1]|3|(i==0?READ_A:0) : 0;
     const struct vmm_physical_span *b=&bars[table-1];
-    return i<b->pages ? (b->physical+4096ull*i)|RO_UC_NX|((table==1 && i==3)?READ_A:0) : 0;
+    bool read_path=i==3;
+#ifdef SRVROS_PRO112_EROM
+    read_path |= i==0;
+#endif
+    return i<b->pages ? (b->physical+4096ull*i)|RO_UC_NX|((table==1 && read_path)?READ_A:0) : 0;
 }
 
 static bool exact(void) {
@@ -92,9 +96,9 @@ static bool exact(void) {
     return true;
 }
 
-#ifdef SRVROS_PRO112_SELECTOR
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
 /* Linux BCMA host_pci.c uses the fixed fourth 4 KiB slice for
- * ChipCommon. Never dereference the dynamic window or the EROM value. */
+ * ChipCommon. Never derive a CPU address from a device value. */
 #ifdef BAR_HOST_TEST
 static uint32_t fixed_read(uint64_t);
 #else
@@ -103,6 +107,19 @@ static inline uint32_t fixed_read(uint64_t va) {
     return *(const volatile uint32_t *)(uintptr_t)va;
 }
 #endif
+#ifdef SRVROS_PRO112_EROM
+extern bool pro112_erom_switch(void);
+static bool reading;
+static unsigned rom_loads;
+bool pro112_erom_word(unsigned index,uint32_t *out) {
+    if (!reading || index>=256 || rom_loads>=512 || !out ||
+        !parents(trial.frame[0]|3|READ_A) || !exact()) return false;
+    *out=fixed_read(SLOT_BASE+4ull*index);
+    rom_loads++;
+    return true;
+}
+#endif
+
 static bool identify(uint64_t link) {
     if (!parents(link) || !exact() || !controls()) return false;
     trial.chip=fixed_read(SLOT_BASE+0x3000);
@@ -158,8 +175,16 @@ static bool transact(const struct limine_memmap_response *map) {
     trial.linked=true;
     flush();
     trial.verified=parents(link) && exact() && controls() && exact();
-#ifdef SRVROS_PRO112_SELECTOR
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
     if (trial.verified) trial.verified=identify(link);
+#ifdef SRVROS_PRO112_EROM
+    if (trial.verified) {
+        reading=true;
+        bool captured=pro112_erom_switch();
+        reading=false;
+        trial.verified=controls() && parents(link) && exact() && captured;
+    }
+#endif
 #endif
     /* Always unlink our own tree, even after a failed live check. Never
      * overwrite a foreign parent or recycle frames of uncertain ownership. */
@@ -195,11 +220,15 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
 #ifndef BAR_HOST_TEST
     if (flags&512) __asm__ volatile("sti":::"memory");
 #endif
-#ifdef SRVROS_PRO112_SELECTOR
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
     console_printf("pro112-cc: fixed=12288 id=%x erom=%x loads=%u writes=0\n",
         (uint64_t)trial.chip,(uint64_t)trial.erom,(uint64_t)trial.loads);
 #endif
+    unsigned total=trial.loads;
+#ifdef SRVROS_PRO112_EROM
+    total+=rom_loads;
+#endif
     console_printf("pro112-barmap: linked=%u verified=%u removed=%u absent=%u frames=%u frees=%u invlpg=%u ok=%u loads=%u attach=0\n",
         (uint64_t)trial.linked,(uint64_t)trial.verified,(uint64_t)trial.removed,(uint64_t)trial.absent,
-        (uint64_t)trial.allocated,(uint64_t)trial.freed,(uint64_t)trial.invalidated,(uint64_t)ok,(uint64_t)trial.loads);
+        (uint64_t)trial.allocated,(uint64_t)trial.freed,(uint64_t)trial.invalidated,(uint64_t)ok,(uint64_t)total);
 }

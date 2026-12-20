@@ -3306,7 +3306,9 @@ void kmain(void) {
             (uint64_t)captured,(uint64_t)retired);
 #ifdef SRVROS_PRO112_FENCE
         extern void pro112_fence_once(bool, const char *);
-#ifdef SRVROS_PRO112_WINSWITCH
+#ifdef SRVROS_PRO112_EROM
+        boot_status("Pro11,2: disabling BCM4360 bus mastering before ROM inventory\n");
+#elif defined(SRVROS_PRO112_WINSWITCH)
         boot_status("Pro11,2: disabling Wi-Fi bus mastering, switching and restoring BAR0 without ROM reads\n");
 #else
         boot_status("Pro11,2: checking BCM4360 bus-master disable until reset\n");
@@ -3314,12 +3316,18 @@ void kmain(void) {
         pro112_fence_once(retired, cmdline);
 #ifdef SRVROS_PRO112_BARMAP
         extern void pro112_barmap_once(const struct limine_memmap_response *);
-#ifdef SRVROS_PRO112_SELECTOR
+#ifdef SRVROS_PRO112_EROM
+        boot_status("Pro11,2: comparing two Wi-Fi ROM reads and restoring BAR0\n");
+#elif defined(SRVROS_PRO112_SELECTOR)
         boot_status("Pro11,2: checking fixed Wi-Fi chip ID without changing the BAR0 window\n");
 #else
         boot_status("Pro11,2: checking fenced Wi-Fi BAR mappings and removal, no register loads\n");
 #endif
         pro112_barmap_once(memmap_request.response);
+#ifdef SRVROS_PRO112_EROM
+        extern void pro112_erom_finish(void);
+        pro112_erom_finish();
+#endif
 #endif
 #endif
 #else

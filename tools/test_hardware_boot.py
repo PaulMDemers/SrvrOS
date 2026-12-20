@@ -4492,6 +4492,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_remap_private_kernel(self):
         self.check_pro112_private_kernel("remap")
 
+    def test_pro112_erom_private_kernel(self):
+        self.check_pro112_private_kernel("erom")
+
     def test_pro112_winswitch_private_kernel(self):
         self.check_pro112_private_kernel("winswitch")
 

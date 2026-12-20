@@ -85,7 +85,7 @@ bool timer_delay_us(uint64_t us) {
     return !stopped;
 }
 uint64_t timer_monotonic_us(void) { return ++now; }
-bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==4096; }
+bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==series.root; }
 const struct air61_read_series_result *vmm_air61_read_window_result(void) { return &series; }
 const struct air61_read_pass_result *vmm_air61_read_window_pass(unsigned i) { return &passes[i]; }
 void console_printf(const char *fmt, ...) {
@@ -130,6 +130,9 @@ static void reset(void) {
     pro112_aer_capture(false);
     pro112_aer_capture(true);
 }
+#ifdef SRVROS_PRO112_EROM
+#include "test_pro112_erom.inc"
+#else
 static void trial(bool success,unsigned expected) {
     pro112_fence_once(true,args);
     assert(passed==success && stores==expected);
@@ -208,3 +211,4 @@ int main(int argc,char **argv) {
     reset(); pro112_fence_once(false,args); trial(false,0);
     puts("Pro11,2 fence: admission, 16-bit store, timeout, delayed drift and no retry passed");
 }
+#endif
