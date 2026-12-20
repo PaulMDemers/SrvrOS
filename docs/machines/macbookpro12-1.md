@@ -6871,3 +6871,13 @@ changed and both standard releases matched backups. Automatic return
 requires operator confirmation. The remaining comparison needs an
 enabled-empty first sample under the same trace. This disabled sample
 cannot establish the sleeping state, identify a writer or free the ring.
+
+The operator confirmed automatic Ubuntu return for session
+`00066317a4f63ce3-00`. The controlled repeat uses the same installed
+`b2f82be9f7c72745` payload and unchanged one-shot entry. Local run
+`hardware-macbookpro12-1/first-copy-b2f82be9f7c72745` preserves that
+disabled baseline separately. Preflight verified the desktop render
+node and matched 11 clients over 5.206 s with zero copy delta. The
+launcher requires three warm-ups and 15 verified private 4 KiB copies
+with positive aggregate i915 copy activity and closed resources before
+arming one boot. Only the guarded SrvrOS sample can classify the result.
