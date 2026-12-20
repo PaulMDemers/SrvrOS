@@ -1,0 +1,116 @@
+#include <assert.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdarg.h>
+#define BAR_HOST_TEST
+#include "../kernel/diagnostics/pro112_barmap.c"
+
+enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
+             LOST, BAD_LEAF, FOREIGN, LOST_TAG, AFTER };
+static enum fault fault;
+static jmp_buf halted;
+static struct air61_read_pass_result pass;
+static uint64_t ram[5][512];
+static unsigned allocated, freed, calls, flushes, reports;
+static const uint64_t base=0x2000000;
+
+static _Noreturn void stop(void) { longjmp(halted,1); }
+static void invalidate(uint64_t va) {
+    unsigned i=flushes%520;
+    assert(va==0xffffc001c0000000ull+(i<8?i*4096:0x200000+(i-8)*4096));
+    if (!flushes) {
+        assert(ram[1][7]==0x2002003 && ram[2][0]==0x2003003 && ram[2][1]==0x2004003);
+        for (unsigned j=0;j<512;j++) {
+            if (j>=2) assert(!ram[2][j]);
+            assert(ram[3][j]==(j<8?0x80000000a0600019ull+j*4096:0));
+            assert(ram[4][j]==0x80000000a0400019ull+j*4096);
+        }
+        if (fault==BAD_LEAF) ram[4][511]|=2;
+        if (fault==FOREIGN) ram[1][7]=0x777003;
+    }
+    if (flushes>=520) assert(!ram[1][7]);
+    flushes++;
+}
+void console_printf(const char *fmt,...) {
+    assert(trial.attempted && !reports++);
+    va_list ap;
+    va_start(ap,fmt);
+    for (unsigned i=0;i<7;i++) (void)va_arg(ap,uint64_t);
+    assert(va_arg(ap,uint64_t)==(fault==GOOD));
+    va_end(ap);
+}
+bool pro112_fence_held(void) {
+    return fault!=NOT_HELD && !(fault==LOST && ram[1][7]) && !(fault==AFTER && freed);
+}
+bool air61_sample_cache1(struct air61_sample_admission *a) {
+    a->cache.cpu.physical_bits=39; a->cache.cpu.cr0=0x10000; a->efer=0x800;
+    return true;
+}
+bool x86_cache_range(const struct x86_cache_snapshot *s,uint64_t pa,uint32_t n,unsigned idx,
+                     unsigned *m,unsigned *p,unsigned *e,unsigned *checks) {
+    assert(s && idx==3 && ((pa==0xa0600000 && n==8)||(pa==0xa0400000 && n==512)));
+    *m=*p=0; *e=fault==CACHE && n==512; *checks=1;
+    return true;
+}
+const struct air61_read_pass_result *vmm_air61_read_window_pass(unsigned i) {
+    assert(i==1); return &pass;
+}
+uint64_t vmm_kernel_address_space(void) {return base;}
+bool vmm_diagnostic_sole_kernel_root(uint64_t r) {return r==base;}
+bool vmm_diagnostic_kernel_physical_unmapped(uint64_t r,const struct vmm_physical_span *b,
+ unsigned n,unsigned bits,const struct vmm_alias_ram *ranges,unsigned count,
+ struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
+    assert(r==base && n==2 && b==bars && bits==39 && ranges && count==1 && out && d);
+    assert(!ram[1][7]);
+    calls++;
+    return fault!=ALIAS;
+}
+void *pmm_phys_to_virt(uint64_t pa) {
+    assert(pa>=base && pa<base+sizeof ram && !(pa&4095));
+    return ram[(pa-base)/4096];
+}
+uint64_t pmm_alloc_frames_above_tagged(uint64_t n,uint64_t min,enum pmm_frame_tag tag) {
+    assert(n==1 && min==base && tag==PMM_FRAME_PAGE_TABLE && allocated<3);
+    if ((unsigned)fault==FIRST+allocated) return 0;
+    return base+4096*(2+allocated++);
+}
+bool pmm_frame_has_tag(uint64_t pa,enum pmm_frame_tag tag) {
+    if (fault==LOST_TAG && flushes==1040) return false;
+    return tag==(pa<base+4096*(2+allocated-freed)?PMM_FRAME_PAGE_TABLE:PMM_FRAME_FREE);
+}
+void pmm_free_frame(uint64_t pa) {
+    assert(!ram[1][7] && pa==base+4096*(1+allocated-freed));
+    for (unsigned j=0;j<512;j++) assert(!ram[(pa-base)/4096][j]);
+    freed++;
+}
+int main(void) {
+    struct limine_memmap_entry range={.base=base,.length=sizeof ram,.type=LIMINE_MEMMAP_USABLE};
+    struct limine_memmap_entry *entry=&range;
+    struct limine_memmap_response map={.entry_count=1,.entries=&entry};
+    for (fault=GOOD;fault<=AFTER;fault++) {
+        memset(&trial,0,sizeof trial);
+        memset(ram,0,sizeof ram);
+        memset(&pass,0,sizeof pass);
+        allocated=freed=flushes=calls=reports=0;
+        pass.evidence.retired=true;
+        pass.window.pdpt=base+4096;
+        ram[0][384]=pass.evidence.root_retired[384]=pass.window.pdpt|0x23;
+        if (fault==OCCUPIED) ram[1][7]=3;
+        if (setjmp(halted)) {
+            assert((fault==FOREIGN || fault==LOST_TAG) && !freed);
+            if (fault==FOREIGN) assert(ram[1][7]==0x777003);
+            continue;
+        }
+        pro112_barmap_once(&map);
+        pro112_barmap_once(&map);
+        assert(reports==1);
+        if (fault==NOT_HELD) assert(!calls && !allocated);
+        assert(fault!=FOREIGN && fault!=LOST_TAG && allocated==freed);
+        assert(ram[1][7]==(fault==OCCUPIED?3:0));
+        if (fault==GOOD || fault==LOST || fault==BAD_LEAF || fault==AFTER)
+            assert(flushes==1040 && freed==3 && calls>=2);
+        else assert(!flushes);
+    }
+    puts("BAR map host tests passed");
+}

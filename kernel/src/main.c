@@ -3308,6 +3308,11 @@ void kmain(void) {
         extern void pro112_fence_once(bool, const char *);
         boot_status("Pro11,2: checking BCM4360 bus-master disable until reset\n");
         pro112_fence_once(retired, cmdline);
+#ifdef SRVROS_PRO112_BARMAP
+        extern void pro112_barmap_once(const struct limine_memmap_response *);
+        boot_status("Pro11,2: checking fenced Wi-Fi BAR mappings and removal, no register loads\n");
+        pro112_barmap_once(memmap_request.response);
+#endif
 #endif
 #else
         bool retired=captured && haswell_air61_read_qualify();

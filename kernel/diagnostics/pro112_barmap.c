@@ -1,0 +1,168 @@
+/* Boot CPU only, before AP or userspace startup. Borrow the same empty
+ * PDPT slot just retired by the second remapper sample. No BAR pointer
+ * escapes. Only INVLPG gets a target VA, never a load or store. */
+#include <srvros/air61_read_qualification.h>
+#include <srvros/console.h>
+#include <srvros/pmm.h>
+#include <srvros/vmm.h>
+#include "../src/drivers/intel_alias_ram.inc"
+
+extern bool pro112_fence_held(void);
+
+#define SLOT_BASE 0xffffc001c0000000ull
+#define ADDRESS 0x7ffffff000ull
+#define RO_UC_NX (VMM_PAGE_NO_EXECUTE | 0x19ull)
+static const struct vmm_physical_span bars[] = {{0xa0600000,8},{0xa0400000,512}};
+static struct intel_alias_ram_catalog catalog;
+static struct {
+    uint64_t root, pdpt, frame[3];
+    unsigned allocated, freed, invalidated;
+    bool attempted, linked, verified, removed, absent;
+} trial;
+
+#ifdef BAR_HOST_TEST
+static void invalidate(uint64_t);
+static void stop(void);
+#else
+static void invalidate(uint64_t va) {
+    __asm__ volatile("invlpg (%0)" :: "r"(va) : "memory");
+}
+static _Noreturn void stop(void) {
+    console_printf("pro112-barmap: uncertain ownership, halted\n");
+    for (;;) __asm__ volatile("cli; hlt");
+}
+#endif
+
+static bool in_ram(uint64_t pa) {
+    if (!pa || (pa & ~ADDRESS)) return false;
+    for (unsigned i=0; i<catalog.count; i++) {
+        const struct vmm_alias_ram *r=&catalog.ranges[i];
+        if (pa>=r->base && pa+4096<=r->base+r->length) return true;
+    }
+    return false;
+}
+
+static bool unmapped(void) {
+    struct vmm_alias_inventory inv;
+    struct vmm_unmapped_detail detail;
+    return vmm_diagnostic_kernel_physical_unmapped(trial.root,bars,2,39,
+        catalog.ranges,catalog.count,&inv,&detail);
+}
+
+static bool controls(void) {
+    struct air61_sample_admission a={0};
+    if (!air61_sample_cache1(&a) || !(a.efer & (1ull<<11)) ||
+        !(a.cache.cpu.cr0 & (1ull<<16)) || a.cache.cpu.physical_bits!=39) return false;
+    for (unsigned i=0; i<2; i++) {
+        unsigned m,p,e,n;
+        if (!x86_cache_range(&a.cache,bars[i].physical,bars[i].pages,3,&m,&p,&e,&n) ||
+            p || e || !n) return false;
+    }
+    return pro112_fence_held();
+}
+
+static bool parents(uint64_t expected) {
+    if (!vmm_diagnostic_sole_kernel_root(trial.root)) return false;
+    const struct air61_window_evidence *e=&vmm_air61_read_window_pass(1)->evidence;
+    volatile uint64_t *root=pmm_phys_to_virt(trial.root), *pdpt=pmm_phys_to_virt(trial.pdpt);
+    for (unsigned i=0; i<512; i++)
+        if (root[i]!=e->root_retired[i] || pdpt[i]!=(i==7?expected:e->pdpt_retired[i])) return false;
+    return true;
+}
+
+static uint64_t word(unsigned table,unsigned i) {
+    if (!table) return i<2 ? trial.frame[i+1]|3 : 0;
+    const struct vmm_physical_span *b=&bars[table-1];
+    return i<b->pages ? (b->physical+4096ull*i)|RO_UC_NX : 0;
+}
+
+static bool exact(void) {
+    for (unsigned t=0; t<3; t++) {
+        volatile uint64_t *page=pmm_phys_to_virt(trial.frame[t]);
+        for (unsigned i=0; i<512; i++) if (page[i]!=word(t,i)) return false;
+    }
+    return true;
+}
+
+static void flush(void) {
+    for (unsigned b=0; b<2; b++)
+        for (unsigned i=0; i<bars[b].pages; i++) {
+            invalidate(SLOT_BASE+0x200000ull*b+4096ull*i);
+            trial.invalidated++;
+        }
+}
+
+static bool transact(const struct limine_memmap_response *map) {
+    const struct air61_read_pass_result *pass=vmm_air61_read_window_pass(1);
+    if (!pass || !pass->evidence.retired || pass->evidence.pdpt_retired[7] ||
+        !intel_alias_ram_prepare(&catalog,map)) return false;
+    for (unsigned i=0; i<catalog.count; i++) {
+        const struct vmm_alias_ram *r=&catalog.ranges[i];
+        if (r->base<0xa0608000ull && r->base+r->length>0xa0400000ull) return false;
+    }
+    trial.root=vmm_kernel_address_space();
+    trial.pdpt=pass->window.pdpt;
+    uint64_t entry=pass->evidence.root_retired[384];
+    if (!in_ram(trial.root) || !in_ram(trial.pdpt) || trial.root==trial.pdpt ||
+        (entry&ADDRESS)!=trial.pdpt || (entry&3)!=3 ||
+        (entry&~(ADDRESS|VMM_PAGE_NO_EXECUTE|0x3bull)) || !parents(0) ||
+        !unmapped() || !controls()) return false;
+    for (unsigned i=0; i<3; i++) {
+        uint64_t pa=pmm_alloc_frames_above_tagged(1,0x2000000,PMM_FRAME_PAGE_TABLE);
+        if (!pa) goto release;
+        if (pa<0x2000000 || pa==trial.root || pa==trial.pdpt || !in_ram(pa) ||
+            !pmm_frame_has_tag(pa,PMM_FRAME_PAGE_TABLE)) stop();
+        for (unsigned j=0; j<i; j++) if (pa==trial.frame[j]) stop();
+        trial.frame[i]=pa;
+        trial.allocated++;
+    }
+    for (unsigned t=0; t<3; t++) {
+        volatile uint64_t *page=pmm_phys_to_virt(trial.frame[t]);
+        for (unsigned i=0; i<512; i++) page[i]=word(t,i);
+    }
+    uint64_t *slot=(uint64_t *)pmm_phys_to_virt(trial.pdpt)+7;
+    uint64_t link=trial.frame[0]|3, expected=0;
+    if (!exact() || !controls() || !parents(0) ||
+        !__atomic_compare_exchange_n(slot,&expected,link,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST))
+        goto release;
+    trial.linked=true;
+    flush();
+    trial.verified=parents(link) && exact() && controls() && exact();
+    /* Always unlink our own tree, even after a failed live check. Never
+     * overwrite a foreign parent or recycle frames of uncertain ownership. */
+    expected=link;
+    if (!__atomic_compare_exchange_n(slot,&expected,0,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST)) stop();
+    flush();
+    trial.removed=parents(0);
+    if (!trial.removed) stop();
+release:
+    trial.absent=unmapped();
+    if (!trial.absent && trial.linked) stop();
+    for (unsigned i=trial.allocated; i; i--) {
+        uint64_t pa=trial.frame[i-1];
+        if (!pmm_frame_has_tag(pa,PMM_FRAME_PAGE_TABLE)) stop();
+        volatile uint64_t *page=pmm_phys_to_virt(pa);
+        for (unsigned j=0; j<512; j++) page[j]=0;
+        pmm_free_frame(pa);
+        if (!pmm_frame_has_tag(pa,PMM_FRAME_FREE)) stop();
+        trial.freed++;
+    }
+    return trial.verified && trial.removed && trial.absent && trial.freed==3 &&
+        trial.invalidated==1040 && parents(0) && unmapped() && controls();
+}
+
+void pro112_barmap_once(const struct limine_memmap_response *map) {
+    if (trial.attempted) return;
+    trial.attempted=true;
+#ifndef BAR_HOST_TEST
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+#endif
+    bool ok=pro112_fence_held() && transact(map);
+#ifndef BAR_HOST_TEST
+    if (flags&512) __asm__ volatile("sti":::"memory");
+#endif
+    console_printf("pro112-barmap: linked=%u verified=%u removed=%u absent=%u frames=%u frees=%u invlpg=%u ok=%u loads=0 attach=0\n",
+        (uint64_t)trial.linked,(uint64_t)trial.verified,(uint64_t)trial.removed,(uint64_t)trial.absent,
+        (uint64_t)trial.allocated,(uint64_t)trial.freed,(uint64_t)trial.invalidated,(uint64_t)ok);
+}

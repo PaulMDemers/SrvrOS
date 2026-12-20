@@ -82,7 +82,7 @@ static bool check(unsigned phase, unsigned command) {
         if (!i && aer[0] != 0x13c10001) return false;
     }
     uint32_t status = pci_read_config32(card,0xb4), cmd = pci_read_config32(card,4);
-    console_printf("pro112-fence-state: phase=%u command=%x device=%x ue=%x ce=%x us=%u\n",
+    if (phase<4) console_printf("pro112-fence-state: phase=%u command=%x device=%x ue=%x ce=%x us=%u\n",
         (uint64_t)phase,(uint64_t)cmd,(uint64_t)status,(uint64_t)aer[1],(uint64_t)aer[4],timer_monotonic_us());
     return cmd == (0x08100000u | command) && status == 0x00123c10 &&
         aer[1] == 0x8000 && !aer[2] && aer[3] == 0x62030 &&
@@ -122,3 +122,9 @@ void pro112_fence_exit(void) {
     console_printf("pro112-fence-end: writes=%u held=%u restore=reset attach=0\n",
                    (uint64_t)writes,(uint64_t)held);
 }
+
+#ifdef SRVROS_PRO112_BARMAP
+bool pro112_fence_held(void) {
+    return passed && writes==1 && check(4,FENCED);
+}
+#endif

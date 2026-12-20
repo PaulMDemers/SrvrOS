@@ -4492,6 +4492,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_remap_private_kernel(self):
         self.check_pro112_private_kernel("remap")
 
+    def test_pro112_barmap_private_kernel(self):
+        self.check_pro112_private_kernel("barmap")
+
     def test_pro112_fence_private_kernel(self):
         self.check_pro112_private_kernel("fence")
 
