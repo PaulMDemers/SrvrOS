@@ -2,18 +2,32 @@
 
 ## Saved networks in tear-free Home
 
-Branch `device/macbookair6-1/wifi-profiles` starts from `300e05a0e`
+Branch `device/macbookair6-1/wifi-profiles` was rebased onto `70224da1b`
 with Apps `c831f780`, UI `4c05fc09` and Ports `d1868d11`. The private
 v7 Home profile uses the Air7,2 Settings catalog, encrypted workspace
 store and radio controller with the Air6,1 PCI layout, one-tick radio
 wait, Haswell display and laptop services. The dedicated v6 image
-retains the earlier single-network prompt. Preserve the installed
-`9eb5d3ccd9ef6eaf` as recovery for the first v7 trial.
+retains the earlier single-network prompt. Release `9eb5d3ccd9ef6eaf`
+remains available as recovery.
 
-[Run the two-boot check](../testing.md#air61-saved-networks) before
-claiming native persistence. Separate automatic startup, manual
-disconnect and recovery from actual radio loss in the results. An
-access point outage requires its own physical evidence.
+Before the rebase, release `14a29ac3c1550661` passed the
+[two-boot check](../testing.md#air61-saved-networks) on this unit.
+
+- On the first boot, Settings saved one WPA2 network. After a manual
+  disconnect and rescan, Connect reused the saved profile without another
+  password submission. Both leases retired cleanly. The workspace held
+  one 544-byte profile store with no temporary file. The input log flagged
+  two suppressed taps during physical clicks.
+- On the second boot, Home joined automatically and received a DHCP lease.
+  No Wi-Fi control actions, saves, manual rescans or losses occurred.
+  The connection remained active until exit. The worker released the lease
+  and cleared its keys. No attention records remained.
+- All 1,840 display latches across the two boots were on time. Both
+  sessions restored the display and returned to Ubuntu with the adapter
+  bound to its host driver.
+
+Recovery from beacon loss and lease expiry passed in the radio model.
+Reconnection after an access point outage still needs a physical test.
 No USB Wi-Fi, account migration or other model acceptance changes.
 
 ## Internal BCM4360 attach
