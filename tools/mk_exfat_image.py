@@ -154,12 +154,12 @@ def bundle_files(root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--trackpad-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air62-home|--trackpad-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
-    sizes = {"--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048}
+    sizes = {"--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048, "--air62-home": 54 * 2048}
     profile = sys.argv[2] if len(sys.argv) > 2 else ""
     compact = profile in sizes
     total_sectors = 6144 if capture_only else sizes.get(profile, TOTAL_SECTORS)
@@ -659,7 +659,9 @@ def main():
     www_assets_entries_data = []
     for name, data in www_asset_files:
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
-    if ssd_checklist:
+    if profile=="--air62-home":
+        help_files.append(("home62.txt",Path(__file__).with_name("air62-home.txt").read_bytes()))
+    elif ssd_checklist:
         help_files.append(("air62.txt",Path(__file__).with_name("air62-ssd.txt").read_bytes()))
     elif air62_checklist:
         help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))

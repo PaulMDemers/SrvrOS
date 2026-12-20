@@ -80,6 +80,19 @@ class Probe(unittest.TestCase):
             boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_run=2)
 
 
+    def test_air62_home(self):
+        for revision, mode in ((19, "trial"), (20, "daily")):
+            version = boot.air62_ssd_version(revision, VOLUME)
+            cfg = boot.limine_config(RELEASE, version)
+            self.assertIn(f"srvros.storage=ram srvros.desktop=session srvros.ssd=read-only "
+                          f"srvros.workspace-volume={VOLUME} srvros.desktop-release={RELEASE} "
+                          f"srvros.ssd-health=read srvros.air62-home={mode}\n", cfg)
+        for bad in (dict(air62_home_trial=True),
+                    dict(air62_home_volume=VOLUME, air62_desktop_volume=VOLUME),
+                    dict(air62_home_volume=VOLUME, air62_ssd_auto=True)):
+            with self.assertRaises(ValueError):
+                boot.stage(**bad)
+
     def test_air62_standard_desktop(self):
         cfg = boot.limine_config(RELEASE, boot.air62_ssd_version(17, VOLUME))
         cmd = next(line.split("cmdline: ")[1] for line in cfg.splitlines() if "cmdline: " in line)
@@ -476,10 +489,17 @@ class Probe(unittest.TestCase):
         lazy = lazy.replace("files=6 writable=no","lazy=yes writable=no").replace(visits,smart+visits)
         lazy = lazy.replace("2100 latest=2100","1781 latest=1781").replace("desktop-release="+RELEASE,
                         "desktop-release="+RELEASE+" srvros.ssd-health=read")
-        def verify_lazy(data):
+        def verify_lazy(data, home=None):
             return air62.compare_receipt(data, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True,
-                                         general=True, desktop_trial=True, standard=True, health=True)
+                                         general=True, desktop_trial=True, standard=True, health=True, home=home)
         self.assertEqual(verify_lazy(lazy)["smart"]["temperature_c"], 32)
+        for mode in ("trial", "daily"):
+            record = lazy.replace("srvros.ssd-health=read", "srvros.ssd-health=read srvros.air62-home="+mode)
+            self.assertEqual(verify_lazy(record, mode)["exits"], 2)
+            with self.assertRaises(ValueError):
+                verify_lazy(record)
+            with self.assertRaises(ValueError):
+                verify_lazy(record.replace("ata_writes=0", "ata_writes=1"), mode)
         warning = lazy.replace("status=ok", "status=threshold-exceeded")
         self.assertEqual(verify_lazy(warning)["smart"]["status"], "threshold-exceeded")
         disabled = lazy.replace(smart, "air62-ssd-smart: snapshot=boot status=disabled attributes=0\n" +

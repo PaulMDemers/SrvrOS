@@ -12,6 +12,7 @@ struct desktop_preferences_store {
     uint64_t revision,changed_at;
     unsigned status,dirty_mask;
     uint32_t disk_crc;
+    int baseline_known;
     int initialized,loading,existing,writable,dirty;
     const char *portable_path;
     struct desk_preferences machine_value;
@@ -34,6 +35,8 @@ int desktop_preferences_set(struct desktop_preferences_store *store,const struct
  * Returns 0 while loading/writing/reaping, 1 only when known saved and retired,
  * -1 when durability cannot be established. Poll again while it returns 0. */
 int desktop_preferences_finish(struct desktop_preferences_store *store,uint64_t ticks);
+/* Retry only with an established file baseline and the original version check. */
+int desktop_preferences_retry(struct desktop_preferences_store *store);
 /* Abandon final retirement on a canceled close; accepted writes remain polled
  * by desktop_preferences_poll and later edits can continue using the helper. */
 void desktop_preferences_finish_cancel(struct desktop_preferences_store *store);
