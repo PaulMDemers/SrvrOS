@@ -6628,3 +6628,100 @@ reported success. Only .srvros/meta changed among existing USB files.
 SSD buffers stayed pinned with both engines running, shared translation
 stayed off at both samples and Wi-Fi remained fenced. Peer replay
 still denies retirement. Preserve the same restrictions.
+
+### Ubuntu shutdown and inherited blitter · 20 December 2026
+
+Read-only audit from `f1a8a4b71`. No build, device action or reboot.
+Pins remain SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac`, SrvrPorts
+`d1868d112`. Keep the current safeguards and protected 64 KiB range.
+
+**The observed enabled queue cannot be the unchanged Ubuntu copy
+context.** The leading explanation is initialization of a fixed
+legacy ring during platform startup. No sample identifies the writer
+or explains which boots select that path. The copy workload may
+indirectly affect timing or power state.
+
+#### Matching Ubuntu source
+
+Verified the 7.0.0-48.48 source package against APT and the earlier
+[i915 audit](macbookpro12-1-i915.md) hash
+`f830e195fd80fb933edba1ab185e476811a961bbefee87489b2d4a67921bab22`.
+Local line numbers below refer to that package. Links compare upstream v7.0.
+
+* [Kernel restart](https://github.com/torvalds/linux/blob/v7.0/kernel/reboot.c)
+  calls device_shutdown before syscore shutdown and machine restart.
+  The PCI shutdown callback resumes the device and dispatches the
+  driver. PCI's explicit master clear there is conditional on kexec.
+  The current Ubuntu boot reports ACPI and cold in /sys/kernel/reboot.
+  These settings cannot identify which reset method succeeded on a
+  prior boot. The x86 reset loop has fallbacks.
+* i915_pci.c 1021–1033 invokes
+  [i915_driver_shutdown](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_driver.c)
+  (Ubuntu 1024 onward). It shuts down display clients and modesetting,
+  interrupts and encoders, then calls i915_gem_suspend. The
+  [GEM path](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gem/i915_gem_pm.c)
+  (22–52) flushes deferred work and prepares each GT. The
+  [GT path](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_pm.c)
+  (313–335) waits for idle if awake with an initial HZ/2 timeout
+  and a wedge path on timeout. The normal reboot callback does
+  not call i915_gem_suspend_late. Do not assume its later
+  gt_sanitize path or the next Linux probe reset ran at shutdown.
+* The [copy helper](../../tools/pro121_i915_page.c) creates a user
+  context and submits I915_EXEC_BLT. Broadwell selects logical
+  contexts. [GEM context setup](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gem/i915_gem_context.c)
+  (987–989) gives non-compute engines 16 KiB. The ordinary kernel
+  context is 4 KiB (gt/intel_engine_cs.c 1423). The
+  [logical ring](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_lrc.c)
+  (1144, 1547–1550) encodes size minus 4096 plus VALID. This gives
+  0x3001 for the helper and 0x0001 for the ordinary kernel context.
+  The 4096-byte copy length is unrelated to ring size.
+* [Execlists setup](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_execlists_submission.c)
+  (2921–2933) sets [run-list bit 15](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_engine_regs.h)
+  at engine base + 0x29c. The existing [completion observer](../../kernel/src/drivers/intel_completion_audit.c)
+  includes BCS 0x2229c as its third BCS context word. Both passes
+  on all 48 boots with context records gave BCS 512,0,0 including
+  all 14 enabled boots. Bit 15 was clear in every sample. The
+  enabled 0xf001 instead describes 64 KiB starting at 0x03eef000.
+  Ten enabled boots also verified the 16 translations to stolen
+  pages [16112,16128). This places the end exactly 1 MiB below
+  the end of stolen memory. No command bytes were read.
+
+#### Expanded comparison
+
+The local hardware evidence directory `shutdown-audit` contains
+replay.py, summary.json and source.sha256. Match each launch by
+Ubuntu boot ID and one new boot.log from the USB before/after
+inventories. Verify its hash, release, session and both queue passes.
+This cohort concerns early GPU state only. It includes incomplete
+later trials and is not an acceptance count.
+
+| Observation | Enabled | Disabled |
+|---|---:|---:|
+| Matched boots | 14 | 35 |
+| Reboot target | 14 | 34 |
+| Poweroff target | 0 | 1 |
+| Audio bound before primary fbcon | 5 | 9 |
+| Explicit copy series | 1 | 2 |
+| Five early blitter samples | 11 | 33 |
+| GNOME Shell stopped to reboot target | 2.350–2.728 s | 2.402–2.753 s |
+| Reboot target to journal stop | 87–124 ms | 87–125 ms |
+
+All 49 reported Ubuntu 7.0.0-48-generic and Apple EFI 1.1.
+Three releases produced both states on different boots. The earlier
+audio-order pattern weakened with more data. No matching journal
+message identified an i915 shutdown reset or hang. The journal ends
+before we can verify the final GPU state. In all 44 complete series
+the first sample began 2.034–2.087 ms after wake began and the queue
+stayed in the same state through the last sample. One additional
+disabled boot stopped after four samples. Its initialization was
+blocked and it contributes no fifth sample or context result.
+
+**Next discriminator.** Keep the control observer opportunistically
+on appropriate diagnostic boots. Compare an early EFI snapshot of
+GOP mode, plane and the 16 translations before and after loader
+display setup with the first guarded kernel sample on the same boot.
+The current EFI evidence does not capture the engine across that
+boundary. Do not read sleeping engine registers or infer active
+submission from a mapped buffer. Equal translation snapshots alone
+could not identify a control writer. Neither branch conveys ownership.
+No change to USB timing, GPU reset or retirement, VT-d, SSD or Wi-Fi.
