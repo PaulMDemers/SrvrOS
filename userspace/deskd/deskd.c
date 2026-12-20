@@ -3386,7 +3386,11 @@ int main(int argc,char **argv) {
     if(gpu_cycle) {
         s.scene.automatic_test=1;
 #ifdef SRVROS_PRO121_MOTION
+#ifdef SRVROS_PRO121_SWEEP
+        strcpy(s.scene.notice,sweep_prompt(0,0));
+#else
         strcpy(s.scene.notice,motion_prompt(0));
+#endif
 #else
         strcpy(s.scene.notice,"GPU diagnostics. Help will close automatically after 15 seconds. No input needed.");
 #endif
@@ -3548,6 +3552,26 @@ int main(int argc,char **argv) {
             }
 #ifdef SRVROS_PRO121_MOTION
             if(cycle_ready && !s.exiting && !scan_trial.pending.retried) {
+#ifdef SRVROS_PRO121_SWEEP
+                unsigned phase=sweep_phase(t-cycle_ready),slot=sweep_slot(phase,t-cycle_ready);
+                if(phase==3 && !sweep.resized && drag<0 && resize<0 && !buttons && !s.pointer_pid) {
+                    struct desktop_window *help=desktop_window_at(&s.scene,0);
+                    if(help && help->application==DESK_APP_HELP && !help->maximized &&
+                       session_client(&s,0)->pid && !session_client(&s,0)->awaiting) {
+                        struct desk_rect target=help->frame;
+                        target.w=562;target.h=445;
+                        sweep.resized=resize_apply(&s,0,target)?1:2;
+                    }
+                }
+                if(phase!=movement.phase || slot!=sweep.slot) {
+                    if(phase!=movement.phase)
+                        desk_log("pro121-motion-phase: %u elapsed=%llu\n",phase,(unsigned long long)(t-cycle_ready));
+                    movement.phase=phase;
+                    sweep_transition(slot);
+                    strcpy(s.scene.notice,sweep_prompt(phase,slot));
+                    desk_damage_add(&s.damage,(struct desk_rect){0,height-112,width,36});
+                }
+#else
                 unsigned phase=motion_phase(t-cycle_ready);
                 if(phase!=movement.phase) {
                     movement.phase=phase;
@@ -3555,6 +3579,7 @@ int main(int argc,char **argv) {
                     desk_damage_add(&s.damage,(struct desk_rect){0,height-112,width,36});
                     desk_log("pro121-motion-phase: %u elapsed=%llu\n",phase,(unsigned long long)(t-cycle_ready));
                 }
+#endif
             }
 #endif
             if(!s.exiting && ((cycle_ready && t-cycle_ready>=cycle_dwell) ||
@@ -4328,6 +4353,9 @@ int main(int argc,char **argv) {
         int cursor_changed=0,window_moved=0;
 #ifdef SRVROS_PRO121_MOTION
         unsigned motion_kind=0;
+#ifdef SRVROS_PRO121_SWEEP
+        unsigned sweep_dx=0,sweep_dy=0;
+#endif
 #endif
         long poll_clock=timed?srv_monotonic_us():0;
         uint64_t poll_time=poll_clock>0?(uint64_t)poll_clock:0;
@@ -4503,6 +4531,14 @@ int main(int argc,char **argv) {
                         capture_edges++;
 #ifdef SRVROS_PRO121_MOTION
                     if(w->frame.x!=drag_last.x || w->frame.y!=drag_last.y)motion_kind=2;
+#ifdef SRVROS_PRO121_SWEEP
+                    if(sweep.slot && motion_kind==2) {
+                        if(drag!=0 || w->application!=DESK_APP_HELP)sweep.bad++;
+                        sweep.width=w->frame.w;sweep.height=w->frame.h;
+                        int dx=w->frame.x-drag_last.x,dy=w->frame.y-drag_last.y;
+                        sweep_dx+=dx<0?-dx:dx;sweep_dy+=dy<0?-dy:dy;
+                    }
+#endif
 #endif
                     if(paced && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))window_moved=1;
                     if(ehci_gesture_trial && (e.buttons&MOUSE_LEFT) && (w->frame.x!=drag_last.x || w->frame.y!=drag_last.y))
@@ -4772,8 +4808,14 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_MOTION
             if(!failed) {
                 long end=movement.deferred_at?srv_monotonic_us():0;
+#ifdef SRVROS_PRO121_SWEEP
+                if(motion_kind==2 && sweep.slot)sweep_move(sweep_dx,sweep_dy,scan_trial.begin);
+                sweep_retry(movement.phase,motion_kind,movement.origin,movement.deferred_at,&s.damage,scan_trial.sample,
+                    scan_trial.pending.retried,scan_trial.fallback==prior_fallback,end);
+#else
                 retry_record(movement.phase,motion_kind,&s.damage,scan_trial.sample,
                     scan_trial.pending.retried,scan_trial.fallback==prior_fallback,end);
+#endif
                 motion_record(&movement,motion_kind,&scan_trial,prior_fallback,prior_invalid,prior_late,end);
             }
 #endif
@@ -5375,6 +5417,9 @@ int main(int argc,char **argv) {
     if(life_stop(&worker)){srv_puts("deskd: lifecycle worker join failed\n");return 1;}
 #ifdef SRVROS_PRO121_MOTION
     if(gpu_cycle)retry_report();
+#ifdef SRVROS_PRO121_SWEEP
+    if(gpu_cycle)sweep_report();
+#endif
 #endif
     if(paced)desk_log("desktop-drag: intervals=%llu over_25ms=%llu max_us=%llu max_end_us=%llu\n",
         (unsigned long long)timing.drag_gaps,(unsigned long long)timing.drag_late,

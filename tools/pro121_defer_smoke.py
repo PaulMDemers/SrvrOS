@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 assert fixture or len(sys.argv)==2
-phase_vm=r=='--phase-vm'
+sweep_vm=r=='--sweep-vm'
+phase_vm=sweep_vm or r=='--phase-vm'
 motion=phase_vm or r=='--motion-vm'
 scan_vm=motion or r=='--scan-vm'
 if scan_vm:
@@ -26,6 +27,7 @@ if scan_vm:
  for name in ('srvros.elf','initramfs.tar'):
   folder='build/pro121-motion' if motion and name=='initramfs.tar' else 'build/pro121-scan'
   if phase_vm: folder="build/pro121-phase"
+  if sweep_vm and name=="initramfs.tar": folder="build/pro121-sweep"
   shutil.copyfile(root/folder/name,stage/name)
  assert b'pro121-scan-check:' in (stage/'srvros.elf').read_bytes()
  hashes={name:b.digest(stage/name) for name in b.FILES if not name.endswith('limine.conf')}
@@ -89,18 +91,32 @@ with tempfile.TemporaryDirectory() as tmp:
      def pointer(kind,**data):
       qmp_command(sock,{"execute":"input-send-event","arguments":{"events":[{"type":kind,"data":data}]}})
       time.sleep(.08)
-     for phase in range(1,5):
-      wait(f'pro121-motion-phase: {phase} ',60)
-      if phase==3:
-       for axis,distance in (('x',x+width//2-24),('y',y+18-56)):
-        while distance:
-         delta=max(-60,min(60,distance))
-         pointer('rel',axis=axis,value=delta)
-         distance-=delta
-       pointer('btn',button='left',down=True)
-      for delta in [8]*12+[-8]*12:
-       pointer('rel',axis='x',value=delta)
-     pointer('btn',button='left',down=False)
+     if sweep_vm:
+      for axis,distance in (('x',x+width//2-24),('y',y+18-56)):
+       while distance:
+        delta=max(-60,min(60,distance))
+        pointer('rel',axis=axis,value=delta)
+        distance-=delta
+      for slot in range(1,5):
+       wait(f'pro121-sweep-start: {slot}',60)
+       if slot%2: pointer('btn',button='left',down=True)
+       step=5 if slot%2 else 15
+       for delta in [step]*12+[-step]*12:
+        pointer('rel',axis='x',value=delta)
+       if not slot%2: pointer('btn',button='left',down=False)
+     else:
+      for phase in range(1,5):
+       wait(f'pro121-motion-phase: {phase} ',60)
+       if phase==3:
+        for axis,distance in (('x',x+width//2-24),('y',y+18-56)):
+         while distance:
+          delta=max(-60,min(60,distance))
+          pointer('rel',axis=axis,value=delta)
+          distance-=delta
+        pointer('btn',button='left',down=True)
+       for delta in [8]*12+[-8]*12:
+        pointer('rel',axis='x',value=delta)
+      pointer('btn',button='left',down=False)
    else:
     wait('deskhelp: page=laptop-trial',180)
    assert p.wait(timeout=180)==0
@@ -163,6 +179,8 @@ with tempfile.TemporaryDirectory() as tmp:
     from pro121_retry import retry_report
     if phase_vm:
      from pro121_phase import phase_report as retry_report
+    if sweep_vm:
+     from pro121_sweep import sweep_report as retry_report
     result=retry_report(saved.read(session+'/exit.log').decode(),vm=True)
     if phase_vm: (logs/"phase-exit.log").write_bytes(saved.read(session+"/exit.log"))
     assert 'pro121-scan-check:' not in text and b.verify(stage,r)==manifest

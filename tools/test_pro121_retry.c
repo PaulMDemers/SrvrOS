@@ -80,4 +80,5 @@ int main(void) {
     retry_log.count=RETRY_LIMIT;
     retry_record(4,2,NULL,t.sample,true,false,0);
     assert(!retry_log.active && retry_log.dropped==1);
+    return 0;
 }

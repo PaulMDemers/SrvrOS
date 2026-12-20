@@ -6302,3 +6302,39 @@ a dedicated deskd trial with slow and fast horizontal drags at two
 Help sizes, measured displacement, per-condition outcomes and a
 disposable Q35 replay. Keep production scheduling, USB timing and
 device fences unchanged. No GPU retirement, VT-d or SSD changes.
+
+The sweep trial uses the identical kernel from `b2915091e835a22f`.
+After Help appears, position the pointer over its title bar. At 8 s
+drag slowly, at 16 s drag quickly over the same path. Release at
+24 s so the normal desktop resize path can shrink Help. Reacquire
+the title bar for slow motion at 29 s and fast motion at 37 s.
+Release at 45 s. The automatic exit starts at 48 s. A pending retry
+finishes before the condition changes. Only phases 2 and 4 use the
+existing scanline trial. No prediction changes presentation.
+
+For each condition record the observed frame dimensions and absolute
+horizontal and vertical travel across movement batches. Divide horizontal
+travel after the first batch by the time between first and last moving
+scanline queries. This is logical window travel per second including
+any pauses between those samples. Inspect the actual rates and duration
+before interpreting the requested pace. A missing resize, wrong size
+or insufficient motion invalidates the comparison.
+
+The first 24 drag retries per condition get full timing records to
+bound exit snapshot size. Report additional outcomes separately and
+reconcile all counts, duration sums and maxima against the motion
+totals. Prediction scores cover the detailed sample only. The middle
+phase count tracks 2.2–9.3 ms after tick service, the previously
+unsampled interval. Report visible tearing and responsiveness separately.
+
+```sh
+make test-pro121-sweep-vm
+PYTHONPATH=tools python3 -m unittest test_pro121_sweep test_pro121_phase test_pro121_tick_retry test_pro121_retry test_pro121_drag test_pro121_partial test_pro121_scanline test_pro121_upload test_pro121_cycle test_pro121_presenter test_pro121_ram
+python3 tools/pro121_sweep.py /path/to/session/exit.log
+```
+
+55 host checks passed. Q35 release `2efa455ecba687e7` recorded
+5,079 service timestamps and a clean USB exit. Measured 55.3 and
+156.6 logical px/s at 762 × 585, then 59.7 and 175.8 at 562 × 445.
+Q35 refused native scanline access as expected. Physical observations
+and per-condition forecast scores remain pending.

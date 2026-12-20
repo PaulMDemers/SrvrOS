@@ -10883,7 +10883,7 @@ build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121
 build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf
 build/pro121-scan/initramfs.tar: build/pro121-scan/deskd.elf
 build/pro121-motion/initramfs.tar: build/pro121-motion/deskd.elf
-build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
@@ -11414,6 +11414,18 @@ build/pro121-phase/deskd.elf: build/pro121-phase/deskd.o $(USER_CRT0_OBJ) $(PRO1
 .PHONY: test-pro121-phase-vm
 test-pro121-phase-vm: build/pro121-phase/srvros.elf build/pro121-phase/initramfs.tar
 	$(PYTHON) tools/pro121_defer_smoke.py --phase-vm
+
+# Timed drag conditions use the same verified tick recorder.
+build/pro121-sweep/initramfs.tar: build/pro121-sweep/deskd.elf
+build/pro121-sweep/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_SCAN_PRESENT -DSRVROS_PRO121_MOTION -DSRVROS_PRO121_PHASE -DSRVROS_PRO121_SWEEP -c $< -o $@
+build/pro121-sweep/deskd.elf: build/pro121-sweep/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+-include build/pro121-sweep/deskd.d
+.PHONY: test-pro121-sweep-vm
+test-pro121-sweep-vm: build/pro121-phase/srvros.elf build/pro121-sweep/initramfs.tar
+	$(PYTHON) tools/pro121_defer_smoke.py --sweep-vm
 
 build/tests/pro121-drag$(HOST_EXE): userspace/deskd/pro121_partial.h userspace/deskd/presentation.h tools/test_pro121_drag.c shared/include/srvros/desktop_protocol.h userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/scene.h userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/menus.c userspace/widgets/render/desk_font_2x.inc
 	mkdir -p build/tests

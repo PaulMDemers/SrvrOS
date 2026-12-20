@@ -69,8 +69,8 @@ def pair(values, index):
                 outside_us=gap-sum(s['elapsed'] for s in spans.values()))
 
 
-def retry_report(text, *, vm=False):
-    motion = analyze(text,vm=vm)
+def retry_report(text, *, vm=False, extras=None):
+    motion = analyze(text,vm=vm,sweep=extras is not None)
     summary = re.findall(r'pro121-retry-end: v=1 count=(\d+) dropped=0 bad=0 pending=0 control=(\d+) blocked=(\d+) ready=(\d+)\s',text)
     check(len(summary)==1 and text.count('pro121-retry-end:')==1, 'missing or incomplete trace')
     count,elapsed,blocked,ready = map(int,summary[0])
@@ -81,11 +81,14 @@ def retry_report(text, *, vm=False):
     for phase in (2,4):
         rows = [r for r in pairs if r['phase']==phase]
         aggregate = motion['rows'][phase*3-1]
-        check(len(rows)==aggregate['retries'] and sum(r['fit'] for r in rows)==aggregate['recovered']
-              and sum(r['merged'] for r in rows)==aggregate['merged'], 'retry count mismatch')
+        overflow = [] if extras is None else extras[phase]
+        for key, field in [('retries',None), ('recovered','fit'), ('merged','merged')]:
+            total = len(rows) if field is None else sum(r[field] for r in rows)
+            check(total+sum(r[key] for r in overflow)==aggregate[key], 'retry count mismatch')
         for key in ('gap','complete'):
             times = [r[key] for r in rows]
-            check(sum(times)==aggregate[key+'_sum'] and max(times,default=0)==aggregate[key+'_max'],
+            check(sum(times)+sum(r[key+'_sum'] for r in overflow)==aggregate[key+'_sum'] and
+                  max(times+[r[key+'_max'] for r in overflow],default=0)==aggregate[key+'_max'],
                   'duration mismatch')
     groups = {}
     for outcome in sorted({p['outcome'] for p in pairs}):

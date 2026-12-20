@@ -47,8 +47,8 @@ def predict(first, previous):
     return tick, tick+calibration[0]+calibration[1], classify(first, tick, calibration)
 
 
-def phase_report(text, *, vm=False):
-    result = retry_report(text, vm=vm)
+def phase_report(text, *, vm=False, extras=None):
+    result = retry_report(text, vm=vm, extras=extras)
     base, stamps = decode(text)
 
     def at(us):

@@ -1,6 +1,11 @@
 /* Paired interactive image only. Classify by actual motion, not the prompt.
  * A retry belongs to the original batch even if a new event arrived. */
+#ifdef SRVROS_PRO121_SWEEP
+#include "pro121_sweep.h"
+enum { MOTION_DWELL=48000000 };
+#else
 enum { MOTION_DWELL=47000000 };
+#endif
 struct motion_row {
     unsigned count,retries,recovered,missed,invalid,late,merged;
     uint64_t gap_sum,gap_max,complete_sum,complete_max;
@@ -11,6 +16,7 @@ struct motion_trial {
     struct motion_row rows[6][3];
     bool bad;
 };
+#ifndef SRVROS_PRO121_SWEEP
 static unsigned motion_phase(uint64_t elapsed) {
     return elapsed<4000000?0:elapsed>=44000000?5:1+(elapsed-4000000)/10000000;
 }
@@ -25,6 +31,7 @@ static const char *motion_prompt(unsigned phase) {
     };
     return prompts[phase];
 }
+#endif
 static void motion_record(struct motion_trial *m,unsigned kind,struct scan_trial *t,
         unsigned fallback_before,unsigned invalid_before,unsigned late_before,long end) {
     if(m->deferred_at) {

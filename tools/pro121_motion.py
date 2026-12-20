@@ -3,13 +3,14 @@ import re
 from pro121_cycle import verify_exit
 
 
-def analyze(text, *, vm=False):
+def analyze(text, *, vm=False, sweep=False):
     verify_exit(text, motion=True)
     phases = re.findall(r'pro121-motion-phase: (\d+) elapsed=(\d+)', text)
     if [int(p) for p, _ in phases] != [1, 2, 3, 4, 5]:
         raise ValueError('Missing motion prompt')
+    schedule = (4,8,24,29,45) if sweep else (4,14,24,34,44)
     for i, (_, t) in enumerate(phases):
-        if not 0 <= int(t) - (4 + i * 10) * 1_000_000 < 1_000_000:
+        if not 0 <= int(t) - schedule[i] * 1_000_000 < 1_000_000:
             raise ValueError('Delayed motion prompt')
     if text.count('pro121-motion-end: phase=5 pending=0 bad=0') != 1:
         raise ValueError('Incomplete motion run')
@@ -36,6 +37,8 @@ def analyze(text, *, vm=False):
             r[k+'_mean_us'] = total / n if n else None
         rows.append(r)
     counts = [rows[i]['batches'] for i in (1,4,8,11)]
+    if sweep:
+        counts = [rows[i]['batches'] for i in (5,11)]
     scan = [r for r in rows if not r['phase'] % 2]
     summary = re.findall(r'pro121-scan: probes=0 fits=(\d+) deferred=(\d+) fallback=(\d+) invalid=(\d+) late=(\d+) pending=0 recovered=(\d+) missed=(\d+)',text)
     if len(summary) != 1:
