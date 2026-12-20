@@ -2189,3 +2189,12 @@ FAT32, Files, file service, deskfs and metadata restore checks. The
 disposable QEMU volume retained its hash across both normal desktop
 exits and the linked-document test. The physical result above is for
 the earlier installed release. This integration did not replace it.
+
+### Air6,2 persistent Home scope
+
+On device/macbookair6-2/persistent-home from 300e05a0e, pair Apps c831f78,
+UI 4c05fc0 and ports d1868d1. Add a workspace-backed Home, explicit
+temporary recovery desktop and optional read-only SSD browsing. Scope
+includes staging, the monitor, deskd and preference lifecycle tests.
+Preserve v18, all hardware admission checks and shutdown ownership.
+No Wi-Fi, sleep, SSD write or sibling profile changes.
