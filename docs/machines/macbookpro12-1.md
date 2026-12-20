@@ -6532,3 +6532,26 @@ changes. Scope includes the build, conditional main and deskd
 paths, Pro receipt validation, staging and disposable guest check.
 No GPU reset, retirement, VT-d activation, USB timing change,
 SSD operation or Wi-Fi enablement.
+
+Release `67797f99737744c2` is staged from clean `e85f2c71c`.
+Pins are SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac` and SrvrPorts
+`d1868d112`. Built with `make -j2 pro121-controls-auto` and staged
+with `tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-controls-auto`.
+Verified normal scheduler and xHCI linkage, observer present and no
+bootstrap reset, timer probe or upload provider. Seven cycle tests,
+91 observer cases, 13 malformed receipts, 80 ownership faults and
+three synthetic control insertions into old automatic receipts passed.
+
+`python3 tools/pro121_defer_smoke.py 67797f99737744c2 --controls`
+passed the exact staged GRUB/OVMF Q35 boot on disposable disks.
+The guest refused the foreign GPU and Wi-Fi, displayed Help for
+15,002,935 µs, exited cleanly, persisted the log, unmounted and
+issued ACPI reset. The disposable GPT workspace checked clean.
+Manifest SHA256 `0ba1991cfbc45c6f1534644c3442c5e86f0a1ff1c38399d9a467db538b5de92d`.
+
+The local run directory is `hardware-macbookpro12-1/controls-67797f99737744c2`.
+Its launcher verified Ubuntu loader hashes, current `b2915091e835a22f`,
+recovery `f9cbab44a38847a8`, backups and USB baseline. Only the
+privileged launcher installs and arms the one-shot. Physical control
+values and automatic return remain unverified pending that run.
+Use the matching collect.py on Ubuntu return.
