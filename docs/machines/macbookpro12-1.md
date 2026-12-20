@@ -6850,3 +6850,24 @@ states with 13 malformed receipts. Disposable OVMF session
 `000663177ff986fa-00` ran the synthetic EFI trace and tested ten invalid
 table inputs before saving its log and reaching the default VM boot.
 The VM never touches GT hardware. Physical correlation remains pending.
+
+**Native return.** Release `b2f82be9f7c72745` from `5dbdf5646`
+produced session `00066317a4f63ce3-00`. All three archived snapshots
+verified. All three display descriptors and all regional, register and
+GGTT hashes matched each other and release `7fc1cbac8e70e5c5`. The
+full pre-wake table matched the kernel survey. The 64 KiB reservation
+and backing checks passed with the submission port sealed.
+
+Wake was acknowledged at 2,069 µs. Point zero ran from 2,070 to
+2,085 µs and read tail, head, start, control, low and high as
+`0 0 0 0 1 0`. The legacy BCS ring was disabled at that sample.
+Release completed at 3,680 µs from wake start. All 16 temporary wake
+mappings and 4,123 survey windows closed. The three wake handshake
+stores were the only GT writes. No mapping writes or grants. Both
+VT-d samples showed translation off and Wi-Fi remained fenced.
+
+The return checkpoint passed, GRUB next_entry cleared, Ubuntu boot ID
+changed and both standard releases matched backups. Automatic return
+requires operator confirmation. The remaining comparison needs an
+enabled-empty first sample under the same trace. This disabled sample
+cannot establish the sleeping state, identify a writer or free the ring.
