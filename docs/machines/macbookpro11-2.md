@@ -1,7 +1,7 @@
 # MacBookPro11,2 / A1398
 
 Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
-and two-fan telemetry, and USB Ethernet are accepted on this unit. The
+and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
 
@@ -9,6 +9,96 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Automatic battery monitoring
+
+Standard offline Unified Home now starts the read-only battery monitor
+alongside both fans. The menu bar and System → Sensors show the SMC
+relative charge and adapter status. Allow about 15 seconds for the
+first reading. The worker checks seven descriptors between fan pairs,
+then reads ACIN before and after each sample. A key mismatch leaves the
+fans running. A transport fault stops the worker. No EC, charger or fan
+control is enabled. Start and Stop remain unavailable.
+
+The promotion rebases the tested implementation onto `7d46bc41d` with
+Apps `c831f780`, UI `4c05fc09` and Ports `d1868d112`. The following
+native evidence belongs to the pre-rebase desktop candidate.
+
+Release `9bd472ea25cb6dc0` at `85f660435` passed both exact-image VM cases.
+All four native logs agree on an AC → battery → AC cycle. The desktop
+received 215 fresh cache reads (126 on AC, 89 on battery). All 40 samples
+were accepted. The SMC worker completed 425 transactions without error,
+reported 47 fan pairs and stopped at a transaction boundary. All 461 plane
+changes latched within one refresh. All 10,350 GGTT entries were restored
+and all 276 prior workspace files matched. The operator confirmed the
+menu and Sensors displayed correctly through both source changes. The
+USB checked clean, Ubuntu remained first and neither GRUB nor firmware
+had a pending one-shot selection.
+
+ACIN changed at samples 10 and 26. Current still read 0 mA at disconnect
+and −1806 mA on the first reconnected sample, then 0 mA at sample 30.
+ACIN indicates adapter presence. Current alone cannot establish the
+adapter state. The logged BRSC readings stayed at 98%. Both capacity
+counters shifted from 6292 of 6480 mAh to 6694 of 6891 mAh. All three
+Ubuntu samples after reboot confirmed the latter values (97.14%) while
+reporting 80% in the separate capacity field. Treat the counters as gauge
+estimates. This short trial does not qualify low-charge behavior.
+
+Build with `make test-smc pro112-home` and qualify using
+`SRVROS_PRO112_UNIFIED=1 tools/trial qualify retina --uuid "$SRVROS_USB_UUID"`.
+Allow 15 seconds on AC for the seven key checks and first sample, then
+15 seconds each on battery and reconnected AC. Verify with
+`python3 tools/pro112_smc_info.py --desktop PATH/exit.log` alongside the
+ordinary Home checks. The explicit metadata and three-sample trials remain
+separate from normal Home.
+
+### Bounded SMC value inspection on AC
+
+Release `c7cfb26b3d704497` at `0c086d741` passed both exact-image VM
+cases and returned three coherent samples on hardware. SMC readings
+were 12.636–12.637 V, 0 mA and 6297 of 6482 mAh. All were within the
+range of six Ubuntu reference samples around the boot. BRSC reported
+98% each time, consistent with 97.15% calculated from current full
+capacity. Ubuntu reported Full and 75%, numerically close to 6297 of
+8440 mAh design capacity (74.61%). The reason for that difference is
+unconfirmed. Use the directly reported relative charge for the desktop.
+
+All 89 SMC transactions succeeded with 27 fan pairs. The display restored
+10,350 mappings and all 272 prior files matched. Ubuntu remained first,
+both one-shot selections were clear and exFAT was clean.
+
+### Battery key metadata verified on AC
+
+The opt-in kernel at `648e48c3d` on `device/macbookpro11-2/smc-battery`
+used the same Apps, UI and Ports pins as `81de83248`. Release
+`5a0966aa9987aa12` passed both exact-image VM cases on retry after a
+split Settings geometry message caused the first desktop check to time out.
+The host fixture also checked malformed descriptors, timeout and shutdown.
+
+On this unit, all four native snapshots recorded these readable descriptors.
+
+| Keys | Type | Bytes | Attributes |
+| --- | --- | --- | --- |
+| ACIN, BBIN | flag | 1 | 0x80 |
+| B0AC | si16 | 2 | 0x81 |
+| B0AV, B0RM, B0FC, BRSC | ui16 | 2 | 0x80 |
+
+The SMC completed 79 transactions without error. It reported 34 fan
+pairs including 27 after the last descriptor and stopped cleanly. All 589
+plane changes latched in one refresh, 10,350 GGTT entries were restored
+and all 267 prior workspace files matched. Sensors showed fresh CPU and
+dual-fan readings with Battery off. The trial issued no SMC writes or
+battery value reads. Ubuntu returned as default with no pending one-shot
+selection and clean exFAT. The next step is a bounded read-only sample
+bracketed by ACIN reads before exposing any values to the desktop.
+
+Run `make test-smc pro112-battery-info` and qualify that separate kernel with
+`SRVROS_PRO112_UNIFIED=1 SRVROS_PRO112_BATTERY_INFO=1 tools/trial qualify retina --uuid "$SRVROS_USB_UUID"`.
+Leave AC connected, use System → Sensors for at least 15 seconds and
+return to console. Battery controls remain off. Check the saved exit log
+with `python3 tools/pro112_smc_info.py PATH/exit.log` alongside the usual
+Home checks. A descriptor mismatch leaves fan sampling enabled. A transport
+failure stops the worker without attempting another command.
 
 ### Standard offline Unified Home
 
@@ -30,14 +120,16 @@ previous attended firmware-display check remains available with explicit
 `--desktop-retina`. Keep its command separate from the Home selector.
 Do not substitute a sibling model's power, Wi-Fi or illumination profile.
 
-The promotion build at `60b33eb8c` pins Apps `eb854b480` (SrvrApps #40),
+The earlier fan-only build at `60b33eb8c` pins Apps `eb854b480` (SrvrApps #40),
 UI `4c05fc09` and Ports `d1868d112`. Ordinary staging matched both exact-image
 VM cases for release `de680dc681e8e6a8`, including the missing-USB refusal.
 The kernel and loader match native release `ef36a46bd3d0d9e5` byte for byte.
 All 148 initramfs entries matched except for archive timestamps and header
 checksums. Both boot configurations differ only in the release ID. The
-new package has VM evidence. The hardware record belongs to the earlier
-release. The host verifier also checks complete interleaved launch records
+promoted release passed on this unit with all 1,254 plane changes latched
+in one refresh, both fans reporting and all 262 prior files preserved.
+That release predates battery monitoring. The host verifier also checks
+complete interleaved launch records
 after a split serial line in the VM.
 
 ### December 15 native Retina boot

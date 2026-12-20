@@ -445,7 +445,9 @@ On the captured MacBookPro11,2 board, build `make pro112-home` and stage
 with `python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
 This selects [offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home)
 with 2× page flipping, accelerated input, brightness, speaker controls
-and read-only CPU and fan sensors. Keep the internal display active and
+and automatic read-only battery, CPU and dual-fan monitoring. Allow about
+15 seconds for the first percentage in the menu bar and System → Sensors.
+The monitor starts with Home and stops at exit. Keep the internal display active and
 the USB workspace attached. Use the exact-stage VM and recovery checks
 before installing a new release.
 

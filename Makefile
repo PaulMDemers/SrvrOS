@@ -4018,15 +4018,21 @@ build/tests/audio-service-host$(HOST_EXE): tools/test_audio_service.c kernel/src
 
 .PHONY: test-smc
 test-core: test-smc
-test-smc: build/tests/smc-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE)
+test-smc: build/tests/smc-desktop-host$(HOST_EXE) build/tests/smc-values-host$(HOST_EXE) build/tests/smc-info-host$(HOST_EXE) build/tests/smc-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE)
 	build/tests/smc-host$(HOST_EXE)
 	build/tests/smc-service-host$(HOST_EXE)
+	build/tests/smc-info-host$(HOST_EXE)
+	build/tests/smc-values-host$(HOST_EXE)
+	build/tests/smc-desktop-host$(HOST_EXE)
 build/tests/smc-host$(HOST_EXE): tools/test_smc.c tools/smc_model.h kernel/src/drivers/smc_transport.c kernel/include/srvros/smc_transport.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_smc.c kernel/src/drivers/smc_transport.c -o $@
-build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/smc-info-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO
+build/tests/smc-values-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES
+build/tests/smc-desktop-host$(HOST_EXE): private SMC_INFO_FLAG := -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES -DSRVROS_PRO112_BATTERY_DESKTOP
+build/tests/smc-desktop-host$(HOST_EXE) build/tests/smc-values-host$(HOST_EXE) build/tests/smc-info-host$(HOST_EXE) build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include $(SMC_INFO_FLAG) tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
 
 # The verified-write fixture never replaces the normal AHCI object or ELF.
 .PHONY: ahci-verify-vm-kernel
@@ -7437,9 +7443,31 @@ build/pro112-composite/srvros.elf: $(PRO112_COMPOSITE_OBJ) $(PRO112_SCENE_OBJ) $
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 $(PRO112_INTERACTIVE_OBJ): private CFLAGS += -DSRVROS_PRO112_POINTER
 .PHONY: pro112-home
-pro112-home: build/pro112-interactive/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+pro112-home: pro112-battery-desktop
 
-build/pro112-interactive/srvros.elf: $(PRO112_INTERACTIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/drivers/mouse_input.c.o build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+PRO112_HOME_OBJECTS := $(PRO112_INTERACTIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/drivers/mouse_input.c.o build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+.PHONY: pro112-battery-info
+pro112-battery-info: build/pro112-battery-info/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-battery-info/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_BATTERY_INFO -c $< -o $@
+build/pro112-battery-info/srvros.elf: $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-info/smc.c.o,$(PRO112_HOME_OBJECTS))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro112-battery-values
+pro112-battery-values: build/pro112-battery-values/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-battery-values/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES -c $< -o $@
+build/pro112-battery-values/srvros.elf: $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-values/smc.c.o,$(PRO112_HOME_OBJECTS))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+.PHONY: pro112-battery-desktop
+pro112-battery-desktop: build/pro112-battery-desktop/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-battery-desktop/smc.c.o: kernel/src/drivers/smc.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_BATTERY_INFO -DSRVROS_PRO112_BATTERY_VALUES -DSRVROS_PRO112_BATTERY_DESKTOP -c $< -o $@
+build/pro112-battery-desktop/srvros.elf: $(subst build/kernel/src/drivers/smc.c.o,build/pro112-battery-desktop/smc.c.o,$(PRO112_HOME_OBJECTS))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-interactive/srvros.elf: $(PRO112_HOME_OBJECTS)
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 build/pro112-apps/srvros.elf: $(PRO112_APPS_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@

@@ -3209,6 +3209,12 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     profiles = [key for key in ("unified", "home", "interactive", "apps", "forced", "live", "present", "broker", "composite", "immediate", "startup", "motion", "dual", "pair", "flip", "rehearse", "park", "wake", "route", "opregion", "gt", "bind", "series", "sample", "window",
                                 "alias", "ecam", "display")
                 if os.environ.get("SRVROS_PRO112_" + key.upper()) == "1"]
+    battery_profiles = [key for key in ("info", "values", "desktop")
+                        if os.environ.get("SRVROS_PRO112_BATTERY_" + key.upper()) == "1"]
+    if len(battery_profiles) > 1:
+        raise ValueError("Choose one battery diagnostic")
+    if battery_profiles and profiles != ["unified"]:
+        raise ValueError("Pro11,2 battery selection requires the Unified Retina trial")
     if profiles:
         if len(profiles) != 1:
             raise ValueError("Choose one Pro11,2 diagnostic")
@@ -3220,6 +3226,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             if profiles[0]=="home": token="interactive-home"
             if profiles[0]=="unified": token="interactive-home-unified"
             version = f"ram-usb-v1-retina-pro112-{token}-desktop-{desktop_volume}"
+        if profiles == ["unified"]:
+            # Keep the metadata-only and bounded value builds explicit.
+            profile = "battery-" + (battery_profiles[0] if battery_profiles else "desktop")
         sources["srvros.elf"] = ROOT / "build" / ("pro112-" + profile) / "srvros.elf"
     elif pro121_wake or pro121_auto:
         image = ROOT / ("build/pro121-auto" if pro121_auto else "build/pro121-wake")
@@ -3323,7 +3332,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and pro112_desktop_host():
         # Use the same kernel and command as the qualified offline Home trial.
         version = f"ram-usb-v1-retina-pro112-interactive-home-unified-desktop-{desktop_volume}"
-        sources["srvros.elf"] = ROOT / "build/pro112-interactive/srvros.elf"
+        sources["srvros.elf"] = ROOT / "build/pro112-battery-desktop/srvros.elf"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)
         sources["srvros.elf"] = ROOT / "build/air71-desktop/srvros.elf"

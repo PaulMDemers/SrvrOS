@@ -62,7 +62,7 @@ see the [full compatibility matrix](docs/device-compatibility.md) for all
 | [MacBookAir7,1](docs/machines/macbookair7-1.md) | Yes | Yes | — | Yes | — |
 | [MacBookAir7,2](docs/machines/macbookair7-2-current.md) | Yes | Yes | Yes | Yes | — |
 | [MacBookPro8,1](docs/machines/macbookpro8-1.md) | Yes | Yes | Limited | Yes | Yes |
-| [MacBookPro11,2](docs/machines/macbookpro11-2.md) | Yes | Yes | — | — | — |
+| [MacBookPro11,2](docs/machines/macbookpro11-2.md) | Yes | Yes | — | Yes | — |
 | [MacBookPro11,3](docs/machines/macbookpro11-3.md) | Planned | — | — | — | — |
 | [MacBookPro12,1](docs/machines/macbookpro12-1.md) | Yes | Blocked | Blocked | Yes | — |
 | [Macmini7,1](docs/machines/macmini7-1.md) | Planned | — | — | — | — |

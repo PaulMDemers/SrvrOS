@@ -40,8 +40,8 @@ Trackpad entries do not cover every gesture, tap threshold or palm rejection.
 | Wired headphone playback | Yes | — | Probe | Yes | — | Yes | — |
 | CPU temperature | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Fan speed readout | 1 fan | 1 fan | 1 fan | 1 fan | 1 fan | 2 fans | 1 fan |
-| Battery level | Yes | Yes | Yes | Yes | Yes | — | Yes |
-| Unplug and reconnect | Yes | Yes | Yes | Yes | Yes | — | Limited |
+| Battery level | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Unplug and reconnect | Yes | Yes | Yes | Yes | Yes | Yes | Limited |
 | Lid suspend and wake | — | — | — | — | Yes | — | — |
 
 Fan and battery readings are observations. Fan control, charger control and
@@ -94,7 +94,7 @@ does not qualify a physical device.
 
 ### MacBookPro11,2
 
-- [Standard offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home) uses 2× presentation and USB Home. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. Battery ownership remains unverified.
+- [Standard offline Unified Home](machines/macbookpro11-2.md#standard-offline-unified-home) uses 2× presentation and USB Home. [Headphone playback](machines/macbookpro11-2.md#headphone-isolation-preflight) was separately confirmed. [Battery monitoring](machines/macbookpro11-2.md#automatic-battery-monitoring) tracked AC removal and reconnection while both fans continued reporting.
 - [Individual USB Wi-Fi tests](machines/macbookpro11-2.md#usb-wi-fi-release-check) passed with Edimax MT7610U at 5 GHz and Realtek RTL8188CU and Netgear RTL8822BU at 2.4 GHz through the tested hub. Switching adapters in one boot and internal BCM4360 operation remain separate work.
 
 ### MacBookPro12,1

@@ -142,6 +142,91 @@ int main(void) {
     firmware=true;devices[1].device_id=0x9cc3;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     devices[1].device_id=0x8c4b;init();assert(expected_fans==2 && snapshot.state==SRV_SMC_STARTING);
     count[0]=1;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
+#ifdef SRVROS_PRO112_BATTERY_INFO
+    static const char *names[]={"ACIN","BBIN","B0AC","B0AV","B0RM","B0FC","BRSC"};
+    static const char *types[]={"flag","flag","si16","ui16","ui16","ui16","ui16"};
+    for(unsigned trial=0;trial<4;trial++) {
+        init();info_index=info_matches=0;count[0]=2;
+        reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan_info,6);
+        for(unsigned i=0;i<7;i++) {
+            reply(fan,2);assert(stage==5 && !memcmp(m.key,"F0Ac",4));
+            reply(fan,2);assert(stage==PRO112_KEY_INFO && !memcmp(m.key,"F1Ac",4));
+            assert(snapshot.samples==i+1 && snapshot.flags==SRV_SMC_FAN_VALID);
+            if(trial==2) {
+                transport.phase=SMC_IDLE;m=(struct model){.status=4};step();clock_us+=500000;step();
+                assert(!working && snapshot.state==SRV_SMC_FAULT && !info_index && !m.commands);
+                break;
+            }
+            if(trial==3) {
+                unsigned before=m.commands;
+                assert(smc_quiesce() && !working && !info_index && m.commands==before);
+                break;
+            }
+            uint8_t desc[6]={i<2?1:2,0,0,0,0,0x80};
+            memcpy(desc+1,types[i],4);
+            if(i==CURRENT)desc[5]=0x81;
+            if(trial==1 && i<3)desc[i==0?0:i==1?1:5]=0;
+            reply(desc,6);
+            assert(m.command==0x13 && !memcmp(m.key,names[i],4) && stage==4);
+            assert(info_index==i+1 && !battery_mode && snapshot.samples==i+1);
+        }
+        if(trial<2) {
+            assert(info_matches==(trial?120:127));
+            reply(fan,2);reply(fan,2);
+#ifdef SRVROS_PRO112_BATTERY_VALUES
+            if(!trial) {
+                uint16_t words[]={1,1,(uint16_t)-123,12634,6298,6483,75,1};
+                for(unsigned n=0;n<3;n++) {
+                    assert(stage==PRO112_VALUES);
+                    if(n==1)words[AC_END]=0;
+                    if(n==2) { words[AC_END]=1;words[SOC]=101; }
+                    battery_sample(words);
+                    assert(stage==4 && battery_generation==n+1 && trial_power.value.attempts==n+1);
+                    assert(trial_power.value.rejected==n && trial_power.value.sample.generation==1);
+                    assert(trial_power.value.sample.current_ua==-123000 && trial_power.value.sample.relative_soc==75);
+                    assert(trial_power.value.sample.remaining_capacity==6298000 && trial_power.value.sample.full_capacity==6483000);
+                    assert(trial_power.value.sample.voltage_uv==12634000 && !(battery.value.flags&BATTERY_CACHE_VALID));
+                    assert(trial_power.value.error==(n==0?BATTERY_SERVICE_OK:n==1?BATTERY_SERVICE_AC_CHANGED:BATTERY_SERVICE_BAD_SAMPLE));
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+                    struct battery_service_status cache;
+                    battery_service_status(&cache);
+                    struct srv_battery_status ui=battery_snapshot(&cache);
+                    assert(desk_battery_view(&ui).fresh==(n==0));
+#endif
+                    reply(fan,2);reply(fan,2);
+                }
+#ifdef SRVROS_PRO112_BATTERY_DESKTOP
+                assert(stage==PRO112_VALUES && source_phase==1);
+                words[AC_BEGIN]=words[AC_END]=0;words[SOC]=98;
+                battery_sample(words);
+                struct battery_service_status cache;
+                battery_service_status(&cache);
+                struct srv_battery_status ui=battery_snapshot(&cache);
+                struct desk_battery_view label=desk_battery_view(&ui);
+                assert(label.fresh && !strcmp(label.label,"98%") && strstr(label.detail,"Discharging"));
+                assert(source_phase==2 && dc_reads==1);
+                reply(fan,2);reply(fan,2);
+                words[AC_BEGIN]=words[AC_END]=1;words[CURRENT]=0;
+                battery_sample(words);battery_service_status(&cache);
+                ui=battery_snapshot(&cache);label=desk_battery_view(&ui);
+                assert(label.fresh && !strcmp(label.label,"AC · 98%") && strstr(label.detail,"On AC power"));
+                assert(source_phase==3 && ac_reads==2 && fresh_reads==3);
+                clock_us+=BATTERY_SERVICE_FRESH_US+1;
+                battery_service_status(&cache);ui=battery_snapshot(&cache);
+                assert(!desk_battery_view(&ui).fresh);
+                assert(smc_quiesce());battery_service_status(&cache);
+                assert(cache.state==BATTERY_SERVICE_STOPPED && !(cache.flags&BATTERY_CACHE_FRESH));
+#else
+                assert(stage==4 && snapshot.samples==11 && snapshot.transactions==57 && !snapshot.failures);
+#endif
+                battery_generation=0;
+            } else
+#endif
+            assert(stage==4 && snapshot.samples==8 && snapshot.transactions==27 && !snapshot.failures);
+        }
+    }
+    info_index=AC_END; /* Continue with the ordinary post-inspection fan tests. */
+#endif
     init();count[0]=2;reply(count_info,6);reply(count,1);reply(fan_info,6);
     assert(stage==3 && !snapshot.samples && !memcmp(m.key,"F0Ac",4));
     reply(fan_info,6);assert(stage==4 && !memcmp(m.key,"F1Ac",4));
