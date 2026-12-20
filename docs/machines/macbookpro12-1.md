@@ -6367,3 +6367,13 @@ surface, original-plus-one and ownership checks passed, as did
 and isolation checks, and 22 desktop modes on each Air profile.
 Checked recorded pins SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac` and
 SrvrPorts `d1868d112`. No runtime changes or physical trial.
+
+#### 2026-12-20 · Two private Pro images in RAM
+
+At `fa2c40261`, main `86f982578`, draft #672. Exercise the shared
+Broadwell desktop rotation and primary flip protocol with a host-only
+Pro profile. Model distinct GPU intervals, three noncontiguous backing
+bands per slot, preserved original and rollback failures. Keep the
+freestanding device gate, Air profiles and all native paths unchanged.
+Run the shared desktop host regressions and negative controls. No
+reboot, GPU retirement, VT-d, USB, storage or Wi-Fi changes.
