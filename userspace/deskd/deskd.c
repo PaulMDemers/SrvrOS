@@ -1109,7 +1109,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_DIAGNOSTICS,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1508,7 +1508,8 @@ static void global_menu_rebuild(struct session *s) {
     unsigned launching=s->exiting?DESK_MENU_DISABLED:0;
     const struct desk_menu_item system_items[]={
         {0,DESK_MENU_HEADING,"SrvrOS",""},{GLOBAL_ABOUT,launching,"About SrvrOS",""},
-        {GLOBAL_SETTINGS,launching,"Settings",""},{GLOBAL_PROFILES,launching,"Profiles…",""},
+        {GLOBAL_SETTINGS,launching,"Settings",""},
+        {GLOBAL_DIAGNOSTICS,launching,"Desktop Diagnostics",""},{GLOBAL_PROFILES,launching,"Profiles…",""},
         {GLOBAL_LAUNCHER,launching,"Open application or window…","Cmd-Space"},
         {GLOBAL_FIND,launching,"Find Files…","Cmd-Shift-F"},
         {GLOBAL_CALENDAR,launching,"Calendar",""},{GLOBAL_TEXT,launching,"New Text document",""},
@@ -1533,6 +1534,7 @@ static void global_menu_rebuild(struct session *s) {
     unsigned count=0;
     for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
         unsigned id=system_items[n].id;
+        if(id==GLOBAL_DIAGNOSTICS && !s->usb_home)continue;
         if(s->usb_home && (id==GLOBAL_SWITCH_PROFILE || id==GLOBAL_SHUTDOWN || id==GLOBAL_PROFILES))continue;
         if((id==GLOBAL_RETRY_SETTINGS || id==GLOBAL_DISCARD_SETTINGS) &&
            (!s->usb_home || !s->save_failed || s->exiting))continue;
@@ -1669,6 +1671,7 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if(id==GLOBAL_FIND) spawn_app(s,DESK_APP_FIND,"");
     else if(id==GLOBAL_PROFILES) spawn_app(s,DESK_APP_PROFILES,"");
     else if(id==GLOBAL_FILES) spawn_app(s,DESK_APP_FILES,"");
+    else if(id==GLOBAL_DIAGNOSTICS && s->usb_home) spawn_app(s,DESK_APP_SYSTEM,"--air62-checks");
     else if(id==GLOBAL_SYSTEM) spawn_app(s,DESK_APP_SYSTEM,"");
     else if(id==GLOBAL_ABOUT) spawn_app(s,DESK_APP_HELP,"about");
     else if(id==GLOBAL_HELP) {

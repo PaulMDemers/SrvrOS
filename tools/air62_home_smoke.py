@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise persistent settings, conflict handling and recovery on disposable Q35 storage."""
+import argparse
 import os
 from pathlib import Path
 import socket
@@ -8,6 +9,7 @@ import subprocess
 import tempfile
 import time
 
+from air62_diagnostics import decode
 from desktop_foundation_smoke import QMP
 from displayd_resolution_smoke import build_iso, choose_port, connect_serial
 from displayd_frame_smoke import stop_process
@@ -68,7 +70,23 @@ def run(tmp, evidence, phase, disk, iso):
                 option = "--air62-home-trial" if phase == "restore" else "--air62-home"
                 serial.sendall(f"run /fat/bin/deskd {option}\n".encode())
                 wait(b"air62-home: location=/work/srvros-work preferences=/work/srvros-work/desktop.conf")
-                if phase == "malformed":
+                if phase == "diagnostics":
+                    wait(b"air62-home: first-frame")
+                    for name in ("f10", "home", "down", "down", "ret"):
+                        key(name)
+                    wait(b"diagnostics: first frame", 15)
+                    time.sleep(1)
+                    shot("diagnostics")
+                    for name in ("p", "f", "k", "meta_l-alt-left"):
+                        key(name)
+                    time.sleep(1)
+                    shot("diagnostics-small")
+                    key("s")
+                    wait(b"diagnostics: verified=1", 20)
+                    key("k")
+                    key("s")
+                    wait(b"diagnostics: verified=1", 20)
+                elif phase == "malformed":
                     time.sleep(2)
                     for name in ("f10", "end", "ret"):
                         key(name)
@@ -137,6 +155,9 @@ def run(tmp, evidence, phase, disk, iso):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--diagnostics", action="store_true")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     build = root / "build"
     evidence = build / "review/air62-home"
@@ -163,6 +184,25 @@ def main():
                         kernel_path=build / "kernel/srvros.elf",
                         initramfs_path=build / "air62-home-image/initramfs.tar",
                         cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}")
+        if args.diagnostics:
+            run(tmp, evidence, "diagnostics", disk, iso)
+            volume.write_bytes(disk.read_bytes()[2048*512:])
+            check_clean_image(volume)
+            current = ExfatFixture(volume.read_bytes())
+            names = [name for name, _ in current.entries(current.read("srvros-work"))
+                     if name.startswith("Air62-")]
+            require(len(names) == 2 and all(n.endswith(".txt") for n in names), "Expected two reports")
+            reports = [decode(current.read("srvros-work/" + name)) for name in names]
+            require({r["snapshot"]["operator.redraw"] for r in reports} == {"skip", "pending"},
+                    "Earlier report changed")
+            for r in reports:
+                fields = r["snapshot"]
+                require(fields["ssd"] == "inactive" and fields["operator.scroll"] == "pass" and
+                        fields["operator.input"] == "fail" and fields["operator.display"] == "skip" and
+                        fields["resized"] and "operator.input" in r["review"] and "no left" in r["review"],
+                        f"Bad diagnostic evidence {r}")
+            print("PASS menu, diagnostics, resize, independent USB reports and desktop exit")
+            return
         for phase in ("save", "restore", "daily"):
             run(tmp, evidence, phase, disk, iso)
             if phase == "daily":

@@ -2317,3 +2317,48 @@ a System diagnostics window in SrvrApps and disposable Q35 tests.
 Keep the UI and ports pins, storage admission and shutdown policy.
 Collect observations separately from measured events. No headphone
 routing, fan control, charging policy, sleep or internal writes.
+
+### Milestone 3 — attended offline qualification
+
+Use the regular v20 staging command with SrvrApps 5f574c7, SrvrUI
+4c05fc0 and SrvrPorts d1868d1. The new **SrvrOS → Desktop Diagnostics**
+item opens a dedicated System window in USB Home only. It does not
+start storage or change startup policy. Capture the [trial steps](../../tools/air62-diagnostics.txt)
+before reboot. Run the checklist after requesting read-only SSD access.
+Keep headphones off the ears during the optional jack check. No native
+SSD mutation is part of the test. Use disposable media in the host
+ext4 tests for attempted writes, renames and deletions.
+
+The two-axis field reports delivered scroll event counts by sign. Manual
+observations cover pointer behavior, display and keyboard lighting,
+redraw, AC and battery, idle sensors, speaker and jack behavior, and
+document handling. A full AC cycle requires fresh AC, battery and AC in
+order. Save creates a new USB report, verifies the temporary file after
+two writes, then renames, syncs and verifies the destination. An uncertain
+write can leave a temporary file. Preserve it for diagnosis. Reports are
+snapshots, and closing the window does not save automatically.
+
+Run the regular Home smoke plus the following checks from the OS tree.
+
+```sh
+tools/host-env.sh python3 -B tools/air62_home_smoke.py --diagnostics
+PYTHONPATH=tools python3 -B -m unittest test_air62_diagnostics
+python3 -B tools/air62_diagnostics.py /path/to/Air62-PID-TICKS.txt
+```
+
+Compare new reports with the prelaunch inventory. Run the normal v20
+SSD verifier with all retirement checks before calling
+`air62_diagnostics.summarize`. Review missing samples, skipped checks,
+the new document and any other changes. A successful storage receipt
+alone does not qualify hardware. Repeat shutdown on a separate boot
+with its own receipt and verify previous files remain intact. Record
+keyboard light shutdown and USB unmount from observation. Headphone
+output still requires the separate listening profile.
+
+Local validation with these pins passed 445 diagnostics, boot and SSD
+tests plus pointer, preferences, capture-independent file operations,
+storage leases, ext4 write refusal, EFI, Settings, System, SMC, thermal,
+battery view, audio service and HDA tests. Q35 opened the menu item,
+rendered normal and tiled windows, saved two distinct reports and closed
+with the desktop. The separate Home exercise passed save and restore,
+malformed preferences and RAM recovery. Physical qualification is pending.
