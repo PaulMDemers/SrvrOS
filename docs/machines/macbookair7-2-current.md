@@ -218,10 +218,11 @@ close and stayed high while GPE 0x70 remained clear. The timer and
 wake vector checks passed. This is a completed observation with no
 fresh lid wake signal. It does not establish physical S3.
 
-The next automatic wake-source rehearsal isolates the lid and fixed
+The next [automatic wake-source rehearsal](../air72-sleep.md#isolated-wake-sources-while-awake)
+isolates the lid and fixed
 power button while awake and checks selective acknowledgment of the
 inherited PM1 wake flag. Scope covers the Air event owner, isolated
-boot selection and verification. Base `db4e238eb` with unchanged
+read-only PCI samples, boot selection, Q35 baseline and verification. Base `db4e238eb` with unchanged
 companion pins. Require a clean status window, rollback, USB reopen
 and Ubuntu recovery. Keep the lid open and AC attached throughout.
 

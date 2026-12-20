@@ -159,6 +159,10 @@ def main():
                     assert entered[2] == resumed[0][0] and int(entered[2], 0) not in (0, kernel)
                     assert 0 < int(entered[1], 0) < 0xa0000
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
+                    baseline = re.findall(r"^q35-s3-baseline: initial=(0x[0-9a-f]+) clean=(0x[0-9a-f]+) ready=1$", final, re.M)
+                    assert len(baseline) == 1
+                    prior, clean = (int(value, 16) for value in baseline[0])
+                    assert prior < 0xffff and not prior & 0x100 and clean == prior & ~0x8000
                     status = re.findall(r"^q35-s3-status: pm1=(0x[0-9a-f]+) lid=0$", final, re.M)
                     assert len(status)==1 and 0x8000 <= int(status[0],16) < 0xffff
                     assert "s3-fixture: retained_root=1 runtime_clock=1" in final
@@ -209,6 +213,9 @@ def main():
         assert b"s3-fixture: rtc_gnvs_group=1" in report
         assert b"s3-fixture: rtc_pnot_sequence=1" in report
         assert b"s3-fixture: aml_reopened=1" in report
+        base_line = ("q35-s3-baseline: initial=%s clean=%s ready=1" % baseline[0]).encode()
+        wake_line = ("q35-s3-status: pm1=%s lid=0" % status[0]).encode()
+        assert report.count(base_line) == report.count(wake_line) == 1
         assert report.count(b"xhci-media: port=1 speed=4 packet=1024/1024") == 1
         assert b"q35-s3-usb: mounted=1" in report
         assert report.count(b"xhci-reset:") == 1 and b"Q35SleepDisk001" not in report
@@ -217,8 +224,8 @@ def main():
             b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < report.index(
             b"s3-irq: parked=1 ready=1 stopped=1") < report.index(
             b"s3-irq: unparked=1 pass=1 sleep=0") < report.index(
-            b"s3-fixture: enter vector=") < report.index(
-            b"s3-fixture: resumed=1") < report.index(
+            base_line) < report.index(b"s3-fixture: enter vector=") < report.index(
+            b"s3-fixture: resumed=1") < report.index(wake_line) < report.index(
             b"q35-s3-usb: bar_restored=1") < report.index(
             b"q35-s3-usb: decode=1 master_off=1 halted=1 state_lost=1") < report.index(
             b"xhci-reset: halted=1 cleared=1 fresh=1 devices=1 port=1 speed=4 "
@@ -240,6 +247,7 @@ def main():
                "pat_restore_verified": True, "pat_saved": pat[1], "pat_firmware": pat[2], "pat_resumed": pat[3],
                "root_admission_verified": True, "retained_root_verified": True, "runtime_clock_verified": True,
                "interrupt_delivery_verified": True,
+               "pm1_before_sleep": baseline[0][1], "fresh_wake_status": True,
                "early_pm1_status": status[0], "workspace_parked_before_sleep": True, "usb_state_lost": True,
                "disk_identity_revalidated": True, "controller_rebuilt": True,
                "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}

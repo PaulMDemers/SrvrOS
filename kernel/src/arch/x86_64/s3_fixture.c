@@ -455,6 +455,36 @@ static void air72_sleep_fields(const struct limine_memmap_response *map,const st
         (uint64_t)fields[0x29], (uint64_t)matched, clid);
 }
 
+/* Read only enumerated functions, with xHCI still halted. Command bit
+ * 2 indicates permission to bus-master, not outstanding transactions. */
+struct air_pci_sample {
+    uint32_t id;
+    uint16_t command;
+};
+
+static void air72_pci_sample(struct air_pci_sample *samples, bool report) {
+    uint64_t count=pci_device_count();
+    if(!count || count>PCI_MAX_DEVICES)return;
+    for(uint64_t i=0;i<count;i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if(!p)return;
+        uint32_t id=pci_read_config32(p,0);
+        uint16_t command=pci_read_config16(p,4);
+        if(!report) {
+            samples[i]=(struct air_pci_sample){id,command};
+            continue;
+        }
+        uint32_t expected=((uint32_t)p->device_id<<16)|p->vendor_id;
+        bool valid=id==expected && samples[i].id==expected && samples[i].command!=UINT16_MAX &&
+            command!=UINT16_MAX;
+        console_printf("air72-pci: index=%u bdf=%x id=%x class=%x before=%x after=%x valid=%u\n",
+            i,(uint64_t)((p->bus<<8)|(p->device<<3)|p->function),(uint64_t)expected,
+            (uint64_t)((p->class_code<<8)|p->subclass),(uint64_t)samples[i].command,
+            (uint64_t)command,(uint64_t)valid);
+    }
+    if(report)console_printf("air72-pci: count=%u sleep=0\n",count);
+}
+
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
     if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
         console_write("air72-s3: refused=board sleep=0\n");
@@ -513,13 +543,15 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
-    bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID || check == AIR72_ROUTE;
+    bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID || check == AIR72_ROUTE || check == AIR72_WAKE;
     if (check == AIR72_EVENTS || check == AIR72_ARM || timer_check) {
         if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
             !s3_root_admitted(root, false) || !timer_reference_ready()) {
             console_write("air72-events: refused=initial sleep=0\n");
             return;
         }
+        struct air_pci_sample samples[PCI_MAX_DEVICES]={0};
+        if(check==AIR72_WAKE)air72_pci_sample(samples,false);
         bool passed = air72_event_check(data, check);
         if (timer_check && passed && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
@@ -529,6 +561,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
                 !(inb(0x189e)&1) && !(inb(0x1899)&0x40) && s3_rehearse(facs, low, 0x1804))
                 s3_interrupts_rehearse();
         }
+        if(check==AIR72_WAKE)air72_pci_sample(samples,true);
     }
 }
 
@@ -882,9 +915,19 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     struct s3_interrupt_state interrupts;
     bool irq_saved = s3_interrupts_capture(&interrupts, "q35-pre-sleep");
     enum s3_transition transition;
-    bool woke = admission && irq_saved && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
+    /* Sample using the same port selector as the early wake code. A
+     * pre-existing wake flag must never validate a return from S3. */
+    uint32_t initial = s3_read_status(S3_STATUS_Q35);
+    bool ready = admission && irq_saved && initial < UINT16_MAX && !(initial & 0x100);
+    if (ready && (initial & 0x8000)) outw(S3_STATUS_Q35, 0x8000);
+    uint32_t baseline = s3_read_status(S3_STATUS_Q35);
+    bool clean = ready && baseline == (initial & ~0x8000u);
+    console_printf("q35-s3-baseline: initial=%x clean=%x ready=%u\n",
+        (uint64_t)initial, (uint64_t)baseline, (uint64_t)clean);
+    bool woke = clean && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
     console_printf("q35-s3-status: pm1=%x lid=%u\n", (uint64_t)s3_resume_pm1_status, (uint64_t)s3_resume_lid_status);
-    bool retained = woke && s3_resume_pm1_status!=UINT16_MAX && !s3_resume_lid_status && scheduler_s3_parked() &&
+    bool retained = woke && s3_resume_pm1_status!=UINT16_MAX && (s3_resume_pm1_status & 0x8000) &&
+        !s3_resume_lid_status && scheduler_s3_parked() &&
         vmm_virt_to_phys_in_space(retained_root, test_address, &retained_mapping) &&
         retained_mapping == frame && *contents == sentinel;
     if (woke) gdt_resume_tss();

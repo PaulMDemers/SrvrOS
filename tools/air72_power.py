@@ -275,8 +275,36 @@ def verify_lid_route(log, lines, signal, before, after, fresh):
     return dict(samples=samples, late=late)
 
 
+def verify_wake_pci(log, lines):
+    count = re.findall(r"^pci: devices=(\d+) config=ecam$", log, re.M)
+    if (len(count) != 1 or not 1 <= int(count[0]) <= 128 or len(lines) != int(count[0])+1 or
+            lines[-1] != f"air72-pci: count={count[0]} sleep=0"):
+        raise ValueError("Incomplete wake PCI inventory")
+    start = log.find("s3-irq: unparked=1 pass=1 sleep=0")
+    end = log.find("xhci-reset:")
+    devices = {}
+    for index, line in enumerate(lines[:-1]):
+        match = re.fullmatch(rf"air72-pci: index={index} bdf=(0x[0-9a-f]+) id=(0x[0-9a-f]+) "
+                             r"class=(0x[0-9a-f]+) before=(0x[0-9a-f]+) after=(0x[0-9a-f]+) valid=1", line)
+        if not match or not 0 <= start < log.index(line) < end:
+            raise ValueError("Invalid or misplaced wake PCI sample")
+        start = log.index(line)
+        bdf, identity, kind, before, after = (int(v, 16) for v in match.groups())
+        if (max(bdf, kind) > 0xffff or bdf in devices or identity > 0xffffffff or
+                (identity & 0xffff) in (0, 0xffff) or before >= 0xffff or before != after):
+            raise ValueError("Unstable or duplicate PCI function during wake check")
+        devices[bdf] = (identity, kind, before)
+    if not (start < log.index(lines[-1]) < end and
+            devices.get(0xa0, ())[:2] == (0x9cb18086, 0x0c03) and devices[0xa0][2] & 6 == 2 and
+            devices.get(0x10, ())[:2] == (0x16268086, 0x0300)):
+        raise ValueError("Missing Air GPU or halted USB controller")
+    return dict(pci_functions=len(devices), bus_master_enabled=[
+        f"{bdf>>8:02x}:{(bdf>>3)&31:02x}.{bdf&7} {identity&65535:04x}:{identity>>16:04x}"
+        for bdf, (identity, _, command) in devices.items() if command & 4])
+
+
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
-                        vector=False, connect=False, reset=False, lid=False, route=False):
+                        vector=False, connect=False, reset=False, lid=False, route=False, wake=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
@@ -292,7 +320,19 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     lid = lid or route
     if signal and not lid:
         raise ValueError("Unexpected attended lid test")
-    if lid:
+    pci = [line for line in log.splitlines() if line.startswith("air72-pci")]
+    sources = [line for line in log.splitlines() if line.startswith("air72-sources")]
+    if wake:
+        if lid or "CLOSE THE LID NOW" in log or len(sources) != 1:
+            raise ValueError("Missing or conflicting wake-source rehearsal")
+        sample = re.fullmatch(r"air72-sources: before=(0x[0-9a-f]{1,16}) ack=([01]) after=0x0{0,15}1 "
+                              r"paired=1 samples=25 final=0x0{0,15}1 restored=1 pass=1 sleep=0", sources[0])
+        if not sample or int(sample[1], 16) != (1 | int(sample[2]) << 15):
+            raise ValueError("Invalid wake-source baseline, sampling or rollback. " + sources[0][:200])
+        baseline = int(sample[1], 16)
+    elif sources or pci:
+        raise ValueError("Unexpected wake-source rehearsal")
+    if lid or wake:
         reset = True
     offline = [line for line in log.splitlines() if line.startswith("xhci: offline-reader")]
     resumed = 3 if offline else 4
@@ -377,6 +417,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                 raise ValueError("ECSS check failed during wake arming. " + detail[:96] + ". USB recovered.")
         if len(rows) != 12:
             raise ValueError("Missing or failed Air wake arming or workspace recovery")
+        if wake and not log.index(rows[6]) < log.index(sources[0]) < log.index(rows[7]):
+            raise ValueError("Wake-source rehearsal outside second arm cycle")
         if (connect or connection) and not log.index(rows[5]) < log.index(connection[0]) < log.index(rows[6]):
             raise ValueError("Misplaced EC connection")
         if not (log.index(rows[0]) < log.index(usb[0]) < log.index(rows[1]) and
@@ -438,6 +480,10 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             result.update(reader_retrained=bool(retrain), reader_offline=bool(offline), resumed_devices=resumed)
         if irq or interrupts:
             result.update(irq_result)
+            if wake:
+                result.update(verify_wake_pci(log, pci))
+                result.update(wake_baseline=baseline, wake_acknowledged=bool(baseline & 0x8000),
+                              wake_samples=25, wake_sources_restored=True)
             if lid:
                 result.update(lid_signal=bool(fresh), close_samples=down, reopen_samples=up,
                               status_closed=before, status_open=after)
@@ -808,6 +854,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-wake", action="store_true", help="verify isolated awake lid and power button sources")
     mode.add_argument("--s3-route", action="store_true", help="verify awake lid route samples and USB rebuild")
     mode.add_argument("--s3-lid", action="store_true", help="require the attended lid signal and USB rebuild")
     mode.add_argument("--s3-reset", action="store_true", help="require EC initialization and a full USB rebuild")
@@ -828,11 +875,11 @@ if __name__ == "__main__":
     log = args.log.read_text(errors="replace")
     if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
-            args.s3_lid or args.s3_route):
+            args.s3_lid or args.s3_route or args.s3_wake):
         result = {"inventory": verify_s3_inventory(
             log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm,
             xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector,
-            connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route)}
+            connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route, wake=args.s3_wake)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

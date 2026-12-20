@@ -123,6 +123,32 @@ class ConnectedPower(unittest.TestCase):
         edge = ("*** CLOSE THE LID NOW ***\n"
                 "air72-lid: closed=1 down=200 paired=1 opened=1 up=190 early=0 before=0x100 after=0x10100 "
                 "cleared=1 retry=0 restored=1 pass=1 sleep=0\n")
+        source = ("air72-sources: before=0x0000000000008001 ack=1 after=0x0000000000000001 "
+                  "paired=1 samples=25 final=0x1 restored=1 pass=1 sleep=0\n")
+        tested = cold.replace("air72-arm: cycle=2", source+"air72-arm: cycle=2")
+        pci = ("air72-pci: index=0 bdf=0x10 id=0x16268086 class=0x300 before=0x7 after=0x7 valid=1\n"
+               "air72-pci: index=1 bdf=0xa0 id=0x9cb18086 class=0xc03 before=0x402 after=0x402 valid=1\n"
+               "air72-pci: count=2 sleep=0\n")
+        tested = "pci: devices=2 config=ecam\n"+tested.replace(rebuilt, pci+rebuilt)
+        report_wake = verify_s3_inventory(tested, wake=True)
+        self.assertTrue(report_wake["wake_acknowledged"])
+        self.assertEqual(report_wake["bus_master_enabled"], ["00:02.0 8086:1626"])
+        for bad in (tested.replace("devices=2", "devices=3"), tested.replace("0x402", "0x406"),
+                    tested.replace("bdf=0xa0", "bdf=0x10"), tested.replace("valid=1", "valid=0"),
+                    tested.replace("after=0x7", "after=0x3"), tested.replace(pci, "") + pci):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, wake=True)
+        clean = tested.replace("8001 ack=1", "0001 ack=0")
+        self.assertFalse(verify_s3_inventory(clean, wake=True)["wake_acknowledged"])
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(tested, reset=True)
+        for bad in (cold, tested+source, source+cold, cold+source, tested+edge, tested.replace("ack=1 after=", "ack=0 after="),
+                    tested.replace("8001 ack=", "8101 ack="), tested.replace("samples=25", "samples=24"),
+                    tested.replace("final=0x1 restored", "final=0x8001 restored"), tested.replace("paired=1 samples", "paired=0 samples"),
+                    tested.replace("restored=1 pass=1 sleep=0", "restored=0 pass=1 sleep=0"),
+                    tested.replace("sector=1", "sector=0")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, wake=True)
         observed = cold.replace("air72-events-active:", edge + "air72-events-active:")
         self.assertTrue(verify_s3_inventory(observed, lid=True)["lid_signal"])
         with self.assertRaises(ValueError):

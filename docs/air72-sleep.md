@@ -586,6 +586,55 @@ both device counts and all normal disk checks. This temporary omission
 applies only to the workspace-only reset test. It cannot establish
 that the reader would work after wake in Home.
 
+Release `2cfb4f48a7a7735f` completed this survey on the Air. The
+five samples kept PM1 at `0x8001` with unchanged GPE status. SCI_EVT
+went from zero to one at close. The embedded controller query was
+left pending. Neither reopen sample showed GPE 0x70. The timer and
+USB returned, including the reader without a retry. All four devices
+were addressed and the port 13 SuperSpeed workspace reopened.
+
+## Isolated wake sources while awake
+
+Use the separate `--air72-s3-wake` profile. Leave the lid open, AC
+attached and SD slot empty with only the direct workspace drive
+connected. No button press or other input is needed. This test runs
+with the workspace unmounted and USB halted. It does not request S3.
+
+The second arm cycle checks the known Air enable mask, masked SCI
+delivery, power button enable, open lid, AC, idle ECSS and EWLO.
+With no enabled event pending, temporarily mask GPE 0x66 and 0x72.
+Only the exact observed PM1 value `0x8001` and a clear lid status
+byte permit a single write of `0x8000` to PM1_STS. This consumes
+the old WAK_STS indication. It cannot be restored. A baseline of
+`0x0001` skips that write. Never echo a status word, clear a button
+event, acknowledge GPE status, consume an EC query or set SLP_EN.
+See the [ACPI PM1 Status Register](https://uefi.org/specs/ACPI/6.6/04_ACPI_Hardware_Specification.html).
+
+Require `0x0001` immediately after acknowledgment. Enable only GPE
+0x70 alongside the fixed power button. Check 25 samples at 10 ms
+intervals. A pending event, lost controller communication, enable
+drift or changed lid or AC state fails the check. Disarm the lid
+and restore the two masked enables on every exit from the window.
+Verify the original routing and EWLO, ACPI mode return, vector
+withdrawal, timer restart, USB rebuild and disk identity separately.
+
+Before the ACPI check and after the timer returns, read each enumerated
+PCI function's ID and command register while xHCI remains halted.
+Match unique addresses and stable identities and command words to
+the boot inventory. Verify that the USB controller still has memory
+decode and bus mastering is disabled. Other functions with bus
+mastering enabled are reported for device-specific follow-up. The
+command bit alone does not establish whether DMA is active or drained.
+
+Run `make test-air72-events test-air72-power-report` and verify
+`python3 tools/air72_power.py --s3-wake EXIT_LOG`. The host tests
+cover all 65,536 starting PM1 words. The Q35 suspend fixture checks
+a clear baseline before entering S3 and requires a fresh early wake
+flag in both serial output and the reopened workspace report. Only
+the guest enters S3. A passing awake run on the Air establishes a
+clean starting state. It cannot establish that either wake source
+will work through platform sleep.
+
 ## Remaining sleep work
 
 Before Air S3,

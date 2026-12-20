@@ -22,7 +22,10 @@ enum fault {
     ARM_DROPPED, ARM_NEIGHBOR, ARM_PENDING, ARM_LOST, ARM_GPE_STUCK, ARM_CLEAR_RETRY, ARM_CLEAR_DROPPED, ARM_TIMEOUT, SLEEP_BUSY, SLEEP_DRIFT, SLEEP_TIMEOUT,
     CONNECT_DRIFT, CONNECT_DROP, CONNECT_TIMEOUT, CONNECT_WAKE, CONNECT_LID, CONNECT_READ_TIMEOUT,
     NO_CLOSE, NO_OPEN, NO_SIGNAL, LID_EARLY, LID_LATE_EARLY, LID_BOUNCE, LID_FAST,
-    LID_NO_AC, LID_NO_SCREEN, LID_DROP_ARM, LID_DROP_CLEAR, LID_NO_GPE, LID_BAD_STATUS, LID_DELAYED, LID_QUERY, LID_REBOUND, LID_SNAPSHOT_DRIFT
+    LID_NO_AC, LID_NO_SCREEN, LID_DROP_ARM, LID_DROP_CLEAR, LID_NO_GPE, LID_BAD_STATUS, LID_DELAYED, LID_QUERY, LID_REBOUND, LID_SNAPSHOT_DRIFT,
+    WAKE_DROP_OTHER, WAKE_DROP_NEIGHBOR, WAKE_DROP_LID, WAKE_STUCK, WAKE_AGAIN, WAKE_BUTTON,
+    WAKE_DRIFT, WAKE_GPE, WAKE_SCI, WAKE_TIMER, WAKE_ENABLE, WAKE_CONTROL,
+    WAKE_RESTORE_OTHER, WAKE_RESTORE_NEIGHBOR, WAKE_LID_CHANGE, WAKE_LOST_AC
 };
 static struct {
     enum fault fault;
@@ -36,7 +39,9 @@ static struct {
     uint64_t time;
     bool prompt;
     unsigned samples;
-    bool route;
+    bool route, sources;
+    uint16_t pm1;
+    unsigned acks, intervals;
 } m;
 
 static struct acpi_table_info tables[8];
@@ -50,6 +55,10 @@ void console_write(const char *s) {
 }
 bool console_sync(void) { return m.prompt && m.fault!=LID_NO_SCREEN; }
 uint32_t s3_read_status(uint32_t ports) {
+    if(m.sources) {
+        assert(ports==S3_STATUS_AIR72 && m.control && !m.prompt);
+        return ((uint32_t)m.status[LID_BYTE]<<16)|m.pm1;
+    }
     assert(ports==((0x188eu<<16)|0x1800u) && (m.prompt || (m.route && !m.samples && m.writes==4)));
     /* A pre-existing WAK_STS on the Air remains set at both samples. */
     return m.fault==LID_BAD_STATUS ? 0xffffff : ((uint32_t)m.status[LID_BYTE]<<16)|(m.route?0x8001:0x100);
@@ -71,7 +80,19 @@ bool ioapic_read_gsi(uint32_t gsi, uint32_t *low, uint32_t *high) {
 uint64_t timer_monotonic_us(void) { return m.time; }
 bool timer_delay_us(uint64_t delay) {
     m.time += delay;
-    assert(m.time <= (m.prompt ? 80000000 : 200000));
+    assert(m.time <= (m.prompt ? 80000000 : m.sources ? 500000 : 200000));
+    if(m.sources && delay==10000) {
+        assert((m.wake&1) && m.fixed==POWER_BUTTON && m.enables[14]==1 && !m.enables[12]);
+        if(++m.intervals==12) {
+            if(m.fault==WAKE_AGAIN)m.pm1|=0x8000;
+            if(m.fault==WAKE_BUTTON)m.pm1|=0x100;
+            if(m.fault==WAKE_GPE)m.status[14]|=1;
+            if(m.fault==WAKE_DRIFT)m.enables[14]|=0x10;
+            if(m.fault==WAKE_TIMER)return false;
+            if(m.fault==WAKE_ENABLE)m.enables[9]|=0x40;
+            if(m.fault==WAKE_CONTROL)m.fixed=0;
+        }
+    }
     if (m.prompt && delay==20000) {
         ++m.samples;
         if (m.fault==LID_DELAYED && m.samples==110) m.status[LID_BYTE]|=1;
@@ -90,6 +111,7 @@ static uint16_t inw(uint16_t port) {
 static uint8_t inb(uint16_t port) {
     if (port==EC_COMMAND_PORT) {
         if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
+        if(m.fault==WAKE_SCI && m.intervals>=12)return 0x20|m.available;
         if(m.fault==LID_QUERY && m.samples>=90) return 0x20|m.available;
         return m.fault==STALE_OUTPUT || m.available;
     }
@@ -101,6 +123,10 @@ static uint8_t inb(uint16_t port) {
             ++m.ecss_reads;
             if (m.fault==CONNECT_DRIFT && m.ecss_reads==2) return 0;
             return m.fault==SLEEP_BUSY || (m.fault==SLEEP_DRIFT && m.ecss_reads==2) ? 3 : m.ecss;
+        }
+        if(m.ec_address==EC_LID && m.intervals>=12) {
+            if(m.fault==WAKE_LID_CHANGE)return 2;
+            if(m.fault==WAKE_LOST_AC)return 1;
         }
         if (m.ec_address==EC_LID && m.fault==CONNECT_LID && m.ecss_reads) return 2;
         if (m.ec_address==EC_LID && m.prompt) {
@@ -176,6 +202,19 @@ static void outb(uint16_t port, uint8_t value) {
         m.available=!m.writing && m.fault!=EC_NO_REPLY &&
             !(value==EC_SLEEP && (m.fault==SLEEP_TIMEOUT || (m.fault==CONNECT_READ_TIMEOUT && m.ecss_writes)));
     } else {
+        if(m.sources && m.writes==3) {
+            unsigned i=port-GPE_ENABLE;
+            assert(i==12 || i==14);
+            uint8_t delta=m.enables[i]^value;
+            assert((i==12 && delta==0x40) || (i==14 && (delta==1 || delta==4)));
+            if((m.fault==WAKE_DROP_OTHER && i==12 && !value) ||
+               (m.fault==WAKE_DROP_NEIGHBOR && i==14 && !value && delta==4) ||
+               (m.fault==WAKE_DROP_LID && i==14 && value==1) ||
+               (m.fault==WAKE_RESTORE_OTHER && i==12 && value==0x40) ||
+               (m.fault==WAKE_RESTORE_NEIGHBOR && i==14 && value==4))return;
+            m.enables[i]=value;
+            return;
+        }
         assert(port==GPE_ENABLE+LID_BYTE);
         assert(value==(m.enables[LID_BYTE]^1));
         ++m.toggles;
@@ -185,6 +224,13 @@ static void outb(uint16_t port, uint8_t value) {
     }
 }
 static void outw(uint16_t port, uint16_t value) {
+    if(port==PM_STATUS) {
+        assert(m.sources && value==0x8000 && m.pm1==0x8001 && m.control==1 && m.fixed==POWER_BUTTON);
+        assert(!m.acks && m.writes==3 && (m.wake&1) && !pack(m.enables) && !pack(m.enables+8));
+        m.acks++;
+        if(m.fault!=WAKE_STUCK)m.pm1&=~value;
+        return;
+    }
     assert(port==PM_ENABLE && value==0 && m.exits && !m.control && m.fixed==POWER_BUTTON);
     ++m.repairs;
     if (m.fault!=REPAIR_FAILED) m.fixed=value;
@@ -207,6 +253,34 @@ static void arm_reset(enum fault fault) {
     m.enables[12]=0x40;
     m.enables[14]=4;
 }
+static void source_tests(void) {
+    for(unsigned i=0;i<65536;i++) {
+        arm_reset(NORMAL);
+        m.sources=true;
+        m.pm1=i;
+        m.ecss=5;
+        bool ok=roundtrip(m.facs,AIR72_WAKE);
+        assert(ok==(i==1 || i==0x8001));
+        assert(m.acks==(i==0x8001) && m.pm1==(i==0x8001?1:i));
+        assert(m.intervals==(ok?25:0) && m.wake==0xa4 && !m.control && !m.fixed);
+        assert(m.enables[12]==0x40 && m.enables[14]==4 && !m.prompt && !m.ecss);
+    }
+    for(enum fault f=WAKE_DROP_OTHER;f<=WAKE_LOST_AC;f++) {
+        arm_reset(f);
+        m.sources=true;
+        m.pm1=0x8001;
+        assert(!roundtrip(m.facs,AIR72_WAKE) && m.exits==1 && !m.control && m.wake==0xa4);
+        assert(m.acks==(f!=WAKE_DROP_OTHER && f!=WAKE_DROP_NEIGHBOR));
+        assert(m.enables[12]==(f==WAKE_RESTORE_OTHER?0:0x40));
+        assert(m.enables[14]==(f==WAKE_RESTORE_NEIGHBOR?0:f==WAKE_DRIFT?0x14:4));
+        if(f==WAKE_LID_CHANGE || f==WAKE_LOST_AC)assert(m.intervals==12);
+        assert(m.enables[9]==(f==WAKE_ENABLE?0x40:0));
+        if(f==WAKE_BUTTON)assert(m.pm1==0x101);
+        if(f==WAKE_GPE)assert(m.status[14]==1);
+    }
+    puts("air72-sources: PASS 65536 PM1 states, isolated lid and button, missed writes, drift and rollback");
+}
+
 static void arm_tests(void) {
     arm_reset(NORMAL);
     assert(roundtrip(m.facs, AIR72_ARM) && m.writes==4 && m.wake==0xa4 && m.paired==2);
@@ -362,6 +436,7 @@ int main(int argc, char **argv) {
         assert(!roundtrip(m.facs, AIR72_EVENTS) && !m.requests);
     }
     arm_tests();
+    source_tests();
     connect_tests();
     for(unsigned i=0; i<=LID_BAD_STATUS-NO_CLOSE+1; ++i) {
         enum fault fault=i ? (enum fault)(NO_CLOSE+i-1) : NORMAL;

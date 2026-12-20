@@ -18,10 +18,10 @@ static bool masked(void) {
 #endif
 
 /* Exact resources from the Air FADT, ECDT and LID0._PRW. The EC and lid
- * use distinct GPEs. Status bytes are never acknowledged by this check. */
+ * use distinct GPEs. GPE status bytes are never acknowledged. */
 enum {
     SMI_CMD = 0xb2, ENABLE = 0xf0, DISABLE = 0xf1,
-    PM_ENABLE = 0x1802, PM_CONTROL = 0x1804, POWER_BUTTON = 1u << 8,
+    PM_STATUS = 0x1800, PM_ENABLE = 0x1802, PM_CONTROL = 0x1804, POWER_BUTTON = 1u << 8,
     GPE_STATUS = 0x1880, GPE_ENABLE = 0x1890, LID_BYTE = 14, EC_BYTE = 9,
     EC_DATA = 0x62, EC_COMMAND_PORT = 0x66, EC_SLEEP = 0x10, EC_LID = 0x60, EC_WAKE = 0x68,
     EC_BUSY = 0x53 /* SMI_EVT, BURST, IBF, OBF. Never consume SCI_EVT. */
@@ -221,9 +221,76 @@ static bool lid_roundtrip(const struct snapshot *active, struct ec_transport *ec
     return confirmed && observed == (saved | 1) && live == observed && restored == saved && !(inb(GPE_STATUS+LID_BYTE) & 1);
 }
 
+/* Only the explicit awake wake-source trial may consume inherited WAK_STS.
+ * PM1_STS is write-one-to-clear. Never echo the sampled register, clear a
+ * button event, touch GPE status, or write the sleep control register. */
+struct wake_sample {
+    uint32_t before, after, final;
+    unsigned samples;
+    bool acknowledged, paired, restored;
+};
+
+static bool sources_idle(const struct snapshot *active, uint32_t status) {
+    struct snapshot now={0};
+    if(!snapshot(&now) || !same_routes(active,&now) || !same_enables(active,&now) ||
+       now.control!=1 || now.fixed!=POWER_BUTTON || s3_read_status(S3_STATUS_AIR72)!=status ||
+       (inb(EC_COMMAND_PORT)&(EC_BUSY|0x20)))return false;
+    for(unsigned i=0;i<16;i++)if(inb(GPE_STATUS+i)&now.gpe[i])return false;
+    return true;
+}
+
+/* This unit enters ACPI mode with GPE 0x66 and 0x72 enabled. Change
+ * only those two bits and the lid bit, preserving any foreign changes
+ * during cleanup. All paths after the first write converge on rollback. */
+static bool wake_window(const struct snapshot *active,struct ec_transport *ec,uint8_t armed,
+                        struct wake_sample *sample) {
+    enum { OTHER=12, OTHER_BIT=0x40, NEIGHBOR=4, WAKE=0x8000 };
+    uint8_t lid=0,sleep=255,live=0;
+    sample->before=s3_read_status(S3_STATUS_AIR72);
+    if((sample->before!=1 && sample->before!=(WAKE|1)) || pack(active->gpe) ||
+       pack(active->gpe+8)!=0x0004004000000000ull || !sources_idle(active,sample->before) ||
+       !read_field(ec,EC_SLEEP,&sleep) || sleep || !read_field(ec,EC_LID,&lid) || (lid&3)!=3 ||
+       !read_field(ec,EC_WAKE,&live) || live!=armed || !sources_idle(active,sample->before))return false;
+
+    struct snapshot isolated=*active;
+    isolated.gpe[OTHER]=0;
+    outb(GPE_ENABLE+OTHER,0);
+    bool masked_other=sources_idle(&isolated,sample->before);
+    isolated.gpe[LID_BYTE]=0;
+    if(masked_other)outb(GPE_ENABLE+LID_BYTE,0);
+    bool clean=masked_other && sources_idle(&isolated,sample->before);
+    if(clean && (sample->before&WAKE)) {
+        outw(PM_STATUS,WAKE);
+        sample->acknowledged=true;
+    }
+    sample->after=s3_read_status(S3_STATUS_AIR72);
+    bool enable=clean && sample->after==1 && sources_idle(&isolated,1);
+    isolated.gpe[LID_BYTE]=1;
+    if(enable)outb(GPE_ENABLE+LID_BYTE,1);
+    sample->paired=enable && sources_idle(&isolated,1) &&
+        read_field(ec,EC_WAKE,&live) && live==armed;
+    if(sample->paired) {
+        while(sample->samples<25 && timer_delay_us(10000) && sources_idle(&isolated,1) &&
+              read_field(ec,EC_LID,&lid) && (lid&3)==3)sample->samples++;
+    }
+    bool held=sample->samples==25 && read_field(ec,EC_WAKE,&live) && live==armed &&
+        read_field(ec,EC_SLEEP,&sleep) && !sleep && sources_idle(&isolated,1);
+
+    uint8_t current=inb(GPE_ENABLE+LID_BYTE);
+    if(enable && (current&1))outb(GPE_ENABLE+LID_BYTE,current&~1u);
+    current=inb(GPE_ENABLE+LID_BYTE);
+    if(masked_other && !(current&NEIGHBOR))outb(GPE_ENABLE+LID_BYTE,current|NEIGHBOR);
+    current=inb(GPE_ENABLE+OTHER);
+    if(!(current&OTHER_BIT))outb(GPE_ENABLE+OTHER,current|OTHER_BIT);
+    sample->final=s3_read_status(S3_STATUS_AIR72);
+    sample->restored=active_unchanged(active);
+    return held && sample->restored && sample->final==1 && sources_idle(active,1);
+}
+
 /* LID0._PSW uses ByteAcc, Preserve on EWLO. Never clear an inherited
  * enable, roll back using a fresh byte, and never reset a poisoned EC. */
-static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, uint8_t original, unsigned cycle) {
+static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, uint8_t original, unsigned cycle,
+                      bool isolate) {
     uint8_t lid = 0, before = 0, armed = 0, live = 0, final = 0;
     bool ready = !(original & 1) && original != 0xfe &&
         read_field(ec, EC_LID, &lid) && (lid & 3) == 3 && active_unchanged(active) &&
@@ -231,7 +298,8 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     bool wrote = ready && set_ewlo(ec, before, true);
     bool submitted = ready && ec->write && ec->phase == EC_DONE;
     bool checked = wrote && read_field(ec, EC_WAKE, &armed) && armed == (original | 1);
-    bool paired = checked && lid_roundtrip(active, ec, armed);
+    struct wake_sample sample={0};
+    bool paired = checked && (isolate ? wake_window(active,ec,armed,&sample) : lid_roundtrip(active, ec, armed));
     /* Cleanup is independent of the GPE and readback verdicts. If the
      * transport desynchronized, no further command can safely be issued. */
     bool sampled = submitted && !ec->poisoned && read_field(ec, EC_WAKE, &live);
@@ -244,6 +312,9 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     bool restored = verified && final == original && active_unchanged(active) &&
         read_field(ec, EC_LID, &lid) && (lid & 3) == 3;
     bool ok = paired && live == armed && cleared && !retry && restored;
+    if(isolate)console_printf("air72-sources: before=%x ack=%u after=%x paired=%u samples=%u final=%x restored=%u pass=%u sleep=0\n",
+        (uint64_t)sample.before,(uint64_t)sample.acknowledged,(uint64_t)sample.after,(uint64_t)sample.paired,
+        (uint64_t)sample.samples,(uint64_t)sample.final,(uint64_t)sample.restored,(uint64_t)ok);
     console_printf("air72-arm: cycle=%u ready=%u wrote=%u checked=%u paired=%u cleared=%u retry=%u restored=%u poisoned=%u pass=%u\n",
         (uint64_t)cycle, (uint64_t)ready, (uint64_t)wrote, (uint64_t)checked, (uint64_t)paired,
         (uint64_t)cleared, (uint64_t)retry, (uint64_t)restored, (uint64_t)ec->poisoned, (uint64_t)ok);
@@ -365,7 +436,7 @@ static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, u
 
 static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
     bool attend = check == AIR72_LID || check == AIR72_ROUTE;
-    bool connect = check == AIR72_CONNECT || attend;
+    bool connect = check == AIR72_CONNECT || attend || check == AIR72_WAKE;
     bool check_sleep = check == AIR72_IRQ || connect;
     bool arm = check_sleep || check == AIR72_ARM;
     if (!arm && check != AIR72_EVENTS) return false;
@@ -416,7 +487,8 @@ static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
     bool toggled = read && (lid & 3) == 3 && lid_roundtrip(&active, NULL, 0);
     /* Admit writes only under the exact rollback profile from this Air. */
     if (arm && toggled) {
-        toggled = profile && arm_cycle(&active, &ec, wake, 1) && arm_cycle(&active, &ec, wake, 2);
+        toggled = profile && arm_cycle(&active, &ec, wake, 1, false) &&
+            arm_cycle(&active, &ec, wake, 2, check == AIR72_WAKE);
     }
     bool stable = toggled && read_field(&ec, EC_WAKE, &wake2) && read_field(&ec, EC_LID, &lid2) &&
         wake == wake2 && (lid2 & 3) == 3;

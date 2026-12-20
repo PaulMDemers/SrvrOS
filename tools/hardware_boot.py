@@ -749,7 +749,8 @@ AIR72_PREFLIGHT_MODES = {"s3-preflight": AIR72_PREFLIGHT, "s3-rehearse": "Air72-
                           "s3-connect": "Air72-S3.connect",
                           "s3-reset": "Air72-S3.reset",
                           "s3-lid": "Air72-S3.lid",
-                          "s3-route": "Air72-S3.route"}
+                          "s3-route": "Air72-S3.route",
+                          "s3-wake": "Air72-S3.wake"}
 AIR72_MARKERS = {Path(name): mode for mode, name in AIR72_PREFLIGHT_MODES.items()}
 AIR72_GUIDES = {Path("Home-check.txt"), Path("Sleep-check.txt")}
 
@@ -4265,6 +4266,9 @@ def main():
     bcm_group.add_argument(bcm4360_option("s3-lid"), dest="air_bcm4360",
                            action="store_const", const="s3-lid",
                            help="Observe an attended lid opening with the Air7,2 awake, then rebuild USB")
+    bcm_group.add_argument(bcm4360_option("s3-wake"), dest="air_bcm4360",
+                           action="store_const", const="s3-wake",
+                           help="Clear inherited Air7,2 wake status and rehearse wake sources without sleeping")
     bcm_group.add_argument(bcm4360_option("s3-route"), dest="air_bcm4360",
                            action="store_const", const="s3-route",
                            help="Sample lid, EC and wake status with the Air7,2 awake, then rebuild USB")
