@@ -88,10 +88,26 @@ class Probe(unittest.TestCase):
                           f"srvros.workspace-volume={VOLUME} srvros.desktop-release={RELEASE} "
                           f"srvros.ssd-health=read srvros.air62-home={mode}\n", cfg)
         for bad in (dict(air62_home_trial=True),
+                    dict(air62_ssd_first=True),
+                    dict(air62_home_volume=VOLUME, air62_ssd_first=True),
+                    dict(air62_desktop_volume=VOLUME, air62_home_trial=True),
                     dict(air62_home_volume=VOLUME, air62_desktop_volume=VOLUME),
                     dict(air62_home_volume=VOLUME, air62_ssd_auto=True)):
             with self.assertRaises(ValueError):
                 boot.stage(**bad)
+
+    def test_air62_desktop_profile_selection(self):
+        for revision, options in (
+                (20, dict(air62_desktop_volume=VOLUME)),
+                (20, dict(air62_home_volume=VOLUME)),
+                (19, dict(air62_home_volume=VOLUME, air62_home_trial=True)),
+                (18, dict(air62_desktop_volume=VOLUME, air62_ssd_first=True))):
+            # Stop before staging files on the host.
+            with self.subTest(options=options), patch.object(
+                    boot, "air62_ssd_version", side_effect=StopIteration) as select:
+                with self.assertRaises(StopIteration):
+                    boot.stage(**options)
+                select.assert_called_once_with(revision, VOLUME, None)
 
     def test_air62_standard_desktop(self):
         cfg = boot.limine_config(RELEASE, boot.air62_ssd_version(17, VOLUME))

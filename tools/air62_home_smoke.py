@@ -76,6 +76,10 @@ def run(tmp, evidence, phase, disk, iso):
                     shot("save-refused")
                     for name in ("f10", "end", "up", "ret"):
                         key(name)
+                elif phase == "daily":
+                    wait(b"air62-home: applied accent=1 cursor=1")
+                    time.sleep(2)
+                    shot("daily")
                 elif phase == "restore":
                     startup = wait(b"air62-home: applied accent=1 cursor=1")
                     if b"desktools: starting role=text" not in startup:
@@ -159,8 +163,11 @@ def main():
                         kernel_path=build / "kernel/srvros.elf",
                         initramfs_path=build / "air62-home-image/initramfs.tar",
                         cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}")
-        for phase in ("save", "restore"):
+        for phase in ("save", "restore", "daily"):
             run(tmp, evidence, phase, disk, iso)
+            if phase == "daily":
+                require(b"desktools: starting role=text" not in (evidence / "daily.log").read_bytes(),
+                        "Daily Home opened the trial checklist")
             with disk.open("rb") as source:
                 source.seek(2048*512)
                 volume.write_bytes(source.read())
@@ -189,7 +196,7 @@ def main():
         check_clean_image(volume)
         require(ExfatFixture(volume.read_bytes()).read("srvros-work/desktop.conf") == malformed,
                 "Malformed preferences overwritten")
-    print("PASS USB Home across two boots, damaged settings preserved and RAM recovery")
+    print("PASS USB Home save, trial and daily restore, damaged settings preserved and RAM recovery")
 
 
 if __name__ == "__main__":

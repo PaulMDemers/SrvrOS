@@ -2253,7 +2253,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
           pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False,
           air71_cpu_wake=False,
           air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None,
-          air62_home_volume=None, air62_home_trial=False):
+          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False):
+    if air62_ssd_first and air62_desktop_volume is None:
+        raise ValueError("SSD-first requires the Air6,2 desktop volume")
     if air62_home_trial and air62_home_volume is None:
         raise ValueError("Air6,2 Home trial requires a workspace")
     if air62_home_volume is not None:
@@ -3179,7 +3181,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                     5 if air62_ssd_ext4_walk else 4 if air62_ssd_ext4_super else
                     3 if air62_ssd_efi_fat32 else 2 if air62_ssd_partition_read else 1)
         if air62_desktop_volume is not None:
-            revision = (19 if air62_home_trial else 20) if air62_home_volume is not None else 18
+            revision = 18 if air62_ssd_first else 19 if air62_home_trial else 20
         elif air62_ssd_session:
             revision = 16 if air62_ssd_auto else 15
         version62 = air62_ssd_version(revision, air62_ssd_probe_volume, air62_ssd_run)
@@ -3289,7 +3291,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["initramfs.tar"] = ROOT / "build/air61-desktop/initramfs.tar"
     elif haswell_slots:
         sources["initramfs.tar"] = ROOT / "build/air61-slots/initramfs.tar"
-    if air62_home_volume is not None:
+    if air62_desktop_volume is not None and not air62_ssd_first:
         sources["initramfs.tar"] = ROOT / "build/air62-home-image/initramfs.tar"
     elif air62_ssd_browse:
         sources["initramfs.tar"] = ROOT / "build/air62-ssd-image/initramfs.tar"
@@ -3796,7 +3798,9 @@ def main():
                         help="Air6,2 persistent USB Home with optional read-only SSD")
     parser.add_argument("--air62-home-trial", action="store_true", help="open the Home acceptance checklist")
     parser.add_argument("--air62-desktop-volume", type=compact_volume_uuid, metavar="UUID",
-                        help="stage the standard Air6,2 desktop with read-only Internal SSD and USB diagnostics")
+                        help="stage the regular Air6,2 desktop with persistent USB Home and optional read-only SSD")
+    parser.add_argument("--air62-ssd-first", action="store_true",
+                        help="use the earlier v18 read-only SSD-first desktop with --air62-desktop-volume")
     parser.add_argument("--air62-ssd-run", type=int, metavar="N",
                         help="stage one repeated automatic desktop trial with a separate receipt (2-99)")
     parser.add_argument("--air62-ssd-session", action="store_true",
@@ -4427,11 +4431,13 @@ def main():
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"hardware-boot: {error}\n")
         return
-    if args.air62_desktop_volume is not None:
-        if args != parser.parse_args(["stage", "--air62-desktop-volume", args.air62_desktop_volume]):
+    if args.air62_desktop_volume is not None or args.air62_ssd_first:
+        if not args.air62_desktop_volume or args != parser.parse_args(
+                ["stage", "--air62-desktop-volume", args.air62_desktop_volume] +
+                (["--air62-ssd-first"] if args.air62_ssd_first else [])):
             parser.error("--air62-desktop-volume requires a standalone stage")
         try:
-            stage(air62_desktop_volume=args.air62_desktop_volume)
+            stage(air62_desktop_volume=args.air62_desktop_volume, air62_ssd_first=args.air62_ssd_first)
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"hardware-boot: {error}\n")
         return
