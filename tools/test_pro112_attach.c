@@ -67,6 +67,39 @@ static void fixture_board(void) {
     memcpy(regs+SHADOW+2*64,header,sizeof header);
     regs[SHADOW+2*233]=11;
 }
+/* Same byte update as bcm4331_probe.c. Only the host shadow is populated.
+ * The synthetic payload has no usable calibration or station identity. */
+static uint8_t shadow_crc(unsigned bytes) {
+    assert(bytes<=2*WORDS);
+    uint8_t crc=0xff;
+    for(unsigned i=0;i<bytes;i++) {
+        crc^=regs[SHADOW+i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xab:0);
+    }
+    return crc;
+}
+enum { SHORT_OK=1, MEDIUM_OK=2, FULL_OK=4 };
+static void synthetic_shadow(unsigned mask,bool erased,uint16_t signature,bool full_only) {
+    memset(regs+SHADOW,0,2*WORDS);
+    fixture_board();
+    uint8_t *data=regs+SHADOW;
+    data[0]=erased?0xff:1;
+    data[1]=erased?0xff:0;
+    data[128]=(uint8_t)signature;
+    data[129]=(uint8_t)(signature>>8);
+    /* Shortest first. A deliberately damaged prefix is still covered
+     * by the enclosing checksum. No nested footers in the plain R11 case. */
+    const unsigned lengths[]={64,220,WORDS},revision[]={3,9,11};
+    for(unsigned i=full_only?2:0;i<3;i++) {
+        unsigned last=2*lengths[i]-1;
+        data[last-1]=revision[i];
+        data[last]=shadow_crc(last)^0xff;
+        if(!(mask&(1u<<i)))data[last]^=1;
+    }
+    for(unsigned i=0;i<3;i++)
+        assert((shadow_crc(2*lengths[i])==0x9f)==!!(mask&(1u<<i)));
+}
+
 static unsigned read_cfg(unsigned off) { return missing ? UINT32_MAX : cfg[off/4]; }
 static bool write_cfg(unsigned off,unsigned value) {
     if(missing || cfg[1]!=baseline[1] || (value&4095))return false;
@@ -125,8 +158,19 @@ static bool readable(uintptr_t p,unsigned n,bool write) {
     }
     return cfg[0x80/4]==CC && (off==0 || off==0xfc);
 }
+/* First denied access outside the expected ChipControl writebacks. */
+static unsigned next_bank,next_offset,next_width,next_after;
+static bool next_write;
 static bool model_register(uintptr_t p,unsigned n,bool write) {
     if(readable(p,n,write))return true;
+    if(ctl_model && !next_bank &&
+       !(write && cfg[0x80/4]==CC && p==(uintptr_t)regs+0x28 && n==4)) {
+        next_after=cc_writes;
+        next_bank=cfg[0x80/4];
+        next_offset=p-(uintptr_t)regs;
+        next_width=n;
+        next_write=write;
+    }
     if(!denied_reads && !denied_writes)first_bank=cfg[0x80/4];
     if(write) {
         denied_writes++;
@@ -163,6 +207,8 @@ static void reset_fixture(void) {
     memcpy(values,measured,sizeof values);
     ctl_model=false;
     ctl_reads=ctl_matches=0;
+    next_bank=next_offset=next_width=next_after=0;
+    next_write=false;
     pi_reads=0;
     pi_model=false;
     board_model=false;
@@ -258,6 +304,10 @@ int wlc_ioctl(void *core,int cmd,void *buf,int n,void *iface) {
 unsigned wlc_detach(void *core) { detaches++;return scenario==PENDING; }
 static bool never_master(bool enable) { assert(false);return false; }
 int main(void) {
+    reset_fixture();
+    synthetic_shadow(FULL_OK,false,0x0634,true);
+    assert(regs[SHADOW+467]==0xd5);
+    for(unsigned i=0;i<8;i++)synthetic_shadow(i,false,0x0634,false);
     reset_fixture();
     fixture_board();
     assert(read_cfg(0x2c)==0x0134106b);
@@ -425,5 +475,36 @@ int main(void) {
         assert(!memcmp(cfg,baseline,sizeof cfg));
     }
     puts("PASS ChipControl 72 replays, 234/220/64 words, 216 matching writes denied");
+    /* Plain R11 pair, then all eight combinations of nested CRCs for
+     * each signature and first-word state. Keep all write denials. */
+    for(unsigned i=0;i<34;i++) {
+        reset_fixture();
+        bool plain=i<2;
+        unsigned mask=plain?i*FULL_OK:(i-2)%8;
+        bool erased=!plain && ((i-2)&8);
+        bool legacy=!plain && ((i-2)&16);
+        synthetic_shadow(mask,erased,legacy?0x5372:0x0634,plain);
+        pi_model=ctl_model=true;
+        pi_word=0x3801;
+        for(unsigned j=0;j<3;j++)ctl_input[j]=0x12340000+j;
+        assert(!run(0x200));
+        unsigned passes=3;
+        if(!erased && (mask&FULL_OK))passes=1;
+        else if(!erased && (mask&MEDIUM_OK))passes=2;
+        bool progressed=!erased && (passes==1?!legacy:passes==2?legacy:!!(mask&SHORT_OK));
+        assert(shadow_reads==boundary[passes] && ctl_reads==passes);
+        assert(cc_writes==passes && ctl_matches==passes && pi_reads==1 && !pcie_writes);
+        assert(first_bank==CC && report.refused==BAD_REG && report.detail==0x28);
+        if(progressed) {
+            assert(next_after==passes && next_bank==CC && next_offset==0x58 && next_width==4 && next_write);
+            assert(denied_writes>passes && report.error==14);
+        } else {
+            assert(!next_bank && !denied_reads && denied_writes==passes && report.error==1);
+        }
+        assert(!report.writes && !report.attached && !report.queried && !ops.master);
+        assert(!report.allocated && !report.timers && !report.packets && !report.pending &&
+               !report.timed_out && !memcmp(cfg,baseline,sizeof cfg));
+    }
+    puts("PASS 34 synthetic shadow replays, prefix checksums, signatures and erased first word");
 }
 #endif

@@ -10,11 +10,41 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 synthetic image scope · 20 December 2026
+### BCM4360 synthetic shadow scans · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Compare shadow scan
-lengths with controlled synthetic contents and checksums. Pins unchanged.
-No native driver, hardware, DMA, boot or ChipControl write permission.
+The offline STA replay with PCIe word `3801` supports a fallback
+explanation for the short scans. A synthetic 234-word revision 11 image
+with word zero `0001`, signature `0634`, the observed identity fields
+and a valid CRC skipped both shorter scans. Flipping one footer bit
+restored both. The synthetic payload contains no actual calibration
+or station address. No real board checksum was captured.
+
+The other 32 cases independently varied three nested checksums, two
+signatures at word 64 and two values of word zero. The byte update
+matches bcm4331_probe.c. Each full prefix has residue `9f` when valid.
+The shorter prefixes carry synthetic revision bytes 9 and 3.
+
+| Word zero | Longest valid prefix | Sequential scans | Reached next blocked write |
+| --- | --- | --- | --- |
+| 0001 | 234 | 234 | Only with 0634 |
+| 0001 | 220 | 234, 220 | Only with 5372 |
+| 0001 | 64 | 234, 220, 64 | Both signatures |
+| 0001 | None | 234, 220, 64 | Neither |
+| ffff | Any or none | 234, 220, 64 | Neither |
+
+Each scan made one denied ChipControl writeback matching its input.
+Where the replay advanced, the first additional denied access was a
+32-bit ChipCommon `+058` write after the final writeback. Subsequent
+unmodelled accesses were denied too. These runs ended with error 14,
+the others with error 1. Neither error identifies a single cause.
+All cases exited before revision query with zero applied MMIO writes,
+no DMA callback and clean selector and resource checks.
+
+Reproduce with the host targets below. All 34 cases, the earlier
+ChipControl sweep, public admission tests, PCIe and shadow identity
+regressions passed. Both host harness variants passed ASan and UBSan
+with the private object uninstrumented. No native changes or boot.
+Next trace `+058` and subsequent requests offline with writes denied.
 
 ### BCM4360 ChipControl offline replay · 20 December 2026
 
