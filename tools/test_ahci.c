@@ -192,6 +192,32 @@ uint64_t timer_monotonic_us(void) {
     polls++;
     if(behavior==14 && model.tfd && polls==2) { model.tfd=0;now+=AHCI_COMMAND_TIMEOUT_US; }
     if(model.ci) {
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+        if (behavior >= 200) {
+            uint8_t *fis = table.cfis;
+            unsigned lba = fis[4] | (fis[5] << 8) | (fis[6] << 16);
+            unsigned bytes = fis[12] * AHCI_SECTOR_SIZE;
+            if (fis[2] == ATA_CMD_FLUSH_CACHE_EXT) {
+                assert(!bytes && !lba);
+                if (behavior == 202) model.is = HBA_PORT_IS_TFES;
+            } else {
+                assert(lba >= VM_DATA_START && bytes && bytes <= sizeof(buffer));
+                unsigned pos = (lba - VM_DATA_START) * AHCI_SECTOR_SIZE;
+                assert(pos + bytes <= sizeof(scratch_medium));
+                if (fis[2] == ATA_CMD_WRITE_DMA_EXT) {
+                    memcpy(scratch_medium + pos, buffer, bytes);
+                    if (behavior == 201) bytes--;
+                } else {
+                    assert(fis[2] == ATA_CMD_READ_DMA_EXT);
+                    memcpy(buffer, scratch_medium + pos, bytes);
+                    if (behavior == 203) buffer[bytes-1] ^= 1;
+                }
+            }
+            header.prdbc = bytes;
+            model.ci = 0;
+            return now;
+        }
+#endif
         if (behavior>=101 && behavior<=105) {
             assert(table.cfis[2]==ATA_CMD_SMART && table.cfis[5]==0x4f && table.cfis[6]==0xc2);
             assert(!(header.flags & (1u<<6)) && !table.cfis[4] && !table.cfis[7]);
@@ -1321,7 +1347,49 @@ static void air61_normal_init_contract(void) {
     }
     puts("air61-ahci-discovery: PASS ordinary and read-only registration, one reset, ownership and retirement");
 }
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+static void verified_write_contract(void) {
+    const uint64_t start = VM_DATA_START * AHCI_SECTOR_SIZE;
+    uint8_t data[4500];
+    memset(data, 0x5a, sizeof(data));
+    for (unsigned mode = 200; mode <= 203; mode++) {
+        struct ahci_disk disk = setup(mode);
+        struct block_device dev = {.private_data = &disk};
+        disk.block = &dev;
+        disk.sectors = VM_DISK_SECTORS;
+        memset(scratch_medium, 0xab, sizeof(scratch_medium));
+        assert(!ahci_write(&dev, start, data, sizeof(data)));
+        vm_target = &disk;
+        assert(!ahci_write(&dev, start - 1, data, 2));
+        assert(!ahci_write(&dev, VM_DATA_END * AHCI_SECTOR_SIZE - 4096, data, sizeof(data)));
+        assert(!issue_command(&disk, ATA_CMD_WRITE_DMA_EXT, VM_DATA_END - 1, 2, true));
+        assert(!issue_command(&disk, ATA_CMD_WRITE_DMA_EXT, VM_DATA_START, 9, true));
+        disk.air62_read_only = true;
+        assert(!issue_command(&disk, ATA_CMD_WRITE_DMA_EXT, VM_DATA_START, 1, true));
+        disk.air62_read_only = false;
+        assert(!commands_issued);
+        if (mode == 200) {
+            assert(ahci_write(&dev, start + 400, data, sizeof(data)));
+            assert(commands_issued == 11); /* Two RMW edges and one full page. */
+            for (unsigned i = 0; i < sizeof(scratch_medium); i++)
+                assert(scratch_medium[i] == (i >= 400 && i < 400 + sizeof(data) ? 0x5a : 0xab));
+        } else {
+            assert(!ahci_write(&dev, start, data, sizeof(data)));
+            assert(disk.failed && dev.offline && !disk.busy);
+            assert(!ahci_write(&dev, start, data, 512));
+            assert(commands_issued == mode - 200);
+        }
+        vm_target = NULL;
+    }
+    puts("AHCI VM verified write contracts passed");
+}
+#endif
+
 int main(void) {
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    verified_write_contract();
+    return 0;
+#endif
     allocation_contract();
     air61_probe_contract();
     air61_partition_contract();

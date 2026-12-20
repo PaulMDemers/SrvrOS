@@ -2394,6 +2394,14 @@ build/tests/ahci-host$(HOST_EXE): tools/test_ahci.c kernel/src/air62_files.h ker
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/sha256.c kernel/src/block.c kernel/src/block_claim.c -Wl,--gc-sections -o $@
 
+.PHONY: test-ahci-verify-vm
+test-ahci-verify-vm: build/tests/ahci-verify-host$(HOST_EXE)
+	$<
+
+build/tests/ahci-verify-host$(HOST_EXE): tools/test_ahci.c tools/fixtures/ahci_verify_vm.h kernel/src/air62_files.h kernel/src/drivers/ahci.c kernel/src/sha256.c kernel/src/block.c kernel/src/block_claim.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AHCI_QEMU_VERIFY -Itools/fixtures -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/sha256.c kernel/src/block.c kernel/src/block_claim.c -Wl,--gc-sections -o $@
+
 .PHONY: test-air61-ssd-probe
 test-core: test-air61-ssd-probe
 test-air61-ssd-probe:
@@ -4019,6 +4027,17 @@ build/tests/smc-host$(HOST_EXE): tools/test_smc.c tools/smc_model.h kernel/src/d
 build/tests/smc-service-host$(HOST_EXE): tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h tools/smc_model.h kernel/src/drivers/smc.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I userspace/widgets/include tools/test_smc_service.c kernel/src/battery_diagnostic.c userspace/widgets/src/battery.c kernel/src/drivers/smc_transport.c kernel/src/drivers/battery_cache.c -Wl,--gc-sections -o $@
+
+# The verified-write fixture never replaces the normal AHCI object or ELF.
+.PHONY: ahci-verify-vm-kernel
+ahci-verify-vm-kernel: build/ahci-verify-vm/srvros.elf
+build/ahci-verify-vm/srvros.elf: $(filter-out build/kernel/src/drivers/ahci.c.o,$(KERNEL_OBJ)) \
+	build/ahci-verify-vm/ahci.c.o kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/ahci-verify-vm/ahci.c.o: kernel/src/drivers/ahci.c tools/fixtures/ahci_verify_vm.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AHCI_QEMU_VERIFY -Itools/fixtures -c $< -o $@
+-include build/ahci-verify-vm/ahci.c.d
 
 # Explicit disposable guest fixture. Only the alternate SMC object admits its
 # synthetic transport. The ordinary kernel and ISO keep their native binding.

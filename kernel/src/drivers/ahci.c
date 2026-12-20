@@ -555,9 +555,15 @@ static bool smart_allowed(const struct ahci_disk *d, uint64_t lba, uint16_t sect
          (d->health.pending == SMART_READ_DATA && sectors == 1));
 }
 
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+static bool vm_allowed(struct ahci_disk *, uint8_t, uint64_t, uint16_t, bool);
+#endif
 static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64_t lba,
     uint16_t sectors, bool write, const struct ahci_request *request) {
     if (disk->air62_partition_reads) disk->last_read = (struct air62_completion){0};
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    if (!vm_allowed(disk, command, lba, sectors, write)) return false;
+#endif
     bool smart = command == ATA_CMD_SMART;
     if (smart) {
         if (!smart_allowed(disk,lba,sectors,write)) return false;
@@ -762,6 +768,13 @@ completion_bound:
     }
     __asm__ volatile ("mfence" : : : "memory");
     if (port->is & HBA_PORT_IS_TFES) { reason = "task-file"; goto failed; }
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    if (port->ci || port->sact || port->serr || (port->tfd & ATA_STATUS_NOT_READY) ||
+        ((volatile struct hba_command_header *)header)->prdbc != byte_count) {
+        reason = "vm-completion";
+        goto failed;
+    }
+#endif
     if (smart && (port->ci || port->sact || port->serr || (port->tfd & ATA_STATUS_NOT_READY) ||
                   ((volatile struct hba_command_header *)header)->prdbc != byte_count)) {
         reason = "smart-completion";
@@ -892,6 +905,9 @@ out:
     return success;
 }
 
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+#include "ahci_verify_vm.h"
+#endif
 static bool ahci_write(struct block_device *device, uint64_t offset, const void *buffer, uint64_t length) {
     if (device == 0 || buffer == 0) {
         return false;
@@ -906,6 +922,11 @@ static bool ahci_write(struct block_device *device, uint64_t offset, const void 
     const uint8_t *in = buffer;
     struct ahci_request request;
     if (!begin_request(disk, &request)) return false;
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    bool verified = vm_write_locked(disk, offset, in, length, &request);
+    end_request(disk, &request);
+    return verified;
+#else
     bool success = false;
     uint64_t copied = 0;
     while (copied < length) {
@@ -940,6 +961,7 @@ static bool ahci_write(struct block_device *device, uint64_t offset, const void 
 out:
     end_request(disk, &request);
     return success;
+#endif
 }
 
 static bool ahci_flush(struct block_device *device) {
@@ -1017,6 +1039,9 @@ static enum ahci_probe_result air61_link_reset(struct ahci_disk *disk, struct ah
 
 static enum ahci_probe_result init_port(uint8_t port_index, volatile struct hba_port *port,
     struct ahci_port_trace *trace) {
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    if (trace || port_index || vm_target) return AHCI_PROBE_REFUSED;
+#endif
     if (disk_count >= AHCI_MAX_PORTS || !port_present(port)) return AHCI_PROBE_REFUSED;
     struct ahci_disk *disk = &disks[disk_count];
     make_disk_name(disk->name, disk_count);
@@ -1051,11 +1076,17 @@ static enum ahci_probe_result init_port(uint8_t port_index, volatile struct hba_
         return AHCI_PROBE_FAILED;
     }
 
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    if (!vm_admit(disk)) return AHCI_PROBE_REFUSED;
+#endif
     struct block_device *device = block_register(disk->name, AHCI_SECTOR_SIZE,
         disk->sectors, ahci_read, trace ? NULL : ahci_write, disk);
     if (device == NULL) return AHCI_PROBE_FAILED;
     if (trace) device->max_transfer_bytes = AHCI_IO_PAGE_BYTES;
     else device->flush = ahci_flush;
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    device->max_transfer_bytes = AHCI_IO_PAGE_BYTES;
+#endif
 
     disk->block = device;
     disk->used = true;
@@ -1073,6 +1104,9 @@ static bool init_controller(const struct pci_device *device, struct ahci_port_tr
         return false;
     }
 
+#ifdef SRVROS_AHCI_QEMU_VERIFY
+    if (trace || !vm_controller(device)) return false;
+#endif
     uint16_t command = pci_read_config16(device, PCI_COMMAND);
     command |= PCI_COMMAND_MEMORY_SPACE | PCI_COMMAND_BUS_MASTER;
     pci_write_config16(device, PCI_COMMAND, command);
