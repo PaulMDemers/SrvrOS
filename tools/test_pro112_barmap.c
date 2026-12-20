@@ -32,7 +32,7 @@ static jmp_buf halted;
 static struct air61_read_pass_result pass;
 static uint64_t ram[5][512];
 static unsigned allocated, freed, calls, flushes;
-#ifndef SRVROS_PRO112_EROM
+#if !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
 static unsigned reports;
 #endif
 #ifdef SRVROS_PRO112_BOARDID
@@ -56,14 +56,18 @@ static uint16_t shadow_load(uint64_t va) {
 #endif
 static const uint64_t base=0x2000000;
 
-#ifdef SRVROS_PRO112_EROM
+#if defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
 extern uint32_t test_erom_read(unsigned);
 static uint32_t fixed_read(uint64_t va) {
     assert(flushes==520 && !freed && ram[1][7]==0x2002023);
     if (trial.loads==0) { assert(va==SLOT_BASE+0x3000); return 0x15034360; }
     if (trial.loads==1) { assert(va==SLOT_BASE+0x30fc); return 0x1810a000; }
+#ifdef SRVROS_PRO112_PCIEPI
+    assert(false); return UINT32_MAX;
+#else
     assert(reading && va>=SLOT_BASE && va<SLOT_BASE+1024 && !(va&3));
     return test_erom_read((va-SLOT_BASE)/4);
+#endif
 }
 #elif defined(SRVROS_PRO112_SELECTOR)
 static uint32_t fixed_read(uint64_t va) {
@@ -109,7 +113,7 @@ static void invalidate(uint64_t va) {
         assert(ram[1][7]==(0x2002003|READ_A) && ram[2][0]==(0x2003003|READ_A) && ram[2][1]==0x2004003);
         for (unsigned j=0;j<512;j++) {
             if (j>=2) assert(!ram[2][j]);
-#ifdef SRVROS_PRO112_EROM
+#if defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
             if (!j) { assert(ram[3][0]==0x80000000a0600039ull); continue; }
 #endif
             assert(ram[3][j]==(j<8?0x80000000a0600019ull+j*4096+(j==3?READ_A:0):0));
@@ -121,7 +125,7 @@ static void invalidate(uint64_t va) {
     if (flushes>=520) assert(!ram[1][7]);
     flushes++;
 }
-#ifndef SRVROS_PRO112_EROM
+#if !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
 void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-cc:")) return;
 #ifdef SRVROS_PRO112_CCINFO
@@ -198,13 +202,13 @@ bool x86_cache_range(const struct x86_cache_snapshot *s,uint64_t pa,uint32_t n,u
     *m=*p=0; *e=fault==CACHE && n==512; *checks=1;
     return true;
 }
-#ifndef SRVROS_PRO112_EROM
+#if !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
 const struct air61_read_pass_result *vmm_air61_read_window_pass(unsigned i) {
     assert(i==1); return &pass;
 }
 #endif
 uint64_t vmm_kernel_address_space(void) {return base;}
-#ifndef SRVROS_PRO112_EROM
+#if !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
 bool vmm_diagnostic_sole_kernel_root(uint64_t r) {return r==base;}
 #endif
 bool vmm_diagnostic_kernel_physical_unmapped(uint64_t r,const struct vmm_physical_span *b,
@@ -233,24 +237,35 @@ void pmm_free_frame(uint64_t pa) {
     for (unsigned j=0;j<512;j++) assert(!ram[(pa-base)/4096][j]);
     freed++;
 }
-#ifdef SRVROS_PRO112_EROM
+#if defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
 bool test_erom_map(struct air61_read_pass_result *p) {
     struct limine_memmap_entry range={.base=base,.length=sizeof ram,.type=LIMINE_MEMMAP_USABLE};
     struct limine_memmap_entry *entry=&range;
     struct limine_memmap_response map={.entry_count=1,.entries=&entry};
     memset(&trial,0,sizeof trial);
     memset(ram,0,sizeof ram);
-    allocated=freed=flushes=calls=rom_loads=0;
+    allocated=freed=flushes=calls=0;
+#ifdef SRVROS_PRO112_PCIEPI
+    pi_loads=0;
+    uint16_t word;
+    assert(!pro112_pi_load(&word));
+#else
+    rom_loads=0;
+    uint32_t v;
+    assert(!pro112_erom_word(0,&v));
+#endif
     pass=*p;
     pass.evidence.retired=true;
     pass.window.pdpt=base+4096;
     ram[0][384]=pass.evidence.root_retired[384]=pass.window.pdpt|0x23;
     *p=pass;
-    uint32_t v;
-    assert(!pro112_erom_word(0,&v));
     pro112_barmap_once(&map);
     pro112_barmap_once(&map);
+#ifdef SRVROS_PRO112_PCIEPI
+    assert(!pro112_pi_load(&word));
+#else
     assert(!pro112_erom_word(0,&v));
+#endif
     assert(trial.removed && trial.absent && !ram[1][7] && flushes==1040 && freed==3);
     return trial.verified;
 }

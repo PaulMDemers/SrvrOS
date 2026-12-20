@@ -1,5 +1,5 @@
-/* Dedicated Pro11,2 RAM image. Only the EROM build reads BAR0. The ROM address
- * is the value observed via fixed ChipCommon, never caller supplied. */
+/* Dedicated Pro11,2 RAM image. The selected page is fixed at build time.
+ * Only the mapping owner may request a bounded read. */
 static struct {
     uint32_t saved, selected, restored, delayed;
     unsigned stores;
@@ -24,11 +24,23 @@ static bool can_restore(void) {
         pci_read_config32(card,0x2c)==0x0134106b &&
         pci_read_config32(card,0x68)==0x44ac09 &&
         pci_read_config16(card,4)==FENCED &&
-        pci_read_config32(card,PRIMARY)==ROM_PAGE;
+        pci_read_config32(card,PRIMARY)==TARGET_PAGE;
 }
 
 #ifdef SRVROS_PRO112_EROM
 #include "pro112_erom.inc"
+#elif defined(SRVROS_PRO112_PCIEPI)
+extern bool pro112_pi_load(uint16_t *);
+static struct { uint16_t word[2]; unsigned loads; bool match; } pi;
+static bool capture_pi(void) {
+    for (unsigned i=0;i<2;i++) {
+        if (!check(4,FENCED) || !window_set(TARGET_PAGE) ||
+            !pro112_pi_load(&pi.word[i])) return false;
+        pi.loads++;
+        if (pi.word[i]==UINT16_MAX) return false;
+    }
+    return pi.word[0]==pi.word[1] && check(4,FENCED) && window_set(TARGET_PAGE);
+}
 #endif
 
 static void switch_and_restore(void) {
@@ -38,11 +50,13 @@ static void switch_and_restore(void) {
     if (sw.saved!=D11_PAGE || pci_read_config16(card,0xb6)!=0x12 ||
         pci_read_config16(card,4)!=FENCED) return;
     sw.stores++;
-    pci_write_config32(card,PRIMARY,ROM_PAGE);
+    pci_write_config32(card,PRIMARY,TARGET_PAGE);
     sw.selected=pci_read_config32(card,PRIMARY);
-    sw.target_ok=sw.selected==ROM_PAGE && check(4,FENCED) && window_set(ROM_PAGE);
+    sw.target_ok=sw.selected==TARGET_PAGE && check(4,FENCED) && window_set(TARGET_PAGE);
 #ifdef SRVROS_PRO112_EROM
     if (sw.target_ok) rom.match=capture_rom();
+#elif defined(SRVROS_PRO112_PCIEPI)
+    if (sw.target_ok) pi.match=capture_pi();
 #endif
     /* No console, delay or early return between selection and rollback. */
     if (can_restore()) {
@@ -64,6 +78,15 @@ bool pro112_erom_switch(void) {
 /* Delay and log only after the mapping has been retired. */
 void pro112_erom_finish(void) {
     report_rom();
+#elif defined(SRVROS_PRO112_PCIEPI)
+bool pro112_pi_switch(void) {
+    if (sw.stores) return false;
+    switch_and_restore();
+    return sw.restore_ok && sw.target_ok && sw.stores==2 && pi.match;
+}
+void pro112_pi_finish(void) {
+    console_printf("pro112-pciepi: offset=2048 width=2 loads=%u match=%u a=%x b=%x writes=0 attach=0\n",
+        (uint64_t)pi.loads,(uint64_t)pi.match,(uint64_t)pi.word[0],(uint64_t)pi.word[1]);
 #else
 static void rehearse(void) {
 #ifndef PRO112_SWITCH_HOST_TEST
@@ -85,6 +108,8 @@ static void rehearse(void) {
         (uint64_t)sw.stores,(uint64_t)sw.target_ok,(uint64_t)sw.restore_ok,(uint64_t)sw.ok,
 #ifdef SRVROS_PRO112_EROM
         (uint64_t)rom.loads
+#elif defined(SRVROS_PRO112_PCIEPI)
+        (uint64_t)pi.loads
 #else
         (uint64_t)0
 #endif

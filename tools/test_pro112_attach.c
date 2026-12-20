@@ -21,7 +21,9 @@ static _Alignas(4096) uint8_t regs[32768],ram[2097152],pool[4194304];
 static struct sta_result report;
 static unsigned switches,restores,denied_reads,denied_writes,first_bank;
 static bool seen[76];
-static unsigned pcie_writes,cc_writes;
+static unsigned pcie_writes,cc_writes,pi_reads;
+static bool pi_model;
+static uint16_t pi_word;
 static bool missing,stall,fail_restore;
 /* Host-only shadow fixture. Bound to the 234 halfwords seen in the
  * STA replay (Linux SSB_SPROMSIZE_WORDS_R11). No real calibration data. */
@@ -57,6 +59,7 @@ static bool write_cfg(unsigned off,unsigned value) {
         if(value-CC>=5*4096 && value!=ROM)return false;
         cfg[off/4]=value;
         memset(regs,0xff,4096);
+        if(pi_model && value==CC+0x3000)memcpy(regs+0x800,&pi_word,2);
         if(value==ROM)memcpy(regs,rom,sizeof rom);
         if(value==CC) {
             unsigned id=ID,ptr=ROM;
@@ -72,6 +75,10 @@ static bool write_cfg(unsigned off,unsigned value) {
 static bool readable(uintptr_t p,unsigned n,bool write) {
     if(missing || write || cfg[1]!=baseline[1])return false;
     uintptr_t off=p-(uintptr_t)regs;
+    if(pi_model && board_model && cfg[0x80/4]==CC+0x3000 && n==2 && off==0x800) {
+        pi_reads++;
+        return true;
+    }
     if(board_model && n==2 && off>=SHADOW && off<SHADOW+2*WORDS && !(off&1) &&
        available(4) && !(values[4]&0x80000010) && (values[4]&7)==3) {
         visited[(off-SHADOW)/2]=true;
@@ -124,6 +131,8 @@ static void reset_fixture(void) {
     switches=restores=denied_reads=denied_writes=first_bank=0;
     pcie_writes=cc_writes=0;
     memcpy(values,measured,sizeof values);
+    pi_reads=0;
+    pi_model=false;
     board_model=false;
     shadow_reads=0;
     memset(visited,0,sizeof visited);
@@ -224,6 +233,14 @@ int main(void) {
     assert(!memcmp(regs+SHADOW+4,ids,sizeof ids));
     assert(!memcmp(regs+SHADOW+128,identity,sizeof identity));
     assert(regs[SHADOW+466]==11 && regs[SHADOW+467]==0xff);
+    uintptr_t pi=(uintptr_t)regs+0x800;
+    pi_model=true;
+    pi_word=0x3456;
+    assert(!readable(pi,2,false));
+    assert(write_cfg(0x80,CC+0x3000));
+    assert(readable(pi,2,false) && !memcmp(regs+0x800,&pi_word,2));
+    assert(!readable(pi,2,true) && !readable(pi,4,false) && !readable(pi+2,2,false));
+    assert(write_cfg(0x80,CC) && !readable(pi,2,false));
     uintptr_t p=(uintptr_t)regs+SHADOW;
     assert(!readable(p-2,2,false) && !readable(p+WORDS*2,2,false));
     assert(!readable(p+1,2,false) && !readable(p,4,false) && !readable(p,2,true));
@@ -291,8 +308,12 @@ int main(void) {
 int main(void) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
-    for(int i=0;i<5;i++) {
+    for(int i=0;i<21;i++) {
         reset_fixture();
+        if(i>=5) {
+            pi_model=true;
+            pi_word=(uint16_t)(((i-5)<<12)|0x456);
+        }
         if(i>=3)fixture_board();
         missing=i==0;
         assert(!run(0x200));
@@ -304,10 +325,19 @@ int main(void) {
             for(unsigned j=0;j<WORDS;j++)covered+=visited[j];
             printf("synthetic shadow reads=%u covered=%u denied=%u writes blocked=%u bank=%x\n",
                    shadow_reads,covered,denied_reads,denied_writes,first_bank);
-            assert(report.reads==612 && report.error==1);
-            assert(covered==WORDS && shadow_reads==518 && report.refused==BAD_REG);
-            assert(first_bank==CC+0x3000 && report.detail==0x800 && !restores);
-            assert(denied_reads==4 && denied_writes==4 && pcie_writes==1 && cc_writes==3);
+            if(pi_model) {
+                printf("PI input=%04x reads=%u blocked PI writes=%u\n",pi_word,pi_reads,pcie_writes);
+                assert(pi_reads==1 && pcie_writes==((pi_word>>12)!=3));
+                assert(first_bank==(pcie_writes?CC+0x3000:CC));
+                assert(report.detail==(pcie_writes?0x800:0x28));
+                assert(report.reads==613 && denied_reads==3 && denied_writes==3+pcie_writes);
+                assert(cc_writes==3 && !restores && covered==WORDS && shadow_reads==518);
+            } else {
+                assert(report.reads==612 && report.error==1);
+                assert(covered==WORDS && shadow_reads==518 && report.refused==BAD_REG);
+                assert(first_bank==CC+0x3000 && report.detail==0x800 && !restores);
+                assert(denied_reads==4 && denied_writes==4 && pcie_writes==1 && cc_writes==3);
+            }
         } else {
             for(unsigned j=0;j<76;j++)assert(seen[j]);
             assert(report.refused==BAD_REG && first_bank==CC && report.detail==0x2c);

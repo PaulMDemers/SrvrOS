@@ -14,7 +14,7 @@ extern bool pro112_fence_held(void);
 #define RO_UC_NX (VMM_PAGE_NO_EXECUTE | 0x19ull)
 /* Pre-set A on precisely the fixed read path so exact readback and
  * compare-and-unlink remain valid after the CPU walks these tables. */
-#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
 #define READ_A 0x20ull
 #else
 #define READ_A 0ull
@@ -82,7 +82,7 @@ static uint64_t word(unsigned table,unsigned i) {
     if (!table) return i<2 ? trial.frame[i+1]|3|(i==0?READ_A:0) : 0;
     const struct vmm_physical_span *b=&bars[table-1];
     bool read_path=i==3;
-#ifdef SRVROS_PRO112_EROM
+#if defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
     read_path |= i==0;
 #endif
     return i<b->pages ? (b->physical+4096ull*i)|RO_UC_NX|((table==1 && read_path)?READ_A:0) : 0;
@@ -96,7 +96,7 @@ static bool exact(void) {
     return true;
 }
 
-#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
 /* Linux BCMA host_pci.c uses the fixed fourth 4 KiB slice for
  * ChipCommon. Never derive a CPU address from a device value. */
 #ifdef BAR_HOST_TEST
@@ -116,6 +116,22 @@ bool pro112_erom_word(unsigned index,uint32_t *out) {
         !parents(trial.frame[0]|3|READ_A) || !exact()) return false;
     *out=fixed_read(SLOT_BASE+4ull*index);
     rom_loads++;
+    return true;
+}
+#elif defined(SRVROS_PRO112_PCIEPI)
+extern bool pro112_pi_switch(void);
+static bool reading;
+static unsigned pi_loads;
+bool pro112_pi_load(uint16_t *out) {
+    if (!reading || !out || pi_loads>=2 || !parents(trial.frame[0]|3|READ_A) || !exact()) return false;
+#ifdef BAR_HOST_TEST
+    extern uint16_t test_pi_read(uint64_t);
+    *out=test_pi_read(SLOT_BASE+0x800);
+#else
+    __asm__ volatile("lfence" ::: "memory");
+    *out=*(const volatile uint16_t *)(uintptr_t)(SLOT_BASE+0x800);
+#endif
+    pi_loads++;
     return true;
 }
 #endif
@@ -200,7 +216,7 @@ static bool transact(const struct limine_memmap_response *map) {
     trial.linked=true;
     flush();
     trial.verified=parents(link) && exact() && controls() && exact();
-#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
     if (trial.verified) trial.verified=identify(link);
 #ifdef SRVROS_PRO112_CCINFO
     if (trial.verified) trial.verified=sample_info(link);
@@ -208,10 +224,14 @@ static bool transact(const struct limine_memmap_response *map) {
     if (trial.verified) trial.verified=board_identity(link);
 #endif
 #endif
-#ifdef SRVROS_PRO112_EROM
+#if defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
     if (trial.verified) {
         reading=true;
+#ifdef SRVROS_PRO112_PCIEPI
+        bool captured=pro112_pi_switch();
+#else
         bool captured=pro112_erom_switch();
+#endif
         reading=false;
         trial.verified=controls() && parents(link) && exact() && captured;
     }
@@ -251,7 +271,7 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
 #ifndef BAR_HOST_TEST
     if (flags&512) __asm__ volatile("sti":::"memory");
 #endif
-#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM)
+#if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
     console_printf("pro112-cc: fixed=12288 id=%x erom=%x loads=%u writes=0\n",
         (uint64_t)trial.chip,(uint64_t)trial.erom,(uint64_t)trial.loads);
 #endif
@@ -278,6 +298,8 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
 #endif
 #ifdef SRVROS_PRO112_EROM
     total+=rom_loads;
+#elif defined(SRVROS_PRO112_PCIEPI)
+    total+=pi_loads;
 #endif
     console_printf("pro112-barmap: linked=%u verified=%u removed=%u absent=%u frames=%u frees=%u invlpg=%u ok=%u loads=%u attach=0\n",
         (uint64_t)trial.linked,(uint64_t)trial.verified,(uint64_t)trial.removed,(uint64_t)trial.absent,

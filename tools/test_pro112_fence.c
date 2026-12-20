@@ -34,7 +34,7 @@ void pci_write_config32(const struct pci_device *d,uint8_t off,uint32_t v) {
     assert(d==devices+1 && off==0x80 && ep[1]==0x08100402 && stores==1);
     assert(switches<2 && ep[0]==0x43a014e4);
     if (!switches++) {
-        assert(ep[32]==0x18001000 && v==0x1810a000);
+        assert(ep[32]==0x18001000 && v==TARGET_PAGE);
         if (fault!=IGNORE) ep[32]=v;
         if (fault==BAD_READ) bad_read=true;
         if (fault==FOREIGN) ep[32]=0x18002000;
@@ -43,7 +43,7 @@ void pci_write_config32(const struct pci_device *d,uint8_t off,uint32_t v) {
         if (fault==IDENTITY_LOST) ep[0]=UINT32_MAX;
         if (fault==MASTER_ON) ep[1]|=4;
     } else {
-        assert(ep[32]==0x1810a000 && v==0x18001000);
+        assert(ep[32]==TARGET_PAGE && v==0x18001000);
         if (fault!=STUCK) ep[32]=v;
     }
 }
@@ -132,6 +132,8 @@ static void reset(void) {
 }
 #ifdef SRVROS_PRO112_EROM
 #include "test_pro112_erom.inc"
+#elif defined(SRVROS_PRO112_PCIEPI)
+#include "test_pro112_pciepi.inc"
 #else
 static void trial(bool success,unsigned expected) {
     pro112_fence_once(true,args);

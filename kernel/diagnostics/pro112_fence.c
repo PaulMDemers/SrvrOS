@@ -90,6 +90,12 @@ static bool windows(unsigned phase) {
 #ifdef SRVROS_PRO112_WINSWITCH
 static bool window_set(uint32_t primary);
 enum { PRIMARY=0x80, D11_PAGE=0x18001000, ROM_PAGE=0x1810a000 };
+#ifdef SRVROS_PRO112_PCIEPI
+/* PCIe Gen2 core 83c rev 1 from the validated Pro EROM. */
+enum { TARGET_PAGE=0x18003000 };
+#else
+#define TARGET_PAGE ROM_PAGE
+#endif
 #endif
 
 static bool check(unsigned phase, unsigned command) {
@@ -155,7 +161,7 @@ void pro112_fence_once(bool ready, const char *cmdline) {
     passed = run(ready,cmdline);
     console_printf("pro112-fence: writes=%u polls=%u held=%u attach=0\n",
         (uint64_t)writes,(uint64_t)polls,(uint64_t)passed);
-#if defined(SRVROS_PRO112_WINSWITCH) && !defined(SRVROS_PRO112_EROM)
+#if defined(SRVROS_PRO112_WINSWITCH) && !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
     rehearse();
 #endif
 }
@@ -175,7 +181,7 @@ void pro112_fence_exit(void) {
 #ifdef SRVROS_PRO112_BARMAP
 bool pro112_fence_held(void) {
     if (!passed || writes!=1 || !check(4,FENCED)) return false;
-#ifdef SRVROS_PRO112_EROM
+#if defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
     return window_set(D11_PAGE);
 #else
     return true;
