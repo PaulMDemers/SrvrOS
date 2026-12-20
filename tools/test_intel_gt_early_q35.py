@@ -594,7 +594,16 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 terminal = "air-bcm4360: saved=1 unmounted=1" if bcm else "air-edimax-auto: saved=1 unmounted=1"
                 if survey:
                     terminal = "air72-s3: saved=1 unmounted=1"
-                assert vm.wait(timeout=90) == 0
+                if survey == "s3-reset":
+                    deadline = time.monotonic() + 90
+                    while vm.poll() is None and time.monotonic() < deadline:
+                        if serial.exists():
+                            tail = serial.read_text(errors="replace")[-1200:]
+                            assert "USB test incomplete." not in tail and "Workspace unavailable." not in tail, tail
+                        time.sleep(.2)
+                    assert vm.poll() == 0
+                else:
+                    assert vm.wait(timeout=90) == 0
             elif home:
                 exercise_home(root, serial, vm, usb_hotplug, battery, keylight=keyboard_profile(recipe),
                               services=battery and "srvros.laptop-services=brightness" in recipe.split())

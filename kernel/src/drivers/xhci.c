@@ -5489,8 +5489,10 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
     if(!workspace_only || xhci.operational || count*2>XHCI_MAX_DEVICES ||
        !sleep_registers(paused,0) || !reset_halted_controller(true))return "hcrst";
     if(pci_read_config16(xhci.pci,4)!=paused || op_read32(XHCI_OP_USBCMD) ||
-       !(op_read32(XHCI_OP_USBSTS)&XHCI_USBSTS_HCH) ||
-       op_read32(XHCI_OP_DCBAAP) || op_read32(XHCI_OP_DCBAAP+4))return "reset-state";
+       (op_read32(XHCI_OP_USBSTS)&(0x1f04u|XHCI_USBSTS_HCH))!=XHCI_USBSTS_HCH ||
+       (op_read32(XHCI_OP_CONFIG)&255) || (op_read32(XHCI_OP_CRCR)&8u) ||
+       sleep_read_pair(xhci.op_base+XHCI_OP_DCBAAP) ||
+       sleep_read_pair(xhci.rt_base+XHCI_INTR0+XHCI_INTR_ERSTBA))return "reset-state";
 
     for(unsigned i=0;i<xhci.port_count;i++) {
         if(prior[i])prior[i]->slot_disabled=true;
@@ -5504,10 +5506,14 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
     xhci.configured_devices=xhci.addressed_devices=xhci.enable_slot_completions=0;
     xhci.ports_reset=xhci.ports_enabled=0;
     if(!allocate_runtime_structures())return "reset-memory";
-    program_rings();
-    if(!sleep_registers(paused,0))return "reset-rings";
+    /* ERSTBA can trigger a table fetch immediately, even before Run.
+     * Restore DMA only after HCRST cleared the old register bindings. */
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     pci_write_config16(xhci.pci,4,pci);
-    if(pci_read_config16(xhci.pci,4)!=pci || !start_controller() ||
+    if(pci_read_config16(xhci.pci,4)!=pci)return "reset-master";
+    program_rings();
+    if(!sleep_registers(pci,0))return "reset-rings";
+    if(!start_controller() ||
        !sleep_registers(pci,XHCI_USBCMD_RUN) || !submit_command(XHCI_TRB_TYPE_NOOP,0,NULL))return "reset-start";
     xhci.operational=true;
     reset_connected_ports();
