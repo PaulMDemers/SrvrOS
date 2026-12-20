@@ -14,6 +14,9 @@
 
 volatile uint64_t timer_irq_ticks;
 static uint64_t configured_frequency;
+#ifdef SRVROS_PRO121_PHASE
+#include "pro121_phase.inc"
+#endif
 
 void timer_init(uint64_t frequency_hz) {
     if (frequency_hz == 0) {
@@ -54,6 +57,9 @@ void timer_handle_tick(void) {
             air71_wakes.preidle.tick_us=stamp;
         }
         if (air71_tick.timer) air71_tick.stamp_us=stamp;
+#endif
+#ifdef SRVROS_PRO121_PHASE
+        pro121_phase_record(stamp);
 #endif
         latency_tick(stamp);
     }

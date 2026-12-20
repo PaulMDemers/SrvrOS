@@ -93,8 +93,19 @@ static void retry_report(void) {
     desk_log("pro121-retry-end: v=1 count=%u dropped=%u bad=%u pending=%u control=%u blocked=%u ready=%u\n",
         retry_log.count,retry_log.dropped,retry_log.bad,(unsigned)!!retry_log.active,
         (unsigned)(c->end_us-c->start_us),(unsigned)c->blocked_us,(unsigned)c->ready_us);
+#ifdef SRVROS_PRO121_PHASE
+    desk_log("pro121-phase-control: %llu %llu %llu %llu\n",
+             (unsigned long long)c->start_us,(unsigned long long)c->end_us,
+             (unsigned long long)c->start_tick,(unsigned long long)c->end_tick);
+#endif
     for(unsigned i=0;i<retry_log.count;i++) {
         const struct retry_pair *p=&retry_log.pair[i];
+#ifdef SRVROS_PRO121_PHASE
+        desk_log("pro121-phase-pair: %u %llu %llu %llu %llu %llu\n",i,
+                 (unsigned long long)p->start,(unsigned long long)p->sleep.start_tick,
+                 (unsigned long long)p->sleep.end_tick,(unsigned long long)p->sleep.wake_tick,
+                 (unsigned long long)p->sleep.wake_us);
+#endif
         /* Relative microseconds fit in 32 bits within the 90 second trial. */
 #define RETRY_SHAPE(s) (s).line,(s).age,(s).left,(s).right,(s).top,(s).bottom,(s).count,(s).rows,(s).bytes,(s).cost
 #define RETRY_SPAN(s) (unsigned)((s).start_us-p->start),(unsigned)((s).end_us-p->start), \

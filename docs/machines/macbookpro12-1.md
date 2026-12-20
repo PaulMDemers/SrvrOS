@@ -6219,3 +6219,40 @@ them with the retry decisions. Score frozen predictions off-device.
 No live prediction feedback, scheduling changes, timer reprogramming,
 USB timing changes, GPU retirement, VT-d transition, SSD or Wi-Fi work.
 Use host tests and a disposable VM before the native one-shot trial.
+
+The phase image retains up to 6,000 existing 100 Hz service timestamps
+in RAM while deskd runs. Only the boot CPU handles the tick. After
+desktop exit, the kernel emits absolute anchors and lossless hex deltas.
+The desktop adds absolute query origins and the scheduler's tick counters
+for each traced sleep, including the control sleep. Reject overflow,
+inconsistent clocks, missing anchors or incomplete retry accounting.
+
+Use the first scanline query's return time as the decision boundary.
+Project the last serviced interrupt forward in 10 ms steps past estimated
+sleep entry (query return + 5 µs). This measures software service phase.
+The hardware deadline and any delay before interrupt service remain unknown.
+Freeze the first 21 pairs from 5582359366448342 at 8631/5670496 µs per byte,
+137 µs residual and 9223 µs constant composition for the median comparator.
+The host compares each forecast to the first tick in the traced sleep,
+the measured next-query gap and the actual retry fit. A crossed tick before
+sleep is reported separately. The scheduler's maximum-ready wake field
+may be zero and does not supply the forecast.
+
+Only previously admitted retries have observable outcomes. Kept and
+lost count actual recoveries, false and avoided count actual misses.
+An avoided miss says nothing about visible tearing or the behavior of
+an immediate fallback. No score affects a running desktop.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_phase test_pro121_tick_retry test_pro121_retry test_pro121_drag test_pro121_partial test_pro121_scanline test_pro121_upload test_pro121_cycle test_pro121_presenter test_pro121_ram
+make test-pro121-phase-vm
+python3 tools/pro121_phase.py /path/to/session/exit.log
+```
+
+52 host tests passed. Q35 release `b2915091e835a22f` passed with
+24 events per round and 4,802 ticks. An archive repeat failed the
+serial quiescence check due to interleaved UART output. A full rerun
+with unchanged checks passed, saving 4,793 timestamps, a one-tick
+control and a clean USB exit. Keep the VM's saved exit log as primary
+evidence. Q35 refuses the real display probe and supplied no retry
+pairs. Native outcome comparison remains pending.

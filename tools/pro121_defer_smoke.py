@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 assert fixture or len(sys.argv)==2
-motion=r=='--motion-vm'
+phase_vm=r=='--phase-vm'
+motion=phase_vm or r=='--motion-vm'
 scan_vm=motion or r=='--scan-vm'
 if scan_vm:
  import shutil
@@ -24,6 +25,7 @@ if scan_vm:
  shutil.copyfile(root/'build/limine-binary/BOOTX64.EFI',stage/'loader/BOOTX64.EFI')
  for name in ('srvros.elf','initramfs.tar'):
   folder='build/pro121-motion' if motion and name=='initramfs.tar' else 'build/pro121-scan'
+  if phase_vm: folder="build/pro121-phase"
   shutil.copyfile(root/folder/name,stage/name)
  assert b'pro121-scan-check:' in (stage/'srvros.elf').read_bytes()
  hashes={name:b.digest(stage/name) for name in b.FILES if not name.endswith('limine.conf')}
@@ -159,7 +161,10 @@ with tempfile.TemporaryDirectory() as tmp:
    verify_exit(saved.read(session+'/exit.log').decode(errors='replace'),motion=motion)
    if motion:
     from pro121_retry import retry_report
+    if phase_vm:
+     from pro121_phase import phase_report as retry_report
     result=retry_report(saved.read(session+'/exit.log').decode(),vm=True)
+    if phase_vm: (logs/"phase-exit.log").write_bytes(saved.read(session+"/exit.log"))
     assert 'pro121-scan-check:' not in text and b.verify(stage,r)==manifest
     print('PASS Q35 motion',result['counts'],r,flush=True)
     scratch.cleanup()

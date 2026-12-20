@@ -5073,7 +5073,14 @@ void kmain(void) {
 #ifndef SRVROS_PRO121_SCAN_PRESENT
                 pro121_tick_open();
 #endif
+#ifdef SRVROS_PRO121_PHASE
+                extern void pro121_phase_open(void), pro121_phase_close(void);
+                pro121_phase_open();
+#endif
                 bool exited=process_run_elf_args_status("/fat/bin/deskd","--pro121-cycle",&cycle_status);
+#ifdef SRVROS_PRO121_PHASE
+                pro121_phase_close();
+#endif
 #ifndef SRVROS_PRO121_SCAN_PRESENT
                 pro121_tick_close();
 #endif
