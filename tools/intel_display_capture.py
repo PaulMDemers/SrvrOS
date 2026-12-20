@@ -879,8 +879,45 @@ def pro121_initialization(text, wake, completion, bcs, require_port=False):
     return policy
 
 
+def pro121_controls(text, wake, completion, timeline):
+    """Check both raw passes against the independently parsed engine census."""
+    rows=[line for line in text.splitlines() if line.startswith('pro121-controls:')]
+    if len(rows)!=3:
+        raise ValueError('missing or repeated Pro control observation')
+    status=re.fullmatch(r'pro121-controls: batches=2 epoch=0 attempts=2 reads=12 reason=0 '
+                        r'blocked=1 returned=1 stable=1 complete=1 quiet=([01]) busy=(\d+) '
+                        r'reserved=(\d+) geometry=(\d+) begin=(\d+) end=(\d+) writes=0 grant=0',rows[0])
+    if not status:
+        raise ValueError('incomplete Pro control observation')
+    quiet,busy,reserved,geometry,begin,end=map(int,status.groups())
+    values=[]
+    for n,row in enumerate(rows[1:]):
+        sample=re.fullmatch(rf'pro121-controls: pass={n} count=6 rcs=(\d+) vcs0=(\d+) '
+                            r'vecs=(\d+) vcs1=(\d+) bcs=(\d+) gdrst=(\d+)',row)
+        if not sample or any(int(v)>=0xffffffff for v in sample.groups()):
+            raise ValueError('invalid reset-control word')
+        values.append(tuple(map(int,sample.groups())))
+    if values[0]!=values[1] or not 0<begin<end<=wake['elapsed_us'] or end-begin>100000:
+        raise ValueError('reset control drift or invalid wake interval')
+    if not timeline['audit'][-1]['end_us']<begin<end<=timeline['quiet'][0]['start_us']:
+        raise ValueError('control samples outside post-census window')
+    controls=values[0][:5]
+    domain=values[0][5]
+    active=sum(1<<i for i,x in enumerate(controls) if x&3)
+    unknown=sum(1<<i for i,x in enumerate(controls) if x&0xfffc) | (32 if domain&~0xdf else 0)
+    empty=dict(tail=0,head=0,start=0,ctl=0,lo=1,hi=0)
+    mask=sum(1<<i for i,name in enumerate(('rcs0','vcs0','vecs0','vcs1','bcs0'))
+             if all(s[name]==empty for s in wake['samples']))
+    idle=not (active or unknown or domain or mask!=31 or wake['enabled'] or wake['pending']
+              or completion['flip_wait'] or completion['tlb_pending'] or completion['parser_idle']!=3)
+    if (busy,reserved,geometry,quiet)!=(active,unknown,mask,idle):
+        raise ValueError('control status disagrees with raw observation')
+    return dict(samples=values,begin_us=begin,end_us=end,quiescent=idle,geometry=mask,
+                reset_allowed=False,retirement_allowed=False,mapping_allowed=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False, require_port=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False, require_port=False, require_controls=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -899,6 +936,11 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
     auto='srvros.pro121-cycle=auto' in cmd
+    controls=require_controls or 'pro121-controls:' in text
+    if controls:
+        if auto:
+            raise ValueError('unexpected controls in automatic image')
+        require_port=True
     init=require_port or require_init or "pro121-init:" in text or "pro121-port:" in text
     blitter=init or require_blitter or "pro121-bcs:" in text
     guards=blitter or require_guards or "pro121-guard:" in text
@@ -952,7 +994,7 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     if traffic:
         result['traffic_observation']=pro121_traffic(text)
     if timeline:
-        if not auto:
+        if not auto and not controls:
             raise ValueError('unexpected timeline outside automatic Pro trial')
         comparison=pro121_timeline(text,result['wake'],result['retirement_observation'])
         if require_timeline and not comparison['timing_matched']:
@@ -971,6 +1013,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
                     if (require_init or require_port) and policy['state']=='blocked':
                         raise ValueError('Pro queue state blocked initialization')
                     result['initialization']=policy
+    if controls:
+        result['reset_controls']=pro121_controls(text,result['wake'],result['retirement_observation'],comparison)
     return result
 
 
@@ -1424,6 +1468,7 @@ def main():
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
     parser.add_argument('--require-port',action='store_true',help='require guarded Pro initialization with software BCS submissions blocked')
+    parser.add_argument('--require-controls',action='store_true',help='require two complete Pro reset-control samples and clean release')
     parser.add_argument('--require-init',action='store_true',help='require guarded Pro firmware ring preservation')
     parser.add_argument('--require-blitter',action='store_true',help='require timed Pro blitter queue observations')
     parser.add_argument('--require-guards',action='store_true',help='require matched early and late Pro wake guard observations')
@@ -1439,11 +1484,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards or args.require_blitter or args.require_init or args.require_port) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards or args.require_blitter or args.require_init or args.require_port or args.require_controls) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards,args.require_blitter,args.require_init,args.require_port) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards,args.require_blitter,args.require_init,args.require_port,args.require_controls) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

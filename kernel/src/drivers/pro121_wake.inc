@@ -25,7 +25,13 @@ struct p121_readers {
 #define SRVROS_PRO121_TIMELINE
 #endif
 #define P121_PACKET_WORDS 23u
+#ifdef SRVROS_PRO121_CONTROLS
+#include <srvros/intel_takeover_preflight.h>
+#endif
 struct p121_wake {
+#ifdef SRVROS_PRO121_CONTROLS
+    struct intel_takeover_result controls;
+#endif
     uint32_t packet[2][P121_PACKET_WORDS];
     unsigned packets;
 #ifdef SRVROS_PRO121_TIMELINE
@@ -186,6 +192,9 @@ static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
 #include "pro121_timeline.inc"
 #include "pro121_init.inc"
 #endif
+#ifdef SRVROS_PRO121_CONTROLS
+#include "pro121_controls.inc"
+#endif
 #include "pro121_completion.inc"
 #include "pro121_traffic.inc"
 static bool p121_loader(void) {
@@ -245,6 +254,9 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
         p121_completion(w);
         if(w->readers.samples==2 && p121_packet(w,1)) {
 #ifdef SRVROS_PRO121_TIMELINE
+#ifdef SRVROS_PRO121_CONTROLS
+            if(!p121_controls_observe(w))goto release;
+#endif
             p121_quiet(w);
             if(w->quiet_complete) {
                 w->guard_complete=p121_guard_series(w,1);
@@ -301,6 +313,9 @@ static void p121_report_wake(const struct p121_wake *w) {
     }
     p121_completion_report(w);
     p121_packet_report(w);
+#ifdef SRVROS_PRO121_CONTROLS
+    p121_controls_report(w);
+#endif
 #ifdef SRVROS_PRO121_TIMELINE
     p121_timeline_report(w);
     p121_guard_report(w);

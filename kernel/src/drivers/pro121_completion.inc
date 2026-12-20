@@ -50,11 +50,24 @@ static bool p121_readers(struct p121_wake *w,unsigned n) {
     r->samples++;
     return true;
 }
+#ifdef SRVROS_PRO121_CONTROLS
+static bool p121_batch(void *ctx,uint32_t words[5][8],uint32_t context[6]) {
+    for(unsigned e=0;e<INTEL_ENGINE_COUNT;e++)
+        if(!p121_completion_group(ctx,e,words[e]))return false;
+    return p121_context(ctx,context);
+}
+#endif
 static void p121_completion(struct p121_wake *w) {
     struct intel_completion_result *c=&w->completion;
     if(!p121_readers(w,0))return;
     if(!intel_completion_observe(c,&w->lease,(struct intel_completion_io){
-        w,p121_held,p121_completion_group,p121_context,now,NULL}))return;
+        w,p121_held,p121_completion_group,p121_context,now,
+#ifdef SRVROS_PRO121_CONTROLS
+        p121_batch
+#else
+        NULL
+#endif
+    }))return;
     for(unsigned n=0;n<2;n++)for(unsigned e=0;e<INTEL_ENGINE_COUNT;e++)
         for(unsigned j=0;j<INTEL_ENGINE_WORDS;j++)
             if(c->words[n][e][j]!=w->engines.words[n][e][j])w->readers.drift|=1u<<e;

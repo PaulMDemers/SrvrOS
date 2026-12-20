@@ -6474,3 +6474,51 @@ owners and epoch changes, 1,204 injected I/O faults and receipt
 timing boundaries. The full adapter suite was not run.
 Pins remained SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac` and SrvrPorts
 `d1868d112`. No new kernel, boot or hardware acceptance.
+
+### Reset-control observation · 20 December 2026
+
+From `63856ed0c` against integration `86f982578`. Scope limited to a
+separate Pro wake probe and build target, Pro completion callbacks,
+receipt checks and host simulation. Reuse the unchanged takeover
+observer. No production flags, USB changes, GPU reset or retirement,
+VT-d activation, SSD operations or Wi-Fi access.
+
+Built `make build/pro121-controls/srvros.elf` as a separate manual
+wake image using the existing cooperative EFI command line. This
+target adds the protected ring and timeline checks to the wake probe.
+It links the ordinary scheduler and xHCI objects. No upload budget,
+automatic-cycle scheduler or hardware reset provider is selected.
+No installer or boot selector changed.
+
+The [observer](../../kernel/src/drivers/pro121_controls.inc) uses
+the existing read-only aliases under the original wake owner. Two
+46-word completion batches precede two ordered samples of RCS, VCS0,
+VECS, VCS1, BCS and GDRST. Preserve both raw upper masks and low
+control bits. Verify the borrow, protected queue and translations
+before each load. The ordinary three wake handshake stores remain.
+No reset-control store exists. An expired lease or lost engine
+generation can prevent safe return and retain the resources.
+
+Use `tools/intel_display_capture.py --pro121 --release RELEASE --require-controls LOG`
+on a future matching log. Require clean release, two full samples
+between the last audit stamp and first quiet stamp, stable values,
+protected queue and consistent flags. A valid busy record is useful.
+A quiet record grants no ownership. See the [admission audit](macbookpro12-1-reset.md).
+
+`make test-pro121-controls` passed 91 host adapter cases, 13 corrupt
+records and 80 ownership faults. The same suite passed with the C
+fixture under address and undefined behavior sanitizers. The fixture
+uses simulated MMIO with the Pro callbacks, shared lease and takeover
+core. A separate Python model injects missing or stale proofs before
+and after each modeled pulse, including missing acknowledgements.
+It counts pulses in memory only. Loss after preparation retains the
+modeled owner. No simulated result can enable a native path.
+
+For parser integration only, replayed the three archived boots in the
+audit with an in-memory manual recipe and synthetic clear controls
+and timestamps. The two disabled entries classified quiet and the
+enabled entry did not. The original unmodified logs still passed the
+previous port checks. No physical reset controls were sampled.
+The ELF linked and its symbol table includes the observer. No VM
+or native boot, installation or reboot was performed. Pins remained
+SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac`, SrvrPorts `d1868d112`.

@@ -10946,6 +10946,14 @@ build/pro121-vm/srvros.elf: $(subst build/pro121-auto/scheduler.o,build/pro121-v
 build/pro121-auto/srvros.elf: $(PRO121_AUTO_LINK)
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+# Pro-only observer. Keep the normal kernel scheduler, USB and IRQ objects.
+build/pro121-controls/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_TIMELINE -DSRVROS_PRO121_CONTROLS -c $< -o $@
+-include build/pro121-controls/probe.d
+build/pro121-controls/srvros.elf: build/pro121-controls/probe.o build/pro121-auto/bcs-port.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -c $< -o $@
@@ -11443,3 +11451,10 @@ build/tests/pro121-drag$(HOST_EXE): userspace/deskd/pro121_partial.h userspace/d
 .PHONY: test-pro121-drag
 test-pro121-drag: build/tests/pro121-drag$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_drag
+
+.PHONY: test-pro121-controls
+test-pro121-controls: build/tests/pro121-controls$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_controls.py $<
+build/tests/pro121-controls$(HOST_EXE): tools/test_pro121_controls.c tools/test_intel_completion_audit.c kernel/src/drivers/pro121_controls.inc kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c -o $@
