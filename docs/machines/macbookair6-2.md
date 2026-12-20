@@ -2303,3 +2303,17 @@ then follow steps 4 and 5 of the [Home checklist](../../tools/air62-home.txt).
 Use the daily receipt check above. Physical v20 acceptance is pending.
 The earlier v18 SSD-first image remains available with
 `--air62-desktop-volume 554B-27A0 --air62-ssd-first` and its own build target.
+
+### Daily Home result and desktop diagnostics scope
+
+The operator confirmed direct startup, restored settings and files on
+`f617c6526f481ead` using the saved checklist. The verified v20 receipt
+recorded two launches and exits, 1,198 reads, no errors, no replay,
+zero ATA writes, SMART OK and clean retirement. Only the new report
+and workspace metadata changed. Ubuntu and recovery were verified.
+
+Based on merged #679 (4ec9163fe), add an Air6,2 Home menu action,
+a System diagnostics window in SrvrApps and disposable Q35 tests.
+Keep the UI and ports pins, storage admission and shutdown policy.
+Collect observations separately from measured events. No headphone
+routing, fan control, charging policy, sleep or internal writes.
