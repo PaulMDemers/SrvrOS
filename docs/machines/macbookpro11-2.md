@@ -10,12 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 shadow observation · scope
+### BCM4360 shadow observation · 20 December 2026
 
-Continue #681 with the same pins and verified PCI gates. Add a separate
-capture of the same five words to compare shadow IDs with PCI without
-assuming equality. Preserve the strict check and keep native STA and
-bus mastering disabled during reads. No additional offsets.
+Source `3630725bd` continues #681 on the same pins. The strict
+`pro112-boardid` check below still rejects a mismatch. The separate
+`pro112-shadowid` image checks the same PCI identity, disabled bus
+mastering, selectors, ChipCommon profile, rev-11 signature and format.
+It compares the same five shadow words across two guarded passes
+independently of the PCI subsystem. The verifier reports the PCI and
+shadow values separately, flags blank or erased IDs and never grants
+driver admission. No additional offsets, DMA grant or MMIO writes.
+
+Build `make pro112-shadowid test-pro112-shadowid`, qualify Retina
+with `SRVROS_PRO112_SHADOWID=1` and replay via
+`python3 tools/pro112_shadowid.py SESSION`. Both verifiers reject the
+failed prior run. Stable mismatches, empty IDs, product/vendor drift,
+failure cleanup, sanitizer checks and boot/exit comparisons were tested
+offline. Release `06d536d5505f3b15` passed both VM cases and
+staging checks. Physical observation is pending.
 
 ### BCM4360 shadow identification · 20 December 2026
 
