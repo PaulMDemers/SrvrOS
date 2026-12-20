@@ -6338,3 +6338,13 @@ python3 tools/pro121_sweep.py /path/to/session/exit.log
 156.6 logical px/s at 762 × 585, then 59.7 and 175.8 at 562 × 445.
 Q35 refused native scanline access as expected. Physical observations
 and per-condition forecast scores remain pending.
+
+#### 2026-12-20 · Ubuntu graphics acquisition audit scope
+
+At `ae5df4ea5`, compare the installed Ubuntu kernel and this boot's
+i915 evidence against both Air paths on `origin/main` at `86f982578`
+and the Pro's inherited display. Audit firmware reservation, allocation,
+translation lifetime and reuse. Record evidence and limits in this
+machine record and a companion note. No device writes, trial launch,
+display takeover, GPU retirement, VT-d activation or USB timing changes.
+The prepared drag sweep remains unlaunched.
