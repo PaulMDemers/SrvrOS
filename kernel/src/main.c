@@ -3137,7 +3137,11 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
+#ifdef SRVROS_AIR71_PREPARE
+    console_write("SrvrOS   |   Air7,1 radio preparation. Leave AC and USB connected.\n");
+#else
     console_write("SrvrOS   |   Air7,1 Wi-Fi attach only. Leave AC and USB connected.\n");
+#endif
     console_flush();
     console_set_framebuffer_muted(true);
 #elif defined(SRVROS_AIR_BCM4360)
@@ -4057,7 +4061,7 @@ void kmain(void) {
         console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
     }
 #ifdef SRVROS_AIR71_ATTACH
-    else if(cmdline_has_token(cmdline,"srvros.bcm4360=attach"))
+    else if(intel_gt_boot_gt_bootstrap_recipe(cmdline))
         console_write("air71-wifi: ordinary network worker deferred for private attach\n");
 #elif defined(SRVROS_AIR_BCM4360)
     else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
@@ -4299,11 +4303,27 @@ void kmain(void) {
         workspace_log_quiesce(5000);
     if(attach_log) {
         __asm__ volatile("cli" ::: "memory");
+#ifdef SRVROS_AIR71_PREPARE
+        bool clean=air_bcm4360_probe(AIR_BCM_PREPARE);
+        __asm__ volatile("sti" ::: "memory");
+        if(clean && air_bcm4360_retired()) {
+            console_write("BCM4360  20  Saving clean attach before radio startup. No packet transfer.\n");
+            console_sync();
+            if(workspace_log_pause()) {
+                __asm__ volatile("cli" ::: "memory");
+                air_bcm4360_prepare(STA_PREPARE);
+                __asm__ volatile("sti" ::: "memory");
+            } else console_write("BCM4360  Checkpoint failed. Radio skipped.\n");
+        }
+        air_bcm4360_result();
+        console_write("BCM4360  Checking shutdown and saving results.\n");
+#else
         bool clean=air_bcm4360_probe(AIR_BCM_ATTACH);
         __asm__ volatile("sti" ::: "memory");
         air_bcm4360_result();
         console_write(clean?"BCM4360  Driver detached. Saving results.\n":
                             "BCM4360  Check incomplete. Inspect the saved results.\n");
+#endif
     }
     bool attach_saved=attach_log && air_bcm4360_retired() && workspace_log_stop();
     bool attach_unmounted=attach_saved && workspace_unmount();

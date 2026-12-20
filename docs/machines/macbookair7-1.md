@@ -23,18 +23,15 @@ scanning and association remain untested.
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
 Follow [Air BCM4360 attach](../testing.md#air-bcm4360-attach).
-The first checkpoint is a private, unattended attach, revision query and
-detach on this unit only. Scope includes the SMBIOS board gate, shared
-Broadcom PCI owner, boot and image selection, installer, VM and host
-checks. Keep the existing apps, widgets and ports pins. Air7,2 sleep
-work and Pro11,2 inventory remain separate. Reuse the installed AMD64
-STA object locally. Keep vendor bytes out of source control.
-
-Require an exact Air7,1 board and adapter match, the watchdog self-test,
-a clean PCI fence, verified window restoration and resource retirement
-before logging and reboot. No second claim, radio startup, bus mastering,
-network scan, credentials or connection. Review the saved native result
-and Ubuntu driver recovery before considering preparation.
+The private Air7,1 preparation image requires the same board gate,
+adapter identity, watchdog and PCI fence on this unit. After a successful
+attach it saves session-a.log, then rechecks ownership before starting
+the radio. Require supported bands and channels, power confirmation,
+verified receive buffers with the producer held, and a clean stop and
+detach. Bus mastering stays disabled and interrupts remain masked.
+No scans, network credentials or connection. Keep the local STA object
+and linked images private. Review the native result and Ubuntu recovery
+before considering a receive window.
 
 ## Full keyboard brightness in Home, 2026-12-20
 

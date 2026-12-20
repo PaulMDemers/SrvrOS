@@ -1614,12 +1614,17 @@ when no device has yet been successfully addressed.
 On MacBookAir7,1 use the private attach-only image. Run
 `make -j2 test-air71-attach test-display-profile test-air72-bcm4360-local air71-attach`
 then use the stage and Q35 commands below with the local workspace UUID.
-The Air7,1 image accepts only the attach recipe. Check the two
+The Air7,1 attach image accepts only the attach recipe. Check the two
 `air71-wifi:` lines in the saved session against the Ubuntu inventory
 and require `master=0 interrupts_masked=1 exposed=0 retired=1` in
 addition to the common checks below. Verify that Ubuntu reclaimed
-03:00.0 with `wl`. Stop here on this model. Later radio modes require
-separate qualification.
+03:00.0 with `wl`. After accepting native attach and retirement, build
+the separate Air7,1 image with `make -j2 test-air71-prepare air71-prepare`.
+Use the radio preparation instructions below. Require a nonzero band
+and channel count, successful power policy (`mpc_error=0`), and both
+Air7,1 PCI handbacks. If stage 20 cannot save the checkpoint, startup
+must stop before the second claim. Stop after preparation on Air7,1.
+Packet reception and later modes still require separate qualification.
 
 On MacBookAir6,1 build `make build/air61-home/initramfs.tar` as well.
 Staging selects the compact image on the exact board. Use the local

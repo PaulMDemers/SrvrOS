@@ -1904,10 +1904,10 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         if(IS("rxscanpartbad"))v[0]=n+1;
         return 0;
     }
-    if(cmd==217) { *(unsigned *)data=34;((unsigned *)data)[1]=161;return 0; }
+    if(cmd==217) { *(unsigned *)data=IS("air71nochannels")?0:34;((unsigned *)data)[1]=161;return 0; }
     if(cmd==30) { assert(rx_mode && *(unsigned *)data==161);return 0; }
     if(cmd==29) { assert(rx_mode);*(unsigned *)data=IS("rxscannohome")?0:parked_case()?1:scan_case()?6:161;return 0; }
-    if(cmd==37) { *(unsigned *)data=IS("blocked")?1:0;return 0; }
+    if(cmd==37) { *(unsigned *)data=(IS("blocked") || IS("air71blocked"))?1:0;return 0; }
     assert(cmd==98 && n==68);
     *(struct sta_revision *)data=(struct sta_revision){.vendor=0x14e4,.device=0x43a0,
         .chip=IS("wrong")?0x4331:0x4360,.bus=1,.core=42,.chiprev=3,.phy=11,.phyrev=1,
@@ -2738,13 +2738,42 @@ int main(int argc,char **argv) {
     bool air61_assoc=air61_rx && link_case();
     bool air61_wpa=air61_rx && proof_case();
     bool air61_check=air61_wpa && lease_case();
+    bool prepare_trial=IS("air61prepare") || IS("air71prepare");
+#ifdef SRVROS_AIR71_PREPARE
+    prepare_trial=display_profile_is_air71_board() && !IS("air71attach");
+#endif
     bool clean=air_bcm4360_probe(air61_settings ? AIR_BCM_PROFILES : air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
-        IS("air61prepare") || IS("air71prepare") ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
+        prepare_trial ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
 #ifdef SRVROS_AIR71_ATTACH
+#ifdef SRVROS_AIR71_PREPARE
+    if(IS("air71prepare") || IS("air71changed") || IS("air71lost") || IS("air71blocked") ||
+       IS("air71nochannels") || IS("air71checkpoint")) {
+        assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
+        for(int m=STA_RECEIVE;m<=STA_ASSOCIATE;m++)air_bcm4360_prepare(m);
+        assert(!preparing && !grants && calls==1 && !receive_master(true));
+        if(IS("air71checkpoint")) {
+            air_bcm4360_result();
+            assert(!passed && retired && !strcmp(phase,"checkpoint") && calls==1);
+            return 0;
+        }
+        if(IS("air71changed"))cfg[6]^=0x400000;
+        if(IS("air71lost"))cfg[1]|=MASTER;
+        air_bcm4360_prepare(STA_PREPARE);
+        air_bcm4360_prepare(STA_PREPARE);
+        assert(!grants && !exposed && !maps && !bus && !controller && !timers);
+        if(IS("air71changed") || IS("air71lost")) {
+            assert(!passed && calls==1 && retired==!IS("air71lost"));
+        } else {
+            assert(retired && calls==2 && detaches==2 && frees==2 && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
+            if(IS("air71blocked") || IS("air71nochannels"))assert(!passed);
+            else assert(passed && !strcmp(phase,"prepared") && radio_result.powered &&
+                        radio_result.held && radio_result.verified==1 && radio_result.unmaps==1);
+        }
+#else
     if(IS("air71attach")) {
         assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
         assert(!strcmp(phase,"detached") && cfg[WINDOW/4]==COMMON+4096);
@@ -2753,6 +2782,7 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(STA_PREPARE);
         air_bcm4360_personal(true);
         assert(!preparing && !personal.enabled && !exposed && !grants && calls==1);
+#endif
     } else assert(!clean && !calls && !writes && !maps && !grants);
     return 0;
 #endif

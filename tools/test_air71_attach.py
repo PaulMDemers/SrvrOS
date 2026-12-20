@@ -1,4 +1,4 @@
-"""Only the attach-only command is admitted by the private Air7,1 kernel."""
+"""Only the selected private command is admitted by the private Air7,1 kernel."""
 import subprocess
 import sys
 
@@ -11,12 +11,14 @@ def check(line, accepted):
         assert status == (0 if accepted and mode == "gt-bootstrap" else 1), (mode, line, status)
 
 
-command = boot.limine_config("a"*16, boot.AIR71_ATTACH+"v22-desktop-6ada85bb").split("cmdline: ")[1].splitlines()[0]
+expected = sys.argv[2] if len(sys.argv)>2 else "attach"
+prefix = {"attach": boot.AIR71_ATTACH, "prepare": boot.AIR71_PREPARE}[expected]
+command = boot.limine_config("a"*16, prefix+"v22-desktop-6ada85bb").split("cmdline: ")[1].splitlines()[0]
 check(command, True)
-for mode in set(boot.AIR_BCM4360_MODES) - {"attach"}:
-    check(command.replace("=attach", "="+mode), False)
-for extra in ("srvros.battery=on", "srvros.bcm4360=attach", "srvros.usb-network=ecm", "srvros.smc=air71-range"):
+for mode in set(boot.AIR_BCM4360_MODES) - {expected}:
+    check(command.replace("="+expected, "="+mode), False)
+for extra in ("srvros.battery=on", "srvros.bcm4360="+expected, "srvros.usb-network=ecm", "srvros.smc=air71-range"):
     check(command+" "+extra, False)
 check(command.replace("srvros.smc=read-only", "srvros.smc=air71-range"), False)
 check(command.replace("6ada85bb", "6ada85b"), False)
-print("PASS Air7,1 isolated attach recipe and later-mode refusals")
+print("PASS Air7,1 isolated", expected, "recipe and later-mode refusals")
