@@ -16,6 +16,38 @@ ROW = re.compile(r"pro112-erom-data: index=([0-9]+) a=0x([0-9a-f]{16}) b=0x([0-9
 HEADER = re.compile(r"pro112-erom: words=([1-9][0-9]{0,2}) loads=([1-9][0-9]{0,2}) match=1 writes=0 attach=0")
 
 
+# Pro11,2 observed ARM components. The default responder (BCMA_CORE_DEFAULT)
+# has its own slave wrapper. Treat it as infrastructure, never a radio core.
+# Tuples describe (kind, base, length) at port zero.
+DEFAULT_RANGES = (
+    (0x000a0000, 0x4000), (0x000e8000, 0x07f18000),
+    (0x10000000, 0x08000000), (0x18006000, 0x000f9000),
+    (0x1810c000, 0x000f3000), (0x18300000, 0x00100000),
+    (0x18800000, 0x03800000), (0x1d000000, 0x7fffffffe3000000),
+)
+AUX = {
+    0x135: ((1, 0x18000000, 0x8000), (2, 0x18108000, 4096)),
+    0x367: ((0, 0x18109000, 4096),),
+    0x366: ((0, 0x1810a000, 4096),),
+    0x301: ((0, 0x18200000, 0x100000),),
+    0xfff: tuple((0, base, size) for base, size in DEFAULT_RANGES) + ((2, 0x1810b000, 4096),),
+}
+# Revision, primary register page and wrapper pages relative to the two
+# backplane bases. Only the first two page assignments were known preboot.
+PROFILE = {0x800: (43, 0, [0, 5]), 0x812: (42, 1, [1]), 0x83e: (2, 2, [2, 6]),
+           0x83c: (1, 3, [3, 7]), 0x81a: (17, 4, [4])}
+
+
+def check_profile(layout):
+    require([int(c["core"], 16) for c in layout["components"]] == [*PROFILE, *AUX],
+            "unexpected Pro component sequence")
+    for core, (revision, page, wrappers) in PROFILE.items():
+        entry = layout["cores"][hex(core)]
+        require(entry["revision"] == revision and entry["base"] == hex(0x18000000 + page*4096)
+                and entry["wrappers"] == [hex(0x18100000 + w*4096) for w in wrappers],
+                f"Pro core layout {core:#x}")
+
+
 def decode(words):
     """Consume BCMA CI, port, address and extended size words in order."""
     require(0 < len(words) <= 256 and all(0 <= w < 0xffffffff for w in words), "ROM bounds")
@@ -44,7 +76,8 @@ def decode(words):
         return dict(kind=(w >> 6) & 3, port=(w >> 8) & 15, base=base, size=size)
 
     found = {}
-    occupied = {0x1810a000}
+    auxiliary = set()
+    occupied = {0x18108000, 0x18109000, 0x1810a000, 0x1810b000}
     components = []
     while True:
         a = take()
@@ -61,8 +94,13 @@ def decode(words):
             regions.append(address())
         components.append(dict(vendor=hex(vendor), core=hex(core), revision=rev, regions=regions))
         if core not in CORES:
-            require(not (mw or sw) or (regions and regions[0]["kind"] == 1),
-                    f"unexpected wrapped component {core:#x}")
+            require(core in AUX and core not in auxiliary and vendor == 0x43b and
+                    a & 0xff == 1 and b == (0x80201 if core in (0x135, 0xfff) else 0x201),
+                    f"unexpected auxiliary component {core:#x}")
+            require(all(r["port"] == 0 for r in regions) and
+                    tuple((r["kind"], r["base"], r["size"]) for r in regions) == AUX[core],
+                    f"auxiliary layout {core:#x}")
+            auxiliary.add(core)
             continue
         name, expected = CORES[core]
         require(vendor == 0x4bf and core not in found and rev and
@@ -122,7 +160,9 @@ def receipt(boot, final):
 def verify(folder):
     result = pro112_fence.verify(folder)
     words = receipt((folder/"boot.log").read_text(), (folder/"exit.log").read_text())
-    result["erom"] = dict(words=len(words), passes=2, **decode(words))
+    layout = decode(words)
+    check_profile(layout)
+    result["erom"] = dict(words=len(words), passes=2, **layout)
     result["winswitch"] = dict(saved="0x18001000", restored="0x18001000", selector_writes=2)
     result["barmap"] = dict(pages=[8, 512], frames_freed=3, invalidations=1040,
                             aliases_remaining=0, register_loads=2+len(words)*2, attach=False)

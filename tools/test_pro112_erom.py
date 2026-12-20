@@ -1,7 +1,7 @@
 import subprocess
 import unittest
 
-from pro112_erom import decode, receipt
+from pro112_erom import check_profile, decode, receipt
 
 
 class Inventory(unittest.TestCase):
@@ -16,6 +16,25 @@ class Inventory(unittest.TestCase):
         extended = self.words[:14] + [0x13d, 15, 0x1008, 1] + self.words[16:]
         region = decode(extended)["components"][2]["regions"][1]
         self.assertEqual((region["base"], region["size"]), (15 << 32, (1 << 32)+4096))
+
+    def test_default_responder(self):
+        # Synthesize the ARM default component including the wide final size.
+        default = [0x43bfff01, 0x80201, 0xa0025, 0xe8035, 0x7f18000,
+                   0x10000035, 0x8000000, 0x18006035, 0xf9000, 0x1810c035, 0xf3000,
+                   0x18300035, 0x100000, 0x18800035, 0x3800000, 0x1d000035,
+                   0xe3000008, 0x7fffffff, 0x1810b085]
+        prefix = self.words[:-1]
+        layout = decode(prefix + default + [15])
+        self.assertEqual(len(layout["cores"]), 5)
+        self.assertEqual(layout["components"][-1]["regions"][-2]["size"], 0x7fffffffe3000000)
+        with self.assertRaises(ValueError):
+            check_profile(layout)
+        for i, value in ((0, 0x4bffff01), (0, 0x43bffe01), (1, 0x201), (2, 0xa0005),
+                         (17, 0), (18, 0x18101085), (18, 0x1810b185)):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                decode(prefix + default[:i] + [value] + default[i+1:] + [15])
+        with self.assertRaises(ValueError):
+            decode(prefix + default*2 + [15])
 
     def test_rejections(self):
         for end in range(len(self.words)):

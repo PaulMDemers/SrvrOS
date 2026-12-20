@@ -10,14 +10,51 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 enumeration ROM · scope
+### BCM4360 enumeration ROM · 20 December 2026
 
-Continue #681 on the accepted pins in a dedicated RAM Retina kernel.
-Combine the Pro PCI fence, temporary read-only BARs, fixed chip ID
-and primary selector rollback. Compare two bounded ROM passes, restore
-the window before teardown and validate core and wrapper descriptors
-offline against the Air decoder and this Pro's BCMA inventory. No
-descriptor-derived MMIO, DMA grant, driver, radio or Home changes.
+**Two 76-word passes matched on this unit.** Source `02fd6d68e`,
+release `ee334d1f5edf50f1`, session `session-0006631406834d34-00`.
+Build with `make pro112-erom test-pro112-erom`, qualify the RAM Retina
+recipe with `SRVROS_PRO112_EROM=1` and replay the saved session with
+`python3 tools/pro112_erom.py <session-directory>`.
+
+After confirming fixed ID `15034360` and pointer `1810a000`, the trial
+read the ROM twice under one selection. It made 154 BAR loads in total.
+These are backplane addresses from the descriptors, not host addresses.
+The D11, CR4 and USB revisions match Ubuntu's three exposed BCMA cores.
+
+| Broadcom core | ID | Rev | Primary page | Wrapper pages |
+| --- | --- | ---: | --- | --- |
+| ChipCommon | `800` | 43 | `18000000` | `18100000`, `18105000` |
+| D11 | `812` | 42 | `18001000` | `18101000` |
+| ARM CR4 | `83e` | 2 | `18002000` | `18102000`, `18106000` |
+| PCIe Gen2 | `83c` | 1 | `18003000` | `18103000`, `18107000` |
+| USB device | `81a` | 17 | `18004000` | `18104000` |
+
+The first offline decoder rejected the ARM default component `43b:fff`.
+The corrected replay checks all five ARM components (`135`, `367`,
+`366`, `301`, `fff`) separately, including the default component's
+wide final size and slave wrapper at `1810b000`. See the Linux
+[BCMA identifiers](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma.h)
+and [descriptor fields](https://github.com/torvalds/linux/blob/master/drivers/bcma/scan.h).
+The full profile is specific to this capture. No descriptor supplied a
+device address for a subsequent hardware access.
+
+The two selector writes restored `18001000` before unmapping. The
+delayed and pre-exit checks passed. All 520 mappings retired, three
+table frames were freed and no aliases remained. Command held at
+`0402` through exit. Existing AER flags stayed unchanged. Translation
+was off at both VT-d samples. No driver, radio or DMA grant.
+
+Ubuntu restored Command `0006`, all five window fields, PCI binding,
+link, D0 and BCMA state. Two USB hub child descriptor failures recurred.
+All four logs replayed and all 312 prior files matched. The exFAT check
+passed, Ubuntu remained first and both one-shot overrides cleared.
+
+Next use these observed descriptors to test the private attach path
+offline. Keep board revision and driver cleanup as separate checks
+before a native attach trial. Wrapper access and engine idle remain
+unverified.
 
 ### BCM4360 primary selector restoration · 20 December 2026
 
