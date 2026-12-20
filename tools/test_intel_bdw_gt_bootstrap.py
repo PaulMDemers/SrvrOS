@@ -129,6 +129,12 @@ class Bootstrap(unittest.TestCase):
         fixtures=(*variants,'gt-range','gt-primary','gt-aux','gt-flush','gt-page','gt-seed',
                   'gt-early','gt-scanout','gt-air71-scanout','gt-ring-check','gt-entry-check','gt-wake-check')
         targets.update(f'build/tests/intel-{v}-adapter$(HOST_EXE)' for v in fixtures)
+        # Air wake and power fixtures share the host adapter rule only.
+        wake_fixtures=('vcs1','vcs1-c3','vcs1-rtc','vcs1-depth','vcs1-c7s',
+                       'vcs1-pch','vcs1-bcs','rc6-idle')
+        targets.update(f'build/tests/intel-gt-wake-check-{v}-adapter$(HOST_EXE)' for v in wake_fixtures)
+        targets.update(('build/tests/air72-rc6-adapter$(HOST_EXE)',
+                        'build/tests/air72-home-rc6-adapter$(HOST_EXE)'))
         targets.update(('build/tests/intel-bdw-gt-bootstrap$(HOST_EXE)',
                         'build/tests/intel-bdw-gt-bootstrap-policy$(HOST_EXE)'))
         for line in lines:

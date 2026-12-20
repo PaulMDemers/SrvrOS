@@ -6438,3 +6438,39 @@ validator object compiled with host cc -O2 -ffreestanding matched the
 pre-change object byte for byte. Pins remained SrvrUI `4c05fc09c`,
 SrvrApps `0f24b0aac`, SrvrPorts `d1868d112`. No device test or boot
 image was requested by this target.
+
+### Broadwell reset admission audit · 20 December 2026
+
+Scope from `d94a1bcaf` against integrated Air sources at `86f982578`.
+Trace Ubuntu probe and both Air scanout paths, replay archived Pro
+ownership evidence and test refusal in the host model. Documentation
+and offline checks only. Preserve the inherited display, production
+scheduling, USB timing, running SSD and Wi-Fi fence. No native reset,
+GPU retirement, mapping change or VT-d activation.
+
+[Reset admission findings](macbookpro12-1-reset.md) compare the Ubuntu
+7.0.0-48.48 probe with both Air desktops. The Air scanout path checks
+active peer protection before either pulse. The Pro's two sampled
+GDRST values were zero on each of three boots. None recorded all five
+RESET_CTL registers. Both passes of the enabled boot match only four
+of five idle queue geometries. All three exclusion replays refused
+retirement. The EFI continuity replay issued zero grants.
+
+In a temporary host harness, ran the good Air fixture then changed
+only the device field to 0x162b after setup. Both policies refused
+before callbacks, registration or retention. No ID gate changed.
+
+The existing image isolation check stopped at the shared Air host
+fixture rule. Scope extension limited to the host test allowlist in
+`tools/test_intel_bdw_gt_bootstrap.py` for the existing Air7,1 wake
+and Air7,2 RC6 fixtures, including the integrated VCS1 BCS fixture.
+Keep the native target list and all entry-point checks unchanged.
+
+All four bootstrap checks passed across the original run and the
+isolated rerun of the corrected image check. Each policy covered
+50,291 cases and 826 sanitizer cases. All 23 compiled mutations were
+caught. Three selected host adapter tests passed covering original
+owners and epoch changes, 1,204 injected I/O faults and receipt
+timing boundaries. The full adapter suite was not run.
+Pins remained SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac` and SrvrPorts
+`d1868d112`. No new kernel, boot or hardware acceptance.
