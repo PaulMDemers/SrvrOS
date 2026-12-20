@@ -14,10 +14,13 @@ fi'''
 NAME = 'srvros-air71.env'
 MARKER = '# SrvrOS Air7,1 one-time selection '
 KEY = 'srvros_air71'
+# Each fixed-width name plus its separator or final newline uses 28 bytes.
+# Keep both the 4 KiB request line and 24 KiB managed hook limits.
+MAX_SESSIONS = 4096 // 28
 
 
 def validate_sessions(names):
-    if (not 2 <= len(names) <= 128 or names != sorted(set(names)) or
+    if (not 2 <= len(names) <= MAX_SESSIONS or names != sorted(set(names)) or
             any(not re.fullmatch(r'session-[0-9a-f]{16}-[0-9a-f]{2}', name) for name in names)):
         raise ValueError('expected a sorted, distinct USB session baseline')
     return names

@@ -321,10 +321,20 @@ class OnceTests(unittest.TestCase):
         self.assertFalse(self.env.exists() or self.hook.exists())
 
     def test_max_baseline_roundtrip(self):
-        names = [f'session-{n:016x}-00' for n in range(128)]
-        self.once.arm(self.current, self.cfg.read_text(), names)
-        self.assertEqual(self.once.state(self.current), 'armed')
-        self.once.cancel()
+        request = f'arm-usb {self.current} {self.seal}\n'
+        for count in (128, 129, self.once.MAX_SESSIONS):
+            names = [f'session-{n:016x}-00' for n in range(count)]
+            self.assertEqual(self.send(request + ' '.join(names))['selection'], 'armed')
+            self.assertEqual(self.once.state(self.current), 'armed')
+            self.assertIn(f'"$#" = "{count}"', self.hook.read_text())
+            self.assertIn('/Logs/' + names[-1], self.hook.read_text())
+            self.once.cancel()
+        extra = names + ['session-ffffffffffffffff-00']
+        with self.assertRaises(ValueError):
+            self.once.validate_sessions(extra)
+        with self.assertRaises(ValueError):
+            self.send(request + ' '.join(extra))
+        self.assertFalse(self.env.exists() or self.hook.exists())
 
     def test_arm_readback_consume_and_cancel(self):
         import subprocess
