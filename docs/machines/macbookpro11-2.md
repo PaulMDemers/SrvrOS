@@ -10,25 +10,32 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 bus-master disable · scope
+### BCM4360 bus-master disable · 20 December 2026
 
-Continue #681 on the accepted remapper sampler pins. Use a separate
-RAM trial to clear bus mastering and mask INTx at 02:00.0 with one
-Command halfword write after fresh admission. Check readback, bounded
-Transactions Pending drain, delayed and pre-exit status, and Ubuntu
-recovery. Keep the card fenced until reset. No BAR mapping or loads,
-status acknowledgement, radio, driver, remapper programming or Home
-change. PCI observations alone cannot establish internal engine idle.
+**PCI disable and reset recovery passed.** Source `b5a89fe00`, release
+`668c04371a203eab`, session `session-0006630a287700b8-00`. Build with
+`make pro112-fence test-pro112-fence` and qualify the RAM Retina recipe
+with `SRVROS_PRO112_FENCE=1`. Replay the four saved logs with
+`python3 tools/pro112_fence.py <session-directory>`.
 
-Build `make pro112-fence test-pro112-fence` and qualify with
-`SRVROS_PRO112_FENCE=1` using the RAM Retina recipe. The exact Pro
-admission requires matching PCI/AER, empty BAR mappings and two retired
-include-all samples. Command changes from `0006` to `0402` only.
-The Air-style drain allows 1,000 polls with 10 µs waits. A delayed
-check follows after at least 20 ms, and a final check precedes exit.
-Rejections and readback failures do not trigger a retry. Replay
-`python3 tools/pro112_fence.py <session-directory>`. Separately compare
-the Ubuntu driver, PCI route, command, D0 and link after reset.
+Both VT-d samples still showed translation off. Both temporary
+mappings retired. One 16-bit Command write at 02:00.0 changed
+`0006` to `0402`, disabling bus mastering and masking INTx while
+preserving memory decode. Transactions Pending was already clear on
+the first poll. Command held at the delayed check 20.09 ms later and
+at the final check 2.03 s after readback. PCI Status `0810`, Device
+Status `0012` and existing AER flags `8000` and `2000` stayed unchanged.
+SrvrOS left the card fenced until reset. No BAR access or driver attach.
+
+Ubuntu recovered Command `0006`, D0, x1 at 2.5 GT/s, the same BARs,
+`bcma-pci-bridge`, three BCMA cores and the same single-device DMA-FQ
+group. Two USB hub children again failed descriptor enumeration.
+All four storage logs matched and all 296 prior files were unchanged.
+The exFAT check passed. Ubuntu remained first with both boot overrides clear.
+
+PCI checks do not prove internal engine idle or DMA isolation. Next
+rehearse a temporary read-only BAR mapping and teardown with mastering
+disabled, without register loads, selector writes or driver attachment.
 
 ### BCM4360 DMA isolation check · 20 December 2026
 
