@@ -486,8 +486,8 @@ disabled during that write failed at the ring check. See sections 4.2 and 5.4.1 
 [xHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
 
 Each active port must match its prior device, speed and configuration.
-The internal reader can remain offline only in the specific disconnected
-state described in the [lid survey](#awake-lid-route-survey). The
+The workspace-only Air reset leaves the unconfigured internal SD
+reader unassigned in the new controller generation. The
 serial stays out of the logs. Only the workspace gets bulk endpoints.
 The new transport must match capacity, sector size and the first sector
 before taking over the read-only block device. The workspace then runs
@@ -554,8 +554,8 @@ Run `python3 tools/air72_power.py --s3-route EXIT_LOG`. The survey
 requires all five consistent samples, the closed-lid arm, stable reopen,
 rollback and verified USB recovery. Read `lid_signal` for a fresh GPE
 at reopen and `lid_route.late` for one first seen at the settled sample.
-Both can be false in a valid survey. Check `reader_retrained` to see
-if the internal reader needed extra time. The strict `--s3-lid` verifier
+Both can be false in a valid survey. Older reports include
+`reader_retrained` for a delayed internal reader. The strict `--s3-lid` verifier
 rejects survey logs. Neither profile requests S3.
 
 Release `c115a6bd6c12b0ac` captured all five phases. The EC SCI flag
@@ -569,22 +569,10 @@ Enlarging both post-reset photos corrected the port 14 reading to
 `0x202e0` (CSC) case uses a different bit. The workspace was on USB 2
 port 2 on the first boot and USB 3 port 13 on the second.
 
-After HCRST has invalidated the old slots, require the workspace to
-be addressed at its original speed and port. For the unconfigured
-Apple 05ac:8406 reader on port 14 with zero software reset attempts,
-wait up to 2,000 polls in that exact PRC state. If a SuperSpeed link
-returns, acknowledge the completion, require 101 consecutive stable
-samples and compare fresh descriptors. If it stays disconnected the
-entire time, keep its old allocation pinned and give it no new slot.
-The other three devices must be present and the reader must still
-be disconnected at final verification. No other missing device,
-port fault, timed-out reconnect or disk mismatch qualifies.
-
-Check `reader_offline` and `resumed_devices` in the report. Three
-resumed devices require a single matching offline-reader record,
-both device counts and all normal disk checks. This temporary omission
-applies only to the workspace-only reset test. It cannot establish
-that the reader would work after wake in Home.
+The previous controller rebuild polled the unconfigured reader up to
+2,000 times when no reset had been attempted and the link stayed at
+`0x2002e0`. Historical reports distinguish a successful retry
+(`reader_retrained`) from a disconnected device (`reader_offline`).
 
 Release `2cfb4f48a7a7735f` completed this survey on the Air. The
 five samples kept PM1 at `0x8001` with unchanged GPE status. SCI_EVT
@@ -634,6 +622,34 @@ flag in both serial output and the reopened workspace report. Only
 the guest enters S3. A passing awake run on the Air establishes a
 clean starting state. It cannot establish that either wake source
 will work through platform sleep.
+
+Release `a4f383b314e838b7` reached all 25 awake samples on the Air.
+The photo shows PM1 changing from `0x8001` to `0x0001`, successful
+rollback, three timer ticks and a PCI count of 26. USB recovery
+stopped at port 14 after one software reset. The final `0x2202e0`
+has both PRC and CSC set. The disk was on port 13 at SuperSpeed.
+The failure path suppresses disk register reads during the reset, so
+the printed zero gives no information about that link. Only a boot
+log survived. The trial remains incomplete.
+
+### Workspace-only recovery with an unassigned SD reader
+
+Keep the SD slot empty. Require all four original devices before the
+halt. After HCRST clears every slot, leave the old Apple 05ac:8406
+reader on port 14 without a new slot. Its old allocation stays pinned.
+Skip port writes and enumeration even if the link returns. Check for
+overcurrent, reset in progress, configuration errors and invalid
+speed or enable bits. Continue to require the original hub, keyboard
+and trackpad device, and workspace on their original links. Repeat
+the topology checks after the read-only sector transfer.
+
+Look for exactly one `xhci: isolated-reader` row after the PCI inventory
+with `attempts=0 slot=0`, followed by `devices=3` and `resumed=3`.
+The report must have `reader_isolated`, a valid `reader_portsc` and
+verified workspace reopening. A connected port in that row does
+not establish the reader's identity after reset. This diagnostic
+policy does not apply to normal hotplug, live controller state
+restore or Q35.
 
 ## Remaining sleep work
 

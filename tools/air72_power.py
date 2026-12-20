@@ -304,7 +304,7 @@ def verify_wake_pci(log, lines):
 
 
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
-                        vector=False, connect=False, reset=False, lid=False, route=False, wake=False):
+                        vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
@@ -335,7 +335,22 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if lid or wake:
         reset = True
     offline = [line for line in log.splitlines() if line.startswith("xhci: offline-reader")]
-    resumed = 3 if offline else 4
+    isolated = [line for line in log.splitlines() if line.startswith("xhci: isolated-reader")]
+    if isolate and not isolated:
+        raise ValueError("Missing isolated SD reader evidence")
+    if isolated:
+        match = re.fullmatch(r"xhci: isolated-reader port=14 portsc=(0x[0-9a-f]{1,16}) attempts=0 slot=0", isolated[0])
+        start = log.find("s3-irq: unparked=1 pass=1 sleep=0")
+        if (not reset or offline or len(isolated) != 1 or not match or not reader or
+                not 0 <= start < log.index(isolated[0]) < log.index(reader[0]) or
+                (wake and (not pci or log.index(pci[-1]) > log.index(isolated[0])))):
+            raise ValueError("Inconsistent isolated SD reader evidence")
+        portsc = int(match[1], 16)
+        faults = (1 << 31) | (1 << 23) | (1 << 20) | (1 << 4) | (1 << 3)
+        if (portsc > 0xffffffff or portsc & faults or
+                (portsc & 0x3e00 != 0x1200 if portsc & 1 else portsc & 2)):
+            raise ValueError("Invalid isolated SD reader port status")
+    resumed = 3 if offline or isolated else 4
     if offline and (not reset or len(offline) != 1 or not re.fullmatch(
             r"xhci: offline-reader port=14 portsc=0x0{0,10}2002e0 polls=2000 slot=0", offline[0]) or
             not reader or not 0 <= log.find("air72-events: tables=") < log.index(offline[0]) < log.index(reader[0])):
@@ -351,7 +366,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if retrain:
         match = re.fullmatch(r"xhci: reset-reader port=14 prior=(0x[0-9a-f]+) start=(0x[0-9a-f]+) "
                              r"final=(0x[0-9a-f]+) trained=1", retrain[0])
-        if (offline or not reset or len(retrain) != 1 or not match or not
+        if (offline or isolated or not reset or len(retrain) != 1 or not match or not
                 log.find("air72-events: tables=") < log.index(retrain[0]) < log.index(reader[0])):
             raise ValueError("Unexpected or failed SD reader retraining")
         prior, start, final = (int(value, 16) for value in match.groups())
@@ -475,9 +490,12 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         result.update(xhci_restarted=True, endpoints_stopped=3, link_resumed=True, sector_match=True)
     if state:
         result.update(controller_restored=not reset, controller_reset=reset, root_links=4, endpoints_stopped=6,
-                      reader_readdressed=not offline if reset else reader[0].endswith("=1"))
+                      reader_readdressed=not (offline or isolated) if reset else reader[0].endswith("=1"))
         if reset:
-            result.update(reader_retrained=bool(retrain), reader_offline=bool(offline), resumed_devices=resumed)
+            result.update(reader_retrained=bool(retrain), reader_offline=bool(offline),
+                          reader_isolated=bool(isolated), resumed_devices=resumed)
+            if isolated:
+                result["reader_portsc"] = portsc
         if irq or interrupts:
             result.update(irq_result)
             if wake:

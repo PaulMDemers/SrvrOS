@@ -102,6 +102,7 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             assert b"air72-fields:" not in final and b"s3-irq:" not in final and b"s3-interrupts:" not in final
             assert b"air72-pci:" not in start + final and b"air72-sources:" not in start + final
             assert b"air72-route:" not in final and b"air72-lid:" not in final and b"CLOSE THE LID NOW" not in final
+            assert b"xhci: isolated-reader" not in start + final
             assert b"xhci-reset:" not in start
             if survey in ("s3-reset", "s3-lid", "s3-route", "s3-wake"):
                 assert final.count(b"xhci-reset:") == 1 and b"SrvrColdTrial001" not in start + final

@@ -132,6 +132,24 @@ class ConnectedPower(unittest.TestCase):
         tested = "pci: devices=2 config=ecam\n"+tested.replace(rebuilt, pci+rebuilt)
         report_wake = verify_s3_inventory(tested, wake=True)
         self.assertTrue(report_wake["wake_acknowledged"])
+        marker = "xhci: isolated-reader port=14 portsc=0x2202e0 attempts=0 slot=0\n"
+        isolated = tested.replace(rebuilt, marker+rebuilt).replace("devices=4", "devices=3").replace(
+            "resumed=4", "resumed=3")
+        for status in (0x2202e0, 0x2002e0, 0x202e0, 0x1203, 0x221203, 0x2a0, 0):
+            reader_report = verify_s3_inventory(isolated.replace("0x2202e0", hex(status)), wake=True, isolate=True)
+            self.assertTrue(reader_report["reader_isolated"])
+            self.assertFalse(reader_report["reader_readdressed"] or reader_report["reader_retrained"])
+            self.assertEqual((reader_report["reader_portsc"], reader_report["resumed_devices"]), (status, 3))
+        for status in (0x100000000, 0xffffffff, 0x12f1, 0xe03, 0x120b, 0x101203, 0x801203, 0x1202, 0x1003):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(isolated.replace("0x2202e0", hex(status)), wake=True)
+        for bad in (tested, isolated+marker, isolated.replace(marker, "")+marker,
+                    isolated.replace(marker, "").replace(pci, marker+pci), isolated.replace("slot=0", "slot=1"),
+                    isolated.replace("port=14", "port=15"), isolated.replace("attempts=0", "attempts=1"),
+                    isolated.replace("devices=3", "devices=4"), isolated.replace("resumed=3", "resumed=4"),
+                    isolated.replace("sector=1", "sector=0")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, wake=True, isolate=True)
         self.assertEqual(report_wake["bus_master_enabled"], ["00:02.0 8086:1626"])
         for bad in (tested.replace("devices=2", "devices=3"), tested.replace("0x402", "0x406"),
                     tested.replace("bdf=0xa0", "bdf=0x10"), tested.replace("valid=1", "valid=0"),
