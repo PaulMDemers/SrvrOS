@@ -119,7 +119,8 @@ For real hardware, follow the [Ubuntu device setup guide](docs/ubuntu-device-age
 It covers model inventory, an exFAT flash drive, a recoverable GRUB one-shot boot,
 exact-image rehearsal and result collection. Keep Ubuntu and a known-good payload
 available; the filesystem has no power-loss journal. Hardware agents maintain
-[separate machine records](docs/machines/README.md).
+[separate machine records](docs/machines/README.md). Compare tested features in the
+[device compatibility matrix](docs/device-compatibility.md).
 
 ## Find your way around
 

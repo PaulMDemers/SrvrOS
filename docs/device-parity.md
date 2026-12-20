@@ -1,5 +1,8 @@
 # Air and Pro device parity
 
+See the [device compatibility matrix](device-compatibility.md) for the
+December 2026 comparison across all recorded models.
+
 For the October 28 Air7,2/Air6,1 source and test-profile comparison, see
 [Air profile parity](air-profile-parity.md). Their native results remain independent.
 

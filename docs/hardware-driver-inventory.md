@@ -1,5 +1,8 @@
 # SrvrOS computer and driver inventory
 
+See the [device compatibility matrix](device-compatibility.md) for the
+December 2026 comparison across all recorded models.
+
 Reviewed November 30, 2026, against integration base `d93fcc865`. Physical results apply to the recorded unit, hardware configuration,
 and test image. An **accepted** function passed a recorded hardware trial.
 **Partial** coverage identifies a narrower working function or diagnostic.
