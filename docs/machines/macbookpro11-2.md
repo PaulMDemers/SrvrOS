@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 enumeration ROM · scope
+
+Continue #681 on the accepted pins in a dedicated RAM Retina kernel.
+Combine the Pro PCI fence, temporary read-only BARs, fixed chip ID
+and primary selector rollback. Compare two bounded ROM passes, restore
+the window before teardown and validate core and wrapper descriptors
+offline against the Air decoder and this Pro's BCMA inventory. No
+descriptor-derived MMIO, DMA grant, driver, radio or Home changes.
+
 ### BCM4360 primary selector restoration · 20 December 2026
 
 **Primary window switch and restoration passed on this unit.** Source
