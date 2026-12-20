@@ -10,11 +10,39 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 post-PHY polling scope · 20 December 2026
+### BCM4360 ChipCommon polling replay · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Replay the captured
-ChipCommon +190 and bound subsequent polling offline. Pins unchanged.
-No hardware access, native attachment, applied MMIO writes, DMA or boot.
+Revalidated both +190 reads from release `21bf9ac3928b0a4e` with
+`python3 -B tools/pro112_ccinfo.py SESSION`. The post-PHY replay reads
+the same `0x23` from the model's banked fixture. The first requested
+store was `0x33`, setting OTP select according to the [Linux ChipCommon
+definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h).
+All stores were denied. Subsequent status inputs are synthetic.
+
+* If PMU resource status +60c bit 8 was clear, the client requested
+  resource index 8 at +620, read +624 and +618 and requested minimum
+  mask 0x100 at +618 with both inputs zero. It polled +60c up to
+  2,001 times after the initial sample, then +10 up to 301 times for
+  bit 12. With the resource present on recheck it advanced even when
+  bit 12 stayed clear. An initially present resource skipped both waits.
+* When the resource stayed absent the client requested mask zero,
+  polled for bit 12 to clear and requested the original +190 value
+  0x23. The test stopped before the D11 +3e6 request. This verifies
+  the requested sequence only. No physical restoration was tested.
+* On the available path three +1c layout reads preceded a denied
+  0x84000000 request at +18. Clearing busy bit 31 on read 1, 2, 64
+  or 4,096 led to a +10 read, where the test stopped. Denied reads
+  yielded all ones. Both this fallback and a scripted persistent busy
+  value exhausted the local 4,096-read bound. No driver timeout is
+  inferred from that limit.
+
+The same host targets below passed 31 timing and fallback cases, 32
+single-bit cases, a clean retry and the prior regression suites.
+Both host harnesses passed ASan and UBSan (private object uninstrumented).
+Intentional stops preserve live allocation counts. The fixture checked
+selector return and full arena scrubbing. No hardware access, applied
+MMIO writes, native attachment, DMA, pin changes or boot. Next model
+the post-completion +10 response offline, retaining the write fence.
 
 ### BCM4360 allocation and PHY exchange · 20 December 2026
 

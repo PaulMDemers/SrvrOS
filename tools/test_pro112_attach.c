@@ -409,12 +409,52 @@ static bool readable(uintptr_t p,unsigned n,bool write) {
     }
     return cfg[0x80/4]==CC && (off==0 || off==0xfc);
 }
+#ifdef PRO112_PRIVATE
+/* Compressed, bounded script following the eleven PHY pairs. Values on
+ * WRITE are expected requests only. No request updates the read model. */
+enum poll_action { SAMPLE, WRITE_REQUEST, DENY_READ, STOP };
+struct poll_event {
+    enum poll_action action;
+    unsigned off,value,count;
+};
+struct poll_trial {
+    struct poll_event events[32];
+    unsigned length,index,reads,writes,denials;
+};
+static struct poll_trial *polling;
+static bool poll_request(uintptr_t p,unsigned n,bool write) {
+    struct poll_trial *t=polling;
+    assert(t->index<t->length && !missing && cfg[1]==baseline[1]);
+    struct poll_event *e=&t->events[t->index];
+    assert(p==(uintptr_t)regs+e->off && e->count);
+    bool returned=e->off==0x3e6;
+    assert(cfg[0x80/4]==(returned?CC+4096:CC) && cfg[0x70/4]==(returned?WRAP+4096:WRAP));
+    assert(n==(returned?2:4) && write==(returned || e->action==WRITE_REQUEST));
+    e->count--;
+    if(!e->count)t->index++;
+    if(e->action==STOP) {
+        assert(t->index==t->length);
+        reset_test->stopped=true;
+        timeout(BAD_REG,e->off);
+    }
+    if(write) {
+        assert(offered==e->value);
+        return false;
+    }
+    if(e->action==DENY_READ)return false;
+    if(e->off==0x190) {
+        assert(readable(p,n,false) && !memcmp(regs+e->off,&e->value,4));
+    } else memcpy(regs+e->off,&e->value,4);
+    return true;
+}
+#endif
 /* First denied access outside the expected ChipControl writebacks. */
 static unsigned next_bank,next_offset,next_width,next_after;
 static bool next_write;
-static bool model_register(uintptr_t p,unsigned n,bool write) {
+static bool model_allowed(uintptr_t p,unsigned n,bool write) {
 #ifdef PRO112_PRIVATE
     if(exchange && exchange->step==2*PHY_PAIRS) {
+        if(polling)return poll_request(p,n,write);
         assert(!write && n==4 && p==(uintptr_t)regs+0x190);
         assert(cfg[0x80/4]==CC && cfg[0x70/4]==WRAP);
         reset_test->stopped=true;
@@ -428,7 +468,10 @@ static bool model_register(uintptr_t p,unsigned n,bool write) {
         if(trace_request(p,n,write))return true;
     }
 #endif
-    if(allowed)return true;
+    return allowed;
+}
+static bool model_register(uintptr_t p,unsigned n,bool write) {
+    if(model_allowed(p,n,write))return true;
     if(ctl_model && !next_bank &&
        !(write && cfg[0x80/4]==CC && p==(uintptr_t)regs+0x28 && n==4)) {
         next_after=cc_writes;
@@ -696,7 +739,8 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
     assert(!memcmp(t.words,t.original,sizeof t.words) && probe.index==probe.limit);
     assert(!probe.run && probe.polls==(2+2*retries)*(clear_at?clear_at:501));
-    assert(denied_writes==58+retries+(exchange?exchange->step/2:0) && !report.writes && !ops.master);
+    unsigned extra=(exchange?exchange->step/2:0)+(polling?polling->writes:0);
+    assert(denied_writes==58+retries+extra && !report.writes && !ops.master);
     assert(report.refused==BAD_REG && report.detail==0x28 && !report.attached && !report.queried);
     assert(!report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
     assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
@@ -736,9 +780,64 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     assert(report.timed_out==reached);
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
-    assert(report.reads==345+(reached?supplied:0));
-    assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0));
+    assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0));
+    assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0)+(polling?polling->denials:0));
     if(!fit)assert(report.error==17 && !report.allocated);
+}
+static void expect_poll(enum poll_action action,unsigned off,unsigned value,unsigned count) {
+    struct poll_trial *t=polling;
+    if(!count)return;
+    assert(t->length<sizeof t->events/sizeof *t->events);
+    t->events[t->length++]=(struct poll_event){action,off,value,count};
+    if(action==SAMPLE)t->reads+=count;
+    if(action==WRITE_REQUEST)t->writes+=count;
+    if(action==DENY_READ)t->denials+=count;
+}
+static void resource_request(unsigned mask) {
+    expect_poll(WRITE_REQUEST,0x620,8,1);
+    expect_poll(SAMPLE,0x624,0,1);
+    expect_poll(SAMPLE,0x618,0,1);
+    expect_poll(WRITE_REQUEST,0x618,mask,1);
+}
+/* Zero PMU delay means already powered. Otherwise the delay counts
+ * low samples including the initial check. Zero completion means busy
+ * throughout the local test budget, not a controller timeout. */
+static void poll_case(unsigned delay,unsigned ready,unsigned completion,bool denied,unsigned bit) {
+    struct poll_trial trial={0};
+    polling=&trial;
+    assert(measured[4]==0x23);
+    expect_poll(SAMPLE,0x190,measured[4],1);
+    expect_poll(WRITE_REQUEST,0x190,0x33,1);
+    /* A single-bit probe substitutes only the first sample in each
+     * wait. When it matches the ready/clear value, use that directly. */
+    if(delay) {
+        expect_poll(SAMPLE,0x60c,bit,1);
+        resource_request(0x100);
+        expect_poll(SAMPLE,0x60c,0,delay-1);
+        if(delay<2002)expect_poll(SAMPLE,0x60c,0x100,1);
+        expect_poll(SAMPLE,0x10,bit,ready?ready-1:301);
+        if(ready)expect_poll(SAMPLE,0x10,0x1000,1);
+    }
+    if(delay==2002) {
+        /* Still unavailable on recheck. Observe the handback request
+         * and stop before the first request in the D11 window. */
+        expect_poll(SAMPLE,0x60c,0,1);
+        resource_request(0);
+        expect_poll(SAMPLE,0x10,ready?0x1000:0,ready?301:1);
+        expect_poll(WRITE_REQUEST,0x190,0x23,1);
+        expect_poll(STOP,0x3e6,0,1);
+    } else {
+        enum poll_action reply=denied?DENY_READ:SAMPLE;
+        expect_poll(reply,0x60c,0x100,delay?3:4);
+        expect_poll(reply,0x1c,0,3);
+        expect_poll(WRITE_REQUEST,0x18,0x84000000,1);
+        expect_poll(reply,0x18,0x80000000,completion?completion-1:4096);
+        if(completion)expect_poll(SAMPLE,0x18,completion==1?bit:0,1);
+        expect_poll(STOP,completion?0x10:0x18,0,1);
+    }
+    exchange_case(0xb01,sizeof pool,0,0x1234);
+    assert(trial.index==trial.length);
+    polling=NULL;
 }
 static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
     reset_fixture();
@@ -949,5 +1048,15 @@ int main(void) {
     }
     version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
     puts("PASS allocation boundaries, 11 PHY address/data pairs, denied reads and clean retry");
+    poll_case(0,0,0,true,0);
+    const unsigned completions[]={0,1,2,64,4096};
+    for(unsigned i=0;i<5;i++)poll_case(0,0,completions[i],false,0);
+    const unsigned delays[]={1,2,2000,2001,2002},ready[]={0,1,2,300,301};
+    for(unsigned i=0;i<5;i++)
+        for(unsigned j=0;j<5;j++)poll_case(delays[i],ready[j],2,false,0);
+    for(unsigned i=0;i<32;i++)
+        poll_case(i==8?0:1,i==12?1:2,i==31?2:1,false,UINT32_C(1)<<i);
+    version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
+    puts("PASS 63 ChipCommon SROM, resource, OTP readiness and busy cases plus clean retry");
 }
 #endif
