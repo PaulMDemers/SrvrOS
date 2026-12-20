@@ -10,11 +10,15 @@
 /* Interpose only in this host translation unit. Every request still
  * goes through the adapter's normal validation and write denial. */
 #ifdef PRO112_PRIVATE
+#define osl_malloc checked_malloc
+#define osl_mfree checked_mfree
 #define osl_writew checked_writew
 #endif
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
 #undef osl_writel
+#undef osl_malloc
+#undef osl_mfree
 #undef osl_writew
 
 enum { CC=0x18000000, WRAP=0x18100000, ROM=0x1810a000, ID=0x15034360 };
@@ -82,13 +86,76 @@ struct reset_trial {
     bool stopped;
 };
 static struct reset_trial *reset_test;
+/* Track the single post-version allocation separately from the client's
+ * earlier objects. Never use a synthetic free to hide a missing release. */
+static const uint16_t phy_addresses[]={
+    0x739,0x73a,0x725,0x729,0x721,0x728,0x720,0x408,0x417,0x416,0x00b
+};
+enum { PHY_PAIRS=sizeof phy_addresses/sizeof *phy_addresses };
+struct phy_trial {
+    void *block;
+    unsigned bytes,requests,frees,step,deny_mask,required;
+    uint16_t data[PHY_PAIRS];
+};
+static struct phy_trial *exchange;
+void *osl_malloc(void *os,unsigned n) {
+    unsigned prior=used;
+    void *ptr=checked_malloc(os,n);
+    if(exchange && reset_test->index==reset_test->limit) {
+        assert(!exchange->requests);
+        exchange->requests++;
+        /* The host pool is aligned, with a 16-byte allocation header. */
+        exchange->required=((prior+31u)&~15u)+n;
+        assert((ptr!=NULL)==(exchange->required<=bus->capacity));
+        exchange->bytes=n;
+        exchange->block=ptr;
+    }
+    return ptr;
+}
+void osl_mfree(void *os,void *ptr,unsigned n) {
+    if(exchange) {
+        if(ptr && ptr==exchange->block)exchange->frees++;
+        assert(ptr && n && result->allocated>=n);
+        unsigned before=result->allocated;
+        checked_mfree(os,ptr,n);
+        assert(result->allocated==before-n);
+    } else checked_mfree(os,ptr,n);
+}
+static void inspect_allocation(void) {
+    struct phy_trial *x=exchange;
+    unsigned type=(reset_test->phy>>8)&15;
+    unsigned bytes=type==8?1536:type==10?3296:2336;
+    assert(x->requests==1 && x->bytes==bytes && !x->frees);
+    if(x->block) {
+        assert(report.peak==x->required);
+        assert(((uint32_t *)x->block)[-1]==bytes);
+        assert((uint8_t *)x->block+bytes==pool+report.peak);
+    }
+    if(!report.timed_out)assert(report.allocated==(x->block?bytes:0));
+}
+/* Script a read only after its matching denied address request. Do not
+ * apply a selector store, enable PHY data writes or follow the next bank. */
+static bool phy_request(unsigned off,unsigned n,bool write) {
+    unsigned i=exchange->step/2;
+    assert(i<PHY_PAIRS && n==2 && write==(exchange->step%2==0));
+    exchange->step++;
+    if(write) {
+        assert(off==0x3fc && offered==phy_addresses[i]);
+        return false;
+    }
+    assert(off==0x3fe);
+    if(exchange->deny_mask&(1u<<i))return false;
+    memcpy(regs+off,&exchange->data[i],2);
+    return true;
+}
 static bool reset_request(unsigned off,unsigned n,bool write) {
     struct reset_trial *t=reset_test;
     unsigned i=t->index;
-    /* After the PHY version, stop at the first attempted access,
-     * before the adapter can issue it. Never return a fake probe success. */
+    /* Only the explicit exchange fixture may continue beyond the version.
+     * All other replays stop at the first attempted access. */
     assert(i<=t->limit);
     if(i==t->limit) {
+        if(exchange)return phy_request(off,n,write);
         unsigned type=(t->phy>>8)&15;
         assert(write && (n==2 || n==4));
         if(type==11)assert(off==0x3fc && n==2 && offered==0x739);
@@ -346,6 +413,14 @@ static bool readable(uintptr_t p,unsigned n,bool write) {
 static unsigned next_bank,next_offset,next_width,next_after;
 static bool next_write;
 static bool model_register(uintptr_t p,unsigned n,bool write) {
+#ifdef PRO112_PRIVATE
+    if(exchange && exchange->step==2*PHY_PAIRS) {
+        assert(!write && n==4 && p==(uintptr_t)regs+0x190);
+        assert(cfg[0x80/4]==CC && cfg[0x70/4]==WRAP);
+        reset_test->stopped=true;
+        timeout(BAD_REG,0x190);
+    }
+#endif
     bool allowed=readable(p,n,write);
 #ifdef PRO112_PRIVATE
     if(tracing && cc_writes) {
@@ -426,6 +501,9 @@ static bool run(unsigned bdf) {
         if(!write_cfg(0x80,baseline[0x80/4]))ok=false;
         restores++;
     }
+#ifdef PRO112_PRIVATE
+    if(exchange)inspect_allocation();
+#endif
     memset(pool,0,sizeof pool);
     memset(regs,0,sizeof regs);
     memset(ram,0,sizeof ram);
@@ -618,12 +696,13 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
     assert(!memcmp(t.words,t.original,sizeof t.words) && probe.index==probe.limit);
     assert(!probe.run && probe.polls==(2+2*retries)*(clear_at?clear_at:501));
-    assert(denied_writes==58+retries && !report.writes && !ops.master);
+    assert(denied_writes==58+retries+(exchange?exchange->step/2:0) && !report.writes && !ops.master);
     assert(report.refused==BAD_REG && report.detail==0x28 && !report.attached && !report.queried);
     assert(!report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
     assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
     unsigned type=(phy>>8)&15;
     bool progressed=type==2 || (type>=4 && type<=7) || type==9 || type==11;
+    if(exchange && !exchange->block)progressed=false;
     assert(probe.stopped==progressed && report.timed_out==progressed);
     if(progressed) {
         /* The adapter's nonlocal exit preserves interrupted counts.
@@ -633,9 +712,33 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
         /* Two synthetic types return normally with outstanding bytes.
          * Preserve this evidence rather than treating the scrub as a free. */
         unsigned outstanding=type==8?1536:type==10?3296:0;
+        if(exchange && !exchange->block)outstanding=0;
         assert(report.error==17 && !report.timers && report.allocated==outstanding);
     }
     for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
+}
+static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t seed) {
+    struct phy_trial trial={.deny_mask=mask};
+    unsigned supplied=0;
+    for(unsigned i=0;i<PHY_PAIRS;i++) {
+        trial.data[i]=seed==0 || seed==UINT16_MAX?seed:seed^phy_addresses[i];
+        if(!(mask&(1u<<i)))supplied++;
+    }
+    ops.capacity=capacity;
+    exchange=&trial;
+    version_case(0,phy,ASSERT_THEN_CLEAR,1);
+    exchange=NULL;
+    ops.capacity=sizeof pool;
+    bool fit=capacity>=trial.required;
+    if(capacity!=sizeof pool)assert(capacity==trial.required || capacity+1==trial.required);
+    bool reached=fit && ((phy>>8)&15)==11;
+    assert(trial.step==(reached?2*PHY_PAIRS:0));
+    assert(report.timed_out==reached);
+    /* 337 reads through the control check, plus capability, version,
+     * four poll completions and two reset-control replies. */
+    assert(report.reads==345+(reached?supplied:0));
+    assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0));
+    if(!fit)assert(report.error==17 && !report.allocated);
 }
 static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
     reset_fixture();
@@ -827,5 +930,24 @@ int main(void) {
             version_case(UINT32_MAX,0xffff,mode,status[i]);
         }
     puts("PASS 224 capability, reset and PHY version cases, bounded post-version stop and retry");
+    const unsigned types[]={8,10,11};
+    for(unsigned i=0;i<3;i++) {
+        unsigned phy=(types[i]<<8)|1;
+        exchange_case(phy,sizeof pool,0,0x1234);
+        unsigned peak=report.peak;
+        assert(peak>1 && peak<sizeof pool);
+        exchange_case(phy,peak-1,0,0x1234);
+        exchange_case(phy,peak,0,0x1234);
+    }
+    for(unsigned i=0;i<4;i++) {
+        unsigned phy=0xb00|variants[i];
+        exchange_case(phy,sizeof pool,0,0);
+        exchange_case(phy,sizeof pool,0,UINT16_MAX);
+        exchange_case(phy,sizeof pool,0,0x5a5a);
+        exchange_case(phy,sizeof pool,(1u<<PHY_PAIRS)-1,0);
+        for(unsigned j=0;j<PHY_PAIRS;j++)exchange_case(phy,sizeof pool,1u<<j,0x1234);
+    }
+    version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
+    puts("PASS allocation boundaries, 11 PHY address/data pairs, denied reads and clean retry");
 }
 #endif

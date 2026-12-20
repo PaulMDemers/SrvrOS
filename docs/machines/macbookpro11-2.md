@@ -10,11 +10,45 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 PHY exchange scope · 20 December 2026
+### BCM4360 allocation and PHY exchange · 20 December 2026
 
-Continuing #681 with host allocation accounting and bounded +3fc/+3fe
-replay in tools/test_pro112_attach.c. Pins unchanged. No hardware, native
-attachment, applied MMIO writes, DMA or boot.
+The host fixture traced one allocation after the synthetic version
+read on each of three paths. Full-capacity and exact-fit runs agreed.
+The adapter still had a live size header for that block before the
+outer owner scrubbed the arena. No matching free was requested.
+
+| Synthetic type (decimal) | Block bytes | Peak arena bytes | Normal return or stop |
+| --- | ---: | ---: | --- |
+| 8 | 1,536 | 37,360 | Error 17 with 1,536 outstanding |
+| 10 | 3,296 | 39,120 | Error 17 with 3,296 outstanding |
+| 11 | 2,336 | 38,224 | Deliberate interruption at next bank |
+
+At one byte below each peak the allocator refused the request, all
+three paths returned error 17 with zero bytes outstanding and none
+issued a PHY address request. Types 8 and 10 have a missing release
+on these synthetic paths. The injected stop for type 11 interrupts
+a live client, so its outstanding count cannot establish a leak.
+The fixture preserves the receipt, checks full arena scrubbing and
+runs a clean retry. No changes to the vendor object or native adapter.
+
+With synthetic type 11 the replay recorded eleven 16-bit requests
+at D11 +3fc, each followed by a 16-bit read at +3fe. Address order
+in hex was `739 73a 725 729 721 728 720 408 417 416 00b`. Every
+selector store was denied. Scripted values came from host memory only.
+Four version variants used zero, all ones, address-dependent data,
+all reads denied and each read denied separately. All reached the
+same next request, a 32-bit ChipCommon +190 read with selectors
+18000000 and 18100000. The harness stops before this read via the
+existing timeout escape. This does not establish actual PHY data or
+whether later logic consumes those responses.
+
+Nine capacity cases, 60 data cases and a clean retry passed alongside
+the prior host suites and PCIe and shadow identity regressions. Use
+the same host targets below. Both host harness variants passed ASan
+and UBSan with the vendor object uninstrumented. Pins unchanged, no
+hardware access, native attachment, applied MMIO writes, DMA or boot.
+Next reuse the recorded ChipCommon +190 value offline and bound the
+following poll before permitting any further simulated responses.
 
 ### BCM4360 offline PHY version gate · 20 December 2026
 
