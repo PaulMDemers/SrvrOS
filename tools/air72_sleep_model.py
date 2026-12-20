@@ -124,7 +124,9 @@ def main():
         verify(run(tables, 3, pads=pads), 3, pads)
     if args.vector_log:
         from air72_power import verify_s3_inventory
-        sample = verify_s3_inventory(args.vector_log.read_text(errors="replace"), vector=True)
+        log = args.vector_log.read_text(errors="replace")
+        sample = verify_s3_inventory(log, vector=True, reset=any(
+            line.startswith("xhci-reset:") for line in log.splitlines()))
         gpio = sample["gpio"]
         require(gpio["stable"], "No stable GPIO sample for replay")
         pads = gpio["pad28"], gpio["pad46"]

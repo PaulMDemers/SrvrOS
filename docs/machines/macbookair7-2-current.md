@@ -160,7 +160,7 @@ The overall run failed before lid arming. ECSS read 5 on entry. The
 reported 255 was an unread placeholder. ACPI rollback passed. Neither
 the wake vector nor the timer test ran.
 
-The next storage-only test checks the ECSS initialization performed
+The storage-only EC test checks the ECSS initialization performed
 by the captured EC `_REG` method before lid arming. Scope is the Air
 event code, the isolated image marker, return checker and AML model.
 Keep `--air72-s3-state` as the read-only ECSS comparison. Use the
@@ -168,7 +168,7 @@ separate `--air72-s3-connect` image to initialize only stable 5 to
 zero and verify it. No change to Home, Pro8,1 or companion pins.
 The Air remains awake.
 
-Release 4ff146cf4b0d0717 from 20a8915c5 passed the EC startup
+Release `4ff146cf4b0d0717` from `20a8915c5` passed the EC startup
 and awake wake address test. Both initial reads returned 5. One zero
 write completed and ECSS stayed zero through both lid cycles. The
 vector at 0x1000 was verified and withdrawn with the full FACS
