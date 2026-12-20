@@ -5,7 +5,21 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Built-in BCM4360 attach and retirement
 
-Branch `device/macbookair7-1/bcm4360` starts from merged `86f982578`.
+Native attach and detach passed on release `089a77fa27f4dc2e`
+at `8f0978c4d`. The single matching session recorded BCM4360 rev 3,
+D11 rev 42, PHY 11 rev 1 and board 0117 rev 2205 (hex).
+Attach, revision query and detach took 29,666 µs. One timer was
+reclaimed. No live allocations, timers, pending callbacks, refusals
+or timeouts remained. Final PCI command 0x0402 left bus mastering off
+and INTx masked. The watchdog passed. Ubuntu reclaimed the connected
+adapter with `wl`. All 355 prior workspace files matched, both USB
+allocation checks passed, and the used ticket was cleared.
+
+Before the driver ran, xHCI failed to enumerate two children on the
+internal Bluetooth hub. Track separately from PCI Wi-Fi. The next
+checkpoint is a bounded radio preparation and shutdown. Reception,
+scanning and association remain untested.
+
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
 Follow [Air BCM4360 attach](../testing.md#air-bcm4360-attach).
