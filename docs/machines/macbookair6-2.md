@@ -2201,7 +2201,7 @@ No Wi-Fi, sleep, SSD write or sibling profile changes.
 
 ### Persistent Home desktop and first physical acceptance
 
-The v19 attended profile and v20 daily profile share the same 54 MiB
+The v19 attended profile and v20 daily profile share the same 36 MiB
 RAM image, app bundles, screenshot worker, image worker and wallpaper
 assets. The earlier v18 SSD-first session retains its own image and
 admission rules. Select one standalone recipe on the matching host.
@@ -2285,8 +2285,11 @@ Ubuntu returned with the one-shot cleared and recovery intact.
 
 The regular staging command now selects daily Home. The scope is the
 Air6,2 profile selector, its tests and the Q35 Home rehearsal on the
-existing app, widget and port pins. The kernel, AHCI driver and
-recovery policy are unchanged.
+existing app, widget and port pins. The Home image retains the stereo sample
+and omits the two-minute battery workload fixture. This lets the EFI
+partition hold two Home releases and the pinned recovery while keeping
+the installer’s 32 MiB reserve. The kernel, AHCI driver and recovery
+policy are unchanged.
 
 ```sh
 make -j3 build/kernel/srvros.elf build/air62-home-image/initramfs.tar
