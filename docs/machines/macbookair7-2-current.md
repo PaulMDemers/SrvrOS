@@ -227,12 +227,20 @@ rebuild with one reset attempt, reset sample `0x12f1` and later
 `PORTSC=0x2202e0`. The SuperSpeed workspace on port 13 remained
 unmounted. No exit log or sleep request. This is incomplete evidence.
 
-The next [automatic wake-source rehearsal](../air72-sleep.md#isolated-wake-sources-while-awake)
-keeps the previously unconfigured internal reader unassigned after
-a controller reset. Scope covers workspace-only xHCI reset, the Air
-report and tests. Require all three active devices, an unchanged
-workspace and paired snapshots. Retain full checks before reset and
-for normal Home. Base `db4e238eb` with unchanged companion pins.
+Release `d3e511adf3ee05cc` at `830154801` passed the [awake check](../air72-sleep.md#isolated-wake-sources-while-awake)
+in `session-0006630ad1ca240f-00`. Five hashes, both snapshots, disk
+identity, workspace reopening, firmware replay and Ubuntu recovery
+verified. Port 14 read `0x201203` with zero reset attempts and no
+slot. All three required devices returned. The disk stayed on USB 3
+port 13. PM1 changed from 0x8001 to 1 with 25 paired samples,
+three timer ticks and all 26 PCI command words unchanged. No S3.
+
+Next scope on `4ec9163fe` with unchanged companion pins covers an
+opt-in Air7,2 PCIe rehearsal around the awake wake-source check,
+its boot profile, reporting, fault injection and exact-stage tests.
+Temporarily clear bus mastering on the unattached camera, Wi-Fi and
+Thunderbolt NHI only. Sample the internal SSD without changing it.
+No bridge, display, ordinary Home or Pro11,2 driver changes.
 
 ## Unified Home on Air7,2
 
