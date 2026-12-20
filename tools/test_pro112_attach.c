@@ -7,9 +7,11 @@
 #include <stdio.h>
 #include <string.h>
 #define SRVROS_PRO112_ATTACH_MODEL
-/* Interpose only in this host translation unit. Every request still
- * goes through the adapter's normal validation and write denial. */
+/* Host-only hooks. MMIO requests pass through adapter validation.
+ * Private DMA entry points fail immediately if reached. */
 #ifdef PRO112_PRIVATE
+#define osl_dma_alloc_consistent unused_dma_alloc
+#define osl_dma_map unused_dma_map
 #define osl_malloc checked_malloc
 #define osl_mfree checked_mfree
 #define osl_writew checked_writew
@@ -17,6 +19,8 @@
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
 #undef osl_writel
+#undef osl_dma_alloc_consistent
+#undef osl_dma_map
 #undef osl_malloc
 #undef osl_mfree
 #undef osl_writew
@@ -97,8 +101,36 @@ struct phy_trial {
     unsigned bytes,requests,frees,step,deny_mask,required;
     uint16_t data[PHY_PAIRS];
 };
+/* No DMA allocation or mapping service is available to the private replay. */
+void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
+    assert(false);
+}
+unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
+    assert(false);
+}
+
+enum { PHY_PEAK=38224, CLIENT_BYTES=304, CLIENT_PEAK=PHY_PEAK+16+CLIENT_BYTES };
+struct wrapper_trial {
+    uint32_t status[2];
+    unsigned capacity,supplied,samples,requests;
+    void *block;
+};
+static struct wrapper_trial *wrapper;
 static struct phy_trial *exchange;
 void *osl_malloc(void *os,unsigned n) {
+    if(wrapper && wrapper->samples) {
+        assert(wrapper->samples==1 && !wrapper->requests && n==CLIENT_BYTES);
+        assert(used==PHY_PEAK && exchange->required==used);
+        wrapper->requests++;
+        void *block=checked_malloc(os,n);
+        assert((block!=NULL)==(wrapper->capacity>=CLIENT_PEAK));
+        if(block) {
+            assert(used==CLIENT_PEAK && block==pool+PHY_PEAK+16);
+            for(unsigned i=0;i<n;i++)assert(!((uint8_t *)block)[i]);
+        } else assert(used==PHY_PEAK);
+        wrapper->block=block;
+        return block;
+    }
     unsigned prior=used;
     void *ptr=checked_malloc(os,n);
     if(exchange && reset_test->index==reset_test->limit) {
@@ -125,7 +157,20 @@ static void inspect_allocation(void) {
     struct phy_trial *x=exchange;
     unsigned type=(reset_test->phy>>8)&15;
     unsigned bytes=type==8?1536:type==10?3296:2336;
-    assert(x->requests==1 && x->bytes==bytes && !x->frees);
+    assert(x->requests==1 && x->bytes==bytes);
+    if(wrapper) {
+        assert(x->block && x->required==PHY_PEAK && wrapper->requests==1);
+        if(wrapper->block) {
+            assert(!x->frees && report.peak==CLIENT_PEAK);
+            assert(((uint32_t *)x->block)[-1]==bytes);
+            assert(((uint32_t *)wrapper->block)[-1]==CLIENT_BYTES);
+        } else {
+            assert(x->frees==1 && !((uint32_t *)x->block)[-1]);
+            assert(report.peak==PHY_PEAK && !report.allocated);
+        }
+        return;
+    }
+    assert(!x->frees);
     if(x->block) {
         assert(report.peak==x->required);
         assert(((uint32_t *)x->block)[-1]==bytes);
@@ -447,10 +492,29 @@ static const struct { unsigned off,width,value; bool store; } d11_sequence[]={
     {0x3fc,4,0x417,true},{0x3fc,4,0x10416,true}
 };
 enum { D11_STEPS=sizeof d11_sequence/sizeof *d11_sequence };
+static bool wrapper_request(uintptr_t p,unsigned n,bool write) {
+    unsigned i=wrapper->samples;
+    if(i==2) {
+        /* Intercept the attempted queue access before reg_ok can approve
+         * any load, store or queue handler. Only inspect its metadata. */
+        bool wide=!(wrapper->supplied&2) || (wrapper->status[1]&0x1000);
+        unsigned off=wide?0x228:0x220;
+        assert(n==4 && write==wide && p==(uintptr_t)regs+off);
+        reset_test->stopped=true;
+        timeout(BAD_REG,off);
+    }
+    assert(i==wrapper->requests && (!i || wrapper->block));
+    assert(!write && n==4 && p==(uintptr_t)regs+0x1500);
+    wrapper->samples++;
+    if(!(wrapper->supplied&(1u<<i)))return false;
+    memcpy(regs+0x1500,&wrapper->status[i],4);
+    return true;
+}
 static bool d11_request(uintptr_t p,unsigned n,bool write) {
     assert(cfg[0x80/4]==CC+4096 && cfg[0x70/4]==WRAP+4096);
     unsigned i=polling->d11_step;
     if(i==D11_STEPS) {
+        if(wrapper)return wrapper_request(p,n,write);
         /* Stop before the first new wrapper read or any later allocation. */
         assert(!write && n==4 && p==(uintptr_t)regs+0x1500);
         reset_test->stopped=true;
@@ -796,7 +860,18 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     unsigned type=(phy>>8)&15;
     bool progressed=type==2 || (type>=4 && type<=7) || type==9 || type==11;
     if(exchange && !exchange->block)progressed=false;
-    if(polling && polling->return_d11) {
+    if(wrapper) {
+        assert(progressed && polling->d11_step==D11_STEPS && radio_matches(polling->radio));
+        assert(!report.ring_count && !report.map_count && !report.active && !report.staged);
+        assert(!report.ring_frees && !report.unmaps && !restores);
+        if(wrapper->block) {
+            assert(wrapper->samples==2 && probe.stopped && report.timed_out);
+            assert(!report.error && report.allocated==28713 && report.timers==2);
+        } else {
+            assert(wrapper->samples==1 && !probe.stopped && !report.timed_out);
+            assert(report.error==19 && !report.allocated && !report.timers);
+        }
+    } else if(polling && polling->return_d11) {
         assert(progressed && polling->d11_step==D11_STEPS);
         bool matched=radio_matches(polling->radio);
         assert(probe.stopped==matched && report.timed_out==matched);
@@ -831,10 +906,11 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     exchange=NULL;
     ops.capacity=sizeof pool;
     bool fit=capacity>=trial.required;
-    if(capacity!=sizeof pool)assert(capacity==trial.required || capacity+1==trial.required);
+    if(!wrapper && capacity!=sizeof pool)assert(capacity==trial.required || capacity+1==trial.required);
     bool reached=fit && ((phy>>8)&15)==11;
     assert(trial.step==(reached?2*PHY_PAIRS:0));
     bool normal_return=polling && polling->return_d11 && !radio_matches(polling->radio);
+    if(wrapper)normal_return=!wrapper->block;
     assert(report.timed_out==(reached && !normal_return));
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
@@ -987,7 +1063,14 @@ static void otp_replay(unsigned layout,unsigned status,uint16_t first,enum otp_f
     assert(stalled==(fault==STUCK_BUSY || fault==DATA_DENIED));
     if(x && !stalled)extension_requests(layout,x);
     else expect_poll(STOP,stalled?0x18:0x4c,0,1);
-    exchange_case(0xb01,sizeof pool,0,0x1234);
+    if(wrapper) {
+        unsigned samples=wrapper->capacity>=CLIENT_PEAK?2:1;
+        for(unsigned i=0;i<samples;i++) {
+            if(wrapper->supplied&(1u<<i))trial.reads++;
+            else trial.denials++;
+        }
+    }
+    exchange_case(0xb01,wrapper?wrapper->capacity:sizeof pool,0,0x1234);
     assert(trial.index==trial.length);
     polling=NULL;
 }
@@ -1001,6 +1084,17 @@ static void radio_case(unsigned layout,uint16_t zero,uint16_t one,unsigned suppl
     otp_replay(layout,0,0,OTP_OK,0,0,&x);
     if(report.timed_out)wrapper_stops++;
     else if(report.error==17)radio_errors++;
+}
+static unsigned stopped_reads,stopped_writes,allocation_failures;
+static void wrapper_case(unsigned first,unsigned second,unsigned supplied,unsigned capacity) {
+    struct wrapper_trial trial={.status={first,second},.capacity=capacity,.supplied=supplied};
+    const struct extension_trial x={.radio={.word={4,0x2069},.supplied=3}};
+    wrapper=&trial;
+    otp_replay(256,0,0,OTP_OK,0,0,&x);
+    wrapper=NULL;
+    if(report.error==19)allocation_failures++;
+    else if(report.last_reg==0x220)stopped_reads++;
+    else if(report.last_reg==0x228)stopped_writes++;
 }
 static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
     reset_fixture();
@@ -1279,5 +1373,20 @@ int main(void) {
     assert(wrapper_stops==283 && radio_errors==291);
     printf("PASS D11 radio ID: %u wrapper stops, %u error 17 returns and clean retry\n",
            wrapper_stops,radio_errors);
+    for(unsigned i=0;i<68;i++) {
+        wrapper_case(patterns[i],0,3,sizeof pool);
+        wrapper_case(patterns[i],0x1000,3,sizeof pool);
+        wrapper_case(0,patterns[i],3,sizeof pool);
+        wrapper_case(UINT32_MAX,patterns[i],3,sizeof pool);
+    }
+    const unsigned capacities[]={PHY_PEAK,CLIENT_PEAK-1,CLIENT_PEAK,CLIENT_PEAK+1,sizeof pool};
+    for(unsigned i=0;i<5;i++)for(unsigned supplied=0;supplied<4;supplied++) {
+        wrapper_case(0,0x1000,supplied,capacities[i]);
+        wrapper_case(0x1000,0,supplied,capacities[i]);
+    }
+    version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
+    assert(stopped_reads==142 && stopped_writes==154 && allocation_failures==16);
+    printf("PASS wrapper: %u reads and %u writes stopped, %u allocation failures and clean retry\n",
+           stopped_reads,stopped_writes,allocation_failures);
 }
 #endif

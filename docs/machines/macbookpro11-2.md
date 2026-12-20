@@ -10,11 +10,39 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 wrapper allocation scope · 20 December 2026
+### BCM4360 wrapper status and host allocation · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Model wrapper status
-and the 304-byte host allocation with a hard pre-queue stop. No native
-attachment, DMA, hardware access, applied MMIO writes or pin changes.
+The host replay continues only after the synthetic radio pair 4 and
+2069. It checks the first 32-bit BAR0 +1500 read, one ordinary
+304-byte client allocation and, if that succeeds, the second +1500
+read. [Linux BCMA definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+identify wrapper +500 as I/O status and bit 12 as DMA64 capability.
+Both status samples are synthetic. No DMA service is supplied.
+
+The arena starts this step at 38,224 bytes used. The 16-byte header
+and zeroed payload bring the exact-fit capacity to 38,544. At 38,224
+or 38,543 the driver returned error 19 without the second read. All
+16 failures released the earlier 2,336-byte PHY block exactly once
+and left no outstanding allocations or timers. This failure path is
+distinct from the prior error 17 path.
+
+In 296 successful allocations the next attempted access depended on
+the second status sample. Bit 12 clear led to 142 read attempts at
++220. Bit 12 set led to 154 write attempts at +228, including denied
+second reads that returned all ones. Changing the first sample alone
+did not change this choice. The harness intercepted both directions
+before any queue load, store or handler. The escape preserves live
+counts (28,713 bytes and two timers) so these stops do not test normal
+driver teardown. The owner dropped references, restored selectors
+and scrubbed the arena. Neither DMA allocation nor mapping was called.
+
+The 312 cases cover independent 68-pattern sweeps, missing responses,
+exact fit, one byte either side, no remaining room and full capacity.
+Clean retry, existing regression suites and both host sanitizer runs
+passed (vendor object uninstrumented). Same host targets below.
+No physical access, applied MMIO stores, native attachment, queue
+configuration, DMA, pin changes or boot. The unit's actual wrapper
+status remains unknown.
 
 ### BCM4360 offline radio identification · 20 December 2026
 
