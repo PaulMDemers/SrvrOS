@@ -10,13 +10,33 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 PCIe Gen2 shadow word 0 · scope
+### BCM4360 PCIe Gen2 shadow word 0 · 20 December 2026
 
-Continue #681 from 8b6aafd3d with the same pins. Reviewed origin/main
-86f982578. Exercise the host STA model with synthetic PCI core indices.
-In a dedicated RAM diagnostic reuse the verified command fence, BAR
-mapping and reversible primary selector for two 16-bit reads of PCIe
-Gen2 +800. No MMIO stores, driver attachment or DMA enablement.
+Source `53a0172c3` continues #681 from 8b6aafd3d with unchanged pins,
+origin/main 86f982578 inspected. Linux [BCMA PCIe Gen2 definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_pcie2.h)
+locate SPROM word zero at core-relative `+800`. The
+[host PCI accessor](https://github.com/torvalds/linux/blob/master/drivers/bcma/host_pci.c)
+uses switched access for this core. The [Broadcom-derived fixup](https://android.googlesource.com/kernel/google-modules/wlan/syna/dhd43752p/%2B/refs/tags/android-16.0.0_r0.10/siutils.c)
+checks the PCI core index in that shadow. The Pro EROM places PCIe
+Gen2 at `18003000`. This is distinct from ChipCommon shadow word zero.
+
+The pinned private **host-only** replay swept the high nibble from 0
+through 15 with low bits `456`. Only index 3 avoided a PCIe shadow
+write request. The other 15 each requested one 16-bit write. All were
+blocked. Three ChipControl writes were blocked in each case. No real
+device or driver admission was involved. Replay via the same private
+`test-pro112-attach-local` command documented below.
+
+Build `make pro112-pciepi test-pro112-pciepi`, qualify Retina with
+`SRVROS_PRO112_PCIEPI=1` and replay `python3 tools/pro112_pciepi.py SESSION`.
+The isolated image disables bus mastering, verifies the fixed chip ID
+and ROM pointer, temporarily selects PCIe Gen2 through PCI offset
+`80`, reads the same 16-bit word twice, then restores the D11 selector
+when still owned. Require cleanup, delayed and exit checks. Report a
+stable index even if it differs from the model. No correction, MMIO
+writes, DMA grant or native STA. Host faults, sanitizer checks, replay,
+selector, EROM and board regressions passed. Release `82a48d83d0514a33` passed
+both exact-image VM cases and staging. Physical readings are pending.
 
 ### BCM4360 shadow observation · 20 December 2026
 
