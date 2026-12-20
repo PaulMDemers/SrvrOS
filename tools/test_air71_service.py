@@ -110,7 +110,7 @@ class ServiceTests(unittest.TestCase):
                                   ("v55-range", service.EFI_RANGE_HOME_PROFILE), ("v22", service.EFI_ATTACH_PROFILE),
                                   ("v22", service.EFI_PREPARE_PROFILE), ("v22", service.EFI_RECEIVE_PROFILE),
                                   ("v22", service.EFI_SUSTAIN_PROFILE), ("v22", service.EFI_DISCOVER_PROFILE),
-                                  ("v22", service.EFI_HOLD_PROFILE)):
+                                  ("v22", service.EFI_HOLD_PROFILE), ("v22", service.EFI_PROBE_PROFILE)):
                 with patch.dict(data, config_version=home):
                     receive()
                     for bad in (dict(config_version=home.replace('air71', 'air72')),
@@ -121,7 +121,7 @@ class ServiceTests(unittest.TestCase):
                                 dict(source_bound=False), dict(efi_config_handoff=0)):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
-            for mode in ("tx", "probe-once", "associate", "desktop", "home"):
+            for mode in ("tx", "probe", "associate", "wpa-proof", "desktop", "home"):
                 with patch.dict(data, config_version=service.EFI_ATTACH_PROFILE.replace("attach", mode)), self.assertRaises(ValueError):
                     receive()
             with patch.dict(data, config_version=service.EFI_SCANOUT_PROFILE):

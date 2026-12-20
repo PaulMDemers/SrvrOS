@@ -80,9 +80,12 @@ TX mapping were released with no outstanding callbacks or timers.
 Ubuntu reconnected with `wl`. All 369 prior files matched, both
 offline checks passed and the used ticket was cleared.
 
-No frame was sent. Before publishing a single probe, independently
-verify channel 161 at the point of transmission. The startup channel
-and the selected peer's channel differ.
+No frame was sent. The next isolated [single probe](../testing.md#air-bcm4360-single-directed-probe)
+uses this observed request format. Require the configured Home network
+on channel 161 in Ubuntu and verify channel 161 again at publication.
+The startup channel can differ. Publish one descriptor at most.
+Record consumption, matching responses and teardown independently.
+No association, key input or automatic retry.
 
 On all six trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.

@@ -2048,6 +2048,14 @@ A held request proves neither transmission nor association.
 #### Air BCM4360 single directed probe
 
 Stage `--air-bcm4360-probe-once` with the private desktop volume.
+On Air7,1 require the successful held request on the same adapter and
+the active Ubuntu Home network on channel 161. Build
+`make -j2 test-air71-probe-once air71-probe-once`. Use the Air7,1
+workspace `6ADA-85BB`. Check the adapter and network again before
+arming a single boot. Require live channel 161 with either no scan
+channel or a scan on 161. After teardown, require the original
+startup channel, which may differ from the probe channel. Let Ubuntu
+return automatically. Do not repeat the boot to obtain a reply.
 On Air6,1 require the successful held trial and confirm the active Ubuntu
 network and channel still match the Home configuration before launch.
 Verify the single-probe banner, missing-board refusal and saved return

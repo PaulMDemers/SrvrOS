@@ -276,7 +276,14 @@ static const bool air71_receive=true;
 static const bool air71_receive=false;
 #endif
 
-#ifdef SRVROS_AIR71_HOLD
+#ifdef SRVROS_AIR71_PROBE
+static const bool air71_probe=true;
+#else
+static const bool air71_probe=false;
+#endif
+/* Both profiles intercept the first producer. Only the probe image
+ * may publish the checked descriptor after reading the live channel. */
+#if defined(SRVROS_AIR71_HOLD) || defined(SRVROS_AIR71_PROBE)
 static const bool air71_hold=true;
 #else
 static const bool air71_hold=false;
@@ -311,7 +318,8 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
-    if(layout==&air71 && (!air71_receive || passive!=(air71_discover || air71_hold) || tx_hold!=air71_hold || probe_once_mode || association_mode ||
+    if(layout==&air71 && (!air71_receive || passive!=(air71_discover || air71_hold) || tx_hold!=air71_hold ||
+       probe_once_mode!=air71_probe || association_mode ||
        !air71_receive_scope() ||
        !preparing || !receiving || !probe_passed || exposed || !retired ||
        radio_result.rx_gate!=4 || !radio_result.attempted || !air71_before_listen()))return false;
@@ -502,7 +510,7 @@ static bool air71_receive_scope(void) {
 static void attach(uint64_t root) {
     if(private_air71 && (receiving!=(air71_receive && preparing) || exposed || layout!=&air71 || lease.requested || rejoin.enabled ||
                         passive!=((air71_discover || air71_hold) && preparing) || tx_hold!=(air71_hold && preparing) ||
-                        probe_once_mode || association_mode || client_mode || prove_mode || personal.enabled))return;
+                        probe_once_mode!=(air71_probe && preparing) || association_mode || client_mode || prove_mode || personal.enabled))return;
 #if defined(SRVROS_AIR71_ATTACH) && !defined(SRVROS_AIR71_PREPARE)
     if(preparing)return;
 #endif
@@ -580,7 +588,7 @@ static void attach(uint64_t root) {
                     x->polls<=8000 && x->elapsed_us<=1000000u;
             }
             if(exposed && (!x->fenced || (x->mastered && (!x->stopped || !x->filter_restored))))retired=false;
-            phase=air71_hold?"tx-incomplete":air71_discover?"discover":sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
+            phase=air71_probe?"probe-incomplete":air71_hold?"tx-incomplete":air71_discover?"discover":sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
 #else
             passed=sta_prepare(&ops,x) && x->bands && x->channels && !x->mpc_error &&
                 x->held && x->io_checked && x->initial_index==x->rx_index &&
@@ -723,7 +731,9 @@ bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
 #ifdef SRVROS_AIR71_ATTACH
-#ifdef SRVROS_AIR71_HOLD
+#ifdef SRVROS_AIR71_PROBE
+    const enum air_bcm_scope expected=AIR_BCM_PROBE;
+#elif defined(SRVROS_AIR71_HOLD)
     const enum air_bcm_scope expected=AIR_BCM_HOLD;
 #elif defined(SRVROS_AIR71_RECEIVE)
     const enum air_bcm_scope expected=AIR_BCM_PASSIVE;
@@ -1111,7 +1121,11 @@ static void restart_radio(uint64_t root) {
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
 #ifdef SRVROS_AIR71_PREPARE
-    if(layout!=&air71 || !retired || exposed || mode!=(air71_hold?STA_TX_HOLD:air71_discover?STA_PASSIVE:air71_receive?STA_RECEIVE:STA_PREPARE))return;
+    const enum sta_mode allowed=air71_probe?STA_PROBE_ONCE:air71_hold?STA_TX_HOLD:
+        air71_discover?STA_PASSIVE:air71_receive?STA_RECEIVE:STA_PREPARE;
+    if(layout!=&air71 || !retired || exposed || mode!=allowed)return;
+    if(air71_probe && (personal.enabled || target_channel()!=161 || !air71_receive_scope()))return;
+    probe_once_mode=air71_probe;
     tx_hold=air71_hold;
     passive=air71_discover || air71_hold;
     receiving=air71_receive;
