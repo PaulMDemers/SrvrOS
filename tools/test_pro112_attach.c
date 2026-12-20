@@ -418,14 +418,38 @@ struct poll_event {
     unsigned off,value,count;
 };
 struct poll_trial {
-    /* Two 16-command passes with up to six events per command. */
-    struct poll_event events[32+2*16*6];
+    /* Three 16-command passes with up to six events per command. */
+    struct poll_event events[32+3*16*6];
+    bool return_d11;
+    unsigned d11_step;
     unsigned length,index,reads,writes,denials;
 };
 static struct poll_trial *polling;
+/* The OTP handback request is denied, like every other store. Verify the
+ * subsequent D11 sequence without supplying any data in this window. */
+static const struct { unsigned off,width,value; bool store; } d11_sequence[]={
+    {0x3e6,2,0,true},{0x3d8,2,0,true},{0x3da,2,0,false},
+    {0x3d8,2,1,true},{0x3da,2,0,false},{0x120,4,0,false},
+    {0x3fc,4,0x1c00173e,true},{0x3fc,4,0x1739,true},{0x3fc,4,0x173a,true},
+    {0x3fc,4,0x1fff1725,true},{0x3fc,4,0x1729,true},{0x3fc,4,0xffff1721,true},
+    {0x3fc,4,0x1728,true},{0x3fc,4,0x03ff1720,true},{0x3fc,2,0x408,true},
+    {0x3fe,2,0,false},{0x3fe,2,0xfffd,true},
+    {0x3fc,4,0x417,true},{0x3fc,4,0x10416,true}
+};
+enum { D11_STEPS=sizeof d11_sequence/sizeof *d11_sequence };
+static bool d11_denied(uintptr_t p,unsigned n,bool write) {
+    unsigned i=polling->d11_step++;
+    assert(i<D11_STEPS);
+    assert(cfg[0x80/4]==CC+4096 && cfg[0x70/4]==WRAP+4096);
+    assert(p==(uintptr_t)regs+d11_sequence[i].off && n==d11_sequence[i].width);
+    assert(write==d11_sequence[i].store && (!write || offered==d11_sequence[i].value));
+    return false;
+}
 static bool poll_request(uintptr_t p,unsigned n,bool write) {
     struct poll_trial *t=polling;
-    assert(t->index<t->length && !missing && cfg[1]==baseline[1]);
+    assert(!missing && cfg[1]==baseline[1]);
+    if(t->return_d11 && t->index==t->length)return d11_denied(p,n,write);
+    assert(t->index<t->length);
     struct poll_event *e=&t->events[t->index];
     assert(p==(uintptr_t)regs+e->off && e->count);
     bool returned=e->off==0x3e6;
@@ -748,17 +772,22 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     unsigned type=(phy>>8)&15;
     bool progressed=type==2 || (type>=4 && type<=7) || type==9 || type==11;
     if(exchange && !exchange->block)progressed=false;
-    assert(probe.stopped==progressed && report.timed_out==progressed);
-    if(progressed) {
-        /* The adapter's nonlocal exit preserves interrupted counts.
-         * run() drops references and scrubs the whole private arena. */
-        assert(!report.error && report.allocated && report.allocated<=sizeof pool);
+    if(polling && polling->return_d11) {
+        assert(progressed && !probe.stopped && !report.timed_out && polling->d11_step==D11_STEPS);
+        assert(report.error==17 && !report.timers && report.allocated==2336);
     } else {
-        /* Two synthetic types return normally with outstanding bytes.
-         * Preserve this evidence rather than treating the scrub as a free. */
-        unsigned outstanding=type==8?1536:type==10?3296:0;
-        if(exchange && !exchange->block)outstanding=0;
-        assert(report.error==17 && !report.timers && report.allocated==outstanding);
+        assert(probe.stopped==progressed && report.timed_out==progressed);
+        if(progressed) {
+            /* The adapter's nonlocal exit preserves interrupted counts.
+             * run() drops references and scrubs the whole private arena. */
+            assert(!report.error && report.allocated && report.allocated<=sizeof pool);
+        } else {
+            /* Two synthetic types return normally with outstanding bytes.
+             * Preserve this evidence rather than treating the scrub as a free. */
+            unsigned outstanding=type==8?1536:type==10?3296:0;
+            if(exchange && !exchange->block)outstanding=0;
+            assert(report.error==17 && !report.timers && report.allocated==outstanding);
+        }
     }
     for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
 }
@@ -778,7 +807,7 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     if(capacity!=sizeof pool)assert(capacity==trial.required || capacity+1==trial.required);
     bool reached=fit && ((phy>>8)&15)==11;
     assert(trial.step==(reached?2*PHY_PAIRS:0));
-    assert(report.timed_out==reached);
+    assert(report.timed_out==(reached && !(polling && polling->return_d11)));
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
     assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0));
@@ -846,8 +875,43 @@ static bool otp_layout(unsigned layout) {
     return layout==0 || layout==64 || layout==128 || layout==256 || layout==512;
 }
 enum otp_fault { OTP_OK, STATUS_DENIED, READ_ERROR, STUCK_BUSY, DATA_DENIED };
-static void otp_case(unsigned layout,unsigned status,uint16_t first,enum otp_fault fault,
-                     unsigned position,unsigned busy) {
+/* Separate from the two scans before the OTP layout extension read.
+ * The next sixteen commands select row 4 even for other allowed layouts. */
+struct extension_trial {
+    uint32_t extension;
+    uint16_t data;
+    bool deny_extension;
+    enum otp_fault fault;
+    unsigned position;
+};
+static void extension_requests(unsigned layout,const struct extension_trial *x) {
+    expect_poll(x->deny_extension?DENY_READ:SAMPLE,0x4c,x->extension,1);
+    expect_poll(SAMPLE,0x190,measured[4],1);
+    for(unsigned bit=0;bit<16;bit++) {
+        expect_poll(WRITE_REQUEST,0x14,0,1);
+        expect_poll(WRITE_REQUEST,0xf4,0,1);
+        expect_poll(SAMPLE,0x1c,layout,1);
+        expect_poll(WRITE_REQUEST,0x18,0x80000400|bit,1);
+        if(bit==x->position && (x->fault==DATA_DENIED || x->fault==STUCK_BUSY)) {
+            expect_poll(x->fault==DATA_DENIED?DENY_READ:SAMPLE,0x18,0x80000000,4096);
+            expect_poll(STOP,0x18,0,1);
+            return;
+        }
+        if(bit==x->position && x->fault==READ_ERROR) {
+            expect_poll(SAMPLE,0x18,0x10000000,1);
+            break;
+        }
+        expect_poll(SAMPLE,0x18,((x->data>>bit)&1u)<<29,1);
+    }
+    expect_poll(WRITE_REQUEST,0x190,measured[4],1);
+    polling->return_d11=true;
+    for(unsigned i=0;i<D11_STEPS;i++) {
+        if(d11_sequence[i].store)polling->writes++;
+        else polling->denials++;
+    }
+}
+static void otp_replay(unsigned layout,unsigned status,uint16_t first,enum otp_fault fault,
+                       unsigned position,unsigned busy,const struct extension_trial *x) {
     assert(otp_layout(layout) && position<32 && busy<=4);
     struct poll_trial trial={0};
     polling=&trial;
@@ -887,10 +951,15 @@ static void otp_case(unsigned layout,unsigned status,uint16_t first,enum otp_fau
         }
     }
     assert(stalled==(fault==STUCK_BUSY || fault==DATA_DENIED));
-    expect_poll(STOP,stalled?0x18:0x4c,0,1);
+    if(x && !stalled)extension_requests(layout,x);
+    else expect_poll(STOP,stalled?0x18:0x4c,0,1);
     exchange_case(0xb01,sizeof pool,0,0x1234);
     assert(trial.index==trial.length);
     polling=NULL;
+}
+static void otp_case(unsigned layout,unsigned status,uint16_t first,enum otp_fault fault,
+                     unsigned position,unsigned busy) {
+    otp_replay(layout,status,first,fault,position,busy,NULL);
 }
 static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
     reset_fixture();
@@ -1128,5 +1197,27 @@ int main(void) {
     }
     version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
     puts("PASS 131 OTP status, layout, value, read-error and bounded busy cases plus clean retry");
+    for(unsigned i=0;i<5;i++) {
+        for(unsigned j=0;j<68;j++) {
+            struct extension_trial x={.extension=patterns[j]};
+            otp_replay(layouts[i],0,0,OTP_OK,0,0,&x);
+        }
+        struct extension_trial denied={.deny_extension=true};
+        otp_replay(layouts[i],0x100,0,OTP_OK,0,0,&denied);
+    }
+    for(unsigned i=0;i<16;i++) {
+        struct extension_trial x={.extension=0x3ff,.data=1u<<i,.position=i};
+        otp_replay(256,0x100,0,OTP_OK,0,0,&x);
+        x.fault=READ_ERROR;
+        otp_replay(256,0,0,OTP_OK,0,0,&x);
+    }
+    for(unsigned i=0;i<2;i++) {
+        struct extension_trial x={.fault=DATA_DENIED,.position=i*15};
+        otp_replay(256,0,0,OTP_OK,0,0,&x);
+        x.fault=STUCK_BUSY;
+        otp_replay(256,0,0,OTP_OK,0,0,&x);
+    }
+    version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
+    puts("PASS 381 OTP layout extension, command, fault and D11 handback cases plus clean retry");
 }
 #endif

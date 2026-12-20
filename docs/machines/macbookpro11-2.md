@@ -10,11 +10,39 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 post-OTP scope · 20 December 2026
+### BCM4360 OTP layout extension and D11 return · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Investigate ChipCommon
-+4c and subsequent requests with the same five synthetic OTP layouts.
-Pins unchanged. No hardware, applied MMIO writes, native attachment or DMA.
+The [Broadcom ChipCommon header](https://github.com/StreamUnlimited/broadcom-bcmdhd-4359/blob/master/include/sbchipc.h)
+places the OTP layout extension at +4c and defines a ten-bit fuse
+field. This host replay revalidated the captured SROM control 0x23.
+The extension, layout, OTP data and type 11 PHY remain synthetic.
+
+* Across the five allowed layouts (0, 64, 128, 256, 512), each of
+  68 extension inputs led to the same requests. The client reread
+  +190 then requested sixteen +18 commands 80000400 through 8000040f.
+  Each followed the same +14, +f4 and +1c prefix. No claim that the
+  extension is unused elsewhere or that physical OTP data matches.
+* Five denied extension reads, sixteen one-bit data inputs and sixteen
+  read-error positions also reached the request to restore +190 to
+  0x23. A read error ended the scan at the affected command. Four
+  persistent busy or denied-data cases stopped at the harness limit
+  of 4,096 polls on the first or last command.
+* In all 377 completed cases the fixture checked the switch to D11
+  and all 19 subsequent requests. These included address requests 0
+  and 1 at +3d8 with reads at +3da, MAC control at +120 and PHY
+  operations at +3fc/+3fe. See the [Linux D11 register map](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/d11.h).
+  With all four D11 reads denied the driver returned error 17 normally.
+  One 2,336-byte allocation remained outstanding with its header live
+  and no matching free. Earlier intentional stops could not establish
+  this. The host verified selector return, full arena scrubbing and a
+  clean retry. The driver-side release issue remains unresolved.
+
+All 381 new cases, prior replay, public admission, ChipCommon, PCIe,
+shadow identity and host sanitizer checks passed (private object
+uninstrumented). Use the host targets below. No hardware access,
+applied MMIO stores, native attachment, DMA, pin changes or boot.
+Next isolate the radio data responses at +3da in host memory while
+holding MAC control and PHY readbacks fixed.
 
 ### BCM4360 offline OTP status and command replay · 20 December 2026
 
