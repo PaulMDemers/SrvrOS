@@ -6140,3 +6140,10 @@ the metadata index changed among the 373 previous files. The SSD
 reservations held with both AHCI engines running, both remapper
 samples showed translation off, Wi-Fi remained fenced and the GPU
 submission port stayed sealed with no retirement or grant.
+
+#### 2026-12-20 · Tick-aware drag prediction scope
+
+Start at `bfa2b61a0`, fetched main `db4e238eb`. Replay the verified
+42 drag pairs offline with estimated time to the next tick and prior
+recomposition measurements. Compare false deferrals and lost fits.
+No desktop, kernel, scheduler, USB, storage, Wi-Fi or boot changes.
