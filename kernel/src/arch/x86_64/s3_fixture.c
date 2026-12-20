@@ -482,6 +482,13 @@ static void air72_pci_sample(struct air_pci_sample *samples, bool report) {
     if(report)console_printf("air72-pci: count=%u sleep=0\n",count);
 }
 
+static bool air72_gpio_decoded(void) {
+    const struct pci_device *p = pci_find_by_class(6, 1);
+    return p && !p->bus && p->device == 31 && !p->function &&
+        pci_read_config32(p, 0) == 0x9cc38086 &&
+        pci_read_config32(p, 0x48) == 0x801 && pci_read_config8(p, 0x4c) == 0x10;
+}
+
 struct air72_interval {
     uint64_t facs, low;
     struct air_peer_hold *peers;
@@ -517,14 +524,15 @@ static bool air72_armed_vector(void *context, const struct air72_sources *source
     return interval->retired && interval->live && interval->peers->checked == 4;
 }
 
-static void air72_run_interval(struct air72_interval *interval) {
+static void air72_run_interval(struct air72_interval *interval, bool controller) {
     s3_air72_progress(3);
-    const struct air72_checkpoint checkpoint = {air72_armed_vector, interval};
+    struct air72_controller owner = {.decoded=air72_gpio_decoded};
+    const struct air72_checkpoint checkpoint = {air72_armed_vector, interval, controller ? &owner : NULL};
     interval->passed = air72_event_checkpoint(pmm_phys_to_virt(interval->facs), &checkpoint);
     /* A failed observation can still leave a clean handback. Do not
      * enable interrupts with ACPI mode or a wake source left armed. */
     s3_air72_progress(7);
-    bool safe = !inw(0x1804) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
+    bool safe = !owner.unsafe && !inw(0x1804) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
     bool timer = s3_interrupts_finish(&interval->timer, safe);
     interval->passed = timer && interval->passed;
 }
@@ -606,7 +614,10 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=board sleep=0\n");
         return;
     }
-    if (check == AIR72_PEERS && !air_prepared) return;
+    bool controller = check == AIR72_CONTROLLER;
+    bool peers = controller || check == AIR72_PEERS;
+    if (peers && !air_prepared) return;
+    if (peers) air_prepared = false;
     const struct pci_device *gpu;
     uint64_t facs = air72_resources(&gpu);
     if (!facs) return;
@@ -641,7 +652,6 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
-    bool peers = check == AIR72_PEERS;
     if (peers) check = AIR72_WAKE;
     bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID || check == AIR72_ROUTE || check == AIR72_WAKE;
     if (check == AIR72_EVENTS || check == AIR72_ARM || timer_check) {
@@ -661,7 +671,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold};
         if (peers && acquired) {
             air72_sleep_fields(map, gpu);
-            air72_run_interval(&interval);
+            air72_run_interval(&interval, controller);
         } else if (!peers && air72_event_check(data, check) && timer_check && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
             /* A freshly observed lid event may still be latched. Its

@@ -834,6 +834,48 @@ use `python3 tools/air72_power.py --s3-methods EXIT_LOG` and compare the
 method timing and preparation rows with the matching startup snapshot.
 This checks interpreter behavior while awake. No S3 request is issued.
 
+Air release `44f6a08a1b1a28ae` verified the native interpreter sequence.
+The measured _PTS interval was 120750 us. Physical OSYS, GPIO, NVS and
+graphics CLID remained unchanged. The live EC connection then moved
+ECSS from 5 to 0 and the nine-step peers rehearsal passed.
+
+### Reversible controller preparation while awake
+
+Only `--air72-s3-controller` stages `Air72-S3.controller`. It selects
+the storage-only boot with the same private AML and hardware checks
+as the peers trial. Keep AC connected, the lid open, the SD slot empty
+and only the direct workspace drive attached. Do not press any buttons.
+The machine remains awake. A failed rollback may leave the controller
+or GPIO setting changed and require a manual power cycle. Photograph
+the error and the last checkpoint before restarting.
+
+The captured Darwin _PTS and _WAK methods agree on GN28 clear and GN46
+set. With GPIOBASE 0x800, the second configuration register for pad 46
+is at 0xa74. Bit 2 disables input sensing. See the
+[Linux pin controller](https://github.com/torvalds/linux/blob/master/drivers/pinctrl/intel/pinctrl-lynxpoint.c#L160-L175)
+and [coreboot GPIO layout](https://github.com/coreboot/coreboot/blob/main/src/southbridge/intel/lynxpoint/lp_gpio.h#L17-L49).
+The trial changes only that bit. It never changes direction, drives
+the output, writes port 80 or sends a PM1 sleep request.
+
+After 25 paired samples on the second lid arm, the driver checks the
+LPC identity, GPIO decode, both zero pad bytes, ECSS 0, lid, AC and
+wake sources. It sets GN46, waits at least 100 ms using the running
+reference clock, and checks those conditions again. A dedicated EC
+transaction sets ECSS to 3. The driver reads 3 before parking the
+timer and again after vector withdrawal. There are no EC commands
+inside the vector callback. Cleanup writes zero only after a fresh
+read of 3. A verified dropped clear permits one retry and still fails
+the trial. Never retry a desynchronized transaction or overwrite a
+foreign state. Clear GN46 only if its byte still matches the value
+written. Unconfirmed restoration blocks interrupt and USB handback.
+
+Use `make test-air72-events` for fault injection. After a physical run
+use `python3 tools/air72_power.py --s3-controller EXIT_LOG`. Both records
+must bracket the live vector, follow the first lid cycle and precede
+source rollback. Require verified ECSS 3 on both sides, final zero,
+verified GPIO restoration, no retry and the full peers result. The
+older `--s3-methods` profile refuses the new controller records.
+
 ## Remaining sleep work
 
 Before Air S3,

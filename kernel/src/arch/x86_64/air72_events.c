@@ -137,8 +137,8 @@ static bool read_field(struct ec_transport *ec, uint8_t address, uint8_t *byte) 
     }
 }
 
-/* Only the lid wake byte and the zero-only ECSS connect operation have
- * a write binding. Validate command, address and value independently. */
+/* Ordinary binding permits only EWLO and ECSS=0. The controller trial
+ * uses a separate command and data binding for the single ECSS=3 write. */
 static bool permitted_write(const struct ec_transport *ec) {
     return ec->write && (ec->address == EC_WAKE || (ec->address == EC_SLEEP && !ec->value));
 }
@@ -156,12 +156,28 @@ static void wake_data(void *ctx, uint8_t value) {
         outb(EC_DATA, value);
 }
 
-static bool write_field(struct ec_transport *ec, uint8_t address, uint8_t value) {
-    if ((address != EC_WAKE && (address != EC_SLEEP || value)) || inw(PM_CONTROL) != 1 ||
+static void prepare_command(void *ctx, uint8_t value) {
+    struct ec_transport *ec = ctx;
+    if (ec->write && ec->address == EC_SLEEP && ec->value == 3 &&
+        ec->phase == EC_COMMAND && value == 0x81) outb(EC_COMMAND_PORT, value);
+}
+
+static void prepare_data(void *ctx, uint8_t value) {
+    struct ec_transport *ec = ctx;
+    if (ec->write && ec->address == EC_SLEEP && ec->value == 3 &&
+        ((ec->phase == EC_ADDRESS && value == EC_SLEEP) ||
+         (ec->phase == EC_VALUE && value == 3))) outb(EC_DATA, value);
+}
+
+static bool transfer_write(struct ec_transport *ec, uint8_t address, uint8_t value, bool prepare) {
+    if (prepare ? (address != EC_SLEEP || value != 3) : (address != EC_WAKE && (address != EC_SLEEP || value)))
+        return false;
+    if (inw(PM_CONTROL) != 1 ||
         (inb(EC_COMMAND_PORT) & EC_BUSY) || !masked()) return false;
     if (!ec_transport_begin(ec, true, address, value, timer_monotonic_us(), 20000)) return false;
     struct ec_io saved = ec->io;
-    ec->io = (struct ec_io){ec, ec_status, ec_data, wake_command, wake_data};
+    ec->io = (struct ec_io){ec, ec_status, ec_data,
+        prepare ? prepare_command : wake_command, prepare ? prepare_data : wake_data};
     int rc;
     while (!(rc = ec_transport_poll(ec, timer_monotonic_us()))) {
         if (!timer_delay_us(10)) {
@@ -171,6 +187,10 @@ static bool write_field(struct ec_transport *ec, uint8_t address, uint8_t value)
     }
     ec->io = saved;
     return rc > 0 && !(inb(EC_COMMAND_PORT) & EC_BUSY);
+}
+
+static bool write_field(struct ec_transport *ec, uint8_t address, uint8_t value) {
+    return transfer_write(ec, address, value, false);
 }
 
 static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
@@ -239,10 +259,69 @@ static bool sources_idle(const struct snapshot *active, uint32_t status) {
     return true;
 }
 
-struct air72_sources { const struct snapshot *isolated; };
+struct air72_sources {
+    const struct snapshot *isolated;
+    struct air72_controller *controller;
+};
+
+enum { PAD28 = 0x9e4, PAD46 = 0xa74, SENSE_OFF = 4 };
+
+static bool pads_match(const struct air72_controller *owner, uint8_t expected) {
+    return owner->decoded() && !inb(PAD28) && inb(PAD46) == expected;
+}
 
 bool air72_sources_ready(const struct air72_sources *sources) {
-    return masked() && sources && sources->isolated && sources_idle(sources->isolated, 1);
+    return masked() && sources && sources->isolated && sources_idle(sources->isolated, 1) &&
+        (!sources->controller || pads_match(sources->controller, SENSE_OFF));
+}
+
+/* Apple Darwin _PTS sets GN28=0, GN46=1, delays 100 ms, then writes
+ * ECSS=3. GN28 already matches. Exercise the two physical changes only
+ * on the observed all-zero pads, with the paired wake sources isolated.
+ * No AML, PM1 control, status acknowledgement or port 80 writes here. */
+static bool controller_window(const struct air72_checkpoint *checkpoint,
+                              const struct air72_sources *sources,
+                              struct ec_transport *ec, uint8_t armed) {
+    struct air72_controller *owner = sources->controller;
+    uint8_t sleep=255, live=0, lid=0, before=255, after=255, final=255;
+    if (owner->unsafe || !owner->decoded || !pads_match(owner, 0) ||
+        !sources_idle(sources->isolated, 1) || !read_field(ec, EC_SLEEP, &sleep) || sleep ||
+        !read_field(ec, EC_LID, &lid) || (lid&3)!=3 ||
+        !read_field(ec, EC_WAKE, &live) || live!=armed || !pads_match(owner, 0)) return false;
+
+    console_printf("air72-controller: begin=1 gn28=0 gn46=0 ecss=0 sleep=0\n");
+    if (!console_sync() || !sources_idle(sources->isolated,1) || !pads_match(owner,0)) return false;
+    owner->unsafe = true;
+    outb(PAD46, SENSE_OFF);
+    uint64_t start = timer_monotonic_us();
+    bool waited = air72_sources_ready(sources) && timer_delay_us(100000);
+    uint64_t delay = timer_monotonic_us() - start;
+    bool ready = waited && delay >= 100000 && delay < 500000 && air72_sources_ready(sources) &&
+        read_field(ec, EC_LID, &lid) && (lid&3)==3 && read_field(ec, EC_WAKE, &live) &&
+        live==armed && read_field(ec, EC_SLEEP, &sleep) && !sleep && air72_sources_ready(sources);
+    bool wrote = ready && transfer_write(ec, EC_SLEEP, 3, true);
+    bool submitted = ready && ec->write && ec->phase == EC_DONE;
+    bool verified = wrote && read_field(ec, EC_SLEEP, &before) && before==3 && air72_sources_ready(sources);
+    bool visited = verified && checkpoint->visit(checkpoint->context, sources);
+    bool held = visited && air72_sources_ready(sources);
+
+    /* No EC transaction while the vector is live. A failed visit still
+     * needs the same unwind. Never replay an uncertain or foreign byte. */
+    bool sampled = submitted && !ec->poisoned && read_field(ec, EC_SLEEP, &after);
+    bool cleared = sampled && after==3 && write_field(ec, EC_SLEEP, 0);
+    bool awake = sampled && (after==0 || cleared) && read_field(ec, EC_SLEEP, &final) && !final;
+    bool retry = cleared && final==3;
+    if (retry) awake = write_field(ec, EC_SLEEP, 0) && read_field(ec, EC_SLEEP, &final) && !final;
+    bool owned = owner->decoded() && inb(PAD46) == SENSE_OFF;
+    if (owned) outb(PAD46, 0);
+    bool restored = pads_match(owner, 0);
+    owner->unsafe = !restored || ec->poisoned || (submitted && !awake);
+    bool pass = held && cleared && awake && !retry && owned && !owner->unsafe;
+    console_printf("air72-controller: delay_us=%u sent=%u before=%u visit=%u after=%u cleared=%u retry=%u final=%u pads=%u unsafe=%u pass=%u sleep=0\n",
+        delay, (uint64_t)submitted, (uint64_t)before, (uint64_t)visited, (uint64_t)after,
+        (uint64_t)cleared, (uint64_t)retry, (uint64_t)final, (uint64_t)restored,
+        (uint64_t)owner->unsafe, (uint64_t)pass);
+    return pass;
 }
 
 /* This unit enters ACPI mode with GPE 0x66 and 0x72 enabled. Change
@@ -283,9 +362,10 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
         read_field(ec,EC_SLEEP,&sleep) && !sleep && sources_idle(&isolated,1);
 
     if (held && checkpoint) {
-        const struct air72_sources sources = {&isolated};
-        held = air72_sources_ready(&sources) && checkpoint->visit(checkpoint->context, &sources) &&
-            air72_sources_ready(&sources) && read_field(ec, EC_WAKE, &live) && live == armed &&
+        const struct air72_sources sources = {&isolated, checkpoint->controller};
+        bool visited = checkpoint->controller ? controller_window(checkpoint, &sources, ec, armed) :
+            air72_sources_ready(&sources) && checkpoint->visit(checkpoint->context, &sources);
+        held = visited && sources_idle(&isolated,1) && read_field(ec, EC_WAKE, &live) && live == armed &&
             read_field(ec, EC_SLEEP, &sleep) && !sleep && read_field(ec, EC_LID, &lid) && (lid & 3) == 3;
     }
 
@@ -324,6 +404,8 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     if (retry) verified = set_ewlo(ec, final, false) && read_field(ec, EC_WAKE, &final);
     bool restored = verified && final == original && active_unchanged(active) &&
         read_field(ec, EC_LID, &lid) && (lid & 3) == 3;
+    if (checkpoint && checkpoint->controller && (ec->poisoned || (submitted && (!verified || final != original))))
+        checkpoint->controller->unsafe = true;
     bool ok = paired && live == armed && cleared && !retry && restored;
     if(isolate)console_printf("air72-sources: before=%x ack=%u after=%x paired=%u samples=%u final=%x restored=%u pass=%u sleep=0\n",
         (uint64_t)sample.before,(uint64_t)sample.acknowledged,(uint64_t)sample.after,(uint64_t)sample.paired,
@@ -528,6 +610,8 @@ static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
     bool same = true;
     for (unsigned i = 0; i < sizeof original; ++i) if (original[i] != facs[i]) same = false;
     bool restored = exited && route_ok && enables && !final.control && final.fixed == before.fixed && same;
+    if (checkpoint && checkpoint->controller && (!restored || ec.poisoned))
+        checkpoint->controller->unsafe = true;
     console_printf("air72-events-active: entered=%u control=%x fixed=%x gpe0=%x gpe1=%x read=%u open=%u ac=%u ewlo=%u toggle=%u stable=%u phase=%u error=%u\n",
         (uint64_t)entered, (uint64_t)active.control, (uint64_t)active.fixed, pack(active.gpe), pack(active.gpe+8),
         (uint64_t)read, (uint64_t)(lid & 1), (uint64_t)((lid >> 1) & 1), (uint64_t)(wake & 1),

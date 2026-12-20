@@ -25,7 +25,9 @@ enum fault {
     LID_NO_AC, LID_NO_SCREEN, LID_DROP_ARM, LID_DROP_CLEAR, LID_NO_GPE, LID_BAD_STATUS, LID_DELAYED, LID_QUERY, LID_REBOUND, LID_SNAPSHOT_DRIFT,
     WAKE_DROP_OTHER, WAKE_DROP_NEIGHBOR, WAKE_DROP_LID, WAKE_STUCK, WAKE_AGAIN, WAKE_BUTTON,
     WAKE_DRIFT, WAKE_GPE, WAKE_SCI, WAKE_TIMER, WAKE_ENABLE, WAKE_CONTROL,
-    WAKE_RESTORE_OTHER, WAKE_RESTORE_NEIGHBOR, WAKE_LID_CHANGE, WAKE_LOST_AC
+    WAKE_RESTORE_OTHER, WAKE_RESTORE_NEIGHBOR, WAKE_LID_CHANGE, WAKE_LOST_AC,
+    CT_DECODE, CT_PAD28, CT_PAD46, CT_SCREEN, CT_PAD_DROP, CT_DELAY, CT_EARLY, CT_BUTTON, CT_DROP, CT_REJECT,
+    CT_EDGE, CT_CLEAR_RETRY, CT_CLEAR_DROP, CT_FOREIGN, CT_NEIGHBOR, CT_PAD_LOST, CT_TIMEOUT
 };
 static struct {
     enum fault fault;
@@ -41,7 +43,9 @@ static struct {
     unsigned samples;
     bool route, sources;
     uint16_t pm1;
-    unsigned acks, intervals;
+    unsigned acks, intervals, pad_writes, prepare, clear, visits;
+    uint8_t pad28, pad46;
+    bool controller;
 } m;
 
 static struct acpi_table_info tables[8];
@@ -53,7 +57,7 @@ void console_write(const char *s) {
     assert(strstr(s,"CLOSE THE LID NOW") && m.writes==4 && m.toggles==6 && !(m.wake&1));
     m.prompt=true;
 }
-bool console_sync(void) { return m.prompt && m.fault!=LID_NO_SCREEN; }
+bool console_sync(void) { return m.controller ? m.fault!=CT_SCREEN : m.prompt && m.fault!=LID_NO_SCREEN; }
 uint32_t s3_read_status(uint32_t ports) {
     if(m.sources) {
         assert(ports==S3_STATUS_AIR72 && m.control && !m.prompt);
@@ -81,6 +85,12 @@ uint64_t timer_monotonic_us(void) { return m.time; }
 bool timer_delay_us(uint64_t delay) {
     m.time += delay;
     assert(m.time <= (m.prompt ? 80000000 : m.sources ? 500000 : 200000));
+    if (delay==100000 && m.controller) {
+        assert(m.pad46==4 && !m.ecss && m.intervals==25);
+        if (m.fault==CT_DELAY) return false;
+        if (m.fault==CT_EARLY) m.time--;
+        if (m.fault==CT_BUTTON) m.pm1|=POWER_BUTTON;
+    }
     if(m.sources && delay==10000) {
         assert((m.wake&1) && m.fixed==POWER_BUTTON && m.enables[14]==1 && !m.enables[12]);
         if(++m.intervals==12) {
@@ -109,6 +119,11 @@ static uint16_t inw(uint16_t port) {
     return port==PM_CONTROL ? m.control : m.fixed;
 }
 static uint8_t inb(uint16_t port) {
+    if (port==PAD28 || port==PAD46) {
+        assert(m.controller && m.control && m.intervals==25);
+        return port==PAD28 ? m.pad28 : m.pad46;
+    }
+    if (port==EC_COMMAND_PORT && m.fault==CT_TIMEOUT && m.prepare) return 2;
     if (port==EC_COMMAND_PORT) {
         if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
         if(m.fault==WAKE_SCI && m.intervals>=12)return 0x20|m.available;
@@ -166,6 +181,13 @@ static void outb(uint16_t port, uint8_t value) {
         return;
     }
     assert(m.control==1 && !m.exits);
+    if (port==PAD46) {
+        assert(m.controller && m.intervals==25 && m.enables[LID_BYTE]==1 && !m.enables[12]);
+        assert(!m.pad28 && ((value==4 && !m.pad46) || (!value && m.pad46==4)));
+        ++m.pad_writes;
+        if ((value && m.fault!=CT_PAD_DROP) || (!value && m.fault!=CT_PAD_LOST)) m.pad46=value;
+        return;
+    }
     if (port==EC_COMMAND_PORT) {
         assert((value==0x80 || value==0x81) && !m.available && !m.address_expected && !m.need_value);
         m.writing=value==0x81;
@@ -174,6 +196,21 @@ static void outb(uint16_t port, uint8_t value) {
     } else if (port==EC_DATA) {
         if (m.need_value) {
             if (m.ec_address==EC_SLEEP) {
+                if (m.controller && m.writes==3) {
+                    assert(m.writing && m.intervals==25 && m.time>=350000 && m.wake==0xa5);
+                    assert(m.enables[LID_BYTE]==1 && !m.enables[12] && (m.pad46 & 4));
+                    if (value) {
+                        assert(value==3 && !m.ecss && !m.prepare && m.pad46==4);
+                        m.prepare++;
+                        if (m.fault!=CT_DROP) m.ecss=3;
+                    } else {
+                        assert(m.prepare==1 && m.ecss==3 && m.clear<2);
+                        ++m.clear;
+                        if (m.fault!=CT_CLEAR_DROP && (m.fault!=CT_CLEAR_RETRY || m.clear==2)) m.ecss=0;
+                    }
+                    m.need_value=false;
+                    return;
+                }
                 assert(m.writing && !value && m.ecss==5 && m.ecss_reads==2 && !m.ecss_writes);
                 assert(!m.writes && !m.toggles && !(m.enables[LID_BYTE]&1));
                 ++m.ecss_writes;
@@ -395,13 +432,53 @@ static void armed_tests(void) {
         m.pm1 = 0x8001;
         m.ecss = 5;
         struct armed_test test = {i, 0};
-        const struct air72_checkpoint checkpoint = {armed_visit, &test};
+        const struct air72_checkpoint checkpoint = {armed_visit, &test, NULL};
         assert(!run_events(m.facs, AIR72_ARM, &checkpoint) && !m.requests);
         assert(run_events(m.facs, AIR72_WAKE, &checkpoint) == (i == 0));
         assert(test.calls == (i != 5) && m.exits == 1 && !m.control && !m.fixed);
         assert(m.enables[12] == 0x40 && m.enables[14] == 4 && m.wake == (i == 4 ? 0xa6 : 0xa4));
     }
     puts("air72-interval: PASS second arm, refusal, fresh button, EC drift, lost AC and rollback");
+}
+
+static bool decoded(void) { return m.fault != CT_DECODE; }
+
+static bool controller_visit(void *ctx, const struct air72_sources *sources) {
+    assert(ctx==&m && !m.visits && m.ecss==3 && m.pad46==4 && !m.pad28);
+    assert(m.prepare==1 && !m.clear && air72_sources_ready(sources));
+    m.visits++;
+    if (m.fault==CT_EDGE) m.pm1|=POWER_BUTTON;
+    if (m.fault==CT_FOREIGN) m.ecss=5;
+    if (m.fault==CT_NEIGHBOR) m.pad46|=8;
+    return m.fault!=CT_REJECT;
+}
+
+static void controller_tests(void) {
+    for (unsigned i=0; i<=CT_TIMEOUT-CT_DECODE+1; ++i) {
+        enum fault f=i ? CT_DECODE+i-1 : NORMAL;
+        arm_reset(f);
+        m.sources=m.controller=true;
+        m.pm1=1;
+        m.ecss=5;
+        if (f==CT_PAD28) m.pad28=4;
+        if (f==CT_PAD46) m.pad46=1;
+        struct air72_controller owner={.decoded=decoded};
+        const struct air72_checkpoint checkpoint={controller_visit,&m,&owner};
+        assert(run_events(m.facs,AIR72_WAKE,&checkpoint)==!i);
+        assert(!m.control && !m.fixed && m.exits==1 && m.repairs==1);
+        assert(m.enables[12]==0x40 && m.enables[LID_BYTE]==4);
+        assert(owner.unsafe==(f>=CT_CLEAR_DROP));
+        if (i && f<=CT_SCREEN) assert(!m.pad_writes);
+        if (i && f<=CT_BUTTON) assert(!m.prepare && !m.visits);
+        if (f==CT_TIMEOUT) assert(m.prepare==1 && !m.clear && !m.visits && !m.pad46);
+        if (f==CT_FOREIGN) assert(!m.clear && m.ecss==5);
+        if (f==CT_NEIGHBOR) assert(m.pad_writes==1 && m.pad46==12 && !m.ecss);
+        if (f==CT_REJECT || f==CT_EDGE || !i)
+            assert(m.prepare==1 && m.clear==1 && m.visits==1 && m.pad_writes==2);
+        if (f==CT_CLEAR_RETRY || f==CT_CLEAR_DROP) assert(m.clear==2);
+        if (!owner.unsafe) assert(!m.ecss && m.wake==0xa4 && m.pad46==(f==CT_PAD46 ? 1 : 0));
+    }
+    puts("air72-controller: PASS paired ECSS and GN46, delay, dropped writes, vector refusal, drift and poison");
 }
 
 static void capture(const char *dir) {
@@ -501,6 +578,7 @@ int main(int argc, char **argv) {
     }
     puts("air72-route: PASS inherited 0x8001, independent EC, absent, delayed, bounce and drift");
     armed_tests();
+    controller_tests();
     if (argc==2) capture(argv[1]);
     puts("air72-events: PASS masked mode, read-only EC, lid enable rollback and fault injection");
 }

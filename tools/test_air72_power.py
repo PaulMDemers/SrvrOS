@@ -210,6 +210,22 @@ class ConnectedPower(unittest.TestCase):
                     current.replace("stores=28","stores=27")):
             with self.assertRaises(ValueError):
                 verify_s3_inventory(bad, methods=True)
+        begin = "air72-controller: begin=1 gn28=0 gn46=0 ecss=0 sleep=0\n"
+        finish_controller = ("air72-controller: delay_us=100000 sent=1 before=3 visit=1 after=3 cleared=1 "
+                             "retry=0 final=0 pads=1 unsafe=0 pass=1 sleep=0\n")
+        physical = current.replace("pad28=0xa1 pad46=0xa5","pad28=0x0 pad46=0x0").replace(
+            "air72-step: 4 ", begin+"air72-step: 4 ").replace("air72-sources:", finish_controller+"air72-sources:")
+        self.assertEqual(verify_s3_inventory(physical, controller_trial=True)["controller_delay_us"], 100000)
+        with self.assertRaisesRegex(ValueError, "Unexpected physical"):
+            verify_s3_inventory(physical, methods=True)
+        for bad in (current, physical+begin, physical+finish_controller, physical.replace("pad46=0x0", "pad46=0x4"),
+                    physical.replace(begin,"")+begin, physical.replace(finish_controller,"")+finish_controller,
+                    *(physical.replace(finish_controller,finish_controller.replace(k,v)) for k,v in (
+                        ("100000","99999"), ("100000","500000"), ("before=3","before=0"), ("after=3","after=5"),
+                        ("sent=1","sent=0"), ("retry=0","retry=1"), ("final=0","final=3"), ("visit=1","visit=0"),
+                        ("unsafe=0","unsafe=1"), ("pads=1","pads=0"), ("cleared=1","cleared=0"), ("sleep=0","sleep=1")))):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, controller_trial=True)
         for i in range(1, len(AIR_STEPS)+1):
             with self.assertRaises(ValueError):
                 verify_s3_inventory(prepared.replace(f"air72-step: {i} ", ""), prepared=True)

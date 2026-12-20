@@ -212,7 +212,8 @@ def main():
     if args.vector_log:
         from air72_power import verify_s3_inventory
         log = args.vector_log.read_text(errors="replace")
-        sample = verify_s3_inventory(log, vector=True, lid="air72-lid:" in log, route="air72-route:" in log,
+        sample = verify_s3_inventory(log, vector=True, controller_trial="air72-controller:" in log,
+                                     lid="air72-lid:" in log, route="air72-route:" in log,
                                      wake="air72-sources:" in log, peers="air72-peers:" in log, reset=any(
             line.startswith("xhci-reset:") for line in log.splitlines()))
         gpio = sample["gpio"]

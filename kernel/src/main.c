@@ -2776,6 +2776,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 static void air72_arm_with_usb_halted(void) {
     s3_air72_progress(2);
     s3_air72_preflight(memmap_request.response,
+        initramfs_find("/Air72-S3.controller") ? AIR72_CONTROLLER :
         initramfs_find("/Air72-S3.peers") ? AIR72_PEERS :
         initramfs_find("/Air72-S3.wake") ? AIR72_WAKE :
         initramfs_find("/Air72-S3.route") ? AIR72_ROUTE :
@@ -3930,13 +3931,15 @@ void kmain(void) {
     const struct initramfs_file *connect=initramfs_find("/Air72-S3.connect");
     const struct initramfs_file *wake_trial=initramfs_find("/Air72-S3.wake");
     const struct initramfs_file *reset_only=initramfs_find("/Air72-S3.reset");
-    const struct initramfs_file *peer_trial=initramfs_find("/Air72-S3.peers");
+    const struct initramfs_file *controller_trial=initramfs_find("/Air72-S3.controller");
+    const struct initramfs_file *peers_only=initramfs_find("/Air72-S3.peers");
+    const struct initramfs_file *peer_trial=controller_trial ? controller_trial : peers_only;
     const struct initramfs_file *usb_reset=peer_trial ? peer_trial : wake_trial ? wake_trial : reset_only;
     const struct initramfs_file *route_trial=initramfs_find("/Air72-S3.route");
     const struct initramfs_file *lid_only=initramfs_find("/Air72-S3.lid");
     const struct initramfs_file *lid_trial=route_trial ? route_trial : lid_only;
     const struct initramfs_file *usb_state=lid_trial ? lid_trial : usb_reset ? usb_reset : connect ? connect : state_only;
-    unsigned usb_markers=!!usb_link + !!state_only + !!connect + !!reset_only + !!peer_trial + !!wake_trial + !!route_trial + !!lid_only;
+    unsigned usb_markers=!!usb_link + !!state_only + !!connect + !!reset_only + !!controller_trial + !!peers_only + !!wake_trial + !!route_trial + !!lid_only;
     const struct initramfs_file *usb_sleep=usb_state ? usb_state : usb_link;
     storage_only=bcm_ordinary && !bcm_power && usb_markers==1 && usb_sleep->size==1 &&
         usb_sleep->data[0]=='1' && !initramfs_find("/Air72-S3.readonly") &&
@@ -4560,6 +4563,7 @@ void kmain(void) {
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
             if(logging && (!!survey + !!trial + !!events + !!arm + usb_markers)==1 && marker->size==1 && marker->data[0]=='1') {
                 console_write(lid_trial ? "Checking lid wake. Wait for the close prompt. Keep AC and USB attached.\n" :
+                    controller_trial ? "Testing controller sleep preparation. Keep lid open, AC and USB attached. No system sleep.\n" :
                     peer_trial ? "Testing PCI devices and wake sources. Keep lid open, AC and USB attached. No buttons or sleep request.\n" :
                     wake_trial ? "Testing wake sources. Keep lid open, AC and USB attached. No buttons or sleep request.\n" :
                     usb_reset ? "Testing USB controller reset. Keep lid open and drive attached. No sleep request.\n" :

@@ -10,9 +10,16 @@
 /* Visit the final armed interval once. The read-only guard expires when
  * visit returns. No EC command or PM write is allowed in the visitor. */
 struct air72_sources;
+/* Only the controller profile supplies this capability. Its owner must
+ * keep interrupts masked if a modified device cannot be handed back. */
+struct air72_controller {
+    bool (*decoded)(void);
+    bool unsafe;
+};
 struct air72_checkpoint {
     bool (*visit)(void *context, const struct air72_sources *sources);
     void *context;
+    struct air72_controller *controller;
 };
 bool air72_event_tables(void);
 /* Seed only from validated ranges. The interpreter never maps the source. */
