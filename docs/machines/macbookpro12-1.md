@@ -6266,8 +6266,13 @@ Ubuntu boot ID changed, EFI and recovery verified, no pending one-shot.
 GRUB reported device lookup warnings and the environment showed an
 empty next_entry. Only workspace metadata changed among existing files.
 SSD engines remained running in both checks. Wi-Fi fenced, translation
-off, GPU retirement and mapping writes zero. Automatic return and
-visible tearing were not independently established by the exit log.
+off, GPU retirement and mapping writes zero. The exit log alone cannot
+confirm whether Ubuntu returned automatically.
+
+The operator reported visible tearing while the desktop remained
+functional and responsive. The report did not identify a specific
+round or update. Tear-free presentation remains unresolved. Track
+visible tearing and responsiveness separately in the next comparison.
 
 The 4,741 service stamps passed the one-tick control. All 20 drag
 retries came from round 4 (429 drag batches). Each sleep spanned
