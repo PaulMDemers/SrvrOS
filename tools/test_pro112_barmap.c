@@ -17,8 +17,17 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
 #ifdef SRVROS_PRO112_BOARDID
              PROFILE, OTP, SIG, FORMAT, SSID, SVID, BLANK, ERASED, CHANGED, CRC_DRIFT, DROPPED, LAST_BUSY,
 #endif
+#ifdef SRVROS_PRO112_SHADOWID
+             PRODUCT_DRIFT, VENDOR_DRIFT, EMPTY_IDS,
+#endif
              AFTER };
 static enum fault fault;
+#ifdef SRVROS_PRO112_SHADOWID
+static unsigned data_rows;
+static bool captured(void) {
+    return fault==GOOD || fault==SSID || fault==SVID || fault==EMPTY_IDS;
+}
+#endif
 static jmp_buf halted;
 static struct air61_read_pass_result pass;
 static uint64_t ram[5][512];
@@ -33,6 +42,11 @@ static uint16_t shadow_load(uint64_t va) {
     unsigned i=board.loads%5;
     assert(board.loads<10 && va==SLOT_BASE+offsets[i] && board.guards==1+2*(board.loads/5));
     assert(flushes==520 && !freed && ram[1][7]==0x2002023);
+#ifdef SRVROS_PRO112_SHADOWID
+    if (fault==EMPTY_IDS && (i==2 || i==3)) return 0xffff;
+    if ((fault==PRODUCT_DRIFT && board.loads==7) || (fault==VENDOR_DRIFT && board.loads==8))
+        return data[i]^1;
+#endif
     if (board.loads==6 && fault==CRC_DRIFT) return data[i]^0x100;
     if (i==4 && fault==BLANK) return 0;
     if ((i<4 && fault==SIG+i) || (fault==CHANGED && board.loads==9)) return data[i]^1;
@@ -114,6 +128,25 @@ void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-ccinfo:")) { assert(freed==3 && !ram[1][7]);return; }
 #endif
 #ifdef SRVROS_PRO112_BOARDID
+#ifdef SRVROS_PRO112_SHADOWID
+    if (strstr(fmt,"pro112-shadowid")) {
+        va_list args;
+        va_start(args,fmt);
+        if (strstr(fmt,"-data:")) {
+            assert(captured() && freed==3 && !ram[1][7]);
+            assert(va_arg(args,uint64_t)==data_rows++);
+            assert(va_arg(args,uint64_t)==(fault==EMPTY_IDS?0xffff:fault==SSID?0x135:0x134));
+            assert(va_arg(args,uint64_t)==(fault==EMPTY_IDS?0xffff:fault==SVID?0x106a:0x106b));
+            assert(va_arg(args,uint64_t)==0x7a01);
+        } else {
+            assert(va_arg(args,uint64_t)==captured());
+            assert(va_arg(args,uint64_t)==board.guards);
+            assert(va_arg(args,uint64_t)==board.loads);
+        }
+        va_end(args);
+        return;
+    }
+#endif
     if (strstr(fmt,"pro112-boardid:")) {
         va_list args;
         va_start(args,fmt);
@@ -129,11 +162,17 @@ void console_printf(const char *fmt,...) {
     va_list ap;
     va_start(ap,fmt);
     for (unsigned i=0;i<7;i++) (void)va_arg(ap,uint64_t);
+#ifdef SRVROS_PRO112_SHADOWID
+    assert(va_arg(ap,uint64_t)==captured());
+    assert(data_rows==(captured()?2u:0u));
+    data_rows=0;
+#else
     assert(va_arg(ap,uint64_t)==(fault==GOOD
 #if defined(SRVROS_PRO112_CCINFO) && !defined(SRVROS_PRO112_BOARDID)
         || fault==NO_OPTIONAL
 #endif
     ));
+#endif
     va_end(ap);
 }
 bool pro112_fence_held(void) {
@@ -241,6 +280,11 @@ int main(void) {
         pro112_barmap_once(&map);
         assert(reports==1);
 #ifdef SRVROS_PRO112_BOARDID
+#ifdef SRVROS_PRO112_SHADOWID
+        if (captured()) assert(board.loads==10 && board.guards==4);
+        else if (fault==PRODUCT_DRIFT || fault==VENDOR_DRIFT) assert(board.loads==(fault==PRODUCT_DRIFT?8u:9u));
+        else
+#endif
         if (fault>=SIG && fault<=BLANK) assert(board.loads==1u+fault-SIG);
         else if (fault==ERASED) assert(board.loads==5);
         else if (fault==CRC_DRIFT) assert(board.loads==7);

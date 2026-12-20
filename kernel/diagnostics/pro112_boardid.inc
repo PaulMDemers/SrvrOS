@@ -2,6 +2,9 @@
  * No addresses or lengths supplied by the device. No serial commands. */
 static struct {
     uint16_t rev[2], format;
+#ifdef SRVROS_PRO112_SHADOWID
+    uint16_t ids[2][2];
+#endif
     unsigned loads, guards;
 } board;
 
@@ -38,6 +41,15 @@ static bool board_identity(uint64_t link) {
                 board.format=v;
                 v &= 0xff; /* Check stability, no full-image CRC claim. */
             }
+#ifdef SRVROS_PRO112_SHADOWID
+            /* The fixed PCI identity was already checked by the fence.
+             * Observe the independent SPROM fields, never grant admission. */
+            if (i==2 || i==3) {
+                if (pass && v!=board.ids[0][i-2]) return false;
+                board.ids[pass][i-2]=v;
+                continue;
+            }
+#endif
             if (i<4) {
                 if (v!=match[i]) return false;
             } else {

@@ -264,9 +264,17 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
     unsigned total=trial.loads;
 #ifdef SRVROS_PRO112_BOARDID
     total+=board.loads+board.guards;
+#ifdef SRVROS_PRO112_SHADOWID
+    console_printf("pro112-shadowid: complete=%u guards=%u words=%u writes=0 attach=0\n",
+        (uint64_t)ok,(uint64_t)board.guards,(uint64_t)board.loads);
+    if (ok) for (unsigned i=0;i<2;i++)
+        console_printf("pro112-shadowid-data: pass=%u product=%x vendor=%x revision=%x\n",
+            (uint64_t)i,(uint64_t)board.ids[i][0],(uint64_t)board.ids[i][1],(uint64_t)board.rev[i]);
+#else
     console_printf("pro112-boardid: ok=%u guards=%u words=%u rev0=%x rev1=%x writes=0 attach=0\n",
         (uint64_t)ok,(uint64_t)board.guards,(uint64_t)board.loads,
         (uint64_t)(ok?board.rev[0]:0),(uint64_t)(ok?board.rev[1]:0));
+#endif
 #endif
 #ifdef SRVROS_PRO112_EROM
     total+=rom_loads;
