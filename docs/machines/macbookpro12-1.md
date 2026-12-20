@@ -6094,3 +6094,49 @@ unmount and guest reset passed. Q35 has no physical scan samples.
 The scan kernel hash matches the prior native motion trial. Pins
 remain SrvrUI `4c05fc09c`, SrvrApps `0f24b0aac`, SrvrPorts
 `d1868d112`. Physical paired measurements remain pending.
+
+#### 2026-12-20 · Native paired drag retry return
+
+Release `5582359366448342` from `94b5e6c8a`, session
+`00066309fc88f6d4-00`. Verified all 42 drag retries against the
+motion totals and both scanline decisions. None dropped or pending.
+Of 401 B drag batches, 22 retries recovered and 20 fell back. New
+motion merged into 41 of the 42. The two invalid drag samples were
+outside the coherent retry pairs. No fit overruns were recorded.
+
+| Outcome | Pairs | Query gap | Sleep | Other desktop work | Recompose | Through upload |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Recovered | 22 | 10.03 | 0.81 | 0.06 | 9.13 | 11.88 |
+| Original also missed | 18 | 20.07 | 9.18 | 0.06 | 10.80 | 22.28 |
+| Growth decisive | 2 | 10.24 | 0.20 | 0.06 | 9.96 | 12.21 |
+
+Values are mean elapsed milliseconds. About 0.024 ms per gap lies
+outside the traced intervals. The 18 original misses all had gaps
+of 18.565–20.638 ms. The other 24 had gaps of 9.658–10.640 ms.
+The mean gap difference between original misses and recoveries was
+10.04 ms. The sleep interval accounted for 8.37 ms and recomposition
+for 1.67 ms. During sleep, blocked time averaged 9.090 versus 0.731 ms.
+Ready time averaged 0.085 versus 0.073 ms. The main difference was
+time blocked in the ordinary tick wait. The trace does not show
+that scheduler dispatch was slow or isolate CPU time from interrupts.
+Damage may also affect the time needed to recompose.
+
+For pair 4, the top moved up eight physical lines and estimated cost
+rose by 97 µs. Replaying either change alone still fit. Together they
+missed. For pair 32 the rounded bottom advanced from 1528 to 1536.
+At line 1531 that change alone disqualified the upload. Testing the
+old shape with the new cost still fit. A narrower copy alone cannot
+explain or resolve the long-gap group.
+
+The dedicated B pointer round recovered all 49 pointer retries.
+Keep ordinary presentation. Next test an offline prediction using
+time to the next tick plus measured recomposition, and score false
+deferrals and skipped recoveries against these pairs. This receipt
+does not supply the tick phase at the original decision.
+
+The saved exit and cleanup passed. Ubuntu and recovery hashes matched,
+GRUB consumed the one-shot and the four session files verified. Only
+the metadata index changed among the 373 previous files. The SSD
+reservations held with both AHCI engines running, both remapper
+samples showed translation off, Wi-Fi remained fenced and the GPU
+submission port stayed sealed with no retirement or grant.
