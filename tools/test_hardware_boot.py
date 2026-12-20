@@ -940,13 +940,14 @@ class InstallTests(unittest.TestCase):
 
     def test_ordinary_pro112_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "pro112-interactive/srvros.elf",
+                     "pro112-battery-desktop/srvros.elf",
                      "kernel/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         volume = "37d8c5d0"
         with patch.object(boot, "ROOT", self.root), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*5):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*7):
             other = boot.stage(desktop_volume=volume)
             self.pro112_host.return_value = True
             ordinary = boot.stage(desktop_volume=volume)
@@ -954,6 +955,12 @@ class InstallTests(unittest.TestCase):
             retina = boot.stage(desktop_volume=volume, desktop_retina=True)
             with patch.dict(boot.os.environ, {"SRVROS_PRO112_UNIFIED": "1"}):
                 explicit = boot.stage(desktop_volume=volume, desktop_retina=True)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_HOME": "1"}):
+                home = boot.stage(desktop_volume=volume, desktop_retina=True)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_INTERACTIVE": "1"}):
+                interactive = boot.stage(desktop_volume=volume, desktop_retina=True)
+        for release in (home, interactive):
+            self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-interactive/srvros.elf")
         self.assertEqual(ordinary, explicit)
         self.assertEqual(len({ordinary, basic, retina, other}), 4)
         for release in (ordinary, basic, retina, other):
@@ -962,7 +969,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual("srvros.pro112-interactive=full" in (folder/"limine.conf").read_text(),
                              release == ordinary)
             self.assertEqual((folder/"srvros.elf").read_text(),
-                             "pro112-interactive/srvros.elf" if release == ordinary else "kernel/srvros.elf")
+                             "pro112-battery-desktop/srvros.elf" if release == ordinary else "kernel/srvros.elf")
 
     def test_ordinary_air61_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
@@ -4380,7 +4387,8 @@ class InstallTests(unittest.TestCase):
 
     def test_pro112_series_and_sample_are_separate(self):
         for profile, token in (("unified", "read-only"), ("home", "read-only"), ("interactive", "read-only"), ("apps", "read-only"), ("forced", "read-only"), ("live", "read-only"), ("present", "read-only"), ("broker", None), ("composite", "read-only"), ("immediate", "read-only"), ("startup", "read-only"), ("motion", "read-only"), ("dual", "read-only"), ("pair", "read-only"), ("flip", "read-only"), ("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
-            image = "pro112-" + ("interactive" if profile in ("home","unified") else profile) + "/srvros.elf"
+            kernel = {"unified": "battery-desktop", "home": "interactive"}.get(profile, profile)
+            image = f"pro112-{kernel}/srvros.elf"
             for name in ("limine-binary/BOOTX64.EFI", image, "initramfs.tar"):
                 path = self.root / "build" / name
                 path.parent.mkdir(parents=True, exist_ok=True)

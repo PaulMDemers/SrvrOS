@@ -1,7 +1,7 @@
 # MacBookPro11,2 / A1398
 
 Updated 2026-12-19. **Native desktop, input, brightness, speaker audio, CPU
-and two-fan telemetry, and USB Ethernet are accepted on this unit. The
+and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
 
@@ -10,7 +10,19 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Desktop battery monitoring in the opt-in Unified Home kernel
+### Automatic battery monitoring
+
+Standard offline Unified Home now starts the read-only battery monitor
+alongside both fans. The menu bar and System → Sensors show the SMC
+relative charge and adapter status. Allow about 15 seconds for the
+first reading. The worker checks seven descriptors between fan pairs,
+then reads ACIN before and after each sample. A key mismatch leaves the
+fans running. A transport fault stops the worker. No EC, charger or fan
+control is enabled. Start and Stop remain unavailable.
+
+The promotion rebases the tested implementation onto `7d46bc41d` with
+Apps `c831f780`, UI `4c05fc09` and Ports `d1868d112`. The following
+native evidence belongs to the pre-rebase desktop candidate.
 
 Release `9bd472ea25cb6dc0` at `85f660435` passed both exact-image VM cases.
 All four native logs agree on an AC → battery → AC cycle. The desktop
@@ -32,13 +44,13 @@ Ubuntu samples after reboot confirmed the latter values (97.14%) while
 reporting 80% in the separate capacity field. Treat the counters as gauge
 estimates. This short trial does not qualify low-charge behavior.
 
-Build with `make test-smc pro112-battery-desktop` and qualify using
-`SRVROS_PRO112_UNIFIED=1 SRVROS_PRO112_BATTERY_DESKTOP=1 tools/trial qualify retina --uuid "$SRVROS_USB_UUID"`.
+Build with `make test-smc pro112-home` and qualify using
+`SRVROS_PRO112_UNIFIED=1 tools/trial qualify retina --uuid "$SRVROS_USB_UUID"`.
 Allow 15 seconds on AC for the seven key checks and first sample, then
 15 seconds each on battery and reconnected AC. Verify with
 `python3 tools/pro112_smc_info.py --desktop PATH/exit.log` alongside the
-ordinary Home checks. Monitoring runs automatically. Start and Stop remain
-unavailable. Ordinary staging still uses the fan-only SMC build.
+ordinary Home checks. The explicit metadata and three-sample trials remain
+separate from normal Home.
 
 ### Bounded SMC value inspection on AC
 
@@ -108,7 +120,7 @@ previous attended firmware-display check remains available with explicit
 `--desktop-retina`. Keep its command separate from the Home selector.
 Do not substitute a sibling model's power, Wi-Fi or illumination profile.
 
-The promotion build at `60b33eb8c` pins Apps `eb854b480` (SrvrApps #40),
+The earlier fan-only build at `60b33eb8c` pins Apps `eb854b480` (SrvrApps #40),
 UI `4c05fc09` and Ports `d1868d112`. Ordinary staging matched both exact-image
 VM cases for release `de680dc681e8e6a8`, including the missing-USB refusal.
 The kernel and loader match native release `ef36a46bd3d0d9e5` byte for byte.
@@ -116,7 +128,8 @@ All 148 initramfs entries matched except for archive timestamps and header
 checksums. Both boot configurations differ only in the release ID. The
 promoted release passed on this unit with all 1,254 plane changes latched
 in one refresh, both fans reporting and all 262 prior files preserved.
-Battery monitoring was unavailable as expected. The host verifier also checks complete interleaved launch records
+That release predates battery monitoring. The host verifier also checks
+complete interleaved launch records
 after a split serial line in the VM.
 
 ### December 15 native Retina boot

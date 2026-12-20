@@ -3215,7 +3215,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if sum((battery_info, battery_values, battery_desktop)) > 1:
         raise ValueError("Choose one battery diagnostic")
     if (battery_info or battery_values or battery_desktop) and profiles != ["unified"]:
-        raise ValueError("Pro11,2 battery key inspection requires the Unified Retina trial")
+        raise ValueError("Pro11,2 battery selection requires the Unified Retina trial")
     if profiles:
         if len(profiles) != 1:
             raise ValueError("Choose one Pro11,2 diagnostic")
@@ -3229,9 +3229,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             version = f"ram-usb-v1-retina-pro112-{token}-desktop-{desktop_volume}"
         if battery_info:
             profile = "battery-info"
-        if battery_values:
+        elif battery_values:
             profile = "battery-values"
-        if battery_desktop:
+        # Full Home includes the same dual-fan SMC monitor as ordinary staging.
+        elif profiles == ["unified"]:
             profile = "battery-desktop"
         sources["srvros.elf"] = ROOT / "build" / ("pro112-" + profile) / "srvros.elf"
     elif pro121_wake or pro121_auto:
@@ -3336,7 +3337,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and pro112_desktop_host():
         # Use the same kernel and command as the qualified offline Home trial.
         version = f"ram-usb-v1-retina-pro112-interactive-home-unified-desktop-{desktop_volume}"
-        sources["srvros.elf"] = ROOT / "build/pro112-interactive/srvros.elf"
+        sources["srvros.elf"] = ROOT / "build/pro112-battery-desktop/srvros.elf"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)
         sources["srvros.elf"] = ROOT / "build/air71-desktop/srvros.elf"
