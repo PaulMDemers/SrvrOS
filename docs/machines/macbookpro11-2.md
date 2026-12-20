@@ -10,6 +10,14 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 ChipCommon validation · scope
+
+Continue #681 from c061f494b with its matched pins (origin/main
+86f982578 inspected). Extend the hosted STA board-data fixture and
+test a separate fixed-window capability/status inventory using the
+accepted selector image gates. No real SPROM/OTP data, MMIO writes,
+selector changes, DMA enablement or native driver attachment.
+
 ### BCM4360 private attach model · 20 December 2026
 
 **Offline only. Native attach remains disabled.** The hosted adapter
