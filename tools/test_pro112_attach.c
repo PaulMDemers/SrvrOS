@@ -418,7 +418,8 @@ struct poll_event {
     unsigned off,value,count;
 };
 struct poll_trial {
-    struct poll_event events[32];
+    /* Two 16-command passes with up to six events per command. */
+    struct poll_event events[32+2*16*6];
     unsigned length,index,reads,writes,denials;
 };
 static struct poll_trial *polling;
@@ -839,6 +840,58 @@ static void poll_case(unsigned delay,unsigned ready,unsigned completion,bool den
     assert(trial.index==trial.length);
     polling=NULL;
 }
+/* Only these fixtures are qualified for post-completion replay.
+ * An exploratory 0x20000 layout caused SIGFPE in the host process. */
+static bool otp_layout(unsigned layout) {
+    return layout==0 || layout==64 || layout==128 || layout==256 || layout==512;
+}
+enum otp_fault { OTP_OK, STATUS_DENIED, READ_ERROR, STUCK_BUSY, DATA_DENIED };
+static void otp_case(unsigned layout,unsigned status,uint16_t first,enum otp_fault fault,
+                     unsigned position,unsigned busy) {
+    assert(otp_layout(layout) && position<32 && busy<=4);
+    struct poll_trial trial={0};
+    polling=&trial;
+    expect_poll(SAMPLE,0x190,measured[4],1);
+    expect_poll(WRITE_REQUEST,0x190,0x33,1);
+    expect_poll(SAMPLE,0x60c,0x100,4);
+    expect_poll(SAMPLE,0x1c,layout,3);
+    expect_poll(WRITE_REQUEST,0x18,0x84000000,1);
+    expect_poll(SAMPLE,0x18,0,1);
+    expect_poll(fault==STATUS_DENIED?DENY_READ:SAMPLE,0x10,status,1);
+
+    /* Compare the zero-layout control with aligned 64-bit rows. Only
+     * the control produces row ff. The fixture contains no OTP bytes. */
+    unsigned row=layout?layout/64-1:0xff;
+    bool second=fault==STATUS_DENIED || (status&0x100) || (first&0x1000) ||
+                (fault==READ_ERROR && position<16);
+    bool stalled=false;
+    for(unsigned pass=0;pass<(second?2u:1u) && !stalled;pass++) {
+        expect_poll(SAMPLE,0x190,measured[4],1);
+        for(unsigned bit=0;bit<16;bit++) {
+            unsigned column=(pass?0:0x30)+bit;
+            expect_poll(WRITE_REQUEST,0x14,0,1);
+            expect_poll(WRITE_REQUEST,0xf4,0,1);
+            expect_poll(SAMPLE,0x1c,layout,1);
+            expect_poll(WRITE_REQUEST,0x18,0x80000000|(row<<8)|column,1);
+            bool target=16*pass+bit==position;
+            if(target && (fault==STUCK_BUSY || fault==DATA_DENIED)) {
+                expect_poll(fault==DATA_DENIED?DENY_READ:SAMPLE,0x18,0x80000000,4096);
+                stalled=true;
+                break;
+            }
+            expect_poll(SAMPLE,0x18,0x80000000,busy);
+            bool error=target && fault==READ_ERROR;
+            unsigned data=pass?0x5a5a:first;
+            expect_poll(SAMPLE,0x18,error?0x10000000:((data>>bit)&1u)<<29,1);
+            if(error)break;
+        }
+    }
+    assert(stalled==(fault==STUCK_BUSY || fault==DATA_DENIED));
+    expect_poll(STOP,stalled?0x18:0x4c,0,1);
+    exchange_case(0xb01,sizeof pool,0,0x1234);
+    assert(trial.index==trial.length);
+    polling=NULL;
+}
 static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
@@ -1058,5 +1111,22 @@ int main(void) {
         poll_case(i==8?0:1,i==12?1:2,i==31?2:1,false,UINT32_C(1)<<i);
     version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
     puts("PASS 63 ChipCommon SROM, resource, OTP readiness and busy cases plus clean retry");
+    assert(!otp_layout(0x20000) && !otp_layout(UINT32_MAX));
+    for(unsigned i=0;i<68;i++)otp_case(256,patterns[i],0,OTP_OK,0,0);
+    for(unsigned i=0;i<16;i++)otp_case(256,0,1u<<i,OTP_OK,0,1);
+    for(unsigned i=0;i<32;i++)otp_case(256,i<16?0:0x100,0,READ_ERROR,i,0);
+    const unsigned layouts[]={0,64,128,256,512};
+    for(unsigned i=0;i<5;i++) {
+        otp_case(layouts[i],0,0,OTP_OK,0,0);
+        otp_case(layouts[i],0x100,0xffff,OTP_OK,0,4);
+    }
+    otp_case(256,0,0,STATUS_DENIED,0,0);
+    const unsigned endpoints[]={0,31};
+    for(unsigned i=0;i<2;i++) {
+        otp_case(256,0x100,0,STUCK_BUSY,endpoints[i],0);
+        otp_case(256,0x100,0,DATA_DENIED,endpoints[i],0);
+    }
+    version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
+    puts("PASS 131 OTP status, layout, value, read-error and bounded busy cases plus clean retry");
 }
 #endif

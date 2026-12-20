@@ -10,11 +10,40 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 post-completion OTP scope · 20 December 2026
+### BCM4360 offline OTP status and command replay · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Replay synthetic OTP
-status and bound subsequent requests offline. Pins unchanged. No hardware
-access, applied MMIO writes, native attachment, DMA or boot.
+The prior captured SROM control `0x23` was revalidated with the CC
+decoder. Only the post-completion model was extended. OTP status,
+layout and data are synthetic. [Linux ChipCommon definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_driver_chipcommon.h)
+identify status bit 8 as the hardware-region programmed indicator,
+and command bits 28, 29 and 31 as read error, value and busy.
+
+After initial completion the client read +10 then +190. Each bit
+request attempted zero stores to +14 and +f4, read +1c, requested
+a command at +18 and polled +18. All stores stayed denied. Command
+columns ran from 30 to 3f hex. Status bit 8 or bit 12 of the first
+assembled halfword triggered another +190 read and columns 00–0f.
+A denied status read also took this path via the all-ones fallback.
+A read error ended the current pass immediately. Errors in the first
+pass still led to the second. Completed and error paths stopped at
+the next 32-bit ChipCommon +4c read, before returning a value.
+
+Synthetic +1c layouts 0x40, 0x80, 0x100 and 0x200 selected rows
+0, 1, 3 and 7. Row ff came from the zero-layout control. These
+results do not identify the laptop's OTP geometry or contents.
+An exploratory host process terminated with SIGFPE on synthetic
+layout 0x20000. The cause is unresolved. The post-completion harness
+accepts only the five tested layouts and checks rejection of that
+input and all ones. Do not infer arbitrary layout support.
+
+The 131 cases covered 68 status patterns, 16 one-bit data patterns,
+32 error positions, ten layout cases, denied status and four bounded
+stalls. Persistent busy and denied data reads stopped at the local
+4,096-sample bound. Clean retry, prior host suites, ChipCommon, PCIe,
+shadow identity and both sanitizer harnesses passed (vendor object
+uninstrumented). Same test targets below. No hardware, applied MMIO
+writes, DMA, native attachment, pin changes or boot. Next inspect
+the +4c request offline with layout inputs still restricted.
 
 ### BCM4360 ChipCommon polling replay · 20 December 2026
 
