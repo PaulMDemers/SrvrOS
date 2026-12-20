@@ -6790,3 +6790,26 @@ For a later physical trial, pair only the trace observer and native
 ELF from the same build. Replay the collected session with
 `python3 tools/pro121_mapping_report.py SESSION_DIRECTORY --release RELEASE_ID`.
 No physical EFI evidence was collected in this step.
+
+**Native mapping trace, 20 December.** Release `7fc1cbac8e70e5c5`
+from `482ac0c02` produced one verified USB session
+`session-0006631763fe1a66-00`. The boot, session and exit snapshots
+replayed consistently. Ubuntu returned with a new boot ID and empty
+GRUB next_entry. Standard current `67797f99737744c2` and recovery
+`f9cbab44a38847a8` matched backups. The receipt confirms the return
+checkpoint. Whether return required intervention is operator evidence.
+
+The pre-load, pre-start and first kernel descriptors all reported
+`0xb0000000`, 2560×1600 and pitch 10240. SHA-256 prefixes for the
+4,160 framebuffer entries (`9de57d73dc9b9aae`), 16 BCS entries
+(`841fb0b34a0b1f44`), full GGTT (`5fb33a234b9183eb`) and guarded
+registers (`28d7929ac7e2f08b`) were identical at all three samples.
+Full GGTT and register hashes also matched the earlier kernel receipt
+from `c52f5528e7050136`. All 4,123 temporary read mappings closed,
+with zero uncertain mappings and zero grants. Wi-Fi stayed fenced
+and both VT-d samples reported translation off.
+
+This boot showed no persistent loader remap at the sampled boundaries.
+It did not measure queue enablement. Keep the ring reserved and correlate
+the same trace with the earliest guarded BCS control sample on a future
+boot before comparing enabled and disabled cases.
