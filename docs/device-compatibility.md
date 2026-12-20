@@ -27,7 +27,7 @@ MacBookPro. Match the full model identifier, including the digit after the comma
 | Trackpad pointer and clicks | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Two-finger scrolling | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Panel brightness | Yes | Yes | Probe | Yes | Yes | Yes | Yes |
-| Keyboard illumination | Limited | Limited | — | Yes | — | — | Limited |
+| Keyboard illumination | Yes | Limited | — | Yes | — | — | Limited |
 
 Page flips describe presentation of a completed frame. They establish no
 general GPU rendering or 3D acceleration. Screen dimensions are panel pixels.
@@ -72,7 +72,7 @@ does not qualify a physical device.
 
 - [Tear-free Home and Wi-Fi](machines/macbookair6-1.md#connected-drag-pacing-under-gateway-traffic) ran together with laptop services. The gateway test delivered 1,040 replies in 1,041 attempts with 2,655 on-time latches.
 - The private BCM4360 release `14a29ac3c1550661` verified [saved WPA2 networks and automatic connection at startup](machines/macbookair6-1.md#saved-networks-in-tear-free-home). Recovery after an access point outage and bulk throughput remain unverified on this unit.
-- [Top-row controls](machines/macbookair6-1.md#top-row-keys-and-light-use-power-native-return) reached keyboard level 64/255. [Cold and warm SSD discovery](machines/macbookair6-1.md#native-cold-and-warm-discovery-return) verified selected sectors without mounting the SSD.
+- [Unified Home](machines/macbookair6-1.md#unified-home-controls-and-battery-idle-dimming) reached keyboard level 255, handled the slider and turned the light off on exit. Battery idle dimming restored the panel on input and AC. [Cold and warm SSD discovery](machines/macbookair6-1.md#native-cold-and-warm-discovery-return) verified selected sectors without mounting the SSD.
 
 ### MacBookAir6,2
 

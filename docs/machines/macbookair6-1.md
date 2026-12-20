@@ -9,10 +9,30 @@ existing display lease, and local connected or offline staging. The
 battery source remains the Air6,1 ACPI service. Preserve the two-boot
 Wi-Fi release `14a29ac3c1550661` for recovery.
 
-[Combined physical check](../testing.md#air61-unified-home) pending.
-The earlier 64/255 result remains the verified keyboard range until
-the full-range command, visible response and final off state are checked.
-Confirm the input and AC restores separately.
+Release `1e2ee3dea08b01df` passed the [combined Home check](../testing.md#air61-unified-home)
+on December 20. The operator confirmed the visible changes. F5 established
+off, F6 reached 255, three Settings slider commands were recorded and
+shutdown turned the keyboard light off. The panel dimmed twice from 1228
+to 614, once restoring on input and once with AC reconnected. The shortest
+delay was 60.017 seconds. F1/F2 did not appear in this session.
+All 2,245 latches were on time. Wi-Fi joined automatically and exited
+connected. The exit log had rolled past radio startup. Both earlier
+snapshots retained the successful attach checkpoint.
+
+### Persistent Home and connected workload
+
+Rebased on `4ec9163fe` with unchanged dependencies. Share the Air6,2
+Documents and cooperative save path while retaining the Air6,1 ACPI,
+Wi-Fi and display owners. The 56 MiB RAM volume adds screenshot and image
+workers plus built-in wallpapers and keeps the audio workload. The menu
+bar estimates remaining time from fresh battery samples. No SSD access
+or additional USB peripherals are needed.
+
+The disposable USB Home test with the Air6,1 archive saved settings
+and a screenshot, reopened both after restart and preserved malformed
+settings through a refused exit, explicit discard and RAM recovery.
+[Native workload validation](../testing.md#air61-connected-workload)
+is pending. Retain `1e2ee3dea08b01df` for recovery.
 
 ## Saved networks in tear-free Home
 

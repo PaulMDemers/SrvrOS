@@ -684,17 +684,18 @@ Keep the charger and workspace USB connected.
 """
 
 
-AIR61_HOME_GUIDE = b"""MacBook Air 6,1 - Home check (about 4 minutes)
-Keep the USB drive connected. Start on AC with Wi-Fi linked.
-1. Press F5 once. Wait 2 seconds. Hold F6 to full, then tap F5.
-2. Settings > Devices: move Keyboard brightness to the middle.
-   Check F1 and F2. Leave the screen above half brightness.
-3. Unplug AC. Wait for battery status. Hands off for 75 seconds.
-   The screen should dim. Move the pointer to restore brightness.
-4. Hands off for 75 seconds again. When dim, reconnect AC without
-   touching the laptop controls. Check that brightness returns.
-5. Leave AC connected. Drag a window and check Wi-Fi is linked.
-   Press Ctrl+Alt+Esc to return. If a step fails, report what you saw.
+AIR61_HOME_GUIDE = b"""Air6,1 Home check - leave the USB drive connected
+1. On AC, check Wi-Fi linked. Press F1 then F2. Leave the screen
+   above half brightness. Press F5, wait 2 seconds, then F6.
+2. In Settings change your accent and try a built-in wallpaper.
+   Close private windows. Cmd+Shift+3 saves a screenshot on USB.
+3. Unplug AC. With Wi-Fi linked, press Ctrl+Alt+G once. Drag a
+   window, scroll and test sound at low volume while Pinging.
+   Look for watts then estimated time beside the battery percent.
+4. After Ping OK or 90 seconds, leave the laptop untouched for
+   75 seconds. Move the pointer to restore, then reconnect AC.
+5. Check Wi-Fi and your screenshot in Home/Screenshots. Close
+   apps. Ctrl+Alt+Esc returns to Ubuntu. Report any save errors.
 """
 
 
