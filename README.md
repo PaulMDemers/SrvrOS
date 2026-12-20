@@ -48,12 +48,33 @@ no mockup or browser UI. [More screenshots and provenance](docs/screenshots.md).
   panel brightness, speaker volume and temperature/fan readings have physical
   evidence. Exact acceptance boundaries are in the [status page](docs/status.md).
 
-The reference Air also has evidence for its opt-in cached battery service,
-headphone/PCM playback, matched USB Ethernet and secondary-click gestures.
-Acceptance is specific to the recorded profile and test, not every device or
-workload. Suspend/resume, Wi-Fi connectivity and Bluetooth remain unfinished.
-Other Macs have independent bring-up records; support is never inferred from a
-similar enclosure. See the [status page](docs/status.md) and [roadmap](docs/roadmap.md).
+## Mac compatibility
+
+Seven Intel Macs have run the native desktop. These results apply to the
+tested units and boot profiles. Select a model for its hardware record or
+see the [full compatibility matrix](docs/device-compatibility.md) for all
+22 capabilities, test conditions and known limitations.
+
+| Model | Desktop | Tear-free display | Internal Wi-Fi | Battery level | Lid sleep and wake |
+| --- | --- | --- | --- | --- | --- |
+| [MacBookAir6,1](docs/machines/macbookair6-1.md) | Yes | Yes | Limited | Yes | — |
+| [MacBookAir6,2](docs/machines/macbookair6-2.md) | Yes | — | — | Yes | — |
+| [MacBookAir7,1](docs/machines/macbookair7-1.md) | Yes | Yes | — | Yes | — |
+| [MacBookAir7,2](docs/machines/macbookair7-2-current.md) | Yes | Yes | Yes | Yes | — |
+| [MacBookPro8,1](docs/machines/macbookpro8-1.md) | Yes | Yes | Limited | Yes | Yes |
+| [MacBookPro11,2](docs/machines/macbookpro11-2.md) | Yes | Yes | — | — | — |
+| [MacBookPro11,3](docs/machines/macbookpro11-3.md) | Planned | — | — | — | — |
+| [MacBookPro12,1](docs/machines/macbookpro12-1.md) | Yes | Blocked | Blocked | Yes | — |
+| [Macmini7,1](docs/machines/macmini7-1.md) | Planned | — | — | — | — |
+
+**Yes** means verified on the recorded unit. **Limited** indicates narrower
+coverage. **Blocked** indicates a known technical obstacle. **—** means no
+qualifying native result was found.
+
+The two tested Air models with internal Wi-Fi require a private BCM4360
+package. MacBookAir6,1 uses a local password prompt. MacBookAir7,2 also
+supports saved networks. No model has a verified internal-disk installation.
+See the [roadmap](docs/roadmap.md) for upcoming work.
 
 ## Try it in QEMU
 

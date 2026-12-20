@@ -1,5 +1,8 @@
 # Per-machine development records
 
+See the [device compatibility matrix](../device-compatibility.md) for the
+December 2026 comparison across all recorded models.
+
 Follow the [coordination guide](../agent-coordination.md) for shared ownership,
 PR integration and handoff checkpoints. The [Air profile parity review](../air-profile-parity.md)
 compares Air7,2/Air6,1 source support and independent acceptance.

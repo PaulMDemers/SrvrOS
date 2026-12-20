@@ -34,6 +34,7 @@ record earlier decisions and may describe superseded behavior.
 
 - [Ubuntu device setup](ubuntu-device-agent-setup.md) — complete build, exFAT,
   recovery, one-shot boot and evidence workflow.
+- [Device compatibility matrix](device-compatibility.md) — compare native hardware results by model and feature.
 - [Machine records](machines/README.md) — per-model observations and acceptance.
 - [Computer and driver inventory](hardware-driver-inventory.md) — native and
   emulated targets, component coverage, and remaining driver work.
