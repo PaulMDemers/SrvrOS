@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 error 17 scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Model +15c, wrapper
+reset and +3e0 offline. Pins unchanged. No hardware access, applied MMIO
+writes, native driver attachment, DMA or boot.
+
 ### BCM4360 pattern readback · 20 December 2026
 
 The pinned host replay on the synthetic R11 image exposed two checks
