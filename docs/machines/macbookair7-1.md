@@ -37,9 +37,23 @@ in the driver. The exposed DMA pool stayed reserved until reboot.
 Ubuntu reconnected with `wl`. All 360 prior workspace files matched,
 both offline allocation checks passed and the used ticket was cleared.
 
-On all three trials xHCI failed to enumerate two children on the
+Native sustained reception passed on release `cbbb3f36167b59fe`
+at `5a06a55e3`. On channel 161, 130 rounds processed and replaced
+1,040 frames in 32.884 seconds. The 1,024-slot ring wrapped with
+16 further replacements and 1,032 buffer reuses. The first eight
+frames included two beacons, both with valid FCS. All 32 timer
+requests matched the existing producer. The filter was refreshed
+32 times and restored to 0x40020403 on exit. All 1,296 RX mappings
+and seven rings were released. There were no TX mappings, pending
+callbacks or live driver allocations. RX stopped, both PCI handbacks
+read 0x0402 and the exposed pool stayed reserved until reboot.
+Ubuntu reconnected with `wl`. All 363 prior files matched and both
+offline allocation checks passed. The expanded USB guard at
+`0eccf231a` recorded one new session and the used ticket was cleared.
+
+On all four trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
-Sustained reception, scanning and association remain untested.
+Passive network discovery and association remain untested.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
