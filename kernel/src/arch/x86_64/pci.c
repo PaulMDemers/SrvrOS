@@ -262,6 +262,12 @@ void pci_init(void) {
         ecam_virtual_base[i] = 0;
     }
     ecam_available = acpi_mcfg_allocation_count() > 0 && map_ecam_windows();
+#ifdef SRVROS_PRO112_WLAN
+    extern void pro112_aer_capture(bool after);
+    const struct ecam_boot_result *r = vmm_ecam_boot_result();
+    bool observe = ecam_available && r->state == ECAM_ACTIVE && r->adoptions == 1;
+    if (observe) pro112_aer_capture(false);
+#endif
 
     for (uint16_t bus = 0; bus < 256; bus++) {
         for (uint8_t device = 0; device < 32; device++) {
@@ -269,6 +275,9 @@ void pci_init(void) {
         }
     }
 
+#ifdef SRVROS_PRO112_WLAN
+    if (observe) pro112_aer_capture(true);
+#endif
     console_printf("pci: devices=%u config=%s\n", device_count, pci_config_backend_name());
     for (uint64_t i = 0; i < device_count; i++) {
         const struct pci_device *dev = &devices[i];

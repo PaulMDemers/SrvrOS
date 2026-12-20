@@ -3,6 +3,10 @@
 #include <stdarg.h>
 #include <inttypes.h>
 #include "../kernel/diagnostics/pro112_wlan.c"
+#include "../kernel/diagnostics/pro112_aer.c"
+static bool testing_aer, root_hidden;
+static uint16_t refused;
+static unsigned root_reads, endpoint_reads;
 
 static struct pci_device devices[] = {
     {.device=28, .function=2}, {.bus=2}, {.bus=2}
@@ -41,6 +45,14 @@ uint32_t pci_read_config32(const struct pci_device *d, uint8_t off) {
     return (d->bus ? endpoint : bridge)[off/4];
 }
 bool pci_read_extended_config32(const struct pci_device *d, uint16_t off, uint32_t *v) {
+    if (testing_aer) {
+        assert(!(off & 3));
+        assert((off >= 256 && off <= 280) || (!d->bus && off >= 300 && off <= 308));
+        if (d->bus) endpoint_reads++; else root_reads++;
+        *v = off == 256 ? (!d->bus && root_hidden ? 0 : 0x10001) :
+            (off == 260 && drift ? 0x8000 : 0);
+        return off != refused;
+    }
     assert(d->bus == 2 && (off == 256 || off == 260 || off == 272));
     reads++;
     *v = off == 256 ? 1 : (drift && walks != 0);
@@ -64,7 +76,13 @@ static bool run(void) {
     return pro112_wlan_baseline(&m);
 }
 int main(int argc, char **argv) {
-    (void)argv;
+    if (argc == 3) {
+        emit = testing_aer = true;
+        pro112_aer_capture(false);
+        drift = argv[2][0] == '1';
+        pro112_aer_capture(true);
+        return 0;
+    }
     if (argc == 2) {
         emit = true;
         return run() ? 0 : 1;
@@ -82,5 +100,20 @@ int main(int argc, char **argv) {
     failed=true; assert(!run() && !walks);
     failed=false; drift=true; assert(!run() && walks == 4);
     drift=false; alias=true; assert(!run() && walks == 4);
+    testing_aer = true;
+    pro112_aer_capture(false);
+    assert(complete[0] && root_reads == 10 && endpoint_reads == 7);
+    drift = true;
+    pro112_aer_capture(true);
+    assert(complete[1] && !samples[0][1].ue && samples[1][1].ue == 0x8000);
+    struct aer_snapshot r = {0};
+    root_hidden = true;
+    root_reads = 0;
+    assert(capture_one(devices,&r) && !r.extended && root_reads == 1);
+    refused = 0x104;
+    assert(!capture_one(devices+1,&r));
+    endpoint[11] = 0x0117106b;
+    endpoint_reads = 0;
+    assert(!capture_one(devices+1,&r) && !endpoint_reads);
     puts("Pro11,2 WLAN configuration and alias guards passed");
 }

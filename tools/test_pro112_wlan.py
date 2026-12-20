@@ -23,3 +23,17 @@ class Replay(unittest.TestCase):
                          ("0x0000000008100006", "0x0000000008100002")]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 verify(boot.replace(old, new, 1), final.replace(old, new, 1))
+
+    def test_aer_boundaries(self):
+        from pro112_aer import compare
+        for changed in ("0", "1"):
+            raw = subprocess.check_output([HOST, "aer", changed], text=True)
+            result = compare(raw, raw)
+            for state in result.values():
+                self.assertEqual(state["changed"], ["ue"] if changed == "1" else [])
+            for bad in (raw.replace("after=1", "after=0"), raw.replace("writes=0", "writes=1"),
+                        raw + raw, raw.replace("extended=1", "extended=0")):
+                with self.assertRaises(ValueError):
+                    compare(bad, bad)
+            with self.assertRaises(ValueError):
+                compare(raw, "")

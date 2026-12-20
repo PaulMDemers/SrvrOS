@@ -1160,18 +1160,20 @@ build/pro112-ecam/srvros.elf: $(PRO112_ECAM_OBJ) $(filter-out build/pro112-displ
 test-pro112-wlan: build/tests/pro112-wlan$(HOST_EXE)
 	$<
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_wlan.py
-build/tests/pro112-wlan$(HOST_EXE): tools/test_pro112_wlan.c kernel/diagnostics/pro112_wlan.c kernel/src/drivers/intel_alias_ram.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro112-wlan$(HOST_EXE): tools/test_pro112_wlan.c kernel/diagnostics/pro112_aer.c kernel/diagnostics/pro112_wlan.c kernel/src/drivers/intel_alias_ram.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 pro112-wlan: build/pro112-wlan/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
-PRO112_WLAN_OBJ := build/pro112-wlan/main.o build/pro112-wlan/baseline.o
+PRO112_WLAN_OBJ := build/pro112-wlan/main.o build/pro112-wlan/baseline.o build/pro112-wlan/pci.o build/pro112-wlan/aer.o
+build/pro112-wlan/pci.o: kernel/src/arch/x86_64/pci.c
+build/pro112-wlan/aer.o: kernel/diagnostics/pro112_aer.c
 build/pro112-wlan/main.o: kernel/src/main.c
 build/pro112-wlan/baseline.o: kernel/diagnostics/pro112_wlan.c kernel/src/drivers/intel_alias_ram.inc
 $(PRO112_WLAN_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_WLAN -c $(filter %.c,$^) -o $@
 -include $(PRO112_WLAN_OBJ:.o=.d)
-build/pro112-wlan/srvros.elf: $(PRO112_WLAN_OBJ) $(filter-out %/main.o %/workspace_log.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o kernel/linker.ld
+build/pro112-wlan/srvros.elf: $(PRO112_WLAN_OBJ) $(filter-out %/main.o %/workspace_log.o %/pci.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Isolate the pre-display RAM census from both earlier Pro images.
