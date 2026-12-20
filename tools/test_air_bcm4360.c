@@ -17,7 +17,7 @@
 static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
 static unsigned allocations;
-static bool manual_case,profile_case,beacon_loss,lease_loss,endurance;
+static bool manual_case,profile_case,beacon_loss,lease_loss,endurance,cold_join;
 static unsigned extensions,group_acks,wildcards;
 static bool empty_confirm,absent_confirm;
 static bool retry_focus,miss_twice;
@@ -1033,7 +1033,7 @@ static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
 static struct home_wifi_check client;
 static bool model_exit;
 
-bool air_bcm4360_adaptive(void) { return true; }
+bool air_bcm4360_adaptive(void) { return !air61_rx; }
 
 bool air_bcm4360_connected_turn(uint64_t token,uint64_t polls,uint64_t packets,uint64_t beacons) {
     assert(token==epoch && polls==lease.polls && packets==lease.delivered && beacons==link_result.peer_beacons);
@@ -1158,7 +1158,14 @@ bool air_bcm4360_home_turn(void) {
                 assert(v.generation==epoch && v.selected==1 && net.worker_started &&
                        net.dhcp_configured && net.local_ip && (net.link_flags&SRV_NET_LINK_UP));
                 assert(lease.configured && lease.offer==1 && lease.ack==1);
-                assert(profile_written && profiles.commits==1 && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
+                assert(profile_written && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
+                if(cold_join) {
+                    assert(epoch==1 && profiles.autojoin==1 && !profiles.commits && !profiles.rescans);
+                    assert(!profiles.losses && !profiles.error && !home.rejections);
+                    model_exit=true;
+                    return false;
+                }
+                assert(profiles.commits==1);
                 if(epoch==1) {
                     assert(!profiles.losses);
                     if(endurance) {
@@ -1169,7 +1176,7 @@ bool air_bcm4360_home_turn(void) {
                             net_timer_tick();
                             run_service(1);
                         }
-                        assert(idle_waits && !link_result.data_fault);
+                        assert((air61_rx?!idle_waits:!!idle_waits) && !link_result.data_fault);
                         client.http_pid=101;
                         assert(simulated_http(1));
                         client.http_pid=0;
@@ -2628,14 +2635,28 @@ int main(int argc,char **argv) {
         puts("PASS BCM4360 profilestore");
         return 0;
     }
+    bool air61_settings=!strncmp(scenario,"air61-home",10);
+    if(air61_settings)scenario+=6;
     beacon_loss=IS("homebeaconloss");
     lease_loss=IS("homeexpiry");
     endurance=IS("homeendurance");
     empty_confirm=IS("homeempty");
     absent_confirm=IS("homeabsent");
-    profile_case=empty_confirm || IS("homeprofiles") || beacon_loss || lease_loss || endurance;
+    cold_join=IS("homeautojoin");
+    if(cold_join) {
+        /* A previous boot committed a peer. Keep only the simulated media. */
+        struct saved_peer saved={.size=AIR_HOME_SSID_SIZE,.channel=AIR_HOME_CHANNEL};
+        memcpy(saved.ssid,AIR_HOME_SSID,saved.size);
+        assert(wpa2_psk_pmk((const uint8_t *)"testpass",8,saved.ssid,saved.size,saved.pmk));
+        profile_load();
+        assert(profile_commit(&saved,false));
+        erase_private(&saved,sizeof saved);
+        erase_private(&profiles,sizeof profiles);
+    }
+    profile_case=cold_join || empty_confirm || IS("homeprofiles") || beacon_loss || lease_loss || endurance;
     manual_case=absent_confirm || IS("homepassword") || profile_case;
     if(manual_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual";
+    if(air61_settings)assert(manual_case);
     bool personal_case=IS("homecatalog");
     if(personal_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide";
     if(IS("homewidth")) {
@@ -2674,13 +2695,13 @@ int main(int argc,char **argv) {
     miss_twice=IS("air61-focus-absent");
     retry_focus=miss_twice || IS("air61-focus-retry");
     if(retry_focus)scenario="air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide";
-    air61_rx=!strncmp(scenario,"air61-rxscan",12);
+    air61_rx=air61_settings || !strncmp(scenario,"air61-rxscan",12);
     bool inherited=IS("air61-rxscan-stale"),fatal=IS("air61-rxscan-fatal");
     sticky_status=IS("air61-rxscan-sticky");
     late_status=IS("air61-rxscan-late");
     startup_status=IS("air61-rxscan-startup");
     if(inherited || fatal || sticky_status || late_status || startup_status)scenario="rxscan";
-    else if(air61_rx)scenario+=6;
+    else if(air61_rx && !air61_settings)scenario+=6;
     rx_mode=strncmp(scenario,"rx",2)==0;
     aperture=(uintptr_t)bars;
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
@@ -2714,7 +2735,7 @@ int main(int argc,char **argv) {
     bool air61_assoc=air61_rx && link_case();
     bool air61_wpa=air61_rx && proof_case();
     bool air61_check=air61_wpa && lease_case();
-    bool clean=air_bcm4360_probe(air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
+    bool clean=air_bcm4360_probe(air61_settings ? AIR_BCM_PROFILES : air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx ? AIR_BCM_PASSIVE :
@@ -2749,7 +2770,7 @@ int main(int argc,char **argv) {
             air_bcm4360_prove(key,challenge,true,NULL,false);
             for(unsigned i=0;i<32;i++)assert(!key[i] && !challenge[i]);
         }
-        air_bcm4360_personal(false);
+        air_bcm4360_personal(air61_settings);
         assert(!preparing && !personal.enabled && !prove_mode && !grants && calls==1);
     } else if(air61_test) {
         assert(!maps && !bus && !controller && !timers && retired);
@@ -2807,11 +2828,11 @@ int main(int argc,char **argv) {
                 puts("PASS BCM4360 air61-focus-absent");
                 return 0;
             }
-            if(endurance) {
+            if(endurance || cold_join) {
                 assert(home.closed && home.exited && home.removed && home.exit_connected);
                 assert(rejoin.complete && passed && retired && epoch==1 && !provider_live);
                 assert(pool_blank() && !maps && !(cfg[1]&MASTER) && proof_erased);
-                puts("PASS BCM4360 homeendurance 2h simulated, seven HTTP flows, four renewals, one GTK rotation");
+                puts(cold_join?"PASS BCM4360 saved profile startup without input":"PASS BCM4360 homeendurance 2h simulated, seven HTTP flows, four renewals, one GTK rotation");
                 return 0;
             }
             if(profile_case) {

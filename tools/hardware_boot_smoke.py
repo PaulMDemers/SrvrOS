@@ -1056,12 +1056,12 @@ def main():
                             for step, delta in enumerate(([9]*12 + [-9]*12)*cycles):
                                 # Exercise the retained slow-frame prefix before it fills.
                                 if (args.air61_sustained_drag and step == 24 and
-                                        manifest["config_version"].startswith(("ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-"))):
+                                        manifest["config_version"].startswith(("ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-", "ram-usb-v7-air61-home-"))):
                                     time.sleep(0.5)
                                 # Hold still beyond Home's quiet interval while a save
                                 # is due. Resuming must remain in the same drag range.
                                 if (args.air61_sustained_drag and step == 288 and
-                                        manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-"))):
+                                        manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-", "ram-usb-v7-air61-home-"))):
                                     time.sleep(1.5)
                                 pointer_event("rel", axis="x", value=delta)
                             pointer_event("btn", button="left", down=False)
@@ -1288,15 +1288,16 @@ def main():
                             assert "srvros.desktop=session" in exit_log
                             assert "deskd: gfx-present end" in exit_log
                             assert "air61-home:" not in exit_log
-                            if manifest["config_version"].startswith("ram-usb-v6-air61-home-"):
-                                assert "srvros.air61-wifi=home" in exit_log
+                            if manifest["config_version"].startswith(("ram-usb-v6-air61-home-", "ram-usb-v7-air61-home-")):
+                                wifi = "profiles" if manifest["config_version"].startswith("ram-usb-v7-") else "home"
+                                assert "srvros.air61-wifi=" + wifi in exit_log
                                 assert "air-bcm4360:" not in exit_log and "Input is hidden." not in exit_log
-                            if manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-")):
+                            if manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-", "ram-usb-v7-air61-home-")):
                                 trial = manifest["config_version"].startswith("ram-usb-v3-air61-home-")
                                 assert ("srvros.hsw-wake=home-idle-trial" in exit_log) == trial
                                 adaptive = manifest["config_version"].startswith("ram-usb-v4-air61-home-")
                                 assert ("srvros.hsw-wake=home-adaptive-trial" in exit_log) == adaptive
-                                ordinary = manifest["config_version"].startswith(("ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-"))
+                                ordinary = manifest["config_version"].startswith(("ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-", "ram-usb-v7-air61-home-"))
                                 assert ("srvros.hsw-wake=home-adaptive " in exit_log) == ordinary
                                 assert ("srvros.hsw-wake=kernel-bit-once" in exit_log) == (not trial and not adaptive and not ordinary)
                                 assert "hsw-home-adaptive:" not in exit_log
@@ -1319,7 +1320,7 @@ def main():
                                 stats=re.search(r"workspace-home: deferred_checks=(\d+) periodic_attempts=(\d+)",exit_log)
                                 assert stats and int(stats[1])>40 and int(stats[2])==len(saves)
                                 assert "forced=1" not in exit_log
-                                if manifest["config_version"].startswith(("ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-")):
+                                if manifest["config_version"].startswith(("ram-usb-v5-air61-home-", "ram-usb-v6-air61-home-", "ram-usb-v7-air61-home-")):
                                     from air61_frames import check_vm
                                     report = check_vm(exit_log)
                                     (logs / "air61-slow-frames.json").write_text(json.dumps(report, indent=2)+"\n")

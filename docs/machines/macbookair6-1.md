@@ -1,5 +1,21 @@
 # MacBookAir6,1 — local bring-up
 
+## Saved networks in tear-free Home
+
+Branch `device/macbookair6-1/wifi-profiles` starts from `300e05a0e`
+with Apps `c831f780`, UI `4c05fc09` and Ports `d1868d11`. The private
+v7 Home profile uses the Air7,2 Settings catalog, encrypted workspace
+store and radio controller with the Air6,1 PCI layout, one-tick radio
+wait, Haswell display and laptop services. The dedicated v6 image
+retains the earlier single-network prompt. Preserve the installed
+`9eb5d3ccd9ef6eaf` as recovery for the first v7 trial.
+
+[Run the two-boot check](../testing.md#air61-saved-networks) before
+claiming native persistence. Separate automatic startup, manual
+disconnect and recovery from actual radio loss in the results. An
+access point outage requires its own physical evidence.
+No USB Wi-Fi, account migration or other model acceptance changes.
+
 ## Internal BCM4360 attach
 
 Start from SrvrOS `448791bf4` and the matched pins. Reuse the private

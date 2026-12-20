@@ -2136,8 +2136,8 @@ lease epochs on the same worker, `exit_connected=1 epoch=2 stopped=1
 cleared=1 retired=1`, display closure, clean controller return and Ubuntu
 driver recovery. A second explicit Disconnect tests manual cleanup and
 leaves the exit-while-connected check outstanding. This profile runs
-without automated HTTP requests or USB test samples. Network selection
-beyond the configured peer remains disabled on Air6,1.
+without automated HTTP requests or USB test samples. This profile restricts selection
+to the configured peer.
 
 For an opt-in Air6,1 session with the native Haswell presenter, battery
 supervisor and normal services, build `make air61-wifi test-air61-wifi`
@@ -2897,6 +2897,35 @@ success verifies the ordinary path only. Report any physical retries
 separately. Verify the first bootstrap TX count and final connection's
 DHCP, Ethernet and worker totals. Keep all eight file, teardown and
 Ubuntu recovery checks. The records contain counts and durations only.
+
+#### Air6,1 saved networks
+
+For the matched Air6,1 only, use the private STA dependency and
+`make air61-wifi test-air61-wifi test-air72-bcm4360 test-air72-wifi-profiles`.
+Stage with `python3 tools/hardware_boot.py stage --desktop-volume UUID
+--air-bcm4360-desktop-profiles`. Verify the v7 image with the sustained
+drag and missing-workspace checks. The offline v5 and single-peer v6
+recipes retain their previous behavior.
+
+Read the [shared storage and privacy notes](#air-bcm4360-in-ordinary-home)
+before saving a network. Anyone with the image and workspace can recover
+the network keys. All Home users share the saved profiles. Use a private
+workspace and inspect only the store size and presence of a temporary file.
+Keep the access point online. There is no password prompt during startup.
+
+1. Start with an empty profile store. In Settings select a visible WPA2
+   network and click **Save & join** before typing. Press Enter and wait
+   for Saved and Connected. Disconnect. Confirm it stays disconnected,
+   rescan once and connect to the saved row without typing a password.
+   Exit while connected using Ctrl+Alt+Esc.
+2. On the same image and workspace, leave the network controls untouched.
+   Verify the linked status and exit while connected. Check one automatic
+   join, no Settings network commands, no saves and no storage errors.
+   For both boots verify DHCP, lease and key retirement, display restoration,
+   battery and USB reports and Ubuntu adapter recovery.
+3. Test Forget separately only when removal is intended. The host scenarios
+   `air61-homeautojoin`, `air61-homebeaconloss` and `air61-homeexpiry`
+   distinguish saved startup from recovery after radio or lease loss.
 
 #### Air BCM4360 in ordinary Home
 
