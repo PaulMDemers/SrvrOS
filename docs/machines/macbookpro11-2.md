@@ -19,6 +19,16 @@ ranges. Save receipts to the trial USB and return automatically. No BAR
 sizing, device mapping, selector changes, error acknowledgement, DMA
 setup, private driver linkage or radio traffic. Keep Home unchanged.
 
+Build with `make pro112-wlan test-pro112-wlan`. Use
+`SRVROS_PRO112_WLAN=1 tools/trial qualify retina --uuid <workspace-uuid>`
+and the ordinary one-shot RAM trial procedure. VM coverage exercises
+the generic Retina fallback. On this board the guest saves the PCI
+results without launching the desktop. Replay the matching session with
+`python3 tools/pro112_wlan.py <session-directory>`. Review PCI and PCIe
+status, AER, power and bus mastering separately even when both passes
+match. A complete sample reports absent CPU mappings at that instant
+only. It grants no DMA or interrupt authority.
+
 ### Internal BCM4360 inventory · 19 December 2026
 
 Branch `device/macbookpro11-2/bcm4360-inventory` starts from `70224da1b`

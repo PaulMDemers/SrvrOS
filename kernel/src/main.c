@@ -1380,6 +1380,12 @@ static void retina_desktop_trial(const char *cmdline) {
         const char *args = sound_trial ? "--sound-trial --scale=2" :
             cmdline_has_token(cmdline,"srvros.retina-screenshot=1") ? "--retina-screenshot" : "--retina-trial";
         bool launch=true;
+#ifdef SRVROS_PRO112_WLAN
+        if (display_profile_is_pro112_board() && !sound_trial) {
+            launch=false;
+            boot_status("pro112-wlan: saving baseline and returning to Ubuntu\n");
+        }
+#endif
 #ifdef SRVROS_PRO112_BROKER
         launch=broker112.vm;
 #endif
@@ -3270,6 +3276,13 @@ void kmain(void) {
         console_printf("pro112-ecam: state=%u adopted=%u invalidations=%u vt_d_reads=0 gpu_writes=0\n",
             (uint64_t)r->state,(uint64_t)r->adoptions,(uint64_t)r->invalidations);
         if(r->state!=ECAM_ACTIVE)haswell_ecam_boot_failure_report();
+#ifdef SRVROS_PRO112_WLAN
+        extern bool pro112_wlan_baseline(const struct limine_memmap_response *);
+        boot_status("Pro11,2: checking BCM4360 PCI state and CPU mappings\n");
+        bool clean=r->state==ECAM_ACTIVE && pro112_wlan_baseline(memmap_request.response);
+        console_printf("pro112-wlan: baseline=%s attach=0 BAR_access=0\n", clean?"complete":"review");
+        boot_status("Pro11,2: BCM4360 check finished, starting USB log collection\n");
+#endif
     }
 #endif
     if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
