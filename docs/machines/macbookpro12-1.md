@@ -6256,3 +6256,35 @@ with unchanged checks passed, saving 4,793 timestamps, a one-tick
 control and a clean USB exit. Keep the VM's saved exit log as primary
 evidence. Q35 refuses the real display probe and supplied no retry
 pairs. Native outcome comparison remains pending.
+
+#### 2026-12-20 · Native tick phase return
+
+Release `b2915091e835a22f` at `dd0357985`, session
+`0006630acfa7bf12-00`. Archived exit SHA-256
+`0b734d56698bb5f674c1975c7aca3f7dbe678b7f01172181f948015c4cdea242`.
+Ubuntu boot ID changed, EFI and recovery verified, no pending one-shot.
+GRUB reported device lookup warnings and the environment showed an
+empty next_entry. Only workspace metadata changed among existing files.
+SSD engines remained running in both checks. Wi-Fi fenced, translation
+off, GPU retirement and mapping writes zero. Automatic return and
+visible tearing were not independently established by the exit log.
+
+The 4,741 service stamps passed the one-tick control. All 20 drag
+retries came from round 4 (429 drag batches). Each sleep spanned
+one tick and none crossed a tick before sleep. Absolute tick forecast
+error was 0 µs median and 1 µs maximum. Absolute scaled query-gap error
+was 393.5 µs median and 744 µs maximum. The two successful gaps were
+10,010 and 10,092 µs. The other 18 took 19,714 to 20,691 µs and missed
+even with the original geometry. No invalid or late samples.
+
+Frozen scaled forecasts at all tested tolerances kept both successes
+and would have skipped all 18 misses. The half-tick and median rules
+tied them. The adjacent-tick guard retained one miss. Both successes
+occurred over 9.3 ms into the tick and all misses within the first
+2.2 ms. This leaves the middle untested. Collect independent drags
+at varied speeds and window sizes before choosing a policy. No live
+veto or latency improvement was tested.
+
+```sh
+python3 tools/pro121_phase.py ../hardware-macbookpro12-1/phase-b2915091e835a22f/session-0006630acfa7bf12-00/exit.log
+```
