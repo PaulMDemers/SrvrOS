@@ -13,7 +13,9 @@ OFFSETS=(0x1c,0,0x0c,8,0x0c,0x14,0x10,0x14,0x24,0x20,0x24,0x1c)
 PRO_RECEIPT_CAP=100000
 PRO_RAW_CAP=136000
 
-def _pass(data, sampled=False, *, pro112=False):
+def _pass(data, sampled=False, *, pro112=False, peer=False):
+    if peer and not pro112:raise ValueError('peer requires Pro profile')
+    target = PA+4096 if peer else PA
     r=Reader(data)
     if r.raw(8)!=((b'R3PAS112' if sampled else b'R0PAS112') if pro112 else b'R2PASS61' if sampled else b'R1PASS61'):raise ValueError('window version')
     state,=r.take('I')
@@ -31,7 +33,7 @@ def _pass(data, sampled=False, *, pro112=False):
     pd_words,pt_words=r.delta([0]*512),r.delta([0]*512)
     expected=pdpt0.copy();expected[7]=pd|0x23
     if root0!=root1 or root0!=root2 or root0[384]&(((1<<39)-1)&~4095)!=pdpt or root0[384]&7!=3 or not root0[384]&32 or pdpt0[7] or pdpt1!=expected or pdpt2!=pdpt0:raise ValueError('borrowed publication/retirement')
-    if pd_words!=[pt|0x23 if i==409 else 0 for i in range(512)] or pt_words!=[LEAF if i==80 else 0 for i in range(512)]:raise ValueError('exact private mapping')
+    if pd_words!=[pt|0x23 if i==409 else 0 for i in range(512)] or pt_words!=[(LEAF+4096 if peer else LEAF) if i==80 else 0 for i in range(512)]:raise ValueError('exact private mapping')
     status,pages,prep_reads,prep_pages,reads0,reads1,b0,b1,targets=r.take('9I')
     cb,ce,cf=r.take('3Q')
     if status!=1 or not 1<=pages<=64 or prep_pages!=pages or (prep_reads,reads0,reads1)!=(pages*512,)*3 or not 0<b0<=(16384 if pro112 else 4096) or b0!=b1 or targets or not begin<=cb<ce<cf<=end or cf-cb>=100000:raise ValueError('bounded census')
@@ -57,17 +59,17 @@ def _pass(data, sampled=False, *, pro112=False):
                 shift=(39,30,21,12)[level];low=(1<<shift)-1
                 if level!=3 and word&addr&low&~4096:raise ValueError('large alignment')
                 base=word&addr&~low
-                if base<=PA<=base+low:raise ValueError('existing target alias')
+                if base<=PA<=base+low or peer and base<=target<=base+low:raise ValueError('existing target alias')
             else:
                 child=word&addr
                 if child not in graph or graph[child]['level']!=level+1:raise ValueError('graph completeness')
                 if child not in reached:reached.add(child);todo.append(child)
     if len(reached)!=len(graph):raise ValueError('orphan graph')
-    if any(x[0]<PA+4096 and PA<x[0]+x[1] for x in catalog):raise ValueError('catalog target overlap')
+    if any(x[0]<target+4096 and PA<x[0]+x[1] for x in catalog):raise ValueError('catalog target overlap')
     from haswell_vtd_read_audit import candidate_resource
     candidate_resource(catalog)
     for cpu in g['cpus']:
-        c=effective_at(cpu,3,PA)
+        c=effective_at(cpu,3,target)
         if c['status']!='CLASSIFIED_OBSERVATION' or c['effective']!=0:raise ValueError('strong UC')
     if not g['cpus'][0]['pm_us'][1]<=cb<cf<=g['firmware'][1]['samples'][0]['pm_us'][0]:raise ValueError('fresh census ordering')
     return dict(hhdm=hhdm,_cache_raw=g['cache_raw'],pd=pd,pt=pt,pdpt=pdpt,_policy=g['policy'][0],_mcfg_pa=g['mcfg_pa'][0],_root_words=root0,root=root,epoch=epoch,begin=begin,end=end,words=words,pages=pages,raw_bytes=len(data),census_bytes=b0,retirement_verified=True,claim_released=True,target_reads=0,target_writes=0,register_read_authorized=False,hardware_authority=False,ownership=False,_graph=graph,_cpus=g["cpus"],_firmware=g["firmware"],_controls=(g["efer"][0],g["policy"][0][0],g["policy"][0][1]))
@@ -108,7 +110,7 @@ def unpack(blob, sampled=False, *, pro112=False):
 def decode(blob,session):
     return _decode(blob,session,False)
 
-def _decode(blob,session,sampled,*,pro112=False):
+def _decode(blob,session,sampled,*,pro112=False,peer=False):
     if not re.fullmatch(r'session-[0-9a-f]{16}-[0-9a-f]{2}',session):raise ValueError('session grammar')
     raw=unpack(blob,sampled,pro112=pro112);r=Reader(raw)
     if r.raw(8)!=((b'R3PRO112' if sampled else b'R0PRO112') if pro112 else b'R2AIR610' if sampled else b'R1AIR610') or r.raw(27)!=session.encode():raise ValueError('series identity')
@@ -119,7 +121,7 @@ def _decode(blob,session,sampled,*,pro112=False):
     for index in range(2):
         size,=r.take('I')
         if not 0<size<=(60000 if pro112 else 33000):raise ValueError('pass extent')
-        p=_pass(r.raw(size),sampled,pro112=pro112)
+        p=_pass(r.raw(size),sampled,pro112=pro112,peer=peer)
         if p['root']!=root or p['epoch']!=epoch+index:raise ValueError('pass binding')
         slots,coalescings,first,last=r.take('IIQQ')
         costs=r.take('7I');times=r.take('3Q');ram_steps,=r.take('Q')
@@ -127,7 +129,7 @@ def _decode(blob,session,sampled,*,pro112=False):
         if slots!=12 or coalescings!=1 or not p['begin']<=times[0]<=times[1]<=times[2]<=first<last<=p['end']:raise ValueError('slot/lifetime ordering')
         if costs[6]!=3*p['pages']*512 or costs[4]<costs[6] or costs[1]<p['words']+costs[6] or costs[2]<costs[1] or costs[3]<costs[1] or costs[5]!=1028 or not costs[0]:raise ValueError('cost accounting')
         if not p['_cpus'][1]['pm_us'][1]<=first:raise ValueError('fresh pre-slot gate')
-        path=(p['_root_words'][384],p['pd']|0x23,p['pt']|0x23,LEAF)
+        path=(p['_root_words'][384],p['pd']|0x23,p['pt']|0x23,LEAF+4096 if peer else LEAF)
         observations=[];values=[];load_times=[]
         admissions=[]
         if sampled:
@@ -184,7 +186,7 @@ def _read_result(text,ecam_text,exit_text,session):
     return _bind_context(p,ecam_text,exit_text,session)
 
 
-def qualification_envelope(text,exit_text,session,*,pro112=False):
+def qualification_envelope(text,exit_text,session,*,pro112=False,peer=False):
     cap=PRO_RECEIPT_CAP if pro112 else RECEIPT_CAP
     if any(line.startswith(('hsw-sample','hsw-window')) for line in (text+'\n'+exit_text).splitlines()):raise ValueError('mixed sampled receipt')
     import base64
@@ -221,7 +223,7 @@ def qualification_envelope(text,exit_text,session,*,pro112=False):
         if parts or ok or 'laptop-capture: completed=yes' in exit_text:raise ValueError('incomplete source')
         return dict(status='REFUSED' if state in ('0','2') else 'FAILED',source_completed=False,reason=reason,progress=progress,target_reads=0,target_writes=0,register_read_authorized=False,hardware_authority=False,ownership=False)
     if state!='3' or not ok or reason!='none':raise ValueError('series completion')
-    p=_decode(b''.join(parts),session,False,pro112=pro112)
+    p=_decode(b''.join(parts),session,False,pro112=pro112,peer=peer)
     if p['root']!=int(root,16) or p['epoch']!=int(epoch) or p['end']>=report:raise ValueError('header/report binding')
     for v,row in zip(p['passes'],progress):
         if row!=(4,v['begin'],v['end'],v['words'],12,v['slot_begin'],v['slot_end'],0):raise ValueError('progress binding')

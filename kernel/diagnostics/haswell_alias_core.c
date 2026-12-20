@@ -63,7 +63,12 @@ bool hac_capture(struct hac_result *r,const struct hac_io *io,uint64_t root) {
    if(p->level==3 || (v&128 && (p->level==1 || p->level==2))) {
     unsigned shift=p->level==1?30:p->level==2?21:12;uint64_t low=(1ull<<shift)-1;
     if(p->level!=3 && (v&ADDR&low&~4096ull)){r->status=4;return false;}
-    uint64_t base=v&ADDR&~low;if(stage && base<=0xfed90000ull && 0xfed90000ull-base<=low)r->target_leaves++;
+    uint64_t base=v&ADDR&~low;
+    bool target=base<=0xfed90000ull && 0xfed90000ull-base<=low;
+#ifdef SRVROS_PRO112_PEER
+    target=target || (base<=0xfed91000ull && 0xfed91000ull-base<=low);
+#endif
+    if(stage && target)r->target_leaves++;
    }else {
     if(!add(r,v&ADDR,p->level+1))return false;
     if(stage && r->pages!=r->prepare_pages){r->status=5;return false;}

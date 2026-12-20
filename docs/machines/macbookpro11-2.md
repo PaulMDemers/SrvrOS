@@ -10,6 +10,30 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 enumeration boundaries · 20 December 2026
+
+Source `85d7b9e96`, release `fab40cd565a42038`, session
+`session-0006630990948d5d-00`. Both VM cases passed. Native boot and
+exit logs agreed. All 286 prior files matched. Two USB hub children
+again failed enumeration, with successful logging.
+
+No sampled RP03 or endpoint field changed across the generic PCI scan.
+After the firmware checks and ECAM adoption but before enumeration,
+the card already had UE `8000`, mask `0`, severity `62030`, CE `2000`,
+CE mask `2000` and control `af` (first-error pointer 15). The unmasked
+Completer Abort was nonfatal and the Advisory Non-Fatal indication
+was masked. Both status words were zero in the earlier Ubuntu snapshot.
+RP03 returned zero at `100h`, so no root AER block was assumed. No
+acknowledgement or reset. Earlier activity and repeated sticky errors
+cannot be distinguished. Both BARs remained unmapped.
+
+Linux routes requester `0200` alone in group 12 to dmar1 at
+`fed91000`. The pinned DMAR puts the GPU and its RMRR in a separate
+scope. Native isolation remains unverified. First rehearse mapping
+the include-all unit with register loads compiled out. Build with
+`make pro112-peer test-pro112-peer`, qualify the RAM Retina image with
+`SRVROS_PRO112_PEER=1` and replay with `tools/pro112_peer.py`.
+
 ### BCM4360 error timing and isolation · scope
 
 Continue #681 on the tested inventory pins. Add an opt-in PCI observer

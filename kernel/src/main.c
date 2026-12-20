@@ -3284,6 +3284,17 @@ void kmain(void) {
         boot_status("Pro11,2: checking BCM4360 PCI state and CPU mappings\n");
         bool clean=r->state==ECAM_ACTIVE && pro112_wlan_baseline(memmap_request.response);
         console_printf("pro112-wlan: baseline=%s attach=0 BAR_access=0\n", clean?"complete":"review");
+#ifdef SRVROS_PRO112_PEER
+        extern bool haswell_air61_read_qualify(void);
+        boot_status("Pro11,2: checking Wi-Fi VT-d mapping and removal without register loads\n");
+        bool captured=clean && r->invalidations==39936 && timer_reference_ready() &&
+            cmdline_tokens_unique(cmdline) && haswell_alias_context_run();
+        console_printf("pro112-alias: v=1 phase=post-pci complete=%u vt_d_reads=0 gpu_writes=0\n",(uint64_t)captured);
+        console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
+        bool retired=captured && haswell_air61_read_qualify();
+        console_printf("pro112-peer: unit=1 attempted=%u retired=%u reads=0 writes=0 attach=0\n",
+            (uint64_t)captured,(uint64_t)retired);
+#endif
         boot_status("Pro11,2: BCM4360 check finished, starting USB log collection\n");
 #endif
     }

@@ -33,7 +33,7 @@ static AIR61_SAMPLE_CODE bool rw_check(unsigned phase){
  * redundant internal clock samples are coalesced by bounded access scopes. Census
  * entry counts keep their original meaning; mapper path words have a separate
  * fixed budget and all phases share this operation's100ms lifetime. */
-static AIR61_SAMPLE_CODE bool rw_ram_address(uint64_t pa){return pa && pa<=RW_ADDR && !(pa&4095) && pa!=AIR61_WINDOW_PA && pa!=AIR61_WINDOW_PA+4096;}
+static AIR61_SAMPLE_CODE bool rw_ram_address(uint64_t pa){return pa && pa<=RW_ADDR && !(pa&4095) && pa!=0xfed90000ull && pa!=0xfed91000ull;}
 static AIR61_SAMPLE_CODE bool rw_ram(uint64_t pa){rc.view.window.ram_checks++;return rw.io.ram(rw.io.ctx,rw.current,pa);}
 static AIR61_SAMPLE_CODE bool rw_raw(uint64_t pa,unsigned i,uint64_t *out){
  if(!rc.access_scope || !rw_ram_address(pa) || i>=512 || !rw_guard())return rw_fault("RAM-address");
