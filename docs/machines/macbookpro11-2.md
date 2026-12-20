@@ -10,14 +10,35 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 BAR mapping rehearsal · scope
+### BCM4360 BAR mapping rehearsal · 20 December 2026
 
-Continue #681 on the same pins. Add an isolated RAM Retina target,
-host fault tests and receipt replay. Reuse the existing fence, retired
-remapper slot, CPU cache checks and VMM inventory. Map only the known
-BAR0 and BAR2 extents as supervisor read-only UC/NX leaves. Verify page
-tables in RAM and remove the mapping before workspace startup. No BAR
-loads, selector writes, driver, radio, DMA grant or Home changes.
+**Temporary mapping and cleanup passed on this unit.** Source
+`54672dd69`, release `f4bf0952fa3efac9`, session
+`session-0006630a9fe9d25e-00`. Build with `make pro112-barmap
+test-pro112-barmap`, qualify the RAM Retina recipe with
+`SRVROS_PRO112_BARMAP=1` and replay with
+`python3 tools/pro112_barmap.py <session-directory>`.
+
+One Command write changed `0006` to `0402`. Transactions Pending was
+clear on the first poll and bus mastering remained disabled through
+the exit check. The pre-existing AER flags stayed unchanged. Both
+VT-d observations showed translation disabled.
+
+The trial used the empty slot from the retired VT-d mapping to publish
+8 BAR0 pages and 512 BAR2 pages as supervisor-only, read-only, uncached
+and non-executable. It verified the page tables in RAM without loading
+device registers. Both mappings were removed, all 1,040 invalidations
+completed, all three table frames were freed and the final inventory
+found no remaining BAR aliases.
+
+Ubuntu restored Command `0006`, D0, link, BARs, `bcma-pci-bridge`, all
+three BCMA cores and IOMMU group state. Two USB hub child descriptor
+failures recurred. All four logs replayed, all 300 prior files matched
+and exFAT was clean. Ubuntu remained first with both overrides clear.
+
+No driver attached in SrvrOS. Internal engine idle and DMA isolation
+remain unproven. Next check the BAR0 window selector and establish
+which chip identification registers can be read without changing it.
 
 ### BCM4360 bus-master disable · 20 December 2026
 
