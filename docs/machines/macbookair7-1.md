@@ -27,6 +27,23 @@ check for dark keys and wait for the save. Run `desktop home` and repeat
 if dark. Exit, wait for the save, then `reboot`. Compare the repeat and
 slider receipts with both exits and the observed light levels.
 
+### Full-range native return, 2026-12-20
+
+Release `590c0948a7bd7267` from `0325c5bff` recorded two Home visits
+in one boot. On the first visit the light reached 255. The controller
+accepted slider values 152 and 44. The desktop logged 30 F5 and 15 F6
+repeat events. On reopening, individual presses reached 208. The
+slider and held repeats were exercised only on the first visit.
+Both exits completed automatic shutoff with zero controller errors.
+The operator confirmed slider response, repeat stopping on release,
+dark keys at both exits, and automatic Ubuntu return.
+
+The generic collector could identify only the first visit. Independent
+replay of the overlapping snapshots verified both visits, both exits,
+888 frames without display fault or fallback and 27 battery attempts
+without rejection. All 348 prior files matched. The service verified
+recovery and the filesystem, and the used request was cleared.
+
 ### Remaining desktop checks
 
 The built-in BCM4360 is the main gap against the
