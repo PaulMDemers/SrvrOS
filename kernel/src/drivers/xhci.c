@@ -1248,16 +1248,9 @@ static bool halt_controller(void) {
     return false;
 }
 
-static bool reset_controller(void) {
-    /* Reset is a boot-only operation, never a shortcut around live owners or
-     * terminal reclamation. Existing rings retain ambiguous DMA ownership. */
-    if(xhci.stopping || xhci.reclaiming || xhci.reclaimed || xhci.command_ring || xhci.event_ring || xhci.dcbaa)return false;
-    if (!halt_controller()) {
-        console_write("xhci: halt timeout\n");
-        return false;
-    }
-
+static bool reset_halted_controller(bool rebuilding) {
     op_write32(XHCI_OP_USBCMD, op_read32(XHCI_OP_USBCMD) | XHCI_USBCMD_HCRST);
+    if(rebuilding && xhci.pci->vendor_id==0x8086 && !timer_delay_us(1000))return false;
     for (uint64_t i = 0; i < XHCI_RESET_TIMEOUT; i++) {
         if ((op_read32(XHCI_OP_USBCMD) & XHCI_USBCMD_HCRST) == 0) {
             break;
@@ -1272,6 +1265,18 @@ static bool reset_controller(void) {
         return false;
     }
     return true;
+}
+
+static bool reset_controller(void) {
+    /* Reset is a boot-only operation, never a shortcut around live owners or
+     * terminal reclamation. Existing rings retain ambiguous DMA ownership. */
+    if(xhci.stopping || xhci.reclaiming || xhci.reclaimed || xhci.command_ring || xhci.event_ring || xhci.dcbaa)return false;
+    if (!halt_controller()) {
+        console_write("xhci: halt timeout\n");
+        return false;
+    }
+
+    return reset_halted_controller(false);
 }
 
 static void read_ports(void) {
@@ -1319,7 +1324,7 @@ static bool sleep_port_valid(uint32_t port) { return sleep_link_valid(port,4); }
 /* A link already enabled by SuperSpeed training bypasses reset_port_mode.
  * Its warm reset can leave both WRC and PRC latched. Only consume flags
  * seen at discovery, before the first slot can own this port. */
-static bool workspace_port_prepare(uint64_t index) {
+static bool workspace_port_check(uint64_t index,bool discovery) {
     struct xhci_port_state *port=&xhci.ports[index];
     uint32_t seen=port->portsc;
     uint8_t speed=port_speed(seen);
@@ -1336,11 +1341,13 @@ static bool workspace_port_prepare(uint64_t index) {
         live=op_read32(offset);
         ready=sleep_port_valid(live) && !(live&XHCI_PORTSC_PLS);
     }
-    console_printf("xhci: workspace-port=%u discovered=%x checked=%x ready=%u\n",
+    if(discovery)console_printf("xhci: workspace-port=%u discovered=%x checked=%x ready=%u\n",
         index+1,(uint64_t)seen,(uint64_t)live,(uint64_t)ready);
     port->portsc=ready?live:(live&~XHCI_PORTSC_PED);
     return ready;
 }
+
+static bool workspace_port_prepare(uint64_t index) {return workspace_port_check(index,true);}
 
 static bool reset_port_mode(uint64_t index,bool replacement) {
     struct xhci_port_state *port = &xhci.ports[index];
@@ -5432,6 +5439,121 @@ static bool sleep_restore(const struct sleep_register_image *image,uint16_t pci,
     return sleep_registers(pci,0);
 }
 
+/* The configuration still belongs to the old device record. String
+ * transfers use the same DMA page. Preserve the bytes they can overwrite. */
+struct sleep_serial {uint8_t data[256];};
+
+static bool sleep_serial_equal(const struct sleep_serial *a,const struct sleep_serial *b) {
+    unsigned n=a->data[0];
+    return n>=4 && !(n&1) && a->data[1]==3 && bytes_equal(a->data,b->data,n);
+}
+
+static __attribute__((noinline)) bool sleep_read_serial(struct xhci_device *d,struct sleep_serial *serial) {
+    uint8_t index=d->workspace_descriptor[16],saved[256],*buf=d->descriptor_buffer;
+    if(!index || !buf)return false;
+    copy_bytes(saved,buf,sizeof(saved));
+    bool ok=get_descriptor(d,3,0,0,4) && buf[0]>=4 && !(buf[0]&1) && buf[1]==3;
+    uint16_t lang=buf[2]|(buf[3]<<8);
+    ok=ok && lang && get_descriptor(d,3,index,lang,2);
+    uint8_t length=buf[0];
+    ok=ok && length>=4 && !(length&1) && buf[1]==3 && get_descriptor(d,3,index,lang,length) &&
+        buf[0]==length && buf[1]==3;
+    if(ok)copy_bytes(serial->data,buf,length);
+    copy_bytes(buf,saved,sizeof(saved));
+    return ok;
+}
+
+static bool sleep_same_device(const struct xhci_device *old,const struct xhci_device *fresh) {
+    unsigned n=old->workspace_config_length;
+    return n>=9 && n<=PMM_FRAME_SIZE && n==fresh->workspace_config_length &&
+        old->descriptor_buffer && fresh->descriptor_buffer && old->port_id==fresh->port_id &&
+        old->speed==fresh->speed && bytes_equal(old->workspace_descriptor,fresh->workspace_descriptor,18) &&
+        bytes_equal(old->descriptor_buffer,fresh->descriptor_buffer,n);
+}
+
+/* One-shot, workspace-only rehearsal. HCRST invalidates ALL slot IDs.
+ * Pin the previous DMA allocations until reboot. No old ring, slot or
+ * endpoint doorbell may be used to recover the new controller. */
+static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_device **disk,
+        uint16_t pci,const struct sleep_serial *serial,const uint8_t *before) {
+    struct xhci_device *prior[XHCI_MAX_PORTS]={0},*new_disk=NULL;
+    unsigned count=0;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        struct xhci_device *d=&xhci.devices[i];
+        if(d->slot_disabled)return "reset-repeat";
+        if(!d->present)continue;
+        prior[d->port_id-1]=d;
+        count++;
+    }
+    uint16_t paused=pci&~4u;
+    if(!workspace_only || xhci.operational || count*2>XHCI_MAX_DEVICES ||
+       !sleep_registers(paused,0) || !reset_halted_controller(true))return "hcrst";
+    if(pci_read_config16(xhci.pci,4)!=paused || op_read32(XHCI_OP_USBCMD) ||
+       !(op_read32(XHCI_OP_USBSTS)&XHCI_USBSTS_HCH) ||
+       op_read32(XHCI_OP_DCBAAP) || op_read32(XHCI_OP_DCBAAP+4))return "reset-state";
+
+    for(unsigned i=0;i<xhci.port_count;i++) {
+        if(prior[i])prior[i]->slot_disabled=true;
+        xhci.ports[i].reset_attempts=0;
+    }
+    xhci.dcbaa=NULL;
+    xhci.erst=NULL;
+    xhci.command_ring=xhci.event_ring=NULL;
+    xhci.scratchpad_count=xhci.scratchpads_allocated=0;
+    xhci.scratchpad_array_phys=xhci.scratchpad_array_pages=0;
+    xhci.configured_devices=xhci.addressed_devices=xhci.enable_slot_completions=0;
+    xhci.ports_reset=xhci.ports_enabled=0;
+    if(!allocate_runtime_structures())return "reset-memory";
+    program_rings();
+    if(!sleep_registers(paused,0))return "reset-rings";
+    pci_write_config16(xhci.pci,4,pci);
+    if(pci_read_config16(xhci.pci,4)!=pci || !start_controller() ||
+       !sleep_registers(pci,XHCI_USBCMD_RUN) || !submit_command(XHCI_TRB_TYPE_NOOP,0,NULL))return "reset-start";
+    xhci.operational=true;
+    reset_connected_ports();
+    for(unsigned i=0;i<xhci.port_count;i++) {
+        struct xhci_device *old=prior[i];
+        if(!old) {
+            if(op_read32(port_offset(i))&XHCI_PORTSC_CCS)return "reset-extra";
+            continue;
+        }
+        struct xhci_port_state *port=&xhci.ports[i];
+        if(!(port->portsc&XHCI_PORTSC_PED) || port_speed(port->portsc)!=old->speed ||
+           (!port->reset_attempts && !reset_port(i)) || !workspace_port_check(i,false) ||
+           !sleep_port_at(old,0)) {
+            console_printf("xhci: rebuild port=%u portsc=%x\n",(uint64_t)i+1,(uint64_t)op_read32(port_offset(i)));
+            return "reset-link";
+        }
+        struct xhci_device *fresh=allocate_device_record();
+        if(!fresh)return "reset-record";
+        *fresh=(struct xhci_device){.present=true,.hotplug_managed=true,.port_id=old->port_id,
+            .speed=old->speed,.ep0_max_packet=default_ep0_packet_for_speed(old->speed),
+            .slot_type=root_port_slot_type(old->port_id)};
+        uint16_t length=0;
+        if(!read_device_descriptors(fresh,&length))return "reset-descriptors";
+        if(!sleep_same_device(old,fresh))return "reset-identity";
+        if(old==*disk)new_disk=fresh;
+        else fresh->stage="class-deferred";
+    }
+    if(!new_disk || !parse_storage_config(new_disk,new_disk->workspace_config_length))return "reset-bulk";
+    struct sleep_serial check;
+    if(!sleep_read_serial(new_disk,&check) || !sleep_serial_equal(serial,&check))return "reset-serial";
+    if(!set_configuration(new_disk,new_disk->configuration_value) ||
+       !configure_bulk_endpoints(new_disk))return "reset-endpoints";
+    new_disk->configured=new_disk->configuration_counted=true;
+    xhci.configured_devices++;
+    new_disk->storage.diagnose=storage_bulk_diagnostics;
+    new_disk->storage.transfer_timing=storage_bulk_timing;
+    if(!usb_storage_resume_readonly(&(*disk)->storage,&new_disk->storage,new_disk,
+                                    storage_bulk_transfer,before))return "reset-media";
+    for(unsigned i=0;i<xhci.port_count;i++)if(prior[i])prior[i]->present=false;
+    *disk=new_disk;
+    new_disk->stage="storage-ready";
+    console_printf("xhci-reset: halted=1 cleared=1 fresh=1 devices=%u port=%u speed=%u serial=1 descriptors=1 geometry=1 sector=1\n",
+        xhci.addressed_devices,(uint64_t)new_disk->port_id,(uint64_t)new_disk->speed);
+    return NULL;
+}
+
 bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),enum xhci_sleep_mode mode) {
     uint64_t flags=event_irq_save();
     bool ok=false;
@@ -5439,6 +5561,9 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
     struct xhci_device *disk=NULL;
     uint64_t offset=0;
     uint8_t before[512],after[512];
+    struct sleep_serial serial;
+    bool cold=mode==XHCI_SLEEP_RESET;
+    if(cold)mode=xhci.pci && xhci.pci->vendor_id==0x8086 ? XHCI_SLEEP_AIR72 : XHCI_SLEEP_Q35;
     if(!xhci.operational || !sleep_idle(parent))goto done;
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
         if(xhci.devices[i].present && xhci.devices[i].storage.block==parent)disk=&xhci.devices[i];
@@ -5461,6 +5586,8 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
      * alone cannot establish that the device accepts bulk traffic. */
     stage="baseline-read";
     if(!parent->read(parent,0,before,sizeof(before)) || !sleep_idle(parent) || !sleep_port_at(disk,0))goto done;
+    stage="disk-serial";
+    if(cold && (!sleep_read_serial(disk,&serial) || !sleep_idle(parent)))goto done;
     stage="stop-endpoints";
     if(!sleep_stop_endpoint(disk,out) || !sleep_stop_endpoint(disk,in) ||
        !sleep_stop_endpoint(disk,1) || !sleep_idle(parent))goto done;
@@ -5473,7 +5600,7 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
     stage="drain";
     if(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL) || !sleep_idle(parent) ||
        !sleep_topology(disk,mode,XHCI_PORTSC_U3))goto done;
-    /* No controller reset or attempt to recover after power loss. */
+    /* Remain powered throughout the rehearsal. */
     xhci.operational=false;
     stage="halt";
     if(!halt_controller() || !sleep_registers(pci,halt))goto done;
@@ -5492,6 +5619,14 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
     if(while_halted)while_halted();
     stage="held";
     if(!sleep_registers(paused,halt) || !sleep_idle(parent) || !sleep_topology(disk,mode,XHCI_PORTSC_U3))goto done;
+    struct xhci_device *retired=NULL;
+    if(cold) {
+        offset=0; /* No port reads if reset fails to complete. */
+        stage=sleep_cold_resume(&disk,pci,&serial,before);
+        if(stage)goto done;
+        offset=port_offset(disk->port_id-1);
+        goto resumed;
+    }
     stage="master-on";
     pci_write_config16(xhci.pci,4,pci);
     if(!sleep_registers(pci,halt))goto done;
@@ -5501,7 +5636,6 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
     if(!start_controller() || !sleep_registers(pci,run))goto done;
     stage="completion";
     if(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL) || !sleep_registers(pci,run) || !sleep_idle(parent))goto done;
-    struct xhci_device *retired=NULL;
     stage="exit-u3";
     if(!sleep_topology(disk,mode,XHCI_PORTSC_U3) || !sleep_set_link(offset,0,disk->speed) ||
        (state && !sleep_peer_links(disk,0,mode==XHCI_SLEEP_AIR72?&retired:NULL)) ||
@@ -5512,6 +5646,7 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
     db_write32(disk->slot_id,out);
     db_write32(disk->slot_id,in);
     xhci.operational=true;
+resumed:
     stage="resume-read";
     if(!parent->read(parent,0,after,sizeof(after)) || !sleep_idle_except(parent,retired) ||
        !sleep_topology_except(disk,mode,0,retired) || !sleep_registers(pci,run))goto done;
@@ -5519,7 +5654,7 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
     for(unsigned i=0;i<sizeof(before);i++)if(before[i]!=after[i])goto done;
     ok=true;
     if(state)console_printf("xhci-state: restored=%u command_ring=1 resumed=%u\n",
-        (uint64_t)(mode==XHCI_SLEEP_AIR72),xhci.addressed_devices-(retired!=NULL));
+        (uint64_t)(!cold && mode==XHCI_SLEEP_AIR72),xhci.addressed_devices-(retired!=NULL));
     console_write("xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1\n");
 done:
     if(!ok) {

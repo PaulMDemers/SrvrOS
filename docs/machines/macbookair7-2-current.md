@@ -168,6 +168,20 @@ separate `--air72-s3-connect` image to initialize only stable 5 to
 zero and verify it. No change to Home, Pro8,1 or companion pins.
 The Air remains awake.
 
+Release 4ff146cf4b0d0717 from 20a8915c5 passed the EC startup
+and awake wake address test. Both initial reads returned 5. One zero
+write completed and ECSS stayed zero through both lid cycles. The
+vector at 0x1000 was verified and withdrawn with the full FACS
+restored. Three timer ticks arrived, all four USB links resumed and
+the high-speed workspace on port 2 reopened. The offline replay used
+the two captured GPIO bytes and the inherited ECSS value. Five
+saved hashes and Ubuntu recovery verified. No physical S3 request.
+
+The next isolated test exercises controller reset and reconstruction
+without depending on the saved xHCI state. Scope is the storage-only
+boot path, USB transport, image marker, report and Q35 checks. Leave
+Home, the Pro profiles and the companion pins unchanged.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**

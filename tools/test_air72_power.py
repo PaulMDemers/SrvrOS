@@ -117,6 +117,19 @@ class ConnectedPower(unittest.TestCase):
                 verify_s3_inventory(bad, vector=True)
         connection = "air72-connect: initial=5 confirm=5 requested=1 completed=1 readback=0 verified=1 poisoned=0\n"
         initialized = new.replace(cycles, connection + cycles)
+        rebuilt = ("xhci-reset: halted=1 cleared=1 fresh=1 devices=4 port=13 speed=4 "
+                   "serial=1 descriptors=1 geometry=1 sector=1\n")
+        cold = initialized.replace(reader, rebuilt).replace(restore, restore.replace("restored=1", "restored=0"))
+        result = verify_s3_inventory(cold, reset=True)
+        self.assertTrue(result["controller_reset"] and not result["controller_restored"])
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(cold, connect=True)
+        for bad in (initialized, cold + reader, cold + rebuilt, cold.replace("serial=1", "serial=0"),
+                    cold.replace("geometry=1", "geometry=0"), cold.replace("devices=4", "devices=3"),
+                    cold.replace("restored=0 command", "restored=1 command"), cold.replace(connection, ""),
+                    cold.replace(ss, hs), cold.replace(rebuilt, "") + rebuilt):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, reset=True)
         inherited = verify_s3_inventory(initialized, connect=True)
         self.assertTrue(inherited["ecss_initialized"] and inherited["ecss_initial"] == 5)
         zero = initialized.replace(connection, "air72-connect: initial=0 confirm=0 requested=0 completed=0 "

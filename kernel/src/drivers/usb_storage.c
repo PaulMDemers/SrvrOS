@@ -508,7 +508,7 @@ bool usb_storage_disable_volume_writes(struct block_device *device) {
     return true;
 }
 
-static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
+static bool probe_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk) {
     /* Published callbacks, geometry and aliases belong to this boot lifetime. */
     if(!s || !bulk || s->block || s->failed || s->busy)return false;
     s->context=context; s->bulk=bulk;
@@ -536,6 +536,54 @@ static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,
     /* READ(10)/WRITE(10) only, sector sizes supported by the block cache. */
     if(last==UINT32_MAX || bytes<512 || bytes>4096 || (bytes&(bytes-1))) return false;
     s->sectors=(uint64_t)last+1; s->sector_size=bytes;
+    return true;
+}
+
+/* The old driver is unreachable after HCRST. Keep the same read-only
+ * block object and partition aliases. Probe the replacement privately
+ * and never register a second disk or scan a new partition table. */
+static bool resume_source(struct usb_storage *s,struct block_device *p) {
+    if(!s || !p || s->block!=p || p->private_data!=s || !p->used || p->offline || p->backing ||
+       p->read!=read_blocks || p->write || p->flush || s->failed || s->busy || s->initializing ||
+       s->retiring || s->retired || s->diagnostic_users || s->sector_size!=512 ||
+       p->block_size!=512 || !s->sectors || s->sectors!=p->block_count)return false;
+    for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
+        struct block_device *a=block_device_at(i);
+        if(a && block_parent(a)==p && (a->write || a->flush))return false;
+    }
+    return true;
+}
+
+bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fresh,
+    void *context,usb_bulk_fn bulk,const uint8_t sector[512]) {
+    uint64_t flags=save_irq();
+    struct block_device *p=old?old->block:NULL;
+    bool ok=false;
+    if(!sector || !context || !fresh || fresh==old || !resume_source(old,p) || old->bulk!=bulk ||
+       fresh->initializing || fresh->retiring || fresh->retired || fresh->diagnostic_users ||
+       fresh->context || fresh->block || fresh->failed || fresh->busy || scheduler_io_active())goto out;
+    fresh->initializing=true;
+    ok=probe_storage(fresh,context,bulk) && fresh->sectors==old->sectors &&
+        fresh->sector_size==old->sector_size && sectors(fresh,0,1,false);
+    fresh->initializing=false;
+    if(ok)for(unsigned i=0;i<512;i++)if(fresh->data[i]!=sector[i]) {ok=false;break;}
+    ok=ok && !fresh->failed && !fresh->retiring && !fresh->retired &&
+        !fresh->busy && !fresh->block && resume_source(old,p);
+    if(ok) {
+        for(unsigned i=0;i<sizeof(fresh->name);i++)fresh->name[i]=old->name[i];
+        fresh->block=p;
+        old->block=NULL;
+        old->retired=old->failed=true;
+        p->private_data=fresh;
+    } else fresh->failed=true;
+out:
+    restore_irq(flags);
+    return ok;
+}
+
+static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
+    if(!probe_storage(s,context,bulk))return false;
+    uint32_t bytes=s->sector_size;
     for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
         s->name[0]='u'; s->name[1]='s'; s->name[2]='b';
         unsigned pos=3; if(i>=10) s->name[pos++]='0'+i/10;

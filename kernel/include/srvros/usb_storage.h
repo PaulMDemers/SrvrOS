@@ -117,5 +117,9 @@ bool usb_storage_is_device(struct block_device *device);
 void usb_storage_print_status(struct block_device *device);
 bool usb_storage_enable_volume_writes(struct block_device *device);
 bool usb_storage_disable_volume_writes(struct block_device *device);
+/* Storage-only boot after controller reset. The caller must first match
+ * the original device descriptors, serial number and physical port. */
+bool usb_storage_resume_readonly(struct usb_storage *old, struct usb_storage *fresh,
+    void *context, usb_bulk_fn bulk, const uint8_t sector[512]);
 bool usb_storage_attach(struct usb_storage *, void *, usb_bulk_fn, bool writable);
 #endif

@@ -384,7 +384,37 @@ static void test_validated_owner_command(void) {
     }
     puts("usb-owner-command: PASS exact CDB/block/phase/CSW context, original full validation failures, explicit absent phases, unchanged callback and clock counts");
 }
+static void test_reset_resume(void) {
+    static struct usb_storage fresh;
+    uint8_t before[512];
+    for(unsigned failure=0;failure<9;failure++) {
+        reset();
+        memset(&alias,0,sizeof(alias));
+        memset(&fresh,0,sizeof(fresh));
+        assert(usb_storage_attach(&storage,&storage,bulk,false));
+        memcpy(before,disk,sizeof(before));
+        if(failure==1)disk[511]^=1;
+        if(failure==2)sector_bytes=1024;
+        if(failure==3)block.offline=true;
+        if(failure==4)alias.write=write_blocks;
+        if(failure==5)storage.busy=true;
+        if(failure==6)fault=1;
+        if(failure==7)storage.sectors=--block.block_count;
+        if(failure==8)storage.diagnostic_users=1;
+        unsigned n=calls;
+        assert(usb_storage_resume_readonly(&storage,&fresh,&storage,bulk,before)==!failure);
+        if(failure==3 || failure==4 || failure==5 || failure==8)assert(calls==n);
+        assert(!writes && !syncs && gpt_scans==1 && !block.write && !block.flush);
+        assert(block.private_data==(failure?&storage:&fresh));
+        if(!failure) {
+            assert(!storage.block && storage.retired && fresh.block==&block);
+            assert(block.read(&block,0,before,sizeof(before)) && !memcmp(before,disk,sizeof(before)));
+        }
+    }
+    puts("usb-storage: PASS private resume, geometry and sector comparison, write and owner refusals");
+}
 int main(void) {
+    test_reset_resume();
     test_content_commands();
     test_validated_owner_command();
     test_retire();
@@ -460,7 +490,7 @@ int main(void) {
 
 void latency_usb(uint64_t bytes,uint8_t opcode) { (void)bytes; (void)opcode; }
 
-void scheduler_io_checkpoint(void) { assert(!depth || storage.busy);checkpoints++;clock_us+=checkpoint_delay; }
+void scheduler_io_checkpoint(void) { assert(!depth || (block.private_data && ((struct usb_storage *)block.private_data)->busy));checkpoints++;clock_us+=checkpoint_delay; }
 
 bool block_claim_available(struct block_device *d,struct block_device *except) { (void)d;(void)except;return !claim_busy; }
 

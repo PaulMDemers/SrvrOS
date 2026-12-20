@@ -100,7 +100,15 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             assert b"s3-vector:" not in final and b"air72-ecss:" not in final
             assert b"air72-igdm:" not in final and b"air72-gpio:" not in final
             assert b"air72-fields:" not in final and b"s3-irq:" not in final and b"s3-interrupts:" not in final
-            if survey in ("s3-state", "s3-connect"):
+            assert b"xhci-reset:" not in start
+            if survey == "s3-reset":
+                assert final.count(b"xhci-reset:") == 1 and b"SrvrColdTrial001" not in start + final
+                assert final.index(expected.encode()) < final.index(
+                    b"xhci-reset: halted=1 cleared=1 fresh=1 devices=1 port=1 speed=4 "
+                    b"serial=1 descriptors=1 geometry=1 sector=1") < final.index(b"xhci-state: restored=0")
+            else:
+                assert b"xhci-reset:" not in final
+            if survey in ("s3-state", "s3-connect", "s3-reset"):
                 assert final.count(b"xhci-state:") == 2 and b"xhci-reader:" not in final
                 assert final.index(b"air72-s3-usb: revoked=1") < final.index(
                     b"xhci-state: ports=1 stopped=3 saved=1") < final.index(b"xhci-sleep: idle=1")
@@ -108,7 +116,7 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
                     b"xhci-state: restored=0 command_ring=1 resumed=1") < final.index(b"xhci-sleep: held=1")
             else:
                 assert b"xhci-state:" not in final
-            if survey in ("s3-xhci", "s3-state", "s3-connect"):
+            if survey in ("s3-xhci", "s3-state", "s3-connect", "s3-reset"):
                 for snapshot in (start, final):
                     assert snapshot.count(b"xhci: workspace-port=") == 1
                     port = snapshot.index(b"xhci: workspace-port=")
@@ -124,7 +132,7 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
                     b"workspace: ready at /work/srvros-work") < final.index(b"air72-s3-usb: held=1")
             else:
                 assert b"xhci-sleep:" not in final
-            if survey in ("s3-arm", "s3-xhci", "s3-state", "s3-connect"):
+            if survey in ("s3-arm", "s3-xhci", "s3-state", "s3-connect", "s3-reset"):
                 assert final.count(b"air72-s3-usb:") == 2
                 assert final.index(b"workspace: unmounted; USB writes disabled") < final.index(
                     b"air72-s3-usb: revoked=1 generation=1") < final.index(expected.encode()) < final.index(
@@ -530,6 +538,8 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             extra = ["-device", "qemu-xhci,id=xhci", "-drive",
                      f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
                      "-device", "usb-storage,drive=stick,bus=xhci.0"]
+            if survey == "s3-reset":
+                extra[-1] += ",serial=SrvrColdTrial001"
     if home:
         rc6 = "srvros.bcm4360=rc6" in recipe.split()
         if "srvros.bcm4360=discharge" in recipe.split():

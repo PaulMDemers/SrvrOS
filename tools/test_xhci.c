@@ -516,6 +516,10 @@ void net_handle_ethernet_frame(const uint8_t *frame,uint16_t length) {
     (void)frame;(void)length;abort();
 #endif
 }
+bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fresh,void *ctx,
+        usb_bulk_fn bulk,const uint8_t sector[512]) {
+    (void)old;(void)fresh;(void)ctx;(void)bulk;(void)sector;abort();
+}
 bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {
     (void)s;(void)context;(void)bulk;(void)writable;abort();
 }
@@ -10267,7 +10271,35 @@ static void test_workspace_port(void) {
     puts("xhci-workspace: PASS Air 0x281203, exact acknowledgements, failed readback and changes during discovery");
 }
 
+static void test_sleep_identity(void) {
+    struct sleep_serial a={{4,3,'A',0}},b=a;
+    assert(sleep_serial_equal(&a,&b));
+    b.data[3]=1;
+    assert(!sleep_serial_equal(&a,&b));
+    a.data[0]=3;
+    assert(!sleep_serial_equal(&a,&a));
+    uint8_t cfg[9]={9,2,9},copy[9]={9,2,9};
+    static struct xhci_device old,fresh;
+    old.workspace_config_length=9;
+    old.port_id=2;
+    old.speed=3;
+    old.descriptor_buffer=cfg;
+    fresh=old;
+    fresh.descriptor_buffer=copy;
+    assert(sleep_same_device(&old,&fresh));
+    copy[8]=1;
+    assert(!sleep_same_device(&old,&fresh));
+    copy[8]=0;
+    fresh.workspace_descriptor[17]=1;
+    assert(!sleep_same_device(&old,&fresh));
+    fresh.workspace_descriptor[17]=0;
+    fresh.port_id=13;
+    assert(!sleep_same_device(&old,&fresh));
+    puts("xhci-reset: PASS serial, configuration, descriptor and original port binding");
+}
+
 static void test_sleep_rehearsal(void) {
+    test_sleep_identity();
     test_workspace_port();
     test_controller_image();
     struct block_device *parent=sleep_fixture(),other={0};
