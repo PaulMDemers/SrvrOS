@@ -20,7 +20,9 @@ enum fault {
     CLOCK_FAILURE, LOST_ROUTE, ACTIVE_CHANGE, EC_NO_REPLY, STALE_OUTPUT, CLOSED, ON_BATTERY,
     LID_PENDING, LID_STUCK, LID_CHANGED, FACS_CHANGED, WAKE_CHANGED, FIXED_CHANGED, REPAIR_FAILED,
     ARM_DROPPED, ARM_NEIGHBOR, ARM_PENDING, ARM_LOST, ARM_GPE_STUCK, ARM_CLEAR_RETRY, ARM_CLEAR_DROPPED, ARM_TIMEOUT, SLEEP_BUSY, SLEEP_DRIFT, SLEEP_TIMEOUT,
-    CONNECT_DRIFT, CONNECT_DROP, CONNECT_TIMEOUT, CONNECT_WAKE, CONNECT_LID, CONNECT_READ_TIMEOUT
+    CONNECT_DRIFT, CONNECT_DROP, CONNECT_TIMEOUT, CONNECT_WAKE, CONNECT_LID, CONNECT_READ_TIMEOUT,
+    NO_CLOSE, NO_OPEN, NO_SIGNAL, LID_EARLY, LID_LATE_EARLY, LID_BOUNCE, LID_FAST,
+    LID_NO_AC, LID_NO_SCREEN, LID_DROP_ARM, LID_DROP_CLEAR, LID_NO_GPE, LID_BAD_STATUS
 };
 static struct {
     enum fault fault;
@@ -32,6 +34,8 @@ static struct {
     uint8_t ecss;
     uint8_t wake;
     uint64_t time;
+    bool prompt;
+    unsigned samples;
 } m;
 
 static struct acpi_table_info tables[8];
@@ -39,6 +43,15 @@ static unsigned count;
 uint64_t acpi_table_count(void) { return count; }
 const struct acpi_table_info *acpi_table_at(uint64_t i) { assert(i<count); return &tables[i]; }
 void console_printf(const char *fmt, ...) { (void)fmt; }
+void console_write(const char *s) {
+    assert(strstr(s,"CLOSE THE LID NOW") && m.writes==4 && m.toggles==6 && !(m.wake&1));
+    m.prompt=true;
+}
+bool console_sync(void) { return m.prompt && m.fault!=LID_NO_SCREEN; }
+uint32_t s3_read_status(uint32_t ports) {
+    assert(ports==((0x188eu<<16)|0x1800u) && m.prompt);
+    return m.fault==LID_BAD_STATUS ? 0xffffff : ((uint32_t)m.status[LID_BYTE]<<16)|0x100;
+}
 static bool masked(void) { return m.fault != INTERRUPTS_ON; }
 uint16_t irq_legacy_pic_mask(void) { return m.fault == PIC_OPEN ? 0xfdff : 0xffff; }
 const struct acpi_interrupt_source_override *acpi_irq_override(uint8_t irq) {
@@ -56,7 +69,14 @@ bool ioapic_read_gsi(uint32_t gsi, uint32_t *low, uint32_t *high) {
 uint64_t timer_monotonic_us(void) { return m.time; }
 bool timer_delay_us(uint64_t delay) {
     m.time += delay;
-    assert(m.time <= 200000);
+    assert(m.time <= (m.prompt ? 80000000 : 200000));
+    if (m.prompt && delay==20000) {
+        ++m.samples;
+        if ((m.fault==LID_EARLY && m.samples==5) || (m.fault==LID_LATE_EARLY && m.samples==24) ||
+            (m.samples==90 && m.fault!=NO_SIGNAL && m.fault!=NO_CLOSE && m.fault!=NO_OPEN &&
+             m.fault!=LID_FAST && m.enables[LID_BYTE]&1) || (m.samples==17 && m.fault==LID_FAST))
+            m.status[LID_BYTE]|=1;
+    }
     return m.fault != CLOCK_FAILURE;
 }
 static uint16_t inw(uint16_t port) {
@@ -78,6 +98,11 @@ static uint8_t inb(uint16_t port) {
             return m.fault==SLEEP_BUSY || (m.fault==SLEEP_DRIFT && m.ecss_reads==2) ? 3 : m.ecss;
         }
         if (m.ec_address==EC_LID && m.fault==CONNECT_LID && m.ecss_reads) return 2;
+        if (m.ec_address==EC_LID && m.prompt) {
+            if (m.fault==LID_NO_AC && m.samples==29) return 0;
+            if (m.fault==NO_CLOSE || m.samples<10 || (m.fault==LID_BOUNCE && m.samples==12)) return 3;
+            return m.fault==NO_OPEN || m.samples<(m.fault==LID_FAST?17u:90u) ? 2 : 3;
+        }
         if (m.ec_address==EC_LID) return m.fault==CLOSED ? 2 : m.fault==ON_BATTERY ? 1 : 3;
         if (m.enables[LID_BYTE]&1) {
             assert(m.wake&1);
@@ -130,6 +155,8 @@ static void outb(uint16_t port, uint8_t value) {
             m.need_value=false;
             bool dropped = (value&1) ? m.fault==ARM_DROPPED :
                 m.fault==ARM_CLEAR_DROPPED || (m.fault==ARM_CLEAR_RETRY && m.writes==2);
+            if (m.prompt && ((m.writes==5 && m.fault==LID_DROP_ARM) ||
+                             (m.writes==6 && m.fault==LID_DROP_CLEAR))) dropped=true;
             if (!dropped) m.wake=value;
             if (m.fault==ARM_NEIGHBOR && m.writes==1) m.wake ^= 0x10;
             if (m.fault==ARM_PENDING && m.writes==1) m.status[LID_BYTE]|=1;
@@ -145,6 +172,7 @@ static void outb(uint16_t port, uint8_t value) {
         assert(port==GPE_ENABLE+LID_BYTE);
         assert(value==(m.enables[LID_BYTE]^1));
         ++m.toggles;
+        if (m.prompt && m.fault==LID_NO_GPE) return;
         if (m.fault!=LID_STUCK && !(m.fault==ARM_GPE_STUCK && m.writes)) m.enables[LID_BYTE]=value;
         if (m.fault==LID_CHANGED) m.enables[LID_BYTE]|=4;
     }
@@ -328,6 +356,19 @@ int main(int argc, char **argv) {
     }
     arm_tests();
     connect_tests();
+    for(unsigned i=0; i<=LID_BAD_STATUS-NO_CLOSE+1; ++i) {
+        enum fault fault=i ? (enum fault)(NO_CLOSE+i-1) : NORMAL;
+        arm_reset(fault);
+        m.ecss=5;
+        bool pass=roundtrip(m.facs,AIR72_LID);
+        assert(pass==(fault==NORMAL || fault==LID_BOUNCE));
+        assert(m.prompt && m.requests==1 && m.exits==1 && m.repairs==1 && !m.ecss);
+        assert(m.wake==0xa4 && m.enables[LID_BYTE]==4 && !m.control);
+        if (pass) assert(m.paired==3 && m.samples==94 && m.status[LID_BYTE]==1 && m.writes==6);
+        if (fault==LID_EARLY || fault==NO_CLOSE || fault==LID_NO_SCREEN) assert(m.writes==4);
+        if (fault==LID_DROP_CLEAR) assert(m.writes==7);
+    }
+    puts("air72-lid: PASS closed arming, early and missing signals, bounce, timeouts and independent rollback");
     if (argc==2) capture(argv[1]);
     puts("air72-events: PASS masked mode, read-only EC, lid enable rollback and fault injection");
 }

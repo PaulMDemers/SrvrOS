@@ -149,7 +149,7 @@ hashes and Ubuntu recovery verified. GNVS reported OSYS and PWRS
 zero, LIDS one and TCNT four. The old graphics check used a relative PCI offset, so
 this result says nothing about the graphics lid field.
 
-This branch includes main `81de83248` (#616) with Apps `eb854b4`, UI
+This branch includes main `70224da1b` (#673) with Apps `c831f78`, UI
 `4c05fc09c` and Ports `d1868d112`.
 
 Release `fd0f2a44705e72c2` from `c8664b8f7`
@@ -177,10 +177,25 @@ the high-speed workspace on port 2 reopened. The offline replay used
 the two captured GPIO bytes and the inherited ECSS value. Five
 saved hashes and Ubuntu recovery verified. No physical S3 request.
 
-The next isolated test exercises controller reset and reconstruction
-without depending on the saved xHCI state. Scope is the storage-only
-boot path, USB transport, image marker, report and Q35 checks. Leave
-Home, the Pro profiles and the companion pins unchanged.
+The shared SMC worker checks the Air lid sampling deadline before
+selecting the transaction. Pro11,2 battery metadata and values retain
+their separate stage checks. The isolated USB boot exercises neither
+desktop worker. Keep physical Home acceptance separate.
+
+Release `31bca1a1b569dc84` from `c1c7b7acd` passed the awake
+controller reset in `session-00066308cd2dd984-00`. SrvrOS stopped six
+endpoints, rebuilt all four USB devices and reopened the same high-speed
+workspace on port 2. Serial, configuration, geometry, first sector,
+timer delivery, the five receipt hashes and Ubuntu recovery verified.
+The integrated Q35 guest now carries a previously mounted workspace
+across S3. Its evidence is independent of the Air boot.
+
+The next isolated test checks the physical lid signal. Keep the Air
+open until the on-screen prompt, close once for five seconds, then
+reopen. See the [awake lid procedure](../air72-sleep.md#attended-lid-signal).
+Scope includes the shared early status reads, the Air event owner,
+USB state loss in Q35, staging and verification. No physical sleep
+request, ordinary Home change or companion pin change.
 
 ## Unified Home on Air7,2
 

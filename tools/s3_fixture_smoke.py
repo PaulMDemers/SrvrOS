@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove a pre-driver x86 S3 firmware wake in an isolated Q35 guest."""
+"""Verify a firmware wake with a parked USB workspace in an isolated Q35 guest."""
 import argparse
 import hashlib
 import json
@@ -159,6 +159,8 @@ def main():
                     assert entered[2] == resumed[0][0] and int(entered[2], 0) not in (0, kernel)
                     assert 0 < int(entered[1], 0) < 0xa0000
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
+                    status = re.findall(r"^q35-s3-status: pm1=(0x[0-9a-f]+) lid=0$", final, re.M)
+                    assert len(status)==1 and 0x8000 <= int(status[0],16) < 0xffff
                     assert "s3-fixture: retained_root=1 runtime_clock=1" in final
                     assert "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1" in final
                     assert final.count("s3-interrupts: timer_delivered=1") == 2
@@ -238,7 +240,7 @@ def main():
                "pat_restore_verified": True, "pat_saved": pat[1], "pat_firmware": pat[2], "pat_resumed": pat[3],
                "root_admission_verified": True, "retained_root_verified": True, "runtime_clock_verified": True,
                "interrupt_delivery_verified": True,
-               "workspace_parked_before_sleep": True, "usb_state_lost": True,
+               "early_pm1_status": status[0], "workspace_parked_before_sleep": True, "usb_state_lost": True,
                "disk_identity_revalidated": True, "controller_rebuilt": True,
                "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")

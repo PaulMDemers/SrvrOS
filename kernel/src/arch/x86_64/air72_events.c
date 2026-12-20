@@ -3,6 +3,7 @@
 #include <srvros/ec_transport.h>
 #include <srvros/timer.h>
 #include "air72_events.h"
+#include "s3_status.h"
 #include "ioapic.h"
 #include "irq.h"
 #ifndef SRVROS_AIR72_EVENTS_HOST_TEST
@@ -249,8 +250,72 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     return ok;
 }
 
+/* The lid is already closed on entry to a real suspend. Wait for a
+ * stable close before arming here too. Never acknowledge a pending GPE
+ * or consume an EC query. An event seen before opening is ambiguous. */
+static bool wait_lid(struct ec_transport *ec, bool open, unsigned limit, unsigned *samples,
+                     uint32_t *status, bool *early) {
+    unsigned stable=0;
+    for (unsigned i=0; i<limit; ++i) {
+        uint8_t lid;
+        if (!timer_delay_us(20000) || !read_field(ec,EC_LID,&lid) || !(lid&2)) return false;
+        ++*samples;
+        *status=s3_read_status(S3_STATUS_AIR72);
+        if ((*status&0xffff)==0xffff || (*status>>16)==0xff) return false;
+        if ((!open || !(lid&1)) && (*status&(1u<<16))) *early=true;
+        stable=((lid&1)==(unsigned)open)?stable+1:0;
+        if (stable==5) return true;
+    }
+    return false;
+}
+
+static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, uint8_t original) {
+    console_write("\n*** CLOSE THE LID NOW ***\n"
+                  "Count to five, then open it and leave it open.\n"
+                  "Awake signal test. Keep AC and USB attached. No buttons needed.\n");
+    unsigned down=0,up=0;
+    uint32_t closed_status=0,opened_status=0;
+    bool early=false;
+    uint8_t before=0,armed=0,live=0,final=0,lid=0,sleep=255;
+    bool closed=console_sync() && wait_lid(ec,false,2250,&down,&closed_status,&early);
+    bool ready=closed && !early && !(original&1) && original!=0xfe && active_unchanged(active) &&
+        read_field(ec,EC_SLEEP,&sleep) && !sleep && read_field(ec,EC_WAKE,&before) && before==original &&
+        read_field(ec,EC_LID,&lid) && (lid&3)==2 && active_unchanged(active);
+    bool wrote=ready && set_ewlo(ec,before,true);
+    bool submitted=ready && ec->write && ec->phase==EC_DONE;
+    bool verified=wrote && read_field(ec,EC_WAKE,&armed) && armed==(original|1) &&
+        read_field(ec,EC_LID,&lid) && (lid&3)==2 && active_unchanged(active);
+    uint8_t saved=active->gpe[LID_BYTE];
+    if (verified) outb(GPE_ENABLE+LID_BYTE,saved|1);
+    bool paired=verified && inb(GPE_ENABLE+LID_BYTE)==(saved|1) &&
+        read_field(ec,EC_WAKE,&live) && live==armed && !(inb(GPE_STATUS+LID_BYTE)&1);
+    /* Even on an early event, wait for reopen before returning to USB. */
+    bool opened=closed && !ec->poisoned && wait_lid(ec,true,1500,&up,&opened_status,&early);
+    uint8_t enabled=inb(GPE_ENABLE+LID_BYTE);
+    if (verified && (enabled&1)) outb(GPE_ENABLE+LID_BYTE,enabled&~1u);
+    bool masked_again=inb(GPE_ENABLE+LID_BYTE)==saved;
+    bool sampled=submitted && !ec->poisoned && read_field(ec,EC_WAKE,&live);
+    bool cleared=sampled && (live&1) && set_ewlo(ec,live,false);
+    bool checked=sampled && read_field(ec,EC_WAKE,&final);
+    bool retry=cleared && checked && final==(original|1);
+    if (retry) checked=set_ewlo(ec,final,false) && read_field(ec,EC_WAKE,&final);
+    struct snapshot now={0};
+    bool restored=masked_again && (!submitted || (checked && final==original)) &&
+        snapshot(&now) && same_routes(active,&now) && same_enables(active,&now) &&
+        now.control==active->control && now.fixed==active->fixed &&
+        read_field(ec,EC_SLEEP,&sleep) && !sleep && read_field(ec,EC_LID,&lid) && (lid&3)==3;
+    bool pass=closed && paired && enabled==(saved|1) && opened && up>=25 && !early &&
+        (opened_status&(1u<<16)) && live==armed && cleared && !retry && restored;
+    console_printf("air72-lid: closed=%u down=%u paired=%u opened=%u up=%u early=%u before=%x after=%x cleared=%u retry=%u restored=%u pass=%u sleep=0\n",
+        (uint64_t)closed,(uint64_t)down,(uint64_t)paired,(uint64_t)opened,(uint64_t)up,(uint64_t)early,
+        (uint64_t)closed_status,(uint64_t)opened_status,(uint64_t)cleared,(uint64_t)retry,
+        (uint64_t)restored,(uint64_t)pass);
+    return pass;
+}
+
 static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
-    bool check_sleep = check == AIR72_IRQ || check == AIR72_CONNECT;
+    bool connect = check == AIR72_CONNECT || check == AIR72_LID;
+    bool check_sleep = check == AIR72_IRQ || connect;
     bool arm = check_sleep || check == AIR72_ARM;
     if (!arm && check != AIR72_EVENTS) return false;
     struct snapshot before = {0}, active = {0}, final = {0};
@@ -291,7 +356,7 @@ static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
     bool profile = !before.fixed && active.fixed == POWER_BUTTON && before.pic == 0xffff &&
         before.low == 0x10000 && !before.high && !pack(before.gpe) &&
         pack(before.gpe+8) == 0x0004004000000000ull;
-    if (check == AIR72_CONNECT)
+    if (connect)
         read = read && profile && (lid & 3) == 3 && connect_ec(&active, &ec, wake);
     /* Require idle on both sides of arming, even after successful initialization. */
     uint8_t start_sleep = 0xff, end_sleep = 0xff;
@@ -310,6 +375,7 @@ static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
         console_printf("air72-ecss: before=%u after=%u idle=%u\n",
             (uint64_t)start_sleep, (uint64_t)end_sleep, (uint64_t)stable);
     }
+    if (stable && check==AIR72_LID) stable=lid_signal(&active,&ec,wake);
     bool exited = mode(false);
     bool route_ok = snapshot(&final) && same_routes(&before, &final);
     bool enables = same_enables(&before, &final);

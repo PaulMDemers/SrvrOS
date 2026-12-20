@@ -2775,6 +2775,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 #ifdef SRVROS_AIR_BCM4360
 static void air72_arm_with_usb_halted(void) {
     s3_air72_preflight(memmap_request.response,
+        initramfs_find("/Air72-S3.lid") ? AIR72_LID :
         (initramfs_find("/Air72-S3.connect") || initramfs_find("/Air72-S3.reset")) ? AIR72_CONNECT :
         initramfs_find("/Air72-S3.state") ? AIR72_IRQ : AIR72_ARM);
 }
@@ -3924,8 +3925,9 @@ void kmain(void) {
     const struct initramfs_file *state_only=initramfs_find("/Air72-S3.state");
     const struct initramfs_file *connect=initramfs_find("/Air72-S3.connect");
     const struct initramfs_file *usb_reset=initramfs_find("/Air72-S3.reset");
-    const struct initramfs_file *usb_state=usb_reset ? usb_reset : connect ? connect : state_only;
-    unsigned usb_markers=!!usb_link + !!state_only + !!connect + !!usb_reset;
+    const struct initramfs_file *lid_trial=initramfs_find("/Air72-S3.lid");
+    const struct initramfs_file *usb_state=lid_trial ? lid_trial : usb_reset ? usb_reset : connect ? connect : state_only;
+    unsigned usb_markers=!!usb_link + !!state_only + !!connect + !!usb_reset + !!lid_trial;
     const struct initramfs_file *usb_sleep=usb_state ? usb_state : usb_link;
     storage_only=bcm_ordinary && !bcm_power && usb_markers==1 && usb_sleep->size==1 &&
         usb_sleep->data[0]=='1' && !initramfs_find("/Air72-S3.readonly") &&
@@ -4545,7 +4547,8 @@ void kmain(void) {
                 workspace_log_quiesce(5000);
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
             if(logging && (!!survey + !!trial + !!events + !!arm + usb_markers)==1 && marker->size==1 && marker->data[0]=='1') {
-                console_write(usb_reset ? "Testing USB controller reset. Keep lid open and drive attached. No sleep request.\n" :
+                console_write(lid_trial ? "Checking lid wake. Wait for the close prompt. Keep AC and USB attached.\n" :
+                    usb_reset ? "Testing USB controller reset. Keep lid open and drive attached. No sleep request.\n" :
                     connect ? "Checking EC startup, lid wake, wake address and timer. Keep lid open. No sleep request.\n" :
                     usb_state ? "Testing USB, wake address and timer. Keep lid open. No sleep request.\n" :
                     usb_sleep ? "Testing USB halt and restart. Keep the lid open. No sleep request.\n" :
@@ -4559,7 +4562,7 @@ void kmain(void) {
                 bool revoked=parking && workspace_sleep_parked(ticket);
                 if(parking)console_printf("air72-s3-usb: revoked=%u generation=%u\n",(uint64_t)revoked,ticket);
                 if(usb_sleep) {
-                    enum xhci_sleep_mode mode=usb_reset ? XHCI_SLEEP_RESET : !usb_state ? XHCI_SLEEP_LINK :
+                    enum xhci_sleep_mode mode=(usb_reset || lid_trial) ? XHCI_SLEEP_RESET : !usb_state ? XHCI_SLEEP_LINK :
                         display_profile_is_air72_board() ? XHCI_SLEEP_AIR72 : XHCI_SLEEP_Q35;
                     if(!storage_only || !revoked || !xhci_sleep_rehearse(
                             block_parent(workspace_parked_device()),air72_arm_with_usb_halted,mode)) {

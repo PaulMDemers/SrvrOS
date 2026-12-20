@@ -19,6 +19,7 @@
 #include "lapic.h"
 #include "s3_rtc_trace.h"
 #include "s3_vector.h"
+#include "s3_status.h"
 
 extern const uint8_t s3_wake_start[], s3_wake_end[], s3_wake_segment[];
 extern const uint8_t s3_wake_cr3[], s3_wake_efer[], s3_wake_cr0[];
@@ -29,7 +30,7 @@ extern const uint8_t s3_wake_rtc_base[];
 extern volatile uint16_t s3_resume_pm1_status;
 extern volatile uint8_t s3_resume_lid_status;
 extern volatile uint64_t s3_resume_firmware_pat;
-extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native, uint8_t rtc_base);
+extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native, uint8_t rtc_base, uint32_t ports);
 extern void s3_fixture_resume(void);
 extern void s3_private_resume(void);
 extern volatile uint64_t s3_resume_wake_cr3;
@@ -512,7 +513,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=rehearsal sleep=0\n");
         return;
     }
-    bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT;
+    bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID;
     if (check == AIR72_EVENTS || check == AIR72_ARM || timer_check) {
         if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
             !s3_root_admitted(root, false) || !timer_reference_ready()) {
@@ -522,7 +523,9 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         bool passed = air72_event_check(data, check);
         if (timer_check && passed && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
-            if (data[32] == 1 && !inw(0x1804) && !(inb(0x188e)&1) &&
+            /* A freshly observed lid event may still be latched. Its
+             * enable must be off. This image never requests sleep. */
+            if (data[32] == 1 && !inw(0x1804) && (check == AIR72_LID || !(inb(0x188e)&1)) &&
                 !(inb(0x189e)&1) && !(inb(0x1899)&0x40) && s3_rehearse(facs, low, 0x1804))
                 s3_interrupts_rehearse();
         }
@@ -699,6 +702,8 @@ static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port)
 static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t facs,
     uint16_t port, unsigned type, bool native, uint8_t rtc_base, enum s3_transition *transition) {
     *transition = S3_NOT_REQUESTED;
+    uint32_t ports = native ? S3_STATUS_PRO81 : S3_STATUS_Q35;
+    if (port != (uint16_t)ports + 4 || type != (native ? 5u : 1u)) return false;
     uint64_t root = vmm_kernel_address_space(), cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
     bool desktop = scheduler_s3_parked();
@@ -753,7 +758,9 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
             console_printf("s3-fixture: enter vector=%x root=%x\n", low, native ? root : w.root);
             uint16_t sleep = (uint16_t)((control & ~(7u << 10)) | (type << 10));
             if (native) outw(port, sleep);
-            returned = s3_fixture_enter(port, sleep | (1u << 13), native, rtc_base);
+            s3_resume_pm1_status = UINT16_MAX;
+            s3_resume_lid_status = UINT8_MAX;
+            returned = s3_fixture_enter(port, sleep | (1u << 13), native, rtc_base, ports);
             *transition = returned ? S3_RETURNED_VIA_VECTOR : S3_RETURNED_IN_PLACE;
             if (native) outw(port, control);
         }
@@ -876,7 +883,8 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     bool irq_saved = s3_interrupts_capture(&interrupts, "q35-pre-sleep");
     enum s3_transition transition;
     bool woke = admission && irq_saved && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
-    bool retained = woke && scheduler_s3_parked() &&
+    console_printf("q35-s3-status: pm1=%x lid=%u\n", (uint64_t)s3_resume_pm1_status, (uint64_t)s3_resume_lid_status);
+    bool retained = woke && s3_resume_pm1_status!=UINT16_MAX && !s3_resume_lid_status && scheduler_s3_parked() &&
         vmm_virt_to_phys_in_space(retained_root, test_address, &retained_mapping) &&
         retained_mapping == frame && *contents == sentinel;
     if (woke) gdt_resume_tss();

@@ -150,7 +150,7 @@ s3_resume_wake_cr3: .quad 0
 s3_resume_firmware_pat: .quad 0
 .Lreturn_gdtr: .skip 10
 .Lreturn_idtr: .skip 10
-.Lreturn_native: .byte 0
+.Lreturn_ports: .long 0
 .Lreturn_rtc_base: .byte 0
 .balign 2
 .global s3_resume_pm1_status, s3_resume_lid_status
@@ -174,10 +174,10 @@ s3_fixture_enter:
     movq %rax, .Lreturn_cr4(%rip)
     sgdt .Lreturn_gdtr(%rip)
     sidt .Lreturn_idtr(%rip)
-    movb %dl, .Lreturn_native(%rip)
+    movl %r8d, .Lreturn_ports(%rip)
     movb %cl, .Lreturn_rtc_base(%rip)
     wbinvd
-    movl %edx, %r8d
+    movzbl %dl, %r8d
     movl %edi, %edx
     movb $0xa0, %al
     outb %al, $0x80
@@ -188,7 +188,7 @@ s3_fixture_enter:
      * Leave the FACS vector installed while hardware completes entry. */
     testl %r8d, %r8d
     jz .Lsleep_returned
-    movw $0x400, %dx
+    movw .Lreturn_ports(%rip), %dx
     movl $1000000, %ecx
 .Lwait_for_sleep:
     inw %dx, %ax
@@ -215,19 +215,36 @@ s3_private_resume:
     jmp s3_fixture_resume
 .size s3_private_resume, . - s3_private_resume
 
+/* No stack on the wake path. Preserve EDI:ESI (the firmware PAT).
+ * Use the same reads in an awake trial and in the first wake code. */
+.macro sample_status
+    xorl %eax, %eax
+    inw %dx, %ax
+    shrl $16, %edx
+    jz 993f
+    movl %eax, %ecx
+    xorl %eax, %eax
+    inb %dx, %al
+    shll $16, %eax
+    orl %ecx, %eax
+993:
+.endm
+
+.global s3_read_status
+.type s3_read_status, @function
+s3_read_status:
+    movl %edi, %edx
+    sample_status
+    ret
+.size s3_read_status, . - s3_read_status
+
 .type s3_fixture_resume, @function
 s3_fixture_resume:
-    /* Capture native wake status before restoring any ACPI registers or
-     * touching drivers. The fixed ports are gated by the Apple FADT. */
-    cmpb $0, .Lreturn_native(%rip)
-    je .Lresume_stack
-    movw $0x400, %dx
-    inw %dx, %ax
+    movl .Lreturn_ports(%rip), %edx
+    sample_status
     movw %ax, s3_resume_pm1_status(%rip)
-    movw $0x424, %dx
-    inb %dx, %al
+    shrl $16, %eax
     movb %al, s3_resume_lid_status(%rip)
-.Lresume_stack:
     movl %esi, s3_resume_firmware_pat(%rip)
     movl %edi, s3_resume_firmware_pat+4(%rip)
     movq .Lreturn_stack(%rip), %rsp

@@ -17,7 +17,7 @@ The local capture stays outside the repository.
 | --- | --- |
 | SSDT3 Apple SsdtS3 declares types 5 and 5 | The sleep types match the Pro. The control ports differ. |
 | FACP legacy and extended FACS pointers both 0x8ad06000 | Resolve both again at boot. Require alignment, ACPI NVS, a mapped 64-byte FACS, clear wake vectors and a free global lock. |
-| PM1 events 0x1800, control 0x1804, SCI 9 | The native Pro assembly reads different wake ports. It cannot serve this Air unchanged. |
+| PM1 events 0x1800, control 0x1804, SCI 9 | Use the Air status pair. The Pro uses 0x400 and 0x424. |
 | GPE0 at 0x1880, 16 status and 16 enable bytes | LID0._PRW returns GPE 0x70 in both OS branches. Its status and enable bits are bit 0 of 0x188e and 0x189e. |
 | EC query GPE 0x4e | EC query delivery uses bit 6 of 0x1899. _Q20 and _LID read ELSW. _PSW writes EWLO when ECOK is set. |
 
@@ -485,12 +485,42 @@ Photograph the screen before a manual restart. Verify the saved exit log
 with `tools/air72_power.py --s3-reset`. This exercises controller reset
 while powered. Actual power loss and live Home recovery remain untested.
 
-## Remaining sleep work
-
 Release `31bca1a1b569dc84` passed the awake controller reset on the
 reference Air. All four root devices returned and the port 2 high-speed
 workspace matched its serial, descriptors, geometry and sector. The
 timer delivered three ticks. The workspace reopened and Ubuntu recovered.
+
+## Attended lid signal
+
+Use `--air72-s3-lid` on the reference Air with AC and the direct
+workspace attached, empty SD slot and no other USB device. Wait for
+**CLOSE THE LID NOW**, close it once, count to five and reopen it.
+Leave it open for the automatic return. The machine stays awake. If
+the prompt times out, leave the lid open. Photograph a stop message
+before manually restarting.
+
+The trial performs the two open-lid arm cycles first. It then samples
+the EC every 20 ms with a limit of 2,250 close and 1,500 reopen
+samples. It requires five consecutive observations of each state. It
+checks AC, idle ECSS and clear GPE status before arming EWLO and
+GPE 0x70 with the lid closed. The EC query route stays disabled. A
+fresh GPE status bit must be present after opening. A bit already set
+on a closed sample cannot qualify. The trial disarms the GPE before
+restoring EWLO, checks the original enable bytes and leaves status
+bits untouched. It preserves the USB recovery path on a missed signal.
+
+The early assembly sampler uses the same PM1 and lid status reads
+for the awake observation and the wake entry. Q35 reads PM1 at
+0x600 without a lid port. The Pro keeps 0x400 and 0x424. Only the
+Air observation uses 0x1800 and 0x188e. The physical Air remains
+excluded from the instruction that requests sleep.
+
+Run `make test-air72-events test-air72-power-report`. Check the
+saved exit log with `python3 tools/air72_power.py --s3-lid EXIT_LOG`.
+A positive result establishes an awake signal on this unit. Only a
+later wake through the installed vector can establish resume from S3.
+
+## Remaining sleep work
 
 Before Air S3,
 verify firmware preparation and wake handling, interrupt restoration after power loss,

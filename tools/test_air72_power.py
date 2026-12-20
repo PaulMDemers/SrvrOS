@@ -120,6 +120,19 @@ class ConnectedPower(unittest.TestCase):
         rebuilt = ("xhci-reset: halted=1 cleared=1 fresh=1 devices=4 port=13 speed=4 "
                    "serial=1 descriptors=1 geometry=1 sector=1\n")
         cold = initialized.replace(reader, rebuilt).replace(restore, restore.replace("restored=1", "restored=0"))
+        edge = ("*** CLOSE THE LID NOW ***\n"
+                "air72-lid: closed=1 down=200 paired=1 opened=1 up=190 early=0 before=0x100 after=0x10100 "
+                "cleared=1 retry=0 restored=1 pass=1 sleep=0\n")
+        observed = cold.replace("air72-events-active:", edge + "air72-events-active:")
+        self.assertTrue(verify_s3_inventory(observed, lid=True)["lid_signal"])
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(observed, reset=True)
+        for bad in (cold, observed + edge, edge + cold, cold + edge, observed.replace("down=200", "down=0"),
+                    observed.replace("up=190", "up=24"), observed.replace("before=0x100", "before=0x10100"),
+                    observed.replace("after=0x10100", "after=0x100"), observed.replace("early=0", "early=1"),
+                    observed.replace("paired=1 opened", "paired=0 opened"), observed.replace("after=0x10100", "after=0xff0100")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, lid=True)
         result = verify_s3_inventory(cold, reset=True)
         self.assertTrue(result["controller_reset"] and not result["controller_restored"])
         with self.assertRaises(ValueError):
