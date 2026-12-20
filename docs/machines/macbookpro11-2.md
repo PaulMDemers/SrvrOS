@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 primary selector restoration · scope
+
+Continue #681 on the accepted pins with a separate RAM Retina kernel,
+host fault injection and log replay. After the Pro PCI fence, switch
+only PCI offset `80` from `18001000` to the observed ROM address
+`1810a000` and restore the saved value. Require unchanged companion
+selectors, status and fence through exit. No BAR mapping, ROM read,
+driver, radio, DMA enable or Home changes.
+
 ### BCM4360 selector and fixed ChipCommon identification · 20 December 2026
 
 **Both fixed reads passed without a selector write.** Source
