@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 wrapper allocation scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Model wrapper status
+and the 304-byte host allocation with a hard pre-queue stop. No native
+attachment, DMA, hardware access, applied MMIO writes or pin changes.
+
 ### BCM4360 offline radio identification · 20 December 2026
 
 On the synthetic type 11 path the second radio halfword controlled
