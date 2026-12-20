@@ -5942,3 +5942,43 @@ batches and 23/24 displaced-window batches using monitor input. All
 51 scan queries fell back as required without a physical panel.
 Saved evidence, clean unmount and reset passed. Native measurements
 and visual comparison remain pending.
+
+#### 2026-12-19 · Interactive Pro motion return
+
+Release `c771a4e287fbd802` from `455f44bc8`, session
+`00066308d05d79e4-00`. All four rounds ran for approximately ten
+seconds each. The ordinary rounds recorded 619 pointer batches and
+263 displaced-window batches respectively. The latter also contained
+220 pointer-only batches. The corresponding B rounds had 541 pointer
+batches and 513 window batches. Different motion exposure prevents
+a like-for-like throughput comparison.
+
+| B activity | Deferred | Fresh fit | Fallback after retry | Mean / max to resample | Mean / max through upload |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Pointer | 29/541 | 29 | 0 | 10.002 / 10.203 ms | 10.043 / 10.244 ms |
+| Window drag | 43/513 | 25 | 18 | 13.538 / 20.444 ms | 15.348 / 22.649 ms |
+
+For deferred batches only, intervals start at the initial scan query.
+Further motion merged into 28 pointer and 39 drag retries. The
+10 ms prediction was closer for the pointer. The counters do not
+separate the cost of new damage, recomposition and dispatch delay.
+Across both B rounds, 592 batches fit and 462 used ordinary fallback,
+including 444 without a retry. No invalid samples, pending damage or
+recorded fit overruns. The aggregate fallback count is not split by
+activity. The counters cannot establish visible tearing or end-to-end
+latency. Keep this diagnostic out of production.
+
+Exit, mapping cleanup and the four archived log hashes verified. Only
+the metadata index changed among existing USB files. Recovery and the
+Ubuntu loaders matched, and the GRUB environment showed an empty
+one-shot entry. Both AHCI samples showed running engines with no
+commands outstanding. The reservations held. Wi-Fi stayed fenced,
+both shared remapper samples showed translation off and the blitter
+port stayed sealed with no retirement or grant.
+
+The operator found both pointer rounds fine with little difference
+and saw little difference between the drag rounds. This trial showed
+no clear visible benefit from retrying. Retain ordinary presentation.
+For further drag work, distinguish immediate fallback reasons and
+record damage dimensions and elapsed recomposition time before
+changing retry policy.
