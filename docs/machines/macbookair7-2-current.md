@@ -317,11 +317,18 @@ then zero without retry. Both pads, wake sources, timer, PCI commands
 and USB 3 workspace on port 13 recovered. Both logs, five hashes and
 the recovery image verified. This was an awake test.
 
-Next scope on `86f982578` with unchanged pins covers executing the
-64-bit wake return from the temporary page, validating PCI resources
-before handback, Q35 S3 regression, the Air staging profile and return
-verification. Keep the Pro wake path, previous Air profiles and ordinary
-Home behavior intact. No Air PM1 sleep request.
+Release `a6e9f79c9109f90a` at `a5f8d4625` passed the awake return
+in `session-00066317a46b3c4f-00`. The copied 64-bit branch reported
+the expected root 0x205a000. All 26 PCI functions and 11 bridge windows
+matched. ECSS cleared without retry, both pads recovered and the disk
+sector matched on port 13. Both logs, five hashes and recovery verified.
+
+Next scope on `86f982578` with unchanged pins is a separate, attended
+Air7,2 S3 entry from the storage-only kernel. Use a keyboard light code
+for the CPU return, then reset to Ubuntu without touching USB or the
+display on wake. Cover the Air fixture, SMC, boot tools, simulated
+faults and evidence handling. Keep existing awake profiles, Pro8,1
+and ordinary Home separate. No automatic acceptance from a reboot.
 
 ## Unified Home on Air7,2
 
