@@ -2011,6 +2011,15 @@ This profile returns automatically without launching Home.
 #### Air BCM4360 held transmit request
 
 Use `--air-bcm4360-tx-hold` alone with the private desktop volume.
+On Air7,1 first verify successful passive discovery and check that
+Ubuntu's current network matches the configured Home name and channel
+161 without recording the name or address. Use
+`make -j2 test-air71-tx-hold air71-tx-hold` and the Air7,1 workspace
+`6ADA-85BB`. Keep AC and USB connected for the automatic trial.
+Require the saved attach checkpoint, two passive scans, restored receive
+filter, both PCI handbacks, balanced mappings, catalog removal and Ubuntu
+Wi-Fi recovery. If the configured peer is missing, record the incomplete
+attempt. Never substitute another network.
 On Air6,1 require a successful passive trial with a live peer matching
 the configured Home network on this unit. Preserve that release for
 recovery.

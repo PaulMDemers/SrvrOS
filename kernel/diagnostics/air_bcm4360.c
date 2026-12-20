@@ -276,6 +276,11 @@ static const bool air71_receive=true;
 static const bool air71_receive=false;
 #endif
 
+#ifdef SRVROS_AIR71_HOLD
+static const bool air71_hold=true;
+#else
+static const bool air71_hold=false;
+#endif
 #ifdef SRVROS_AIR71_DISCOVER
 static const bool air71_discover=true;
 #else
@@ -291,7 +296,7 @@ static bool air71_before_listen(void) {
     const struct sta_result *r=&radio_result;
     radio_result.pcie_status=device_status();
     return air71_receive && layout==&air71 && !(r->pcie_status&0x2e) &&
-        r->bands && r->channels && (air71_discover?(r->channel && r->channel<197 && scan.allowed[r->channel]):r->channel==161) && !r->tune_error && !r->mpc_error &&
+        r->bands && r->channels && ((air71_discover || air71_hold)?(r->channel && r->channel<197 && scan.allowed[r->channel]):r->channel==161) && !r->tune_error && !r->mpc_error &&
         r->ring_valid && r->ring_heads==15 && r->tx_idle==15 && !r->tx_maps &&
         r->verified==256 && r->rx_maps==256 && !r->unmaps && !r->refused &&
         !r->timed_out && !r->other_rx && !r->aux_changed;
@@ -306,7 +311,7 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
-    if(layout==&air71 && (!air71_receive || passive!=air71_discover || tx_hold || probe_once_mode || association_mode ||
+    if(layout==&air71 && (!air71_receive || passive!=(air71_discover || air71_hold) || tx_hold!=air71_hold || probe_once_mode || association_mode ||
        !air71_receive_scope() ||
        !preparing || !receiving || !probe_passed || exposed || !retired ||
        radio_result.rx_gate!=4 || !radio_result.attempted || !air71_before_listen()))return false;
@@ -496,7 +501,8 @@ static bool air71_receive_scope(void) {
 }
 static void attach(uint64_t root) {
     if(private_air71 && (receiving!=(air71_receive && preparing) || exposed || layout!=&air71 || lease.requested || rejoin.enabled ||
-                        passive!=(air71_discover && preparing) || client_mode || prove_mode || personal.enabled))return;
+                        passive!=((air71_discover || air71_hold) && preparing) || tx_hold!=(air71_hold && preparing) ||
+                        probe_once_mode || association_mode || client_mode || prove_mode || personal.enabled))return;
 #if defined(SRVROS_AIR71_ATTACH) && !defined(SRVROS_AIR71_PREPARE)
     if(preparing)return;
 #endif
@@ -525,7 +531,7 @@ static void attach(uint64_t root) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .discovery_only=air71_discover && receiving,
-            .single_batch=air71_receive && !sustained && !air71_discover && receiving,
+            .single_batch=air71_receive && !sustained && !air71_discover && !air71_hold && receiving,
             .before_listen=air71_receive && receiving?air71_before_listen:air61_dma_trial() && receiving?air61_before_listen:NULL,
             .master=(!private_air71 || air71_receive) && receiving?receive_master:NULL,.scan=passive?&scan:NULL,
             .proof=prove_mode && !rejoin.surveying?&secret.wire:NULL,
@@ -534,7 +540,7 @@ static void attach(uint64_t root) {
             .hold=tx_hold && !rejoin.surveying?&proposal:NULL,.join=tx_hold && !rejoin.surveying?live_join.request:NULL,
             .scan_turn=!private_air71 && lease.requested?home_scan_turn:NULL,
             .connect_turn=!private_air71 && client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
-            .prepare_peer=!private_air71 && passive?home_prepare_peer:NULL,
+            .prepare_peer=air71_hold && tx_hold?prepare_live_peer:!private_air71 && passive?home_prepare_peer:NULL,
             .focused=passive && !air71_discover?&focused:NULL,.target=air71_discover?NULL:(const char *)target_name(),.personal=personal.enabled,
             .retry_empty_focus=layout==&air61 && rejoin.surveying && !personal.enabled,
             .target_size=air71_discover?0:target_size(),.target_channel=air71_discover?0:target_channel(),
@@ -546,13 +552,17 @@ static void attach(uint64_t root) {
 #ifdef SRVROS_AIR71_RECEIVE
             passed=pmm_frames_have_tag(pool,ARENA,PMM_FRAME_DMA) && sta_prepare(&ops,x) &&
                 x->mastered && x->published && x->stopped && x->fenced && x->filter_restored &&
-                x->mac_before==x->mac_after && !x->rx_error && !x->tx_fault && (air71_discover || x->beacon_fcs) &&
-                x->completed && x->checked_frames && !x->tx_maps && !x->timed_out && x->unmaps==x->rx_maps;
-            if(air71_discover) {
+                x->mac_before==x->mac_after && !x->rx_error && !x->tx_fault && (air71_discover || air71_hold || x->beacon_fcs) &&
+                x->completed && x->checked_frames && x->tx_maps==(unsigned)air71_hold && !x->timed_out &&
+                x->unmaps==x->rx_maps+x->tx_maps;
+            if(air71_discover || air71_hold) {
                 passed=passed && scan.complete && scan.passive==1 && scan.phase==6 && !scan.error &&
                     scan.visits>=2 && !scan.delta && !scan.scan_channel && scan.hw_channel==x->channel &&
                     !scan.tx_paused && scan.tx_stops==scan.tx_resumes && scan.tx_empty_before==15 &&
-                    scan.tx_empty_after==15 && !scan.policy_step && !focused.complete && !scan.live_peer &&
+                    (air71_hold?(focused.complete && focused.passive==1 && !focused.error &&
+                        scan.policy_verified && scan.policy_restored && !scan.restore_error && scan.live_peer &&
+                        proposal.held && proposal.idle && proposal.verified && !proposal.active):
+                        (scan.tx_empty_after==15 && !scan.policy_step && !focused.complete && !scan.live_peer)) &&
                     x->rounds && x->consumed==x->refilled && x->rx_maps==256+x->refilled &&
                     x->service_gate==6 && x->irq_claimed && x->irq_deferred &&
                     x->timer_requests==x->timer_repeats && x->elapsed_us<=15000000u;
@@ -570,7 +580,7 @@ static void attach(uint64_t root) {
                     x->polls<=8000 && x->elapsed_us<=1000000u;
             }
             if(exposed && (!x->fenced || (x->mastered && (!x->stopped || !x->filter_restored))))retired=false;
-            phase=air71_discover?"discover":sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
+            phase=air71_hold?"tx-incomplete":air71_discover?"discover":sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
 #else
             passed=sta_prepare(&ops,x) && x->bands && x->channels && !x->mpc_error &&
                 x->held && x->io_checked && x->initial_index==x->rx_index &&
@@ -713,7 +723,9 @@ bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
 #ifdef SRVROS_AIR71_ATTACH
-#ifdef SRVROS_AIR71_RECEIVE
+#ifdef SRVROS_AIR71_HOLD
+    const enum air_bcm_scope expected=AIR_BCM_HOLD;
+#elif defined(SRVROS_AIR71_RECEIVE)
     const enum air_bcm_scope expected=AIR_BCM_PASSIVE;
 #elif defined(SRVROS_AIR71_PREPARE)
     const enum air_bcm_scope expected=AIR_BCM_PREPARE;
@@ -1099,12 +1111,24 @@ static void restart_radio(uint64_t root) {
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
 #ifdef SRVROS_AIR71_PREPARE
-    if(layout!=&air71 || !retired || exposed || mode!=(air71_discover?STA_PASSIVE:air71_receive?STA_RECEIVE:STA_PREPARE))return;
-    passive=air71_discover;
+    if(layout!=&air71 || !retired || exposed || mode!=(air71_hold?STA_TX_HOLD:air71_discover?STA_PASSIVE:air71_receive?STA_RECEIVE:STA_PREPARE))return;
+    tx_hold=air71_hold;
+    passive=air71_discover || air71_hold;
     receiving=air71_receive;
     preparing=true;
     run_stage();
-    if(air71_discover) {
+    if(air71_hold) {
+        /* Replay both surveys after fencing and PCI handback. Only the
+         * intercepted queue may retain a descriptor, checked by build_join. */
+        passed=passed && retired && decode_surveys() && binding.ready && !networks.excess;
+        erase_private(focused.data,sizeof focused.data);
+        erase_private(focused.station,sizeof focused.station);
+        erase_private(scan.data,sizeof scan.data);
+        erase_private(scan.station,sizeof scan.station);
+        erase_private(&live_join,sizeof live_join);
+        discovery_trial();
+        validate_transfer(false);
+    } else if(air71_discover) {
         passed=passed && retired && decode_scan(&scan);
         erase_private(scan.data,sizeof scan.data);
         erase_private(scan.station,sizeof scan.station);

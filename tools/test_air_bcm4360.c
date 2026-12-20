@@ -2583,6 +2583,35 @@ static void desktop_boundaries(void) {
     result=NULL;
 }
 
+static int check_held_tx(void) {
+    if(IS("rxscanfocustxwatch")) {
+        assert(!passed && retired && proposal.held && !held_buffer && !bus && !controller);
+        assert(radio_result.timed_out && radio_result.fenced && radio_result.stopped && !stops && !(cfg[1]&MASTER));
+        printf("PASS BCM4360 %s\n",scenario);
+        return 0;
+    }
+    bool ok=IS("rxscanfocustx") || IS("rxscanfocustxlate") || IS("rxscanfocustxreturn");
+    bool empty=IS("rxscanfocustxdenied") || IS("rxscanfocustxdrop");
+    assert(retired && !maps && !outgoing && !held_buffer && !(cfg[1]&MASTER));
+    assert(passed==ok && radio_result.stopped && radio_result.fenced && proposal.idle);
+    assert(radio_result.tx_maps==!empty && radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps);
+    assert(proposal.maps==proposal.unmaps && proposal.cleared==!empty);
+    if(ok) {
+        assert(retunes==IS("rxscanfocustxreturn"));
+        assert(proposal.held && proposal.verified && proposal.phase==5 && proposal.requests==1);
+        assert(proposal.kind==(IS("rxscanfocustxlate")?0x40:0xb0) && proposal.header==96);
+        assert(scan.policy_restored && binding.ready && networks.verified && networks.removed);
+    } else if(empty) {
+        assert(!proposal.held && !proposal.requests && scan.policy_restored);
+        assert(IS("rxscanfocustxdrop")?proposal.waits==20000:proposal.error==(unsigned)-23);
+    } else if(IS("rxscanfocustxwrong") || IS("rxscanfocustxpeer"))assert(proposal.held && !proposal.verified);
+    else if(IS("rxscanfocustxcancel"))assert(proposal.phase==3 && proposal.cancel==(unsigned)-1);
+    else if(IS("rxscanfocustxaway"))assert(proposal.phase==4 && retunes==1);
+    else assert(radio_result.refused==BAD_QUEUE);
+    printf("PASS BCM4360 %s\n",scenario);
+    return 0;
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);scenario=argv[1];
     if(IS("profilestore")) {
@@ -2755,7 +2784,8 @@ int main(int argc,char **argv) {
     bool clean=air_bcm4360_probe(air61_settings ? AIR_BCM_PROFILES : air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
-        air61_hold ? AIR_BCM_HOLD : air61_rx || air71_rx ||
+        air61_hold || (air71_hold && (air71_rx || IS("air71both") || IS("air71sub") || IS("air71bar"))) ?
+        AIR_BCM_HOLD : air61_rx || air71_rx ||
         (air71_receive && (IS("air71both") || IS("air71sub") || IS("air71bar"))) ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         prepare_trial ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
@@ -2763,6 +2793,21 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR71_RECEIVE
     if(air71_rx) {
         assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
+        if(air71_hold) {
+            for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=STA_TX_HOLD)air_bcm4360_prepare(m);
+            assert(!preparing && !grants && calls==1 && !receive_master(true));
+            air_bcm4360_prepare(STA_TX_HOLD);
+            air_bcm4360_prepare(STA_TX_HOLD);
+            assert(grants==1 && exposed && frees==1 && calls==2 && !watching && (cfg[1]&INTX_OFF));
+            assert(!probe_once_mode && !association_mode && !probe_result.sent && !link_result.published);
+            for(unsigned i=0;i<sizeof discovery;i++)assert(!((uint8_t *)&discovery)[i]);
+            for(unsigned i=0;i<sizeof scan.data/sizeof *scan.data;i++)assert(!scan.data[i] && !focused.data[i]);
+            for(unsigned i=0;i<sizeof live_join;i++)assert(!((uint8_t *)&live_join)[i]);
+            if(passed)assert(!strcmp(phase,"tx-held") && detaches==2 && radio_result.filter_restored &&
+                !radio_result.allocated && !radio_result.active && !radio_result.timers && !radio_result.pending &&
+                !radio_result.down_pending && !radio_result.packets && !radio_result.refused);
+            return check_held_tx();
+        }
         for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=(air71_discover?STA_PASSIVE:STA_RECEIVE))air_bcm4360_prepare(m);
         assert(!preparing && !grants && calls==1 && !receive_master(true));
         air_bcm4360_prepare(air71_discover?STA_PASSIVE:STA_RECEIVE);
@@ -3403,34 +3448,7 @@ int main(int argc,char **argv) {
         printf("PASS BCM4360 %s\n",scenario);
         return 0;
     }
-    if(tx_case()) {
-        if(IS("rxscanfocustxwatch")) {
-            assert(!passed && retired && proposal.held && !held_buffer && !bus && !controller);
-            assert(radio_result.timed_out && radio_result.fenced && radio_result.stopped && !stops && !(cfg[1]&MASTER));
-            printf("PASS BCM4360 %s\n",scenario);
-            return 0;
-        }
-        bool ok=IS("rxscanfocustx") || IS("rxscanfocustxlate") || IS("rxscanfocustxreturn");
-        bool empty=IS("rxscanfocustxdenied") || IS("rxscanfocustxdrop");
-        assert(retired && !maps && !outgoing && !held_buffer && !(cfg[1]&MASTER));
-        assert(passed==ok && radio_result.stopped && radio_result.fenced && proposal.idle);
-        assert(radio_result.tx_maps==!empty && radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps);
-        assert(proposal.maps==proposal.unmaps && proposal.cleared==!empty);
-        if(ok) {
-            assert(retunes==IS("rxscanfocustxreturn"));
-            assert(proposal.held && proposal.verified && proposal.phase==5 && proposal.requests==1);
-            assert(proposal.kind==(IS("rxscanfocustxlate")?0x40:0xb0) && proposal.header==96);
-            assert(scan.policy_restored && binding.ready && networks.verified && networks.removed);
-        } else if(empty) {
-            assert(!proposal.held && !proposal.requests && scan.policy_restored);
-            assert(IS("rxscanfocustxdrop")?proposal.waits==20000:proposal.error==(unsigned)-23);
-        } else if(IS("rxscanfocustxwrong") || IS("rxscanfocustxpeer"))assert(proposal.held && !proposal.verified);
-        else if(IS("rxscanfocustxcancel"))assert(proposal.phase==3 && proposal.cancel==(unsigned)-1);
-        else if(IS("rxscanfocustxaway"))assert(proposal.phase==4 && retunes==1);
-        else assert(radio_result.refused==BAD_QUEUE);
-        printf("PASS BCM4360 %s\n",scenario);
-        return 0;
-    }
+    if(tx_case())return check_held_tx();
     bool twice=IS("rxlive") || IS("rxlivemore");
     bool wrapped=IS("rxwrapfilter") || IS("rxwrapmixed") || IS("rxwraplow") || IS("rxwrap") || IS("rxwraplarge") || IS("rxwrapcross");
     unsigned finish=(model_slots()+16+burst_size()-1)/burst_size()*burst_size();

@@ -66,6 +66,13 @@ with `wl` and carrier up. All 366 prior files matched, both offline
 checks passed and the used one-shot request was cleared.
 Association and data transfer remain untested on this Air.
 
+The next qualification is the [held transmit request](../testing.md#air-bcm4360-held-transmit-request).
+Use only the isolated Air7,1 image with the existing Home target on
+channel 161. Verify the first management request without advancing the
+hardware transmit queue. Require cancellation, independent idle checks,
+policy restoration and PCI handback before considering a directed probe.
+No credential, association or over-the-air transmit is enabled here.
+
 On all five trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 

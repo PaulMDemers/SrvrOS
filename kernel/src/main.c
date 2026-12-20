@@ -3137,7 +3137,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_DISCOVER
+#ifdef SRVROS_AIR71_HOLD
+    console_write("SrvrOS   |   Air7,1 Held TX trial. No packet sent. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_DISCOVER)
     console_write("SrvrOS   |   Air7,1 Receive-only trial. Passive discovery. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_SUSTAIN)
     console_write("SrvrOS   |   Air7,1 Receive-only trial. Channel 161, up to 45 seconds. Leave AC and USB connected.\n");
@@ -4311,6 +4313,11 @@ void kmain(void) {
         __asm__ volatile("cli" ::: "memory");
 #ifdef SRVROS_AIR71_PREPARE
 #ifdef SRVROS_AIR71_RECEIVE
+#ifdef SRVROS_AIR71_HOLD
+        bool clean=air_bcm4360_probe(AIR_BCM_HOLD);
+        const enum sta_mode mode=STA_TX_HOLD;
+        const char *checkpoint="BCM4360  20  Saving clean attach before a held transmit request. No credentials.\n";
+#else
         bool clean=air_bcm4360_probe(AIR_BCM_PASSIVE);
 #ifdef SRVROS_AIR71_DISCOVER
         const enum sta_mode mode=STA_PASSIVE;
@@ -4321,6 +4328,7 @@ void kmain(void) {
 #else
         const enum sta_mode mode=STA_RECEIVE;
         const char *checkpoint="BCM4360  20  Saving clean attach before one receive window. No transmit.\n";
+#endif
 #endif
 #else
         bool clean=air_bcm4360_probe(AIR_BCM_PREPARE);

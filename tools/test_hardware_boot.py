@@ -777,7 +777,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.bcm4360=attach", (stage/"limine.conf").read_text())
         self.assertEqual((stage/"srvros.elf").read_text(), "air71-attach/srvros.elf")
         self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
-        for bad in ("tx-hold", "probe-once", "desktop", "home"):
+        for bad in ("tx", "probe-once", "associate", "desktop", "home"):
             with self.assertRaises(ValueError):
                 boot.limine_config(stage.name, boot.AIR71_ATTACH.replace("attach",bad)+"v22-desktop-6ada85bb")
 
@@ -795,7 +795,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.bcm4360=prepare", (stage/"limine.conf").read_text())
         self.assertEqual((stage/"srvros.elf").read_text(), "air71-prepare/srvros.elf")
         self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
-        for bad in ("tx-hold", "probe-once", "desktop", "home"):
+        for bad in ("tx", "probe-once", "associate", "desktop", "home"):
             with self.assertRaises(ValueError):
                 boot.limine_config(stage.name, boot.AIR71_PREPARE.replace("prepare",bad)+"v22-desktop-6ada85bb")
 
@@ -813,7 +813,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.bcm4360=receive", (stage/"limine.conf").read_text())
         self.assertEqual((stage/"srvros.elf").read_text(), "air71-receive/srvros.elf")
         self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
-        for bad in ("tx-hold", "probe-once", "desktop", "home"):
+        for bad in ("tx", "probe-once", "associate", "desktop", "home"):
             with self.assertRaises(ValueError):
                 boot.limine_config(stage.name, boot.AIR71_RECEIVE.replace("receive",bad)+"v22-desktop-6ada85bb")
 
@@ -831,7 +831,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.bcm4360=sustain", (stage/"limine.conf").read_text())
         self.assertEqual((stage/"srvros.elf").read_text(), "air71-sustain/srvros.elf")
         self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
-        for bad in ("tx-hold", "probe-once", "desktop", "home"):
+        for bad in ("tx", "probe-once", "associate", "desktop", "home"):
             with self.assertRaises(ValueError):
                 boot.limine_config(stage.name, boot.AIR71_SUSTAIN.replace("sustain",bad)+"v22-desktop-6ada85bb")
 
@@ -854,7 +854,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.bcm4360=discover", (stage/"limine.conf").read_text())
         self.assertEqual((stage/"srvros.elf").read_text(), "air71-discover/srvros.elf")
         self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
-        for bad in ("tx-hold", "probe-once", "desktop", "home"):
+        for bad in ("tx", "probe-once", "associate", "desktop", "home"):
             with self.assertRaises(ValueError):
                 boot.limine_config(stage.name, boot.AIR71_DISCOVER.replace("discover",bad)+"v22-desktop-6ada85bb")
 
@@ -862,6 +862,24 @@ class InstallTests(unittest.TestCase):
             self.air_host.return_value = host
             with self.assertRaisesRegex(ValueError, "MacBookAir7,1"):
                 boot.stage(desktop_volume="6ada85bb", air_bcm4360="discover")
+
+    def test_air71_hold(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-tx-hold/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="tx-hold")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_HOLD+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=tx-hold", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-tx-hold/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe-once", "associate", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_HOLD.replace("tx-hold",bad)+"v22-desktop-6ada85bb")
 
     def test_air_bcm4360(self):
         opts = dict(desktop_volume="37d8c5d0", air_bcm4360=True)
