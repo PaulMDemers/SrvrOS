@@ -10,6 +10,59 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Internal BCM4360 inventory · 19 December 2026
+
+Branch `device/macbookpro11-2/bcm4360-inventory` starts from `70224da1b`
+with the merged Home pins. Scope is Linux PCI and ACPI observation,
+replay of existing SrvrOS logs and host driver checks. Regular Home
+remains offline. No native driver or radio operation is accepted here.
+
+| Observation | Pro11,2 result |
+| --- | --- |
+| Firmware | `Mac-3CBD00234E554E41`, `MBP112.88Z.0142.B00.1708080655` |
+| PCI path | Intel `8086:8c14` at `00:1c.2` → `02:00.0`, class `028000` |
+| Card | `14e4:43a0` rev 03, Apple subsystem `106b:0134` |
+| Register BAR0 | `0xa0600000`, 32 KiB, 64-bit non-prefetchable |
+| RAM BAR2 | `0xa0400000`, 2 MiB, 64-bit non-prefetchable |
+| Capabilities | PM `48`, MSI `58`, vendor `68`, PCIe `ac` (hex offsets) |
+| Live Linux | D0, PCIe x1 at 2.5 GT/s, `bcma-pci-bridge`, sole member of IOMMU group 12 |
+| Linux BCMA cores | 802.11 `812` rev 42, ARM CR4 `83e` rev 2, USB device `81a` rev 17 |
+
+Five archived SrvrOS exit logs, including standard Home `4deaeec621b0bae8`,
+agree on the endpoint, vendor/device and BAR0. They log IRQ 0. Linux
+routes IRQ 18. Neither establishes a working SrvrOS interrupt path.
+
+The live DSDT, MCFG and DMAR checksums and hashes matched the December 15
+capture. Offline disassembly placed ARPT at `_SB.PCI0.RP03.ARPT`, address
+zero. RP03.WAPS contains the subsystem literal `0x0134106b`. No power
+method was invoked. MCFG covers segment zero buses 00–9b at `0xe0000000`.
+The DMAR graphics scope is separate from the include-all unit at
+`0xfed91000`. Table coverage does not establish live translation state.
+
+Linux showed command `0006`, status `0810` (signaled target abort) and
+PCIe Device Status `0012` (nonfatal flag). Both endpoint AER status
+registers and Linux AER totals were zero. The earlier Linux capture also
+showed both flags. No status was cleared. Record the native baseline
+before any change to PCI command, window selectors or power state.
+
+The uninstalled Ubuntu `broadcom-sta-dkms` package
+`6.30.223.271-29ubuntu1` contained the AMD64 object pinned by the Makefile.
+The private host check passed with the extracted object via `BCM4360_STA`
+and an external private `BCM4360_DIR`. It matched the chip ID and retired
+after a simulated absent device. The synthetic Air controller, display
+profile and input tests passed. Keep the package, object and linked
+artifacts private. No Ubuntu module installation or credentials are needed
+for those checks.
+
+**Next checkpoint.** Capture the complete PCI identity, BARs, capabilities
+and error status in SrvrOS before driver attachment. The [Air6,1
+path](macbookair6-1.md#internal-bcm4360-attach) expects bus 3, subsystem
+`106b:0117` and different addresses. Its STA check requires board `0117`
+revision `2205`. Pro board revision, PHY, radio and device configuration
+remain unknown. Do not infer them from the PCI subsystem or relax the Air
+checks. The Air attach procedure changes PCI state and selectors, so it
+is a separate milestone.
+
 ### Automatic battery monitoring
 
 Standard offline Unified Home now starts the read-only battery monitor
