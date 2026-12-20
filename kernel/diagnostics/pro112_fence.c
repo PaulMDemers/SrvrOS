@@ -84,6 +84,11 @@ static bool windows(unsigned phase) {
 }
 #endif
 
+#ifdef SRVROS_PRO112_WINSWITCH
+static bool window_set(uint32_t primary);
+enum { PRIMARY=0x80, D11_PAGE=0x18001000, ROM_PAGE=0x1810a000 };
+#endif
+
 static bool check(unsigned phase, unsigned command) {
     static const struct { uint8_t off; uint32_t value; } upstream[] = {
         {0,0x8c148086},{8,0x060400d5},{0x18,0x20200},{0x20,0xa060a040},
@@ -109,10 +114,17 @@ static bool check(unsigned phase, unsigned command) {
 #ifdef SRVROS_PRO112_SELECTOR
     if (!windows(phase)) return false;
 #endif
+#ifdef SRVROS_PRO112_WINSWITCH
+    if (phase<4 && !window_set(D11_PAGE)) return false;
+#endif
     return cmd == (0x08100000u | command) && status == 0x00123c10 &&
         aer[1] == 0x8000 && !aer[2] && aer[3] == 0x62030 &&
         aer[4] == 0x2000 && aer[5] == 0x2000 && aer[6] == 0xaf;
 }
+
+#ifdef SRVROS_PRO112_WINSWITCH
+#include "pro112_winswitch.inc"
+#endif
 
 static bool run(bool ready, const char *cmdline) {
     if (!ready || !recipe(cmdline) || !timer_reference_ready() || !pro112_aer_fence_ready() ||
@@ -140,10 +152,19 @@ void pro112_fence_once(bool ready, const char *cmdline) {
     passed = run(ready,cmdline);
     console_printf("pro112-fence: writes=%u polls=%u held=%u attach=0\n",
         (uint64_t)writes,(uint64_t)polls,(uint64_t)passed);
+#ifdef SRVROS_PRO112_WINSWITCH
+    rehearse();
+#endif
 }
 
 void pro112_fence_exit(void) {
     bool held = passed && check(3,FENCED);
+#ifdef SRVROS_PRO112_WINSWITCH
+    uint32_t final=held ? pci_read_config32(card,PRIMARY) : 0;
+    bool restored=held && sw.ok && final==sw.saved && window_set(sw.saved);
+    console_printf("pro112-switch-end: primary=%x writes=%u ok=%u\n",
+        (uint64_t)final,(uint64_t)sw.stores,(uint64_t)restored);
+#endif
     console_printf("pro112-fence-end: writes=%u held=%u restore=reset attach=0\n",
                    (uint64_t)writes,(uint64_t)held);
 }

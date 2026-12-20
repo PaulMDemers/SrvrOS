@@ -24,10 +24,37 @@ static uint32_t ep[64] = {
     [26]=0x44ac09,[43]=0x20010,[45]=0x123c10,[47]=0x10110143
 };
 static uint32_t ext[] = {0x13c10001,0x8000,0,0x62030,0x2000,0x2000,0xaf};
+#ifdef PRO112_SWITCH_HOST_TEST
+enum injection { NORMAL, IGNORE, BAD_READ, FOREIGN, CHANGED, ERROR_FLAG,
+                 IDENTITY_LOST, MASTER_ON, STUCK, DRIFT, NO_DELAY };
+static enum injection fault;
+static unsigned switches;
+static bool bad_read;
+void pci_write_config32(const struct pci_device *d,uint8_t off,uint32_t v) {
+    assert(d==devices+1 && off==0x80 && ep[1]==0x08100402 && stores==1);
+    assert(switches<2 && ep[0]==0x43a014e4);
+    if (!switches++) {
+        assert(ep[32]==0x18001000 && v==0x1810a000);
+        if (fault!=IGNORE) ep[32]=v;
+        if (fault==BAD_READ) bad_read=true;
+        if (fault==FOREIGN) ep[32]=0x18002000;
+        if (fault==CHANGED) ep[28]=0;
+        if (fault==ERROR_FLAG) ext[1]|=1;
+        if (fault==IDENTITY_LOST) ep[0]=UINT32_MAX;
+        if (fault==MASTER_ON) ep[1]|=4;
+    } else {
+        assert(ep[32]==0x1810a000 && v==0x18001000);
+        if (fault!=STUCK) ep[32]=v;
+    }
+}
+#endif
 uint64_t pci_device_count(void) { return count; }
 const struct pci_device *pci_device_at(uint64_t i) { return devices+i; }
 uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
     assert(!(off&3));
+#ifdef PRO112_SWITCH_HOST_TEST
+    if (d==devices+1 && off==0x80 && bad_read) { bad_read=false; return UINT32_MAX; }
+#endif
     return (d->bus ? ep : rp)[off/4];
 }
 uint16_t pci_read_config16(const struct pci_device *d,uint8_t off) {
@@ -49,6 +76,10 @@ void pci_write_config16(const struct pci_device *d,uint8_t off,uint16_t v) {
 bool timer_reference_ready(void) { return true; }
 bool timer_delay_us(uint64_t us) {
     assert(us==10 || us==20000);
+#ifdef PRO112_SWITCH_HOST_TEST
+    if (switches==2 && fault==DRIFT) ep[32]=0x18002000;
+    if (switches==2 && fault==NO_DELAY) return false;
+#endif
     now+=us;
     if (late) ep[1] |= 4;
     return !stopped;
@@ -73,6 +104,12 @@ void console_printf(const char *fmt, ...) {
     va_end(args);
 }
 static void reset(void) {
+#ifdef PRO112_SWITCH_HOST_TEST
+    memset(&sw,0,sizeof sw);
+    switches=0; fault=NORMAL; bad_read=false;
+    ep[0]=0x43a014e4; ep[32]=0x18001000; ep[28]=0x18101000;
+    ep[29]=ep[30]=ep[33]=0;
+#endif
     attempted=passed=ignored=stopped=late=false;
     card=port=NULL;
     stores=writes=polls=pending=0;
@@ -99,12 +136,38 @@ static void trial(bool success,unsigned expected) {
     pro112_fence_once(true,args);
     pro112_fence_exit();
     assert(stores==expected && writes==expected);
+#ifdef PRO112_SWITCH_HOST_TEST
+    assert(switches==(success?2u:0u) && sw.ok==success);
+#endif
 }
 int main(int argc,char **argv) {
     reset();
+#ifdef PRO112_SWITCH_HOST_TEST
+    if (argc==1) {
+        for (unsigned i=0;i<5;i++) {
+            reset();
+            ep[(unsigned[]){32,28,29,30,33}[i]]^=4096;
+            trial(false,0);
+        }
+        for (unsigned i=IGNORE;i<=NO_DELAY;i++) {
+            reset(); fault=i;
+            pro112_fence_once(true,args);
+            pro112_fence_once(true,args);
+            assert(!sw.ok && passed && stores==1);
+            assert(switches==((i==IGNORE || i==FOREIGN || i==IDENTITY_LOST || i==MASTER_ON)?1u:2u));
+            if (i==BAD_READ || i==CHANGED || i==ERROR_FLAG || i==NO_DELAY) assert(ep[32]==D11_PAGE);
+            if (i==FOREIGN || i==DRIFT) assert(ep[32]==0x18002000);
+            if (i==STUCK || i==MASTER_ON || i==IDENTITY_LOST) assert(ep[32]==ROM_PAGE);
+        }
+        reset();
+    }
+#endif
     if (argc==2) {
         emit=true;
         pro112_fence_once(true,args);
+#ifdef PRO112_SWITCH_HOST_TEST
+        if (!strcmp(argv[1],"drift")) ep[32]=0x18002000;
+#endif
         if (!strcmp(argv[1],"lost")) ep[1]|=4;
         pro112_fence_exit();
         return 0;

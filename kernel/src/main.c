@@ -3306,7 +3306,11 @@ void kmain(void) {
             (uint64_t)captured,(uint64_t)retired);
 #ifdef SRVROS_PRO112_FENCE
         extern void pro112_fence_once(bool, const char *);
+#ifdef SRVROS_PRO112_WINSWITCH
+        boot_status("Pro11,2: disabling Wi-Fi bus mastering, switching and restoring BAR0 without ROM reads\n");
+#else
         boot_status("Pro11,2: checking BCM4360 bus-master disable until reset\n");
+#endif
         pro112_fence_once(retired, cmdline);
 #ifdef SRVROS_PRO112_BARMAP
         extern void pro112_barmap_once(const struct limine_memmap_response *);

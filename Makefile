@@ -7617,7 +7617,7 @@ $(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(K
 -include $(PRO112_PEER_OBJ:.o=.d) $(PRO112_REMAP_OBJ:.o=.d)
 build/pro112-peer/srvros.elf: $(PRO112_PEER_OBJ)
 build/pro112-remap/srvros.elf: $(PRO112_REMAP_OBJ)
-build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Dedicated command-only BCM4360 fence. No private STA or radio objects.
@@ -12191,3 +12191,21 @@ build/tests/pro112-selector-map$(HOST_EXE): tools/test_pro112_barmap.c kernel/di
 build/tests/pro112-selector-fence$(HOST_EXE) build/tests/pro112-selector-map$(HOST_EXE): $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_SELECTOR -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter tools/%.c,$^) -o $@
+
+.PHONY: pro112-winswitch test-pro112-winswitch
+pro112-winswitch: build/pro112-winswitch/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+PRO112_WINSWITCH_OBJ := build/pro112-winswitch/main.o build/pro112-winswitch/fence.o
+build/pro112-winswitch/main.o: kernel/src/main.c
+build/pro112-winswitch/fence.o: kernel/diagnostics/pro112_fence.c
+$(PRO112_WINSWITCH_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
+-include $(PRO112_WINSWITCH_OBJ:.o=.d)
+build/pro112-winswitch/srvros.elf: $(PRO112_WINSWITCH_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+
+test-pro112-winswitch: build/tests/pro112-winswitch$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_winswitch.py
+build/tests/pro112-winswitch$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_winswitch.inc kernel/diagnostics/pro112_aer.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_SWITCH_HOST_TEST -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include $< -o $@
