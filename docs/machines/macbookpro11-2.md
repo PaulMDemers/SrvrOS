@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 post-completion OTP scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Replay synthetic OTP
+status and bound subsequent requests offline. Pins unchanged. No hardware
+access, applied MMIO writes, native attachment, DMA or boot.
+
 ### BCM4360 ChipCommon polling replay · 20 December 2026
 
 Revalidated both +190 reads from release `21bf9ac3928b0a4e` with
