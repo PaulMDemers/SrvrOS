@@ -94,17 +94,26 @@ restored its station policy and receive filter. RX stopped, both PCI
 handbacks read 0x0402 and all 474 RX mappings and one TX mapping
 were released. No live allocations, pending callbacks or timers remained.
 Ubuntu reconnected with `wl`. All 372 prior files matched, both offline
-checks passed and the used request was cleared. Association remains
-untested.
+checks passed and the used request was cleared.
 
-The next isolated [association and disconnect](../testing.md#air-bcm4360-association-and-disconnect)
-trial uses the configured network on channel 161. Require successful
-open system authentication and association responses from the chosen
-peer, a matching BSSID readback, then disconnection and restoration of
-the startup channel and station policy. Verify that every transmitted
-descriptor is retired. The trial does not install keys or start IP.
+Native [association and disconnect](../testing.md#air-bcm4360-association-and-disconnect)
+passed on release `8b67a63f1c9ba3f6` at `28dc1ff66`. Open system
+authentication and association each returned status zero. The station
+reported the selected BSSID. The survey and transmit headers agreed
+on primary 161 at 80 MHz with center 155 confirmed by the probe reply.
+All three channel checks verified the parked startup setting 0x1001.
+The AP sent one WPA2 message 1. No key response was sent or key installed.
 
-On all seven trials xHCI failed to enumerate two children on the
+The station sent a reason 8 disassociation and released it within two
+drain polls. The driver confirmed disconnection and restored channel 1,
+station policy and receive filter. All five transmissions completed
+and were freed (two probes, authentication, association and departure).
+All 441 RX and five TX mappings were released. Both PCI handbacks read
+0x0402. Ubuntu reconnected with `wl`. All 375 prior files matched,
+both offline checks passed and the used request was cleared. WPA2
+authentication and IP connectivity remain untested on this Air.
+
+On all eight trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
