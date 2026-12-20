@@ -243,10 +243,18 @@ The workspace was on USB 2 port 2 at high speed. That stop covers
 the disk link as well as the reader. No live port sample, exit log,
 workspace reopening or physical S3 was established.
 
-Next scope on `86f982578` with unchanged companion pins covers
-workspace-only Air7,2 xHCI link settling after controller reset,
-per-port reporting and fault tests in the same awake PCIe profile.
-Retain disk identity and fault checks. No ordinary Home changes.
+Release `52ddb18911dd821f` at `9b782789a` passed the awake PCIe and
+USB rehearsal in `session-000663147d2bb0ad-00`. Verified five hashes,
+both snapshots, three timer ticks, PCIe rollback, all 25 wake samples,
+disk identity, workspace reopening, firmware replay and Ubuntu recovery.
+Both USB samples showed port 13 at 0x1203 and the unassigned reader at
+0x2202e0 for five polls without a reset. The earlier USB 2 failure
+remains unexplained. The vector and timer tests ran after ACPI rollback.
+
+Next scope on `86f982578` with unchanged companion pins combines the
+awake Air7,2 PCIe, USB, interrupt, ACPI and firmware vector checks
+in one interval. Update the opt-in peers profile and verification.
+No physical sleep request or change to ordinary Home or Pro8,1.
 
 ## Unified Home on Air7,2
 
