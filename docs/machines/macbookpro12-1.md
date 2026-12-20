@@ -6978,3 +6978,22 @@ so that coverage can be checked by subtraction over each measured
 interval. Synthetic replay passed 101 samples with one injected BCS
 delta and rejected missing data, regressions and coverage gaps.
 No late shutdown measurement has been made.
+
+**Transient service preparation.** The Pro host's local
+`hardware-macbookpro12-1/shutdown-window/service.py` prepares
+separate five-second calibration and 30-second monitoring modes.
+The transient system unit uses Type=exec, DefaultDependencies=no,
+Restart=no and a 35-second runtime limit. No enablement, reboot
+or boot selection. The collector opens both PMU descriptors then
+drops privileges. The calibration requires a desktop-user copy
+series bracketed by valid samples. The monitoring mode does not
+submit any copies.
+
+The systemd property fixture passed offline verification. A disposable
+user service sent 101 synthetic readings to the journal and was
+unloaded. Seven replay tests covered timing, coverage, cross-boot and
+cross-process binding, early cutoff and exclusion of samples spanning
+the user-manager stop marker. The late replay records the actual gap
+from the final counters to reboot.target and journal shutdown. The
+synthetic test supplies no evidence about physical counter values or
+service survival through real shutdown.
