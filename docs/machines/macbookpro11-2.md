@@ -10,11 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 error 17 scope · 20 December 2026
+### BCM4360 offline PHY version gate · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Model +15c, wrapper
-reset and +3e0 offline. Pins unchanged. No hardware access, applied MMIO
-writes, native driver attachment, DMA or boot.
+On the synthetic R11 path after the scratch comparison, changing the
+16-bit D11 PHY version changed the error 17 outcome. [Linux D11
+definitions](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/d11.h)
+identify MAC capabilities at +15c, PHY version at +3e0, type bits
+11:8 and PHY address/data at +3fc/+3fe. No physical values inferred.
+
+* With each of 68 synthetic MAC capability values, PHY version ffff
+  reproduced error 17 and 0b01 reached a 16-bit write request of 0739
+  at +3fc. The latter version is an Air-based hypothesis only.
+* After +15c the driver read +1500 and +1408, requested 2007 at +1408,
+  requested reset at +1800 and polled +1804. See [wrapper registers](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h).
+  All-ones reset control resulted in nine clear requests. Already-clear
+  control yielded zero, asserted then cleared yielded one. The respective
+  poll counts were 20, 2 and 4 groups. All-ones status took 501 reads per
+  group. Returning zero on read 1, 2 or 500 ended each group there.
+  The final sequence included 2005 at +1408 and a MAC control request
+  before +3e0. All 24 combinations preserved the version split.
+* With four revision/analog combinations for each of 16 types, decimal
+  types 2, 4, 5, 6, 7, 9 and 11 reached another register request.
+  All other types returned 17. Types 8 and 10 retained 1,536 and 3,296
+  allocated bytes respectively on normal error return. This is an
+  unresolved cleanup issue in the synthetic paths.
+
+The 224 cases stop advancing paths before the first post-version access
+via the adapter's timeout escape. That intentional interruption retains
+allocation counts and is neither attachment nor normal driver cleanup.
+The harness checks reference retirement, selector restoration, zero
+applied MMIO writes and a scrubbed 4 MiB arena on every run. No DMA
+callback, physical access, native changes, boot or pin changes.
+
+Run the same host targets below. Admission, private replay, PCIe and
+shadow identity regressions passed. ASan and UBSan passed for both
+host harnesses (vendor object uninstrumented). Next investigate the
+outstanding allocation paths and the bounded +3fc/+3fe exchange offline.
 
 ### BCM4360 pattern readback · 20 December 2026
 

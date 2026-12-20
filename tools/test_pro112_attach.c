@@ -72,6 +72,67 @@ struct pattern_trial {
     bool drop,deny_control;
 };
 static struct pattern_trial *pattern;
+/* Only the second reset, after a successful scratch comparison.
+ * A denied status read returns all ones. Scripted status and control
+ * responses are independent of the requests, which remain denied. */
+enum reset_reply { UNREADABLE, ALREADY_CLEAR, ASSERT_THEN_CLEAR };
+struct reset_trial {
+    enum reset_reply reply;
+    unsigned cap,phy,clear_at,index,polls,run,limit;
+    bool stopped;
+};
+static struct reset_trial *reset_test;
+static bool reset_request(unsigned off,unsigned n,bool write) {
+    struct reset_trial *t=reset_test;
+    unsigned i=t->index;
+    /* After the PHY version, stop at the first attempted access,
+     * before the adapter can issue it. Never return a fake probe success. */
+    assert(i<=t->limit);
+    if(i==t->limit) {
+        unsigned type=(t->phy>>8)&15;
+        assert(write && (n==2 || n==4));
+        if(type==11)assert(off==0x3fc && n==2 && offered==0x739);
+        t->stopped=true;
+        timeout(BAD_REG,off);
+    }
+    /* In the middle of the sequence the driver retries deassertion
+     * in groups of poll, clear request, poll, control read. */
+    static const unsigned start[]={0x15c,0x1500,0x1408,0x1804,0x1408,0x1408,0x1804,0x1800,0x1800};
+    static const unsigned retry[]={0x1804,0x1800,0x1804,0x1800};
+    static const unsigned finish[]={0x1408,0x1408,0x120,0x1e0,0x1e0,0x1e0,0x3e0};
+    unsigned end=t->limit-sizeof finish/sizeof *finish;
+    bool store=false;
+    unsigned value=0;
+    if(i<sizeof start/sizeof *start) {
+        assert(off==start[i]);
+        store=i==4 || i==7;
+        value=i==4?0x2007:1;
+    } else if(i<end) {
+        assert(off==retry[(i-9)%4]);
+        store=(i-9)%4==1;
+    } else {
+        unsigned j=i-end;
+        assert(off==finish[j]);
+        store=j==0 || j==2 || j==4;
+        value=j==0?0x2005:j==2?CONTROL:UINT32_MAX;
+    }
+    assert(n==(off==0x3e0?2:4) && write==store);
+    if(write)assert(offered==value);
+    if(off==0x1804) {
+        t->polls++;
+        if(++t->run<(t->clear_at?t->clear_at:501))return false;
+        t->run=0;
+    }
+    t->index++;
+    if(write)return false;
+    if(off==0x15c)value=t->cap;
+    else if(off==0x3e0)value=t->phy;
+    else if(off==0x1804 && t->clear_at)value=0;
+    else if(off==0x1800 && t->reply!=UNREADABLE)value=i==8 && t->reply==ASSERT_THEN_CLEAR;
+    else return false;
+    memcpy(regs+off,&value,n);
+    return true;
+}
 static bool pattern_request(uintptr_t p,unsigned n,bool write) {
     struct pattern_trial *t=pattern;
     unsigned off=p-(uintptr_t)regs;
@@ -113,7 +174,7 @@ static bool pattern_request(uintptr_t p,unsigned n,bool write) {
         memcpy(regs+off,&t->control,4);
         return true;
     }
-    /* No modelling beyond the control check. */
+    if(reset_test)return reset_request(off,n,write);
     if(step==38)assert(!write && n==4 && off==0x15c);
     t->final_read=!write && n==2 && off==0x3e0;
     return false;
@@ -536,6 +597,46 @@ int main(void) {
     printf("PASS Pro11,2 synthetic admission, unknown revision rejection, %u attach cases and retry\n",RESTORE_FAIL+1);
 }
 #else
+static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsigned clear_at) {
+    reset_fixture();
+    synthetic_shadow(FULL_OK,false,0x0634,true);
+    pi_model=ctl_model=tracing=true;
+    pi_word=0x3801;
+    ctl_input[0]=0x12340000;
+    pmu_input=UINT32_MAX;
+    struct pattern_trial t={.words={1,2},.original={1,2},.control=CONTROL};
+    /* With status all ones each poll exhausts 501 reads. Control
+     * independently determines how many deassertions are requested. */
+    unsigned retries=reply==UNREADABLE?9:reply==ALREADY_CLEAR?0:1;
+    struct reset_trial probe={.cap=cap,.phy=phy,.reply=reply,.clear_at=clear_at,
+                              .limit=16+4*retries};
+    pattern=&t;
+    reset_test=&probe;
+    assert(!run(0x200));
+    reset_test=NULL;
+    pattern=NULL;
+    assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
+    assert(!memcmp(t.words,t.original,sizeof t.words) && probe.index==probe.limit);
+    assert(!probe.run && probe.polls==(2+2*retries)*(clear_at?clear_at:501));
+    assert(denied_writes==58+retries && !report.writes && !ops.master);
+    assert(report.refused==BAD_REG && report.detail==0x28 && !report.attached && !report.queried);
+    assert(!report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
+    assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
+    unsigned type=(phy>>8)&15;
+    bool progressed=type==2 || (type>=4 && type<=7) || type==9 || type==11;
+    assert(probe.stopped==progressed && report.timed_out==progressed);
+    if(progressed) {
+        /* The adapter's nonlocal exit preserves interrupted counts.
+         * run() drops references and scrubs the whole private arena. */
+        assert(!report.error && report.allocated && report.allocated<=sizeof pool);
+    } else {
+        /* Two synthetic types return normally with outstanding bytes.
+         * Preserve this evidence rather than treating the scrub as a free. */
+        unsigned outstanding=type==8?1536:type==10?3296:0;
+        assert(report.error==17 && !report.timers && report.allocated==outstanding);
+    }
+    for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
+}
 static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
@@ -712,5 +813,19 @@ int main(void) {
     const uint32_t seeds[]={seed,0,UINT32_MAX,0x55aaaa55,0xaa5555aa};
     for(unsigned i=0;i<sizeof seeds/sizeof *seeds;i++)pattern_case(seeds[i],0,false,CONTROL,false);
     puts("PASS 79 pattern trials, both readback pairs, restore and control mismatch paths");
+    for(unsigned i=0;i<68;i++) {
+        version_case(patterns[i],0xffff,ASSERT_THEN_CLEAR,1);
+        version_case(patterns[i],0x0b01,ASSERT_THEN_CLEAR,1);
+    }
+    const unsigned variants[]={0x0000,0x0001,0x00ff,0xf001};
+    for(unsigned type=0;type<16;type++)
+        for(unsigned i=0;i<4;i++)version_case(0,(type<<8)|variants[i],ASSERT_THEN_CLEAR,1);
+    const unsigned status[]={0,1,2,500};
+    for(unsigned mode=UNREADABLE;mode<=ASSERT_THEN_CLEAR;mode++)
+        for(unsigned i=0;i<4;i++) {
+            version_case(UINT32_MAX,0x0b01,mode,status[i]);
+            version_case(UINT32_MAX,0xffff,mode,status[i]);
+        }
+    puts("PASS 224 capability, reset and PHY version cases, bounded post-version stop and retry");
 }
 #endif
