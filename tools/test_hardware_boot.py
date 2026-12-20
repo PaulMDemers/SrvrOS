@@ -693,6 +693,9 @@ class InstallTests(unittest.TestCase):
         with patch("sys.argv", stage + ["--air72-s3-wake"]), patch.object(boot, "stage") as run:
             boot.main()
             self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-wake")
+        with patch("sys.argv", stage + ["--air72-s3-entry"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-entry")
         with patch("sys.argv", stage + ["--air72-s3-return"]), patch.object(boot, "stage") as run:
             boot.main()
             self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-return")
@@ -1355,7 +1358,11 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(boot.air72_preflight_mode(dispatch/"initramfs.tar"), "s3-return")
             with self.assertRaises(ValueError):
                 boot.add_air72_preflight(dispatch/"initramfs.tar", "s3-controller")
-            self.assertEqual(len({dispatch, controller, peers, wake, route, lid, reset, connect, state, usb, arm, events, rehearsal, survey, ordinary}), 15)
+            entry = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-entry")
+            self.assertEqual(boot.air72_preflight_mode(entry/"initramfs.tar"), "s3-entry")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(entry/"initramfs.tar", "s3-return")
+            self.assertEqual(len({entry, dispatch, controller, peers, wake, route, lid, reset, connect, state, usb, arm, events, rehearsal, survey, ordinary}), 16)
             with self.assertRaises(ValueError):
                 boot.add_air72_preflight(controller/"initramfs.tar", "s3-peers")
             with self.assertRaises(ValueError):

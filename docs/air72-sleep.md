@@ -920,10 +920,75 @@ Require exactly one dispatch between step 5 and the vector result,
 one resource check at step 7, the previous controller checks and all
 nine steps. The controller-only verifier rejects the newer trace.
 
+Release `a6e9f79c9109f90a` executed the 64-bit branch on the reference
+Air while awake. The observed CR3 matched 0x205a000 and the kernel
+returned to 0x8af32000. All 26 commands, BAR sets and 11 bridge
+windows matched. The timer restarted and USB 3 port 13 reopened with
+the same sector. The system did not sleep.
+
+## First physical S3 entry and CPU wake
+
+Use `--air72-s3-entry` only for an attended storage-only boot on this
+Air. The kernel attempts actual S3 and resets after wake. Home cannot
+continue in this profile. Save work first. Keep AC and the direct
+workspace USB attached, the SD slot empty, all other peripherals
+disconnected and the lid open. A failed entry or return may require
+a manual power cycle.
+
+1. Watch for the physical S3 message and one long keyboard light pulse.
+   The trial checks LKSB metadata and sets the write-only light off
+   before and after the pulse. It cannot restore an unknown brightness.
+2. Once the screen goes dark after that prompt, wait 15 seconds. If it
+   stays dark, tap power once briefly. Skip the tap if already restarting.
+3. Count short keyboard flashes before Ubuntu starts. Report the count,
+   whether a tap was needed and whether the machine restarted by itself.
+   The screen can stay black throughout the firmware return.
+4. Photograph a visible stop. If still dark 60 seconds after the tap,
+   hold power to turn off, then start Ubuntu. Sign in for collection.
+
+The guest checks the Air table set, RAM-only startup, PM timer, FADT
+reset register and light before saving the startup snapshot. It parks
+the disk, halts USB and repeats the controller, source, vector and
+copied return checks above. Step 5 is the last visible checkpoint
+before a sleep request. While the vector remains published, the Air
+checks the PCI resources again and requires PM1 status 1 and no lid
+event. It programs the two Air sleep writes in the order used by
+[ACPICA legacy sleep](https://github.com/torvalds/linux/blob/v6.18/drivers/acpi/acpica/hwsleep.c).
+The first selects type 5. Check status again before the shared assembly
+saves the CPU context, flushes caches and asserts SLP_EN once. If
+execution continues in place, keep the page and vector installed
+and halt. Do not retry a possibly delayed request.
+
+A firmware return through the low page restores the kernel root and
+stack. The early assembly samples PM1 and lid status. The trial tries
+to withdraw its vector and disarm the EC, signals through the SMC
+and issues the validated FADT reset. It never enables interrupts,
+reopens a disk, restores PCI commands or draws to the display after
+requesting sleep. It leaves device initialization to the next boot.
+No RTC alarm is used.
+
+| Short flashes before restart | Evidence |
+| --- | --- |
+| 3 | Private root, kernel root, PAT, vector withdrawal and WAK_STS verified. Power button recorded with lid bit clear. |
+| 2 | Context, vector and WAK_STS verified. The source is ambiguous. |
+| 1 | Context returned. Vector or wake status evidence is incomplete. |
+| 0 | No conclusion. A missing signal can also mean SMC or timer loss. |
+
+These are observed signals. An interrupted pattern can undercount.
+The signal does not establish EC cleanup, device recovery, sleep
+duration or power consumption. A reboot or missing exit snapshot
+alone cannot establish a wake. Use
+`python3 tools/air72_power.py --s3-entry BOOT_LOG` to verify startup
+only. An exit log indicates the pilot returned before SLP_EN.
+Run `make test-air72-peers test-smc test-air72-events test-air72-power-report`
+to check the mocked transition, light, controller and evidence gates.
+The generic Q35 fixture still exercises a separate real VM transition.
+Both exact EFI boots must refuse the Air-specific request on Q35.
+
 ## Remaining sleep work
 
-Before Air S3,
-verify firmware preparation and wake handling, interrupt restoration after power loss,
+Verify physical entry and the early wake path, firmware cleanup,
+interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

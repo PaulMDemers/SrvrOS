@@ -3852,8 +3852,12 @@ build/tests/air72-trace-host$(HOST_EXE): tools/test_air72_trace.c kernel/src/arc
 
 .PHONY: test-air72-peers
 test-power: test-air72-peers
-test-air72-peers: build/tests/air72-peers-host$(HOST_EXE)
+test-air72-peers: build/tests/air72-peers-host$(HOST_EXE) build/tests/air72-entry-host$(HOST_EXE)
+	build/tests/air72-entry-host$(HOST_EXE)
 	$<
+build/tests/air72-entry-host$(HOST_EXE): tools/test_air72_entry.c kernel/src/arch/x86_64/air72_entry.inc kernel/src/arch/x86_64/s3_status.h kernel/src/arch/x86_64/s3_vector.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 build/tests/air72-peers-host$(HOST_EXE): tools/test_air72_peers.c kernel/src/arch/x86_64/air72_peers.inc kernel/include/srvros/pci.h kernel/include/srvros/timer.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_air72_peers.c -o $@

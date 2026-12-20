@@ -1,0 +1,62 @@
+/* Air7,2 attended storage-only test. The only returning path is refusal
+ * before SLP_EN. Do not resume C device owners, deliver interrupts, log,
+ * access the framebuffer or touch a PCI BAR after the sleep request. */
+enum { AIR_PM1 = 0x1804, AIR_S3_TYPE = 1 | (5 << 10), AIR_S3_REQUEST = AIR_S3_TYPE | (1 << 13) };
+
+static bool air_entry_resources(const uint8_t *fadt, unsigned size) {
+    /* The pinned FADT supplies the PM timer and byte-wide reset GAS. */
+    return fadt && size == 244 && load_le(fadt+64,4) == 0x1804 &&
+        load_le(fadt+76,4) == 0x1808 && (load_le(fadt+112,4) & (1u << 10)) &&
+        load_le(fadt+116,4) == 0x01000801 && load_le(fadt+120,8) == 0xcf9 && fadt[128] == 6;
+}
+
+static unsigned air_wake_code(bool context, bool withdrawn, uint16_t status, uint8_t lid) {
+    if (!context) return 0;
+    if (!withdrawn || status == UINT16_MAX || lid == UINT8_MAX || !(status & 0x8000)) return 1;
+    return (status & 0x100) && !(lid & 1) ? 3 : 2;
+}
+
+/* The assembly waits for a delayed SLP_EN before returning in place.
+ * Never remove the vector, retry entry or touch a device in that case. */
+static void air_terminal_entry(struct air72_interval *interval, struct wake_page *w, struct s3_vector *v) {
+    if (!interval->entry || !interval->execute || !interval->live || !air_trace.planned ||
+        air_trace.failed || air_trace.stage != 5 || !v->published || v->low != w->low ||
+        w->low != interval->low || !vmm_kernel_root_current(w->kernel) ||
+        !air72_routes_intact(interval) || !air72_interval_ready(interval) ||
+        !image_matches(pmm_phys_to_virt(w->low)) || !s3_vector_matches(v)) return;
+
+    const uint64_t pat = s3_read_pat();
+    s3_resume_wake_cr3 = 0;
+    s3_resume_pm1_status = UINT16_MAX;
+    s3_resume_lid_status = UINT8_MAX;
+    if (inw(AIR_PM1) != 1 || !air72_sources_ready(interval->sources)) return;
+    interval->entry = false;
+    outw(AIR_PM1, AIR_S3_TYPE);
+    /* Some chipsets mask SLP_TYP on read. Do not acknowledge any
+     * newly arrived event or submit SLP_EN under a changed vector. */
+    uint16_t control = inw(AIR_PM1);
+    if ((control != AIR_S3_TYPE && control != 1) || !s3_vector_matches(v) ||
+        inw(0x1802) != 0x100 || inb(0x189e) != 1 || s3_read_status(S3_STATUS_AIR72) != 1) {
+        if (inw(AIR_PM1) == AIR_S3_TYPE) outw(AIR_PM1, 1);
+        return;
+    }
+    /* The shared entry saves the live CPU context and executes WBINVD
+     * before the single combined SLP_TYP and SLP_EN write. No RTC tag. */
+    if (!s3_fixture_enter(AIR_PM1, AIR_S3_REQUEST, true, 0, S3_STATUS_AIR72))
+        air_entry_halt();
+    bool context = s3_resume_wake_cr3 == w->root && vmm_kernel_root_current(w->kernel) &&
+        s3_read_pat() == pat;
+    bool withdrawn = s3_vector_withdraw(v);
+    unsigned code = air_wake_code(context, withdrawn, s3_resume_pm1_status, s3_resume_lid_status);
+    /* A cold reset follows even if the EC, GPIO or keyboard is lost.
+     * Do not restore PCI commands or assume any device still decodes. */
+    if (context && !v->published) {
+        if (inw(AIR_PM1) == AIR_S3_TYPE) outw(AIR_PM1, 1);
+        if (timer_delay_us(1000)) {
+            (void)air72_wake_disarm();
+            (void)smc_air72_signal_finish(code);
+        }
+    }
+    outb(0xcf9, 6);
+    air_entry_halt();
+}

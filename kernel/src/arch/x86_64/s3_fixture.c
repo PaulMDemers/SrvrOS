@@ -497,7 +497,7 @@ struct air72_interval {
     const struct air72_sources *sources;
     struct s3_timer_window timer;
     struct air_routes routes;
-    bool execute, route_fault, visited, before, live, retired, passed;
+    bool entry, execute, route_fault, visited, before, live, retired, passed;
 };
 
 static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t port, struct air72_interval *interval);
@@ -588,8 +588,9 @@ static uint64_t air72_resources(const struct pci_device **found) {
 
 /* Run the namespace with normal interrupts before parking the USB disk.
  * A rejected policy leaves the return path intact and skips all arming. */
-static bool air_prepared;
-bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map) {
+static bool air_prepared, air_entry_ready;
+static bool air_entry_resources(const uint8_t *fadt, unsigned size);
+bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry) {
     if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) return true;
     const struct pci_device *gpu;
     const uint64_t gnvs = 0x8ad28a90;
@@ -626,6 +627,18 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map) {
         (uint64_t)methods, (uint64_t)pads, (uint64_t)nvs, (uint64_t)graphics);
     if (!methods || !pads || !nvs || !graphics) return false;
     air_prepared = air_trace_plan(bytes[0] == lo && bytes[1] == hi, inw(0x1802));
+    if (entry && air_prepared) {
+        const struct acpi_table_info *fadt = air72_single_table(0x50434146);
+        bool reset = fadt && air_entry_resources(pmm_phys_to_virt(fadt->physical_address), fadt->length);
+        console_write("\nPHYSICAL S3 TEST   |   Keep AC and workspace USB attached. Leave the lid open.\n"
+                      "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
+                      "Tap power ONCE. Count short keyboard flashes before Ubuntu restarts.\n"
+                      "If still dark after 60 seconds, hold power to turn off and restart.\n");
+        air_entry_ready = reset && console_sync() && smc_air72_signal_start();
+        console_printf("air72-entry: reset=%u signal=%u attended=1 sleep=0\n",
+            (uint64_t)reset, (uint64_t)air_entry_ready);
+        air_prepared = air_entry_ready;
+    }
     return air_prepared;
 }
 
@@ -634,7 +647,10 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         console_write("air72-s3: refused=board sleep=0\n");
         return;
     }
-    bool execute = check == AIR72_RETURN;
+    bool entry = check == AIR72_ENTRY;
+    if (entry != air_entry_ready) return;
+    air_entry_ready = false;
+    bool execute = entry || check == AIR72_RETURN;
     bool controller = execute || check == AIR72_CONTROLLER;
     bool peers = controller || check == AIR72_PEERS;
     if (peers && !air_prepared) return;
@@ -689,7 +705,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
             console_printf("air72-peers: acquired=%u checked=%u attempted=%x verified=%x bus=%u\n",
                 (uint64_t)acquired, (uint64_t)hold.checked, (uint64_t)hold.attempted,
                 (uint64_t)hold.verified, (uint64_t)hold.failed_bus);
-        struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold, .execute=execute};
+        struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold, .entry=entry, .execute=execute};
         if (peers && acquired) {
             air72_sleep_fields(map, gpu);
             air72_run_interval(&interval, controller);
@@ -857,6 +873,12 @@ static bool test_wake_dispatch(const struct wake_page *page, uint32_t ports) {
         image_matches(pmm_phys_to_virt(page->low));
 }
 
+static __attribute__((noreturn)) void air_entry_halt(void) {
+    for (;;) __asm__ volatile ("cli; hlt");
+}
+
+#include "air72_entry.inc"
+
 static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port) {
     return rehearse_vector(facs, candidate, vector_port, NULL);
 }
@@ -913,6 +935,10 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
                 (!interval || (air72_sources_ready(interval->sources) &&
                  lapic_periodic_timer_paused() && scheduler_s3_parked() &&
                  air72_routes_intact(interval)));
+        }
+        if (checked && interval && interval->entry) {
+            air_terminal_entry(interval, &w, &v);
+            checked = false; /* Refused before the sleep-enable write. */
         }
         withdrawn = published && s3_vector_withdraw(&v);
         if (!withdrawn && (published || !s3_vector_matches(&v))) {

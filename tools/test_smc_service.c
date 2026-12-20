@@ -24,7 +24,7 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
 }
 bool display_profile_is_pro81(void) { return false; }
-bool timer_delay_us(uint64_t us) { assert(us==8);clock_us+=us;return delay_ok; }
+bool timer_delay_us(uint64_t us) { assert(us==8 || us==400000 || us==450000 || us==500000 || us==1200000);clock_us+=us;return delay_ok; }
 uint64_t pci_device_count(void) { return chipset?2:0; }
 const struct pci_device *pci_device_at(uint64_t i) { assert(i<2);return &devices[i]; }
 uint64_t acpi_table_count(void) { return 1; }
@@ -119,7 +119,36 @@ static void battery_sample(const uint16_t words[AC_END+1]) {
         assert(m.command==0x10 && !memcmp(m.key,battery_keys[i].name,4));
     }
 }
+static void test_wake_signal(void) {
+    assert(!smc_air72_signal_start() && !smc_air72_signal_finish(3));
+    for (unsigned i=0;i<6;i++) {
+        m=(struct model){.length=6,.reply={2,'{','l','k','b',0x40}};
+        if(i) m.reply[i-1]^=1;
+        smc_transport_init(&transport,(struct smc_io){&m,model_status,model_read,model_command,model_argument});
+        assert(signal_info()==(i==0));
+        assert(m.command==0x13 && !memcmp(m.key,"LKSB",4));
+    }
+    m=(struct model){.length=6,.reply={2,'{','l','k','b',0xc0}};
+    assert(!signal_info());
+    transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+    light_index=7;
+    for(unsigned n=1;n<=3;n++) {
+        light_commands=0;
+        assert(signal_pulses(n,450000));
+        assert(light_commands==2*n+1 && !memcmp(light_wire,"LKSB",4) && !light_wire[5]);
+    }
+    delay_ok=false;
+    assert(!signal_pulses(1,1200000) && !light_wire[5]);
+    delay_ok=true;reject_light=true;
+    assert(!signal_pulses(1,1200000));
+    reject_light=false;light_commands=0;
+    assert(!smc_air72_signal_finish(4));
+    clock_us=1000000;
+    puts("smc-signal: PASS Air keyboard metadata, off baseline, pulse counts, timeout and busy refusal");
+}
+
 int main(void) {
+    test_wake_signal();
     chipset=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     chipset=true;firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE);
     firmware=true;spawn_ok=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE && !working);

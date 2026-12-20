@@ -197,6 +197,22 @@ static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
     return (live & 1) != (unsigned)enable && write_field(ec, EC_WAKE, live ^ 1);
 }
 
+/* After a firmware return, never resume the interrupted EC transaction.
+ * Only undo the two fields we armed, using the current neighboring bits.
+ * Do not switch ACPI mode, drain a pending query or retry an error. */
+bool air72_wake_disarm(void) {
+    if (!masked() || inw(PM_CONTROL) != 1 || (inb(EC_COMMAND_PORT) & EC_BUSY)) return false;
+    struct ec_transport ec;
+    ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
+    uint8_t sleep, wake, after;
+    if (!read_field(&ec, EC_SLEEP, &sleep) || (sleep != 0 && sleep != 3)) return false;
+    if (sleep && (!write_field(&ec, EC_SLEEP, 0) || !read_field(&ec, EC_SLEEP, &after) || after))
+        return false;
+    if (!read_field(&ec, EC_WAKE, &wake)) return false;
+    return !(wake & 1) || (set_ewlo(&ec, wake, false) &&
+        read_field(&ec, EC_WAKE, &after) && after == (wake ^ 1));
+}
+
 static bool active_unchanged(const struct snapshot *active) {
     struct snapshot now = {0};
     return snapshot(&now) && now.control == 1 && now.fixed == active->fixed &&

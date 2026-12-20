@@ -2776,6 +2776,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 static void air72_arm_with_usb_halted(void) {
     s3_air72_progress(2);
     s3_air72_preflight(memmap_request.response,
+        initramfs_find("/Air72-S3.entry") ? AIR72_ENTRY :
         initramfs_find("/Air72-S3.return") ? AIR72_RETURN :
         initramfs_find("/Air72-S3.controller") ? AIR72_CONTROLLER :
         initramfs_find("/Air72-S3.peers") ? AIR72_PEERS :
@@ -3932,7 +3933,9 @@ void kmain(void) {
     const struct initramfs_file *connect=initramfs_find("/Air72-S3.connect");
     const struct initramfs_file *wake_trial=initramfs_find("/Air72-S3.wake");
     const struct initramfs_file *reset_only=initramfs_find("/Air72-S3.reset");
-    const struct initramfs_file *return_trial=initramfs_find("/Air72-S3.return");
+    const struct initramfs_file *entry_trial=initramfs_find("/Air72-S3.entry");
+    const struct initramfs_file *return_only=initramfs_find("/Air72-S3.return");
+    const struct initramfs_file *return_trial=entry_trial ? entry_trial : return_only;
     const struct initramfs_file *controller_only=initramfs_find("/Air72-S3.controller");
     const struct initramfs_file *controller_trial=return_trial ? return_trial : controller_only;
     const struct initramfs_file *peers_only=initramfs_find("/Air72-S3.peers");
@@ -3942,7 +3945,7 @@ void kmain(void) {
     const struct initramfs_file *lid_only=initramfs_find("/Air72-S3.lid");
     const struct initramfs_file *lid_trial=route_trial ? route_trial : lid_only;
     const struct initramfs_file *usb_state=lid_trial ? lid_trial : usb_reset ? usb_reset : connect ? connect : state_only;
-    unsigned usb_markers=!!usb_link + !!state_only + !!connect + !!reset_only + !!return_trial + !!controller_only + !!peers_only + !!wake_trial + !!route_trial + !!lid_only;
+    unsigned usb_markers=!!usb_link + !!state_only + !!connect + !!reset_only + !!entry_trial + !!return_only + !!controller_only + !!peers_only + !!wake_trial + !!route_trial + !!lid_only;
     const struct initramfs_file *usb_sleep=usb_state ? usb_state : usb_link;
     storage_only=bcm_ordinary && !bcm_power && usb_markers==1 && usb_sleep->size==1 &&
         usb_sleep->data[0]=='1' && !initramfs_find("/Air72-S3.readonly") &&
@@ -4559,13 +4562,16 @@ void kmain(void) {
             console_write("SrvrOS   |   Checking sleep resources. Keep AC and USB attached.\n");
             console_sync();
             bool prepared = !peer_trial || (storage_only && timer_running && workspace_active() &&
-                s3_air72_prepare(rsdp_request.response ? rsdp_request.response->address : NULL, memmap_request.response));
+                (!entry_trial || cmdline_has_token(cmdline, "srvros.storage=ram")) &&
+                s3_air72_prepare(rsdp_request.response ? rsdp_request.response->address : NULL,
+                                 memmap_request.response, entry_trial != NULL));
             if (!prepared) console_write("air72-policy: preparation refused. USB will stay online.\n");
             bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
                 workspace_log_quiesce(5000);
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
             if(logging && (!!survey + !!trial + !!events + !!arm + usb_markers)==1 && marker->size==1 && marker->data[0]=='1') {
                 console_write(lid_trial ? "Checking lid wake. Wait for the close prompt. Keep AC and USB attached.\n" :
+                    entry_trial && display_profile_is_air72_board() ? "S3 trial. Keep lid open. After screen goes dark wait 15 seconds, tap power once and count keyboard flashes.\n" :
                     return_trial ? "Testing CPU wake return. Keep lid open, AC and USB attached. No system sleep.\n" :
                     controller_trial ? "Testing controller sleep preparation. Keep lid open, AC and USB attached. No system sleep.\n" :
                     peer_trial ? "Testing PCI devices and wake sources. Keep lid open, AC and USB attached. No buttons or sleep request.\n" :

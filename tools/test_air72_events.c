@@ -45,7 +45,7 @@ static struct {
     uint16_t pm1;
     unsigned acks, intervals, pad_writes, prepare, clear, visits;
     uint8_t pad28, pad46;
-    bool controller;
+    bool controller, returning;
 } m;
 
 static struct acpi_table_info tables[8];
@@ -196,6 +196,12 @@ static void outb(uint16_t port, uint8_t value) {
     } else if (port==EC_DATA) {
         if (m.need_value) {
             if (m.ec_address==EC_SLEEP) {
+                if (m.returning) {
+                    assert(m.ecss==3 && !value && !m.ecss_writes++);
+                    m.need_value=false;
+                    if (m.fault!=CONNECT_DROP) m.ecss=0;
+                    return;
+                }
                 if (m.controller && m.writes==3) {
                     assert(m.writing && m.intervals==25 && m.time>=350000 && m.wake==0xa5);
                     assert(m.enables[LID_BYTE]==1 && !m.enables[12] && (m.pad46 & 4));
@@ -291,6 +297,18 @@ static void arm_reset(enum fault fault) {
     m.enables[14]=4;
 }
 static void source_tests(void) {
+    for (unsigned i=0;i<=255;i++) {
+        arm_reset(NORMAL);
+        m.control=1; m.returning=true; m.ecss=i; m.wake=0xa5;
+        assert(air72_wake_disarm()==(i==0 || i==3));
+        assert(m.ecss_writes==(i==3) && m.writes==(i==0 || i==3));
+        assert(m.wake==((i==0 || i==3)?0xa4:0xa5));
+    }
+    arm_reset(CONNECT_DROP); m.returning=true; m.control=1; m.ecss=3;
+    assert(!air72_wake_disarm() && m.ecss_writes==1 && !m.writes);
+    arm_reset(NORMAL);
+    assert(!air72_wake_disarm() && !m.commands);
+    puts("air72-disarm: PASS all EC sleep bytes, neighboring wake bits, dropped clear and SCI refusal");
     for(unsigned i=0;i<65536;i++) {
         arm_reset(NORMAL);
         m.sources=true;

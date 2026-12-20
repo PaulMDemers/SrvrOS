@@ -227,6 +227,24 @@ AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources"
              "Reopening workspace")
 
 
+def verify_entry_start(log):
+    """The terminal pilot intentionally has no post-S3 disk I/O."""
+    rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
+    if rows != ["air72-entry: reset=1 signal=1 attended=1 sleep=0"]:
+        raise ValueError("Missing attended Air S3 readiness")
+    if any(s in log for s in ("air72-s3:", "air72-step:", "s3-dispatch:", "s3-vector:",
+                              "air72-controller:", "air72-policy: preparation refused",
+                              "workspace-log: snapshot=exit.log", "exception:", "deskd: opening")):
+        raise ValueError("Unexpected activity during Air S3 startup")
+    plan = verify_air_plan(log)
+    if not (0 <= log.find("storage: RAM-only mode; AHCI disabled") <
+            log.find("Checking sleep resources") < log.index(plan) < log.find("PHYSICAL S3 TEST") <
+            log.index(rows[0]) < log.find("workspace-log: snapshot=boot.log ")):
+        raise ValueError("Misplaced Air S3 readiness")
+    return dict(**verify_workspace_link(log), pts_delay_us=verify_air_methods(log),
+                ready=True, sleep_verified=False, wake_verified=False)
+
+
 def verify_dispatch(log, result):
     rows = [s for s in log.splitlines() if s.startswith(("s3-dispatch", "air72-resources"))]
     if len(rows) != 2 or rows[1] != "air72-resources: functions=26 bridges=11 stable=1 sleep=0":
@@ -493,7 +511,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                         vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False,
                         peers=False, joined=False, prepared=False, methods=False, controller_trial=False, return_trial=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
-    if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
+    if any(token in log for token in ("air72-entry:", "air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
     if return_trial:
@@ -1114,6 +1132,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-entry", action="store_true", help="verify attended S3 startup only, requires boot.log")
     mode.add_argument("--s3-return", action="store_true", help="verify awake CPU return and PCI resources")
     mode.add_argument("--s3-controller", action="store_true", help="require physical ECSS and GN46 preparation and rollback")
     mode.add_argument("--s3-methods", action="store_true", help="require private Air firmware transition and hardware handback")
@@ -1139,7 +1158,9 @@ if __name__ == "__main__":
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
+    if args.s3_entry:
+        result = {"startup": verify_entry_start(log)}
+    elif (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
             args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared or args.s3_methods or args.s3_controller or args.s3_return):
         result = {"inventory": verify_s3_inventory(

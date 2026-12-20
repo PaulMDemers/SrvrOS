@@ -1,6 +1,6 @@
 import unittest
 
-from air72_power import AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
+from air72_power import verify_entry_start, AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
@@ -199,6 +199,17 @@ class ConnectedPower(unittest.TestCase):
         methods = ("air72-methods: private=1 ready=1 pts=1 delay_us=100001 wak=1 ended=1 "
                    "removed=1 ec=13 io=10 stores=28 sleep=0\n")
         mirrors = "air72-mirrors: methods=1 gpio_same=1 nvs_same=1 clid_same=1\n"
+        entry = ("storage: RAM-only mode; AHCI disabled\n" + ss + "workspace: ready at /work/srvros-work\n"
+                 "Checking sleep resources\n" + methods + policy.replace("air72-trace:",mirrors+"air72-trace:") +
+                 "PHYSICAL S3 TEST\nair72-entry: reset=1 signal=1 attended=1 sleep=0\n"
+                 "workspace-log: snapshot=boot.log monotonic_us=12\n")
+        start = verify_entry_start(entry)
+        self.assertTrue(start["ready"] and not start["sleep_verified"] and not start["wake_verified"])
+        for bad in (entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
+                    entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
+                    entry.replace("boot.log","exit.log"),entry.replace("PHYSICAL S3 TEST","")):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
         current = methods + prepared.replace("air72-trace: console=", mirrors+"air72-trace: console=")
         self.assertEqual(verify_s3_inventory(current, methods=True)["pts_delay_us"], 100001)
         self.assertTrue(verify_s3_inventory(current, peers=True)["mirrors_unchanged"])

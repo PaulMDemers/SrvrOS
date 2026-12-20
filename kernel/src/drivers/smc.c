@@ -212,8 +212,8 @@ static bool metadata(const uint8_t *p,unsigned length,const char type[4]) {
 }
 static bool lid_probe, desktop_shared, desktop_held, servicing;
 static bool transaction_boundary(void);
-static bool lid_transaction(bool info) {
-    if (!smc_transport_begin(&transport, info, "MSLD", info ? 6 : 1, timer_monotonic_us())) return false;
+static bool boot_transaction(bool info, const char key[4]) {
+    if (!smc_transport_begin(&transport, info, key, info ? 6 : 1, timer_monotonic_us())) return false;
     int result;
     do {
         result = smc_transport_poll(&transport, timer_monotonic_us());
@@ -232,14 +232,14 @@ bool smc_lid_probe_start(void) {
     if (initialized || !display_profile_is_pro81() || !timer_reference_ready() || !target() || !pro81) return false;
     initialized = true;
     smc_transport_init(&transport, (struct smc_io){0, status, data, command, argument});
-    lid_probe = lid_transaction(true) && metadata(transport.result, 1, "ui8 ");
+    lid_probe = boot_transaction(true, "MSLD") && metadata(transport.result, 1, "ui8 ");
     return lid_probe;
 #endif
 }
 
 bool smc_lid_probe_read(uint8_t *closed) {
     if (!lid_probe || !closed || (desktop_shared && !desktop_held)) return false;
-    if (!lid_transaction(false) || transport.result[0] > 1) {
+    if (!boot_transaction(false, "MSLD") || transport.result[0] > 1) {
         lid_probe = false;
         return false;
     }
@@ -552,6 +552,47 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
         transport.io.argument(transport.io.context,wire[n]);
     }
     return trial_wait(false);
+}
+
+/* The S3 entry probe never starts the desktop worker. Only accept the
+ * exact write-only keyboard key metadata, even after firmware wake.
+ * Establish off explicitly and finish every pulse with an off command. */
+static bool signal_owner;
+
+static bool signal_info(void) {
+    if (!boot_transaction(true, "LKSB")) return false;
+    const uint8_t *v = transport.result;
+    return v[0]==2 && v[1]=='{' && v[2]=='l' && v[3]=='k' && v[4]=='b' && (v[5]&0xc0)==0x40;
+}
+
+static bool signal_pulses(unsigned count, unsigned duration) {
+    if (!trial_write("LKSB",(const uint8_t[2]){0,0})) return false;
+    for (unsigned i=0; i<count; ++i) {
+        if (!timer_delay_us(400000)) return false;
+        bool on = trial_write("LKSB",(const uint8_t[2]){128,0});
+        bool waited = on && timer_delay_us(duration);
+        if (!trial_write("LKSB",(const uint8_t[2]){0,0}) || !waited) return false;
+    }
+    return timer_delay_us(500000);
+}
+
+bool smc_air72_signal_start(void) {
+#ifdef SRVROS_SMC_VM_FIXTURE
+    return false;
+#else
+    if (initialized || working || !display_profile_is_air72_board() || !timer_reference_ready() ||
+        !target() || expected_fans != 1 || pro81 || pro121 || air61_target) return false;
+    initialized = true;
+    smc_transport_init(&transport, (struct smc_io){0, status, data, command, argument});
+    signal_owner = signal_info() && signal_pulses(1, 1200000);
+    return signal_owner;
+#endif
+}
+
+bool smc_air72_signal_finish(unsigned flashes) {
+    if (!signal_owner || working || !flashes || flashes>3) return false;
+    signal_owner = false;
+    return signal_info() && signal_pulses(flashes, 450000);
 }
 
 /* The worker consumes only the latest requested target. A new key
