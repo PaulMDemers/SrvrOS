@@ -271,6 +271,21 @@ and reader checks. Use the Pro8,1 code as a reference. Keep its
 hardware policy and the ordinary desktop unchanged. Verify the
 revised path on this Air before relying on it for physical sleep.
 
+Release `fb0dc43809fd6f07` at `893783fdb` recorded both snapshots in
+`session-00066316477b5919-00`. All five hashes, the workspace on USB 3
+port 13 and Ubuntu recovery verified. Private Darwin selection, the S3,
+lid and XHC1 packages and interpreter cleanup passed. Preparation
+refused before USB shutdown. The logs cannot separate a physical OSYS
+change from alarm admission failure. Ubuntu reported a different alarm
+after reboot despite no checkpoint writes. Neither the combined wake
+interval nor hardware S3 was reached.
+
+Next scope on `86f982578` with the same companion revisions covers
+the Air7,2 peers profile, console checkpoints, preflight and observer
+validation. Remove the RTC dependency, retain physical OSYS and PM1
+checks, and distinguish refusal reasons before the USB outage.
+The Pro and Q35 RTC users and ordinary Home are unchanged.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
