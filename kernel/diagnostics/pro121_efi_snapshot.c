@@ -83,6 +83,11 @@ bool pro121_collect(const struct pro121_reader *r,struct pro121_efi_expected *x)
     sha256_digest((const uint8_t *)reference,sizeof(reference),live.registers);
     sha256_digest((const uint8_t *)entries,sizeof(entries),live.ggtt);
     if (!cpu_matches(r,x)) return false;
+#ifdef PRO121_MAPPING_TRACE
+    /* Both passes agreed. Hash raw PTEs including flags and tile padding. */
+    sha256_digest((const uint8_t *)entries,4160*8,x->kernel.frame);
+    sha256_digest((const uint8_t *)(entries+2*16111),16*8,x->kernel.ring);
+#endif
     x->live=live;
     return true;
 }

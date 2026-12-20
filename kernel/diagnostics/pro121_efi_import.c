@@ -17,7 +17,12 @@ static volatile struct limine_executable_file_request file_request = {
 };
 struct boot_stamp {
     uint64_t format, address, release, start, exited;
+#ifdef PRO121_MAPPING_TRACE
+    struct pro121_mapping mapping;
+    uint8_t padding[4096-40-sizeof(struct pro121_mapping)];
+#else
     uint8_t padding[4096-40];
+#endif
 };
 static struct boot_stamp boot;
 
@@ -126,8 +131,36 @@ static enum pro121_efi_result validate(uint64_t pa,const struct pro121_efi_expec
     if (v->device!=0x162b8086 || v->subsystem!=0x013f106b || v->aliases!=1032194 ||
         v->stolen<0x1000000 || v->stolen>0xac000000 || (v->stolen&0xfffff) ||
         pa>=v->stolen-0x801000 || (!begin && !same(v,&x->live,sizeof(*v)))) return PRO121_EFI_LIVE;
+#ifdef PRO121_MAPPING_TRACE
+    if (!begin && !same(&x->kernel,&x->mapping.last,sizeof(x->kernel))) return PRO121_EFI_LIVE;
+#endif
     return begin ? PRO121_EFI_READY : PRO121_EFI_CONSISTENT;
 }
+
+#ifdef PRO121_MAPPING_TRACE
+extern volatile struct limine_framebuffer_request framebuffer_request;
+static bool sane(struct pro121_mode m) {
+    return m.base && m.width && m.height && m.width<=16384 && m.height<=16384 &&
+        m.pitch>=4*m.width && m.pitch<=131072 && m.base<=UINT64_MAX-m.pitch*m.height;
+}
+static enum pro121_efi_result mapping_check(struct pro121_efi_expected *x,bool begin,uint64_t offset,uint64_t now) {
+    const struct pro121_mapping *t=&boot.mapping;
+    const struct limine_framebuffer_response *r=framebuffer_request.response;
+    if (t->magic!=0x50524f4d41503031ull || t->loaded<=boot.start || t->prepared<=t->loaded ||
+        t->prepared>=boot.exited || !sane(t->before) || !sane(t->after) ||
+        !r || r->framebuffer_count!=1 || !r->framebuffers || !r->framebuffers[0]) return PRO121_EFI_BINDING;
+    const struct limine_framebuffer *f=r->framebuffers[0];
+    struct pro121_mode m={(uint64_t)f->address-offset,f->width,f->height,f->pitch};
+    if ((uint64_t)f->address<=offset || f->bpp!=32 || !sane(m)) return PRO121_EFI_BINDING;
+    if (begin) {
+        x->mapping=*t;
+        x->loader=m;
+        x->observed=now;
+    } else if (!same(t,&x->mapping,sizeof(*t)) || !same(&m,&x->loader,sizeof(m)) ||
+               x->observed<=boot.exited || x->observed>=now) return PRO121_EFI_CHANGED;
+    return PRO121_EFI_READY;
+}
+#endif
 
 static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,uint64_t now) {
     const struct limine_efi_system_table_response *efi=system_request.response;
@@ -169,6 +202,10 @@ static enum pro121_efi_result inspect(struct pro121_efi_expected *x,bool begin,u
     if (!release || boot.release!=release || boot.format!=FORMAT || boot.address!=pa ||
         !boot.start || boot.start>=boot.exited || boot.exited>=now ||
         now-boot.start>(1ull<<38)) return PRO121_EFI_BINDING;
+#ifdef PRO121_MAPPING_TRACE
+    enum pro121_efi_result checked=mapping_check(x,begin,h->offset,now);
+    if (checked!=PRO121_EFI_READY) return checked;
+#endif
     for (size_t i=0;i<sizeof(boot.padding);i++) if (boot.padding[i]) return PRO121_EFI_COPY;
     if (begin) {
         x->release=release;

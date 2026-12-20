@@ -91,6 +91,14 @@ _Noreturn void pro121_efi_vm_start(void) {
     REJECT(smi,BINDING);
     REJECT(live.registers[0],LIVE);
     REJECT(live.ggtt[31],LIVE);
+#ifdef PRO121_MAPPING_TRACE
+    REJECT(mapping.first.frame[31],CHANGED);
+    REJECT(mapping.last.ring[0],CHANGED);
+    REJECT(loader.pitch,CHANGED);
+    REJECT(kernel.frame[0],LIVE);
+    REJECT(kernel.ring[31],LIVE);
+    trace("mapping rejects=5\n");
+#endif
     x=expected;
     x.release=2;
     if (pro121_efi_import(&x,pro121_ticks())!=PRO121_EFI_BINDING ||

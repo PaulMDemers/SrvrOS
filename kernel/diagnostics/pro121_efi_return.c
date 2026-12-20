@@ -29,6 +29,16 @@ static void hex(char *out,uint64_t v,unsigned digits) {
 static void digest(char out[65],const uint8_t *bytes) {
     for (unsigned i=0;i<32;i++) hex(out+2*i,bytes[i],2);
 }
+#ifdef PRO121_MAPPING_TRACE
+static void stage(const char *name,const struct pro121_mode *m,const struct pro121_regions *p) {
+    char base[17],frame[65],ring[65];
+    hex(base,m->base,16);
+    digest(frame,p->frame);
+    digest(ring,p->ring);
+    console_printf("pro121-map: stage=%s base=%s width=%u height=%u pitch=%u frame=%s ring=%s\n",
+        name,base,m->width,m->height,m->pitch,frame,ring);
+}
+#endif
 static void report(const struct pro121_receipt *r) {
     const struct pro121_efi_expected *x=r->expected;
     char release[17],registers[65],ggtt[65];
@@ -37,6 +47,18 @@ static void report(const struct pro121_receipt *r) {
         release,(uint64_t)x->synthetic,(uint64_t)r->result,(uint64_t)(r->result==PRO121_EFI_CONSISTENT),
         (uint64_t)r->surveyed,(uint64_t)r->opened,(uint64_t)r->closed,(uint64_t)r->uncertain);
     console_printf("pro121-efi-boot: start=%u exit=%u cpu=%u smi=%u\n",x->nonce,x->exited,(uint64_t)x->cpu,(uint64_t)x->smi);
+#ifdef PRO121_MAPPING_TRACE
+    if (x->nonce) {
+        const struct pro121_mapping *t=&x->mapping;
+        digest(registers,t->early.registers);
+        digest(ggtt,t->early.ggtt);
+        console_printf("pro121-map: loaded=%u prepared=%u observed=%u registers=%s ggtt=%s\n",
+            t->loaded,t->prepared,x->observed,registers,ggtt);
+        stage("preload",&t->before,&t->first);
+        stage("prestart",&t->after,&t->last);
+        if (r->surveyed) stage("kernel",&x->loader,&x->kernel);
+    }
+#endif
     if (x->nonce) {
         digest(registers,x->initial.registers);
         digest(ggtt,x->initial.ggtt);

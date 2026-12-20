@@ -6,11 +6,14 @@ zig=${ZIG:-build/tooling/zig/zig}
 ovmf=${OVMF_DIR:-/usr/share/OVMF}
 src=boot/pro121-handoff
 out=build/pro121-efi
+if [[ ${1:-} == --mapping ]]; then out=build/pro121-map; fi
 mkdir -p "$out"
 tmp=$(mktemp -d "$out/trial.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 for name in observer vector child launcher default; do
-    "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$src/$name.zig" -femit-bin="$out/$name.efi"
+    source_name=$name
+    if [[ ${1:-} == --mapping && ( $name == observer || $name == vector ) ]]; then source_name=mapping_$name; fi
+    "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$src/$source_name.zig" -femit-bin="$out/$name.efi"
 done
 payload="$out/srvros.elf"
 cpu=()
@@ -40,7 +43,7 @@ case ${1:-} in
     --cpu) kernel=yes; payload=build/pro121-cpu/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 ;;
-    --kernel) kernel=yes ;;
+    --kernel|--mapping) kernel=yes ;;
     '') kernel=no ;;
     *) exit 2 ;;
 esac
@@ -97,6 +100,10 @@ serial: yes
     path: boot():/EFI/srvros/0000000000000001/srvros.elf
     cmdline: srvros.storage=ram srvros.pro121-efi=synthetic srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0000000000000001
 CONF
+    if [[ ${1:-} == --mapping && ${PRO121_VM_MODE_CHANGE:-} == 1 ]]; then
+        # Only the throwaway VM config. The EFI observer never sets a mode.
+        sed -i '/^    protocol: limine/a\    resolution: 1024x768' "$tmp/limine.conf"
+    fi
     if [[ ${PRO121_CPU_TEST:-} == 1 ]]; then
         sed -i 's/srvros.pro121-efi=synthetic /srvros.pro121-efi=synthetic srvros.pro121-park=once /' "$tmp/limine.conf"
     fi
@@ -140,9 +147,12 @@ run_guest() {
 run_guest 33
 {
     printf 'started\nforeign refused\n'
+    if [[ ${1:-} == --mapping ]]; then printf 'survey\n'; fi
     printf 'survey\nsurvey\n'
     if [[ $kernel == yes ]]; then
-        printf 'SrvrOS importer\nrecord matched\nPRO121 kernel import synthetic=1 rejects=9 grants=0\nUSB receipt saved and unmounted\ndefault boot reached\n'
+        printf 'SrvrOS importer\nrecord matched\n'
+        if [[ ${1:-} == --mapping ]]; then printf 'mapping rejects=5\n'; fi
+        printf 'PRO121 kernel import synthetic=1 rejects=9 grants=0\nUSB receipt saved and unmounted\ndefault boot reached\n'
     else
         printf 'child\nexit\nsurvey\nPRO121 EFI exit verified synthetic=1 grants=0\n'
     fi
@@ -158,6 +168,11 @@ if [[ $kernel == yes ]]; then
         grep -aE '^pro121-(c3:|c3-peer:|cpu:|ap:)' "$tmp/serial" || true
     fi
     python3 tools/pro121_efi_disk.py verify "$tmp"
+    if [[ ${1:-} == --mapping ]]; then
+        cp "$tmp"/{boot,session-a,exit}.log "$tmp/first" "$out/"
+        python3 tools/pro121_mapping_report.py "$out" --fixture
+        python3 tools/test_pro121_mapping_report.py
+    fi
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/
     fi

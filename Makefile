@@ -5772,6 +5772,17 @@ $(P121_EFI)/srvros.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/sn
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 vm-pro121-efi-kernel: $(P121_EFI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --kernel
+.PHONY: vm-pro121-map
+P121_TRACE := build/pro121-map
+$(P121_TRACE)/%.o: kernel/diagnostics/pro121_efi_%.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_MAPPING_TRACE -Wframe-larger-than=2048 -c $< -o $@
+$(P121_TRACE)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_TRACE)/snapshot.o $(P121_TRACE)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_TRACE)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_TRACE)/snapshot.o $(P121_TRACE)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+vm-pro121-map: $(P121_TRACE)/native.elf $(P121_TRACE)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --mapping
 test-pro121-efi: $(ZIG)
 	$(ZIG) test -O ReleaseSafe boot/pro121-handoff/observer.zig
 vm-pro121-efi: $(ZIG)

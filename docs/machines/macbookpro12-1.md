@@ -6725,3 +6725,68 @@ boundary. Do not read sleeping engine registers or infer active
 submission from a mapped buffer. Equal translation snapshots alone
 could not identify a control writer. Neither branch conveys ownership.
 No change to USB timing, GPU reset or retirement, VT-d, SSD or Wi-Fi.
+
+### EFI mapping trace · 20 December 2026
+
+Scope from `087a27049` against integration `86f982578`. Add an
+opt-in EFI observer and diagnostic kernel variant with pre-LoadImage,
+pre-StartImage and kernel mapping fingerprints. Compare GOP and
+Limine framebuffer descriptors and preserve the existing exit stamp.
+Bound changes to the Pro EFI code, host checks and disposable VM.
+No native launch or changes to the production display, USB timing,
+SSD, Wi-Fi fence, GPU reset, retirement or VT-d policy.
+
+**Sampling contract.** The observer starts after GRUB. It samples the
+current GOP base, width, height and byte pitch and surveys the plane,
+fences and GGTT before loading the sibling Limine image. After LoadImage
+it verifies the PCI interface again, requires two matching full surveys
+and records GOP again before StartImage. Multiple GOP handles must agree
+on a single direct framebuffer. Blt-only handles expose no direct pixels.
+The EFI exit callback publishes the prior samples and a timestamp only.
+It never invokes GOP, PCI or other boot services.
+
+The trace occupies 296 previously zero bytes of the second NVS page
+in this variant. The kernel records the Limine descriptor at import
+entry after PMM/VMM initialization, converts the HHDM address back to
+physical and repeats the descriptor check after the guarded survey.
+The kernel mapping sample requires two identical passes before USB
+startup. The observed timestamp marks import entry, not survey completion.
+Compare SHA-256 over raw little-endian 64-bit translation entries
+[0,4160) including tile padding and [16111,16127) for the 64 KiB
+blitter reservation, alongside full-table and register hashes. No
+target pages, engine registers or queue contents are read. The existing
+Pro plane, alias, SMI, CPU and backing checks still apply. An unsupported
+layout can stop the trace before it produces a comparable receipt.
+
+The two intervals bracket loading and executing Limine. Neither localizes
+a change to a particular GOP call, detects transient changes between
+surveys or identifies the writer. Equal ring translations cannot
+distinguish enabled and disabled BCS. Retain the reservation in both
+states. No authority to reuse memory or submit work follows from a match.
+
+**VM and host results.** `make vm-pro121-map` built both ELF variants
+and ran the fixture through GRUB, OVMF, the pinned Limine and SrvrOS.
+Only GOP and the loader descriptor were real guest observations. The
+PCI and translation data came from separate Zig and C models. Python
+independently reproduced both regional hashes. The first development
+runs exposed duplicate GOP handles and a narrowed byte count in Zig.
+After accounting for the console proxy and computing byte counts before
+clamping, the boundary tests and importer agreed.
+
+| VM session | Before load and before start | Kernel | Changed |
+|---|---|---|---|
+| `000663172ca54be8-00` | 1280×800 pitch 5120 | 1280×800 pitch 5120 | none |
+| `00066317388f2c82-00` | 1280×800 pitch 5120 | 1024×768 pitch 4096 | descriptor only |
+
+The second run used `PRO121_VM_MODE_CHANGE=1 make vm-pro121-map`.
+All samples had base `0x80000000`. Neither fixture changed the plane,
+GGTT or regional hashes. Both rejected five mapping mutations plus
+the existing nine checks, saved the receipt and reached the default
+VM boot. Host tests passed with `make test-pro121-efi test-pro121-efi-import`
+and the original `make vm-pro121-efi-kernel` passed its positive,
+missing-record and missing-storage controls.
+
+For a later physical trial, pair only the trace observer and native
+ELF from the same build. Replay the collected session with
+`python3 tools/pro121_mapping_report.py SESSION_DIRECTORY --release RELEASE_ID`.
+No physical EFI evidence was collected in this step.

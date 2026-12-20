@@ -12,6 +12,7 @@ pub const Model = struct {
     }
     fail: enum { none, foreign, plane, fence, missing, ring, alias, ram, guard, drift, read } = .none,
     passes: usize = 0,
+    flag_page: ?usize = null,
     pub fn cfg(self: *Model, off: u32) !u32 {
         return switch (off) {
             0 => if (self.fail == .foreign) @as(u32, 0x16268086) else 0x162b8086,
@@ -52,6 +53,7 @@ pub const Model = struct {
             if (self.fail == .ram and page == 8192) low = 0x200001;
             if (self.fail == .guard and page == 1048575) low = 0;
             if (self.fail == .drift and page == 12863 and self.passes == 2) low ^= 2;
+            if (@import("builtin").is_test and self.flag_page == page) low ^= 2;
             words[i * 2] = low;
             words[i * 2 + 1] = 0;
         }

@@ -93,6 +93,41 @@ pub const Snapshot = extern struct {
     registers: [32]u8,
     ggtt: [32]u8,
 };
+const tracing = @hasDecl(@import("root"), "mapping_trace");
+const Mode = extern struct { base: u64, width: u64, height: u64, pitch: u64 };
+const Regions = extern struct { frame: [32]u8, ring: [32]u8 };
+const Trace = extern struct {
+    magic: u64,
+    loaded: u64,
+    prepared: u64,
+    early: Snapshot,
+    before: Mode,
+    after: Mode,
+    first: Regions,
+    last: Regions,
+};
+fn display(bs: *Services) !Mode {
+    const Gop = efi.protocol.GraphicsOutput;
+    const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Gop.guid })) orelse return error.NoGop;
+    defer bs.freePool(@ptrCast(handles.ptr)) catch {};
+    // Firmware may expose a console proxy as well as the display handle.
+    var found: ?Mode = null;
+    for (handles) |handle| {
+        const g = (try bs.openProtocol(Gop, handle, .{ .get_protocol = .{} })) orelse return error.NoGop;
+        const m = g.mode;
+        if (m.mode >= m.max_mode or m.size_of_info < @sizeOf(Gop.Mode.Info)) return error.BadMode;
+        const i = m.info;
+        if (i.pixel_format == .blt_only) continue;
+        const pitch = @as(u64, i.pixels_per_scan_line) * 4;
+        if (@intFromEnum(i.pixel_format) > 1 or m.frame_buffer_base == 0 or i.horizontal_resolution == 0 or
+            i.vertical_resolution == 0 or i.pixels_per_scan_line < i.horizontal_resolution or
+            pitch > m.frame_buffer_size / i.vertical_resolution) return error.BadMode;
+        const current = Mode{ .base = m.frame_buffer_base, .width = i.horizontal_resolution, .height = i.vertical_resolution, .pitch = pitch };
+        if (found) |prior| if (!equal(prior, current)) return error.AmbiguousGop;
+        found = current;
+    }
+    return found orelse error.NoGop;
+}
 const Hash = std.crypto.hash.sha2.Sha256;
 
 fn guards(p: anytype, base: u32) ![32]u8 {
@@ -120,6 +155,11 @@ fn guards(p: anytype, base: u32) ![32]u8 {
 // Read translation words only. Never dereference a PTE or touch a GT engine.
 // Capture the entire table including the reserved ring, aliases and last slot.
 pub fn survey(p: anytype, ram: u64) !Snapshot {
+    return surveyRegions(p, ram, null);
+}
+fn surveyRegions(p: anytype, ram: u64, regions: ?*Regions) !Snapshot {
+    var frame = Hash.init(.{});
+    var ring = Hash.init(.{});
     const base = (try p.cfg(0x5c)) & 0xfff00000;
     if (base < 0x1000000 or base > 0xac000000 or ram < 0x100000 or ram % 4096 != 0 or
         ram >= base - 0x801000) return error.BadExtent;
@@ -130,7 +170,13 @@ pub fn survey(p: anytype, ram: u64) !Snapshot {
     var aliases: u32 = 0;
     for (0..2048) |block| {
         try p.ggttChunk(0x800000 + 4096 * block, &chunk);
-        h.update(std.mem.asBytes(&chunk));
+        const data = std.mem.asBytes(&chunk);
+        h.update(data);
+        if (regions != null) {
+            const start = block * 512;
+            if (start < 4160) frame.update(data[0 .. @min(data.len, 8 * (4160 - start))]);
+            if (start <= 16111 and start + 512 >= 16127) ring.update(data[8 * (16111 - start) .. 8 * (16127 - start)]);
+        }
         for (0..512) |j| {
             const i = block * 512 + j;
             const low = chunk[2 * j];
@@ -151,6 +197,7 @@ pub fn survey(p: anytype, ram: u64) !Snapshot {
         }
     }
     if (!std.meta.eql(registers, try guards(p, base))) return error.Drift;
+    if (regions) |r| r.* = .{ .frame = frame.finalResult(), .ring = ring.finalResult() };
     return .{ .device = config[0][1], .subsystem = config[2][1], .stolen = base, .aliases = aliases, .registers = registers, .ggtt = h.finalResult() };
 }
 
@@ -300,6 +347,7 @@ fn Owner(comptime Source: type) type {
         boot: *Boot,
         record: Record,
         fired: bool = false,
+        mapping: if (tracing) Trace else void = undefined,
         fn publish(self: *@This()) void {
             const p = self.page;
             const dirty = self.fired or @atomicLoad(u64, &p.marker, .acquire) != 0;
@@ -314,6 +362,7 @@ fn Owner(comptime Source: type) type {
                 const now = Native.nonce();
                 if (now <= self.record.nonce) return;
                 b.* = .{ .format = version, .address = self.record.address, .release = self.record.release, .start = self.record.nonce, .exited = now, .padding = @splat(0) };
+                if (tracing) @memcpy(b.padding[0..@sizeOf(Trace)], std.mem.asBytes(&self.mapping));
             }
             p.final = self.record;
             if (!equal(self.record.cpu, Source.cpu() orelse return)) return;
@@ -343,12 +392,15 @@ fn prepare(comptime Source: type, p: *Page, b: *Boot, release: u64, nonce: u64, 
     const cpu = Source.cpu() orelse return error.BadCpu;
     const first = try survey(device, @intFromPtr(p));
     if (!equal(cpu, Source.cpu() orelse return error.BadCpu)) return error.Smi;
-    const second = try survey(device, @intFromPtr(p));
+    var last: Regions = undefined;
+    const second = try surveyRegions(device, @intFromPtr(p), if (tracing) &last else null);
     if (!equal(first, second) or !equal(cpu, Source.cpu() orelse return error.BadCpu)) return error.Drift;
     const r = Record{ .format = version, .release = release, .nonce = nonce, .address = @intFromPtr(p), .synthetic = @intFromBool(Source != Native), .cpu = cpu, .snapshot = first };
     @memset(std.mem.asBytes(p), 0);
     p.initial = r;
-    return .{ .page = p, .record = r, .boot = b };
+    var owner = Owner(Source){ .page = p, .record = r, .boot = b };
+    if (tracing) owner.mapping.last = last;
+    return owner;
 }
 fn stop() noreturn {
     while (true) asm volatile ("pause");
@@ -360,15 +412,37 @@ pub fn launch(comptime Source: type) !Status {
     for (st.configuration_table[0..st.number_of_table_entries]) |item|
         if (equal(item.vendor_guid, tag) or equal(item.vendor_guid, boot_tag)) return error.Duplicate;
     var release: u64 = 0;
-    const child = try childImage(bs, &release);
-    errdefer _ = bs._unloadImage(child);
+    var image: ?Handle = null;
+    if (!tracing) image = try childImage(bs, &release);
+    errdefer if (image) |child| {
+        _ = bs._unloadImage(child);
+    };
     const base = (try device.cfg(0x5c)) & 0xfff00000;
     if (base < 0x1000000 or base > 0xac000000) return error.BadExtent;
     const pages = try bs.allocatePages(.{ .max_address = @ptrFromInt(base - 0x801000) }, .acpi_memory_nvs, 2);
     defer bs.freePages(pages) catch stop();
     const p: *Page = @ptrCast(pages.ptr);
     const b: *Boot = @ptrCast(&pages[1]);
-    var owner = try prepare(Source, p, b, release, Native.nonce(), device);
+    const start = Native.nonce();
+    var mapping: Trace = undefined;
+    const cpu = if (tracing) Source.cpu() orelse return error.BadCpu else undefined;
+    if (tracing) {
+        mapping.magic = 0x50524f4d41503031;
+        mapping.before = try display(bs);
+        mapping.early = try surveyRegions(device, @intFromPtr(p), &mapping.first);
+        image = try childImage(bs, &release);
+        mapping.loaded = Native.nonce();
+        if (try Source.find(bs) != device) return error.Drift;
+    }
+    var owner = try prepare(Source, p, b, release, start, device);
+    if (tracing) {
+        if (!equal(cpu, owner.record.cpu)) return error.Smi;
+        mapping.last = owner.mapping.last;
+        mapping.after = try display(bs);
+        mapping.prepared = Native.nonce();
+        owner.mapping = mapping;
+    }
+    const child = image.?;
     @memset(std.mem.asBytes(b), 0);
     try bs.installConfigurationTable(&boot_tag, b);
     defer bs.uninstallConfigurationTable(&boot_tag) catch stop();
@@ -503,5 +577,20 @@ test "Pro child is the sibling loader on this release" {
         data[i] ^= 128;
         try std.testing.expectError(error.ForeignPath, sibling(node));
         data[i] ^= 128;
+    }
+}
+
+test "region fingerprints include padding and both ring edges, exclude neighbors" {
+    const Model = @import("fixture.zig").Model;
+    var source = Model{};
+    var baseline: Regions = undefined;
+    const full = try surveyRegions(&source, 0x200000, &baseline);
+    for ([_]usize{ 0, 4159, 4160, 16110, 16111, 16126, 16127 }) |page| {
+        source.flag_page = page;
+        var changed: Regions = undefined;
+        const other = try surveyRegions(&source, 0x200000, &changed);
+        try std.testing.expect(!equal(full.ggtt, other.ggtt));
+        try std.testing.expect(equal(baseline.frame, changed.frame) == (page >= 4160));
+        try std.testing.expect(equal(baseline.ring, changed.ring) == (page < 16111 or page >= 16127));
     }
 }
