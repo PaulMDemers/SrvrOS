@@ -6902,3 +6902,79 @@ survey mappings closed, Wi-Fi stayed fenced and both VT-d observations
 showed translation off. The return checkpoint passed, the Ubuntu boot
 ID changed, GRUB next_entry cleared and standard releases verified.
 No enabled result or ownership grant. No further boot armed.
+
+### Ubuntu late GPU activity window · 20 December 2026
+
+Investigation from `8f2a328ff`. No shutdown unit installed, no
+reboot armed and no SrvrOS or device policy changes. The local
+`hardware-macbookpro12-1/shutdown-window` directory contains the
+journal replay, scheduler capability query and bounded foreground
+calibration. Ubuntu 7.0.0-48-generic, systemd 259.9.
+
+**Where measurements are missing.** Replayed the 49 earlier
+launching Ubuntu boot IDs plus both combined runs. Excluded one
+power-off. The 50 reboots comprise 14 enabled and 36 disabled
+first available BCS observations. Journal monotonic receive times
+give these windows in milliseconds. They include delivery delay.
+
+| Interval | Minimum | Median | Maximum |
+|---|---:|---:|---:|
+| Plymouth reboot service started to GNOME Shell stopped | 2.236 | 187.567 | 283.961 |
+| GNOME Shell stopped to reboot.target | 2349.817 | 2603.371 | 2752.948 |
+| User manager stopped to reboot.target | 893.641 | 1026.035 | 1406.036 |
+| shutdown.target to reboot.target | 0.203 | 0.266 | 1.466 |
+| reboot.target to journal stop | 87.280 | 106.410 | 124.770 |
+
+Plymouth was already running when GNOME Shell stopped on all 50
+boots. Service ordering does not prove GPU work. Shell-stop to
+reboot medians were 2599.288 ms enabled and 2607.331 ms disabled.
+Timing alone did not distinguish the two groups. Waiting for
+shutdown.target to start a new collector would miss that interval.
+
+**Measurement choice.** This Pro exposes i915 PMU bcs0-busy
+(config 0x1000) and rcs0-busy (0) in ns on CPU 0. The unprivileged
+scheduler GETPARAM returned 0x1b including ENGINE_BUSY_STATS.
+[Linux i915 PMU](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_pmu.c)
+can use software engine time for busy counters and omit the sampling
+timer for those events. Avoid frequency, wait, semaphore and RC6
+events. Close the capability query's render descriptor before capture.
+Read system-wide cumulative busy time across client exits. A delta
+cannot identify a submitting process or prove a legacy queue is enabled.
+A zero delta cannot exclude display scanout or unaccounted work.
+
+**Proposed one-boot design.** Before the controlled copies, start a
+bounded system service independent of the user session. Use an
+already-open journal stream and only two read-only perf counters.
+Record boot ID, sequence, monotonic read bounds, raw ns and coverage
+every 50 ms. Confirm readiness before any workload or boot request.
+No sleep in the shutdown transaction, restart, permanent install or
+global perf policy change. Evaluate the
+[default dependency rules](https://man7.org/linux/man-pages/man5/systemd.service.5.html)
+with DefaultDependencies=no. The local unit passed systemd-analyze
+verify offline. This does not prove late delivery or persistence.
+Require a complete sample pair after user manager exit and record the
+gap to reboot.target and journal stop. Bound any attribution to the
+sample endpoints. Label the remaining tail unknown. Reject missing,
+reordered, multiplexed or regressing samples. Validate positive BCS
+accounting against known private copies before using zero deltas.
+
+**Cutoff.** On the last launch, journald received SIGTERM 117 µs
+after systemd-shutdown announced its SIGTERM sweep. Do not rely on a
+final handler to write a receipt. The
+[late system-shutdown hooks](https://man7.org/linux/man-pages/man8/systemd-shutdown.8.html)
+run after services have stopped, with limited mounts. They still
+precede [kernel device shutdown](https://github.com/torvalds/linux/blob/v7.0/kernel/reboot.c)
+and [i915 teardown](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_driver.c).
+Pstore console, pmsg and ftrace are disabled in this kernel. Do not
+write EFI variables, remount volumes, or use the USB workspace as a
+late Linux sink. The first SrvrOS sample remains independent evidence.
+
+The desktop account could enumerate the PMU but perf_event_open
+returned permission denied (perf_event_paranoid=4). The first
+foreground attempt left an empty output file and no captured error.
+The revised local interval collector records raw
+[perf enabled and running times](https://man7.org/linux/man-pages/man2/perf_event_open.2.html)
+so that coverage can be checked by subtraction over each measured
+interval. Synthetic replay passed 101 samples with one injected BCS
+delta and rejected missing data, regressions and coverage gaps.
+No late shutdown measurement has been made.
