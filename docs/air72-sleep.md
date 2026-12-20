@@ -939,12 +939,26 @@ a manual power cycle.
    The trial checks LKSB metadata and sets the write-only light off
    before and after the pulse. It cannot restore an unknown brightness.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
-   stays dark, tap power once briefly. Skip the tap if already restarting.
-3. Count short keyboard flashes before Ubuntu starts. Report the count,
-   whether a tap was needed and whether the machine restarted by itself.
-   The screen can stay black throughout the firmware return.
+   stays dark, tap power once briefly. Skip the tap if the wake pattern
+   or reboot has already started.
+3. Count short keyboard flashes **before one long flash**. Report the
+   count, whether you saw the long ending, whether a tap was needed
+   and whether the machine restarted by itself. Report ongoing blinking
+   separately. The display may stay black throughout firmware return.
 4. Photograph a visible stop. If still dark 60 seconds after the tap,
    hold power to turn off, then start Ubuntu. Sign in for collection.
+
+The first pilot (`54f9b68982bf6f8d`) used a short-only signal for
+return. It saved a valid startup log. The black screen and report
+of blinking were inconclusive. The revision 2 startup marker identifies
+the new signal protocol. An older receipt remains readable.
+
+Revision 2 selects a free page at or above 0x10000 and below 0xa0000.
+It checks the mapping and allocates that exact candidate for rehearsal
+and entry. The Q35 private-root test checks for the same placement and
+reuse. This avoids a [low memory firmware risk documented by Linux](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/setup.c#L705-L714).
+We have no evidence of corruption at 0x1000 on this Air. The earlier
+awake checks and the separate Pro8,1 native path retain their placement.
 
 The guest checks the Air table set, RAM-only startup, PM timer, FADT
 reset register and light before saving the startup snapshot. It parks
@@ -962,19 +976,25 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The trial tries
 to withdraw its vector and disarm the EC, signals through the SMC
-and issues the validated FADT reset. It never enables interrupts,
+and issues the validated FADT reset. If that write returns, wait up
+to 100 ms, drive the reset edge with 2 then 6 at 0xcf9 and allow another
+100 ms. The delays are bounded even on timer loss. The final fallback
+loads an empty IDT and raises a breakpoint, following the
+[Linux x86 reset sequence](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/reboot.c#L661-L675).
+Only the firmware return can take these fallbacks. It never enables interrupts,
 reopens a disk, restores PCI commands or draws to the display after
 requesting sleep. It leaves device initialization to the next boot.
 No RTC alarm is used.
 
-| Short flashes before restart | Evidence |
+| Short flashes followed by a long flash | Evidence |
 | --- | --- |
 | 3 | Private root, kernel root, PAT, vector withdrawal and WAK_STS verified. Power button recorded with lid bit clear. |
 | 2 | Context, vector and WAK_STS verified. The source is ambiguous. |
 | 1 | Context returned. Vector or wake status evidence is incomplete. |
 | 0 | No conclusion. A missing signal can also mean SMC or timer loss. |
 
-These are observed signals. An interrupted pattern can undercount.
+Each short flash lasts 450 ms. The closing light lasts 1.2 seconds.
+Treat an incomplete pattern or repeated blinking as inconclusive.
 The signal does not establish EC cleanup, device recovery, sleep
 duration or power consumption. A reboot or missing exit snapshot
 alone cannot establish a wake. Use

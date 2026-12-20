@@ -157,13 +157,13 @@ def main():
                                        "withdrawn=1 retired=1 facs_same=1 sleep=0"]
                     assert first.index("s3-rehearsal:") < first.index(vectors[0]) < first.index("s3-fixture: enter")
                     low, private, kernel, size = (int(x, 0) for x in rehearsal[0])
-                    assert 0 < low < 0xa0000 and 0 < private <= 0xffffffff and 0 < size <= 4096
+                    assert 0x10000 <= low < 0xa0000 and 0 < private <= 0xffffffff and 0 < size <= 4096
                     assert len({low, private, kernel}) == 3 and not (low | private | kernel) % 4096
                     resumed = re.findall(r"^s3-private: expected=(0x[0-9a-f]+) observed=(0x[0-9a-f]+) retired=1$",
                                          final, re.M)
                     assert len(resumed) == 1 and resumed[0][0] == resumed[0][1]
                     assert entered[2] == resumed[0][0] and int(entered[2], 0) not in (0, kernel)
-                    assert 0 < int(entered[1], 0) < 0xa0000
+                    assert int(entered[1], 0) == low
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
                     baseline = re.findall(r"^q35-s3-baseline: initial=(0x[0-9a-f]+) clean=(0x[0-9a-f]+) ready=1$", final, re.M)
                     assert len(baseline) == 1

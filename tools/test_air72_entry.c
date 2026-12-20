@@ -15,6 +15,8 @@ static struct { bool planned,failed; unsigned stage; } air_trace;
 static uint64_t s3_resume_wake_cr3;
 static uint16_t s3_resume_pm1_status, control;
 static uint8_t s3_resume_lid_status;
+enum { S3_WAKE_FLOOR = 0x10000 };
+static unsigned writes, waits;
 static jmp_buf reset;
 static unsigned fault, typed, commits, flashes, disarmed;
 static uint8_t facs[64] __attribute__((aligned(64))), saved[64];
@@ -27,7 +29,7 @@ static bool air72_routes_intact(void *p) { return p && fault!=6; }
 static bool air72_interval_ready(void *p) { return p && fault!=7; }
 static bool air72_sources_ready(void *p) { return p && fault!=8; }
 static bool vmm_kernel_root_current(uint64_t kernel) { return kernel==0x9000 && fault!=9; }
-static void *pmm_phys_to_virt(uint64_t a) { assert(a==4096);return saved; }
+static void *pmm_phys_to_virt(uint64_t a) { assert(a==S3_WAKE_FLOOR);return saved; }
 static bool image_matches(void *p) { return p && fault!=10; }
 static uint64_t s3_read_pat(void) { return commits && fault==20 ? 0 : 12; }
 static uint16_t inw(uint16_t p) {
@@ -37,7 +39,7 @@ static uint16_t inw(uint16_t p) {
 }
 static uint8_t inb(uint16_t p) { assert(p==0x189e);return fault==24?0:1; }
 static _Noreturn void air_entry_halt(void) {
-    assert(fault==22 && commits==1 && facs[13]==16 && !flashes && !disarmed);
+    assert(fault==22 && commits==1 && facs[14]==1 && !writes && !flashes && !disarmed);
     longjmp(reset,2);
 }
 static void outw(uint16_t p,uint16_t v) {
@@ -60,35 +62,48 @@ static bool s3_fixture_enter(uint16_t p,uint16_t v,bool native,uint8_t rtc,uint3
     if(fault==18) facs[12]=1;
     return fault!=22;
 }
-static bool timer_delay_us(uint64_t t) { assert(t==1000);return fault!=19; }
+static bool timer_delay_us(uint64_t t) {
+    if (!writes) assert(t==1000);
+    else {
+        assert(++waits==writes && t==(writes==2?50:100000));
+    }
+    return fault!=19;
+}
 static bool smc_air72_signal_finish(unsigned n) { assert(disarmed==1);flashes=n;return true; }
 static bool air72_wake_disarm(void) { assert(control==1);disarmed++;return true; }
 static void outb(uint16_t port,uint8_t v) {
-    assert(commits==1 && port==0xcf9 && v==6);
+    assert(commits==1 && port==0xcf9 && writes==waits && writes<3);
+    assert(v==(writes==1?2:6));
+    writes++;
+    if (fault==26 || (fault==27 && writes==3)) longjmp(reset,1);
+}
+static _Noreturn void air_cpu_reset(void) {
+    assert(writes==3 && waits==3 && fault!=26 && fault!=27);
     longjmp(reset,1);
 }
 #include "../kernel/src/arch/x86_64/air72_entry.inc"
 static void run(void) {
-    typed=commits=flashes=disarmed=0;
+    writes=waits=typed=commits=flashes=disarmed=0;
     control=fault==5?0:1;
     memcpy(facs,saved,64);
-    struct s3_vector v={facs,saved,4096,false};
+    uint32_t low=fault==25?4096:S3_WAKE_FLOOR;
+    struct s3_vector v={facs,saved,low,false};
     assert(s3_vector_publish(&v));
-    struct wake_page page={4096,0x9000,0x8000};
-    struct air72_interval i={fault!=1,fault!=2,fault!=3,4096,&v};
+    struct wake_page page={low,0x9000,0x8000};
+    struct air72_interval i={fault!=1,fault!=2,fault!=3,low,&v};
     air_trace.planned=true;air_trace.stage=5;air_trace.failed=fault==4;
     switch(setjmp(reset)) {
     case 0:
         air_terminal_entry(&i,&page,&v);
-        assert(((fault>=1 && fault<=13) || fault==23 || fault==24) && !commits && !disarmed && !flashes);
-        assert(typed==(fault>=11));
+        assert(((fault>=1 && fault<=13) || fault==23 || fault==24 || fault==25) && !commits && !disarmed && !flashes);
+        assert(typed==(fault>=11 && fault!=25) && !writes);
         if (fault==13 || fault>=23) assert(control==1);
         break;
     case 2:
         assert(fault==22);
         break;
     case 1:
-        assert(!fault || fault>=14);
+        assert((!fault || fault>=14) && writes==(fault==26?1:3));
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15?1:fault==16 || fault==17?2:3));
     }
@@ -103,7 +118,7 @@ int main(void) {
         assert(!air_entry_resources(fadt,244));
         fadt[offset]^=1;
     }
-    for(fault=0;fault<=24;fault++)run();
+    for(fault=0;fault<=27;fault++)run();
     assert(air_wake_code(true,false,0x8101,0)==1 && air_wake_code(true,true,0xffff,0)==1);
-    puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, light codes and reset");
+    puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, light codes, low page refusal and reset fallbacks");
 }

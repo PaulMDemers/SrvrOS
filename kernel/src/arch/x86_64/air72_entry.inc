@@ -21,7 +21,7 @@ static unsigned air_wake_code(bool context, bool withdrawn, uint16_t status, uin
 static void air_terminal_entry(struct air72_interval *interval, struct wake_page *w, struct s3_vector *v) {
     if (!interval->entry || !interval->execute || !interval->live || !air_trace.planned ||
         air_trace.failed || air_trace.stage != 5 || !v->published || v->low != w->low ||
-        w->low != interval->low || !vmm_kernel_root_current(w->kernel) ||
+        w->low != interval->low || w->low < S3_WAKE_FLOOR || !vmm_kernel_root_current(w->kernel) ||
         !air72_routes_intact(interval) || !air72_interval_ready(interval) ||
         !image_matches(pmm_phys_to_virt(w->low)) || !s3_vector_matches(v)) return;
 
@@ -48,7 +48,7 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
         s3_read_pat() == pat;
     bool withdrawn = s3_vector_withdraw(v);
     unsigned code = air_wake_code(context, withdrawn, s3_resume_pm1_status, s3_resume_lid_status);
-    /* A cold reset follows even if the EC, GPIO or keyboard is lost.
+    /* A reset follows even if the EC, GPIO or keyboard is lost.
      * Do not restore PCI commands or assume any device still decodes. */
     if (context && !v->published) {
         if (inw(AIR_PM1) == AIR_S3_TYPE) outw(AIR_PM1, 1);
@@ -57,6 +57,14 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
             (void)smc_air72_signal_finish(code);
         }
     }
+    /* First use the exact FADT command. If it returns, drive the
+     * reset edge explicitly, then fall back to a CPU reset. Delays
+     * are bounded even if the PM timer did not survive firmware. */
     outb(0xcf9, 6);
-    air_entry_halt();
+    (void)timer_delay_us(100000);
+    outb(0xcf9, 2);
+    (void)timer_delay_us(50);
+    outb(0xcf9, 6);
+    (void)timer_delay_us(100000);
+    air_cpu_reset();
 }

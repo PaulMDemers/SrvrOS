@@ -230,7 +230,10 @@ AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources"
 def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    if rows != ["air72-entry: reset=1 signal=1 attended=1 sleep=0"]:
+    revision = 1
+    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=2 sleep=0"]:
+        revision = 2
+    elif rows != ["air72-entry: reset=1 signal=1 attended=1 sleep=0"]:
         raise ValueError("Missing attended Air S3 readiness")
     if any(s in log for s in ("air72-s3:", "air72-step:", "s3-dispatch:", "s3-vector:",
                               "air72-controller:", "air72-policy: preparation refused",
@@ -242,7 +245,7 @@ def verify_entry_start(log):
             log.index(rows[0]) < log.find("workspace-log: snapshot=boot.log ")):
         raise ValueError("Misplaced Air S3 readiness")
     return dict(**verify_workspace_link(log), pts_delay_us=verify_air_methods(log),
-                ready=True, sleep_verified=False, wake_verified=False)
+                revision=revision, ready=True, sleep_verified=False, wake_verified=False)
 
 
 def verify_dispatch(log, result):

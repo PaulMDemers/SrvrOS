@@ -24,7 +24,17 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
 }
 bool display_profile_is_pro81(void) { return false; }
-bool timer_delay_us(uint64_t us) { assert(us==8 || us==400000 || us==450000 || us==500000 || us==1200000);clock_us+=us;return delay_ok; }
+static uint64_t signal_waits[16];
+static unsigned signal_count;
+bool timer_delay_us(uint64_t us) {
+    assert(us==8 || us==400000 || us==450000 || us==500000 || us==1200000);
+    if (us!=8) {
+        assert(signal_count<16);
+        signal_waits[signal_count++]=us;
+    }
+    clock_us+=us;
+    return delay_ok;
+}
 uint64_t pci_device_count(void) { return chipset?2:0; }
 const struct pci_device *pci_device_at(uint64_t i) { assert(i<2);return &devices[i]; }
 uint64_t acpi_table_count(void) { return 1; }
@@ -134,11 +144,17 @@ static void test_wake_signal(void) {
     light_index=7;
     for(unsigned n=1;n<=3;n++) {
         light_commands=0;
-        assert(signal_pulses(n,450000));
-        assert(light_commands==2*n+1 && !memcmp(light_wire,"LKSB",4) && !light_wire[5]);
+        signal_count=0;
+        assert(signal_wake_pattern(n));
+        assert(light_commands==2*n+4 && !memcmp(light_wire,"LKSB",4) && !light_wire[5]);
+        assert(signal_count==2*n+4);
+        for(unsigned i=0;i<n;i++)
+            assert(signal_waits[2*i]==400000 && signal_waits[2*i+1]==450000);
+        assert(signal_waits[2*n]==500000 && signal_waits[2*n+1]==400000 &&
+               signal_waits[2*n+2]==1200000 && signal_waits[2*n+3]==500000);
     }
-    delay_ok=false;
-    assert(!signal_pulses(1,1200000) && !light_wire[5]);
+    delay_ok=false;light_commands=0;
+    assert(!signal_wake_pattern(3) && light_commands==1 && !light_wire[5]);
     delay_ok=true;reject_light=true;
     assert(!signal_pulses(1,1200000));
     reject_light=false;light_commands=0;

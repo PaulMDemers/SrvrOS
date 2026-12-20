@@ -589,10 +589,16 @@ bool smc_air72_signal_start(void) {
 #endif
 }
 
+/* A partial count or a repeating blink has no end marker. Only
+ * complete the pattern after every short pulse has switched off. */
+static bool signal_wake_pattern(unsigned flashes) {
+    return signal_pulses(flashes, 450000) && signal_pulses(1, 1200000);
+}
+
 bool smc_air72_signal_finish(unsigned flashes) {
     if (!signal_owner || working || !flashes || flashes>3) return false;
     signal_owner = false;
-    return signal_info() && signal_pulses(flashes, 450000);
+    return signal_info() && signal_wake_pattern(flashes);
 }
 
 /* The worker consumes only the latest requested target. A new key

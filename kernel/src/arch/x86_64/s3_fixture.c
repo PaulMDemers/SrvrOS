@@ -588,6 +588,9 @@ static uint64_t air72_resources(const struct pci_device **found) {
 
 /* Run the namespace with normal interrupts before parking the USB disk.
  * A rejected policy leaves the return path intact and skips all arming. */
+/* Keep physical entry and the private-root VM exercise outside the
+ * first 64 KiB. Still require an owned conventional page. */
+enum { S3_WAKE_FLOOR = 0x10000 };
 static bool air_prepared, air_entry_ready;
 static bool air_entry_resources(const uint8_t *fadt, unsigned size);
 bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry) {
@@ -632,10 +635,10 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
         bool reset = fadt && air_entry_resources(pmm_phys_to_virt(fadt->physical_address), fadt->length);
         console_write("\nPHYSICAL S3 TEST   |   Keep AC and workspace USB attached. Leave the lid open.\n"
                       "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
-                      "Tap power ONCE. Count short keyboard flashes before Ubuntu restarts.\n"
+                      "If still dark, tap power ONCE. Count short flashes BEFORE a long light.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=2 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -665,7 +668,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         !load_le(data + 24, 8) && !load_le(data + 36, 4);
     uint64_t root = vmm_kernel_address_space(), cr4, low = 0, alias;
     __asm__ volatile ("mov %%cr4,%0" : "=r"(cr4));
-    for (uint64_t page = PMM_FRAME_SIZE; page < 0xa0000; page += PMM_FRAME_SIZE) {
+    for (uint64_t page = entry ? S3_WAKE_FLOOR : PMM_FRAME_SIZE; page < 0xa0000; page += PMM_FRAME_SIZE) {
         if (pmm_frame_has_tag(page, PMM_FRAME_FREE) && hhdm_matches(page) && !vmm_virt_to_phys(page, &alias)) {
             low = page;
             break;
@@ -800,7 +803,9 @@ static bool wake_page_prepare(struct wake_page *w, uint64_t candidate, uint64_t 
     w->kernel = vmm_kernel_address_space();
     w->free_before = pmm_free_frames();
     w->tables_before = pmm_tagged_frames(PMM_FRAME_PAGE_TABLE);
-    uint64_t low = w->low = pmm_alloc_frames_above(1, PMM_FRAME_SIZE);
+    /* A zero candidate selects the private-root VM path. For the Air,
+     * allocate exactly the previously inspected page. */
+    uint64_t low = w->low = pmm_alloc_frames_above(1, candidate ? candidate : S3_WAKE_FLOOR);
     uint64_t pa, end = low + PMM_FRAME_SIZE - 1;
     if (!low || low >= 0xa0000 || (candidate && low != candidate) ||
         !pmm_frame_has_tag(low, PMM_FRAME_GENERAL) || !hhdm_matches(low) || vmm_virt_to_phys(low, &pa) ||
@@ -877,6 +882,14 @@ static __attribute__((noreturn)) void air_entry_halt(void) {
     for (;;) __asm__ volatile ("cli; hlt");
 }
 
+/* Last resort after a firmware return only. The normal reboot path
+ * fences devices and uses the console, neither of which is available. */
+static __attribute__((noreturn)) void air_cpu_reset(void) {
+    struct __attribute__((packed)) { uint16_t limit; uint64_t base; } empty = {0, 0};
+    __asm__ volatile ("cli; lidt %0; int3" :: "m"(empty) : "memory");
+    air_entry_halt();
+}
+
 #include "air72_entry.inc"
 
 static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port) {
@@ -921,7 +934,7 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
         if (interval) interval->before = control == 1 && air72_interval_ready(interval);
         bool allowed = interval ? interval->before : !(control & ~1u) && (vector_port != 0x1804 || !control);
         published = allowed && s3_vector_publish(&v);
-        /* No console, interrupts or PM writes while the vector is live. */
+        /* No console or interrupts. Only the terminal pilot may request sleep. */
         checked = published && s3_vector_matches(&v) && wake_page_readback(&w) &&
             inw(vector_port)==control && s3_vector_matches(&v);
         if (interval) {

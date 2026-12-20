@@ -205,7 +205,11 @@ class ConnectedPower(unittest.TestCase):
                  "workspace-log: snapshot=boot.log monotonic_us=12\n")
         start = verify_entry_start(entry)
         self.assertTrue(start["ready"] and not start["sleep_verified"] and not start["wake_verified"])
-        for bad in (entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
+        self.assertEqual(start["revision"], 1)
+        revised = entry.replace("attended=1", "attended=1 revision=2")
+        self.assertEqual(verify_entry_start(revised), dict(start, revision=2))
+        for bad in (revised+entry, revised.replace("revision=2", "revision=3"),
+                    entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
                     entry.replace("boot.log","exit.log"),entry.replace("PHYSICAL S3 TEST","")):
             with self.assertRaises(ValueError):
