@@ -6377,3 +6377,64 @@ bands per slot, preserved original and rollback failures. Keep the
 freestanding device gate, Air profiles and all native paths unchanged.
 Run the shared desktop host regressions and negative controls. No
 reboot, GPU retirement, VT-d, USB, storage or Wi-Fi changes.
+
+#### Two private images through the shared Broadwell desktop
+
+Run `make test-pro121-private-desktop` on the host. The [Pro adapter](../../tools/pro121_desktop_model.h)
+drives the same process lease, [desktop backend](../../kernel/src/drivers/intel_bdw_desktop.inc),
+damage masks, X-tile copy and [primary controller](../../kernel/diagnostics/intel_bdw_primary_flip.c)
+as the Air tests. Only the host target defines `SRVROS_PRO121_DESKTOP_MODEL`.
+The normal validator still refuses 162b. The [build boundary test](../../tools/test_pro121_desktop_gate.py)
+checks the default and model validators and requires both simulation
+paths to fail freestanding compilation.
+
+| Image | Visible pages | Translation tail | Padding | Allocation |
+|---|---:|---:|---:|---|
+| Inherited | 4,000 | 128 | No grant | Preserved in the original 34 MiB fence |
+| Private 0 | 4,000 | 128 | 32 | 1,400 + 1,400 + 1,360 pages |
+| Private 1 | 4,000 | 128 | 32 | 1,400 + 1,400 + 1,360 pages |
+
+The two 16.25 MiB images use six independent RAM allocations. Tile
+rows cross allocation boundaries at scanlines 560 and 1,120. Each
+slot has a contiguous GPU range and synthetic discontiguous physical
+addresses. The modeled starts 0x20000000 and 0x22000000 are outside
+the aperture and separate from the final guard. They convey no
+authority on the Mac. The display lease covers both slots through
+return to the original. The flip controller compares the common
+4,128 pages for entry and return, and 4,160 for private rotation.
+The mapping checks still cover all 8,320 private entries.
+
+The model rejects Air spacing, Ubuntu aperture offsets, missing claims,
+short bands and aliases. Modes 0–21 exercise the existing rotation,
+delayed acknowledgement, stale or lost event, mapping drift and
+failure handling cases. Additional modes cover the following.
+
+* Mode 22 interrupts the binding primitive before and after every
+  entry in both directions. The host resets its fixture between
+  33,280 trials. It checks the exact changed prefix, absence of a
+  subsequent invalidation or plane arm, and intact surrounding memory.
+  Resetting the fixture is not a driver recovery procedure.
+* Modes 23–26 withhold visibility, revoke access after the first
+  band, fail the final invalidation or return an uncertain last
+  restore write. Presentation stays blocked with the display token
+  and both buffers retained.
+* Mode 27 moves a 1,124 × 890 rectangle horizontally over 32 frames.
+  Compare every displayed pixel through the simulated translations
+  against the linear staging image. Verify that each prior front
+  stays unchanged and that the final return and unbind complete.
+
+The successful paths check all 1,048,576 translation entries against
+their initial values. Checks also cover the original image and fence,
+64 KiB queue canary, translation tails and alignment padding. MMIO,
+timing, cache visibility, ownership, readers and physical addresses
+are modeled. This gives no evidence of live exclusion or panel quality.
+Native GPU retirement, GGTT changes, plane writes and VT-d remain blocked.
+
+All 28 Pro modes and 22 modes per Air passed. The existing shared
+surface, original-plus-one, ownership and primary flip suites passed,
+including 10,000 modeled controller cases. Address and undefined
+behavior sanitizers passed Pro modes 0 and 23–27. The normal primary
+validator object compiled with host cc -O2 -ffreestanding matched the
+pre-change object byte for byte. Pins remained SrvrUI `4c05fc09c`,
+SrvrApps `0f24b0aac`, SrvrPorts `d1868d112`. No device test or boot
+image was requested by this target.

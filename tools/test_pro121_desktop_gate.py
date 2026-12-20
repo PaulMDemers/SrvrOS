@@ -1,0 +1,56 @@
+"""Ensure the simulation stays separate from the normal Broadwell validator."""
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+cc = shlex.split(sys.argv[1] if len(sys.argv)>1 else 'cc')
+flags = cc + ['-std=c11','-Wall','-Werror','-Ikernel/include','-Ishared/include',
+              '-Ibuild/limine-protocol/include']
+model = '-DSRVROS_PRO121_DESKTOP_MODEL'
+# Probe the real input validator in its own translation unit. Check both the
+# positive and negative case so a malformed fixture cannot mask a widened gate.
+probe = r"""
+#include "kernel/diagnostics/intel_bdw_primary_flip.c"
+#include <assert.h>
+int main(void) {
+    int owner,provider,lifetime,from,to;
+    struct bdw_flip_source s={.object=&s,.binding={
+        .owner=&owner,.provider=&provider,.lifetime=&lifetime,
+        .from_mapping=&from,.to_mapping=&to,.root=4096,.epoch=1,.sequence=1,
+        .admitted_at=1,.ggtt_address_bytes=1ull<<32,.to_gpu=0x20000000,
+        .mapped_bytes=4128*4096,.vendor=0x8086,.device=0x162b,
+        .source_size=0x09ff063f,.control=0x98000400,.stride=10240}};
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    assert(valid(&s));
+    s.binding.mapped_bytes=4160*4096;
+    assert(!valid(&s));
+    s.binding.from_gpu=0x22000000;
+    assert(valid(&s));
+    s.binding.mapped_bytes=4128*4096;
+    assert(!valid(&s));
+    s.binding.mapped_bytes=4160*4096;
+    s.binding.device=0x1626;
+    assert(!valid(&s));
+#else
+    assert(!valid(&s));
+    s.binding.device=0x1626;
+    s.binding.source_size=(1439u<<16)|899;
+    s.binding.stride=6144;
+    assert(valid(&s));
+#endif
+}
+"""
+with tempfile.TemporaryDirectory() as temp:
+    exe = Path(temp)/'profile'
+    for args in ([],[model]):
+        subprocess.run(flags+args+['-x','c','-','-o',exe],input=probe,text=True,cwd=root,check=True)
+        subprocess.run([exe],check=True)
+    for src in ['kernel/diagnostics/intel_bdw_primary_flip.c','tools/test_intel_bdw_desktop.c']:
+        result = subprocess.run(flags+[model,'-ffreestanding','-fsyntax-only',src],
+                                cwd=root,capture_output=True,text=True)
+        if not result.returncode or 'Pro rotation is restricted' not in result.stderr:
+            raise SystemExit(f'Expected host-only refusal for {src}: {result.stderr}')
+print('PASS normal Pro refusal, simulated extent checks, freestanding exclusion')

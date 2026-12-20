@@ -18,14 +18,19 @@ void service_window_test_irq_restore(uint64_t flags) { interrupts=!!(flags&512);
 #ifdef SRVROS_AIR71_SCANOUT
 _Static_assert(DESK_SOURCE==0x055502ff && DESK_CONTROL==0x98000400 && DESK_STRIDE==5632 &&
                DESK_TILES==1056 && DESK_PAGES==1184,"Air7,1 panel");
-#else
+#elif !defined(SRVROS_PRO121_DESKTOP_MODEL)
 _Static_assert(DESK_SOURCE==0x059f0383 && DESK_CONTROL==0xd8000400 && DESK_STRIDE==6144 &&
                DESK_TILES==1356 && DESK_PAGES==1484,"Air7,2 panel");
 #endif
 static unsigned checkpoints,arms,flushes,waits;
-static uint64_t ticks,table[2][DESK_PAGES];
+static uint64_t ticks;
 static uint32_t programmed,live,frame=UINT32_MAX-1,latch;
-static uint32_t images[2][DESK_BYTES/4],original=0xdeadbeef;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+#include "pro121_desktop_model.h"
+#else
+static uint64_t table[2][DESK_PAGES];
+static uint32_t images[2][DESK_BYTES/4],recovery[1]={0xdeadbeef};
+#endif
 enum { NORMAL, TIMEOUT, UNCERTAIN, DRIFT, LOST, READER, PARTIAL, INVALIDATE, RETURN, STALL_RETIRE,
        STALE, CHANGED_IER, CHANGED_MASK, ACK_STUCK, MASK_STUCK, LOST_ALIAS,
        INHERITED, INTERRUPTS_ENABLED, NO_EVENT, DELAYED, ALREADY_UNMASKED, LATE_LOSS };
@@ -68,7 +73,7 @@ void console_set_graphics_framebuffer(struct limine_framebuffer *fb) { (void)fb;
 uint64_t vmm_current_address_space(void) { return root; }
 uint64_t vmm_kernel_address_space(void) { return 0x1000; }
 void vmm_switch_address_space(uint64_t r) { assert(!interrupts); root=r; }
-bool vmm_virt_to_phys(uint64_t a,uint64_t *p) { assert(a==(uintptr_t)&original);*p=0xb0000000;return true; }
+bool vmm_virt_to_phys(uint64_t a,uint64_t *p) { assert(a==(uintptr_t)recovery);*p=0xb0000000;return true; }
 uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag) {
     assert(tag==PMM_FRAME_GENERAL);return (uintptr_t)calloc(n,4096);
 }
@@ -76,28 +81,60 @@ void *pmm_phys_to_virt(uint64_t a) { return (void *)(uintptr_t)a; }
 void pmm_free_frame_range(uint64_t a,uint64_t n) {
     /* A failed begin can discard its unpublished linear staging allocation.
      * Both device-visible images must remain pinned in that case. */
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    assert(n==4000 && !live && a!=(uintptr_t)recovery);
+    for(unsigned b=0;b<2;b++)for(unsigned i=0;i<3;i++)assert(a!=(uintptr_t)allocation[b][i]);
+#else
     assert(n && !live && a!=(uintptr_t)images[0] && a!=(uintptr_t)images[1]);
+#endif
     if (desk.bound) assert(error==MASK_STUCK && desk.fault && !arms);
     free(pmm_phys_to_virt(a));
 }
 
 static bool desk_guard(void) {
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(revoked)return false;
+#endif
     return root==desk.root && !interrupts && display_access_pinned(&desk.token);
 }
 static bool desk_readers(void) { return error!=READER; }
 static bool desk_vector(bool bound) {
     assert(desk_guard());
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(!model_layout() || bound!=published || !visible)return false;
+    for(unsigned i=0;i<MODEL_FENCE;i++)if(ggtt[i]!=initial_pte(i))return false;
+    for(unsigned i=MODEL_RING;i<MODEL_RING+16;i++)if(ggtt[i]!=initial_pte(i))return false;
+    for(unsigned b=0;b<2;b++)for(unsigned i=0;i<DESK_PAGES;i++)
+        if(table[b][i]!=expected_pte(b,i,bound))return false;
+#else
     for (unsigned b=0;b<2;b++) for (unsigned i=0;i<DESK_PAGES;i++)
         if (table[b][i]!=desk_entry(b,i,bound)) return false;
+#endif
     return true;
 }
 static enum intel_gt_write desk_exchange(unsigned b,unsigned i,uint64_t old,uint64_t next) {
     assert(!live && !programmed && table[b][i]==old);
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    assert(model_layout() && old==expected_pte(b,i,published) && next==expected_pte(b,i,!published));
+    if(cut==b*DESK_PAGES+i+1) {
+        if(!after_store)return GT_WRITE_NONE;
+        table[b][i]=next;
+        return GT_WRITE_UNCERTAIN;
+    }
+#endif
     table[b][i]=next;
     if (error==PARTIAL && b && i==35) return GT_WRITE_UNCERTAIN;
     return GT_WRITE_DONE;
 }
-static bool desk_invalidate(void) { ++desk.invalidations;return error!=INVALIDATE; }
+static bool desk_invalidate(void) {
+    ++desk.invalidations;
+    if(error==INVALIDATE)return false;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(published && mode==MODEL_RESTORE_INVALIDATE)return false;
+    published=!published;
+#endif
+    return true;
+}
 static uint32_t desk_load(uint32_t reg) {
     assert(desk_guard());
     switch (reg) {
@@ -117,6 +154,10 @@ static uint32_t desk_load(uint32_t reg) {
 static uint64_t desk_clock(void) { return ++ticks; }
 static enum intel_gt_write desk_arm(uint32_t target) {
     assert(live==programmed && target!=live && desk_vector(true));
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    assert(visible && published && seen_flushes==flushes);
+    assert(desk.source.binding.mapped_bytes==4096ull*((live && target)?4160:4128));
+#endif
     programmed=target;
     ++arms;
     return error==UNCERTAIN || (error==RETURN && !target) ? GT_WRITE_UNCERTAIN:GT_WRITE_DONE;
@@ -137,13 +178,25 @@ static bool desk_wait(void) {
 }
 static void desk_flush(uint32_t *p) {
     unsigned b=desk.front==0?1:0;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    model_flush(b,p);
+#else
     assert(p>=images[b] && p<images[b]+DESK_TILES*1024);
+#endif
     assert(live!=desk_gpu[b] && live==programmed && (!arms || acked==arms || (uint32_t)(frame-latch)>=2));
     ++flushes;
 }
-static void desk_fence(void) {}
+static void desk_fence(void) {
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    seen_flushes=flushes;
+    visible=mode!=MODEL_FLUSH;
+#endif
+}
 static void check_image(uint32_t *pixels) {
-    assert(desk.front<2 && live==desk_gpu[desk.front] && original==0xdeadbeef);
+    assert(desk.front<2 && live==desk_gpu[desk.front] && recovery[0]==0xdeadbeef);
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    model_check_frame(pixels);
+#else
     for (unsigned y=0;y<DESK_HEIGHT;y++) for (unsigned x=0;x<DESK_WIDTH;x++) {
         unsigned offset=(y/8*DESK_COLS+x/128)*1024+(y%8)*128+x%128;
         assert(images[desk.front][offset]==pixels[y*DESK_WIDTH+x]);
@@ -152,6 +205,7 @@ static void check_image(uint32_t *pixels) {
         for (unsigned x=y<DESK_HEIGHT ? DESK_WIDTH : 0;x<DESK_COLS*128;x++)
             assert(!images[desk.front][(y/8*DESK_COLS+x/128)*1024+(y%8)*128+x%128]);
     for (unsigned i=DESK_TILES*1024;i<DESK_BYTES/4;i++) assert(!images[desk.front][i]);
+#endif
 }
 
 static bool claim(void) {
@@ -195,19 +249,35 @@ int main(int argc,char **argv) {
     desk_count_run(0,200001);
     assert(!desk.streak && desk.longest==1);
     desk.previous_rotation=false;
-    struct limine_framebuffer fb={.address=&original,.width=DESK_WIDTH,.height=DESK_HEIGHT,.pitch=DESK_STRIDE,
+    struct limine_framebuffer fb={.address=recovery,.width=DESK_WIDTH,.height=DESK_HEIGHT,.pitch=DESK_STRIDE,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,
         .green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
     desk.root=root;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    mode=argc>1?(unsigned)atoi(argv[1]):NORMAL;
+    model_init();
+#else
     for (unsigned b=0;b<2;b++) {
         desk.image[b]=images[b];desk.physical[b]=0x2000000+b*0x1000000;
         for (unsigned i=0;i<DESK_PAGES;i++) table[b][i]=desk_entry(b,i,false);
     }
+#endif
     interrupts=false;
     assert(claim() && !desk.claim_yields && display_access_pin(&desk.token));
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    model_refusals();
+#endif
     assert(display_present_prepare_owned(&fb,&desk_backend,&desk.token));
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(mode==MODEL_CUTS) {model_exchange_cuts();return 0;}
+#endif
     interrupts=true;root=0x2000;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    if(mode==MODEL_DRAG) {model_drag();return 0;}
+    if(mode>=MODEL_FLUSH) {model_failure();return 0;}
+#else
     unsigned mode=argc>1?(unsigned)atoi(argv[1]):NORMAL;
+#endif
     if (mode==INHERITED) iir|=DESK_DONE;
     if (mode==ALREADY_UNMASKED) imr&=~DESK_DONE;
     if (mode==INTERRUPTS_ENABLED) ier|=DESK_DONE;
@@ -301,6 +371,9 @@ int main(int argc,char **argv) {
         assert(!display_present_begin(7) && !display_present_frame(7) && !display_present_end(7));
         assert(!display_present_unprepare_owned(&desk.token) && f==flushes && a==arms);
     }
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    model_finish(!mode || mode>=INHERITED);
+#endif
     assert(root==0x2000 && interrupts && !held && checkpoints);
     return 0;
 }

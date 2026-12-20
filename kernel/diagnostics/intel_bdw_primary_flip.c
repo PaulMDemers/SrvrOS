@@ -20,7 +20,17 @@ static bool valid(const struct bdw_flip_source *s) {
  const struct bdw_flip_binding *b=&s->binding;
  if(!b->owner || !b->provider || !b->lifetime || !b->from_mapping || !b->to_mapping || b->from_mapping==b->to_mapping ||
  !b->root || (b->root&4095) || !b->epoch || !b->sequence || !b->admitted_at ||
- b->vendor!=0x8086 || b->device!=0x1626 || !b->ggtt_address_bytes || b->ggtt_address_bytes>0x100000000ull ||
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+#if !__STDC_HOSTED__
+#error Pro rotation is restricted to the host display fixture
+#endif
+ b->vendor!=0x8086 || b->device!=0x162b || b->source_size!=0x09ff063f ||
+ b->control!=0x98000400 || b->stride!=10240 ||
+ b->mapped_bytes!=4096ull*((b->from_gpu && b->to_gpu)?4160:4128) ||
+#else
+ b->vendor!=0x8086 || b->device!=0x1626 ||
+#endif
+ !b->ggtt_address_bytes || b->ggtt_address_bytes>0x100000000ull ||
  (b->ggtt_address_bytes&4095) || !b->mapped_bytes || (b->mapped_bytes&4095) ||
  b->from_gpu>=b->ggtt_address_bytes || b->to_gpu>=b->ggtt_address_bytes ||
  ((b->from_gpu|b->to_gpu)&0x3ffff) || b->mapped_bytes>b->ggtt_address_bytes-b->from_gpu ||

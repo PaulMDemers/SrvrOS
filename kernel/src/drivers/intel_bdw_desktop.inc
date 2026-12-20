@@ -8,7 +8,14 @@
 #include <srvros/intel_bdw_primary_flip.h>
 #include <srvros/intel_bdw_private_frame.h>
 
-#ifdef SRVROS_AIR71_SCANOUT
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+#if !__STDC_HOSTED__ || !defined(SRVROS_SERVICE_WINDOW_HOST_TEST) || defined(SRVROS_AIR71_SCANOUT)
+#error Pro rotation is restricted to the host display fixture
+#endif
+#define DESK_PANEL BDW_PANEL_PRO121
+enum { DESK_WIDTH=2560, DESK_HEIGHT=1600, DESK_PAGES=4160 };
+#define DESK_CONTROL 0x98000400u
+#elif defined(SRVROS_AIR71_SCANOUT)
 #define DESK_PANEL BDW_PANEL_AIR71
 enum { DESK_WIDTH=1366, DESK_HEIGHT=768, DESK_PAGES=BDW_AIR71_PRIVATE_PAGES };
 #define DESK_CONTROL 0x98000400u
@@ -21,8 +28,16 @@ enum { DESK_WIDTH=1440, DESK_HEIGHT=900, DESK_PAGES=BDW_PRIVATE_PAGES };
 enum { DESK_COLS=(DESK_WIDTH+127)/128, DESK_ROWS=(DESK_HEIGHT+7)/8,
        DESK_STRIDE=DESK_COLS*512, DESK_TILES=DESK_COLS*DESK_ROWS,
        DESK_ORIGINAL=2, DESK_BYTES=DESK_PAGES*4096 };
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+/* Synthetic GPU addresses only. The recovery surface has no padding grant. */
+_Static_assert(DESK_TILES+BDW_FETCH_TAIL+32==DESK_PAGES,"Pro aligned slot");
+enum { DESK_DEVICE=0x162b, DESK_BANDS=3 };
+static const uint32_t desk_gpu[]={0x20000000,0x22000000,0};
+#else
+enum { DESK_DEVICE=0x1626, DESK_BANDS=1 };
 _Static_assert(DESK_TILES+128==DESK_PAGES,"Broadwell fetch tail");
 static const uint32_t desk_gpu[]={0x10200000,0x10800000,0};
+#endif
 /* Session-local request numbers include unchanged submissions. This lets
  * deskd correlate a late loop with a specific hardware latch, even after a
  * no-op. Record exceptions only, without console or storage I/O on the path. */
@@ -44,7 +59,12 @@ static struct {
     struct desk_gap trace[DESK_TRACE_LIMIT];
     bool events, previous_rotation;
     unsigned fallback,claim_yields;
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    struct bdw_band bands[2][DESK_BANDS];
+    uint64_t band_pa[2][DESK_BANDS];
+#else
     uint32_t *image[2];
+#endif
     struct bdw_damage damage;
     unsigned front,target;
     bool prepared,active,bound,fault,changed;
@@ -320,6 +340,9 @@ static bool desk_switch(unsigned target)
     if (target>DESK_ORIGINAL || target==desk.front || desk.sequence==UINT64_MAX ||
         !desk_vector(true) || !desk_live(desk.front)) return false;
     desk.target=target;
+    uint64_t common_bytes=DESK_BYTES;
+    if (target==DESK_ORIGINAL || desk.front==DESK_ORIGINAL)
+        common_bytes=(DESK_TILES+BDW_FETCH_TAIL)*4096ull;
     /* No outstanding callback survives a completed retirement. Each
      * transaction uses a fresh sequence and a single-use source. */
     desk.flip=(struct intel_bdw_primary_flip){0};
@@ -328,8 +351,8 @@ static bool desk_switch(unsigned target)
         .from_mapping=&desk_gpu[desk.front],.to_mapping=&desk_gpu[target],
         .root=desk.root,.epoch=desk.token.epoch,.sequence=++desk.sequence,
         .admitted_at=desk_clock(),.ggtt_address_bytes=0x100000000ull,
-        .from_gpu=desk_gpu[desk.front],.to_gpu=desk_gpu[target],.mapped_bytes=DESK_BYTES,
-        .vendor=0x8086,.device=0x1626,.source_size=DESK_SOURCE,.control=DESK_CONTROL,.stride=DESK_STRIDE}};
+        .from_gpu=desk_gpu[desk.front],.to_gpu=desk_gpu[target],.mapped_bytes=common_bytes,
+        .vendor=0x8086,.device=DESK_DEVICE,.source_size=DESK_SOURCE,.control=DESK_CONTROL,.stride=DESK_STRIDE}};
     struct bdw_flip_io io={&desk,desk_proof,desk_read,desk_write,desk_now};
     if (!intel_bdw_primary_flip_begin(&desk.flip,&desk.source,io)) return false;
     for (unsigned i=0;i<BDW_FLIP_POLLS;i++) {
@@ -346,9 +369,11 @@ static bool desk_prepare(uint64_t physical,uint32_t width,uint32_t height)
 {
     struct bdw_surface_plan p=bdw_surface_plan(DESK_PANEL);
     if (width!=p.width || height!=p.height || p.columns*512!=DESK_STRIDE ||
-        p.pages!=DESK_PAGES || p.bands!=1) return false;
+        p.pages!=DESK_PAGES || p.bands!=DESK_BANDS) return false;
     if (desk.prepared || desk.fault || physical!=0xb0000000 || width!=DESK_WIDTH || height!=DESK_HEIGHT ||
+#ifndef SRVROS_PRO121_DESKTOP_MODEL
         !desk.image[0] || !desk.image[1] || desk.image[0]==desk.image[1] ||
+#endif
         !desk_live(DESK_ORIGINAL) || !desk_vector(false)) return false;
     desk.front=DESK_ORIGINAL;
     desk.prepared=true;
@@ -374,7 +399,13 @@ static bool desk_invalidate(void);
 
 static uint64_t desk_entry(unsigned slot,unsigned i,bool bound)
 {
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    struct bdw_surface_plan plan=bdw_surface_plan(DESK_PANEL);
+    unsigned span=plan.band_rows*plan.columns;
+    return bound ? (desk.band_pa[slot][i/span]+4096ull*(i%span))|1 : NATIVE_DUMMY;
+#else
     return bound ? (desk.physical[slot]+4096ull*i)|1 : NATIVE_DUMMY;
+#endif
 }
 static bool desk_bind(bool publish)
 {
@@ -414,8 +445,12 @@ static bool desk_frame(const void *src,uint64_t pitch)
     }
     if (!desk_event_idle() || !desk_vector(true)) return desk_fail();
     unsigned back=desk.front==0 ? 1 : 0;
-    const struct bdw_band target={desk.image[back],DESK_PAGES};
-    if (!bdw_surface_update(DESK_PANEL,&desk.damage,back,&target,1,src,pitch*DESK_HEIGHT,
+#ifdef SRVROS_PRO121_DESKTOP_MODEL
+    const struct bdw_band *target=desk.bands[back];
+#else
+    const struct bdw_band target[]={{desk.image[back],DESK_PAGES}};
+#endif
+    if (!bdw_surface_update(DESK_PANEL,&desk.damage,back,target,DESK_BANDS,src,pitch*DESK_HEIGHT,
                             desk_row_held,desk_flush,&desk.tiles)) return desk_fail();
     desk_fence();
     if (!desk_switch(back)) return desk_fail();
