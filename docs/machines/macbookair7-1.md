@@ -66,14 +66,25 @@ with `wl` and carrier up. All 366 prior files matched, both offline
 checks passed and the used one-shot request was cleared.
 Association and data transfer remain untested on this Air.
 
-The next qualification is the [held transmit request](../testing.md#air-bcm4360-held-transmit-request).
-Use only the isolated Air7,1 image with the existing Home target on
-channel 161. Verify the first management request without advancing the
-hardware transmit queue. Require cancellation, independent idle checks,
-policy restoration and PCI handback before considering a directed probe.
-No credential, association or over-the-air transmit is enabled here.
+Native [held transmit](../testing.md#air-bcm4360-held-transmit-request)
+passed on release `6e111ae2fb813de5` at `0bdaf4167`. The focused
+passive survey visited 38 channels. The wildcard pass observed 36,
+reported one partial event, confirmed three idle reads and decoded
+64 records. Both passes agreed on the configured channel 161 peer.
+The driver proposed one 269-byte directed probe with a 128-byte
+header on queue 3. The adapter suppressed the 16-byte producer
+advance. All queues stayed parked. Cancellation succeeded and the
+driver restored the original channel (1), station policy and receive
+filter. Both PCI handbacks read 0x0402. All 445 RX mappings and one
+TX mapping were released with no outstanding callbacks or timers.
+Ubuntu reconnected with `wl`. All 369 prior files matched, both
+offline checks passed and the used ticket was cleared.
 
-On all five trials xHCI failed to enumerate two children on the
+No frame was sent. Before publishing a single probe, independently
+verify channel 161 at the point of transmission. The startup channel
+and the selected peer's channel differ.
+
+On all six trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
