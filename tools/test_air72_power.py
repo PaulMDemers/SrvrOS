@@ -166,6 +166,31 @@ class ConnectedPower(unittest.TestCase):
                 "reader=0x201203 attempts=0 polls=5 stable=5\n")
         trial = trial.replace(marker, address+marker).replace("xhci-state: restored=0", read+"xhci-state: restored=0")
         results = verify_s3_inventory(trial, peers=True)["pcie_peers"]
+        interval = "air72-interval: before=1 live=1 checks=4 vector_ok=1 sleep=0\n"
+        lines = trial.splitlines(keepends=True)
+
+        def take(prefix):
+            row = next(line for line in lines if line.startswith(prefix))
+            lines.remove(row)
+            return row
+
+        before = "".join(take(k) for k in ("air72-gpio:", "air72-igdm:", "air72-fields:",
+                                           "s3-interrupts: phase=awake-before", "s3-irq: parked="))
+        publication = take("s3-vector:")
+        combined = "".join(lines).replace("air72-events-start:", before+"air72-events-start:").replace(
+            "air72-sources:", publication+interval+"air72-sources:").replace("held=1 checked=3", "held=1 checked=5")
+        self.assertFalse(verify_s3_inventory(trial, peers=True)["joined_interval"])
+        self.assertTrue(verify_s3_inventory(combined, joined=True)["joined_interval"])
+        self.assertTrue(verify_s3_inventory(combined, peers=True)["joined_interval"])
+        for bad in (trial, combined.replace(interval, ""), combined + interval,
+                    combined.replace("live=1 checks=", "live=0 checks="),
+                    combined.replace("checks=4", "checks=3"), combined.replace("held=1 checked=5", "held=1 checked=3"),
+                    combined.replace(publication, "") + publication,
+                    combined.replace(publication+interval, interval+publication),
+                    combined.replace(before, "").replace("air72-ecss:", before+"air72-ecss:"),
+                    combined.replace("phase=awake-paused", "phase=restored")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, joined=True)
         high = trial.replace(ss, hs).replace("port=13 speed=4", "port=2 speed=3").replace(
             "disk=13 speed=4 live=0x1203", "disk=2 speed=3 live=0xe03")
         self.assertEqual(verify_s3_inventory(high, peers=True)["resume_links"]["read"]["disk_portsc"], 0xe03)

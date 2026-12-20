@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <srvros/console.h>
 #include <srvros/s3_interrupts.h>
 #include <srvros/scheduler.h>
@@ -69,7 +70,7 @@ bool s3_interrupts_check_timer(void) {
 
 /* Awake, storage-only callback. Keep USB halted and the scheduler parked
  * through delivery. A tick already pending at CLI cannot prove a restart. */
-void s3_interrupts_rehearse(void) {
+void s3_interrupts_rehearse_window(bool (*window)(void *), void *context) {
     struct s3_interrupt_state saved;
     bool changed = false;
     if (!interrupts_masked() || !timer_reference_ready() || !scheduler_s3_park()) {
@@ -80,16 +81,22 @@ void s3_interrupts_rehearse(void) {
         saved.pic_mask == 0xffff && saved.task_priority == 0;
     bool stopped = ready && lapic_pause_periodic_timer(&changed);
     console_printf("s3-irq: parked=1 ready=%u stopped=%u\n", (uint64_t)ready, (uint64_t)stopped);
+    bool safe = !stopped || !window || window(context);
     bool restored = changed && restore(&saved, "awake-paused");
-    bool delivered = restored && s3_interrupts_check_timer();
+    bool delivered = restored && safe && s3_interrupts_check_timer();
     if (changed && !delivered) {
-        console_write("s3-irq: timer recovery failed. Photograph the screen and restart manually.\n");
+        console_write(!safe ? "s3-irq: unsafe interrupt handback. Photograph the screen and restart manually.\n" :
+                      "s3-irq: timer recovery failed. Photograph the screen and restart manually.\n");
         console_sync();
         for (;;) __asm__ volatile ("cli; hlt");
     }
     scheduler_s3_unpark();
     console_printf("s3-irq: unparked=%u pass=%u sleep=0\n", (uint64_t)!scheduler_s3_parked(),
         (uint64_t)(stopped && delivered && !scheduler_s3_parked()));
+}
+
+void s3_interrupts_rehearse(void) {
+    s3_interrupts_rehearse_window(NULL, NULL);
 }
 
 void s3_interrupts_log_vector1(void) {

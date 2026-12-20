@@ -82,10 +82,27 @@ int main(void) {
     assert(air_peers_begin(&hold) && writes == 3 && hold.checked == 2 && delay == 3);
     assert(hold.attempted == 11 && hold.verified == 11 && !air_peers_begin(&hold));
     assert(cfg[16][1] == 0x100002 && cfg[17][1] == 0x100002 && cfg[25][1] == 0x100003);
-    assert(air_peers_check(&hold, false) && hold.checked == 3 && air_peers_restore(&hold));
+    /* Before publication, while live, and after timer delivery. */
+    for (unsigned check = 3; check <= 5; check++)
+        assert(air_peers_check(&hold, false) && hold.checked == check && writes == 3);
+    assert(air_peers_restore(&hold));
     const unsigned order[] = {2,3,7,7,3,2};
     assert(writes == 6 && !memcmp(log_bus, order, sizeof order));
     originals();
+    /* A pending transaction at any of the three checkpoints must fail
+     * immediately without polling or making another command change. */
+    for (unsigned phase = 3; phase <= 5; phase++) {
+        for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
+            hold = setup();
+            assert(air_peers_begin(&hold));
+            for (unsigned j = 3; j < phase; j++) assert(air_peers_check(&hold, false));
+            cfg[air_peers[i].index][0x98/4] = 0x200000;
+            assert(!air_peers_check(&hold, false) && hold.checked == phase - 1);
+            assert(hold.failed_bus == air_peers[i].bus && !delay && writes == 3);
+            assert(air_peers_restore(&hold) && writes == 6 && !memcmp(log_bus, order, sizeof order));
+            originals();
+        }
+    }
     for (unsigned fault = 0; fault < 21; fault++) {
         hold = setup();
         uint32_t *c = cfg[25];

@@ -486,6 +486,45 @@ static void air72_pci_sample(struct air_pci_sample *samples, bool report) {
     if(report)console_printf("air72-pci: count=%u sleep=0\n",count);
 }
 
+struct air72_interval {
+    uint64_t facs, low;
+    struct air_peer_hold *peers;
+    const struct air72_sources *sources;
+    bool visited, before, live, retired, passed;
+};
+
+static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t port, struct air72_interval *interval);
+
+static bool air72_interval_ready(const struct air72_interval *interval) {
+    return scheduler_s3_parked() && lapic_periodic_timer_paused() &&
+        air72_sources_ready(interval->sources) && air_peers_check(interval->peers, false) &&
+        air72_sources_ready(interval->sources) && lapic_periodic_timer_paused();
+}
+
+/* The second EWLO arm owns the callback. Withdraw the vector and release
+ * its private mapping before the EC owner can send another command. */
+static bool air72_armed_vector(void *context, const struct air72_sources *sources) {
+    struct air72_interval *interval = context;
+    if (interval->visited || interval->peers->checked != 2) return false;
+    interval->visited = true;
+    interval->sources = sources;
+    interval->retired = rehearse_vector(interval->facs, interval->low, 0x1804, interval);
+    interval->sources = NULL;
+    console_printf("air72-interval: before=%u live=%u checks=%u vector_ok=%u sleep=0\n",
+        (uint64_t)interval->before, (uint64_t)interval->live, (uint64_t)interval->peers->checked,
+        (uint64_t)interval->retired);
+    return interval->retired && interval->live && interval->peers->checked == 4;
+}
+
+static bool air72_parked_window(void *context) {
+    struct air72_interval *interval = context;
+    const struct air72_checkpoint checkpoint = {air72_armed_vector, interval};
+    interval->passed = air72_event_checkpoint(pmm_phys_to_virt(interval->facs), &checkpoint);
+    /* A failed observation can still leave a clean handback. Do not
+     * enable interrupts with ACPI mode or a wake source left armed. */
+    return !inw(0x1804) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
+}
+
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
     if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
         console_write("air72-s3: refused=board sleep=0\n");
@@ -561,8 +600,11 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
             console_printf("air72-peers: acquired=%u checked=%u attempted=%x verified=%x bus=%u\n",
                 (uint64_t)acquired, (uint64_t)hold.checked, (uint64_t)hold.attempted,
                 (uint64_t)hold.verified, (uint64_t)hold.failed_bus);
-        bool passed = acquired && air72_event_check(data, check);
-        if (timer_check && passed && s3_root_admitted(root, false)) {
+        struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold};
+        if (peers && acquired) {
+            air72_sleep_fields(map, gpu);
+            s3_interrupts_rehearse_window(air72_parked_window, &interval);
+        } else if (!peers && air72_event_check(data, check) && timer_check && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
             /* A freshly observed lid event may still be latched. Its
              * enable must be off. This image never requests sleep. */
@@ -571,7 +613,8 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
                 s3_interrupts_rehearse();
         }
         if (peers) {
-            bool held = acquired && air_peers_check(&hold, false);
+            bool held = acquired && air_peers_check(&hold, false) && interval.passed &&
+                interval.visited && interval.retired && hold.checked == 5;
             bool restored = air_peers_restore(&hold);
             for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
                 const struct air_peer_spec *s = &air_peers[i];
@@ -701,6 +744,11 @@ static bool wake_page_readback(const struct wake_page *w) {
 }
 
 static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port) {
+    return rehearse_vector(facs, candidate, vector_port, NULL);
+}
+
+static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_port, struct air72_interval *interval) {
+    if (interval && (vector_port != 0x1804 || facs != interval->facs || candidate != interval->low)) return false;
     uint64_t cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
     if (!s3_root_admitted(vmm_kernel_address_space(), false) || !s3_cpu_has_pat() ||
@@ -732,11 +780,16 @@ static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port)
     if (vector_port && readback) {
         struct s3_vector v = {pmm_phys_to_virt(facs), before, (uint32_t)w.low, false};
         uint16_t control = inw(vector_port);
-        published = !(control & ~1u) && (vector_port != 0x1804 || !control) &&
-            s3_vector_publish(&v);
+        if (interval) interval->before = control == 1 && air72_interval_ready(interval);
+        bool allowed = interval ? interval->before : !(control & ~1u) && (vector_port != 0x1804 || !control);
+        published = allowed && s3_vector_publish(&v);
         /* No console, interrupts or PM writes while the vector is live. */
         checked = published && s3_vector_matches(&v) && wake_page_readback(&w) &&
             inw(vector_port)==control && s3_vector_matches(&v);
+        if (interval) {
+            interval->live = checked && air72_interval_ready(interval) && s3_vector_matches(&v);
+            checked = interval->live;
+        }
         withdrawn = published && s3_vector_withdraw(&v);
         if (!withdrawn && (published || !s3_vector_matches(&v))) {
             console_write("s3-vector: ownership changed. Wake page retained. Photograph and restart manually.\n");

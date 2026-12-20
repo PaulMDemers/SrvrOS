@@ -371,6 +371,39 @@ static void connect_tests(void) {
     assert(!roundtrip(m.facs, AIR72_CONNECT) && m.ecss_writes==1 && !m.ecss && m.exits==1);
     puts("air72-connect: PASS all 256 inherited bytes, dropped write, drift, timeout, prior profile and no replay");
 }
+struct armed_test { unsigned fault, calls; };
+
+static bool armed_visit(void *context, const struct air72_sources *sources) {
+    struct armed_test *test = context;
+    assert(!test->calls++ && air72_sources_ready(sources));
+    assert(m.intervals == 25 && m.pm1 == 1 && m.control == 1 && m.fixed == POWER_BUTTON);
+    assert(m.wake == 0xa5 && !m.ecss && m.enables[14] == 1 && !m.enables[12]);
+    if (test->fault == 1) return false;
+    if (test->fault == 2) {
+        m.pm1 |= POWER_BUTTON;
+        assert(!air72_sources_ready(sources));
+    }
+    if (test->fault == 3) m.ecss = 3;
+    if (test->fault == 4) m.wake ^= 2;
+    return true;
+}
+
+static void armed_tests(void) {
+    for (unsigned i = 0; i <= 5; i++) {
+        arm_reset(i == 5 ? WAKE_LOST_AC : NORMAL);
+        m.sources = true;
+        m.pm1 = 0x8001;
+        m.ecss = 5;
+        struct armed_test test = {i, 0};
+        const struct air72_checkpoint checkpoint = {armed_visit, &test};
+        assert(!run_events(m.facs, AIR72_ARM, &checkpoint) && !m.requests);
+        assert(run_events(m.facs, AIR72_WAKE, &checkpoint) == (i == 0));
+        assert(test.calls == (i != 5) && m.exits == 1 && !m.control && !m.fixed);
+        assert(m.enables[12] == 0x40 && m.enables[14] == 4 && m.wake == (i == 4 ? 0xa6 : 0xa4));
+    }
+    puts("air72-interval: PASS second arm, refusal, fresh button, EC drift, lost AC and rollback");
+}
+
 static void capture(const char *dir) {
     for (unsigned i=0; i<8; ++i) {
         char path[1024];
@@ -467,6 +500,7 @@ int main(int argc, char **argv) {
         }
     }
     puts("air72-route: PASS inherited 0x8001, independent EC, absent, delayed, bounce and drift");
+    armed_tests();
     if (argc==2) capture(argv[1]);
     puts("air72-events: PASS masked mode, read-only EC, lid enable rollback and fault injection");
 }

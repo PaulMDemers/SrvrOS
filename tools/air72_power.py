@@ -222,18 +222,49 @@ def verify_irq_rehearsal(log, lines, before, after):
     return dict(timer_ticks=int(ticks[1]), interrupts_restored=True, firmware_fields=observed)
 
 
+def verify_joined_interval(log, required):
+    intervals = [line for line in log.splitlines() if line.startswith("air72-interval")]
+    if not required and not intervals:
+        return False
+    if intervals != ["air72-interval: before=1 live=1 checks=4 vector_ok=1 sleep=0"]:
+        detail = [line for line in log.splitlines() if line.startswith(
+            ("air72-interval", "air72-arm:", "air72-sources:", "air72-events:", "s3-irq:", "s3-vector:"))]
+        raise ValueError("Missing combined wake interval or failed live check. " + " ".join(detail)[-800:])
+    # The vector row is emitted after withdrawal and before source rollback.
+    sequence = ("air72-peers: acquired=", "air72-gpio:", "air72-igdm:", "air72-fields:",
+                "s3-interrupts: phase=awake-before", "s3-irq: parked=", "air72-events-start:",
+                "air72-connect:", "air72-arm: cycle=1", "s3-vector:", "air72-interval:",
+                "air72-sources:", "air72-arm: cycle=2", "air72-ecss:", "air72-events-active:",
+                "air72-events-final:", "air72-events: tables=", "s3-interrupts: phase=awake-paused",
+                "s3-interrupts: phase=restored", "s3-interrupts: pic_restored=",
+                "s3-interrupts: timer_delivered=", "s3-irq: unparked=", "air72-peer: bus=2")
+    observed = [next(key for key in sequence if line.startswith(key))
+                for line in log.splitlines() if line.startswith(sequence)]
+    if observed != list(sequence):
+        raise ValueError("Out-of-order combined wake interval")
+    return True
+
+
 def verify_vector(log, lines, result):
-    """Require the new observations between arming, ACPI rollback and the first timer pause."""
-    if (len(lines) != 4 or lines[0] != "air72-ecss: before=0 after=0 idle=1" or
-            not log.index("air72-arm: cycle=2") < log.index(lines[0]) < log.index("air72-events-active:") or
-            not log.index("air72-events: tables=1") < log.index(lines[1]) < log.index(lines[2]) <
-            log.index("air72-fields:") < log.index(lines[3]) < log.index("s3-interrupts: phase=awake-before")):
-        raise ValueError("Missing or misplaced wake vector or firmware samples")
+    """Check the firmware samples in either the sequential or combined rehearsal."""
+    if len(lines) != 4:
+        raise ValueError("Missing or duplicate wake vector or firmware samples")
+    if result.get("joined_interval"):
+        # verify_joined_interval already required exact ordering.
+        gpio_row, igdm_row, vector_row, ecss = lines
+    else:
+        ecss, gpio_row, igdm_row, vector_row = lines
+        if not (log.index("air72-events: tables=1") < log.index(gpio_row) < log.index(igdm_row) <
+                log.index("air72-fields:") < log.index(vector_row) < log.index("s3-interrupts: phase=awake-before")):
+            raise ValueError("Misplaced wake vector or firmware samples")
+    if (ecss != "air72-ecss: before=0 after=0 idle=1" or
+            not log.index("air72-arm: cycle=2") < log.index(ecss) < log.index("air72-events-active:")):
+        raise ValueError("Missing or misplaced ECSS sample")
     gpio = re.fullmatch(r"air72-gpio: base=(0x[0-9a-f]+) control=(0x[0-9a-f]+) enabled=([01]) stable=([01]) "
-                        r"pad28=(0x[0-9a-f]+) pad46=(0x[0-9a-f]+)", lines[1])
-    igdm = re.fullmatch(r"air72-igdm: aslb=(0x[0-9a-f]+) asls=(0x[0-9a-f]+) mapped=([01])", lines[2])
+                        r"pad28=(0x[0-9a-f]+) pad46=(0x[0-9a-f]+)", gpio_row)
+    igdm = re.fullmatch(r"air72-igdm: aslb=(0x[0-9a-f]+) asls=(0x[0-9a-f]+) mapped=([01])", igdm_row)
     vector = re.fullmatch(r"s3-vector: low=(0x[0-9a-f]+) published=1 checked=1 withdrawn=1 "
-                          r"retired=1 facs_same=1 sleep=0", lines[3])
+                          r"retired=1 facs_same=1 sleep=0", vector_row)
     if not gpio or not igdm or not vector or int(vector[1], 16) != result["low"] or result["facs"] != 0x8ad06000:
         raise ValueError("Invalid Air wake vector rehearsal")
     base, ctrl, enabled, stable, a, b = (int(v, 0) for v in gpio.groups())
@@ -309,11 +340,12 @@ def verify_resume_links(log, rows, link, isolated, reader_status, reset, control
     return result
 
 
-def verify_air_peers(log, devices):
+def verify_air_peers(log, devices, joined):
+    checks = 5 if joined else 3
     lines = [line for line in log.splitlines() if line.startswith("air72-peer")]
     if (len(devices) != 26 or len(lines) != 6 or not re.fullmatch(
             r"air72-peers: acquired=1 checked=2 attempted=0x0{0,15}b verified=0x0{0,15}b bus=0", lines[0])
-            or lines[-1] != "air72-peers: held=1 checked=3 restored=1 bus=0 sleep=0"):
+            or lines[-1] != f"air72-peers: held=1 checked={checks} restored=1 bus=0 sleep=0"):
         raise ValueError("Incomplete PCIe pause or rollback. " + " ".join(lines)[:480])
     positions = [log.index(line) for line in lines]
     if not (0 <= log.find("s3-rehearsal:") < positions[0] < log.find("air72-events-start:") <
@@ -335,7 +367,7 @@ def verify_air_peers(log, devices):
     return results
 
 
-def verify_wake_pci(log, lines, peers=False):
+def verify_wake_pci(log, lines, peers=False, joined=False):
     count = re.findall(r"^pci: devices=(\d+) config=ecam$", log, re.M)
     if (len(count) != 1 or not 1 <= int(count[0]) <= 128 or len(lines) != int(count[0])+1 or
             lines[-1] != f"air72-pci: count={count[0]} sleep=0"):
@@ -358,18 +390,20 @@ def verify_wake_pci(log, lines, peers=False):
             devices.get(0xa0, ())[:2] == (0x9cb18086, 0x0c03) and devices[0xa0][2] & 6 == 2 and
             devices.get(0x10, ())[:2] == (0x16268086, 0x0300)):
         raise ValueError("Missing Air GPU or halted USB controller")
-    result = dict(pcie_peers=verify_air_peers(log, devices)) if peers else {}
+    result = dict(pcie_peers=verify_air_peers(log, devices, joined), joined_interval=joined) if peers else {}
     return dict(**result, pci_functions=len(devices), bus_master_enabled=[
         f"{bdf>>8:02x}:{(bdf>>3)&31:02x}.{bdf&7} {identity&65535:04x}:{identity>>16:04x}"
         for bdf, (identity, _, command) in devices.items() if command & 4])
 
 
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
-                        vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False, peers=False):
+                        vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False,
+                        peers=False, joined=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
+    peers = peers or joined
     if peers:
         wake = isolate = True
         # A refused acquisition deliberately skips the EC and timer work.
@@ -383,8 +417,9 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             endpoint = next((row for row in log.splitlines() if row.startswith(f"air72-peer: bus={bus} ")), "")
             rollback = next((row for row in log.splitlines() if row.startswith("air72-peers: held=")), "")
             raise ValueError(f"PCIe {phase} refused for {name}. {failed[0]} {endpoint[:128]} {rollback[:128]}")
-    elif any(line.startswith("air72-peer") for line in log.splitlines()):
+    elif any(line.startswith(("air72-peer", "air72-interval")) for line in log.splitlines()):
         raise ValueError("Unexpected PCIe pause")
+    joined = peers and verify_joined_interval(log, joined)
     rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
     usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
     controller = [line for line in log.splitlines() if line.startswith("xhci-state")]
@@ -522,7 +557,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                           log.index(rows[-2]) < log.index(reader[0]) < log.index(controller[1]) < log.index(usb[1])):
             raise ValueError("Out-of-order controller state operations")
         if irq or interrupts:
-            irq_result = verify_irq_rehearsal(log, interrupts, rows[-2], reader[0])
+            irq_result = verify_irq_rehearsal(log, interrupts, rows[4] if joined else rows[-2], reader[0])
         arm = True
     elif usb:
         raise ValueError("Unexpected xHCI test")
@@ -580,7 +615,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
         if irq or interrupts:
             result.update(irq_result)
             if wake:
-                result.update(verify_wake_pci(log, pci, peers))
+                result.update(verify_wake_pci(log, pci, peers, joined))
                 result.update(wake_baseline=baseline, wake_acknowledged=bool(baseline & 0x8000),
                               wake_samples=25, wake_sources_restored=True)
             if lid:
@@ -953,6 +988,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-joined", action="store_true", help="require vector checks inside the armed interval")
     mode.add_argument("--s3-peers", action="store_true", help="verify awake PCIe pause and restore")
     mode.add_argument("--s3-wake", action="store_true", help="verify isolated awake lid and power button sources")
     mode.add_argument("--s3-route", action="store_true", help="verify awake lid route samples and USB rebuild")
@@ -975,12 +1011,12 @@ if __name__ == "__main__":
     log = args.log.read_text(errors="replace")
     if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
-            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers):
+            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined):
         result = {"inventory": verify_s3_inventory(
             log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm,
             xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector,
             connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route, wake=args.s3_wake,
-            peers=args.s3_peers)}
+            peers=args.s3_peers, joined=args.s3_joined)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

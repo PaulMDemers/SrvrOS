@@ -76,6 +76,12 @@ bool lapic_pause_periodic_timer(bool *changed) {
         lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4] == 0;
 }
 
+bool lapic_periodic_timer_paused(void) {
+    return lapic && idle_timer_count && rdmsr(IA32_APIC_BASE_MSR) == boot_apic_base &&
+        lapic[LAPIC_LVT_TIMER_OFFSET/4] == (LAPIC_TIMER_PERIODIC | LAPIC_TIMER_MASKED | 32) &&
+        !lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4] && !lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4];
+}
+
 bool lapic_resume_timer(void) {
     if (!lapic || !idle_timer_count || rdmsr(IA32_APIC_BASE_MSR) != boot_apic_base)
         return false;

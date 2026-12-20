@@ -239,11 +239,17 @@ static bool sources_idle(const struct snapshot *active, uint32_t status) {
     return true;
 }
 
+struct air72_sources { const struct snapshot *isolated; };
+
+bool air72_sources_ready(const struct air72_sources *sources) {
+    return masked() && sources && sources->isolated && sources_idle(sources->isolated, 1);
+}
+
 /* This unit enters ACPI mode with GPE 0x66 and 0x72 enabled. Change
  * only those two bits and the lid bit, preserving any foreign changes
  * during cleanup. All paths after the first write converge on rollback. */
 static bool wake_window(const struct snapshot *active,struct ec_transport *ec,uint8_t armed,
-                        struct wake_sample *sample) {
+                        struct wake_sample *sample, const struct air72_checkpoint *checkpoint) {
     enum { OTHER=12, OTHER_BIT=0x40, NEIGHBOR=4, WAKE=0x8000 };
     uint8_t lid=0,sleep=255,live=0;
     sample->before=s3_read_status(S3_STATUS_AIR72);
@@ -276,6 +282,13 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
     bool held=sample->samples==25 && read_field(ec,EC_WAKE,&live) && live==armed &&
         read_field(ec,EC_SLEEP,&sleep) && !sleep && sources_idle(&isolated,1);
 
+    if (held && checkpoint) {
+        const struct air72_sources sources = {&isolated};
+        held = air72_sources_ready(&sources) && checkpoint->visit(checkpoint->context, &sources) &&
+            air72_sources_ready(&sources) && read_field(ec, EC_WAKE, &live) && live == armed &&
+            read_field(ec, EC_SLEEP, &sleep) && !sleep && read_field(ec, EC_LID, &lid) && (lid & 3) == 3;
+    }
+
     uint8_t current=inb(GPE_ENABLE+LID_BYTE);
     if(enable && (current&1))outb(GPE_ENABLE+LID_BYTE,current&~1u);
     current=inb(GPE_ENABLE+LID_BYTE);
@@ -290,7 +303,7 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
 /* LID0._PSW uses ByteAcc, Preserve on EWLO. Never clear an inherited
  * enable, roll back using a fresh byte, and never reset a poisoned EC. */
 static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, uint8_t original, unsigned cycle,
-                      bool isolate) {
+                      bool isolate, const struct air72_checkpoint *checkpoint) {
     uint8_t lid = 0, before = 0, armed = 0, live = 0, final = 0;
     bool ready = !(original & 1) && original != 0xfe &&
         read_field(ec, EC_LID, &lid) && (lid & 3) == 3 && active_unchanged(active) &&
@@ -299,7 +312,7 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     bool submitted = ready && ec->write && ec->phase == EC_DONE;
     bool checked = wrote && read_field(ec, EC_WAKE, &armed) && armed == (original | 1);
     struct wake_sample sample={0};
-    bool paired = checked && (isolate ? wake_window(active,ec,armed,&sample) : lid_roundtrip(active, ec, armed));
+    bool paired = checked && (isolate ? wake_window(active,ec,armed,&sample,checkpoint) : lid_roundtrip(active, ec, armed));
     /* Cleanup is independent of the GPE and readback verdicts. If the
      * transport desynchronized, no further command can safely be issued. */
     bool sampled = submitted && !ec->poisoned && read_field(ec, EC_WAKE, &live);
@@ -434,7 +447,9 @@ static bool lid_signal(const struct snapshot *active, struct ec_transport *ec, u
     return survey ? observed : pass;
 }
 
-static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
+static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
+                       const struct air72_checkpoint *checkpoint) {
+    if (checkpoint && (check != AIR72_WAKE || !checkpoint->visit)) return false;
     bool attend = check == AIR72_LID || check == AIR72_ROUTE;
     bool connect = check == AIR72_CONNECT || attend || check == AIR72_WAKE;
     bool check_sleep = check == AIR72_IRQ || connect;
@@ -487,8 +502,8 @@ static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
     bool toggled = read && (lid & 3) == 3 && lid_roundtrip(&active, NULL, 0);
     /* Admit writes only under the exact rollback profile from this Air. */
     if (arm && toggled) {
-        toggled = profile && arm_cycle(&active, &ec, wake, 1, false) &&
-            arm_cycle(&active, &ec, wake, 2, check == AIR72_WAKE);
+        toggled = profile && arm_cycle(&active, &ec, wake, 1, false, NULL) &&
+            arm_cycle(&active, &ec, wake, 2, check == AIR72_WAKE, checkpoint);
     }
     bool stable = toggled && read_field(&ec, EC_WAKE, &wake2) && read_field(&ec, EC_LID, &lid2) &&
         wake == wake2 && (lid2 & 3) == 3;
@@ -523,9 +538,22 @@ static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
     return stable && restored;
 }
 
-bool air72_event_check(const volatile uint8_t *facs, enum air72_s3_check check) {
+static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
+    return run_events(facs, check, NULL);
+}
+
+static bool check_events(const volatile uint8_t *facs, enum air72_s3_check check,
+                         const struct air72_checkpoint *checkpoint) {
     bool tables = air_tables();
-    bool pass = tables && roundtrip(facs, check);
+    bool pass = tables && (checkpoint ? run_events(facs, check, checkpoint) : roundtrip(facs, check));
     console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
     return pass;
+}
+
+bool air72_event_check(const volatile uint8_t *facs, enum air72_s3_check check) {
+    return check_events(facs, check, NULL);
+}
+
+bool air72_event_checkpoint(const volatile uint8_t *facs, const struct air72_checkpoint *checkpoint) {
+    return checkpoint && check_events(facs, AIR72_WAKE, checkpoint);
 }

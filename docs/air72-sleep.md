@@ -678,14 +678,15 @@ Check the function, subsystem, class, revision, BARs, PCIe capability
 chain, command and Device Status before the first write. Only the
 three listed changes use 16-bit Command writes. Wait up to 1,000
 ten-microsecond intervals per changed endpoint for Transactions
-Pending to clear. Check all four again before the wake-source test
-and after timer delivery. Reverse every attempted change, including
+Pending to clear. Check all four again after the writes, immediately
+before publishing the wake vector, while it is live and after timer
+delivery. Reverse every attempted change, including
 one with an uncertain readback. Avoid writes to changed identities or
 unexpected command words. If a command cannot be restored, halt with
 the workspace parked. Photograph the screen before restarting.
 
-Run `make test-air72-peers test-air72-power-report` and
-`python3 tools/air72_power.py --s3-peers EXIT_LOG`. Require the
+Run `make test-air72-peers test-air72-events test-air72-power-report`
+and `python3 tools/air72_power.py --s3-joined EXIT_LOG`. Require the
 acquisition and restoration records around the awake test, both
 inventories, the reader isolation record and verified disk recovery.
 A failed initial check skips the wake-source work. A saved log alone
@@ -725,6 +726,31 @@ attempts, poll count and stable sample count. The address sample must
 agree with the isolated-reader row. If the test stops, capture these
 lines and the specific failure below them. `disk_portsc=unavailable`
 means the generic failure handler skipped MMIO. No sleep is requested.
+
+Release `52ddb18911dd821f` passed both checks on USB 3 port 13.
+The disk reported `0x1203` and the reader `0x2202e0` for the first
+five samples of each check. The original workspace reopened and saved
+its exit log. The earlier USB 2 stop remains unexplained.
+
+### Verify the wake vector while sources are armed
+
+In the current peers profile the same five PCIe checks span one
+awake test. Park the scheduler and pause the periodic LAPIC timer
+before entering ACPI mode. After 25 stable samples in the second
+arm cycle, recheck the exact isolated enables, routing, PM1 status,
+EC status, timer and PCI devices. Repeat the checks with the FACS
+vector published and the private wake image verified. No EC commands
+or PM writes occur while the vector is live. Withdraw the vector,
+retire its page and check the original FACS before resampling the EC.
+Restore the wake sources and leave ACPI mode before accepting timer
+interrupts. Keep the USB controller halted until PCIe rollback.
+
+Require one `air72-interval: before=1 live=1 checks=4 vector_ok=1 sleep=0`
+between the vector and source results, and `held=1 checked=5 restored=1`
+after timer delivery. The older `--s3-peers` report also supports the
+sequential logs with three checks, where the vector and timer ran after
+ACPI rollback. Only `--s3-joined` requires the combined interval.
+Neither rehearsal requests sleep or executes firmware sleep methods.
 
 ## Remaining sleep work
 
