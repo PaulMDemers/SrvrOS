@@ -323,12 +323,18 @@ the expected root 0x205a000. All 26 PCI functions and 11 bridge windows
 matched. ECSS cleared without retry, both pads recovered and the disk
 sector matched on port 13. Both logs, five hashes and recovery verified.
 
-Next scope on `86f982578` with unchanged pins is a separate, attended
-Air7,2 S3 entry from the storage-only kernel. Use a keyboard light code
-for the CPU return, then reset to Ubuntu without touching USB or the
-display on wake. Cover the Air fixture, SMC, boot tools, simulated
-faults and evidence handling. Keep existing awake profiles, Pro8,1
-and ordinary Home separate. No automatic acceptance from a reboot.
+Release `54f9b68982bf6f8d` at `152a26ae0` saved the startup snapshot
+in `session-00066317e03563ec-00`. The reset register and readiness
+light passed validation. The operator saw a black screen with a blinking
+keyboard. All four hashes, the installed payload and recovery verified.
+There is no exit snapshot. Neither the sleep transition nor a CPU
+return is established by that evidence.
+
+Next scope on `86f982578` with unchanged pins is a revised attended
+Air7,2 S3 entry. Review low memory placement, distinguish the wake
+signal from repeated blinking and add a bounded reset fallback.
+Cover the fixture, SMC, boot evidence and simulation. Keep Home,
+the awake Air tests and Pro8,1 separate. No disk or display on wake.
 
 ## Unified Home on Air7,2
 
