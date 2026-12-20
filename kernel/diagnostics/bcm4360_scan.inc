@@ -322,7 +322,7 @@ static bool station_queries(volatile uint32_t *d,void *iface) {
     if(!guarded_query(d,iface,SCAN_GET_VAR,supp,sizeof supp,&s->supp_error))return false;
     s->probes++;
     if(!s->supp_error)s->readable|=4;
-    if((s->readable&3)!=3)return true;
+    if(bus->discovery_only || (s->readable&3)!=3)return true;
     if((bus->personal || (bus->focused && bus->focused->complete)) && !station_identity(d,iface,1))return false;
     if(!station_policy(d,iface))return false;
     return s->station_error || !s->station_ready || station_identity(d,iface,4);

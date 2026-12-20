@@ -1526,6 +1526,9 @@ static void receive_batch(void *iface) {
     struct sta_result *r=result;
     volatile uint32_t *d=(void *)bus->regs;
     step(20,"Checking idle transmit and receive queues");
+    if(bus->discovery_only && (!bus->scan || bus->focused || bus->target_size || bus->target_channel ||
+       bus->hold || bus->probe || bus->link || bus->proof || bus->beacon || bus->personal ||
+       bus->scan_turn || bus->connect_turn || bus->prepare_peer || !bus->before_listen))return;
     if(bus->single_batch && (bus->scan || bus->hold || bus->probe || bus->link || bus->proof ||
        bus->beacon || bus->scan_turn || bus->connect_turn || bus->prepare_peer || !bus->before_listen))return;
     if(!queues_ready(d))return;

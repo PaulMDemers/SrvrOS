@@ -53,7 +53,11 @@ offline allocation checks passed. The expanded USB guard at
 
 On all four trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
-Passive network discovery and association remain untested.
+The next isolated profile uses the driver's supported channels for
+passive discovery. It reads back passive mode before starting the
+wildcard scan. After PCI handback it verifies anonymous signal and
+security observations through the read-only Wi-Fi service and removes
+the catalog. Native discovery and association remain unverified.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.

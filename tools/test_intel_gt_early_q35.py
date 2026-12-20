@@ -137,7 +137,7 @@ def verify_saved(root, expected, desktop, battery=False):
                 assert b"Single probe trial" in start and b"probe_sent=" not in final
             if b"srvros.bcm4360=tx-hold" in start:
                 assert b"Held TX trial" in start
-            if b"srvros.bcm4360=receive" in start or b"srvros.bcm4360=sustain" in start:
+            if b"srvros.bcm4360=receive" in start or b"srvros.bcm4360=sustain" in start or b"srvros.bcm4360=discover" in start:
                 assert b"Receive-only trial" in start
             assert final.count(b"air-bcm4360: timer_escape=1") == 1
             assert final.count(b"air-bcm4360: rx_publish=deferred") == 1
@@ -330,7 +330,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
@@ -343,11 +343,15 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         if home:
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
             profile = boot.verify(stage, RELEASE)["config_version"] if stage else ""
-            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN)):
-                prepare = profile.startswith((boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN))
+            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER)):
+                prepare = profile.startswith((boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER))
                 mode = "receive" if profile.startswith(boot.AIR71_RECEIVE) else "prepare" if prepare else "attach"
                 if profile.startswith(boot.AIR71_SUSTAIN):
                     mode = "sustain"
+                if profile.startswith(boot.AIR71_DISCOVER):
+                    mode = "discover"
+                    for name in ("wifi_service_publish_observations", "wifi_service_observation_page", "wifi_service_remove"):
+                        assert " T " + name + "\n" in symbols, name
                 assert bcm and recipe.split().count("srvros.bcm4360=" + mode) == 1
                 for name in ("air_bcm4360_prepare", "sta_prepare"):
                     assert (" T " + name + "\n" in symbols) == prepare, name

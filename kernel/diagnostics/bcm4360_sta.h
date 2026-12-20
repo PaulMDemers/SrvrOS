@@ -149,6 +149,7 @@ struct sta_bus {
     struct sta_scan *scan,*focused;
     const char *target;
     unsigned target_size,target_channel;
+    bool discovery_only; /* Wildcard scan without station policy writes. */
     bool single_batch; /* Fixed channel, no deferred work or refill. */
     bool retry_empty_focus;
     bool personal; /* One wildcard survey or one selected peer recheck. */

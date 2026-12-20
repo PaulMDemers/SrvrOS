@@ -960,6 +960,13 @@ static void test_scan_results(uint32_t *data) {
         p[88]=i?149:6;p[96]=1;p[116]=128;p[120]=27;
         p[128]=0;p[129]=3;memcpy(p+130,p+19,3);
         assert(mt76_rsn_station_ie(p+133,22)==22);
+        if(air71_rx && !IS("rxscannosignal")) {
+            p[78]=(uint8_t)(-45-(int)i*20);p[79]=255;
+            if(IS("rxscanopen")) { p[16]=1;p[120]=5; }
+            if(IS("rxscanmixed") && i) {
+                p[120]=11;p[133]=221;p[134]=4;p[135]=0;p[136]=0x50;p[137]=0xf2;p[138]=1;
+            }
+        }
         if(IS("rxscanlength") && i)p[7]=0x80;
         if(IS("rxscanoffset"))p[116]=127;
         if(IS("rxscanoverflow"))p[123]=255;
@@ -2756,11 +2763,33 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR71_RECEIVE
     if(air71_rx) {
         assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
-        for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=STA_RECEIVE)air_bcm4360_prepare(m);
+        for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=(air71_discover?STA_PASSIVE:STA_RECEIVE))air_bcm4360_prepare(m);
         assert(!preparing && !grants && calls==1 && !receive_master(true));
-        air_bcm4360_prepare(STA_RECEIVE);
-        air_bcm4360_prepare(STA_RECEIVE);
+        air_bcm4360_prepare(air71_discover?STA_PASSIVE:STA_RECEIVE);
+        air_bcm4360_prepare(air71_discover?STA_PASSIVE:STA_RECEIVE);
         const struct sta_result *r=&radio_result;
+        if(air71_discover) {
+            bool ok=IS("rxscan") || IS("rxscandense") || IS("rxscanskip") || IS("rxscanfilter") ||
+                IS("rxscanpartial") || IS("rxscanpartgrow") || IS("rxscannoevent") || IS("rxscannosupp") ||
+                IS("rxscanwake") || IS("rxscanband") || IS("rxscanmutedpc") || IS("rxscansparse") ||
+                IS("rxscanopen") || IS("rxscanmixed");
+            assert(calls==2 && !maps && !watching && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
+            assert(!policy_writes && !r->tx_maps && !focused.complete && (!grants || r->fenced));
+            for(unsigned i=0;i<sizeof discovery;i++)assert(!((uint8_t *)&discovery)[i]);
+            for(unsigned i=0;i<sizeof scan.data;i++)assert(!((uint8_t *)scan.data)[i]);
+            assert(passed==ok);
+            if(ok) {
+                assert(grants==1 && exposed && frees==1 && retired && detaches==2 && r->stopped &&
+                    r->filter_restored && !r->packets && !r->timers && !r->allocated && !r->pending &&
+                    !r->down_pending && r->unmaps==r->rx_maps && !strcmp(phase,"discovered"));
+                assert(networks.published && networks.verified && networks.removed && networks.signal_count==networks.count);
+                assert(networks.count==(IS("rxscandense")?64u:IS("rxscanskip")?1u:2u));
+                if(IS("rxscanopen"))assert(!networks.privacy && !networks.rsn && !networks.psk);
+                if(IS("rxscanmixed"))assert(networks.wpa==1 && networks.rsn==1 && networks.psk==1);
+                if(IS("rxscan"))assert(networks.low==1 && networks.high==1 && networks.psk==2);
+            } else if(IS("rxscannosignal"))assert(networks.removed && !networks.signal_count);
+            return 0;
+        }
         bool grant=!IS("rxringdirty") && !IS("rxholepci") && !IS("rxwrongchannel");
         bool success=sustained?
             (IS("rxwrap") || IS("rxwraplow") || IS("rxwraplarge") || IS("rxwrapcross") ||

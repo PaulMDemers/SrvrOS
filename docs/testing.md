@@ -1748,6 +1748,28 @@ driver resources, restored MAC control, stopped RX, a fenced device,
 reserved pool and both PCI handbacks. A short run with clean shutdown
 is incomplete. Record its counters and verify Ubuntu recovery.
 
+For Air7,1 passive discovery after a clean sustained run, build
+`make -j2 test-air71-discover air71-discover`. Stage the separate
+`--air-bcm4360-discover` image on the same desktop volume. Repeat the
+EFI checks on both paths. Leave AC and the workspace USB connected.
+Expect a saved attach checkpoint, a wildcard passive scan with a 15 s
+receive budget, automatic teardown and reboot. Photograph a stall
+after one minute. No credentials, probes, join or policy writes.
+
+Check passive readback, two or more distinct allowed channel visits,
+partial events, return to the home channel and balanced empty TX queues.
+Compare allowed and sampled channel counts by band. Polling can miss
+dwells. Reconcile version 109 records with accepted observations and
+stale, unlisted or invalid entries. Compare anonymous `air71-ap` rows
+with the verified paged snapshot by channel, visibility, conflict,
+privacy, RSN, WPA and PSK/CCMP candidate counts. Negate nonzero
+`dbm_magnitude` values for dBm. Zero means unavailable. Require a
+measured signal, no overflow and successful catalog removal. Retain
+only anonymous receipts. Advertisements do not establish connectivity.
+Require the same RX mapping balance, timer checks, filter restoration,
+PCI handbacks and clean shutdown as above, with no ring wrap requirement.
+Verify `phase=discovered retired=1 ready=1` and Ubuntu recovery.
+
 For Air6,1 DMA trials inspect `pcie_entry`, `isolated`, `ack`,
 `baseline` and `detached` in the attach checkpoint. Only identical
 0x12 or 0x13 entry and isolated values allow ack=2. Verify exact

@@ -17,6 +17,7 @@ static struct {
     struct srv_wifi_snapshot view;
 } discovery;
 static struct {
+    unsigned signal_count,wpa,privacy;
     unsigned decoded,rejected,count,visible,conflicts,rsn,psk,channels,low,high;
     unsigned stale,unlisted,excess,invalid;
     unsigned pages,first_low,first_high,first_psk;
@@ -62,6 +63,7 @@ static void record_ap(struct mt76_rx_beacon b,const uint8_t *rsne,unsigned bytes
         row->conflict=true;
     }
     if(rssi>ap->rssi)ap->rssi=rssi;
+    if(air71_discover)row->scan_dbm=ap->rssi>=-127 && ap->rssi<0?ap->rssi:0;
     row->observations++;
 }
 
@@ -398,6 +400,17 @@ static bool check_catalog(uint64_t id) {
                 (src->privacy?SRV_WIFI_ROW_PRIVACY:0)|(src->rsn?SRV_WIFI_ROW_RSN:0)|(src->wpa?SRV_WIFI_ROW_WPA:0);
             if(r->flags!=flags || r->index!=i || r->channel!=src->channel ||
                r->observations!=src->observations || !!r->name[0]==src->hidden)return false;
+            if(air71_discover) {
+                int dbm=discovery.ap[i].rssi;
+                if(r->scan_dbm!=(dbm>=-127 && dbm<0?dbm:0))return false;
+                if(r->scan_dbm)networks.signal_count++;
+                if(src->wpa)networks.wpa++;
+                if(src->privacy)networks.privacy++;
+                console_printf("air71-ap: index=%u channel=%u dbm_magnitude=%u hidden=%u conflict=%u privacy=%u rsn=%u wpa=%u psk_ccmp=%u\n",
+                    (uint64_t)i,(uint64_t)r->channel,(uint64_t)(-r->scan_dbm),(uint64_t)src->hidden,
+                    (uint64_t)src->conflict,(uint64_t)src->privacy,(uint64_t)src->rsn,
+                    (uint64_t)src->wpa,(uint64_t)candidate(i));
+            }
             seen+=r->observations;
             if(!src->hidden)networks.visible++;
             if(src->conflict)networks.conflicts++;

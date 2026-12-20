@@ -109,7 +109,7 @@ class ServiceTests(unittest.TestCase):
                                   ("v55", service.EFI_SERVICES_HOME_PROFILE), ("v55-keys", service.EFI_KEYS_HOME_PROFILE),
                                   ("v55-range", service.EFI_RANGE_HOME_PROFILE), ("v22", service.EFI_ATTACH_PROFILE),
                                   ("v22", service.EFI_PREPARE_PROFILE), ("v22", service.EFI_RECEIVE_PROFILE),
-                                  ("v22", service.EFI_SUSTAIN_PROFILE)):
+                                  ("v22", service.EFI_SUSTAIN_PROFILE), ("v22", service.EFI_DISCOVER_PROFILE)):
                 with patch.dict(data, config_version=home):
                     receive()
                     for bad in (dict(config_version=home.replace('air71', 'air72')),
