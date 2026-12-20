@@ -14,6 +14,7 @@ void arch_reboot_unattended(void) __attribute__((noreturn));
 void arch_init(void);
 void arch_enable_interrupts(void);
 void arch_test_breakpoint(void);
+bool s3_q35_ready(void);
 bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map);
 enum air72_s3_check { AIR72_INVENTORY, AIR72_REHEARSE, AIR72_EVENTS, AIR72_ARM, AIR72_IRQ, AIR72_CONNECT };
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check);

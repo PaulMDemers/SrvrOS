@@ -808,9 +808,14 @@ static void q35_trace_pnot(enum pro81_wake_checkpoint checkpoint) {
     q35_pnot.count++;
 }
 
-/* A pre-driver CPU0 experiment. The physical target cannot enter this path. */
+/* Check the guest before mounting anything, then repeat after the
+ * workspace is parked. The physical target cannot enter this path. */
+bool s3_q35_ready(void) {
+    return q35_tcg() && q35_xhci() && s3_root_admitted(vmm_kernel_address_space(), false);
+}
+
 bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
-    if (!q35_tcg()) {
+    if (!s3_q35_ready()) {
         console_write("s3-fixture: refused platform or processor context\n");
         return false;
     }

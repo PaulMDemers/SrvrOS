@@ -524,6 +524,11 @@ bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,boo
     (void)s;(void)context;(void)bulk;(void)writable;abort();
 }
 bool usb_storage_retire(struct usb_storage *s) {if(!storage_retire_ready || s->busy || s->diagnostic_users)return false;s->failed=s->retired=true;return true;}
+static uint32_t resume_pci_id,resume_pci_bar[2];
+uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
+    assert(p==&reclaim_pci && (!offset || offset==16 || offset==20));
+    return offset?resume_pci_bar[(offset-16)/4]:resume_pci_id;
+}
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t offset) {assert(p==&reclaim_pci && offset==4);return pci_command;}
 void pci_write_config16(const struct pci_device *p,uint8_t offset,uint16_t value) {assert(p==&reclaim_pci && offset==4);if(!reject_bus_master)pci_command=value;}
 bool net_device_retire(const struct net_device_ops *ops) {
@@ -10271,6 +10276,43 @@ static void test_workspace_port(void) {
     puts("xhci-workspace: PASS Air 0x281203, exact acknowledgements, failed readback and changes during discovery");
 }
 
+static void test_sleep_decode(void) {
+    for(unsigned fault=0;fault<12;fault++) {
+        sleep_fixture();
+        xhci.operational=false;
+        reclaim_pci=(struct pci_device){.vendor_id=0x1b36,.device_id=0xd,.device=2,.bar={0xf0000004,1}};
+        resume_pci_id=0xd1b36;
+        memcpy(resume_pci_bar,reclaim_pci.bar,sizeof(resume_pci_bar));
+        xhci.mmio_phys=bar_mmio_base(&reclaim_pci);
+        pci_command=0;
+        memset(registers,0,sizeof(registers));
+        xhci.hci_version=0x100;
+        xhci.cap_length=0x40;
+        xhci.op_base=0x40;
+        *(uint32_t *)registers=0x1000040;
+        *(uint32_t *)(registers+0x14)=xhci.db_off;
+        *(uint32_t *)(registers+0x18)=xhci.rts_off;
+        *(uint32_t *)(registers+xhci.op_base+XHCI_OP_USBSTS)=XHCI_USBSTS_HCH;
+        switch(fault) {
+        case 1: resume_pci_id++;break;
+        case 2: resume_pci_bar[1]++;break;
+        case 3: resume_pci_bar[0]^=0x10000;break;
+        case 4: pci_command=4;break;
+        case 5: reject_bus_master=true;break;
+        case 6: registers[4]++;break;
+        case 7: registers[xhci.op_base+XHCI_OP_USBSTS]=0;break;
+        case 8: registers[xhci.op_base+XHCI_OP_DCBAAP+4]=1;break;
+        case 9: registers[xhci.rt_base+XHCI_INTR0+XHCI_INTR_ERSTBA]=64;break;
+        case 10: registers[xhci.op_base+XHCI_OP_USBCMD]=1;break;
+        case 11: registers[0x18]=32;break;
+        }
+        assert(sleep_q35_decode(0x402)==!fault);
+        assert(pci_command==(fault==4?4:(fault && fault<=5?0:0x402)));
+        reject_bus_master=false;
+    }
+    puts("xhci-wake: PASS fenced PCI restore, BAR, capability, halt and stale DMA table refusals");
+}
+
 static void test_sleep_identity(void) {
     struct sleep_serial a={{4,3,'A',0}},b=a;
     assert(sleep_serial_equal(&a,&b));
@@ -10299,6 +10341,7 @@ static void test_sleep_identity(void) {
 }
 
 static void test_sleep_rehearsal(void) {
+    test_sleep_decode();
     test_sleep_identity();
     test_workspace_port();
     test_controller_image();

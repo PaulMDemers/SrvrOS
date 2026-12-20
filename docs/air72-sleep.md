@@ -251,9 +251,13 @@ There is no retry, replacement drive selection or reset on error.
 Check the exit log with `python3 tools/air72_power.py --s3-xhci EXIT_LOG`.
 Require halt before inventory and restart after the wake checks, before
 remount. The two exact-stage Q35 boots exercise restart around Air board
-refusal. The separate Q35 suspend fixture initializes USB **after** wake
-and runs the halt and restart sequence there. Neither path removes power
-from a running USB controller.
+refusal. The separate Q35 suspend fixture now mounts its disposable disk,
+persists a checkpoint, revokes writes and halts USB **before** entering
+S3. QMP observes suspend and wakes the same kernel. With DMA disabled
+the guest restores the PCI address, checks the capabilities and requires
+lost register bindings. It rebuilds USB, revalidates the same disk and
+replaces the owned checkpoint. The host reads that report and the
+unchanged anchor file. This tests guest state loss only.
 
 On release `658dae8cbcfadc4f` the Air recorded `0x281203` at discovery
 on port 13 and `0x201203` on port 14. Both read back `0x1203` before
@@ -367,7 +371,7 @@ wake path for PIC, local APIC, debug state and timer restoration. Require
 at least two delivered ticks to rule out a single pending interrupt.
 Release the scheduler before USB restart. If recovery fails after touching
 the timer, halt with the workspace unmounted. Photograph the screen.
-Q35 exercises the same callback after its own S3 return. The two exact
+Q35 exercises the same callback before S3 and checks timer delivery again after firmware wake. The two exact
 image VM boots still refuse Air-specific operations on the wrong board.
 
 Release `d75295cfa9d70e1e` passed the parked timer and interrupt
@@ -483,7 +487,12 @@ while powered. Actual power loss and live Home recovery remain untested.
 
 ## Remaining sleep work
 
-Controller reconstruction awaits physical verification. Before Air S3,
+Release `31bca1a1b569dc84` passed the awake controller reset on the
+reference Air. All four root devices returned and the port 2 high-speed
+workspace matched its serial, descriptors, geometry and sector. The
+timer delivered three ticks. The workspace reopened and Ubuntu recovered.
+
+Before Air S3,
 verify firmware preparation and wake handling, interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this

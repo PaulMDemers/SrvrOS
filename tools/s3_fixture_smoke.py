@@ -100,7 +100,7 @@ def main():
                    "-chardev", f"file,id=s3post,path={post}",
                    "-device", "isa-debugcon,iobase=0x80,chardev=s3post",
                    "-device", "qemu-xhci,id=xhci", "-drive", f"if=none,id=stick,format=raw,file={stick}",
-                   "-device", "usb-storage,drive=stick,bus=xhci.0",
+                   "-device", "usb-storage,drive=stick,bus=xhci.0,serial=Q35SleepDisk001",
                    "-qmp", f"unix:{qmp},server=on,wait=off", "-monitor", "none",
                    "-d", "cpu_reset", "-D", str(logs / "cpu-reset.log")]
         with (logs / "qemu.log").open("w") as diagnostics:
@@ -110,11 +110,17 @@ def main():
                 try:
                     wait_for(serial, lambda log: "s3-fixture: enter vector=" in log or "s3-fixture: refused" in log, vm, 45)
                     first = serial.read_text(errors="replace")
+                    assert first.index("q35-s3-usb: checkpoint=1 unowned_replace_refused=1") < first.index(
+                        "workspace: unmounted; USB writes disabled") < first.index(
+                        "xhci-sleep: idle=1 halted=1 master_off=1") < first.index("s3-fixture: enter vector=")
+                    assert "xhci-reset:" not in first and "Q35SleepDisk001" not in first
                     assert "s3-private: damaged_rejected=1 retired=1" in first
                     entered = re.search(r"^s3-fixture: enter vector=(0x[0-9a-f]+) root=(0x[0-9a-f]+)$", first, re.M)
                     assert entered, first.splitlines()[-4:]
                     assert "s3-fixture: root_admission=1" in first
-                    assert "usb-storage:" not in first
+                    assert first.count("usb-storage: usb0 ") == 1
+                    assert first.index("usb-storage: usb0 ") < first.index("q35-s3-usb: mounted=1") < first.index(
+                        "q35-s3-usb: checkpoint=1")
                     for _ in range(100):
                         if monitor.call("query-status")["status"] == "suspended":
                             break
@@ -155,7 +161,8 @@ def main():
                     assert "s3-fixture: resumed=1 vector_restored=1 page_retired=1 result=PASS" in final
                     assert "s3-fixture: retained_root=1 runtime_clock=1" in final
                     assert "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1" in final
-                    assert "s3-interrupts: timer_delivered=1" in final
+                    assert final.count("s3-interrupts: timer_delivered=1") == 2
+                    assert final.count("usb-storage: usb0 ") == 1
                     assert "s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in final
                     assert "s3-fixture: rtc_post_group=1" in final
                     assert "s3-fixture: rtc_wak_group=1" in final
@@ -202,11 +209,18 @@ def main():
         assert b"s3-fixture: aml_reopened=1" in report
         assert report.count(b"xhci-media: port=1 speed=4 packet=1024/1024") == 1
         assert b"q35-s3-usb: mounted=1" in report
+        assert report.count(b"xhci-reset:") == 1 and b"Q35SleepDisk001" not in report
         assert report.count(b"xhci-state:") == 2 and b"xhci-reader:" not in report
         assert report.index(b"xhci-state: ports=1 stopped=3 saved=1") < report.index(
             b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < report.index(
             b"s3-irq: parked=1 ready=1 stopped=1") < report.index(
             b"s3-irq: unparked=1 pass=1 sleep=0") < report.index(
+            b"s3-fixture: enter vector=") < report.index(
+            b"s3-fixture: resumed=1") < report.index(
+            b"q35-s3-usb: bar_restored=1") < report.index(
+            b"q35-s3-usb: decode=1 master_off=1 halted=1 state_lost=1") < report.index(
+            b"xhci-reset: halted=1 cleared=1 fresh=1 devices=1 port=1 speed=4 "
+            b"serial=1 descriptors=1 geometry=1 sector=1") < report.index(
             b"xhci-state: restored=0 command_ring=1 resumed=1") < report.index(
             b"xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1") < report.index(
             b"q35-s3-usb: revoked=1 reopened=1")
@@ -224,6 +238,8 @@ def main():
                "pat_restore_verified": True, "pat_saved": pat[1], "pat_firmware": pat[2], "pat_resumed": pat[3],
                "root_admission_verified": True, "retained_root_verified": True, "runtime_clock_verified": True,
                "interrupt_delivery_verified": True,
+               "workspace_parked_before_sleep": True, "usb_state_lost": True,
+               "disk_identity_revalidated": True, "controller_rebuilt": True,
                "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")

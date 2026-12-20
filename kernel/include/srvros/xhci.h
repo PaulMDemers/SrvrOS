@@ -265,6 +265,9 @@ void xhci_init(void);
 struct block_device;
 void xhci_init_workspace_only(void);
 enum xhci_sleep_mode { XHCI_SLEEP_LINK, XHCI_SLEEP_AIR72, XHCI_SLEEP_Q35, XHCI_SLEEP_RESET };
+/* Disposable Q35 guest. The callback must complete a vector wake and
+ * recover the PCI BAR with memory decoding and bus mastering still off. */
+bool xhci_sleep_q35(struct block_device *parent, bool (*suspend)(void));
 bool xhci_sleep_rehearse(struct block_device *parent, void (*while_halted)(void), enum xhci_sleep_mode mode);
 bool xhci_hotplug_start(void);
 bool xhci_hotplug_finish(void);

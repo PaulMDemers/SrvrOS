@@ -2780,6 +2780,12 @@ static void air72_arm_with_usb_halted(void) {
 }
 #endif
 
+static bool q35_sleep_while_halted(void) {
+    s3_interrupts_rehearse();
+    return s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
+                          memmap_request.response);
+}
+
 void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
@@ -3718,8 +3724,7 @@ void kmain(void) {
     if (regular_lid_profile) desktop_lid_capture_pci();
     if (ehci_s3_regular) bootlog_extend_capture_to(BOOTLOG_FULL_CAPTURE_CAPACITY);
     if (cmdline_has_token(cmdline, "srvros.s3=q35-fixture")) {
-        if (s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
-                memmap_request.response)) {
+        if (s3_q35_ready()) {
             xhci_init_workspace_only();
             bool mounted = workspace_mount("53525733");
             console_printf("q35-s3-usb: mounted=%u\n", (uint64_t)mounted);
@@ -3731,7 +3736,7 @@ void kmain(void) {
                 (uint64_t)checkpoint, (uint64_t)rejected);
             uint64_t ticket = rejected ? workspace_sleep_park() : 0;
             bool revoked = workspace_sleep_parked(ticket);
-            bool restarted = revoked && xhci_sleep_rehearse(block_parent(workspace_parked_device()),s3_interrupts_rehearse,XHCI_SLEEP_Q35);
+            bool restarted = revoked && xhci_sleep_q35(block_parent(workspace_parked_device()), q35_sleep_while_halted);
             if(!restarted)halt_forever();
             bool reopened = workspace_sleep_reopen(ticket);
             console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
