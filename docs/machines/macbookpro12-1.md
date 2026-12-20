@@ -6293,3 +6293,12 @@ veto or latency improvement was tested.
 ```sh
 python3 tools/pro121_phase.py ../hardware-macbookpro12-1/phase-b2915091e835a22f/session-0006630acfa7bf12-00/exit.log
 ```
+
+#### 2026-12-20 · Expanded drag observation scope
+
+Continue from `eee9b7b60` with main at `4ec9163fe` and unchanged
+dependency pins. Reuse the phase kernel and frozen predictors. Add
+a dedicated deskd trial with slow and fast horizontal drags at two
+Help sizes, measured displacement, per-condition outcomes and a
+disposable Q35 replay. Keep production scheduling, USB timing and
+device fences unchanged. No GPU retirement, VT-d or SSD changes.
