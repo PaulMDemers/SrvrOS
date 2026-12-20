@@ -62,6 +62,28 @@ static bool route(void) {
     return port && card;
 }
 
+#ifdef SRVROS_PRO112_SELECTOR
+/* Mirror the five fields saved by air_bcm4360.c. 0xac is the Pro's
+ * PCIe capability header, not a legacy secondary window selector. */
+static uint32_t initial_windows[5];
+static bool windows(unsigned phase) {
+    static const uint8_t offsets[]={0x80,0x70,0x74,0x78,0x84};
+    uint32_t v[5];
+    bool stable=true;
+    for (unsigned i=0; i<5; i++) {
+        v[i]=pci_read_config32(card,offsets[i]);
+        if (!phase) initial_windows[i]=v[i];
+        if (v[i]==UINT32_MAX || initial_windows[i]!=v[i]) stable=false;
+    }
+    stable=stable && !(v[0]&4095) && pci_read_config32(card,0x80)==v[0];
+    if (phase<4)
+        console_printf("pro112-selector: phase=%u w80=%x w70=%x w74=%x w78=%x w84=%x stable=%u writes=0\n",
+            (uint64_t)phase,(uint64_t)v[0],(uint64_t)v[1],(uint64_t)v[2],
+            (uint64_t)v[3],(uint64_t)v[4],(uint64_t)stable);
+    return stable;
+}
+#endif
+
 static bool check(unsigned phase, unsigned command) {
     static const struct { uint8_t off; uint32_t value; } upstream[] = {
         {0,0x8c148086},{8,0x060400d5},{0x18,0x20200},{0x20,0xa060a040},
@@ -84,6 +106,9 @@ static bool check(unsigned phase, unsigned command) {
     uint32_t status = pci_read_config32(card,0xb4), cmd = pci_read_config32(card,4);
     if (phase<4) console_printf("pro112-fence-state: phase=%u command=%x device=%x ue=%x ce=%x us=%u\n",
         (uint64_t)phase,(uint64_t)cmd,(uint64_t)status,(uint64_t)aer[1],(uint64_t)aer[4],timer_monotonic_us());
+#ifdef SRVROS_PRO112_SELECTOR
+    if (!windows(phase)) return false;
+#endif
     return cmd == (0x08100000u | command) && status == 0x00123c10 &&
         aer[1] == 0x8000 && !aer[2] && aer[3] == 0x62030 &&
         aer[4] == 0x2000 && aer[5] == 0x2000 && aer[6] == 0xaf;

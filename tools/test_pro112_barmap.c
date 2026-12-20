@@ -7,7 +7,11 @@
 #include "../kernel/diagnostics/pro112_barmap.c"
 
 enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
-             LOST, BAD_LEAF, FOREIGN, LOST_TAG, AFTER };
+             LOST, BAD_LEAF, FOREIGN, LOST_TAG,
+#ifdef SRVROS_PRO112_SELECTOR
+             BAD_ID, BAD_ROM, MID_LOSS, LATE_LOSS,
+#endif
+             AFTER };
 static enum fault fault;
 static jmp_buf halted;
 static struct air61_read_pass_result pass;
@@ -15,15 +19,26 @@ static uint64_t ram[5][512];
 static unsigned allocated, freed, calls, flushes, reports;
 static const uint64_t base=0x2000000;
 
+#ifdef SRVROS_PRO112_SELECTOR
+static uint32_t fixed_read(uint64_t va) {
+    assert(flushes==520 && !freed && ram[1][7]==0x2002023);
+    if (!trial.loads) {
+        assert(va==0xffffc001c0003000ull);
+        return fault==BAD_ID ? 0xffffffff : 0x15034360;
+    }
+    assert(trial.loads==1 && va==0xffffc001c00030fcull);
+    return fault==BAD_ROM ? 0 : 0x1810a000;
+}
+#endif
 static _Noreturn void stop(void) { longjmp(halted,1); }
 static void invalidate(uint64_t va) {
     unsigned i=flushes%520;
     assert(va==0xffffc001c0000000ull+(i<8?i*4096:0x200000+(i-8)*4096));
     if (!flushes) {
-        assert(ram[1][7]==0x2002003 && ram[2][0]==0x2003003 && ram[2][1]==0x2004003);
+        assert(ram[1][7]==(0x2002003|READ_A) && ram[2][0]==(0x2003003|READ_A) && ram[2][1]==0x2004003);
         for (unsigned j=0;j<512;j++) {
             if (j>=2) assert(!ram[2][j]);
-            assert(ram[3][j]==(j<8?0x80000000a0600019ull+j*4096:0));
+            assert(ram[3][j]==(j<8?0x80000000a0600019ull+j*4096+(j==3?READ_A:0):0));
             assert(ram[4][j]==0x80000000a0400019ull+j*4096);
         }
         if (fault==BAD_LEAF) ram[4][511]|=2;
@@ -33,6 +48,7 @@ static void invalidate(uint64_t va) {
     flushes++;
 }
 void console_printf(const char *fmt,...) {
+    if (strstr(fmt,"pro112-cc:")) return;
     assert(trial.attempted && !reports++);
     va_list ap;
     va_start(ap,fmt);
@@ -41,6 +57,9 @@ void console_printf(const char *fmt,...) {
     va_end(ap);
 }
 bool pro112_fence_held(void) {
+#ifdef SRVROS_PRO112_SELECTOR
+    if ((fault==MID_LOSS && trial.loads==1) || (fault==LATE_LOSS && trial.loads==2)) return false;
+#endif
     return fault!=NOT_HELD && !(fault==LOST && ram[1][7]) && !(fault==AFTER && freed);
 }
 bool air61_sample_cache1(struct air61_sample_admission *a) {
@@ -108,7 +127,14 @@ int main(void) {
         if (fault==NOT_HELD) assert(!calls && !allocated);
         assert(fault!=FOREIGN && fault!=LOST_TAG && allocated==freed);
         assert(ram[1][7]==(fault==OCCUPIED?3:0));
-        if (fault==GOOD || fault==LOST || fault==BAD_LEAF || fault==AFTER)
+#ifdef SRVROS_PRO112_SELECTOR
+        if (fault==BAD_ID || fault==MID_LOSS) assert(trial.loads==1);
+        else if (fault==GOOD || fault==AFTER || fault==BAD_ROM || fault==LATE_LOSS) assert(trial.loads==2);
+        else assert(!trial.loads);
+#else
+        assert(!trial.loads);
+#endif
+        if (fault==GOOD || fault==LOST || fault==BAD_LEAF || fault>LOST_TAG)
             assert(flushes==1040 && freed==3 && calls>=2);
         else assert(!flushes);
     }

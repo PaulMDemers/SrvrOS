@@ -109,6 +109,22 @@ int main(int argc,char **argv) {
         pro112_fence_exit();
         return 0;
     }
+#ifdef SRVROS_PRO112_SELECTOR
+    ep[0x80/4]=0x18001000;
+    ep[0x70/4]=0x18101000;
+    static const unsigned offsets[]={0x80,0x70,0x74,0x78,0x84};
+    for (unsigned i=0;i<5;i++) {
+        unsigned at=offsets[i]/4,save=ep[at];
+        reset(); ep[at]=UINT32_MAX; trial(false,0);
+        reset(); ep[at]=save; pro112_fence_once(true,args);
+        assert(pro112_fence_held());
+        ep[at]^=4096;
+        assert(!pro112_fence_held() && stores==1);
+        ep[at]=save;
+    }
+    reset(); ep[0x80/4]|=4; trial(false,0); ep[0x80/4]&=~4u;
+    reset();
+#endif
     trial(true,1);
     assert(polls==1 && ep[1]==0x08100402);
     reset(); pending=999; trial(true,1); assert(polls==1000);

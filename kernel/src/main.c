@@ -3310,7 +3310,11 @@ void kmain(void) {
         pro112_fence_once(retired, cmdline);
 #ifdef SRVROS_PRO112_BARMAP
         extern void pro112_barmap_once(const struct limine_memmap_response *);
+#ifdef SRVROS_PRO112_SELECTOR
+        boot_status("Pro11,2: checking fixed Wi-Fi chip ID without changing the BAR0 window\n");
+#else
         boot_status("Pro11,2: checking fenced Wi-Fi BAR mappings and removal, no register loads\n");
+#endif
         pro112_barmap_once(memmap_request.response);
 #endif
 #endif

@@ -1,6 +1,6 @@
 /* Boot CPU only, before AP or userspace startup. Borrow the same empty
  * PDPT slot just retired by the second remapper sample. No BAR pointer
- * escapes. Only INVLPG gets a target VA, never a load or store. */
+ * escapes. Only the selector image reads the fixed ChipCommon page. */
 #include <srvros/air61_read_qualification.h>
 #include <srvros/console.h>
 #include <srvros/pmm.h>
@@ -12,11 +12,19 @@ extern bool pro112_fence_held(void);
 #define SLOT_BASE 0xffffc001c0000000ull
 #define ADDRESS 0x7ffffff000ull
 #define RO_UC_NX (VMM_PAGE_NO_EXECUTE | 0x19ull)
+/* Pre-set A on precisely the fixed read path so exact readback and
+ * compare-and-unlink remain valid after the CPU walks these tables. */
+#ifdef SRVROS_PRO112_SELECTOR
+#define READ_A 0x20ull
+#else
+#define READ_A 0ull
+#endif
 static const struct vmm_physical_span bars[] = {{0xa0600000,8},{0xa0400000,512}};
 static struct intel_alias_ram_catalog catalog;
 static struct {
     uint64_t root, pdpt, frame[3];
-    unsigned allocated, freed, invalidated;
+    unsigned allocated, freed, invalidated, loads;
+    uint32_t chip, erom;
     bool attempted, linked, verified, removed, absent;
 } trial;
 
@@ -71,9 +79,9 @@ static bool parents(uint64_t expected) {
 }
 
 static uint64_t word(unsigned table,unsigned i) {
-    if (!table) return i<2 ? trial.frame[i+1]|3 : 0;
+    if (!table) return i<2 ? trial.frame[i+1]|3|(i==0?READ_A:0) : 0;
     const struct vmm_physical_span *b=&bars[table-1];
-    return i<b->pages ? (b->physical+4096ull*i)|RO_UC_NX : 0;
+    return i<b->pages ? (b->physical+4096ull*i)|RO_UC_NX|((table==1 && i==3)?READ_A:0) : 0;
 }
 
 static bool exact(void) {
@@ -83,6 +91,28 @@ static bool exact(void) {
     }
     return true;
 }
+
+#ifdef SRVROS_PRO112_SELECTOR
+/* Linux BCMA host_pci.c uses the fixed fourth 4 KiB slice for
+ * ChipCommon. Never dereference the dynamic window or the EROM value. */
+#ifdef BAR_HOST_TEST
+static uint32_t fixed_read(uint64_t);
+#else
+static inline uint32_t fixed_read(uint64_t va) {
+    __asm__ volatile("lfence" ::: "memory");
+    return *(const volatile uint32_t *)(uintptr_t)va;
+}
+#endif
+static bool identify(uint64_t link) {
+    if (!parents(link) || !exact() || !controls()) return false;
+    trial.chip=fixed_read(SLOT_BASE+0x3000);
+    trial.loads++;
+    if (!controls() || !parents(link) || !exact() || trial.chip!=0x15034360) return false;
+    trial.erom=fixed_read(SLOT_BASE+0x30fc);
+    trial.loads++;
+    return controls() && parents(link) && exact() && trial.erom==0x1810a000;
+}
+#endif
 
 static void flush(void) {
     for (unsigned b=0; b<2; b++)
@@ -121,13 +151,16 @@ static bool transact(const struct limine_memmap_response *map) {
         for (unsigned i=0; i<512; i++) page[i]=word(t,i);
     }
     uint64_t *slot=(uint64_t *)pmm_phys_to_virt(trial.pdpt)+7;
-    uint64_t link=trial.frame[0]|3, expected=0;
+    uint64_t link=trial.frame[0]|3|READ_A, expected=0;
     if (!exact() || !controls() || !parents(0) ||
         !__atomic_compare_exchange_n(slot,&expected,link,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST))
         goto release;
     trial.linked=true;
     flush();
     trial.verified=parents(link) && exact() && controls() && exact();
+#ifdef SRVROS_PRO112_SELECTOR
+    if (trial.verified) trial.verified=identify(link);
+#endif
     /* Always unlink our own tree, even after a failed live check. Never
      * overwrite a foreign parent or recycle frames of uncertain ownership. */
     expected=link;
@@ -162,7 +195,11 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
 #ifndef BAR_HOST_TEST
     if (flags&512) __asm__ volatile("sti":::"memory");
 #endif
-    console_printf("pro112-barmap: linked=%u verified=%u removed=%u absent=%u frames=%u frees=%u invlpg=%u ok=%u loads=0 attach=0\n",
+#ifdef SRVROS_PRO112_SELECTOR
+    console_printf("pro112-cc: fixed=12288 id=%x erom=%x loads=%u writes=0\n",
+        (uint64_t)trial.chip,(uint64_t)trial.erom,(uint64_t)trial.loads);
+#endif
+    console_printf("pro112-barmap: linked=%u verified=%u removed=%u absent=%u frames=%u frees=%u invlpg=%u ok=%u loads=%u attach=0\n",
         (uint64_t)trial.linked,(uint64_t)trial.verified,(uint64_t)trial.removed,(uint64_t)trial.absent,
-        (uint64_t)trial.allocated,(uint64_t)trial.freed,(uint64_t)trial.invalidated,(uint64_t)ok);
+        (uint64_t)trial.allocated,(uint64_t)trial.freed,(uint64_t)trial.invalidated,(uint64_t)ok,(uint64_t)trial.loads);
 }
