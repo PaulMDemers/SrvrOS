@@ -10,14 +10,34 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Native BCM4360 baseline · scope
+### Native BCM4360 baseline · 19 December 2026
 
-On the same inventory branch, add an isolated RAM Retina image using
-the accepted Pro ECAM handoff. Sample RP03 and ARPT configuration twice
-before attachment and inspect CPU page tables for the Linux-sized BAR
-ranges. Save receipts to the trial USB and return automatically. No BAR
-sizing, device mapping, selector changes, error acknowledgement, DMA
-setup, private driver linkage or radio traffic. Keep Home unchanged.
+Source `dddacfa30`, release `1402e14f65c8aab1`, session
+`session-0006630901f22c13-00`. Both exact-image VM cases passed.
+On this board ECAM was adopted once. Both samples after PCI enumeration
+matched across 14 upstream and 21 endpoint configuration dwords. Each
+of four boot CPU walks covered 45 tables and 16,928 leaves. Neither BAR
+overlapped the RAM catalog or any present CPU leaf (8 + 512 pages using
+Linux lengths). No BAR loads, sizing writes, driver attach or flag clears.
+
+Endpoint D0, command `0006` (memory decode and bus mastering already
+enabled), status `0810`, Device Status `0012`, link `1011`, MSI disabled,
+INTA with line 0. PMCSR `4108` has PME enabled compared with Ubuntu
+`4008`. RP03 command `0007` and link status `7011` compared with Ubuntu
+`0407` and `3011`. Endpoint AER showed Completer Abort `00008000` and
+Advisory Non-Fatal `00002000` on both passes. The earlier Ubuntu snapshot
+had zero for both. The samples cannot date the errors or identify a cause.
+
+Boot and exit snapshots matched on replay. All 284 prior files survived,
+exFAT was clean, Ubuntu remained first and neither one-shot was armed.
+Two USB hub children failed descriptor enumeration. USB logging succeeded.
+The collector initially rejected two unsupported receipt labels. Exact
+exit-line matching verified the unchanged evidence.
+
+**Next checkpoint.** Compare endpoint and upstream error state before
+and after general PCI enumeration. Capture masks, severity and first-error
+information where available without clearing status. Establish DMA isolation
+separately before any attach or device programming.
 
 Build with `make pro112-wlan test-pro112-wlan`. Use
 `SRVROS_PRO112_WLAN=1 tools/trial qualify retina --uuid <workspace-uuid>`
@@ -73,8 +93,7 @@ profile and input tests passed. Keep the package, object and linked
 artifacts private. No Ubuntu module installation or credentials are needed
 for those checks.
 
-**Next checkpoint.** Capture the complete PCI identity, BARs, capabilities
-and error status in SrvrOS before driver attachment. The [Air6,1
+**Driver differences.** The [Air6,1
 path](macbookair6-1.md#internal-bcm4360-attach) expects bus 3, subsystem
 `106b:0117` and different addresses. Its STA check requires board `0117`
 revision `2205`. Pro board revision, PHY, radio and device configuration
