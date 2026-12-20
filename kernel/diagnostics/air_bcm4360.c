@@ -40,6 +40,7 @@ static const struct air61_profile {
     [AIR_BCM_WPA]     ={.name="wpa-proof",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true},
     [AIR_BCM_CHECK]   ={.name="check",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
     [AIR_BCM_HOME]    ={.name="home",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
+    [AIR_BCM_PROFILES]={.name="profiles",.mode=STA_ASSOCIATE,.dma=true,.hold=true,.probe=true,.associate=true,.wpa=true,.network=true},
 };
 static const struct air61_profile *air61_trial;
 static const struct pci_device *card;
@@ -979,8 +980,9 @@ static void restart_radio(uint64_t root) {
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
     if(layout==&air61) {
-        if(personal.enabled || !air61_trial || prove_mode!=air61_trial->wpa ||
-           (air61_trial==&air61_profiles[AIR_BCM_HOME])!=air_bcm4360_interactive() ||
+        bool profiles_mode=air61_trial==&air61_profiles[AIR_BCM_PROFILES];
+        if(!air61_trial || personal.enabled!=profiles_mode || prove_mode!=air61_trial->wpa ||
+           (profiles_mode || air61_trial==&air61_profiles[AIR_BCM_HOME])!=air_bcm4360_interactive() ||
            lease.requested!=air61_trial->network || client_mode!=air61_trial->network ||
            air61_trial==&air61_profiles[AIR_BCM_ATTACH] || mode!=air61_trial->mode)return;
     } else if(layout!=&air72)return;
@@ -1046,7 +1048,11 @@ void air_bcm4360_prepare(enum sta_mode mode) {
 }
 
 void air_bcm4360_personal(bool automatic) {
-    if(layout!=&air72 || !probe_passed || preparing || prove_mode)return;
+    /* Only the private Settings profile may load saved peers on Air6,1.
+     * The automatic fixture uses a pre-provisioned peer, not saved networks. */
+    bool settings=layout==&air61 && air61_trial==&air61_profiles[AIR_BCM_PROFILES] &&
+        !automatic && air_bcm4360_interactive();
+    if((layout!=&air72 && !settings) || !probe_passed || preparing || prove_mode)return;
     personal.enabled=true;
     personal.automatic=automatic;
     if(automatic)return;
@@ -1055,7 +1061,7 @@ void air_bcm4360_personal(bool automatic) {
 }
 
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client) {
-    bool local=layout==&air61 && air61_trial && air61_trial->wpa &&
+    bool local=layout==&air61 && air61_trial && air61_trial!=&air61_profiles[AIR_BCM_PROFILES] && air61_trial->wpa &&
         dhcp==air61_trial->network && (next_nonce!=NULL)==dhcp && client==dhcp;
     bool ready=(layout==&air72 || local) && probe_passed && !preparing && !prove_mode;
     if(next_nonce) {

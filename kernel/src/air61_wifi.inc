@@ -3,20 +3,23 @@
  * Its controller must return before the Haswell display lease is released. */
 static struct {
     uint8_t pmk[32],nonce[32],next[32];
-    bool armed,done,clean;
+    bool armed,done,clean,settings;
 } air61_radio;
 
 #ifndef SRVROS_BCM4360_MODEL
 static void air61_wifi_mask(void) { __asm__ volatile("cli" ::: "memory"); }
 #endif
 
-static void air61_wifi_prepare(void) {
+static void air61_wifi_prepare(bool settings) {
     if(!xhci_keyboard_count() || !workspace_log_active() || !net_device_registry_empty())return;
     air61_wifi_mask();
-    bool clean=air_bcm4360_probe(AIR_BCM_HOME);
+    bool clean=air_bcm4360_probe(settings?AIR_BCM_PROFILES:AIR_BCM_HOME);
     arch_enable_interrupts();
     if(!air_bcm4360_retired())halt_forever();
-    if(clean && bcm_local_prompt(air61_radio.pmk,air61_radio.nonce,false,true) &&
+    if(clean && settings) {
+        air61_radio.settings=true;
+        air61_radio.armed=true;
+    } else if(clean && bcm_local_prompt(air61_radio.pmk,air61_radio.nonce,false,true) &&
        wpa2_nonce_generate(air61_radio.next))air61_radio.armed=true;
     if(!air61_radio.armed)bcm_forget(&air61_radio,sizeof air61_radio);
     console_printf("air61-wifi: attached=%u armed=%u\n",(uint64_t)clean,(uint64_t)air61_radio.armed);
@@ -68,7 +71,8 @@ bool air_bcm4360_home_exited(void) {
 
 static bool air61_wifi_session(void) {
     arch_enable_interrupts();
-    bcm_controller_run(air61_radio.pmk,air61_radio.nonce,air61_radio.next,true);
+    if(air61_radio.settings)bcm_controller_run(NULL,NULL,NULL,true);
+    else bcm_controller_run(air61_radio.pmk,air61_radio.nonce,air61_radio.next,true);
     air61_wifi_mask();
     air_bcm4360_result();
     bool retired=air_bcm4360_retired();

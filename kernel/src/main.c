@@ -3928,8 +3928,9 @@ void kmain(void) {
         "namespace: /bin /usr /var /home active; /fat /work retained\n":
         "namespace: activation refused; legacy storage paths retained\n");
 #ifdef SRVROS_AIR61_WIFI
+    bool air61_profiles_mode=cmdline_has_token(cmdline,"srvros.air61-wifi=profiles");
     bool air61_wifi=display_profile_is_air61_wifi_board() && !display_profile_is_air72_board() &&
-        cmdline_tokens_unique(cmdline) && cmdline_has_token(cmdline,"srvros.air61-wifi=home");
+        cmdline_tokens_unique(cmdline) && (air61_profiles_mode!=cmdline_has_token(cmdline,"srvros.air61-wifi=home"));
 #else
     const bool air61_wifi=false;
 #endif
@@ -5080,7 +5081,7 @@ void kmain(void) {
 #ifdef SRVROS_AP_PROBE
 #ifdef SRVROS_AIR61_WIFI
             if(air61_wifi && air61_laptop_services && cmdline_has_token(cmdline,"srvros.hsw-wake=home-adaptive"))
-                air61_wifi_prepare();
+                air61_wifi_prepare(air61_profiles_mode);
 #endif
             sampled=platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"),
                 cmdline_has_token(cmdline,"srvros.hsw-slots=observe"),

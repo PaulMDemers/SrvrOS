@@ -647,7 +647,7 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-AIR61_HOME_RE = re.compile(r"ram-usb-v[123456]-air61-home-([0-9a-f]{8})")
+AIR61_HOME_RE = re.compile(r"ram-usb-v[1234567]-air61-home-([0-9a-f]{8})")
 
 
 def pro112_desktop_host(dmi=Path("/sys/class/dmi/id")):
@@ -724,6 +724,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                            legacy_wifi_calibration=legacy_wifi_calibration)
         return base.replace("srvros.smc=pro121-keys","srvros.smc=pro121-keys srvros.pro121-wait=events")
 
+    if version.startswith("ram-usb-v7-air61-home-") and AIR61_HOME_RE.fullmatch(version):
+        base = limine_config(release, version.replace("-v7-", "-v6-", 1))
+        return base.replace("srvros.air61-wifi=home", "srvros.air61-wifi=profiles")
     if version.startswith("ram-usb-v6-air61-home-") and AIR61_HOME_RE.fullmatch(version):
         base = limine_config(release, version.replace("-v6-", "-v5-", 1))
         return base.replace("srvros.air61-services=home", "srvros.air61-services=home srvros.air61-wifi=home")
@@ -2273,7 +2276,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 != "desktop-guide" and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3304,7 +3307,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
-    air61_wifi = air_bcm4360 == "desktop" and not home and air61_desktop_host()
+    air61_wifi = air_bcm4360 in ("desktop", "desktop-profiles") and not home and air61_desktop_host()
+    if air_bcm4360 == "desktop-profiles" and (not air61_wifi or version != f"ram-usb-v22-desktop-{desktop_volume}"):
+        raise ValueError("Saved Wi-Fi profile staging requires MacBookAir6,1 Home")
     if air_bcm4360 and home != AIR_HOME and not air61_wifi:
         if (home or air_bcm4360 not in AIR61_RADIO or not air61_desktop_host()
                 or version != f"ram-usb-v22-desktop-{desktop_volume}"):
@@ -3326,7 +3331,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["srvros.elf"] = ROOT / "build/air72-bcm4360/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
-        version = f"ram-usb-v{6 if air61_wifi else 5}-air61-home-{desktop_volume}"
+        revision = 7 if air_bcm4360 == "desktop-profiles" else 6 if air61_wifi else 5
+        version = f"ram-usb-v{revision}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / ("build/air61-wifi/srvros.elf" if air61_wifi else "build/air61-services/srvros.elf")
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and pro112_desktop_host():
@@ -3965,6 +3971,9 @@ def main():
     parser.add_argument("--air-edimax-surprise", action="store_true", help="Air live unplug and automatic recovery test")
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
     bcm_group = parser.add_mutually_exclusive_group()
+    bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
+                           action="store_const", const="desktop-profiles",
+                           help="Use Settings and saved BCM4360 networks in private Air6,1 Home")
     bcm_group.add_argument(bcm4360_option("desktop-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-guide",
                            help="Open a hardware checklist in Text in ordinary Air7,2 Wi-Fi Home")

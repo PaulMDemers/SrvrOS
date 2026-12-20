@@ -57,7 +57,7 @@ see the [full compatibility matrix](docs/device-compatibility.md) for all
 
 | Model | Desktop | Tear-free display | Internal Wi-Fi | Battery level | Lid sleep and wake |
 | --- | --- | --- | --- | --- | --- |
-| [MacBookAir6,1](docs/machines/macbookair6-1.md) | Yes | Yes | Limited | Yes | — |
+| [MacBookAir6,1](docs/machines/macbookair6-1.md) | Yes | Yes | Yes | Yes | — |
 | [MacBookAir6,2](docs/machines/macbookair6-2.md) | Yes | — | — | Yes | — |
 | [MacBookAir7,1](docs/machines/macbookair7-1.md) | Yes | Yes | — | Yes | — |
 | [MacBookAir7,2](docs/machines/macbookair7-2-current.md) | Yes | Yes | Yes | Yes | — |
@@ -72,8 +72,8 @@ coverage. **Blocked** indicates a known technical obstacle. **—** means no
 qualifying native result was found.
 
 The two tested Air models with internal Wi-Fi require a private BCM4360
-package. MacBookAir6,1 uses a local password prompt. MacBookAir7,2 also
-supports saved networks. No model has a verified internal-disk installation.
+package. Both support saved WPA2 networks and automatic connection at
+startup. No model has a verified internal-disk installation.
 See the [roadmap](docs/roadmap.md) for upcoming work.
 
 ## Try it in QEMU

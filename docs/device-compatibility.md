@@ -1,6 +1,7 @@
 # SrvrOS device compatibility
 
 Reviewed 19 December 2026 against [main at 300e05a0e](https://github.com/PaulMDemers/SrvrOS/commit/300e05a0e).
+The Air6,1 Wi-Fi results include the two-boot test of release `14a29ac3c1550661`.
 Seven Intel Macs have run the native desktop. Five have demonstrated tear-free
 presentation on the internal panel. Three have connected using built-in Wi-Fi.
 Two more models are planned. No model has a qualified internal-disk installation.
@@ -52,7 +53,7 @@ measurements do not count as a lid suspend and wake cycle.
 
 | Capability | Air6,1 | Air6,2 | Air7,1 | Air7,2 | Pro8,1 | Pro11,2 | Pro12,1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Built-in Wi-Fi | Limited | — | — | Yes | Limited | — | Blocked |
+| Built-in Wi-Fi | Yes | — | — | Yes | Limited | — | Blocked |
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -69,7 +70,8 @@ does not qualify a physical device.
 
 ### MacBookAir6,1
 
-- [Tear-free Home and Wi-Fi](machines/macbookair6-1.md#connected-drag-pacing-under-gateway-traffic) ran together with laptop services. The private BCM4360 profile uses a local password prompt and manual Settings connection. The repeat delivered 1,040 replies in 1,041 attempts with 2,655 on-time latches. Saved networks and bulk throughput remain unverified on this unit.
+- [Tear-free Home and Wi-Fi](machines/macbookair6-1.md#connected-drag-pacing-under-gateway-traffic) ran together with laptop services. The gateway test delivered 1,040 replies in 1,041 attempts with 2,655 on-time latches.
+- The private BCM4360 release `14a29ac3c1550661` verified [saved WPA2 networks and automatic connection at startup](machines/macbookair6-1.md#saved-networks-in-tear-free-home). Recovery after an access point outage and bulk throughput remain unverified on this unit.
 - [Top-row controls](machines/macbookair6-1.md#top-row-keys-and-light-use-power-native-return) reached keyboard level 64/255. [Cold and warm SSD discovery](machines/macbookair6-1.md#native-cold-and-warm-discovery-return) verified selected sectors without mounting the SSD.
 
 ### MacBookAir6,2

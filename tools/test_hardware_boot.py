@@ -675,7 +675,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "check", "power"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-profiles", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -699,7 +699,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 10):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 11):
             for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check", "home", "desktop"}:
                 with self.assertRaisesRegex(ValueError, "attach/prepare"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
@@ -716,6 +716,15 @@ class InstallTests(unittest.TestCase):
             kernel.parent.mkdir()
             kernel.write_text("private combined kernel")
             combined = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop")
+            saved = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles")
+            with patch.object(boot, "air61_desktop_host", return_value=False):
+                with self.assertRaisesRegex(ValueError, "MacBookAir6,1"):
+                    boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles")
+        self.assertEqual(boot.verify(saved)["config_version"], "ram-usb-v7-air61-home-37d8c5d0")
+        self.assertEqual((saved / "srvros.elf").read_bytes(), kernel.read_bytes())
+        self.assertEqual((saved / "limine.conf").read_text(),
+                         boot.limine_config(saved.name, "ram-usb-v6-air61-home-37d8c5d0").replace(
+                             "srvros.air61-wifi=home", "srvros.air61-wifi=profiles"))
         self.assertEqual(boot.verify(combined)["config_version"], "ram-usb-v6-air61-home-37d8c5d0")
         self.assertEqual((combined / "srvros.elf").read_text(), kernel.read_text())
         cfg = (combined / "limine.conf").read_text()
