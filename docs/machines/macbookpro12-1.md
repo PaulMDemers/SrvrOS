@@ -6210,3 +6210,12 @@ make test-pro121-drag
 PYTHONPATH=tools python3 -m unittest test_pro121_tick_retry test_pro121_retry test_pro121_drag test_pro121_partial test_pro121_scanline
 python3 tools/pro121_tick_retry.py ../hardware-macbookpro12-1/retry-5582359366448342/session-00066309fc88f6d4-00/exit.log
 ```
+
+#### 2026-12-20 · Native tick phase observation scope
+
+Continue at `38af6d4ba` against main `db4e238eb`. Create a separate
+motion diagnostic to retain existing tick service timestamps and pair
+them with the retry decisions. Score frozen predictions off-device.
+No live prediction feedback, scheduling changes, timer reprogramming,
+USB timing changes, GPU retirement, VT-d transition, SSD or Wi-Fi work.
+Use host tests and a disposable VM before the native one-shot trial.
