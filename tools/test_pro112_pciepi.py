@@ -16,6 +16,13 @@ class ShadowIndex(unittest.TestCase):
             self.assertEqual(sample["matches_model"], index == 3)
             self.assertFalse(sample["attach"] or sample["mmio_writes"])
 
+    def test_native_word(self):
+        boot, final = capture("normal")
+        result = receipt(boot.replace("3456", "3801"), final.replace("3456", "3801"))
+        self.assertEqual(result["word"], "0x3801")
+        self.assertEqual(result["index"], 3)
+        self.assertTrue(result["matches_model"] and result["restored"])
+
     def test_reject(self):
         boot, final = capture("normal")
         with self.assertRaises(ValueError):

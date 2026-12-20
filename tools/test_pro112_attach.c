@@ -308,11 +308,14 @@ int main(void) {
 int main(void) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
-    for(int i=0;i<21;i++) {
+    /* Sweep the index with synthetic low bits and with the actual low
+     * bits from Pro11,2 release 82a48d83d0514a33 (two reads of 0x3801). */
+    const uint16_t low[]={0x456,0x801};
+    for(unsigned i=0;i<5+16*(sizeof low/sizeof *low);i++) {
         reset_fixture();
         if(i>=5) {
             pi_model=true;
-            pi_word=(uint16_t)(((i-5)<<12)|0x456);
+            pi_word=(uint16_t)((((i-5)%16)<<12)|low[(i-5)/16]);
         }
         if(i>=3)fixture_board();
         missing=i==0;

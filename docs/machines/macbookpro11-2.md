@@ -36,7 +36,29 @@ when still owned. Require cleanup, delayed and exit checks. Report a
 stable index even if it differs from the model. No correction, MMIO
 writes, DMA grant or native STA. Host faults, sanitizer checks, replay,
 selector, EROM and board regressions passed. Release `82a48d83d0514a33` passed
-both exact-image VM cases and staging. Physical readings are pending.
+both exact-image VM cases and staging.
+
+**Native read and selector restoration passed** in session
+`session-00066316eb0a6993-00`. Both halfword loads returned `3801`.
+Index 3 matches the EROM and model. No PCIe shadow correction is
+indicated on this unit. Command stayed `0402` after fencing through
+exit. The prior PCIe error flags were unchanged. Exactly two PCI
+selector stores selected `18003000` and restored `18001000`. The
+delayed and exit checks matched. Both mappings were removed, three
+frames freed and no MMIO writes or native driver attachment occurred.
+
+All four archived logs matched. All 328 prior files were unchanged.
+The two previously observed USB hub child descriptor failures recurred.
+Ubuntu restored Command `0006`, link and driver binding.
+
+The host regression now sweeps both low-bit patterns `456` and `801`.
+Only `3456` and `3801` avoided a PCIe shadow write request across the
+32 cases. With `3801`, the first rejected access was ChipCommon
+`+028`. The model blocked all three ChipControl writes and retired
+cleanly after error 1 before GET_REVINFO. Next investigate ChipControl
+offline with all native writes to it still prohibited by the diagnostic.
+The synthetic board image is incomplete and cannot establish the live
+driver sequence.
 
 ### BCM4360 shadow observation · 20 December 2026
 
