@@ -6499,7 +6499,7 @@ before each load. The ordinary three wake handshake stores remain.
 No reset-control store exists. An expired lease or lost engine
 generation can prevent safe return and retain the resources.
 
-Use `tools/intel_display_capture.py --pro121 --release RELEASE --require-controls LOG`
+Use `tools/intel_display_capture.py --pro121 --release RELEASE --require-controls --log LOG`
 on a future matching log. Require clean release, two full samples
 between the last audit stamp and first quiet stamp, stable values,
 protected queue and consistent flags. A valid busy record is useful.
