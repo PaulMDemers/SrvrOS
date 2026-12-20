@@ -3,7 +3,7 @@
 Updated 2026-12-20. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
-## Built-in BCM4360 attach, radio preparation and retirement
+## Built-in BCM4360 initialization, reception and shutdown
 
 Native attach and detach passed on release `089a77fa27f4dc2e`
 at `8f0978c4d`. The single matching session recorded BCM4360 rev 3,
@@ -26,10 +26,20 @@ handbacks read 0x0402. Ubuntu reconnected with `wl`. All 357 prior
 workspace files matched. Both offline allocation checks passed.
 The ticket was cleared and Ubuntu remains the default.
 
-On both trials xHCI failed to enumerate two children on the internal
-Bluetooth hub before PCI Wi-Fi startup. Track separately. The next
-checkpoint is bounded receive-only operation. Packet reception, scanning
-and association remain untested.
+Native single-batch reception passed on release `081f18acba950863`
+at `b764d7cc7`. One session recorded eight completions on channel 161
+in 268,206 µs (1,958 polls). All eight frames were beacons with valid
+FCS. No scan, refill or transmit mapping occurred. RX stopped and
+the MAC filter returned to 0x40020403. PCIe status remained 0x11.
+Both PCI handbacks read 0x0402. All 256 RX mappings and seven rings
+were released. No packets, timers, callbacks or allocations remained
+in the driver. The exposed DMA pool stayed reserved until reboot.
+Ubuntu reconnected with `wl`. All 360 prior workspace files matched,
+both offline allocation checks passed and the used ticket was cleared.
+
+On all three trials xHCI failed to enumerate two children on the
+internal Bluetooth hub before Wi-Fi startup. Track separately.
+Sustained reception, scanning and association remain untested.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
