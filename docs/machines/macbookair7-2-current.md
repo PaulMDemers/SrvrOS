@@ -302,6 +302,20 @@ methods with interrupts enabled before USB shutdown. Preserve the
 physical event checks and ordinary Home. No live AML writes, flash
 changes or hardware S3 request in this rehearsal.
 
+Release `44f6a08a1b1a28ae` at `25937b702` passed the private firmware
+transition in `session-00066316e1645def-00`. The native interpreter
+reported 120750 us for _PTS, 13 EC accesses, ten port accesses and
+28 private stores. _WAK returned two zeros. Physical OSYS, GPIO, NVS
+mirrors and graphics CLID matched. All nine awake steps passed, with
+USB 3 port 13 reopened, both snapshots, five hashes and recovery verified.
+No physical S3 was requested.
+
+Next scope on `86f982578` with unchanged pins adds a separate Air7,2
+controller rehearsal. Test GN46 sensing and ECSS around the verified
+armed interval, retain independent rollback and verify both snapshots.
+Changes cover Air events, S3 fixture, boot markers and verification.
+Keep the existing peers profile and Home unchanged. No PM1 sleep request.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
