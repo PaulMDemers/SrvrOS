@@ -4,34 +4,6 @@ The reference 2017 Air runs firmware 489.0.0.0.0. The connected idle
 test in [Home](machines/macbookair7-2-current.md#sleep-and-wake-on-air72)
 preserves the running kernel. Firmware suspend needs a separate wake path.
 
-## Controller reset rehearsal
-
-The Air verified the awake ECSS transition from 5 to 0, both lid wake
-cycles, temporary FACS publication and withdrawal, three timer ticks and
-USB 2 workspace recovery on port 2 with the saved controller state.
-
-Use the separate `--air72-s3-reset` image to exercise the alternative
-without requesting sleep. Leave the lid open, AC attached, the SD slot
-empty and only the direct workspace drive connected. This is an isolated
-one-shot boot with no Home, radio, input or hot-plug worker.
-
-After the workspace is unmounted, the driver reads the disk serial into
-memory, stops the endpoints, suspends the links, halts the controller,
-saves state and disables PCI bus mastering. After the firmware rehearsal,
-it issues HCRST in place of CRS and allocates a fresh device table,
-scratchpads, rings and contexts. The previous DMA pages stay allocated
-until reboot. See sections 4.2 and 5.4.1 of the
-[xHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
-
-Every port must match the prior device, speed and configuration. The
-serial stays out of the logs. Only the workspace gets bulk endpoints.
-The new transport must match capacity, sector size and the first sector
-before taking over the read-only block device. The workspace then runs
-its normal reopen checks. A failed USB test halts with writes disabled.
-Photograph the screen before a manual restart. Verify the saved exit log
-with `tools/air72_power.py --s3-reset`. This exercises controller reset
-while powered. Actual power loss and live Home recovery remain untested.
-
 ## Firmware evidence
 
 The December 19 capture contains FACP, FACS, DSDT, ECDT, eight static
@@ -478,9 +450,40 @@ It seeds the EC model with the observed initial byte. An accepted
 report establishes this field transition only. Native execution of
 the remaining EC region effects and the sleep methods is separate.
 
+## Controller reset rehearsal
+
+The Air verified the awake ECSS transition from 5 to 0, both lid wake
+cycles, temporary FACS publication and withdrawal, three timer ticks and
+USB 2 workspace recovery on port 2 with the saved controller state.
+
+Use the separate `--air72-s3-reset` image to exercise the alternative
+without requesting sleep. Leave the lid open, AC attached, the SD slot
+empty and only the direct workspace drive connected. This is an isolated
+one-shot boot with no Home, radio, input or hot-plug worker.
+
+After the workspace is unmounted, the driver reads the disk serial into
+memory, stops the endpoints, suspends the links, halts the controller,
+saves state and disables PCI bus mastering. After the firmware rehearsal,
+it issues HCRST in place of CRS and allocates a fresh device table,
+scratchpads, rings and contexts. The previous DMA pages stay allocated
+until reboot. Verify that the halted controller has cleared its old
+addresses before restoring bus mastering. Enable table fetches before
+writing the new event table address. The first Q35 attempt with DMA
+disabled during that write failed at the ring check. See sections 4.2 and 5.4.1 of the
+[xHCI specification](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
+
+Every port must match the prior device, speed and configuration. The
+serial stays out of the logs. Only the workspace gets bulk endpoints.
+The new transport must match capacity, sector size and the first sector
+before taking over the read-only block device. The workspace then runs
+its normal reopen checks. A failed USB test halts with writes disabled.
+Photograph the screen before a manual restart. Verify the saved exit log
+with `tools/air72_power.py --s3-reset`. This exercises controller reset
+while powered. Actual power loss and live Home recovery remain untested.
+
 ## Remaining sleep work
 
-The EC startup and wake address test awaits physical verification. Before Air S3,
+Controller reconstruction awaits physical verification. Before Air S3,
 verify firmware preparation and wake handling, interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
