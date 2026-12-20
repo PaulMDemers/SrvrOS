@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 selector and fixed ChipCommon identification · scope
+
+Continue #681 with the existing pins in a separate RAM Retina image.
+Sample the five Air window fields before and after the PCI fence,
+bracket fixed ChipCommon reads with unchanged selector and status
+checks, and reuse the accepted BAR cleanup. Limit BAR reads to the
+fixed ID and, after an exact match, the EROM pointer. No selector
+writes, ROM traversal, driver, DMA enable, radio or Home changes.
+
 ### BCM4360 BAR mapping rehearsal · 20 December 2026
 
 **Temporary mapping and cleanup passed on this unit.** Source
