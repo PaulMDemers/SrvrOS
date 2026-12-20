@@ -6555,3 +6555,31 @@ recovery `f9cbab44a38847a8`, backups and USB baseline. Only the
 privileged launcher installs and arms the one-shot. Physical control
 values and automatic return remain unverified pending that run.
 Use the matching collect.py on Ubuntu return.
+
+#### Native controls return · 67797f99737744c2
+
+Session `00066316b1196537-00` from `e85f2c71c` verified against
+the launch record. Ubuntu boot ID changed, GRUB next_entry was empty,
+and installed trial, recovery and Ubuntu loader hashes matched.
+The matching collector archived boot, session-a and exit snapshots.
+Only .srvros/meta changed among prior USB files. Indexed the snapshots
+using workspace-after.json for the separate --require-peers replay.
+All three hashes, cumulative prefixes and snapshot order passed.
+
+Both passes read zero for RCS, VCS0, VECS, VCS1, BCS and GDRST.
+The 12 reads and guards occupied 68,900–75,913 µs after wake start.
+The 92-read census had no drift, enabled queues, pending work,
+flip waits or pending invalidations. Geometry mask 31 and parser
+idle mask 3 matched. The disabled blitter retained its 64 KiB
+reservation. The observer returned its borrow, wake released at
+113,082 µs and all 16 temporary aliases were removed. No control,
+mapping or invalidation writes. This establishes a clear baseline
+only for disabled entry. No readiness handshake was attempted.
+
+The SSD remained running with buffers pinned. Shared translation
+was off in both samples and Wi-Fi stayed fenced. Firmware, display
+audio, peer destination isolation and prior peer write completion
+remain unproved. Keep reset, retirement, GGTT writes and VT-d blocked.
+Help dwell was 15,003,602 µs. Desktop exit and cleanup passed.
+The saved log ends before final unmount and reboot. Operator
+confirmation of unattended return is separate.
