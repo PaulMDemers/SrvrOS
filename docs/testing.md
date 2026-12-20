@@ -1731,7 +1731,22 @@ resources, a reserved DMA pool and `phase=received retired=1 ready=1`.
 Check both PCI handbacks for 0x0402 and verify Ubuntu Wi-Fi recovery.
 A quiet window or bad checksum alone cannot establish reception. On an
 uncertain stop, photograph the last screen and restart into Ubuntu.
-The scan, wrap and refill procedures below apply to other profiles.
+After accepting single-batch reception and Ubuntu recovery on Air7,1,
+build `make -j2 test-air71-sustain air71-sustain`. Stage the separate
+`--air-bcm4360-sustain` image with the same desktop volume and repeat
+both Q35 boots. Keep the workspace and AC attached. The receive window
+on channel 161 may run for 45 seconds. This uses the fixed-channel
+queue service below. No scan, transmission or credentials are enabled.
+Allow a minute at the listening message before photographing a stall.
+
+Require `phase=sustained retired=1 ready=1`, a valid beacon FCS in the
+initial sample, repeated service, verified buffer reuse and at least
+`ring_slots + 16` replacements. Validate the final producer and timer
+readbacks below. The initial 256 mappings plus refills must equal
+both RX mappings and unmaps. Check zero TX mappings, no remaining
+driver resources, restored MAC control, stopped RX, a fenced device,
+reserved pool and both PCI handbacks. A short run with clean shutdown
+is incomplete. Record its counters and verify Ubuntu recovery.
 
 For Air6,1 DMA trials inspect `pcie_entry`, `isolated`, `ack`,
 `baseline` and `detached` in the attach checkpoint. Only identical

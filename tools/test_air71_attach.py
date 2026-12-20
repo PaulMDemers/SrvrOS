@@ -12,10 +12,10 @@ def check(line, accepted):
 
 
 expected = sys.argv[2] if len(sys.argv)>2 else "attach"
-prefix = {"attach": boot.AIR71_ATTACH, "prepare": boot.AIR71_PREPARE, "receive": boot.AIR71_RECEIVE}[expected]
+prefix = {"attach": boot.AIR71_ATTACH, "prepare": boot.AIR71_PREPARE, "receive": boot.AIR71_RECEIVE, "sustain": boot.AIR71_SUSTAIN}[expected]
 command = boot.limine_config("a"*16, prefix+"v22-desktop-6ada85bb").split("cmdline: ")[1].splitlines()[0]
 check(command, True)
-for mode in set(boot.AIR_BCM4360_MODES) - {expected}:
+for mode in (set(boot.AIR_BCM4360_MODES) | {"sustain"}) - {expected}:
     check(command.replace("="+expected, "="+mode), False)
 for extra in ("srvros.battery=on", "srvros.bcm4360="+expected, "srvros.usb-network=ecm", "srvros.smc=air71-range"):
     check(command+" "+extra, False)

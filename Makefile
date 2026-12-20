@@ -10568,10 +10568,11 @@ build/tests/air72-bcm4360-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DE
 build/tests/air72-park-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK
 build/tests/air72-idle-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK -DSRVROS_AIR72_IDLE
 build/tests/air72-rc6-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_RC6
+build/tests/air71-sustain-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_SUSTAIN
 build/tests/air71-receive-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE
 build/tests/air71-prepare-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE
 build/tests/air71-attach-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH
-build/tests/air71-receive-boot$(HOST_EXE) build/tests/air71-prepare-boot$(HOST_EXE) build/tests/air71-attach-boot$(HOST_EXE) build/tests/air72-rc6-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air71-sustain-boot$(HOST_EXE) build/tests/air71-receive-boot$(HOST_EXE) build/tests/air71-prepare-boot$(HOST_EXE) build/tests/air71-attach-boot$(HOST_EXE) build/tests/air72-rc6-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP $(HOME_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/air72-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP
@@ -10809,6 +10810,22 @@ $(AIR71_RECEIVE)/main.o $(AIR71_RECEIVE)/boot.o $(AIR71_RECEIVE)/air_bcm4360.o: 
 -include $(addprefix $(AIR71_RECEIVE)/,main.d boot.d air_bcm4360.d)
 $(AIR71_RECEIVE)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
         $(addprefix $(AIR71_RECEIVE)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 sustained receive kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_SUSTAIN := build/air71-sustain
+.PHONY: air71-sustain
+air71-sustain: $(AIR71_SUSTAIN)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_SUSTAIN)/main.o: kernel/src/main.c
+$(AIR71_SUSTAIN)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_SUSTAIN)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_SUSTAIN)/main.o $(AIR71_SUSTAIN)/boot.o $(AIR71_SUSTAIN)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_SUSTAIN -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_SUSTAIN)/,main.d boot.d air_bcm4360.d)
+$(AIR71_SUSTAIN)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_SUSTAIN)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
 	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
 
 # Only v55 maps the two PWM pages under the native presenter.
@@ -11590,10 +11607,15 @@ test-air71-prepare: build/tests/air71-prepare$(HOST_EXE) build/tests/air71-prepa
 test-air71-receive: build/tests/air71-receive$(HOST_EXE) build/tests/air71-receive-boot$(HOST_EXE)
 	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxok air71-rxpad air71-rxburst air71-rxquiet air71-rxfcs air71-rxtruncated air71-rxempty air71-rxbadindex air71-rxerror air71-rxdenied air71-rxstuck air71-rxmacdrift air71-rxholes air71-rxholepci air71-rxringdirty air71-rxwrongchannel; do $< $$t; done
 	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) receive
+.PHONY: test-air71-sustain
+test-air71-sustain: build/tests/air71-sustain$(HOST_EXE) build/tests/air71-sustain-boot$(HOST_EXE)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxok air71-rxpad air71-rxburst air71-rxquiet air71-rxfcs air71-rxtruncated air71-rxempty air71-rxbadindex air71-rxerror air71-rxdenied air71-rxstuck air71-rxmacdrift air71-rxholes air71-rxholepci air71-rxringdirty air71-rxwrongchannel air71-rxlive air71-rxlivemore air71-rxliveendless air71-rxlivetx air71-rxliveforeign air71-rxwrap air71-rxwraplow air71-rxwraplarge air71-rxwrapcross air71-rxwrapfilter air71-rxwrapmixed air71-rxwrapstale air71-rxwrapalias air71-rxwrapwrong air71-rxwrapnoend air71-rxwraprewind air71-rxwrapdesc air71-rxwrapdrift air71-rxwrapstall; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) sustain
+build/tests/air71-sustain$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_SUSTAIN
 build/tests/air71-receive$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE
 build/tests/air71-prepare$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE
 build/tests/air71-attach$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH
-build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(RADIO_FLAGS) -std=c11 -pthread -DSRVROS_NET_DEVICE_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -idirafter userspace/lib/include $< userspace/init/http_trial.c $(BCM4360_TEST_WIFI) -o $@
 

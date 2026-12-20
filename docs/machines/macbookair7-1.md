@@ -56,9 +56,13 @@ and linked images private.
 The separate [single receive window](../testing.md#air-bcm4360-bounded-receive-service)
 targets channel 161 (Ubuntu reported 5805 MHz). It temporarily grants
 PCI bus mastering with INTx masked for one validated posting of 256
-buffers. The exposed pool stays reserved until reboot. Record completion,
-beacon and valid FCS counts, filter restoration, both PCI handbacks and
-Ubuntu recovery before expanding to passive discovery.
+buffers. The exposed pool stays reserved until reboot. The separate sustained
+receive profile reuses the fixed-channel service loop with the same
+ownership checks. It must replenish buffers through a ring wrap and
+at least 16 more replacements, stop and detach cleanly, and return
+control to Ubuntu. Only the first eight frames are sampled for beacon
+checks. Use the queue counters to assess sustained reception. Keep
+scanning and association disabled during this test.
 
 ## Full keyboard brightness in Home, 2026-12-20
 

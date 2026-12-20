@@ -3137,7 +3137,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_RECEIVE
+#ifdef SRVROS_AIR71_SUSTAIN
+    console_write("SrvrOS   |   Air7,1 Receive-only trial. Channel 161, up to 45 seconds. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_RECEIVE)
     console_write("SrvrOS   |   Air7,1 Receive-only trial. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_PREPARE)
     console_write("SrvrOS   |   Air7,1 radio preparation. Leave AC and USB connected.\n");
@@ -4309,7 +4311,11 @@ void kmain(void) {
 #ifdef SRVROS_AIR71_RECEIVE
         bool clean=air_bcm4360_probe(AIR_BCM_PASSIVE);
         const enum sta_mode mode=STA_RECEIVE;
+#ifdef SRVROS_AIR71_SUSTAIN
+        const char *checkpoint="BCM4360  20  Saving clean attach before sustained receive. No transmit.\n";
+#else
         const char *checkpoint="BCM4360  20  Saving clean attach before one receive window. No transmit.\n";
+#endif
 #else
         bool clean=air_bcm4360_probe(AIR_BCM_PREPARE);
         const enum sta_mode mode=STA_PREPARE;

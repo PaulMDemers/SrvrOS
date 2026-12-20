@@ -271,16 +271,21 @@ static bool air61_before_listen(void) {
 }
 
 #ifdef SRVROS_AIR71_RECEIVE
-static const bool single_batch=true;
+static const bool air71_receive=true;
 #else
-static const bool single_batch=false;
+static const bool air71_receive=false;
 #endif
 
+#ifdef SRVROS_AIR71_SUSTAIN
+static const bool sustained=true;
+#else
+static const bool sustained=false;
+#endif
 static bool air71_receive_scope(void);
 static bool air71_before_listen(void) {
     const struct sta_result *r=&radio_result;
     radio_result.pcie_status=device_status();
-    return single_batch && layout==&air71 && !(r->pcie_status&0x2e) &&
+    return air71_receive && layout==&air71 && !(r->pcie_status&0x2e) &&
         r->bands && r->channels && r->channel==161 && !r->tune_error && !r->mpc_error &&
         r->ring_valid && r->ring_heads==15 && r->tx_idle==15 && !r->tx_maps &&
         r->verified==256 && r->rx_maps==256 && !r->unmaps && !r->refused &&
@@ -296,7 +301,7 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
-    if(layout==&air71 && (!single_batch || passive || tx_hold || probe_once_mode || association_mode ||
+    if(layout==&air71 && (!air71_receive || passive || tx_hold || probe_once_mode || association_mode ||
        !air71_receive_scope() ||
        !preparing || !receiving || !probe_passed || exposed || !retired ||
        radio_result.rx_gate!=4 || !radio_result.attempted || !air71_before_listen()))return false;
@@ -485,7 +490,7 @@ static bool air71_receive_scope(void) {
     return !prove_mode && !client_mode && !lease.requested && !rejoin.enabled && !personal.enabled;
 }
 static void attach(uint64_t root) {
-    if(private_air71 && (receiving!=(single_batch && preparing) || exposed || layout!=&air71 || lease.requested || rejoin.enabled ||
+    if(private_air71 && (receiving!=(air71_receive && preparing) || exposed || layout!=&air71 || lease.requested || rejoin.enabled ||
                         passive || client_mode || prove_mode || personal.enabled))return;
 #if defined(SRVROS_AIR71_ATTACH) && !defined(SRVROS_AIR71_PREPARE)
     if(preparing)return;
@@ -514,9 +519,9 @@ static void attach(uint64_t root) {
             .physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
-            .single_batch=single_batch && receiving,
-            .before_listen=single_batch && receiving?air71_before_listen:air61_dma_trial() && receiving?air61_before_listen:NULL,
-            .master=(!private_air71 || single_batch) && receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .single_batch=air71_receive && !sustained && receiving,
+            .before_listen=air71_receive && receiving?air71_before_listen:air61_dma_trial() && receiving?air61_before_listen:NULL,
+            .master=(!private_air71 || air71_receive) && receiving?receive_master:NULL,.scan=passive?&scan:NULL,
             .proof=prove_mode && !rejoin.surveying?&secret.wire:NULL,
             .link=association_mode && !rejoin.surveying?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
             .probe=probe_once_mode && !rejoin.surveying?&probe_result:NULL,.match_rsn=match_peer_rsn,
@@ -536,11 +541,22 @@ static void attach(uint64_t root) {
             passed=pmm_frames_have_tag(pool,ARENA,PMM_FRAME_DMA) && sta_prepare(&ops,x) &&
                 x->mastered && x->published && x->stopped && x->fenced && x->filter_restored &&
                 x->mac_before==x->mac_after && !x->rx_error && !x->tx_fault && x->beacon_fcs &&
-                x->completed && x->completed<=256 && x->checked_frames && !x->rounds &&
-                !x->refilled && !x->tx_maps && x->rx_maps==256 && x->unmaps==256 &&
-                !x->timed_out && x->polls<=8000 && x->elapsed_us<=1000000u;
+                x->completed && x->checked_frames && !x->tx_maps && !x->timed_out && x->unmaps==x->rx_maps;
+            if(sustained) {
+                /* A partial run can receive valid beacons without ever
+                 * recycling a buffer or wrapping the descriptor ring. */
+                passed=passed && x->checked_frames==8 && x->ring_slots && x->rounds>=2 &&
+                    x->refilled>=x->ring_slots+16 && x->recycled && x->consumed==x->refilled &&
+                    x->completed>=x->consumed && x->completed-x->consumed<=256 &&
+                    x->rx_maps==256+x->refilled && x->service_gate==6 && x->irq_claimed &&
+                    x->irq_deferred && x->timer_requests==x->timer_repeats &&
+                    x->idle_requests==x->idle_suppressed && x->polls<=360000 && x->elapsed_us<=45000000u;
+            } else {
+                passed=passed && x->completed<=256 && !x->rounds && !x->refilled && x->rx_maps==256 &&
+                    x->polls<=8000 && x->elapsed_us<=1000000u;
+            }
             if(exposed && (!x->fenced || (x->mastered && (!x->stopped || !x->filter_restored))))retired=false;
-            phase=passed?"received":"receive";
+            phase=sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
 #else
             passed=sta_prepare(&ops,x) && x->bands && x->channels && !x->mpc_error &&
                 x->held && x->io_checked && x->initial_index==x->rx_index &&
@@ -661,8 +677,8 @@ static void run_stage(void) {
     if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
     if(layout==&air71) {
         unsigned final=pci_read_config16(card,4);
-        if(final!=(leave|INTX_OFF) || ((!single_batch || !preparing) && (exposed || receiving)) || rejected)retired=false;
-        if(single_batch && preparing) {
+        if(final!=(leave|INTX_OFF) || ((!air71_receive || !preparing) && (exposed || receiving)) || rejected)retired=false;
+        if(air71_receive && preparing) {
             unsigned status=device_status();
             if(status&0x2e) { passed=false;phase="pcie-status"; }
             console_printf("air71-wifi: pcie_final=%x\n",(uint64_t)status);
@@ -1069,8 +1085,8 @@ static void restart_radio(uint64_t root) {
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
 #ifdef SRVROS_AIR71_PREPARE
-    if(layout!=&air71 || !retired || exposed || mode!=(single_batch?STA_RECEIVE:STA_PREPARE))return;
-    receiving=single_batch;
+    if(layout!=&air71 || !retired || exposed || mode!=(air71_receive?STA_RECEIVE:STA_PREPARE))return;
+    receiving=air71_receive;
     preparing=true;
     run_stage();
     return;

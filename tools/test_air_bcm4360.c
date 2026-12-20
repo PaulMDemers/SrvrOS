@@ -2749,7 +2749,7 @@ int main(int argc,char **argv) {
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold ? AIR_BCM_HOLD : air61_rx || air71_rx ||
-        (single_batch && (IS("air71both") || IS("air71sub") || IS("air71bar"))) ? AIR_BCM_PASSIVE :
+        (air71_receive && (IS("air71both") || IS("air71sub") || IS("air71bar"))) ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         prepare_trial ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
 #ifdef SRVROS_AIR71_ATTACH
@@ -2762,19 +2762,39 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(STA_RECEIVE);
         const struct sta_result *r=&radio_result;
         bool grant=!IS("rxringdirty") && !IS("rxholepci") && !IS("rxwrongchannel");
-        bool success=IS("rxok") || IS("rxpad") || IS("rxburst") || IS("rxholes");
+        bool success=sustained?
+            (IS("rxwrap") || IS("rxwraplow") || IS("rxwraplarge") || IS("rxwrapcross") ||
+             IS("rxwrapfilter") || IS("rxwrapmixed")):
+            (IS("rxok") || IS("rxpad") || IS("rxburst") || IS("rxholes"));
         assert(grants==grant && exposed==grant && frees==2-grants && calls==2);
         assert(!maps && !watching && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
-        assert(!r->tx_maps && !r->rounds && !r->refilled && r->polls<=8000);
+        assert(!r->tx_maps && !r->tx_fault && !networks.published);
+        if(sustained) {
+            assert(r->polls<=360000 && r->elapsed_us<=45000000);
+            if(success) {
+                unsigned total=(model_slots()+16+burst_size()-1)/burst_size()*burst_size();
+                assert(r->ring_slots==model_slots() && r->refilled==total && r->completed==total);
+                assert(r->rounds==total/burst_size() && r->consumed==total && r->processed==total);
+                assert(r->recycled==total-burst_size() && r->rx_maps==total+256);
+                assert(r->live_tail==ring_pa+16*((256+total)%model_slots()));
+                assert(r->timer_calls && r->timer_requests && r->timer_requests==r->timer_repeats);
+                assert(r->filter_refreshes==(IS("rxwrapfilter")?periodic_calls:IS("rxwrapmixed")?(periodic_calls+1)/2:0));
+            }
+            if(IS("rxlive") || IS("rxlivemore"))assert(r->rounds==2 && r->refilled==16 && !passed);
+            if(IS("rxwrapnoend") || IS("rxwrapwrong"))assert(r->refilled==248);
+            if(IS("rxwrapalias"))assert(r->refilled==256);
+            if(IS("rxwraprewind"))assert(r->refilled==512 && !r->completed);
+            if(IS("rxwrapstall"))assert(r->timed_out && !stops && detaches==1);
+        } else assert(!r->rounds && !r->refilled && r->polls<=8000);
         assert(!grant || r->fenced);
         assert(retired==!(IS("rxstuck") || IS("rxmacdrift")));
         assert(passed==success);
         if(success)assert(r->beacon_fcs && r->stopped && r->filter_restored && r->published &&
-                          r->rx_maps==256 && r->unmaps==256 && !r->packets && !r->timers && !r->allocated &&
-                          !r->pending && !r->down_pending && detaches==2 && !strcmp(phase,"received"));
+                          r->rx_maps==256+r->refilled && r->unmaps==r->rx_maps && !r->packets && !r->timers && !r->allocated &&
+                          !r->pending && !r->down_pending && detaches==2 && !strcmp(phase,sustained?"sustained":"received"));
         if(IS("rxfcs"))assert(r->checked_frames && r->beacons && !r->beacon_fcs);
         if(IS("rxquiet"))assert(r->polls==8000 && r->stopped && !r->completed);
-        if(IS("rxburst"))assert(r->polls<8000 && r->checked_frames==8);
+        if(IS("rxburst") && !sustained)assert(r->polls<8000 && r->checked_frames==8);
         if(IS("rxstuck"))assert(!r->stopped && detaches==1);
 #elif defined(SRVROS_AIR71_PREPARE)
     if(IS("air71prepare") || IS("air71changed") || IS("air71lost") || IS("air71blocked") ||
