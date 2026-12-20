@@ -419,19 +419,19 @@ static void capture(const char *dir) {
         tables[i]=(struct acpi_table_info){.signature="SSDT", .physical_address=(uintptr_t)b, .length=size};
         count++;
     }
-    assert(air_tables());
+    assert(air72_event_tables());
     for (unsigned i=0; i<8; ++i) {
         uint8_t *b=pmm_phys_to_virt(tables[i].physical_address);
         b[12]^=1;
-        assert(!air_tables());
+        assert(!air72_event_tables());
         b[12]^=1;
     }
     struct acpi_table_info last=tables[7];
     tables[7]=tables[0];
-    assert(!air_tables());
+    assert(!air72_event_tables());
     tables[7]=last;
     count--;
-    assert(!air_tables());
+    assert(!air72_event_tables());
     for (unsigned i=0; i<8; ++i) free(pmm_phys_to_virt(tables[i].physical_address));
     puts("Air7,2 static AML set and changed, missing and duplicate tables verified");
 }

@@ -102,6 +102,8 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             assert b"air72-fields:" not in final and b"s3-irq:" not in final and b"s3-interrupts:" not in final
             assert b"air72-peer" not in start + final
             assert b"air72-interval:" not in start + final
+            for prefix in (b"air72-step:", b"air72-trace:", b"air72-policy:"):
+                assert prefix not in start + final
             assert b"air72-pci:" not in start + final and b"air72-sources:" not in start + final
             assert b"air72-route:" not in final and b"air72-lid:" not in final and b"CLOSE THE LID NOW" not in final
             assert b"xhci: resume-links" not in start + final

@@ -70,33 +70,40 @@ bool s3_interrupts_check_timer(void) {
 
 /* Awake, storage-only callback. Keep USB halted and the scheduler parked
  * through delivery. A tick already pending at CLI cannot prove a restart. */
-void s3_interrupts_rehearse_window(bool (*window)(void *), void *context) {
-    struct s3_interrupt_state saved;
-    bool changed = false;
-    if (!interrupts_masked() || !timer_reference_ready() || !scheduler_s3_park()) {
+bool s3_interrupts_pause(struct s3_timer_window *window) {
+    if (window->parked || !interrupts_masked() || !timer_reference_ready() || !scheduler_s3_park()) {
         console_write("s3-irq: refused=park\n");
-        return;
+        return false;
     }
-    bool ready = s3_interrupts_capture(&saved, "awake-before") &&
-        saved.pic_mask == 0xffff && saved.task_priority == 0;
-    bool stopped = ready && lapic_pause_periodic_timer(&changed);
-    console_printf("s3-irq: parked=1 ready=%u stopped=%u\n", (uint64_t)ready, (uint64_t)stopped);
-    bool safe = !stopped || !window || window(context);
-    bool restored = changed && restore(&saved, "awake-paused");
+    window->parked = true;
+    bool ready = s3_interrupts_capture(&window->saved, "awake-before") &&
+        window->saved.pic_mask == 0xffff && window->saved.task_priority == 0;
+    window->stopped = ready && lapic_pause_periodic_timer(&window->changed);
+    console_printf("s3-irq: parked=1 ready=%u stopped=%u\n", (uint64_t)ready, (uint64_t)window->stopped);
+    return window->stopped;
+}
+
+bool s3_interrupts_finish(struct s3_timer_window *window, bool safe) {
+    bool restored = window->changed && restore(&window->saved, "awake-paused");
     bool delivered = restored && safe && s3_interrupts_check_timer();
-    if (changed && !delivered) {
+    if (!safe || (window->changed && !delivered)) {
         console_write(!safe ? "s3-irq: unsafe interrupt handback. Photograph the screen and restart manually.\n" :
                       "s3-irq: timer recovery failed. Photograph the screen and restart manually.\n");
         console_sync();
         for (;;) __asm__ volatile ("cli; hlt");
     }
+    if (!window->parked) return false;
     scheduler_s3_unpark();
-    console_printf("s3-irq: unparked=%u pass=%u sleep=0\n", (uint64_t)!scheduler_s3_parked(),
-        (uint64_t)(stopped && delivered && !scheduler_s3_parked()));
+    bool ok = window->stopped && delivered && !scheduler_s3_parked();
+    *window = (struct s3_timer_window){0};
+    console_printf("s3-irq: unparked=%u pass=%u sleep=0\n", (uint64_t)!scheduler_s3_parked(), (uint64_t)ok);
+    return ok;
 }
 
 void s3_interrupts_rehearse(void) {
-    s3_interrupts_rehearse_window(NULL, NULL);
+    struct s3_timer_window window = {0};
+    s3_interrupts_pause(&window);
+    s3_interrupts_finish(&window, true);
 }
 
 void s3_interrupts_log_vector1(void) {

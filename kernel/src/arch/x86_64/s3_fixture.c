@@ -77,17 +77,7 @@ static void rtc_alarm_write_second(uint8_t second) {
     outb(0x70, 0x0d);
 }
 
-static bool rtc_alarm_inactive(void) {
-    return (rtc_alarm_read(0x0b) & 0xa6) == 0x02;
-}
-
-static bool rtc_bcd(uint8_t value, uint8_t maximum) {
-    return value <= maximum && (value & 15u) <= 9;
-}
-
-static uint8_t rtc_next_base(uint8_t base) {
-    return base == 0x50 ? 0x10 : base + 0x10;
-}
+#include "s3_alarm.h"
 
 static uint8_t rtc_trace_value(const struct s3_rtc_trace *trace, unsigned stage) {
     const uint8_t bases[] = {trace->base, trace->post_base, trace->wak_base, trace->access_base, trace->gnvs_base};
@@ -490,6 +480,7 @@ struct air72_interval {
     uint64_t facs, low;
     struct air_peer_hold *peers;
     const struct air72_sources *sources;
+    struct s3_timer_window timer;
     bool visited, before, live, retired, passed;
 };
 
@@ -507,29 +498,34 @@ static bool air72_armed_vector(void *context, const struct air72_sources *source
     struct air72_interval *interval = context;
     if (interval->visited || interval->peers->checked != 2) return false;
     interval->visited = true;
+    s3_air72_progress(4);
+    if (!s3_interrupts_pause(&interval->timer)) return false;
+    s3_air72_progress(5);
     interval->sources = sources;
     interval->retired = rehearse_vector(interval->facs, interval->low, 0x1804, interval);
     interval->sources = NULL;
+    s3_air72_progress(6);
     console_printf("air72-interval: before=%u live=%u checks=%u vector_ok=%u sleep=0\n",
         (uint64_t)interval->before, (uint64_t)interval->live, (uint64_t)interval->peers->checked,
         (uint64_t)interval->retired);
     return interval->retired && interval->live && interval->peers->checked == 4;
 }
 
-static bool air72_parked_window(void *context) {
-    struct air72_interval *interval = context;
+static void air72_run_interval(struct air72_interval *interval) {
+    s3_air72_progress(3);
     const struct air72_checkpoint checkpoint = {air72_armed_vector, interval};
     interval->passed = air72_event_checkpoint(pmm_phys_to_virt(interval->facs), &checkpoint);
     /* A failed observation can still leave a clean handback. Do not
      * enable interrupts with ACPI mode or a wake source left armed. */
-    return !inw(0x1804) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
+    s3_air72_progress(7);
+    bool safe = !inw(0x1804) && !inw(0x1802) && !(inb(0x189e)&1) && !(inb(0x1899)&0x40);
+    bool timer = s3_interrupts_finish(&interval->timer, safe);
+    interval->passed = timer && interval->passed;
 }
 
-void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
-    if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
-        console_write("air72-s3: refused=board sleep=0\n");
-        return;
-    }
+#include "air72_progress.inc"
+
+static uint64_t air72_resources(const struct pci_device **found) {
     const struct pci_device *gpu = NULL;
     for (uint64_t i = 0; i < pci_device_count(); ++i) {
         const struct pci_device *dev = pci_device_at(i);
@@ -547,11 +543,44 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
                 pmm_phys_to_virt(d->physical_address), d->length,
                 pmm_phys_to_virt(e->physical_address), e->length, fa, f->length);
     }
+    *found = gpu;
     if (!facs) {
         console_printf("air72-s3: refused=tables gpu=%u dsdt=%u ecdt=%u fadt=%u s3=%u sleep=0\n",
             (uint64_t)!!gpu, (uint64_t)!!d, (uint64_t)!!e, (uint64_t)!!f, (uint64_t)apple_s3_table());
+        return 0;
+    }
+    return facs;
+}
+
+/* Run the namespace with normal interrupts before parking the USB disk.
+ * A rejected policy leaves the return path intact and skips all arming. */
+static bool air_prepared;
+bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map) {
+    if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) return true;
+    const struct pci_device *gpu;
+    const uint64_t gnvs = 0x8ad28a90;
+    const volatile uint8_t *bytes = pmm_phys_to_virt(gnvs);
+    if (air_prepared || !map || air72_resources(&gpu) != 0x8ad06000 ||
+        !contains_nvs(map, gnvs) || !contains_nvs(map, gnvs + 0x281) ||
+        !hhdm_matches(gnvs) || !hhdm_matches(gnvs + 0x281)) return false;
+    uint8_t lo = bytes[0], hi = bytes[1];
+    if (!air72_snapshot_policy(rsdp, map) || bytes[0] != lo || bytes[1] != hi) return false;
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
+    air_prepared = air_trace_plan();
+    if (flags & 512) __asm__ volatile ("sti" ::: "memory");
+    return air_prepared;
+}
+
+void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
+    if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
+        console_write("air72-s3: refused=board sleep=0\n");
         return;
     }
+    if (check == AIR72_PEERS && !air_prepared) return;
+    const struct pci_device *gpu;
+    uint64_t facs = air72_resources(&gpu);
+    if (!facs) return;
     bool nvs = contains_nvs(map, facs), mapped = nvs && hhdm_matches(facs);
     const uint8_t *data = mapped ? pmm_phys_to_virt(facs) : NULL;
     bool layout = data && load_le(data, 4) == 0x53434146 && load_le(data + 4, 4) == 64 && data[32] == 1;
@@ -603,7 +632,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         struct air72_interval interval = {.facs=facs, .low=low, .peers=&hold};
         if (peers && acquired) {
             air72_sleep_fields(map, gpu);
-            s3_interrupts_rehearse_window(air72_parked_window, &interval);
+            air72_run_interval(&interval);
         } else if (!peers && air72_event_check(data, check) && timer_check && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
             /* A freshly observed lid event may still be latched. Its
@@ -630,6 +659,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
             }
         }
         if(check==AIR72_WAKE)air72_pci_sample(samples,true);
+        if (peers) s3_air72_progress(8);
     }
 }
 

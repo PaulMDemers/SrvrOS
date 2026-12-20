@@ -734,23 +734,60 @@ its exit log. The earlier USB 2 stop remains unexplained.
 
 ### Verify the wake vector while sources are armed
 
-In the current peers profile the same five PCIe checks span one
-awake test. Park the scheduler and pause the periodic LAPIC timer
-before entering ACPI mode. After 25 stable samples in the second
-arm cycle, recheck the exact isolated enables, routing, PM1 status,
-EC status, timer and PCI devices. Repeat the checks with the FACS
-vector published and the private wake image verified. No EC commands
-or PM writes occur while the vector is live. Withdraw the vector,
-retire its page and check the original FACS before resampling the EC.
-Restore the wake sources and leave ACPI mode before accepting timer
-interrupts. Keep the USB controller halted until PCIe rollback.
+The first combined trial, release `f1506c64f39803a9`, saved its startup
+on USB 3 port 13. It left no exit log. The last successful operation
+after the startup snapshot is unknown.
 
-Require one `air72-interval: before=1 live=1 checks=4 vector_ok=1 sleep=0`
-between the vector and source results, and `held=1 checked=5 restored=1`
-after timer delivery. The older `--s3-peers` report also supports the
-sequential logs with three checks, where the vector and timer ran after
-ACPI rollback. Only `--s3-joined` requires the combined interval.
-Neither rehearsal requests sleep or executes firmware sleep methods.
+The revised `--air72-s3-peers` trial runs with the lid open, AC attached,
+an empty SD slot and only the direct workspace connected. Keep the
+computer awake throughout. Before unmounting, load a private namespace
+with normal interrupts enabled and no live AML callbacks. Check the
+pinned tables and mapped NVS. Run PINI and use OSDW to confirm Darwin
+on the private copy. Require S3 types 5/5, lid GPE 0x70 and XHC1 GPE
+0x6d. Close the interpreter and check the physical OSYS bytes against
+their original values. A refusal skips arming and USB shutdown.
+
+The trial saves the policy result and the original disabled RTC alarm
+in the durable boot log. It requires 24-hour BCD, an inactive alarm
+and PM1 RTC wake disabled. It borrows only the alarm seconds byte. Each
+write checks ownership and readback. The clock and RTC wake enables
+stay unchanged. A hard stop can leave the disabled alarm seconds changed.
+Photograph the last visible step. The tag is only a hint, since firmware
+or a later OS can change it.
+
+| Step | Operation starting |
+| --- | --- |
+| 1 | Stop USB after revoking workspace writes |
+| 2 | Check memory and PCI ownership |
+| 3 | Prepare isolated wake sources |
+| 4 | Park the scheduler and pause the periodic LAPIC timer |
+| 5 | Check and publish the temporary wake vector |
+| 6 | Restore wake sources after checking vector withdrawal |
+| 7 | Restart and check the timer |
+| 8 | Rebuild USB after PCI rollback |
+| 9 | Restore the disabled alarm before reopening the workspace |
+
+Only park the scheduler after 25 stable samples in the second arm cycle.
+Recheck isolated enables, routing, PM1 status, EC status, timer and
+PCI devices before and during publication. No EC commands, PM writes
+or alarm updates occur with a live vector. Retire the low page and
+verify the original FACS. Restore wake sources and leave ACPI mode
+before accepting timer interrupts. Keep USB halted until PCIe rollback.
+
+Use `python3 tools/air72_power.py --s3-prepared EXIT_LOG` to require
+the private policy, nine ordered steps, restored alarm, four PCIe checks
+through publication and a fifth after timer delivery. Compare the plan
+with the saved startup and the returned disabled alarm. Older logs use
+`--s3-joined` for the combined interval or `--s3-peers` for sequential
+checks. None of these trials requests S3.
+
+Run `make test-air72-trace test-air72-events test-air72-power-report`
+and `python3 tools/air72_sleep_model.py TABLE_DIRECTORY` with the local
+ACPI capture. In the five XHC1 replays the two port 14 Polling values
+(`0x202e0` and `0x2202e0`) exhaust the model's access budget in _PS0.
+Only the `0x2a0` case issues the modeled warm reset at port 14.
+Keep the empty internal reader unassigned. Do not invoke XHC1 _PS3
+or _PS0 on the Air in this test.
 
 ## Remaining sleep work
 

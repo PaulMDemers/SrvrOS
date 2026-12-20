@@ -14,6 +14,8 @@ struct air72_checkpoint {
     bool (*visit)(void *context, const struct air72_sources *sources);
     void *context;
 };
+bool air72_event_tables(void);
+bool air72_snapshot_policy(void *rsdp, struct limine_memmap_response *map);
 bool air72_sources_ready(const struct air72_sources *sources);
 bool air72_event_checkpoint(const volatile uint8_t *facs, const struct air72_checkpoint *checkpoint);
 bool air72_event_check(const volatile uint8_t *facs, enum air72_s3_check check);

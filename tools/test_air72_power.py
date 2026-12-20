@@ -1,6 +1,6 @@
 import unittest
 
-from air72_power import compare, verify_home, verify_sleep, verify_s3_inventory
+from air72_power import AIR_STEPS, air_trace_hint, compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
@@ -179,6 +179,37 @@ class ConnectedPower(unittest.TestCase):
         publication = take("s3-vector:")
         combined = "".join(lines).replace("air72-events-start:", before+"air72-events-start:").replace(
             "air72-sources:", publication+interval+"air72-sources:").replace("held=1 checked=3", "held=1 checked=5")
+        policy = ("air72-policy: private=1 irq=1 darwin=1 s3=1 lid=1 usb=1 closed=1\n"
+                  "air72-trace: original=0x185426 base=0x30 inactive=1\n")
+        finish = "air72-trace: stage=9 failed=0 restored=1\n"
+        rows = combined.splitlines(keepends=True)
+        pause = "".join(row for row in rows if row.startswith(("s3-interrupts: phase=awake-before", "s3-irq: parked=")))
+        prepared = policy + combined.replace(pause, "").replace("s3-vector:", pause+"s3-vector:")
+        for i, anchor in enumerate(("xhci-state: ports=", "air72-s3-memory:", "air72-events-start:",
+                                    "s3-interrupts: phase=awake-before", "s3-vector:", "air72-interval:",
+                                    "s3-interrupts: phase=awake-paused", "xhci-reset:", "air72-s3-usb: held=")):
+            step = f"air72-step: {i+1} {AIR_STEPS[i]}\n"
+            if i == 8:
+                pos = prepared.rindex("workspace: ready at /work/srvros-work")
+                prepared = prepared[:pos]+step+finish+prepared[pos:]
+            else:
+                prepared = prepared.replace(anchor, step+anchor)
+        self.assertEqual(verify_s3_inventory(prepared, prepared=True)["steps"], 9)
+        self.assertTrue(verify_s3_inventory(prepared, peers=True)["alarm_restored"])
+        for i, label in enumerate(AIR_STEPS, 1):
+            self.assertEqual(air_trace_hint(policy, (18, 54, 30+i)), label)
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(prepared.replace(f"air72-step: {i} ", ""), prepared=True)
+        for unowned in ((17, 54, 32), (18, 55, 34), (18, 54, 30), (18, 54, 26), (18, 54, 40)):
+            self.assertIsNone(air_trace_hint(policy, unowned))
+        late = prepared.replace(policy, "").replace("air72-s3-usb: revoked=", policy+"air72-s3-usb: revoked=")
+        for bad in (combined, late, prepared+finish, prepared.replace("failed=0 restored=1", "failed=1 restored=1"),
+                    prepared.replace("darwin=1", "darwin=0"), prepared.replace("0x185426", "0x186026"),
+                    prepared.replace("base=0x30", "base=0x20"), prepared.replace("0x185426", "0x245426"),
+                    prepared.replace(pause, "").replace("air72-events-start:", pause+"air72-events-start:"),
+                    prepared.replace(finish, "")+finish):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, prepared=True)
         self.assertFalse(verify_s3_inventory(trial, peers=True)["joined_interval"])
         self.assertTrue(verify_s3_inventory(combined, joined=True)["joined_interval"])
         self.assertTrue(verify_s3_inventory(combined, peers=True)["joined_interval"])

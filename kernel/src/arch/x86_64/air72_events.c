@@ -30,7 +30,7 @@ enum {
 /* Static AML set audited with the Air DSDT. It defines a private EC,
  * no _GLK, ByteAcc NoLock Preserve, ELSW at 60.0 and EWLO at 68.0.
  * No namespace initialization, dynamic table load or other EC owner. */
-static bool air_tables(void) {
+bool air72_event_tables(void) {
     static const struct { unsigned size; uint64_t digest; } expected[] = {
         {267, 0x7b1010f6c77d5eb9ull}, {36, 0x3855ae741a19efe5ull},
         {50, 0x9a34aad14986eaf5ull}, {11046, 0xf7634c379cd72fe5ull},
@@ -544,7 +544,7 @@ static bool roundtrip(const volatile uint8_t *facs, enum air72_s3_check check) {
 
 static bool check_events(const volatile uint8_t *facs, enum air72_s3_check check,
                          const struct air72_checkpoint *checkpoint) {
-    bool tables = air_tables();
+    bool tables = air72_event_tables();
     bool pass = tables && (checkpoint ? run_events(facs, check, checkpoint) : roundtrip(facs, check));
     console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
     return pass;

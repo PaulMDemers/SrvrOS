@@ -18,7 +18,7 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0, lid=False):
+def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0, lid=False, reader=None, policy=False):
     with tempfile.TemporaryDirectory(prefix="air72-aml-") as name:
         folder = Path(name)
         def model(key, data):
@@ -53,8 +53,28 @@ def run(tables, status, *, missing_gpio=False, pads=(0xa5, 0xa5), inherited=0, l
                 "--region", f"0xfed1c000:{model('rcrb', bytes(16384))}"]
         for device in ("1f.3", "3.0", "1f.0"):
             args.extend(["--pci", f"0:0:{device}:{pci}"])
-        args.extend([tables["DSDT"], *(tables[f"SSDT{i}"] for i in range(1, 9)), "--", r"\OSDW"])
-        if lid:
+        if reader is not None:
+            cfg, mmio = bytearray(256), bytearray(0x9000)
+            struct.pack_into("<IHH", cfg, 0, 0x9cb18086, 2, 0)
+            struct.pack_into("<Q", cfg, 16, 0xc1600000)
+            for i, state in enumerate((0x1203, 0x1203, reader, 0x1203)):
+                struct.pack_into("<I", mmio, 0x530 + 16*i, state)
+            config = model("xhci", cfg)
+            args.extend(["--pci", f"0:0:14.0:{config}", "--region", f"0xe00a0000:{config}",
+                         "--region", f"0xc1600000:{model('registers', mmio)}"])
+        if policy:
+            # Match the restricted kernel probe. No EC or global _INI.
+            args = [PROBE, "--darwin", "--pci", f"0:0:1f.3:{pci}",
+                    "--region", f"0x8ad28a90:{folder/'gnvs'}", "--region", f"0x8ad2af90:{folder/'pnvs'}"]
+        args.extend([tables["DSDT"], *(tables[f"SSDT{i}"] for i in range(1, 9)), "--"])
+        if policy:
+            args.append(r"\PINI")
+        args.append(r"\OSDW")
+        if policy:
+            args.extend([r"\_S3", r"\_SB.LID0._PRW", r"\_SB.PCI0.XHC1._PRW"])
+        elif reader is not None:
+            args.extend([r"\_SB.PCI0.XHC1._PRW", r"\_SB.PCI0.XHC1._PS3", r"\_SB.PCI0.XHC1._PS0"])
+        elif lid:
             args.extend([r"\_SB.LID0._PRW", r"\_SB.LID0._PSW:1", r"\_SB.PCI0.LPCB.EC._Q20",
                          r"\_SB.LID0._LID", r"\_SB.LID0._PSW:0"])
         else:
@@ -139,6 +159,30 @@ def verify_lid(result, status):
             "pci-model:" not in trace and "io-model:" not in trace, "Unexpected lid register effects")
 
 
+def verify_xhci(tables):
+    policy = run(tables, 3, policy=True)
+    expected = [r"\PINI = <no return>", r"\OSDW = 0x1", r"\_S3 = [0x5, 0x5, 0x0]",
+                r"\_SB.LID0._PRW = [0x70, 0x4]", r"\_SB.PCI0.XHC1._PRW = [0x6d, 0x3]"]
+    require(policy.returncode == 0 and [s for s in policy.stdout.splitlines() if s.startswith("\\")] == expected
+            and policy.stdout.endswith("probe: tables=9 denied=0 snapshot_writes=4 remaining_allocated=0 errors=0\n"),
+            "Private Darwin selection or wake declaration mismatch")
+    for state in (0x1203, 0x202e0, 0x2202e0, 0x2a0, 0x202a0):
+        result = run(tables, 3, reader=state)
+        log = result.stdout
+        require("namespace-init: PASS" in log and r"\_SB.PCI0.XHC1._PS3 = <no return>" in log, "Bad XHC1 preparation")
+        writes = re.findall(r"^memory-model: write address=(0xc1600[0-9a-f]{3}) .*?value=(0x[0-9a-f]+)$", log, re.M)
+        resets = [("0xc1600550", "0x800002a0"), ("0xc1600550", "0x80fe02a0")]
+        require(writes == (resets if state == 0x2a0 else []), "Unexpected XHC1 write or warm reset target")
+        finished = r"\_SB.PCI0.XHC1._PS0 = <no return>" in log
+        if state in (0x202e0, 0x2202e0):
+            require(result.returncode == 2 and not finished and
+                    "memory/PCI snapshot access budget exceeded" in result.stderr and
+                    log.count("memory-model: read address=0xc1600550") > 100, "Polling did not hit the guard")
+        else:
+            require(result.returncode == 0 and finished and "remaining_allocated=0 errors=0" in log, "XHC1 resume failed")
+    print("air72-xhci-aml: PASS private Darwin, wake packages, Polling guard and selective warm reset, hardware_access=none")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -147,6 +191,7 @@ def main():
     tables = {name: args.directory / name for name in TABLES}
     require(hashlib.sha256(b"".join(path.read_bytes() for path in tables.values())).hexdigest() == REFERENCE,
             "Expected the reference Air7,2 firmware capture")
+    verify_xhci(tables)
     for status in (0, 1, 2, 3):
         verify(run(tables, status), status)
         verify_lid(run(tables, status, lid=True), status)

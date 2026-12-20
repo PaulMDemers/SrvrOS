@@ -372,6 +372,7 @@ KERNEL_S := $(shell find kernel/src -type f -name '*.S' 2>/dev/null | LC_ALL=C s
 UACPI_KERNEL_SRC := $(wildcard ports/upstream/uacpi/source/*.c) ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/pro81_sleep_aml.c \
     ports/srvros/uacpi/runtime/work_queue.c ports/srvros/uacpi/runtime/work_worker.c \
     ports/srvros/uacpi/runtime/work_worker_test.c ports/srvros/uacpi/runtime/sci_test.c
+build/kernel/src/arch/x86_64/air72_policy.c.o: private CFLAGS += -I ports/upstream/uacpi/include -I ports/srvros/uacpi/kernel -DUACPI_REDUCED_HARDWARE -DUACPI_NATIVE_MMIO
 UACPI_KERNEL_OBJ := $(UACPI_KERNEL_SRC:%.c=build/kernel/%.c.o)
 KERNEL_OBJ := $(KERNEL_C:%.c=build/%.c.o) $(KERNEL_S:%.S=build/%.S.o) $(UACPI_KERNEL_OBJ)
 KERNEL_DEP := $(KERNEL_C:%.c=build/%.c.d) $(KERNEL_S:%.S=build/%.S.d) $(UACPI_KERNEL_OBJ:.o=.d)
@@ -3840,6 +3841,14 @@ test-s3-vector: build/tests/s3-vector-host$(HOST_EXE)
 build/tests/s3-vector-host$(HOST_EXE): tools/test_s3_vector.c kernel/src/arch/x86_64/s3_vector.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_s3_vector.c -o $@
+
+.PHONY: test-air72-trace
+test-power: test-air72-trace
+test-air72-trace: build/tests/air72-trace-host$(HOST_EXE)
+	$<
+build/tests/air72-trace-host$(HOST_EXE): tools/test_air72_trace.c kernel/src/arch/x86_64/air72_progress.inc kernel/src/arch/x86_64/s3_alarm.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 
 .PHONY: test-air72-peers
 test-power: test-air72-peers

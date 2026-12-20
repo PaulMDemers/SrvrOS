@@ -222,7 +222,54 @@ def verify_irq_rehearsal(log, lines, before, after):
     return dict(timer_ticks=int(ticks[1]), interrupts_restored=True, firmware_fields=observed)
 
 
-def verify_joined_interval(log, required):
+AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources", "Parking the timer",
+             "Checking the wake vector", "Restoring wake sources", "Restarting the timer", "Rebuilding USB",
+             "Reopening workspace")
+
+
+def air_trace_plan(log):
+    rows = [line for line in log.splitlines() if line.startswith(("air72-policy", "air72-trace: original"))]
+    if len(rows) != 2 or rows[0] != "air72-policy: private=1 irq=1 darwin=1 s3=1 lid=1 usb=1 closed=1":
+        raise ValueError("Missing private Air firmware preparation. " + " ".join(rows)[:250])
+    plan = re.fullmatch(r"air72-trace: original=0x([0-9]{1,16}) base=0x0*([1-5])0 inactive=1", rows[1])
+    if not plan:
+        raise ValueError("Invalid Air alarm plan")
+    original, group = map(int, plan.groups())
+    h, m, s = original // 10000, original // 100 % 100, original % 100
+    if h >= 24 or m >= 60 or s >= 60 or group != (s // 10) % 5 + 1:
+        raise ValueError("Invalid inactive alarm or overlapping trace group")
+    return h, m, s, group * 10
+
+
+def air_trace_hint(startup, alarm):
+    """A surviving alarm tag can narrow a stop, never prove completion."""
+    h, m, s, base = air_trace_plan(startup)
+    if (h, m) == tuple(alarm[:2]) and 1 <= alarm[2] - base <= len(AIR_STEPS):
+        return AIR_STEPS[alarm[2] - base - 1]
+    return None
+
+
+def verify_air_progress(log):
+    air_trace_plan(log)
+    rows = [line for line in log.splitlines() if line.startswith(("air72-trace", "air72-step"))]
+    steps = [f"air72-step: {i} {name}" for i, name in enumerate(AIR_STEPS, 1)]
+    if (len(rows) != 11 or rows[1:-1] != steps or
+            rows[-1] != "air72-trace: stage=9 failed=0 restored=1"):
+        raise ValueError("Missing Air checkpoint or alarm rollback. " + " ".join(rows)[-380:])
+    anchors = ("air72-s3-usb: revoked=", "xhci-sleep: idle=", "air72-fields:", "air72-arm: cycle=1",
+               "s3-irq: parked=", "s3-vector:", "air72-events: tables=", "air72-pci: count=",
+               "xhci-sleep: held=")
+    ends = ("xhci-state: ports=", "air72-s3-memory:", "air72-events-start:", "s3-interrupts: phase=awake-before",
+            "s3-vector:", "air72-interval:", "s3-interrupts: phase=awake-paused", "xhci-reset:", rows[-1])
+    if not (log.index(rows[0]) < log.find("workspace-log: durable snapshot=boot.log ") < log.find(anchors[0]) and
+            log.index(rows[-1]) < log.rfind("workspace: ready at /work/srvros-work")):
+        raise ValueError("Alarm plan or restoration outside workspace transaction")
+    for left, step, right in zip(anchors, steps, ends):
+        if not 0 <= log.find(left) < log.index(step) < log.find(right):
+            raise ValueError("Misplaced Air checkpoint " + step)
+
+
+def verify_joined_interval(log, required, prepared):
     intervals = [line for line in log.splitlines() if line.startswith("air72-interval")]
     if not required and not intervals:
         return False
@@ -238,6 +285,9 @@ def verify_joined_interval(log, required):
                 "air72-events-final:", "air72-events: tables=", "s3-interrupts: phase=awake-paused",
                 "s3-interrupts: phase=restored", "s3-interrupts: pic_restored=",
                 "s3-interrupts: timer_delivered=", "s3-irq: unparked=", "air72-peer: bus=2")
+    if prepared:
+        # Timer pause now follows the first arm and the 25-sample wait.
+        sequence = sequence[:4] + sequence[6:9] + sequence[4:6] + sequence[9:]
     observed = [next(key for key in sequence if line.startswith(key))
                 for line in log.splitlines() if line.startswith(sequence)]
     if observed != list(sequence):
@@ -398,11 +448,16 @@ def verify_wake_pci(log, lines, peers=False, joined=False):
 
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
                         vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False,
-                        peers=False, joined=False):
+                        peers=False, joined=False, prepared=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
+    if any(line.startswith(("air72-policy", "air72-trace", "air72-step")) for line in log.splitlines()):
+        if not (prepared or joined or peers):
+            raise ValueError("Unexpected Air preparation")
+        prepared = True
+    joined = joined or prepared
     peers = peers or joined
     if peers:
         wake = isolate = True
@@ -419,7 +474,9 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             raise ValueError(f"PCIe {phase} refused for {name}. {failed[0]} {endpoint[:128]} {rollback[:128]}")
     elif any(line.startswith(("air72-peer", "air72-interval")) for line in log.splitlines()):
         raise ValueError("Unexpected PCIe pause")
-    joined = peers and verify_joined_interval(log, joined)
+    if prepared:
+        verify_air_progress(log)
+    joined = peers and verify_joined_interval(log, joined, prepared)
     rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
     usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
     controller = [line for line in log.splitlines() if line.startswith("xhci-state")]
@@ -616,6 +673,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
             result.update(irq_result)
             if wake:
                 result.update(verify_wake_pci(log, pci, peers, joined))
+                if prepared:
+                    result.update(private_policy=True, alarm_restored=True, steps=len(AIR_STEPS))
                 result.update(wake_baseline=baseline, wake_acknowledged=bool(baseline & 0x8000),
                               wake_samples=25, wake_sources_restored=True)
             if lid:
@@ -988,6 +1047,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-prepared", action="store_true", help="require private Darwin policy, delayed timer pause and alarm cleanup")
     mode.add_argument("--s3-joined", action="store_true", help="require vector checks inside the armed interval")
     mode.add_argument("--s3-peers", action="store_true", help="verify awake PCIe pause and restore")
     mode.add_argument("--s3-wake", action="store_true", help="verify isolated awake lid and power button sources")
@@ -1011,12 +1071,12 @@ if __name__ == "__main__":
     log = args.log.read_text(errors="replace")
     if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
-            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined):
+            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared):
         result = {"inventory": verify_s3_inventory(
             log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm,
             xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector,
             connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route, wake=args.s3_wake,
-            peers=args.s3_peers, joined=args.s3_joined)}
+            peers=args.s3_peers, joined=args.s3_joined, prepared=args.s3_prepared)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

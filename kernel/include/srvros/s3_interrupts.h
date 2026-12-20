@@ -13,8 +13,14 @@ struct s3_interrupt_state {
 bool s3_interrupts_capture(struct s3_interrupt_state *state, const char *phase);
 bool s3_interrupts_restore(const struct s3_interrupt_state *state);
 bool s3_interrupts_check_timer(void);
-/* Only return true from the callback once interrupt delivery is safe. */
-void s3_interrupts_rehearse_window(bool (*window)(void *), void *context);
+struct s3_timer_window {
+    struct s3_interrupt_state saved;
+    bool parked, changed, stopped;
+};
+/* Always finish a pause attempt, even after a failed timer readback.
+ * Only permit timer delivery after the caller has disarmed wake sources. */
+bool s3_interrupts_pause(struct s3_timer_window *window);
+bool s3_interrupts_finish(struct s3_timer_window *window, bool safe);
 void s3_interrupts_rehearse(void);
 void s3_interrupts_log_vector1(void);
 

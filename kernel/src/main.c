@@ -2774,6 +2774,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 
 #ifdef SRVROS_AIR_BCM4360
 static void air72_arm_with_usb_halted(void) {
+    s3_air72_progress(2);
     s3_air72_preflight(memmap_request.response,
         initramfs_find("/Air72-S3.peers") ? AIR72_PEERS :
         initramfs_find("/Air72-S3.wake") ? AIR72_WAKE :
@@ -4551,6 +4552,9 @@ void kmain(void) {
             console_clear();
             console_write("SrvrOS   |   Checking sleep resources. Keep AC and USB attached.\n");
             console_sync();
+            bool prepared = !peer_trial || (storage_only && timer_running && workspace_active() &&
+                s3_air72_prepare(rsdp_request.response ? rsdp_request.response->address : NULL, memmap_request.response));
+            if (!prepared) console_write("air72-policy: preparation refused. USB will stay online.\n");
             bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
                 workspace_log_quiesce(5000);
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
@@ -4567,10 +4571,17 @@ void kmain(void) {
                     trial ? "Testing a temporary wake page. No sleep request.\n" :
                     "Reading firmware tables and wake resources. No sleep request.\n");
                 console_sync();
+                if (!prepared) {
+                    if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();
+                    console_write("Could not save refusal. Photograph the screen and restart manually.\n");
+                    console_sync();
+                    halt_forever();
+                }
                 uint64_t ticket=parking ? workspace_sleep_park() : 0;
                 __asm__ volatile("cli" ::: "memory");
                 bool revoked=parking && workspace_sleep_parked(ticket);
                 if(parking)console_printf("air72-s3-usb: revoked=%u generation=%u\n",(uint64_t)revoked,ticket);
+                if (peer_trial && revoked) s3_air72_progress(1);
                 if(usb_sleep) {
                     enum xhci_sleep_mode mode=(usb_reset || lid_trial) ? XHCI_SLEEP_RESET : !usb_state ? XHCI_SLEEP_LINK :
                         display_profile_is_air72_board() ? XHCI_SLEEP_AIR72 : XHCI_SLEEP_Q35;
@@ -4583,6 +4594,14 @@ void kmain(void) {
                 } else if(!arm || revoked)
                     s3_air72_preflight(memmap_request.response,
                         arm ? AIR72_ARM : events ? AIR72_EVENTS : trial ? AIR72_REHEARSE : AIR72_INVENTORY);
+                if (peer_trial) {
+                    s3_air72_progress(9);
+                    if (!s3_air72_complete()) {
+                        console_write("Alarm ownership changed. Photograph the screen and restart manually.\n");
+                        console_sync();
+                        halt_forever();
+                    }
+                }
                 bool held=revoked && workspace_sleep_parked(ticket);
                 __asm__ volatile("sti" ::: "memory");
                 if(parking) {
