@@ -10,6 +10,14 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 PCIe Gen2 shadow word 0 · scope
+
+Continue #681 from 8b6aafd3d with the same pins. Reviewed origin/main
+86f982578. Exercise the host STA model with synthetic PCI core indices.
+In a dedicated RAM diagnostic reuse the verified command fence, BAR
+mapping and reversible primary selector for two 16-bit reads of PCIe
+Gen2 +800. No MMIO stores, driver attachment or DMA enablement.
+
 ### BCM4360 shadow observation · 20 December 2026
 
 Source `3630725bd` continues #681 on the same pins. The strict
