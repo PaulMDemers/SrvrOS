@@ -340,6 +340,10 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     struct private_classes c={0};
     struct private_shared shared={0};
     if(t.phase==6 && !t.reason && w->passes==4 && w->entries==P121_MAX_TABLE && !w->drift) {
+#ifdef PRO121_FIRST
+        /* Compare in GGTT order before private_classify sorts the scratch. */
+        if(!pro121_first_match(baseline,w->entries))t.reason=4;
+#endif
         shared=private_locate(baseline,pro->audit.stolen_base,pro->audit.stolen_end);
         c=private_classify(baseline,w->entries,pro->audit.stolen_base,pro->audit.stolen_end);
         if(c.unknown)shared.valid=false;

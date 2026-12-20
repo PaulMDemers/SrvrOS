@@ -7,12 +7,13 @@ ovmf=${OVMF_DIR:-/usr/share/OVMF}
 src=boot/pro121-handoff
 out=build/pro121-efi
 if [[ ${1:-} == --mapping ]]; then out=build/pro121-map; fi
+if [[ ${1:-} == --first ]]; then out=build/pro121-first; fi
 mkdir -p "$out"
 tmp=$(mktemp -d "$out/trial.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 for name in observer vector child launcher default; do
     source_name=$name
-    if [[ ${1:-} == --mapping && ( $name == observer || $name == vector ) ]]; then source_name=mapping_$name; fi
+    if [[ ( ${1:-} == --mapping || ${1:-} == --first ) && ( $name == observer || $name == vector ) ]]; then source_name=mapping_$name; fi
     "$zig" build-exe -target x86_64-uefi -O ReleaseSmall "$src/$source_name.zig" -femit-bin="$out/$name.efi"
 done
 payload="$out/srvros.elf"
@@ -43,7 +44,7 @@ case ${1:-} in
     --cpu) kernel=yes; payload=build/pro121-cpu/vm.elf
            cpu=(-smp 4,sockets=1,cores=2,threads=2)
            export PRO121_CPU_TEST=1 ;;
-    --kernel|--mapping) kernel=yes ;;
+    --kernel|--mapping|--first) kernel=yes ;;
     '') kernel=no ;;
     *) exit 2 ;;
 esac
@@ -147,11 +148,12 @@ run_guest() {
 run_guest 33
 {
     printf 'started\nforeign refused\n'
-    if [[ ${1:-} == --mapping ]]; then printf 'survey\n'; fi
+    if [[ ${1:-} == --mapping || ${1:-} == --first ]]; then printf 'survey\n'; fi
     printf 'survey\nsurvey\n'
     if [[ $kernel == yes ]]; then
         printf 'SrvrOS importer\nrecord matched\n'
-        if [[ ${1:-} == --mapping ]]; then printf 'mapping rejects=5\n'; fi
+        if [[ ${1:-} == --first ]]; then printf 'prewake table rejects=10 hardware=0\n'; fi
+        if [[ ${1:-} == --mapping || ${1:-} == --first ]]; then printf 'mapping rejects=5\n'; fi
         printf 'PRO121 kernel import synthetic=1 rejects=9 grants=0\nUSB receipt saved and unmounted\ndefault boot reached\n'
     else
         printf 'child\nexit\nsurvey\nPRO121 EFI exit verified synthetic=1 grants=0\n'
@@ -168,10 +170,10 @@ if [[ $kernel == yes ]]; then
         grep -aE '^pro121-(c3:|c3-peer:|cpu:|ap:)' "$tmp/serial" || true
     fi
     python3 tools/pro121_efi_disk.py verify "$tmp"
-    if [[ ${1:-} == --mapping ]]; then
+    if [[ ${1:-} == --mapping || ${1:-} == --first ]]; then
         cp "$tmp"/{boot,session-a,exit}.log "$tmp/first" "$out/"
         python3 tools/pro121_mapping_report.py "$out" --fixture
-        python3 tools/test_pro121_mapping_report.py
+        PRO121_VM_DIRECTORY="$out" python3 tools/test_pro121_mapping_report.py
     fi
     if [[ ${1:-} == --residency ]]; then
         cp "$tmp"/{boot,session-a,exit}.log build/pro121-residency/

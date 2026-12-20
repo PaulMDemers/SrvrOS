@@ -5772,6 +5772,17 @@ $(P121_EFI)/srvros.elf: $(P121_EFI)/import.o $(P121_EFI)/return.o $(P121_EFI)/sn
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
 vm-pro121-efi-kernel: $(P121_EFI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --kernel
+P121_FIRST := build/pro121-first
+P121_FIRST_FLAGS := -DPRO121_MAPPING_TRACE -DPRO121_FIRST
+$(P121_FIRST)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_FIRST)/probe.o: private P121_FIRST_FLAGS += -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_TIMELINE
+$(P121_FIRST)/native.o: kernel/diagnostics/pro121_efi_native.c
+$(P121_FIRST)/vm.o: kernel/diagnostics/pro121_efi_vm.c
+$(P121_FIRST)/snapshot.o: kernel/diagnostics/pro121_efi_snapshot.c
+$(P121_FIRST)/vm.o $(P121_FIRST)/probe.o $(P121_FIRST)/native.o $(P121_FIRST)/snapshot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) $(wildcard kernel/diagnostics/pro121_*.h)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_FIRST_FLAGS) -c $(filter %.c,$^) -o $@
+-include $(P121_FIRST)/vm.d $(P121_FIRST)/probe.d $(P121_FIRST)/native.d $(P121_FIRST)/snapshot.d
 .PHONY: vm-pro121-map
 P121_TRACE := build/pro121-map
 $(P121_TRACE)/%.o: kernel/diagnostics/pro121_efi_%.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -5781,6 +5792,18 @@ $(P121_TRACE)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_T
 	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
 $(P121_TRACE)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_TRACE)/snapshot.o $(P121_TRACE)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+$(P121_FIRST)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_FIRST)/snapshot.o $(P121_FIRST)/native.o $(P121_FIRST)/probe.o $(P121_EFI)/port.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_FIRST)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_FIRST)/snapshot.o $(P121_FIRST)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+$(P121_FIRST)/reader-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/drivers/pro121_wake_policy.h kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(P121_FIRST_FLAGS) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
+.PHONY: vm-pro121-first
+vm-pro121-first: $(P121_FIRST)/native.elf $(P121_FIRST)/srvros.elf $(P121_FIRST)/reader-test$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
+	$(P121_FIRST)/reader-test$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_first.py
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --first
 vm-pro121-map: $(P121_TRACE)/native.elf $(P121_TRACE)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --mapping
 test-pro121-efi: $(ZIG)

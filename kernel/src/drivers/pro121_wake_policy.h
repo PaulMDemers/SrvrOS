@@ -3,11 +3,21 @@ static bool p121_match(const char **s,const char *want) {
     while(*want)if(*(*s)++!=*want++)return false;
     return true;
 }
+#ifdef PRO121_FIRST
+#include "../../diagnostics/pro121_first.h"
+#endif
 static bool p121_recipe(const char *s) {
+#ifdef PRO121_FIRST
+    if(!s || !p121_match(&s,PRO121_FIRST_PREFIX))return false;
+#else
     if(!s || !p121_match(&s,"srvros.storage=ram srvros.workspace-volume=8adf57e0 "
        "srvros.trackpad=gestures srvros.desktop=trial srvros.desktop-release="))return false;
+#endif
     for(unsigned i=0;i<16;i++,s++)
         if(!(*s>='0' && *s<='9') && !(*s>='a' && *s<='f'))return false;
+#ifdef PRO121_FIRST
+    return !*s;
+#else
     return p121_match(&s," srvros.sensors=cpu srvros.smc=read-only srvros.pro121-power=read-only "
         "srvros.pro121-brightness=trial srvros.audio=pro121 srvros.bcm43602=inventory "
         "srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only "
@@ -16,4 +26,5 @@ static bool p121_recipe(const char *s) {
         " srvros.pro121-cycle=auto"
 #endif
         ) && !*s;
+#endif
 }

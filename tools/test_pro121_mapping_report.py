@@ -8,7 +8,7 @@ from pro121_mapping_report import FILES, replay
 
 
 class MappingReport(unittest.TestCase):
-    directory = Path('build/pro121-map')
+    directory = Path(os.getenv('PRO121_VM_DIRECTORY', 'build/pro121-map'))
 
     def setUp(self):
         self.session = (self.directory / 'first').read_text()

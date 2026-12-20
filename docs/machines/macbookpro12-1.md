@@ -6813,3 +6813,40 @@ This boot showed no persistent loader remap at the sampled boundaries.
 It did not measure queue enablement. Keep the ring reserved and correlate
 the same trace with the earliest guarded BCS control sample on a future
 boot before comparing enabled and disabled cases.
+
+The operator confirmed automatic Ubuntu return for `7fc1cbac8e70e5c5`.
+
+### Same-boot mapping and first BCS sample · 20 December 2026
+
+From `1f619d0b6`. Scope limited to a dedicated diagnostic kernel,
+Pro observer hooks and offline receipt tests. Require the matched
+EFI trace before entering the existing guarded wake path, then close
+immediately after point zero. No production scheduling, USB timing,
+GPU reset, retirement, VT-d, SSD or Wi-Fi policy changes.
+
+`make vm-pro121-first` pairs the trace EFI producer with a separate
+native ELF. Both native entry and wake adapter require the exact
+`srvros.pro121-bcs=first` recipe. Kernel import and platform checks
+precede the display probe. Compare all 1,048,576 raw entries from
+the guarded private RAM checks to the kernel mapping snapshot before
+the scratch is sorted. Require the protected 16-page interval, the
+existing GT, firmware and routing checks, and a fresh handoff, CPU,
+SMI and platform check before requesting wake.
+
+After acknowledgement, read only point zero (BCS tail, head, start,
+control and two status words). Go directly to the established release
+and mapping teardown. The three forcewake handshake stores remain.
+A lost lease or uncertain teardown still stops the machine. No ring
+contents, submission, reset or retirement. The five-point completion
+flag stays zero by design. Use `python3 tools/pro121_first.py SESSION_DIRECTORY --release RELEASE_ID`
+to verify the dedicated receipt, including one point, sample timing,
+wake release and the post-observation handoff check. Preserve unexpected
+words as a separate state. The read is after wake and cannot establish
+what the sleeping engine contained or who last programmed it.
+
+Host tests exercised the existing GT protocol, Pro controls, EFI importer,
+both boot option parsers and replay of disabled, enabled-empty and other
+states with 13 malformed receipts. Disposable OVMF session
+`000663177ff986fa-00` ran the synthetic EFI trace and tested ten invalid
+table inputs before saving its log and reaching the default VM boot.
+The VM never touches GT hardware. Physical correlation remains pending.

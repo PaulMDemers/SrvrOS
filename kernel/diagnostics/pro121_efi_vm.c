@@ -80,6 +80,21 @@ _Noreturn void pro121_efi_vm_start(void) {
         finish(code);
     }
     trace("record matched\n");
+#ifdef PRO121_FIRST
+    /* An independent RAM table stands in for the pre-wake observer. */
+    static uint64_t table[1048576];
+    for (unsigned i=0;i<1048576;i++)
+        table[i]=0x90001001ull+(i<16383 ? i*4096ull : 0);
+    if (!pro121_table_equal(table,1048576) || pro121_table_equal(table,1048575) ||
+        pro121_table_equal(NULL,1048576)) finish("table bounds failed\n");
+    const unsigned fault[]={0,4159,4160,16110,16111,16126,16127,1048575};
+    for (unsigned i=0;i<sizeof(fault)/sizeof(*fault);i++) {
+        table[fault[i]]^=1ull<<(i*8);
+        if (pro121_table_equal(table,1048576)) finish("drift missed\n");
+        table[fault[i]]^=1ull<<(i*8);
+    }
+    trace("prewake table rejects=10 hardware=0\n");
+#endif
     struct pro121_efi_expected x=expected;
 #define REJECT(field,reason) do { x=expected; x.field^=1; \
     if (pro121_efi_import(&x,pro121_ticks())!=PRO121_EFI_##reason) finish("wrong rejection: " #field "\n"); } while (0)

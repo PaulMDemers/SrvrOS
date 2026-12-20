@@ -5,6 +5,14 @@
 
 static uint32_t chunk[1024];
 static uint32_t entries[2*1048576];
+#ifdef PRO121_FIRST
+bool pro121_table_equal(const uint64_t *table,unsigned count) {
+    if (!table || count!=1048576) return false;
+    for (unsigned i=0;i<count;i++)
+        if (table[i]!=((uint64_t)entries[2*i+1]<<32 | entries[2*i])) return false;
+    return true;
+}
+#endif
 static bool cpu_matches(const struct pro121_reader *r,const struct pro121_efi_expected *x) {
     uint32_t id,smi;
     return r->cpu(&id,&smi) && id==x->cpu && smi==x->smi;

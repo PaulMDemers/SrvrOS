@@ -14,5 +14,8 @@ static inline uint64_t pro121_ticks(void) {
     __asm__ volatile("lfence; rdtsc; lfence":"=a"(lo),"=d"(hi)::"memory");
     return ((uint64_t)hi<<32)|lo;
 }
+#ifdef PRO121_FIRST
+bool pro121_table_equal(const uint64_t *,unsigned);
+#endif
 bool pro121_collect(const struct pro121_reader *,struct pro121_efi_expected *);
 #endif

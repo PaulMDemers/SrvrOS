@@ -3,6 +3,11 @@
 #endif
 /* Dedicated Pro EFI observer. Never enter normal driver or console startup. */
 #include "pro121_efi_snapshot.h"
+#ifdef PRO121_FIRST
+#include "pro121_first.h"
+#include "../src/drivers/pro121_display.h"
+extern volatile struct limine_framebuffer_request framebuffer_request;
+#endif
 #include "pro121_efi_return.h"
 #include "../src/drivers/pro121_dma_audit.h"
 #include <srvros/bootlog.h>
@@ -122,7 +127,9 @@ static const struct pro121_reader hardware={cpu,config,words,false};
 
 static bool recipe(uint64_t release) {
     const struct limine_executable_cmdline_response *r=executable_cmdline_request.response;
-#ifdef PRO121_ALL
+#ifdef PRO121_FIRST
+    static const char required[]=PRO121_FIRST_PREFIX;
+#elif defined(PRO121_ALL)
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.pro121-cpu-wake=all4 srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
 #elif defined(PRO121_RTC)
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.pro121-cpu-wake=rtc srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
@@ -201,6 +208,37 @@ static bool return_safe(bool usb) {
     return platform_safe(usb);
 }
 
+#ifdef PRO121_FIRST
+static const struct pro121_efi_expected *binding;
+static bool same_table;
+bool pro121_first_match(const uint64_t *table,unsigned count) {
+    same_table=binding && !same_table && pro121_table_equal(table,count);
+    return same_table;
+}
+static bool bound_platform(void);
+bool pro121_first_ready(void) {
+    return bound_platform() && same_table && platform_safe(false) && recipe(binding->release) &&
+        pro121_efi_import(binding,pro121_ticks())==PRO121_EFI_CONSISTENT;
+}
+static bool bound_platform(void) {
+    uint32_t id,smi;
+    return binding && cpu(&id,&smi) && binding->cpu==id && binding->smi==smi &&
+        bcm43602_engine_fenced() && admitted();
+}
+static void first_sample(const struct pro121_efi_expected *x) {
+    binding=x;
+    if (bound_platform() && platform_safe(false) && x->loader.base==0xb0000000 &&
+        x->loader.width==2560 && x->loader.height==1600 && x->loader.pitch==10240) {
+        console_printf("pro121-first: start=%u imported=%u\n",x->nonce,pro121_ticks());
+        pro121_display_observe(framebuffer_request.response->framebuffers[0],
+                               laptop_pro121_identity,bcm43602_engine_fenced,true,true);
+        console_printf("pro121-first: end=%u same_table=%u bound=%u\n",pro121_ticks(),
+                       (uint64_t)same_table,(uint64_t)pro121_first_ready());
+    }
+    binding=NULL;
+}
+#endif
+
 /* Retain the RAM summary even when persistent reporting is unsafe. */
 volatile struct {
     unsigned status, maps, unmaps, uncertain;
@@ -229,6 +267,9 @@ _Noreturn void pro121_efi_native_start(void) {
             if (!cpu(&id,&smi) || id!=x.cpu || smi!=x.smi) result=PRO121_EFI_BINDING;
         }
     }
+#ifdef PRO121_FIRST
+    if (result==PRO121_EFI_CONSISTENT && surveyed) first_sample(&x);
+#endif
     pro121_efi_report.maps=opened;
     pro121_efi_report.unmaps=closed;
     pro121_efi_report.uncertain=retained;

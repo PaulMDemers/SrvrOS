@@ -6,6 +6,9 @@
 #define PRO121_EFI_HOST_TEST
 #include "../kernel/diagnostics/pro121_efi_native.c"
 #include "../kernel/diagnostics/pro121_efi_fixture.h"
+#ifdef PRO121_FIRST
+#include "../kernel/src/drivers/pro121_wake_policy.h"
+#endif
 
 enum fault { CLEAN, BUSY, MAP, ATTRIBUTE, UNMAP, WRONG, LEAK, DEVICE,
     FENCE, MISSING, OBSERVER_ALIAS, STAMP_ALIAS, RING, LAST, DRIFT, SMI, CPU };
@@ -74,11 +77,28 @@ bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
     return tag==PMM_FRAME_DMA && pa>=4096 && pa+count*4096<=4096*769;
 }
 static void return_inputs(void) {
+#ifdef PRO121_FIRST
+    char line[]=PRO121_FIRST_PREFIX "0123456789abcdef";
+#else
     char line[]="srvros.storage=ram srvros.pro121-efi=observe srvros.workspace-volume=8adf57e0 "
                 "srvros.pro121-return=once srvros.desktop-release=0123456789abcdef";
+#endif
     struct limine_executable_cmdline_response response={.cmdline=line};
     executable_cmdline_request.response=&response;
     assert(recipe(0x0123456789abcdef) && !recipe(1));
+#ifdef PRO121_FIRST
+    assert(p121_recipe(line) && !p121_recipe(NULL));
+    const char *bad[]={"",PRO121_FIRST_PREFIX "0123456789abcdef extra",
+                       PRO121_FIRST_PREFIX "0123456789abcde",
+                       PRO121_FIRST_PREFIX "0123456789abcdeG",
+                       "srvros.storage=ram srvros.pro121-efi=observe srvros.workspace-volume=8adf57e0 "
+                       "srvros.pro121-return=once srvros.desktop-release=0123456789abcdef"};
+    for (unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {
+        response.cmdline=(char *)bad[i];
+        assert(!recipe(0x0123456789abcdef) && !p121_recipe(bad[i]));
+    }
+    response.cmdline=line;
+#endif
     line[0]=0;
     assert(!recipe(0x0123456789abcdef));
     executable_cmdline_request.response=NULL;

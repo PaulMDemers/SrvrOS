@@ -241,12 +241,19 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
 #ifdef SRVROS_PRO121_TIMELINE
     if(!p121_route_sample(w,0))goto out;
 #endif
+#ifdef PRO121_FIRST
+    if(!pro121_first_ready())goto out;
+#endif
     if(!p121_held(w) || !intel_gt_access_open(&w->lease,&g->token,w->grants,
         (struct intel_gt_io){w,p121_held,p121_read_wake,p121_store,now,p121_pause,NULL}))goto out;
     w->phase=6;
 #ifdef SRVROS_PRO121_TIMELINE
     w->awake_us=w->lease.last-w->lease.begin;
-    if(!p121_bcs(w,0,NULL) || !p121_guard_series(w,0) || !p121_bcs(w,1,NULL))goto release;
+    if(!p121_bcs(w,0,NULL))goto release;
+#ifdef PRO121_FIRST
+    goto release;
+#endif
+    if(!p121_guard_series(w,0) || !p121_bcs(w,1,NULL))goto release;
 #endif
     w->observed=intel_engine_observe(&w->engines,&w->lease,
         (struct intel_engine_io){w,p121_held,p121_queue,now});
@@ -311,6 +318,13 @@ static void p121_report_wake(const struct p121_wake *w) {
             (uint64_t)n,(uint64_t)intel_engine_pages[e],(uint64_t)v[0],(uint64_t)v[1],
             (uint64_t)v[2],(uint64_t)v[3],(uint64_t)v[4],(uint64_t)v[5]);
     }
+#ifdef PRO121_FIRST
+    console_printf("pro121-first: awake_us=%u samples=%u protected=%u backing=%u sealed=%u retire=0 grant=0\n",
+        w->awake_us,(uint64_t)w->bcs_count,(uint64_t)p121_ring_held(),
+        (uint64_t)p121_ring_verified,(uint64_t)intel_bdw_bcs_port_sealed());
+    p121_bcs_report(w);
+    return;
+#endif
     p121_completion_report(w);
     p121_packet_report(w);
 #ifdef SRVROS_PRO121_CONTROLS
