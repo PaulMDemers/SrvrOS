@@ -6997,3 +6997,20 @@ the user-manager stop marker. The late replay records the actual gap
 from the final counters to reboot.target and journal shutdown. The
 synthetic test supplies no evidence about physical counter values or
 service survival through real shutdown.
+
+**Live Ubuntu calibration.** Unit `pro121-cal-ee41b758b309.service`
+completed successfully and unloaded. The archived 101 readings matched
+the journal exactly. All 100 intervals had equal running and enabled
+time deltas for both counters. Maximum sample spacing including read
+bounds was 50.177252 ms. The longest paired read took 37.606 µs.
+
+The five desktop clients verified and closed 15 private 4096-byte
+copies after three warm-ups. The measured client total was 56,080 ns
+plus 17,920 ns for warm-up. System-wide BCS activity was 1,208,127 ns
+across intervals 5–6, 6–7 and 7–8, all within the roughly 150 ms
+bracket around the helper. BCS was flat outside that bracket. RCS
+reported 17,924,220 ns over the run and zero inside the bracket.
+This validates detection of activity during the control window.
+The engine and client counts differ, so do not infer client-specific
+duration or queue state. No reboot was requested. Late journal
+coverage after user-manager exit still requires a shutdown trial.
