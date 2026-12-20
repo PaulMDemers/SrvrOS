@@ -3,6 +3,22 @@
 Updated 2026-12-20. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Built-in BCM4360 attach and retirement
+
+Branch `device/macbookair7-1/bcm4360` starts from merged `86f982578`.
+The first checkpoint is a private, unattended attach, revision query and
+detach on this unit only. Scope includes the SMBIOS board gate, shared
+Broadcom PCI owner, boot and image selection, installer, VM and host
+checks. Keep the existing apps, widgets and ports pins. Air7,2 sleep
+work and Pro11,2 inventory remain separate. Reuse the installed AMD64
+STA object locally. Keep vendor bytes out of source control.
+
+Require an exact Air7,1 board and adapter match, the watchdog self-test,
+a clean PCI fence, verified window restoration and resource retirement
+before logging and reboot. No second claim, radio startup, bus mastering,
+network scan, credentials or connection. Review the saved native result
+and Ubuntu driver recovery before considering preparation.
+
 ## Full keyboard brightness in Home, 2026-12-20
 
 On `device/macbookair7-1/desktop`, keep the existing companion pins and
