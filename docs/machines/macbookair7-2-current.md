@@ -218,13 +218,21 @@ close and stayed high while GPE 0x70 remained clear. The timer and
 wake vector checks passed. This is a completed observation with no
 fresh lid wake signal. It does not establish physical S3.
 
+Release `a4f383b314e838b7` at `49bcf0368` saved startup only in
+`session-0006630a99b37f57-00`. Four saved hashes and Ubuntu recovery
+verified. The console photo showed PM1 changing from `0x8001` to
+`0x0001`, all 25 paired samples, rollback, vector withdrawal, timer
+delivery and 26 PCI entries. The SD reader on port 14 failed the
+rebuild with one reset attempt, reset sample `0x12f1` and later
+`PORTSC=0x2202e0`. The SuperSpeed workspace on port 13 remained
+unmounted. No exit log or sleep request. This is incomplete evidence.
+
 The next [automatic wake-source rehearsal](../air72-sleep.md#isolated-wake-sources-while-awake)
-isolates the lid and fixed
-power button while awake and checks selective acknowledgment of the
-inherited PM1 wake flag. Scope covers the Air event owner, isolated
-read-only PCI samples, boot selection, Q35 baseline and verification. Base `db4e238eb` with unchanged
-companion pins. Require a clean status window, rollback, USB reopen
-and Ubuntu recovery. Keep the lid open and AC attached throughout.
+keeps the previously unconfigured internal reader unassigned after
+a controller reset. Scope covers workspace-only xHCI reset, the Air
+report and tests. Require all three active devices, an unchanged
+workspace and paired snapshots. Retain full checks before reset and
+for normal Home. Base `db4e238eb` with unchanged companion pins.
 
 ## Unified Home on Air7,2
 
