@@ -10278,9 +10278,10 @@ static void test_workspace_port(void) {
 
 static void test_sleep_decode(void) {
     for(unsigned fault=0;fault<12;fault++) {
-        sleep_fixture();
-        xhci.operational=false;
+        reset_test();
+        xhci.rt_base=0x2000;
         reclaim_pci=(struct pci_device){.vendor_id=0x1b36,.device_id=0xd,.device=2,.bar={0xf0000004,1}};
+        xhci.pci=&reclaim_pci;
         resume_pci_id=0xd1b36;
         memcpy(resume_pci_bar,reclaim_pci.bar,sizeof(resume_pci_bar));
         xhci.mmio_phys=bar_mmio_base(&reclaim_pci);
