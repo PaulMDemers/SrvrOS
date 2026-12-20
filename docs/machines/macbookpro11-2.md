@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 post-OTP scope · 20 December 2026
+
+Continuing #681 in tools/test_pro112_attach.c only. Investigate ChipCommon
++4c and subsequent requests with the same five synthetic OTP layouts.
+Pins unchanged. No hardware, applied MMIO writes, native attachment or DMA.
+
 ### BCM4360 offline OTP status and command replay · 20 December 2026
 
 The prior captured SROM control `0x23` was revalidated with the CC
