@@ -407,7 +407,7 @@ static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port)
 
 /* Apple declares GPBS=0x800. Read only the two ByteAcc fields after
  * checking the PCH decode. Never enable a missing resource. */
-static void air72_gpio_fields(void) {
+static bool air72_gpio_fields(struct air72_aml_seed *seed) {
     const struct pci_device *lpc = pci_find_by_class(6, 1);
     bool known = lpc && !lpc->bus && lpc->device == 31 && !lpc->function &&
         lpc->vendor_id == 0x8086 && lpc->device_id == 0x9cc3;
@@ -418,14 +418,20 @@ static void air72_gpio_fields(void) {
     uint8_t b = enabled ? inb(0xa74) : 0;
     bool stable = enabled && pci_read_config32(lpc, 0x48) == base &&
         pci_read_config8(lpc, 0x4c) == control && inb(0x9e4) == a && inb(0xa74) == b;
+    if (seed) {
+        seed->pad28 = a;
+        seed->pad46 = b;
+        return stable;
+    }
     console_printf("air72-gpio: base=%x control=%x enabled=%u stable=%u pad28=%x pad46=%x\n",
         (uint64_t)base, (uint64_t)control, (uint64_t)enabled, (uint64_t)stable, (uint64_t)a, (uint64_t)b);
+    return stable;
 }
 
 /* Sample only the fields used by the modeled Air methods. Both ranges
  * lie within a single page each. Never follow an arbitrary AML pointer. */
 static void air72_sleep_fields(const struct limine_memmap_response *map,const struct pci_device *gpu) {
-    air72_gpio_fields();
+    air72_gpio_fields(NULL);
     const uint64_t gnvs = 0x8ad28a90, igdm = 0x8ad03190;
     if (!contains_nvs(map, gnvs) || !contains_nvs(map, gnvs+0x130) ||
         !hhdm_matches(gnvs) || !hhdm_matches(gnvs+0x133)) {
@@ -563,11 +569,34 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map) {
     if (air_prepared || !map || air72_resources(&gpu) != 0x8ad06000 ||
         !contains_nvs(map, gnvs) || !contains_nvs(map, gnvs + 0x281) ||
         !hhdm_matches(gnvs) || !hhdm_matches(gnvs + 0x281)) return false;
-    uint8_t lo = bytes[0], hi = bytes[1];
-    if (!air72_snapshot_policy(rsdp, map)) {
-        console_write("air72-policy: refused=namespace\n");
+    /* These fixed, single-page windows are the only firmware data
+     * sources. Never follow an address supplied by the interpreter. */
+    const uint64_t pnvs = 0x8ad2af90, clid = 0x8ad03190 + 0x1ac;
+    const struct pci_device *smbus = pci_find_by_class(0x0c, 5);
+    struct air72_aml_seed seed = { .gnvs=bytes, .pnvs=pmm_phys_to_virt(pnvs), .clid=pmm_phys_to_virt(clid) };
+    if (!contains_nvs(map, pnvs) || !contains_nvs(map, pnvs+82) || !hhdm_matches(pnvs) ||
+        !contains_nvs(map, clid) || !hhdm_matches(clid) ||
+        load_le(pmm_phys_to_virt(gnvs+0x130), 4) != 0x8ad03190 ||
+        pci_read_config32(gpu, 0xfc) != 0x8ad03190 ||
+        !smbus || smbus->bus || smbus->device != 31 || smbus->function != 3 ||
+        smbus->vendor_id != 0x8086 || smbus->device_id != 0x9ca2 || !air72_gpio_fields(&seed)) {
+        console_write("air72-policy: refused=seed\n");
         return false;
     }
+    seed.smbus = pci_read_config32(smbus, 0x20);
+    if (seed.smbus == UINT32_MAX) return false;
+    uint8_t lo = bytes[0], hi = bytes[1], mirrors[10];
+    for (unsigned i=0; i<6; ++i) mirrors[i] = bytes[11+i];
+    for (unsigned i=0; i<4; ++i) mirrors[6+i] = seed.clid[i];
+    bool methods = air72_snapshot_policy(rsdp, map, &seed);
+    struct air72_aml_seed after = {0};
+    bool pads = air72_gpio_fields(&after) && seed.pad28 == after.pad28 && seed.pad46 == after.pad46;
+    bool nvs = true, graphics = true;
+    for (unsigned i=0; i<6; ++i) nvs &= mirrors[i] == bytes[11+i];
+    for (unsigned i=0; i<4; ++i) graphics &= mirrors[6+i] == seed.clid[i];
+    console_printf("air72-mirrors: methods=%u gpio_same=%u nvs_same=%u clid_same=%u\n",
+        (uint64_t)methods, (uint64_t)pads, (uint64_t)nvs, (uint64_t)graphics);
+    if (!methods || !pads || !nvs || !graphics) return false;
     air_prepared = air_trace_plan(bytes[0] == lo && bytes[1] == hi, inw(0x1802));
     return air_prepared;
 }

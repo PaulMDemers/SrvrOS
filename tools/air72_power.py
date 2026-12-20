@@ -227,6 +227,22 @@ AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources"
              "Reopening workspace")
 
 
+def verify_air_methods(log):
+    rows = [line for line in log.splitlines() if line.startswith(("air72-methods", "air72-policy",
+                                                                  "air72-mirrors", "air72-trace: console"))]
+    methods = re.fullmatch(r"air72-methods: private=1 ready=1 pts=1 delay_us=([0-9]{6,7}) wak=1 ended=1 "
+                           r"removed=1 ec=13 io=10 stores=28 sleep=0", rows[0]) if rows else None
+    if not methods or not 100000 <= int(methods[1]) < 5000000:
+        raise ValueError("Missing or failed private Air sleep methods. " + " ".join(rows)[:380])
+    if len(rows) < 3 or not rows[1].startswith("air72-policy:") or rows[2] != (
+            "air72-mirrors: methods=1 gpio_same=1 nvs_same=1 clid_same=1"):
+        raise ValueError("Unverified Air firmware handback. " + " ".join(rows)[:380])
+    verify_air_plan(log)
+    if len(rows) != 4:
+        raise ValueError("Repeated Air method or mirror record")
+    return int(methods[1])
+
+
 def verify_air_plan(log):
     rows = [line for line in log.splitlines() if line.startswith(("air72-policy", "air72-trace: console"))]
     policy = "air72-policy: private=1 irq=1 darwin=1 s3=1 lid=1 usb=1 closed=1"
@@ -445,11 +461,16 @@ def verify_wake_pci(log, lines, peers=False, joined=False):
 
 def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False, state=False, irq=False,
                         vector=False, connect=False, reset=False, lid=False, route=False, wake=False, isolate=False,
-                        peers=False, joined=False, prepared=False):
+                        peers=False, joined=False, prepared=False, methods=False):
     """Require an exact match to the staged inventory or awake rehearsal."""
     if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
                                       "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
         raise ValueError("Unexpected activity during sleep inventory")
+    if methods or any(line.startswith(("air72-methods", "air72-mirrors")) for line in log.splitlines()):
+        if not (methods or prepared or joined or peers):
+            raise ValueError("Unexpected Air preparation")
+        methods = prepared = True
+        delay = verify_air_methods(log)
     if any(line.startswith(("air72-policy", "air72-trace", "air72-step")) for line in log.splitlines()):
         if not (prepared or joined or peers):
             raise ValueError("Unexpected Air preparation")
@@ -672,6 +693,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                 result.update(verify_wake_pci(log, pci, peers, joined))
                 if prepared:
                     result.update(private_policy=True, console_trace=True, steps=len(AIR_STEPS))
+                    if methods:
+                        result.update(private_methods=True, pts_delay_us=delay, mirrors_unchanged=True)
                 result.update(wake_baseline=baseline, wake_acknowledged=bool(baseline & 0x8000),
                               wake_samples=25, wake_sources_restored=True)
             if lid:
@@ -1044,6 +1067,7 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-methods", action="store_true", help="require private Air firmware transition and hardware handback")
     mode.add_argument("--s3-prepared", action="store_true", help="require private Darwin policy, delayed timer pause and console checkpoints")
     mode.add_argument("--s3-joined", action="store_true", help="require vector checks inside the armed interval")
     mode.add_argument("--s3-peers", action="store_true", help="verify awake PCIe pause and restore")
@@ -1068,12 +1092,12 @@ if __name__ == "__main__":
     log = args.log.read_text(errors="replace")
     if (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
-            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared):
+            args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared or args.s3_methods):
         result = {"inventory": verify_s3_inventory(
             log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm,
             xhci=args.s3_xhci, state=args.s3_state, irq=args.s3_irq, vector=args.s3_vector,
             connect=args.s3_connect, reset=args.s3_reset, lid=args.s3_lid, route=args.s3_route, wake=args.s3_wake,
-            peers=args.s3_peers, joined=args.s3_joined, prepared=args.s3_prepared)}
+            peers=args.s3_peers, joined=args.s3_joined, prepared=args.s3_prepared, methods=args.s3_methods)}
     elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}

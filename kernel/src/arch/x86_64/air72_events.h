@@ -15,7 +15,14 @@ struct air72_checkpoint {
     void *context;
 };
 bool air72_event_tables(void);
-bool air72_snapshot_policy(void *rsdp, struct limine_memmap_response *map);
+/* Seed only from validated ranges. The interpreter never maps the source. */
+struct air72_aml_seed {
+    const volatile uint8_t *gnvs, *pnvs, *clid;
+    uint32_t smbus;
+    uint8_t pad28, pad46;
+};
+bool air72_snapshot_policy(void *rsdp, struct limine_memmap_response *map,
+                           const struct air72_aml_seed *seed);
 bool air72_sources_ready(const struct air72_sources *sources);
 bool air72_event_checkpoint(const volatile uint8_t *facs, const struct air72_checkpoint *checkpoint);
 bool air72_event_check(const volatile uint8_t *facs, enum air72_s3_check check);

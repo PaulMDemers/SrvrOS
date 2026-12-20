@@ -795,6 +795,45 @@ Only the `0x2a0` case issues the modeled warm reset at port 14.
 Keep the empty internal reader unassigned. Do not invoke XHC1 _PS3
 or _PS0 on the Air in this test.
 
+Release `674f86f2e3f829c5` completed the armed interval on this Air.
+The live and withdrawn vector checks, all five PCIe checks, all 26 PCI
+command words, three timer ticks and the original workspace sector
+verified. USB 3 port 13 stayed ready at 0x1203. Port 14 stayed in
+Polling at 0x2202e0 and remained unassigned. The workspace reopened.
+
+### Private firmware transition in the native kernel
+
+The peers trial runs the reference DSDT and eight static SSDTs before
+parking USB. The kernel uses a one-shot uACPI namespace with interrupts
+enabled. It copies the board's GNVS, processor NVS, graphics lid field,
+SMBus BAR and two GPIO bytes. The embedded controller model starts with
+an open lid, AC attached, ECSS 5 and EWLO clear. Other bits of the wake
+byte carry a test pattern. The interpreter has no physical I/O path.
+It skips global namespace initialization and device power methods.
+Physical EC and GPE checks still run in the subsequent awake interval.
+
+1. Select Darwin with PINI and verify OSDW, S3 and both wake packages.
+2. Install the private EC handler. Require the registration sequence to
+   clear ECSS and copy lid and AC state. Run `_TTS(3)` and lid `_PSW(1)`.
+3. Execute `_PTS(3)` with a running timer. Require its 100 ms delay,
+   port 80 value 3, both GPIO updates and ECSS 3.
+4. Execute `_WAK(3)` directly in the private image. Check both return
+   values, ECSS 0, port 80 value 0, GPIO, power and lid fields. Disarm
+   the lid with `_PSW(0)`, run `_TTS(0)` and remove the EC handler.
+5. Require 13 EC operations, ten port operations and 28 private memory
+   byte stores. Close the namespace and compare physical OSYS, P80D,
+   LIDS, PWRS, graphics CLID and both GPIO bytes with the originals.
+   A refusal keeps the workspace online and saves the reason.
+
+For Linux host replay, build `make acpi-namespace build/tests/air72-aml-host`
+and run `python3 tools/air72_sleep_model.py TABLE_DIRECTORY --kernel-replay`.
+The script checks the capture digest before running the kernel adapter
+against synthetic regions, including a missing graphics mapping and a
+skipped delay. Keep the capture outside the repository. On hardware,
+use `python3 tools/air72_power.py --s3-methods EXIT_LOG` and compare the
+method timing and preparation rows with the matching startup snapshot.
+This checks interpreter behavior while awake. No S3 request is issued.
+
 ## Remaining sleep work
 
 Before Air S3,

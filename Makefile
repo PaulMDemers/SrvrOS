@@ -3971,6 +3971,11 @@ build/tools/acpi-namespace$(HOST_EXE): tools/acpi_namespace_probe.c kernel/src/d
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -I kernel/include -I ports/upstream/uacpi/include -DUACPI_REDUCED_HARDWARE -DUACPI_NATIVE_MMIO $< kernel/src/drivers/acpi_ec_resources.c kernel/src/drivers/acpi_io_rule.c $(UACPI_SRC) -o $@
 
+# Linux-only replay of the native adapter. The Air tables stay local.
+build/tests/air72-aml-host: tools/test_air72_aml.c kernel/src/arch/x86_64/air72_policy.c kernel/src/arch/x86_64/air72_events.h ports/srvros/uacpi/kernel/probe.c ports/srvros/uacpi/kernel/probe_session.h $(KERNEL_HEADERS) $(UACPI_SRC) $(UACPI_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -ffunction-sections -fdata-sections -DUACPI_REDUCED_HARDWARE -DUACPI_NATIVE_MMIO -I ports/upstream/uacpi/include -I ports/srvros/uacpi/kernel -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< ports/srvros/uacpi/kernel/probe.c $(UACPI_SRC) -Wl,--gc-sections,--wrap=uacpi_kernel_lock_spinlock,--wrap=uacpi_kernel_unlock_spinlock,--wrap=uacpi_kernel_disable_interrupts,--wrap=uacpi_kernel_restore_interrupts,--wrap=uacpi_notify_all -o $@
+
 .PHONY: test-acpi-namespace
 test-acpi-namespace: acpi-namespace
 	$(PYTHON) tools/test_acpi_namespace.py

@@ -186,11 +186,19 @@ def verify_xhci(tables):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--kernel-replay", action="store_true", help="also test the Linux host build of the native Air interpreter")
     parser.add_argument("--vector-log", type=Path, help="repeat with GPIO bytes from a verified awake Air run")
     args = parser.parse_args()
     tables = {name: args.directory / name for name in TABLES}
     require(hashlib.sha256(b"".join(path.read_bytes() for path in tables.values())).hexdigest() == REFERENCE,
             "Expected the reference Air7,2 firmware capture")
+    if args.kernel_replay:
+        host = PROBE.parents[1] / "tests/air72-aml-host"
+        for fault in range(3):
+            trial = subprocess.run([host, args.directory, str(fault)], capture_output=True, text=True, timeout=15)
+            require(trial.returncode == 0 and trial.stdout.strip() == "air72-aml-host: PASS",
+                    f"Native replay case {fault} failed. {trial.stderr[-500:]}")
+        print("air72-kernel-aml: PASS private S3 methods, missing IGDM and skipped delay, hardware_access=none")
     verify_xhci(tables)
     for status in (0, 1, 2, 3):
         verify(run(tables, status), status)

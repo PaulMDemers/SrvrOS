@@ -196,6 +196,20 @@ class ConnectedPower(unittest.TestCase):
                 prepared = prepared.replace(anchor, step+anchor)
         self.assertEqual(verify_s3_inventory(prepared, prepared=True)["steps"], 9)
         self.assertTrue(verify_s3_inventory(prepared, peers=True)["console_trace"])
+        methods = ("air72-methods: private=1 ready=1 pts=1 delay_us=100001 wak=1 ended=1 "
+                   "removed=1 ec=13 io=10 stores=28 sleep=0\n")
+        mirrors = "air72-mirrors: methods=1 gpio_same=1 nvs_same=1 clid_same=1\n"
+        current = methods + prepared.replace("air72-trace: console=", mirrors+"air72-trace: console=")
+        self.assertEqual(verify_s3_inventory(current, methods=True)["pts_delay_us"], 100001)
+        self.assertTrue(verify_s3_inventory(current, peers=True)["mirrors_unchanged"])
+        for bad in (prepared, current+methods, current+mirrors, current.replace("100001","99999"),
+                    current.replace("100001","5000000"), current.replace(methods,"")+methods,
+                    *(current.replace(key+"=1", key+"=0") for key in
+                      ("ready","pts","wak","ended","removed","methods","gpio_same","nvs_same","clid_same")),
+                    current.replace("ec=13","ec=14"),current.replace("io=10","io=9"),
+                    current.replace("stores=28","stores=27")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, methods=True)
         for i in range(1, len(AIR_STEPS)+1):
             with self.assertRaises(ValueError):
                 verify_s3_inventory(prepared.replace(f"air72-step: {i} ", ""), prepared=True)
