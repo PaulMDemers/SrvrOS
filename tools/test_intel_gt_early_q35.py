@@ -103,6 +103,7 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             assert b"air72-peer" not in start + final
             assert b"air72-pci:" not in start + final and b"air72-sources:" not in start + final
             assert b"air72-route:" not in final and b"air72-lid:" not in final and b"CLOSE THE LID NOW" not in final
+            assert b"xhci: resume-links" not in start + final
             assert b"xhci: isolated-reader" not in start + final
             assert b"xhci-reset:" not in start
             if survey in ("s3-reset", "s3-lid", "s3-route", "s3-wake", "s3-peers"):

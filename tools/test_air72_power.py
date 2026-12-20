@@ -160,7 +160,22 @@ class ConnectedPower(unittest.TestCase):
         restored = "air72-peers: held=1 checked=3 restored=1 bus=0 sleep=0\n"
         trial = isolated.replace("pci: devices=2 ", "pci: devices=26 ").replace(pci, held+restored+inventory)
         trial = trial.replace("air72-events-start:", acquire+"air72-events-start:")
+        address = ("xhci: resume-links phase=address disk=13 speed=4 live=0x1203 first=0x12f1 "
+                   "reader=0x2202e0 attempts=0 polls=11 stable=5\n")
+        read = ("xhci: resume-links phase=read disk=13 speed=4 live=0x1203 first=0x201203 "
+                "reader=0x201203 attempts=0 polls=5 stable=5\n")
+        trial = trial.replace(marker, address+marker).replace("xhci-state: restored=0", read+"xhci-state: restored=0")
         results = verify_s3_inventory(trial, peers=True)["pcie_peers"]
+        high = trial.replace(ss, hs).replace("port=13 speed=4", "port=2 speed=3").replace(
+            "disk=13 speed=4 live=0x1203", "disk=2 speed=3 live=0xe03")
+        self.assertEqual(verify_s3_inventory(high, peers=True)["resume_links"]["read"]["disk_portsc"], 0xe03)
+        for bad in (trial.replace(read, ""), trial.replace(address, ""), trial+read, trial.replace("disk=13", "disk=2"),
+                    trial.replace("polls=11", "polls=5"), trial.replace("polls=11", "polls=252"),
+                    trial.replace("first=0x12f1", "first=0x801203"), trial.replace("stable=5", "stable=4"),
+                    trial.replace("reader=0x2202e0", "reader=0x1203"), trial.replace(read, "") + read,
+                    trial.replace("live=0x1203", "live=0x21203"), high.replace("live=0xe03", "live=0x1203")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, peers=True)
         self.assertEqual([d["bus"] for d in results if d["paused"]], [2, 3, 7])
         with self.assertRaises(ValueError):
             verify_s3_inventory(trial, wake=True)

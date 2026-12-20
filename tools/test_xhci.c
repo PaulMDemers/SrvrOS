@@ -134,11 +134,16 @@ static enum { READER_STABLE,READER_REJOIN,READER_GONE,READER_CHANGED,READER_CONF
               READER_CSC,READER_RESET,READER_DISABLE,READER_DISK,READER_OTHER } reader_fault;
 static unsigned reader_tick,reader_disabled,reader_requests;
 static bool forbid_reader_writes;
+static unsigned disk_lost_tick;
 static const uint8_t reader_device[18]={18,1,0,3,0,0,0,9,0xac,5,6,0x84,1,0,0,0,0,1};
 static const uint8_t reader_config[18]={9,2,18,0,1,1,0,128,1,9,4,0,0,0,8,6,80,0};
 static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL,READ_CHANGED,
               SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME } sleep_fault;
 static uint32_t xhci_test_read32(uint64_t offset) {
+    if(sleep_air && disk_lost_tick && sleep_ticks>=disk_lost_tick) {
+        *(uint32_t *)(registers+xhci.op_base+port_offset(xhci.devices[0].port_id-1))=XHCI_PORTSC_PP|XHCI_PORTSC_CSC;
+        disk_lost_tick=0;
+    }
     if(sleep_air && reader_tick && sleep_ticks>=reader_tick && reader_fault!=READER_GONE) {
         *(uint32_t *)(registers+xhci.op_base+port_offset(13))=0x21203;
         reader_tick=0;
@@ -10065,7 +10070,7 @@ static struct block_device *sleep_fixture(void) {
     xhci_poll_worker_started=hotplug_enabled=test_io_active=false;
     sleep_air=false;
     reader_fault=READER_STABLE;
-    reader_disabled=reader_tick=reader_requests=0;
+    reader_disabled=reader_tick=reader_requests=disk_lost_tick=0;
     sleep_saves=sleep_restores=sleep_peer_bells=sleep_disk_resume=0;
     sleep_callbacks=sleep_ticks=sleep_stops=sleep_bells=sleep_reads=0;
     sleep_fault=SLEEP_OK;
@@ -10234,6 +10239,30 @@ static void test_rebuild_reader(void) {
             assert(sleep_topology_except(disk,XHCI_SLEEP_AIR72,0,NULL,reader));
             assert(!sleep_topology(disk,XHCI_SLEEP_AIR72,0));
         }
+        assert(xhci.operational);
+        assert(!strcmp(sleep_rebuild_links(NULL,"address"),"reset-disk-record"));
+        disk->configured=false;
+        *port=0x201203;
+        assert(!sleep_rebuild_links(disk,"address"));
+        disk->configured=true;
+        *port=0x12f1;
+        reader_tick=sleep_ticks+45;
+        assert(!sleep_rebuild_links(disk,"read") && !reader_tick);
+        *port=0x201;
+        reader_tick=sleep_ticks+90;
+        assert(!sleep_rebuild_links(disk,"read") && !reader_tick);
+        *port=0x201;
+        assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-reader-timeout"));
+        *port=0x801203;
+        assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-reader-fault"));
+        *port=0xe03;
+        assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-reader-speed"));
+        *port=0x12f1;
+        disk_lost_tick=sleep_ticks+18;
+        reader_tick=sleep_ticks+54;
+        assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-disk-link") && !disk_lost_tick && reader_tick);
+        reader_tick=0;
+        *(uint32_t *)(registers+xhci.op_base+port_offset(disk->port_id-1))=saved[disk->port_id-1];
         const uint32_t bad[]={UINT32_MAX,0x12f1,0xe03,0x120b,0x101203,0x801203,0x1202,0x1003};
         for(unsigned i=0;i<sizeof bad/sizeof *bad;i++) {
             *port=bad[i];
@@ -10241,6 +10270,7 @@ static void test_rebuild_reader(void) {
         }
         *port=0x1203;
         xhci.ports[13].reset_attempts=1;
+        assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-reader-write"));
         assert(!sleep_topology_except(disk,XHCI_SLEEP_AIR72,0,NULL,reader));
         xhci.ports[13].reset_attempts=0;
         reader->present=true;
@@ -10251,6 +10281,7 @@ static void test_rebuild_reader(void) {
         assert(!reader_requests && !sleep_reads && !freed);
         forbid_reader_writes=false;
     }
+    puts("xhci-links: PASS delayed reader, bounded timeout, disk loss and reader faults at both disk speeds");
     puts("xhci-rebuild: PASS Air 0x2202e0, untouched reader, both disk speeds, missing peers and faults");
 }
 

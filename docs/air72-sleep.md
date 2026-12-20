@@ -697,6 +697,35 @@ not prove that posted writes reached memory or that a device will
 survive power loss. This test never changes the SSD or bridge
 commands and cannot replace driver suspend callbacks in Home.
 
+Release `f4220e3259697d09` reached the PCIe rollback on the Air. The
+photograph shows three timer ticks, `held=1 checked=3 restored=1`,
+and 26 PCI functions. Only the startup snapshot survived. USB stopped
+at `reset-reader-status` with the workspace on high-speed port 2. That
+check also tested the disk and its software record. The printed zero
+was a placeholder while the controller was being rebuilt. The cause
+cannot be identified from that message.
+
+### Paired USB recovery checks
+
+In the workspace-only Air controller rebuild, leave port 14 without a
+slot and sample it alongside the original disk. Require five consecutive
+identical valid reader samples after addressing and again after the
+sector read. Allow up to 250 waits of eight microframes at each check.
+The disk must remain enabled, powered, in U0 and at its original speed
+on every sample. Reject disk link changes, a reader reset by software,
+overcurrent, configuration faults, a different connected speed or a
+stalled clock. Only the unassigned reader may settle. The test issues
+no reader writes. The original serial, descriptor, media and topology
+checks still apply.
+
+For `--s3-peers`, require two ordered `xhci: resume-links` records
+with phases `address` and `read`. Each identifies the disk port, speed
+and live PORTSC as well as the first and last reader PORTSC, reset
+attempts, poll count and stable sample count. The address sample must
+agree with the isolated-reader row. If the test stops, capture these
+lines and the specific failure below them. `disk_portsc=unavailable`
+means the generic failure handler skipped MMIO. No sleep is requested.
+
 ## Remaining sleep work
 
 Before Air S3,

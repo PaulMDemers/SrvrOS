@@ -275,6 +275,40 @@ def verify_lid_route(log, lines, signal, before, after, fresh):
     return dict(samples=samples, late=late)
 
 
+def valid_isolated_reader(state):
+    faults = (1 << 31) | (1 << 23) | (1 << 20) | (1 << 4) | (1 << 3)
+    if state > 0xffffffff or state & faults:
+        return False
+    return state & 0x3e00 == 0x1200 if state & 1 else not state & 2
+
+
+def verify_resume_links(log, rows, link, isolated, reader_status, reset, controller):
+    if len(rows) != 2 or len(controller) != 2:
+        raise ValueError("Missing paired post-reset USB samples")
+    start = log.find("air72-pci: count=") if "air72-pci: count=" in log else log.find("s3-irq: unparked=")
+    if not (0 <= start < log.index(rows[0]) < log.index(isolated) < log.index(reset) <
+            log.index(rows[1]) < log.index(controller[1])):
+        raise ValueError("Misplaced post-reset USB samples")
+    port, speed = link["workspace_port"], link["workspace_speed_id"]
+    result = {}
+    for phase, line in zip(("address", "read"), rows):
+        sample = re.fullmatch(rf"xhci: resume-links phase={phase} disk={port} speed={speed} "
+                              r"live=(0x[0-9a-f]{1,16}) first=(0x[0-9a-f]{1,16}) reader=(0x[0-9a-f]{1,16}) "
+                              r"attempts=0 polls=(\d{1,3}) stable=5", line)
+        if not sample:
+            raise ValueError("Malformed USB link sample")
+        live, first, last = (int(v, 16) for v in sample.groups()[:3])
+        polls = int(sample[4])
+        if (live > 0xffffffff or live & 0x80be3ffb != speed << 10 | 0x203 or
+                first > 0xffffffff or first & 0x900008 or
+                (first & 1 and (first >> 10) & 15 not in (0, 4)) or
+                not valid_isolated_reader(last) or not 5 <= polls <= 251 or
+                (polls == 5 and first != last) or (phase == "address" and last != reader_status)):
+            raise ValueError("Unsafe or inconsistent USB link sample")
+        result[phase] = dict(disk_portsc=live, reader_first=first, reader_last=last, polls=polls)
+    return result
+
+
 def verify_air_peers(log, devices):
     lines = [line for line in log.splitlines() if line.startswith("air72-peer")]
     if (len(devices) != 26 or len(lines) != 6 or not re.fullmatch(
@@ -388,9 +422,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                 (wake and (not pci or log.index(pci[-1]) > log.index(isolated[0])))):
             raise ValueError("Inconsistent isolated SD reader evidence")
         portsc = int(match[1], 16)
-        faults = (1 << 31) | (1 << 23) | (1 << 20) | (1 << 4) | (1 << 3)
-        if (portsc > 0xffffffff or portsc & faults or
-                (portsc & 0x3e00 != 0x1200 if portsc & 1 else portsc & 2)):
+        if not valid_isolated_reader(portsc):
             raise ValueError("Invalid isolated SD reader port status")
     resumed = 3 if offline or isolated else 4
     if offline and (not reset or len(offline) != 1 or not re.fullmatch(
@@ -404,6 +436,11 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                       f"port={link['workspace_port']} speed={link['workspace_speed_id']} "
                       "serial=1 descriptors=1 geometry=1 sector=1"]:
             raise ValueError("Missing or inconsistent USB controller rebuild")
+    paired = [line for line in log.splitlines() if line.startswith("xhci: resume-links")]
+    if paired and not isolated:
+        raise ValueError("Unexpected paired USB samples")
+    if paired or peers:
+        resume_links = verify_resume_links(log, paired, link, isolated[0], portsc, reader[0], controller)
     retrain = [line for line in log.splitlines() if line.startswith("xhci: reset-reader")]
     if retrain:
         match = re.fullmatch(r"xhci: reset-reader port=14 prior=(0x[0-9a-f]+) start=(0x[0-9a-f]+) "
@@ -538,6 +575,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                           reader_isolated=bool(isolated), resumed_devices=resumed)
             if isolated:
                 result["reader_portsc"] = portsc
+                if paired:
+                    result["resume_links"] = resume_links
         if irq or interrupts:
             result.update(irq_result)
             if wake:
