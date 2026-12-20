@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 shadow observation · scope
+
+Continue #681 with the same pins and verified PCI gates. Add a separate
+capture of the same five words to compare shadow IDs with PCI without
+assuming equality. Preserve the strict check and keep native STA and
+bus mastering disabled during reads. No additional offsets.
+
 ### BCM4360 shadow identification · 20 December 2026
 
 Source `b0e47043c` continues #681 on the same pins with origin/main
@@ -39,7 +46,14 @@ shadow does not establish STA GET_REVINFO or IOMMU isolation.
 The register, cleanup and PCI fence fixtures passed under ASan and
 UBSan. Log replay rejected incomplete and inconsistent evidence.
 Release `975b331e6d009086` passed both exact-stage workspace VM cases.
-Physical validation is pending.
+**Physical identity check failed** in session `session-0006631648bc51d9-00`.
+The first SROM guard, signature and format passed. Word 2 differed
+from `0134`. The image stopped before vendor and revision and did not
+log the mismatching value. The missing status summary failed collection.
+All four logs matched on archival replay. Both mappings retired with
+three frames freed, Command stayed `0402` until reset and selectors
+were unchanged. Ubuntu recovered its PCI binding and all 320 prior
+files matched.
 
 ### BCM4360 ChipCommon validation · 20 December 2026
 
