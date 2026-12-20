@@ -6583,3 +6583,23 @@ remain unproved. Keep reset, retirement, GGTT writes and VT-d blocked.
 Help dwell was 15,003,602 µs. Desktop exit and cleanup passed.
 The saved log ends before final unmount and reboot. Operator
 confirmation of unattended return is separate.
+
+#### Controlled Ubuntu copy repeat · 67797f99737744c2
+
+The operator confirmed automatic return for the disabled baseline
+`00066316b1196537-00`. Use the same installed, VM-verified image
+without reinstalling it. The separate local run directory is
+`hardware-macbookpro12-1/controls-copy-67797f99737744c2`. Its launcher
+checks the first return, unchanged USB contents, installed hashes
+and recovery. The unprivileged preflight opened and closed the
+desktop render node and matched nine clients with zero copy delta
+over 5.063 s. No workload was submitted by this check.
+
+The one-shot launcher repeats the passive window after unmount.
+Use the same helper as the prior enabled capture, three warm-ups
+then five clients each verifying three private 4096-byte copies.
+Require verified bytes, closed resources and positive aggregate copy
+activity before requesting reboot. Preserve per-client counters and
+the boot ID. Use this run's collect.py to distinguish enabled and
+disabled inheritance without treating the workload as proof of either.
+No native reset, retirement, VT-d change or mapping grant.
