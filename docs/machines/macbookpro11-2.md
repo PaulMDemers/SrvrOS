@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 BAR mapping rehearsal · scope
+
+Continue #681 on the same pins. Add an isolated RAM Retina target,
+host fault tests and receipt replay. Reuse the existing fence, retired
+remapper slot, CPU cache checks and VMM inventory. Map only the known
+BAR0 and BAR2 extents as supervisor read-only UC/NX leaves. Verify page
+tables in RAM and remove the mapping before workspace startup. No BAR
+loads, selector writes, driver, radio, DMA grant or Home changes.
+
 ### BCM4360 bus-master disable · 20 December 2026
 
 **PCI disable and reset recovery passed.** Source `b5a89fe00`, release
