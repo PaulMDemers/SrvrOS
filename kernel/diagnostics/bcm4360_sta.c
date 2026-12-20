@@ -232,7 +232,16 @@ void osl_delay(unsigned us) {
         timeout(DELAY_FAILED,us);
     }
 }
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+#if !__STDC_HOSTED__
+#error Pro11,2 STA model requires a hosted test
+#endif
+static bool model_register(uintptr_t p,unsigned n,bool write);
+static bool model_revision(const struct sta_revision *r);
+unsigned osl_pci_bus(void *os) { (void)os;return 2; }
+#else
 unsigned osl_pci_bus(void *os) { (void)os;return 3; }
+#endif
 unsigned osl_pci_slot(void *os) { (void)os;return 0; }
 unsigned osl_pci_read_config(void *os,unsigned off,unsigned n) {
     (void)os;
@@ -263,6 +272,9 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write) {
                     !inside(p,(uintptr_t)bus->ram,2097152,n))) {
         refuse(BAD_REG,(unsigned)p);return false;
     }
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+    if(!model_register(p,n,write)) { refuse(BAD_REG,result->last_reg);return false; }
+#endif
     /* Track even partial writes to a secondary RX bank throughout attach
      * and radio startup. A bank touched by STA cannot count as a hole. */
     unsigned offset=result->last_reg;
@@ -1750,6 +1762,9 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     controller=NULL;
 }
 static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepare) {
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+    if(prepare || !ops || ops->master)return false;
+#endif
     if(bus || !ops || !out || !ops->regs || !ops->ram || !ops->pool || !ops->physical ||
        !ops->capacity || ops->capacity>UINT32_MAX-ops->physical ||
        ((ops->physical|(uintptr_t)ops->pool)&4095) || !ops->read || !ops->write ||
@@ -1801,7 +1816,12 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     data_buffer=returned_data=NULL;
     session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
     return out->ring_count==out->ring_frees && out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
-        !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&
+        !out->active && !out->packets && !out->error && !out->down_pending &&
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+        model_revision(&out->rev) &&
+#else
+        matched_air(&out->rev) &&
+#endif
         (!prepare || !ops->master || out->received) &&
         (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));
 }

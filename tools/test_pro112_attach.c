@@ -1,0 +1,244 @@
+/* Host-only PCI owner. No PCI device, persistent state or DMA callback.
+ * Optional local STA runs use only the recorded ROM and fabricated MMIO. */
+#ifdef NDEBUG
+#error This test requires assertions
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#define SRVROS_PRO112_ATTACH_MODEL
+#include "../kernel/diagnostics/bcm4360_sta.c"
+
+enum { CC=0x18000000, WRAP=0x18100000, ROM=0x1810a000, ID=0x15034360 };
+static const unsigned baseline[64]={
+    [0]=0x43a014e4,[1]=0x08100402,[2]=0x02800003,[4]=0xa0600004,[6]=0xa0400004,
+    [11]=0x0134106b,[13]=0x48,[0x48/4]=0xfe035801,[0x4c/4]=0x4108,
+    [0x58/4]=0x806805,[0x68/4]=0x44ac09,[0x70/4]=WRAP+4096,[0x80/4]=CC+4096,
+    [0xac/4]=0x20010,[0xb4/4]=0x00123c10,[0xbc/4]=0x10110143
+};
+static unsigned cfg[64],rom[76],expected_revision;
+static _Alignas(4096) uint8_t regs[32768],ram[2097152],pool[4194304];
+static struct sta_result report;
+static unsigned switches,restores,denied_reads,denied_writes,first_bank;
+static bool seen[76];
+static unsigned pcie_writes,cc_writes;
+static bool missing,stall,fail_restore;
+static unsigned read_cfg(unsigned off) { return missing ? UINT32_MAX : cfg[off/4]; }
+static bool write_cfg(unsigned off,unsigned value) {
+    if(missing || cfg[1]!=baseline[1] || (value&4095))return false;
+    if(off==0xac) {
+        /* STA's legacy secondary window aliases a PCIe capability on Gen2. */
+        if(value-WRAP>=8*4096)return false;
+        cfg[0x70/4]=value;
+    } else if(off==0x80) {
+        if(value-CC>=5*4096 && value!=ROM)return false;
+        cfg[off/4]=value;
+        memset(regs,0xff,4096);
+        if(value==ROM)memcpy(regs,rom,sizeof rom);
+        if(value==CC) {
+            unsigned id=ID,ptr=ROM;
+            memcpy(regs,&id,4);
+            memcpy(regs+0xfc,&ptr,4);
+        }
+    } else return false;
+    switches++;
+    return true;
+}
+static bool readable(uintptr_t p,unsigned n,bool write) {
+    if(missing || write || n!=4 || cfg[1]!=baseline[1])return false;
+    uintptr_t off=p-(uintptr_t)regs;
+    if(off==0x3000 || off==0x30fc)return true;
+    if(cfg[0x80/4]==ROM && off<sizeof rom) {
+        seen[off/4]=true;
+        return true;
+    }
+    return cfg[0x80/4]==CC && (off==0 || off==0xfc);
+}
+static bool model_register(uintptr_t p,unsigned n,bool write) {
+    if(readable(p,n,write))return true;
+    if(!denied_reads && !denied_writes)first_bank=cfg[0x80/4];
+    if(write) {
+        denied_writes++;
+        if(cfg[0x80/4]==CC+0x3000 && p==(uintptr_t)regs+0x800 && n==2)pcie_writes++;
+        if(cfg[0x80/4]==CC && p==(uintptr_t)regs+0x28 && n==4)cc_writes++;
+    }
+    else denied_reads++;
+    return false;
+}
+static bool model_revision(const struct sta_revision *r) {
+    /* Only a test fixture supplies a revision. PCI subsystem is a candidate,
+     * never proof of STA board identity. PHY and radio are Air hypotheses. */
+    return expected_revision && r->boardrev==expected_revision &&
+        r->board_vendor==0x106b && r->board==0x134 && r->vendor==0x14e4 &&
+        r->device==0x43a0 && r->chip==0x4360 && r->chiprev==3 && r->bus==PCI &&
+        r->core==42 && r->phy==11 && r->phyrev==1 && r->radio==0x42069000;
+}
+static uint64_t clock_us(void) { static uint64_t t;return t+=50; }
+static bool delay_us(uint64_t us) { return !stall; }
+static struct sta_bus ops={
+    .regs=regs,.ram=ram,.base=0xa0600000,.ram_base=0xa0400000,
+    .pool=pool,.physical=0x1000000,.capacity=sizeof pool,
+    .read=read_cfg,.write=write_cfg,.now=clock_us,.delay=delay_us
+};
+static void reset_fixture(void) {
+    memcpy(cfg,baseline,sizeof cfg);
+    memset(regs,255,sizeof regs);
+    memset(ram,255,sizeof ram);
+    unsigned id=ID,ptr=ROM;
+    memcpy(regs+0x3000,&id,4);
+    memcpy(regs+0x30fc,&ptr,4);
+    switches=restores=denied_reads=denied_writes=first_bank=0;
+    pcie_writes=cc_writes=0;
+    memset(seen,0,sizeof seen);
+    missing=stall=fail_restore=false;
+    expected_revision=0;
+    memset(&report,0,sizeof report);
+}
+static bool run(unsigned bdf) {
+    if(bdf!=0x200 || memcmp(cfg,baseline,sizeof cfg))return false;
+    bool ok=sta_attach(&ops,&report);
+    assert(!bus && !result && !session_os && !timers && !controller && !held_buffer);
+    if(cfg[0x70/4]!=baseline[0x70/4]) {
+        if(!fail_restore && !write_cfg(0xac,baseline[0x70/4]))ok=false;
+        restores++;
+    }
+    if(cfg[0x80/4]!=baseline[0x80/4]) {
+        if(!write_cfg(0x80,baseline[0x80/4]))ok=false;
+        restores++;
+    }
+    memset(pool,0,sizeof pool);
+    memset(regs,0,sizeof regs);
+    memset(ram,0,sizeof ram);
+    return ok && !memcmp(cfg,baseline,sizeof cfg);
+}
+
+#ifndef PRO112_PRIVATE
+enum scenario { GOOD, AIR_BOARD, WRONG_BOARD, WRONG_VENDOR, WRONG_REV, WRONG_CORE, WRONG_PHY,
+    QUERY_FAIL, NO_IFACE, ATTACH_FAIL, PENDING, LEAK, STALL, BAD_PRIMARY, BAD_WRAP,
+    BAD_ALIGN, BAD_CAP, MASTER_WRITE, OTHER_WINDOW, BAD_SIZE, BAD_MAP_END, BAD_RAM_END,
+    MISALIGNED, ROM_END, ROM_WRITE, RAM_READ, UNLISTED, RESTORE_FAIL };
+static enum scenario scenario;
+static unsigned detaches;
+enum { FAKE_REV=0x7a01 };
+bool wlc_chipmatch(uint16_t vendor,uint16_t device) { return vendor==0x14e4 && device==0x43a0; }
+void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned unit,bool pio,void *os,
+                 void *base,unsigned type,void *arg,unsigned *err) {
+    assert(osl_pci_bus(os)==2 && !osl_pci_slot(os) && type==PCI && !pio);
+    assert(osl_pci_read_config(os,0x2c,4)==0x0134106b && base==regs);
+    assert(osl_reg_map(ops.base,sizeof regs)==regs && osl_reg_map(ops.ram_base,sizeof ram)==ram);
+    assert(osl_readl((void *)(regs+0x3000))==ID && osl_readl((void *)(regs+0x30fc))==ROM);
+    for(unsigned i=0;i<5;i++)osl_pci_write_config(os,0x80,4,CC+i*4096);
+    for(unsigned i=0;i<8;i++)osl_pci_write_config(os,0xac,4,WRAP+i*4096);
+    assert(cfg[0x70/4]==WRAP+7*4096 && osl_pci_read_config(os,0xac,4)==0x20010);
+    osl_pci_write_config(os,0x80,4,CC);
+    assert(osl_readl(base)==ID);
+    osl_pci_write_config(os,0x80,4,ROM);
+    for(unsigned i=0;i<76;i++)assert(osl_readl((void *)(regs+i*4))==rom[i]);
+    assert(osl_readl((void *)(regs+0x3000))==ID && switches==15);
+    assert(wl_init_timer(wl,NULL,NULL,"orphan"));
+    struct packet *pkt=osl_pktget(os,256);
+    assert(pkt);
+    if(scenario!=LEAK)osl_pktfree(os,pkt,false);
+    switch(scenario) {
+    case STALL: stall=true;osl_delay(1);assert(false);break;
+    case ATTACH_FAIL: *err=9;return NULL;
+    case BAD_PRIMARY: osl_pci_write_config(os,0x80,4,CC+5*4096);break;
+    case BAD_WRAP: osl_pci_write_config(os,0xac,4,WRAP+8*4096);break;
+    case BAD_ALIGN: osl_pci_write_config(os,0x80,4,CC+1);break;
+    case BAD_CAP: osl_pci_write_config(os,0xac,4,0x20010);break;
+    case MASTER_WRITE: osl_pci_write_config(os,4,4,6);break;
+    case OTHER_WINDOW: osl_pci_write_config(os,0x74,4,WRAP);break;
+    case BAD_SIZE: osl_pci_write_config(os,0x80,2,CC);break;
+    case BAD_MAP_END: assert(!osl_reg_map(ops.base+sizeof regs-1,2));break;
+    case BAD_RAM_END: assert(!osl_reg_map(ops.ram_base+sizeof ram-1,2));break;
+    case MISALIGNED: osl_readl((void *)(regs+1));break;
+    case ROM_END: osl_readl((void *)(regs+sizeof rom));break;
+    case ROM_WRITE: osl_writel(0,base);break;
+    case RAM_READ: osl_readl((void *)ram);break;
+    case UNLISTED: osl_readl((void *)(regs+0x3004));break;
+    default: break;
+    }
+    assert(switches==15 && cfg[1]==baseline[1] && !memcmp(regs,rom,sizeof rom));
+    return wl;
+}
+void *wlc_wlcif_get_by_index(void *core,unsigned i) { return scenario==NO_IFACE?NULL:core; }
+int wlc_ioctl(void *core,int cmd,void *buf,int n,void *iface) {
+    assert(cmd==GET_REVINFO && n==sizeof(struct sta_revision) && iface==core);
+    struct sta_revision r={.vendor=0x14e4,.device=0x43a0,.chip=0x4360,.bus=PCI,
+        .chiprev=3,.core=42,.phy=11,.phyrev=1,.radio=0x42069000,
+        .board=0x134,.board_vendor=0x106b,.boardrev=FAKE_REV};
+    if(scenario==WRONG_BOARD)r.board=0x117;
+    if(scenario==AIR_BOARD) { r.board=0x117;r.boardrev=0x2205; }
+    if(scenario==WRONG_VENDOR)r.board_vendor=0x14e4;
+    if(scenario==WRONG_REV)r.boardrev++;
+    if(scenario==WRONG_CORE)r.core++;
+    if(scenario==WRONG_PHY)r.phy++;
+    memcpy(buf,&r,sizeof r);
+    return scenario==QUERY_FAIL;
+}
+unsigned wlc_detach(void *core) { detaches++;return scenario==PENDING; }
+static bool never_master(bool enable) { assert(false);return false; }
+int main(void) {
+    for(unsigned i=0;i<76;i++)rom[i]=0xfeed0000+i;
+    reset_fixture();
+    assert(!run(0x300) && !sta_prepare(&ops,&report));
+    ops.master=never_master;
+    assert(!sta_attach(&ops,&report));
+    ops.master=NULL;
+    const unsigned changed[]={0,1,2,4,5,6,7,11,0x70/4,0x80/4,0xac/4,0xb4/4};
+    for(unsigned i=0;i<sizeof changed/sizeof *changed;i++) {
+        reset_fixture();
+        cfg[changed[i]]^=4;
+        assert(!run(0x200) && !report.callbacks);
+    }
+    reset_fixture();
+    assert(!run(0x200) && report.queried && detaches==1);
+    for(scenario=GOOD;scenario<=RESTORE_FAIL;scenario++) {
+        reset_fixture();
+        expected_revision=FAKE_REV;
+        fail_restore=scenario==RESTORE_FAIL;
+        detaches=0;
+        assert(run(0x200)==(scenario==GOOD));
+        assert(detaches==(scenario!=STALL && scenario!=ATTACH_FAIL));
+        assert(restores==2 && !report.writes && report.reads==80);
+        assert((memcmp(cfg,baseline,sizeof cfg)!=0)==fail_restore);
+        assert(report.timed_out==(scenario==STALL));
+        assert(report.pending==(scenario==PENDING));
+        assert(report.packets==(scenario==LEAK));
+        if(scenario!=STALL)assert(report.reclaimed==1 && !report.timers);
+        if(scenario!=STALL && scenario!=LEAK)assert(!report.allocated);
+        if(scenario>=BAD_PRIMARY && scenario<=BAD_SIZE)assert(report.refused==BAD_CFG);
+        if(scenario==BAD_MAP_END || scenario==BAD_RAM_END)assert(report.refused==BAD_MAP);
+        if(scenario>=MISALIGNED && scenario<=UNLISTED)assert(report.refused==BAD_REG);
+        for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
+    }
+    reset_fixture();
+    scenario=GOOD;
+    expected_revision=FAKE_REV;
+    assert(run(0x200));
+    printf("PASS Pro11,2 synthetic admission, unknown revision rejection, %u attach cases and retry\n",RESTORE_FAIL+1);
+}
+#else
+int main(void) {
+    assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
+    assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
+    for(int i=0;i<3;i++) {
+        reset_fixture();
+        missing=i==0;
+        assert(!run(0x200));
+        printf("private missing=%d error=%u peak=%u reads=%u writes=%u refused=%u detail=%x switches=%u restores=%u\n",
+            missing,report.error,report.peak,report.reads,report.writes,report.refused,report.detail,switches,restores);
+        if(missing)assert(!report.reads && !switches && !restores);
+        else {
+            for(unsigned j=0;j<76;j++)assert(seen[j]);
+            assert(report.refused==BAD_REG && first_bank==CC && report.detail==0x2c);
+            assert(report.reads==89 && denied_reads==527 && denied_writes==4 && restores==1);
+            assert(pcie_writes==1 && cc_writes==3);
+            puts("PASS verified ROM covered, unmodelled reads and all MMIO writes denied");
+        }
+        assert(!report.attached && !report.queried && report.error && report.peak &&
+            !report.allocated && !report.timers && !report.packets && !report.pending &&
+            !report.timed_out && !report.writes && !memcmp(cfg,baseline,sizeof cfg));
+    }
+}
+#endif

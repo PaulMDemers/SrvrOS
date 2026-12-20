@@ -10,14 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 private attach model · scope
+### BCM4360 private attach model · 20 December 2026
 
-Continue #681 on the accepted pins. Exercise the STA adapter with
-host-only Pro bus, board, selector and register fixtures derived from
-the accepted inventory. Test rejection and resource retirement with
-synthetic revision data, then check the pinned private object locally.
-No native build or installation, real PCI access, DMA grant, radio or
-changes to Air device admission. The Pro STA board revision is unknown.
+**Offline only. Native attach remains disabled.** The hosted adapter
+uses bus 2, the Pro endpoint snapshot with command `0402`, and anonymous
+memory. It translates legacy STA window writes at `ac` to `70`, preserves
+the PCIe capability and restricts selectors to the five core pages, eight
+Broadcom wrappers and ROM. Only ID, pointer and ROM loads are modeled.
+Radio preparation and a DMA master callback are rejected.
+
+`make test-pro112-attach test-pro112-erom test-air72-bcm4360` passed.
+The 28 synthetic cases also passed under ASan and UBSan, including
+failed query, timer reclamation, packet leak, pending detach, timeout,
+restore failure and retry. The synthetic success fixture uses a made-up
+revision and Air PHY/radio assumptions. PCI subsystem `106b:0134` alone
+cannot establish STA board identity. Unknown revision fails admission.
+
+With the pinned local amd64 object, set `BCM4360_STA` to its path,
+`BCM4360_DIR` to a private directory outside the checkout and
+`PRO112_SESSION` to the accepted EROM session directory. Run
+`make test-air72-bcm4360-local test-pro112-attach-local` with those
+variables on the make command line. Keep the object, binaries and
+capture local.
+
+The missing-device case failed cleanly. Two replays each covered all
+76 verified ROM words in 89 allowed register reads including ID and
+pointer. First denied read was ChipCommon `+2c`. Returning all ones
+for denied reads led to 527 denied reads in total and four blocked
+writes (one 16-bit PCIe Gen2 `+800`, three 32-bit ChipCommon `+28`).
+This sequence depends on the synthetic responses. The driver returned
+error 1 before GET_REVINFO, peaked at 7,264 allocated bytes and left no
+allocations, timers or packets. The owner restored the remaining secondary
+selector, verified the complete configuration and wiped the arena.
+
+Next review the requested ChipCommon fields for read side effects and
+model board-data access offline. Keep writes blocked. Real board vendor,
+revision, PHY and radio still require independent evidence.
 
 ### BCM4360 enumeration ROM · 20 December 2026
 

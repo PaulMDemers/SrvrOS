@@ -157,7 +157,7 @@ def receipt(boot, final):
     return words[:count]
 
 
-def verify(folder):
+def verified_capture(folder):
     result = pro112_fence.verify(folder)
     words = receipt((folder/"boot.log").read_text(), (folder/"exit.log").read_text())
     layout = decode(words)
@@ -166,8 +166,18 @@ def verify(folder):
     result["winswitch"] = dict(saved="0x18001000", restored="0x18001000", selector_writes=2)
     result["barmap"] = dict(pages=[8, 512], frames_freed=3, invalidations=1040,
                             aliases_remaining=0, register_loads=2+len(words)*2, attach=False)
-    return result
+    return result, words
+
+
+def verify(folder):
+    return verified_capture(folder)[0]
 
 
 if __name__ == "__main__":
-    print(json.dumps(verify(Path(sys.argv[1])), indent=2))
+    folder = Path(sys.argv[1])
+    evidence, words = verified_capture(folder)
+    if sys.argv[2:] == ["--attach-replay"]:
+        import struct
+        sys.stdout.buffer.write(struct.pack("<76I", *words))
+    else:
+        print(json.dumps(evidence, indent=2))

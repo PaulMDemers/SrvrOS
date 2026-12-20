@@ -12228,3 +12228,19 @@ test-pro112-erom: build/tests/pro112-erom$(HOST_EXE)
 build/tests/pro112-erom$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro112_barmap.c tools/test_pro112_erom.inc kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_winswitch.inc kernel/diagnostics/pro112_erom.inc kernel/diagnostics/pro112_aer.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_SWITCH_HOST_TEST -DSRVROS_PRO112_EROM -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter tools/%.c,$^) -o $@
+
+# Hosted attach only. The local variant streams a verified session into the
+# model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
+.PHONY: test-pro112-attach test-pro112-attach-local
+PRO112_ATTACH_SRC := tools/test_pro112_attach.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h
+PRO112_ATTACH_CC := $(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffunction-sections -Wl,--gc-sections
+test-pro112-attach: build/tests/pro112-attach$(HOST_EXE)
+	$<
+build/tests/pro112-attach$(HOST_EXE): $(PRO112_ATTACH_SRC) Makefile
+	@mkdir -p $(@D)
+	$(PRO112_ATTACH_CC) $< -o $@
+
+test-pro112-attach-local: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
+	$(PRO112_ATTACH_CC) -no-pie -DPRO112_PRIVATE tools/test_pro112_attach.c "$<" -o "$(BCM4360_DIR)/test-pro112"
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 5 "$(BCM4360_DIR)/test-pro112"
