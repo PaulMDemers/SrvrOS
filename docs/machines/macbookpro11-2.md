@@ -10,11 +10,38 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 radio ID scope · 20 December 2026
+### BCM4360 offline radio identification · 20 December 2026
 
-Continuing #681 in tools/test_pro112_attach.c only. Simulate the two
-D11 radio ID responses offline with existing layout limits. Pins unchanged.
-No hardware, applied MMIO writes, native attachment or DMA.
+On the synthetic type 11 path the second radio halfword controlled
+whether this replay returned error 17. [Linux D11 definitions](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/d11.h)
+place the radio address at +3d8 and data at +3da. The fixture checks
+the denied 16-bit address requests 0 and 1 in order, then supplies
+only the selected data reads. The MAC and PHY readbacks stay denied.
+
+* With address 0 returning 4, only 0x2069 among 0x2000–0x20ff advanced.
+  Flipping each of its 16 bits separately also returned error 17.
+* With address 1 returning 0x2069, all 256 low-byte inputs and all
+  single-bit changes to 4 at address 0 advanced. Denying the first
+  read still advanced. Denying the second, reversing the pair or
+  returning all ones failed across the same five allowed layouts.
+* All 574 cases checked the 19 D11 requests. In 283 cases the harness
+  interrupted the client at the next 32-bit BAR0 +1500 request, before
+  supplying [wrapper I/O status at +500](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+  or permitting the next client allocation. These stops cannot establish
+  successful attachment or normal release. A separate exploratory replay
+  with that read denied observed a 304-byte allocation and a repeated
+  status request. The permanent test stops earlier.
+* The 291 normal error 17 returns still had one live 2,336-byte block.
+  This driver-side cleanup issue remains open. All cases checked selector
+  restoration and arena scrubbing. The final retry returned cleanly.
+
+This isolates one later failure path. No physical radio ID, revision or
+board identity was measured. Public and private host suites, ChipCommon,
+PCIe and shadow regressions and both sanitizer harnesses passed with
+the vendor object uninstrumented. Same host targets below. No applied
+MMIO stores, native attachment, DMA, pin changes or boot. Next isolate
+the wrapper status and allocation boundary offline, stopping before
+any queue configuration.
 
 ### BCM4360 OTP layout extension and D11 return · 20 December 2026
 

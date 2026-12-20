@@ -417,7 +417,17 @@ struct poll_event {
     enum poll_action action;
     unsigned off,value,count;
 };
+/* Synthetic radio data indexed by the two denied selector requests.
+ * No physical identity or revision is inferred from these inputs. */
+struct radio_trial {
+    uint16_t word[2];
+    unsigned supplied;
+};
+static bool radio_matches(struct radio_trial radio) {
+    return (radio.supplied&2) && radio.word[1]==0x2069;
+}
 struct poll_trial {
+    struct radio_trial radio;
     /* Three 16-command passes with up to six events per command. */
     struct poll_event events[32+3*16*6];
     bool return_d11;
@@ -425,8 +435,8 @@ struct poll_trial {
     unsigned length,index,reads,writes,denials;
 };
 static struct poll_trial *polling;
-/* The OTP handback request is denied, like every other store. Verify the
- * subsequent D11 sequence without supplying any data in this window. */
+/* All stores remain denied. Only the two explicitly scripted radio
+ * reads may receive data here. MAC and PHY readbacks stay denied. */
 static const struct { unsigned off,width,value; bool store; } d11_sequence[]={
     {0x3e6,2,0,true},{0x3d8,2,0,true},{0x3da,2,0,false},
     {0x3d8,2,1,true},{0x3da,2,0,false},{0x120,4,0,false},
@@ -437,18 +447,32 @@ static const struct { unsigned off,width,value; bool store; } d11_sequence[]={
     {0x3fc,4,0x417,true},{0x3fc,4,0x10416,true}
 };
 enum { D11_STEPS=sizeof d11_sequence/sizeof *d11_sequence };
-static bool d11_denied(uintptr_t p,unsigned n,bool write) {
-    unsigned i=polling->d11_step++;
-    assert(i<D11_STEPS);
+static bool d11_request(uintptr_t p,unsigned n,bool write) {
     assert(cfg[0x80/4]==CC+4096 && cfg[0x70/4]==WRAP+4096);
+    unsigned i=polling->d11_step;
+    if(i==D11_STEPS) {
+        /* Stop before the first new wrapper read or any later allocation. */
+        assert(!write && n==4 && p==(uintptr_t)regs+0x1500);
+        reset_test->stopped=true;
+        timeout(BAD_REG,0x1500);
+    }
+    polling->d11_step++;
     assert(p==(uintptr_t)regs+d11_sequence[i].off && n==d11_sequence[i].width);
     assert(write==d11_sequence[i].store && (!write || offered==d11_sequence[i].value));
+    if(d11_sequence[i].off==0x3da) {
+        assert(i==2 || i==4);
+        unsigned address=i==4?1:0;
+        assert(d11_sequence[i-1].value==address);
+        if(!(polling->radio.supplied&(1u<<address)))return false;
+        memcpy(regs+0x3da,&polling->radio.word[address],2);
+        return true;
+    }
     return false;
 }
 static bool poll_request(uintptr_t p,unsigned n,bool write) {
     struct poll_trial *t=polling;
     assert(!missing && cfg[1]==baseline[1]);
-    if(t->return_d11 && t->index==t->length)return d11_denied(p,n,write);
+    if(t->return_d11 && t->index==t->length)return d11_request(p,n,write);
     assert(t->index<t->length);
     struct poll_event *e=&t->events[t->index];
     assert(p==(uintptr_t)regs+e->off && e->count);
@@ -773,8 +797,11 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     bool progressed=type==2 || (type>=4 && type<=7) || type==9 || type==11;
     if(exchange && !exchange->block)progressed=false;
     if(polling && polling->return_d11) {
-        assert(progressed && !probe.stopped && !report.timed_out && polling->d11_step==D11_STEPS);
-        assert(report.error==17 && !report.timers && report.allocated==2336);
+        assert(progressed && polling->d11_step==D11_STEPS);
+        bool matched=radio_matches(polling->radio);
+        assert(probe.stopped==matched && report.timed_out==matched);
+        if(matched)assert(!report.error && report.allocated && report.allocated<=sizeof pool);
+        else assert(report.error==17 && !report.timers && report.allocated==2336);
     } else {
         assert(probe.stopped==progressed && report.timed_out==progressed);
         if(progressed) {
@@ -807,7 +834,8 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     if(capacity!=sizeof pool)assert(capacity==trial.required || capacity+1==trial.required);
     bool reached=fit && ((phy>>8)&15)==11;
     assert(trial.step==(reached?2*PHY_PAIRS:0));
-    assert(report.timed_out==(reached && !(polling && polling->return_d11)));
+    bool normal_return=polling && polling->return_d11 && !radio_matches(polling->radio);
+    assert(report.timed_out==(reached && !normal_return));
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
     assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0));
@@ -878,6 +906,7 @@ enum otp_fault { OTP_OK, STATUS_DENIED, READ_ERROR, STUCK_BUSY, DATA_DENIED };
 /* Separate from the two scans before the OTP layout extension read.
  * The next sixteen commands select row 4 even for other allowed layouts. */
 struct extension_trial {
+    struct radio_trial radio;
     uint32_t extension;
     uint16_t data;
     bool deny_extension;
@@ -905,10 +934,15 @@ static void extension_requests(unsigned layout,const struct extension_trial *x) 
     }
     expect_poll(WRITE_REQUEST,0x190,measured[4],1);
     polling->return_d11=true;
+    polling->radio=x->radio;
+    assert(x->radio.supplied<=3);
     for(unsigned i=0;i<D11_STEPS;i++) {
         if(d11_sequence[i].store)polling->writes++;
         else polling->denials++;
     }
+    unsigned supplied=(x->radio.supplied&1)+((x->radio.supplied>>1)&1);
+    polling->reads+=supplied;
+    polling->denials-=supplied;
 }
 static void otp_replay(unsigned layout,unsigned status,uint16_t first,enum otp_fault fault,
                        unsigned position,unsigned busy,const struct extension_trial *x) {
@@ -960,6 +994,13 @@ static void otp_replay(unsigned layout,unsigned status,uint16_t first,enum otp_f
 static void otp_case(unsigned layout,unsigned status,uint16_t first,enum otp_fault fault,
                      unsigned position,unsigned busy) {
     otp_replay(layout,status,first,fault,position,busy,NULL);
+}
+static unsigned wrapper_stops,radio_errors;
+static void radio_case(unsigned layout,uint16_t zero,uint16_t one,unsigned supplied) {
+    const struct extension_trial x={.radio={.word={zero,one},.supplied=supplied}};
+    otp_replay(layout,0,0,OTP_OK,0,0,&x);
+    if(report.timed_out)wrapper_stops++;
+    else if(report.error==17)radio_errors++;
 }
 static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control,bool deny_control) {
     reset_fixture();
@@ -1219,5 +1260,24 @@ int main(void) {
     }
     version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
     puts("PASS 381 OTP layout extension, command, fault and D11 handback cases plus clean retry");
+    /* Independently vary address zero, then the low byte of address
+     * one. Check the remaining bits, reversed order and missing reads. */
+    for(unsigned i=0;i<256;i++) {
+        radio_case(256,i,0x2069,3);
+        radio_case(256,4,0x2000|i,3);
+    }
+    for(unsigned i=0;i<16;i++) {
+        radio_case(256,4^(1u<<i),0x2069,3);
+        radio_case(256,4,0x2069^(1u<<i),3);
+    }
+    for(unsigned i=0;i<5;i++) {
+        for(unsigned mask=0;mask<4;mask++)radio_case(layouts[i],4,0x2069,mask);
+        radio_case(layouts[i],0x2069,4,3);
+        radio_case(layouts[i],UINT16_MAX,UINT16_MAX,3);
+    }
+    version_case(0,0xffff,ASSERT_THEN_CLEAR,1);
+    assert(wrapper_stops==283 && radio_errors==291);
+    printf("PASS D11 radio ID: %u wrapper stops, %u error 17 returns and clean retry\n",
+           wrapper_stops,radio_errors);
 }
 #endif
