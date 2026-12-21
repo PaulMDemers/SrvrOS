@@ -2,7 +2,6 @@
  * IOCTL 0, IOST 1008, reset control 1 and status 0. Every subsequent
  * response is scripted, including readbacks. No store is ever applied.
  * Stop at the selected MAC control request, well before PHY or DMA. */
-enum { CLK_CTL=0x1408, CLK_IOST=0x1500, CLK_RESET=0x1800, CLK_STATUS=0x1804 };
 enum clock_fault { NORMAL_CLOCK, LOST_CLOCK, STUCK_RESET, POLL_BUSY,
                    POLL_DENIED, INTERRUPT, DELAY_STOP };
 struct clock_event {
@@ -17,6 +16,12 @@ static struct clock_script scripts[2];
 static unsigned target_phase,cut_point;
 static enum clock_fault injection;
 static bool boundary_stop;
+static struct d11_guard guards[2];
+static bool supervised;
+static enum d11_error expected_error;
+static unsigned guarded,contained;
+enum mutation { UNCHANGED, CORRUPT, STALE, DENY, MISROUTE, REVERSE, LONG_WAIT };
+static enum mutation mutation;
 static unsigned clock_runs,clock_stops;
 
 static void expect_clock(struct clock_script *s,unsigned off,bool write,unsigned value) {
@@ -25,6 +30,10 @@ static void expect_clock(struct clock_script *s,unsigned off,bool write,unsigned
 }
 
 static void expect_idle(struct clock_script *s,unsigned group,unsigned selected,unsigned busy) {
+    if(mutation==LONG_WAIT && s==&scripts[target_phase] && group<2) {
+        selected=group;
+        busy=301;
+    }
     if(group==selected && busy) {
         assert(busy<=501);
         expect_clock(s,CLK_STATUS,false,1);
@@ -66,17 +75,44 @@ static void clock_script(unsigned phase,unsigned iost,unsigned tries,unsigned gr
 static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write) {
     struct clock_script *s=&scripts[phase];
     assert(!missing && cfg[1]==baseline[1] && cfg[0x80/4]==CC+4096 && cfg[0x70/4]==WRAP+4096);
-    assert(n==4 && s->index<=s->length);
+    struct d11_guard *g=&guards[phase];
+    if(supervised && s->index==0)active_guard=g;
+    assert(s->index<=s->length);
     if(s->index==s->length) {
-        assert(phase==target_phase && write && off==0x120 && offered==CONTROL);
+        assert(!supervised || (g->stage==D11_DONE && !g->error));
+        assert(n==4 && phase==target_phase && write && off==0x120 && offered==CONTROL);
         boundary_stop=true;
         timeout(BAD_REG,off);
     }
     struct clock_event *e=&s->events[s->index];
-    assert(e->off==off && e->store==write && e->repeat);
-    if(write)assert(offered==e->value);
-    if(phase==target_phase && injection==INTERRUPT && s->index==cut_point)
+    if(phase==target_phase && injection==INTERRUPT && s->index==cut_point) {
+        if(supervised)d11_stop(g,D11_ABORT);
         timeout(POLL_TIMEOUT,off);
+    }
+    if(supervised) {
+        unsigned value=write?offered:e->value;
+        bool denied=e->deny;
+        if(phase==target_phase && s->index==cut_point) {
+            switch(mutation) {
+            case CORRUPT:value^=0x80000000u;break;
+            case STALE:
+                assert(!write);
+                if(off==CLK_IOST)value=0x1009;
+                else if(off==CLK_CTL)value=value==7?5:7;
+                else if(off==CLK_RESET)value^=1;
+                else assert(false);
+                break;
+            case DENY:denied=true;break;
+            case MISROUTE:off^=4;break;
+            case REVERSE:write=!write;break;
+            default:break;
+            }
+        }
+        if(!d11_check(g,off,n,write,value,denied))
+            timeout(g->error==D11_BUSY || g->error==D11_STUCK?POLL_TIMEOUT:BAD_REG,off);
+    }
+    assert(n==4 && e->off==off && e->store==write && e->repeat);
+    if(write)assert(offered==e->value);
     s->calls++;
     s->stores+=write;
     s->polls+=off==CLK_STATUS;
@@ -84,6 +120,10 @@ static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write) {
     if(!--e->repeat)s->index++;
     /* Resume the existing MAC and pattern fixture only after the
      * complete first script, never after a fault in the first reset. */
+    if(supervised && s->index==s->length) {
+        assert(g->stage==D11_DONE && !g->error);
+        active_guard=NULL;
+    }
     if(!phase && target_phase && s->index==s->length)cursor=83;
     if(write || e->deny)return false;
     memcpy(regs+off,&e->value,4);
@@ -109,6 +149,8 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
     memset(scripts,0,sizeof scripts);
     if(phase)clock_script(0,0,1,0,0);
     clock_script(phase,iost,tries,group,busy);
+    guards[0]=(struct d11_guard){.stage=D11_START};
+    guards[1]=(struct d11_guard){.stage=D11_IOST,.second=true};
     clock_replay=true;
     assert(!run(0x200));
     clock_replay=false;
@@ -123,15 +165,40 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
     assert(shadow_reads==WORDS && cc_writes==1 && ctl_matches==1 && !pcie_writes);
     assert(cursor==(phase?PATTERN_START:38) && r.index==phase);
     if(phase)assert(scripts[0].index==scripts[0].length && scripts[0].stores==4);
-    if(fault==INTERRUPT)assert(!boundary_stop && s->index==cut && s->calls==cut);
+    if(supervised) {
+        struct d11_guard *g=&guards[phase];
+        if(phase)assert(guards[0].stage==D11_DONE && !guards[0].error);
+        assert(g->error==expected_error);
+        guarded++;
+        if(expected_error) {
+            assert(!boundary_stop && active_guard==g && s->index<s->length);
+            if(mutation!=LONG_WAIT && (mutation || fault==INTERRUPT))
+                assert(s->index==cut && s->calls==cut);
+            if(g->error==D11_BUSY)assert(g->busy==501 && s->polls==500+group);
+            if(g->error==D11_STUCK)assert(g->releases==9 && s->stores==11);
+            if(g->error==D11_TIME)assert(g->delay<=6000 && g->delay>5990);
+            if(fault==POLL_DENIED)assert(s->polls==group);
+            if(fault==LOST_CLOCK)assert(s->stores==1 && g->stage==D11_FORCED);
+            if(fault==DELAY_STOP)assert(stall && s->polls==1);
+            /* A late success, delay or subsequent MAC request cannot reopen
+             * the failed fixture or overwrite its first failure. */
+            assert(!d11_check(g,CLK_STATUS,4,false,0,false));
+            assert(!d11_delay(g,1) && !d11_check(g,0x120,4,true,CONTROL,false));
+            assert(g->error==expected_error);
+            active_guard=NULL;
+            contained++;
+        } else assert(!active_guard && boundary_stop && g->stage==D11_DONE);
+    } else if(fault==INTERRUPT)assert(!boundary_stop && s->index==cut && s->calls==cut);
     else if(fault==DELAY_STOP)assert(!boundary_stop && stall && s->polls==1 && s->index==2+2*phase);
     else {
         assert(boundary_stop && s->index==s->length && s->stores==3+tries);
         assert(s->polls==2+2*tries+(busy==501?500:busy));
         assert(s->calls==s->length+(busy==501?500:busy?busy-1:0));
     }
-    clock_runs++;
-    clock_stops+=boundary_stop;
+    if(!supervised) {
+        clock_runs++;
+        clock_stops+=boundary_stop;
+    }
     assert(report.allocated && report.allocated<=sizeof pool);
     for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
     for(unsigned i=0;i<sizeof regs;i++)assert(!regs[i]);
@@ -164,4 +231,49 @@ static void clock_cases(void) {
     clock_case(1,NORMAL_CLOCK,1,0,0,0,0x1008);
     printf("PASS D11 clocks: %u runs, %u MAC boundaries, %u interruptions with clean retries\n",
            clock_runs,clock_stops,clock_runs-clock_stops);
+}
+
+static void supervised_case(unsigned phase,enum clock_fault fault,unsigned tries,
+                            unsigned group,unsigned busy,unsigned cut,
+                            enum mutation change,enum d11_error error) {
+    mutation=change;
+    expected_error=error;
+    clock_case(phase,fault,tries,group,busy,cut,0x1008);
+    if(error) {
+        mutation=UNCHANGED;
+        expected_error=D11_OK;
+        clock_case(1,NORMAL_CLOCK,1,0,0,0,0x1008);
+    }
+}
+
+static void guard_cases(void) {
+    supervised=true;
+    for(unsigned p=0;p<2;p++) {
+        supervised_case(p,NORMAL_CLOCK,9,0,0,0,UNCHANGED,D11_OK);
+        supervised_case(p,STUCK_RESET,9,0,0,0,UNCHANGED,D11_STUCK);
+        supervised_case(p,LOST_CLOCK,1,0,0,0,UNCHANGED,D11_VALUE);
+        supervised_case(p,DELAY_STOP,1,0,1,0,UNCHANGED,D11_ABORT);
+        supervised_case(p,POLL_BUSY,1,0,0,0,LONG_WAIT,D11_TIME);
+        for(unsigned group=0;group<4;group++) {
+            supervised_case(p,POLL_BUSY,1,group,500,0,UNCHANGED,D11_OK);
+            supervised_case(p,POLL_BUSY,1,group,501,0,UNCHANGED,D11_BUSY);
+            supervised_case(p,POLL_DENIED,1,group,501,0,UNCHANGED,D11_DENIED);
+        }
+        for(unsigned i=0;i<13+2*p;i++) {
+            supervised_case(p,INTERRUPT,1,0,0,i,UNCHANGED,D11_ABORT);
+            supervised_case(p,NORMAL_CLOCK,1,0,0,i,CORRUPT,D11_VALUE);
+            supervised_case(p,NORMAL_CLOCK,1,0,0,i,MISROUTE,D11_ORDER);
+            supervised_case(p,NORMAL_CLOCK,1,0,0,i,REVERSE,D11_ORDER);
+            /* The preceding retry rebuilt both nominal scripts. A one
+             * during reset release is covered by the bounded retry cases. */
+            struct clock_event event=scripts[p].events[i];
+            if(!event.store) {
+                supervised_case(p,NORMAL_CLOCK,1,0,0,i,DENY,D11_DENIED);
+                if(event.off!=CLK_STATUS && i!=10+2*p)
+                    supervised_case(p,NORMAL_CLOCK,1,0,0,i,STALE,D11_VALUE);
+            }
+        }
+    }
+    supervised=false;
+    printf("PASS D11 guarded: %u runs, %u faults contained with fresh retries\n",guarded,contained);
 }

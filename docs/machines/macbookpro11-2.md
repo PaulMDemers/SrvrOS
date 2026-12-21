@@ -9,12 +9,38 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 offline D11 guard scope · 21 December 2026
+### BCM4360 offline D11 supervision · 21 December 2026
 
-On f26949480, add independent sequencing, deadline, readback and containment
-checks to the host tools only. Reuse the pinned STA and recorded sessions.
-Next checkpoint is fault injection and clean retry evidence on #681.
-No native access, writes, driver attachment or DMA.
+The host guard in `tools/test_pro112_d11_guard.h` checks both reset
+sequences independently of the response script. It checks offset, width,
+direction, proposed value and readback before returning data. The second
+sequence requires the measured IOST 0x1008 and modeled IOCTL 5 with reset
+released. No MMIO store reaches hardware or changes the mock registers.
+
+A ready result after 500 busy responses and a release on attempt nine
+are accepted. Busy response 501, a ninth unsuccessful release, a denied
+read or unexpected bits stop the attempt. A separate 6,000 us limit on
+requested delays per sequence permits one 500 x 10 us wait plus overhead.
+This is an offline policy. It does not measure elapsed hardware time.
+Two waits of 301 busy replies each exhaust the cumulative budget.
+
+The first error remains latched. The harness exits before the next MAC
+request, checks the simulated PCI configuration and scratch contents,
+clears its private arena and verifies no attachment or DMA. A retry always
+uses a fresh fixture. Device state after an actual failure remains unknown.
+
+Used the private command below with both archived sessions and the same
+pinned STA object on f26949480 plus these changes (main 86f982578).
+The 167 original observations passed. Of 342 supervised runs, 166 were
+injected failures, 166 clean retries and ten successful boundary tests.
+The cases cover both phases, every nominal request position, all four
+polls per phase, stuck reset, stale readbacks, status drift and delays.
+The public host tests also exercise the guard without the private object.
+The host ASan and UBSan runs passed with the private object uninstrumented.
+
+Next model elapsed time and delayed completion across sequence boundaries
+before considering native use. Keep physical writes, attachment and DMA
+disabled.
 
 ### BCM4360 offline D11 clock and reset replay · 21 December 2026
 

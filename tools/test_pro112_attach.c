@@ -18,6 +18,7 @@
 #endif
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
+#include "test_pro112_d11_guard.h"
 #undef osl_writel
 #undef osl_dma_alloc_consistent
 #undef osl_dma_map
@@ -194,6 +195,11 @@ static bool phy_request(unsigned off,unsigned n,bool write) {
     return true;
 }
 static bool clock_replay;
+static struct d11_guard *active_guard;
+static void guard_delay(uint64_t us) {
+    if(stall)d11_stop(active_guard,D11_ABORT);
+    if(!d11_delay(active_guard,us))timeout(DELAY_FAILED,(unsigned)us);
+}
 static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write);
 static bool reset_request(unsigned off,unsigned n,bool write) {
     struct reset_trial *t=reset_test;
@@ -618,7 +624,12 @@ static bool model_revision(const struct sta_revision *r) {
         r->core==42 && r->phy==11 && r->phyrev==1 && r->radio==0x42069000;
 }
 static uint64_t clock_us(void) { static uint64_t t;return t+=50; }
-static bool delay_us(uint64_t us) { return !stall; }
+static bool delay_us(uint64_t us) {
+#ifdef PRO112_PRIVATE
+    if(active_guard)guard_delay(us);
+#endif
+    return !stall;
+}
 static struct sta_bus ops={
     .regs=regs,.ram=ram,.base=0xa0600000,.ram_base=0xa0400000,
     .pool=pool,.physical=0x1000000,.capacity=sizeof pool,
@@ -740,6 +751,7 @@ int wlc_ioctl(void *core,int cmd,void *buf,int n,void *iface) {
 unsigned wlc_detach(void *core) { detaches++;return scenario==PENDING; }
 static bool never_master(bool enable) { assert(false);return false; }
 int main(void) {
+    d11_guard_tests();
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     assert(regs[SHADOW+467]==0xd5);
@@ -1282,6 +1294,7 @@ int main(void) {
     for(unsigned i=0;i<sizeof seeds/sizeof *seeds;i++)pattern_case(seeds[i],0,false,CONTROL,false);
     puts("PASS 79 pattern trials, both readback pairs, restore and control mismatch paths");
     clock_cases();
+    guard_cases();
     for(unsigned i=0;i<68;i++) {
         version_case(patterns[i],0xffff,ASSERT_THEN_CLEAR,1);
         version_case(patterns[i],0x0b01,ASSERT_THEN_CLEAR,1);
