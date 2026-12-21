@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Offline inherited error clearing scope · 21 December 2026
+
+From 30acf99df, main ed685b4dd reviewed. Limit changes to a Pro11,2
+Python model, tests and this record. Replay the paired EFI archives,
+simulate selective write-one-to-clear behavior and inject failures under
+the observed fence. No hardware backend, native change or companion change.
+
 ### BCM4360 cold and warm EFI comparison · 21 December 2026
 
 Ubuntu reached poweroff.target before the cold repeat of 53e79b39ab4daa8f.
