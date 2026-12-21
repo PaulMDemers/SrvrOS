@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Cold and warm ACPI and BCM4360 comparison · 21 December 2026
+
+Ubuntu reached poweroff.target before the cold run of 6e16d02b5a964d92.
+On each boot the two walks matched byte for byte across 21 objects
+(60,342 bytes). XSDT and RSDT pointed to the same 16 children. Neither
+listed HEST. The logged signatures, addresses, order and lengths matched
+across boots. The logs do not contain all table bytes for cross-boot comparison.
+
+The BCM4360 endpoint status, BAR0, D11 selector and all four AER header
+words matched across boots and between EFI and the fenced capture.
+The candidate write still covers BAR0 +0x43c and +0x43d. RP03 Device
+Status was 0x0010 cold and 0x0011 warm. Neither header freshness nor
+exclusive ownership follows from this repeat. Keep clearing disabled.
+
+The single Command fence held through exit. No driver attachment or
+DMA grant. Four snapshots verified, all 396 prior files unchanged.
+Ubuntu verified PCI recovery, clean exFAT, unchanged GRUB and no
+pending boot selection.
+
 ### Native ACPI roots agree, no HEST · 21 December 2026
 
 Warm reboot 6e16d02b5a964d92 (12ce690bc) passed. Both native walks
