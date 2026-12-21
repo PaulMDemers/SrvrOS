@@ -46,6 +46,7 @@ static struct {
     unsigned acks, intervals, pad_writes, prepare, clear, visits;
     uint8_t pad28, pad46;
     bool controller, returning;
+    unsigned transient, control_writes;
 } m;
 
 static struct acpi_table_info tables[8];
@@ -125,6 +126,7 @@ static uint8_t inb(uint16_t port) {
     }
     if (port==EC_COMMAND_PORT && m.fault==CT_TIMEOUT && m.prepare) return 2;
     if (port==EC_COMMAND_PORT) {
+        if (m.transient) { --m.transient; return 2; }
         if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
         if(m.fault==WAKE_SCI && m.intervals>=12)return 0x20|m.available;
         if(m.fault==LID_QUERY && m.samples>=90) return 0x20|m.available;
@@ -199,7 +201,7 @@ static void outb(uint16_t port, uint8_t value) {
         if (m.need_value) {
             if (m.ec_address==EC_SLEEP) {
                 if (m.returning) {
-                    assert(m.ecss==3 && !value && !m.ecss_writes++);
+                    assert((m.ecss==3 || (m.ecss==5 && !(m.wake&1))) && !value && !m.ecss_writes++);
                     m.need_value=false;
                     if (m.fault!=CONNECT_DROP) m.ecss=0;
                     return;
@@ -269,6 +271,11 @@ static void outb(uint16_t port, uint8_t value) {
     }
 }
 static void outw(uint16_t port, uint16_t value) {
+    if (port==PM_CONTROL) {
+        assert(m.returning && value==1 && !(m.control&~0x1c01u) && !m.control_writes++);
+        if (m.fault!=ENTRY_TIMEOUT) m.control=value;
+        return;
+    }
     if(port==PM_STATUS) {
         if (m.returning) {
             assert(m.sources && !m.acks++ && value && value==(m.pm1&0x8100));
@@ -344,19 +351,43 @@ static void wake_cleanup_tests(void) {
     }
     const enum fault faults[]={INTERRUPTS_ON,CT_DECODE,CONNECT_DROP,CT_PAD_LOST,
         WAKE_RESTORE_OTHER,WAKE_RESTORE_NEIGHBOR,WAKE_STUCK};
+    const enum air72_cleanup expected[]={AIR72_CONTEXT,AIR72_DECODE,AIR72_ECSS,AIR72_PADS,
+        AIR72_MASKS,AIR72_MASKS,AIR72_STATUS};
     for (unsigned i=0;i<sizeof faults/sizeof *faults;i++) {
         wake_reset(faults[i]);
-        assert(air72_wake_restore(&sources)==(i<4 ? AIR72_CONTROLLER_PENDING : AIR72_EVENTS_PENDING));
+        assert(air72_wake_restore(&sources)==expected[i]);
         assert(m.acks==(faults[i]==WAKE_STUCK));
     }
     wake_reset(NORMAL);m.status[12]=0x40;
-    assert(air72_wake_restore(&sources)==AIR72_EVENTS_PENDING && !m.enables[12] && !m.acks);
+    assert(air72_wake_restore(&sources)==AIR72_MASKS && !m.enables[12] && !m.acks);
     wake_reset(NORMAL);m.fixed=0;
-    assert(air72_wake_restore(&sources)==AIR72_EVENTS_PENDING && !m.acks);
-    wake_reset(NORMAL);m.control=0;
-    assert(air72_wake_restore(&sources)==AIR72_CONTROLLER_PENDING && !m.commands);
+    assert(air72_wake_restore(&sources)==AIR72_MASKS && !m.acks);
+    for (unsigned u=0;u<=65535;u++) {
+        wake_reset(NORMAL);m.control=u;
+        enum air72_cleanup rc=air72_wake_restore(&sources);
+        if (u&~0x1c01u) assert(rc==AIR72_CONTROL && !m.commands && !m.control_writes);
+        else assert(rc==AIR72_CLEAN && m.control==1 && m.control_writes==(u!=1));
+    }
+    wake_reset(ENTRY_TIMEOUT);m.control=0;
+    assert(air72_wake_restore(&sources)==AIR72_SCI && !m.commands);
     wake_reset(NORMAL);runtime.gpe[0]=1;
-    assert(air72_wake_restore(&sources)==AIR72_CONTROLLER_PENDING && !m.commands);
+    assert(air72_wake_restore(&sources)==AIR72_CONTEXT && !m.commands);
+    runtime.gpe[0]=0;
+    wake_reset(NORMAL);m.transient=500;
+    assert(air72_wake_restore(&sources)==AIR72_CLEAN && m.time>=50000);
+    wake_reset(NORMAL);m.transient=501;
+    assert(air72_wake_restore(&sources)==AIR72_EC_BUSY && !m.commands);
+    wake_reset(STALE_OUTPUT);
+    assert(air72_wake_restore(&sources)==AIR72_EC_BUSY && !m.commands && !m.reads);
+    wake_reset(EC_NO_REPLY);
+    assert(air72_wake_restore(&sources)==AIR72_EC_READ && !m.ecss_writes);
+    wake_reset(ARM_CLEAR_DROPPED);
+    assert(air72_wake_restore(&sources)==AIR72_EWLO && m.writes==1);
+    wake_reset(NORMAL);m.ecss=5;m.wake=0xa4;
+    assert(air72_wake_restore(&sources)==AIR72_CLEAN && m.ecss_writes==1 && !m.writes);
+    wake_reset(ON_BATTERY);m.ecss=5;m.wake=0xa4;
+    assert(air72_wake_restore(&sources)==AIR72_ECSS && !m.ecss_writes);
+    puts("air72-wake-control: PASS all 65536 control values, EC settling, guarded reconnect and distinct refusal signals");
     puts("air72-cleanup: PASS retained and reset fields, foreign bytes, lost writes and selective PM1 acknowledgement");
 }
 static void source_tests(void) {
@@ -364,14 +395,14 @@ static void source_tests(void) {
     for (unsigned i=0;i<=255;i++) {
         arm_reset(NORMAL);
         m.control=1; m.returning=true; m.ecss=i; m.wake=0xa5;
-        assert(air72_wake_disarm()==(i==0 || i==3));
+        assert((air72_wake_disarm()==AIR72_CLEAN)==(i==0 || i==3));
         assert(m.ecss_writes==(i==3) && m.writes==(i==0 || i==3));
         assert(m.wake==((i==0 || i==3)?0xa4:0xa5));
     }
     arm_reset(CONNECT_DROP); m.returning=true; m.control=1; m.ecss=3;
-    assert(!air72_wake_disarm() && m.ecss_writes==1 && !m.writes);
+    assert(air72_wake_disarm()==AIR72_ECSS && m.ecss_writes==1 && !m.writes);
     arm_reset(NORMAL);
-    assert(!air72_wake_disarm() && !m.commands);
+    assert(air72_wake_disarm()==AIR72_CONTROL && !m.commands);
     puts("air72-disarm: PASS all EC sleep bytes, neighboring wake bits, dropped clear and SCI refusal");
     for(unsigned i=0;i<65536;i++) {
         arm_reset(NORMAL);

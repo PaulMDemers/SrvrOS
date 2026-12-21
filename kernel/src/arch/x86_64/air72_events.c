@@ -197,20 +197,39 @@ static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
     return (live & 1) != (unsigned)enable && write_field(ec, EC_WAKE, live ^ 1);
 }
 
-/* After a firmware return, never resume the interrupted EC transaction.
- * Only undo the two fields we armed, using the current neighboring bits.
- * Do not switch ACPI mode, drain a pending query or retry an error. */
-static bool air72_wake_disarm(void) {
-    if (!masked() || inw(PM_CONTROL) != 1 || (inb(EC_COMMAND_PORT) & EC_BUSY)) return false;
+/* A fresh EC owner after firmware. Allow transient input busy, burst
+ * or SMI ownership to settle before the first command only. Never
+ * consume a stale output, issue a query or retry a failed transfer. */
+static enum air72_cleanup air72_wake_disarm(void) {
+    if (!masked() || inw(PM_CONTROL)!=1) return AIR72_CONTROL;
+    for (unsigned i=0; ; ++i) {
+        uint8_t status=inb(EC_COMMAND_PORT);
+        if (!(status & EC_BUSY)) break;
+        if ((status & 1) || i==500 || !timer_delay_us(100)) return AIR72_EC_BUSY;
+    }
     struct ec_transport ec;
     ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
     uint8_t sleep, wake, after;
-    if (!read_field(&ec, EC_SLEEP, &sleep) || (sleep != 0 && sleep != 3)) return false;
+    if (!read_field(&ec, EC_SLEEP, &sleep)) return AIR72_EC_READ;
+    if (sleep==5) {
+        /* The known disconnected boot state needs the same checks as
+         * _REG(3,1). Require stable AC, open lid and disarmed EWLO. */
+        uint8_t lid, confirm;
+        if (!read_field(&ec, EC_LID, &lid) || (lid&3)!=3 ||
+            !read_field(&ec, EC_WAKE, &wake) || (wake&1) || wake==0xfe ||
+            !read_field(&ec, EC_SLEEP, &confirm) || confirm!=5) return AIR72_ECSS;
+    } else if (sleep && sleep!=3) return AIR72_ECSS;
     if (sleep && (!write_field(&ec, EC_SLEEP, 0) || !read_field(&ec, EC_SLEEP, &after) || after))
-        return false;
-    if (!read_field(&ec, EC_WAKE, &wake)) return false;
-    return !(wake & 1) || (set_ewlo(&ec, wake, false) &&
-        read_field(&ec, EC_WAKE, &after) && after == (wake ^ 1));
+        return AIR72_ECSS;
+    uint8_t live;
+    if (!read_field(&ec, EC_WAKE, &live)) return AIR72_EWLO;
+    if (sleep==5) {
+        uint8_t lid;
+        if (live!=wake || !read_field(&ec, EC_LID, &lid) || (lid&3)!=3) return AIR72_EWLO;
+    }
+    if ((live&1) && (!set_ewlo(&ec, live, false) ||
+        !read_field(&ec, EC_WAKE, &after) || after!=(live^1))) return AIR72_EWLO;
+    return AIR72_CLEAN;
 }
 
 static bool active_unchanged(const struct snapshot *active) {
@@ -308,32 +327,42 @@ enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
         s->runtime->fixed!=POWER_BUTTON || s->isolated->fixed!=POWER_BUTTON ||
         pack(s->runtime->gpe) || pack(s->runtime->gpe+8)!=0x0004004000000000ull ||
         pack(s->isolated->gpe) || pack(s->isolated->gpe+8)!=0x0001000000000000ull ||
-        !masked() || inw(PM_CONTROL)!=1) return AIR72_CONTROLLER_PENDING;
+        !masked()) return AIR72_CONTEXT;
+
+    /* Like Linux acpi_suspend_enter, reassert SCI_EN before using the EC.
+     * The pinned _S0 type is zero. Clear only SLP_TYP, never echo SLP_EN
+     * or an unrecognized control bit, and never enter SMM via SMI_CMD. */
+    uint16_t control=inw(PM_CONTROL);
+    if ((control & ~0x1c01u) || inw(PM_CONTROL)!=control) return AIR72_CONTROL;
+    if (control!=1) outw(PM_CONTROL,1);
+    if (inw(PM_CONTROL)!=1) return AIR72_SCI;
 
     /* Drop the owned lid enable before clearing EWLO. Leave any other
      * enable bits untouched even when the remainder cannot be resumed. */
     uint8_t lid=inb(GPE_ENABLE+LID_BYTE);
     if (lid==1) outb(GPE_ENABLE+LID_BYTE,0);
-    if ((inb(GPE_ENABLE+LID_BYTE)&1) || !air72_wake_disarm())
-        return AIR72_CONTROLLER_PENDING;
+    if (inb(GPE_ENABLE+LID_BYTE)&1) return AIR72_LID_MASK;
+    enum air72_cleanup ec=air72_wake_disarm();
+    if (ec!=AIR72_CLEAN) return ec;
+    if (!s->controller->decoded()) return AIR72_DECODE;
     if (pads_match(s->controller,SENSE_OFF)) outb(PAD46,0);
-    if (!pads_match(s->controller,0)) return AIR72_CONTROLLER_PENDING;
+    if (!pads_match(s->controller,0)) return AIR72_PADS;
 
-    if (!wake_masks(s,false)) return AIR72_EVENTS_PENDING;
+    if (!wake_masks(s,false)) return AIR72_MASKS;
     for (unsigned i=OTHER; i<=LID_BYTE; i+=2) {
         uint8_t current=inb(GPE_ENABLE+i), target=s->runtime->gpe[i];
         if (current==target) continue;
-        if (current || (inb(GPE_STATUS+i)&target)) return AIR72_EVENTS_PENDING;
+        if (current || (inb(GPE_STATUS+i)&target)) return AIR72_MASKS;
         outb(GPE_ENABLE+i,target);
-        if (inb(GPE_ENABLE+i)!=target) return AIR72_EVENTS_PENDING;
+        if (inb(GPE_ENABLE+i)!=target) return AIR72_MASKS;
     }
-    if (!wake_masks(s,true)) return AIR72_EVENTS_PENDING;
+    if (!wake_masks(s,true)) return AIR72_MASKS;
     uint32_t status=s3_read_status(S3_STATUS_AIR72);
-    if ((uint16_t)status==UINT16_MAX || (status & (1u<<16))) return AIR72_EVENTS_PENDING;
+    if ((uint16_t)status==UINT16_MAX || (status & (1u<<16))) return AIR72_STATUS;
     if (status & BUTTON_WAKE) outw(PM_STATUS,status & BUTTON_WAKE);
     status=s3_read_status(S3_STATUS_AIR72);
     return !(status & (BUTTON_WAKE | (1u<<16))) && wake_masks(s,true) &&
-        pads_match(s->controller,0) ? AIR72_CLEAN : AIR72_EVENTS_PENDING;
+        pads_match(s->controller,0) ? AIR72_CLEAN : AIR72_STATUS;
 }
 
 bool air72_sources_ready(const struct air72_sources *sources) {

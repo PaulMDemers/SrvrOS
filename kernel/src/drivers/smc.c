@@ -595,10 +595,16 @@ static bool signal_wake_pattern(unsigned flashes) {
     return signal_pulses(flashes, 450000) && signal_pulses(1, 1200000);
 }
 
-bool smc_air72_signal_finish(unsigned flashes) {
-    if (!signal_owner || working || !flashes || flashes>5) return false;
+static bool signal_wake_code(unsigned code) {
+    unsigned first=code/10, second=code%10;
+    return first && first<=4 && second && second<=4 &&
+        signal_wake_pattern(first) && signal_wake_pattern(second);
+}
+
+bool smc_air72_signal_finish(unsigned code) {
+    if (!signal_owner || working) return false;
     signal_owner = false;
-    return signal_info() && signal_wake_pattern(flashes);
+    return signal_info() && signal_wake_code(code);
 }
 
 /* The worker consumes only the latest requested target. A new key

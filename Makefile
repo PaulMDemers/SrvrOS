@@ -3855,7 +3855,7 @@ test-power: test-air72-peers
 test-air72-peers: build/tests/air72-peers-host$(HOST_EXE) build/tests/air72-entry-host$(HOST_EXE)
 	build/tests/air72-entry-host$(HOST_EXE)
 	$<
-build/tests/air72-entry-host$(HOST_EXE): tools/test_air72_entry.c kernel/src/arch/x86_64/air72_entry.inc kernel/src/arch/x86_64/s3_status.h kernel/src/arch/x86_64/s3_vector.h
+build/tests/air72-entry-host$(HOST_EXE): tools/test_air72_entry.c kernel/src/arch/x86_64/air72_wake.h kernel/src/arch/x86_64/air72_entry.inc kernel/src/arch/x86_64/s3_status.h kernel/src/arch/x86_64/s3_vector.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 build/tests/air72-peers-host$(HOST_EXE): tools/test_air72_peers.c kernel/src/arch/x86_64/air72_peers.inc kernel/include/srvros/pci.h kernel/include/srvros/timer.h
@@ -3866,7 +3866,7 @@ build/tests/air72-peers-host$(HOST_EXE): tools/test_air72_peers.c kernel/src/arc
 test-power: test-air72-events
 test-air72-events: build/tests/air72-events-host$(HOST_EXE)
 	$<
-build/tests/air72-events-host$(HOST_EXE): tools/test_air72_events.c kernel/include/srvros/arch.h kernel/src/arch/x86_64/air72_events.c kernel/src/arch/x86_64/air72_events.h kernel/src/arch/x86_64/s3_status.h kernel/src/drivers/ec_transport.c kernel/include/srvros/ec_transport.h
+build/tests/air72-events-host$(HOST_EXE): tools/test_air72_events.c kernel/src/arch/x86_64/air72_wake.h kernel/include/srvros/arch.h kernel/src/arch/x86_64/air72_events.c kernel/src/arch/x86_64/air72_events.h kernel/src/arch/x86_64/s3_status.h kernel/src/drivers/ec_transport.c kernel/include/srvros/ec_transport.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_air72_events.c kernel/src/drivers/ec_transport.c -o $@
 

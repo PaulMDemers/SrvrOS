@@ -941,10 +941,10 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Count short keyboard flashes **before one long flash**. Report the
-   count, whether you saw the long ending, whether a tap was needed
-   and whether the machine restarted by itself. Report ongoing blinking
-   separately. The display may stay black throughout firmware return.
+3. Revision 4 sends **two groups** of short keyboard flashes. Each ends
+   with a long light. Report the two short counts in order, whether a tap
+   was needed and whether the machine restarted by itself. Report any
+   partial pattern separately. The display may stay black during wake.
 4. Photograph a visible stop. If still dark 60 seconds after the tap,
    hold power to turn off, then start Ubuntu. Sign in for collection.
 
@@ -1027,8 +1027,43 @@ on this gated PCH. Allow 100 ms before the empty IDT fallback.
 The delays are bounded on timer loss. Record automatic restart
 independently of the light pattern.
 
+Release `47d74868324441e9` on the Air gave two short flashes, one long
+light and an automatic restart. The signal places the failure after CPU
+context retirement but before runtime event verification. Revision 3
+used the same result for ACPI mode, EC, GPIO and lid enable failures.
+
+### Revision 4 controller recovery
+
+After the verified CPU return, check PM1 control twice with interrupts
+masked. Accept only SCI_EN and sleep type bits. Like
+[Linux after S3](https://github.com/torvalds/linux/blob/v6.18/drivers/acpi/sleep.c#L588-L592),
+reassert SCI_EN and select the board's S0 type zero. Require readback
+before issuing controller commands. Never echo a sleep enable bit.
+This does not send a firmware mode switch or enable CPU interrupts.
+
+Allow up to 50 ms for transient EC ownership to clear before starting.
+Never consume stale output. If ECSS reads 5, require a second matching
+read, open lid, AC and disarmed EWLO before applying the known
+`_REG(3,1)` clear. Verify ECSS, lid, AC and the current wake byte again.
+No failed transaction is replayed. These are possible recovery paths.
+The revision 3 signal did not reveal which condition occurred.
+
+The sequence is short flashes, a long light, more short flashes and a
+second long light. Read the first count down the left and the second
+across the top. Each cell identifies the check that stopped recovery,
+except for the final PCI match.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | CPU context or source ownership | PM1 control | SCI readback | Lid enable |
+| 2 | EC busy | EC initial read | EC sleep state | EC wake byte |
+| 3 | LPC GPIO decode | GPIO state | Runtime enables | Event acknowledgement |
+| 4 | PCI comparison failed | PCI comparison passed | Invalid | Invalid |
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
+For revision 4 repeat that option for the second count. Never infer
+a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log
 indicates the pilot returned before SLP_EN.
@@ -1040,7 +1075,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify wake cleanup and automatic reset on the Air,
+Verify controller and event cleanup and compare PCI resources on the Air,
 interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this

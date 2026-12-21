@@ -71,7 +71,7 @@ static bool timer_delay_us(uint64_t t) {
     return fault!=19;
 }
 static bool smc_air72_signal_finish(unsigned n) {
-    assert(n && n<=5 && disarmed==(n>1) && !flashes && !writes);
+    assert(n>=11 && n<=42 && disarmed==(n!=11) && !flashes && !writes);
     flashes=n;
     return true;
 }
@@ -79,10 +79,10 @@ static bool air_retire_context(const struct wake_page *w) {
     assert(w->low==S3_WAKE_FLOOR && commits && !retired++ && !memcmp(facs,saved,64));
     return fault!=28;
 }
-enum air72_cleanup { AIR72_CONTROLLER_PENDING, AIR72_EVENTS_PENDING, AIR72_CLEAN };
+#include "../kernel/src/arch/x86_64/air72_wake.h"
 static enum air72_cleanup air72_wake_restore(void *p) {
-    assert(p && control==1 && retired==1 && !disarmed++);
-    return fault==29 ? AIR72_CONTROLLER_PENDING : fault==30 ? AIR72_EVENTS_PENDING : AIR72_CLEAN;
+    assert(p && (control==0x1401 || control==1) && retired==1 && !disarmed++);
+    return fault==29 ? AIR72_ECSS : fault==30 ? AIR72_STATUS : AIR72_CLEAN;
 }
 static void outb(uint16_t port,uint8_t v) {
     assert(commits==1 && port==0xcf9 && writes==waits && writes<2);
@@ -118,9 +118,9 @@ static void run(void) {
     case 1:
         assert((!fault || fault>=14) && writes==2);
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
-                         fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 1 :
-                         fault==29 ? 2 : fault==30 ? 3 : fault==31 ? 4 : 5));
-        assert(retired==(flashes>1 || fault==28));
+                         fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
+                         fault==29 ? 23 : fault==30 ? 34 : fault==31 ? 41 : 42));
+        assert(retired==(flashes>11 || fault==28));
     }
 }
 int main(void) {

@@ -23,7 +23,8 @@ struct air72_checkpoint {
 };
 bool air72_event_tables(void);
 /* Terminal firmware return only, after vector withdrawal. */
-enum air72_cleanup { AIR72_CONTROLLER_PENDING, AIR72_EVENTS_PENDING, AIR72_CLEAN };
+#include "air72_wake.h"
+/* Zero means the PCI comparison may proceed. */
 enum air72_cleanup air72_wake_restore(const struct air72_sources *sources);
 /* Seed only from validated ranges. The interpreter never maps the source. */
 struct air72_aml_seed {

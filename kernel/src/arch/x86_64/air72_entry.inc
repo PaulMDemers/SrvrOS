@@ -51,15 +51,12 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
     /* Keep one terminal owner. No PCI writes, BAR access, interrupt
      * delivery or fallthrough to the awake unwind after firmware. */
     if (context && !v->published) {
-        if (inw(AIR_PM1) == AIR_S3_TYPE) outw(AIR_PM1, 1);
         if (timer_delay_us(1000)) {
-            unsigned code = 1;
+            enum air72_cleanup code = AIR72_CONTEXT;
             if (provenance==3 && s3_vector_matches(v) && air_retire_context(w)) {
-                switch (air72_wake_restore(interval->sources)) {
-                case AIR72_CONTROLLER_PENDING: code=2; break;
-                case AIR72_EVENTS_PENDING: code=3; break;
-                case AIR72_CLEAN: code=air72_routes_intact(interval) ? 5 : 4; break;
-                }
+                code=air72_wake_restore(interval->sources);
+                if (code==AIR72_CLEAN)
+                    code=air72_routes_intact(interval) ? AIR72_PCI_SAME : AIR72_PCI_CHANGED;
             }
             (void)smc_air72_signal_finish(code);
         }
