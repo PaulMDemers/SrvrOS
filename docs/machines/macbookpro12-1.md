@@ -8485,3 +8485,41 @@ completion, FPU traps, syscall cancellation, mapping storage, private
 lifetimes, futexes, VMM aliases, post-exit protection and I/O scheduling
 passed. The ordinary kernel built without the diagnostic dispatch wrappers
 or worker and preemption probes.
+
+### Two-CPU invalidation and teardown · 21 December 2026
+
+`make vm-pro121-smp` builds a separate Limine guest with an MP request.
+Only this guest accepts two CPUs. The [trial](../../kernel/diagnostics/pro121_smp_trial.inc)
+uses CPU0 as the sole VMM writer. CPU1 polls for one sequenced request
+at a time with interrupts masked. Release and acquire operations order
+each publication and acknowledgement. Both CPUs use the shared kernel
+root for the synthetic BAR. No physical devices are passed through.
+
+* CPU1 read the first word of all 4,099 mappings and compared it with
+  CPU0's sample. After each removal CPU1 executed INVLPG and had to take
+  the expected non-present read fault before acknowledging. Holding the
+  first and last revocations blocked guard close and a fresh inspection.
+* CPU1 loaded two successive private roots and read the same virtual
+  address in each. CPU0 removed the leaf while CPU1 still held the root.
+  Teardown stayed blocked during delayed invalidation, after the remote
+  fault and during delayed departure. After CPU1 switched back to the
+  kernel root, the guest destroyed each private root once and recovered
+  its frame count. CPU1 reloaded CR3 after the shared branch was detached
+  and faulted on the absent slot before CPU0 reclaimed the tables.
+* One CPU refused entry. An altered final GGTT entry failed the digest
+  check after cleanup. A separate boot held CPU1 in the private root
+  through a bounded wait. The guest refused destruction and exited with
+  the root still registered and its frames retained. The host compared
+  all eight MiB of synthetic BAR contents after each boot.
+
+The guest supplies the remote pin and acknowledgement checks around
+the existing VMM destructor. Production invalidation and current-root
+checks remain local. This covers a fixed pair with cooperative polling,
+one writer and no PCID. Interrupt-driven shootdowns, concurrent writers,
+CPU hotplug and scheduled multi-CPU process exit remain open. No native
+GPU reset, retirement, VT-d activation, USB timing, SSD or Wi-Fi changes.
+
+QEMU/KVM regression runs passed for `vm-pro121-window` and
+`vm-pro121-schedule`, along with `test-vmm-alias-inventory` and
+`test-pro121-post-exit`. The ordinary kernel built without the guest
+entry point or remote teardown probes.

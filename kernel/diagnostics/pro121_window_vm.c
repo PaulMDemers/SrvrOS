@@ -1,4 +1,4 @@
-/* Standalone one-CPU Limine guest. Keep the private leaf operations local
+/* Standalone diagnostic Limine guest. Keep the private leaf operations local
  * to this translation unit, outside the normal kernel and host fixtures. */
 #include <limine.h>
 #include <srvros/latency.h>
@@ -122,12 +122,18 @@ static void prepare(void) {
     invlpg(SLOT);
     branch(0);
 }
+#ifdef SRVROS_PRO121_SMP_VM
+static void flush_detached_branch(void);
+#endif
 static void release(void) {
     branch(0);
     uint64_t old=*top;
     CHECK(__atomic_compare_exchange_n(top,&old,0,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));
     invlpg(SLOT);
     invlpg(OTHER);
+#ifdef SRVROS_PRO121_SMP_VM
+    flush_detached_branch();
+#endif
     for(unsigned i=0;i<4;i++)pmm_free_frame(frames[i]);
     CHECK(!*top && vmm_diagnostic_sole_kernel_root(kernel_cr3));
 }
@@ -161,6 +167,10 @@ static void unique(struct request r) {
 #ifdef SRVROS_PRO121_SCHEDULE_VM
 static void blocked_switch(void),handoff(void);
 #endif
+#ifdef SRVROS_PRO121_SMP_VM
+static bool inspect(struct request);
+#include "pro121_smp_trial.inc"
+#endif
 static bool inspect(struct request r) {
     if(!valid(r) || reserved_guard.io_borrower)return false;
     branch(0);
@@ -188,9 +198,15 @@ static bool inspect(struct request r) {
     }
     for(unsigned i=0;i<1024;i++)scratch[i]=((const volatile uint32_t *)SLOT)[i];
     unique(r);
+#ifdef SRVROS_PRO121_SMP_VM
+    remote_sample();
+#endif
     CHECK(vmm_unmap_page_in_space_impl(r.root,SLOT,&old) && old==r.page);
     branch(0);
     CHECK(pro121_window_read(SLOT)==1);
+#ifdef SRVROS_PRO121_SMP_VM
+    remote_revoke();
+#endif
     CHECK(vmm_reserved_guard_check(&guard,&inventory,&detail));
     reserved_guard.io_borrower=NULL;
     ++serial;
@@ -250,7 +266,11 @@ _Noreturn void pro121_window_vm_start(void) {
     uint32_t a,b,c,d;
     alias_inventory_cpuid(1,&a,&b,&c,&d);
     CHECK((c>>31) && fw(0,4)==0x554d4551);
+#ifdef SRVROS_PRO121_SMP_VM
+    if(fw(5,2)!=2 || b>>24)stop(18,"REFUSED cpu count\n");
+#else
     if(fw(5,2)!=1)stop(18,"REFUSED cpu count\n");
+#endif
     CHECK(LIMINE_BASE_REVISION_SUPPORTED(limine_base_revision));
     CHECK(pci(0)==0x11101af4 && (pci(0x18)&7)==4);
     bar=((uint64_t)pci(0x1c)<<32)|(pci(0x18)&~15u);
@@ -259,7 +279,11 @@ _Noreturn void pro121_window_vm_start(void) {
     alias_inventory_cpuid(0x80000008,&a,&b,&c,&d);
     bits=a&255;
     CHECK(bits>=36 && bits<=52 && bar<=(1ull<<bits)-0x800000);
+#ifdef SRVROS_PRO121_SMP_VM
+    trace("QEMU two CPUs, synthetic BAR found\n");
+#else
     trace("QEMU single CPU, synthetic BAR found\n");
+#endif
     uint64_t mode=alias_inventory_cr4()|0x600;
     __asm__ volatile("mov %0,%%cr4"::"r"(mode):"memory");
     uint64_t wp=(cr0()&~12ull)|65538;
@@ -291,6 +315,9 @@ _Noreturn void pro121_window_vm_start(void) {
     schedule_start();
 #endif
     CHECK(admit(&guard));
+#ifdef SRVROS_PRO121_SMP_VM
+    start_peer();
+#endif
     exercise();
     struct pro121_efi_expected x={.synthetic=true,.nonce=1,.exited=2,.page=0x203000,.smi=5};
     CHECK(pro121_collect(&model,&x));
@@ -305,6 +332,9 @@ _Noreturn void pro121_window_vm_start(void) {
     user_lifetime(false);
     user_lifetime(true);
     timer_unmap();
+#endif
+#ifdef SRVROS_PRO121_SMP_VM
+    peer_teardown();
 #endif
     release();
     CHECK(free==pmm_free_frames() && !(reserved_guard_flags()&512) && read_cr3()==kernel_cr3);

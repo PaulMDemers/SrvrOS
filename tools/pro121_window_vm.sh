@@ -2,6 +2,7 @@
 set -euo pipefail
 dir=build/pro121-window
 if [[ ${1:-} == --schedule ]]; then dir=build/pro121-schedule; fi
+if [[ ${1:-} == --smp ]]; then dir=build/pro121-smp; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 ovmf=${OVMF_DIR:-/usr/share/OVMF}
@@ -47,6 +48,15 @@ trial() {
         tail -c 800 "$tmp/serial" >&2
         exit 1
     fi
+    if [[ $dir == build/pro121-smp && $cpus == 2 ]]; then
+        grep -Fxq 'PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused' "$tmp/result"
+        if [[ $marker == 'REFUSED missing departure ack, root retained' ]]; then
+            ! grep -q 'PASS 2 remote roots' "$tmp/result" || exit 1
+            return
+        fi
+        grep -Fxq 'PASS CPU1 flushed detached branch before reclamation' "$tmp/result"
+        grep -Fxq 'PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery' "$tmp/result"
+    fi
     if [[ $dir == build/pro121-schedule && $cpus == 1 ]]; then
         [[ $(grep -Fxc "PASS syscall_dispatch, 2 queued waiters, 4 LAPIC interrupts, user and exit preempted" "$tmp/result") == 2 ]]
         [[ $(grep -Fxc "PASS SYS_THREAD_CREATE, IDT and IRQ dispatch, 4 tick and EOI checks" "$tmp/result") == 2 ]]
@@ -57,8 +67,18 @@ trial() {
         grep -Fxq "PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused" "$tmp/result"
     fi
 }
-trial 1 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'
-trial 2 37 'REFUSED cpu count'
+cpus=1
+refuse=2
+if [[ $dir == build/pro121-smp ]]; then cpus=2; refuse=1; fi
+trial "$cpus" 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'
+trial "$refuse" 37 'REFUSED cpu count'
 # Valid address and alias count, different flags in the very last PTE.
 printf '\003' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
-trial 1 37 'REFUSED digest after cleanup'
+trial "$cpus" 37 'REFUSED digest after cleanup'
+
+if [[ $dir == build/pro121-smp ]]; then
+    printf '\001' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
+    printf '    cmdline: lost-ack\n' >>"$tmp/limine.conf"
+    mcopy -o -i "$disk" "$tmp/limine.conf" ::/
+    trial 2 37 'REFUSED missing departure ack, root retained'
+fi

@@ -1,0 +1,178 @@
+/* Two-vCPU guest only. CPU0 owns all page-table writes and PMM accounting.
+ * CPU1 never calls the single-CPU registry or accesses a leaf between jobs.
+ * One outstanding request, with publication and completion ordered both ways. */
+#include "../src/arch/x86_64/descriptor_tables.h"
+extern void gdt_load(const struct descriptor_pointer *);
+__attribute__((used,section(".limine_requests")))
+static volatile struct limine_mp_request mp={.id=LIMINE_MP_REQUEST_ID};
+static struct descriptor_pointer guest_gdt,guest_idt;
+enum operation { SAMPLE, REVOKE, ENTER_ROOT, DROP_LEAF, LEAVE_ROOT, PARK };
+#define PRIVATE_VA 0x40000000ull
+static struct {
+    uint64_t sent,ack,held,resume;
+    uint64_t root,observed;
+    uint32_t expected;
+    enum operation op;
+    bool delay;
+} channel;
+static uint64_t acquire(uint64_t *p){return __atomic_load_n(p,__ATOMIC_ACQUIRE);}
+static void publish(uint64_t *p,uint64_t n){__atomic_store_n(p,n,__ATOMIC_RELEASE);}
+static bool reached(uint64_t *p,uint64_t n,unsigned budget){
+    for(unsigned i=0;i<budget;i++){
+        uint64_t v=acquire(p);
+        if(v==n)return true;
+        CHECK(v<n);
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+static void await_seq(uint64_t *p,uint64_t n){
+    if(!reached(p,n,100000000))stop(17,"FAIL remote timeout, resources retained\n");
+}
+static void secondary(struct limine_mp_info *info){
+    __asm__ volatile("cli; cld":::"memory");
+    uint64_t mode=alias_inventory_cr4()|0x600,wp=(cr0()&~12ull)|65538;
+    __asm__ volatile("mov %0,%%cr4; mov %1,%%cr0"::"r"(mode),"r"(wp):"memory");
+    gdt_load(&guest_gdt);
+    __asm__ volatile("lidt %0"::"m"(guest_idt):"memory");
+    uint32_t a,b,c,d;
+    alias_inventory_cpuid(1,&a,&b,&c,&d);
+    CHECK(info->lapic_id==1 && b>>24==1 && read_cr3()==kernel_cr3 &&
+          !(mode&(1ull<<17)) && uc() && (alias_inventory_efer()&2048));
+    publish(&channel.ack,1);
+    for(uint64_t seq=2;;seq++){
+        await_seq(&channel.sent,seq);
+        enum operation op=channel.op;
+        if(channel.delay){
+            publish(&channel.held,seq);
+            await_seq(&channel.resume,seq);
+        }
+        CHECK(read_cr3()==((op==DROP_LEAF || op==LEAVE_ROOT)?channel.root:kernel_cr3));
+        switch(op){
+        case SAMPLE:
+            invlpg(SLOT);
+            CHECK(*(volatile uint32_t *)SLOT==channel.expected);
+            break;
+        case REVOKE:
+            invlpg(SLOT);
+            CHECK(pro121_window_read(SLOT)==1);
+            break;
+        case ENTER_ROOT:
+            write_cr3(channel.root);
+            CHECK(read_cr3()==channel.root && *(volatile uint64_t *)PRIVATE_VA==42);
+            break;
+        case DROP_LEAF:
+            invlpg(PRIVATE_VA);
+            CHECK(pro121_window_read(PRIVATE_VA)==1);
+            break;
+        case LEAVE_ROOT:
+            write_cr3(kernel_cr3);
+            CHECK(read_cr3()==kernel_cr3);
+            break;
+        case PARK:
+            write_cr3(kernel_cr3);
+            CHECK(pro121_window_read(SLOT)==1);
+            break;
+        }
+        channel.observed=read_cr3();
+        publish(&channel.ack,seq);
+        if(op==PARK)for(;;)__asm__ volatile("cli; hlt");
+    }
+}
+static void start_peer(void){
+    struct limine_mp_response *r=mp.response;
+    CHECK(r && !r->flags && !r->revision && !r->bsp_lapic_id && r->cpu_count==2 && r->cpus);
+    struct limine_mp_info *p=r->cpus[0],*q=r->cpus[1];
+    CHECK(p && q && p->processor_id!=q->processor_id && !p->goto_address && !q->goto_address &&
+          (p->lapic_id|q->lapic_id)==1 && p->lapic_id!=q->lapic_id);
+    if(!p->lapic_id)p=q;
+    __asm__ volatile("sgdt %0; sidt %1":"=m"(guest_gdt),"=m"(guest_idt));
+    channel.sent=1;
+    __atomic_store_n(&p->goto_address,secondary,__ATOMIC_RELEASE);
+    await_seq(&channel.ack,1);
+    trace("PASS CPU1 joined kernel root\n");
+}
+static uint64_t submit(enum operation op,bool delay){
+    uint64_t n=acquire(&channel.sent);
+    CHECK(acquire(&channel.ack)==n && n<10000);
+    channel.op=op;
+    channel.delay=delay;
+    publish(&channel.sent,++n);
+    if(delay)await_seq(&channel.held,n);
+    else await_seq(&channel.ack,n);
+    return n;
+}
+static void remote_sample(void){
+    channel.expected=scratch[0];
+    submit(SAMPLE,false);
+}
+static void remote_revoke(void){
+    bool delay=!serial || serial==4098;
+    uint64_t n=submit(REVOKE,delay);
+    if(delay){
+        CHECK(acquire(&channel.ack)==n-1 && !vmm_reserved_guard_close(&guard,&inventory,&detail));
+        CHECK(!inspect(request(0)) && reserved_guard.io_borrower==&serial);
+        publish(&channel.resume,n);
+        await_seq(&channel.ack,n);
+    }
+}
+/* Never call the production destructor with a remote reference. Its
+ * current-root check is local. The fixture supplies the missing pin. */
+static bool retire_root(uint64_t root){
+    if(!root || root!=channel.root || acquire(&channel.ack)!=acquire(&channel.sent) ||
+       channel.observed!=kernel_cr3 || read_cr3()!=kernel_cr3 || channel.op!=LEAVE_ROOT ||
+       !find_address_space_record(root))return false;
+    vmm_destroy_address_space(root);
+    channel.root=0;
+    return !find_address_space_record(root) && pmm_frame_has_tag(root,PMM_FRAME_FREE);
+}
+extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
+static void peer_teardown(void){
+    CHECK(executable_cmdline_request.response && executable_cmdline_request.response->cmdline);
+    const char *args=executable_cmdline_request.response->cmdline;
+    const char lost[]="lost-ack";
+    bool inject=*args!=0;
+    if(inject){
+        for(unsigned j=0;j<sizeof(lost);j++)CHECK(args[j]==lost[j]);
+    }
+    CHECK(acquire(&channel.ack)==1+2*4099);
+    trace("PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused\n");
+    uint64_t free=pmm_free_frames();
+    for(unsigned i=0;i<2;i++){
+        uint64_t root,old;
+        CHECK(vmm_create_address_space(&root));
+        CHECK(vmm_map_page_in_space(root,PRIVATE_VA,frames[3],VMM_PAGE_NO_EXECUTE));
+        channel.root=root;
+        submit(ENTER_ROOT,false);
+        CHECK(channel.observed==root && !retire_root(root));
+        CHECK(vmm_unmap_page_in_space(root,PRIVATE_VA,&old) && old==frames[3]);
+        uint64_t held=pmm_free_frames();
+        for(enum operation op=DROP_LEAF;op<=LEAVE_ROOT;op++){
+            uint64_t n=submit(op,true);
+            CHECK(acquire(&channel.ack)==n-1 && !retire_root(root));
+            CHECK(find_address_space_record(root) && pmm_frame_has_tag(root,PMM_FRAME_PAGE_TABLE) &&
+                  pmm_free_frames()==held);
+            if(inject && op==LEAVE_ROOT){
+                /* Leave CPU1 waiting in the old root. Never free or resume. */
+                CHECK(!reached(&channel.ack,n,1000000) && !retire_root(root));
+                CHECK(channel.observed==root && find_address_space_record(root) &&
+                      pmm_frame_has_tag(root,PMM_FRAME_PAGE_TABLE) && pmm_free_frames()==held);
+                stop(18,"REFUSED missing departure ack, root retained\n");
+            }
+            publish(&channel.resume,n);
+            await_seq(&channel.ack,n);
+            if(op==DROP_LEAF)CHECK(channel.observed==root && !retire_root(root));
+        }
+        CHECK(retire_root(root) && !retire_root(root) && pmm_free_frames()==free);
+    }
+    trace("PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery\n");
+}
+
+/* The parent entry is already absent. Flush paging-structure caches
+ * on the peer before any of the detached table frames can be reused. */
+static void flush_detached_branch(void){
+    CHECK(!*top && !channel.root);
+    submit(PARK,false);
+    CHECK(channel.observed==kernel_cr3);
+    trace("PASS CPU1 flushed detached branch before reclamation\n");
+}
