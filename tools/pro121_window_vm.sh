@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+dir=build/pro121-window
+tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+ovmf=${OVMF_DIR:-/usr/share/OVMF}
+disk=$tmp/guest.img
+truncate -s 64M "$disk"
+mformat -i "$disk" ::
+mmd -i "$disk" ::/EFI ::/EFI/BOOT
+mcopy -i "$disk" build/limine-binary/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+cat >"$tmp/limine.conf" <<'CONF'
+timeout: 0
+serial: yes
+/Pro window
+    protocol: limine
+    path: boot():/srvros.elf
+CONF
+mcopy -i "$disk" "$tmp/limine.conf" "$dir/srvros.elf" ::/
+python3 - "$tmp/table" <<'PY'
+import struct, sys
+with open(sys.argv[1], 'wb') as f:
+    for page in range(16383):
+        f.write(struct.pack('<Q', 0x90001001 + 4096 * page))
+    f.write(struct.pack('<Q', 0x90001001) * (1048576 - 16383))
+PY
+accel=(-accel tcg -cpu max)
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=(-accel kvm -cpu host); fi
+trial() {
+    local cpus=$1 expected=$2 marker=$3 status=0
+    cp "$ovmf/OVMF_VARS_4M.fd" "$tmp/vars"
+    cp "$tmp/table" "$tmp/ggtt"
+    timeout 120 qemu-system-x86_64 -machine q35 "${accel[@]}" -smp "$cpus" -m 512M \
+        -nodefaults -device VGA -display none -nic none -no-reboot \
+        -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE_4M.fd" \
+        -drive if=pflash,format=raw,file="$tmp/vars" \
+        -drive if=virtio,format=raw,snapshot=on,file="$disk" \
+        -object memory-backend-file,id=table,size=8M,mem-path="$tmp/ggtt",share=on \
+        -device ivshmem-plain,memdev=table,addr=05.0 \
+        -device isa-debug-exit,iobase=0xf4,iosize=4 \
+        -serial file:"$tmp/serial" -debugcon file:"$tmp/result" || status=$?
+    cat "$tmp/result"
+    cmp "$tmp/table" "$tmp/ggtt"
+    if [[ $status != "$expected" ]] || ! grep -Fxq "$marker" "$tmp/result"; then
+        echo "unexpected VM exit $status" >&2
+        tail -c 800 "$tmp/serial" >&2
+        exit 1
+    fi
+}
+trial 1 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'
+trial 2 37 'REFUSED cpu count'
+# Valid address and alias count, different flags in the very last PTE.
+printf '\003' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
+trial 1 37 'REFUSED digest after cleanup'

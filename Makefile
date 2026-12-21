@@ -5744,6 +5744,18 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 # Explicit only. The EFI observer and synthetic volume never enter a release.
 .PHONY: test-pro121-efi vm-pro121-efi vm-pro121-efi-kernel test-pro121-efi-import
 P121_EFI := build/pro121-efi
+.PHONY: vm-pro121-window
+P121_WINDOW := build/pro121-window
+$(P121_WINDOW)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(P121_WINDOW)/fault.o: kernel/diagnostics/pro121_window_fault.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(P121_WINDOW)/srvros.elf: $(P121_WINDOW)/window.o $(P121_WINDOW)/fault.o $(P121_EFI)/snapshot.o $(addprefix build/kernel/src/,limine_requests.c.o memory/pmm.c.o memory/mem.c.o sha256.c.o arch/x86_64/gdt.c.o arch/x86_64/gdt.S.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start $(filter %.o,$^) -o $@
+vm-pro121-window: $(P121_WINDOW)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_window_vm.sh
 test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE) $(P121_EFI)/return-test$(HOST_EXE)
 	$<
 	$(P121_EFI)/snapshot-test$(HOST_EXE)

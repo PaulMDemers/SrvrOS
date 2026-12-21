@@ -8186,3 +8186,49 @@ DMA exclusion, cache visibility, plane ownership and reader retirement
 unproven. Keep the inherited display, GPU reset and retirement blocked,
 VT-d inactive for this work, USB timing unchanged, SSD undisturbed and
 Wi-Fi fenced.
+
+### Early-boot inspection window in QEMU · 21 December 2026
+
+Run `make vm-pro121-window`. The [harness](../../tools/pro121_window_vm.sh)
+boots a separate Limine ELF from a disposable FAT image. An 8 MiB
+ivshmem file supplies synthetic GGTT entries. The harness checks guest
+exit codes, debug console markers and byte equality of the backing file
+after each boot. It uses no host disks as guest devices or PCI passthrough.
+
+The [guest](../../kernel/diagnostics/pro121_window_vm.c) uses the real
+PMM, inherited CR3 and VMM with interrupts masked, before scheduling or
+user roots. Its private VMM build admits an aperture without stolen RAM
+and restricts public mutations during the guard to one unrelated RAM
+sibling. It verifies the whole aperture is unmapped before injecting a
+conflict on its last page. Admission must identify that exact alias.
+The guest removes its test alias before admitting the real guard.
+
+Each request binds the owner, epoch, sequence, root, VA, page and flags.
+A private three-table branch holds one supervisor read-only NX slot.
+The guest checks PAT slot 3 for UC, verifies the exact leaf and counts
+aliases before and after volatile loads. It verifies removal and a real
+nonpresent read fault before publishing scratch data or reusing the slot.
+[Fault recovery](../../kernel/diagnostics/pro121_window_fault.S) only
+resumes the designated probe instructions with matching address and
+error code. Unexpected failures terminate the guest without continuing
+into normal startup.
+
+On QEMU/KVM the following checks passed.
+
+* Pages 0, 1 and 0 returned distinct then restored sentinels. The first
+  write faulted with CR0.WP enabled. Competing removal, permission
+  upgrade, recursive inspection, early close and invalid requests failed.
+  The unrelated RAM sibling mapped, changed protection and unmapped.
+* Two 2,048-page walks agreed with each other and the independent model.
+  All 4,099 removals faulted on subsequent read. The private branch
+  returned to empty, the guard closed and the PMM free count recovered.
+* A two-vCPU boot refused entry. A separate single-vCPU boot with changed
+  flags in the final PTE rejected the digest after verified cleanup.
+
+The ordinary kernel built separately. Its preprocessed VMM matched
+`1bb3d961f` and it had no guest entry or fault probe symbols.
+`test-process-mapping-storage`, `test-vmm-alias-inventory` and
+`test-pro121-post-exit` passed. This covers local CPU invalidation only.
+Scheduled kernel integration still needs the lifetime, failure handling
+and remote invalidation work above. The synthetic test establishes no
+firmware, DMA, GPU or scanout ownership and enables no native operations.

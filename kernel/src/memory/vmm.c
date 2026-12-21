@@ -488,6 +488,9 @@ static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,ui
 #else
     kind==RESERVED_ROOT || (root && root!=reserved_guard.root) || read_cr3()!=reserved_guard.root)goto refuse;
 #endif
+#ifdef SRVROS_PRO121_WINDOW_VM
+ if(!window_permits(kind,va,physical,flags))goto refuse;
+#endif
  if(reserved_guard.register_alias && (va & ~4095ull)==reserved_guard.register_alias)goto refuse;
  for(unsigned i=0;i<reserved_guard.writer_count;i++) {
   const struct vmm_alias_span *reg=&reserved_guard.writer_spans[i];

@@ -60,6 +60,9 @@ static bool reserved_guard_observe(struct vmm_alias_inventory *out,struct vmm_un
   struct vmm_alias_inventory io_walk;
   if(!vmm_diagnostic_kernel_physical_unmapped(reserved_guard.root,pages,pages[1].pages?2:1,reserved_guard.bits,
       reserved_guard.ram,reserved_guard.ram_count,&io_walk,d))return false;
+#ifdef SRVROS_PRO121_WINDOW_VM
+  if(!reserved_guard.count)result=io_walk;
+#endif
  }
  for(unsigned first=0;first<reserved_guard.port_count;first+=VMM_ALIAS_SPANS) {
   struct vmm_physical_span ports[VMM_ALIAS_SPANS];
@@ -96,7 +99,14 @@ static bool reserved_guard_begin(struct vmm_reserved_guard *g,uint64_t root,
  const uint64_t *ports,unsigned port_count,const struct vmm_physical_span *extra,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(d)*d=(struct vmm_unmapped_detail){0};
+#ifdef SRVROS_PRO121_WINDOW_VM
+ /* The isolated VM has an ivshmem aperture and no stolen RAM. */
+ bool missing=(!spans || !count) && (spans || count || !aperture.physical ||
+               aperture.pages!=2048 || backing || reg || port_count || extra);
+ if(!g || g->object || g->epoch || !out || missing || count>(extra?VMM_GUARD_RAM_SPANS:VMM_ALIAS_SPANS) ||
+#else
  if(!g || g->object || g->epoch || !out || !spans || !count || count>(extra?VMM_GUARD_RAM_SPANS:VMM_ALIAS_SPANS) ||
+#endif
     !ram || !ram_count || ram_count>VMM_ALIAS_RAM_LIMIT || bits<36 || bits>52)
   return reserved_guard_fail(d,VMM_ALIAS_INPUT);
  if(reserved_guard.owner || __atomic_load_n(&reserved_mutations,__ATOMIC_SEQ_CST))return reserved_guard_fail(d,VMM_ALIAS_BUSY);
