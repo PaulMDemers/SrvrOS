@@ -2401,3 +2401,16 @@ retirement and report decoding. Both machines' Q35 Home tests passed
 settings persistence, damaged settings and RAM recovery. The separate
 Diagnostics run passed menu, resize, independent reports and exit.
 Physical display qualification is pending.
+
+### Air6,2 display return and backing scope
+
+Release 4452684119e509d6 on 01da675b6 returned with persistent Home and
+dragging working, visible tearing, unchanged user files and no SSD receipt.
+Three observations showed the same pipe A layout at 1440 × 900 with a
+6144-byte pitch, plane control 0xd8004400 and offset zero. The counter
+advanced 12 frames in 200019 µs. All five register mappings retired.
+
+Next scope on main ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports
+d1868d1 is opt-in Air6,2 backing inspection before Home. Compare the
+inherited tiled span, fences, GGTT space and free host RAM. Do not change
+Air6,1 admission, bind pages, write GPU registers or change SSD policy.
