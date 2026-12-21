@@ -9,6 +9,16 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 earliest handoff scope · 21 December 2026
+
+On a88e903d5 (main ed685b4dd reviewed separately) add a dedicated
+Pro11,2 RAM-only observer in the diagnostic build, boot code and tools.
+Compare fixed standard configuration status via restored CF8 selection
+after board identification and before ECAM preparation against the existing
+ECAM samples bracketing enumeration. Keep the established PCI Command
+fence. No BAR access, reset, error acknowledgement, driver or DMA grant.
+Next checkpoint is host tests, VM qualification and an unattended run.
+
 ### BCM4360 matched cold and warm returns · 21 December 2026
 
 **Both passive trials passed on 7ccbe2b38c84a70f (313e3ea72).**
