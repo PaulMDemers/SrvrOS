@@ -234,12 +234,26 @@ verified and the incomplete result replayed from archive. All 395 prior
 files matched. Offline checks passed, Ubuntu Wi-Fi recovered, the used
 ticket was cleared and no boot is armed.
 
-The follow-up retains the same endurance profile and packet policy.
-The worker accepts solicited ARP replies during resolution but does
-not answer incoming requests. Compare the aggregate ARP and receive
-filter counters during each 30-second pause and the following TCP open.
-The cause of the timeout remains unverified. Do not infer gateway
-failure from a local TX completion alone.
+Release `0680fc805edf2fad` at `c477063fa` reproduced the second
+TCP open timeout. The first request succeeded with three admitted TCP
+frames and one CCMP open failure in that window. During the 30 s pause
+the pinned gateway sent three unicast ARP requests for the leased IP.
+During the second open it sent two more by broadcast. The diagnostic
+answered none. Both windows showed zero gateway MAC conflicts, zero
+CCMP open failures and zero TCP frames at the filter. The worker polled
+3,001 times during the pause with a maximum observed gap of 12,124 µs.
+The second SYN was sealed and all ten data transmits retired locally.
+
+Unanswered gateway ARP is the leading hypothesis. Test bounded replies
+only to validated requests from the pinned router for the current lease.
+Keep the idle periods, TCP checks and shutdown requirements unchanged.
+The second GET and reconnect remain unqualified in the endurance image.
+
+The worker stopped and cleared its lease, the radio disconnected, keys
+were erased and all 8,049 mappings were released. The single exit
+snapshot verified and archived replay matched. All 398 prior files
+matched and both offline checks passed. Ubuntu Wi-Fi recovered. The
+used request was cleared, recovery verified and no boot armed.
 
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
