@@ -9,6 +9,46 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 matched cold and warm returns · 21 December 2026
+
+**Both passive trials passed on 7ccbe2b38c84a70f (313e3ea72).**
+The qualification manifest matched across runs. Ubuntu journals confirmed
+poweroff.target before the cold run and reboot.target before the warm run.
+The D11 clock image pins the observed RP03 value across enumeration,
+the two PCI passes and the fence checks. The prior incomplete run below
+is preserved separately.
+
+| Observation | Cold start | Warm reboot |
+| --- | --- | --- |
+| RP03 Device Status | 0x0010 | 0x0011 |
+| BCM4360 Device Status | 0x0012 | 0x0012 |
+| Endpoint AER uncorrectable / correctable | 0x8000 / 0x2000 | 0x8000 / 0x2000 |
+| Link | Gen1 ×1 | Gen1 ×1 |
+| BAR0 / BAR2 bases | 0xa0600000 / 0xa0400000 | 0xa0600000 / 0xa0400000 |
+| D11 IOCTL / IOST | 0 / 0x1008 | 0 / 0x1008 |
+| D11 reset control / status | 1 / 0 | 1 / 0 |
+
+Only bit 16 of RP03 +0x48 differed in both 35-dword passes. Correctable
+Error Detected was set only after warm reboot. The endpoint's Completer
+Abort and Advisory Non-Fatal bits were already present before enumeration
+on both boots. No acknowledgements were issued. Sticky bits cannot
+distinguish retained errors from errors newly raised during startup.
+
+On both boots the sole endpoint Command write changed 0006 to 0402.
+Transactions Pending was clear on poll one. Bus mastering stayed off
+through exit. Both D11 samples per boot matched, all mappings retired
+and all three table frames were released. No STA attachment, DMA grant,
+selector, MMIO or bridge writes. Both four-log archives replayed, and
+all 352 cold and 356 warm pre-existing workspace files were unchanged.
+Both automatic checks verified Ubuntu binding and selectors, clean exFAT,
+unchanged GRUB, Ubuntu first and no pending boot request.
+
+Cold start reproduced the baseline with D11 in reset. It does not prove
+power removal, retirement of posted writes or recovery after a failed
+write. Keep native resets and attachment disabled. Next inspect the
+earliest available endpoint error evidence and firmware handoff offline
+before considering additional passive instrumentation.
+
 ### BCM4360 cold versus warm comparison · 21 December 2026
 
 Release cd0b12ba3e20b20c (2cc117995) after Ubuntu reboot.target
