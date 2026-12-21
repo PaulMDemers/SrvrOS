@@ -9,6 +9,27 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### BCM4360 header present before Limine · 21 December 2026
+
+Warm reboot 53e79b39ab4daa8f (e469ea8c1) passed. Before Limine the
+primary BAR0 selector read 0x18001000 (D11) before, between and after
+two AER header samples. Both matched both fenced kernel copies across
+all four words. Completer Abort and Advisory Non-Fatal were already set.
+The candidate Memory Write from requester 00:00.0 covers BAR0 bytes
++0x43c and +0x43d. This establishes the checkpoint window only. The
+event-time selector, writer, data and age of the header remain unknown.
+Do not replay the write. Repeat the paired observation after poweroff
+to compare against this warm boot.
+
+EFI inherited Command 0x0006 and performed only PCI configuration reads.
+The kernel switched Command once to 0x0402 and verified it through exit.
+No driver attachment, DMA grant, BAR access, selector write or error
+clearing. Both workspace VM cases and offline fault tests passed. All
+four native snapshots matched archive replay and 384 prior files were
+unchanged. Ubuntu verified PCI recovery, clean exFAT, unchanged GRUB
+and no pending boot selection.
+
 ### Pre-Limine BCM4360 header and selector scope · 21 December 2026
 
 From 449b5fb56, reviewed main ed685b4dd, unchanged companion pins.
