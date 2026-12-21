@@ -10,6 +10,10 @@ static struct {
     bool busy,injected,changing,attached;
     const char *fault;
 } window;
+static bool parallel_permits(enum reserved_mutation,uint64_t,uint64_t,uint64_t);
+static void parallel_invlpg(uint64_t);
+static _Thread_local unsigned cpu_index;
+static bool parallel_active,shoot_pending;
 #include "pro121_selective_guard.inc"
 static bool inject(const char *name) {
     if(strcmp(window.fault,name))return false;
@@ -18,6 +22,7 @@ static bool inject(const char *name) {
 }
 static void interrupt_callback(bool mapped);
 static void inspect_invlpg(uint64_t address) {
+    if(cpu_index) {parallel_invlpg(address);return;}
     if(address!=WINDOW_VA) {
         assert(reserved_mutations==1 && !window.changing);
         ++window.other_invalidations;
@@ -33,7 +38,7 @@ static void inspect_invlpg(uint64_t address) {
     window.translation=tables[3][3];
 }
 static bool owner_live(void) {
-    return inspection_context() && !reserved_mutations && !window.changing && unique_path();
+    return !shoot_pending && !parallel_active && inspection_context() && !reserved_mutations && !window.changing && unique_path();
 }
 /* Require the rest of the MMIO table to remain absent, even for a
  * different page or a huge alias. No reserved RAM tags for the GGTT. */
@@ -62,6 +67,7 @@ static bool exact_leaf(uint64_t serial,unsigned block) {
         vmm_diagnostic_readonly_register_aliases(root,&leaf,1,39,state.ram,state.count) &&
         absent_except(block) && owner_live();
 }
+#include "pro121_parallel.inc"
 #include "pro121_preemption.inc"
 static void interrupt_callback(bool mapped) {
     interrupt_at(mapped?MAP_CALLBACK:UNMAP_CALLBACK);
@@ -174,10 +180,20 @@ static bool window_words(unsigned off,unsigned n,uint32_t *out) {
         if(!owner_live())assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0));
     }
     if(!exact_leaf(serial,block))return false;
+    bool parallel=window.completed==17 && !strncmp(window.fault,"smp-",4);
+    if(parallel && !parallel_trial()) {
+        stop_cpus();
+        return false;
+    }
     if(window.completed==17 && (inject("unmap") || (schedule.cancel && inject("pause-unmap"))))tables[3][3]=0;
     window.changing=true;
     if(!vmm_unmap_page_in_space_impl(root,WINDOW_VA,&old) || old!=page)return false;
     window.changing=false;
+    if(parallel) {
+        bool flushed=shoot(WINDOW_VA);
+        stop_cpus();
+        if(!flushed)return false;
+    }
     if(!vacant_window() || window.invalidations!=2*serial)return false;
     if(window.completed==4095 && inject("drift"))scratch[1022]^=2;
     window.busy=false;
@@ -236,7 +252,7 @@ static int inspection_case(const char *fault) {
     }
     inbox.enabled=!strncmp(fault,"async-",6);
     schedule.enabled=inbox.enabled || !strcmp(fault,"preempt") || !strncmp(fault,"cancel-",7) || !strncmp(fault,"pause-",6);
-    if(schedule.enabled)reader.words=scheduled_words;
+    if(schedule.enabled || !strncmp(fault,"smp-",4))reader.words=scheduled_words;
     bool multi=schedule.enabled || !strcmp(fault,"multi") || !strncmp(fault,"peer-",5);
     if(multi)register_peers();
     if(!strcmp(fault,"clean")) {
@@ -301,7 +317,7 @@ static int inspection_case(const char *fault) {
         return 0; /* Independent process per fault. Never recycle a failed guard. */
     }
     if(!schedule.cancelled) {
-        assert(!strcmp(fault,"clean") || !strcmp(fault,"multi") || !strcmp(fault,"preempt") || !strcmp(fault,"async-run"));
+        assert(!strcmp(fault,"clean") || !strcmp(fault,"multi") || !strcmp(fault,"preempt") || !strcmp(fault,"async-run") || !strcmp(fault,"smp-run"));
         assert(window.invalidations==8192 && window.completed==4096);
         if(schedule.enabled)assert(schedule.points==63 && schedule.requests==65+inbox.extra &&
             schedule.resumes==65 && schedule.deferred==44 && !schedule.pending);

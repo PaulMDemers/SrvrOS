@@ -54,6 +54,8 @@ static bool inspection_context(void) {
         (peers.enabled ? peer_inventory() : !address_space_count && !address_space_occupancy);
 }
 static bool inspection_permits(enum reserved_mutation kind,uint64_t addr,uint64_t physical,uint64_t flags) {
+    if(shoot_pending)return false;
+    if(parallel_active)return parallel_permits(kind,addr,physical,flags);
     if(!window.attached)return true;
     if(peers.enabled && (kind==RESERVED_SWITCH || peers.active))
         return peer_permits(kind,addr,physical,flags);

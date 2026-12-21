@@ -7995,3 +7995,44 @@ The optimized and AddressSanitizer/UndefinedBehaviorSanitizer runs of
 the owner cases produced identical output, including 54 retained faults.
 All five threaded cases passed under ThreadSanitizer. The alias-inventory
 and post-exit regressions passed.
+
+### Parallel host writers and cross-CPU invalidation · 21 December 2026
+
+The [parallel fixture](../../tools/pro121_parallel.inc) runs four Linux
+threads against one synthetic root during inspection of GGTT page 17.
+The coordinator validates the existing tree before and after each batch.
+The host mutation filter admits two writers only for the scheduled
+operation and preallocated ordinary leaves. The VMM lookup counter is
+thread-local for this fixture. No worker allocates a page table or
+dereferences a GPU address.
+
+In each of 32 rounds the writers map, remove write permission from and
+unmap distinct leaves through the public VMM calls. A barrier in the
+invalidation callback confirms both calls are in flight after their
+stores. The coordinator and fourth participant also attempt prohibited
+operations. In the second half of each round the writers compete for
+one leaf. A host-only atomic claim selects a single winner and only
+that writer can downgrade or remove the leaf. The run observed 96
+overlapping pairs and 32 single-winner races.
+
+Each participant keeps simulated translations. Acknowledgements must
+match the CPU, root, guard epoch, read serial, invalidation generation
+and virtual page. The coordinator delays CPU 3 on each invalidation,
+checks that three replies cannot authorize reuse or release, then
+requires all four replies and cleared translations. The successful
+run covered 288 ordinary page invalidations plus the inspection slot
+itself for 1,156 acknowledgements. Both full GGTT walks matched.
+
+Ten failures retained the guard before page 17 could be published.
+They cover an omitted reply, replay, duplicate CPU, wrong root, epoch,
+serial, address or generation, a stale slot translation and stale write
+access after a permission downgrade. The fixture injects these faults
+in the simulated CPU or reply data. It does not send real processor
+interrupts, perform hardware TLB invalidation or establish native SMP
+safety. It assumes fixed membership and a stable page-table hierarchy.
+No scheduler, driver, device configuration or boot changes.
+
+Run `make test-pro121-owner` for the complete suite. The optimized
+suite passed with 64 retained failures. All 11 new `smp-*` cases passed
+under ThreadSanitizer and under AddressSanitizer/UndefinedBehaviorSanitizer.
+The alias-inventory and post-exit regressions passed.

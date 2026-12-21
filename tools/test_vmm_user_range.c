@@ -11,7 +11,12 @@ static unsigned switches;
 static uint64_t test_rflags, test_efer=1ull<<11;
 static uint32_t test_physical_bits=52;
 static uint32_t test_maxext=0x80000001u, test_nx=1u<<20;
-static unsigned cpuid_calls, efer_calls, table_reads;
+static unsigned cpuid_calls, efer_calls;
+#ifdef SRVROS_VMM_TEST_INSPECTION
+static _Thread_local unsigned table_reads;
+#else
+static unsigned table_reads;
+#endif
 static uint64_t vmm_test_rflags(void) { return test_rflags; }
 static uint64_t vmm_test_irq_save(void) { uint64_t old=test_rflags;test_rflags&=~(1ull<<9);return old; }
 static void vmm_test_irq_restore(uint64_t flags) { test_rflags=flags; }
