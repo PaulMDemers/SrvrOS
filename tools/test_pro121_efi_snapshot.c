@@ -96,6 +96,10 @@ static void return_inputs(void) {
 #ifdef PRO121_FIRST
     assert(p121_recipe(line) && !p121_recipe(NULL));
     const char *bad[]={
+#ifdef PRO121_COMPARE
+                       "srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=stream "
+                       "srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0123456789abcdef",
+#endif
 #ifdef PRO121_STREAMLINED
                        "srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=init "
                        "srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0123456789abcdef",

@@ -34,6 +34,34 @@ static bool pro121_stream_classes(uint64_t *table,const struct intel_backing_res
     return !c.unknown && c.groups==1 && c.flags==1 && c.uniform==interior &&
         c.largest==interior && c.cross==interior && c.stolen==interior && c.longest==interior;
 }
+#ifdef PRO121_COMPARE
+#include "pro121_linear.h"
+struct pro121_comparison {
+    uint64_t begin,linear_end,grouped_start,end;
+    bool linear,unchanged,grouped;
+};
+
+/* Linear is read-only. Recheck every ordered word against the bound
+ * import between timings, before grouping destroys the saved order. */
+static struct pro121_comparison pro121_compare(uint64_t *table,const struct intel_backing_result *b) {
+    struct pro121_comparison c={0};
+    c.begin=pro121_ticks();
+    c.linear=linear_classes(table,b);
+    c.linear_end=pro121_ticks();
+    c.unchanged=pro121_table_equal(table,P121_MAX_TABLE);
+    if(c.unchanged) {
+        c.grouped_start=pro121_ticks();
+        c.grouped=pro121_stream_classes(table,b);
+        c.end=pro121_ticks();
+    }
+    return c;
+}
+static bool pro121_compare_ok(struct pro121_comparison c) {
+    return c.linear && c.unchanged && c.grouped && c.begin && c.begin<c.linear_end &&
+        c.linear_end<c.grouped_start && c.grouped_start<c.end;
+}
+#endif
+
 static void pro121_stream_clear(volatile uint64_t *table) {
     for(unsigned i=0;i<P121_MAX_TABLE;i++)table[i]=0;
 }

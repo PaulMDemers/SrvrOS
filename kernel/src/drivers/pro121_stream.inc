@@ -27,8 +27,16 @@ static void pro121_stream_trial(const struct pro121_cpu *cpu,struct backing_adap
         if(flags&512)__asm__ volatile("sti":::"memory");
         if(!views || !a->fenced() || !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))goto done;
     }
-    ok=t.samples==4 && pro121_first_match(table,t.watch.entries) &&
-        pro121_stream_classes(table,b);
+    if(t.samples!=4 || !pro121_first_match(table,t.watch.entries))goto done;
+#ifdef PRO121_COMPARE
+    struct pro121_comparison c=pro121_compare(table,b);
+    ok=pro121_compare_ok(c);
+    console_printf("pro121-compare: begin=%u linear_end=%u grouped_start=%u end=%u linear=%u unchanged=%u grouped=%u accepted=%u\n",
+        c.begin,c.linear_end,c.grouped_start,c.end,(uint64_t)c.linear,(uint64_t)c.unchanged,
+        (uint64_t)c.grouped,(uint64_t)ok);
+#else
+    ok=pro121_stream_classes(table,b);
+#endif
 done:
     pro121_stream_clear(table);
     if(!ok || !a->fenced() || !p121_ring_held() || !pro121_first_ready()) {

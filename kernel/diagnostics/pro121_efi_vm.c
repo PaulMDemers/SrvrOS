@@ -104,6 +104,9 @@ _Noreturn void pro121_efi_vm_start(void) {
     trace("prewake table rejects=10 hardware=0\n");
 #ifdef PRO121_STREAM_VM
     if(pro121_stream_vm()!=0)finish("stream failed\n");
+#ifdef PRO121_COMPARE
+    trace("classifiers accepted=2 unchanged=1 rejects=7 hardware=0\n");
+#endif
     trace("stream walks=6 points=5 enabled-empty=1 released=1 private_frames=0 hardware=0\n");
 #endif
 #endif

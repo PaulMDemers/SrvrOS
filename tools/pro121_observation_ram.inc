@@ -160,7 +160,30 @@ static bool ram_observation(void) {
     if(fault_case==BAD_GUARD)table[P121_MAX_TABLE-1]^=2;
     for(unsigned i=0;i<P121_MAX_TABLE;i++)
         if(table[i]!=0x90001001ull+4096ull*(i<16383?i:0))goto done;
-    ok=v.walks==6 && v.checkpoints==6 && w.passes==4 && pro121_stream_classes(table,&b.audit);
+    if(v.walks!=6 || v.checkpoints!=6 || w.passes!=4)goto done;
+#ifdef PRO121_COMPARE
+    /* An unrelated gap flag passes the linear predicate but fails the
+     * intervening full comparison. Grouping must never start in that case. */
+    table[5000]^=2;
+    struct pro121_comparison changed=pro121_compare(table,&b.audit);
+    assert(changed.linear && !changed.unchanged && !changed.grouped_start && !pro121_compare_ok(changed));
+    table[5000]^=2;
+    struct pro121_comparison measured=pro121_compare(table,&b.audit);
+    assert(pro121_compare_ok(measured));
+    for(unsigned n=0;n<6;n++) {
+        struct pro121_comparison bad=measured;
+        if(n==0 || n==2)bad.linear=false;
+        if(n==1 || n==2)bad.grouped=false;
+        if(n==3)bad.unchanged=false;
+        if(n==4)bad.linear_end=bad.begin;
+        if(n==5)bad.end=bad.grouped_start;
+        assert(!pro121_compare_ok(bad));
+        if(fault_case==52+n){measured=bad;break;}
+    }
+    ok=pro121_compare_ok(measured);
+#else
+    ok=pro121_stream_classes(table,&b.audit);
+#endif
 done:
     assert(!v.page && v.opened==v.closed && p121_ring_held());
     pro121_clear_words(&b);

@@ -212,7 +212,9 @@ int main(int argc,char **argv) {
     fault_case=atoi(argv[1]);
 #endif
 #ifdef PRO121_INIT_AUDIT
-#ifdef PRO121_CONSOLIDATION_TEST
+#if defined(PRO121_COMPARE) && !defined(PRO121_STREAM_VM)
+    assert(fault_case<=57);
+#elif defined(PRO121_CONSOLIDATION_TEST)
     assert(fault_case<=LAST_WALK_FAULT);
 #else
     assert(fault_case<=CPU_ALIAS);
@@ -220,7 +222,7 @@ int main(int argc,char **argv) {
     assert(p121_reserve_ring() && !p121_ring_verified);
     p121_ring_verified=ram_observation();
 #ifdef PRO121_CONSOLIDATION_TEST
-    if(fault_case>=DRIFT_WALK)assert(injected==(fault_case<TORN_WALK?1u:2u));
+    if(fault_case>=DRIFT_WALK && fault_case<=LAST_WALK_FAULT)assert(injected==(fault_case<TORN_WALK?1u:2u));
 #endif
     assert(p121_ring_verified==(fault_case<REMOTE_RING));
 #else

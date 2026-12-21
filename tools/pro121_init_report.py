@@ -19,8 +19,12 @@ def survey(text):
     return dict(wake=wake, initialization=policy, blitter=bcs, routing=routing)
 
 
-def replay(session, logs, release, *, stream=False):
-    stages = mappings(session, logs, release, first='stream' if stream else 'init')
+def replay(session, logs, release, *, stream=False, compare=False):
+    if compare and stream:
+        raise ValueError('select one observation profile')
+    profile = 'compare' if compare else 'stream' if stream else 'init'
+    stages = mappings(session, logs, release, first=profile)
+    stream = stream or compare
     text = logs['boot.log'].decode()
     rows = [line for line in text.splitlines() if line.startswith('pro121-first:')]
     if len(rows) != 2:
@@ -33,6 +37,9 @@ def replay(session, logs, release, *, stream=False):
             not re.search(rf'^pro121-efi-boot: start={start[1]} ', text, re.M) or
             not text.index(rows[0]) < text.index('pro121-wake: phase=') < text.index('pro121-init: state=') < text.index(rows[1])):
         raise ValueError('missing EFI or wake binding')
+    comparisons = [line for line in text.splitlines() if line.startswith('pro121-compare:')]
+    if len(comparisons) != int(compare):
+        raise ValueError('unexpected classifier evidence count')
     if stream:
         stamps = [line for line in text.splitlines() if line.startswith('pro121-clock:')]
         timing = re.fullmatch(r'pro121-clock: point0_done=(\d+) released=(\d+)', stamps[0]) if len(stamps) == 1 else None
@@ -40,10 +47,19 @@ def replay(session, logs, release, *, stream=False):
             raise ValueError('missing or unordered blitter timestamps')
         expected = [f'pro121-page: sample={n} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=1'
                     for n in range(4)]
+        if compare:
+            match = re.fullmatch(r'pro121-compare: begin=(\d+) linear_end=(\d+) grouped_start=(\d+) end=(\d+) '
+                                 r'linear=1 unchanged=1 grouped=1 accepted=1', comparisons[0])
+            if not match:
+                raise ValueError('classifier disagreement or invalid baseline')
+            begin, linear_end, grouped_start, finish = map(int, match.groups())
+            if not int(start[2]) < begin < linear_end < grouped_start < finish < int(timing[1]):
+                raise ValueError('invalid classifier timestamps')
+            expected.append(comparisons[0])
         expected.append('pro121-stream: layout=2 watched=4 entries=1048576 matches=3 ring=16 '
                         'shared=49154 guard=1 private_frames=0 writes=0 grant=0')
         evidence = [line for line in text.splitlines() if line.startswith(
-            ('pro121-stream:', 'pro121-page:', 'pro121-private:', 'pro121-pair:'))]
+            ('pro121-stream:', 'pro121-compare:', 'pro121-page:', 'pro121-private:', 'pro121-pair:'))]
         if (evidence != expected or
                 not text.index(rows[0]) < text.index(expected[0]) < text.index(expected[-1]) < text.index(stamps[0]) < text.index('pro121-wake: phase=')):
             raise ValueError('invalid streamlined mapping or requester evidence')
@@ -61,4 +77,8 @@ def replay(session, logs, release, *, stream=False):
     if stream:
         result['ticks'] = dict(efi=int(start[1]), imported=int(start[2]), point0_done=int(timing[1]),
                                released=int(timing[2]), end=int(end[1]))
+    if compare:
+        result['classifier_ticks'] = dict(begin=begin, linear=linear_end-begin,
+                                          recheck=grouped_start-linear_end, grouped=finish-grouped_start,
+                                          end=finish)
     return result

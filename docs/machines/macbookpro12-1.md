@@ -7477,3 +7477,33 @@ Passed `make test-pro121-wake test-pro121-private test-pro121-owner
 test-pro121-efi-import test-intel-gt-access`. Host tests only. No
 native change, reboot, GPU reset, retirement, VT-d activation, USB
 timing change, SSD intervention or Wi-Fi access.
+
+### Same-snapshot classifier timing trial · 21 December 2026
+
+`make vm-pro121-compare` builds the separate `srvros.pro121-bcs=compare`
+profile in `build/pro121-compare`. Retain two kernel import walks and
+six full display walks. After the final EFI comparison, time the linear
+predicate, recheck all 1,048,576 ordered entries against the import,
+then time the destructive grouping predicate on that same RAM table.
+Grouping never starts after an intervening mismatch. Erase scratch on
+either outcome. Only two acceptances, exact equality and increasing
+timestamps can reach the remaining platform, ring and wake checks.
+Neither timing nor the comparison requires a new GPU access.
+
+The `pro121-compare` row records four ordered TSC readings before
+wake. Replay with `pro121_init_report.replay(..., compare=True)`.
+Report each classification and the intervening check separately.
+Linear always runs first, so cache state and measurement order may
+affect this single comparison. A native result is pending.
+
+The OVMF guest used the shared predicates with the imported synthetic
+table. It rejected a changed aperture flag, both disagreement directions,
+joint refusal, a failed equality check and two invalid intervals. The
+clean enabled-empty fixture completed the guarded survey, saved the
+USB receipt and returned to the default boot stand-in. Missing handoff
+and missing storage controls also passed.
+
+Host tests passed for 66 table classifications, both stable queue
+states, 37 pre-wake refusal cases in the compare adapter, receipt replay,
+private RAM, CPU exclusion, EFI import and GT access. No change to GPU
+reset, retirement, VT-d, USB timing, SSD handling or Wi-Fi fencing.

@@ -6,7 +6,11 @@
 #if !defined(PRO121_FIRST) || !defined(PRO121_INIT_AUDIT) || !defined(PRO121_MAPPING_TRACE)
 #error Streamlined observation requires EFI mapping and five-point admission
 #endif
+#ifdef PRO121_COMPARE
+#define PRO121_BCS_MODE "compare"
+#else
 #define PRO121_BCS_MODE "stream"
+#endif
 #elif defined(PRO121_INIT_AUDIT)
 #define PRO121_BCS_MODE "init"
 #else
