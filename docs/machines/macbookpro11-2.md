@@ -9,6 +9,15 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 pre-Limine checkpoint scope · 21 December 2026
+
+On 95d61ed39 (reviewed main ed685b4dd), adapt the Pro12,1 EFI PCI I/O
+and RAM handoff pattern to a dedicated Pro11,2 observer. Stage it between
+GRUB and Limine only in the qualified Retina diagnostic. Compare standard
+status with the existing two early samples and ECAM, retaining the same
+Command fence. No new PCI writes, BAR access, attachment, DMA or NVRAM
+record. Dependencies remain at the recorded pins.
+
 ### BCM4360 early status after cold and warm starts · 21 December 2026
 
 Both unattended runs passed on da7055c7c24af915 (b91569ca0), with the
