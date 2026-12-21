@@ -7583,3 +7583,93 @@ exclusion remain unproven. No mapping or retirement authority.
 Wake released in 107,242 µs, all 16 views closed, and no mapping
 writes occurred. SSD continuity, VT-d inactive and Wi-Fi fencing
 checks passed. No reset, retirement, USB timing changes or rearm.
+
+### Exclusive ownership after both five-point states · 21 December 2026
+
+**Decision.** Keep native flips, GPU reset, retirement, mapping changes
+and VT-d activation blocked. The enabled-empty boot closes the missing
+physical observation for **preserving** the firmware queue. Neither
+state establishes exclusive use of the device. In particular, do not
+treat an enabled empty ring as disabled, borrow it, or release its 16
+pages on a disabled boot.
+
+The [host replay](../../tools/pro121_queue_review.py) verifies each
+archive independently before comparing records. It uses the raw
+cumulative receipts, workspace hashes and the matching profile. It
+does not combine assurances across boots.
+
+| Release | Five BCS samples | Gap between first two routing samples | Gap between last two |
+| --- | --- | ---: | ---: |
+| `7808a276ec364cc6` | disabled | 106,093 µs | 1,992 µs |
+| `7431edf0a2f5341f` | disabled | 105,911 µs | 1,991 µs |
+| `e94df44528f72134` | enabled empty | 105,915 µs | 2,002 µs |
+
+The display, register, framebuffer translation, ring translation and
+full GGTT records agreed across all three boots and all three recorded
+mapping stages. These fingerprints cannot distinguish the queue states
+or detect silent pixel writes. All nine routing samples showed inactive
+mailboxes and display audio bus mastering enabled. The gaps are from
+the end of one routing sample to the beginning of the next. They are
+not a measurement of actual firmware or DMA activity.
+
+| Required same-boot assurance | Outcome in each boot |
+| --- | --- |
+| Firmware | EFI exit and a sealed SrvrOS port leave runtime firmware and SMM access unresolved. |
+| Engines | Empty sampled queues and clear pending bits do not drain execution, posted writes or prefetch. |
+| DMA | Shared translation was off twice. The 23 other master enables do not establish traffic. Both SSD engines were running. Wi-Fi remained fenced. |
+| Readers | Primary A was stable. Auxiliary check reason 6 remained. No prior-reader completion or buffer reuse fence was issued. |
+| Cache | The 4,160-page temporary CPU exclusion closed before the requester checks. It supplied no writable alias or device visibility guarantee. |
+
+All [eight completion obligations](../../kernel/include/srvros/intel_completion_audit.h)
+remained open in every boot. The five [handoff assurances](../../kernel/include/srvros/scanout_handoff.h)
+are separate requirements. Neither is a count of failed mapping walks.
+
+#### Which path is closest?
+
+* **One reversible display-only excursion.** The 7,407 external pages
+  before the ring fit one aligned 4,160-page slot. The 51 possible
+  starts overlap. Only GPU pages [8704,12864) have the temporary CPU
+  guard evidence. This path can keep the original untouched and avoid
+  changing translations. It needs an owner for both surfaces, all
+  aliases, visibility and the plane, plus a protected fresh baseline.
+  Prove the forward and reverse latches and independent reader
+  retirement before restoring the spare. Continuous rotation with
+  only these two images would eventually overwrite the original.
+* **Two private surfaces.** The external run falls 913 pages short
+  for two complete slots. Publishing private RAM elsewhere adds GPU
+  address ownership, removal of conflicting access, translation
+  invalidation and verified restoration. The repeated off-aperture
+  scratch mappings are occupied. The [Air bootstrap](../../kernel/diagnostics/intel_bdw_gt_bootstrap.c)
+  requires device 1626 and platform-specific prerequisites.
+* **Native code boundary.** The [primary flip core](../../kernel/diagnostics/intel_bdw_primary_flip.c)
+  accepts 162b only in the hosted Pro model. It requires the caller
+  to maintain ownership through every access. The Air adapter and
+  completed simulated flips do not supply this provider. A live latch
+  alone never releases the outgoing image.
+
+Prioritize a provider capable of preventing conflicting firmware,
+engine and peer access to both data and control paths, then completing
+earlier work before capturing a fresh baseline. The [destination
+protection review](macbookpro12-1-vtd.md#continuous-protection-of-the-inherited-spare-after-the-transfer-expansion)
+found no such mechanism under these constraints. Another quiet queue
+sample cannot supply it. Keep using inherited framebuffer presentation.
+No physical retrial is needed for this decision.
+
+From the checkout, with the recorded local archives available, run
+
+```sh
+h=../hardware-macbookpro12-1
+python3 tools/pro121_queue_review.py --stream "$h/stream-7808a276ec364cc6" \
+  --compare "$h/compare-7431edf0a2f5341f" --linear "$h/linear-e94df44528f72134"
+```
+
+Host checks passed for post-exit acquisition, original-plus-one,
+transfer, private desktop, pipeline, EFI import and the shared primary
+flip core including sanitizers and image isolation. The single-lease
+model detected generation loss at all 400 checkpoints and retained
+47 fault cases. Simulated silent firmware and DMA writes still escaped
+all 400 checks when the provider failed to report them. This demonstrates
+a limitation of polling, not an observed write on the Pro. The queue,
+continuity, EFI report, isolation, exclusion and VT-d suites passed
+23 tests. Offline replay also rejected ten altered copies of each of
+the three sessions with updated test hashes. No hardware changes.

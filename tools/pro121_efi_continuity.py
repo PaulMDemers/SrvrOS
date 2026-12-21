@@ -67,6 +67,11 @@ def audit(run):
         raise ValueError('archive changed')
     if verify(session, logs, release) != 'consistent':
         raise ValueError('no matching observation')
+    return platform_evidence(session, logs, release)
+
+
+def platform_evidence(session, logs, release):
+    """Shared checks after the caller verifies its profile-specific receipts."""
     lines = logs['boot.log'].decode().splitlines()
     dma = isolation_observation([s for s in lines if s.startswith('bcm43602-dma:')], release)
     if dma['translation']:
