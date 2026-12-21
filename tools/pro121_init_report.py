@@ -19,12 +19,12 @@ def survey(text):
     return dict(wake=wake, initialization=policy, blitter=bcs, routing=routing)
 
 
-def replay(session, logs, release, *, stream=False, compare=False):
-    if compare and stream:
+def replay(session, logs, release, *, stream=False, compare=False, linear=False):
+    if sum((stream, compare, linear)) > 1:
         raise ValueError('select one observation profile')
-    profile = 'compare' if compare else 'stream' if stream else 'init'
+    profile = 'linear' if linear else 'compare' if compare else 'stream' if stream else 'init'
     stages = mappings(session, logs, release, first=profile)
-    stream = stream or compare
+    stream = stream or compare or linear
     text = logs['boot.log'].decode()
     rows = [line for line in text.splitlines() if line.startswith('pro121-first:')]
     if len(rows) != 2:
@@ -38,7 +38,8 @@ def replay(session, logs, release, *, stream=False, compare=False):
             not text.index(rows[0]) < text.index('pro121-wake: phase=') < text.index('pro121-init: state=') < text.index(rows[1])):
         raise ValueError('missing EFI or wake binding')
     comparisons = [line for line in text.splitlines() if line.startswith('pro121-compare:')]
-    if len(comparisons) != int(compare):
+    linear_rows = [line for line in text.splitlines() if line.startswith('pro121-linear:')]
+    if len(comparisons) != int(compare) or len(linear_rows) != int(linear):
         raise ValueError('unexpected classifier evidence count')
     if stream:
         stamps = [line for line in text.splitlines() if line.startswith('pro121-clock:')]
@@ -47,6 +48,15 @@ def replay(session, logs, release, *, stream=False, compare=False):
             raise ValueError('missing or unordered blitter timestamps')
         expected = [f'pro121-page: sample={n} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=1'
                     for n in range(4)]
+        if linear:
+            match = re.fullmatch(r'pro121-linear: begin=(\d+) end=(\d+) checked=(\d+) '
+                                 r'linear=1 unchanged=1 accepted=1', linear_rows[0])
+            if not match:
+                raise ValueError('linear classification or equality check refused')
+            begin, linear_end, finish = map(int, match.groups())
+            if not int(start[2]) < begin < linear_end < finish < int(timing[1]):
+                raise ValueError('invalid linear timestamps')
+            expected.append(linear_rows[0])
         if compare:
             match = re.fullmatch(r'pro121-compare: begin=(\d+) linear_end=(\d+) grouped_start=(\d+) end=(\d+) '
                                  r'linear=1 unchanged=1 grouped=1 accepted=1', comparisons[0])
@@ -59,7 +69,7 @@ def replay(session, logs, release, *, stream=False, compare=False):
         expected.append('pro121-stream: layout=2 watched=4 entries=1048576 matches=3 ring=16 '
                         'shared=49154 guard=1 private_frames=0 writes=0 grant=0')
         evidence = [line for line in text.splitlines() if line.startswith(
-            ('pro121-stream:', 'pro121-compare:', 'pro121-page:', 'pro121-private:', 'pro121-pair:'))]
+            ('pro121-stream:', 'pro121-compare:', 'pro121-linear:', 'pro121-page:', 'pro121-private:', 'pro121-pair:'))]
         if (evidence != expected or
                 not text.index(rows[0]) < text.index(expected[0]) < text.index(expected[-1]) < text.index(stamps[0]) < text.index('pro121-wake: phase=')):
             raise ValueError('invalid streamlined mapping or requester evidence')
@@ -77,6 +87,9 @@ def replay(session, logs, release, *, stream=False, compare=False):
     if stream:
         result['ticks'] = dict(efi=int(start[1]), imported=int(start[2]), point0_done=int(timing[1]),
                                released=int(timing[2]), end=int(end[1]))
+    if linear:
+        result['classifier_ticks'] = dict(begin=begin, linear=linear_end-begin,
+                                          recheck=finish-linear_end, end=finish)
     if compare:
         result['classifier_ticks'] = dict(begin=begin, linear=linear_end-begin,
                                           recheck=grouped_start-linear_end, grouped=finish-grouped_start,

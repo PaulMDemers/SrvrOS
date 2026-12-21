@@ -6,7 +6,11 @@
 #if !defined(PRO121_FIRST) || !defined(PRO121_INIT_AUDIT) || !defined(PRO121_MAPPING_TRACE)
 #error Streamlined observation requires EFI mapping and five-point admission
 #endif
-#ifdef PRO121_COMPARE
+#if defined(PRO121_LINEAR) && defined(PRO121_COMPARE)
+#error Select only one classifier profile
+#elif defined(PRO121_LINEAR)
+#define PRO121_BCS_MODE "linear"
+#elif defined(PRO121_COMPARE)
 #define PRO121_BCS_MODE "compare"
 #else
 #define PRO121_BCS_MODE "stream"

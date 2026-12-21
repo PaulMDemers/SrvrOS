@@ -28,7 +28,12 @@ static void pro121_stream_trial(const struct pro121_cpu *cpu,struct backing_adap
         if(!views || !a->fenced() || !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))goto done;
     }
     if(t.samples!=4 || !pro121_first_match(table,t.watch.entries))goto done;
-#ifdef PRO121_COMPARE
+#ifdef PRO121_LINEAR
+    struct pro121_linear_result r=pro121_measure_linear(table,b);
+    ok=pro121_linear_ok(r);
+    console_printf("pro121-linear: begin=%u end=%u checked=%u linear=%u unchanged=%u accepted=%u\n",
+        r.begin,r.end,r.checked,(uint64_t)r.accepted,(uint64_t)r.unchanged,(uint64_t)ok);
+#elif defined(PRO121_COMPARE)
     struct pro121_comparison c=pro121_compare(table,b);
     ok=pro121_compare_ok(c);
     console_printf("pro121-compare: begin=%u linear_end=%u grouped_start=%u end=%u linear=%u unchanged=%u grouped=%u accepted=%u\n",

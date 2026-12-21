@@ -10,6 +10,13 @@ if [[ ${1:-} == --mapping ]]; then out=build/pro121-map; fi
 if [[ ${1:-} == --first ]]; then out=build/pro121-first; fi
 stream=no
 compare=no
+linear=no
+if [[ ${1:-} == --linear ]]; then
+    linear=yes
+    stream=yes
+    out=build/pro121-linear
+    set -- --first
+fi
 if [[ ${1:-} == --compare ]]; then
     compare=yes
     stream=yes
@@ -166,6 +173,7 @@ run_guest 33
     if [[ $kernel == yes ]]; then
         printf 'SrvrOS importer\nrecord matched\n'
         if [[ ${1:-} == --first ]]; then printf 'prewake table rejects=10 hardware=0\n'; fi
+        if [[ $linear == yes ]]; then printf 'linear accepted=1 unchanged=1 grouped=0 rejects=5 hardware=0\n'; fi
         if [[ $compare == yes ]]; then printf 'classifiers accepted=2 unchanged=1 rejects=7 hardware=0\n'; fi
         if [[ $stream == yes ]]; then printf 'stream walks=6 points=5 enabled-empty=1 released=1 private_frames=0 hardware=0\n'; fi
         if [[ ${1:-} == --mapping || ${1:-} == --first ]]; then printf 'mapping rejects=5\n'; fi

@@ -20,6 +20,9 @@ class ProCompletion(unittest.TestCase):
     def test_compare_adapter(self):
         self.check_adapter('compare')
 
+    def test_linear_adapter(self):
+        self.check_adapter('linear')
+
     def check_adapter(self, profile):
         from pro121_init_report import replay, survey
         from test_pro121_first import receipt, session, release
@@ -29,7 +32,7 @@ class ProCompletion(unittest.TestCase):
                'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=' + 'a'*16)
         # Missing backing and late binding, then the RAM-only survey faults.
         # Stream adds one remote flag change and one torn read per walk.
-        for case in range(21, {'init': 40, 'stream': 52, 'compare': 58}[profile]):
+        for case in range(21, {'init': 40, 'stream': 52, 'compare': 58, 'linear': 56}[profile]):
             with self.subTest(refusal=case):
                 output = subprocess.check_output([str(path), str(case)], input=cmd+'\n', text=True,
                                                  env={k:v for k,v in os.environ.items() if k != 'PRO121_REPORT'})
@@ -48,10 +51,13 @@ class ProCompletion(unittest.TestCase):
                 data = logs['boot.log'].decode().split('pro121-wake:')[0].replace('bcs=first', f'bcs={profile}')
                 stream = profile != 'init'
                 compare = profile == 'compare'
-                options = dict(stream=profile == 'stream', compare=compare)
+                linear = profile == 'linear'
+                options = dict(stream=profile == 'stream', compare=compare, linear=linear)
                 if stream:
                     for n in range(4):
                         data += f'pro121-page: sample={n} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=1\n'
+                    if linear:
+                        data += 'pro121-linear: begin=7 end=8 checked=9 linear=1 unchanged=1 accepted=1\n'
                     if compare:
                         data += ('pro121-compare: begin=7 linear_end=8 grouped_start=9 end=10 '
                                  'linear=1 unchanged=1 grouped=1 accepted=1\n')
@@ -70,6 +76,8 @@ class ProCompletion(unittest.TestCase):
                     logs[name] = data.encode()
                 result = replay(session, logs, release, **options)
                 self.assertEqual(result['initialization']['state'], state)
+                if linear:
+                    self.assertEqual(result['classifier_ticks'], dict(begin=7, linear=1, recheck=1, end=9))
                 if compare:
                     self.assertEqual(result['classifier_ticks'], dict(begin=7, linear=1, recheck=1, grouped=1, end=10))
                 with self.assertRaises(ValueError):
@@ -80,6 +88,10 @@ class ProCompletion(unittest.TestCase):
                     faults.extend([(b'point0_done=11', b'point0_done=12'), (b'matches=3', b'matches=2'),
                                    (b'sample=3 valid', b'sample=2 valid'),
                                    (b'private_frames=0', b'private_frames=1'), (b'pro121-stream:', b'pro121-absent:')])
+                if linear:
+                    faults.extend([(b'linear=1', b'linear=0'), (b'unchanged=1', b'unchanged=0'),
+                                   (b'accepted=1', b'accepted=0'), (b'checked=9', b'checked=8'),
+                                   (b'pro121-linear:', b'pro121-absent:')])
                 if compare:
                     faults.extend([(b'linear=1', b'linear=0'), (b'grouped=1', b'grouped=0'),
                                    (b'unchanged=1', b'unchanged=0'), (b'accepted=1', b'accepted=0'),

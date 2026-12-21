@@ -162,7 +162,7 @@ bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t 
 }
 #ifdef PRO121_INIT_AUDIT
 #include "pro121_observation_ram.inc"
-#ifdef PRO121_CONSOLIDATION_TEST
+#if defined(PRO121_CONSOLIDATION_TEST) && !defined(PRO121_LINEAR)
 #include "pro121_consolidation.inc"
 #endif
 #else
@@ -206,13 +206,15 @@ int pro121_stream_vm(void) {
 #else
 int main(int argc,char **argv) {
     assert(argc==2);
-#ifdef PRO121_CONSOLIDATION_TEST
+#if defined(PRO121_CONSOLIDATION_TEST) && !defined(PRO121_LINEAR)
     if(!strcmp(argv[1],"--classes"))return consolidation_test();
 #endif
     fault_case=atoi(argv[1]);
 #endif
 #ifdef PRO121_INIT_AUDIT
-#if defined(PRO121_COMPARE) && !defined(PRO121_STREAM_VM)
+#if defined(PRO121_LINEAR) && !defined(PRO121_STREAM_VM)
+    assert(fault_case<=55);
+#elif defined(PRO121_COMPARE) && !defined(PRO121_STREAM_VM)
     assert(fault_case<=57);
 #elif defined(PRO121_CONSOLIDATION_TEST)
     assert(fault_case<=LAST_WALK_FAULT);

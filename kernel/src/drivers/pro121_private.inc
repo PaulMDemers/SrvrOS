@@ -137,7 +137,9 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
 }
 
 #endif
+#ifndef PRO121_LINEAR
 #include "pro121_classes.h"
+#endif
 
 #ifndef PRO121_PRIVATE_TEST
 static bool private_cpu_views(const struct private_trial *t,const struct pro121_cpu *cpu,uint64_t root) {

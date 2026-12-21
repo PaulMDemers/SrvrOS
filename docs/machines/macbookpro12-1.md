@@ -7525,3 +7525,35 @@ all 16 views closed, and the protected 64 KiB interval remained sealed.
 No mapping writes, retirement or ownership grant. SSD continuity,
 VT-d inactive and Wi-Fi fencing checks passed. The exit checkpoint was
 present, Ubuntu boot ID changed and the one-shot entry cleared.
+
+The operator confirmed automatic Ubuntu return from the comparison trial.
+
+### Linear classifier timing trial · 21 December 2026
+
+The opt-in `srvros.pro121-bcs=linear` image built by
+`make vm-pro121-linear` retains both full kernel import walks and
+all six display walks. Each display pair still requires full-table
+agreement, the ring reservation and its backing. After the final
+ordered EFI match, run only the read-only linear classifier and
+recheck every entry against the import before erasing scratch.
+Classification failure, lost equality or invalid intervals prevent
+the guarded wake. The full-table recheck is timed separately in RAM.
+The general grouping code is excluded from this probe.
+
+Replay `pro121_init_report.replay(..., linear=True)` with the original
+three USB receipts. Compare import to completion of sample zero against
+the grouped stream boot (2,681.870 ms) and the dual-classifier boot
+(2,683.535 ms), at the prior calibration of 2,700 TSC ticks/µs.
+Include EFI start to sample zero separately because loader times vary.
+The grouped stream boot had no post-classification comparison. These
+single-boot differences include changes in survey and reporting times.
+Native timing is pending.
+
+OVMF/KVM verified the synthetic EFI import, linear-only admission,
+five predicate and timing refusals, five enabled-empty points, wake
+release, USB persistence and default return. Missing handoff and
+missing storage controls passed. Host tests passed for both stable
+states and 35 pre-wake refusals in the linear adapter, receipt replay,
+private RAM, CPU exclusion, EFI import and GT access. GPU reset,
+retirement and VT-d remain blocked. No USB timing, SSD handling or
+Wi-Fi fencing changes.

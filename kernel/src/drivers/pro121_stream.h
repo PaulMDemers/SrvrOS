@@ -2,7 +2,9 @@
 #ifndef PRO121_STREAM_H
 #define PRO121_STREAM_H
 #include "../../diagnostics/pro121_efi_snapshot.h"
+#ifndef PRO121_LINEAR
 #include "pro121_classes.h"
+#endif
 
 static bool pro121_stream_layout(const struct pro121_layout *l) {
     return l->passes==2 && l->entries==P121_MAX_TABLE && l->maps==4136 && !l->retained &&
@@ -23,6 +25,26 @@ static bool pro121_stream_pair(const struct pro121_layout *l,const struct pro121
         p121_ring_backing(w->baseline,w->entries,b->stolen_base,b->stolen_end);
 }
 
+#ifdef PRO121_LINEAR
+#include "pro121_linear.h"
+struct pro121_linear_result {
+    uint64_t begin,end,checked;
+    bool accepted,unchanged;
+};
+static struct pro121_linear_result pro121_measure_linear(const uint64_t *table,
+                                                         const struct intel_backing_result *b) {
+    struct pro121_linear_result r={0};
+    r.begin=pro121_ticks();
+    r.accepted=linear_classes(table,b);
+    r.end=pro121_ticks();
+    r.unchanged=pro121_table_equal(table,P121_MAX_TABLE);
+    r.checked=pro121_ticks();
+    return r;
+}
+static bool pro121_linear_ok(struct pro121_linear_result r) {
+    return r.accepted && r.unchanged && r.begin && r.begin<r.end && r.end<r.checked;
+}
+#else
 /* Last operation on the saved words. Grouping destroys GGTT order. */
 static bool pro121_stream_classes(uint64_t *table,const struct intel_backing_result *b) {
     struct private_shared s=private_locate(table,b->stolen_base,b->stolen_end);
@@ -34,6 +56,7 @@ static bool pro121_stream_classes(uint64_t *table,const struct intel_backing_res
     return !c.unknown && c.groups==1 && c.flags==1 && c.uniform==interior &&
         c.largest==interior && c.cross==interior && c.stolen==interior && c.longest==interior;
 }
+#endif
 #ifdef PRO121_COMPARE
 #include "pro121_linear.h"
 struct pro121_comparison {

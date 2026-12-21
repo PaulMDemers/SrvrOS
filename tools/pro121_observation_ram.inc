@@ -161,7 +161,30 @@ static bool ram_observation(void) {
     for(unsigned i=0;i<P121_MAX_TABLE;i++)
         if(table[i]!=0x90001001ull+4096ull*(i<16383?i:0))goto done;
     if(v.walks!=6 || v.checkpoints!=6 || w.passes!=4)goto done;
-#ifdef PRO121_COMPARE
+#ifdef PRO121_LINEAR
+    struct pro121_linear_result measured=pro121_measure_linear(table,&b.audit);
+    assert(pro121_linear_ok(measured));
+    /* A changed gap flag can pass classification but must fail equality. */
+    table[5000]^=2;
+    struct pro121_linear_result drift=pro121_measure_linear(table,&b.audit);
+    assert(drift.accepted && !drift.unchanged && !pro121_linear_ok(drift));
+    table[5000]^=2;
+    table[P121_MAX_TABLE-1]^=2;
+    struct pro121_linear_result guard=pro121_measure_linear(table,&b.audit);
+    assert(!guard.accepted && !pro121_linear_ok(guard));
+    table[P121_MAX_TABLE-1]^=2;
+    assert(pro121_table_equal(table,P121_MAX_TABLE));
+    for(unsigned n=0;n<4;n++) {
+        struct pro121_linear_result bad=measured;
+        if(n==0)bad.accepted=false;
+        if(n==1)bad=drift;
+        if(n==2)bad.end=bad.begin;
+        if(n==3)bad.checked=bad.end;
+        assert(!pro121_linear_ok(bad));
+        if(fault_case==52+n){measured=bad;break;}
+    }
+    ok=pro121_linear_ok(measured);
+#elif defined(PRO121_COMPARE)
     /* An unrelated gap flag passes the linear predicate but fails the
      * intervening full comparison. Grouping must never start in that case. */
     table[5000]^=2;
