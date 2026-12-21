@@ -9,6 +9,14 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### Pre-Limine BCM4360 header and selector scope · 21 December 2026
+
+From 449b5fb56, reviewed main ed685b4dd, unchanged companion pins.
+Extend only a dedicated EFI observer and its RAM importer, trial selection
+and offline checks. Bracket two endpoint AER header reads with primary
+selector samples and compare to the kernel capture after the PCI fence.
+No attachment, DMA grant, BAR access, selector write or error clearing.
+
 ### BCM4360 cold and warm AER headers match · 21 December 2026
 
 The cold repeat and warm run used the same qualified d4820ad610024399
