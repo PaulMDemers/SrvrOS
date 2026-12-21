@@ -10,6 +10,42 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 D11 wrapper page correction · 21 December 2026
+
+The first image pre-set the Accessed bit only on BAR0 page 3
+(ChipCommon). Emulating the CPU setting it on page 1 during a healthy
+wrapper load reproduced the observed stop after one load with three
+frames freed. The original log does not identify the rejected check
+or contain the reset status. This explains a reproducible failure mode
+without establishing what the device returned.
+
+Source `95b9391c4` pre-sets Accessed on BAR0 page 1 for this diagnostic
+only. The page remains RO/UC/NX. Exact checks and read order remain
+unchanged. A stopped probe now reports the failed stage and only
+values already read after unmapping. No retry or extra device accesses.
+The host fixture simulates the page walk and verifies that an unexpected
+writable bit still stops after the first read. Host suite and sanitized
+mapping harness passed.
+Both VM cases and staging passed for `da65a2ac574c9635`.
+
+**Native read-only wrapper pass.** Both samples returned reset status
+0 before and after, reset control 1 and IOST 1008 hex. D11 was held in
+reset at both observations. The DMA64 capability bit was set and the
+BIST error bit was clear. The remaining 0008 bit is uninterpreted.
+This does not establish core readiness, engine idle or DMA isolation.
+
+The single PCI Command write held 0402 through the exit check.
+All eight wrapper loads and 12 fixed loads completed. No selector or
+MMIO writes, reset changes, driver attachment or DMA enablement.
+Both mappings retired and three frames were freed. All four snapshots
+matched archive replay. All 340 prior files were unchanged. Ubuntu
+recovered the binding and selectors, clean exFAT, unchanged GRUB,
+Ubuntu first and no pending boot override.
+
+Next qualify a passive wrapper I/O control read at BAR0 +1408 under
+the same fence to check clock and forced-clock bits alongside reset.
+Keep core and PHY access on hold while reset is asserted.
+
 ### BCM4360 D11 wrapper observation · 21 December 2026
 
 Source `27e18c92b` on #681 with unchanged pins. Replayed the Pro EROM
