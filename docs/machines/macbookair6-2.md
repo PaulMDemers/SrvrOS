@@ -2705,3 +2705,18 @@ regressions, replay of the v26 physical receipt, the timed VirtIO session
 (15 frames, Files opened and reaped, preferences saved), and normal
 USB Home save, restore, malformed settings and RAM recovery. Physical
 compositor timing and visual quality remain pending.
+
+### First synchronized desktop return and pointer latency scope
+
+Release 655e279bf26d6e4b passed the physical handback. The operator saw
+tear-free motion with several frames of apparent pointer lag and exited
+after 18.543 seconds. All 734 desktop flips and the restoration latched
+on the next refresh after arm. All 2712 entries were restored, with three
+reference comparisons and unchanged Home contents. The reopened desktop
+used the ordinary renderer and showed tearing as expected. The 16237 us
+peak packing time includes startup. No pointer timing was captured.
+
+Next work is confined to the dedicated Air6,2 presentation build, input
+timing, damage packing and associated receipt and tests on the existing
+dependency pins. Retain both service windows, all lease and restoration
+checks, persistent USB Home, SSD write exclusion and the ordinary fallback.
