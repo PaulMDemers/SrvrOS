@@ -48,6 +48,7 @@ trial() {
         exit 1
     fi
     if [[ $dir == build/pro121-schedule && $cpus == 1 ]]; then
+        [[ $(grep -Fxc "PASS syscall_dispatch, 2 queued waiters, 4 LAPIC interrupts, user and exit preempted" "$tmp/result") == 2 ]]
         for action in exit cancellation; do
             grep -Fxq "PASS ring3 $action, blocked futex, rollback and deferred reap" "$tmp/result"
         done

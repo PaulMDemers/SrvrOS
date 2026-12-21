@@ -19,6 +19,7 @@ static bool user_trial,cancelling;
 static unsigned phase;
 static uint64_t status_pending,trial_root,trial_thread;
 static unsigned retry_count;
+static bool sibling_drained,wake_dispatched;
 static bool retained_image(void){
     return image && image->allocated && image->pid==pid && image->image_generation==generation &&
            image->address_space==trial_root && image->mappings==storage;
@@ -142,13 +143,14 @@ bool image_finish(void){
  * checked rollback succeeds. No process can be released on that stack. */
 extern const unsigned char window_program[],window_program_end[];
 extern bool window_bind(void *,uint64_t,struct fpu_state *);
-extern bool window_blocked(struct scheduler_wait_queue *);
-_Static_assert(SYS_EXIT==2 && SYS_MMAP==62 && SYS_FUTEX_WAIT==85,"VM program ABI");
+extern bool window_blocked(struct scheduler_wait_queue *,unsigned);
+_Static_assert(SYS_EXIT==2 && SYS_MMAP==62 && SYS_FUTEX_WAIT==85 && SYS_FUTEX_WAKE==86,"VM program ABI");
 #define REQUIRE(x) do {if(!(x)){console_write("FAIL " #x "\n");halt_forever();}}while(0)
 
 bool image_user_start(uint64_t root,bool cancel){
     user_trial=true;
     cancelling=cancel;
+    sibling_drained=wake_dispatched=false;
     phase=0;
     status_pending=trial_thread=retry_count=0;
     trial_root=root;
@@ -190,45 +192,86 @@ void window_retry_rollback(struct process *p,uint64_t boundary){
     scheduler_yield();
     REQUIRE(rollback_owner());
 }
+extern void window_preempt_exit(void);
 _Noreturn void window_defer_exit(uint64_t status){
     REQUIRE(user_trial && retained_image() && scheduler_current_thread_id()==trial_thread && phase==4 && image==process_current() && image->active &&
-            status==(cancelling?128+SRV_SIGNAL_KILL:42) && !watch->active_waits && !watch->wait_queue.waiters);
+            status==(cancelling?128+SRV_SIGNAL_KILL:42) && watch->active_waits==1 &&
+            !watch->wait_queue.waiters && !sibling_drained && wake_dispatched!=cancelling);
     image->active=false;
     image->exiting=true;
     status_pending=image->exit_status=status;
     phase=5;
+    window_preempt_exit();
+    REQUIRE(sibling_drained && !watch->active_waits && !watch->wait_queue.waiters);
     scheduler_exit_current();
     halt_forever();
 }
-int64_t window_user_call(uint64_t op,uint64_t arg,const uint64_t *frame){
+extern void syscall_dispatch(struct isr_frame *);
+extern void window_timer_interrupt(bool);
+void window_interrupt(struct isr_frame *frame){
+    bool second=scheduler_current_thread_id()!=trial_thread && trial_thread;
+    if(frame->vector==32 && frame->cs==8){
+        REQUIRE(!second && phase==5 && (frame->rflags&512) && image==process_current() &&
+                !sibling_drained && watch->active_waits==1 && !watch->wait_queue.waiters);
+        window_timer_interrupt(true);
+        return;
+    }
+    uint64_t stack=pages[second?2:0];
     REQUIRE(user_trial && image==process_current() && image->address_space==vmm_current_address_space() &&
-        frame[1]==0x23 && frame[4]==0x1b && !(frame[2]&512) &&
-        frame[0]>=pages[1] && frame[0]<pages[1]+4096 && frame[3]>=pages[0] && frame[3]<=pages[1]);
+        frame->cs==0x23 && frame->ss==0x1b && !!(frame->rflags&512)==second &&
+        frame->rip>=pages[1] && frame->rip<pages[1]+4096 && frame->rsp>=stack && frame->rsp<=stack+4096);
+    if(frame->vector==32){
+        REQUIRE(second && phase==3);
+        window_timer_interrupt(false);
+        return;
+    }
+    REQUIRE(frame->vector==128);
+    uint64_t op=frame->rax,arg=frame->rdi;
+    /* Only constrain the device-free trial's inputs. The ordinary kernel
+     * object performs dispatch, argument validation and return encoding. */
     if(op==SYS_MMAP){
-        REQUIRE(!phase && arg==USER_MMAP_BASE);
-        int64_t rc=process_mmap_impl(image,arg,8192,SRV_PROT_READ|SRV_PROT_WRITE,
-            SRV_MAP_FIXED|SRV_MAP_ANONYMOUS|SRV_MAP_PRIVATE,-1,0);
+        REQUIRE(!phase && arg==USER_MMAP_BASE && frame->rsi==8192 &&
+                frame->rdx==(SRV_PROT_READ|SRV_PROT_WRITE) &&
+                frame->rcx==(SRV_MAP_FIXED|SRV_MAP_ANONYMOUS|SRV_MAP_PRIVATE) &&
+                frame->r8==UINT64_MAX && !frame->r9);
+        syscall_dispatch(frame);
         uint64_t pa;
-        REQUIRE(rc==-1 && phase==2 && retry_count==2 && image->mapping_count==PRIVATE_PAGES &&
+        REQUIRE(frame->rax==UINT64_MAX && phase==2 && retry_count==2 && image->mapping_count==PRIVATE_PAGES &&
                 !vmm_virt_to_phys_in_space(image->address_space,arg,&pa) &&
                 !vmm_virt_to_phys_in_space(image->address_space,arg+PAGE_SIZE,&pa) &&
                 pmm_frame_has_tag(original[PRIVATE_PAGES].pa,PMM_FRAME_FREE) &&
                 mmap_range_free(image,arg,8192));
         phase=3;
-        return rc;
+        return;
     }
     if(op==SYS_FUTEX_WAIT){
-        REQUIRE(phase==3 && arg==pages[3]);
-        int64_t result=process_futex_wait((uint32_t *)arg,0,0);
-        REQUIRE(phase==4 && result==(cancelling?-1:0) && !watch->active_waits);
+        REQUIRE(phase==3 && arg==pages[3] && !frame->rsi && !frame->rdx);
+        syscall_dispatch(frame);
+        if(second){
+            REQUIRE(phase==5 && process_should_exit_current() && frame->rax==UINT64_MAX &&
+                    !watch->active_waits && !watch->wait_queue.waiters && !sibling_drained);
+            sibling_drained=true;
+            scheduler_exit_current();
+            halt_forever();
+        }
+        REQUIRE(phase==4 && frame->rax==(cancelling?UINT64_MAX:0) && watch->active_waits==1);
         if(cancelling){
             REQUIRE(process_should_exit_current());
             process_exit(process_current_kill_status());
         }
-        return result;
+        return;
     }
-    REQUIRE(op==SYS_EXIT && phase==4 && !cancelling && arg==42);
-    process_exit(arg);
+    if(op==SYS_FUTEX_WAKE){
+        REQUIRE(!second && phase==4 && !cancelling && arg==pages[3] && frame->rsi==1 &&
+                watch->wait_queue.waiters==1 && !wake_dispatched);
+        syscall_dispatch(frame);
+        REQUIRE(frame->rax==1 && !watch->wait_queue.waiters && watch->active_waits==1);
+        wake_dispatched=true;
+        return;
+    }
+    REQUIRE(op==SYS_EXIT && phase==4 && !second && !cancelling && arg==42);
+    syscall_dispatch(frame);
+    halt_forever();
 }
 bool image_user_progress(unsigned stage){
     if(phase!=stage || !image || !image->allocated || image->pid!=pid ||
@@ -236,13 +279,22 @@ bool image_user_progress(unsigned stage){
        watch->invalidated || !watch->used)return false;
     if(stage<=2)return image->mapping_count==PRIVATE_LIMIT && image->active &&
         pmm_frame_has_tag(original[PRIVATE_PAGES].pa,PMM_FRAME_USER);
-    if(stage==3)return window_blocked(&watch->wait_queue) && watch->active_waits==1 &&
+    if(stage==3)return window_blocked(&watch->wait_queue,1) && watch->active_waits==1 &&
         image->mapping_count==PRIVATE_PAGES && image->active;
-    return stage==5 && !image->active && image->exiting && image->killed==cancelling &&
+    return stage==5 && sibling_drained && !image->active && image->exiting && image->killed==cancelling &&
         image->mapping_count==PRIVATE_PAGES && !watch->active_waits && !watch->wait_queue.waiters;
 }
-bool image_user_wake(void){
+bool image_resume_peer(void){
     if(!image_user_progress(3))return false;
+    __atomic_store_n((uint32_t *)pmm_phys_to_virt(original[2].pa),1,__ATOMIC_RELEASE);
+    return true;
+}
+bool image_two_blocked(void){
+    return phase==3 && retained_image() && image->active && !watch->invalidated &&
+        watch->active_waits==2 && window_blocked(&watch->wait_queue,2);
+}
+bool image_user_wake(void){
+    if(!image_two_blocked())return false;
     if(cancelling){
         image->killed=true;
         image->kill_signal=SRV_SIGNAL_KILL;
@@ -252,7 +304,7 @@ bool image_user_wake(void){
         if(scheduler_wake_count(&watch->wait_queue,1)!=1)return false;
     }
     phase=4;
-    return !watch->wait_queue.waiters && watch->active_waits==1 && !watch->invalidated;
+    return watch->wait_queue.waiters==(cancelling?0u:1u) && watch->active_waits==2 && !watch->invalidated;
 }
 bool image_user_done(void){
     uint64_t status;

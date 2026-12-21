@@ -79,7 +79,41 @@ bool window_bind(void *process,uint64_t generation,struct fpu_state *fpu){
     t->user_fpu=fpu;
     return true;
 }
-bool window_blocked(struct scheduler_wait_queue *q){
-    struct thread *t=thread_at(1);
-    return t->state==THREAD_BLOCKED && t->blocked_queue==q && q->waiters==1;
+bool window_blocked(struct scheduler_wait_queue *q,unsigned count){
+    if(q->waiters!=count || count>2)return false;
+    for(unsigned i=1;i<=count;i++){
+        struct thread *t=thread_at(i);
+        if(t->state!=THREAD_BLOCKED || t->blocked_queue!=q)return false;
+    }
+    return true;
+}
+extern void window_enter_peer(void *);
+static struct fpu_state peer_fpu;
+uint64_t window_sibling(uint64_t root){
+    struct thread *main=thread_at(1);
+    if(current_thread || main->state!=THREAD_BLOCKED || main->address_space!=root ||
+       !scheduler_spawn("second waiter",window_enter_peer,NULL))return 0;
+    struct thread *t=thread_at(2);
+    if(t->entry!=window_enter_peer || t->state!=THREAD_READY)return 0;
+    fpu_init_state(&peer_fpu);
+    t->user_context=main->user_context;
+    t->user_fpu=&peer_fpu;
+    t->address_space=root;
+    t->image_generation=main->image_generation;
+    return t->identity;
+}
+bool window_reap_sibling(uint64_t id){
+    struct thread *t=thread_at(2);
+    if(current_thread || switching || t->identity!=id || t->state!=THREAD_DEAD ||
+       t->blocked_queue || !t->stack_physical || thread_storage_bytes!=2*SCHEDULER_STACK_SIZE)return false;
+    fpu_invalidate_user_trap(&t->kernel_fpu);
+    pmm_free_frame_range(t->stack_physical,SCHEDULER_STACK_SIZE/PMM_FRAME_SIZE);
+    thread_storage_bytes-=SCHEDULER_STACK_SIZE;
+    *t=(struct thread){0};
+    return true;
+}
+void window_irq_tick(bool kernel){
+    ++ticks;
+    if(kernel)scheduler_preempt_tick();
+    else scheduler_preempt_user_return_tick();
 }

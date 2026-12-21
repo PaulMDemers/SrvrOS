@@ -5758,21 +5758,26 @@ vm-pro121-window: $(P121_WINDOW)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_window_vm.sh
 .PHONY: vm-pro121-schedule
 P121_SCHEDULE := build/pro121-schedule
+# Keep the normal syscall object. Only the guest entry, scheduling, process
+# and VMM fixtures differ. Redirect console and service seams at link time.
+P121_SEAMS := console_write console_printf halt_forever latency_enter latency_leave latency_clock latency_work_record latency_owner_begin latency_owner_end serial_write timer_ticks timer_monotonic_us timer_reference_ready keyboard_wake_waiters net_process_wake pty_wake sync_commit_owner_end
+P121_GUEST_FLAGS := $(foreach f,$(P121_SEAMS),-D$(f)=__wrap_$(f))
+P121_GUEST_KERNEL := $(filter-out build/kernel/src/scheduler.c.o build/kernel/src/process.c.o build/kernel/src/memory/vmm.c.o,$(KERNEL_OBJ))
 $(P121_SCHEDULE)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h kernel/diagnostics/pro121_schedule*.inc) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO121_SCHEDULE_VM -Wframe-larger-than=2048 -c $< -o $@
+	$(CC) $(CFLAGS) $(P121_GUEST_FLAGS) -DSRVROS_PRO121_SCHEDULE_VM -Wframe-larger-than=2048 -c $< -o $@
 $(P121_SCHEDULE)/scheduler.o: kernel/diagnostics/pro121_schedule_vm.c kernel/src/scheduler.c $(wildcard kernel/src/*.inc kernel/src/*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO121_SCHEDULE_VM -c $< -o $@
+	$(CC) $(CFLAGS) $(P121_GUEST_FLAGS) -DSRVROS_PRO121_SCHEDULE_VM -c $< -o $@
 $(P121_SCHEDULE)/process.o: kernel/diagnostics/pro121_process_vm.c kernel/diagnostics/pro121_process_vm.h kernel/src/process.c $(wildcard kernel/src/*.inc kernel/src/*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_PRO121_PROCESS_VM -c $< -o $@
-$(P121_SCHEDULE)/window.o: kernel/diagnostics/pro121_process_vm.h
+	$(CC) $(CFLAGS) $(P121_GUEST_FLAGS) -DSRVROS_PRO121_PROCESS_VM -c $< -o $@
+$(P121_SCHEDULE)/window.o $(P121_SCHEDULE)/scheduler.o $(P121_SCHEDULE)/process.o: Makefile kernel/diagnostics/pro121_process_vm.h
 $(P121_SCHEDULE)/user.o: kernel/diagnostics/pro121_user_vm.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
-$(P121_SCHEDULE)/srvros.elf: $(P121_SCHEDULE)/user.o $(P121_SCHEDULE)/process.o build/kernel/src/memory/heap.c.o $(P121_SCHEDULE)/window.o $(P121_SCHEDULE)/scheduler.o $(P121_WINDOW)/fault.o $(P121_EFI)/snapshot.o $(addprefix build/kernel/src/,limine_requests.c.o memory/pmm.c.o memory/mem.c.o sha256.c.o arch/x86_64/gdt.c.o arch/x86_64/gdt.S.o arch/x86_64/fpu.c.o arch/x86_64/scheduler_switch.S.o) kernel/linker.ld
-	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start $(filter %.o,$^) -o $@
+$(P121_SCHEDULE)/srvros.elf: $(addprefix $(P121_SCHEDULE)/,user.o process.o window.o scheduler.o) $(P121_WINDOW)/fault.o $(P121_EFI)/snapshot.o $(P121_GUEST_KERNEL) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start --wrap=uacpi_notify_all $(addprefix --wrap=,$(P121_SEAMS)) $(filter %.o,$^) -o $@
 vm-pro121-schedule: $(P121_SCHEDULE)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_window_vm.sh --schedule
 test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE) $(P121_EFI)/return-test$(HOST_EXE)

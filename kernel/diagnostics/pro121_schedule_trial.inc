@@ -1,9 +1,9 @@
-/* Only the bootstrap inspector and one synthetic kernel worker exist.
+/* The bootstrap inspector schedules one worker and at most one sibling.
  * No switch is legal during a borrow, even between same-root contexts. */
 extern uint64_t window_spawn(scheduler_thread_fn,uint64_t),window_switches(void);
 extern bool window_reap(uint64_t);
 extern void window_quantum(void);
-static uint64_t worker,owner,turns,denials,permit;
+static uint64_t worker,owner,turns,denials,permit,sibling;
 static bool exiting;
 static bool window_owner(void){return owner && scheduler_current_thread_id()==owner;}
 static bool empty_slot(unsigned expected_writers){
@@ -14,7 +14,7 @@ bool window_select(uint64_t id,uint64_t dest) {
     if(!id || !worker || permit || !empty_slot(0) || !twin() || (reserved_guard_flags()&512) ||
        (reserved_guard.owner && (reserved_guard.state!=VMM_GUARD_ACTIVE || !reserved_guard_identity(&guard))) ||
        (current!=kernel_cr3 && current!=peer_root) ||
-       !((id==owner && dest==kernel_cr3) || (id==worker && (dest==peer_root || dest==kernel_cr3)))) {
+       !((id==owner && dest==kernel_cr3) || (id==sibling && dest==peer_root) || (id==worker && (dest==peer_root || dest==kernel_cr3)))) {
         ++denials;
         return false;
     }
@@ -188,6 +188,62 @@ static void schedule_finish(void) {
     trace("PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused\n");
 }
 
+/* The VM has exactly one virtual xAPIC. Only enter with the QEMU
+ * signature and one CPU already verified. Never expose this page to CPL3. */
+#define TIMER_VA (SLOT+8192)
+static volatile uint32_t *const apic=(volatile uint32_t *)TIMER_VA;
+static volatile unsigned deliveries;
+static volatile bool irq_resumed,exit_irq;
+extern uint64_t window_sibling(uint64_t);
+extern bool window_reap_sibling(uint64_t);
+extern void window_irq_tick(bool);
+static void timer_map(void){
+    uint32_t a,d;
+    __asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(0x1b));
+    CHECK(!d && (a&0xfffffc00u)==0xfee00800u);
+    CHECK(vmm_map_page_in_space(kernel_cr3,TIMER_VA,0xfee00000,RO|VMM_PAGE_WRITABLE));
+    CHECK(vmm_kernel_mmio_pat3_matches(kernel_cr3,TIMER_VA,0xfee00000,bits,true));
+    __asm__ volatile("outb %0,$0x21; outb %0,$0xa1"::"a"((uint8_t)255));
+    apic[0x320/4]=1u<<16;
+    apic[0x80/4]=0;
+    apic[0xf0/4]=0x1ff;
+}
+static void timer_unmap(void){
+    uint64_t old;
+    apic[0x320/4]=1u<<16;
+    apic[0x380/4]=0;
+    CHECK(vmm_unmap_page_in_space(kernel_cr3,TIMER_VA,&old) && old==0xfee00000);
+}
+static void arm(void){
+    apic[0x3e0/4]=3;
+    apic[0x320/4]=32;
+    apic[0x380/4]=625000;
+}
+void window_arm_timer(void){
+    CHECK(scheduler_current_thread_id()==sibling && !deliveries && !irq_resumed);
+    arm();
+}
+/* Interrupt the exit continuation while a dequeued sibling still owns
+ * its wait reference. The sibling must drain before the reaper can run. */
+void window_preempt_exit(void){
+    CHECK(scheduler_current_thread_id()==worker && deliveries==2 && irq_resumed && !exit_irq);
+    deliveries=0;
+    irq_resumed=false;
+    exit_irq=true;
+    arm();
+    for(unsigned i=0;i<2;i++)__asm__ volatile("sti; hlt; cli":::"memory");
+    CHECK(deliveries==2 && irq_resumed && scheduler_current_thread_id()==worker);
+    exit_irq=false;
+}
+void window_timer_interrupt(bool kernel){
+    CHECK(kernel==exit_irq && scheduler_current_thread_id()==(kernel?worker:sibling) && read_cr3()==peer_root &&
+          !(reserved_guard_flags()&512) && (apic[0x110/4]&1) && deliveries<2);
+    apic[0xb0/4]=0;
+    if(++deliveries==1)arm();
+    else apic[0x320/4]=1u<<16;
+    window_irq_tick(kernel);
+    if(deliveries==2)irq_resumed=true;
+}
 extern _Noreturn void window_enter_user(void *);
 static void user_lifetime(bool cancel){
     uint64_t free=pmm_free_frames(),before=window_switches(),previous=worker;
@@ -208,13 +264,33 @@ static void user_lifetime(bool cancel){
     CHECK(image_user_progress(3) && twin());
     guard=(struct vmm_reserved_guard){0};
     CHECK(admit(&guard) && image_denied() && image_user_progress(3) && !image_step());
+    uint64_t switches=window_switches(),preemptions=scheduler_preemptions();
+    deliveries=0;
+    irq_resumed=false;
+    sibling=window_sibling(peer_root);
+    CHECK(sibling>worker);
+    scheduler_yield();
+    CHECK(deliveries==2 && !irq_resumed && window_switches()==switches+2 &&
+          scheduler_preemptions()==preemptions+1 && image_user_progress(3));
+    CHECK(image_resume_peer() && !image_step());
+    scheduler_yield();
+    CHECK(irq_resumed && image_two_blocked() && image_denied() && image_two_blocked() && !image_step());
     CHECK(image_user_wake() && !image_step());
     scheduler_yield();
-    CHECK(image_user_progress(5) && twin() && !window_pinned(peer_root));
+    CHECK(exit_irq && deliveries==2 && !irq_resumed && scheduler_preemptions()==preemptions+2);
+    CHECK(image_user_progress(5) && twin() && window_pinned(peer_root));
+    CHECK(!window_reap(worker) && !image_step() && !image_finish());
+    vmm_destroy_address_space(peer_root);
+    CHECK(twin() && image_user_progress(5));
+    scheduler_yield();
+    CHECK(!exit_irq && irq_resumed && image_user_progress(5) && twin() && !window_pinned(peer_root));
+    CHECK(window_reap_sibling(sibling));
+    sibling=0;
     CHECK(!image_step() && !image_finish() && image_user_progress(5) && twin());
     CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail));
     retire();
-    CHECK(image_user_done() && window_switches()==before+10 && pmm_free_frames()==free);
+    CHECK(image_user_done() && window_switches()==before+17 && pmm_free_frames()==free);
+    trace("PASS syscall_dispatch, 2 queued waiters, 4 LAPIC interrupts, user and exit preempted\n");
     trace(cancel?"PASS ring3 cancellation, blocked futex, rollback and deferred reap\n":
                  "PASS ring3 exit, blocked futex, rollback and deferred reap\n");
 }

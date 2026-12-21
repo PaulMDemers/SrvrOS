@@ -74,6 +74,10 @@ static void exceptions(void) {
     addr=(uint64_t)window_user_gate;
     idt[128][0]=(addr&65535)|(8ull<<16)|(0xeeull<<40)|((addr&0xffff0000)<<32);
     idt[128][1]=addr>>32;
+    extern void window_timer_gate(void);
+    addr=(uint64_t)window_timer_gate;
+    idt[32][0]=(addr&65535)|(8ull<<16)|(0x8eull<<40)|((addr&0xffff0000)<<32);
+    idt[32][1]=addr>>32;
 #endif
     __asm__ volatile("lidt %0"::"m"(desc):"memory");
 }
@@ -304,8 +308,10 @@ _Noreturn void pro121_window_vm_start(void) {
     CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail) && !reserved_guard.owner);
 #ifdef SRVROS_PRO121_SCHEDULE_VM
     schedule_finish();
+    timer_map();
     user_lifetime(false);
     user_lifetime(true);
+    timer_unmap();
 #endif
     release();
     CHECK(free==pmm_free_frames() && !(reserved_guard_flags()&512) && read_cr3()==kernel_cr3);

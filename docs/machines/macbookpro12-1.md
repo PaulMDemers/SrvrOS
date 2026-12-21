@@ -8392,3 +8392,61 @@ Regression checks passed for `vm-pro121-window`, `test-syscall-cancel`,
 `test-futex-contracts`, `test-vmm-alias-inventory`, `test-pro121-post-exit`
 and `test-io-scheduler`. The ordinary kernel built without the new VM
 hooks. Production `process.c` matched the baseline after preprocessing.
+
+### Production syscall dispatch and preempted teardown · 21 December 2026
+
+Run `make vm-pro121-schedule`. On SrvrOS baseline `21a825efe` with the
+same companion pins, the guest now links the ordinary kernel's
+`arch/x86_64/syscall.c.o`. Its [interrupt entry](../../kernel/diagnostics/pro121_user_vm.S)
+saves registers and SIMD state on the interrupted thread's stack. The
+[VM handler](../../kernel/diagnostics/pro121_process_vm.c) checks the
+ring, stack and allowed requests and passes the actual ISR frame to
+[syscall_dispatch](../../kernel/src/arch/x86_64/syscall.c). The kernel
+dispatches mmap, futex wait, futex wake and normal exit. Cancellation
+takes the process kill path after the wait returns. The interrupted
+mapping still encounters two guarded rollback refusals before cleanup.
+
+Both normal exit and cancellation passed on one QEMU/KVM CPU. Each
+case required 17 scheduler switches and four virtual local APIC timer
+interrupts, distinct from the earlier injected scheduler ticks.
+
+1. With the first user thread blocked, a second ring-3 thread ran on
+   another stack in the same address space. Two timer deliveries
+   preempted its polling loop. The bootstrap thread checked the suspended
+   handler and switched back. The sibling verified a preserved register
+   before entering the futex wait.
+2. Both scheduler records were blocked on the same queue with two live
+   references. A denied unmap preserved both. In the normal case the
+   fixture changed the value and woke one waiter. That waiter issued
+   `SYS_FUTEX_WAKE` and received a count of one. Cancellation woke both
+   via the process futex wake path.
+3. At exit the queue was empty and the sibling still held a wait
+   reference. Two more timer interrupts preempted the kernel exit
+   continuation. The sibling drained its reference. Reaping the exiting
+   thread, unmapping and destroying the pinned root were refused while
+   its interrupt frame remained suspended. After resumption, guard
+   release and cleanup, the expected status appeared and the free-frame
+   and heap baselines were restored.
+
+The [trial](../../kernel/diagnostics/pro121_schedule_trial.inc) checks
+the in-service bit on each delivery, sends EOI, masks the virtual timer
+after each pair and removes its supervisor-only mapping before branch
+release. Both one-CPU boots passed the two cases, including the boot
+that subsequently rejected the altered GGTT digest. The two-CPU boot
+refused entry. No host hardware was passed through.
+
+The dispatcher is the production object. The interrupt gates, controlled
+timer windows, scheduler bindings, deferred process reaper and service
+substitutions remain VM-specific. The sibling has a separate scheduler
+record, kernel stack and FPU state. The fixture creates it directly.
+Production thread creation, general IRQ routing, device cleanup, arbitrary
+preemption points and multi-CPU invalidation remain outside this result.
+No production scheduling, USB timing, GPU, VT-d, SSD or Wi-Fi behavior
+changed.
+
+The guest disassembly showed all four call sites targeting
+`syscall_dispatch`. The ordinary kernel built without the new diagnostic
+entry points. Regression checks passed for `vm-pro121-window`,
+`test-syscall-cancel`, `test-process-mapping-storage`,
+`test-process-private-lifecycle`, `test-futex-contracts`,
+`test-vmm-alias-inventory`, `test-pro121-post-exit` and `test-io-scheduler`.
