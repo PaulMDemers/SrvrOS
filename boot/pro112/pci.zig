@@ -124,7 +124,43 @@ fn observe(r: anytype, p: anytype) !Sample {
     return s;
 }
 
-fn sample(bs: *Services) !Sample {
+const Pair = extern struct {
+    selectors: [3]u32 = @splat(0),
+    copies: [2][4]u32 = @splat(@splat(0)),
+    complete: u32 = 0,
+};
+const Extended = extern struct {
+    base: Record,
+    pair: Pair,
+};
+
+fn capture(r: anytype, p: anytype, initial: Sample) !Pair {
+    // Check the existing profile, including the inherited Command. Never change it.
+    if ((initial.rp != 0x11000e and initial.rp != 0x10000e) or initial.final != initial.rp or
+        initial.command != 0x08100006 or initial.device != 0x123c10 or initial.ep_link != 0x10110143 or
+        initial.link != 0x70110043 or initial.extended != 1 or initial.header != 0x13c10001 or
+        initial.ue != 0x8000 or initial.ce != 0x2000) return error.Profile;
+    var result: Pair = .{};
+    for (0..3) |i| {
+        if (i != 0 and !std.meta.eql(initial, try observe(r, p))) return error.Drift;
+        if (try p.cfg(0x10) != 0xa0600004 or try p.cfg(0x14) != 0 or
+            try p.cfg(0x68) != 0x44ac09 or try p.cfg(0x108) != 0 or
+            try p.cfg(0x10c) != 0x62030 or try p.cfg(0x114) != 0x2000 or
+            try p.cfg(0x118) != 0xaf) return error.Layout;
+        const selector = try p.cfg(0x80);
+        if (selector & 0xfff != 0 or (i != 0 and selector != result.selectors[0])) return error.Selector;
+        result.selectors[i] = selector;
+        if (i < 2) {
+            for ([_]u32{ 0x11c, 0x120, 0x124, 0x128 }, 0..) |offset, j|
+                result.copies[i][j] = try p.cfg(offset);
+        }
+    }
+    if (!std.meta.eql(result.copies[0], result.copies[1])) return error.Unstable;
+    result.complete = 1;
+    return result;
+}
+
+fn sample(bs: *Services, comptime with_log: bool, result: *Pair) !Sample {
     const handles = (try bs.locateHandleBuffer(.{ .by_protocol = &Pci.guid })) orelse return error.NoPci;
     defer bs.freePool(@ptrCast(handles.ptr)) catch {};
     if (handles.len > 1024) return error.TooMany;
@@ -147,10 +183,14 @@ fn sample(bs: *Services) !Sample {
             card = p;
         }
     }
-    return observe(root orelse return error.NoPci, card orelse return error.NoPci);
+    const r = root orelse return error.NoPci;
+    const p = card orelse return error.NoPci;
+    const initial = try observe(r, p);
+    if (with_log) result.* = capture(r, p, initial) catch Pair{};
+    return initial;
 }
 
-fn publish() !void {
+fn publish(comptime with_log: bool) !void {
     const st = efi.system_table;
     const bs = st.boot_services orelse return error.NoServices;
     if (st.number_of_table_entries > 1024) return error.TooMany;
@@ -166,16 +206,24 @@ fn publish() !void {
     const rec: *Record = @ptrCast(pages.ptr);
     @memset(@as([*]u8, @ptrCast(rec))[0..4096], 0);
     rec.* = .{ .address = @intFromPtr(rec), .release = release };
-    if (sample(bs)) |s| {
+    var result: Pair = .{};
+    if (sample(bs, with_log, &result)) |s| {
         rec.data = s;
         rec.valid = 1;
     } else |_| {}
-    const mirror: *Record = @ptrFromInt(@intFromPtr(rec) + @sizeOf(Record));
-    mirror.* = rec.*;
+    if (with_log) {
+        rec.magic = 0x112bc43600000002;
+        const extended: [*]Extended = @ptrCast(pages.ptr);
+        extended[0].pair = result;
+        extended[1] = extended[0];
+    } else {
+        const mirror: *Record = @ptrFromInt(@intFromPtr(rec) + @sizeOf(Record));
+        mirror.* = rec.*;
+    }
     try bs.installConfigurationTable(&tag, rec);
 }
 pub fn main() Status {
-    publish() catch return .aborted;
+    publish(false) catch return .aborted;
     return .success;
 }
 
@@ -216,5 +264,54 @@ test "bounded PCI reads and partial AER fail closed" {
             try std.testing.expectError(error.Read, observe(&f, &f));
             try std.testing.expectEqual(i + 1, f.index);
         }
+    }
+}
+
+pub fn paired() Status {
+    publish(true) catch return .aborted;
+    return .success;
+}
+
+const LogFixture = struct {
+    index: usize = 0,
+    fail: usize = 99,
+    change: usize = 99,
+    alternate: bool = false,
+    const rows = Fixture.rows ++ [_][2]u32{
+        .{ 0x10, 0xa0600004 },  .{ 0x14, 0 },       .{ 0x68, 0x44ac09 },    .{ 0x108, 0 },
+        .{ 0x10c, 0x62030 },    .{ 0x114, 0x2000 }, .{ 0x118, 0xaf },       .{ 0x80, 0x18001000 },
+        .{ 0x11c, 0x40000001 }, .{ 0x120, 3 },      .{ 0x124, 0xa060043c }, .{ 0x128, 0 },
+    };
+    fn cfg(f: *LogFixture, offset: u32) !u32 {
+        const i = f.index;
+        f.index += 1;
+        const row = rows[i % rows.len];
+        const j = i % rows.len;
+        if ((i == f.fail and j >= 13 and j <= 15) or (i == f.change and j == 13)) f.index = i - j + 16;
+        try std.testing.expectEqual(row[0], offset);
+        if (i == f.fail) return error.Read;
+        if (i == f.change) return row[1] ^ (if (offset == 0x80) @as(u32, 0x1000) else 1);
+        if (f.alternate and offset == 0x48) return 0x10000e;
+        if (f.alternate and offset == 0x80) return 0x18000000;
+        return row[1];
+    }
+    fn run(f: *LogFixture) !Pair {
+        return capture(f, f, try observe(f, f));
+    }
+};
+test "two EFI headers bracketed by three selector observations" {
+    try std.testing.expectEqual(120, @sizeOf(Extended));
+    try std.testing.expectEqual(12, @offsetOf(Pair, "copies"));
+    for ([_]bool{ false, true }) |alt| {
+        var f = LogFixture{ .alternate = alt };
+        const result = try f.run();
+        try std.testing.expect(result.complete == 1 and f.index == 83);
+        try std.testing.expectEqual(if (alt) @as(u32, 0x18000000) else 0x18001000, result.selectors[2]);
+    }
+    for (0..83) |i| {
+        var f = LogFixture{ .fail = i };
+        if (f.run()) |_| return error.AcceptedReadFailure else |_| {}
+        f = .{ .change = i };
+        if (f.run()) |_| return error.AcceptedMutation else |_| {}
     }
 }

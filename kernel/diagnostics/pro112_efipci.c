@@ -45,8 +45,18 @@ struct config_entry { uint64_t guid_lo, guid_hi, address; };
 struct record {
     uint64_t magic, address, release, valid;
     uint32_t rp, link, command, device, ep_link, final, header, ue, ce, extended;
+#ifdef SRVROS_PRO112_EFILOG
+    uint32_t selector[3], words[2][4], complete;
+#endif
 };
+#ifdef SRVROS_PRO112_EFILOG
+#define PCI_MAGIC 0x112bc43600000002ull
+_Static_assert(sizeof(struct record)==120 && offsetof(struct record,selector)==72 &&
+               offsetof(struct record,words)==84, "EFI log ABI");
+#else
+#define PCI_MAGIC 0x112bc43600000001ull
 _Static_assert(sizeof(struct record)==72, "EFI observer ABI");
+#endif
 static struct config_entry directory[1024];
 static bool same(const void *a, const volatile void *b, size_t n) {
     const uint8_t *x=a;
@@ -124,10 +134,19 @@ static unsigned inspect(struct record *out) {
     sample(out,r,sizeof(*out));
     if (!same(out,r+1,sizeof(*out)) || !same(out,r,sizeof(*out)) ||
         !same(directory,table,bytes) || !same(&s,system,sizeof(s))) return 7;
-    if (out->magic!=0x112bc43600000001ull || out->address!=pa ||
+    if (out->magic!=PCI_MAGIC || out->address!=pa ||
         !out->release || out->release!=loader_release() || out->valid>1 ||
         out->extended>1 || (out->extended && out->header!=0x13c10001) ||
         (!out->extended && (out->ue || out->ce))) return 8;
+#ifdef SRVROS_PRO112_EFILOG
+    if (out->complete>1 || (out->complete && (!out->valid || !out->extended))) return 9;
+    for (unsigned i=0;i<3;i++)
+        if (out->selector[i]!=out->selector[0] || (out->selector[i]&4095) ||
+            (!out->complete && out->selector[i])) return 9;
+    for (unsigned i=0;i<4;i++)
+        if (out->words[0][i]!=out->words[1][i] || out->words[0][i]==UINT32_MAX ||
+            (!out->complete && out->words[0][i])) return 9;
+#endif
     return 0;
 }
 
@@ -149,7 +168,18 @@ void pro112_efipci_report(void) {
         return;
     }
 #ifdef SRVROS_PRO112_AERLOG
+#ifdef SRVROS_PRO112_EFILOG
+    console_printf("pro112-efilog: complete=%u before=%x between=%x after=%x writes=0 attach=0\n",
+        (uint64_t)r.complete,(uint64_t)r.selector[0],(uint64_t)r.selector[1],(uint64_t)r.selector[2]);
+    if (r.complete)
+        for (unsigned i=0;i<2;i++)
+            console_printf("pro112-efilog: copy=%u dw0=%x dw1=%x dw2=%x dw3=%x\n",
+                (uint64_t)i,(uint64_t)r.words[i][0],(uint64_t)r.words[i][1],
+                (uint64_t)r.words[i][2],(uint64_t)r.words[i][3]);
+    if (r.complete) observed=r;
+#else
     observed=r;
+#endif
 #endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,
