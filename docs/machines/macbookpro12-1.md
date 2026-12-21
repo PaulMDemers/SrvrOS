@@ -7760,3 +7760,45 @@ cannot detect a silent external write followed by restoration. The
 model supplies neither actual page-table or TLB enforcement nor proof
 of firmware, engine or DMA exclusion. It grants no display writer,
 native flip or GPU operation. No native code or boot payload changed.
+
+### Host VMM inspection of the Pro GGTT · 21 December 2026
+
+The [host-only fixture](../../tools/test_pro121_vmm_window.inc) exercises
+the actual VMM map, lookup, unmap, mutation barrier and whole-root alias
+walkers on synthetic four-level tables. Run `make test-pro121-owner`.
+The GGTT has no simulated PMM reservation in this test. The same guard
+covers the spare and the inherited 64 KiB ring throughout collection.
+A separate generated reference supplies expected register and table
+digests. No device address is dereferenced.
+
+The experiment holds the guard in CHECKING from before the first alias
+census through final validation. This blocks *all* ordinary VMM changes,
+including unrelated mappings and early guard close. Only the fixture
+invokes the private mapping routines for a fixed slot on preallocated
+tables. It verifies the exact supervisor-only, read-only, NX, PAT index
+2 leaf and the absence of other table aliases before and after each
+synthetic read. The result stays in scratch until removal, lookup and
+the host invalidation check succeed. The native invalidation instruction
+is unchanged. The host callback models stale translations and cannot
+certify a physical TLB flush.
+
+Two matching walks used 4,096 mappings and 8,192 invalidation callbacks.
+Seventeen separate fault processes retained the guard. A prior 4 KiB
+or 2 MiB alias and an occupied slot stopped admission. Root, IRQ, write
+protection, epoch, PTE, alias and cleanup faults stopped publication on
+table page 17. Final-entry drift failed the second walk. A failed guard
+is never reused. No production entry point or new mapping permission
+was added.
+
+This fixture requires one root and masked interrupts. It cannot run as
+a long-lived desktop service. A more selective policy would have to
+exclude new table aliases and slot changes while admitting safe unrelated
+mappings. Host execution supplies no firmware, engine or DMA exclusion,
+cache qualification or native display authority. The original display
+and spare remain untouched.
+
+Host regressions passed for `test-pro121-post-exit`,
+`test-vmm-alias-inventory` and `test-vmm-reserved-guard`, including
+the Air7,1 selector, compiled weakening controls and guard sanitizers.
+The freestanding preprocessed VMM source matched the parent revision
+byte for byte with host test macros absent.

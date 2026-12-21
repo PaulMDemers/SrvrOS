@@ -70,7 +70,11 @@ static void write_cr3(uint64_t value) {
 
 static void invlpg(uint64_t virtual_address) {
 #ifdef SRVROS_VMM_HOST_TEST
+#ifdef SRVROS_VMM_TEST_INVLPG
+    SRVROS_VMM_TEST_INVLPG(virtual_address);
+#else
     (void)virtual_address;
+#endif
 #else
     __asm__ volatile ("invlpg (%0)" : : "r"(virtual_address) : "memory");
 #endif

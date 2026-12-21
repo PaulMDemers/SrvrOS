@@ -1,4 +1,7 @@
 /* Linux non-PIE fixture keeps the actual test tables below the 39-bit limit. */
+#include <stdint.h>
+static void inspect_invlpg(uint64_t address);
+#define SRVROS_VMM_TEST_INVLPG inspect_invlpg
 #define SRVROS_VMM_ALIAS_FIXTURE_MAIN inventory_regression
 #include "test_vmm_alias_inventory.c"
 #define main cache_regression
@@ -17,7 +20,8 @@ static const uint64_t ggtt=0xc0800000;
 static bool with_ring,with_table;
 static unsigned tag_calls,bad;
 static struct pro121_cpu state;
-uint64_t vmm_test_guard_cr0(void){return 1u<<16;}
+static uint64_t inspect_cr0=1u<<16;
+uint64_t vmm_test_guard_cr0(void){return inspect_cr0;}
 bool pmm_frame_has_tag(uint64_t p,enum pmm_frame_tag tag) {
     unsigned i=tag_calls%(with_table?6224:with_ring?4176:4160);
     uint64_t expected=i<4160?data+i*4096ull:ring_data+(i-4160)*4096ull;
@@ -112,7 +116,11 @@ static void display_guard(bool pinned,bool full) {
     printf("Pro12,1 %s guard PASS, %u/2048 GGTT pages outside CPU guard\n",
            full?"hypothetical full-table":pinned?"pinned":"temporary",open);
 }
-int main(void) {
+#include "test_pro121_vmm_window.inc"
+int main(int argc,char **argv) {
+    if(argc==2)return inspection_case(argv[1]);
+    assert(argc==1);
+    assert(!inspection_case("clean"));
     display_guard(false,false);
     display_guard(true,false);
     display_guard(true,true);
