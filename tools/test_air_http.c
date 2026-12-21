@@ -11,7 +11,7 @@
 
 static unsigned fault,attempts,connects,disconnects,owner,state,requests;
 static long now;
-static bool internal,surprise,live,sent,received,wrote,reopened;
+static bool reconnect,internal,surprise,live,sent,received,wrote,reopened;
 static unsigned char file[4096];
 
 static int test_open(const char *name,int flags,...) {
@@ -48,6 +48,12 @@ static int test_close(int fd){assert(fd==22);return fault==5?-1:0;}
 long srv_monotonic_us(void){return now;}
 long srv_sleep_ticks(uint64_t ticks){assert(ticks==1);now+=10000;return 0;}
 long srv_wifi_snapshot(uint64_t id,struct srv_wifi_snapshot *s){
+    if(reconnect) {
+        *s=(struct srv_wifi_snapshot){.owner=4,.adapter_count=1,.generation=fault==16 && requests?2:1,
+            .flags=SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_PERSONAL|SRV_WIFI_CONNECTED,
+            .adapter="Broadcom BCM4360",.selected=0,.count=1,.row={{.channel=fault==15?10:161}}};
+        return SRV_WIFI_OK;
+    }
     if(!id && state==(surprise?SRV_WIFI_CONNECTED:SRV_WIFI_CLOSED) && owner==1 && fault!=6 && ++attempts>2){
         owner=2;state=surprise?SRV_WIFI_CONNECTED:0;
     }
@@ -80,7 +86,7 @@ long srv_socket_try_io(int fd,uint64_t op,void *p,size_t n,struct srv_socket_pee
     if(fd==-1){assert(op==SRV_SOCKET_TCP_SEND_TRY);return SRV_SOCKET_TCP_TRY_ABI_VERSION;}
     assert(op==SRV_SOCKET_RECV && fd==11 && live && sent);
     if(received)return 0;
-    assert(fault || (wrote && reopened));
+    assert(reconnect || fault || (wrote && reopened));
     received=true;
     const char *msg=fault==8?"HTTP/1.1 503 Unavailable\r\n\r\nno":
         fault==9?"HTTP/1.1 200 OK\r\n\r\n":"HTTP/1.1 200 OK\r\n\r\nok";
@@ -100,7 +106,7 @@ long srv_net_ping(uint32_t ip,uint16_t sequence,uint64_t timeout,uint64_t *elaps
     return fault==12 || echoes==9?-1:0;
 }
 long srv_net_status_info(struct srv_net_status_info *info){
-    *info=(struct srv_net_status_info){.worker_started=1,.pending_count=fault==10,
+    *info=(struct srv_net_status_info){.link_flags=SRV_NET_LINK_UP,.worker_started=1,.pending_count=fault==10,
         .dhcp_configured=1,.local_ip=0xc0a80102,
         .router_ip=fault==13?0xc0000202:fault==14 && echoes>=6?0xc0a80103:0xc0a80101};return 0;
 }
@@ -130,6 +136,17 @@ int main(void){
         if(!fault)assert(now>=77000000 && !air_home_http_main(dir,2) && requests==8 && echoes==1041);
         assert(!live);
     }
+    reconnect=true;
+    state=SRV_WIFI_CONNECTED;
+    requests=0;now=1;fault=0;
+    assert(!air_reconnect_main(1) && requests==1 && !live);
+    assert(!air_reconnect_main(2) && requests==6 && now>=120000001 && !live);
+    for(fault=8;fault<=16;fault++) {
+        if(fault>11 && fault<15)continue;
+        requests=0;now=1;
+        assert(air_reconnect_main(2) && !live && requests==(fault==11 || fault==15?0:1));
+    }
+    reconnect=false;
     standalone=true;
     for(fault=0;fault<=14;fault=fault?fault+1:12) {
         requests=echoes=0;now=1;

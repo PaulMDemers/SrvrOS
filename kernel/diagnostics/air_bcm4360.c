@@ -942,6 +942,11 @@ static bool finish_generation(uint64_t root) {
         rejoin.worker=lease.service;
         for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
     }
+#ifdef SRVROS_AIR71_RECONNECT
+    console_printf("air71-reconnect: epoch=%u channel=%u generation=%u exit=%u off=%u keys_removed=%u cleared=%u\n",
+        epoch,(uint64_t)target_channel(),epoch+home.rejections,(uint64_t)home.exit_connected,
+        (uint64_t)link_result.disconnected,(uint64_t)proof_erased,(uint64_t)lease.cleared);
+#endif
     console_printf("air-bcm4360: lease_epoch=%u worker=1 cleared=1 scrubbed=1 erased=1 tx=%u rx=%u syn=%u fin=%u unmaps=%u\n",
         epoch,(uint64_t)link_result.data_tx,lease.packets,(uint64_t)lease.syn,(uint64_t)lease.fin,
         (uint64_t)radio_result.unmaps);

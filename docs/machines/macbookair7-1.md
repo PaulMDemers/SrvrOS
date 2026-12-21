@@ -3,6 +3,15 @@
 Updated 2026-12-21. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Combined Home reconnect trial
+
+[Home reconnect](../testing.md#air71-home-reconnect) is pending native
+verification. The separate profile keeps channel 161 selectable alongside
+another channel with the same network name. Settings owns both joins and
+the first disconnect. Home launches bounded background checks after each
+join, reports progress in the top bar and uses the existing shutdown path
+on exit. This profile keeps battery monitoring off for the single visit.
+
 ## Interactive Wi-Fi Home trial
 
 [Session-only Wi-Fi Home](../testing.md#air71-wi-fi-home) passed manual join

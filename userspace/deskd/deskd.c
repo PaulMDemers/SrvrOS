@@ -246,7 +246,9 @@ struct wallpaper_removal {
 };
 struct wallpaper_target { unsigned image;struct desk_daylight_mix daylight; };
 enum wallpaper_daylight_fallback { DAYLIGHT_RENDER,DAYLIGHT_STATIC_FALLBACK,DAYLIGHT_GRADIENT_FALLBACK };
+#include "wifi_reconnect.h"
 struct session {
+    struct wifi_reconnect reconnect;
     const char *home,*profile_transfer_stop;
     struct srv_profile_session profile;
     struct lifecycle_worker *worker;
@@ -1177,6 +1179,7 @@ static void wifi_update(struct session *s) {
     if(s->gateway_pid)label="Pinging";
     else if(s->gateway_notice_until && (uint64_t)srv_ticks()<s->gateway_notice_until)
         label=s->gateway_passed?"Ping OK":"Ping failed";
+    label=reconnect_update(&s->reconnect,available?&v:NULL,label,s->exiting);
     if(!strcmp(label,s->scene.wifi))return;
     int layout=!s->scene.wifi[0]!=!label[0];
     strcpy(s->scene.wifi,label);
@@ -3426,7 +3429,8 @@ int main(int argc,char **argv) {
     unsigned power_countdown=0;
     uint64_t power_start=connected_power?(uint64_t)srv_monotonic_us():0;
     uint64_t power_exit=power_start+180000000;
-    bool wifi_ready=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool reconnect=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-reconnect");
+    bool wifi_ready=reconnect || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
     bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
@@ -3464,7 +3468,7 @@ int main(int argc,char **argv) {
     int stress_volume=audio_io?stress_volume_request():0;
     if(stress_volume<0){ui_puts("audio-io: result=FAIL reason=volume-override\n");return 1;}
     if (gfx_console_mute(1)!=0) return 1;
-    struct session s={.usb_home=usb_home,.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
+    struct session s={.reconnect.phase=reconnect?REJOIN_FIRST:REJOIN_OFF,.usb_home=usb_home,.session_child=session_child,.dynamic=1,.refuse_dialogs=dialog_refusal,.registry_budget=argc==2 && !strcmp(argv[1],"--registry-pressure-test")?1:DESK_REGISTRY_BYTES,.ram_text=coexist_text || control_capture,.home=(battery_guided || hardware_trial || idle_capture || home_apps)?DESK_WORKSPACE_HOME:DESK_RAM_HOME,.scene={.focus=-1,.cursor_x=24,.cursor_y=56,.automatic_test=capacity_capture},
         .trace=ehci_trial || retina_trial || wifi_trial || pointer_trace || apps_trace || audio_io_attended || dialog_refusal || capacity_capture || pool_wait || multiwindow || battery_guided || coexist || idle_capture || lifecycle || (argc==2 && !strcmp(argv[1],"--registry-pressure-test"))};
     if(account_home) {
         s.home=account_home;s.account_session=1;
@@ -5591,6 +5595,12 @@ int main(int argc,char **argv) {
         failed=1;
     }
 #endif
+    if(s.reconnect.pid) {
+        uint64_t status;
+        srv_kill(s.reconnect.pid);
+        while(srv_wait(s.reconnect.pid,&status,0)==SRV_ERR_INTR) {}
+        desk_log("air71-client: cancelled=1\n");
+    }
     if(s.gateway_pid) {
         uint64_t status;
         srv_kill(s.gateway_pid);

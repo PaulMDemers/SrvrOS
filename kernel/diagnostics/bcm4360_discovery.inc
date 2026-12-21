@@ -214,7 +214,13 @@ static void personal_catalog(void) {
         if(!candidate(i) || !sta_channel_width(r->channel,a->chanspec) ||
            a->bytes>sizeof live_join.peer.rsne)continue;
         unsigned j=0;
-        while(j<personal.count && (personal.row[j].size!=r->size ||
+        /* Offer 161 separately even if a stronger 2.4 GHz radio shares
+         * its name. Keep the strongest eligible BSS in each group. */
+        while(j<personal.count && (
+#ifdef SRVROS_AIR71_RECONNECT
+              (personal.row[j].channel==161)!=(r->channel==161) ||
+#endif
+              personal.row[j].size!=r->size ||
               !bytes_equal(personal.row[j].ssid,r->ssid,r->size)))j++;
         bool fixture=personal.automatic && r->size==AIR_HOME_SSID_SIZE &&
             bytes_equal(r->ssid,(const uint8_t *)AIR_HOME_SSID,r->size);

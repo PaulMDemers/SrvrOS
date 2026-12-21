@@ -128,7 +128,7 @@ def verify_saved(root, expected, desktop, battery=False):
             if b"srvros.bcm4360=home" in start:
                 assert b"Interactive Home." in start and b"Automatic Wi-Fi input" not in final
                 assert b"Input is hidden." not in final and b"proof_step=" not in final
-            if b"srvros.bcm4360=wifi" in start:
+            if b"srvros.bcm4360=wifi" in start or b"srvros.bcm4360=reconnect" in start:
                 assert b"Starting built-in Wi-Fi" in start and b"Network selection deferred" in start
                 assert b"air71-wifi: attach-only" not in final and b"air-bcm4360: controller=" not in final
                 assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
@@ -349,7 +349,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp", "srvros.bcm4360=http", "srvros.bcm4360=wifi", "srvros.bcm4360=gateway", "srvros.bcm4360=endurance", "srvros.bcm4360=worker", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp", "srvros.bcm4360=http", "srvros.bcm4360=wifi", "srvros.bcm4360=reconnect", "srvros.bcm4360=gateway", "srvros.bcm4360=endurance", "srvros.bcm4360=worker", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
@@ -362,8 +362,10 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         if home:
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
             profile = boot.verify(stage, RELEASE)["config_version"] if stage else ""
-            if profile.startswith(boot.AIR71_WIFI):
-                assert bcm and recipe.split().count("srvros.bcm4360=wifi") == 1
+            if profile.startswith((boot.AIR71_WIFI, boot.AIR71_RECONNECT)):
+                reconnect = profile.startswith(boot.AIR71_RECONNECT)
+                assert bcm and recipe.split().count("srvros.bcm4360=" + ("reconnect" if reconnect else "wifi")) == 1
+                assert (b"--wifi-reconnect" in (stage / "srvros.elf").read_bytes()) == reconnect
                 for name in ("air_bcm4360_home_start", "air_bcm4360_personal", "air_bcm4360_retired",
                              "wifi_service_join", "wifi_service_rearm_connection", "display_profile_is_air71_board",
                              "audio_init_air71", "smc_air71_keys_init", "audio_home_finish"):

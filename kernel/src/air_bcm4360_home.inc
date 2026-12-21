@@ -113,8 +113,12 @@ static bool bcm_desktop_start(void) {
             const char *dir=workspace_log_directory();
             if(bcm_ordinary)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",
+#ifdef SRVROS_AIR71_RECONNECT
+                    "--home-apps --wifi-reconnect");
+#else
                     bcm_discharge?"--home-apps --wifi-discharge":
                     bcm_power?"--home-apps --wifi-power":"--home-apps --wifi-ready");
+#endif
             else if(bcm_interactive)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi --internal");
             else if(dir && *dir) {

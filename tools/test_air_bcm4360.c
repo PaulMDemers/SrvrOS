@@ -17,7 +17,7 @@
 static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
 static unsigned allocations;
-static bool manual_disconnect,manual_case,profile_case,beacon_loss,lease_loss,endurance,cold_join;
+static bool manual_reconnect,manual_disconnect,manual_case,profile_case,beacon_loss,lease_loss,endurance,cold_join;
 static unsigned extensions,group_acks,wildcards;
 static bool empty_confirm,absent_confirm;
 static bool retry_focus,miss_twice;
@@ -1081,7 +1081,7 @@ static int64_t srv_net_status_info(struct srv_net_status_info *v) {
 bool wpa2_nonce_generate(uint8_t out[32]) {
     if(manual_case) {
         assert(!(cfg[1]&MASTER) && !bus && pool_blank() && home.rejections<=1);
-        memcpy(out,profile_case && profiles.losses?lease_idle_sn:hs_sn,32);
+        memcpy(out,(manual_reconnect && rejoin.first) || (profile_case && profiles.losses)?lease_idle_sn:hs_sn,32);
         if(!profile_case && !home.rejections)out[0]^=1;
         return true;
     }
@@ -1309,17 +1309,19 @@ bool air_bcm4360_home_turn(void) {
             model_exit=true;
             return false;
         }
-        if(manual_disconnect && rejoin.first) {
+        if((manual_disconnect || manual_reconnect) && rejoin.first && (v.flags&SRV_WIFI_DISCONNECTED)) {
             struct srv_net_status_info net;
             assert(!srv_net_status_info(&net));
             assert(v.generation==2u+home.rejections && (v.flags&SRV_WIFI_DISCONNECTED));
             assert(!net.worker_started && !net.dhcp_configured && !net.local_ip && !net.tcp_connection_count);
             assert(!bus && !(cfg[1]&MASTER) && pool_blank() && proof_erased && v.count==2);
-            model_exit=true;
-            return false;
+            if(manual_disconnect) {
+                model_exit=true;
+                return false;
+            }
         }
-        assert(v.generation==1u+home.rejections);
-        if(!home.connect && manual_case) {
+        assert(v.generation==1u+home.rejections+(manual_reconnect && rejoin.first));
+        if(manual_case && (!home.connect || (manual_reconnect && (v.flags&SRV_WIFI_DISCONNECTED)))) {
             assert((v.flags&SRV_WIFI_PERSONAL) && v.count==2 && !(cfg[1]&MASTER));
             if(air71_home)assert(!(v.flags&SRV_WIFI_PROFILES) && !profile_written);
             assert(!(v.row[1].flags&SRV_WIFI_ROW_PROVISIONED));
@@ -1338,7 +1340,7 @@ bool air_bcm4360_home_turn(void) {
         }
         assert(home.connected && lease.worker && (v.flags&SRV_WIFI_CONNECTED));
         if(!online++) { simulated_us+=130000000;return true; }
-        if(manual_disconnect) {
+        if(manual_disconnect || (manual_reconnect && epoch==1)) {
             struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
                 .owner=v.owner,.generation=v.generation,.index=SRV_WIFI_NONE};
             assert(wifi_service_request(SRV_WIFI_DISCONNECT,&r)==SRV_WIFI_OK);
@@ -2999,6 +3001,24 @@ int main(int argc,char **argv) {
     route_counts_test();
 #endif
     assert(argc==2);scenario=argv[1];
+    if(IS("dualband")) {
+        networks.count=4;
+        for(unsigned i=0;i<4;i++) {
+            discovery.rows[i]=(struct wifi_observation){.size=1,.ssid={'X'},.channel=i?161:10};
+            discovery.ap[i]=(struct air_ap){.psk=true,.chanspec=i?0xe39b:0x100a,.rssi=-60+(int)i};
+        }
+        discovery.rows[3].conflict=true;
+        discovery.ap[0].rssi=-40;
+        personal_catalog();
+        assert(personal.row[0].channel==10 && personal.ap[0].rssi==-40);
+#ifdef SRVROS_AIR71_RECONNECT
+        assert(personal.count==2 && personal.row[1].channel==161 && personal.ap[1].rssi==-58);
+#else
+        assert(personal.count==1);
+#endif
+        puts("PASS BCM4360 dualband");
+        return 0;
+    }
     if(IS("profilestore")) {
         profile_load();
         assert(profiles.loaded && !profiles.present);
@@ -3079,7 +3099,8 @@ int main(int argc,char **argv) {
     }
     profile_case=cold_join || empty_confirm || IS("homeprofiles") || beacon_loss || lease_loss || endurance;
     manual_disconnect=IS("homedisconnect");
-    manual_case=manual_disconnect || absent_confirm || IS("homepassword") || profile_case;
+    manual_reconnect=IS("homereconnect");
+    manual_case=manual_reconnect || manual_disconnect || absent_confirm || IS("homepassword") || profile_case;
     if(manual_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual";
     if(air61_settings)assert(manual_case);
     bool personal_case=IS("homecatalog");
@@ -3430,11 +3451,11 @@ int main(int argc,char **argv) {
             }
             if(manual_case) {
                 assert(home.rejections==1 && home.closed && home.exited && home.removed && home.exit_connected!=manual_disconnect);
-                assert(rejoin.complete && passed && retired && epoch==1 && proof_erased && !provider_live);
-                assert(rejoin.scrubs==3 && pool_blank() && !maps && !(cfg[1]&MASTER));
+                assert(rejoin.complete && passed && retired && epoch==(manual_reconnect?2u:1u) && proof_erased && !provider_live);
+                assert(rejoin.scrubs==(manual_reconnect?4u:3u) && pool_blank() && !maps && !(cfg[1]&MASTER));
                 for(unsigned i=0;i<sizeof personal;i++)assert(!((uint8_t *)&personal)[i]);
                 assert(wildcards==(unsigned)absent_confirm);
-                puts(manual_disconnect?"PASS BCM4360 homedisconnect":absent_confirm?"PASS BCM4360 homeabsent":"PASS BCM4360 homepassword");
+                puts(manual_reconnect?"PASS BCM4360 homereconnect":manual_disconnect?"PASS BCM4360 homedisconnect":absent_confirm?"PASS BCM4360 homeabsent":"PASS BCM4360 homepassword");
                 return 0;
             }
             if(personal_case) {

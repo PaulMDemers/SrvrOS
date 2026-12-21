@@ -2665,6 +2665,38 @@ zero saves and autojoins. Confirm Ubuntu wireless recovery and verify
 the workspace and return guard. Keep DHCP renewal, persistence and
 battery coexistence as separate qualifications.
 
+#### Air7,1 Home reconnect
+
+The attended reconnect profile uses the same private local driver and
+workspace as Wi-Fi Home. Run `make -j2 test-air71-reconnect test-air-http air71-reconnect`
+and stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-reconnect`.
+Check the exact release on Q35 through AIRBOOT and direct Limine. Confirm
+both refusals, the installed recovery and the saved checklist.
+
+1. Keep AC and the USB attached. In Settings → Wi-Fi, select the usual
+   WPA2 network, preferably on channel 10. Choose Connect and enter the
+   password only in SrvrOS. The top bar shows Testing for one example.com
+   lookup and HTTP GET.
+2. At Disconnect or First failed, click Disconnect in Settings. Wait for
+   Join 161. A new selection is ready once the worker, address and TCP
+   state have cleared.
+3. Select the usual network on channel 161 and connect again. Need 161
+   means the wrong channel was selected. Disconnect and choose 161.
+   During Test 161, move a window and leave Home idle. Avoid other network
+   clients. Five lookups and GETs run with 30 seconds between checks.
+4. At Net OK or Net failed, exit while connected with Control + Option +
+   Escape. Allow the automatic Ubuntu return. If 161 is absent or progress
+   stalls for four minutes, note the status and exit. Record any halt
+   without exposing passwords.
+
+Require two distinct manual joins, the first explicit disconnect, clean
+intermediate network state, six successful HTTP 200 responses with body
+and EOF, and the second series spanning at least 120 seconds. Net OK
+reports the second series only. For each series compare the client and
+driver generations, channel and counts. Verify both radio retirements,
+key removal, DMA accounting, display teardown, USB evidence and Ubuntu
+wireless recovery. This trial does not enable credential storage.
+
 #### Air BCM4360 scheduled TCP
 
 The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the
