@@ -7842,3 +7842,33 @@ Passed `test-pro121-owner` normally and with AddressSanitizer and
 UndefinedBehaviorSanitizer, plus `test-vmm-alias-inventory` and
 `test-pro121-post-exit`. Freestanding VMM preprocessor output matched
 the parent revision byte for byte.
+
+### Three independent leaf tables under one root · 21 December 2026
+
+Extended the [host selective guard](../../tools/pro121_selective_guard.inc)
+to three preallocated 4 KiB page tables at directory indices 0, 1 and
+511. The filter checks the full virtual region and the exact parent
+entry for every table. Only the inspection leaf at 0x3000 is exempt
+from the ordinary RAM census. The same leaf index in the other two
+tables must remain ordinary RAM. Sparse holes and addresses outside
+the approved directory cannot trigger new table allocation.
+
+The [inspection fixture](../../tools/test_pro121_vmm_window.inc) keeps
+one distinct RAM mapping in each table through both full walks and
+checks them after every group of ordinary mutations. Each of 4,096
+protected reads interleaves a map, ensure, lookup, protect and removal
+in each table before and during the slot mapping. All 24,576 cycles
+completed and both GGTT walks matched. The 30 retained failure cases
+include seven new faults on table page 17. They cover a shared sibling,
+detachment, swapped tables, another parent of the inspection table,
+a 2 MiB replacement, a sibling mapping a page-table frame and a sibling
+alias of the inspected GGTT page.
+
+This is still a serialized host test with masked interrupts, one CPU,
+one root and one directory. It does not qualify multiple address spaces,
+dynamic allocation, TLB shootdowns or native display ownership. No
+kernel or device code changed in this step.
+
+Normal and AddressSanitizer/UndefinedBehaviorSanitizer runs of
+`test-pro121-owner` produced identical results. The
+`test-vmm-alias-inventory` and `test-pro121-post-exit` targets passed.

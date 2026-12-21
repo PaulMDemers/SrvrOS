@@ -14,7 +14,8 @@ static void inspect_invlpg(uint64_t address);
 #define PRO121_OWNER_TEST
 #include "../kernel/src/drivers/pro121_owner.inc"
 
-static _Alignas(4096) uint64_t tables[4][512];
+enum { INSPECTION_LEAVES=3 };
+static _Alignas(4096) uint64_t tables[3+INSPECTION_LEAVES][512];
 static const uint64_t data=0x92201000,aperture=0xb2200000;
 static const uint64_t ring_data=0x90000000ull+16112*4096ull;
 static const uint64_t ggtt=0xc0800000;

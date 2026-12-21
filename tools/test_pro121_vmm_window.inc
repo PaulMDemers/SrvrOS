@@ -65,7 +65,9 @@ static void competitors(uint64_t page) {
     uint64_t old=42;
     assert(!vmm_map_page_in_space(root,0x5000,page,VMM_PAGE_WRITABLE));
     assert(!vmm_map_page_in_space(root,WINDOW_VA,RAM_FIRST,0));
-    assert(!vmm_map_page_in_space(root,0x203000,RAM_FIRST,0));
+    assert(!vmm_map_page_in_space(root,0x403000,RAM_FIRST,0)); /* sparse hole */
+    assert(!vmm_map_page_in_space(root,0x40003000,RAM_FIRST,0)); /* another directory */
+    assert(!vmm_map_page_in_space(root,0xffff800000003000ull,RAM_FIRST,0));
     assert(!vmm_map_page_in_space(root,OTHER_VA,ggtt+(2047-window.completed%2048)*4096ull,0));
     assert(!vmm_map_page_in_space(root,OTHER_VA,root+3*4096,0));
     assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,VMM_PAGE_USER));
@@ -83,9 +85,33 @@ static void competitors(uint64_t page) {
     assert(!vmm_reserved_guard_unpin_io_page(&state.guard,root,aperture,&window));
     ordinary_cycle(tables[3][3]?WINDOW_VA+4096:WINDOW_VA-4096,
                    tables[3][3]?RAM_END-4096:RAM_FIRST);
+    /* Reuse the exact slot index in independent tables, including the
+     * final directory entry. A wrong-table lookup would hit the slot. */
+    for(unsigned i=1;i<INSPECTION_LEAVES;i++) {
+        uint64_t sibling=regions[i]+WINDOW_VA;
+        assert(!vmm_map_page_in_space(root,sibling,page,window_flags));
+        assert(!vmm_map_page_in_space(root,sibling,(uint64_t)tables[3+i],0));
+        ordinary_cycle(sibling,RAM_FIRST+(16+i)*4096ull);
+    }
+    for(unsigned i=0;i<INSPECTION_LEAVES;i++) {
+        uint64_t physical=0;
+        assert(vmm_virt_to_phys_in_space(root,regions[i]+OTHER_VA+4096,&physical));
+        assert(physical==RAM_FIRST+(1+i)*4096ull);
+    }
     assert(owner_live());
 }
 static void corrupt_leaf(void) {
+    if(inject("crosslink"))tables[2][511]=tables[2][1];
+    if(inject("detach"))tables[2][1]=0;
+    if(inject("swap")) {
+        uint64_t tmp=tables[2][1];
+        tables[2][1]=tables[2][511];
+        tables[2][511]=tmp;
+    }
+    if(inject("extra"))tables[2][2]=tables[2][0];
+    if(inject("superpage"))tables[2][511]=RAM_FIRST|0x83;
+    if(inject("siblingpt"))tables[4][3]=(uint64_t)tables[5]|3;
+    if(inject("siblingggtt"))tables[5][3]=tables[3][3];
     if(inject("latept"))tables[3][4]=(root+3*4096)|3;
     if(inject("lostepoch"))window.epoch=0;
     if(inject("shared"))tables[2][1]=tables[2][0];
@@ -153,6 +179,7 @@ static int inspection_case(const char *fault) {
     const struct vmm_physical_span image={aperture,4000},tail={aperture+4000*4096ull,160};
     uint64_t ring[16];
     for(unsigned i=0;i<16;i++)ring[i]=0xb0000000ull+(16111+i)*4096ull;
+    install_siblings();
     if(inject("dag"))tables[2][1]=tables[2][0];
     if(inject("ptalias"))tables[3][4]=(root+3*4096)|3;
     if(inject("existing"))tables[3][4]=ggtt|3;
@@ -165,7 +192,9 @@ static int inspection_case(const char *fault) {
     bool attached=attach_inspection();
     if(attached) {
         assert(!attach_inspection());
-        assert(vmm_map_page_in_space(root,OTHER_VA+4096,RAM_FIRST+4096,VMM_PAGE_NO_EXECUTE));
+        for(unsigned i=0;i<INSPECTION_LEAVES;i++)
+            assert(vmm_map_page_in_space(root,regions[i]+OTHER_VA+4096,
+                                         RAM_FIRST+(1+i)*4096ull,VMM_PAGE_NO_EXECUTE));
     }
     if(!strcmp(fault,"clean")) {
         uint32_t sentinel[1024]={42};
@@ -192,15 +221,19 @@ static int inspection_case(const char *fault) {
         return 0; /* Independent process per fault. Never recycle a failed guard. */
     }
     assert(!strcmp(fault,"clean") && window.invalidations==8192);
-    assert(window.cycles==8192 && owner_live() && vacant_window());
+    assert(window.cycles==8192*INSPECTION_LEAVES && owner_live() && vacant_window());
     uint64_t old=0;
-    assert(vmm_unmap_page_in_space(root,OTHER_VA+4096,&old) && old==RAM_FIRST+4096);
-    assert(window.other_invalidations==3*window.cycles+2 && vacant_window());
+    for(unsigned i=0;i<INSPECTION_LEAVES;i++) {
+        assert(vmm_unmap_page_in_space(root,regions[i]+OTHER_VA+4096,&old));
+        assert(old==RAM_FIRST+(1+i)*4096ull);
+    }
+    assert(window.other_invalidations==3*window.cycles+2*INSPECTION_LEAVES && vacant_window());
     reserved_guard.io_borrower=NULL;
     assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0)); /* detaching */
     assert(vmm_reserved_guard_close(&state.guard,&result,&why) && !reserved_guard.owner);
     window.epoch=0;
     window.attached=false;
-    puts("Pro VMM PASS 4096 protected reads, 8192 unrelated RAM cycles, both walks match");
+    printf("Pro VMM PASS 4096 protected reads, %u RAM cycles across %u leaf tables, both walks match\n",
+           window.cycles,INSPECTION_LEAVES);
     return 0;
 }

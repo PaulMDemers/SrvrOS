@@ -6,18 +6,38 @@ static bool ordinary_page(uint64_t pa) {
     return !(pa&4095) && pa>=RAM_FIRST && pa<RAM_END &&
         !(pa>=root && pa-root<sizeof(tables));
 }
-/* This fixture has exactly one path to the leaf table. A second parent
- * could address the slot through another VA even before a leaf exists. */
+/* Separate 2 MiB regions under one directory. Pin the complete path,
+ * not just the low nine bits used to index a leaf table. */
+static const uint64_t regions[INSPECTION_LEAVES]={0,0x200000,0x3fe00000};
+static uint64_t *leaf_for(uint64_t addr) {
+    for(unsigned i=0;i<INSPECTION_LEAVES;i++)
+        if(addr>=regions[i] && addr-regions[i]<0x200000)
+            return &tables[3+i][pt_index(addr)];
+    return NULL;
+}
+static void install_siblings(void) {
+    for(unsigned i=1;i<INSPECTION_LEAVES;i++) {
+        unsigned index=pd_index(regions[i]);
+        assert(!tables[2][index] && regions[i]==((uint64_t)index<<21));
+        tables[2][index]=(uint64_t)tables[3+i]|3;
+    }
+}
 static bool unique_path(void) {
-    for(unsigned level=0;level<3;level++) {
+    for(unsigned level=0;level<2;level++) {
         if(tables[level][0]!=((uint64_t)tables[level+1]|3))return false;
         for(unsigned i=1;i<512;i++)
             if(tables[level][i]&VMM_PAGE_PRESENT)return false;
     }
-    for(unsigned i=0;i<512;i++) {
-        uint64_t entry=tables[3][i];
-        if(i!=pt_index(WINDOW_VA) && (entry&VMM_PAGE_PRESENT) &&
-           !ordinary_page(entry&PAGE_MASK))return false;
+    unsigned present=0;
+    for(unsigned i=0;i<512;i++)present+=!!(tables[2][i]&VMM_PAGE_PRESENT);
+    if(present!=INSPECTION_LEAVES)return false;
+    for(unsigned i=0;i<INSPECTION_LEAVES;i++) {
+        if(tables[2][pd_index(regions[i])]!=((uint64_t)tables[3+i]|3))return false;
+        for(unsigned j=0;j<512;j++) {
+            uint64_t entry=tables[3+i][j];
+            if(!i && j==pt_index(WINDOW_VA))continue;
+            if((entry&VMM_PAGE_PRESENT) && !ordinary_page(entry&PAGE_MASK))return false;
+        }
     }
     return true;
 }
@@ -31,14 +51,15 @@ static bool inspection_context(void) {
 }
 static bool inspection_permits(enum reserved_mutation kind,uint64_t addr,uint64_t physical,uint64_t flags) {
     if(!window.attached)return true;
+    uint64_t *leaf=leaf_for(addr);
     if(!inspection_context() || reserved_mutations!=1 || window.changing ||
        (kind!=RESERVED_MAP && kind!=RESERVED_PROTECT && kind!=RESERVED_REMOVE) ||
-       (addr&4095) || addr>=0x200000 || addr==WINDOW_VA ||
+       (addr&4095) || !leaf || addr==WINDOW_VA ||
        (flags&~(VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE|VMM_PAGE_PRESENT)) ||
        !unique_path())return false;
     /* protect and remove have no physical argument. Validate the current
      * leaf too, including for ensure-existing mappings. */
-    uint64_t entry=tables[3][pt_index(addr)];
+    uint64_t entry=*leaf;
     if((entry&VMM_PAGE_PRESENT) && !ordinary_page(entry&PAGE_MASK))return false;
     return kind==RESERVED_MAP ? ordinary_page(physical) : (entry&VMM_PAGE_PRESENT)!=0;
 }
@@ -59,7 +80,7 @@ static void ordinary_cycle(uint64_t addr,uint64_t page) {
     assert(vmm_ensure_page_in_space(root,addr,page,VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE));
     assert(vmm_virt_to_phys_in_space(root,addr,&observed) && observed==page);
     assert(vmm_protect_page_in_space(root,addr,VMM_PAGE_NO_EXECUTE));
-    assert(tables[3][pt_index(addr)]==(page|VMM_PAGE_PRESENT|VMM_PAGE_NO_EXECUTE));
+    assert(*leaf_for(addr)==(page|VMM_PAGE_PRESENT|VMM_PAGE_NO_EXECUTE));
     assert(vmm_unmap_page_in_space(root,addr,&observed) && observed==page);
     assert(!vmm_virt_to_phys_in_space(root,addr,&observed));
     assert(tables[3][pt_index(WINDOW_VA)]==prior && !reserved_mutations);
