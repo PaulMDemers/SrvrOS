@@ -7040,3 +7040,34 @@ Release completed at 3,638 µs. All 16 wake and 4,123 survey mappings
 closed. No grants, GPU mapping writes, reset or retirement. Wi-Fi was
 fenced and both VT-d observations showed translation off. Both standard
 releases verified. The remaining comparison needs an enabled sample.
+
+### Enabled blitter under the same shutdown monitor · 21 December 2026
+
+Session `000663272275e677-00` repeated release `b2f82be9f7c72745`.
+Local evidence is in
+`hardware-macbookpro12-1/late2-b2f82be9f7c72745/combined.json` and
+`return.sha256`. All 15 private 4 KiB copies verified and closed.
+Both engine counters ran continuously for 197 samples over 9.800 s.
+The last read ended 81.608 ms after reboot.target and 17.752 ms before
+journal stop. The transient unit was gone, GRUB next_entry was clear
+and both standard releases verified on return to Ubuntu.
+
+| Session | BCS busy in helper bracket | Final BCS quiet | Final render quiet | First guarded BCS read |
+| --- | ---: | ---: | ---: | --- |
+| `00066327081d6cb5-00` | 668,607 ns | 4.200 s | 2.900 s | Disabled |
+| `000663272275e677-00` | 1,435,435 ns | 4.200 s | 3.000 s | Enabled, empty |
+
+All measured BCS activity again fell in the three intervals around
+the helper. Neither the observed quiet tail nor the matching EFI
+preload, prestart and kernel mapping snapshots distinguish the two
+queue states. The counters measure engine activity. Ring programming
+and the interval after journal shutdown remain unobserved.
+
+The pre-wake GGTT comparison passed. At 2,058–2,060 µs from wake start,
+1 µs after acknowledgement, BCS showed start `0x03eef000`, control
+`0xf001`, zero head and tail, and low/high words 1/0. Keep the 64 KiB
+ring protected. A single sample establishes neither continued quiescence
+nor exclusive ownership. Wake release completed at 3,610 µs. All 16
+wake and 4,123 survey mappings closed. No grants, GPU mapping writes,
+reset or retirement. Both VT-d samples showed translation off and
+Wi-Fi remained fenced.
