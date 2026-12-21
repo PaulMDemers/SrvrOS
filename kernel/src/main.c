@@ -1206,7 +1206,9 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
          (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily") ||
                    scratch_take(&p, " srvros.air62-home=scanout") || scratch_take(&p, " srvros.air62-home=backing") ||
-#ifdef SRVROS_AIR62_FLIP
+#ifdef SRVROS_AIR62_MOTION
+                   scratch_take(&p, " srvros.air62-home=motion") ||
+#elif defined(SRVROS_AIR62_FLIP)
                    scratch_take(&p, " srvros.air62-home=flip") ||
 #elif defined(SRVROS_AIR62_REHEARSE)
                    scratch_take(&p, " srvros.air62-home=map") ||
@@ -3232,7 +3234,9 @@ void kmain(void) {
     bool standard_desktop = ssd_session && !ssd_browse;
     bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
 #ifdef SRVROS_AIR62_REHEARSE
-#ifdef SRVROS_AIR62_FLIP
+#ifdef SRVROS_AIR62_MOTION
+    bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=motion");
+#elif defined(SRVROS_AIR62_FLIP)
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=flip");
 #else
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=map");

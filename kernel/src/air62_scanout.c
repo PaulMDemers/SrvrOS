@@ -204,7 +204,12 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     struct backing b={.result="skipped"};
 #ifdef SRVROS_AIR62_REHEARSE
 #ifdef SRVROS_AIR62_FLIP
-    console_write("Air6,2 identical frame and return. Watch for flashes or distortion.\n"
+    console_write(
+#ifdef SRVROS_AIR62_MOTION
+                  "Air6,2 motion: watch the orange bar for tearing or pauses, then the original image.\n"
+#else
+                  "Air6,2 identical frame and return. Watch for flashes or distortion.\n"
+#endif
                   "In Home check settings and Documents/M3.txt, then run reboot in Console.\n"
                   "If halted for 60 seconds, photograph and power off fully. Leave USB attached.\n");
 #else
@@ -220,7 +225,9 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     if(!safe)return false; /* Halt with journal and private pages retained. */
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
-#ifdef SRVROS_AIR62_FLIP
+#ifdef SRVROS_AIR62_MOTION
+    put("air62-motion-v1 release=");
+#elif defined(SRVROS_AIR62_FLIP)
     put("air62-flip-v1 release=");
 #else
     put("air62-map-v2 release=");
@@ -238,10 +245,26 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     field("restored",rh_restored);field("invalidate",rh_flushes);field("done",rh_done);
 #ifdef SRVROS_AIR62_FLIP
     field("plane_writes",flip_arms);field("flips",flip_latches);field("copies",pixel_checks);
+#ifdef SRVROS_AIR62_MOTION
+    field("draws",motion_draws);field("slowest_us",slowest_draw);
+    field("initial",flip_counts[0]);field("final",flip_counts[FLIP_N]);
+    field("return_last",flip_last[MOTION_N]);put("\ntrace ");
+    /* Fixed 22 hex digits per latch: frame, counter, delay, live GGTT page. */
+    for(unsigned i=0;i<flip_latches;i++) {
+        char hex[23]={0};
+        uint32_t words[]={flip_first[i],flip_counts[i+1],
+            ((flip_latch[i]-flip_first[i])<<20)|(confirmed_live[i]>>12)};
+        for(unsigned j=0;j<22;j++)
+            hex[j]="0123456789abcdef"[(words[j/8]>>((j<16?7-j%8:21-j)*4))&15];
+        put(hex);
+    }
+    put("\n");
+#else
     field("initial",flip_counts[0]);field("private",flip_counts[1]);field("final",flip_counts[2]);
     field("first",flip_first[0]);field("latch",flip_latch[0]);field("last",flip_last[0]);
     field("return_first",flip_first[1]);field("return_latch",flip_latch[1]);field("return_last",flip_last[1]);
     field("private_live",confirmed_live[0]);field("surface",confirmed_live[1]);put("\n");
+#endif
 #else
     put(" plane_writes=0 flips=0\n");
 #endif

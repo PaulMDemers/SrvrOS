@@ -2620,3 +2620,38 @@ On ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports d1868d1, add a
 separate attended Air6,2 pre-Home motion image, reuse the shared Haswell
 latch and reverse-restore code, and extend staging, receipts and tests.
 No normal desktop rendering or storage driver changes.
+
+Build `build/air62-motion/srvros.elf` plus the normal Home image and use
+`tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-motion`
+(v26). The regular, mapping and single-flip kernels omit this selector.
+Use `make test-air62-motion` and both exact-stage boot paths.
+
+The dedicated image retains three guarded DMA runs 8 MiB apart. The
+third holds the original pixel reference and is never published. Bind
+1356 entries per X-tiled buffer at 0x14000000 and 0x14800000, retaining
+128 guards per run. Alternate for 180 frames. After verifying the live
+surface, redraw and flush only the affected cache lines of the inactive
+buffer, including its old bar position two frames ago. Require one flip
+count increment, matching live surface and frame advance within four
+refreshes for every switch. Keep the original surface live for three
+refreshes before restoring all 2712 entries in reverse. The bounded
+forcewake budget is eight seconds. A failed post-park transition
+requires a full power cycle. Keep the workspace attached.
+
+Watch the white-edged orange bar traverse the teal screen right, left
+and right in about three seconds. Note tearing, pauses, trails, flashes
+or corruption. The original image should return before Home. Verify
+settings and Documents/M3.txt, then use Console reboot. Photograph a
+halt or 60-second stall and power off fully.
+
+Use `python3 -B tools/air62_map.py --motion REPORT RELEASE`. Each of 181
+trace entries records the starting frame, confirmed counter, latch delay
+and live GGTT page in 8, 8, 1 and 5 hex digits. A safe refusal or missed
+cadence requires review. Confirm the visual result separately. This test
+does not enable continuous presentation in the regular desktop.
+
+Local validation passed 469 host tests, Air6,1 wake, park, rehearsal,
+flip and motion regressions, archived v24/v25 report replay and the
+USB Home persistence and recovery VM. The simulated controller completed
+181 on-time latches and detected a separately injected late latch.
+Physical motion and visual quality remain unqualified.

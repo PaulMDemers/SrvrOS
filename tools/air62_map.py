@@ -33,26 +33,65 @@ def check_flip(m):
             raise ValueError("Invalid frame sequence")
 
 
-def parse(data, release, require_v2=False, flip=False):
+MOTION_KEYS = "plane_writes flips copies draws slowest_us initial final return_last"
+
+
+def check_motion(m, trace):
+    if m["stage"] != "restored":
+        if trace or m["copies"] > 3 or any(m[k] for k in MOTION_KEYS.split() if k != "copies"):
+            raise ValueError("Incomplete motion")
+        return
+    if (m["plane_writes"] != 181 or m["flips"] != 181 or m["copies"] != 3 or m["draws"] != 180
+            or m["final"] != m["initial"]+181 or m["final"] >= 0xffffffff
+            or m["slowest_us"] > 8000000 or not re.fullmatch(rb"[0-9a-f]{3982}", trace)):
+        raise ValueError("Incomplete motion sequence")
+    frames = []
+    for i in range(181):
+        word = trace[i*22:(i+1)*22]
+        first, count, delay, page = (int(word[a:b], 16) for a, b in ((0,8), (8,16), (16,17), (17,22)))
+        expected = 0 if i == 180 else 0x14000 + (i%2)*2048
+        if (page != expected or count != m["initial"]+i+1 or not 1 <= delay <= 4
+                or first >= 0xffffffff-100 or (frames and first < frames[-1]["latch"])):
+            raise ValueError(f"Unexpected motion transition {i}")
+        frames.append(dict(first=first, latch=first+delay, count=count, live=page*4096))
+    if not frames[-1]["latch"]+3 <= m["return_last"] <= frames[-1]["first"]+9:
+        raise ValueError("Missing original surface dwell")
+    m["frames"] = frames
+    m["late_latches"] = sum(f["latch"]-f["first"] > 1 for f in frames)
+    m["missed_refreshes"] = frames[-1]["latch"]-frames[0]["latch"]-180
+
+
+def parse(data, release, require_v2=False, flip=False, motion=False):
     if len(data) >= 12288 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid mapping receipt size or release")
     header, _, body = data.partition(b"\n")
-    v2 = flip or header.startswith(b"air62-map-v2 ")
+    v2 = motion or flip or header.startswith(b"air62-map-v2 ")
     if require_v2 and not v2:
         raise ValueError("Missing firmware reservation evidence")
     schema = ("ext_end reservations " if v2 else "") + KEYS
     stages = STAGES + ("|reservation" if v2 else "")
     version = 2 if v2 else 1
     name = "air62-flip-v1" if flip else f"air62-map-v{version}"
-    if flip:
+    if motion:
+        name = "air62-motion-v1"
+    if flip or motion:
         stages += "|frame"
     suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
+    if motion:
+        suffix = fields(MOTION_KEYS)
     match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
                          + suffix, header.decode("ascii"))
     if not match:
         raise ValueError("Missing off-screen mapping receipt")
     m = {key: int(value, 16) for key, value in match.groupdict().items()}
-    maps = 23 if flip else 20
+    maps = 25 if motion else 23 if flip else 20
+    bound = 2712 if motion else 1356
+    span = 1484*4096 + (2*0x800000 if motion else 0)
+    if motion:
+        line, _, body = body.partition(b"\n")
+        if not line.startswith(b"trace "):
+            raise ValueError("Missing motion trace")
+        trace = line[6:]
     if (m["samples"] > 2 or m["maps"] != m["retired"] or m["maps"] > maps
             or m["wake"] not in (0, 2) or m["release_ok"] != m["wake"]//2
             or m["compares"] > 2 or m["fw"] > 6
@@ -67,7 +106,9 @@ def parse(data, release, require_v2=False, flip=False):
         rows.append([int(word[2:], 16) for word in line.split()[1:]])
     report = survey(body, release, require_ggtt=True)
     m.update(stage=match[1], engines=rows)
-    if flip:
+    if motion:
+        check_motion(m, trace)
+    elif flip:
         check_flip(m)
     else:
         m.update(plane_writes=0, flips=0)
@@ -80,7 +121,7 @@ def parse(data, release, require_v2=False, flip=False):
         if m["wake"] or m["stage"] == "restored":
             if (m["reservations"] != 4 or end <= 0x80000000 or end > b["table"]
                     or m["ext"] & 4095 or not 2 <= m["count"] <= 4096 or m["mismatch"]
-                    or not m["pin"] or m["pin"] + 1484*4096 > m["ext"]
+                    or not m["pin"] or m["pin"] + span > m["ext"]
                     or ((m["asls"] & ~4095) < end and m["ext"] < m["asls"] + 8192)):
                 raise ValueError("Unverified or overlapping firmware allocation")
     if m["stage"] != "restored":
@@ -92,8 +133,8 @@ def parse(data, release, require_v2=False, flip=False):
             or m["wake"] != 2 or len(rows) != 2 or m["park"] != 1 or m["verified"] != 2
             or m["control"] != 0xf000 or m["debug"] or m["fifo"] == 0xffffffff or m["fifo"] & 127 <= 20
             or m["mismatch"] or m["route"] or m["value"] or m["done"] != 1 or m["invalidate"] != 2
-            or m["bound"] != 1356 or m["restored"] != 1356
-            or m["pin"] % 0x800000 or not 0x10000000 <= m["pin"] <= 0x80000000-1484*4096
+            or m["bound"] != bound or m["restored"] != bound
+            or m["pin"] % 0x800000 or not 0x10000000 <= m["pin"] <= 0x80000000-span
             or m["swsci"] != 0x8000 or m["asls"] & 3 or m["asls"] % 4096 > 4096-0x308
             or not m["nvs"] <= (m["asls"] & ~4095) or m["asls"] + 8192 > m["nvs"] + m["size"]
             or m["asls"] + 8192 > b["table"] or not 2 <= m["count"] <= 4096
@@ -114,6 +155,8 @@ def parse(data, release, require_v2=False, flip=False):
     # The backing subreport correctly refused empty-slot admission.
     # The separate cooperative rehearsal accounts for the alias restore.
     report["review"] = []
+    if motion and (m["late_latches"] or m["missed_refreshes"]):
+        report["review"].append("motion cadence")
     return report
 
 
@@ -123,7 +166,8 @@ if __name__ == "__main__":
     parser.add_argument("release")
     kind = parser.add_mutually_exclusive_group()
     kind.add_argument("--require-v2", action="store_true")
+    kind.add_argument("--motion", action="store_true", help="verify all 181 motion transitions")
     kind.add_argument("--flip", action="store_true", help="require an identical-frame trial receipt")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip), indent=2))
+        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip, args.motion), indent=2))

@@ -1,4 +1,4 @@
-/* Dedicated Air6,2 cooperative, pre-init trial. Plane stores only in the flip image. The
+/* Dedicated Air6,2 cooperative, pre-init trial. Plane stores only in visible trials. The
  * permanent DMA pin, including the guard, outlives every possible bind. */
 #include <srvros/intel_boot_claim.h>
 #include <srvros/display_present.h>
@@ -14,8 +14,12 @@
 enum { HSW_ENTRIES=TABLE_WORDS, HSW_SLOT_PAGES=TILE_PAGES+128,
        HSW_COPY_BYTES=HSW_SLOT_PAGES*4096, HSW_SLOT0=0x200000+SLOT*4,
 #ifdef SRVROS_AIR62_FLIP
-       HSW_WAKE_MAPS=14 };
-static uint32_t expected_surface,confirmed_count,confirmed_live[2];
+#ifdef SRVROS_AIR62_MOTION
+       HSW_WAKE_MAPS=16, HSW_SLOT1=HSW_SLOT0+8192, MOTION_N=180, LIVE_N=MOTION_N+1 };
+#else
+       HSW_WAKE_MAPS=14, LIVE_N=2 };
+#endif
+static uint32_t expected_surface,confirmed_count,confirmed_live[LIVE_N];
 static unsigned pixel_checks;
 #else
        HSW_WAKE_MAPS=11 };
@@ -25,11 +29,19 @@ static const unsigned hsw_wake_pages[]={
     HSW_SLOT0,HSW_SLOT0+4096,0x101000,
 #ifdef SRVROS_AIR62_FLIP
     0x70000,0x200000,0x201000,
+#ifdef SRVROS_AIR62_MOTION
+    HSW_SLOT1,HSW_SLOT1+4096,
+#endif
 #endif
     0x138000,0x41000,0x61000,
     0x62000,0x64000,0x68000,0x69000,0x71000,0x72000
 };
-static uint32_t *hsw_snapshot,hsw_slots[1][HSW_SLOT_PAGES];
+#ifdef SRVROS_AIR62_MOTION
+enum { PRIVATE_RUNS=3, PRIVATE_SLOTS=2 };
+#else
+enum { PRIVATE_RUNS=1, PRIVATE_SLOTS=1 };
+#endif
+static uint32_t *hsw_snapshot,hsw_slots[PRIVATE_SLOTS][HSW_SLOT_PAGES];
 static uint64_t rh_pa;
 static struct {
     struct survey *s;
@@ -57,7 +69,7 @@ static bool outside_external(uint64_t pa) {
 
 static bool external_reserved(void) {
     if(!pmm_frames_have_tag(trial.external,trial.ext_count,PMM_FRAME_RESERVED) ||
-       (rh_pa && !outside_external(rh_pa)))return false;
+       (rh_pa && !outside_external(rh_pa+(PRIVATE_RUNS-1)*CHUNK)))return false;
     trial.reservations++;
     return true;
 }
@@ -92,6 +104,9 @@ static bool inherited_table(struct backing *b,uint32_t *w) {
 static bool writable_page(unsigned i) {
 #ifdef SRVROS_AIR62_FLIP
     if(i==11)return true;
+#ifdef SRVROS_AIR62_MOTION
+    if(i==14 || i==15)return true;
+#endif
 #endif
     return i==0 || i==5 || i==8 || i==9 || i==10;
 }
@@ -122,11 +137,15 @@ static bool cache_check(bool first) {
     }
     if(!x86_cache_page(&c,trial.asls&~4095u,0,&m,&p,&e) || m!=6 || p!=6 || e!=6)return false;
     if(!rh_pa)return true;
-    struct vmm_alias_observation alias;
-    return vmm_kernel_dma_alias(trial.s->root,(uintptr_t)pmm_phys_to_virt(rh_pa),rh_pa,
-             HSW_SLOT_PAGES,39,&alias) &&
-        x86_cache_range(&c,rh_pa,HSW_SLOT_PAGES,alias.pat_index,&m,&p,&e,&n) &&
-        m==6 && p==6 && e==6;
+    for(unsigned k=0;k<PRIVATE_RUNS;k++) {
+        uint64_t pa=rh_pa+k*CHUNK;
+        struct vmm_alias_observation alias;
+        if(!vmm_kernel_dma_alias(trial.s->root,(uintptr_t)pmm_phys_to_virt(pa),pa,
+             HSW_SLOT_PAGES,39,&alias) ||
+           !x86_cache_range(&c,pa,HSW_SLOT_PAGES,alias.pat_index,&m,&p,&e,&n) ||
+           m!=6 || p!=6 || e!=6)return false;
+    }
+    return true;
 }
 static uint32_t wake_read(unsigned off) {
     bool allowed=off==HSW_REQ || off==HSW_ACK || off==HSW_THREAD || off==0x120000 || off==0x120008;
@@ -236,6 +255,9 @@ static bool hsw_wake_route(void) {
     for(unsigned i=0;i<4;i++)if(reg(trial.s,0,0x400+i*4)!=trial.s->row[0].wells[i])return false;
     return valid(trial.s);
 }
+#ifdef SRVROS_AIR62_MOTION
+#include "air62_motion.inc"
+#endif
 #include "../diagnostics/haswell_park.inc"
 
 static bool compare_table(bool *safe) {
@@ -257,12 +279,23 @@ static bool compare_table(bool *safe) {
     return true;
 }
 static bool allocate_private(void) {
-    for(uint64_t pa=0x10000000;pa+HSW_COPY_BYTES<=0x80000000;pa+=CHUNK) {
-        if(!outside_external(pa) || trial.b->used[pa/CHUNK] || !memory_type(pa,pa+HSW_COPY_BYTES,LIMINE_MEMMAP_USABLE) ||
-           !pmm_frames_have_tag(pa,HSW_SLOT_PAGES,PMM_FRAME_FREE))continue;
-        rh_pa=pmm_alloc_frames_above_tagged(HSW_SLOT_PAGES,pa,PMM_FRAME_DMA);
-        if(rh_pa!=pa || !rh_pin_ok() || !outside_external(rh_pa))return false;
-        return pmm_phys_to_virt(pa)!=NULL;
+    const uint64_t span=(PRIVATE_RUNS-1)*CHUNK+HSW_COPY_BYTES;
+    for(uint64_t base=0x10000000;base+span<=0x80000000;base+=CHUNK) {
+        unsigned k=0;
+        for(;k<PRIVATE_RUNS;k++) {
+            uint64_t pa=base+k*CHUNK;
+            if(!outside_external(pa) || trial.b->used[pa/CHUNK] ||
+               !memory_type(pa,pa+HSW_COPY_BYTES,LIMINE_MEMMAP_USABLE) ||
+               !pmm_frames_have_tag(pa,HSW_SLOT_PAGES,PMM_FRAME_FREE))break;
+        }
+        if(k!=PRIVATE_RUNS)continue;
+        for(k=0;k<PRIVATE_RUNS;k++) {
+            uint64_t pa=base+k*CHUNK;
+            uint64_t got=pmm_alloc_frames_above_tagged(HSW_SLOT_PAGES,pa,PMM_FRAME_DMA);
+            if(!k)rh_pa=got;
+            if(got!=pa || !pmm_phys_to_virt(pa) || !outside_external(pa))return false;
+        }
+        return rh_pin_ok();
     }
     return false;
 }
@@ -270,11 +303,14 @@ static bool allocate_private(void) {
 #include "air62_frame.inc"
 #endif
 static bool prepare_private(void) {
-    volatile uint32_t *p=pmm_phys_to_virt(rh_pa);
+    volatile uint32_t *p=pmm_phys_to_virt(rh_pa+(PRIVATE_RUNS-1)*CHUNK);
     if(!p || !rh_pin_ok())return false;
     for(unsigned i=0;i<HSW_COPY_BYTES/4;i++)p[i]=i<TILE_PAGES*1024?0:0x62aaccee;
 #ifdef SRVROS_AIR62_FLIP
     if(!frame_copy(p,true))return false;
+#ifdef SRVROS_AIR62_MOTION
+    if(!motion_prepare())return false;
+#endif
 #endif
 #ifndef AIR62_MAP_TEST
     for(unsigned i=0;i<HSW_COPY_BYTES/4;i+=16)__asm__ volatile("clflush (%0)"::"r"(p+i):"memory");
@@ -283,10 +319,13 @@ static bool prepare_private(void) {
     return true;
 }
 static bool private_intact(void) {
-    volatile uint32_t *p=pmm_phys_to_virt(rh_pa);
+    volatile uint32_t *p=pmm_phys_to_virt(rh_pa+(PRIVATE_RUNS-1)*CHUNK);
     if(!p || !rh_pin_ok())return false;
 #ifdef SRVROS_AIR62_FLIP
     if(!frame_copy(p,false))return false;
+#ifdef SRVROS_AIR62_MOTION
+    if(!motion_intact())return false;
+#endif
     for(unsigned i=TILE_PAGES*1024;i<HSW_COPY_BYTES/4;i++)if(p[i]!=0x62aacceeu)return false;
 #else
     for(unsigned i=0;i<HSW_COPY_BYTES/4;i++)if(p[i]!=(i<TILE_PAGES*1024?0u:0x62aacceeu))return false;
@@ -343,7 +382,8 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     if(!ok || !prepare_private() || !private_intact())return;
     trial.stage="journal";
     if(!compare_table(safe))return;
-    for(unsigned i=0;i<HSW_SLOT_PAGES;i++)hsw_slots[0][i]=words[SLOT+i];
+    for(unsigned k=0;k<PRIVATE_SLOTS;k++)
+        for(unsigned i=0;i<HSW_SLOT_PAGES;i++)hsw_slots[k][i]=words[SLOT+k*STEP+i];
     if(!rh_ready() || !firmware_idle(safe))return;
     trial.stage="maps";
     if(!wake_maps(safe)){if(!retire_wake())*safe=false;return;}
@@ -358,8 +398,8 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
 #ifdef SRVROS_AIR62_FLIP
     if(ok) {
         trial.stage="frame";
-        ok=private_intact() && hsw_wake_route() && reg(s,4,0x44)<UINT32_MAX-2 &&
-           reg(s,4,0x40)<UINT32_MAX-200;
+        ok=private_intact() && hsw_wake_route() && reg(s,4,0x44)<UINT32_MAX-FLIP_N &&
+           reg(s,4,0x40)<UINT32_MAX-(FLIP_N>2?1024:200);
     }
 #endif
     if(ok) {
@@ -373,10 +413,10 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
         *safe=false;return;
     }
 #ifdef SRVROS_AIR62_FLIP
-    if(ok && (expected_surface || flip_arms!=2 || flip_latches!=2 ||
-       reg(s,4,0x44)!=flip_counts[2])){*safe=false;return;}
+    if(ok && (expected_surface || flip_arms!=FLIP_N || flip_latches!=FLIP_N ||
+       reg(s,4,0x44)!=flip_counts[FLIP_N])){*safe=false;return;}
 #endif
-    if(ok && (!rh_done || rh_bound!=TILE_PAGES || rh_restored!=rh_bound || rh_flushes!=2 ||
+    if(ok && (!rh_done || rh_bound!=RH_TOTAL || rh_restored!=rh_bound || rh_flushes!=2 ||
        !hsw_wake_route() || !cache_check(false) || !rh_pin_ok())){*safe=false;return;}
     restore_irqs(flags);
     if(!retire_wake()){*safe=false;return;}

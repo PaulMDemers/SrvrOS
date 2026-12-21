@@ -18,8 +18,9 @@ volatile struct limine_memmap_request memmap_request;
 static struct pci_device gpu={.device=2},host,pch={.device=31};
 static const char *fault;
 static bool scenario(const char *s){return !strcmp(fault,s);}
-static uint32_t table[TABLE_WORDS],dma[HSW_COPY_BYTES/4];
-static bool pinned,irq_off,awake,parked,saved;
+static uint32_t table[TABLE_WORDS],dma[PRIVATE_RUNS*HSW_COPY_BYTES/4];
+static unsigned pinned;
+static bool irq_off,awake,parked,saved;
 static unsigned stores,invalidates,passes,reserve_checks;
 static uint32_t external;
 static uint64_t ticks=1;
@@ -45,14 +46,19 @@ bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag){
         return !scenario("reserved") && !(scenario("after-pin")&&reserve_checks==2) &&
             !(scenario("before-wake")&&reserve_checks==3) && !(scenario("after-restore")&&reserve_checks==4);
     }
-    if(tag==PMM_FRAME_DMA)return pa==0x10000000&&pinned&&count==HSW_SLOT_PAGES;
+    if(tag==PMM_FRAME_DMA)return pa>=0x10000000 && pa<0x10000000+pinned*CHUNK &&
+        !(pa%CHUNK) && count==HSW_SLOT_PAGES;
     return tag==PMM_FRAME_FREE&&!pinned;
 }
 uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t pa,enum pmm_frame_tag tag){
-    assert(!pinned&&count==HSW_SLOT_PAGES&&pa==0x10000000&&tag==PMM_FRAME_DMA);
-    pinned=true;return pa;
+    assert(pinned<PRIVATE_RUNS&&count==HSW_SLOT_PAGES&&pa==0x10000000+pinned*CHUNK&&tag==PMM_FRAME_DMA);
+    if(pinned==1&&scenario("second"))return 0;
+    pinned++;return pa;
 }
-void *pmm_phys_to_virt(uint64_t pa){assert(pa==0x10000000&&pinned);return dma;}
+void *pmm_phys_to_virt(uint64_t pa){
+    assert(pa>=0x10000000 && pa<0x10000000+pinned*CHUNK && !(pa%CHUNK));
+    return dma+(pa-0x10000000)/CHUNK*(HSW_COPY_BYTES/4);
+}
 const struct pci_device *pci_find_by_class(uint8_t c,uint8_t sub){return c==6?(sub?&pch:&host):&gpu;}
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t off){
     if(p==&pch)return 0x9c438086;
@@ -95,7 +101,8 @@ bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t flags)
 #endif
     if(flags&VMM_PAGE_WRITABLE)
         assert(pa==MMIO+0xa000 || pa==MMIO+0x22000 || pa==MMIO+0x250000 ||
-               pa==MMIO+0x251000 || pa==MMIO+0x101000);
+               pa==MMIO+0x251000 || pa==MMIO+0x101000 ||
+               (PRIVATE_SLOTS==2 && (pa==MMIO+0x252000 || pa==MMIO+0x253000)));
     mappings[i]=pa;attrs[i]=flags;return true;
 }
 bool vmm_unmap_page_in_space(uint64_t root,uint64_t va,uint64_t *pa){
@@ -116,7 +123,22 @@ static uint32_t frame_pixel(unsigned i){
 static uint32_t flip_read(unsigned off){return mock_read(off);}
 static uint32_t flip_original(unsigned i){assert(i<HSW_SLOT_PAGES);return table[i];}
 static void flip_store(uint32_t to){
-    assert(awake&&parked&&irq_off&&stores==TILE_PAGES&&invalidates==1);
+    assert(awake&&parked&&irq_off&&stores==RH_TOTAL&&invalidates==1);
+#ifdef SRVROS_AIR62_MOTION
+    unsigned n=flip_arms-1;
+    assert(n<=180 && live==surface && to!=live && to==(n==180?0:0x14000000+(n%2)*CHUNK));
+    if(to && (scenario("ok") || n==1)){
+        const uint32_t *pixels=dma+(n%2)*(HSW_COPY_BYTES/4);
+        unsigned phase=n%120,left=12+22*(phase<60?phase:120-phase);
+        for(unsigned y=0;y<904;y++)for(unsigned x=0;x<1536;x++){
+            unsigned dx=x-left,off=(y&~7u)*1536+(x&~127u)*8+(y%8)*128+x%128;
+            uint32_t want=x>=1440||y>=900?0:dx>=96?0x00383e:dx<8||dx>=88?0xffffff:0xff8018;
+            assert(pixels[off]==want);
+        }
+    }
+    if(n==79 && scenario("guard"))dma[HSW_COPY_BYTES/4+TILE_PAGES*1024]^=1;
+    if(n==79 && scenario("pte"))table[SLOT+STEP+22]^=4096;
+#else
     assert(flip_arms<=2 && to==(flip_arms==1?FLIP_PRIVATE:0) && live==surface);
     if(to){
         for(unsigned i=0;i<TILE_PAGES*1024;i++){
@@ -124,13 +146,18 @@ static void flip_store(uint32_t to){
             assert(dma[i]==(y<900&&x<1440?y*1536+x+1:0));
         }
     }
+#endif
     if(!scenario("posting"))surface=to;
 }
 static bool flip_pause(void){
     if(scenario("stall"))return false;
-    unsigned before=ticks*60/1000000;
+    if(flip_arms==80 && scenario("lost"))live=0x1c000000;
+    /* Register reads also advance the simulated clock. Count from the
+     * arm frame so a boundary between polls still latches the request. */
+    unsigned before=flip_first[flip_arms-1];
+    if(scenario("late") && flip_arms==80)before++;
     ticks+=100;
-    if(ticks*60/1000000!=before && live!=surface && !scenario("miss") &&
+    if(ticks*60/1000000>before && live!=surface && !scenario("miss") &&
        !(scenario("stuck")&&!surface)){
         live=surface;
         counter+=scenario("jump")?2:1;
@@ -195,20 +222,20 @@ static uint32_t wake_read(unsigned off){
 }
 static void request_bit(bool on){assert(irq_off&&on!=awake);awake=on;}
 static void hsw_disable_bcs(void){assert(awake&&!parked&&irq_off);parked=true;}
-static uint32_t rh_read(unsigned i){assert(i<HSW_SLOT_PAGES&&awake&&parked&&irq_off);return table[SLOT+i];}
+static uint32_t rh_read(unsigned i){assert(i/STEP<RH_SLOTS&&i%STEP<HSW_SLOT_PAGES&&awake&&parked&&irq_off);return table[SLOT+i];}
 static void rh_store(unsigned i,uint32_t word){
-    assert(pinned&&irq_off&&awake&&parked&&i<TILE_PAGES);
+    assert(pinned&&irq_off&&awake&&parked&&i/STEP<RH_SLOTS&&i%STEP<TILE_PAGES);
 #ifdef SRVROS_AIR62_FLIP
-    if(stores>=TILE_PAGES)assert(!live&&!surface&&counter==9&&flip_latches==2);
+    if(stores>=RH_TOTAL)assert(!live&&!surface&&counter==7+FLIP_N&&flip_latches==FLIP_N);
 #endif
-    if(stores<TILE_PAGES){
-        assert(i==stores&&word==0x10000001+4096*i);
-    }else assert(i==2*TILE_PAGES-1-stores&&word==0x8da00001);
+    unsigned j=stores<RH_TOTAL?stores:2*RH_TOTAL-1-stores;
+    assert(i==j/TILE_PAGES*STEP+j%TILE_PAGES);
+    assert(word==(stores<RH_TOTAL?0x10000001+4096*i:0x8da00001));
     stores++;
-    if((scenario("bind")&&stores==100)||(scenario("restore")&&stores==2000))return;
+    if((scenario("bind")&&stores==100)||(scenario("restore")&&stores==RH_TOTAL+644))return;
     table[SLOT+i]=word;
 }
-static bool rh_invalidate(void){assert(stores==++invalidates*TILE_PAGES);return !scenario("invalidate");}
+static bool rh_invalidate(void){assert(stores==++invalidates*RH_TOTAL);return !scenario("invalidate");}
 void platform_test_hsw_endpoint_start(void){}
 bool workspace_active(void){return true;}
 bool fs_is_writable(const char *p){return !strcmp(p,"/work");}
@@ -242,7 +269,7 @@ int main(int argc,char **argv){
     struct limine_memmap_entry entries[]={
         {.base=APERTURE,.length=5529600,.type=LIMINE_MEMMAP_FRAMEBUFFER},
         {.base=0x8da00000,.length=0x2000000,.type=LIMINE_MEMMAP_RESERVED},
-        {.base=0x10000000,.length=2*CHUNK,.type=LIMINE_MEMMAP_USABLE},
+        {.base=0x10000000,.length=3*CHUNK,.type=LIMINE_MEMMAP_USABLE},
         {.base=0x8cd14000,.length=0x3f000,.type=LIMINE_MEMMAP_ACPI_NVS}
     },*ep[]={entries,entries+1,entries+2,entries+3};
     struct limine_memmap_response mr={.entry_count=N(ep),.entries=ep};
@@ -253,17 +280,20 @@ int main(int argc,char **argv){
     if(scenario("flags"))table[8193]|=0x10;
     if(scenario("layout"))table[SLOT+STEP+2]=3;
     bool ok=air62_scanout_observe("0123456789abcdef",true,true,true);
-    if(scenario("ok")||scenario("above")){
+    if(scenario("ok")||scenario("above")||scenario("late")){
 #ifdef SRVROS_AIR62_FLIP
-        assert(pixel_checks==3&&flip_arms==2&&flip_latches==2&&!live&&!surface);
+        assert(pixel_checks==3&&flip_arms==FLIP_N&&flip_latches==FLIP_N&&!live&&!surface);
 #endif
         assert(reserve_checks==4);
-        assert(ok&&saved&&parked&&pinned&&invalidates==2&&stores==2712&&passes==4);
-        for(unsigned i=0;i<TILE_PAGES;i++)assert(table[SLOT+i]==0x8da00001);
+        assert(ok&&saved&&parked&&pinned&&invalidates==2&&stores==2*RH_TOTAL&&passes==4);
+        for(unsigned i=0;i<RH_SLOTS*STEP;i++)assert(table[SLOT+i]==0x8da00001);
 #ifdef SRVROS_AIR62_FLIP
+    }else if(scenario("pte")||scenario("guard")||scenario("lost")){
+        assert(!ok&&pinned==3&&parked&&!saved&&!display_access_allowed()&&irq_off&&awake);
+        assert(stores==RH_TOTAL&&invalidates==1&&flip_arms==80);
     }else if(scenario("miss")||scenario("stuck")||scenario("jump")||scenario("stall")||scenario("posting")||scenario("drift")){
         assert(!ok&&pinned&&parked&&!saved&&!display_access_allowed()&&irq_off&&awake);
-        assert(stores==TILE_PAGES && invalidates==1 && flip_arms==((scenario("stuck")||scenario("drift"))?2:1));
+        assert(stores==RH_TOTAL && invalidates==1 && flip_arms==(scenario("stuck")?FLIP_N:scenario("drift")?2:1));
 #endif
     }else if(scenario("bind")||scenario("restore")||scenario("invalidate")||scenario("post")||scenario("park")||scenario("after-restore")){
         assert(!ok&&pinned&&parked&&!saved&&!display_access_allowed());

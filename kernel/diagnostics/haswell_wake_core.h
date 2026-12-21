@@ -80,6 +80,8 @@ enum { HSW_HELD_US=8000000 };
 enum { HSW_HELD_US=68000000 }; /* 60 s desktop plus setup and rollback. */
 #elif defined(SRVROS_PRO112_MOTION)
 enum { HSW_HELD_US=8000000 };
+#elif defined(SRVROS_AIR62_MOTION)
+enum { HSW_HELD_US=8000000 }; /* Bounded 180 frames plus original restore. */
 #elif defined(SRVROS_AIR62_FLIP)
 enum { HSW_HELD_US=2000000 }; /* One second on the copy and three frames back. */
 #elif defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_PRO112_FLIP)

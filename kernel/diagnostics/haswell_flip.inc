@@ -13,7 +13,7 @@ static uint64_t flip_late;
 #else
 #define FLIP_SESSION false
 #endif
-#ifdef SRVROS_AIR61_MOTION
+#if defined(SRVROS_AIR61_MOTION) || defined(SRVROS_AIR62_MOTION)
 enum { FLIP_N=MOTION_N+1 };
 #else
 enum { FLIP_N=2 };
@@ -86,7 +86,7 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
  uint32_t count=flip_counts[n%(FLIP_N+1)],from=flip_from(n);
  uint32_t to=restore?0:FLIP_PRIVATE+(n&1)*0x800000,hold=restore?3:0;
  if(from==to)return false;
-#ifndef SRVROS_AIR61_MOTION
+#if !defined(SRVROS_AIR61_MOTION) && !defined(SRVROS_AIR62_MOTION)
  if(to)hold=60;
 #elif !defined(SRVROS_AIR61_DESKTOP)
  if(to && (!motion_draw(n) || !flip_state(r,io,from,count)))return false;
