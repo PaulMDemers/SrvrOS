@@ -9,6 +9,15 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 native header capture scope · 21 December 2026
+
+From ec184ae0b (main ed685b4dd reviewed), add a dedicated Retina diagnostic
+using the existing EFI helper, PCI Command fence, guarded ECAM reads and
+offline header decoder. Two copies of endpoint 0x11c through 0x128 only
+after confirmed drain and hold. No driver, DMA grant, BAR mapping, reset
+experiment or error acknowledgement. Kernel diagnostics, staging and host
+tests only. Companion pins unchanged.
+
 ### BCM4360 AER header log offline qualification · 21 December 2026
 
 Both 35c975e6d326c851 EFI archives passed the offline prerequisites.
