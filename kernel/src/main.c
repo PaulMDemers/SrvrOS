@@ -2751,8 +2751,10 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 #ifdef SRVROS_PRO121_AUTO
 #include "drivers/pro121_wake_policy.h"
 #endif
-#ifdef SRVROS_AIR_BCM4360
+#if defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR71_WPA)
 #include "air_bcm4360_prompt.inc"
+#endif
+#ifdef SRVROS_AIR_BCM4360
 #include "air_bcm4360_input.inc"
 #include "air_bcm4360_home.inc"
 #endif
@@ -3137,7 +3139,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_ASSOC
+#ifdef SRVROS_AIR71_WPA
+    console_write("SrvrOS   |   Air7,1 WPA2 trial. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_ASSOC)
     console_write("SrvrOS   |   Air7,1 Association trial. Channel 161. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_PROBE)
     console_write("SrvrOS   |   Air7,1 Single probe trial. Channel 161. Leave AC and USB connected.\n");
@@ -4305,7 +4309,7 @@ void kmain(void) {
     }
 #endif
 #ifdef SRVROS_AIR71_ATTACH
-    /* No Home or credential path. Keep the sole kernel root through detach. */
+    /* Only the WPA2 image admits local input after the checkpoint. Keep the sole kernel root through detach. */
     workspace_boot(cmdline);
     console_set_framebuffer_muted(false);
     console_clear();
@@ -4317,7 +4321,10 @@ void kmain(void) {
         __asm__ volatile("cli" ::: "memory");
 #ifdef SRVROS_AIR71_PREPARE
 #ifdef SRVROS_AIR71_RECEIVE
-#ifdef SRVROS_AIR71_ASSOC
+#ifdef SRVROS_AIR71_WPA
+        bool clean=air_bcm4360_probe(AIR_BCM_WPA);
+        const char *checkpoint="BCM4360  20  Saving clean attach before local WPA2 input.\n";
+#elif defined(SRVROS_AIR71_ASSOC)
         bool clean=air_bcm4360_probe(AIR_BCM_ASSOC);
         const enum sta_mode mode=STA_ASSOCIATE;
         const char *checkpoint="BCM4360  20  Saving attach before association and disconnect. No credentials or IP.\n";
@@ -4352,9 +4359,20 @@ void kmain(void) {
             console_write(checkpoint);
             console_sync();
             if(workspace_log_pause()) {
+#ifdef SRVROS_AIR71_WPA
+                uint8_t pmk[32],nonce[32];
+                if(bcm_local_prompt(pmk,nonce,true,false)) {
+                    console_write("BCM4360  Checking WPA2 and protected reception, then disconnecting.\n");
+                    console_sync();
+                    __asm__ volatile("cli" ::: "memory");
+                    air_bcm4360_prove(pmk,nonce,false,NULL,false);
+                    __asm__ volatile("sti" ::: "memory");
+                } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
+#else
                 __asm__ volatile("cli" ::: "memory");
                 air_bcm4360_prepare(mode);
                 __asm__ volatile("sti" ::: "memory");
+#endif
             } else console_write("BCM4360  Checkpoint failed. Radio skipped.\n");
         }
         air_bcm4360_result();

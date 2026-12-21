@@ -2584,6 +2584,54 @@ static void desktop_boundaries(void) {
     result=NULL;
 }
 
+static bool proof_success(void) {
+    return PROOF("pairbarleaserefill") || PROOF("pairbarleaserefilllow") ||
+                PROOF("pairbarleaserefillworker") || peer_early() || (rxba_case() && peer_tid()) || PROOF("pairbarleaserxba") || PROOF("pairbarleasemax") || PROOF("pairbarleasegateway") || PROOF("pairbarleasednsretry") || PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||
+                PROOF("pair") || PROOF("pairshared") || PROOF("pairreverse") || PROOF("pairlate") ||
+                PROOF("pairbar") || PROOF("pairbarsame") || PROOF("pairbarwrap") ||
+                PROOF("pairbarrsne") || PROOF("pairbarrsneshort") || PROOF("pairbarrsnelong") ||
+                PROOF("pairbarfourgroup") || PROOF("pairbarfourquiet") || PROOF("pairbarfourmic") ||
+                PROOF("pairbarfourcrc") || PROOF("pairbarfourforeign") ||
+                PROOF("pairbarwire") || PROOF("pairbarwireboth") || PROOF("pairbarwireplain");
+}
+
+#if defined(SRVROS_AIR71_ATTACH) && defined(SRVROS_AIR71_RECEIVE)
+static int air71_proof_trial(void) {
+    assert(proof_case() && !lease_case());
+    uint8_t pmk[32]={1},sn[32]={2},next[32]={3};
+    for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)air_bcm4360_prepare(m);
+    air_bcm4360_prove(pmk,sn,true,next,true);
+    for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i] && !next[i]);
+    assert(!grants && !preparing && !prove_mode && !rejoin.enabled && !lease.requested);
+    memcpy(pmk,hs_pmk,32);memcpy(sn,hs_sn,32);
+    if(PROOF("badkey"))pmk[1]^=1;
+    air_bcm4360_prove(pmk,sn,false,NULL,false);
+    for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i]);
+    air_bcm4360_prepare(STA_ASSOCIATE);
+    const struct sta_link *l=&link_result;
+    assert(proof_erased && retired && !bus && !maps && !session_os && !watching && !held_buffer);
+    assert(grants==1 && exposed && frees==1 && calls==2 && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
+    assert(!client_mode && !lease.requested && !l->data_mode && !l->data_tx && !provider_live);
+    assert(radio_result.stopped && radio_result.fenced && l->installed==l->removed);
+    for(unsigned i=0;i<sizeof secret;i++)assert(!((uint8_t *)&secret)[i]);
+    for(unsigned i=0;i<sizeof live_join;i++)assert(!((uint8_t *)&live_join)[i]);
+    if(passed!=proof_success())fprintf(stderr,"phase=%s step=%u check=%u maps=%u finished=%u\n",
+        phase,l->proof_step,l->check,radio_result.tx_maps,l->finished);
+    assert(passed==proof_success());
+    if(passed) {
+        assert(!strcmp(phase,"handshake-complete") && detaches==2 && l->associated && l->disconnected);
+        assert(l->verified && l->active && l->removed && l->m2_released && l->m4_released);
+        assert(scan.policy_restored && radio_result.filter_restored && networks.removed);
+        assert(radio_result.unmaps==radio_result.rx_maps+radio_result.tx_maps && l->finished==l->freed);
+        assert(!radio_result.allocated && !radio_result.active && !radio_result.timers && !radio_result.pending);
+        bool absent=PROOF("pairbarfourquiet") || PROOF("pairbarfourforeign") || PROOF("pairbarfourcrc");
+        assert(l->protected_checked==!absent && l->protected_valid==(!absent && !PROOF("pairbarfourmic")));
+    }
+    printf("PASS Air7,1 WPA2 %s\n",scenario);
+    return 0;
+}
+
+#endif
 static int check_association(void) {
     bool ok=IS("rxscanfocustxprobelinkleavedeauth") || IS("rxscanfocustxprobelinkleavelate") ||
         IS("rxscanfocustxprobelinkleavemalformed") || IS("rxscanfocustxprobelinkvendorwideparkleave") ||
@@ -2869,7 +2917,7 @@ int main(int argc,char **argv) {
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold || (air71_hold && (air71_rx || IS("air71both") || IS("air71sub") || IS("air71bar"))) ?
-        (air71_assoc?AIR_BCM_ASSOC:air71_probe?AIR_BCM_PROBE:AIR_BCM_HOLD) : air61_rx || air71_rx ||
+        (air71_wpa?AIR_BCM_WPA:air71_assoc?AIR_BCM_ASSOC:air71_probe?AIR_BCM_PROBE:AIR_BCM_HOLD) : air61_rx || air71_rx ||
         (air71_receive && (IS("air71both") || IS("air71sub") || IS("air71bar"))) ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         prepare_trial ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
@@ -2877,6 +2925,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR71_RECEIVE
     if(air71_rx) {
         assert(clean && retired && layout==&air71 && calls==1 && detaches==1 && frees==1);
+        if(air71_wpa)return air71_proof_trial();
         if(air71_hold) {
             enum sta_mode allowed=air71_assoc?STA_ASSOCIATE:air71_probe?STA_PROBE_ONCE:STA_TX_HOLD;
             for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)if(m!=(int)allowed)air_bcm4360_prepare(m);
@@ -3275,14 +3324,7 @@ int main(int argc,char **argv) {
         return 0;
     }
     if(proof_case()) {
-        bool ok=PROOF("pairbarleaserefill") || PROOF("pairbarleaserefilllow") ||
-                PROOF("pairbarleaserefillworker") || peer_early() || (rxba_case() && peer_tid()) || PROOF("pairbarleaserxba") || PROOF("pairbarleasemax") || PROOF("pairbarleasegateway") || PROOF("pairbarleasednsretry") || PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||
-                PROOF("pair") || PROOF("pairshared") || PROOF("pairreverse") || PROOF("pairlate") ||
-                PROOF("pairbar") || PROOF("pairbarsame") || PROOF("pairbarwrap") ||
-                PROOF("pairbarrsne") || PROOF("pairbarrsneshort") || PROOF("pairbarrsnelong") ||
-                PROOF("pairbarfourgroup") || PROOF("pairbarfourquiet") || PROOF("pairbarfourmic") ||
-                PROOF("pairbarfourcrc") || PROOF("pairbarfourforeign") ||
-                PROOF("pairbarwire") || PROOF("pairbarwireboth") || PROOF("pairbarwireplain");
+        bool ok=proof_success();
         struct sta_link *l=&link_result;
         if(lease_case() && (passed!=ok || !lease.admitted))
             fprintf(stderr,"dhcp reg=%u admitted=%u d=%u o=%u r=%u a=%u configured=%u cleared=%u retired=%u end=%u fault=%u check=%u sent=%u rx=%u\n",

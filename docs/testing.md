@@ -2199,6 +2199,17 @@ any new trial.
 
 #### Air BCM4360 WPA2 peer verification
 
+On Air7,1 run `make -j2 test-air71-wpa-proof air71-wpa-proof` and use
+the verified workspace 6ADA-85BB. Confirm the network on the built-in
+display. Enter the password only at the hidden US-layout prompt.
+An empty Return or two minutes without submission skips the check.
+Keep the prompt out of photos. Check the saved attach checkpoint,
+channel 161, both outgoing handshake completions, verified M3 and
+key installation. Report encrypted reception only when a protected
+frame passes CCMP verification. A quiet window leaves this unconfirmed.
+Verify key removal and erasure, disconnect, policy and filter restoration,
+zero outstanding mappings, driver detach and Ubuntu reconnection.
+
 Use the association procedure with `--air-bcm4360-wpa-proof` as the sole
 trial profile. Both Q35 paths must show `WPA2 trial` and retire the
 unsupported board before reading any Wi-Fi input. On the Air, keep AC

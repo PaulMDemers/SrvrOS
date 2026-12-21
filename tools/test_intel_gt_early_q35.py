@@ -343,11 +343,13 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         if home:
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
             profile = boot.verify(stage, RELEASE)["config_version"] if stage else ""
-            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC)):
-                prepare = profile.startswith((boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC))
+            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC, boot.AIR71_WPA)):
+                prepare = profile.startswith((boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC, boot.AIR71_WPA))
                 mode = "receive" if profile.startswith(boot.AIR71_RECEIVE) else "prepare" if prepare else "attach"
                 if profile.startswith(boot.AIR71_SUSTAIN):
                     mode = "sustain"
+                if profile.startswith(boot.AIR71_WPA):
+                    mode = "wpa-proof"
                 if profile.startswith(boot.AIR71_ASSOC):
                     mode = "associate"
                 if profile.startswith(boot.AIR71_PROBE):
@@ -364,8 +366,8 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 for name in ("air_bcm4360_probe", "sta_attach", "display_profile_is_air71_board",
                              "air_bcm4360_retired", "air_bcm4360_result"):
                     assert " T " + name + "\n" in symbols, name
-                for name in ("air_bcm4360_prove",
-                             "bcm_trial_wrap", "bcm_home_wrap", "air_bcm4360_home_start"):
+                assert (" T air_bcm4360_prove\n" in symbols) == (mode == "wpa-proof")
+                for name in ("bcm_trial_wrap", "bcm_home_wrap", "air_bcm4360_home_start"):
                     assert " " + name + "\n" not in symbols, name
             if bcm and not mp and b"air72-battery: started=" in ((stage or BUILD / KERNEL) / "srvros.elf").read_bytes():
                 assert " T smc_air72_battery_init" in symbols

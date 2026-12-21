@@ -276,19 +276,23 @@ static const bool air71_receive=true;
 static const bool air71_receive=false;
 #endif
 
-#ifdef SRVROS_AIR71_ASSOC
+#ifdef SRVROS_AIR71_WPA
+static const bool air71_wpa=true;
+#else
+static const bool air71_wpa=false;
+#endif
+#if defined(SRVROS_AIR71_ASSOC) || defined(SRVROS_AIR71_WPA)
 static const bool air71_assoc=true;
 #else
 static const bool air71_assoc=false;
 #endif
-#if defined(SRVROS_AIR71_PROBE) || defined(SRVROS_AIR71_ASSOC)
+#if defined(SRVROS_AIR71_PROBE) || defined(SRVROS_AIR71_ASSOC) || defined(SRVROS_AIR71_WPA)
 static const bool air71_probe=true;
 #else
 static const bool air71_probe=false;
 #endif
-/* All three profiles intercept the initial producer. Only the probe
- * and association images may publish a checked probe on channel 161. */
-#if defined(SRVROS_AIR71_HOLD) || defined(SRVROS_AIR71_PROBE) || defined(SRVROS_AIR71_ASSOC)
+/* The transmit profiles intercept the initial producer. Only images with probe permission may publish a checked probe on channel 161. */
+#if defined(SRVROS_AIR71_HOLD) || defined(SRVROS_AIR71_PROBE) || defined(SRVROS_AIR71_ASSOC) || defined(SRVROS_AIR71_WPA)
 static const bool air71_hold=true;
 #else
 static const bool air71_hold=false;
@@ -510,13 +514,13 @@ static const bool private_air71=true;
 static const bool private_air71=false;
 #endif
 static bool air71_receive_scope(void) {
-    return !prove_mode && !client_mode && !lease.requested && !rejoin.enabled && !personal.enabled;
+    return prove_mode==air71_wpa && !client_mode && !lease.requested && !rejoin.enabled && !personal.enabled;
 }
 static void attach(uint64_t root) {
     if(private_air71 && (receiving!=(air71_receive && preparing) || exposed || layout!=&air71 || lease.requested || rejoin.enabled ||
                         passive!=((air71_discover || air71_hold) && preparing) || tx_hold!=(air71_hold && preparing) ||
                         probe_once_mode!=(air71_probe && preparing) || association_mode!=(air71_assoc && preparing) ||
-                        client_mode || prove_mode || personal.enabled))return;
+                        client_mode || prove_mode!=(air71_wpa && preparing) || personal.enabled))return;
 #if defined(SRVROS_AIR71_ATTACH) && !defined(SRVROS_AIR71_PREPARE)
     if(preparing)return;
 #endif
@@ -568,7 +572,10 @@ static void attach(uint64_t root) {
                 x->mastered && x->published && x->stopped && x->fenced && x->filter_restored &&
                 x->mac_before==x->mac_after && !x->rx_error && !x->tx_fault && (air71_discover || air71_hold || x->beacon_fcs) &&
                 x->completed && x->checked_frames && !x->timed_out &&
-                (air71_assoc?(x->tx_maps>=3 && x->tx_maps<=12 && x->tx_maps==link_result.finished &&
+                (air71_wpa?(x->tx_maps>=5 && x->tx_maps<=16 && x->tx_maps==link_result.finished &&
+                    link_result.check==8 && !link_result.data_mode && !link_result.data_tx &&
+                    link_result.protected_checked<=8 && link_result.protected_checked<=link_result.protected_rx):
+                 air71_assoc?(x->tx_maps>=3 && x->tx_maps<=12 && x->tx_maps==link_result.finished &&
                     link_result.check==8 && !link_result.data_mode && !link_result.proof_step &&
                     !link_result.m2 && !link_result.m4 && !link_result.data_tx):x->tx_maps==(unsigned)air71_hold) &&
                 x->unmaps==x->rx_maps+x->tx_maps;
@@ -597,7 +604,8 @@ static void attach(uint64_t root) {
                     x->polls<=8000 && x->elapsed_us<=1000000u;
             }
             if(exposed && (!x->fenced || (x->mastered && (!x->stopped || !x->filter_restored))))retired=false;
-            phase=air71_assoc?"association-incomplete":air71_probe?"probe-incomplete":air71_hold?"tx-incomplete":air71_discover?"discover":sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
+            phase=air71_wpa?"proof-incomplete":air71_assoc?"association-incomplete":
+                air71_probe?"probe-incomplete":air71_hold?"tx-incomplete":air71_discover?"discover":sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
 #else
             passed=sta_prepare(&ops,x) && x->bands && x->channels && !x->mpc_error &&
                 x->held && x->io_checked && x->initial_index==x->rx_index &&
@@ -740,7 +748,9 @@ bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
 #ifdef SRVROS_AIR71_ATTACH
-#ifdef SRVROS_AIR71_ASSOC
+#ifdef SRVROS_AIR71_WPA
+    const enum air_bcm_scope expected=AIR_BCM_WPA;
+#elif defined(SRVROS_AIR71_ASSOC)
     const enum air_bcm_scope expected=AIR_BCM_ASSOC;
 #elif defined(SRVROS_AIR71_PROBE)
     const enum air_bcm_scope expected=AIR_BCM_PROBE;
@@ -841,7 +851,7 @@ static void arm_proof(const uint8_t *pmk,const uint8_t *nonce,bool dhcp) {
         secret.nonce[i]=nonce[i];
     }
     lease.requested=dhcp;
-    if(dhcp)secret.wire.network=lease_network;
+    if(!air71_wpa&&dhcp)secret.wire.network=lease_network;
     secret.wire.advance=advance_proof;
     secret.wire.install=install_proof;
     secret.wire.activate=activate_proof;
@@ -1143,6 +1153,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     receiving=air71_receive;
     preparing=true;
     run_stage();
+    if(air71_wpa)clear_proof();
     if(air71_hold) {
         /* Replay both surveys after fencing and PCI handback. Only the
          * intercepted queue may retain a descriptor, checked by build_join. */
@@ -1249,7 +1260,9 @@ void air_bcm4360_personal(bool automatic) {
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client) {
     bool local=layout==&air61 && air61_trial && air61_trial!=&air61_profiles[AIR_BCM_PROFILES] && air61_trial->wpa &&
         dhcp==air61_trial->network && (next_nonce!=NULL)==dhcp && client==dhcp;
-    bool ready=(layout==&air72 || local) && probe_passed && !preparing && !prove_mode;
+    bool single=air71_wpa && layout==&air71 && retired && !exposed && !personal.enabled &&
+        target_channel()==161 && !dhcp && !next_nonce && !client && !lease.requested && !rejoin.enabled;
+    bool ready=(layout==&air72 || local || single) && probe_passed && !preparing && !prove_mode;
     if(next_nonce) {
         ready=ready && dhcp && !bytes_equal(nonce,next_nonce,32);
         if(ready) {
@@ -1267,6 +1280,7 @@ void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_
     if(!ready)return;
     prove_mode=true;
     air_bcm4360_prepare(STA_ASSOCIATE);
+    if(single && !preparing)clear_proof();
 }
 
 bool air_bcm4360_retired(void) { return retired; }

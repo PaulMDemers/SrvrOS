@@ -1,6 +1,9 @@
 /* Local-only credential input after the board and attach checkpoints.
  * Never poll the serial monitor or expose text to the boot logger. */
 #include <srvros/air_home_network.h>
+#ifdef SRVROS_AIR71_WPA
+#include "console_local.h"
+#endif
 #include <srvros/wpa2_crypto.h>
 #include <srvros/wpa2_nonce.h>
 
@@ -15,8 +18,15 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
     char c=0;
     while(keyboard_try_read_char(&c)) {}
     console_clear();
-    console_write("SrvrOS   |   Built-in Wi-Fi   |   WPA2 peer check\n\n"
-                  "Enter the password for " AIR_HOME_SSID " and press Return.\n"
+    console_write("SrvrOS   |   Built-in Wi-Fi   |   WPA2 peer check\n\n");
+#ifdef SRVROS_AIR71_WPA
+    console_write("Confirm this is your network. If unsure, press Return to skip.\nNetwork   ");
+    if(!console_local_label(AIR_HOME_SSID,AIR_HOME_SSID_SIZE))return false;
+    console_write("\nEnter the Wi-Fi password and press Return.\n");
+#else
+    console_write("Enter the password for " AIR_HOME_SSID " and press Return.\n");
+#endif
+    console_write(
                   "Input is hidden. Use the US keyboard layout. The password is never saved.\n"
                   "An empty Return skips this test. The prompt closes after two minutes.\n\n"
                   "1. Leave power and the workspace drive connected.\n");
@@ -41,7 +51,11 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
         console_write("3. Sign in to Ubuntu for the result. If it stops after the prompt,\n"
                       "   photograph the last test line and restart manually.\n\nPassword: ");
     }
+#ifdef SRVROS_AIR71_WPA
+    if(!console_sync())return false;
+#else
     console_sync();
+#endif
     uint64_t start=timer_monotonic_us(),drops=keyboard_dropped_count();
     uint8_t pass[63]={0};
     unsigned n=0;

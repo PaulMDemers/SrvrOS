@@ -111,7 +111,7 @@ class ServiceTests(unittest.TestCase):
                                   ("v22", service.EFI_PREPARE_PROFILE), ("v22", service.EFI_RECEIVE_PROFILE),
                                   ("v22", service.EFI_SUSTAIN_PROFILE), ("v22", service.EFI_DISCOVER_PROFILE),
                                   ("v22", service.EFI_HOLD_PROFILE), ("v22", service.EFI_PROBE_PROFILE),
-                                  ("v22", service.EFI_ASSOC_PROFILE)):
+                                  ("v22", service.EFI_ASSOC_PROFILE), ("v22", service.EFI_WPA_PROFILE)):
                 with patch.dict(data, config_version=home):
                     receive()
                     for bad in (dict(config_version=home.replace('air71', 'air72')),
@@ -122,7 +122,7 @@ class ServiceTests(unittest.TestCase):
                                 dict(source_bound=False), dict(efi_config_handoff=0)):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
-            for mode in ("tx", "probe", "assoc", "check", "wpa-proof", "desktop", "home"):
+            for mode in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
                 with patch.dict(data, config_version=service.EFI_ATTACH_PROFILE.replace("attach", mode)), self.assertRaises(ValueError):
                     receive()
             with patch.dict(data, config_version=service.EFI_SCANOUT_PROFILE):

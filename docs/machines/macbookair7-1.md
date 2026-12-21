@@ -113,6 +113,12 @@ All 441 RX and five TX mappings were released. Both PCI handbacks read
 both offline checks passed and the used request was cleared. WPA2
 authentication and IP connectivity remain untested on this Air.
 
+The next Air7,1 trial uses a local password prompt after the saved
+attach checkpoint. It limits the BCM4360 to one WPA2 peer check on
+channel 161. Record handshake completion, authenticated CCMP reception
+and clean shutdown separately. Native results are pending. This image
+does not request an IP address or start Home.
+
 On all eight trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
