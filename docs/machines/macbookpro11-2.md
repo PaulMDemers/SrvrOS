@@ -9,6 +9,28 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Native ACPI roots agree, no HEST · 21 December 2026
+
+Warm reboot 6e16d02b5a964d92 (12ce690bc) passed. Both native walks
+matched across 21 objects and 60,342 bytes per pass. XSDT and RSDT
+referenced the same 16 children. Neither advertised HEST. The FADT
+references to FACS and DSDT also validated. The extra 100-byte RSDT
+at 0x7ad8e0fc accounts for the difference from the reconstruction.
+All other logged signatures, addresses and lengths matched in order.
+
+This establishes absence of a static HEST declaration at the observed
+boot checkpoint. It does not establish exclusive AER ownership or rule
+out independent firmware handling. Keep native clearing disabled.
+Next compare the same image after poweroff, including both root sets
+and the earlier PCI observations. The PCIe service gaps remain open.
+
+The existing single BCM4360 Command fence held through exit. No driver
+attachment, DMA grant, AML evaluation or AER acknowledgement by this
+probe. All four snapshots matched archive replay and 392 prior files
+were unchanged. Ubuntu verified PCI recovery, clean exFAT, unchanged
+GRUB and no pending one-shot entry.
+
 ### Native root inventory scope · 21 December 2026
 
 From f52da91a3, main ed685b4dd reviewed. Dedicated Pro11,2 diagnostic
