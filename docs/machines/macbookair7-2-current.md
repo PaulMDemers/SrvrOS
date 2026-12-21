@@ -380,6 +380,8 @@ access. The signal does not identify which bit caused the refusal.
 recovery verified. The operator observed 2 then 1. The saved address
 was unavailable under the original rules or assignment failed.
 The signal does not establish whether bus mastering was withdrawn.
+The operator was holding the power button when the machine restarted
+before its usual timeout. Automatic reset remains unconfirmed.
 
 Next scope on `86f982578` with unchanged pins is to restore the saved
 64 KiB USB register window even if firmware assigned another address.

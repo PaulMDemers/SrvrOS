@@ -941,7 +941,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 7 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 8 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -976,7 +976,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 and 7 can recover the
+to the display after requesting sleep. Revisions 6 through 8 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1178,9 +1178,51 @@ The survey compares the temporary working configuration with the
 pre-sleep snapshot. Earlier signals do not tell us the incoming bit.
 The startup receipt alone cannot prove any wake step.
 
+Release `bfb2947f3cd07439` produced 2 then 1. This could mean an
+unexpected address, a zero address with memory decoding enabled or an
+assignment that failed verification. The operator was holding power
+during restart, so automatic reset is uncertain.
+
+### Revision 8 USB address restoration
+
+Restore the pre-sleep window on the integrated 8086:9cb1 function.
+The Air startup log and Ubuntu resource inventory agree on a 64 KiB
+window at 0xc1600000. Accept an incoming BAR only with the expected
+alignment and type and within this Air's 39 physical address bits.
+Never use an unfamiliar address for controller access.
+
+1. Check the controller and all active root decoders. Recheck the
+   controller and both BAR halves before changing the command.
+2. Withdraw bus mastering. If the address differs, also withdraw memory
+   decoding before writing either half. Preserve INTx disable. Verify
+   the resulting command and the entire BAR. This follows the
+   [Linux PCI resource update sequence](https://codebrowser.dev/linux/linux/drivers/pci/setup-res.c.html#93)
+   for avoiding a live, partially updated address.
+3. Clear a nonzero upper half and restore the low word if needed.
+   After each write, require the expected identity, command and both
+   halves. A partial write stops the pilot before it can enable decode.
+4. Recheck routing before enabling temporary decode and again before
+   register access. Check controller layout and halt, compare PCI
+   resources and withdraw temporary decode if ownership still matches.
+   Do not restore the firmware address or grant DMA. Keep all storage
+   buffers pinned and the disk offline through reset.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB identity or power | Unsupported command | Invalid USB BAR |
+| 2 | Root identity or access | Active endpoint changed | Active bridge changed | USB ownership or fence |
+| 3 | BAR assignment | Memory decode | Controller layout | Halt check |
+| 4 | Commands changed | PCI matched | Root resource or access | Downstream resource or access |
+
+Only a first count of **4** confirms the halted controller at the
+pre-sleep address with bus mastering disabled. This result does not
+identify which BAR halves needed writing or prove working transfers.
+After the brief wake tap, release power and wait for automatic restart.
+Keep the manual 60-second fallback separate from the tap.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 7 repeat that option for the second count. Never infer
+For revisions 4 through 8 repeat that option for the second count. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log

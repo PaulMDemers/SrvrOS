@@ -245,11 +245,21 @@ class ConnectedPower(unittest.TestCase):
                 self.assertEqual("master already off" in meaning, a == 3)
         self.assertEqual(wake_observation(7, 1, 4)["meaning"], "USB fence failed")
         self.assertEqual(wake_observation(7, 2, 2)["meaning"], "root conflict or USB decode")
-        for bad_pattern in ((7, 4), (7, 5, 1), (7, 4, 0), (7, 2, 5), (6, 4), (6, 2, 0), (5, 3), (5, 4, 5), (1, 3), (2, 4), (3, 0), (3, 6), (3, 2, 2),
+        self.assertEqual(wake_observation(7, 2, 1)["meaning"], "USB address or assignment")
+        bar = command.replace("revision=7", "revision=8")
+        self.assertEqual(verify_entry_start(bar), dict(start, revision=8))
+        for a in range(1, 5):
+            for b in range(1, 5):
+                meaning = wake_observation(8, a, b)["meaning"]
+                self.assertEqual(meaning.startswith("USB halted,"), a == 4)
+        self.assertEqual(wake_observation(8, 1, 4)["meaning"], "invalid USB BAR")
+        self.assertEqual(wake_observation(8, 2, 1)["meaning"], "root identity or access")
+        self.assertEqual(wake_observation(8, 3, 1)["meaning"], "USB assignment failed")
+        for bad_pattern in ((8, 4), (8, 1, 0), (8, 0, 2), (8, 4, 5), (7, 4), (7, 5, 1), (7, 4, 0), (7, 2, 5), (6, 4), (6, 2, 0), (5, 3), (5, 4, 5), (1, 3), (2, 4), (3, 0), (3, 6), (3, 2, 2),
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=8"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=9"),
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
                     entry.replace("boot.log","exit.log"),entry.replace("PHYSICAL S3 TEST","")):
