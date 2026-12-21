@@ -8,13 +8,22 @@ static bool bcm_interactive,bcm_ordinary,bcm_power;
 
 bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_framebuffer,bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
-static bool bcm_battery_started;
-static bool home_services,home_hotplug;
+static bool home_services;
+#ifndef SRVROS_AIR71_WIFI_HOME
+static bool bcm_battery_started,home_hotplug;
+#endif
 
 /* The early radio path bypasses the general monitor's service startup.
  * Keep optional devices independent and leave all timed profiles alone.
  * The workspace and controller already belong to the boot session. */
 static void home_services_start(void) {
+#ifdef SRVROS_AIR71_WIFI_HOME
+    if(!bcm_ordinary || bcm_power || !display_profile_is_air71_board())return;
+    home_services=true;
+    thermal_init();
+    smc_air71_keys_init(true);
+    audio_init_air71();
+#else
     if(!bcm_ordinary || bcm_power || !display_profile_is_air72_board())return;
     home_services=true;
     thermal_init();
@@ -24,10 +33,17 @@ static void home_services_start(void) {
     home_hotplug=xhci_hotplug_start();
     console_printf("air72-home: services=1 hotplug=%u smc=%u\n",
         (uint64_t)home_hotplug,(uint64_t)bcm_battery_started);
+#endif
 }
 
 static bool home_services_finish(void) {
     if(!home_services)return true;
+#ifdef SRVROS_AIR71_WIFI_HOME
+    /* home_close owns the keyboard and the panel. */
+    bool quiet=audio_home_finish();
+    console_printf("air71-home: audio_quiet=%u\n",(uint64_t)quiet);
+    return quiet;
+#else
     struct gui_light_stats keys=gui_light_stop();
     bool audio_ok=audio_home_finish();
     bool media_ok=!home_hotplug || xhci_hotplug_finish();
@@ -45,11 +61,15 @@ static bool home_services_finish(void) {
         (uint64_t)thermal.state,(uint64_t)thermal.samples,(uint64_t)fan.state,(uint64_t)fan.samples,
         (uint64_t)fan.fan_count,(uint64_t)keys.dim,(uint64_t)keys.raise,(uint64_t)keys.kbd_dim,(uint64_t)keys.kbd_raise);
     return media_ok && audio_ok;
+#endif
 }
 
 /* The controller brackets the only desktop session in this image. A
  * refused optional sensor must still allow offline or connected Home. */
 static bool bcm_battery_finish(void) {
+#ifdef SRVROS_AIR71_WIFI_HOME
+    return !home_services || smc_quiesce();
+#else
     bool stopped=!bcm_battery_started || smc_quiesce();
     struct smc_power_trace trace;
     struct battery_service_status state;
@@ -64,6 +84,7 @@ static bool bcm_battery_finish(void) {
         (uint64_t)trace.battery_samples,(uint64_t)trace.phase,state.attempts,state.rejected,
         (uint64_t)state.error,(uint64_t)trace.fault_code);
     return stopped;
+#endif
 }
 
 static bool bcm_desktop_start(void) {

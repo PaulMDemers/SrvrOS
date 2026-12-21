@@ -270,6 +270,11 @@ static bool air61_before_listen(void) {
     return !(air61_pcie.listen&0x2e);
 }
 
+#ifdef SRVROS_AIR71_WIFI_HOME
+static const bool air71_home=true;
+#else
+static const bool air71_home=false;
+#endif
 #ifdef SRVROS_AIR71_RECEIVE
 static const bool air71_receive=true;
 #else
@@ -331,8 +336,8 @@ static bool air71_receive_scope(void);
 static bool air71_before_listen(void) {
     const struct sta_result *r=&radio_result;
     radio_result.pcie_status=device_status();
-    return air71_receive && layout==&air71 && !(r->pcie_status&0x2e) &&
-        r->bands && r->channels && ((air71_discover || air71_hold)?(r->channel && r->channel<197 && scan.allowed[r->channel]):r->channel==161) && !r->tune_error && !r->mpc_error &&
+    return (air71_receive || air71_home) && layout==&air71 && !(r->pcie_status&0x2e) &&
+        r->bands && r->channels && ((air71_discover || air71_hold || air71_home)?(r->channel && r->channel<197 && scan.allowed[r->channel]):r->channel==161) && !r->tune_error && !r->mpc_error &&
         r->ring_valid && r->ring_heads==15 && r->tx_idle==15 && !r->tx_maps &&
         r->verified==256 && r->rx_maps==256 && !r->unmaps && !r->refused &&
         !r->timed_out && !r->other_rx && !r->aux_changed;
@@ -347,8 +352,9 @@ static bool receive_master(bool enable) {
         if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
         return retired;
     }
-    if(layout==&air71 && (!air71_receive || passive!=(air71_discover || air71_hold) || tx_hold!=air71_hold ||
-       probe_once_mode!=air71_probe || association_mode!=air71_assoc ||
+    if(layout==&air71 && (passive!=(air71_discover || air71_hold || air71_home) ||
+       tx_hold!=(air71_hold || air71_home) || probe_once_mode!=(air71_probe || air71_home) ||
+       association_mode!=(air71_assoc || air71_home) ||
        !air71_receive_scope() ||
        !preparing || !receiving || !probe_passed || exposed || !retired ||
        radio_result.rx_gate!=4 || !radio_result.attempted || !air71_before_listen()))return false;
@@ -534,7 +540,9 @@ static const bool private_air71=true;
 static const bool private_air71=false;
 #endif
 static bool air71_receive_scope(void) {
-    return prove_mode==air71_wpa && !client_mode && lease.requested==air71_dhcp && rejoin.enabled==air71_worker && !personal.enabled;
+    if(air71_home)return personal.enabled && !personal.automatic && air_bcm4360_interactive() &&
+        prove_mode && client_mode && lease.requested && rejoin.enabled && home.started && dma_owner.root && dma_owner.passes==1;
+    return air71_receive && prove_mode==air71_wpa && !client_mode && lease.requested==air71_dhcp && rejoin.enabled==air71_worker && !personal.enabled;
 }
 static bool air71_peer(void) {
     return prepare_live_peer() && (!air71_worker || epoch==1 ||
@@ -575,7 +583,7 @@ static void attach(uint64_t root) {
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .discovery_only=air71_discover && receiving,
             .single_batch=air71_receive && !sustained && !air71_discover && !air71_hold && receiving,
-            .before_listen=air71_receive && receiving?air71_before_listen:air61_dma_trial() && receiving?air61_before_listen:NULL,
+            .before_listen=(air71_receive || air71_home) && receiving?air71_before_listen:air61_dma_trial() && receiving?air61_before_listen:NULL,
             .master=(!private_air71 || air71_receive) && receiving?receive_master:NULL,.scan=passive?&scan:NULL,
             .proof=prove_mode && !rejoin.surveying?&secret.wire:NULL,
             .link=association_mode && !rejoin.surveying?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
@@ -707,7 +715,7 @@ static void run_stage(void) {
     if(command==0xffff || (power&3) || !timer_reference_ready() ||
        !vmm_diagnostic_sole_kernel_root(root))return;
     if(preparing && (command&(MASTER|INTX_OFF))!=INTX_OFF) {
-        if(private_air71)retired=false;
+        if(layout==&air71)retired=false;
         return;
     }
     unsigned leave=command&~MASTER;
@@ -754,8 +762,8 @@ static void run_stage(void) {
     if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
     if(layout==&air71) {
         unsigned final=pci_read_config16(card,4);
-        if(final!=(leave|INTX_OFF) || ((!air71_receive || !preparing) && (exposed || receiving)) || rejected)retired=false;
-        if(air71_receive && preparing) {
+        if(final!=(leave|INTX_OFF) || ((!(air71_receive || air71_home) || !preparing) && (exposed || receiving)) || rejected)retired=false;
+        if((air71_receive || air71_home) && preparing) {
             unsigned status=device_status();
             if(status&0x2e) { passed=false;phase="pcie-status"; }
             console_printf("air71-wifi: pcie_final=%x\n",(uint64_t)status);
@@ -775,8 +783,10 @@ static void run_stage(void) {
 bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
-#ifdef SRVROS_AIR71_ATTACH
-#ifdef SRVROS_AIR71_WPA
+#if defined(SRVROS_AIR71_ATTACH) || defined(SRVROS_AIR71_WIFI_HOME)
+#ifdef SRVROS_AIR71_WIFI_HOME
+    const enum air_bcm_scope expected=AIR_BCM_HOME;
+#elif defined(SRVROS_AIR71_WPA)
     const enum air_bcm_scope expected=AIR_BCM_WPA;
 #elif defined(SRVROS_AIR71_ASSOC)
     const enum air_bcm_scope expected=AIR_BCM_ASSOC;
@@ -984,6 +994,7 @@ static void reset_generation(void) {
 /* Resume from a fully parked lease or survey. Temporarily count the
  * upcoming lease while reusing the same DMA reservation for RX only. */
 static bool profile_rescan(uint64_t serial) {
+    if(air71_home)return false;
     uint64_t root=rejoin.root;
     bool after=serial==2*epoch+home.rejections+1;
     if(!rejoin.surveyed || !home.owner || !pool_owned(root) || !pool_blank() ||
@@ -1172,7 +1183,7 @@ static void restart_radio(uint64_t root) {
         if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
         if(personal.enabled && !personal.automatic) {
             profiles.paused=!profiles.lost;
-            if(profiles.lost) {
+            if(profiles.lost && !air71_home) {
                 profiles.lost=false;
                 profiles.retry_at=timer_monotonic_us()+2000000;
             }
@@ -1287,6 +1298,10 @@ void air_bcm4360_prepare(enum sta_mode mode) {
            (profiles_mode || air61_trial==&air61_profiles[AIR_BCM_HOME])!=air_bcm4360_interactive() ||
            lease.requested!=air61_trial->network || client_mode!=air61_trial->network ||
            air61_trial==&air61_profiles[AIR_BCM_ATTACH] || mode!=air61_trial->mode)return;
+    } else if(air71_home && layout==&air71) {
+        if(!personal.enabled || personal.automatic || !air_bcm4360_interactive() ||
+           !prove_mode || !client_mode || !lease.requested || !rejoin.enabled ||
+           !retired || exposed || mode!=STA_ASSOCIATE)return;
     } else if(layout!=&air72)return;
     preparing=true;receiving=mode!=STA_PREPARE;
     association_mode=mode==STA_ASSOCIATE;
@@ -1354,6 +1369,8 @@ void air_bcm4360_personal(bool automatic) {
      * The automatic fixture uses a pre-provisioned peer, not saved networks. */
     bool settings=layout==&air61 && air61_trial==&air61_profiles[AIR_BCM_PROFILES] &&
         !automatic && air_bcm4360_interactive();
+    if(air71_home && layout==&air71)
+        settings=!automatic && air_bcm4360_interactive() && retired && !exposed;
     if((layout!=&air72 && !settings) || !probe_passed || preparing || prove_mode)return;
     personal.enabled=true;
     personal.automatic=automatic;

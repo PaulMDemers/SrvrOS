@@ -3184,7 +3184,12 @@ void kmain(void) {
     bcm_discharge=cmdline_has_token(cmdline,"srvros.bcm4360=discharge");
     bcm_power=bcm_discharge || cmdline_has_token(cmdline,"srvros.bcm4360=power");
 #endif
+#ifdef SRVROS_AIR71_WIFI_HOME
+    if(!intel_gt_boot_gt_bootstrap_recipe(cmdline))halt_forever();
+    bcm_ordinary=true;
+#else
     bcm_ordinary=bcm_power || cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
+#endif
     bool bcm_check=cmdline_has_token(cmdline,"srvros.bcm4360=check");
     bcm_interactive=bcm_ordinary || cmdline_has_token(cmdline,"srvros.bcm4360=home");
     bool bcm_proof=bcm_check || bcm_interactive || cmdline_has_token(cmdline,"srvros.bcm4360=wpa-proof");
@@ -4462,6 +4467,9 @@ void kmain(void) {
             bool handshake_only=bcm_proof && !bcm_check && !bcm_interactive;
             bool local_home=bcm_interactive && !bcm_ordinary && display_profile_is_air61_wifi_board();
             bool local_check=bcm_check && display_profile_is_air61_wifi_board();
+#ifdef SRVROS_AIR71_WIFI_HOME
+            local_home=true;
+#endif
             bool clean=air_bcm4360_probe(local_home ? AIR_BCM_HOME :
                 local_check ? AIR_BCM_CHECK : handshake_only ? AIR_BCM_WPA :
                 bcm_proof ? AIR_BCM_TRANSFER :

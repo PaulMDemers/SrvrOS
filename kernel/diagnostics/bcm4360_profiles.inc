@@ -87,6 +87,7 @@ static bool profile_valid(const struct saved_list *list) {
     return true;
 }
 static void profile_load(void) {
+    if(air71_home)return;
     profiles.loaded=false;
     erase_private(&profiles.list,sizeof profiles.list);
     erase_private(profiles.sealed,sizeof profiles.sealed);
@@ -111,6 +112,7 @@ static const struct saved_peer *profile_find(unsigned index) {
     return NULL;
 }
 static bool profile_commit(const struct saved_peer *target,bool forget) {
+    if(air71_home)return false;
     struct saved_list *next=&profiles.next;
     if(!profiles.loaded || !target || !target->size || target->size>32)return false;
     erase_private(next,sizeof *next);

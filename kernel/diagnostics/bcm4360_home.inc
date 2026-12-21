@@ -122,6 +122,13 @@ static bool home_publish_peer(void) {
     if(personal.enabled) {
         rank_catalog();
         personal_catalog();
+        /* The Air7,1 trial accepts only an explicit, session-local join.
+         * Never read saved keys or advertise Save and autojoin. */
+        if(air71_home) {
+            if(personal.automatic || !personal.count)return false;
+            home.owner=wifi_service_publish_personal(&home_provider,personal.row,personal.count);
+            return home.owner!=0;
+        }
         if(!personal.automatic) {
             profile_load();
             return profile_publish(1,1);

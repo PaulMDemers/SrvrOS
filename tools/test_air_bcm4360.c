@@ -17,7 +17,7 @@
 static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
 static unsigned allocations;
-static bool manual_case,profile_case,beacon_loss,lease_loss,endurance,cold_join;
+static bool manual_disconnect,manual_case,profile_case,beacon_loss,lease_loss,endurance,cold_join;
 static unsigned extensions,group_acks,wildcards;
 static bool empty_confirm,absent_confirm;
 static bool retry_focus,miss_twice;
@@ -59,7 +59,7 @@ static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
 bool display_profile_is_air61_wifi_board(void) { return air61_rx || !strncmp(scenario,"air61",5); }
 static bool air71_rx;
-bool display_profile_is_air71_board(void) { return air71_rx || !strncmp(scenario,"air71",5); }
+bool display_profile_is_air71_board(void) { return (air71_home && manual_case) || air71_rx || !strncmp(scenario,"air71",5); }
 bool display_profile_is_air72_board(void) {
     if(display_profile_is_air71_board())return IS("air71both");
     return !IS("profile") && (!display_profile_is_air61_wifi_board() || IS("air61both"));
@@ -1309,9 +1309,19 @@ bool air_bcm4360_home_turn(void) {
             model_exit=true;
             return false;
         }
+        if(manual_disconnect && rejoin.first) {
+            struct srv_net_status_info net;
+            assert(!srv_net_status_info(&net));
+            assert(v.generation==2u+home.rejections && (v.flags&SRV_WIFI_DISCONNECTED));
+            assert(!net.worker_started && !net.dhcp_configured && !net.local_ip && !net.tcp_connection_count);
+            assert(!bus && !(cfg[1]&MASTER) && pool_blank() && proof_erased && v.count==2);
+            model_exit=true;
+            return false;
+        }
         assert(v.generation==1u+home.rejections);
         if(!home.connect && manual_case) {
             assert((v.flags&SRV_WIFI_PERSONAL) && v.count==2 && !(cfg[1]&MASTER));
+            if(air71_home)assert(!(v.flags&SRV_WIFI_PROFILES) && !profile_written);
             assert(!(v.row[1].flags&SRV_WIFI_ROW_PROVISIONED));
             if(home.rejections)assert(proof_erased && (v.flags&SRV_WIFI_DISCONNECTED) && pool_blank());
             struct srv_wifi_join j={.select={.version=SRV_WIFI_VERSION,.size=sizeof j.select,
@@ -1328,6 +1338,12 @@ bool air_bcm4360_home_turn(void) {
         }
         assert(home.connected && lease.worker && (v.flags&SRV_WIFI_CONNECTED));
         if(!online++) { simulated_us+=130000000;return true; }
+        if(manual_disconnect) {
+            struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
+                .owner=v.owner,.generation=v.generation,.index=SRV_WIFI_NONE};
+            assert(wifi_service_request(SRV_WIFI_DISCONNECT,&r)==SRV_WIFI_OK);
+            return true;
+        }
         model_exit=true;
         return false;
     }
@@ -3062,7 +3078,8 @@ int main(int argc,char **argv) {
         erase_private(&profiles,sizeof profiles);
     }
     profile_case=cold_join || empty_confirm || IS("homeprofiles") || beacon_loss || lease_loss || endurance;
-    manual_case=absent_confirm || IS("homepassword") || profile_case;
+    manual_disconnect=IS("homedisconnect");
+    manual_case=manual_disconnect || absent_confirm || IS("homepassword") || profile_case;
     if(manual_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual";
     if(air61_settings)assert(manual_case);
     bool personal_case=IS("homecatalog");
@@ -3150,7 +3167,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR71_PREPARE
     prepare_trial=display_profile_is_air71_board() && !IS("air71attach");
 #endif
-    bool clean=air_bcm4360_probe(air61_settings ? AIR_BCM_PROFILES : air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
+    bool clean=air_bcm4360_probe(air71_home && !IS("air71attach") ? AIR_BCM_HOME : air61_settings ? AIR_BCM_PROFILES : air61_check && air_bcm4360_interactive() ? AIR_BCM_HOME :
         air61_check ? AIR_BCM_CHECK : air61_wpa ? AIR_BCM_WPA :
         air61_assoc ? AIR_BCM_ASSOC : air61_probe ? AIR_BCM_PROBE :
         air61_hold || (air71_hold && (air71_rx || IS("air71both") || IS("air71sub") || IS("air71bar"))) ?
@@ -3158,6 +3175,16 @@ int main(int argc,char **argv) {
         (air71_receive && (IS("air71both") || IS("air71sub") || IS("air71bar"))) ? AIR_BCM_PASSIVE :
         IS("air61tx") ? AIR_BCM_TRANSFER :
         prepare_trial ? AIR_BCM_PREPARE : AIR_BCM_ATTACH);
+    if(air71_home) {
+        if(!manual_case) {
+            assert(!clean && !calls && !writes && !grants);
+            return 0;
+        }
+        assert(clean && layout==&air71 && retired && !exposed);
+        air_bcm4360_personal(true);
+        air_bcm4360_prepare(STA_ASSOCIATE);
+        assert(!personal.enabled && !preparing && !grants);
+    }
 #ifdef SRVROS_AIR71_ATTACH
 #ifdef SRVROS_AIR71_RECEIVE
     if(air71_rx) {
@@ -3402,12 +3429,12 @@ int main(int argc,char **argv) {
                 return 0;
             }
             if(manual_case) {
-                assert(home.rejections==1 && home.closed && home.exited && home.removed && home.exit_connected);
+                assert(home.rejections==1 && home.closed && home.exited && home.removed && home.exit_connected!=manual_disconnect);
                 assert(rejoin.complete && passed && retired && epoch==1 && proof_erased && !provider_live);
                 assert(rejoin.scrubs==3 && pool_blank() && !maps && !(cfg[1]&MASTER));
                 for(unsigned i=0;i<sizeof personal;i++)assert(!((uint8_t *)&personal)[i]);
                 assert(wildcards==(unsigned)absent_confirm);
-                puts(absent_confirm?"PASS BCM4360 homeabsent":"PASS BCM4360 homepassword");
+                puts(manual_disconnect?"PASS BCM4360 homedisconnect":absent_confirm?"PASS BCM4360 homeabsent":"PASS BCM4360 homepassword");
                 return 0;
             }
             if(personal_case) {

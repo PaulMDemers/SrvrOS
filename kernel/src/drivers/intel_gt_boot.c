@@ -261,11 +261,16 @@ static bool desktop_recipe(const char *p, bool home_idle) {
             if (equal(start,n,names[i])) bit=1u<<i;
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
-#ifdef SRVROS_AIR71_HOME
+#ifdef SRVROS_AIR71_WIFI_HOME
+        if (bit==(1u<<9) && !equal(start,n,"srvros.workspace-volume=6ada85bb"))return false;
+        if (equal(start,n,"srvros.smc=air71-range")) bit=1u<<13;
+#elif defined(SRVROS_AIR71_HOME)
         if (equal(start,n,"srvros.smc=air71-keys") || equal(start,n,"srvros.smc=air71-range"))
             bit=1u<<13;
 #endif
-#ifdef SRVROS_AIR71_GATEWAY
+#ifdef SRVROS_AIR71_WIFI_HOME
+        if (equal(start,n,"srvros.bcm4360=wifi")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_GATEWAY)
         if (equal(start,n,"srvros.bcm4360=gateway")) bit=1u<<12;
 #elif defined(SRVROS_AIR71_ENDURANCE)
         if (equal(start,n,"srvros.bcm4360=endurance")) bit=1u<<12;
@@ -319,7 +324,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
-#if defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR71_ATTACH)
+#ifdef SRVROS_AIR71_WIFI_HOME
+    return seen==(base|(services&~(3u<<6))|(1u<<12)|(1u<<13));
+#elif defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR71_ATTACH)
     return seen==(base|(services&~(1u<<7))|(1u<<12));
 #else
 #ifdef SRVROS_AIR71_HOME

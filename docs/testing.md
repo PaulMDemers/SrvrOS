@@ -2641,6 +2641,30 @@ no replies cannot establish that the reply path works. Record whether
 each post-idle SYN now receives a SYN-ACK. Keep the previous timeout
 and the new measurements separate.
 
+#### Air7,1 Wi-Fi Home
+
+Build the local STA image with `make -j2 test-air71-wifi air71-wifi`.
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-wifi`
+and rehearse both exact release paths with `tools/test_intel_gt_early_q35.py --release RELEASE`.
+Q35 must refuse the missing Air hardware, save and unmount. The host model
+covers channel and PCI checks, manual selection, bad password recovery,
+explicit Disconnect and exit while connected.
+
+Keep the private image and logs local. Save the checklist before reboot.
+Keep AC and USB connected. In Settings → Wi-Fi, wait for scanning to finish,
+select the known WPA2 network on channel 161 and choose Connect. Type the
+password only in the guest and choose Connect again. Check Connected for
+one minute while moving a window. Choose Disconnect and verify the list
+is selectable again. Exit with Control + Option + Escape and allow the
+automatic return to Ubuntu. Record any halt without exposing credentials.
+
+Check the matched exit log for manual selection, WPA2 verification, DHCP,
+worker stop, cleared address, disconnected link, erased keys, pool scrubs,
+provider removal, PCI fence, quiet audio and display handback. Require
+zero saves and autojoins. Confirm Ubuntu wireless recovery and verify
+the workspace and return guard. Keep DHCP renewal, persistence and
+battery coexistence as separate qualifications.
+
 #### Air BCM4360 scheduled TCP
 
 The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the

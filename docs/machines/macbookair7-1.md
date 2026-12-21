@@ -3,6 +3,17 @@
 Updated 2026-12-21. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Interactive Wi-Fi Home trial
+
+Native verification pending for [session-only Wi-Fi Home](../testing.md#air71-wi-fi-home).
+The isolated Air7,1 profile uses the matched desktop and Settings with
+the local BCM4360 driver. It keeps the Air7,1 panel, gestures, lighting,
+audio and USB workspace. The radio supervisor owns a single Home visit
+and returns directly to Ubuntu. The separate AML battery session stays
+off. Only an explicit Settings join can supply credentials. Saved peers,
+automatic input and automatic reconnect are disabled. Other Air images
+retain their own admission rules.
+
 ## Built-in BCM4360 initialization, reception and shutdown
 
 Native attach and detach passed on release `089a77fa27f4dc2e`
