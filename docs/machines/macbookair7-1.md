@@ -194,13 +194,28 @@ The exit snapshot verified and archived replay matched. All 389 prior
 files matched and both offline checks passed. Ubuntu reconnected on
 channel 161. Used request cleared, recovery verified, no boot armed.
 
-The next worker trial increases the two pauses to two seconds each.
-Within the same transmission and time limits, the worker reports a
-simulated local carrier loss after the first series. The supervisor
-must observe the change via network status and use the lost-link path.
-The radio must still disconnect, restore PCI state and scrub the pool
-before the next WPA2 handshake. The second series uses normal shutdown.
-Hardware evidence is pending. The router stays online throughout.
+Release `776858cd95245ea2` at `893aba016` passed the simulated
+carrier-loss trial. The first three HTTP requests finished in 5.047 s.
+The supervisor observed the local link-down event on its first wait
+and used the lost-link shutdown path. The radio disconnected and
+restored PCI state, with keys erased and the DMA pool scrubbed before
+reuse. Fresh WPA2 authentication, DHCP, gateway resolution and DNS
+succeeded. The next three requests finished in 5.085 s, followed by
+normal shutdown. Both series ended at HTTP 200.
+
+The worker polled 402 times in each series' two-second gaps. The
+supervisor observed busy queues on one tick in the first series and
+19 ticks in the second. Both drained within the limits. The replacement
+connection retired all 19 data transmits and its block-ack reply with
+zero pending RX. Radio time reached 14.540 s of the 15 s budget.
+A physical signal outage, loss during an open request and prolonged
+operation remain untested on this unit.
+
+The single exit snapshot verified. After correcting the local verifier's
+expected prompt to match this build, archived replay matched the live
+results. All 392 prior files matched and both offline checks passed.
+Ubuntu reconnected on channel 161. Recovery verified and request
+cleared. No boot armed.
 
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
