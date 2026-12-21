@@ -414,6 +414,23 @@ paused after wake. The Air6,1
 Home update on `ed685b4dd` overlaps boot tooling and deskd. Keep this
 hardware comparison on the existing base pending integration.
 
+**Wake preparation refused before S3.** Release `b234547a8ea09a19`
+at `891eca5a9` saved startup session `session-0006632c0430c041-00`.
+Four hashes, the installed release and recovery verified. The legacy
+capability at `0x8460` reported ID `0x0801` with OS ownership and
+SMI enables clear. The operator photo shows the second wake check
+stopping after 14 of 25 samples. The source and peer settings were
+restored. During rollback the workspace on port 13 reported `0x1203`
+while the unassigned reader timed out after 251 polls with no reset
+attempts. No exit log was saved. This run did not test a wake reset.
+
+Next scope on `86f982578` with unchanged pins covers Air wake check
+diagnostics and bounded USB reader settling during rollback, with host
+fault tests and receipt verification. Keep the revision 11 signal map
+and the full set of entry and disk checks. Recheck the same controller
+reset after physical wake. Shared USB work in #590 and camera work in
+#574 remain separate. No change to ordinary Home or its dependencies.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
