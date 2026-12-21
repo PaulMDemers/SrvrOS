@@ -174,7 +174,7 @@ fn surveyRegions(p: anytype, ram: u64, regions: ?*Regions) !Snapshot {
         h.update(data);
         if (regions != null) {
             const start = block * 512;
-            if (start < 4160) frame.update(data[0 .. @min(data.len, 8 * (4160 - start))]);
+            if (start < 4160) frame.update(data[0..@min(data.len, 8 * (4160 - start))]);
             if (start <= 16111 and start + 512 >= 16127) ring.update(data[8 * (16111 - start) .. 8 * (16127 - start)]);
         }
         for (0..512) |j| {
@@ -592,5 +592,62 @@ test "region fingerprints include padding and both ring edges, exclude neighbors
         try std.testing.expect(!equal(full.ggtt, other.ggtt));
         try std.testing.expect(equal(baseline.frame, changed.frame) == (page >= 4160));
         try std.testing.expect(equal(baseline.ring, changed.ring) == (page < 16111 or page >= 16127));
+    }
+}
+
+test "pre-GOP candidate compares the ring translation slice without inspecting the queue" {
+    // Host model only. No native call site or new EFI register access.
+    const Model = @import("fixture.zig").Model;
+    const Probe = struct {
+        const first = 16111;
+        const block = first / 512;
+        const offset = 8 * (first % 512);
+        const bytes = 16 * 8;
+        comptime {
+            if (offset + bytes > 4096) @compileError("split ring");
+        }
+
+        fn capture(m: *Model) ![32]u8 {
+            const base = (try m.cfg(0x5c)) & 0xfff00000;
+            if (base < 0x1000000 or base > 0xac000000) return error.BadExtent;
+            const before = try guards(m, base);
+            var chunk: [1024]u32 = undefined;
+            try m.ggttChunk(0x800000 + block * 4096, &chunk);
+            if (!equal(before, try guards(m, base))) return error.Drift;
+            for (0..16) |i| {
+                const j = offset / 4 + 2 * i;
+                const pa = base + @as(u32, @intCast(4096 * (first + i + 1)));
+                if (chunk[j] != (pa | 1) or chunk[j + 1] != 0) return error.Ring;
+            }
+            var digest: [32]u8 = undefined;
+            Hash.hash(std.mem.asBytes(&chunk)[offset..][0..bytes], &digest, .{});
+            return digest;
+        }
+    };
+    var m = Model{};
+    const early = try Probe.capture(&m);
+    var regions: Regions = undefined;
+    const full = try surveyRegions(&m, 0x200000, &regions);
+    try std.testing.expect(equal(early, regions.ring));
+    for (16111..16127) |page| {
+        m = .{ .flag_page = page };
+        try std.testing.expectError(error.Ring, Probe.capture(&m));
+    }
+    for ([_]usize{ 16110, 16127 }) |page| {
+        m = .{ .flag_page = page };
+        try std.testing.expect(equal(early, try Probe.capture(&m)));
+        try std.testing.expect(!equal(full.ggtt, (try survey(&m, 0x200000)).ggtt));
+    }
+    // A matching local digest can coexist with an alias elsewhere.
+    m = .{ .fail = .alias };
+    try std.testing.expect(equal(early, try Probe.capture(&m)));
+    try std.testing.expectError(error.Alias, survey(&m, 0x200000));
+    // The framebuffer tail at page 4127 is outside the early slice too.
+    m = .{ .fail = .missing };
+    try std.testing.expect(equal(early, try Probe.capture(&m)));
+    try std.testing.expectError(error.Missing, survey(&m, 0x200000));
+    inline for (.{ .foreign, .plane, .fence, .ring, .read }, .{ error.ForeignDevice, error.ForeignPlane, error.Fence, error.Ring, error.Read }) |mode, err| {
+        m = .{ .fail = mode };
+        try std.testing.expectError(err, Probe.capture(&m));
     }
 }

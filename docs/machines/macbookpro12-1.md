@@ -7225,3 +7225,52 @@ Do not assume RAM survives or use the SSD, USB workspace or EFI variables
 as a late log sink. Keep the five-point observation available on future
 diagnostic boots and retain the firmware reservation in both states.
 No boot, service, hardware or tracing changes during this audit.
+
+### Earlier EFI observation feasibility · 21 December 2026
+
+Investigation from `226d1c8d0` on MacBookPro12,1. The Ubuntu boot
+entry uses shim and GRUB. The one-shot menu checks that next_entry
+cleared before chainloading PROBOOT.EFI. Its mapping profile finds the
+unique GPU PCI interface, checks for duplicate records, allocates the
+two handoff pages, samples CPU/SMI and inspects the current GOP mode.
+It then surveys all GGTT entries before loading Limine. The observer
+does not call SetMode or Blt. Moving a probe before its own GOP lookup
+would still be after Apple firmware and GRUB. It cannot recover the
+Linux shutdown interval. Keep the one-shot and recovery checks intact.
+
+Local `hardware-macbookpro12-1/early-efi/replay.py` verified seven
+archived USB sessions against their workspace hashes and profile readers.
+Four had one BCS reading (one enabled-empty) and three had five
+(all disabled). All 21 stage records agreed on display, register, GGTT,
+frame and ring fingerprints. All seven later passive kernel preflights
+reported request 0x10000, ACK 0, SWSCI 0x8000. These are kernel values,
+not EFI measurements. The first EFI timestamp to completed LoadImage
+spanned 3.212–3.246 billion TSC ticks. This includes the existing full
+survey and child load. There is no separate timestamp for the ring read.
+
+**Candidate for a separate observation profile.** After the existing
+identity, range and CPU checks, before the observer's first GOP lookup,
+bracket one GGTT block read with the same PCI, plane and fence checks.
+Block 31 at BAR0 + 0x81f000 contains all 16 translations at byte offsets
+[0x778, 0x7f8). Compare those 128 bytes by fingerprint against preload,
+prestart and kernel observations. Never follow a PTE or read the ring
+payload. Record separate begin/end stamps and require CPU/SMI continuity
+before interpreting any delta. Keep both full surveys, the kernel
+comparison, the permanent reservation and the five-point guarded wake.
+Do not publish a stability or ownership grant from a matching digest.
+
+The host-only Zig test exercises the candidate on synthetic RAM. The
+first test incorrectly expected a missing framebuffer-tail page to
+be visible inside the ring slice. The corrected control explicitly
+requires the narrow probe to miss page 4127 and a remote alias while
+the full survey rejects both. A transient mapping difference is the
+only question this extra probe could address. It cannot distinguish
+enabled and disabled queues with identical backing. The BCS registers
+remain behind the [Broadwell wake gate](../intel-gt-access.md).
+No new native reader, firmware variable, image installation or reboot.
+
+`make test-pro121-efi` passed all five tests, including individual
+flag changes on each ring page and unchanged fingerprints for adjacent
+pages. `make test-pro121-wake` passed the wake simulation, seven adapter
+tests and eight i915 tests. No changes to reset, retirement, VT-d, USB,
+SSD or Wi-Fi policy.
