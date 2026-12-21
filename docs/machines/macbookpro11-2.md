@@ -9,6 +9,26 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 cold versus warm comparison · 21 December 2026
+
+Release cd0b12ba3e20b20c (2cc117995) after Ubuntu reboot.target
+and poweroff.target. Both cold and warm endpoint snapshots agreed
+before and after enumeration, including AER 8000/2000, DevSta 0012,
+link 1011 and both BAR pairs. The only change across the two 35-word
+configuration passes was RP03 +48, 0011000e warm versus 0010000e cold.
+Correctable Error Detected was clear on the cold boot. The existing
+exact gate stopped before any Command write, with zero D11 loads.
+Inherited Command 0006 remained unfenced. No STA or DMA activation.
+All four logs archived, 348 prior files unchanged, USB clean, Ubuntu
+binding, GRUB and firmware defaults verified automatically.
+
+Next on #681, scope a two-profile gate to the D11 clock diagnostic
+alone. Pin the exact observation across enumeration and all subsequent
+checks. Keep all endpoint restrictions and the same read list. Test
+both profiles and drift, then qualify and compare new native sessions.
+No root port writes, driver attachment or DMA enablement. Local branch
+7216acd08 with unchanged pins, upstream ed685b4dd inspected separately.
+
 ### BCM4360 offline RP03 recovery and cold start · 21 December 2026
 
 **Keep native secondary bus reset disabled.** The saved evidence cannot
