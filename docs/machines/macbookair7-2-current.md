@@ -392,11 +392,18 @@ The operator observed 2 then 2 and automatic restart. This establishes
 a change on a memory-enabled root endpoint. It cannot identify that
 device or establish an overlap with the USB window.
 
-Next scope on `86f982578` with unchanged pins is to check live
-endpoint and bridge ranges against the saved USB window using this
-Air's PCI inventory. Cover the Air-only PCI handoff, host fixtures,
-signal decoder and observer. Leave peer configuration untouched,
-USB unmounted and interrupts paused. The Air6,1
+**USB PCI window verified after S3.** Revision 9 at `ea4577666`,
+release `bb24c5d99d8b35ee`, saved `session-0006632a9b399875-00`.
+All four hashes, installed image and recovery verified. The operator
+observed 3 then 3. The saved USB address, memory decode, master
+disable and root checks passed. The layout gate refused the owner
+or capability check. This does not establish a halted controller.
+
+Next scope on `86f982578` with unchanged pins is to verify the Air's
+USB register baseline before sleep, then isolate post-wake capability,
+readiness and halt results. Cover the Air-only xHCI probe, PCI
+handoff, host fixtures, signal decoder and observer. Keep DMA off,
+USB unmounted and interrupts paused after wake. The Air6,1
 Home update on `ed685b4dd` overlaps boot tooling and deskd. Keep this
 hardware comparison on the existing base pending integration.
 
