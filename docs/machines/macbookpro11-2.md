@@ -9,12 +9,56 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 D11 clock scope · 21 December 2026
+### BCM4360 D11 clock control observation · 21 December 2026
 
-Continuing #681 with a separate d11clock diagnostic, host fixtures and
-return verifier on unchanged pins. Gate BAR0 +1408 on the measured
-reset and IOST profile under the same PCI fence. No clock, reset, BAR
-or selector writes. No driver attachment, DMA enablement or Home changes.
+Source `2cc117995` adds the separate `pro112-d11clock` diagnostic on
+unchanged pins. Build with `make pro112-d11clock test-pro112-d11clock`
+and qualify with `SRVROS_PRO112_D11CLOCK=1 tools/trial qualify retina --uuid <workspace-uuid>`.
+Replay with `python3 tools/pro112_d11clock.py SESSION`.
+
+Reuses the Pro boardid fence, existing secondary selector and the
+corrected RO/UC/NX wrapper page. The sole BCM4360 write sets PCI
+Command to 0402 until reset. Two fixed 32-bit sequences at BAR0
++1804, +1800, +1500, +1408, +1804. Require status 0, reset asserted
+and IOST 1008 hex before reading IOCTL, then status 0 again. Reject
+IOCTL at or above ffff or equal to dead, any drift or lost guard.
+Require 22 total loads, matching boot and exit records and cleanup.
+No BAR, selector, clock or reset writes. No driver attachment or DMA
+enablement.
+
+[BCMA register definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+identify IOCTL bit 0 as CLK and bit 1 as FGC. Preserve other bits
+without interpretation. This captures configuration only. It cannot
+measure clock activity or prove core readiness.
+
+The host tests covered profile loss, all eleven fence boundaries,
+invalid IOCTL, drift, cleanup and all four CLK/FGC combinations.
+The mapping sanitizer run passed. Local replay rejected the previous
+D11 session and 24 modified boot/exit records.
+Both exact-image VM cases and staging passed for `cd0b12ba3e20b20c`.
+
+**Native pass.** Both reads of BAR0 +1408 returned 00000000. CLK
+and FGC were clear. Reset control was 1 and IOST 1008 hex both times.
+All four reset status checks returned zero. D11 remained in reset
+at the observations. Do not infer PHY accessibility or core readiness.
+
+The single Command write held 0402 through exit. All ten wrapper loads
+and twelve fixed loads completed. Both mappings retired and all three
+page-table frames were freed. The four logs matched archive replay and
+all 344 prior workspace files were preserved. Ubuntu's PCI binding and
+standard header matched the preboot baseline.
+
+The automatic Ubuntu checker read grubenv while grub2-common was
+recording boot success. It reported an invalid environment block and
+stopped. The read-only fallback confirmed clean exFAT, unchanged
+selectors, Ubuntu first and no GRUB or firmware override.
+The local launcher now orders future checks after grub2-common
+and grub-initrd-fallback. Unit verification and simulated launcher tests
+passed. Confirmation of that ordering on a fresh boot is pending.
+
+Keep attachment and DMA disabled. Next use these measured initial
+values in the offline clock and reset model. Test timeouts and recovery
+before considering any native change to clock control or reset.
 
 ### BCM4360 D11 wrapper page correction · 21 December 2026
 
