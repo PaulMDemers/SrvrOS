@@ -383,11 +383,20 @@ The signal does not establish whether bus mastering was withdrawn.
 The operator was holding the power button when the machine restarted
 before its usual timeout. Automatic reset remains unconfirmed.
 
-Next scope on `86f982578` with unchanged pins is to restore the saved
-64 KiB USB register window even if firmware assigned another address.
-Cover the integrated controller's PCI handoff, fault tests, signal
-decoder and trial observer. Keep USB unmounted, interrupts paused
-and the display untouched. The Air6,1
+**Active PCI endpoint drift observed.** Revision 8
+`d419114d89fbf6ec` at `0e91be69c` saved startup in
+`session-0006632a2c7ab1c3-00`. The two adjacent Ubuntu boot IDs for
+launch and collection matched the journal on replay after another
+Ubuntu boot. All four hashes, installed image and recovery verified.
+The operator observed 2 then 2 and automatic restart. This establishes
+a change on a memory-enabled root endpoint. It cannot identify that
+device or establish an overlap with the USB window.
+
+Next scope on `86f982578` with unchanged pins is to check live
+endpoint and bridge ranges against the saved USB window using this
+Air's PCI inventory. Cover the Air-only PCI handoff, host fixtures,
+signal decoder and observer. Leave peer configuration untouched,
+USB unmounted and interrupts paused. The Air6,1
 Home update on `ed685b4dd` overlaps boot tooling and deskd. Keep this
 hardware comparison on the existing base pending integration.
 
