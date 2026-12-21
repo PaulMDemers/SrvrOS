@@ -251,6 +251,122 @@ Both USB samples showed port 13 at 0x1203 and the unassigned reader at
 0x2202e0 for five polls without a reset. The earlier USB 2 failure
 remains unexplained. The vector and timer tests ran after ACPI rollback.
 
+Next scope on `86f982578` with unchanged companion pins combines the
+awake Air7,2 PCIe, USB, interrupt, ACPI and firmware vector checks
+in one interval. Update the opt-in peers profile and verification.
+No physical sleep request or change to ordinary Home or Pro8,1.
+
+Release `f1506c64f39803a9` at `cfc79f7a5` saved only startup in
+`session-00066314c1002cde-00`. Four hashes, the USB 3 workspace on port
+13 and Ubuntu recovery verified. No exit report or last phase is
+available. Combined arming, rollback and USB return are unverified.
+The captured XHC1._PS0 loops while any SuperSpeed port reports
+powered Polling. The offline replay reached its access limit on
+0x202e0 and 0x2202e0. This method did not run in that trial.
+
+Next scope on `86f982578` with unchanged companion revisions covers
+the Air S3 rehearsal, progress recording across the USB outage,
+separation of preparation from the timer stop, and offline firmware
+and reader checks. Use the Pro8,1 code as a reference. Keep its
+hardware policy and the ordinary desktop unchanged. Verify the
+revised path on this Air before relying on it for physical sleep.
+
+Release `fb0dc43809fd6f07` at `893783fdb` recorded both snapshots in
+`session-00066316477b5919-00`. All five hashes, the workspace on USB 3
+port 13 and Ubuntu recovery verified. Private Darwin selection, the S3,
+lid and XHC1 packages and interpreter cleanup passed. Preparation
+refused before USB shutdown. The logs cannot separate a physical OSYS
+change from alarm admission failure. Ubuntu reported a different alarm
+after reboot despite no checkpoint writes. Neither the combined wake
+interval nor hardware S3 was reached.
+
+Next scope on `86f982578` with the same companion revisions covers
+the Air7,2 peers profile, console checkpoints, preflight and observer
+validation. Remove the RTC dependency, retain physical OSYS and PM1
+checks, and distinguish refusal reasons before the USB outage.
+The Pro and Q35 RTC users and ordinary Home are unchanged.
+
+Release `674f86f2e3f829c5` at `b728e3eb6` completed all nine console
+steps in `session-00066316b119fefa-00`. Both snapshots and five hashes
+verified. The second lid arm held across 25 samples, timer pause and
+live vector checks. All 26 PCI command words matched on return, with
+five PCIe checks and three timer ticks. The disk on USB 3 port 13
+returned at 0x1203. The empty reader remained unassigned at 0x2202e0.
+The original sector matched, the workspace reopened and Ubuntu recovery
+verified. No physical sleep request was issued.
+
+Next scope on `86f982578` with unchanged pins covers the Air7,2 kernel
+interpreter, private operation regions, firmware transition testing and
+return verification in the peers profile. Exercise the pinned Apple
+methods with interrupts enabled before USB shutdown. Preserve the
+physical event checks and ordinary Home. No live AML writes, flash
+changes or hardware S3 request in this rehearsal.
+
+Release `44f6a08a1b1a28ae` at `25937b702` passed the private firmware
+transition in `session-00066316e1645def-00`. The native interpreter
+reported 120750 us for _PTS, 13 EC accesses, ten port accesses and
+28 private stores. _WAK returned two zeros. Physical OSYS, GPIO, NVS
+mirrors and graphics CLID matched. All nine awake steps passed, with
+USB 3 port 13 reopened, both snapshots, five hashes and recovery verified.
+No physical S3 was requested.
+
+Release `4fd47057e8b4f2c6` at `5e826dac0` passed the controller
+rehearsal in `session-0006631715aa5e36-00`. GN46 was held through
+a 100048 us delay. ECSS read 3 on both sides of vector publication,
+then zero without retry. Both pads, wake sources, timer, PCI commands
+and USB 3 workspace on port 13 recovered. Both logs, five hashes and
+the recovery image verified. This was an awake test.
+
+Release `a6e9f79c9109f90a` at `a5f8d4625` passed the awake return
+in `session-00066317a46b3c4f-00`. The copied 64-bit branch reported
+the expected root 0x205a000. All 26 PCI functions and 11 bridge windows
+matched. ECSS cleared without retry, both pads recovered and the disk
+sector matched on port 13. Both logs, five hashes and recovery verified.
+
+Release `54f9b68982bf6f8d` at `152a26ae0` saved the startup snapshot
+in `session-00066317e03563ec-00`. The reset register and readiness
+light passed validation. The operator saw a black screen with a blinking
+keyboard. All four hashes, the installed payload and recovery verified.
+There is no exit snapshot. Neither the sleep transition nor a CPU
+return is established by that evidence.
+
+**Physical S3 CPU return observed.** Release `cceb17adcd709dbf` at
+`4d4c1afac` saved the revision 2 readiness record in
+`session-0006632713bc87d7-00`. The operator reported darkness until
+a power tap, three short keyboard flashes and the long end marker.
+That code requires the private and kernel roots, PAT, FACS withdrawal,
+fresh WAK_STS and power button status with the lid bit clear. Startup
+hashes (four), installed image and recovery verified. The Air failed
+to restart automatically. The operator restarted it manually after
+about a minute. Device recovery and Home resume remain unverified.
+
+**Wake context retirement and automatic restart observed.** Release
+`47d74868324441e9` at `65144eab3` saved revision 3 startup in
+`session-000663275ccfdafb-00`. All four hashes, installed image and
+recovery verified. The operator reported two short flashes followed by
+the long light and automatic restart. Button wake, FACS withdrawal,
+TSS selector and page retirement passed. Controller cleanup stopped
+before the runtime events and PCI comparison. The signal does not
+identify which controller check failed.
+
+**Wake controller cleanup observed.** Release `a6e179a72ef79abb`
+at `1b4d70eb4` saved revision 4 startup in
+`session-00066327b778917d-00`. The four hashes, installed payload and
+recovery verified. The operator reported 3 then 3 and automatic restart.
+The PM1 control, embedded controller and GPIO checks passed. The
+runtime enable check stopped before acknowledgement and PCI comparison.
+The signal cannot distinguish a lost fixed enable from GPE state or
+a pending event.
+
+**Early wake event handoff observed twice.** Release
+`33a6f21e8d9aaca3` at `100cb94aa` saved revision 5 startup in
+`session-000663280124770e-00` and `session-0006632804c779ab-00`.
+The one-session collector flagged the second startup. Both receipts,
+five hashes, installed image and recovery verified separately. The
+operator reported 4 then 4 twice and automatic restart. Event cleanup
+passed. PCI layout or access failed. This result does not identify the
+device, and neither boot resumed Home.
+
 **Integrated USB identity and D0 verified after wake.** Revision 6
 `7204fd96e164f0e3` at `f8c7c88a4` saved startup in
 `session-0006632866c4c18e-00`. All four hashes, installed image and
