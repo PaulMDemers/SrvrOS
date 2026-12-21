@@ -9,6 +9,13 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 RP03 recovery model scope · 21 December 2026
+
+Model RP03 secondary reset, link and fenced configuration recovery, and
+a separate cold-start fallback in host tests only. Reuse the D11 owner
+and archived profile on 59fe4c1a9. No physical access, attachment or DMA.
+Next checkpoint is fault coverage and comparison with saved evidence.
+
 ### BCM4360 PCIe recovery evidence · 21 December 2026
 
 **No qualified same-boot recovery after uncertain D11 state.** Keep
