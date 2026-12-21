@@ -1,0 +1,202 @@
+/* Air6,2 only. Survey the inherited pipe before Home starts. The Air6,1
+ * observer supplies register definitions, never addresses of usable slots. */
+#include "air62_scanout.h"
+#include <limine.h>
+#include <srvros/console.h>
+#include <srvros/display_access.h>
+#include <srvros/display_profile.h>
+#include <srvros/filesystem.h>
+#include <srvros/pci.h>
+#include <srvros/timer.h>
+#include <srvros/vfs.h>
+#include <srvros/vmm.h>
+#include <srvros/workspace.h>
+
+extern volatile struct limine_framebuffer_request framebuffer_request;
+extern volatile struct limine_memmap_request memmap_request;
+#define WINDOW 0xffffc001f3120000ull
+#define MMIO 0xb0000000ull
+#define APERTURE 0xa0000000ull
+#define N(a) (sizeof(a)/sizeof((a)[0]))
+/* Display well, eDP transcoder, DDI and timings, pipe source, primary A.
+ * Deliberately exclude interrupt, AUX, GGTT, GT and forcewake pages. */
+static const unsigned pages[]={0x45000,0x7f000,0x6f000,0x60000,0x70000};
+struct sample {
+    uint64_t us;
+    uint32_t wells[4], conf, ddi, htotal, vtotal, vblank, source;
+    uint32_t control, stride, linear, surface, offset, live, frame;
+};
+struct survey {
+    uint64_t root,pa,width,height,pitch,bytes,pages,kind;
+    unsigned mapped,reads,count;
+    struct display_access_token token;
+    struct sample row[3];
+    const struct pci_device *gpu;
+};
+
+static bool identity(const struct pci_device *p) {
+    return p && !p->bus && p->device==2 && !p->function &&
+        pci_read_config32(p,0)==0x0a268086 && pci_read_config32(p,8)==0x03000009 &&
+        pci_read_config32(p,0x2c)==0x011b106b && (pci_read_config16(p,4)&2) &&
+        pci_read_config32(p,0x10)==(MMIO|4) && !pci_read_config32(p,0x14) &&
+        pci_read_config32(p,0x18)==(APERTURE|12) && !pci_read_config32(p,0x1c) &&
+        pci_read_config8(p,0xd0)==1 && !(pci_read_config16(p,0xd4)&3);
+}
+
+static bool descriptor(struct survey *s) {
+    const struct limine_framebuffer_response *r=framebuffer_request.response;
+    const struct limine_memmap_response *m=memmap_request.response;
+    if(!r || r->framebuffer_count!=1 || !r->framebuffers || !r->framebuffers[0] ||
+       !m || !m->entries || !m->entry_count || m->entry_count>4096)return false;
+    const struct limine_framebuffer *f=r->framebuffers[0];
+    s->width=f->width;s->height=f->height;s->pitch=f->pitch;
+    uint64_t va=(uint64_t)f->address;
+    if(va<0xffff800000000000ull || (va&4095) || f->width!=1440 || f->height!=900 ||
+       f->pitch<5760 || f->pitch>8192 || (f->pitch&63) || f->bpp!=32 ||
+       f->memory_model!=LIMINE_FRAMEBUFFER_RGB ||
+       f->red_mask_size!=8 || f->green_mask_size!=8 || f->blue_mask_size!=8 ||
+       f->red_mask_shift!=16 || f->green_mask_shift!=8 || f->blue_mask_shift)return false;
+    s->bytes=f->pitch*f->height;
+    s->pages=(s->bytes+4095)/4096;
+    if(va>UINT64_MAX-s->pages*4096 || !vmm_virt_to_phys_in_space(s->root,va,&s->pa) ||
+       (s->pa&4095) || s->pa<APERTURE || s->pa>MMIO-s->pages*4096)return false;
+    for(unsigned i=0;i<s->pages;i++) {
+        uint64_t pa;
+        if(!vmm_virt_to_phys_in_space(s->root,va+4096*i,&pa) || pa!=s->pa+4096*i)return false;
+    }
+    unsigned covered=0;
+    for(unsigned i=0;i<m->entry_count;i++) {
+        const struct limine_memmap_entry *e=m->entries[i];
+        if(!e || !e->length || e->base>UINT64_MAX-e->length)return false;
+        uint64_t end=e->base+e->length;
+        if(e->base<MMIO+0x400000 && end>MMIO && e->type!=LIMINE_MEMMAP_RESERVED &&
+           e->type!=LIMINE_MEMMAP_RESERVED_MAPPED)return false;
+        if(e->base<s->pa+s->bytes && end>s->pa) {
+            if(e->base>s->pa || end<s->pa+s->bytes ||
+               (e->type!=LIMINE_MEMMAP_FRAMEBUFFER && e->type!=LIMINE_MEMMAP_RESERVED))return false;
+            s->kind=e->type;covered++;
+        }
+    }
+    return covered==1;
+}
+
+static bool valid(const struct survey *s) {
+    return display_access_held(&s->token) && vmm_current_address_space()==s->root && identity(s->gpu);
+}
+static uint32_t reg(struct survey *s,unsigned page,unsigned offset) {
+    s->reads++;
+#ifdef AIR62_SCANOUT_TEST
+    return mock_read(pages[page]+offset);
+#else
+    return *(volatile const uint32_t *)(WINDOW+4096*page+offset);
+#endif
+}
+
+static bool sample(struct survey *s,struct sample *r) {
+    if(!valid(s))return false;
+    for(unsigned i=0;i<4;i++) {
+        r->wells[i]=reg(s,0,0x400+i*4);
+        if(r->wells[i]==UINT32_MAX || !(r->wells[i]&(1u<<30)))return false;
+    }
+    r->conf=reg(s,1,8);
+    if((r->conf>>30)!=3 || r->conf==UINT32_MAX)return false;
+    r->ddi=reg(s,2,0x400);
+    if(!(r->ddi>>31) || (r->ddi&0x3000u))return false;
+    r->htotal=reg(s,2,0);r->vtotal=reg(s,2,12);r->vblank=reg(s,2,16);
+    r->source=reg(s,3,0x1c);
+    r->control=reg(s,4,0x180);
+    if(!(r->control>>31) || r->control==UINT32_MAX)return false;
+    r->stride=reg(s,4,0x188);r->linear=reg(s,4,0x184);
+    r->surface=reg(s,4,0x19c);r->offset=reg(s,4,0x1a4);r->live=reg(s,4,0x1ac);
+    r->us=timer_monotonic_us();r->frame=reg(s,4,0x40);
+    if(!r->us || !valid(s) || reg(s,4,0x180)!=r->control || reg(s,4,0x19c)!=r->surface ||
+       reg(s,2,0x400)!=r->ddi || reg(s,1,8)!=r->conf)return false;
+    for(unsigned i=0;i<4;i++)if(reg(s,0,0x400+i*4)!=r->wells[i])return false;
+    return valid(s);
+}
+
+static const char *capture(struct survey *s,bool panel,bool *safe) {
+    *safe=true;
+    if(!panel || !display_profile_is_air62_board())return "board";
+    s->gpu=pci_find_by_class(3,0);
+    if(!identity(s->gpu))return "pci";
+    s->root=vmm_kernel_address_space();
+    if(!s->root || vmm_current_address_space()!=s->root || !descriptor(s))return "framebuffer";
+    if(!display_access_acquire(0x4169723632ull,&s->token))return "busy";
+    const char *reason="mapping";
+    uint64_t pa;
+    for(unsigned i=0;i<N(pages);i++) {
+        uint64_t va=WINDOW+4096*i;
+        if(!valid(s) || vmm_virt_to_phys_in_space(s->root,va,&pa))goto retire;
+        if(!vmm_map_page_in_space(s->root,va,MMIO+pages[i],VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE)) {
+            *safe=false;
+            goto retire;
+        }
+        s->mapped++;
+        if(!vmm_virt_to_phys_in_space(s->root,va,&pa) || pa!=MMIO+pages[i])goto retire;
+    }
+    reason="route";
+    for(unsigned i=0;i<N(s->row);i++) {
+        if(i && !timer_delay_us(100000)){reason="timer";goto retire;}
+        if(!sample(s,&s->row[i]))goto retire;
+        s->count++;
+    }
+    reason="sampled";
+retire:
+    while(s->mapped) {
+        unsigned i=--s->mapped;
+        uint64_t va=WINDOW+4096*i;
+        if(vmm_current_address_space()!=s->root ||
+           !vmm_unmap_page_in_space(s->root,va,&pa) || pa!=MMIO+pages[i] ||
+           vmm_virt_to_phys_in_space(s->root,va,&pa))*safe=false;
+    }
+    if(!display_access_release(&s->token,*safe))*safe=false;
+    return reason;
+}
+
+/* Fixed schema, no console text, pixels, process data or kernel addresses. */
+static struct { char text[4096]; unsigned used; } report;
+static void put(const char *text) {
+    while(*text && report.used<sizeof(report.text))report.text[report.used++]=*text++;
+}
+static void field(const char *key,uint64_t value) {
+    char hex[17]={0};
+    for(unsigned i=0;i<16;i++)hex[15-i]="0123456789abcdef"[(value>>(4*i))&15];
+    put(" ");put(key);put("=");put(hex);
+}
+bool air62_scanout_observe(const char release[16],bool panel_bound) {
+    char path[]="/work/srvros-work/air62-scanout-0000000000000000.log";
+    char id[17]={0};
+    for(unsigned i=0;i<16;i++)path[sizeof(path)-21+i]=id[i]=release[i];
+    struct fs_info space;
+    if(!workspace_active() || !fs_is_writable("/work") || vfs_lookup(path) ||
+       !fs_statfs("/work",&space) || !space.block_size ||
+       space.blocks_available<=sizeof(report.text)/space.block_size+1) {
+        console_write("Air6,2 display observation skipped: check report space and name.\n");
+        return true;
+    }
+    struct survey s={0};
+    bool safe;
+    const char *why=capture(&s,panel_bound,&safe);
+    if(!safe)return false;
+    report.used=0;
+    put("air62-scanout-v1 release=");put(id);put(" result=");put(why);
+    field("width",s.width);field("height",s.height);field("pitch",s.pitch);
+    field("physical",s.pa);field("bytes",s.bytes);field("pages",s.pages);field("kind",s.kind);
+    field("reads",s.reads);field("samples",s.count);put(" writes=0 retained=0\n");
+    for(unsigned i=0;i<s.count;i++) {
+        struct sample *r=s.row+i;
+        put("pipe-a");
+        field("us",r->us);field("frame",r->frame);
+        field("bios",r->wells[0]);field("driver",r->wells[1]);field("kvm",r->wells[2]);field("debug",r->wells[3]);
+        field("conf",r->conf);field("ddi",r->ddi);field("htotal",r->htotal);
+        field("vtotal",r->vtotal);field("vblank",r->vblank);field("source",r->source);
+        field("control",r->control);field("stride",r->stride);field("linear",r->linear);
+        field("surface",r->surface);field("offset",r->offset);field("live",r->live);put("\n");
+    }
+    put("end\n");
+    if(report.used>=sizeof(report.text) || vfs_lookup(path) ||
+       !fs_write_file(path,(const uint8_t *)report.text,report.used) || !workspace_sync())return false;
+    console_printf("Air6,2 scanout: %s, report %s. No display register writes.\n",why,path);
+    return true;
+}

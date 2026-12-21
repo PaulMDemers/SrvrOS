@@ -12110,3 +12110,9 @@ vm-pro121-cpu-all: $(P121_ALL)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 .PHONY: test-pro121-cpu-all
 test-pro121-cpu-all: test-pro121-peer test-ioapic
 	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_all test_pro121_cpu_wake
+
+.PHONY: test-air62-scanout
+test-air62-scanout: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_scanout.c kernel/src/display_access.c -o build/tests/air62-scanout$(HOST_EXE)
+	python3 -B tools/test_air62_scanout.py

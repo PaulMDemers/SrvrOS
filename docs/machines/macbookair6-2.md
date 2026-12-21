@@ -2376,3 +2376,28 @@ d1868d1. Keep both Home test recipes. Start with a separate Air6,2
 read-only scanout observer. Do not change Air6,1 PCI, firmware, backing
 or scanout admission. No new GPU writes, GGTT mappings, forcewake,
 page flips, SSD writes or recovery policy changes.
+
+### Air6,2 inherited display trial (v21)
+
+Stage with `python3 -B tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-scanout`
+using the workspace volume ID. Omitting the flag keeps daily v20.
+Before Home starts, the trial checks the board, bound panel provider, GPU,
+power state and firmware framebuffer. It takes three read-only samples of
+eDP timing, pipe A, primary plane and frame counter about 100 ms apart.
+The five temporary register pages must retire before saving the report.
+Uncertain cleanup or a failed save stops the trial. A refused observation
+can still produce a partial report. Missing workspace or a filename
+collision skips observation. No SSD attachment is needed.
+
+Decode `srvros-work/air62-scanout-RELEASE.log` with
+`python3 -B tools/air62_scanout.py REPORT RELEASE`. Review the raw layout,
+timing, live surface and frame progression. These samples cannot establish
+ownership of a spare buffer or demonstrate tear-free presentation.
+Keep the existing renderer until backing, synchronization and restoration
+have been qualified separately on this board.
+
+Run `make test-air62-scanout` for simulated register access, refusal,
+retirement and report decoding. Both machines' Q35 Home tests passed
+settings persistence, damaged settings and RAM recovery. The separate
+Diagnostics run passed menu, resize, independent reports and exit.
+Physical display qualification is pending.

@@ -128,6 +128,7 @@
 #include <stdint.h>
 
 #include "boot_system_init.inc"
+#include "air62_scanout.h"
 
 extern volatile uint64_t limine_base_revision[];
 extern volatile struct limine_bootloader_info_request bootloader_info_request;
@@ -1203,7 +1204,8 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
     }
     if (standard) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
-         (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily")) && !*p))));
+         (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily") ||
+                   scratch_take(&p, " srvros.air62-home=scanout")) && !*p))));
     if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
         (scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
@@ -3223,7 +3225,8 @@ void kmain(void) {
     bool ssd_session = cmdline_has_token(cmdline, "srvros.ssd=read-only");
     bool standard_desktop = ssd_session && !ssd_browse;
     bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
-    bool home62 = home_trial || cmdline_has_token(cmdline,"srvros.air62-home=daily");
+    bool observe62 = cmdline_has_token(cmdline,"srvros.air62-home=scanout");
+    bool home62 = observe62 || home_trial || cmdline_has_token(cmdline,"srvros.air62-home=daily");
     if (ssd_browse || ssd_session || home62) {
         if ((home62 && !standard_desktop) || !display_profile_is_air62_board() ||
             !air62_ssd_profile(cmdline,false,false,false,false,false,false,true,ssd_release)) {
@@ -5422,10 +5425,12 @@ void kmain(void) {
     }
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
+    bool panel62 = false;
     /* The ordinary Air desktop keeps its verified brightness until shutdown.
      * Capture sessions own their mappings and finish before reaching here. */
     if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe")) {
-        if(laptop_air62_brightness_start().bound) gui_light_desktop(false);
+        panel62 = laptop_air62_brightness_start().bound;
+        if(panel62) gui_light_desktop(false);
         if(timer_running && init_ready) {
             thermal_init();
             if(smc_air62_range_init(false)) gui_light_desktop(false);
@@ -5471,6 +5476,11 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
         if (!init_ready || !timer_running) {
             console_write("Air6,2 Home requires init and timer. Restart manually.\n");
+            console_sync();
+            halt_forever();
+        }
+        if (observe62 && !air62_scanout_observe(ssd_release, panel62)) {
+            console_write("Display mapping retirement or USB report failed. Restart manually.\n");
             console_sync();
             halt_forever();
         }
