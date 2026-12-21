@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-20. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-21. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -10,12 +10,94 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 evidence review scope · 21 December 2026
+### BCM4360 attachment readiness review · 21 December 2026
 
-Continuing #681 with archived evidence replay and a pre-attachment gap
-review in this unit record. No code or pin changes, physical access,
-native attachment, DMA or boot.
+**Hold native attachment.** Reviewed #681 at `d3903f967` against
+main `86f982578`. No new hardware observations or changes to Home.
+Current Pro acceptance ends at fenced diagnostics. The private host
+model uses synthetic device memory and deliberately stops before
+queue access. A successful Pro STA attach, GET_REVINFO and clean
+detach have never been observed.
 
+#### Evidence replayed
+
+Replayed 13 distinct archived session directories using the diagnostic
+decoders below. Twelve passed. The original boardid decoder reproduced
+its expected word 2 rejection after three loads. Its independent fence
+receipt passed. The later shadowid capture explains the mismatch.
+All 13 recovery records showed clean exFAT, Ubuntu default and no boot
+override. These are historical checks, not a live status report.
+
+| Area | Established on this unit | Still open |
+| --- | --- | --- |
+| PCI | RP03 → 02:00.0, 14e4:43a0 rev 3, PCI 106b:0134, D0, BARs and capabilities stable | AER 8000/2000 predates generic enumeration. Sticky flags can hide recurrence. |
+| Containment | Nine runs held Command 0402 to exit with pending transactions clear. Include-all VT-d translation was off at both observations. | No proof of internal engine idle or DMA isolation. Ubuntu's group is not SrvrOS containment. |
+| Mapping | 520 pages verified RO, UC, NX and retired without aliases. Primary selector restored after EROM and PCIe probes. | No writable BAR qualification, full secondary selector transaction or reset recovery after STA. |
+| Chip | Two 76-word ROM passes, ChipCommon 43, D11 42, PCIe Gen2 index 3 agrees with 3801. Fixed SROM control 23. | No measured D11 wrapper status, reset state, PHY version, radio ID or OTP layout. |
+| Board | Five shadow fields agree across passes, R11 signature 0634, 106b:0112 rev 2420. | CRC over 234 words, actual board-data source and driver-reported identity remain unknown. |
+
+#### Recommended order and stop conditions
+
+1. **Next hardware evidence, when separately authorized:** validate the
+   complete fixed-window R11 shadow in memory. First qualify the reader
+   offline with good, truncated, erased, corrupt and drifting inputs.
+   Require the exact device, idle SROM guard before and after each of two
+   bounded 234-halfword passes, stable populated word zero, signature,
+   format, identity, full CRC and identical passes. Log only verdicts,
+   counts and non-unique identity fields. Scrub buffers. Do not export
+   station addresses, calibration, raw board words or OTP. A failed
+   check stops the trial. No fallback to a shorter image or OTP commands.
+   This can avoid device MMIO writes, but the earlier native boot arrived
+   with Command 0006. Re-establishing 0402 requires a PCI configuration
+   write. **Do not run under a zero-physical-write constraint.**
+2. **Confirm ownership and passive state.** Recheck the exact path, BAR
+   sizes and aliases, D0, link, MSI/INTx, AER, fence and pending state at
+   entry, after each stage and at exit. Require no competing owner.
+   Review each register for read side effects and power requirements
+   before proposing a narrow passive sample. Priorities are D11 wrapper
+   I/O and reset state, D11 capabilities and PHY version if accessible,
+   then ChipCommon control, PMU status and OTP layout. Reject dead,
+   unstable or unsupported replies. Never feed unvalidated layout data
+   into STA. An exploratory synthetic layout caused SIGFPE. If clocks,
+   resets or selectors must change, stop and plan a separate transaction.
+3. **Separate active prerequisites.** The Air path redirects legacy
+   wrapper selections from PCIe capability ac to Gen2 window 70.
+   Validate only EROM-owned pages with exact readback, restoration of
+   all five selectors and unchanged capability state. Determine internal
+   idle/reset and recovery behavior independently. Radio address writes,
+   scratch tests, GPIO, PMU, OTP commands and reset requests are active
+   operations. A denied synthetic store does not establish safe hardware
+   effects. Require a reviewed, bounded policy and independent recovery
+   for each necessary operation. Do not replay a write trace on hardware.
+4. **Close software gaps before any attach-only image.** Keep the
+   [Air owner](../../kernel/diagnostics/air_bcm4360.c) and
+   [Air revision checks](../../kernel/diagnostics/bcm4360_sta.c) intact.
+   They require bus 3 and board 0117 rev 2205. The Pro host guard is
+   test-only. Add a separate Pro owner and fail-closed admission.
+   Distinguish PCI, shadow and STA identities. The first GET_REVINFO
+   result belongs to a future isolated observation, never a preapproved
+   identity. Resolve unsupported layouts and error 17 cleanup. Test
+   independent rollback on mismatch, timeout and selector loss, including
+   arena ownership, timers, mappings and reset return. Qualify the
+   untested queue boundary offline before considering any native STA run.
+
+The 312 wrapper cases stopped 296 first queue requests and returned
+error 19 cleanly on 16 allocation failures. They exercised no queue
+configuration or DMA. The synthetic type 11 and 2069 radio combination
+only reached that boundary. Reaching it is not proof of physical radio
+identity. Normal error 17 left a 2,336-byte block live on this path.
+Host scrubbing contains that failure without establishing driver cleanup.
+
+Any later attach-only trial must keep bus mastering disabled, avoid
+radio startup and packet DMA, qualify the exact image and demonstrate
+unattended return, clean USB, PCI and Ubuntu recovery. DMA isolation,
+interrupt delivery, association and Home are separate later decisions.
+No physical tests, driver attachment or DMA were performed in this review.
+
+Host rerun used the pinned object and recorded EROM with the private
+recipe below. Public attach, WLAN, peer/remapper, fence, BAR, selector,
+window switch, EROM, ChipCommon, board, shadow and PCIe index targets
+passed. Keep the private binaries and raw captures local.
 ### BCM4360 wrapper status and host allocation · 20 December 2026
 
 The host replay continues only after the synthetic radio pair 4 and
