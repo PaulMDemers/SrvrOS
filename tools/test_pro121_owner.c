@@ -12,11 +12,17 @@
 
 static _Alignas(4096) uint64_t tables[4][512];
 static const uint64_t data=0x92201000,aperture=0xb2200000;
+static const uint64_t ring_data=0x90000000ull+16112*4096ull;
+static const uint64_t ggtt=0xc0800000;
+static bool with_ring,with_table;
 static unsigned tag_calls,bad;
 static struct pro121_cpu state;
 uint64_t vmm_test_guard_cr0(void){return 1u<<16;}
 bool pmm_frame_has_tag(uint64_t p,enum pmm_frame_tag tag) {
-    assert(tag==PMM_FRAME_RESERVED && p==data+(tag_calls%4160)*4096ull);
+    unsigned i=tag_calls%(with_table?6224:with_ring?4176:4160);
+    uint64_t expected=i<4160?data+i*4096ull:ring_data+(i-4160)*4096ull;
+    if(i>=4176)expected=ggtt+(i-4176)*4096ull;
+    assert(tag==PMM_FRAME_RESERVED && p==expected);
     ++tag_calls;
     return tag_calls!=bad;
 }
@@ -31,10 +37,85 @@ static void reset_cpu(void) {
     struct limine_memmap_entry entry={.type=LIMINE_MEMMAP_USABLE,.base=root,.length=sizeof(tables)},*ptr=&entry;
     struct limine_memmap_response map={.entries=&ptr,.entry_count=1};
     assert(pro121_ram(&state,&map));
-    tag_calls=bad=0;
+    tag_calls=bad=0;with_ring=with_table=false;
 }
 static unsigned check_cpu(void){return pro121_cpu_check(&state,root,data,aperture,&io);}
+/* Exercise the actual VMM admission gate without installing any CPU mapping. */
+static bool admits(enum reserved_mutation kind,uint64_t addr,uint64_t page,uint64_t flags) {
+    if(!reserved_mutation_enter(kind,root,addr,page,flags))return false;
+    reserved_mutation_leave();
+    return true;
+}
+static void display_guard(bool pinned,bool full) {
+    reset_cpu();
+    assert(!full || pinned);
+    with_ring=pinned;
+    with_table=full; /* Hypothetical PMM tags, never inferred from a device BAR. */
+    const uint64_t ro=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE;
+    const struct vmm_physical_span backing[]={
+        {data,4000},{data+4000*4096ull,160},{ring_data,16},{ggtt,2048}
+    };
+    const struct vmm_physical_span image={aperture,4000},tail={aperture+4000*4096ull,160};
+    uint64_t watch[12]={0xc0100000,0xc0070000},ring[16];
+    for(unsigned i=0;i<9;i++)watch[2+i]=ggtt+(17+i)*4096ull;
+    watch[11]=ggtt+(16111/512)*4096ull;
+    for(unsigned i=0;i<16;i++)ring[i]=0xb0000000ull+(16111+i)*4096ull;
+    struct vmm_alias_inventory census;
+    struct vmm_unmapped_detail why;
+    struct vmm_reserved_guard *g=&state.guard;
+    /* A single spare aperture plus a separate whole-table window cannot fit. */
+    assert(!vmm_reserved_guard_begin_dual_aperture_ports(g,root,backing,2,39,state.ram,state.count,
+        (struct vmm_physical_span){aperture,4160},(struct vmm_physical_span){ggtt,2048},
+        watch,2,&census,&why));
+    assert(why.walk.reason==VMM_ALIAS_INPUT && !reserved_guard.owner);
+    assert(vmm_reserved_guard_begin_dual_aperture_ports(g,root,backing,full?4:pinned?3:2,39,
+        state.ram,state.count,image,tail,pinned?ring:watch,pinned?16:11,&census,&why));
+    if(pinned) {
+        /* Simulated leaves only. No baseline until the entire set is held. */
+        for(unsigned i=0;i<(full?2u:12u);i++) {
+            struct vmm_alias_span leaf={(i+1)*4096ull,watch[i],1};
+            tables[3][i+1]=watch[i]|ro|VMM_PAGE_PRESENT|VMM_PAGE_WRITABLE;
+            assert(!vmm_reserved_guard_hold_readonly_registers(g,root,&leaf,1));
+            tables[3][i+1]&=~(uint64_t)VMM_PAGE_WRITABLE;
+            assert(vmm_reserved_guard_hold_readonly_registers(g,root,&leaf,1));
+            assert(!admits(RESERVED_PROTECT,leaf.virtual_base,0,ro|VMM_PAGE_WRITABLE));
+            assert(!admits(RESERVED_REMOVE,leaf.virtual_base,0,0));
+        }
+        assert(vmm_reserved_guard_readonly_registers_held(g,root,watch,full?2:12));
+    }
+    assert(vmm_reserved_guard_check(g,&census,&why));
+    for(unsigned i=0;i<4160;i++) {
+        assert(!admits(RESERVED_MAP,va,data+i*4096ull,ro|VMM_PAGE_WRITABLE));
+        assert(!admits(RESERVED_MAP,va,aperture+i*4096ull,ro|VMM_PAGE_WRITABLE));
+    }
+    for(unsigned i=0;i<16;i++) {
+        assert(admits(RESERVED_MAP,va,ring[i],ro|VMM_PAGE_WRITABLE)==!pinned);
+        assert(admits(RESERVED_MAP,va,ring_data+i*4096ull,ro|VMM_PAGE_WRITABLE)==!pinned);
+    }
+    for(unsigned i=0;i<2;i++)assert(!admits(RESERVED_MAP,va,watch[i],ro|VMM_PAGE_WRITABLE));
+    unsigned open=0;
+    for(unsigned i=0;i<2048;i++) {
+        bool expected=!full && (i<17 || i>25) && !(pinned && i==31);
+        uint64_t page=ggtt+i*4096ull;
+        assert(admits(RESERVED_MAP,va,page,ro)==expected);
+        assert(admits(RESERVED_MAP,va,page,ro|VMM_PAGE_WRITABLE)==expected);
+        open+=expected;
+    }
+    assert(open==(full?0:pinned?2038:2039));
+    if(pinned) {
+        test_rflags|=512;
+        assert(!vmm_reserved_guard_readonly_registers_held(g,root,watch,full?2:12));
+        test_rflags&=~512ull;
+    }
+    assert(vmm_reserved_guard_close(g,&census,&why));
+    assert(!reserved_guard.owner && admits(RESERVED_MAP,va,watch[2],ro));
+    printf("Pro12,1 %s guard PASS, %u/2048 GGTT pages outside CPU guard\n",
+           full?"hypothetical full-table":pinned?"pinned":"temporary",open);
+}
 int main(void) {
+    display_guard(false,false);
+    display_guard(true,false);
+    display_guard(true,true);
     static struct intel_backing_result b={.stolen_base=0x90000000,.stolen_end=0x94000000};
     struct pro121_layout l={.passes=2,.entries=1048576,.reason=6,.aux=4,.enabled=1,
         .windows={{0,8704,10240,0}},.usable=16128,.longest=7423,.run_gpu=8704,.span_gpu=8704,

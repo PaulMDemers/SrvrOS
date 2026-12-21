@@ -7673,3 +7673,55 @@ a limitation of polling, not an observed write on the Pro. The queue,
 continuity, EFI report, isolation, exclusion and VT-d suites passed
 23 tests. Offline replay also rejected ten altered copies of each of
 the three sessions with updated test hashes. No hardware changes.
+
+### Display-only guard for the existing spare · 21 December 2026
+
+Investigated one reversible excursion on 162b with the inherited mappings
+unchanged. The [host fixture](../../tools/test_pro121_owner.c) exercises
+the [VMM mutation gate](../../kernel/src/memory/vmm.c) using synthetic
+page tables and reserved tags. It asks whether a mapping would pass that
+gate, without installing the requested mapping or reading device memory.
+Both queue states require the same 64 KiB reservation.
+
+| CPU guard held in RAM | GGTT pages admitting a new writable alias | How the observer can read the table |
+| --- | ---: | --- |
+| Existing Pro coverage | 2,039 of 2,048 | Ordinary read mappings denied for pages 17–25 |
+| Spare and ring with 12 fixed read-only leaves | 2,038 of 2,048 | Reuse fixed leaves for 17–25 and 31, map the rest normally |
+| Hypothetical full-table reservation | 0 of 2,048 | All ordinary read mappings denied |
+
+The [current check](../../kernel/src/drivers/pro121_owner.inc) closes
+before subsequent observation. Extending its lifetime alone conflicts
+with the temporary read mappings in
+[backing_map](../../kernel/src/drivers/intel_display_probe.c). Both
+aperture windows are needed because each allows at most 4,096 pages.
+The fixture confirmed rejection of a combined 4,160-page window.
+
+The second configuration splits the spare into 4,000 and 160 pages in
+each view. A third backing span protects stolen pages [16112,16128)
+and all 16 port slots cover aperture pages [16111,16127). Frozen leaves
+cover the fence array, primary control and ten table pages. Writable
+leaves failed admission. The guard rejected replacement aliases,
+permission upgrades and removals, and the held check failed with
+interrupts enabled. The primary is read-only here. No writer was granted.
+An unguarded entry elsewhere could introduce a new GPU alias even when
+all nine spare table pages stay fixed.
+
+The third case deliberately assumes a fourth reserved span for the
+entire GGTT. This is an upper bound, with no evidence for such tags on
+the physical BAR. It prevents the full walk needed after protection
+starts. Closing for a walk breaks continuity. The existing 18 read-only
+slots cannot pin 2,048 leaves.
+
+A future CPU component would need an independently guarded MMIO range
+with a single owner-bound read-only inspection window, checking the
+exact table page, root, cache attributes and revocation before reuse.
+Test stale handles, concurrent mutation, failed unmap and loss of
+ownership in RAM before considering native work. This still leaves
+indexed register access, firmware, engines, DMA, original-image aliases,
+visibility and reader completion outside the proof. The current
+single-root, interrupts-masked check cannot span normal desktop use.
+Neither observed queue state permits a spare write or flip.
+
+Passed host targets `test-pro121-owner`, `test-pro121-post-exit`,
+`test-pro121-flip-ownership` and `test-pro121-original-flip`. No native
+changes or boot trial.
