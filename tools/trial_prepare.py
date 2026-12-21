@@ -43,6 +43,17 @@ def retina_help_opened(lines):
     for i, line in enumerate(lines):
         if line == marker:
             return True
+        # Help can interrupt its bundle announcement before the launch
+        # receipt. Only rejoin the exact split line and matching launch.
+        if (line.endswith(marker) and i+3 < len(lines) and
+                lines[i+1] == b"deskhelp: starting"):
+            j = i+2
+            if re.fullmatch(rb"deskd: preferences revision=[0-9]+ status=[0-9]+(?: [a-z_]+=-?[0-9]+){1,32}", lines[j]):
+                j += 1
+            if (j+1 < len(lines) and lines[j] and
+                    line[:-len(marker)] + lines[j] == b"desktop-bundle: launched id=srvros.help root=/fat/apps/Help.app" and
+                    re.fullmatch(rb"desktop-launch: app=8 pid=[1-9][0-9]* exec_us=[0-9]+ async=yes", lines[j+1])):
+                return True
         if (line.startswith(b"desktop-launch: ") and line.endswith(marker) and
                 i+2 < len(lines) and lines[i+1] == b"deskhelp: starting"):
             launch = line[:-len(marker)] + lines[i+2]

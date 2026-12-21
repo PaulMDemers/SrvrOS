@@ -132,6 +132,22 @@ class PrepareReturnTests(unittest.TestCase):
             self.assertFalse(prep.retina_help_opened(text.replace(bad, b"other").splitlines()))
         self.assertFalse(prep.retina_help_opened(text.splitlines()[:-1]))
 
+    def test_help_preempts_bundle(self):
+        bundle = b"desktop-bundle: launched id=srvros.help root=/fat/apps/Help.app"
+        launch = b"desktop-launch: app=8 pid=7 exec_us=123 async=yes"
+        for n in range(1, len(bundle)):
+            lines = [bundle[:n]+b"deskhelp: page=retina-trial", b"deskhelp: starting",
+                     bundle[n:], launch]
+            self.assertTrue(prep.retina_help_opened(lines))
+            lines.insert(2, b"deskd: preferences revision=1 status=1 text=16")
+            self.assertTrue(prep.retina_help_opened(lines))
+            self.assertFalse(prep.retina_help_opened(lines[:-1]))
+            for i in range(len(lines)):
+                broken = lines.copy()
+                broken[i] += b"!"
+                self.assertFalse(prep.retina_help_opened(broken))
+            self.assertFalse(prep.retina_help_opened(lines[:-1]+[launch.replace(b"app=8", b"app=7")]))
+
     def test_wrong_case_or_manifest(self):
         path = self.root / "missing" / prep.RESULT
         vm = json.loads(path.read_bytes())
