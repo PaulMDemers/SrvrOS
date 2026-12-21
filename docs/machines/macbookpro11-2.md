@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Offline transaction evidence scope · 21 December 2026
+
+From b7836be49 with main ed685b4dd reviewed. Extend the public host-only
+D11 preservation tests to distinguish posted requests, observed effects
+and repeated errors. Check archived evidence against the resulting limits.
+No device operations, driver attachment, DMA or private dependencies.
+
 ### RP03 and inherited errors during offline initialization · 21 December 2026
 
 Run `python3 -B tools/pro112_inherited.py` with six pairs of archived run
