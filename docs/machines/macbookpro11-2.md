@@ -9,6 +9,29 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 fenced AER header capture · 21 December 2026
+
+Warm reboot d4820ad610024399 (6a5d6be89) passed. EFI, early kernel and
+ECAM status agreed. The first poll found no pending transactions. Command
+changed once from 0x0006 to 0x0402 and held through exit. After the 20 ms
+hold, all three profile checks passed around two matching four-dword reads
+of the endpoint AER header. Boot and exit records matched. No BAR access,
+error clearing, driver attachment or DMA grant. Engine idle remains unproven.
+
+The candidate is a three-dword Memory Write header with requester 00:00.0,
+length one dword and first/last byte enables 3/0. Relative to both observed
+BAR0 samples, the two enabled bytes are +0x43c and +0x43d. The diagnostic
+only read the log. The write data, originating software, BAR and window
+selection at the event, and freshness of the recorded transaction remain
+unknown. The pre-Limine checkpoint measured status, not the packet header.
+Do not replay the write. Investigate the rev 42 register layout offline
+and compare a cold capture before drawing conclusions about repeatability.
+
+Replay locally with `python3 tools/pro112_aerlog.py SESSION_DIRECTORY RELEASE`.
+Four snapshots matched archive replay, 376 prior files were unchanged, and
+Ubuntu recovered its original PCI binding, clean exFAT and default boot.
+Raw words remain in the local evidence archive.
+
 ### BCM4360 native header capture scope · 21 December 2026
 
 From ec184ae0b (main ed685b4dd reviewed), add a dedicated Retina diagnostic
