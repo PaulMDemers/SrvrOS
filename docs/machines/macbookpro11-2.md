@@ -9,6 +9,13 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 offline D11 guard scope · 21 December 2026
+
+On f26949480, add independent sequencing, deadline, readback and containment
+checks to the host tools only. Reuse the pinned STA and recorded sessions.
+Next checkpoint is fault injection and clean retry evidence on #681.
+No native access, writes, driver attachment or DMA.
+
 ### BCM4360 offline D11 clock and reset replay · 21 December 2026
 
 Both observations from `cd0b12ba3e20b20c` matched the initial fixture
