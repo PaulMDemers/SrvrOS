@@ -63,6 +63,12 @@ static bool uc(void) {
     __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(0x277));
     return !(lo>>24);
 }
+#ifdef SRVROS_PRO121_IPI_VM
+#define IPI_VECTOR 0xe1
+#define IPI_VA (SLOT-4096)
+#define IPI_LEAF (0xfee00000ull|RO|VMM_PAGE_WRITABLE|1)
+extern void pro121_ipi_entry(void);
+#endif
 static void exceptions(void) {
     static uint64_t idt[256][2] __attribute__((aligned(16)));
     struct __attribute__((packed)) {uint16_t limit;uint64_t address;} desc={sizeof(idt)-1,(uint64_t)idt};
@@ -70,6 +76,11 @@ static void exceptions(void) {
     uint64_t addr=(uint64_t)pro121_window_fault;
     idt[14][0]=(addr&65535)|(8ull<<16)|(0x8eull<<40)|((addr&0xffff0000)<<32);
     idt[14][1]=addr>>32;
+#ifdef SRVROS_PRO121_IPI_VM
+    addr=(uint64_t)pro121_ipi_entry;
+    idt[IPI_VECTOR][0]=(addr&65535)|(8ull<<16)|(0x8eull<<40)|((addr&0xffff0000)<<32);
+    idt[IPI_VECTOR][1]=addr>>32;
+#endif
     __asm__ volatile("lidt %0"::"m"(desc):"memory");
 }
 
@@ -103,6 +114,12 @@ static void branch(uint64_t leaf) {
         CHECK(pmm_frame_has_tag(frames[j],PMM_FRAME_PAGE_TABLE));
         for(unsigned i=0;i<512;i++) {
             uint64_t want=j<2 ? (i==(j?pd_index(SLOT):pdpt_index(SLOT)) ? frames[j+1]|3 : 0) : (i==1 ? leaf : 0);
+#ifdef SRVROS_PRO121_IPI_VM
+            if(j==2 && i==0){
+                CHECK((tables[j][i]&~96ull)==IPI_LEAF);
+                continue;
+            }
+#endif
             CHECK((tables[j][i]&~(want?32ull:0))==want);
         }
     }
@@ -120,6 +137,9 @@ static void prepare(void) {
     uint64_t empty=0;
     CHECK(__atomic_compare_exchange_n(top,&empty,frames[0]|3,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));
     invlpg(SLOT);
+#ifdef SRVROS_PRO121_IPI_VM
+    CHECK(vmm_map_page_in_space(kernel_cr3,IPI_VA,0xfee00000,RO|VMM_PAGE_WRITABLE));
+#endif
     branch(0);
 }
 #ifdef SRVROS_PRO121_SMP_VM
@@ -127,6 +147,10 @@ static void flush_detached_branch(void);
 #endif
 static void release(void) {
     branch(0);
+#ifdef SRVROS_PRO121_IPI_VM
+    uint64_t pa;
+    CHECK(vmm_unmap_page_in_space(kernel_cr3,IPI_VA,&pa) && pa==0xfee00000 && !tables[2][0]);
+#endif
     uint64_t old=*top;
     CHECK(__atomic_compare_exchange_n(top,&old,0,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));
     invlpg(SLOT);

@@ -8523,3 +8523,42 @@ QEMU/KVM regression runs passed for `vm-pro121-window` and
 `vm-pro121-schedule`, along with `test-vmm-alias-inventory` and
 `test-pro121-post-exit`. The ordinary kernel built without the guest
 entry point or remote teardown probes.
+
+### Interrupt-driven remote invalidation · 21 December 2026
+
+`make vm-pro121-ipi` runs the shared two-CPU inspection and teardown
+tests with a dedicated [virtual xAPIC handler](../../kernel/diagnostics/pro121_ipi_trial.inc).
+CPU0 publishes one sequenced request and sends vector 0xe1 to APIC ID 1.
+CPU1 waits in HLT. The [entry stub](../../kernel/diagnostics/pro121_ipi_vm.S)
+accepts only the return site immediately after HLT with saved IF set.
+The handler verifies the target, sequence, active CR3 and in-service bit,
+executes the requested operation and verifies that EOI cleared the bit.
+CPU1 acknowledges only after IRETQ returns to the wait stub.
+
+The normal QEMU/KVM run completed 8,205 interrupts. These covered 4,099
+remote samples, 4,099 revocations with non-present read faults, two sets
+of private root entry, leaf invalidation and departure, and one final
+park request. Both roots were reclaimed. The virtual APIC shares the
+branch under test. After the park acknowledgement, CPU0 unmaps the APIC
+and detaches the branch. A final shared-memory handshake lets CPU1 reload
+CR3 and check that both addresses fault before CPU0 frees the tables.
+
+* Delaying the first revocation interrupt left the request pending and
+  guard close blocked. Delivery then completed the same request.
+* Dropping a private invalidation IPI and withholding a departure
+  acknowledgement in separate boots each prevented root destruction.
+  The guest checked registration, the root frame tag and free-frame count.
+* One CPU refused entry. A changed final synthetic GGTT entry was rejected
+  after cleanup. The harness compared the entire synthetic BAR after
+  every boot.
+
+The private interrupt gate assumes a dedicated waiting CPU. This does
+not validate arbitrary interrupted register state, scheduled concurrent
+writers, changing CPU membership or production SMP routing. The ordinary
+kernel retains local invalidation. No hardware passthrough, GPU reset,
+retirement, VT-d activation, USB timing, SSD or Wi-Fi changes.
+
+Regression runs passed for `vm-pro121-smp`, `vm-pro121-window`,
+`vm-pro121-schedule`, `test-vmm-alias-inventory`, `test-pro121-post-exit`
+and `test-irq-completion`. The ordinary kernel and those three regression
+guests built without the diagnostic IPI symbols.

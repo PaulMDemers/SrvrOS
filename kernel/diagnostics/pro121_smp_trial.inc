@@ -29,6 +29,44 @@ static bool reached(uint64_t *p,uint64_t n,unsigned budget){
 static void await_seq(uint64_t *p,uint64_t n){
     if(!reached(p,n,100000000))stop(17,"FAIL remote timeout, resources retained\n");
 }
+#ifdef SRVROS_PRO121_IPI_VM
+#include "pro121_ipi_trial.inc"
+#endif
+static void service(uint64_t seq){
+    enum operation op=channel.op;
+    if(channel.delay){
+        publish(&channel.held,seq);
+        await_seq(&channel.resume,seq);
+    }
+    CHECK(read_cr3()==((op==DROP_LEAF || op==LEAVE_ROOT)?channel.root:kernel_cr3));
+    switch(op){
+    case SAMPLE:
+        invlpg(SLOT);
+        CHECK(*(volatile uint32_t *)SLOT==channel.expected);
+        break;
+    case REVOKE:
+        invlpg(SLOT);
+        CHECK(pro121_window_read(SLOT)==1);
+        break;
+    case ENTER_ROOT:
+        write_cr3(channel.root);
+        CHECK(read_cr3()==channel.root && *(volatile uint64_t *)PRIVATE_VA==42);
+        break;
+    case DROP_LEAF:
+        invlpg(PRIVATE_VA);
+        CHECK(pro121_window_read(PRIVATE_VA)==1);
+        break;
+    case LEAVE_ROOT:
+        write_cr3(kernel_cr3);
+        CHECK(read_cr3()==kernel_cr3);
+        break;
+    case PARK:
+        write_cr3(kernel_cr3);
+        CHECK(pro121_window_read(SLOT)==1);
+        break;
+    }
+    channel.observed=read_cr3();
+}
 static void secondary(struct limine_mp_info *info){
     __asm__ volatile("cli; cld":::"memory");
     uint64_t mode=alias_inventory_cr4()|0x600,wp=(cr0()&~12ull)|65538;
@@ -39,44 +77,31 @@ static void secondary(struct limine_mp_info *info){
     alias_inventory_cpuid(1,&a,&b,&c,&d);
     CHECK(info->lapic_id==1 && b>>24==1 && read_cr3()==kernel_cr3 &&
           !(mode&(1ull<<17)) && uc() && (alias_inventory_efer()&2048));
+#ifdef SRVROS_PRO121_IPI_VM
+    setup_apic(1);
+#endif
     publish(&channel.ack,1);
     for(uint64_t seq=2;;seq++){
+#ifdef SRVROS_PRO121_IPI_VM
+        pro121_ipi_wait();
+        CHECK(deliveries==seq-1 && !(reserved_guard_flags()&512));
+#else
         await_seq(&channel.sent,seq);
+        service(seq);
+#endif
         enum operation op=channel.op;
-        if(channel.delay){
-            publish(&channel.held,seq);
-            await_seq(&channel.resume,seq);
-        }
-        CHECK(read_cr3()==((op==DROP_LEAF || op==LEAVE_ROOT)?channel.root:kernel_cr3));
-        switch(op){
-        case SAMPLE:
-            invlpg(SLOT);
-            CHECK(*(volatile uint32_t *)SLOT==channel.expected);
-            break;
-        case REVOKE:
-            invlpg(SLOT);
-            CHECK(pro121_window_read(SLOT)==1);
-            break;
-        case ENTER_ROOT:
-            write_cr3(channel.root);
-            CHECK(read_cr3()==channel.root && *(volatile uint64_t *)PRIVATE_VA==42);
-            break;
-        case DROP_LEAF:
-            invlpg(PRIVATE_VA);
-            CHECK(pro121_window_read(PRIVATE_VA)==1);
-            break;
-        case LEAVE_ROOT:
-            write_cr3(kernel_cr3);
-            CHECK(read_cr3()==kernel_cr3);
-            break;
-        case PARK:
-            write_cr3(kernel_cr3);
-            CHECK(pro121_window_read(SLOT)==1);
-            break;
-        }
-        channel.observed=read_cr3();
         publish(&channel.ack,seq);
-        if(op==PARK)for(;;)__asm__ volatile("cli; hlt");
+        if(op==PARK){
+#ifdef SRVROS_PRO121_IPI_VM
+            /* The APIC leaf shares the branch. CPU0 may now detach it.
+             * No further interrupts or MMIO are possible after this point. */
+            await_seq(&detached,1);
+            write_cr3(kernel_cr3);
+            CHECK(pro121_window_read(SLOT)==1 && pro121_window_read(IPI_VA)==1);
+            publish(&flushed,1);
+#endif
+            for(;;)__asm__ volatile("cli; hlt");
+        }
     }
 }
 static void start_peer(void){
@@ -87,17 +112,32 @@ static void start_peer(void){
           (p->lapic_id|q->lapic_id)==1 && p->lapic_id!=q->lapic_id);
     if(!p->lapic_id)p=q;
     __asm__ volatile("sgdt %0; sidt %1":"=m"(guest_gdt),"=m"(guest_idt));
+#ifdef SRVROS_PRO121_IPI_VM
+    setup_apic(0);
+#endif
     channel.sent=1;
     __atomic_store_n(&p->goto_address,secondary,__ATOMIC_RELEASE);
     await_seq(&channel.ack,1);
     trace("PASS CPU1 joined kernel root\n");
 }
-static uint64_t submit(enum operation op,bool delay){
+static uint64_t issue(enum operation op,bool delay){
     uint64_t n=acquire(&channel.sent);
     CHECK(acquire(&channel.ack)==n && n<10000);
     channel.op=op;
     channel.delay=delay;
     publish(&channel.sent,++n);
+    return n;
+}
+static uint64_t submit(enum operation op,bool delay){
+    uint64_t n=issue(op,delay);
+#ifdef SRVROS_PRO121_IPI_VM
+    if(n==3){
+        CHECK(op==REVOKE && delay && !reached(&channel.held,n,1000000));
+        CHECK(acquire(&channel.ack)==n-1 && !vmm_reserved_guard_close(&guard,&inventory,&detail));
+        trace("PASS published request stayed pending without IPI\n");
+    }
+    notify_peer();
+#endif
     if(delay)await_seq(&channel.held,n);
     else await_seq(&channel.ack,n);
     return n;
@@ -132,6 +172,12 @@ static void peer_teardown(void){
     const char *args=executable_cmdline_request.response->cmdline;
     const char lost[]="lost-ack";
     bool inject=*args!=0;
+#ifdef SRVROS_PRO121_IPI_VM
+    const char missing[]="lost-ipi";
+    bool drop=inject;
+    for(unsigned j=0;drop && j<sizeof(missing);j++)drop=args[j]==missing[j];
+    if(drop)inject=false;
+#endif
     if(inject){
         for(unsigned j=0;j<sizeof(lost);j++)CHECK(args[j]==lost[j]);
     }
@@ -147,6 +193,17 @@ static void peer_teardown(void){
         CHECK(channel.observed==root && !retire_root(root));
         CHECK(vmm_unmap_page_in_space(root,PRIVATE_VA,&old) && old==frames[3]);
         uint64_t held=pmm_free_frames();
+#ifdef SRVROS_PRO121_IPI_VM
+        if(drop){
+            /* Publish the invalidation after unmapping, but suppress its
+             * doorbell. The previous acknowledgement must not release it. */
+            uint64_t n=issue(DROP_LEAF,false);
+            CHECK(!reached(&channel.ack,n,1000000) && acquire(&channel.ack)==n-1);
+            CHECK(!retire_root(root) && channel.observed==root && find_address_space_record(root));
+            CHECK(pmm_frame_has_tag(root,PMM_FRAME_PAGE_TABLE) && pmm_free_frames()==held);
+            stop(18,"REFUSED missing invalidation IPI, root retained\n");
+        }
+#endif
         for(enum operation op=DROP_LEAF;op<=LEAVE_ROOT;op++){
             uint64_t n=submit(op,true);
             CHECK(acquire(&channel.ack)==n-1 && !retire_root(root));
@@ -165,6 +222,11 @@ static void peer_teardown(void){
         }
         CHECK(retire_root(root) && !retire_root(root) && pmm_free_frames()==free);
     }
+#ifdef SRVROS_PRO121_IPI_VM
+    submit(PARK,false);
+    CHECK(deliveries==8205 && channel.observed==kernel_cr3);
+    trace("PASS 8205 IPIs, EOI and interrupt returns before acknowledgement\n");
+#endif
     trace("PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery\n");
 }
 
@@ -172,7 +234,12 @@ static void peer_teardown(void){
  * on the peer before any of the detached table frames can be reused. */
 static void flush_detached_branch(void){
     CHECK(!*top && !channel.root);
+#ifdef SRVROS_PRO121_IPI_VM
+    publish(&detached,1);
+    await_seq(&flushed,1);
+#else
     submit(PARK,false);
+#endif
     CHECK(channel.observed==kernel_cr3);
     trace("PASS CPU1 flushed detached branch before reclamation\n");
 }

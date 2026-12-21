@@ -3,6 +3,9 @@ set -euo pipefail
 dir=build/pro121-window
 if [[ ${1:-} == --schedule ]]; then dir=build/pro121-schedule; fi
 if [[ ${1:-} == --smp ]]; then dir=build/pro121-smp; fi
+if [[ ${1:-} == --ipi ]]; then dir=build/pro121-ipi; fi
+multi=0
+if [[ $dir == build/pro121-smp || $dir == build/pro121-ipi ]]; then multi=1; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 ovmf=${OVMF_DIR:-/usr/share/OVMF}
@@ -48,9 +51,15 @@ trial() {
         tail -c 800 "$tmp/serial" >&2
         exit 1
     fi
-    if [[ $dir == build/pro121-smp && $cpus == 2 ]]; then
+    if [[ $multi == 1 && $cpus == 2 ]]; then
+        if [[ $dir == build/pro121-ipi ]]; then
+            grep -Fxq 'PASS published request stayed pending without IPI' "$tmp/result"
+            if [[ $marker != 'REFUSED missing '* ]]; then
+                grep -Fxq 'PASS 8205 IPIs, EOI and interrupt returns before acknowledgement' "$tmp/result"
+            fi
+        fi
         grep -Fxq 'PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused' "$tmp/result"
-        if [[ $marker == 'REFUSED missing departure ack, root retained' ]]; then
+        if [[ $marker == 'REFUSED missing '* ]]; then
             ! grep -q 'PASS 2 remote roots' "$tmp/result" || exit 1
             return
         fi
@@ -69,15 +78,20 @@ trial() {
 }
 cpus=1
 refuse=2
-if [[ $dir == build/pro121-smp ]]; then cpus=2; refuse=1; fi
+if [[ $multi == 1 ]]; then cpus=2; refuse=1; fi
 trial "$cpus" 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'
 trial "$refuse" 37 'REFUSED cpu count'
 # Valid address and alias count, different flags in the very last PTE.
 printf '\003' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
 trial "$cpus" 37 'REFUSED digest after cleanup'
 
-if [[ $dir == build/pro121-smp ]]; then
+if [[ $multi == 1 ]]; then
     printf '\001' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
+    if [[ $dir == build/pro121-ipi ]]; then
+        sed '/path:/a\    cmdline: lost-ipi' "$tmp/limine.conf" >"$tmp/drop.conf"
+        mcopy -o -i "$disk" "$tmp/drop.conf" ::/limine.conf
+        trial 2 37 'REFUSED missing invalidation IPI, root retained'
+    fi
     printf '    cmdline: lost-ack\n' >>"$tmp/limine.conf"
     mcopy -o -i "$disk" "$tmp/limine.conf" ::/
     trial 2 37 'REFUSED missing departure ack, root retained'
