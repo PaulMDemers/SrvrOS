@@ -399,11 +399,18 @@ observed 3 then 3 and automatic restart. The saved USB address, memory decode, m
 disable and root checks passed. The layout gate refused the owner
 or capability check. This does not establish a halted controller.
 
-Next scope on `86f982578` with unchanged pins is to verify the Air's
-USB register baseline before sleep, then isolate post-wake capability,
-readiness and halt results. Cover the Air-only xHCI probe, PCI
-handoff, host fixtures, signal decoder and observer. Keep DMA off,
-USB unmounted and interrupts paused after wake. The Air6,1
+**USB halt and capabilities verified after S3.** Revision 10
+`7f031f5c30ea1d4a` at `186f06454` saved `session-0006632b811ec8de-00`.
+All four hashes, USB baseline, installed image and recovery verified.
+The operator observed 4 then 3 and automatic restart. The controller
+matched and was halted with bus mastering off. The subsequent root
+PCI comparison failed. No USB transfers were attempted after wake.
+
+Next scope on `86f982578` with unchanged pins covers the Air xHCI
+legacy handoff, halted controller reset, cleared DMA registers and
+a root-only PCI resource comparison. Include host fixtures, signal
+decoder and observer. Keep DMA disabled, USB unmounted and interrupts
+paused after wake. The Air6,1
 Home update on `ed685b4dd` overlaps boot tooling and deskd. Keep this
 hardware comparison on the existing base pending integration.
 
