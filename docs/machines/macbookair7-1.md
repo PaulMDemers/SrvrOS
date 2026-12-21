@@ -140,13 +140,24 @@ mappings were released. Both PCI handbacks read 0x0402. Ubuntu reconnected
 with `wl`. All 381 prior files matched, both offline checks passed and the
 used boot request was cleared.
 
-The next [HTTP trial](../testing.md#air-bcm4360-http) uses the same
-local prompt and channel 161. It checks the gateway through ARP, resolves
-`example.com` using the DHCP resolver and requests one HTTP status over
-WPA2. Check the final TCP reset completion, lease cleanup, key removal
-and adapter retirement independently. Native results are pending.
+Native [HTTP connectivity](../testing.md#air-bcm4360-http) passed on
+release `ce3ef43914b10dfb` at `a0c4a5d08`. After WPA2 and DHCP, one ARP
+exchange resolved the gateway. One DNS query resolved `example.com`.
+The station reused the gateway mapping for one GET and received HTTP 200.
+The TCP exchange took 71,483 µs and included a completed final reset.
+The network worker stayed off.
 
-On all ten trials xHCI failed to enumerate two children on the
+All nine protected transmissions completed. Of 19 protected receive
+candidates, 18 decrypted and one remained queued at the end of the data
+phase. Seven reached the stack. The station cleared the address, retired
+the provider, completed reason 8 disassociation, removed the keys and
+restored radio policy. All 19 transmissions completed and all 583 RX and
+19 TX mappings were released. No live packets, allocations or timers
+remained. Both PCI handbacks read 0x0402. Ubuntu reconnected with `wl`.
+All 384 prior files matched, both offline checks passed and the used
+boot request was cleared.
+
+On all eleven trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
