@@ -232,11 +232,55 @@ void scheduler_wake_all(struct scheduler_wait_queue *q) {
     assert(!pthread_cond_broadcast(&event));
     assert(!pthread_mutex_unlock(&rendezvous));
 }
+#ifdef SRVROS_AIR71_GATEWAY
+/* Feed the post-authentication handler in the worker context. The real
+ * data pump seals, maps, publishes and retires every accepted response. */
+static void gateway_turn(void) {
+    unsigned t=series.turns;
+    if(series.window!=1 || (t!=20 && (t<10 || t>890 || (t-10)%110)))return;
+    struct sta_data *a=&secret.wire.data;
+    uint8_t e[60]={[12]=8,6,0,1,8,0,6,4,0,1};
+    if(t==10)memset(e,255,6);
+    else memcpy(e,scan.station,6);
+    memcpy(e+6,route.mac,6);memcpy(e+22,route.mac,6);
+    for(unsigned i=0;i<4;i++) {
+        e[28+i]=route.router>>(24-i*8);e[38+i]=route.local>>(24-i*8);
+    }
+    assert(gateway_request(e,sizeof e) && !gateway_request(e,41) && !gateway_request(e,61));
+    if(t==10) {
+        assert(!lease.dispatch && !series.replies);
+        gateway_reply(a,e,42);
+        assert(!series.replies && !a->tx_size);
+        lease.dispatch=true;
+        const unsigned invalid[]={0,6,12,14,16,18,21,22,28,32,38};
+        for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++) {
+            e[invalid[i]]^=1;
+            assert(!gateway_request(e,42));
+            gateway_reply(a,e,42);e[invalid[i]]^=1;
+        }
+        assert(!net_gateway_lease_current(&lease_probe,epoch+1,route.local,route.router,route.mac));
+        assert(!net_gateway_lease_current(&lease_probe,epoch,route.local+1,route.router,route.mac));
+        assert(!net_gateway_lease_current(&lease_probe,epoch,route.local,route.router+1,route.mac));
+        lease.expired=true;gateway_reply(a,e,42);lease.expired=false;
+        series.carrier_down=true;gateway_reply(a,e,42);series.carrier_down=false;
+        assert(!series.replies && !a->tx_size);
+    }
+    lease.dispatch=true;
+    unsigned before=series.replies;
+    gateway_reply(a,e,sizeof e);
+    lease.dispatch=false;
+    if(t==20 || t==890)assert(series.replies==before && !a->tx_size);
+    else assert(series.replies==before+1 && a->tx_size==78 && !memcmp(a->destination,route.mac,6));
+}
+#endif
 static void run_service(int expected) {
     running_service=true;
     int reason=setjmp(net_sleep);
     if(!reason)net_service(NULL);
     assert(reason==expected);
+#ifdef SRVROS_AIR71_GATEWAY
+    if(PROOF("pairbarleasearpreply"))gateway_turn();
+#endif
     running_service=false;
 }
 static bool watching;
@@ -460,6 +504,13 @@ static void link_device(uint32_t *regs) {
             PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
         const uint8_t *tx=memory+(tx_mapping-PA_BASE)+128;
         assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]+256u*tx[27]==attempt+1);
+#ifdef SRVROS_AIR71_GATEWAY
+        if(PROOF("pairbarleasearpreply") && series.window==1 && l->data_length==78) {
+            assert(!memcmp(tx+16,route.mac,6));
+            regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+            return;
+        }
+#endif
         if(endurance && attempt>=10) {
             if(!group_acks) {
                 assert(l->data_length==sizeof lease_group_response && !memcmp(tx,lease_group_response,sizeof lease_group_response));
@@ -2641,6 +2692,13 @@ static int air71_proof_trial(void) {
     const struct sta_link *l=&link_result;
     if(air71_worker) {
         bool good=PROOF("pairbarleaserejoin") || PROOF("pairbarleasegapdelay");
+        unsigned replies=0;
+#ifdef SRVROS_AIR71_GATEWAY
+        if(PROOF("pairbarleasearpreply")) {
+            assert(series.replies==8 && series.limited==2 && series.rejected);
+            good=true;replies=8;
+        }
+#endif
         if(!preparing) {
             /* Refusing a duplicate nonce leaves only the initial detach
              * checkpoint. Evaluate the same final result as the kernel. */
@@ -2671,7 +2729,7 @@ static int air71_proof_trial(void) {
             assert(!strcmp(phase,"worker-complete") && lease.service==2 && rejoin.worker==lease.service);
             assert(lease.worker && lease.stopped && lease.retired && lease.cleared && lease.packets==9);
             assert(lease.http_status==200 && series.completed==3 && series.span>=2500000 && series.acks==9);
-            assert(proof_erased && l->removed && l->disconnected && l->leave_released && l->data_tx==23);
+            assert(proof_erased && l->removed && l->disconnected && l->leave_released && l->data_tx==23+replies);
             assert(rejoin.scrubs==2 && rejoin.reuses==1 && pool_blank() && !radio_result.active);
         } else if(PROOF("pairbarleaserejoinsamenonce"))assert(!grants && !preparing);
         else if(PROOF("pairbarleaserejointag") || PROOF("pairbarleaserejoinalias"))

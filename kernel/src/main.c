@@ -3139,7 +3139,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_ENDURANCE
+#ifdef SRVROS_AIR71_GATEWAY
+    console_write("SrvrOS   |   Air7,1 gateway trial. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_ENDURANCE)
     console_write("SrvrOS   |   Air7,1 endurance trial. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_WORKER)
     console_write("SrvrOS   |   Air7,1 worker trial. Leave AC and USB connected.\n");

@@ -2617,6 +2617,30 @@ to the stack with the mutually exclusive rejection reasons. An admitted
 SYN-ACK still needs transport validation. Check CCMP open failures and
 short or unsupported SNAP frames separately. Report only aggregate counts.
 
+#### Air7,1 gateway replies
+
+Use `make -j2 test-air71-gateway air71-gateway` with the private
+`--desktop-volume 6ADA-85BB --air-bcm4360-gateway` release. Repeat the
+[worker endurance checks](#air71-bcm4360-endurance) including the
+four-minute operator wait and both shutdown proofs. The passive
+endurance image retains its original receive policy.
+
+Only the resident worker can answer an authenticated ARP request from
+the pinned router for the current DHCP address. Check both sender MAC
+fields, the cached mapping, the association epoch and the lease clock.
+Accept station or broadcast Ethernet destinations and an empty or local
+target hardware address. No cache learning, unsolicited announcements
+or renewal. The reply is a fixed 42-byte Ethernet frame sent as CCMP
+unicast. Space replies by at least one second, at most eight per
+association within the original 44 protected transmits.
+
+For each epoch compare `air71-gateway` replies and limited requests
+with the matching router requests across all windows. Include replies
+in the data TX and mapping totals and require all releases. A run with
+no replies cannot establish that the reply path works. Record whether
+each post-idle SYN now receives a SYN-ACK. Keep the previous timeout
+and the new measurements separate.
+
 #### Air BCM4360 scheduled TCP
 
 The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the

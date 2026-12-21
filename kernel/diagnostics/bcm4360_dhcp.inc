@@ -25,6 +25,10 @@ static struct {
 #ifdef SRVROS_AIR71_ENDURANCE
     /* Even windows cover HTTP flows, odd windows the intervening pauses.
      * Only aggregates survive frame erasure. Reset with each association. */
+#ifdef SRVROS_AIR71_GATEWAY
+    uint64_t last_reply;
+    unsigned replies,limited,rejected;
+#endif
     unsigned window;
     struct route_counts {
         uint64_t sealed_syn,open_failed,short_snap,other;
@@ -111,6 +115,11 @@ static void observe_route(struct route_counts *c,const uint8_t *e,unsigned size,
 }
 
 static void report_route(void) {
+#ifdef SRVROS_AIR71_GATEWAY
+    console_printf("air71-gateway: epoch=%u replies=%u limited=%u rejected=%u tx=%u released=%u\n",
+        epoch,(uint64_t)series.replies,(uint64_t)series.limited,(uint64_t)series.rejected,
+        (uint64_t)link_result.data_tx,(uint64_t)link_result.data_released);
+#endif
     for(unsigned i=0;i<=series.window;i++) {
         const struct route_counts *c=&series.path[i];
         console_printf("air71-route: epoch=%u window=%u sealed_syn=%u open_failed=%u short_snap=%u other=%u arp=%u ask_local=%u router_ask=%u broadcast_ask=%u router_reply=%u changed=%u\n",
@@ -206,6 +215,56 @@ static bool lease_seal(struct sta_data *a,const uint8_t *f,uint16_t n,bool norma
     if(normal)lease_sent(f);
     return true;
 }
+
+#ifdef SRVROS_AIR71_GATEWAY
+enum { GATEWAY_REPLY_MAX=8 };
+/* Accept only authenticated Ethernet/IPv4 requests for this station.
+ * An ARP probe can have an empty target hardware address. Never echo
+ * request padding, learn a new binding, or offer a general ARP sender. */
+static bool gateway_request(const uint8_t *e,unsigned n) {
+    static const uint8_t broadcast[]={255,255,255,255,255,255},zero[6]={0};
+    static const uint8_t request[]={8,6,0,1,8,0,6,4,0,1};
+    return n>=42 && n<=60 && bytes_equal(e+12,request,sizeof request) &&
+        (bytes_equal(e,scan.station,6) || bytes_equal(e,broadcast,6)) &&
+        !(route.mac[0]&1) && !bytes_equal(route.mac,zero,6) &&
+        !bytes_equal(route.mac,scan.station,6) && bytes_equal(e+6,route.mac,6) &&
+        bytes_equal(e+22,route.mac,6) && lease_ip(e+28)==route.router &&
+        (bytes_equal(e+32,zero,6) || bytes_equal(e+32,scan.station,6)) &&
+        route.router && route.local && route.router!=route.local && lease_ip(e+38)==route.local;
+}
+
+static void gateway_reply(struct sta_data *a,const uint8_t *e,unsigned n) {
+    if(n<42 || e[12]!=8 || e[13]!=6 || e[20] || e[21]!=1)return;
+    if(!gateway_request(e,n) || !lease.worker || !lease.dispatch || lease.stopped ||
+       !lease.service || scheduler_current_thread_id()!=lease.service || lease.service==lease.supervisor ||
+       !lease.configured || lease.expired || lease.cleared || series.inject_loss || series.carrier_down ||
+       !lease.http_resolved || route.target!=route.router || !lease_idle(a,epoch) ||
+       !net_gateway_lease_current(&lease_probe,epoch,route.local,route.router,route.mac)) {
+        ++series.rejected;
+        return;
+    }
+    uint64_t now=timer_monotonic_us();
+    if(series.replies>=GATEWAY_REPLY_MAX || link_result.data_tx>=44 ||
+       (series.replies && (now<series.last_reply || now-series.last_reply<1000000))) {
+        ++series.limited;
+        return;
+    }
+    uint8_t reply[42]={[12]=8,6,0,1,8,0,6,4,0,2};
+    for(unsigned i=0;i<6;i++) {
+        reply[i]=reply[32+i]=route.mac[i];
+        reply[6+i]=reply[22+i]=scan.station[i];
+    }
+    for(unsigned i=0;i<4;i++) {
+        reply[28+i]=(uint8_t)(route.local>>(24-8*i));
+        reply[38+i]=(uint8_t)(route.router>>(24-8*i));
+    }
+    bool ok=lease_seal(a,reply,sizeof reply,false);
+    erase_private(reply,sizeof reply);
+    if(!ok) {link_result.data_fault=true;return;}
+    series.last_reply=now;
+    ++series.replies;
+}
+#endif
 
 static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     static const uint8_t broadcast[]={255,255,255,255,255,255};
@@ -361,6 +420,9 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
         }
 #ifdef SRVROS_AIR71_ENDURANCE
         if(lease.worker)observe_route(&series.path[series.window],e,n+6,deliver);
+#ifdef SRVROS_AIR71_GATEWAY
+        if(!deliver && lease.worker)gateway_reply(a,e,n+6);
+#endif
     } else if(lease.worker) {
         ++series.path[series.window].short_snap;
 #endif
@@ -647,6 +709,10 @@ static void lease_client(struct net_bounded_probe *p) {
 
 static bool lease_transfer_valid(const struct sta_link *l) {
     unsigned base=lease.discover+lease.request+lease.arp+lease.queries+lease.http_arp;
+#ifdef SRVROS_AIR71_GATEWAY
+    if(series.replies>GATEWAY_REPLY_MAX)return false;
+    base+=series.replies;
+#endif
     if(air71_http && !air71_worker) {
         return lease.arp==1 && lease.resolved && lease.queries && lease.queries<=3 &&
             lease.answer && lease.dns_end==NET_DNS_ANSWER && lease.http_arp==!lease.gateway &&

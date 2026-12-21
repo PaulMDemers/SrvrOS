@@ -3381,6 +3381,28 @@ static bool dhcp_maintain(uint64_t now,bool tx_idle) {
     }
     return true;
 }
+#ifdef SRVROS_AIR71_GATEWAY
+/* Called only from the resident RX worker under its connection lock.
+ * Refuse stale bindings without refreshing the cache or renewing DHCP. */
+bool net_gateway_lease_current(const struct net_bounded_probe *p,uint64_t epoch,
+                               uint32_t address,uint32_t router,const uint8_t mac[6]) {
+    uint8_t cached[6];
+    uint64_t now=timer_monotonic_us();
+    if(!p || !p->closed || p->identity!=(uintptr_t)p || !p->connection_scope ||
+       p->failed || p->disconnected || p->epoch!=epoch || p->epoch_guard!=epoch ||
+       !bounded_connection.active || !bounded_connection.resident || bounded_connection.failed ||
+       bounded_connection.scope_identity!=(uintptr_t)p || bounded_connection.epoch!=epoch ||
+       !worker_started || !normal_worker_connection || !bounded_connection_adapter() ||
+       !dhcp_configured || ipv4_lease.epoch!=epoch || ipv4_lease.expired ||
+       now<ipv4_lease.last || now>=ipv4_lease.renew || now>=ipv4_lease.expire ||
+       p->deadline_us!=p->deadline_guard || now>=dhcp_after(p->deadline_us,56000000ull) ||
+       !address || address!=local_ip || !router || router!=read_be32(dhcp_router_ip_bytes) ||
+       !mac || !arp_cache_lookup(router,cached))return false;
+    for(unsigned i=0;i<6;i++)if(mac[i]!=cached[i])return false;
+    return true;
+}
+#endif
+
 bool net_dhcp_lease_service(const struct net_bounded_probe *p,bool tx_idle) {
     return p && p->closed && p->identity==(uintptr_t)p && p->connection_scope &&
         bounded_connection.active && bounded_connection.resident && !bounded_connection.failed &&

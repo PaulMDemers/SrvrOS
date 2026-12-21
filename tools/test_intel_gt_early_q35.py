@@ -128,6 +128,9 @@ def verify_saved(root, expected, desktop, battery=False):
             if b"srvros.bcm4360=home" in start:
                 assert b"Interactive Home." in start and b"Automatic Wi-Fi input" not in final
                 assert b"Input is hidden." not in final and b"proof_step=" not in final
+            if b"srvros.bcm4360=gateway" in start:
+                assert b"Air7,1 gateway trial" in start and b"WPA2 peer check" not in final
+                assert b"Input is hidden." not in final and b"dhcp_registered=" not in final
             if b"srvros.bcm4360=endurance" in start:
                 assert b"Air7,1 endurance trial" in start and b"WPA2 peer check" not in final
                 assert b"Input is hidden." not in final and b"dhcp_registered=" not in final
@@ -342,7 +345,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp", "srvros.bcm4360=http", "srvros.bcm4360=endurance", "srvros.bcm4360=worker", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp", "srvros.bcm4360=http", "srvros.bcm4360=gateway", "srvros.bcm4360=endurance", "srvros.bcm4360=worker", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
@@ -355,13 +358,14 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         if home:
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
             profile = boot.verify(stage, RELEASE)["config_version"] if stage else ""
-            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC, boot.AIR71_WPA, boot.AIR71_DHCP, boot.AIR71_HTTP, boot.AIR71_WORKER, boot.AIR71_ENDURANCE)):
-                prepare = profile.startswith((boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC, boot.AIR71_WPA, boot.AIR71_DHCP, boot.AIR71_HTTP, boot.AIR71_WORKER, boot.AIR71_ENDURANCE))
+            if profile.startswith((boot.AIR71_ATTACH, boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC, boot.AIR71_WPA, boot.AIR71_DHCP, boot.AIR71_HTTP, boot.AIR71_WORKER, boot.AIR71_ENDURANCE, boot.AIR71_GATEWAY)):
+                prepare = profile.startswith((boot.AIR71_PREPARE, boot.AIR71_RECEIVE, boot.AIR71_SUSTAIN, boot.AIR71_DISCOVER, boot.AIR71_HOLD, boot.AIR71_PROBE, boot.AIR71_ASSOC, boot.AIR71_WPA, boot.AIR71_DHCP, boot.AIR71_HTTP, boot.AIR71_WORKER, boot.AIR71_ENDURANCE, boot.AIR71_GATEWAY))
                 mode = "receive" if profile.startswith(boot.AIR71_RECEIVE) else "prepare" if prepare else "attach"
                 if profile.startswith(boot.AIR71_SUSTAIN):
                     mode = "sustain"
-                if profile.startswith((boot.AIR71_WORKER, boot.AIR71_ENDURANCE)):
-                    mode = "worker" if profile.startswith(boot.AIR71_WORKER) else "endurance"
+                if profile.startswith((boot.AIR71_WORKER, boot.AIR71_ENDURANCE, boot.AIR71_GATEWAY)):
+                    mode = "worker" if profile.startswith(boot.AIR71_WORKER) else "gateway" if profile.startswith(boot.AIR71_GATEWAY) else "endurance"
+                    assert (" T net_gateway_lease_current\n" in symbols) == (mode == "gateway")
                     for name in ("net_bounded_connection_start_worker", "net_http_series_worker",
                                  "net_bounded_connection_stop_worker"):
                         assert " T " + name + "\n" in symbols, name
@@ -390,7 +394,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 for name in ("air_bcm4360_probe", "sta_attach", "display_profile_is_air71_board",
                              "air_bcm4360_retired", "air_bcm4360_result"):
                     assert " T " + name + "\n" in symbols, name
-                assert (" T air_bcm4360_prove\n" in symbols) == (mode in ("wpa-proof", "dhcp", "http", "worker", "endurance"))
+                assert (" T air_bcm4360_prove\n" in symbols) == (mode in ("wpa-proof", "dhcp", "http", "worker", "endurance", "gateway"))
                 for name in ("bcm_trial_wrap", "bcm_home_wrap", "air_bcm4360_home_start"):
                     assert " " + name + "\n" not in symbols, name
             if bcm and not mp and b"air72-battery: started=" in ((stage or BUILD / KERNEL) / "srvros.elf").read_bytes():

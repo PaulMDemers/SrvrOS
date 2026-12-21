@@ -255,6 +255,12 @@ snapshot verified and archived replay matched. All 398 prior files
 matched and both offline checks passed. Ubuntu Wi-Fi recovered. The
 used request was cleared, recovery verified and no boot armed.
 
+The separate [gateway trial](../testing.md#air71-gateway-replies)
+permits bounded unicast answers only for the pinned router and current
+lease. Record replies, both post-idle TCP opens and all shutdown checks
+for each association. Keep the two 30-second pauses per association
+and the 44-frame ceiling. Hardware results are pending.
+
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
 
