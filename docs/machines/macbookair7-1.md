@@ -1,6 +1,6 @@
 # MacBookAir7,1 / A1465
 
-Updated 2026-12-20. Linux inventory complete. Console and diagnostic VM
+Updated 2026-12-21. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
 ## Built-in BCM4360 initialization, reception and shutdown
@@ -110,16 +110,23 @@ station policy and receive filter. All five transmissions completed
 and were freed (two probes, authentication, association and departure).
 All 441 RX and five TX mappings were released. Both PCI handbacks read
 0x0402. Ubuntu reconnected with `wl`. All 375 prior files matched,
-both offline checks passed and the used request was cleared. WPA2
-authentication and IP connectivity remain untested on this Air.
+both offline checks passed and the used request was cleared.
 
-The next Air7,1 trial uses a local password prompt after the saved
-attach checkpoint. It limits the BCM4360 to one WPA2 peer check on
-channel 161. Record handshake completion, authenticated CCMP reception
-and clean shutdown separately. Native results are pending. This image
-does not request an IP address or start Home.
+Native [WPA2 peer verification](../testing.md#air-bcm4360-wpa2-peer-verification)
+on release `cb68ef129435f110` at `a020504c7` completed the local four-way
+handshake on channel 161. The driver verified message 3, installed the
+keys, completed message 4 and activated CCMP. No repeat message 3 or
+peer disconnect appeared. All 4,000 receive polls ran without a protected
+data frame. Encrypted data delivery remains unverified. No IP traffic
+was requested.
 
-On all eight trials xHCI failed to enumerate two children on the
+The station sent a reason 8 disassociation and confirmed disconnect.
+Key removal, erasure and radio policy restoration passed. All nine
+transmissions completed and all 677 RX and nine TX mappings were released.
+Both PCI handbacks read 0x0402. Ubuntu reconnected with `wl`. All 378
+prior files matched, both offline checks passed and the ticket was cleared.
+
+On all nine trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
