@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { PRIVATE_PAGES=5 };
+enum { PRIVATE_PAGES=5, PRIVATE_LIMIT=PRIVATE_PAGES+1 };
 struct private_page {uint64_t va,pa,flags;};
 bool image_heap_start(void);
 bool image_create(uint64_t root);
@@ -14,4 +14,9 @@ bool image_step(void);
 bool image_finish(void);
 bool window_release_ready(uint64_t root);
 bool window_pinned(uint64_t root);
+bool image_user_start(uint64_t root,bool cancel);
+bool image_user_bind(void);
+bool image_user_progress(unsigned stage);
+bool image_user_wake(void);
+bool image_user_done(void);
 #endif

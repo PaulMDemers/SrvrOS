@@ -187,3 +187,34 @@ static void schedule_finish(void) {
     trace("PASS 2 process lifetimes, 10 pages, guarded retry, futex and heap cleanup\n");
     trace("PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused\n");
 }
+
+extern _Noreturn void window_enter_user(void *);
+static void user_lifetime(bool cancel){
+    uint64_t free=pmm_free_frames(),before=window_switches(),previous=worker;
+    CHECK(vmm_create_address_space(&peer_root) && image_user_start(peer_root,cancel) && twin());
+    worker=window_spawn(window_enter_user,peer_root);
+    CHECK(worker>previous && image_user_bind());
+    scheduler_yield();
+    CHECK(image_user_progress(1) && twin());
+    guard=(struct vmm_reserved_guard){0};
+    CHECK(admit(&guard));
+    uint64_t retained=pmm_free_frames();
+    for(unsigned i=0;i<2;i++){
+        scheduler_yield();
+        CHECK(image_user_progress(2) && twin() && !image_step() && pmm_free_frames()==retained);
+    }
+    CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail));
+    scheduler_yield();
+    CHECK(image_user_progress(3) && twin());
+    guard=(struct vmm_reserved_guard){0};
+    CHECK(admit(&guard) && image_denied() && image_user_progress(3) && !image_step());
+    CHECK(image_user_wake() && !image_step());
+    scheduler_yield();
+    CHECK(image_user_progress(5) && twin() && !window_pinned(peer_root));
+    CHECK(!image_step() && !image_finish() && image_user_progress(5) && twin());
+    CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail));
+    retire();
+    CHECK(image_user_done() && window_switches()==before+10 && pmm_free_frames()==free);
+    trace(cancel?"PASS ring3 cancellation, blocked futex, rollback and deferred reap\n":
+                 "PASS ring3 exit, blocked futex, rollback and deferred reap\n");
+}

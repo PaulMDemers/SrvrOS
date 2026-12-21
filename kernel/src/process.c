@@ -4933,7 +4933,9 @@ int64_t process_futex_wait(uint32_t *address, uint32_t expected, uint64_t timeou
     if (futex == NULL) return SRV_ERR_AGAIN;
 
     int64_t result;
+#ifndef SRVROS_PRO121_PROCESS_VM
     PROCESS_ARCH_STI();
+#endif
     for (;;) {
         if (process_should_exit_current()) {
             result = -1; break;
@@ -9084,7 +9086,18 @@ static bool mmap_apply_protection(struct process *process,
 static void mmap_rollback_pages(struct process *process,uint64_t original_count) {
     unsigned retired=0;
     while(process->mapping_count>original_count) {
+#ifdef SRVROS_PRO121_PROCESS_VM
+        /* The syscall continuation owns the unpublished suffix. Resume
+         * at the same tail on refusal, without freeing a live frame. */
+        uint64_t va=process->mappings[process->mapping_count-1].virtual_address;
+        if(!process_unmap_tracked_page_checked(process,va)){
+            extern void window_retry_rollback(struct process *,uint64_t);
+            window_retry_rollback(process,original_count);
+            continue;
+        }
+#else
         process_unmap_mapping_at(process,process->mapping_count-1);
+#endif
         if(!(++retired&31))process_service_checkpoint();
     }
 }
@@ -9147,6 +9160,11 @@ static int64_t process_mmap_impl(struct process *process,
     uint64_t page_flags = mmap_page_flags_for_protection(protection);
     if (protection != SRV_PROT_NONE) {
         for (; mapped < mapped_length; mapped += PAGE_SIZE) {
+#ifdef SRVROS_PRO121_PROCESS_VM
+            /* Let the VM acquire its guard between two real page maps. */
+            extern void window_before_append(struct process *,uint64_t);
+            window_before_append(process,base+mapped);
+#endif
             if (!map_process_page(process, base + mapped, page_flags)) {
                 mmap_rollback_pages(process,original_count);
                 return -1;
@@ -9352,6 +9370,11 @@ static int64_t process_msync_impl(struct process *process,
 }
 
 static void process_exit_gate(void) {
+#ifdef SRVROS_PRO121_PROCESS_VM
+    /* No device callbacks or I/O services in the private guest. */
+    if(scheduler_io_active())__builtin_trap();
+    return;
+#endif
     if(process_private_exit_admit())return;
     /* A parked initial thread can resume here after a worker fault. Keep the
      * gate and teardown indivisible even when that continuation enabled IRQs. */
@@ -9372,6 +9395,11 @@ void process_exit(uint64_t status) {
     scheduler_invalidate_current_user_trap();
     process_signal_clear_records(process);
     user_scope_detach(process);
+#ifdef SRVROS_PRO121_PROCESS_VM
+    /* Device-free VM. Hand the dying stack to the bootstrap reaper. */
+    extern _Noreturn void window_defer_exit(uint64_t);
+    window_defer_exit(status);
+#endif
     struct process_user_thread *thread = process_current_user_thread();
     if (thread != NULL) {
         (void)process_irq_save();

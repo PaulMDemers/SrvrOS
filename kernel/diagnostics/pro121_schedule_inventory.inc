@@ -3,7 +3,7 @@
 #include "pro121_process_vm.h"
 static uint64_t bar,peer_root;
 struct private_inventory {
-    struct private_page pages[PRIVATE_PAGES];
+    struct private_page pages[PRIVATE_LIMIT];
     unsigned count,seen,tables;
 };
 static bool private_walk(struct private_inventory *v,const volatile uint64_t *table,
@@ -38,7 +38,7 @@ static bool private_walk(struct private_inventory *v,const volatile uint64_t *ta
 static bool twin(void) {
     if(!peer_root || address_space_count!=1 || address_space_occupancy!=1 ||
        address_spaces[0]!=peer_root || address_space_records[0].root!=peer_root ||
-       address_space_records[0].table_count>3*PRIVATE_PAGES || !pmm_frame_has_tag(peer_root,PMM_FRAME_PAGE_TABLE))
+       address_space_records[0].table_count>3*PRIVATE_LIMIT || !pmm_frame_has_tag(peer_root,PMM_FRAME_PAGE_TABLE))
         return false;
     const volatile uint64_t *p=pmm_phys_to_virt(peer_root);
     struct private_inventory v={0};

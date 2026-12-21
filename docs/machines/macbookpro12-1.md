@@ -8339,3 +8339,56 @@ Regression checks passed for `vm-pro121-window`, `test-process-mapping-storage`,
 `test-vmm-alias-inventory`, `test-pro121-post-exit` and `test-io-scheduler`.
 The ordinary kernel built without guest helpers. Production `process.c`
 matched the baseline after preprocessing.
+
+### Ring-3 exit, cancellation and rollback under refusal · 21 December 2026
+
+On SrvrOS baseline `237c8fa0d` with unchanged companion pins, run
+`make vm-pro121-schedule`. QEMU/KVM booted the updated diagnostic with
+one CPU. Two fresh processes executed the [user program](../../kernel/diagnostics/pro121_user_vm.S)
+on a private RX page with a separate writable stack. The guest checks the
+saved user selectors, RIP and stack bounds on its private DPL3 interrupt
+gate. It accepts a fixed anonymous mapping request, futex wait and exit.
+The [process fixture](../../kernel/diagnostics/pro121_process_vm.c)
+uses the kernel's mapping implementation, futex wait loop, scheduler
+queues, process identity, exit record and frame accounting. External
+interrupts remain masked. Each case added ten real context switches.
+
+* The first page of a two-page anonymous mmap succeeded. The bootstrap
+  thread acquired the guard before the next map. The VMM refused that
+  map and two attempts to roll back the first. Both retries retained the
+  original frame, mapping count, PID, image generation, root and thread
+  identity. The syscall stayed suspended until the guard closed. The
+  user program received failure only after the page was released and
+  neither a translation nor a mapped region remained.
+* The guest required a blocked scheduler thread on the exact futex queue,
+  one queued waiter and one active wait. A refused unmap preserved all
+  three. A value change and wake released the first waiter. The second
+  process received a kill request while blocked and the kernel woke its
+  futex queue. Both retained their wait reference between dequeue and
+  resumption. Cancellation took the exit path without returning to user
+  code. The normal program returned through the gate and requested exit
+  with the value 42 retrieved from its stack.
+* The guest exit path stopped the thread and deferred resource release
+  to the bootstrap reaper. With the guard still active, both attempts to
+  start teardown preserved the five pages, root and process record.
+  Cleanup retried after release, including the partial and final guard
+  tests above. Only after release of the process slot was the expected
+  status published (42 or 128 plus the kill signal). Free-frame and heap
+  accounting returned to baseline for both processes.
+
+The matching and changed-table boots passed both ring-3 cases. The latter
+refused the changed digest after cleanup. The two-vCPU boot refused entry.
+This is a single-CPU diagnostic with one waiter per process, a private
+syscall gate and a bounded retry exercise. It does not exercise the
+production syscall dispatcher, device cleanup, simultaneous sibling
+waiters, asynchronous interrupt preemption or remote invalidation.
+The VM hooks leave ordinary process cleanup unchanged. Production use
+still requires refusal propagation through those paths. GPU reset,
+retirement and VT-d remain blocked. No USB timing, SSD or Wi-Fi changes
+are part of this test.
+
+Regression checks passed for `vm-pro121-window`, `test-syscall-cancel`,
+`test-process-mapping-storage`, `test-process-private-lifecycle`,
+`test-futex-contracts`, `test-vmm-alias-inventory`, `test-pro121-post-exit`
+and `test-io-scheduler`. The ordinary kernel built without the new VM
+hooks. Production `process.c` matched the baseline after preprocessing.

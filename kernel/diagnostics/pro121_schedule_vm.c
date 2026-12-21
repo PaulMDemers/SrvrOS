@@ -4,7 +4,6 @@
 #define process_should_exit_current vm_should_exit
 #define process_current_kill_status vm_kill_status
 #define process_exit vm_exit
-#define process_account_cpu vm_account_cpu
 #define process_pid vm_pid
 #define process_admit_prepared_child vm_admit_child
 #define process_admit_user_worker vm_admit_worker
@@ -18,9 +17,6 @@ bool timer_reference_ready(void){return false;}
 bool process_should_exit_current(void){return false;}
 uint64_t process_current_kill_status(void){halt_forever();}
 void process_exit(uint64_t status){(void)status;halt_forever();}
-void process_account_cpu(void *p,void *t,bool u,uint64_t elapsed){
-    (void)p;(void)t;(void)u;(void)elapsed;halt_forever();
-}
 uint64_t process_pid(const struct process *p){(void)p;halt_forever();}
 bool process_admit_prepared_child(void *p,void *c,uint64_t g,uint64_t r,struct process_user_binding *b){
     (void)p;(void)c;(void)g;(void)r;(void)b;halt_forever();
@@ -73,4 +69,17 @@ void keyboard_wake_waiters(void){halt_forever();}
 void pty_wake(void){halt_forever();}
 void sync_commit_owner_end(uint64_t seq,uint64_t thread,uint64_t start,uint64_t end){
     (void)seq;(void)thread;(void)start;(void)end;halt_forever();
+}
+
+bool window_bind(void *process,uint64_t generation,struct fpu_state *fpu){
+    struct thread *t=thread_at(1);
+    if(current_thread || t->state!=THREAD_READY || !process || !generation || !fpu)return false;
+    t->user_context=process;
+    t->image_generation=generation;
+    t->user_fpu=fpu;
+    return true;
+}
+bool window_blocked(struct scheduler_wait_queue *q){
+    struct thread *t=thread_at(1);
+    return t->state==THREAD_BLOCKED && t->blocked_queue==q && q->waiters==1;
 }
