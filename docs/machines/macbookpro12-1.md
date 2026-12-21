@@ -7138,6 +7138,6 @@ closed. No GPU mapping writes, grants, reset or retirement. Both samples
 showed VT-d translation off and the SSD command and receive engines
 running without active commands. Wi-Fi remained fenced. The return
 checkpoint passed, Ubuntu boot ID changed, GRUB next_entry cleared and
-both standard releases verified. Automatic return awaits operator
-confirmation. The enabled-empty path still needs a native five-point
+both standard releases verified. The operator confirmed automatic
+return to Ubuntu. The enabled-empty path still needs a native five-point
 capture. Firmware and peer exclusion remain unproven.
