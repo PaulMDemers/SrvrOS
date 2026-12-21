@@ -157,13 +157,22 @@ remained. Both PCI handbacks read 0x0402. Ubuntu reconnected with `wl`.
 All 384 prior files matched, both offline checks passed and the used
 boot request was cleared.
 
-The next [background worker trial](../testing.md#air71-worker-reconnect)
-uses two planned connections to the same network on channel 161. Enter
-the password once on the built-in keyboard. Each connection must
-complete three HTTP requests with worker activity during both pauses.
-The second must start with fresh keys after a clean disconnect. Hardware
-results are pending. This does not qualify recovery from unexpected loss
-of signal or sustained Home networking.
+The [background worker trial](../testing.md#air71-worker-reconnect)
+at `071091863`, release `637eeac7f9f77ed9`, stopped during the first
+pause. One session matched, with boot and session A only. The operator
+photo shows WPA2, DHCP, gateway resolution, DNS and one HTTP exchange
+completed. The worker stopped after 54 turns. All nine data transmits
+retired, but a receive block-ack negotiation reply showed one sent and
+zero released. Two receive frames were pending. No disconnect or clean
+retirement was confirmed. The second request and reconnect were never
+reached. Do not count this as sustained connectivity.
+
+Investigate the immediate idle requirement on every pause tick in
+`lease_between`. Allow bounded worker progress for in-flight control
+traffic while retaining the idle requirement before the next request
+and before shutdown. Distinguish a delayed completion from a pump fault.
+All 387 prior files matched, both offline checks passed and Ubuntu's
+connection recovered. Used ticket cleared, recovery verified, no boot armed.
 
 On all eleven trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
