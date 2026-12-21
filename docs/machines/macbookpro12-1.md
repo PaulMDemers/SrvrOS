@@ -7179,6 +7179,49 @@ from 2,050 through 105,469 µs were disabled. The port remained sealed,
 4,123 survey mappings closed. No grants, mapping writes, GPU reset or
 retirement. Both SSD engines remained running in both samples, VT-d
 translation was off and Wi-Fi fenced. The temporary unit was gone,
-GRUB next_entry clear and both standard releases verified. Automatic
-return awaits operator confirmation. Enabled-empty five-point validation
+GRUB next_entry clear and both standard releases verified. The operator
+confirmed automatic Ubuntu return. Enabled-empty five-point validation
 remains outstanding.
+
+### Shutdown observation limits · 21 December 2026
+
+Local `hardware-macbookpro12-1/shutdown-gap/audit.py` verified each
+archived monitor stream and matched the launching Ubuntu boot ID to
+the journal. Repeated replay reproduced `results.json` byte for byte.
+Intervals use the monitor's monotonic read end and journal receive
+timestamps. They include delivery delay. Never subtract across boots.
+
+| SrvrOS session | First BCS | Last read to SIGTERM announcement | Announcement to journal stop |
+| --- | --- | ---: | ---: |
+| 00066327081d6cb5-00 | Disabled | 33.589 ms | 0.646 ms |
+| 000663272275e677-00 | Enabled-empty | 17.606 ms | 0.146 ms |
+| 00066327c4b4cf77-00 | Disabled | 52.575 ms | 0.623 ms |
+
+The last delivered samples reached the journal within 94 µs of read
+completion. On the latest boot another nominal 50 ms deadline fell
+about 2.59 ms before the announcement. No record survived for it.
+Delivery, dispatch and process termination cannot be distinguished
+for that missing point. A final signal handler cannot guarantee a receipt.
+
+[systemd 259 shutdown](https://github.com/systemd/systemd/blob/v259/src/shutdown/shutdown.c)
+terminates remaining processes before the kernel enters
+[device shutdown](https://github.com/torvalds/linux/blob/v7.0/kernel/reboot.c).
+The installed Ubuntu 7.0.0-48-generic module matched the loaded i915
+build ID `257c6c5f54c3dd73af75e2e8f5a5348a5f0d1297`. Direct references
+connect i915_pci_shutdown, i915_driver_shutdown, i915_gem_suspend,
+intel_gt_suspend_prepare and intel_gt_wait_for_idle. The
+[GT preparation path](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_pm.c#L291-L313)
+can skip the wait when asleep. Static references cannot establish
+which branch ran. The separate suspend-late path is not a direct
+call from [driver shutdown](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_driver.c#L964-L1007).
+No reset or queue writer can be inferred.
+
+Faster PMU sampling could narrow the first column of intervals only.
+The time from journal stop through kernel teardown and firmware remains
+unbounded by these logs. A [persistent trace buffer](https://docs.kernel.org/trace/debugging.html)
+would need a proven reservation across Ubuntu, firmware, SrvrOS and
+the returning Ubuntu kernel. No such reservation is established.
+Do not assume RAM survives or use the SSD, USB workspace or EFI variables
+as a late log sink. Keep the five-point observation available on future
+diagnostic boots and retain the firmware reservation in both states.
+No boot, service, hardware or tracing changes during this audit.
