@@ -2538,3 +2538,16 @@ The Air6,1 wake, park, rehearsal, flip and motion regressions, the
 Air6,2 simulated mapping and scanout tests, and the regular USB Home VM
 passed. Mapping faults exercise retained pins and fail-stop behavior.
 Physical qualification remains pending.
+
+### Air6,2 first mapping return and retry scope
+
+Release 6e8916e4593b5241 on 6c9958dca refused at layout, before GPU
+wake, park or any mapping store. The 1267-entry external interval began
+at 0x7fcbe000. A linear run would end at 0x801b1000 (exclusive).
+The old lower-bound rejection preceded the whole-table and reservation
+checks. The USB inventory and Ubuntu recovery verified on return.
+
+Retry scope on main ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports
+d1868d1 is confined to Air6,2 external interval validation, receipt and
+tests. Prove reservation and separation from the complete guarded DMA
+allocation. Keep the dedicated image, no plane writes and no flips.
