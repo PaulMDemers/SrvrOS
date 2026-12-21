@@ -3013,6 +3013,10 @@ void kmain(void) {
     /* The firmware parser can use SIMD, which arch_init enables. */
     display_profile_init(smbios_request.response, memmap_request.response,
         hhdm_request.response ? hhdm_request.response->offset : 0);
+#ifdef SRVROS_PRO112_HANDOFF
+    extern void pro112_handoff(unsigned, const char *);
+    if (display_profile_is_pro112_board()) pro112_handoff(0,cmdline);
+#endif
     if (display_profile_is_air62()) {
         console_printf("display-profile: MacBookAir6,2 board=%s scale=1\n",
             display_profile_is_air62_board() ? "matched" : "unverified");
@@ -3263,6 +3267,9 @@ void kmain(void) {
         bootlog_extend_capture_to(BOOTLOG_LARGE_CAPTURE_CAPACITY);
 #else
         bootlog_extend_capture();
+#endif
+#ifdef SRVROS_PRO112_HANDOFF
+        pro112_handoff(1,cmdline);
 #endif
         boot_status("Pro11,2: checking large PCI configuration pages before enumeration");
 #ifdef SRVROS_PRO112_WLAN

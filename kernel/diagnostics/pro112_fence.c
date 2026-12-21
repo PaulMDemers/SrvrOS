@@ -7,7 +7,7 @@
 #include <srvros/vmm.h>
 
 extern bool pro112_aer_fence_ready(uint32_t);
-#ifdef SRVROS_PRO112_D11CLOCK
+#if defined(SRVROS_PRO112_D11CLOCK) || defined(SRVROS_PRO112_HANDOFF)
 extern uint32_t pro112_wlan_rp03_device(void);
 static uint32_t port_device;
 #else
@@ -30,6 +30,10 @@ static bool recipe(const char *s) {
     }
     return !*s;
 }
+
+#ifdef SRVROS_PRO112_HANDOFF
+#include "pro112_handoff.inc"
+#endif
 
 static bool remapper(void) {
     const struct air61_read_series_result *r = vmm_air61_read_window_result();
@@ -142,7 +146,7 @@ static bool check(unsigned phase, unsigned command) {
 #endif
 
 static bool run(bool ready, const char *cmdline) {
-#ifdef SRVROS_PRO112_D11CLOCK
+#if defined(SRVROS_PRO112_D11CLOCK) || defined(SRVROS_PRO112_HANDOFF)
     /* RP03 Correctable Error Detected differed between boots. Never
      * accept a transition within one boot or acknowledge the flag. */
     port_device=pro112_wlan_rp03_device();

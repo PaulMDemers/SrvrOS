@@ -4495,6 +4495,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_pciepi_private_kernel(self):
         self.check_pro112_private_kernel("pciepi")
 
+    def test_pro112_handoff_private_kernel(self):
+        self.check_pro112_private_kernel("handoff")
+
     def test_pro112_d11clock_private_kernel(self):
         self.check_pro112_private_kernel("d11clock")
 

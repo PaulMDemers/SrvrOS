@@ -7617,7 +7617,7 @@ $(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(K
 -include $(PRO112_PEER_OBJ:.o=.d) $(PRO112_REMAP_OBJ:.o=.d)
 build/pro112-peer/srvros.elf: $(PRO112_PEER_OBJ)
 build/pro112-remap/srvros.elf: $(PRO112_REMAP_OBJ)
-build/pro112-d11clock/srvros.elf build/pro112-d11state/srvros.elf build/pro112-fullrom/srvros.elf build/pro112-shadowid/srvros.elf build/pro112-boardid/srvros.elf build/pro112-ccinfo/srvros.elf build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-pciepi/srvros.elf build/pro112-erom/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+build/pro112-handoff/srvros.elf build/pro112-d11clock/srvros.elf build/pro112-d11state/srvros.elf build/pro112-fullrom/srvros.elf build/pro112-shadowid/srvros.elf build/pro112-boardid/srvros.elf build/pro112-ccinfo/srvros.elf build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-pciepi/srvros.elf build/pro112-erom/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Dedicated command-only BCM4360 fence. No private STA or radio objects.
@@ -7626,7 +7626,21 @@ pro112-fence: build/pro112-fence/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.E
 PRO112_FENCE_OBJ := build/pro112-fence/main.o build/pro112-fence/fence.o
 build/pro112-fence/main.o: kernel/src/main.c
 build/pro112-fence/fence.o: kernel/diagnostics/pro112_fence.c
-$(PRO112_FENCE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+.PHONY: pro112-handoff test-pro112-handoff
+PRO112_HANDOFF_OBJ := build/pro112-handoff/main.o build/pro112-handoff/fence.o
+pro112-handoff: build/pro112-handoff/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-handoff/srvros.elf: $(PRO112_HANDOFF_OBJ) $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-handoff/main.o: kernel/src/main.c
+build/pro112-handoff/fence.o: kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_handoff.inc
+$(PRO112_HANDOFF_OBJ): private override CFLAGS += -DSRVROS_PRO112_HANDOFF
+-include $(PRO112_HANDOFF_OBJ:.o=.d)
+test-pro112-handoff: build/tests/pro112-handoff$(HOST_EXE) test-pro112-fence test-pro112-wlan
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_handoff.py
+build/tests/pro112-handoff$(HOST_EXE): tools/test_pro112_handoff.c kernel/diagnostics/pro112_handoff.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+$(PRO112_HANDOFF_OBJ) $(PRO112_FENCE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
 -include $(PRO112_FENCE_OBJ:.o=.d)
