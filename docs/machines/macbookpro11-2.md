@@ -9,12 +9,67 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 D11 wrapper scope · 21 December 2026
 
-Continuing #681 on unchanged pins. Qualify a private d11state image,
-host fixtures and receipt verifier. Reuse the exact PCI Command fence
-and existing secondary window. Only passive wrapper status and reset
-reads. No selector, reset or BAR writes, no driver attachment or DMA.
+### BCM4360 D11 wrapper observation · 21 December 2026
+
+Source `27e18c92b` on #681 with unchanged pins. Replayed the Pro EROM
+and full R11 evidence. D11 rev 42 has primary 18001000 and wrapper
+18101000. [Linux BCMA PCI](https://github.com/torvalds/linux/blob/master/drivers/bcma/host_pci.c)
+uses BAR0 slice 1 for wrapper reads. The Gen2 secondary selector at
+70 already names this page. [BCMA definitions](https://github.com/torvalds/linux/blob/master/include/linux/bcma/bcma_regs.h)
+and [core code](https://github.com/torvalds/linux/blob/master/drivers/bcma/core.c)
+identify IOST, reset control and reset status. These references guide
+the access choice. They do not prove a particular firmware state.
+
+Build `make pro112-d11state test-pro112-d11state`, qualify with
+`SRVROS_PRO112_D11STATE=1 tools/trial qualify retina --uuid <workspace-uuid>`
+and replay with `python3 tools/pro112_d11state.py SESSION`. The image
+reuses the exact boardid fence object and temporary RO/UC/NX mappings.
+One PCI Command write to 0402 holds until reset. Require both fixed
+ChipCommon samples to match the unit profile. Recheck the PCI fence,
+windows, cache and page tables before each aligned 32-bit load.
+
+Each pass reads BAR0 +1804, +1800, +1500, +1804 in that order.
+Stop on nonzero reset status, reset control outside 0/1, IOST at
+or above ffff or equal to dead, or drift. No retry, window switch,
+reset, clock change, board read, STA, queue or DMA enablement. Expect
+12 fixed loads and eight wrapper loads. A stable asserted reset is
+reportable. Treat all-zero samples as inconclusive and BIST errors as
+a stop for further work. IOST bit 12 describes DMA width capability
+only. No sample establishes core readiness or DMA isolation.
+
+Host fixtures covered both reset values, all four busy guard positions,
+drift, invalid responses, all nine fence-loss boundaries and cleanup.
+The mapping harness passed ASan/UBSan. The synthetic replay rejected
+the prior fullrom session and 20 boot/exit mutations.
+
+The first exact-image VM cases passed but a separate installer check
+rejected the workspace-present log. Help interrupted the first byte
+of the desktop-bundle launch line. That attempt was retained and no
+installation was attempted from it.
+The second workspace-present VM timed out at the 125% scale step.
+It showed another Help interruption in the bundle launch. Host-only
+fix `d1d8bc446` verified both split Help records by reconstructing
+the exact bundle announcement and requiring the app 8 launch receipt.
+Ten trial preparation tests passed, including malformed records.
+
+The unchanged guest image `75f1d358e7700d61` passed both fresh VM
+cases and installer staging at `d1d8bc446`. The archived current and
+pinned recovery copies matched the installed bytes before preparation.
+
+**Native stop after one wrapper load.** Boot and exit logged 13 total
+loads, no successful wrapper rows and no capability rows. The image
+suppressed values on failure. Reset status is unknown. The fence held
+through exit after one write. Both mappings retired, all three frames
+were freed and no driver attached. All four snapshots matched archive
+replay and all 336 prior files were unchanged. The one-command Ubuntu
+check verified clean exFAT, unchanged GRUB, Ubuntu first, no override
+and matching PCI selectors. The temporary service removed itself.
+
+Follow-up scope on #681 covers the missing CPU Accessed bit on BAR0
+page 1, a host page-walk regression and bounded stop reporting. Keep
+the same fence, read list, identity gates, exact mapping checks and
+cleanup. No selector, reset or BAR writes, driver attachment or DMA.
 
 ### BCM4360 full R11 shadow diagnostic · 21 December 2026
 
