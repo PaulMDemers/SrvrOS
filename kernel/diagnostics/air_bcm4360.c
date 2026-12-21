@@ -276,6 +276,11 @@ static const bool air71_receive=true;
 static const bool air71_receive=false;
 #endif
 
+#ifdef SRVROS_AIR71_ENDURANCE
+static const bool air71_endurance=true;
+#else
+static const bool air71_endurance=false;
+#endif
 #ifdef SRVROS_AIR71_WORKER
 static const bool air71_worker=true;
 #else
@@ -612,7 +617,7 @@ static void attach(uint64_t root) {
                         (scan.tx_empty_after==15 && !scan.policy_step && !focused.complete && !scan.live_peer)) &&
                     x->rounds && x->consumed==x->refilled && x->rx_maps==256+x->refilled &&
                     x->service_gate==6 && x->irq_claimed && x->irq_deferred &&
-                    x->timer_requests==x->timer_repeats && x->elapsed_us<=15000000u;
+                    x->timer_requests==x->timer_repeats && x->elapsed_us<=(air71_endurance?71000000u:15000000u);
             } else if(sustained) {
                 /* A partial run can receive valid beacons without ever
                  * recycling a buffer or wrapping the descriptor ring. */
@@ -1203,6 +1208,9 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     preparing=true;
     for(;;) {
         run_stage();
+        if(air71_endurance)
+            console_printf("air71-endurance: epoch=%u span_us=%u waits=%u max_poll_gap_us=%u radio_us=%u\n",
+                epoch,series.span,(uint64_t)series.turns,series.max_poll_gap,(uint64_t)radio_result.elapsed_us);
         if(air71_dhcp) {
             if(provider_live && (!air71_worker || epoch==2))lease.retired=retire_provider();
             if((provider_live && (!air71_worker || epoch==2)) ||

@@ -645,6 +645,10 @@ static bool send_ipv4_packet(const uint8_t *dst_mac,
     return send_ipv4_packet_from(dst_mac, local_ip_bytes, dst_ip, protocol, payload, payload_length, 0);
 }
 
+#ifdef SRVROS_AIR71_ENDURANCE
+/* Keep the 1500-byte datagram out of the DNS builder's stack frame. */
+__attribute__((noinline))
+#endif
 static bool send_udp_packet(const uint8_t *dst_mac,
     const uint8_t *src_ip_bytes,
     uint32_t dst_ip,
@@ -4181,7 +4185,15 @@ static bool http_worker_current(struct net_bounded_probe *p,const struct net_bou
        !io->current || !io->retry_ready || !io->current(io->context,p->epoch) ||
        process_should_exit_current())return false;
     uint64_t now=timer_monotonic_us(),tick=timer_ticks();
-    if(now<p->last_us || now>=p->deadline_us || tick<p->last_tick || tick-p->start_tick>=1500)return false;
+    if(now<p->last_us || tick<p->last_tick)return false;
+#ifdef SRVROS_AIR71_ENDURANCE
+    /* Only the private resident HTTP worker has two extra 28 s waits.
+     * The sealed DHCP/DNS probe and all per-request limits stay intact. */
+    if(now>=dhcp_after(p->deadline_us,56000000ull) || tick-p->start_tick>=7100 ||
+       ipv4_lease.epoch!=p->epoch || lease_unusable() || now>=ipv4_lease.renew)return false;
+#else
+    if(now>=p->deadline_us || tick-p->start_tick>=1500)return false;
+#endif
     p->last_us=now;
     p->last_tick=tick;
     return true;

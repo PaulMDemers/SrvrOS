@@ -269,6 +269,10 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condit
         if(PROOF("pairbarleaselosssilent"))return true;
         if(PROOF("pairbarleaselossfault")) { link_result.data_fault=true;return true; }
     }
+    if(air71_endurance && fn==series_interrupted && series.completed==1 && series.turns>=100) {
+        if(PROOF("pairbarleasegapstarve"))return true;
+        if(PROOF("pairbarleasegapexpired"))simulated_us+=71000000;
+    }
     if(PROOF("pairbarleaseworkerstarve"))return true;
     run_service(1);
     /* Hold back the published-prefix release observation across worker
@@ -2645,6 +2649,7 @@ static int air71_proof_trial(void) {
             phase,epoch,passed,retired,series.completed,lease.turns,lease.packets,l->data_tx,rejoin.scrubs);
         assert(good==passed && good==rejoin.complete);
         if(good) {
+            if(air71_endurance)assert(series.span>=60000000 && series.turns>5000 && series.max_poll_gap<250000);
             if(PROOF("pairbarleasegapdelay"))assert(series.busy_ticks==5 && !series.drain_timeout);
             assert(!series.carrier_down && !series.inject_loss && !series.loss_verified && series.span>=4000000);
             assert(epoch==2 && grants==2 && calls==3 && detaches==3 && rejoin.first && retired);
@@ -2662,6 +2667,10 @@ static int air71_proof_trial(void) {
             assert(epoch==1 && !rejoin.first && series.completed==3 && series.inject_loss);
             assert(!series.carrier_down && !series.loss_verified && lease.stopped && lease.cleared);
             assert(series.loss_waits==(PROOF("pairbarleaselosssilent")?25u:1u));
+        }
+        else if(PROOF("pairbarleasegapexpired") || PROOF("pairbarleasegapstarve")) {
+            assert(air71_endurance && epoch==1 && !rejoin.first && series.completed==1);
+            assert(series.turns<=125 && lease.stopped && lease.cleared && !series.inject_loss);
         }
         else if(PROOF("pairbarleasegapstuck")) {
             assert(epoch==1 && !rejoin.first && series.completed==1 && series.drain_timeout);

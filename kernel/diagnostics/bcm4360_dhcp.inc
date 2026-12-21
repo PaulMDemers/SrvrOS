@@ -26,7 +26,7 @@ static struct {
     bool drain_timeout,inject_loss,loss_verified;
     volatile bool carrier_down;
     unsigned loss_waits;
-    uint64_t start,span;
+    uint64_t start,span,max_poll_gap;
 } series;
 /* Only retain these addresses while the production stack owns the link. */
 static struct {
@@ -371,6 +371,10 @@ static bool series_interrupted(void *unused) {
     return !lease_serviceable();
 }
 
+static bool series_expired(uint64_t now,uint64_t deadline) {
+    return now>=deadline && (!air71_endurance || now-deadline>=56000000ull);
+}
+
 static bool lease_between(unsigned completed,int64_t status) {
     if(!lease_complete(completed,status))return false;
     if(!air71_worker) {
@@ -378,16 +382,26 @@ static bool lease_between(unsigned completed,int64_t status) {
         if(!home.connected)return false;
     }
     uint64_t start=timer_monotonic_us(),before=lease.polls,busy_since=0,now=start;
+    uint64_t last_poll=start,observed=before;
     bool pending=false;
     do {
-        if(++series.turns>500)return false;
+        if(++series.turns>(air71_endurance?6500u:500u))return false;
         if(air71_worker) {
             static struct scheduler_wait_queue gap;
             if(!lease_serviceable() ||
                !scheduler_wait_timeout(&gap,series_interrupted,NULL,timer_ticks()+1))return false;
             if(!lease_serviceable())return false;
             now=timer_monotonic_us();
-            if(now<start || now>=lease_probe.deadline_us)return false;
+            if(now<start || series_expired(now,lease_probe.deadline_us))return false;
+            if(air71_endurance) {
+                uint64_t gap=now-last_poll;
+                if(gap>series.max_poll_gap)series.max_poll_gap=gap;
+                if(gap>=250000 || lease.polls<observed)return false;
+                if(lease.polls>observed) {
+                    last_poll=now;
+                    observed=lease.polls;
+                }
+            }
             /* The AP can negotiate block ACK while TCP is quiet. Only
              * the worker may retire that reply and drain buffered RX.
              * Never extend the probe or start a flow on a busy queue. */
@@ -407,7 +421,7 @@ static bool lease_between(unsigned completed,int64_t status) {
                wifi_service_take(home.owner,&home,&home.command))return false;
             now=timer_monotonic_us();
         }
-    } while(pending || now-start<(air71_worker?2000000u:1250000u));
+    } while(pending || now-start<(air71_endurance?30000000u:air71_worker?2000000u:1250000u));
     if(air71_worker) {
         if(lease.polls<=before)return false;
         series.gap_polls+=lease.polls-before;
@@ -427,13 +441,13 @@ static bool worker_loss_observed(struct net_bounded_probe *p) {
     if(!lease_serviceable() || !lease_idle(&secret.wire.data,epoch) ||
        net_status_info(&info) || !info.worker_started || info.tcp_connection_count ||
        !info.dhcp_configured || !(info.link_flags&SRV_NET_LINK_KNOWN) ||
-       !(info.link_flags&SRV_NET_LINK_UP) || start>=p->deadline_us)return false;
+       !(info.link_flags&SRV_NET_LINK_UP) || series_expired(start,p->deadline_us))return false;
     series.inject_loss=true;
     do {
         if(++series.loss_waits>25 ||
            !scheduler_wait_timeout(&loss_wait,series_interrupted,NULL,timer_ticks()+1))return false;
         uint64_t now=timer_monotonic_us();
-        if(now-start>=250000 || now>=p->deadline_us || !lease_current(&secret.wire.data,epoch))return false;
+        if(now-start>=250000 || series_expired(now,p->deadline_us) || !lease_current(&secret.wire.data,epoch))return false;
     } while(!series.carrier_down);
     return lease.polls>before && !lease.dispatch && !link_result.data_pending &&
         !link_result.rxba_pending && lease_idle(&secret.wire.data,epoch) &&
@@ -573,7 +587,7 @@ static bool lease_transfer_valid(const struct sta_link *l) {
     return lease.arp==1 && lease.resolved && lease.queries && lease.http_resolved &&
         lease.http_arp==!lease.gateway && lease.syn==1 && lease.acks>=2 && lease.get==1 &&
         lease.tcp_rx>=2 && l->data_tx==base+3*series.completed+series.acks &&
-        series.completed==NET_HTTP_SERIES_COUNT && series.turns>=2 && series.span>=(air71_worker?4000000u:2500000u) &&
+        series.completed==NET_HTTP_SERIES_COUNT && series.turns>=2 && series.span>=(air71_endurance?60000000u:air71_worker?4000000u:2500000u) &&
         (!air71_worker || (epoch==1 ? series.loss_verified && series.carrier_down :
             epoch==2 && !series.inject_loss && !series.carrier_down)) &&
         lease.answer && lease.dns_end==NET_DNS_ANSWER && lease.reset==1 && lease.packets==series.received &&

@@ -46,7 +46,9 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
 #endif
     else {
         console_write(handshake_only ?
-#ifdef SRVROS_AIR71_WORKER
+#ifdef SRVROS_AIR71_ENDURANCE
+                      "2. Wait for two connections and three example.com GETs each.\n   Allow four minutes after input before restarting if stalled.\n   Local link loss is simulated. Leave the router on. Enter once.\n" :
+#elif defined(SRVROS_AIR71_WORKER)
                       "2. Wait for two connections and three example.com GETs each.\n   Local link loss is simulated. Leave the router on. Enter once.\n" :
 #elif defined(SRVROS_AIR71_HTTP)
                       "2. The Air checks DHCP, gateway, DNS and HTTP (example.com), then restarts.\n" :

@@ -3139,7 +3139,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_WORKER
+#ifdef SRVROS_AIR71_ENDURANCE
+    console_write("SrvrOS   |   Air7,1 endurance trial. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_WORKER)
     console_write("SrvrOS   |   Air7,1 worker trial. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_HTTP)
     console_write("SrvrOS   |   Air7,1 HTTP trial. Leave AC and USB connected.\n");
@@ -4368,7 +4370,10 @@ void kmain(void) {
 #ifdef SRVROS_AIR71_WPA
                 uint8_t pmk[32],nonce[32];
                 if(bcm_local_prompt(pmk,nonce,true,false)) {
-#ifdef SRVROS_AIR71_WORKER
+#ifdef SRVROS_AIR71_ENDURANCE
+                    const bool request_address=true;
+                    console_write("BCM4360  Two 60 s series with simulated link loss. Allow four minutes.\n");
+#elif defined(SRVROS_AIR71_WORKER)
                     const bool request_address=true;
                     console_write("BCM4360  Three GETs, simulated link loss, reconnect and three more GETs.\n");
 #elif defined(SRVROS_AIR71_HTTP)

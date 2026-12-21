@@ -87,6 +87,7 @@ AIR_BCM4360_MODES = {
     "home": (AIR_BCM4360_HOME, "Open interactive Air Home with the private BCM4360 provider"),
 }
 AIR71_HOME = "ram-usb-air71-"
+AIR71_ENDURANCE = AIR71_HOME + "bcm4360-endurance-"
 AIR71_WORKER = AIR71_HOME + "bcm4360-worker-"
 AIR71_HTTP = AIR71_HOME + "bcm4360-http-"
 AIR71_DHCP = AIR71_HOME + "bcm4360-dhcp-"
@@ -1022,6 +1023,11 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         return config.replace("srvros.wifi-scan-batch=1","srvros.wifi-scan-batch=1 srvros.wifi-desktop-trial=1")
     if legacy_wifi_calibration and not version.startswith(("ram-usb-v43-","ram-usb-v44-")):
         raise ValueError("Legacy calibration applies only to collided v43/v44")
+    if version.startswith(AIR71_ENDURANCE):
+        if version != AIR71_ENDURANCE + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 ENDURANCE requires the verified workspace and desktop profile")
+        base = limine_config(release, version.replace(AIR71_ENDURANCE, AIR71_WPA, 1))
+        return base.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=endurance")
     if version.startswith(AIR71_WORKER):
         if version != AIR71_WORKER + "v22-desktop-6ada85bb":
             raise ValueError("Air7,1 WORKER requires the verified workspace and desktop profile")
@@ -2377,7 +2383,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3431,16 +3437,16 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     air61_wifi = air_bcm4360 in ("desktop", "desktop-profiles") and not home and air61_desktop_host()
     if air_bcm4360 == "desktop-profiles" and (not air61_wifi or version != f"ram-usb-v22-desktop-{desktop_volume}"):
         raise ValueError("Saved Wi-Fi profile staging requires MacBookAir6,1 Home")
-    if air_bcm4360 in ("sustain", "discover", "dhcp", "http", "worker") and home != AIR71_HOME:
+    if air_bcm4360 in ("sustain", "discover", "dhcp", "http", "worker", "endurance") and home != AIR71_HOME:
         raise ValueError("This BCM4360 mode requires MacBookAir7,1")
     if air_bcm4360 and home == AIR71_HOME:
-        if air_bcm4360 in ("tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker") and desktop_volume != "6ada85bb":
+        if air_bcm4360 in ("tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance") and desktop_volume != "6ada85bb":
             raise ValueError("Air7,1 transmit testing requires the verified workspace")
-        if air_bcm4360 not in ("attach", "prepare", "receive", "sustain", "discover", "tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker") or version != f"ram-usb-v22-desktop-{desktop_volume}":
-            raise ValueError("MacBookAir7,1 permits only BCM4360 attach, prepare, receive, sustain, discover, tx-hold, probe-once, associate, wpa-proof, dhcp, http or worker")
+        if air_bcm4360 not in ("attach", "prepare", "receive", "sustain", "discover", "tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance") or version != f"ram-usb-v22-desktop-{desktop_volume}":
+            raise ValueError("MacBookAir7,1 permits only BCM4360 attach, prepare, receive, sustain, discover, tx-hold, probe-once, associate, wpa-proof, dhcp, http, worker or endurance")
         home = {"attach": AIR71_ATTACH, "prepare": AIR71_PREPARE, "receive": AIR71_RECEIVE,
                 "sustain": AIR71_SUSTAIN, "discover": AIR71_DISCOVER, "tx-hold": AIR71_HOLD,
-                "probe-once": AIR71_PROBE, "associate": AIR71_ASSOC, "wpa-proof": AIR71_WPA, "dhcp": AIR71_DHCP, "http": AIR71_HTTP, "worker": AIR71_WORKER}[air_bcm4360]
+                "probe-once": AIR71_PROBE, "associate": AIR71_ASSOC, "wpa-proof": AIR71_WPA, "dhcp": AIR71_DHCP, "http": AIR71_HTTP, "worker": AIR71_WORKER, "endurance": AIR71_ENDURANCE}[air_bcm4360]
     elif air_bcm4360 and home != AIR_HOME and not air61_wifi:
         if (home or air_bcm4360 not in AIR61_RADIO or not air61_desktop_host()
                 or version != f"ram-usb-v22-desktop-{desktop_volume}"):
@@ -3458,7 +3464,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"ram-usb-v{4 if air61_idle_trial == 'adaptive' else 3}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
-    elif home in (AIR71_ATTACH, AIR71_PREPARE, AIR71_RECEIVE, AIR71_SUSTAIN, AIR71_DISCOVER, AIR71_HOLD, AIR71_PROBE, AIR71_ASSOC, AIR71_WPA, AIR71_DHCP, AIR71_HTTP, AIR71_WORKER):
+    elif home in (AIR71_ATTACH, AIR71_PREPARE, AIR71_RECEIVE, AIR71_SUSTAIN, AIR71_DISCOVER, AIR71_HOLD, AIR71_PROBE, AIR71_ASSOC, AIR71_WPA, AIR71_DHCP, AIR71_HTTP, AIR71_WORKER, AIR71_ENDURANCE):
         version = version.replace("ram-usb-", home, 1)
         sources["srvros.elf"] = ROOT / f"build/air71-{air_bcm4360}/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-air71/AIRBOOT.EFI"
@@ -4139,6 +4145,8 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles-guide",
                            help="Open the attended checklist in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("endurance"), dest="air_bcm4360", action="store_const",
+                           const="endurance", help="Air7,1 two one-minute WPA2 series with three example.com GETs each")
     bcm_group.add_argument(bcm4360_option("worker"), dest="air_bcm4360", action="store_const",
                            const="worker", help="Air7,1 two WPA2 connections with three example.com GETs each")
     bcm_group.add_argument(bcm4360_option("http"), dest="air_bcm4360", action="store_const",

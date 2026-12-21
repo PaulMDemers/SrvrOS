@@ -2572,6 +2572,33 @@ the replacement link and normal worker shutdown. This tests recovery
 from a simulated device notification with real encrypted traffic.
 Home and recovery from an unexpected radio outage remain separate tests.
 
+#### Air7,1 BCM4360 endurance
+
+Run `make -j2 test-air71-endurance air71-endurance`. Stage with
+`--desktop-volume 6ADA-85BB --air-bcm4360-endurance`. Verify both EFI paths
+refuse the wrong board before input. Keep AC, the workspace drive and the
+router connected. Enter the password once in the hidden local prompt.
+Allow four minutes after input before photographing a stuck diagnostic
+and returning to Ubuntu. Do not include credentials in a photo.
+
+Apply the [worker reconnect checks](#air71-worker-reconnect) with these
+timing changes. Require two separate one-minute series with three GETs
+to `example.com` per connection, separated by a simulated local link
+loss and a fresh WPA2 handshake. Each series must span at least 60 s
+with two 30 s gaps. Only the private endurance kernel permits the extra
+56 s for resident HTTP. DHCP and DNS keep the 14 s bootstrap deadline.
+Refuse further HTTP at the lease renewal point. The radio limit is
+71 s per pass including both surveys. Each pair of pauses allows at most
+6,500 scheduler waits. Require observed poll progress within 250 ms
+throughout each gap and retain the independent 250 ms queue drain bound.
+
+Check both `air71-endurance` records against their series spans and the
+second against the final radio time. Require all six successful exchanges,
+the worker and address cleared on both passes, final provider retirement,
+balanced mappings, key removal, two DMA scrubs, clean PCI handback and
+verified exit logs. Verify Ubuntu Wi-Fi after return. This test does
+not establish lease renewal, physical outage recovery or Home operation.
+
 #### Air BCM4360 scheduled TCP
 
 The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the

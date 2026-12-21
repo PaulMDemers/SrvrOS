@@ -217,6 +217,13 @@ results. All 392 prior files matched and both offline checks passed.
 Ubuntu reconnected on channel 161. Recovery verified and request
 cleared. No boot armed.
 
+The [endurance trial](../testing.md#air71-bcm4360-endurance) uses a
+separate private kernel and the same six GETs. Each connection must
+stay active across two 30-second pauses. Record the longest gap in
+observed worker progress, busy ticks and per-pass radio time. Keep
+the short worker image's bootstrap and shutdown checks. Hardware
+qualification is pending.
+
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
 
