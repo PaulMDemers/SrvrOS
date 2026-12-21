@@ -7916,3 +7916,41 @@ Normal and AddressSanitizer/UndefinedBehaviorSanitizer runs of
 `test-vmm-alias-inventory` and `test-pro121-post-exit` passed. The
 native freestanding VMM preprocessor output was byte-identical to
 the parent revision.
+
+### Preemption and cancellation during inspection · 21 December 2026
+
+The [deterministic host scheduler](../../tools/pro121_preemption.inc)
+injects requests into the existing three-root VMM fixture. It rotates
+among six points before mapping, in the map invalidation callback,
+with a validated leaf, halfway through staging a page, in the unmap
+callback and after verified removal. A request in a critical section
+sets a pending flag. Dispatch waits for an empty slot and a confirmed
+invalidation. No actual interrupts or scheduler changes are involved.
+
+The continuation records the kernel root, guard epoch, read serial,
+completed page count and invalidation count. During suspension a second
+read is refused. Both peer address spaces run before the owner resumes.
+Before publishing the staged page the fixture checks the continuation
+against current state, the peer inventory and the absence of aliases.
+It consumes the continuation once. Both full walks matched after 65
+requests, 44 deferred dispatches, 65 resumes and 195 simulated switches.
+
+Cancellation was tested at all six request points, on either peer,
+on return to the owner, immediately before publication and immediately
+before publication of the final page of the second walk. All 11 cases
+left the interrupted page's destination unchanged and produced no live
+snapshot. Clean cancellation returns to the owner, verifies removal,
+unregisters peers, removes temporary RAM mappings and closes the guard.
+A failed unmap during cancellation instead retains the guard. Altered
+epoch, serial, root, progress and an unexpected peer alias also block
+resumption. These are isolated fixture processes, with no native recovery
+claim for an interrupted switch.
+
+The next limitation is asynchronous work. These tests use one CPU,
+fixed roots and deterministic callbacks with masked interrupts. They
+cannot establish real preemptive, SMP, firmware or device exclusion.
+No production scheduling, USB timing or hardware settings changed.
+
+The `test-pro121-owner` cases produced matching results in optimized
+and AddressSanitizer/UndefinedBehaviorSanitizer builds, including 51
+retained faults. The alias-inventory and post-exit regressions passed.
