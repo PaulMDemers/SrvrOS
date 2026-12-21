@@ -9,6 +9,37 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 early status after cold and warm starts · 21 December 2026
+
+Both unattended runs passed on da7055c7c24af915 (b91569ca0), with the
+same qualified manifest. Ubuntu recorded a reboot and a poweroff respectively.
+The first workspace-present VM timed out in Settings. Both VM cases passed
+on the byte-identical rerun.
+
+| PCIe observation | Cold | Warm |
+| --- | --- | --- |
+| RP03 Device Status before first endpoint ID read | 0x0010 | 0x0011 |
+| BCM4360 Device Status after board identification | 0x0012 | 0x0012 |
+| First endpoint AER uncorrectable / correctable, before enumeration | 0x8000 / 0x2000 | 0x8000 / 0x2000 |
+
+RP03 Correctable Error Detected differed before this probe addressed the
+card. Reading the endpoint left RP03 status unchanged. Each early sample
+matched its pre-ECAM repeat and the corresponding pre-scan fields. Neither
+link nor the sampled error flags changed across enumeration. Completer Abort
+and Advisory Non-Fatal remained set at the last fence check on both boots.
+
+The first standard status read follows the loader and board identification.
+Extended AER first becomes observable via validated ECAM. These sticky flags
+cannot date the events or establish a firmware cause. To narrow the window,
+review a read-only pre-kernel checkpoint before the loader starts SrvrOS.
+
+Both runs inherited Command 0x0006. One write changed it to 0x0402 and
+bus mastering stayed disabled through exit. No driver attachment, DMA grant,
+BAR access, reset experiment or error clearing. Four snapshots per run
+matched replay. All 360 warm and 364 cold pre-existing files were unchanged.
+Ubuntu recovered the original PCI binding and selectors, clean exFAT,
+unchanged GRUB and no pending boot request.
+
 ### BCM4360 earliest handoff scope · 21 December 2026
 
 On a88e903d5 (main ed685b4dd reviewed separately) add a dedicated
