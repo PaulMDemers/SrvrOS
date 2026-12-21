@@ -9,12 +9,34 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 offline elapsed-time scope · 21 December 2026
+### BCM4360 offline D11 elapsed time · 21 December 2026
 
-Extend the host-only D11 guard and replay from 3692e3bd1 with simulated
-elapsed time, delayed register completions and cross-attempt isolation.
-Use the same pinned STA and archived sessions. Next checkpoint is host
-regressions and sanitizer evidence on #681. No native changes or device I/O.
+Extended 3692e3bd1 on #681 with a deterministic host clock. The guard
+checks time at request issue and completion, on simulated waits, and on
+watchdog samples without a reply. Each sequence has its own inclusive
+6,000 µs deadline plus the existing requested-delay and retry limits.
+The second can start at the exact end of the first budget. A single
+outstanding request has a unique ticket that survives neither completion
+nor failure. Tickets are never reused across polls, sequences or attempts.
+
+With the archived sessions and pinned object, the private command below
+passed 134 additional runs (38 on time, 48 expirations and 48 fresh
+retries). Final readbacks at 5,999 and 6,000 µs passed. At 6,001 µs the
+guard stopped before the next MAC request. Late and absent replies were
+injected separately at every nominal read in both sequences. The harness
+also rejected 6,813 deliberately replayed obsolete tickets.
+
+Initial status readiness followed virtual time with 2 µs reads and
+10 µs waits. In a separate 500-busy-response test, changing status latency
+from 1 to 2 µs exhausted the elapsed budget with unchanged requested waits.
+Scheduler overrun, backward time, overflow and overlapping requests were
+also covered. Existing 167 observation and 342 guarded runs passed.
+Host ASan and UBSan results matched with the private object uninstrumented.
+
+This is a timing model. It cannot interrupt a blocking physical load or
+establish hardware response times. No native attachment, device I/O or
+DMA. Next model recovery from uncertain clock and reset state with
+independent containment after a missing or late reply.
 
 ### BCM4360 offline D11 supervision · 21 December 2026
 

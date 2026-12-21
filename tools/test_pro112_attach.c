@@ -196,9 +196,11 @@ static bool phy_request(unsigned off,unsigned n,bool write) {
 }
 static bool clock_replay;
 static struct d11_guard *active_guard;
+static unsigned delay_overrun;
 static void guard_delay(uint64_t us) {
     if(stall)d11_stop(active_guard,D11_ABORT);
-    if(!d11_delay(active_guard,us))timeout(DELAY_FAILED,(unsigned)us);
+    if(!d11_delay(active_guard,us) || !d11_advance(active_guard,delay_overrun))
+        timeout(DELAY_FAILED,(unsigned)us);
 }
 static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write);
 static bool reset_request(unsigned off,unsigned n,bool write) {
@@ -1295,6 +1297,7 @@ int main(void) {
     puts("PASS 79 pattern trials, both readback pairs, restore and control mismatch paths");
     clock_cases();
     guard_cases();
+    elapsed_cases();
     for(unsigned i=0;i<68;i++) {
         version_case(patterns[i],0xffff,ASSERT_THEN_CLEAR,1);
         version_case(patterns[i],0x0b01,ASSERT_THEN_CLEAR,1);

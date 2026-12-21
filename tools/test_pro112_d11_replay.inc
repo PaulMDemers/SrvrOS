@@ -72,11 +72,62 @@ static void clock_script(unsigned phase,unsigned iost,unsigned tries,unsigned gr
     expect_clock(s,CLK_CTL,false,lost?0:mask|5);
 }
 
+/* A response can arrive late even when the STA asked for no delay.
+ * Ignore obsolete tickets before handing a value to the sequence guard.
+ * The watchdog also advances when a response never arrives. */
+enum timing_mode { IMMEDIATE, FINAL_AT, LATE_READ, NO_REPLY, SLOW_POLL, OVERSLEEP, READY_AT };
+static enum timing_mode timing;
+static unsigned time_arg;
+static uint64_t old_ticket;
+static unsigned discarded;
+
+static void clock_response(struct d11_guard *g,struct clock_script *s,
+                           struct clock_event *e,unsigned phase,unsigned off) {
+    uint64_t ticket=d11_issue(g,g->now);
+    assert(ticket);
+    if(old_ticket) {
+        assert(!d11_complete(g,old_ticket,g->now) && g->pending==ticket && !g->error);
+        discarded++;
+    }
+    old_ticket=ticket;
+    unsigned latency=0;
+    /* In a two-sequence boundary trial, exhaust the first budget
+     * exactly. The second must get a fresh deadline on the same clock. */
+    if(timing==FINAL_AT && g->stage==D11_RUNNING) {
+        unsigned due=phase==target_phase?time_arg:D11_LIMIT_US;
+        assert(g->now-g->start<due);
+        latency=due-(unsigned)(g->now-g->start);
+    }
+    if(phase==target_phase) {
+        if(timing==SLOW_POLL && off==CLK_STATUS)latency=time_arg;
+        if(timing==OVERSLEEP)delay_overrun=time_arg;
+        if(s->index==cut_point && (timing==LATE_READ || timing==NO_REPLY)) {
+            assert(!e->store);
+            if(timing==NO_REPLY) {
+                assert(!d11_advance(g,D11_LIMIT_US+1));
+                timeout(POLL_TIMEOUT,off);
+            }
+            latency=time_arg;
+        }
+    }
+    bool scheduled=phase==target_phase && timing==READY_AT && g->stage==D11_IDLE;
+    if(scheduled)latency=2;
+    if(!d11_complete(g,ticket,g->now+latency))timeout(POLL_TIMEOUT,off);
+    if(scheduled) {
+        /* Readiness is scheduled in virtual time, independent of poll count. */
+        e->value=g->now-g->start<time_arg;
+        if(e->value)e->repeat++;
+    }
+}
+
 static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write) {
     struct clock_script *s=&scripts[phase];
     assert(!missing && cfg[1]==baseline[1] && cfg[0x80/4]==CC+4096 && cfg[0x70/4]==WRAP+4096);
     struct d11_guard *g=&guards[phase];
-    if(supervised && s->index==0)active_guard=g;
+    if(supervised && s->index==0) {
+        if(phase)g->start=g->now=guards[0].now;
+        active_guard=g;
+    }
     assert(s->index<=s->length);
     if(s->index==s->length) {
         assert(!supervised || (g->stage==D11_DONE && !g->error));
@@ -90,6 +141,7 @@ static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write) {
         timeout(POLL_TIMEOUT,off);
     }
     if(supervised) {
+        clock_response(g,s,e,phase,off);
         unsigned value=write?offered:e->value;
         bool denied=e->deny;
         if(phase==target_phase && s->index==cut_point) {
@@ -151,6 +203,7 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
     clock_script(phase,iost,tries,group,busy);
     guards[0]=(struct d11_guard){.stage=D11_START};
     guards[1]=(struct d11_guard){.stage=D11_IOST,.second=true};
+    delay_overrun=0;
     clock_replay=true;
     assert(!run(0x200));
     clock_replay=false;
@@ -168,7 +221,18 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
     if(supervised) {
         struct d11_guard *g=&guards[phase];
         if(phase)assert(guards[0].stage==D11_DONE && !guards[0].error);
-        assert(g->error==expected_error);
+        assert(g->error==expected_error && !g->pending);
+        if(timing==FINAL_AT) {
+            assert(g->now-g->start==time_arg);
+            if(phase)assert(g->start==D11_LIMIT_US);
+        }
+        if(timing==READY_AT && !expected_error)assert(s->polls==4+(time_arg+9)/12);
+        if(expected_error==D11_EXPIRED) {
+            assert(g->now-g->start>D11_LIMIT_US && g->delay<D11_LIMIT_US);
+            if(timing==LATE_READ || timing==NO_REPLY)assert(s->index==cut && s->calls==cut);
+            if(timing==FINAL_AT)assert(g->stage==D11_RUNNING);
+            assert(!d11_complete(g,old_ticket,g->now));
+        }
         guarded++;
         if(expected_error) {
             assert(!boundary_stop && active_guard==g && s->index<s->length);
@@ -184,7 +248,18 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
              * the failed fixture or overwrite its first failure. */
             assert(!d11_check(g,CLK_STATUS,4,false,0,false));
             assert(!d11_delay(g,1) && !d11_check(g,0x120,4,true,CONTROL,false));
-            assert(g->error==expected_error);
+            assert(g->error==expected_error && !g->pending);
+        if(timing==FINAL_AT) {
+            assert(g->now-g->start==time_arg);
+            if(phase)assert(g->start==D11_LIMIT_US);
+        }
+        if(timing==READY_AT && !expected_error)assert(s->polls==4+(time_arg+9)/12);
+        if(expected_error==D11_EXPIRED) {
+            assert(g->now-g->start>D11_LIMIT_US && g->delay<D11_LIMIT_US);
+            if(timing==LATE_READ || timing==NO_REPLY)assert(s->index==cut && s->calls==cut);
+            if(timing==FINAL_AT)assert(g->stage==D11_RUNNING);
+            assert(!d11_complete(g,old_ticket,g->now));
+        }
             active_guard=NULL;
             contained++;
         } else assert(!active_guard && boundary_stop && g->stage==D11_DONE);
@@ -276,4 +351,43 @@ static void guard_cases(void) {
     }
     supervised=false;
     printf("PASS D11 guarded: %u runs, %u faults contained with fresh retries\n",guarded,contained);
+}
+
+static void timed_case(unsigned phase,enum timing_mode mode,unsigned arg,unsigned cut,
+                       enum d11_error error) {
+    timing=mode;
+    time_arg=arg;
+    expected_error=error;
+    clock_case(phase,NORMAL_CLOCK,1,0,mode==SLOW_POLL?500:0,cut,0x1008);
+    timing=IMMEDIATE;
+    if(error) {
+        expected_error=D11_OK;
+        clock_case(1,NORMAL_CLOCK,1,0,0,0,0x1008);
+    }
+}
+
+static void elapsed_cases(void) {
+    unsigned runs=guarded,faults=contained,stale=discarded;
+    supervised=true;
+    mutation=UNCHANGED;
+    for(unsigned p=0;p<2;p++) {
+        timed_case(p,FINAL_AT,5999,0,D11_OK);
+        timed_case(p,FINAL_AT,6000,0,D11_OK);
+        timed_case(p,FINAL_AT,6001,0,D11_EXPIRED);
+        timed_case(p,SLOW_POLL,1,0,D11_OK);
+        timed_case(p,SLOW_POLL,2,0,D11_EXPIRED);
+        timed_case(p,OVERSLEEP,6000,0,D11_EXPIRED);
+        for(unsigned ready=1;ready<=15;ready++)
+            timed_case(p,READY_AT,ready,0,D11_OK);
+        timed_case(p,READY_AT,5900,0,D11_OK);
+        timed_case(p,READY_AT,6001,0,D11_EXPIRED);
+        for(unsigned i=0;i<13+2*p;i++) {
+            if(scripts[p].events[i].store)continue;
+            timed_case(p,LATE_READ,6001,i,D11_EXPIRED);
+            timed_case(p,NO_REPLY,0,i,D11_EXPIRED);
+        }
+    }
+    supervised=false;
+    printf("PASS D11 elapsed: %u runs, %u expirations with retries, %u stale tickets dropped\n",
+           guarded-runs,contained-faults,discarded-stale);
 }
