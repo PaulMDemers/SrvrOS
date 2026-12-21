@@ -53,7 +53,7 @@ static bool hsw_park_check(struct hsw_wake_result *r,const struct hsw_wake_io *i
         io->read(0x22030)==pos && io->read(0x22034)==pos && io->read(0x22074)==pos &&
         io->read(0x2203c)==(disabled?0xf000u:0xf001u) && hsw_wake_held(r,io);
 }
-#ifdef SRVROS_AIR61_REHEARSE
+#if defined(SRVROS_AIR61_REHEARSE) || defined(SRVROS_AIR62_REHEARSE)
 #include "haswell_rehearse.inc"
 #endif
 static bool hsw_park(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
@@ -65,7 +65,7 @@ static bool hsw_park(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  park_control=io->read(0x2203c);
  if(park_control!=0xf000)return false;
  for(;park_verified<2;park_verified++)if(!hsw_park_check(r,io,true))return false;
-#ifdef SRVROS_AIR61_REHEARSE
+#if defined(SRVROS_AIR61_REHEARSE) || defined(SRVROS_AIR62_REHEARSE)
  return rh_run(r,io);
 #else
  return true;

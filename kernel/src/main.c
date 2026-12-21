@@ -1206,6 +1206,9 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
          (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily") ||
                    scratch_take(&p, " srvros.air62-home=scanout") || scratch_take(&p, " srvros.air62-home=backing") ||
+#ifdef SRVROS_AIR62_REHEARSE
+                   scratch_take(&p, " srvros.air62-home=map") ||
+#endif
                    scratch_take(&p, " srvros.air62-home=ggtt")) && !*p))));
     if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
@@ -3226,7 +3229,13 @@ void kmain(void) {
     bool ssd_session = cmdline_has_token(cmdline, "srvros.ssd=read-only");
     bool standard_desktop = ssd_session && !ssd_browse;
     bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
-    bool ggtt62 = cmdline_has_token(cmdline,"srvros.air62-home=ggtt");
+#ifdef SRVROS_AIR62_REHEARSE
+    bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=map");
+    if(!map62)halt_forever();
+#else
+    const bool map62=false;
+#endif
+    bool ggtt62 = map62 || cmdline_has_token(cmdline,"srvros.air62-home=ggtt");
     bool backing62 = ggtt62 || cmdline_has_token(cmdline,"srvros.air62-home=backing");
     bool observe62 = backing62 || cmdline_has_token(cmdline,"srvros.air62-home=scanout");
     bool home62 = observe62 || home_trial || cmdline_has_token(cmdline,"srvros.air62-home=daily");
@@ -3351,6 +3360,7 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.storage=ram") && !cmdline_has_token(cmdline,"srvros.sound-trial=1");
     if (pro112_observe) intel_client=INTEL_BOOT_OBSERVER;
 #endif
+    if(map62)intel_client=INTEL_BOOT_BLOCKED;
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
     if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
@@ -4445,6 +4455,20 @@ void kmain(void) {
     if (timer_running && pro112_wake_recipe(cmdline))
         broker112_run();
 #endif
+    bool panel62=false;
+#ifdef SRVROS_AIR62_REHEARSE
+    /* No userspace roots or legacy GPU client while borrowing the slot. */
+    if(!timer_running || !timer_reference_ready() || intel_boot_policy()!=INTEL_BOOT_BLOCKED ||
+       intel_boot_claimed_client())halt_forever();
+    boot_set_framebuffer_quiet(false);
+    workspace_boot(cmdline);
+    panel62=laptop_air62_brightness_start().bound;
+    if(!air62_scanout_observe(ssd_release,panel62,true,true)) {
+        console_write("Air6,2 mapping or USB retirement uncertain. Power cycle required.\n");
+        console_sync();
+        halt_forever();
+    }
+#endif
     bool init_ready = !air61_preinit && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
@@ -4571,7 +4595,7 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_INTERACTIVE
     if (!home112)
 #endif
-        workspace_boot(cmdline);
+        if(!map62)workspace_boot(cmdline);
     if(timer_running && !automatic_probe && !automatic_wifi && !usb_radio_capture &&
        !automatic_storage_only && !automatic_storage_wait &&
        !cmdline_has_token(cmdline,"srvros.usb-hotplug=off"))xhci_hotplug_start();
@@ -5428,11 +5452,10 @@ void kmain(void) {
     }
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
-    bool panel62 = false;
     /* The ordinary Air desktop keeps its verified brightness until shutdown.
      * Capture sessions own their mappings and finish before reaching here. */
     if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe")) {
-        panel62 = laptop_air62_brightness_start().bound;
+        if(!map62)panel62 = laptop_air62_brightness_start().bound;
         if(panel62) gui_light_desktop(false);
         if(timer_running && init_ready) {
             thermal_init();
@@ -5482,7 +5505,7 @@ void kmain(void) {
             console_sync();
             halt_forever();
         }
-        if (observe62 && !air62_scanout_observe(ssd_release, panel62, backing62, ggtt62)) {
+        if (observe62 && !map62 && !air62_scanout_observe(ssd_release, panel62, backing62, ggtt62)) {
             console_write("Display mapping retirement or USB report failed. Restart manually.\n");
             console_sync();
             halt_forever();

@@ -116,6 +116,9 @@ static bool sample(struct survey *s,struct sample *r) {
 }
 
 #include "air62_backing.inc"
+#ifdef SRVROS_AIR62_REHEARSE
+#include "air62_rehearse.inc"
+#endif
 
 static const char *capture(struct survey *s,bool panel,bool *safe,struct backing *b,uint32_t *snapshot) {
     *safe=true;
@@ -148,6 +151,14 @@ static const char *capture(struct survey *s,bool panel,bool *safe,struct backing
         unsigned before=s->reads;
         b->result=survey_backing(s,b,safe,snapshot);
         b->extra=s->reads-before;
+#ifdef SRVROS_AIR62_REHEARSE
+        if(*safe && b->passes==2) {
+            struct survey live=*s;
+            struct backing baseline=*b;
+            rehearse(&live,&baseline,snapshot,safe);
+            if(!*safe)return "unsafe";
+        }
+#endif
     }
 retire:
     while(s->mapped) {
@@ -174,6 +185,9 @@ static void field(const char *key,uint64_t value) {
 #include "air62_ggtt.inc"
 
 bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,bool ggtt) {
+#ifdef SRVROS_AIR62_REHEARSE
+    if(!ggtt || !backing)return false;
+#endif
     if(ggtt && !backing)return false;
     char path[]="/work/srvros-work/air62-scanout-0000000000000000.log";
     char id[17]={0};
@@ -188,11 +202,35 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     struct survey s={0};
     bool safe;
     struct backing b={.result="skipped"};
+#ifdef SRVROS_AIR62_REHEARSE
+    console_write("Air6,2 off-screen mapping rehearsal. No page flips. Please wait.\n"
+                  "If halted here for 60 seconds, photograph and power off fully. Leave USB attached.\n");
+    console_sync();
+#else
     if(backing)console_write("Air6,2 checking display backing and free memory read-only. Please wait.\n");
+#endif
     uint32_t *snapshot=backing?kmalloc(TABLE_WORDS*sizeof(uint32_t)):NULL;
     const char *why=capture(&s,panel_bound,&safe,backing?&b:NULL,snapshot);
-    if(!safe){if(snapshot)kfree(snapshot);return false;}
+    if(!safe)return false; /* Halt with journal and private pages retained. */
     report.used=0;
+#ifdef SRVROS_AIR62_REHEARSE
+    put("air62-map-v1 release=");put(id);put(" stage=");put(trial.stage);
+    field("ext",trial.external);field("count",trial.ext_count);field("mismatch",trial.mismatch);
+    field("asls",trial.asls);field("swsci",trial.swsci);field("nvs",trial.fw_base);field("size",trial.fw_size);
+    field("fw",trial.fw_checks);field("pin",rh_pa);field("route",trial.route_index);field("value",trial.route_value);
+    field("maps",trial.maps);field("retired",trial.retired);field("compares",trial.compares);
+    field("wake",trial.wake.writes);field("samples",trial.wake.samples);field("release_ok",trial.wake.released);
+    field("acquire_polls",trial.wake.polls[0]);field("release_polls",trial.wake.polls[1]);
+    field("park",park_attempts);field("verified",park_verified);field("control",park_control);
+    field("fifo",park_fifo);field("debug",park_debug);field("bound",rh_bound);
+    field("restored",rh_restored);field("invalidate",rh_flushes);field("done",rh_done);
+    put(" plane_writes=0 flips=0\n");
+    for(unsigned i=0;i<trial.wake.samples;i++){
+        put("engine");
+        for(unsigned j=0;j<HSW_WORDS;j++)field("w",trial.wake.words[i][j]);
+        put("\n");
+    }
+#endif
     put(ggtt?"air62-scanout-v3 release=":backing?"air62-scanout-v2 release=":"air62-scanout-v1 release=");put(id);put(" result=");put(why);
     field("width",s.width);field("height",s.height);field("pitch",s.pitch);
     field("physical",s.pa);field("bytes",s.bytes);field("pages",s.pages);field("kind",s.kind);
@@ -223,7 +261,11 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     put("end\n");
     if(report.used>=sizeof(report.text) || vfs_lookup(path) ||
        !fs_write_file(path,(const uint8_t *)report.text,report.used) || !workspace_sync())return false;
+#ifdef SRVROS_AIR62_REHEARSE
+    console_printf("Air6,2 rehearsal: %s. Report saved. Return to Console and run reboot.\n",trial.stage);
+#else
     if(backing)console_printf("Air6,2 backing: %s. No pages claimed. Return to Console and run reboot.\n",b.result);
     console_printf("Air6,2 scanout: %s, report %s. No display register writes.\n",why,path);
+#endif
     return true;
 }

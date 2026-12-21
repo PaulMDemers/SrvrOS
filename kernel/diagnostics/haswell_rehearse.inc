@@ -1,8 +1,14 @@
-/* Air6,1 cooperative boot. Plane stores only in visible trials. The original
+/* Air6 cooperative boot. Plane stores only in visible trials. The original
  * table is the journal. Never retry or unpin after possible publication. */
+#ifdef SRVROS_AIR62_REHEARSE
+enum { RH_FIRST=0x14000000/4096, RH_PAGES=1356, RH_PTE_MAP=8, RH_FLUSH_MAP=10 };
+_Static_assert(RH_PAGES*4096==6144*904 && RH_PAGES*4<=8192 &&
+               HSW_SLOT0==0x200000+RH_FIRST*4,"Air6,2 padded geometry");
+#else
 enum { RH_FIRST=0x14000000/4096, RH_PAGES=1056, RH_PTE_MAP=8, RH_FLUSH_MAP=10 };
 _Static_assert(HSW_SLOT0==0x200000+RH_FIRST*4 && RH_PAGES*4<=8192 &&
                RH_PAGES*1024==AIR_PADDED,"Air slot geometry");
+#endif
 #ifdef SRVROS_AIR61_MOTION
 enum { RH_SLOTS=2, RH_RETAINED=3 };
 _Static_assert(HSW_SLOT1==HSW_SLOT0+8192 && HSW_WAKE_MAPS==16,"second private slot");
@@ -62,8 +68,12 @@ static bool rh_guard(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  extern void platform_test_hsw_endpoint_start(void);
  platform_test_hsw_endpoint_start();
 #endif
+#ifdef SRVROS_AIR62_REHEARSE
+ if(!rh_pin_ok() || !hsw_wake_route())return false;
+#else
  for(unsigned i=0;i<9;i++)
   if(resource_read(backing_offsets[i])!=hsw_result.sample[0].endpoint.v[HW_CONTROL+i])return false;
+#endif
  return hsw_wake_held(r,io);
 }
 #ifdef SRVROS_AIR61_FLIP_ONCE

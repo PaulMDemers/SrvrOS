@@ -1,0 +1,80 @@
+"""Verify one Air6,2 off-screen mapping receipt and its nested preflight."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+from air62_scanout import fields, parse as survey
+
+KEYS = ("ext count mismatch asls swsci nvs size fw pin route value maps retired compares "
+        "wake samples release_ok acquire_polls release_polls park verified control fifo debug "
+        "bound restored invalidate done")
+STAGES = "skipped|layout|owner|firmware|pin|private|journal|maps|route|engine|restored"
+
+
+def parse(data, release):
+    if len(data) >= 12288 or not re.fullmatch("[0-9a-f]{16}", release):
+        raise ValueError("Invalid mapping receipt size or release")
+    header, _, body = data.partition(b"\n")
+    match = re.fullmatch(rf"air62-map-v1 release={release} stage=({STAGES})" + fields(KEYS)
+                         + " plane_writes=0 flips=0", header.decode("ascii"))
+    if not match:
+        raise ValueError("Missing off-screen mapping receipt")
+    m = {key: int(value, 16) for key, value in match.groupdict().items()}
+    if (m["samples"] > 2 or m["maps"] != m["retired"] or m["maps"] > 20
+            or m["wake"] not in (0, 2) or m["release_ok"] != m["wake"]//2
+            or m["compares"] > 2 or m["fw"] > 6
+            or (m["wake"] and (m["compares"] != 2 or m["fw"] != 6 or m["maps"] != 20
+                               or not 1 <= m["acquire_polls"] <= 4096 or not 1 <= m["release_polls"] <= 4096))):
+        raise ValueError("Incomplete wake or cleanup")
+    rows = []
+    for _ in range(m["samples"]):
+        line, _, body = body.partition(b"\n")
+        if not re.fullmatch(rb"engine(?: w=00000000[0-9a-f]{8}){22}", line):
+            raise ValueError("Invalid engine sample")
+        rows.append([int(word[2:], 16) for word in line.split()[1:]])
+    report = survey(body, release, require_ggtt=True)
+    m.update(stage=match[1], engines=rows, plane_writes=0, flips=0)
+    report["mapping"] = m
+    if m["stage"] != "restored":
+        if any(m[k] for k in ("park", "verified", "bound", "restored", "invalidate", "done")):
+            raise ValueError("Uncertain transition")
+        report["review"].append("mapping " + m["stage"])
+        return report
+    b, g = report["backing"], report["ggtt"]
+    if (report["review"] != ["occupied"] or b["result"] != "occupied" or not g["complete"]
+            or m["wake"] != 2 or len(rows) != 2 or m["park"] != 1 or m["verified"] != 2
+            or m["control"] != 0xf000 or m["debug"] or m["fifo"] == 0xffffffff or m["fifo"] & 127 <= 20
+            or m["mismatch"] or m["route"] or m["value"] or m["done"] != 1 or m["invalidate"] != 2
+            or m["bound"] != 1356 or m["restored"] != 1356
+            or m["pin"] % 0x800000 or not 0x10000000 <= m["pin"] <= 0x80000000-1484*4096
+            or m["swsci"] != 0x8000 or m["asls"] & 3 or m["asls"] % 4096 > 4096-0x308
+            or not m["nvs"] <= (m["asls"] & ~4095) or m["asls"] + 8192 > m["nvs"] + m["size"]
+            or m["asls"] + 8192 > b["table"] or not 2 <= m["count"] <= 4096
+            or m["ext"] & 4095 or m["ext"] < 0x80000000 or m["ext"] + m["count"]*4096 > b["table"]):
+        raise ValueError("Mapping transaction does not match the rehearsal")
+    pos = rows[0][12]
+    expected = [0]*12 + [pos, pos, 0x1ef0000, 0xf001, 0, 0x200, pos, 0, 0, 0]
+    if not 0 < pos < 65536 or pos & 7 or rows != [expected, expected]:
+        raise ValueError("Inconsistent engine state")
+    aperture = g["regions"]["aperture"]
+    if (b["first"] != 0x8da00001 or b["table"] != 0x8d800000 or b["base"] != 0x8da00000
+            or b["end"] != 0x8fa00000 or b["gc"] != 0x209 or b["arb"] != 0x16661056
+            or b["tile"] or b["enabled"] != 1 or b["fence"] != 0x00fff02f00000001
+            or aperture["external"] != m["count"] or aperture["stolen"] != 8192-1356
+            or aperture["page0"] != 65536-8192+1-m["count"]
+            or any(r["page0"] != r["end"]-r["start"] for r in g["regions"].values() if r["start"])):
+        raise ValueError("Unexpected inherited GGTT layout")
+    # The backing subreport correctly refused empty-slot admission.
+    # The separate cooperative rehearsal accounts for the alias restore.
+    report["review"] = []
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("release")
+    args = parser.parse_args()
+    with args.report.open("rb") as stream:
+        print(json.dumps(parse(stream.read(12288), args.release), indent=2))

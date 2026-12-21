@@ -12119,3 +12119,18 @@ test-air62-scanout: $(LIMINE_PROTOCOL_DIR)/.ready
 
 build/kernel/src/air62_scanout.c.o: kernel/src/air62_backing.inc kernel/src/air62_ggtt.inc kernel/src/air62_scanout.h
 build/kernel/src/main.c.o: kernel/src/air62_scanout.h
+
+# The Air6,2 off-screen write path is absent from the regular kernel.
+AIR62_REHEARSE_OBJ := build/air62-rehearse/main.c.o build/air62-rehearse/air62_scanout.c.o
+build/air62-rehearse/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -c $< -o $@
+-include $(AIR62_REHEARSE_OBJ:.o=.d)
+build/air62-rehearse/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_REHEARSE_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-map
+test-air62-map: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-map$(HOST_EXE)
+	python3 -B tools/test_air62_map.py

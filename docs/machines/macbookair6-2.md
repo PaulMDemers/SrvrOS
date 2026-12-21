@@ -2497,3 +2497,44 @@ dedicated build, board-specific validation, private pinned memory and
 verified restoration. No page flips, no changes to daily admission, SSD
 write policy or recovery. Firmware and engine state remain unqualified
 on this unit until observed under the new guards.
+
+### Air6,2 off-screen mapping rehearsal (v24)
+
+Build `make build/air62-rehearse/srvros.elf build/air62-home-image/initramfs.tar`
+and stage with `python3 -B tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-map`.
+Only the dedicated kernel accepts the exact recipe. Run on AC with
+the workspace attached, no external display and no other graphics client.
+Ubuntu remains the default. Keep the independent recovery release.
+
+Before launching init, block the ordinary graphics client and take the
+display lease. Require the v23 checks plus a full journal matching the
+reserved 32 MiB prefix, one reserved external run and uniform page-zero
+aliases elsewhere. Require the PCI firmware pointer to identify a single
+covering ACPI NVS descriptor, matching idle Intel mailbox observations,
+stable cache configuration, a sole kernel root and the exact display
+route. The command buffer must be unique. Pin 1356 private pages plus
+128 guard pages below 2 GiB, outside all present mappings. Check the
+direct alias, initialize and flush the allocation. Recheck the complete
+table before any wake request.
+
+This is a cooperative boot experiment. It assumes no hidden firmware or
+DMA client. The shared Haswell wake and idle blitter checks can refuse
+before binding. A successful run disables the idle blitter until reset,
+temporarily replaces 1356 entries at 320 MiB, verifies each store,
+invalidates and reads back, restores in reverse and repeats verification.
+The primary plane stays read-only. Full table, guards, firmware and
+wake release are checked after the transaction. No published pages
+are freed before reset. A posting read cannot prove TLB retirement.
+
+Safe refusals save diagnostics and continue to Home. An uncertain
+transition requires a full power cycle without retry. Photograph a
+halt and leave USB attached. When Home starts, check settings, return
+to Console and run `reboot`. Use `python3 -B tools/air62_map.py REPORT RELEASE`.
+The nested v3 survey describes the initial read-only observation only.
+Require a restored receipt and a clean workspace comparison. Neither
+a safe refusal nor a simulated restore qualifies physical page flips.
+
+The Air6,1 wake, park, rehearsal, flip and motion regressions, the
+Air6,2 simulated mapping and scanout tests, and the regular USB Home VM
+passed. Mapping faults exercise retained pins and fail-stop behavior.
+Physical qualification remains pending.

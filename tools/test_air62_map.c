@@ -1,0 +1,200 @@
+/* Drive the dedicated kernel path with a simulated Air6,2 controller.
+ * Use the real display lease, wake, park, bind and restoration code. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#define AIR62_MAP_TEST 1
+#define AIR62_SCANOUT_TEST 1
+#define SRVROS_AIR62_REHEARSE 1
+#define SRVROS_PLATFORM_HOST_TEST 1
+static uint32_t mock_read(unsigned);
+static uint32_t mock_firmware(unsigned);
+#include "../kernel/src/air62_scanout.c"
+
+volatile struct limine_framebuffer_request framebuffer_request;
+volatile struct limine_memmap_request memmap_request;
+static struct pci_device gpu={.device=2},host,pch={.device=31};
+static const char *fault;
+static bool scenario(const char *s){return !strcmp(fault,s);}
+static uint32_t table[TABLE_WORDS],dma[HSW_COPY_BYTES/4];
+static bool pinned,irq_off,awake,parked,saved;
+static unsigned stores,invalidates,passes;
+static uint64_t ticks=1;
+static uint64_t mappings[64],attrs[64];
+
+bool display_profile_is_air62_board(void){return true;}
+bool display_present_handoff_idle(void){return true;}
+unsigned intel_boot_policy(void){return INTEL_BOOT_BLOCKED;}
+unsigned intel_boot_claimed_client(void){return scenario("owner");}
+bool timer_reference_ready(void){return true;}
+uint64_t timer_monotonic_us(void){return ticks++;}
+bool timer_delay_us(uint64_t us){ticks+=us;return true;}
+static uint64_t disable_irqs(void){assert(!irq_off);irq_off=true;return 1;}
+static void restore_irqs(uint64_t f){assert(irq_off&&f);irq_off=false;}
+static bool cache_check(bool first){return first||!scenario("cache");}
+void *kmalloc(size_t size){return malloc(size);}
+void kfree(void *ptr){free(ptr);}
+uint64_t pmm_free_frames(void){return 943057;}
+bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag){
+    if(tag==PMM_FRAME_RESERVED)return pa==0x82000000&&count==1267&&!scenario("reserved");
+    if(tag==PMM_FRAME_DMA)return pa==0x10000000&&pinned&&count==HSW_SLOT_PAGES;
+    return tag==PMM_FRAME_FREE&&!pinned;
+}
+uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t pa,enum pmm_frame_tag tag){
+    assert(!pinned&&count==HSW_SLOT_PAGES&&pa==0x10000000&&tag==PMM_FRAME_DMA);
+    pinned=true;return pa;
+}
+void *pmm_phys_to_virt(uint64_t pa){assert(pa==0x10000000&&pinned);return dma;}
+const struct pci_device *pci_find_by_class(uint8_t c,uint8_t sub){return c==6?(sub?&pch:&host):&gpu;}
+uint32_t pci_read_config32(const struct pci_device *p,uint8_t off){
+    if(p==&pch)return 0x9c438086;
+    if(p==&host){
+        if(!off)return 0x0a048086;
+        if(off==0xb0)return 0x8da00000;
+        if(off==0xb4)return 0x8d800000;
+        assert(off==0xbc);return 0x8fa00000;
+    }
+    switch(off){
+    case 0:return 0x0a268086;
+    case 8:return 0x03000009;
+    case 0x2c:return 0x011b106b;
+    case 0x10:return MMIO|4;
+    case 0x18:return APERTURE|12;
+    case 0x5c:return 0x8da00000;
+    case 0xfc:return 0x8cd18190;
+    case 0xe8:return 0x8000;
+    default:assert(off==0x14||off==0x1c);return 0;
+    }
+}
+uint16_t pci_read_config16(const struct pci_device *p,uint8_t o){(void)p;return o==0x50?0x209:o==4?2:0;}
+uint8_t pci_read_config8(const struct pci_device *p,uint8_t o){assert(p==&gpu&&o==0xd0);return 1;}
+uint64_t vmm_current_address_space(void){return 1;}
+uint64_t vmm_kernel_address_space(void){return 1;}
+bool vmm_diagnostic_sole_kernel_root(uint64_t root){return irq_off&&root==1;}
+#define FB 0xffff8000a0000000ull
+static unsigned index_of(uint64_t va){assert(va>=WINDOW&&va<WINDOW+64*4096);return (va-WINDOW)/4096;}
+bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa){
+    assert(root==1);
+    if(va>=FB&&va<FB+5529600){*pa=APERTURE+(va-FB);return true;}
+    *pa=mappings[index_of(va)];return *pa!=0;
+}
+bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t flags){
+    unsigned i=index_of(va);
+    assert(root==1&&!display_access_allowed()&&!mappings[i]&&(flags&VMM_PAGE_NO_EXECUTE));
+    if(flags&VMM_PAGE_WRITABLE)
+        assert(pa==MMIO+0xa000 || pa==MMIO+0x22000 || pa==MMIO+0x250000 ||
+               pa==MMIO+0x251000 || pa==MMIO+0x101000);
+    mappings[i]=pa;attrs[i]=flags;return true;
+}
+bool vmm_unmap_page_in_space(uint64_t root,uint64_t va,uint64_t *pa){
+    unsigned i=index_of(va);assert(root==1&&mappings[i]);
+    *pa=mappings[i];mappings[i]=0;return true;
+}
+bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool wr){
+    unsigned i=index_of(va);assert(root==1&&bits==39&&irq_off);
+    return mappings[i]==pa&&attrs[i]==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(wr?VMM_PAGE_WRITABLE:0));
+}
+static uint32_t mock_firmware(unsigned i){return scenario("firmware")?1:fw_expected[i];}
+static uint32_t mock_read(unsigned off){
+    assert(!display_access_allowed());
+    if(off>=0x200000){
+        assert(mappings[5]==MMIO+(off&~4095u));
+        unsigned i=(off-0x200000)/4;
+        if(!i)passes++;
+        if(i==TABLE_WORDS-1&&((passes==3&&scenario("journal"))||(passes==4&&scenario("post"))))return 2;
+        return table[i];
+    }
+    if(off==0x101000)return 0;
+    if(off>=0x100000&&off<0x100100)return off==0x100000?1:off==0x100004?0xfff02f:0;
+    switch(off){
+    case 0x45000:return 0x16661056;
+    case 0x45400:return 0xc0000000;
+    case 0x45404:case 0x45408:case 0x4540c:return 0x40000000;
+    case 0x7f008:return 0xc0000018;
+    case 0x6f400:return 0x82200000;
+    case 0x6f000:return 0x063f059f;
+    case 0x6f00c:case 0x6f010:return 0x039d0383;
+    case 0x6001c:return 0x059f0383;
+    case 0x70180:return 0xd8004400;
+    case 0x70188:return 6144;
+    case 0x70040:return ticks*60/1000000;
+    case 0x60400:case 0x61400:case 0x62400:return 0x30000;
+    case 0x68080:return 0x800000;
+    case 0x64000:return 0x80000011;
+    case 0x64400:return 0x80;
+    case 0x41000:return scenario("route")?1:0x80002900;
+    default:return 0;
+    }
+}
+static uint32_t wake_read(unsigned off){
+    assert(irq_off);
+    if(off==HSW_REQ)return awake;
+    if(off==HSW_ACK)return awake&&!scenario("timeout");
+    if(off==HSW_THREAD)return 0;
+    if(off>=0x40000&&off!=0x120000&&off!=0x120008)return mock_read(off);
+    assert(awake);
+    switch(off){
+    case 0x120008:return 63;
+    case 0x2209c:return 0x200;
+    case 0x22030:case 0x22074:return 0x760;
+    case 0x22034:return scenario("busy")?0x758:0x760;
+    case 0x22038:return 0x1ef0000;
+    case 0x2203c:return parked&&!scenario("park")?0xf000:0xf001;
+    default:return 0;
+    }
+}
+static void request_bit(bool on){assert(irq_off&&on!=awake);awake=on;}
+static void hsw_disable_bcs(void){assert(awake&&!parked&&irq_off);parked=true;}
+static uint32_t rh_read(unsigned i){assert(i<TILE_PAGES&&awake&&parked&&irq_off);return table[SLOT+i];}
+static void rh_store(unsigned i,uint32_t word){
+    assert(pinned&&irq_off&&awake&&parked&&i<TILE_PAGES);
+    if(stores<TILE_PAGES){
+        assert(i==stores&&word==0x10000001+4096*i);
+    }else assert(i==2*TILE_PAGES-1-stores&&word==0x8da00001);
+    stores++;
+    if((scenario("bind")&&stores==100)||(scenario("restore")&&stores==2000))return;
+    table[SLOT+i]=word;
+}
+static bool rh_invalidate(void){assert(stores==++invalidates*TILE_PAGES);return !scenario("invalidate");}
+void platform_test_hsw_endpoint_start(void){}
+bool workspace_active(void){return true;}
+bool fs_is_writable(const char *p){return !strcmp(p,"/work");}
+bool fs_statfs(const char *p,struct fs_info *f){(void)p;f->block_size=512;f->blocks_available=100;return true;}
+const struct vfs_node *vfs_lookup(const char *p){(void)p;return NULL;}
+bool fs_write_file(const char *p,const uint8_t *data,uint64_t size){
+    assert(!strcmp(p,"/work/srvros-work/air62-scanout-0123456789abcdef.log"));
+    assert(display_access_allowed()&&!awake&&!irq_off);
+    for(unsigned i=0;i<N(mappings);i++)assert(!mappings[i]);
+    saved=true;return fwrite(data,1,size,stdout)==size;
+}
+bool workspace_sync(void){return saved;}
+bool console_sync(void){return true;}
+void console_write(const char *p){(void)p;}
+void console_printf(const char *fmt,...){(void)fmt;}
+int main(int argc,char **argv){
+    fault=argc>1?argv[1]:"ok";
+    struct limine_framebuffer f={.address=(void *)FB,.width=1440,.height=900,.pitch=6144,
+        .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.green_mask_size=8,
+        .blue_mask_size=8,.red_mask_shift=16,.green_mask_shift=8},*fp=&f;
+    struct limine_framebuffer_response fr={.framebuffer_count=1,.framebuffers=&fp};
+    struct limine_memmap_entry entries[]={
+        {.base=APERTURE,.length=5529600,.type=LIMINE_MEMMAP_FRAMEBUFFER},
+        {.base=0x8da00000,.length=0x2000000,.type=LIMINE_MEMMAP_RESERVED},
+        {.base=0x10000000,.length=2*CHUNK,.type=LIMINE_MEMMAP_USABLE},
+        {.base=0x8cd14000,.length=0x3f000,.type=LIMINE_MEMMAP_ACPI_NVS}
+    },*ep[]={entries,entries+1,entries+2,entries+3};
+    struct limine_memmap_response mr={.entry_count=N(ep),.entries=ep};
+    framebuffer_request.response=&fr;memmap_request.response=&mr;
+    for(unsigned i=0;i<TABLE_WORDS;i++)
+        table[i]=i<8192?0x8da00001+4096*i:i-8193<1267?0x82000001+4096*(i-8193):0x8da00001;
+    if(scenario("layout"))table[SLOT+STEP+2]=3;
+    bool ok=air62_scanout_observe("0123456789abcdef",true,true,true);
+    if(scenario("ok")){
+        assert(ok&&saved&&parked&&pinned&&invalidates==2&&stores==2712&&passes==4);
+        for(unsigned i=0;i<TILE_PAGES;i++)assert(table[SLOT+i]==0x8da00001);
+    }else if(scenario("bind")||scenario("restore")||scenario("invalidate")||scenario("post")||scenario("park")){
+        assert(!ok&&pinned&&parked&&!saved&&!display_access_allowed());
+    }else assert(ok&&saved&&!stores&&!parked);
+}
