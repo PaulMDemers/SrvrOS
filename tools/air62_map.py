@@ -12,25 +12,51 @@ KEYS = ("ext count mismatch asls swsci nvs size fw pin route value maps retired 
 STAGES = "skipped|layout|owner|firmware|pin|private|journal|maps|route|engine|restored"
 
 
-def parse(data, release, require_v2=False):
+FLIP_KEYS = ("plane_writes flips copies initial private final first latch last "
+             "return_first return_latch return_last private_live surface")
+
+
+def check_flip(m):
+    if m["stage"] != "restored":
+        if m["copies"] > 3 or any(m[k] for k in FLIP_KEYS.split() if k != "copies"):
+            raise ValueError("Incomplete flip")
+        return
+    if (m["plane_writes"] != 2 or m["flips"] != 2 or m["copies"] != 3
+            or m["private_live"] != 0x14000000 or m["surface"]
+            or m["private"] != m["initial"]+1 or m["final"] != m["initial"]+2
+            or m["final"] >= 0xffffffff or m["return_first"] < m["last"]):
+        raise ValueError("Missing copy or primary surface confirmation")
+    for prefix, hold in (("", 60), ("return_", 3)):
+        first, latch, last = (m[prefix+k] for k in ("first", "latch", "last"))
+        if not (first < 0xffffffff-100 and 1 <= latch-first <= 4
+                and last-latch >= hold and last-first <= hold+6):
+            raise ValueError("Invalid frame sequence")
+
+
+def parse(data, release, require_v2=False, flip=False):
     if len(data) >= 12288 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid mapping receipt size or release")
     header, _, body = data.partition(b"\n")
-    v2 = header.startswith(b"air62-map-v2 ")
+    v2 = flip or header.startswith(b"air62-map-v2 ")
     if require_v2 and not v2:
         raise ValueError("Missing firmware reservation evidence")
     schema = ("ext_end reservations " if v2 else "") + KEYS
     stages = STAGES + ("|reservation" if v2 else "")
     version = 2 if v2 else 1
-    match = re.fullmatch(rf"air62-map-v{version} release={release} stage=({stages})" + fields(schema)
-                         + " plane_writes=0 flips=0", header.decode("ascii"))
+    name = "air62-flip-v1" if flip else f"air62-map-v{version}"
+    if flip:
+        stages += "|frame"
+    suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
+    match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
+                         + suffix, header.decode("ascii"))
     if not match:
         raise ValueError("Missing off-screen mapping receipt")
     m = {key: int(value, 16) for key, value in match.groupdict().items()}
-    if (m["samples"] > 2 or m["maps"] != m["retired"] or m["maps"] > 20
+    maps = 23 if flip else 20
+    if (m["samples"] > 2 or m["maps"] != m["retired"] or m["maps"] > maps
             or m["wake"] not in (0, 2) or m["release_ok"] != m["wake"]//2
             or m["compares"] > 2 or m["fw"] > 6
-            or (m["wake"] and (m["compares"] != 2 or m["fw"] != 6 or m["maps"] != 20
+            or (m["wake"] and (m["compares"] != 2 or m["fw"] != 6 or m["maps"] != maps
                                or not 1 <= m["acquire_polls"] <= 4096 or not 1 <= m["release_polls"] <= 4096))):
         raise ValueError("Incomplete wake or cleanup")
     rows = []
@@ -40,7 +66,11 @@ def parse(data, release, require_v2=False):
             raise ValueError("Invalid engine sample")
         rows.append([int(word[2:], 16) for word in line.split()[1:]])
     report = survey(body, release, require_ggtt=True)
-    m.update(stage=match[1], engines=rows, plane_writes=0, flips=0)
+    m.update(stage=match[1], engines=rows)
+    if flip:
+        check_flip(m)
+    else:
+        m.update(plane_writes=0, flips=0)
     report["mapping"] = m
     b, g = report["backing"], report["ggtt"]
     end = m["ext"] + m["count"]*4096
@@ -91,7 +121,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("release")
-    parser.add_argument("--require-v2", action="store_true")
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument("--require-v2", action="store_true")
+    kind.add_argument("--flip", action="store_true", help="require an identical-frame trial receipt")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2), indent=2))
+        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip), indent=2))

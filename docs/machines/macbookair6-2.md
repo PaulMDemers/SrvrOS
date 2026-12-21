@@ -2576,3 +2576,35 @@ Scope on ed685b4dd with the same pins above is a separate Air6,2 pre-Home
 image, shared Haswell bounded flip helper, profile staging and receipt
 tests. Copy and verify the visible frame, switch once, restore and prove
 the original live before unbinding. No desktop presenter or SSD changes.
+
+Build `build/air62-flip/srvros.elf` and the regular Home image. Use
+`tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-flip`
+for v25. Only that kernel accepts the flip selector. The v24 rehearsal
+retains its no-plane-write contract. Run `make test-air62-flip` and
+verify both boot paths against the exact release.
+
+This attended trial retains the cooperative ownership assumptions above.
+The fenced aperture supplies the 1440 × 900 visible pixels at 6144-byte
+pitch. Pack 512-byte × 8-row X tiles, zero the padding through line 904
+and verify pixels, padding and guards after flush, before wake and after
+cleanup. Keep the boot aperture and the original GGTT entries unchanged.
+Only the dedicated alias of primary A permits a surface store. Require
+one counter increment and matching live surface within four frames each
+way. Hold 0x14000000 for 60 frames and the inherited surface at zero for
+three frames before reverse restore. A broken clock, changed route or
+ambiguous latch after park stops with the pin retained. Never attempt a
+blind recovery store. The two-second wake budget is specific to v25.
+
+Watch the message before Home for any blanking, shifted pixels or flashes.
+Check settings and open Documents/M3.txt without editing. Use Console
+`reboot`. Photograph a halt or a 60-second stall, then power off fully.
+Keep AC and the workspace attached. On return run
+`python3 -B tools/air62_map.py --flip REPORT RELEASE` and compare Home
+and recovery. Require a restored stage, no review flags, three pixel
+comparisons, two confirmed latches and full mapping cleanup. A receipt
+cannot establish visual quality. Desktop presentation remains unchanged.
+
+Local validation with the pins above passed 464 host checks, the Air6,1
+wake, park, rehearsal, flip and motion suites, and USB Home save, restore,
+daily and RAM recovery. The first damaged-settings VM stopped at the
+Limine countdown. A fresh full Home run passed. Physical flip pending.

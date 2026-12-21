@@ -12134,3 +12134,17 @@ test-air62-map: $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-map$(HOST_EXE)
 	python3 -B tools/test_air62_map.py
+
+AIR62_FLIP_OBJ := build/air62-flip/main.c.o build/air62-flip/air62_scanout.c.o
+build/air62-flip/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -c $< -o $@
+-include $(AIR62_FLIP_OBJ:.o=.d)
+build/air62-flip/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_FLIP_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-flip
+test-air62-flip: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-flip$(HOST_EXE)
+	python3 -B tools/test_air62_flip.py

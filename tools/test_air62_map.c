@@ -89,6 +89,10 @@ bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa){
 bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t flags){
     unsigned i=index_of(va);
     assert(root==1&&!display_access_allowed()&&!mappings[i]&&(flags&VMM_PAGE_NO_EXECUTE));
+#ifdef SRVROS_AIR62_FLIP
+    if(pa==MMIO+0x70000)assert(!!(flags&VMM_PAGE_WRITABLE)==(va==HSW_WAKE_VA+11*4096));
+    else
+#endif
     if(flags&VMM_PAGE_WRITABLE)
         assert(pa==MMIO+0xa000 || pa==MMIO+0x22000 || pa==MMIO+0x250000 ||
                pa==MMIO+0x251000 || pa==MMIO+0x101000);
@@ -103,6 +107,37 @@ bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned
     return mappings[i]==pa&&attrs[i]==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(wr?VMM_PAGE_WRITABLE:0));
 }
 static uint32_t mock_firmware(unsigned i){return scenario("firmware")?1:fw_expected[i];}
+#ifdef SRVROS_AIR62_FLIP
+static uint32_t surface,live,counter=7;
+static uint32_t frame_pixel(unsigned i){
+    assert(i<1536*900 && i%1536<1440 && !display_access_allowed());
+    return i+1+(scenario("changed") && pixel_checks==1 && i==899*1536+1439);
+}
+static uint32_t flip_read(unsigned off){return mock_read(off);}
+static uint32_t flip_original(unsigned i){assert(i<HSW_SLOT_PAGES);return table[i];}
+static void flip_store(uint32_t to){
+    assert(awake&&parked&&irq_off&&stores==TILE_PAGES&&invalidates==1);
+    assert(flip_arms<=2 && to==(flip_arms==1?FLIP_PRIVATE:0) && live==surface);
+    if(to){
+        for(unsigned i=0;i<TILE_PAGES*1024;i++){
+            unsigned y=i/12288*8+(i/128)%8,x=i/1024%12*128+i%128;
+            assert(dma[i]==(y<900&&x<1440?y*1536+x+1:0));
+        }
+    }
+    if(!scenario("posting"))surface=to;
+}
+static bool flip_pause(void){
+    if(scenario("stall"))return false;
+    unsigned before=ticks*60/1000000;
+    ticks+=100;
+    if(ticks*60/1000000!=before && live!=surface && !scenario("miss") &&
+       !(scenario("stuck")&&!surface)){
+        live=surface;
+        counter+=scenario("jump")?2:1;
+    }
+    return true;
+}
+#endif
 static uint32_t mock_read(unsigned off){
     assert(!display_access_allowed());
     if(off>=0x200000){
@@ -125,6 +160,13 @@ static uint32_t mock_read(unsigned off){
     case 0x6001c:return 0x059f0383;
     case 0x70180:return 0xd8004400;
     case 0x70188:return 6144;
+#ifdef SRVROS_AIR62_FLIP
+    case 0x7019c:return surface;
+    case 0x701ac:return live;
+    case 0x70044:
+        if(scenario("drift") && confirmed_count==9)return 10;
+        return scenario("wrap")?UINT32_MAX:counter;
+#endif
     case 0x70040:return ticks*60/1000000;
     case 0x60400:case 0x61400:case 0x62400:return 0x30000;
     case 0x68080:return 0x800000;
@@ -153,9 +195,12 @@ static uint32_t wake_read(unsigned off){
 }
 static void request_bit(bool on){assert(irq_off&&on!=awake);awake=on;}
 static void hsw_disable_bcs(void){assert(awake&&!parked&&irq_off);parked=true;}
-static uint32_t rh_read(unsigned i){assert(i<TILE_PAGES&&awake&&parked&&irq_off);return table[SLOT+i];}
+static uint32_t rh_read(unsigned i){assert(i<HSW_SLOT_PAGES&&awake&&parked&&irq_off);return table[SLOT+i];}
 static void rh_store(unsigned i,uint32_t word){
     assert(pinned&&irq_off&&awake&&parked&&i<TILE_PAGES);
+#ifdef SRVROS_AIR62_FLIP
+    if(stores>=TILE_PAGES)assert(!live&&!surface&&counter==9&&flip_latches==2);
+#endif
     if(stores<TILE_PAGES){
         assert(i==stores&&word==0x10000001+4096*i);
     }else assert(i==2*TILE_PAGES-1-stores&&word==0x8da00001);
@@ -209,9 +254,17 @@ int main(int argc,char **argv){
     if(scenario("layout"))table[SLOT+STEP+2]=3;
     bool ok=air62_scanout_observe("0123456789abcdef",true,true,true);
     if(scenario("ok")||scenario("above")){
+#ifdef SRVROS_AIR62_FLIP
+        assert(pixel_checks==3&&flip_arms==2&&flip_latches==2&&!live&&!surface);
+#endif
         assert(reserve_checks==4);
         assert(ok&&saved&&parked&&pinned&&invalidates==2&&stores==2712&&passes==4);
         for(unsigned i=0;i<TILE_PAGES;i++)assert(table[SLOT+i]==0x8da00001);
+#ifdef SRVROS_AIR62_FLIP
+    }else if(scenario("miss")||scenario("stuck")||scenario("jump")||scenario("stall")||scenario("posting")||scenario("drift")){
+        assert(!ok&&pinned&&parked&&!saved&&!display_access_allowed()&&irq_off&&awake);
+        assert(stores==TILE_PAGES && invalidates==1 && flip_arms==((scenario("stuck")||scenario("drift"))?2:1));
+#endif
     }else if(scenario("bind")||scenario("restore")||scenario("invalidate")||scenario("post")||scenario("park")||scenario("after-restore")){
         assert(!ok&&pinned&&parked&&!saved&&!display_access_allowed());
     }else {

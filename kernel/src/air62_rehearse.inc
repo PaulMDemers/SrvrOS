@@ -1,4 +1,4 @@
-/* Dedicated Air6,2 cooperative, pre-init trial. No plane stores. The
+/* Dedicated Air6,2 cooperative, pre-init trial. Plane stores only in the flip image. The
  * permanent DMA pin, including the guard, outlives every possible bind. */
 #include <srvros/intel_boot_claim.h>
 #include <srvros/display_present.h>
@@ -13,10 +13,20 @@
 #define HSW_WAKE_VA (WINDOW+0x10000ull)
 enum { HSW_ENTRIES=TABLE_WORDS, HSW_SLOT_PAGES=TILE_PAGES+128,
        HSW_COPY_BYTES=HSW_SLOT_PAGES*4096, HSW_SLOT0=0x200000+SLOT*4,
+#ifdef SRVROS_AIR62_FLIP
+       HSW_WAKE_MAPS=14 };
+static uint32_t expected_surface,confirmed_count,confirmed_live[2];
+static unsigned pixel_checks;
+#else
        HSW_WAKE_MAPS=11 };
+#endif
 static const unsigned hsw_wake_pages[]={
     0xa000,0x130000,0x2000,0x12000,0x1a000,0x22000,0x4000,0x120000,
-    HSW_SLOT0,HSW_SLOT0+4096,0x101000,0x138000,0x41000,0x61000,
+    HSW_SLOT0,HSW_SLOT0+4096,0x101000,
+#ifdef SRVROS_AIR62_FLIP
+    0x70000,0x200000,0x201000,
+#endif
+    0x138000,0x41000,0x61000,
     0x62000,0x64000,0x68000,0x69000,0x71000,0x72000
 };
 static uint32_t *hsw_snapshot,hsw_slots[1][HSW_SLOT_PAGES];
@@ -80,6 +90,9 @@ static bool inherited_table(struct backing *b,uint32_t *w) {
 }
 
 static bool writable_page(unsigned i) {
+#ifdef SRVROS_AIR62_FLIP
+    if(i==11)return true;
+#endif
     return i==0 || i==5 || i==8 || i==9 || i==10;
 }
 static bool hsw_wake_mapping(unsigned i) {
@@ -87,7 +100,7 @@ static bool hsw_wake_mapping(unsigned i) {
             MMIO+hsw_wake_pages[i],39,writable_page(i));
 }
 static bool wake_identity(void) {
-    return ownership() && hsw_wake_mapping(0) && hsw_wake_mapping(1) && hsw_wake_mapping(11);
+    return ownership() && hsw_wake_mapping(0) && hsw_wake_mapping(1) && hsw_wake_mapping(HSW_WAKE_MAPS);
 }
 #ifndef AIR62_MAP_TEST
 #include "drivers/intel_cache_cpu.inc"
@@ -206,7 +219,16 @@ static bool hsw_wake_route(void) {
     for(unsigned i=0;i<N(pages);i++)
         if(!vmm_kernel_mmio_page_matches(trial.s->root,WINDOW+i*4096,MMIO+pages[i],39,false))return false;
     for(unsigned i=HSW_WAKE_MAPS;i<N(hsw_wake_pages);i++)if(!hsw_wake_mapping(i))return false;
+#ifdef SRVROS_AIR62_FLIP
+    struct sample r;
+    if(!bridges(trial.s,trial.b,false) || !sample(trial.s,&r) ||
+       r.surface!=expected_surface || r.live!=expected_surface ||
+       (confirmed_count && reg(trial.s,4,0x44)!=confirmed_count))return false;
+    r.surface=r.live=0; /* Compare all other fields with the original panel. */
+    if(!panel(&r))return false;
+#else
     if(!checkpoint(trial.s,trial.b))return false;
+#endif
     for(unsigned i=0;i<DISPLAY_RESOURCE_COUNT;i++) {
         uint32_t w=route_read(display_resource_offsets[i]);
         if(w!=route[i]){trial.route_index=i+1;trial.route_value=w;return false;}
@@ -244,10 +266,16 @@ static bool allocate_private(void) {
     }
     return false;
 }
+#ifdef SRVROS_AIR62_FLIP
+#include "air62_frame.inc"
+#endif
 static bool prepare_private(void) {
     volatile uint32_t *p=pmm_phys_to_virt(rh_pa);
     if(!p || !rh_pin_ok())return false;
     for(unsigned i=0;i<HSW_COPY_BYTES/4;i++)p[i]=i<TILE_PAGES*1024?0:0x62aaccee;
+#ifdef SRVROS_AIR62_FLIP
+    if(!frame_copy(p,true))return false;
+#endif
 #ifndef AIR62_MAP_TEST
     for(unsigned i=0;i<HSW_COPY_BYTES/4;i+=16)__asm__ volatile("clflush (%0)"::"r"(p+i):"memory");
     __asm__ volatile("mfence":::"memory");
@@ -257,7 +285,12 @@ static bool prepare_private(void) {
 static bool private_intact(void) {
     volatile uint32_t *p=pmm_phys_to_virt(rh_pa);
     if(!p || !rh_pin_ok())return false;
+#ifdef SRVROS_AIR62_FLIP
+    if(!frame_copy(p,false))return false;
+    for(unsigned i=TILE_PAGES*1024;i<HSW_COPY_BYTES/4;i++)if(p[i]!=0x62aacceeu)return false;
+#else
     for(unsigned i=0;i<HSW_COPY_BYTES/4;i++)if(p[i]!=(i<TILE_PAGES*1024?0u:0x62aacceeu))return false;
+#endif
     return true;
 }
 static bool wake_maps(bool *safe) {
@@ -322,6 +355,13 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     for(unsigned i=0;ok && i<N(hsw_wake_pages);i++)ok=hsw_wake_mapping(i);
     for(unsigned n=0;ok && n<2;n++)
         ok=hsw_wake_route() && wake_read(HSW_REQ)==0 && wake_read(HSW_ACK)==0;
+#ifdef SRVROS_AIR62_FLIP
+    if(ok) {
+        trial.stage="frame";
+        ok=private_intact() && hsw_wake_route() && reg(s,4,0x44)<UINT32_MAX-2 &&
+           reg(s,4,0x40)<UINT32_MAX-200;
+    }
+#endif
     if(ok) {
         trial.stage="engine";
         ok=hsw_wake_run(&trial.wake,&io);
@@ -332,6 +372,10 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     if(trial.wake.writes && (!wake_identity() || wake_read(HSW_REQ) || wake_read(HSW_ACK))) {
         *safe=false;return;
     }
+#ifdef SRVROS_AIR62_FLIP
+    if(ok && (expected_surface || flip_arms!=2 || flip_latches!=2 ||
+       reg(s,4,0x44)!=flip_counts[2])){*safe=false;return;}
+#endif
     if(ok && (!rh_done || rh_bound!=TILE_PAGES || rh_restored!=rh_bound || rh_flushes!=2 ||
        !hsw_wake_route() || !cache_check(false) || !rh_pin_ok())){*safe=false;return;}
     restore_irqs(flags);

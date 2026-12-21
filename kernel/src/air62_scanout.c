@@ -203,8 +203,14 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     bool safe;
     struct backing b={.result="skipped"};
 #ifdef SRVROS_AIR62_REHEARSE
+#ifdef SRVROS_AIR62_FLIP
+    console_write("Air6,2 identical frame and return. Watch for flashes or distortion.\n"
+                  "In Home check settings and Documents/M3.txt, then run reboot in Console.\n"
+                  "If halted for 60 seconds, photograph and power off fully. Leave USB attached.\n");
+#else
     console_write("Air6,2 off-screen mapping rehearsal. No page flips. Please wait.\n"
                   "If halted here for 60 seconds, photograph and power off fully. Leave USB attached.\n");
+#endif
     console_sync();
 #else
     if(backing)console_write("Air6,2 checking display backing and free memory read-only. Please wait.\n");
@@ -214,7 +220,12 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     if(!safe)return false; /* Halt with journal and private pages retained. */
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
-    put("air62-map-v2 release=");put(id);put(" stage=");put(trial.stage);
+#ifdef SRVROS_AIR62_FLIP
+    put("air62-flip-v1 release=");
+#else
+    put("air62-map-v2 release=");
+#endif
+    put(id);put(" stage=");put(trial.stage);
     field("ext_end",trial.external_end);field("reservations",trial.reservations);
     field("ext",trial.external);field("count",trial.ext_count);field("mismatch",trial.mismatch);
     field("asls",trial.asls);field("swsci",trial.swsci);field("nvs",trial.fw_base);field("size",trial.fw_size);
@@ -225,7 +236,15 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     field("park",park_attempts);field("verified",park_verified);field("control",park_control);
     field("fifo",park_fifo);field("debug",park_debug);field("bound",rh_bound);
     field("restored",rh_restored);field("invalidate",rh_flushes);field("done",rh_done);
+#ifdef SRVROS_AIR62_FLIP
+    field("plane_writes",flip_arms);field("flips",flip_latches);field("copies",pixel_checks);
+    field("initial",flip_counts[0]);field("private",flip_counts[1]);field("final",flip_counts[2]);
+    field("first",flip_first[0]);field("latch",flip_latch[0]);field("last",flip_last[0]);
+    field("return_first",flip_first[1]);field("return_latch",flip_latch[1]);field("return_last",flip_last[1]);
+    field("private_live",confirmed_live[0]);field("surface",confirmed_live[1]);put("\n");
+#else
     put(" plane_writes=0 flips=0\n");
+#endif
     for(unsigned i=0;i<trial.wake.samples;i++){
         put("engine");
         for(unsigned j=0;j<HSW_WORDS;j++)field("w",trial.wake.words[i][j]);

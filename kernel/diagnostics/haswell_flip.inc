@@ -25,7 +25,11 @@ static void flip_store(uint32_t to);
 static bool flip_pause(void);
 static uint32_t flip_original(unsigned i);
 #else
+#ifdef SRVROS_AIR62_FLIP
+static uint32_t flip_read(unsigned off) {return reg(trial.s,4,off-0x70000);}
+#else
 static uint32_t flip_read(unsigned off) {return resource_read(off);}
+#endif
 static void flip_store(uint32_t to) {
  *(volatile uint32_t *)(HSW_WAKE_VA+11*4096+0x19c)=to;
 }
@@ -40,12 +44,17 @@ static bool flip_state(struct hsw_wake_result *r,const struct hsw_wake_io *io,
  if(!hsw_park_check(r,io,true) || !rh_pin_ok() ||
     hsw_wake_pages[11]!=0x70000 || hsw_wake_pages[12]!=0x200000 ||
     hsw_wake_pages[13]!=0x201000 || flip_read(FLIP_COUNT)!=count)return false;
+#ifdef SRVROS_AIR62_FLIP
+ /* hsw_park_check verifies the complete Air6,2 route at the expected surface. */
+ if(surface!=expected_surface || flip_read(FLIP_SURF)!=surface || flip_read(FLIP_LIVE)!=surface)return false;
+#else
  for(unsigned i=0;i<9;i++) {
   unsigned off=backing_offsets[i];
   uint32_t expected=(off==FLIP_SURF || off==FLIP_LIVE)?surface:
                     (uint32_t)hsw_result.sample[0].endpoint.v[HW_CONTROL+i];
   if(flip_read(off)!=expected)return false;
  }
+#endif
  return flip_read(FLIP_COUNT)==count && hsw_wake_held(r,io);
 }
 static uint32_t flip_from(uint64_t n) {
@@ -117,6 +126,12 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
    if(frame-flip_latch[n%FLIP_N]>=hold) {
     flip_last[n%FLIP_N]=frame;
     flip_counts[(n+1)%(FLIP_N+1)]=count+1;
+#ifdef SRVROS_AIR62_FLIP
+    confirmed_live[n]=flip_read(FLIP_LIVE);
+    if(confirmed_live[n]!=to)return false;
+    expected_surface=to;
+    confirmed_count=count+1;
+#endif
     return flip_state(r,io,to,count+1);
    }
   }

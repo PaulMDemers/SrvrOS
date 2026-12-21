@@ -76,7 +76,7 @@ static bool rh_guard(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
 #endif
  return hsw_wake_held(r,io);
 }
-#ifdef SRVROS_AIR61_FLIP_ONCE
+#if defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_AIR62_FLIP)
 #include "haswell_flip.inc"
 #else
 _Static_assert(HSW_WAKE_MAPS==11,"rehearsal mappings");
@@ -87,7 +87,7 @@ static bool rh_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     hsw_wake_pages[RH_FLUSH_MAP]!=0x101000 || !rh_guard(r,io))return false;
  for(unsigned i=0;i<RH_TOTAL;i++)if(rh_read(rh_slot_index(i))!=hsw_snapshot[RH_FIRST+rh_slot_index(i)])return false;
  for(unsigned pass=0;pass<2;pass++) {
-#ifdef SRVROS_AIR61_FLIP_ONCE
+#if defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_AIR62_FLIP)
   if(pass && !flip_pair(r,io))return false;
 #endif
   for(unsigned j=0;j<RH_TOTAL;j++) {
