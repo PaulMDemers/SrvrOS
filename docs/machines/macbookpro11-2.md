@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 R11 validation scope · 21 December 2026
+
+Continuing #681 with a pure R11 validator in kernel/diagnostics, host
+fixtures in tools and a Makefile test target. No native image or boot,
+hardware access, applied MMIO writes, DMA, driver attachment or pin changes.
+
 ### BCM4360 attachment readiness review · 21 December 2026
 
 **Hold native attachment.** Reviewed #681 at `d3903f967` against
