@@ -220,8 +220,19 @@ def settings_refocused(text, pid):
             continue
         if not re.fullmatch(r"pid=\d+ role=2 window=1 stage=close-ack edge=event at_us=\d+ elapsed_us=0 lane=0", detail):
             continue
+        continuation = None
         for j in range(i+1, min(len(lines), i+14)):
+            if j == continuation:
+                continue
             suffix = lines[j]
+            # A canvas timing line can also split Text's job-detached notice.
+            before, sep, timing = suffix.partition("app-timing: ")
+            if (before and sep and j+1 < len(lines) and lines[j+1]
+                    and before + lines[j+1] == "text-runtime: job-detached window=1"
+                    and re.fullmatch(re.escape(detail.split()[0]) +
+                                     r" role=2 window=1 stage=canvas-unmap edge=begin at_us=\d+ elapsed_us=0 lane=1", timing)):
+                continuation = j+1
+                continue
             # The canvas worker can itself interrupt the UI's dispose timing.
             # Skip a continuation only when both timing records reconstruct.
             outer, nested, inner = lines[j-1].rpartition("app-timing: ")
