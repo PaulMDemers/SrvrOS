@@ -5666,8 +5666,7 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
 }
 
 /* These capability fields are read before any operational register.
- * The cold Q35 path and the Air's register-only test share the layout
- * check, but only Q35 can start rebuilding controller state. */
+ * The cold Q35 path requires an exact match before rebuilding state. */
 static bool sleep_layout_matches(void) {
     return mmio_read8(0)==xhci.cap_length && (mmio_read32(0)>>16)==xhci.hci_version &&
         mmio_read32(4)==xhci.hcs_params1 && mmio_read32(8)==xhci.hcs_params2 &&
@@ -5675,22 +5674,91 @@ static bool sleep_layout_matches(void) {
         (mmio_read32(20)&~3u)==xhci.db_off && (mmio_read32(24)&~31u)==xhci.rts_off;
 }
 
-bool xhci_air72_wake_halted(const struct pci_device *p, bool *layout) {
-    if (!layout) return false;
-    *layout=false;
-    if (!workspace_only || !xhci.present || !xhci.controller_owned || !xhci.mmio_virt ||
-        !p || p!=xhci.pci || p->bus || p->device!=20 || p->function ||
-        xhci.mmio_phys!=0xc1600000 || xhci.op_base!=xhci.cap_length ||
-        xhci.cap_length<0x20 || (xhci.cap_length&3) || xhci.hci_version!=0x100 ||
-        xhci.port_count!=15 || xhci.max_slots!=32 ||
-        pci_read_config32(p,0)!=0x9cb18086 || pci_read_config32(p,16)!=0xc1600004 ||
-        pci_read_config32(p,20) || (pci_read_config16(p,4)&~0x400u)!=2 ||
-        !sleep_layout_matches()) return false;
-    *layout=true;
-    if (!wait_status_set(XHCI_USBSTS_CNR,false,XHCI_RESET_TIMEOUT) ||
-        op_read32(XHCI_OP_USBCMD)!=0) return false;
-    return (op_read32(XHCI_OP_USBSTS)&(0x1f04u|XHCI_USBSTS_HCH))==XHCI_USBSTS_HCH &&
-        (pci_read_config16(p,4)&~0x400u)==2;
+/* Compare capability DWORDs only after the controller becomes ready.
+ * CAPLENGTH and the saved slot/port geometry qualify the fixed status
+ * and command offsets. Never follow a live doorbell or runtime pointer. */
+struct air72_caps {
+    uint32_t header, hcs1, hcs2, hcs3, hcc, db, rt;
+};
+
+static bool air72_usb_owner(const struct pci_device *p,bool running) {
+    return workspace_only && xhci.present && xhci.controller_owned && xhci.mmio_virt &&
+        xhci.operational==running && p && p==xhci.pci && !p->bus && p->device==20 && !p->function &&
+        xhci.mmio_phys==0xc1600000 && xhci.op_base==xhci.cap_length &&
+        xhci.cap_length>=0x20 && !(xhci.cap_length&3) && xhci.hci_version==0x100 &&
+        xhci.port_count==15 && xhci.max_slots==32 &&
+        pci_read_config32(p,0)==0x9cb18086 && pci_read_config32(p,16)==0xc1600004 &&
+        !pci_read_config32(p,20) && (pci_read_config16(p,4)&~0x400u)==(running?6u:2u);
+}
+
+static enum xhci_air72_result air72_header(uint32_t header,uint32_t hcs1) {
+    if (!header || header==UINT32_MAX || !hcs1 || hcs1==UINT32_MAX) return XHCI_AIR_ABSENT;
+    if ((header&255)!=xhci.cap_length || header>>16!=xhci.hci_version ||
+        (hcs1&255)!=xhci.max_slots || hcs1>>24!=xhci.port_count) return XHCI_AIR_HEADER;
+    return XHCI_AIR_MATCH;
+}
+
+static struct air72_caps air72_caps_read(void) {
+    struct air72_caps c;
+    c.header=mmio_read32(0);
+    c.hcs1=mmio_read32(4);
+    c.hcs2=mmio_read32(8);
+    c.hcs3=mmio_read32(12);
+    c.hcc=mmio_read32(16);
+    c.db=mmio_read32(20);
+    c.rt=mmio_read32(24);
+    return c;
+}
+
+static enum xhci_air72_result air72_caps_compare(const struct air72_caps *a,const struct air72_caps *b) {
+    if (a->header!=b->header || a->hcs1!=b->hcs1 || a->hcs2!=b->hcs2 || a->hcs3!=b->hcs3 ||
+        a->hcc!=b->hcc || a->db!=b->db || a->rt!=b->rt) return XHCI_AIR_STATUS;
+    enum xhci_air72_result header=air72_header(a->header,a->hcs1);
+    if (header!=XHCI_AIR_MATCH) return header;
+    if (a->hcs2==UINT32_MAX || a->hcs3==UINT32_MAX || a->hcc==UINT32_MAX ||
+        a->db==UINT32_MAX || a->rt==UINT32_MAX) return XHCI_AIR_ABSENT;
+    if (a->hcs1!=xhci.hcs_params1 || a->hcs2!=xhci.hcs_params2 || a->hcc!=xhci.hcc_params1 ||
+        (a->db&~3u)!=xhci.db_off || (a->rt&~31u)!=xhci.rts_off) return XHCI_AIR_CHANGED;
+    return a->hcs3==xhci.hcs_params3 ? XHCI_AIR_MATCH : XHCI_AIR_LATENCY;
+}
+
+bool xhci_air72_baseline(void) {
+    if (!air72_usb_owner(xhci.pci,true)) return false;
+    struct air72_caps a=air72_caps_read(),b=air72_caps_read();
+    bool matched=air72_caps_compare(&a,&b)==XHCI_AIR_MATCH && air72_usb_owner(xhci.pci,true);
+    console_printf("air72-usb-base: match=%u header=%x hcs1=%x hcs2=%x hcs3=%x hcc=%x db=%x rt=%x\n",
+        (uint64_t)matched,(uint64_t)a.header,(uint64_t)a.hcs1,(uint64_t)a.hcs2,(uint64_t)a.hcs3,
+        (uint64_t)a.hcc,(uint64_t)a.db,(uint64_t)a.rt);
+    return matched;
+}
+
+enum xhci_air72_result xhci_air72_wake(const struct pci_device *p) {
+    /* Bounded settling after decode. Retry a blank response or CNR,
+     * never a different controller. Revalidate DMA exclusion each time. */
+    for (unsigned i=0;;i++) {
+        if (!air72_usb_owner(p,false)) return XHCI_AIR_OWNER;
+        uint32_t header=mmio_read32(0);
+        enum xhci_air72_result state=air72_header(header,mmio_read32(4));
+        if (state==XHCI_AIR_HEADER) return state;
+        if (state==XHCI_AIR_MATCH) {
+            uint32_t status=op_read32(XHCI_OP_USBSTS);
+            if (status==UINT32_MAX) state=XHCI_AIR_ABSENT;
+            else if (status&XHCI_USBSTS_CNR) state=XHCI_AIR_NOT_READY;
+            else break;
+        }
+        if (i==10 || !timer_delay_us(10000)) return state;
+    }
+    struct air72_caps a=air72_caps_read();
+    enum xhci_air72_result header=air72_header(a.header,a.hcs1);
+    if (header!=XHCI_AIR_MATCH) return header;
+    if (op_read32(XHCI_OP_USBCMD)!=0) return XHCI_AIR_COMMAND;
+    uint32_t status=op_read32(XHCI_OP_USBSTS);
+    if ((status&(0x1f04u|XHCI_USBSTS_HCH))!=XHCI_USBSTS_HCH) return XHCI_AIR_STATUS;
+    struct air72_caps b=air72_caps_read();
+    if (!air72_usb_owner(p,false)) return XHCI_AIR_OWNER;
+    if (op_read32(XHCI_OP_USBCMD)!=0 ||
+        (op_read32(XHCI_OP_USBSTS)&(0x1f04u|XHCI_USBSTS_HCH))!=XHCI_USBSTS_HCH) return XHCI_AIR_STATUS;
+    return air72_caps_compare(&a,&b);
 }
 
 /* After actual sleep, a stale slot table and missing link state are

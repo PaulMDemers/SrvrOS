@@ -941,7 +941,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 9 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 10 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -976,7 +976,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 9 can recover the
+to the display after requesting sleep. Revisions 6 through 10 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1258,9 +1258,50 @@ The host replay uses Ubuntu's first 64 configuration bytes per root
 function and the SrvrOS startup MSAC sample. Only a native trial
 can validate the state returned by firmware.
 
+Release `bb24c5d99d8b35ee` produced 3 then 3 and restarted automatically.
+Revision 9 verified the PCI route, command and saved BAR. The controller
+probe stopped at its software ownership or layout check. Neither
+register access nor a halt was established.
+
+### Revision 10 read-only xHCI wake probe
+
+Before the readiness light, verify the running workspace controller
+and read its capability registers twice. Require the same geometry as
+the boot driver and record `air72-usb-base` in the startup receipt.
+Use aligned 32-bit reads for the version and capability length.
+The [xHCI register definitions](https://codebrowser.dev/linux/linux/drivers/usb/host/xhci.h.html#57)
+separate capability fields from command and status registers.
+
+After the same Air PCI range, decode and DMA checks, revalidate the
+driver owner and command at each readiness sample. Allow up to ten
+10 ms waits for a blank response or Controller Not Ready. A different
+version, capability length, slot count or port count stops the probe.
+Only the verified boot offset is used for command and status. No live
+pointer, runtime register or doorbell is followed.
+
+After readiness, follow each of two capability samples with command and status
+checks. Require zero command, halted status and no fault or pending
+save, restore or reset state. Report stable capability differences
+separately. Neither changed capabilities nor an exact match permits
+DMA, USB transfers or reuse of the old rings. Only a full match
+reaches the PCI continuity survey. The Q35 restore path is unchanged.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB PCI target | Root route | USB fence or decode |
+| 2 | Driver or PCI ownership | Blank or inaccessible registers | Header or port geometry | Controller not ready |
+| 3 | Nonzero command | Status fault or unstable sample | Halted, only HCSPARAMS3 changed | Halted, other capability changes |
+| 4 | Commands changed | PCI matched | Root resource or access | Downstream resource or access |
+
+On this revision **3 then 3** means the controller halted with a
+difference in the exit latency register. The previous revision gave the
+same signal for any owner or layout failure. Always match both counts
+to the saved revision. Row 4 requires a halted controller with all
+checked capability fields matching.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 9 repeat that option for the second count. Never infer
+For revisions 4 through 10 repeat that option for the second count. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log

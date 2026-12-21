@@ -4,7 +4,7 @@
 #include <srvros/pci.h>
 #include <srvros/timer.h>
 #include "../kernel/src/arch/x86_64/air72_peers.inc"
-static bool xhci_air72_wake_halted(const struct pci_device *, bool *);
+#include <srvros/xhci.h>
 #include "../kernel/src/arch/x86_64/air72_pci_wake.inc"
 
 static struct pci_device dev[26];
@@ -13,12 +13,14 @@ static unsigned count, writes, log_bus[8], drop, pending, delay, bad_read;
 static bool clock_failed;
 static unsigned root_reads;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
-static bool xhci_air72_wake_halted(const struct pci_device *p, bool *layout) {
+enum xhci_air72_result xhci_air72_wake(const struct pci_device *p) {
     assert(p==dev+3 && (cfg[3][1]&0xfbff)==2 && cfg[3][4]==AIR_USB_BAR && !cfg[3][5]);
     assert(!probes++);
     if (usb_fault==28) cfg[3][1]|=4;
-    *layout=usb_fault!=11 && usb_fault!=37;
-    return *layout && usb_fault!=12 && usb_fault!=36;
+    if (usb_fault==11 || usb_fault==37) return XHCI_AIR_HEADER;
+    if (usb_fault==12 || usb_fault==36) return XHCI_AIR_STATUS;
+    if (usb_fault>=78) return (enum xhci_air72_result)(usb_fault-78);
+    return XHCI_AIR_MATCH;
 }
 void pci_write_config32(const struct pci_device *p, uint8_t off, uint32_t value) {
     assert(p==dev+3 && !(cfg[3][1]&7) && !probes && !usb_commands);
@@ -192,14 +194,15 @@ static void setup_root(void) {
 
 static void test_air_wake(void) {
     static const unsigned expected[]={
-        42, 12, 12, 13, 42, 42, 42, 31, 23, 22,
-        32, 33, 34, 41, 44, 43, 42, 32, 12, 12,
-        21, 12, 44, 12, 42, 24, 24, 41, 24, 43,
-        44, 42, 13, 13, 23, 42, 34, 33, 42, 12,
-        13, 41, 31, 31, 31, 31, 23, 31, 24, 14,
-        14, 14, 42, 42, 23, 42, 43, 43, 43, 43,
-        21, 21, 22, 22, 43, 21, 21, 21, 21, 21,
-        23, 23, 43, 43, 22, 43, 21, 21
+        42, 12, 12, 12, 42, 42, 42, 14, 13, 13,
+        14, 23, 32, 41, 44, 43, 42, 14, 12, 12,
+        13, 12, 44, 12, 42, 14, 14, 41, 14, 43,
+        44, 42, 12, 12, 13, 42, 32, 23, 42, 12,
+        12, 41, 14, 14, 14, 14, 13, 14, 14, 12,
+        12, 12, 42, 42, 13, 42, 43, 43, 43, 43,
+        13, 13, 13, 13, 43, 13, 13, 13, 13, 13,
+        13, 13, 43, 43, 13, 43, 13, 13,
+        21, 22, 23, 24, 31, 32, 33, 34, 42
     };
     for (usb_fault=0;usb_fault<sizeof expected/sizeof *expected;usb_fault++) {
         setup();
@@ -295,7 +298,7 @@ static void test_air_wake(void) {
             (usb_fault>=35 && usb_fault<=38) || (usb_fault>=41 && usb_fault<=48) ||
             usb_fault==52 || usb_fault==53 || usb_fault==55;
         assert(revocations==fence);
-        bool checked=expected[usb_fault]>=33 || usb_fault==17 || usb_fault==28;
+        bool checked=expected[usb_fault]>=21 || usb_fault==17 || usb_fault==28;
         bool original=usb_fault==16 || usb_fault==27 || usb_fault==28 || usb_fault==31;
         bool temporary=checked && !original;
         assert(probes==checked);

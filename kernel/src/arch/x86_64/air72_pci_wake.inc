@@ -206,12 +206,22 @@ static unsigned air_wake_pci(struct air_routes *s) {
     if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_DECODE;
     unsigned result=air_usb_window(s);
     if (!result) {
-        bool layout=false;
-        if (!xhci_air72_wake_halted(p,&layout)) result=layout ? AIR_USB_HALT : AIR_USB_LAYOUT;
-        else if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
-        else if (air_routes_check(s,false)) result=AIR_PCI_SAME;
-        else if (s->command_only) result=AIR_PCI_COMMANDS;
-        else result=s->downstream ? AIR_PCI_CHILD : AIR_PCI_ROOT;
+        switch (xhci_air72_wake(p)) {
+        case XHCI_AIR_OWNER: result=AIR_USB_OWNER; break;
+        case XHCI_AIR_ABSENT: result=AIR_USB_ABSENT; break;
+        case XHCI_AIR_HEADER: result=AIR_USB_HEADER; break;
+        case XHCI_AIR_NOT_READY: result=AIR_USB_NOT_READY; break;
+        case XHCI_AIR_COMMAND: result=AIR_USB_RUNNING; break;
+        case XHCI_AIR_STATUS: result=AIR_USB_STATUS; break;
+        case XHCI_AIR_LATENCY: result=AIR_USB_LATENCY; break;
+        case XHCI_AIR_CHANGED: result=AIR_USB_CHANGED; break;
+        case XHCI_AIR_MATCH:
+            if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
+            if (air_routes_check(s,false)) result=AIR_PCI_SAME;
+            else if (s->command_only) result=AIR_PCI_COMMANDS;
+            else result=s->downstream ? AIR_PCI_CHILD : AIR_PCI_ROOT;
+            break;
+        }
     }
     /* Withdraw temporary decode, including after a relocation. Never
      * replay a command over changed firmware state. */

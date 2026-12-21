@@ -395,7 +395,7 @@ device or establish an overlap with the USB window.
 **USB PCI window verified after S3.** Revision 9 at `ea4577666`,
 release `bb24c5d99d8b35ee`, saved `session-0006632a9b399875-00`.
 All four hashes, installed image and recovery verified. The operator
-observed 3 then 3. The saved USB address, memory decode, master
+observed 3 then 3 and automatic restart. The saved USB address, memory decode, master
 disable and root checks passed. The layout gate refused the owner
 or capability check. This does not establish a halted controller.
 

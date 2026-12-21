@@ -139,7 +139,19 @@ static const uint8_t reader_device[18]={18,1,0,3,0,0,0,9,0xac,5,6,0x84,1,0,0,0,0
 static const uint8_t reader_config[18]={9,2,18,0,1,1,0,128,1,9,4,0,0,0,8,6,80,0};
 static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL,READ_CHANGED,
               SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME } sleep_fault;
+static bool air_wake_active;
+static unsigned air_wake_fault,air_wake_headers,air_wake_status,air_wake_features;
 static uint32_t xhci_test_read32(uint64_t offset) {
+    if (air_wake_active) {
+        assert(offset<=24 || offset==xhci.op_base || offset==xhci.op_base+XHCI_OP_USBSTS);
+        if (offset==0 && ++air_wake_headers<=3 && air_wake_fault==18) return 0;
+        if (offset==12 && ++air_wake_features==2 && air_wake_fault==19) return 0x1;
+        if (offset==xhci.op_base+XHCI_OP_USBSTS) {
+            ++air_wake_status;
+            if (air_wake_fault==17 && air_wake_status<=3) return XHCI_USBSTS_CNR;
+            if (air_wake_fault==20 && air_wake_status==3) return XHCI_USBSTS_CNR;
+        }
+    }
     if(sleep_air && disk_lost_tick && sleep_ticks>=disk_lost_tick) {
         *(uint32_t *)(registers+xhci.op_base+port_offset(xhci.devices[0].port_id-1))=XHCI_PORTSC_PP|XHCI_PORTSC_CSC;
         disk_lost_tick=0;
@@ -200,6 +212,7 @@ static bool (*rtl_test_delay)(uint64_t);
 bool timer_delay_us(uint64_t us) { if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
 
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
+    assert(!air_wake_active);
     bool link=sleep_model && offset>=xhci.op_base+XHCI_OP_PORTS &&
         offset<xhci.op_base+XHCI_OP_PORTS+16*xhci.port_count && !(offset&15);
     assert(!forbid_reader_writes || offset!=xhci.op_base+port_offset(13));
@@ -10409,7 +10422,14 @@ static void test_sleep_decode(void) {
         reject_bus_master=false;
     }
     puts("xhci-wake: PASS fenced PCI restore, BAR, capability, halt and stale DMA table refusals");
-    for (unsigned fault=0;fault<=10;fault++) {
+    static const enum xhci_air72_result expected[]={
+        XHCI_AIR_MATCH, XHCI_AIR_OWNER, XHCI_AIR_OWNER, XHCI_AIR_OWNER, XHCI_AIR_OWNER,
+        XHCI_AIR_HEADER, XHCI_AIR_CHANGED, XHCI_AIR_STATUS, XHCI_AIR_ABSENT, XHCI_AIR_COMMAND,
+        XHCI_AIR_STATUS, XHCI_AIR_LATENCY, XHCI_AIR_CHANGED, XHCI_AIR_CHANGED, XHCI_AIR_ABSENT,
+        XHCI_AIR_HEADER, XHCI_AIR_NOT_READY, XHCI_AIR_MATCH, XHCI_AIR_MATCH, XHCI_AIR_STATUS,
+        XHCI_AIR_STATUS, XHCI_AIR_ABSENT, XHCI_AIR_CHANGED, XHCI_AIR_OWNER, XHCI_AIR_ABSENT
+    };
+    for (unsigned fault=0;fault<sizeof expected/sizeof *expected;fault++) {
         reset_test();
         workspace_only=xhci.present=xhci.controller_owned=true;
         reclaim_pci=(struct pci_device){.vendor_id=0x8086,.device_id=0x9cb1,.device=20};
@@ -10428,6 +10448,19 @@ static void test_sleep_decode(void) {
         *(uint32_t *)(registers+0x18)=xhci.rts_off;
         uint32_t *status=(void *)(registers+xhci.op_base+XHCI_OP_USBSTS);
         *status=XHCI_USBSTS_HCH;
+        pci_command=6;
+        xhci.operational=true;
+        xhci.hcs_params2=*(uint32_t *)(registers+8)=16u<<27;
+        xhci.hcc_params1=*(uint32_t *)(registers+16)=0x20000001;
+        xhci.db_off=*(uint32_t *)(registers+20)=0x2000;
+        xhci.rts_off=*(uint32_t *)(registers+24)=0x1000;
+        assert(xhci_air72_baseline());
+        registers[12]=1;
+        assert(!xhci_air72_baseline());
+        registers[12]=0;
+        pci_command=2;
+        assert(!xhci_air72_baseline());
+        xhci.operational=false;
         switch(fault) {
         case 1: resume_pci_id++; break;
         case 2: resume_pci_bar[0]^=0x10000; break;
@@ -10439,13 +10472,31 @@ static void test_sleep_decode(void) {
         case 8: *status=UINT32_MAX; break;
         case 9: registers[xhci.op_base]=1; break;
         case 10: *status|=4; break;
+        case 11: registers[12]=1; break;
+        case 12: registers[8]=1; break;
+        case 13: registers[16]^=4; break;
+        case 14: *(uint32_t *)registers=UINT32_MAX; break;
+        case 15: registers[0]=0x80; break;
+        case 16: *status|=XHCI_USBSTS_CNR; break;
+        case 21: *(uint32_t *)(registers+12)=UINT32_MAX; break;
+        case 22: registers[20]=4; break;
+        case 23: xhci.operational=true; break;
+        case 24: *(uint32_t *)registers=0; break;
         }
-        bool layout=false;
-        assert(xhci_air72_wake_halted(xhci.pci,&layout)==!fault);
-        assert(layout==(!fault || fault>=7) && pci_command==(fault==3?6:2));
+        air_wake_headers=air_wake_features=air_wake_status=0;
+        air_wake_fault=fault;
+        air_wake_active=true;
+        assert(xhci_air72_wake(xhci.pci)==expected[fault]);
+        air_wake_active=false;
+        assert(pci_command==(fault==3?6:2));
+        if (expected[fault]==XHCI_AIR_OWNER) assert(!air_wake_headers);
+        if (fault==5 || fault==14 || fault==15 || fault==24) assert(!air_wake_status);
+        if (fault==16 || fault==8) assert(air_wake_status==11 && !air_wake_features);
+        if (fault==18) assert(air_wake_headers==6 && air_wake_status==3);
+        if (fault==17) assert(air_wake_status==6);
     }
     workspace_only=false;
-    puts("xhci-air-wake: PASS register identity, DMA fence, capability, status and run checks");
+    puts("xhci-air-wake: PASS baseline, delayed decode, CNR, register drift, torn reads, DMA fence and halt");
 }
 
 static void test_sleep_identity(void) {

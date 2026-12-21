@@ -262,12 +262,30 @@ class ConnectedPower(unittest.TestCase):
         for a in range(1, 5):
             for b in range(1, 5):
                 self.assertEqual(wake_observation(9, a, b)["meaning"].startswith("USB halted,"), a == 4)
-        for bad_pattern in ((9, 4), (9, 2, 0), (9, 2, 5), (9, 5, 3),
+        self.assertEqual(wake_observation(9, 3, 3)["meaning"], "USB layout failed")
+        summary = "air72-usb-base: match=1" + "".join(
+            f" {k}=0x{v:016x}" for k, v in zip("header hcs1 hcs2 hcs3 hcc db rt".split(),
+                (0x1000040, 0xf000020, 0x80000000, 0, 0x20000001, 0x2000, 0x1000)))
+        current_entry = window.replace("revision=9", "revision=10")
+        baseline = current_entry.replace("air72-entry:", summary+"\nair72-entry:")
+        self.assertEqual(verify_entry_start(baseline), dict(start, revision=10))
+        for bad in (current_entry, baseline+summary, baseline.replace("match=1 header", "match=0 header"),
+                    baseline.replace("01000040", "01000041"), baseline.replace("0f000020", "0f000021"),
+                    baseline.replace("revision=10", "revision=9"), summary+"\n"+current_entry):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
+        for a in range(1, 5):
+            for b in range(1, 5):
+                meaning = wake_observation(10, a, b)["meaning"]
+                self.assertEqual(meaning.startswith("USB halted,"), a == 4 or (a == 3 and b >= 3))
+        self.assertEqual(wake_observation(10, 3, 3)["meaning"], "USB halted, latency changed")
+        for bad_pattern in ((10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
+                            (9, 4), (9, 2, 0), (9, 2, 5), (9, 5, 3),
                             (8, 4), (8, 1, 0), (8, 0, 2), (8, 4, 5), (7, 4), (7, 5, 1), (7, 4, 0), (7, 2, 5), (6, 4), (6, 2, 0), (5, 3), (5, 4, 5), (1, 3), (2, 4), (3, 0), (3, 6), (3, 2, 2),
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=10"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=11"),
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
                     entry.replace("boot.log","exit.log"),entry.replace("PHYSICAL S3 TEST","")):
