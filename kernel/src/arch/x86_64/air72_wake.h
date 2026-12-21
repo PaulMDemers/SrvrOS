@@ -1,8 +1,7 @@
 #ifndef SRVROS_AIR72_WAKE_H
 #define SRVROS_AIR72_WAKE_H
 
-/* Revision 6 terminal signal. Each decimal digit is a short pulse
- * count followed by a long delimiter. Zero is never a signal. */
+/* Internal wake cleanup results, independent of the terminal signal. */
 enum air72_cleanup {
     AIR72_CLEAN = 0,
     AIR72_CONTEXT = 11, AIR72_CONTROL = 12, AIR72_SCI = 13, AIR72_LID_MASK = 14,
@@ -11,11 +10,14 @@ enum air72_cleanup {
     AIR72_FIXED = 43
 };
 
-/* Revision 6 folds the earlier failure stages into row 1. */
+/* Revision 7. Two counts of 1..4, each with a long end marker.
+ * Row 3 means bus mastering was already off, row 4 means it was
+ * withdrawn here. Both rows require the same halted controller checks. */
 enum air72_pci_signal {
-    AIR_USB_IDENTITY = 21, AIR_USB_COMMAND = 22, AIR_USB_ADDRESS = 23, AIR_USB_ASSIGN = 24,
-    AIR_USB_CONFLICT = 31, AIR_USB_DECODE = 32, AIR_USB_LAYOUT = 33, AIR_USB_HALT = 34,
-    AIR_PCI_COMMANDS = 41, AIR_PCI_SAME = 42, AIR_PCI_ROOT = 43, AIR_PCI_CHILD = 44
+    AIR_WAKE_INCOMPLETE = 11, AIR_USB_IDENTITY = 12, AIR_USB_COMMAND = 13, AIR_USB_FENCE = 14,
+    AIR_USB_ADDRESS = 21, AIR_USB_DECODE = 22, AIR_USB_LAYOUT = 23, AIR_USB_HALT = 24,
+    AIR_PCI_COMMANDS = 31, AIR_PCI_SAME = 32, AIR_PCI_ROOT = 33, AIR_PCI_CHILD = 34,
+    AIR_PCI_REVOKED_OFFSET = 10
 };
 
 #endif

@@ -230,19 +230,11 @@ AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources"
 def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    revision = 1
-    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=6 sleep=0"]:
-        revision = 6
-    elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=5 sleep=0"]:
-        revision = 5
-    elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=4 sleep=0"]:
-        revision = 4
-    elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=3 sleep=0"]:
-        revision = 3
-    elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=2 sleep=0"]:
-        revision = 2
-    elif rows != ["air72-entry: reset=1 signal=1 attended=1 sleep=0"]:
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-7]))? sleep=0"
+    match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
+    if not match:
         raise ValueError("Missing attended Air S3 readiness")
+    revision = int(match[1] or 1)
     if any(s in log for s in ("air72-s3:", "air72-step:", "s3-dispatch:", "s3-vector:",
                               "air72-controller:", "air72-policy: preparation refused",
                               "workspace-log: snapshot=exit.log", "exception:", "deskd: opening")):
@@ -258,7 +250,7 @@ def verify_entry_start(log):
 
 def wake_observation(revision, count, second=None):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if revision in (4, 5, 6):
+    if revision in (4, 5, 6, 7):
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -276,6 +268,14 @@ def wake_observation(revision, count, second=None):
                 3: ("root decode conflict", "USB decode failed", "USB layout failed", "USB halt failed"),
                 4: ("USB halted, PCI commands changed", "USB halted, PCI matched",
                     "USB halted, root layout changed", "USB halted, downstream layout changed"),
+            }
+        if revision == 7:
+            survey = ("PCI commands changed", "PCI matched", "root layout or access", "downstream layout or access")
+            groups = {
+                1: ("early wake or cleanup", "USB identity or power", "unsupported USB command", "USB fence failed"),
+                2: ("USB address or assignment", "root conflict or USB decode", "USB layout failed", "USB halt failed"),
+                3: tuple("USB halted, master already off, " + item for item in survey),
+                4: tuple("USB halted, master revoked, " + item for item in survey),
             }
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
@@ -1204,7 +1204,7 @@ if __name__ == "__main__":
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, repeat for both groups on revisions 4 through 6")
+                        help="one observed count per long ending, repeat for both groups on revisions 4 through 7")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")

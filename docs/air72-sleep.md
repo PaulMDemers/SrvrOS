@@ -941,7 +941,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 6 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 7 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -976,7 +976,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Only revision 6 can recover the
+to the display after requesting sleep. Revisions 6 and 7 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1145,9 +1145,42 @@ For repeated starts, verify each boot log with its own hash and record
 each observed pair separately. A failed or partial start never borrows
 evidence from another one.
 
+Release `7204fd96e164f0e3` produced 2 then 2 and restarted automatically.
+The controller matched in D0, but the command had at least one bit outside
+0x0402. This does not identify the bit or establish BAR continuity.
+
+### Revision 7 USB bus master withdrawal
+
+This pilot tests whether firmware returned with USB bus mastering
+enabled. Require the captured identity, D0, known BAR or unassigned
+BAR with decode off, and unchanged active root windows. Reject command
+bits other than memory decode, bus master and INTx disable. Recheck the
+controller, command and BAR after the root survey.
+
+When bus mastering is enabled, clear only command bit 2 with a 16-bit
+write. Check the full command and BAR again before any BAR writes or
+MMIO reads. Preserve INTx disable and never re-enable bus mastering,
+including on the temporary decode rollback path. Keep the USB DMA
+buffers pinned through reset. Revocation cannot prove retirement of
+earlier writes. There are no controller register writes or transfers.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB identity or power | Unsupported command | Command or ownership changed |
+| 2 | BAR or assignment | Root conflict or decode | Controller layout | Halt check |
+| 3 | Commands changed | PCI matched | Root resource or access | Downstream resource or access |
+| 4 | Commands changed | PCI matched | Root resource or access | Downstream resource or access |
+
+A first count of **3** means bus mastering was already off. **4** means
+the pilot cleared it and verified the result. Both require the controller
+layout and halt checks, the PCI comparison and the final ownership check.
+The survey compares the temporary working configuration with the
+pre-sleep snapshot. Earlier signals do not tell us the incoming bit.
+The startup receipt alone cannot prove any wake step.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 6 repeat that option for the second count. Never infer
+For revisions 4 through 7 repeat that option for the second count. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log

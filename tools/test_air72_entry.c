@@ -73,7 +73,7 @@ static bool timer_delay_us(uint64_t t) {
     return fault!=19;
 }
 static bool smc_air72_signal_finish(unsigned n) {
-    assert(n>=11 && n<=44 && disarmed==(n!=11) && !flashes && !writes);
+    assert(n>=11 && n<=44 && disarmed==(n!=11 || fault==29 || fault==30 || fault==33) && !flashes && !writes);
     flashes=n;
     return true;
 }
@@ -89,7 +89,7 @@ static enum air72_cleanup air72_wake_restore(void *p) {
 static unsigned air_wake_pci(unsigned *routes) {
     assert(!(*routes)++ && disarmed==1 && retired==1 && !writes);
     assert(fault!=29 && fault!=30 && fault!=33);
-    return fault==31 ? 41 : fault==32 ? 44 : 42;
+    return fault==31 ? 31 : fault==32 ? 44 : 42;
 }
 static void outb(uint16_t port,uint8_t v) {
     assert(commits==1 && port==0xcf9 && writes==waits && writes<2);
@@ -126,8 +126,8 @@ static void run(void) {
         assert((!fault || fault>=14) && writes==2);
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
-                         fault==29 ? 13 : fault==30 ? 14 : fault==31 ? 41 : fault==32 ? 44 : fault==33 ? 14 : 42));
-        assert(retired==(flashes>11 || fault==28));
+                         fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 31 : fault==32 ? 44 : 42));
+        assert(retired==(disarmed || fault==28));
     }
 }
 int main(void) {

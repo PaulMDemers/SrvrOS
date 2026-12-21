@@ -52,14 +52,10 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
     /* Never return to the awake owner. Only the PCI handoff may
      * recover xHCI register access, with DMA and interrupts off. */
     if (context && !v->published && timer_delay_us(1000)) {
-        unsigned signal=11;
+        unsigned signal=AIR_WAKE_INCOMPLETE;
         if (provenance==3 && s3_vector_matches(v) && air_retire_context(w)) {
             enum air72_cleanup cleanup=air72_wake_restore(interval->sources);
             if (cleanup==AIR72_CLEAN) signal=air_wake_pci(&interval->routes);
-            else if (cleanup==AIR72_CONTEXT) signal=11;
-            else if (cleanup<=AIR72_LID_MASK) signal=12;
-            else if (cleanup<=AIR72_PADS) signal=13;
-            else signal=14;
         }
         (void)smc_air72_signal_finish(signal);
     }

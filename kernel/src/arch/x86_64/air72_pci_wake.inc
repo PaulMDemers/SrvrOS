@@ -64,37 +64,51 @@ static bool air_usb_selected(const struct pci_device *p, uint16_t command, uint3
         pci_read_config32(p,0x10)==bar && !pci_read_config32(p,0x14);
 }
 
-static enum air72_pci_signal air_wake_pci(struct air_routes *s) {
+static unsigned air_wake_pci(struct air_routes *s) {
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
     if (!air_usb_identity(p)) return AIR_USB_IDENTITY;
     uint16_t command=pci_read_config16(p,4);
-    if (command & ~0x402u) return AIR_USB_COMMAND;
+    /* Accept only memory decode, bus master and INTx disable. */
+    if (command & ~0x406u) return AIR_USB_COMMAND;
     uint32_t bar=pci_read_config32(p,0x10);
     /* The 64-bit memory type is hardwired. Never move an assigned BAR
      * or program it with decode live. Do not probe its size. */
     if ((bar!=AIR_USB_BAR && (bar!=4 || (command&2))) || pci_read_config32(p,0x14))
         return AIR_USB_ADDRESS;
-    if (!air_usb_window(s)) return AIR_USB_CONFLICT;
-    if (!air_usb_selected(p,command,bar)) return AIR_USB_ADDRESS;
+    if (!air_usb_window(s)) return AIR_USB_DECODE;
+    if (!air_usb_selected(p,command,bar)) return AIR_USB_FENCE;
+
+    /* Firmware may have re-enabled bus mastering since the pre-sleep
+     * halt. Revoke it with a halfword write before BAR writes or MMIO.
+     * This does not drain posted writes. Keep all DMA buffers pinned
+     * until reset and never replay the incoming master bit. */
+    bool revoked=(command&4)!=0;
+    if (revoked) {
+        command &= ~4u;
+        pci_write_config16(p,4,command);
+        if (!air_usb_selected(p,command,bar)) return AIR_USB_FENCE;
+    }
     if (bar==4) {
         pci_write_config32(p,0x10,AIR_USB_BAR);
-        if (!air_usb_selected(p,command,AIR_USB_BAR)) return AIR_USB_ASSIGN;
+        if (!air_usb_selected(p,command,AIR_USB_BAR)) return AIR_USB_ADDRESS;
     }
     if (!(command&2)) pci_write_config16(p,4,command|2);
-    enum air72_pci_signal result=AIR_USB_DECODE;
-    if (air_usb_selected(p,command|2,AIR_USB_BAR) && air_usb_window(s)) {
+    if (!air_usb_selected(p,command|2,AIR_USB_BAR)) return AIR_USB_DECODE;
+    unsigned result=AIR_USB_DECODE;
+    if (air_usb_window(s)) {
         bool layout=false;
         if (!xhci_air72_wake_halted(p,&layout)) result=layout ? AIR_USB_HALT : AIR_USB_LAYOUT;
         else if (air_usb_selected(p,command|2,AIR_USB_BAR)) {
             if (air_routes_check(s,false)) result=AIR_PCI_SAME;
             else if (s->command_only) result=AIR_PCI_COMMANDS;
             else result=s->downstream ? AIR_PCI_CHILD : AIR_PCI_ROOT;
+            if (revoked) result+=AIR_PCI_REVOKED_OFFSET;
         }
     }
     /* Temporary decode only. Leave an assigned BAR fenced on return.
      * Do not replay a command over changed firmware state. */
+    if (!air_usb_selected(p,command|2,AIR_USB_BAR)) return AIR_USB_FENCE;
     if (!(command&2)) {
-        if (!air_usb_selected(p,command|2,AIR_USB_BAR)) return AIR_USB_DECODE;
         pci_write_config16(p,4,command);
         if (!air_usb_selected(p,command,AIR_USB_BAR)) return AIR_USB_DECODE;
     }
