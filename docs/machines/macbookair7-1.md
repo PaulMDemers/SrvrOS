@@ -177,10 +177,25 @@ An idle queue remains mandatory before the next flow. The supervisor
 does not pump the device. Worker faults still interrupt the wait and
 all shutdown checks remain in force. The host fixture delays a release
 past the minimum pause and separately withholds it until timeout.
-Hardware confirmation of the cause and the fix is pending.
 
-On all eleven trials xHCI failed to enumerate two children on the
-internal Bluetooth hub before Wi-Fi startup. Track separately.
+Release `309bd345c8db634d` at `0fbfd6a65` passed on this unit.
+One session completed both WPA2 associations with fresh keys, DHCP,
+gateway resolution, DNS and three successful HTTP exchanges per link.
+The same worker polled 252 times during the gaps on each connection.
+The series took 3.535 and 3.554 seconds. Both ended with HTTP 200.
+The second connection released its block-ack reply and all 20 data
+transmits. Both generations stopped and scrubbed their DMA storage.
+The final report verified disconnect, key removal, zero pending work
+and zero live mappings. Neither connection recorded a busy tick, so
+the delayed release remains covered only by simulation. This qualifies
+a planned reconnect. Unexpected link loss and long runs remain open.
+
+The exit snapshot verified and archived replay matched. All 389 prior
+files matched and both offline checks passed. Ubuntu reconnected on
+channel 161. Used request cleared, recovery verified, no boot armed.
+
+The recurring xHCI failures enumerating two children on the
+internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
 
 Ubuntu reports 03:00.0 as 14e4:43a0 revision 03, subsystem 106b:0117,
 with BAR0 at 0xc1200000 and BAR2 at 0xc1000000 under `wl`.
