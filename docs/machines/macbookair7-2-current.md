@@ -358,11 +358,21 @@ runtime enable check stopped before acknowledgement and PCI comparison.
 The signal cannot distinguish a lost fixed enable from GPE state or
 a pending event.
 
-Next scope on `86f982578` with unchanged pins is the Air7,2 event
-handoff. Keep unhandled GPEs masked during early resume, verify the
-fixed power event separately and distinguish PCI command changes from
-resource changes. Cover Air events, PCI comparison, the terminal
-signal and evidence tests. Keep device access and interrupts parked.
+**Early wake event handoff observed twice.** Release
+`33a6f21e8d9aaca3` at `100cb94aa` saved revision 5 startup in
+`session-000663280124770e-00` and `session-0006632804c779ab-00`.
+The one-session collector flagged the second startup. Both receipts,
+five hashes, installed image and recovery verified separately. The
+operator reported 4 then 4 twice and automatic restart. Event cleanup
+passed. PCI layout or access failed. This result does not identify the
+device, and neither boot resumed Home.
+
+Next scope on `86f982578` with unchanged pins is the Air7,2 integrated
+USB controller PCI return. Isolate root routing and xHCI identity,
+recover only its verified lost register window with DMA disabled,
+and check the halted controller before any device restart. Cover PCI,
+xHCI, terminal signals and the capture tools. Keep the workspace
+unmounted, interrupt delivery paused and the display untouched.
 
 ## Unified Home on Air7,2
 
