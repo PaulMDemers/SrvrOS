@@ -22,7 +22,8 @@ static struct {
 } lease;
 _Static_assert(STA_HTTP_TX_MAX==1+NET_HTTP_SERIES_COUNT*12,"gateway ARP and capped TCP flows");
 static struct {
-    unsigned completed,acks,received,turns,gap_polls;
+    unsigned completed,acks,received,turns,gap_polls,busy_ticks;
+    bool drain_timeout;
     uint64_t start,span;
 } series;
 /* Only retain these addresses while the production stack owns the link. */
@@ -369,17 +370,37 @@ static bool lease_between(unsigned completed,int64_t status) {
         if(completed==1)home_connected();
         if(!home.connected)return false;
     }
-    uint64_t start=timer_monotonic_us(),before=lease.polls;
+    uint64_t start=timer_monotonic_us(),before=lease.polls,busy_since=0,now=start;
+    bool pending=false;
     do {
         if(++series.turns>500)return false;
         if(air71_worker) {
             static struct scheduler_wait_queue gap;
             if(!lease_serviceable() ||
                !scheduler_wait_timeout(&gap,series_interrupted,NULL,timer_ticks()+1))return false;
-        } else if(!air_bcm4360_home_turn())return false;
-        if(!lease_serviceable() || !lease_idle(&secret.wire.data,epoch) ||
-           (!air71_worker && wifi_service_take(home.owner,&home,&home.command)))return false;
-    } while(timer_monotonic_us()-start<1250000);
+            if(!lease_serviceable())return false;
+            now=timer_monotonic_us();
+            if(now<start || now>=lease_probe.deadline_us)return false;
+            /* The AP can negotiate block ACK while TCP is quiet. Only
+             * the worker may retire that reply and drain buffered RX.
+             * Never extend the probe or start a flow on a busy queue. */
+            if(pending && now-busy_since>=250000) {
+                series.drain_timeout=true;
+                return false;
+            }
+            bool busy=!lease_idle(&secret.wire.data,epoch) || link_result.data_pending;
+            if(busy) {
+                if(!pending)busy_since=now;
+                ++series.busy_ticks;
+            }
+            pending=busy;
+        } else {
+            if(!air_bcm4360_home_turn() || !lease_serviceable() ||
+               !lease_idle(&secret.wire.data,epoch) ||
+               wifi_service_take(home.owner,&home,&home.command))return false;
+            now=timer_monotonic_us();
+        }
+    } while(pending || now-start<1250000);
     if(air71_worker) {
         if(lease.polls<=before)return false;
         series.gap_polls+=lease.polls-before;
@@ -647,6 +668,8 @@ static void lease_report(const struct sta_link *l) {
             (uint64_t)lease.fin,(uint64_t)lease.queued,(uint64_t)lease.client);
         return;
     }
+    if(air71_worker)console_printf("air71-worker: busy_ticks=%u drain_timeout=%u pending_rx=%u\n",
+        (uint64_t)series.busy_ticks,(uint64_t)series.drain_timeout,(uint64_t)l->data_pending);
     console_printf("air-bcm4360: http_series=%u acks=%u tcp_rx=%u turns=%u span_us=%u\n",
         (uint64_t)series.completed,(uint64_t)series.acks,(uint64_t)series.received,
         (uint64_t)series.turns,series.span);

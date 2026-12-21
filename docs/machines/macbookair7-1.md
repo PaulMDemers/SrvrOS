@@ -167,12 +167,17 @@ zero released. Two receive frames were pending. No disconnect or clean
 retirement was confirmed. The second request and reconnect were never
 reached. Do not count this as sustained connectivity.
 
-Investigate the immediate idle requirement on every pause tick in
-`lease_between`. Allow bounded worker progress for in-flight control
-traffic while retaining the idle requirement before the next request
-and before shutdown. Distinguish a delayed completion from a pump fault.
 All 387 prior files matched, both offline checks passed and Ubuntu's
-connection recovered. Used ticket cleared, recovery verified, no boot armed.
+connection recovered. The used ticket was cleared and recovery verified.
+
+The follow-up keeps the same two associations and six requests.
+In `lease_between` the Air7,1 worker now has up to 250 ms per busy
+period to drain pending traffic within the original 14-second budget.
+An idle queue remains mandatory before the next flow. The supervisor
+does not pump the device. Worker faults still interrupt the wait and
+all shutdown checks remain in force. The host fixture delays a release
+past the minimum pause and separately withholds it until timeout.
+Hardware confirmation of the cause and the fix is pending.
 
 On all eleven trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.

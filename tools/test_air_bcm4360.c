@@ -266,6 +266,14 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condit
     net_timer_tick();
     if(PROOF("pairbarleaseworkerstarve"))return true;
     run_service(1);
+    /* Hold back the published-prefix release observation across worker
+     * turns. The next real pump must restore it before another flow. */
+    if(fn==series_interrupted && series.completed==1 &&
+       (PROOF("pairbarleasegapstuck") ||
+        (PROOF("pairbarleasegapdelay") && series.turns>=124 && series.turns<=128))) {
+        assert(link_result.data_tx && link_result.data_released==link_result.data_tx);
+        --link_result.data_released;
+    }
     return true;
 }
 bool timer_reference_ready(void) { return true; }
@@ -2616,7 +2624,7 @@ static int air71_proof_trial(void) {
     air_bcm4360_prepare(STA_ASSOCIATE);
     const struct sta_link *l=&link_result;
     if(air71_worker) {
-        bool good=PROOF("pairbarleaserejoin");
+        bool good=PROOF("pairbarleaserejoin") || PROOF("pairbarleasegapdelay");
         if(!preparing) {
             /* Refusing a duplicate nonce leaves only the initial detach
              * checkpoint. Evaluate the same final result as the kernel. */
@@ -2632,6 +2640,7 @@ static int air71_proof_trial(void) {
             phase,epoch,passed,retired,series.completed,lease.turns,lease.packets,l->data_tx,rejoin.scrubs);
         assert(good==passed && good==rejoin.complete);
         if(good) {
+            if(PROOF("pairbarleasegapdelay"))assert(series.busy_ticks==5 && !series.drain_timeout);
             assert(epoch==2 && grants==2 && calls==3 && detaches==3 && rejoin.first && retired);
             assert(!strcmp(phase,"worker-complete") && lease.service==2 && rejoin.worker==lease.service);
             assert(lease.worker && lease.stopped && lease.retired && lease.cleared && lease.packets==9);
@@ -2643,6 +2652,10 @@ static int air71_proof_trial(void) {
             assert(epoch==2 && grants==1 && !rejoin.reuses);
         else if(PROOF("pairbarleaserejoinmic"))assert(epoch==2 && grants==2 && !l->verified);
         else if(PROOF("pairbarleaserejoinup"))assert(epoch==2 && calls==3 && grants==1);
+        else if(PROOF("pairbarleasegapstuck")) {
+            assert(epoch==1 && !rejoin.first && series.completed==1 && series.drain_timeout);
+            assert(series.busy_ticks<=25 && lease.stopped && l->data_fault && !l->leave);
+        }
         else if(PROOF("pairbarleaseseriesbad"))assert(epoch==1 && series.completed==1 && lease.http_status==503);
         else if(PROOF("pairbarleaseseriesstall"))assert(epoch==1 && series.completed==2 && !lease.http_status);
         else assert(epoch==1 && !rejoin.first && !series.completed);

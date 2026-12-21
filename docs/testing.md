@@ -2545,6 +2545,11 @@ for a minute after input.
 Check DHCP, gateway and DNS on each connection. Each series has one
 14-second budget starting before DHCP. Require three 2xx or 3xx results
 and at least 1.25 seconds between flows, with worker polls in each gap.
+During a pause the worker can finish control replies and buffered RX.
+Require an idle observation within 250 ms of each busy period and before
+the next flow. The original deadline and 500-turn limit still apply.
+Check the busy tick counts and require `drain_timeout=0`. A timeout,
+worker fault or lost ownership must stop the series without a reconnect.
 Check one distinct network thread, a maximum of 44 protected transmissions
 per association, completed TCP resets and an empty connection table.
 The first summary requires a stopped worker, cleared address, retired
