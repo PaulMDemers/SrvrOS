@@ -448,6 +448,24 @@ Never touch the SSD, enable downstream traffic or cross a changed bus
 route. Keep the Air6,1 integration separate pending the hardware check.
 The Pro11,2 PCI survey in #681 and USB work in #590 remain independent.
 
+**Root bus recovery refused before any peer writes.** Revision 12
+`19fcd7fdff752013` at `f9675e2ca` saved two distinct startup receipts
+on port 13, `session-0006632cf8bfb8ce-00` and
+`session-0006632cfcaf066f-00`. Both verified against the installed
+image and recovery. Neither had an exit snapshot. The operator consistently
+observed 2 then 3. The xHCI reset passed. The bus check refused a
+saved or live route or an associated bridge window before root repair.
+The signal does not identify the port or distinguish these conditions.
+
+Next scope on `86f982578` with the same pins covers the Air root bus
+planner, a pre-sleep route receipt, host fault injection and signal
+decoder. Separate the latency byte from the routing fields and separate
+bus restoration from window restoration. Keep PCI commands unchanged,
+require nonoverlapping targets, and leave active routes, downstream
+devices and ordinary Home untouched. Main remains at `ed685b4dd`.
+The separate PCI survey in #681 and USB work in #590 do not change
+this hardware checkpoint.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
