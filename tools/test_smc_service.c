@@ -142,7 +142,7 @@ static void test_wake_signal(void) {
     assert(!signal_info());
     transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
     light_index=7;
-    for(unsigned n=1;n<=3;n++) {
+    for(unsigned n=1;n<=5;n++) {
         light_commands=0;
         signal_count=0;
         assert(signal_wake_pattern(n));
@@ -158,7 +158,7 @@ static void test_wake_signal(void) {
     delay_ok=true;reject_light=true;
     assert(!signal_pulses(1,1200000));
     reject_light=false;light_commands=0;
-    assert(!smc_air72_signal_finish(4));
+    assert(!smc_air72_signal_finish(6));
     clock_us=1000000;
     puts("smc-signal: PASS Air keyboard metadata, off baseline, pulse counts, timeout and busy refusal");
 }

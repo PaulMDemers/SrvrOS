@@ -200,7 +200,7 @@ static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
 /* After a firmware return, never resume the interrupted EC transaction.
  * Only undo the two fields we armed, using the current neighboring bits.
  * Do not switch ACPI mode, drain a pending query or retry an error. */
-bool air72_wake_disarm(void) {
+static bool air72_wake_disarm(void) {
     if (!masked() || inw(PM_CONTROL) != 1 || (inb(EC_COMMAND_PORT) & EC_BUSY)) return false;
     struct ec_transport ec;
     ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
@@ -276,7 +276,7 @@ static bool sources_idle(const struct snapshot *active, uint32_t status) {
 }
 
 struct air72_sources {
-    const struct snapshot *isolated;
+    const struct snapshot *isolated, *runtime;
     struct air72_controller *controller;
 };
 
@@ -284,6 +284,56 @@ enum { PAD28 = 0x9e4, PAD46 = 0xa74, SENSE_OFF = 4 };
 
 static bool pads_match(const struct air72_controller *owner, uint8_t expected) {
     return owner->decoded() && !inb(PAD28) && inb(PAD46) == expected;
+}
+
+/* Firmware may retain the armed masks, clear them, or restore the
+ * runtime bits. Claim only the two bytes changed by wake_window. Never
+ * consume a GPE status, an EC query or an unrelated fixed event. */
+static bool wake_masks(const struct air72_sources *s, bool restored) {
+    if (!masked() || inw(PM_CONTROL)!=1 || inw(PM_ENABLE)!=POWER_BUTTON) return false;
+    for (unsigned i=0; i<16; ++i) {
+        uint8_t live=inb(GPE_ENABLE+i);
+        if (live==s->runtime->gpe[i]) continue;
+        if (restored || (live && live!=s->isolated->gpe[i])) return false;
+    }
+    return true;
+}
+
+/* The sole caller observed fresh WAK_STS and PWRBTN_STS on the private
+ * return, with the lid clear. IF remains clear through terminal reset.
+ * Do not call snapshot() here: the interrupt fabric is not restored. */
+enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
+    enum { OTHER=12, BUTTON_WAKE=0x8000 | POWER_BUTTON };
+    if (!s || !s->controller || !s->isolated || !s->runtime ||
+        s->runtime->fixed!=POWER_BUTTON || s->isolated->fixed!=POWER_BUTTON ||
+        pack(s->runtime->gpe) || pack(s->runtime->gpe+8)!=0x0004004000000000ull ||
+        pack(s->isolated->gpe) || pack(s->isolated->gpe+8)!=0x0001000000000000ull ||
+        !masked() || inw(PM_CONTROL)!=1) return AIR72_CONTROLLER_PENDING;
+
+    /* Drop the owned lid enable before clearing EWLO. Leave any other
+     * enable bits untouched even when the remainder cannot be resumed. */
+    uint8_t lid=inb(GPE_ENABLE+LID_BYTE);
+    if (lid==1) outb(GPE_ENABLE+LID_BYTE,0);
+    if ((inb(GPE_ENABLE+LID_BYTE)&1) || !air72_wake_disarm())
+        return AIR72_CONTROLLER_PENDING;
+    if (pads_match(s->controller,SENSE_OFF)) outb(PAD46,0);
+    if (!pads_match(s->controller,0)) return AIR72_CONTROLLER_PENDING;
+
+    if (!wake_masks(s,false)) return AIR72_EVENTS_PENDING;
+    for (unsigned i=OTHER; i<=LID_BYTE; i+=2) {
+        uint8_t current=inb(GPE_ENABLE+i), target=s->runtime->gpe[i];
+        if (current==target) continue;
+        if (current || (inb(GPE_STATUS+i)&target)) return AIR72_EVENTS_PENDING;
+        outb(GPE_ENABLE+i,target);
+        if (inb(GPE_ENABLE+i)!=target) return AIR72_EVENTS_PENDING;
+    }
+    if (!wake_masks(s,true)) return AIR72_EVENTS_PENDING;
+    uint32_t status=s3_read_status(S3_STATUS_AIR72);
+    if ((uint16_t)status==UINT16_MAX || (status & (1u<<16))) return AIR72_EVENTS_PENDING;
+    if (status & BUTTON_WAKE) outw(PM_STATUS,status & BUTTON_WAKE);
+    status=s3_read_status(S3_STATUS_AIR72);
+    return !(status & (BUTTON_WAKE | (1u<<16))) && wake_masks(s,true) &&
+        pads_match(s->controller,0) ? AIR72_CLEAN : AIR72_EVENTS_PENDING;
 }
 
 bool air72_sources_ready(const struct air72_sources *sources) {
@@ -378,7 +428,7 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
         read_field(ec,EC_SLEEP,&sleep) && !sleep && sources_idle(&isolated,1);
 
     if (held && checkpoint) {
-        const struct air72_sources sources = {&isolated, checkpoint->controller};
+        const struct air72_sources sources = {&isolated, active, checkpoint->controller};
         bool visited = checkpoint->controller ? controller_window(checkpoint, &sources, ec, armed) :
             air72_sources_ready(&sources) && checkpoint->visit(checkpoint->context, &sources);
         held = visited && sources_idle(&isolated,1) && read_field(ec, EC_WAKE, &live) && live == armed &&

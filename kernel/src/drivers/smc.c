@@ -596,7 +596,7 @@ static bool signal_wake_pattern(unsigned flashes) {
 }
 
 bool smc_air72_signal_finish(unsigned flashes) {
-    if (!signal_owner || working || !flashes || flashes>3) return false;
+    if (!signal_owner || working || !flashes || flashes>5) return false;
     signal_owner = false;
     return signal_info() && signal_wake_pattern(flashes);
 }

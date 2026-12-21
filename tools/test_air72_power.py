@@ -1,6 +1,6 @@
 import unittest
 
-from air72_power import verify_entry_start, AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
+from air72_power import wake_observation, verify_entry_start, AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
@@ -208,7 +208,15 @@ class ConnectedPower(unittest.TestCase):
         self.assertEqual(start["revision"], 1)
         revised = entry.replace("attended=1", "attended=1 revision=2")
         self.assertEqual(verify_entry_start(revised), dict(start, revision=2))
-        for bad in (revised+entry, revised.replace("revision=2", "revision=3"),
+        latest = revised.replace("revision=2", "revision=3")
+        self.assertEqual(verify_entry_start(latest), dict(start, revision=3))
+        self.assertEqual(wake_observation(2, 3)["meaning"], "power-button CPU return")
+        self.assertEqual(wake_observation(3, 3)["meaning"], "wake events incomplete")
+        self.assertEqual(wake_observation(3, 5)["meaning"], "PCI comparison passed")
+        for bad_pattern in ((1, 3), (2, 4), (3, 0), (3, 6)):
+            with self.assertRaises(ValueError):
+                wake_observation(*bad_pattern)
+        for bad in (revised+entry, revised.replace("revision=2", "revision=4"),
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
                     entry.replace("boot.log","exit.log"),entry.replace("PHYSICAL S3 TEST","")):

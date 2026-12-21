@@ -47,24 +47,29 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
     bool context = s3_resume_wake_cr3 == w->root && vmm_kernel_root_current(w->kernel) &&
         s3_read_pat() == pat;
     bool withdrawn = s3_vector_withdraw(v);
-    unsigned code = air_wake_code(context, withdrawn, s3_resume_pm1_status, s3_resume_lid_status);
-    /* A reset follows even if the EC, GPIO or keyboard is lost.
-     * Do not restore PCI commands or assume any device still decodes. */
+    unsigned provenance = air_wake_code(context, withdrawn, s3_resume_pm1_status, s3_resume_lid_status);
+    /* Keep one terminal owner. No PCI writes, BAR access, interrupt
+     * delivery or fallthrough to the awake unwind after firmware. */
     if (context && !v->published) {
         if (inw(AIR_PM1) == AIR_S3_TYPE) outw(AIR_PM1, 1);
         if (timer_delay_us(1000)) {
-            (void)air72_wake_disarm();
+            unsigned code = 1;
+            if (provenance==3 && s3_vector_matches(v) && air_retire_context(w)) {
+                switch (air72_wake_restore(interval->sources)) {
+                case AIR72_CONTROLLER_PENDING: code=2; break;
+                case AIR72_EVENTS_PENDING: code=3; break;
+                case AIR72_CLEAN: code=air72_routes_intact(interval) ? 5 : 4; break;
+                }
+            }
             (void)smc_air72_signal_finish(code);
         }
     }
-    /* First use the exact FADT command. If it returns, drive the
-     * reset edge explicitly, then fall back to a CPU reset. Delays
-     * are bounded even if the PM timer did not survive firmware. */
-    outb(0xcf9, 6);
-    (void)timer_delay_us(100000);
+    /* On this PCH a warm reset (FADT value 6) did not return to Ubuntu
+     * after S3. Select SYS_RST then assert FULL_RST and RST_CPU together.
+     * A warm reset first could strand us before this edge. */
     outb(0xcf9, 2);
     (void)timer_delay_us(50);
-    outb(0xcf9, 6);
+    outb(0xcf9, 0x0e);
     (void)timer_delay_us(100000);
     air_cpu_reset();
 }

@@ -231,7 +231,9 @@ def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
     revision = 1
-    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=2 sleep=0"]:
+    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=3 sleep=0"]:
+        revision = 3
+    elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=2 sleep=0"]:
         revision = 2
     elif rows != ["air72-entry: reset=1 signal=1 attended=1 sleep=0"]:
         raise ValueError("Missing attended Air S3 readiness")
@@ -246,6 +248,18 @@ def verify_entry_start(log):
         raise ValueError("Misplaced Air S3 readiness")
     return dict(**verify_workspace_link(log), pts_delay_us=verify_air_methods(log),
                 revision=revision, ready=True, sleep_verified=False, wake_verified=False)
+
+
+def wake_observation(revision, count):
+    """Interpret a complete operator-reported pattern separately from the log."""
+    meanings = {
+        2: ("partial context", "wake with ambiguous source", "power-button CPU return"),
+        3: ("wake or page retirement incomplete", "controller cleanup incomplete",
+            "wake events incomplete", "PCI comparison failed", "PCI comparison passed"),
+    }
+    if revision not in meanings or not 1 <= count <= len(meanings[revision]):
+        raise ValueError("Invalid complete signal for this Air trial")
+    return dict(short=count, long_end=True, meaning=meanings[revision][count-1])
 
 
 def verify_dispatch(log, result):
@@ -1159,10 +1173,16 @@ if __name__ == "__main__":
     mode.add_argument("--sleep", action="store_true", help="verify attended Air7,2 connected idle and wake")
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
+    parser.add_argument("--short-before-long", type=int, metavar="N",
+                        help="operator count only for a complete S3 signal with a long ending")
     args = parser.parse_args()
+    if args.short_before_long is not None and not args.s3_entry:
+        parser.error("--short-before-long requires --s3-entry")
     log = args.log.read_text(errors="replace")
     if args.s3_entry:
         result = {"startup": verify_entry_start(log)}
+        if args.short_before_long is not None:
+            result["operator"] = wake_observation(result["startup"]["revision"], args.short_before_long)
     elif (args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci or
             args.s3_state or args.s3_irq or args.s3_vector or args.s3_connect or args.s3_reset or
             args.s3_lid or args.s3_route or args.s3_wake or args.s3_peers or args.s3_joined or args.s3_prepared or args.s3_methods or args.s3_controller or args.s3_return):

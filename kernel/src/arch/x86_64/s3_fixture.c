@@ -14,6 +14,7 @@
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 #include "air72_events.h"
+#include "descriptor_tables.h"
 #include "air72_peers.inc"
 #include "io.h"
 #include "ioapic.h"
@@ -635,10 +636,10 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
         bool reset = fadt && air_entry_resources(pmm_phys_to_virt(fadt->physical_address), fadt->length);
         console_write("\nPHYSICAL S3 TEST   |   Keep AC and workspace USB attached. Leave the lid open.\n"
                       "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
-                      "If still dark, tap power ONCE. Count short flashes BEFORE a long light.\n"
+                      "If still dark, tap power ONCE. Count 1-5 short flashes BEFORE a long light.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=2 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=3 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -880,6 +881,15 @@ static bool test_wake_dispatch(const struct wake_page *page, uint32_t ports) {
 
 static __attribute__((noreturn)) void air_entry_halt(void) {
     for (;;) __asm__ volatile ("cli; hlt");
+}
+
+static bool air_retire_context(const struct wake_page *page) {
+    if (!image_matches(pmm_phys_to_virt(page->low))) return false;
+    /* The shared wake stub has already reloaded GDTR and IDTR. */
+    gdt_resume_tss();
+    uint16_t selector;
+    __asm__ volatile ("str %0" : "=r"(selector));
+    return selector==GDT_TSS && wake_page_release(page);
 }
 
 /* Last resort after a firmware return only. The normal reboot path

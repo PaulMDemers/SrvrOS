@@ -16,7 +16,7 @@ static uint64_t s3_resume_wake_cr3;
 static uint16_t s3_resume_pm1_status, control;
 static uint8_t s3_resume_lid_status;
 enum { S3_WAKE_FLOOR = 0x10000 };
-static unsigned writes, waits;
+static unsigned writes, waits, retired;
 static jmp_buf reset;
 static unsigned fault, typed, commits, flashes, disarmed;
 static uint8_t facs[64] __attribute__((aligned(64))), saved[64];
@@ -25,7 +25,7 @@ static uint64_t load_le(const uint8_t *p,unsigned n) {
     for(unsigned i=0;i<n;i++)v|=(uint64_t)p[i]<<(8*i);
     return v;
 }
-static bool air72_routes_intact(void *p) { return p && fault!=6; }
+static bool air72_routes_intact(void *p) { return p && fault!=6 && !(commits && fault==31); }
 static bool air72_interval_ready(void *p) { return p && fault!=7; }
 static bool air72_sources_ready(void *p) { return p && fault!=8; }
 static bool vmm_kernel_root_current(uint64_t kernel) { return kernel==0x9000 && fault!=9; }
@@ -60,30 +60,43 @@ static bool s3_fixture_enter(uint16_t p,uint16_t v,bool native,uint8_t rtc,uint3
     s3_resume_pm1_status=fault==15?1:fault==16?0x8001:0x8101;
     s3_resume_lid_status=fault==17?1:0;
     if(fault==18) facs[12]=1;
+    if(fault==27) facs[20]=1;
     return fault!=22;
 }
 static bool timer_delay_us(uint64_t t) {
     if (!writes) assert(t==1000);
     else {
-        assert(++waits==writes && t==(writes==2?50:100000));
+        assert(++waits==writes && t==(writes==1?50:100000));
     }
     return fault!=19;
 }
-static bool smc_air72_signal_finish(unsigned n) { assert(disarmed==1);flashes=n;return true; }
-static bool air72_wake_disarm(void) { assert(control==1);disarmed++;return true; }
+static bool smc_air72_signal_finish(unsigned n) {
+    assert(n && n<=5 && disarmed==(n>1) && !flashes && !writes);
+    flashes=n;
+    return true;
+}
+static bool air_retire_context(const struct wake_page *w) {
+    assert(w->low==S3_WAKE_FLOOR && commits && !retired++ && !memcmp(facs,saved,64));
+    return fault!=28;
+}
+enum air72_cleanup { AIR72_CONTROLLER_PENDING, AIR72_EVENTS_PENDING, AIR72_CLEAN };
+static enum air72_cleanup air72_wake_restore(void *p) {
+    assert(p && control==1 && retired==1 && !disarmed++);
+    return fault==29 ? AIR72_CONTROLLER_PENDING : fault==30 ? AIR72_EVENTS_PENDING : AIR72_CLEAN;
+}
 static void outb(uint16_t port,uint8_t v) {
-    assert(commits==1 && port==0xcf9 && writes==waits && writes<3);
-    assert(v==(writes==1?2:6));
+    assert(commits==1 && port==0xcf9 && writes==waits && writes<2);
+    assert(v==(writes==0?2:14));
     writes++;
-    if (fault==26 || (fault==27 && writes==3)) longjmp(reset,1);
+    if (fault==26 && writes==2) longjmp(reset,1);
 }
 static _Noreturn void air_cpu_reset(void) {
-    assert(writes==3 && waits==3 && fault!=26 && fault!=27);
+    assert(writes==2 && waits==2 && fault!=26);
     longjmp(reset,1);
 }
 #include "../kernel/src/arch/x86_64/air72_entry.inc"
 static void run(void) {
-    writes=waits=typed=commits=flashes=disarmed=0;
+    retired=writes=waits=typed=commits=flashes=disarmed=0;
     control=fault==5?0:1;
     memcpy(facs,saved,64);
     uint32_t low=fault==25?4096:S3_WAKE_FLOOR;
@@ -103,9 +116,11 @@ static void run(void) {
         assert(fault==22);
         break;
     case 1:
-        assert((!fault || fault>=14) && writes==(fault==26?1:3));
+        assert((!fault || fault>=14) && writes==2);
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
-                         fault==15?1:fault==16 || fault==17?2:3));
+                         fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 1 :
+                         fault==29 ? 2 : fault==30 ? 3 : fault==31 ? 4 : 5));
+        assert(retired==(flashes>1 || fault==28));
     }
 }
 int main(void) {
@@ -118,7 +133,7 @@ int main(void) {
         assert(!air_entry_resources(fadt,244));
         fadt[offset]^=1;
     }
-    for(fault=0;fault<=27;fault++)run();
+    for(fault=0;fault<=31;fault++)run();
     assert(air_wake_code(true,false,0x8101,0)==1 && air_wake_code(true,true,0xffff,0)==1);
-    puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, light codes, low page refusal and reset fallbacks");
+    puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, cleanup levels, low page refusal and full reset");
 }

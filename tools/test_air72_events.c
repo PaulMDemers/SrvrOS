@@ -182,7 +182,9 @@ static void outb(uint16_t port, uint8_t value) {
     }
     assert(m.control==1 && !m.exits);
     if (port==PAD46) {
-        assert(m.controller && m.intervals==25 && m.enables[LID_BYTE]==1 && !m.enables[12]);
+        assert(m.controller && m.intervals==25);
+        if (m.returning) assert(!m.ecss && !(m.wake&1) && !(m.enables[LID_BYTE]&1));
+        else assert(m.enables[LID_BYTE]==1 && !m.enables[12]);
         assert(!m.pad28 && ((value==4 && !m.pad46) || (!value && m.pad46==4)));
         ++m.pad_writes;
         if ((value && m.fault!=CT_PAD_DROP) || (!value && m.fault!=CT_PAD_LOST)) m.pad46=value;
@@ -245,7 +247,7 @@ static void outb(uint16_t port, uint8_t value) {
         m.available=!m.writing && m.fault!=EC_NO_REPLY &&
             !(value==EC_SLEEP && (m.fault==SLEEP_TIMEOUT || (m.fault==CONNECT_READ_TIMEOUT && m.ecss_writes)));
     } else {
-        if(m.sources && m.writes==3) {
+        if(m.sources && (m.returning || m.writes==3)) {
             unsigned i=port-GPE_ENABLE;
             assert(i==12 || i==14);
             uint8_t delta=m.enables[i]^value;
@@ -268,6 +270,12 @@ static void outb(uint16_t port, uint8_t value) {
 }
 static void outw(uint16_t port, uint16_t value) {
     if(port==PM_STATUS) {
+        if (m.returning) {
+            assert(m.sources && !m.acks++ && value && value==(m.pm1&0x8100));
+            assert(!m.pad46 && m.enables[12]==0x40 && m.enables[14]==4);
+            if (m.fault!=WAKE_STUCK) m.pm1&=~value;
+            return;
+        }
         assert(m.sources && value==0x8000 && m.pm1==0x8001 && m.control==1 && m.fixed==POWER_BUTTON);
         assert(!m.acks && m.writes==3 && (m.wake&1) && !pack(m.enables) && !pack(m.enables+8));
         m.acks++;
@@ -296,7 +304,63 @@ static void arm_reset(enum fault fault) {
     m.enables[12]=0x40;
     m.enables[14]=4;
 }
+static bool decoded(void);
+static void wake_reset(enum fault fault) {
+    arm_reset(fault);
+    m.control=1; m.fixed=POWER_BUTTON; m.controller=m.returning=m.sources=true;
+    m.intervals=25; m.ecss=3; m.wake=0xa5; m.pad46=4;
+    m.enables[12]=0; m.enables[14]=1;
+    m.pm1=0x8101;
+}
+static void wake_cleanup_tests(void) {
+    struct air72_controller owner={.decoded=decoded};
+    struct snapshot runtime={.fixed=POWER_BUTTON,.gpe={[12]=0x40,[14]=4}};
+    struct snapshot isolated={.fixed=POWER_BUTTON,.gpe={[14]=1}};
+    const struct air72_sources sources={&isolated,&runtime,&owner};
+    for (unsigned bits=0; bits<64; bits++) {
+        wake_reset(NORMAL);
+        if (bits&1) m.ecss=0;
+        if (bits&2) m.wake&=~1u;
+        if (bits&4) m.pad46=0;
+        if (bits&8) memcpy(m.enables,runtime.gpe,16);
+        if (bits&16) m.pm1&=~0x8000;
+        if (bits&32) m.pm1&=~POWER_BUTTON;
+        m.pm1|=0x400;
+        m.status[7]=0x80;
+        assert(air72_wake_restore(&sources)==AIR72_CLEAN);
+        assert(!m.ecss && m.wake==0xa4 && !m.pad46 && m.pm1==0x401 && m.status[7]==0x80);
+        assert(m.ecss_writes==!(bits&1) && m.writes==!(bits&2) && m.pad_writes==!(bits&4));
+        assert(!memcmp(m.enables,runtime.gpe,16));
+    }
+    for (unsigned b=0; b<256; b++) {
+        wake_reset(NORMAL);m.pad46=b;
+        enum air72_cleanup result=air72_wake_restore(&sources);
+        assert((result==AIR72_CLEAN)==(b==0 || b==4));
+        assert(m.pad_writes==(b==4) && m.pad46==(b==4 ? 0 : b));
+        wake_reset(NORMAL);m.enables[14]=b;
+        result=air72_wake_restore(&sources);
+        assert((result==AIR72_CLEAN)==(b==0 || b==1 || b==4));
+        if (result!=AIR72_CLEAN) assert(m.enables[14]==b && !m.acks);
+    }
+    const enum fault faults[]={INTERRUPTS_ON,CT_DECODE,CONNECT_DROP,CT_PAD_LOST,
+        WAKE_RESTORE_OTHER,WAKE_RESTORE_NEIGHBOR,WAKE_STUCK};
+    for (unsigned i=0;i<sizeof faults/sizeof *faults;i++) {
+        wake_reset(faults[i]);
+        assert(air72_wake_restore(&sources)==(i<4 ? AIR72_CONTROLLER_PENDING : AIR72_EVENTS_PENDING));
+        assert(m.acks==(faults[i]==WAKE_STUCK));
+    }
+    wake_reset(NORMAL);m.status[12]=0x40;
+    assert(air72_wake_restore(&sources)==AIR72_EVENTS_PENDING && !m.enables[12] && !m.acks);
+    wake_reset(NORMAL);m.fixed=0;
+    assert(air72_wake_restore(&sources)==AIR72_EVENTS_PENDING && !m.acks);
+    wake_reset(NORMAL);m.control=0;
+    assert(air72_wake_restore(&sources)==AIR72_CONTROLLER_PENDING && !m.commands);
+    wake_reset(NORMAL);runtime.gpe[0]=1;
+    assert(air72_wake_restore(&sources)==AIR72_CONTROLLER_PENDING && !m.commands);
+    puts("air72-cleanup: PASS retained and reset fields, foreign bytes, lost writes and selective PM1 acknowledgement");
+}
 static void source_tests(void) {
+    wake_cleanup_tests();
     for (unsigned i=0;i<=255;i++) {
         arm_reset(NORMAL);
         m.control=1; m.returning=true; m.ecss=i; m.wake=0xa5;

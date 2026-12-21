@@ -929,7 +929,7 @@ the same sector. The system did not sleep.
 ## First physical S3 entry and CPU wake
 
 Use `--air72-s3-entry` only for an attended storage-only boot on this
-Air. The kernel attempts actual S3 and resets after wake. Home cannot
+Air. The kernel attempts actual S3 and requests reset after wake. Home cannot
 continue in this profile. Save work first. Keep AC and the direct
 workspace USB attached, the SD slot empty, all other peripherals
 disconnected and the lid open. A failed entry or return may require
@@ -974,32 +974,65 @@ execution continues in place, keep the page and vector installed
 and halt. Do not retry a possibly delayed request.
 
 A firmware return through the low page restores the kernel root and
-stack. The early assembly samples PM1 and lid status. The trial tries
-to withdraw its vector and disarm the EC, signals through the SMC
-and issues the validated FADT reset. If that write returns, wait up
-to 100 ms, drive the reset edge with 2 then 6 at 0xcf9 and allow another
-100 ms. The delays are bounded even on timer loss. The final fallback
-loads an empty IDT and raises a breakpoint, following the
-[Linux x86 reset sequence](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/reboot.c#L661-L675).
-Only the firmware return can take these fallbacks. It never enables interrupts,
-reopens a disk, restores PCI commands or draws to the display after
-requesting sleep. It leaves device initialization to the next boot.
-No RTC alarm is used.
+stack. The early assembly samples PM1 and lid status. The terminal
+profile keeps interrupts masked, avoids device BARs, never reopens
+storage and never draws to the display after requesting sleep. No RTC
+alarm is used.
 
-| Short flashes followed by a long flash | Evidence |
+### Revision 2 hardware result
+
+Release `cceb17adcd709dbf` saved the revision 2 startup marker. The
+operator tapped power after the screen stayed dark and observed three
+short flashes followed by the long end marker. This required the private
+and kernel page table roots, PAT, FACS withdrawal, WAK_STS, power button
+status and a clear lid bit. Two short flashes would have indicated an
+ambiguous wake source, one a partial return. The trial ignored the EC
+cleanup result. Its warm reset path did not bring Ubuntu back. The
+operator restarted manually after about one minute. That observation
+does not establish where reset stopped.
+
+### Revision 3 wake cleanup and reset
+
+Keep the same power-button test and check the revision before interpreting
+a count. After verified button wake, recheck the FACS and low image,
+reload the TSS, check the selector and retire the temporary mapping.
+Drop the owned lid enable before clearing ECSS and EWLO. Check the
+LPC GPIO decode before touching GN46 and accept an already cleared
+pad. Only the expected byte value 4 permits writing zero.
+
+Use the saved runtime GPE enables for 0x66 and 0x72. Check for
+foreign enables and pending events before enabling either source.
+Acknowledge only the observed wake and button flags still present,
+preserving other fixed events and all GPE status. This follows the
+[ACPICA legacy wake path](https://github.com/torvalds/linux/blob/v6.18/drivers/acpi/acpica/hwsleep.c#L241-L283)
+for the owned events. This limited controller cleanup does not execute
+the full firmware wake method. Compare PCI configuration through
+configuration space only. Do not restore bus mastering.
+
+| Short flashes before the long ending | Last result in revision 3 |
 | --- | --- |
-| 3 | Private root, kernel root, PAT, vector withdrawal and WAK_STS verified. Power button recorded with lid bit clear. |
-| 2 | Context, vector and WAK_STS verified. The source is ambiguous. |
-| 1 | Context returned. Vector or wake status evidence is incomplete. |
-| 0 | No conclusion. A missing signal can also mean SMC or timer loss. |
+| 1 | Context returned. Wake provenance or temporary context retirement was incomplete. |
+| 2 | Button wake and context retirement passed. Controller cleanup was incomplete. |
+| 3 | EC and GPIO cleanup passed. Wake masks or event acknowledgement were incomplete. |
+| 4 | Wake cleanup passed. PCI comparison failed. |
+| 5 | All 26 PCI functions and 11 bridge windows also matched the held state. |
 
 Each short flash lasts 450 ms. The closing light lasts 1.2 seconds.
-Treat an incomplete pattern or repeated blinking as inconclusive.
-The signal does not establish EC cleanup, device recovery, sleep
-duration or power consumption. A reboot or missing exit snapshot
-alone cannot establish a wake. Use
-`python3 tools/air72_power.py --s3-entry BOOT_LOG` to verify startup
-only. An exit log indicates the pilot returned before SLP_EN.
+Treat missing or incomplete patterns and repeated blinking as inconclusive.
+After the signal, request a full power cycle using 2 then 0x0e at
+0xcf9, with a 50 microsecond delay. This uses the
+[Intel reset control register](https://www.intel.cn/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf#page=429)
+and the [Linux cold reset sequence](https://github.com/torvalds/linux/blob/v6.18/arch/x86/kernel/reboot.c#L661-L675)
+on this gated PCH. Allow 100 ms before the empty IDT fallback.
+The delays are bounded on timer loss. Record automatic restart
+independently of the light pattern.
+
+Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
+Include `--short-before-long N` only with a complete observed pattern.
+The tool reports this separately from the captured log. A reboot
+or missing exit snapshot alone cannot establish a wake. An exit log
+indicates the pilot returned before SLP_EN.
+
 Run `make test-air72-peers test-smc test-air72-events test-air72-power-report`
 to check the mocked transition, light, controller and evidence gates.
 The generic Q35 fixture still exercises a separate real VM transition.
@@ -1007,7 +1040,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify physical entry and the early wake path, firmware cleanup,
+Verify wake cleanup and automatic reset on the Air,
 interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
