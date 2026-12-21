@@ -7617,7 +7617,7 @@ $(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(K
 -include $(PRO112_PEER_OBJ:.o=.d) $(PRO112_REMAP_OBJ:.o=.d)
 build/pro112-peer/srvros.elf: $(PRO112_PEER_OBJ)
 build/pro112-remap/srvros.elf: $(PRO112_REMAP_OBJ)
-build/pro112-efilog/srvros.elf build/pro112-aerlog/srvros.elf build/pro112-efipci/srvros.elf build/pro112-handoff/srvros.elf build/pro112-d11clock/srvros.elf build/pro112-d11state/srvros.elf build/pro112-fullrom/srvros.elf build/pro112-shadowid/srvros.elf build/pro112-boardid/srvros.elf build/pro112-ccinfo/srvros.elf build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-pciepi/srvros.elf build/pro112-erom/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+build/pro112-roots/srvros.elf build/pro112-efilog/srvros.elf build/pro112-aerlog/srvros.elf build/pro112-efipci/srvros.elf build/pro112-handoff/srvros.elf build/pro112-d11clock/srvros.elf build/pro112-d11state/srvros.elf build/pro112-fullrom/srvros.elf build/pro112-shadowid/srvros.elf build/pro112-boardid/srvros.elf build/pro112-ccinfo/srvros.elf build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-pciepi/srvros.elf build/pro112-erom/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Dedicated command-only BCM4360 fence. No private STA or radio objects.
@@ -7683,7 +7683,19 @@ build/pro112-efilog/P112PCI.EFI: boot/pro112/efilog.zig boot/pro112/pci.zig $(ZI
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall $< -femit-bin=$@
 test-pro112-efilog: test-pro112-aerlog
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_efilog.py
-build/pro112-efilog/observer.o $(PRO112_AERLOG_OBJ) $(PRO112_EFIPCI_OBJ) $(PRO112_HANDOFF_OBJ) $(PRO112_FENCE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+.PHONY: pro112-roots test-pro112-roots
+PRO112_ROOTS_OBJ := build/pro112-roots/fence.o build/pro112-roots/roots.o
+pro112-roots: build/pro112-roots/srvros.elf build/pro112-efilog/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-roots/srvros.elf: $(PRO112_ROOTS_OBJ) build/pro112-efilog/observer.o build/pro112-efipci/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-roots/fence.o: kernel/diagnostics/pro112_fence.c
+build/pro112-roots/roots.o: kernel/diagnostics/pro112_roots.c
+$(PRO112_ROOTS_OBJ): private override CFLAGS += -DSRVROS_PRO112_HANDOFF -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_AERLOG -DSRVROS_PRO112_ROOTS
+-include $(PRO112_ROOTS_OBJ:.o=.d)
+test-pro112-roots: test-pro112-efilog
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_pro112_roots.c -o build/tests/pro112-roots
+	build/tests/pro112-roots
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_roots.py
+$(PRO112_ROOTS_OBJ) build/pro112-efilog/observer.o $(PRO112_AERLOG_OBJ) $(PRO112_EFIPCI_OBJ) $(PRO112_HANDOFF_OBJ) $(PRO112_FENCE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
 -include $(PRO112_FENCE_OBJ:.o=.d)

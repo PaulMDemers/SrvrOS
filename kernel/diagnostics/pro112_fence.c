@@ -182,6 +182,10 @@ void pro112_fence_once(bool ready, const char *cmdline) {
         (uint64_t)writes,(uint64_t)polls,(uint64_t)passed);
 #ifdef SRVROS_PRO112_AERLOG
     capture_header();
+#ifdef SRVROS_PRO112_ROOTS
+    extern void pro112_roots_once(bool);
+    pro112_roots_once(passed);
+#endif
 #endif
 #if defined(SRVROS_PRO112_WINSWITCH) && !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
     rehearse();
