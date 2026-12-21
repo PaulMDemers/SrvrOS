@@ -16,7 +16,7 @@ class QualificationTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.operations = []
         self.release = "1234567890abcdef"
-        self.manifest = {"git_head": "built-source", "release": self.release}
+        self.manifest = {"git_head": "built-source", "release": self.release, "sha256": {}}
         self.fail = None
 
     def worker(self, operation, source, stage, run, volume, qemu, release=None):
@@ -55,6 +55,13 @@ class QualificationTests(unittest.TestCase):
                                              self.root / "stages", "qemu")
         self.assertTrue(path.is_file())
         return path, passed, json.loads(path.read_bytes())
+
+    def test_efi_helper_requires_both_serial_receipts(self):
+        self.manifest["sha256"]["loader/P112PCI.EFI"] = "0" * 64
+        _, passed, report = self.qualify()
+        self.assertFalse(passed)
+        for case in ("present", "missing"):
+            self.assertIn("hardware-grub-serial.log", report["cases"][case]["error"])
 
     def test_one_stage_two_pinned_cases_isolated_on_repeat(self):
         path, passed, report = self.qualify()
