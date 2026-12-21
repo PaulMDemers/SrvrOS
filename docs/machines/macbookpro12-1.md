@@ -7802,3 +7802,43 @@ Host regressions passed for `test-pro121-post-exit`,
 the Air7,1 selector, compiled weakening controls and guard sanitizers.
 The freestanding preprocessed VMM source matched the parent revision
 byte for byte with host test macros absent.
+
+### Selective VMM protection during inspection · 21 December 2026
+
+The [host policy](../../tools/pro121_selective_guard.inc) replaces the
+fixture's long CHECKING interval with an ACTIVE guard and an inspection
+borrower. The additional filter runs after normal VMM refusals and only
+when both host and inspection test macros are defined. The borrower
+blocks early close. Ordinary mutations stop briefly while the private
+slot changes, during another mutation and at detachment. No protection
+is dropped to admit an ordinary mapping.
+
+The test admits supervisor leaves from a synthetic RAM interval
+[0x40000000,0x50000000) in the existing 2 MiB virtual region. It checks
+the old physical leaf on protect and remove, the requested frame on
+map, and the unique parent path to the slot. The latter excludes a
+second virtual path to the same PTE. The slot, page-table frames,
+graphics MMIO, GGTT, spare and blitter ring remain excluded. Neither
+new page-table allocation nor a second root is allowed.
+
+Each of 4,096 reads exercises ordinary map, ensure, lookup, permission
+change and removal twice, using the adjacent virtual pages while the
+slot is vacant and populated. A third mapping spans both entire walks.
+The test counts 8,192 complete ordinary cycles, 24,578 ordinary
+invalidation callbacks and 8,192 inspection callbacks. It rejects
+nested mutations, early release, stale handles and changes to the
+inspection slot. The 23 isolated failure cases include existing and
+late page-table aliases, a shared leaf table, lost epoch and borrower
+replacement. Failure retains the guard.
+
+This is serialized interleaving with one synthetic root and masked
+interrupts. It does not establish concurrent desktop or SMP safety.
+A next host test can admit multiple disjoint preallocated leaf tables
+while proving the inspection path stays unique. Firmware, engine and
+DMA exclusion still require independent evidence. No native flip,
+GPU reset, retirement or VT-d activation was attempted.
+
+Passed `test-pro121-owner` normally and with AddressSanitizer and
+UndefinedBehaviorSanitizer, plus `test-vmm-alias-inventory` and
+`test-pro121-post-exit`. Freestanding VMM preprocessor output matched
+the parent revision byte for byte.

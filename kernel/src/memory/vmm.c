@@ -469,6 +469,9 @@ static bool reserved_aperture_contains(uint64_t physical) {
  return (physical>=reserved_guard.io_page && physical-reserved_guard.io_page<4096ull*reserved_guard.io_pages) ||
         (physical>=extra.physical && physical-extra.physical<4096ull*extra.pages);
 }
+#if defined(SRVROS_VMM_HOST_TEST) && defined(SRVROS_VMM_TEST_INSPECTION)
+static bool inspection_permits(enum reserved_mutation,uint64_t,uint64_t,uint64_t);
+#endif
 static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,uint64_t va,uint64_t physical,uint64_t flags) {
 #ifdef SRVROS_AIR_SPLIT
  if(split_busy && !split_access(kind,root,va,physical,flags))return false;
@@ -503,6 +506,10 @@ static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,ui
    if(physical>=reserved_guard.spans[i].physical &&
       physical<reserved_guard.spans[i].physical+(uint64_t)reserved_guard.spans[i].pages*4096)goto refuse;
  }
+#if defined(SRVROS_VMM_HOST_TEST) && defined(SRVROS_VMM_TEST_INSPECTION)
+ /* An additional restriction only. Never override a normal VMM refusal. */
+ if(!inspection_permits(kind,va,physical,flags))goto refuse;
+#endif
  return true;
 refuse:
  __atomic_fetch_sub(&reserved_mutations,1,__ATOMIC_SEQ_CST);return false;

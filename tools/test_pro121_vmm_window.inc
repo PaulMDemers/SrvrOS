@@ -1,34 +1,37 @@
 /* Linux host only, included after the actual VMM and Pro CPU fixture.
  * No MMIO dereference. Read generated words for the translated page only.
- * CHECKING blocks all ordinary mutations, including unrelated mappings.
- * This deliberately stronger barrier is unsuitable for a running desktop. */
+ * Keep the guard ACTIVE with a selective, owner-bound mutation filter. */
 #include "../kernel/diagnostics/pro121_efi_fixture.h"
 enum { WINDOW_VA=0x3000, TABLE_PAGES=2048, TABLE_OFF=0x800000 };
 static const uint64_t window_flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE;
 static struct {
     uint64_t epoch,serial,translation;
-    unsigned completed,invalidations;
-    bool busy,injected;
+    unsigned completed,invalidations,cycles,other_invalidations;
+    bool busy,injected,changing,attached;
     const char *fault;
 } window;
+#include "pro121_selective_guard.inc"
 static bool inject(const char *name) {
     if(strcmp(window.fault,name))return false;
     window.injected=true;
     return true;
 }
 static void inspect_invlpg(uint64_t address) {
-    assert(address==WINDOW_VA && window.busy);
+    if(address!=WINDOW_VA) {
+        assert(reserved_mutations==1 && !window.changing);
+        ++window.other_invalidations;
+        assert(!vmm_map_page_in_space(root,0x9000,RAM_FIRST,0)); /* nested writer */
+        return;
+    }
+    assert(window.busy && window.changing);
+    assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0));
     ++window.invalidations;
     /* Simulate a stale CPU translation even after the leaf was cleared. */
     if(!tables[3][3] && window.completed==17 && inject("invalidate"))return;
     window.translation=tables[3][3];
 }
 static bool owner_live(void) {
-    return reserved_guard_identity(&state.guard) && reserved_guard.epoch==window.epoch &&
-        reserved_guard.state==VMM_GUARD_CHECKING && !reserved_mutations &&
-        root==reserved_guard.root && read_cr3()==root && !(reserved_guard_flags()&512) &&
-        (vmm_test_guard_cr0()&(1u<<16)) && alias_inventory_cr4()==reserved_guard.cr4 &&
-        alias_inventory_efer()==reserved_guard.efer && !address_space_count && !address_space_occupancy;
+    return inspection_context() && !reserved_mutations && !window.changing && unique_path();
 }
 /* Require the rest of the MMIO table to remain absent, even for a
  * different page or a huge alias. No reserved RAM tags for the GGTT. */
@@ -61,7 +64,15 @@ static void competitors(uint64_t page) {
     struct vmm_unmapped_detail why;
     uint64_t old=42;
     assert(!vmm_map_page_in_space(root,0x5000,page,VMM_PAGE_WRITABLE));
-    assert(!vmm_map_page_in_space(root,0x5000,0x500000,0)); /* global barrier */
+    assert(!vmm_map_page_in_space(root,WINDOW_VA,RAM_FIRST,0));
+    assert(!vmm_map_page_in_space(root,0x203000,RAM_FIRST,0));
+    assert(!vmm_map_page_in_space(root,OTHER_VA,ggtt+(2047-window.completed%2048)*4096ull,0));
+    assert(!vmm_map_page_in_space(root,OTHER_VA,root+3*4096,0));
+    assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,VMM_PAGE_USER));
+    assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,ggtt));
+    assert(!vmm_map_page_in_space(root+4096,OTHER_VA,RAM_FIRST,0));
+    assert(!vmm_map_page_in_space(root,OTHER_VA,0xc0070000,0));
+    assert(!vmm_map_page_in_space(root,OTHER_VA,0xb0000000ull+16111*4096,0));
     assert(!vmm_ensure_page_in_space(root,WINDOW_VA,page,window_flags));
     assert(!vmm_map_page_in_space(root,0x5000,data,VMM_PAGE_WRITABLE));
     assert(!vmm_map_page_in_space(root,0x5000,aperture,VMM_PAGE_WRITABLE));
@@ -69,8 +80,16 @@ static void competitors(uint64_t page) {
     assert(!vmm_protect_page_in_space(root,WINDOW_VA,VMM_PAGE_WRITABLE));
     assert(!vmm_unmap_page_in_space(root,WINDOW_VA,&old) && old==42);
     assert(!vmm_reserved_guard_close(&state.guard,&result,&why) && why.walk.reason==VMM_ALIAS_BUSY);
+    assert(!vmm_reserved_guard_unpin_io_page(&state.guard,root,aperture,&window));
+    ordinary_cycle(tables[3][3]?WINDOW_VA+4096:WINDOW_VA-4096,
+                   tables[3][3]?RAM_END-4096:RAM_FIRST);
+    assert(owner_live());
 }
 static void corrupt_leaf(void) {
+    if(inject("latept"))tables[3][4]=(root+3*4096)|3;
+    if(inject("lostepoch"))window.epoch=0;
+    if(inject("shared"))tables[2][1]=tables[2][0];
+    if(inject("borrower"))reserved_guard.io_borrower=&state;
     if(inject("root"))test_cr3^=4096;
     if(inject("irq"))test_rflags|=512;
     if(inject("wp"))inspect_cr0=0;
@@ -93,19 +112,26 @@ static bool window_words(unsigned off,unsigned n,uint32_t *out) {
     competitors(page);
     /* Private VMM implementation only inside this host translation unit.
      * No public mapping exception, owner token or native entry point. */
-    if(!vmm_map_page_in_space_impl(root,WINDOW_VA,page,window_flags) ||
-       !exact_leaf(serial,block))return false;
+    window.changing=true;
+    if(!vmm_map_page_in_space_impl(root,WINDOW_VA,page,window_flags))return false;
+    window.changing=false;
+    if(!exact_leaf(serial,block))return false;
     assert(!exact_leaf(serial-1,block) && !window_words(off,n,out));
     if(serial>TABLE_PAGES)assert(!exact_leaf(serial-TABLE_PAGES,block));
     competitors(page);
     uint32_t scratch[1024];
     unsigned mapped=TABLE_OFF+(unsigned)((window.translation&PAGE_MASK)-ggtt);
     if(!model_words(mapped,n,scratch))return false;
-    if(window.completed==17)corrupt_leaf();
+    if(window.completed==17) {
+        corrupt_leaf();
+        if(!owner_live())assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0));
+    }
     if(!exact_leaf(serial,block))return false;
     if(window.completed==17 && inject("unmap"))tables[3][3]=0;
-    if(!vmm_unmap_page_in_space_impl(root,WINDOW_VA,&old) || old!=page ||
-       !vacant_window() || window.invalidations!=2*serial)return false;
+    window.changing=true;
+    if(!vmm_unmap_page_in_space_impl(root,WINDOW_VA,&old) || old!=page)return false;
+    window.changing=false;
+    if(!vacant_window() || window.invalidations!=2*serial)return false;
     if(window.completed==4095 && inject("drift"))scratch[1022]^=2;
     memcpy(out,scratch,sizeof(scratch));
     ++window.completed;
@@ -127,6 +153,8 @@ static int inspection_case(const char *fault) {
     const struct vmm_physical_span image={aperture,4000},tail={aperture+4000*4096ull,160};
     uint64_t ring[16];
     for(unsigned i=0;i<16;i++)ring[i]=0xb0000000ull+(16111+i)*4096ull;
+    if(inject("dag"))tables[2][1]=tables[2][0];
+    if(inject("ptalias"))tables[3][4]=(root+3*4096)|3;
     if(inject("existing"))tables[3][4]=ggtt|3;
     if(inject("large"))tables[2][1]=ggtt|0x83;
     if(inject("occupied"))tables[3][3]=0x500003;
@@ -134,8 +162,11 @@ static int inspection_case(const char *fault) {
     assert(vmm_reserved_guard_begin_dual_aperture_ports(&state.guard,root,backing,3,39,
         state.ram,state.count,image,tail,ring,16,&result,&why));
     assert(vmm_reserved_guard_check(&state.guard,&result,&why));
-    window.epoch=state.guard.epoch;
-    reserved_guard.state=VMM_GUARD_CHECKING;
+    bool attached=attach_inspection();
+    if(attached) {
+        assert(!attach_inspection());
+        assert(vmm_map_page_in_space(root,OTHER_VA+4096,RAM_FIRST+4096,VMM_PAGE_NO_EXECUTE));
+    }
     if(!strcmp(fault,"clean")) {
         uint32_t sentinel[1024]={42};
         assert(!window_words(TABLE_OFF+1,1024,sentinel));
@@ -143,8 +174,8 @@ static int inspection_case(const char *fault) {
         assert(!window_words(TABLE_OFF,1023,sentinel));
         assert(sentinel[0]==42 && !window.serial && !window.busy && vacant_window());
     }
-    bool ok=vacant_window() && pro121_collect(&reader,&x) && !window.busy &&
-        window.completed==4096 && vacant_window() && reserved_guard_observe(&result,&why) &&
+    bool ok=attached && vacant_window() && pro121_collect(&reader,&x) && !window.busy &&
+        window.completed==4096 && vacant_window() && vmm_reserved_guard_check(&state.guard,&result,&why) &&
         owner_live() && !memcmp(&x.initial,&x.live,sizeof(x.live));
     if(!ok) {
         reserved_guard.state=VMM_GUARD_FAULT;
@@ -153,7 +184,7 @@ static int inspection_case(const char *fault) {
         assert(!vmm_map_page_in_space(root,0x5000,ggtt,VMM_PAGE_WRITABLE));
         assert(!vacant_window());
         if(!strcmp(fault,"drift"))assert(window.completed==4096 && !window.busy);
-        else if(!strcmp(fault,"existing") || !strcmp(fault,"large") || !strcmp(fault,"occupied"))
+        else if(!strcmp(fault,"dag") || !strcmp(fault,"ptalias") || !strcmp(fault,"existing") || !strcmp(fault,"large") || !strcmp(fault,"occupied"))
             assert(!window.completed && !window.serial);
         else assert(window.completed==17 && window.busy && window.serial==18);
         if(!strcmp(fault,"invalidate"))assert(!tables[3][3] && window.translation);
@@ -161,8 +192,15 @@ static int inspection_case(const char *fault) {
         return 0; /* Independent process per fault. Never recycle a failed guard. */
     }
     assert(!strcmp(fault,"clean") && window.invalidations==8192);
-    reserved_guard.state=VMM_GUARD_ACTIVE;
+    assert(window.cycles==8192 && owner_live() && vacant_window());
+    uint64_t old=0;
+    assert(vmm_unmap_page_in_space(root,OTHER_VA+4096,&old) && old==RAM_FIRST+4096);
+    assert(window.other_invalidations==3*window.cycles+2 && vacant_window());
+    reserved_guard.io_borrower=NULL;
+    assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0)); /* detaching */
     assert(vmm_reserved_guard_close(&state.guard,&result,&why) && !reserved_guard.owner);
-    puts("Pro VMM PASS 4096 protected reads, 8192 host invalidation callbacks, both walks match");
+    window.epoch=0;
+    window.attached=false;
+    puts("Pro VMM PASS 4096 protected reads, 8192 unrelated RAM cycles, both walks match");
     return 0;
 }
