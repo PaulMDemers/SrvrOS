@@ -23,7 +23,9 @@ static struct {
 _Static_assert(STA_HTTP_TX_MAX==1+NET_HTTP_SERIES_COUNT*12,"gateway ARP and capped TCP flows");
 static struct {
     unsigned completed,acks,received,turns,gap_polls,busy_ticks;
-    bool drain_timeout;
+    bool drain_timeout,inject_loss,loss_verified;
+    volatile bool carrier_down;
+    unsigned loss_waits;
     uint64_t start,span;
 } series;
 /* Only retain these addresses while the production stack owns the link. */
@@ -54,7 +56,7 @@ static bool lease_idle(void *ctx,uint64_t token) {
 }
 
 static bool lease_link(void *ctx,struct net_device_link *link) {
-    *link=(struct net_device_link){.up=lease_current(ctx,epoch)};
+    *link=(struct net_device_link){.up=lease_current(ctx,epoch) && !series.carrier_down};
     return true;
 }
 
@@ -156,7 +158,7 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     struct sta_data *a=ctx;
     const struct sta_link *l=&link_result;
     bool normal=client_mode && lease.configured && lease.worker && !lease.stopped;
-    if(!lease_current(ctx,epoch) || (!normal && !lease_idle(ctx,epoch)) || deferred.size ||
+    if(series.carrier_down || !lease_current(ctx,epoch) || (!normal && !lease_idle(ctx,epoch)) || deferred.size ||
        l->data_tx+!!a->tx_size>=sta_lifetime_limit(personal.enabled,STA_LEASE_TX_MAX) || !f || n<(normal?34:42) || (client_mode && lease.configured && !normal) ||
        !bytes_equal(f+6,scan.station,6))return false;
     /* Three DHCP packets, two ARPs, three queries and one or three TCP flows
@@ -308,7 +310,7 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
 /* IRQ0 still runs during guarded vendor calls. Never let the timer's
  * TCP maintenance reenter this provider while the worker owns it. */
 static bool lease_serviceable(void) {
-    return lease.worker && !lease.stopped && !lease.dispatch &&
+    return lease.worker && !lease.stopped && !lease.dispatch && !series.carrier_down &&
         lease_current(&secret.wire.data,epoch);
 }
 
@@ -339,6 +341,11 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
     if(received || checked!=link_result.protected_checked || link_result.data_pending ||
        !lease_idle(ctx,epoch))lease.quiet_since=0;
     else if(!lease.quiet_since)lease.quiet_since=timer_monotonic_us();
+    /* One local carrier event from the worker, after the last TCP
+     * exchange. Keep STA alive for the guarded physical disconnect. */
+    if(air71_worker && epoch==1 && series.inject_loss && !received &&
+       !link_result.data_pending && !link_result.rxba_pending && lease_idle(ctx,epoch))
+        series.carrier_down=true;
     lease.dispatch=false;
     return received;
 }
@@ -400,7 +407,7 @@ static bool lease_between(unsigned completed,int64_t status) {
                wifi_service_take(home.owner,&home,&home.command))return false;
             now=timer_monotonic_us();
         }
-    } while(pending || now-start<1250000);
+    } while(pending || now-start<(air71_worker?2000000u:1250000u));
     if(air71_worker) {
         if(lease.polls<=before)return false;
         series.gap_polls+=lease.polls-before;
@@ -408,6 +415,30 @@ static bool lease_between(unsigned completed,int64_t status) {
     route.client=0;
     lease.syn=lease.acks=lease.get=lease.reset=lease.tcp_rx=0;
     return true;
+}
+
+/* Check the selected provider on both sides of the asynchronous loss.
+ * The normal stop path is still required on the replacement connection.
+ * A missed event, stalled pump or adapter error cannot authorize reuse. */
+static bool worker_loss_observed(struct net_bounded_probe *p) {
+    static struct scheduler_wait_queue loss_wait;
+    struct srv_net_status_info info={0};
+    uint64_t start=timer_monotonic_us(),before=lease.polls;
+    if(!lease_serviceable() || !lease_idle(&secret.wire.data,epoch) ||
+       net_status_info(&info) || !info.worker_started || info.tcp_connection_count ||
+       !info.dhcp_configured || !(info.link_flags&SRV_NET_LINK_KNOWN) ||
+       !(info.link_flags&SRV_NET_LINK_UP) || start>=p->deadline_us)return false;
+    series.inject_loss=true;
+    do {
+        if(++series.loss_waits>25 ||
+           !scheduler_wait_timeout(&loss_wait,series_interrupted,NULL,timer_ticks()+1))return false;
+        uint64_t now=timer_monotonic_us();
+        if(now-start>=250000 || now>=p->deadline_us || !lease_current(&secret.wire.data,epoch))return false;
+    } while(!series.carrier_down);
+    return lease.polls>before && !lease.dispatch && !link_result.data_pending &&
+        !link_result.rxba_pending && lease_idle(&secret.wire.data,epoch) &&
+        !net_status_info(&info) && info.worker_started && !info.tcp_connection_count &&
+        (info.link_flags&SRV_NET_LINK_KNOWN) && !(info.link_flags&SRV_NET_LINK_UP);
 }
 
 /* Reject local, private, shared, link-local and multicast destinations.
@@ -444,9 +475,10 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     if(!lease.worker)return;
     series.start=timer_monotonic_us();
     int64_t status=net_http_series_worker(p,ip,io,lease_between);
-    if(lease_complete(series.completed+1,status) && series.completed==NET_HTTP_SERIES_COUNT && !air71_worker)
-        home.disconnect=home_request(SRV_WIFI_DISCONNECT,4000000);
-    lease.stopped=net_bounded_connection_stop_worker(p);
+    bool complete=lease_complete(series.completed+1,status) && series.completed==NET_HTTP_SERIES_COUNT;
+    if(complete && !air71_worker)home.disconnect=home_request(SRV_WIFI_DISCONNECT,4000000);
+    if(complete && air71_worker && epoch==1)series.loss_verified=worker_loss_observed(p);
+    lease.stopped=series.carrier_down?net_bounded_connection_lost(p):net_bounded_connection_stop_worker(p);
     if(!lease.stopped || !lease_idle(io->context,epoch))link_result.data_fault=true;
 }
 
@@ -541,7 +573,9 @@ static bool lease_transfer_valid(const struct sta_link *l) {
     return lease.arp==1 && lease.resolved && lease.queries && lease.http_resolved &&
         lease.http_arp==!lease.gateway && lease.syn==1 && lease.acks>=2 && lease.get==1 &&
         lease.tcp_rx>=2 && l->data_tx==base+3*series.completed+series.acks &&
-        series.completed==NET_HTTP_SERIES_COUNT && series.turns>=2 && series.span>=2500000 &&
+        series.completed==NET_HTTP_SERIES_COUNT && series.turns>=2 && series.span>=(air71_worker?4000000u:2500000u) &&
+        (!air71_worker || (epoch==1 ? series.loss_verified && series.carrier_down :
+            epoch==2 && !series.inject_loss && !series.carrier_down)) &&
         lease.answer && lease.dns_end==NET_DNS_ANSWER && lease.reset==1 && lease.packets==series.received &&
         lease.http_end==NET_HTTP_ANSWER && lease.http_status>=200 && lease.http_status<400;
 }
@@ -668,6 +702,8 @@ static void lease_report(const struct sta_link *l) {
             (uint64_t)lease.fin,(uint64_t)lease.queued,(uint64_t)lease.client);
         return;
     }
+    if(air71_worker)console_printf("air71-worker: loss_armed=%u carrier_down=%u verified=%u waits=%u\n",
+        (uint64_t)series.inject_loss,(uint64_t)series.carrier_down,(uint64_t)series.loss_verified,(uint64_t)series.loss_waits);
     if(air71_worker)console_printf("air71-worker: busy_ticks=%u drain_timeout=%u pending_rx=%u\n",
         (uint64_t)series.busy_ticks,(uint64_t)series.drain_timeout,(uint64_t)l->data_pending);
     console_printf("air-bcm4360: http_series=%u acks=%u tcp_rx=%u turns=%u span_us=%u\n",

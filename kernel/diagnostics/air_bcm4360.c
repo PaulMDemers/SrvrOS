@@ -1243,6 +1243,9 @@ void air_bcm4360_prepare(enum sta_mode mode) {
            !vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()))break;
         rejoin.first=true;
         rejoin.worker=lease.service;
+        console_printf("air71-worker: injected=%u observed=%u lost_stop=%u waits=%u\n",
+            (uint64_t)series.inject_loss,(uint64_t)series.loss_verified,
+            (uint64_t)(series.carrier_down && lease.stopped),(uint64_t)series.loss_waits);
         console_printf("air71-worker: bootstrap=%u dns=%u gateway=%u decrypted=%u mapped_rx=%u mapped_tx=%u acks=%u gap_polls=%u busy_ticks=%u\n",
             (uint64_t)(lease.discover+lease.request),(uint64_t)lease.queries,(uint64_t)lease.gateway,
             (uint64_t)lease.received,(uint64_t)radio_result.rx_maps,(uint64_t)radio_result.tx_maps,

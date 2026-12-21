@@ -194,6 +194,14 @@ The exit snapshot verified and archived replay matched. All 389 prior
 files matched and both offline checks passed. Ubuntu reconnected on
 channel 161. Used request cleared, recovery verified, no boot armed.
 
+The next worker trial increases the two pauses to two seconds each.
+Within the same transmission and time limits, the worker reports a
+simulated local carrier loss after the first series. The supervisor
+must observe the change via network status and use the lost-link path.
+The radio must still disconnect, restore PCI state and scrub the pool
+before the next WPA2 handshake. The second series uses normal shutdown.
+Hardware evidence is pending. The router stays online throughout.
+
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
 

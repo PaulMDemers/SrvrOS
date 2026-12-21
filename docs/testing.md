@@ -2544,7 +2544,7 @@ for a minute after input.
 
 Check DHCP, gateway and DNS on each connection. Each series has one
 14-second budget starting before DHCP. Require three 2xx or 3xx results
-and at least 1.25 seconds between flows, with worker polls in each gap.
+and at least two seconds between flows, with worker polls in each gap.
 During a pause the worker can finish control replies and buffered RX.
 Require an idle observation within 250 ms of each busy period and before
 the next flow. The original deadline and 500-turn limit still apply.
@@ -2552,6 +2552,12 @@ Check the busy tick counts and require `drain_timeout=0`. A timeout,
 worker fault or lost ownership must stop the series without a reconnect.
 Check one distinct network thread, a maximum of 44 protected transmissions
 per association, completed TCP resets and an empty connection table.
+After the first three replies the worker injects one local carrier-down
+event on an idle poll. Keep the router on. Require the network status API
+to report the transition from known up to known down within 25 waits
+and under 250 ms, with the worker still running and no open TCP slots.
+Require `injected=1 observed=1 lost_stop=1`. A missing event or an
+unrelated driver failure must prevent the replacement connection.
 The first summary requires a stopped worker, cleared address, retired
 keys, restored PCI state and a scrubbed DMA reservation. The provider
 remains registered and idle. Only then may a new association reuse the
@@ -2561,7 +2567,9 @@ or different worker identity.
 Require `epoch=2 complete=1 same_worker=1 scrubs=2 reuses=1` and
 `phase=worker-complete retired=1 ready=1`. Confirm final provider
 retirement, zero outstanding mappings, one PCI handback for the initial
-attach and one per connection. This test covers a deliberate reconnect.
+attach and one per connection. Verify `loss_armed=0 carrier_down=0` on
+the replacement link and normal worker shutdown. This tests recovery
+from a simulated device notification with real encrypted traffic.
 Home and recovery from an unexpected radio outage remain separate tests.
 
 #### Air BCM4360 scheduled TCP

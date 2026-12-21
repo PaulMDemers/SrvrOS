@@ -4370,7 +4370,7 @@ void kmain(void) {
                 if(bcm_local_prompt(pmk,nonce,true,false)) {
 #ifdef SRVROS_AIR71_WORKER
                     const bool request_address=true;
-                    console_write("BCM4360  Checking worker, three GETs, reconnect and three more GETs.\n");
+                    console_write("BCM4360  Three GETs, simulated link loss, reconnect and three more GETs.\n");
 #elif defined(SRVROS_AIR71_HTTP)
                     const bool request_address=true;
                     console_write("BCM4360  Checking DHCP, gateway, DNS and HTTP, then disconnecting.\n");

@@ -62,7 +62,7 @@ int main(void) {
     handshake_only=true;
     check("dummy only\r",true,1);
 #ifdef SRVROS_AIR71_WORKER
-    assert(strstr(output,"two connections") && strstr(output,"three example.com GETs"));
+    assert(strstr(output,"two connections") && strstr(output,"three example.com GETs") && strstr(output,"Local link loss is simulated"));
 #elif defined(SRVROS_AIR71_HTTP)
     assert(strstr(output,"gateway, DNS and HTTP (example.com)"));
 #elif defined(SRVROS_AIR71_DHCP)
