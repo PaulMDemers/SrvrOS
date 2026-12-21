@@ -9,6 +9,54 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### PCIe service and firmware-first findings · 21 December 2026
+
+**Decline an Apple ownership override for this profile.** Keep the
+existing observer and fence boundaries. Do not advertise the synthetic
+0x17 support mask, run PCI0 AML, clear inherited status or attach based
+on these archives. The Linux Apple policy skips negotiation on a system
+with its own PCIe service stack. A matching model and Ubuntu message
+cannot supply the missing SrvrOS services. A platform exception would
+need both an explicit authority basis and independent service evidence.
+
+The warm and cold sessions of 53e79b39ab4daa8f used e469ea8c1. Kernel
+and boot sources were unchanged through f7b854da5. The host audit pins
+the release manifest and kernel, checks reviewed symbols, verifies both
+sets of four snapshots and replays the PCI and fence evidence. Service
+gaps below are source-review conclusions for that image. Symbol names
+alone cannot prove service coverage.
+
+| Area | Evidence and limit |
+|---|---|
+| Extended configuration | Checked ECAM adoption and diagnostic reads on bus 02. Conventional writes take eight-bit offsets. The live uACPI probe denies PCI stores in `ports/srvros/uacpi/kernel/probe.c`. |
+| Link management | Link Control 0x0043 on RP03 and 0x0143 on the endpoint. Both have ASPM bits 3 and only the endpoint has CLKREQ enabled. No demonstrated SrvrOS ASPM or clock power transition and restoration policy. |
+| Interrupts | Both MSI enables clear. The reviewed IRQ dispatcher handles 16 line vectors and IOAPIC routing. No demonstrated PCI MSI allocation, programming, delivery and teardown for this path. |
+| Error handling | Device Control reporting bits 0xe on RP03 and zero on the endpoint. RP03 returned zero at +0x100. Endpoint AER was present. The observer in `kernel/diagnostics/pro112_aer.c` samples status without providing root notification, attribution, acknowledgement or recovery. Root AER elsewhere was not established. |
+
+The 18 saved ACPI files include FACS and DSDT plus 16 entries consistent
+with the XSDT length in both preceding Ubuntu journals. Each journal
+adds three dynamic CPU SSDTs. Neither inventory shows HEST. No GHES
+or other firmware-first claim was observed in the reviewed extracts.
+FADT boot architecture 0x0001 sets neither No MSI nor No ASPM. These
+are negative observations. The raw XSDT pointers were not captured,
+the file capture skips dynamic subdirectories, and the native logs
+do not attest to a complete firmware error-source inventory.
+`kernel/src/acpi.c` remembers up to 32 tables and skips failed child
+checksums. Generic enumeration alone cannot prove absence of HEST or
+exclude independent firmware handling.
+
+Next model a checked, complete native root-table inventory offline,
+including missed or invalid children, HEST global and route-specific
+PCIe sources, generic hardware error sources and unknown source types.
+Even a complete inventory without HEST would leave the service gaps.
+
+Run `python3 tools/pro112_services.py ARCHIVE PAYLOAD WARM_RUN COLD_RUN`.
+ARCHIVE holds the saved acpi directory and two kernel journal extracts
+in cat format named by the preceding boot IDs without hyphens plus .log.
+The checks require the ACPI inventory, dynamic load markers, bridge
+ownership message and any firmware error handling messages.
+Run `python3 -m unittest discover -s tools -p 'test_pro112_services.py'`.
 ### PCIe service and firmware-first audit scope · 21 December 2026
 
 From f7b854da5, main ed685b4dd reviewed. Compare saved firmware, both
