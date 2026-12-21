@@ -112,6 +112,7 @@ AIR_DESKTOP_INPUT = AIR_DESKTOP + "input-"
 AIR_DESKTOP_PACED = AIR_DESKTOP_INPUT + "paced-"
 AIR_SCANOUT = "ram-usb-v1-intel-gt-bootstrap-scanout-"
 AIR_PEER = "loader/AIRPEER.EFI"
+PRO112_EFI = "loader/P112PCI.EFI"
 CONFIG_VERSION = "ram-usb-v4-console"
 DIAGNOSTIC_VERSION = "ram-usb-v4-diagnostic"
 EHCI_TRIAL_VERSION = "ram-usb-v1-macbookpro8-1-ehci-split"
@@ -1953,6 +1954,10 @@ def verify_files(directory, expected_release=None):
                 or manifest.get("source_bound") is not True):
             raise ValueError("Unexpected EFI peer-root preparation helper")
         files = (*files, AIR_PEER)
+    if PRO112_EFI in manifest["sha256"]:
+        if not re.fullmatch(r"ram-usb-v1-retina-desktop-[0-9a-f]{8}", manifest["config_version"]):
+            raise ValueError("Unexpected Pro11,2 EFI PCI observer")
+        files = (*files, PRO112_EFI)
     expected = {*files, "loader", "manifest.json"}
     entries = [*directory.iterdir(), *loader.iterdir()]
     if {p.relative_to(directory).as_posix() for p in entries} != expected:
@@ -3207,7 +3212,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     profiles = [key for key in ("unified", "home", "interactive", "apps", "forced", "live", "present", "broker", "composite", "immediate", "startup", "motion", "dual", "pair", "flip", "rehearse", "park", "wake", "route", "opregion", "gt", "bind", "series", "sample", "window",
-                                "alias", "ecam", "wlan", "peer", "remap", "fence", "handoff", "barmap", "selector", "winswitch", "erom", "ccinfo", "boardid", "shadowid", "fullrom", "d11state", "d11clock", "pciepi", "display")
+                                "alias", "ecam", "wlan", "peer", "remap", "fence", "handoff", "efipci", "barmap", "selector", "winswitch", "erom", "ccinfo", "boardid", "shadowid", "fullrom", "d11state", "d11clock", "pciepi", "display")
                 if os.environ.get("SRVROS_PRO112_" + key.upper()) == "1"]
     battery_profiles = [key for key in ("info", "values", "desktop")
                         if os.environ.get("SRVROS_PRO112_BATTERY_" + key.upper()) == "1"]
@@ -3230,6 +3235,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             # Keep the metadata-only and bounded value builds explicit.
             profile = "battery-" + (battery_profiles[0] if battery_profiles else "desktop")
         sources["srvros.elf"] = ROOT / "build" / ("pro112-" + profile) / "srvros.elf"
+        if profile == "efipci":
+            sources[PRO112_EFI] = ROOT / "build/pro112-efipci/P112PCI.EFI"
     elif pro121_wake or pro121_auto:
         image = ROOT / ("build/pro121-auto" if pro121_auto else "build/pro121-wake")
         sources["srvros.elf"] = image / "srvros.elf"
@@ -3553,7 +3560,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     return release
 
 
-def grub_config(uuid, current, previous=None, *, handoff_releases=(), trace_releases=(), air_peer_releases=()):
+def grub_config(uuid, current, previous=None, *, handoff_releases=(), trace_releases=(), air_peer_releases=(), pro112_releases=()):
     if not re.fullmatch(r"[0-9A-Fa-f-]+", uuid):
         raise ValueError("Unexpected EFI filesystem UUID")
     lines = ["set timeout_style=menu", "set timeout=5"]
@@ -3569,7 +3576,10 @@ def grub_config(uuid, current, previous=None, *, handoff_releases=(), trace_rele
         lines += [f"menuentry 'SrvrOS ({role}, RAM filesystem) - {release}' --id srvros-{role} {{",
                   "    insmod part_gpt", "    insmod fat", "    insmod chain",
                   f"    search --no-floppy --fs-uuid --set=root {uuid}"]
-        if release in air_peer_releases:
+        if release in pro112_releases:
+            lines.append("    echo 'SrvrOS: sampling PCI status before Limine'")
+            helper = PRO112_EFI
+        elif release in air_peer_releases:
             lines.append("    echo 'SrvrOS: preparing the read-only EFI peer-root checkpoint'")
             helper = AIR_PEER
         elif release in handoff_releases:
@@ -3669,6 +3679,7 @@ def install(release=None, keep_previous=False, *, validate_menu=None):
         if not previous or previous == release:
             raise ValueError("No distinct previous release to preserve")
     handoff_releases = {release} if AIR_HANDOFF in manifest["sha256"] else set()
+    pro112_releases = {release} if PRO112_EFI in manifest["sha256"] else set()
     air_peer_releases = {release} if AIR_PEER in manifest["sha256"] else set()
     trace_releases = {release} if manifest.get("efi_trace_version") == 1 else set()
     if release in trace_releases:
@@ -3677,6 +3688,8 @@ def install(release=None, keep_previous=False, *, validate_menu=None):
         previous_files = verify(BASE / previous)["sha256"]
         if AIR_HANDOFF in previous_files:
             handoff_releases.add(previous)
+        if PRO112_EFI in previous_files:
+            pro112_releases.add(previous)
         if AIR_PEER in previous_files:
             air_peer_releases.add(previous)
     # Refuse before any installation mutations if the recorded release that
@@ -3687,7 +3700,8 @@ def install(release=None, keep_previous=False, *, validate_menu=None):
     if obsolete and obsolete not in (release, previous):
         verify(BASE / obsolete)
     config = grub_config(uuid, release, previous, handoff_releases=handoff_releases,
-                         trace_releases=trace_releases, air_peer_releases=air_peer_releases)
+                         trace_releases=trace_releases, air_peer_releases=air_peer_releases,
+                         pro112_releases=pro112_releases)
     subprocess.run(["grub-script-check"], input=config, text=True, check=True)
     destination = BASE / release
     needed = sum((source / name).stat().st_size for name in (*manifest["sha256"], "manifest.json"))

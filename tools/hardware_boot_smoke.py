@@ -639,6 +639,7 @@ def main():
                        boot.grub_config("5352-5652", release,
                            handoff_releases=(release,) if boot.AIR_HANDOFF in manifest["sha256"] else (),
                            trace_releases=(release,) if progress else (),
+                           pro112_releases=(release,) if boot.PRO112_EFI in manifest["sha256"] else (),
                            air_peer_releases=(release,) if boot.AIR_PEER in manifest["sha256"] else ()))
         subprocess.run(["grub-script-check", str(cfg)], check=True)
         loader = temp / "BOOTX64.EFI"

@@ -3037,6 +3037,10 @@ void kmain(void) {
         console_write("scheduler: idle worker failed\n");
     }
     vmm_init();
+#ifdef SRVROS_PRO112_EFIPCI
+    extern void pro112_efipci_report(void);
+    pro112_efipci_report();
+#endif
     timer_reference_init();
 #ifdef SRVROS_AIR71_AP_TIMER
     extern bool air_timer_early(const char *,bool *);

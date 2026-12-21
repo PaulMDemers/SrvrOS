@@ -78,13 +78,19 @@ def qualification(path):
     require(boot.RELEASE_RE.fullmatch(release) and manifest["release"] == release and
             manifest["config_version"] in {f"ram-usb-v1-retina{profile}-desktop-{volume}"
                                            for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair", "-pro112-dual", "-pro112-motion", "-pro112-startup", "-pro112-immediate", "-pro112-composite", "-pro112-broker", "-pro112-present", "-pro112-live", "-pro112-forced", "-pro112-apps", "-pro112-interactive", "-pro112-interactive-home", "-pro112-interactive-home-unified")}, "Wrong recipe, volume or release")
-    require(set(manifest["sha256"]) == set(boot.FILES) and
+    files = set(boot.FILES)
+    if boot.PRO112_EFI in manifest["sha256"] and manifest["config_version"] == f"ram-usb-v1-retina-desktop-{volume}":
+        files.add(boot.PRO112_EFI)
+    require(set(manifest["sha256"]) == files and
             all(re.fullmatch(r"[0-9a-f]{64}", h) for h in manifest["sha256"].values()), "Invalid payload hashes")
     inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}
     require(boot.release_id(inputs, manifest["config_version"]) == release, "Qualified release ID mismatch")
     for case in CASES:
         result = json.loads((path.parent / case / RESULT).read_bytes())
         validate_vm(case, result, staged)
+        if boot.PRO112_EFI in files:
+            from pro112_efipci import vm
+            vm((path.parent / case / RESULT.with_name("hardware-grub-serial.log")).read_text(errors="replace"), release)
         if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
             # Reconstruct the extra proof from the raw VM log. The generic
             # smoke result has only desktop and workspace fields.
@@ -107,7 +113,8 @@ def boot_selection(release, previous):
     cfg = boot.GRUB_CFG.read_text()
     host.check_ubuntu_default(Path("/etc/default/grub").read_text(), cfg)
     esp_uuid = subprocess.check_output(["findmnt", "-nr", "-M", str(boot.ESP), "-o", "UUID"], text=True).strip()
-    require(boot.grub_config(esp_uuid, release, previous) in cfg, "Generated GRUB release entries differ from handoff")
+    observers = {r for r in (release, previous) if r and (boot.BASE / r / boot.PRO112_EFI).is_file()}
+    require(boot.grub_config(esp_uuid, release, previous, pro112_releases=observers) in cfg, "Generated GRUB release entries differ from handoff")
     env = subprocess.check_output(["grub-editenv", "/boot/grub/grubenv", "list"], text=True).splitlines()
     require(not any(line.startswith("next_entry=") and line != "next_entry=" for line in env),
             "GRUB already has a pending one-shot selection")
