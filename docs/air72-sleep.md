@@ -606,6 +606,17 @@ and restore the two masked enables on every exit from the window.
 Verify the original routing and EWLO, ACPI mode return, vector
 withdrawal, timer restart, USB rebuild and disk identity separately.
 
+If a timed check fails, capture the first failing observation before
+rollback. Look for `air72-source-stop` above `air72-sources`. The sample
+number is one-based. For example, 14 completed samples mean the next
+check stopped at 15. The reason identifies the clock, interrupt route,
+enable, control, fixed events, combined PM1 and lid status, EC status,
+EC read or lid and AC bits. For an enable mismatch or pending GPE,
+the high byte gives the byte index and the low byte gives the observed
+enable or pending mask. An EC read error of zero can mean that the
+transport completed but the result was unusable. Never retry the
+transaction or discard a pending event to qualify a sample.
+
 Before the ACPI check and after the timer returns, read each enumerated
 PCI function's ID and command register while xHCI remains halted.
 Match unique addresses and stable identities and command words to
@@ -712,6 +723,10 @@ In the workspace-only Air controller rebuild, leave port 14 without a
 slot and sample it alongside the original disk. Require five consecutive
 identical valid reader samples after addressing and again after the
 sector read. Allow up to 250 waits of eight microframes at each check.
+If poll 251 still shows a powered, connected SuperSpeed reader in port
+reset with the port disabled and no faults, allow up to 750 more waits.
+The `training` field records that poll's PORTSC. A successful extended
+check takes 256 to 1,001 polls. A persistent reset still fails.
 The disk must remain enabled, powered, in U0 and at its original speed
 on every sample. Reject disk link changes, a reader reset by software,
 overcurrent, configuration faults, a different connected speed or a
@@ -1339,6 +1354,14 @@ Do not probe downstream devices through potentially changed bus numbers.
 
 Only row 4 confirms the controller reset and final checks. A successful
 reset alone does not authorize DMA or establish PCI continuity.
+
+Release `b234547a8ea09a19` stopped in wake preparation after 14
+samples. Its photo shows the sources and peers restored, the disk on
+port 13 in U0 and the unassigned reader timing out on poll 251 during
+rollback. The disk stayed unmounted. The specific failing wake check
+was not recorded. No S3 entry or wake reset occurred. The follow-up
+build keeps the revision 11 signal map and adds the stop reason and
+bounded reader wait described above.
 
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.

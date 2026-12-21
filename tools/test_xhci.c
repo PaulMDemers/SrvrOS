@@ -10294,6 +10294,22 @@ static void test_rebuild_reader(void) {
         assert(!sleep_rebuild_links(disk,"read") && !reader_tick);
         *port=0x201;
         assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-reader-timeout"));
+        /* The host model advances nine ticks per eight-frame wait.
+         * The reader can train past 250 waits, but cannot hold up the
+         * disk forever or mask a media disconnect in the extension. */
+        *port=0x12f1;
+        reader_tick=sleep_ticks+9*996;
+        assert(!sleep_rebuild_links(disk,"address") && !reader_tick);
+        *port=0x1211;
+        unsigned start=sleep_ticks;
+        assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-reader-timeout"));
+        assert(sleep_ticks-start==9*1000);
+        *port=0x12f1;
+        disk_lost_tick=sleep_ticks+9*275;
+        reader_tick=sleep_ticks+9*290;
+        assert(!strcmp(sleep_rebuild_links(disk,"address"),"reset-disk-link") && !disk_lost_tick && reader_tick);
+        reader_tick=0;
+        *(uint32_t *)(registers+xhci.op_base+port_offset(disk->port_id-1))=saved[disk->port_id-1];
         *port=0x801203;
         assert(!strcmp(sleep_rebuild_links(disk,"read"),"reset-reader-fault"));
         *port=0xe03;
@@ -10322,7 +10338,7 @@ static void test_rebuild_reader(void) {
         assert(!reader_requests && !sleep_reads && !freed);
         forbid_reader_writes=false;
     }
-    puts("xhci-links: PASS delayed reader, bounded timeout, disk loss and reader faults at both disk speeds");
+    puts("xhci-links: PASS delayed reader, bounded training extension, timeout and disk loss at both disk speeds");
     puts("xhci-rebuild: PASS Air 0x2202e0, untouched reader, both disk speeds, missing peers and faults");
 }
 

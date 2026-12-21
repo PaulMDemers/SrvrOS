@@ -303,6 +303,7 @@ class ConnectedPower(unittest.TestCase):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
         for bad in (revised+entry, revised.replace("revision=2", "revision=12"),
+                    entry+"air72-source-stop: sample=15 reason=clock value=0x0 sleep=0\n",
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
                     entry.replace("boot.log","exit.log"),entry.replace("PHYSICAL S3 TEST","")):
@@ -383,7 +384,15 @@ class ConnectedPower(unittest.TestCase):
         high = trial.replace(ss, hs).replace("port=13 speed=4", "port=2 speed=3").replace(
             "disk=13 speed=4 live=0x1203", "disk=2 speed=3 live=0xe03")
         self.assertEqual(verify_s3_inventory(high, peers=True)["resume_links"]["read"]["disk_portsc"], 0xe03)
-        for bad in (trial.replace(read, ""), trial.replace(address, ""), trial+read, trial.replace("disk=13", "disk=2"),
+        for count in (256, 1001):
+            late = trial.replace("polls=11 stable=5", f"polls={count} stable=5 training=0x12f1")
+            sample = verify_s3_inventory(late, peers=True)["resume_links"]["address"]
+            self.assertEqual((sample["polls"], sample["training"]), (count, 0x12f1))
+        for bad in (late.replace("1001 stable", "1002 stable"), late.replace("1001 stable", "255 stable"),
+                    late.replace("training=0x12f1", "training=0x1203"), late.replace("training=0x12f1", "training=0x801211"),
+                    late.replace("training=0x12f1", "training=0x1213"), late.replace("training=0x12f1", "training=0x811"),
+                    trial+"air72-source-stop: sample=15 reason=clock value=0x0 sleep=0\n",
+                    trial.replace(read, ""), trial.replace(address, ""), trial+read, trial.replace("disk=13", "disk=2"),
                     trial.replace("polls=11", "polls=5"), trial.replace("polls=11", "polls=252"),
                     trial.replace("first=0x12f1", "first=0x801203"), trial.replace("stable=5", "stable=4"),
                     trial.replace("reader=0x2202e0", "reader=0x1203"), trial.replace(read, "") + read,

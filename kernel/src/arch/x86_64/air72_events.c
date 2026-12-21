@@ -279,18 +279,54 @@ static bool lid_roundtrip(const struct snapshot *active, struct ec_transport *ec
 /* Only the explicit awake wake-source trial may consume inherited WAK_STS.
  * PM1_STS is write-one-to-clear. Never echo the sampled register, clear a
  * button event, touch GPE status, or write the sleep control register. */
+struct source_stop {
+    const char *reason;
+    uint32_t value;
+};
+
 struct wake_sample {
     uint32_t before, after, final;
     unsigned samples;
     bool acknowledged, paired, restored;
+    struct source_stop stop;
 };
 
-static bool sources_idle(const struct snapshot *active, uint32_t status) {
+static bool source_failure(struct source_stop *stop, const char *reason, uint32_t value) {
+    if (stop) *stop=(struct source_stop){reason,value};
+    return false;
+}
+
+/* Save the first failing observation before cleanup changes the live
+ * registers. Do not issue extra reads, acknowledge events or retry. */
+static bool check_sources(const struct snapshot *active, uint32_t status, struct source_stop *stop) {
     struct snapshot now={0};
-    if(!snapshot(&now) || !same_routes(active,&now) || !same_enables(active,&now) ||
-       now.control!=1 || now.fixed!=POWER_BUTTON || s3_read_status(S3_STATUS_AIR72)!=status ||
-       (inb(EC_COMMAND_PORT)&(EC_BUSY|0x20)))return false;
-    for(unsigned i=0;i<16;i++)if(inb(GPE_STATUS+i)&now.gpe[i])return false;
+    if (!snapshot(&now)) return source_failure(stop,"snapshot",0);
+    if (!same_routes(active,&now)) return source_failure(stop,"route",now.low);
+    for (unsigned i=0;i<16;i++)
+        if (now.gpe[i]!=active->gpe[i]) return source_failure(stop,"enable",(i<<8)|now.gpe[i]);
+    if (now.control!=1) return source_failure(stop,"control",now.control);
+    if (now.fixed!=POWER_BUTTON) return source_failure(stop,"fixed",now.fixed);
+    uint32_t pm=s3_read_status(S3_STATUS_AIR72);
+    if (pm!=status) return source_failure(stop,"status",pm);
+    uint8_t ec=inb(EC_COMMAND_PORT);
+    if (ec&(EC_BUSY|0x20)) return source_failure(stop,"ec-status",ec);
+    for (unsigned i=0;i<16;i++) {
+        uint8_t pending=inb(GPE_STATUS+i)&now.gpe[i];
+        if (pending) return source_failure(stop,"pending",(i<<8)|pending);
+    }
+    return true;
+}
+
+static bool sources_idle(const struct snapshot *active, uint32_t status) {
+    return check_sources(active,status,NULL);
+}
+
+static bool sample_source(const struct snapshot *isolated, struct ec_transport *ec, struct source_stop *stop) {
+    if (!timer_delay_us(10000)) return source_failure(stop,"clock",0);
+    if (!check_sources(isolated,1,stop)) return false;
+    uint8_t lid=0;
+    if (!read_field(ec,EC_LID,&lid)) return source_failure(stop,"ec-read",ec->error);
+    if ((lid&3)!=3) return source_failure(stop,"lid-ac",lid&3);
     return true;
 }
 
@@ -467,8 +503,7 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
     sample->paired=enable && sources_idle(&isolated,1) &&
         read_field(ec,EC_WAKE,&live) && live==armed;
     if(sample->paired) {
-        while(sample->samples<25 && timer_delay_us(10000) && sources_idle(&isolated,1) &&
-              read_field(ec,EC_LID,&lid) && (lid&3)==3)sample->samples++;
+        while(sample->samples<25 && sample_source(&isolated,ec,&sample->stop))sample->samples++;
     }
     bool held=sample->samples==25 && read_field(ec,EC_WAKE,&live) && live==armed &&
         read_field(ec,EC_SLEEP,&sleep) && !sleep && sources_idle(&isolated,1);
@@ -519,6 +554,9 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     if (checkpoint && checkpoint->controller && (ec->poisoned || (submitted && (!verified || final != original))))
         checkpoint->controller->unsafe = true;
     bool ok = paired && live == armed && cleared && !retry && restored;
+    if (sample.stop.reason)
+        console_printf("air72-source-stop: sample=%u reason=%s value=%x sleep=0\n",
+            (uint64_t)sample.samples+1,sample.stop.reason,(uint64_t)sample.stop.value);
     if(isolate)console_printf("air72-sources: before=%x ack=%u after=%x paired=%u samples=%u final=%x restored=%u pass=%u sleep=0\n",
         (uint64_t)sample.before,(uint64_t)sample.acknowledged,(uint64_t)sample.after,(uint64_t)sample.paired,
         (uint64_t)sample.samples,(uint64_t)sample.final,(uint64_t)sample.restored,(uint64_t)ok);

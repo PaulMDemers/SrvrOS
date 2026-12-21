@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdarg.h>
 #include <string.h>
 
 #define SRVROS_AIR72_EVENTS_HOST_TEST
@@ -27,7 +28,7 @@ enum fault {
     WAKE_DRIFT, WAKE_GPE, WAKE_SCI, WAKE_TIMER, WAKE_ENABLE, WAKE_CONTROL,
     WAKE_RESTORE_OTHER, WAKE_RESTORE_NEIGHBOR, WAKE_LID_CHANGE, WAKE_LOST_AC,
     CT_DECODE, CT_PAD28, CT_PAD46, CT_SCREEN, CT_PAD_DROP, CT_DELAY, CT_EARLY, CT_BUTTON, CT_DROP, CT_REJECT,
-    CT_EDGE, CT_CLEAR_RETRY, CT_CLEAR_DROP, CT_FOREIGN, CT_NEIGHBOR, CT_PAD_LOST, CT_TIMEOUT
+    CT_EDGE, CT_CLEAR_RETRY, CT_CLEAR_DROP, CT_FOREIGN, CT_NEIGHBOR, CT_PAD_LOST, CT_TIMEOUT, SAMPLE_SCI, SAMPLE_READ
 };
 static struct {
     enum fault fault;
@@ -46,14 +47,25 @@ static struct {
     unsigned acks, intervals, pad_writes, prepare, clear, visits;
     uint8_t pad28, pad46;
     bool controller, returning;
-    unsigned transient, control_writes;
+    unsigned transient, control_writes, stopped;
+    const char *reason;
+    uint64_t observed;
 } m;
 
 static struct acpi_table_info tables[8];
 static unsigned count;
 uint64_t acpi_table_count(void) { return count; }
 const struct acpi_table_info *acpi_table_at(uint64_t i) { assert(i<count); return &tables[i]; }
-void console_printf(const char *fmt, ...) { (void)fmt; }
+void console_printf(const char *fmt, ...) {
+    if (!strstr(fmt,"air72-source-stop:")) return;
+    assert(!m.stopped && m.sources);
+    va_list ap;
+    va_start(ap,fmt);
+    m.stopped=va_arg(ap,uint64_t);
+    m.reason=va_arg(ap,const char *);
+    m.observed=va_arg(ap,uint64_t);
+    va_end(ap);
+}
 void console_write(const char *s) {
     assert(strstr(s,"CLOSE THE LID NOW") && m.writes==4 && m.toggles==6 && !(m.wake&1));
     m.prompt=true;
@@ -128,6 +140,7 @@ static uint8_t inb(uint16_t port) {
     if (port==EC_COMMAND_PORT) {
         if (m.transient) { --m.transient; return 2; }
         if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
+        if (m.fault==SAMPLE_SCI && m.intervals==15 && (m.enables[14]&1))return 0x20|m.available;
         if(m.fault==WAKE_SCI && m.intervals>=12)return 0x20|m.available;
         if(m.fault==LID_QUERY && m.samples>=90) return 0x20|m.available;
         return m.fault==STALE_OUTPUT || m.available;
@@ -142,6 +155,7 @@ static uint8_t inb(uint16_t port) {
             return m.fault==SLEEP_BUSY || (m.fault==SLEEP_DRIFT && m.ecss_reads==2) ? 3 : m.ecss;
         }
         if(m.ec_address==EC_LID && m.intervals>=12) {
+            if(m.fault==SAMPLE_READ && m.intervals==15 && (m.enables[14]&1))return 255;
             if(m.fault==WAKE_LID_CHANGE)return 2;
             if(m.fault==WAKE_LOST_AC)return 1;
         }
@@ -460,9 +474,25 @@ static void source_tests(void) {
         assert(m.enables[14]==(f==WAKE_RESTORE_NEIGHBOR?0:f==WAKE_DRIFT?0x14:4));
         if(f==WAKE_LID_CHANGE || f==WAKE_LOST_AC)assert(m.intervals==12);
         assert(m.enables[9]==(f==WAKE_ENABLE?0x40:0));
+        if (f>=WAKE_AGAIN && f<=WAKE_CONTROL) assert(m.stopped==12);
+        if (f==WAKE_TIMER) assert(!strcmp(m.reason,"clock"));
+        if (f==WAKE_LOST_AC) assert(!strcmp(m.reason,"lid-ac") && m.observed==1);
+        if (f==WAKE_GPE) assert(!strcmp(m.reason,"status") && m.observed==0x10001);
+        if (f==WAKE_ENABLE) assert(!strcmp(m.reason,"enable") && m.observed==0x940);
         if(f==WAKE_BUTTON)assert(m.pm1==0x101);
         if(f==WAKE_GPE)assert(m.status[14]==1);
     }
+    for (enum fault f=SAMPLE_SCI;f<=SAMPLE_READ;f++) {
+        arm_reset(f);
+        m.sources=true;
+        m.pm1=1;
+        assert(!roundtrip(m.facs,AIR72_WAKE));
+        assert(m.stopped==15 && m.intervals==15 && !m.acks && !m.control && m.exits==1);
+        assert(!strcmp(m.reason,f==SAMPLE_SCI?"ec-status":"ec-read"));
+        assert(m.observed==(f==SAMPLE_SCI?0x20:0));
+        assert(m.wake==0xa4 && m.enables[12]==0x40 && m.enables[14]==4);
+    }
+    puts("air72-source-stop: PASS refusal at sample 15, original status and clean rollback");
     puts("air72-sources: PASS 65536 PM1 states, isolated lid and button, missed writes, drift and rollback");
 }
 

@@ -5269,7 +5269,7 @@ static const char *sleep_rebuild_links(const struct xhci_device *disk,const char
        xhci.port_count!=15 || !xhci.operational || !workspace_only)return "reset-disk-record";
     const struct xhci_port_state *reader=&xhci.ports[13];
     unsigned stable=0,polls=0;
-    uint32_t first=0,state=0,live=0;
+    uint32_t first=0,state=0,live=0,training=0;
     const char *failure=NULL;
     for(;;) {
         uint32_t previous=state;
@@ -5295,7 +5295,11 @@ static const char *sleep_rebuild_links(const struct xhci_device *disk,const char
         if(!sleep_unassigned_port(state))stable=0;
         else if(!stable || state!=previous)stable=1;
         else if(++stable==5)break;
-        if(polls==251) {
+        /* Only a powered, connected SuperSpeed reader with PR set
+         * and PED clear can earn extra time. No port writes, new
+         * slots or changes to disk continuity and final stability. */
+        if(polls==251 && (state&0x80003e1bu)==0x1211u)training=state;
+        if(polls==(training?1001u:251u)) {
             failure="reset-reader-timeout";
             break;
         }
@@ -5304,9 +5308,11 @@ static const char *sleep_rebuild_links(const struct xhci_device *disk,const char
             break;
         }
     }
-    console_printf("xhci: resume-links phase=%s disk=%u speed=%u live=%x first=%x reader=%x attempts=%u polls=%u stable=%u\n",
+    console_printf("xhci: resume-links phase=%s disk=%u speed=%u live=%x first=%x reader=%x attempts=%u polls=%u stable=%u",
         phase,(uint64_t)disk->port_id,(uint64_t)disk->speed,(uint64_t)live,(uint64_t)first,
         (uint64_t)state,(uint64_t)reader->reset_attempts,(uint64_t)polls,(uint64_t)stable);
+    if(training)console_printf(" training=%x",(uint64_t)training);
+    console_write("\n");
     if(!failure && !disk->configured)
         console_printf("xhci: isolated-reader port=14 portsc=%x attempts=%u slot=0\n",
             (uint64_t)state,(uint64_t)reader->reset_attempts);

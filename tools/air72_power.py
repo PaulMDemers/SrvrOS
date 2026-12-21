@@ -260,7 +260,7 @@ def verify_entry_start(log):
             raise ValueError("Unexpected Air USB reset baseline")
     elif legacy:
         raise ValueError("Unexpected Air USB legacy ownership")
-    if any(s in log for s in ("air72-s3:", "air72-step:", "s3-dispatch:", "s3-vector:",
+    if any(s in log for s in ("air72-s3:", "air72-step:", "air72-source-stop:", "s3-dispatch:", "s3-vector:",
                               "air72-controller:", "air72-policy: preparation refused",
                               "workspace-log: snapshot=exit.log", "exception:", "deskd: opening")):
         raise ValueError("Unexpected activity during Air S3 startup")
@@ -537,18 +537,27 @@ def verify_resume_links(log, rows, link, isolated, reader_status, reset, control
     for phase, line in zip(("address", "read"), rows):
         sample = re.fullmatch(rf"xhci: resume-links phase={phase} disk={port} speed={speed} "
                               r"live=(0x[0-9a-f]{1,16}) first=(0x[0-9a-f]{1,16}) reader=(0x[0-9a-f]{1,16}) "
-                              r"attempts=0 polls=(\d{1,3}) stable=5", line)
+                              r"attempts=0 polls=(\d{1,4}) stable=5(?: training=(0x[0-9a-f]{1,16}))?", line)
         if not sample:
             raise ValueError("Malformed USB link sample")
         live, first, last = (int(v, 16) for v in sample.groups()[:3])
         polls = int(sample[4])
+        if sample[5]:
+            training = int(sample[5], 16)
+            # Poll 251 was still in PR. The earliest stable run ends at poll 256.
+            if training > 0xffffffff or training & 0x80903e1b != 0x1211 or not 256 <= polls <= 1001:
+                raise ValueError("Invalid reader training extension")
+        elif not 5 <= polls <= 251:
+            raise ValueError("Missing reader training evidence or invalid poll count")
         if (live > 0xffffffff or live & 0x80be3ffb != speed << 10 | 0x203 or
                 first > 0xffffffff or first & 0x900008 or
                 (first & 1 and (first >> 10) & 15 not in (0, 4)) or
-                not valid_isolated_reader(last) or not 5 <= polls <= 251 or
+                not valid_isolated_reader(last) or
                 (polls == 5 and first != last) or (phase == "address" and last != reader_status)):
             raise ValueError("Unsafe or inconsistent USB link sample")
         result[phase] = dict(disk_portsc=live, reader_first=first, reader_last=last, polls=polls)
+        if sample[5]:
+            result[phase]["training"] = training
     return result
 
 
@@ -666,6 +675,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if signal and not lid:
         raise ValueError("Unexpected attended lid test")
     pci = [line for line in log.splitlines() if line.startswith("air72-pci")]
+    if "air72-source-stop:" in log:
+        raise ValueError("Wake-source sampling stopped before completion")
     sources = [line for line in log.splitlines() if line.startswith("air72-sources")]
     if wake:
         if lid or "CLOSE THE LID NOW" in log or len(sources) != 1:
