@@ -9,6 +9,47 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Offline ACPI enumeration and HEST results · 21 December 2026
+
+Both preceding Ubuntu journals produced the same **synthetic** RSDP and
+XSDT walk. The 16 static slots plus DSDT and FACS reached all 18 saved
+files once. The journal supplies locations and ordering for the model.
+The original root bytes and pointer order are unverified. The three
+dynamic CPU SSDTs remain outside the static walk. No HEST was observed.
+**Firmware-first handling remains unresolved.** No Apple exception,
+native status clearing, driver attachment or DMA grant follows.
+
+`tools/pro112_hest.py` accepts immutable table images indexed by address
+in memory. It checks both RSDP checksums where applicable, every advertised
+root, slot divisibility, duplicate and conflicting references, table
+ranges, checksums and both pointer widths in the Pro FADT. FACS has no
+SDT checksum. The strict model refuses disagreement between RSDT and
+XSDT child sets, missing images and unvisited images. Bounds are 128
+slots, 1 MiB per table, 8 MiB total and 256 HEST sources. These are
+fixture limits. No partial result qualifies as a complete walk.
+
+The HEST revision 1 decoder follows ACPICA actbl1.h. It handles types
+0–2 and 6–11, variable machine-check banks, global and specific PCIe
+sources, segment and BDF, AER fields, and generic source relationships.
+It reports disabled, overlapping, firmware-first and GHES-assist flags
+separately. A global bridge descriptor does not identify the endpoint.
+Unknown types or ambiguous IDs stop decoding. Register descriptors are
+data only. The parser never follows status blocks or acknowledgment
+addresses. Structural decoding does not validate firmware behavior.
+
+Run `python3 tools/pro112_hest.py ACPI_DIRECTORY UBUNTU_KERNEL_LOG`,
+`python3 tools/pro112_hest.py --hest HEST.dat` or
+`python3 -m unittest discover -s tools -p 'test_pro112_hest.py'`.
+Tests reached a synthetic HEST in slot 128, rejected each missing image
+and 344 rechecksummed root mutations, and checked all source truncations.
+An independent local iASL template with corrected count and unique IDs
+decoded eight sources. The physical laptop supplied no HEST fixture.
+
+Next qualify a bounded read-only native root inventory using the firmware
+memory map, including address coverage, explicit failure receipts and
+two matching complete reads. Preserve the existing fence and avoid AML,
+status blocks and all device writes. The PCIe service gaps remain separate.
 ### ACPI root and HEST model scope · 21 December 2026
 
 From 99cd144b5, main ed685b4dd reviewed. Add Pro11,2 offline root
