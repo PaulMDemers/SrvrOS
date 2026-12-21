@@ -8076,3 +8076,113 @@ All six `life-*` cases passed in optimized, AddressSanitizer plus
 UndefinedBehaviorSanitizer, and ThreadSanitizer builds. The complete
 optimized `test-pro121-owner` cases included 69 retained faults.
 `test-vmm-alias-inventory` and `test-pro121-post-exit` also passed.
+
+### Selective VMM integration review · 21 December 2026
+
+Reviewed device branch commit `5e3ec31a2`. The next useful milestone is
+a **VM-only, single-root inspection of synthetic data**. Keep normal
+desktop integration and hardware access blocked. No additional host
+stress count can establish how the loader's page tables behave.
+
+#### What the existing evidence covers
+
+The host suite uses actual VMM mutators with a test-only root predicate,
+a [synthetic tree](../../tools/pro121_selective_guard.inc), direct calls
+to private map/unmap implementations and simulated invalidation callbacks.
+The [parallel fixture](../../tools/pro121_parallel.inc) freezes specific
+preallocated paths before releasing the writers. Its membership, tick
+deadline, shadow translations and retirement log are test inputs. The
+[alias adapter](../../tools/pro121_alias_roots.inc) substitutes a host
+predicate only for the walker. The shipping walker still requires a
+sole kernel root. A fresh freestanding VMM compile with the repository
+flags and a 2 KiB frame warning limit passed. The object contains the
+reserved guard and none of the tested host inspection symbols.
+
+The existing [EFI VM entry](../../kernel/diagnostics/pro121_efi_vm.c)
+initializes PMM and VMM but passes the generated reader to the collector.
+A successful EFI import does not exercise a real slot load or permission
+fault. In the Pro path the [CPU check](../../kernel/src/drivers/pro121_owner.inc)
+closes before later surveys. Simply extending that lifetime also prevents
+the ordinary mapping used by
+[backing_map](../../kernel/src/drivers/intel_display_probe.c).
+
+#### New refusal probes
+
+Temporary host variants were built under ignored build storage. No
+process or VMM implementation was changed for this review.
+
+* In the owner fixture, at the existing page-17 corruption point, OR
+  bit 5 into `tables[2][0]` or `tables[3][3]` independently. Each
+  accessed-only change retained the guard. Bit 6 on the read-only leaf
+  also retained it. The host fixture compares raw synthetic entries and
+  generates words without dereferencing the slot. Define which accessed
+  transitions are permitted on present entries, keep unexpected dirty
+  state on a read-only leaf fatal, and test against actual guest loads.
+  Do not indiscriminately mask both bits or accept permission, address,
+  cache or page-size changes.
+* In a variant of [process mapping storage](../../tools/test_process_mapping_storage.c)
+  with one tracked user page, make unmap return false without removing
+  the translation and make destroy return without retiring the root.
+  The checked helper retained one record and issued zero frees.
+  Ordinary [process cleanup](../../kernel/src/process.c) dropped the
+  record, issued one frame free and cleared the root after one void
+  destroy request. This is a reproduced caller mismatch under injected
+  refusal. It is not evidence of corruption on the laptop.
+
+#### Required before the first VM run
+
+1. Put a small freestanding inspection operation behind a dedicated
+   diagnostic build. Bind the caller, guard epoch, root, full slot VA,
+   target range and serial. Permit only an exact supervisor read-only NX
+   leaf and reject early close, recursive access, alias creation and
+   permission upgrades. Keep ordinary public mutations subject to the
+   existing barrier. Use bounded preallocated scratch and verify kernel
+   frame sizes. No pthread, signal, fixture globals or general bypass.
+2. Resolve the actual loader hierarchy. [vmm_init](../../kernel/src/memory/vmm.c)
+   inherits CR3 and [PMM](../../kernel/src/memory/pmm.c) uses a higher-half
+   direct map. Inventory parent paths, large leaves, aliases, table frame
+   ownership and cache types before admitting the test page. Host VA
+   0x3000 and the fixture's physical constants are not reservations.
+   Use an isolated synthetic source with compatible cache attributes.
+   If a writable direct alias remains, refuse the exclusive case and
+   report it. Do not split or retag inherited mappings to force a pass.
+3. Use a separate one-vCPU guest entry after PMM/VMM initialization,
+   before user roots or scheduling. Verify sole root, masked interrupts,
+   write protection, NX, bounded execution and a safe return path.
+   Verify each install, invalidation, actual read, removal and absence
+   before reuse. Retain ownership and stop on uncertain cleanup.
+   Do not connect the guest to real graphics or storage devices.
+4. Give the VM its own serial assertions and negative boots. First
+   prove an empty-slot map/read/revoke cycle and unrelated RAM changes.
+   Alternate two distinct sentinel pages at one VA so a stale translation
+   is observable. Test write and post-unmap faults only with controlled
+   exception recovery. Reject wrong owner, generation, alias and cache
+   drift. Then require two matching 2,048-page walks, unchanged neighbors,
+   no surviving leaf or leaked reservation, and zero hardware grants.
+   Compare ordinary and diagnostic image symbols and rerun host guards.
+
+#### Additional gates before a scheduled or multi-CPU kernel
+
+* Make unmap and destruction refusal actionable for every caller. Keep
+  the frame, mapping record and root until successful retirement. Exercise
+  retry, cancellation, exit and rollback with real process bookkeeping.
+  The private retirement path currently halts on refusal. The ordinary
+  path cannot safely treat a busy guard as absence.
+* Coordinate [scheduler selection](../../kernel/src/scheduler.c) with
+  switch admission before committing the next thread. The foreign-root
+  switch API traps on refusal. Account for suspended kernel continuations,
+  shared upper-half mappings, syscall switches, root creation/refresh and
+  every direct page-table writer compiled into the selected image.
+* Establish real locking, lifetime pins, captured CPU membership,
+  remote invalidation delivery and bounded acknowledgement before
+  reuse or destruction. Current VMM invalidations are local. Validate
+  these separately with multiple running guest CPUs and observed
+  translations. A four-vCPU machine declaration alone proves nothing.
+
+The review reran `test-process-mapping-storage`, `test-vmm-alias-inventory`
+and `test-pro121-post-exit` successfully. No VM or native trial ran.
+Even a successful guest CPU guard would leave firmware, GPU engine and
+DMA exclusion, cache visibility, plane ownership and reader retirement
+unproven. Keep the inherited display, GPU reset and retirement blocked,
+VT-d inactive for this work, USB timing unchanged, SSD undisturbed and
+Wi-Fi fenced.
