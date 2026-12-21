@@ -26,6 +26,7 @@ static void active_profile(void){
 }
 
 #include "pro121_recovery_trial.inc"
+#include "pro121_allocation_trial.inc"
 static void active_worker(void){
     unsigned id=selected;
     for(;;){

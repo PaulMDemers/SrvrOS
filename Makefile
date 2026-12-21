@@ -5779,14 +5779,14 @@ vm-pro121-ipi: $(P121_IPI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_window_vm.sh --ipi
 .PHONY: vm-pro121-active
 P121_ACTIVE := build/pro121-active
-$(P121_ACTIVE)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/diagnostics/pro121_smp_trial.inc kernel/diagnostics/pro121_ipi_trial.inc kernel/diagnostics/pro121_active_trial.inc kernel/diagnostics/pro121_writer_trial.inc kernel/diagnostics/pro121_recovery_trial.inc kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+$(P121_ACTIVE)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/diagnostics/pro121_smp_trial.inc kernel/diagnostics/pro121_ipi_trial.inc kernel/diagnostics/pro121_active_trial.inc kernel/diagnostics/pro121_writer_trial.inc kernel/diagnostics/pro121_recovery_trial.inc kernel/diagnostics/pro121_allocation_trial.inc kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_SMP_VM -DSRVROS_PRO121_IPI_VM -DSRVROS_PRO121_ACTIVE_VM -Wframe-larger-than=2048 -c $< -o $@
 $(P121_ACTIVE)/ipi.o: kernel/diagnostics/pro121_active_vm.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(P121_ACTIVE)/srvros.elf: $(P121_ACTIVE)/ipi.o $(P121_ACTIVE)/window.o $(P121_WINDOW)/fault.o $(P121_EFI)/snapshot.o $(addprefix build/kernel/src/,limine_requests.c.o memory/pmm.c.o memory/mem.c.o sha256.c.o arch/x86_64/gdt.c.o arch/x86_64/gdt.S.o arch/x86_64/scheduler_switch.S.o) kernel/linker.ld
-	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start $(filter %.o,$^) -o $@
+	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start --wrap=pmm_alloc_frames_above_tagged $(filter %.o,$^) -o $@
 vm-pro121-active: $(P121_ACTIVE)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_window_vm.sh --active
 .PHONY: vm-pro121-schedule

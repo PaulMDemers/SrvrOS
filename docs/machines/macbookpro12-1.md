@@ -8689,3 +8689,52 @@ checks passed for `vm-pro121-ipi`, `vm-pro121-smp`, `vm-pro121-window`,
 `test-process-private-lifecycle`, `test-irq-completion`, `test-fpu-user-trap`
 and `test-syscall-cancel`. The ordinary kernel and four regression guest
 images built without the recovery probes.
+
+### Concurrent allocation and interrupted publication · 21 December 2026
+
+`make vm-pro121-active` now runs the [allocation trial](../../kernel/diagnostics/pro121_allocation_trial.inc)
+inside each of two private-root lifetimes. CPU0 creates two registered
+staging roots that are never loaded into CR3. Both CPUs call the ordinary
+VMM mapping function on separate candidates for the same virtual address.
+A guest-only linker wrapper requires both requests to reach the first
+allocation before either proceeds. It serializes the shared PMM bitmap
+and injects zero returns at selected table depths. The production PMM
+uses local IRQ exclusion, which alone cannot serialize separate CPUs.
+
+Each root passed 12 rounds in QEMU/KVM.
+
+* Three rounds failed both candidates at the same depth, covering the
+  PDPT, PD and PT allocations. Six failed one candidate at a time at
+  each depth. When CPU1 was interrupted inside the third allocation,
+  CPU0 verified two tracked links in the inactive root, one outstanding
+  VMM mutation and an absent live parent. CPU1 resumed and took the
+  injected failure.
+* Two complete candidates competed for one publication lease. Another
+  round aborted after reserving two destination tracking entries. It
+  removed those reservations and left ownership with the staging root.
+  The final round interrupted the publisher after two reservations,
+  immediately before compare-and-exchange of the live PML4 entry and
+  immediately after it. The live address stayed absent until publication
+  and then resolved to CPU1's frame.
+* CPU0 destroyed both staging roots before CPU1 tested the winning
+  mapping and its write protection, or confirmed a non-present fault.
+  After detachment CPU1 reloaded CR3 and verified the original private
+  sentinel and the missing test address before CPU0 freed any published
+  tables. Free-frame and page-table tag counts matched the starting
+  values after every round.
+
+The complete boot exercised 24 allocation failures and 10 additional
+IPIs across 24 rounds. The bitmap lock, staging, publication and rollback
+are diagnostic only. This leaves production SMP allocation, concurrent
+root registration, unguarded same-root edits and arbitrary preemption
+inside allocator bookkeeping unverified. No hardware was passed through.
+GPU reset, retirement and VT-d remained blocked. USB timing, SSD and
+Wi-Fi handling were unchanged.
+
+All nine active guest boots passed their expected outcomes. Regression
+runs passed for `vm-pro121-ipi`, `vm-pro121-smp`, `vm-pro121-window`,
+`vm-pro121-schedule`, `test-vmm-alias-inventory`, `test-pro121-post-exit`,
+`test-process-private-lifecycle`, `test-process-mapping-storage`,
+`test-irq-completion`, `test-fpu-user-trap` and `test-syscall-cancel`.
+The ordinary kernel and four regression guests built without the
+allocation wrapper.

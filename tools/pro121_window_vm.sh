@@ -67,6 +67,7 @@ trial() {
             return
         fi
         if [[ $marker == 'REFUSED missing '* || $marker == 'REFUSED stalled '* ]]; then rounds=1; fi
+        [[ $(grep -Fxc 'PASS 12 allocation rounds, 12 injected failures, 5 allocation/publication IPIs, frame baseline restored' "$tmp/result") == "$rounds" ]]
         [[ $(grep -Fxc 'PASS four writer preemptions, cancellation, rollback and replacement retry' "$tmp/result") == "$rounds" ]]
         if [[ $marker == 'REFUSED stalled writer, root retained' ]]; then
             grep -Fxq 'PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused' "$tmp/result"
@@ -81,7 +82,7 @@ trial() {
             if [[ $marker != 'REFUSED missing '* ]]; then
                 if [[ $dir == build/pro121-active ]]; then
                     grep -Fxq 'PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals' "$tmp/result"
-                    grep -Fxq 'PASS 8205 channel IPIs plus 8 writer IPIs, EOI and interrupt returns verified' "$tmp/result"
+                    grep -Fxq 'PASS 8205 channel IPIs plus 18 writer IPIs, EOI and interrupt returns verified' "$tmp/result"
                 else
                     grep -Fxq 'PASS 8205 IPIs, EOI and interrupt returns before acknowledgement' "$tmp/result"
                 fi

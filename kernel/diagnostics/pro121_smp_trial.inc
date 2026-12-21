@@ -1,4 +1,4 @@
-/* Two-vCPU guest only. CPU0 owns PMM accounting and root registration.
+/* Two-vCPU guest only. CPU0 owns root registration and frame release.
  * The active guest also serializes private leaf edits from both CPUs.
  * One outstanding request, with publication and completion ordered both ways. */
 #include "../src/arch/x86_64/descriptor_tables.h"
@@ -276,9 +276,9 @@ static void peer_teardown(void){
     submit(PARK,false);
     CHECK(deliveries==8205 && channel.observed==kernel_cr3);
 #ifdef SRVROS_PRO121_ACTIVE_VM
-    CHECK(recovery.interrupts==8 && !recovery.phase && !acquire(&recovery.cancel));
+    CHECK(recovery.interrupts==18 && !recovery.phase && !acquire(&recovery.cancel));
     CHECK(runs[0]==4103 && runs[1]==4102 && returned_seq==8205 && allow_ack==8205);
-    trace("PASS 8205 channel IPIs plus 8 writer IPIs, EOI and interrupt returns verified\n");
+    trace("PASS 8205 channel IPIs plus 18 writer IPIs, EOI and interrupt returns verified\n");
     trace("PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals\n");
 #else
     trace("PASS 8205 IPIs, EOI and interrupt returns before acknowledgement\n");

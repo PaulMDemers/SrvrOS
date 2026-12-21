@@ -33,16 +33,22 @@ static bool undo_cancelled(uint64_t ticket){
     CHECK(vmm_unmap_page_in_space(race.root,RACE_VA,&removed) && removed==race.extra);
     return true;
 }
-static void suspend_writer(uint64_t ticket,unsigned stage){
+static void interrupt_writer(uint64_t ticket,unsigned stage,uint64_t cancellation){
     recovery.phase=ticket+stage;
     uint64_t fault,after;
     __asm__ volatile("mov %%cr2,%0":"=r"(fault));
     CHECK(pro121_active_work(recovery.phase) && !(reserved_guard_flags()&512));
     __asm__ volatile("mov %%cr2,%0":"=r"(after));
     CHECK(fault==after && pro121_saved_r10==0x70a && !memcmp(pro121_fx_before,pro121_fx_after,416));
-    CHECK(acquire(&recovery.cancel)==(stage?ticket:0) && acquire(&race.state)==(ticket|2) &&
+    CHECK(acquire(&recovery.cancel)==cancellation && acquire(&race.state)==(ticket|2) &&
           acquire(&recovery.resume)==recovery.phase && stacks[selected][0]==0x121000+selected);
     recovery.phase=0;
+}
+static void suspend_writer(uint64_t ticket,unsigned stage){
+    interrupt_writer(ticket,stage,stage?ticket:0);
+}
+static void publication_pause(uint64_t ticket,unsigned stage){
+    interrupt_writer(ticket,stage,0);
 }
 static void resume_writer(unsigned id){
     uint64_t token=recovery.phase,pa;

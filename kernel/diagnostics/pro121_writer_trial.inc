@@ -1,9 +1,9 @@
-/* Two CPUs, one private root at a time. Keep registry and frame allocation
+/* Two CPUs, one private root at a time. Keep registry changes and frame release
  * on CPU0. Both CPUs mutate an existing PT through the real VMM functions.
  * Low bits encode writer identity, draining and the CPU1 root reference.
  * A lease names the generation AND revision, never just a recycled CR3. */
 #define RACE_VA (PRIVATE_VA+4096)
-enum { OWNER_MASK=3, DRAINING=4, REMOTE_REF=8, REVISION=16, ROUNDS=64 };
+enum { OWNER_MASK=3, DRAINING=4, REMOTE_REF=8, REVISION=16, ROUNDS=64, ALLOC_ROUNDS=12 };
 static struct {
     uint64_t state,root,extra,epoch,stale,phase[2],wins[2],held,release;
     bool lose_writer,drift;
@@ -47,6 +47,7 @@ static void rendezvous(unsigned cpu,uint64_t *step){
     stop(17,"FAIL writer rendezvous timeout\n");
 }
 static void recover_writer(unsigned,uint64_t,uint64_t *);
+static void allocation_trial(unsigned,uint64_t,uint64_t *);
 static void compete(unsigned cpu){
     uint64_t step=0,root=race.root,pa=cpu?race.extra:frames[3];
     CHECK(root==channel.root && read_cr3()==(cpu?root:kernel_cr3));
@@ -101,6 +102,8 @@ static void compete(unsigned cpu){
     uint64_t ticket=(race.epoch|REMOTE_REF)+3*ROUNDS*REVISION;
     recover_writer(cpu,ticket,&step);
     ticket+=2*REVISION;
+    allocation_trial(cpu,ticket,&step);
+    ticket+=ALLOC_ROUNDS*REVISION;
     if(cpu){
         CHECK(begin_write(1,ticket));
         /* Keep a live mapping under the final lease while retirement starts.
@@ -136,7 +139,7 @@ static void compete(unsigned cpu){
     CHECK(acquire(&race.state)==((ticket+REVISION)|DRAINING));
 }
 static uint64_t drained_state(void){
-    return (race.epoch|REMOTE_REF|DRAINING)+(3*ROUNDS+3)*REVISION;
+    return (race.epoch|REMOTE_REF|DRAINING)+(3*ROUNDS+3+ALLOC_ROUNDS)*REVISION;
 }
 static bool writers_drained(uint64_t root){
     return root && root==race.root && acquire(&race.state)==drained_state();
