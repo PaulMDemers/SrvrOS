@@ -9,6 +9,13 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 offline elapsed-time scope · 21 December 2026
+
+Extend the host-only D11 guard and replay from 3692e3bd1 with simulated
+elapsed time, delayed register completions and cross-attempt isolation.
+Use the same pinned STA and archived sessions. Next checkpoint is host
+regressions and sanitizer evidence on #681. No native changes or device I/O.
+
 ### BCM4360 offline D11 supervision · 21 December 2026
 
 The host guard in `tools/test_pro112_d11_guard.h` checks both reset
