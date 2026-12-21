@@ -6,6 +6,9 @@ _Static_assert(HSW_WAKE_MAPS==12+2*RH_SLOTS && FLIP_PRIVATE==RH_FIRST*4096,"flip
 _Static_assert(!(FLIP_PRIVATE & 0x3ffff) && HSW_SLOT_PAGES==RH_PAGES+128 &&
                HSW_SLOT_PAGES<=2048,"Haswell primary prefetch coverage");
 static uint64_t flip_arms,flip_latches;
+#ifdef SRVROS_AIR62_PRESENT
+static uint64_t desk_arm_us,desk_latch_us;
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
 extern bool air61_session;
 static uint64_t flip_late;
@@ -95,6 +98,9 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
  if(!FLIP_SESSION && first>=UINT32_MAX-100)return false;
  flip_first[n%FLIP_N]=first;
  flip_arms++;
+#ifdef SRVROS_AIR62_PRESENT
+ desk_arm_us=timer_monotonic_us();
+#endif
  flip_store(to);
  if(flip_read(FLIP_SURF)!=to)return false;
  bool latched=false;
@@ -107,6 +113,9 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
   if(!latched && live==to && delta==1 && frame!=first) {
    if(frame-first>4)return false;
    latched=true;
+#ifdef SRVROS_AIR62_PRESENT
+   desk_latch_us=timer_monotonic_us();
+#endif
    flip_latch[n%FLIP_N]=frame;
    flip_latches++;
 #ifdef SRVROS_AIR61_STATIONARY

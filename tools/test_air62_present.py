@@ -22,6 +22,27 @@ class Present(unittest.TestCase):
         self.assertEqual((m["draws"], m["partial"], m["checks"]), (6, 4, 12))
         self.assertEqual((m["flips"], m["restored"]), (7, 2712))
 
+    def test_latency(self):
+        report = parse(self.data, ID, present=True, require_latency=True)
+        for mode in ("free", "drag"):
+            p = report["pointer"][mode]
+            self.assertEqual(p["samples"], 3)
+            self.assertGreaterEqual(p["mean_us"]["queue"], 20)
+            self.assertGreaterEqual(p["mean_us"]["compose"], 50)
+            self.assertGreater(p["mean_us"]["latch"], 0)
+        self.assertGreater(report["pointer"]["free"]["oldest_mean_us"],
+                           report["pointer"]["free"]["newest_mean_us"])
+        for mode, unmatched in (("stale", 6), ("wheel", 0)):
+            skipped = parse(run(mode), ID, present=True, require_latency=True)
+            self.assertTrue(skipped["review"])
+            self.assertEqual(skipped["pointer"], {})
+            self.assertEqual(skipped["mapping"]["unmatched"], unmatched)
+        header, body = self.data.split(b"\n", 1)
+        old = header.split(b" unmatched=")[0].replace(b"present-v2", b"present-v1")+b"\n"+body
+        self.assertNotIn("pointer", parse(old, ID, present=True))
+        with self.assertRaises(ValueError):
+            parse(old, ID, present=True, require_latency=True)
+
     def test_refuse(self):
         for mode in ("owner", "changed", "wrap", "second", "busy", "no-staging", "client-error", "late"):
             with self.subTest(mode=mode):
@@ -36,7 +57,8 @@ class Present(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse(self.data, ID, motion=True)
         for key in ("copies", "draws", "final", "plane_writes", "flips", "return_last", "restored",
-                    "reservations", "pin", "retired", "checks", "clean", "surface", "partial", "tiles"):
+                    "reservations", "pin", "retired", "checks", "clean", "surface", "partial", "tiles",
+                    "unmatched", "free_count", "drag_peak", "free_pack", "drag_over33", "drag_oldest"):
             start = self.data.index(b" "+key.encode()+b"=")+len(key)+2
             with self.subTest(key=key), self.assertRaises(ValueError):
                 parse(self.data[:start]+b"ffffffffffffffff"+self.data[start+16:], ID, present=True)

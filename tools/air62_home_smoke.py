@@ -217,6 +217,7 @@ def main():
             log = (evidence / "present.log").read_bytes()
             require(b"deskd: opened pid=" in log and b"gfx-present frame failed" not in log,
                     "No window or presentation failure")
+            require(b"cursor-wait: policy=present-or-input" in log, "Unexpected post-present sleep policy")
             print("PASS USB Home timed presentation, application launch and handback")
             return
         if args.diagnostics:

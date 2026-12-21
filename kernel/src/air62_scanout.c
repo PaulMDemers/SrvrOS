@@ -239,7 +239,7 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
 #ifdef SRVROS_AIR62_PRESENT
-    put("air62-present-v1 release=");
+    put("air62-present-v2 release=");
 #elif defined(SRVROS_AIR62_MOTION)
     put("air62-motion-v1 release=");
 #elif defined(SRVROS_AIR62_FLIP)
@@ -276,7 +276,21 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     field("late",late);field("worst",worst);field("gap",gap);
     field("first",flip_latch[0]);field("last",motion_draws?flip_latch[motion_draws-1]:0);
     field("return_latch",flip_latch[motion_draws]);field("return_last",flip_last[motion_draws]);
-    field("surface",confirmed_live[motion_draws]);put("\n");
+    field("surface",confirmed_live[motion_draws]);
+    field("unmatched",unmatched);
+    for(unsigned i=0;i<2;i++) {
+        const struct pointer_timing *t=&motion_time[i];
+        field(i?"drag_count":"free_count",t->count);
+        field(i?"drag_queue":"free_queue",t->queue);
+        field(i?"drag_compose":"free_compose",t->compose);
+        field(i?"drag_pack":"free_pack",t->pack);
+        field(i?"drag_checks":"free_checks",t->checks);
+        field(i?"drag_latch":"free_latch",t->latch);
+        field(i?"drag_oldest":"free_oldest",t->oldest);
+        field(i?"drag_peak":"free_peak",t->peak);
+        field(i?"drag_over33":"free_over33",t->over33);
+    }
+    put("\n");
 #elif defined(SRVROS_AIR62_MOTION)
     field("draws",motion_draws);field("slowest_us",slowest_draw);
     field("initial",flip_counts[0]);field("final",flip_counts[FLIP_N]);

@@ -22,6 +22,11 @@ bool workspace_mount_hold_valid(uint64_t h){return h==1;}
 bool workspace_mount_hold_release(uint64_t h){return h==1;}
 bool workspace_sync(void){return true;}
 
+#include <srvros/mouse.h>
+struct scheduler_wait_queue;
+void scheduler_wake_all(struct scheduler_wait_queue *q){(void)q;}
+void process_file_poll_wake(void){}
+
 static bool desk_client(void){
     assert(irq_off && root_now==1 && display_present_available());
     client_root=true;root_now=2;irq_off=false;
@@ -36,6 +41,15 @@ static bool desk_client(void){
             unsigned y=n==0?0:n==1?7:n==2?899:n*8;
             unsigned w=n==0?1440:n==1?512:1,h=n==0?900:n==1?280:1;
             for(unsigned j=y;j<y+h;j++)for(unsigned i=x;i<x+w;i++)staging[j*1440+i]=n+1;
+            struct mouse_event e;
+            if(n==0 && !scenario("wheel")) {
+                mouse_inject_trackpad_scroll(1,0,0,0,0);
+                ticks+=10;
+            }
+            mouse_inject_trackpad_scroll(1,0,0,scenario("wheel")?1:0,n&1);
+            ticks+=20;
+            assert(mouse_scan(&e));
+            ticks+=scenario("stale")?250001:50;
             display_present_damage(x,y,w,h);
             if(n==3 && scenario("guard"))dma[TILE_PAGES*1024]^=1;
             ok=display_present_frame(7);

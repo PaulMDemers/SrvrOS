@@ -3779,7 +3779,7 @@ int main(int argc,char **argv) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
-    int paced=retina_broker || air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
+    int paced=retina_broker || air_sweep || pro81_present || presentation_trial || (fenced_present && (air62_present || ordinary_desktop || regular_lid_trial || ordinary_home));
     int timed=hardware_trial || paced || home_check;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;

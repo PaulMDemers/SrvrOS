@@ -312,7 +312,7 @@ int main(int argc,char **argv){
     if(scenario("layout"))table[SLOT+STEP+2]=3;
     bool ok=air62_scanout_observe("0123456789abcdef",true,true,true);
 #ifdef SRVROS_AIR62_PRESENT
-    if(scenario("ok") || scenario("client-error") || scenario("late")){
+    if(scenario("ok") || scenario("wheel") || scenario("stale") || scenario("client-error") || scenario("late")){
         assert(ok && saved && freed && desk.clean && desk.ended && !client_root && !held);
         assert(stores==2*RH_TOTAL && invalidates==2 && motion_draws==6 && flip_latches==7);
         assert(desk.partial==4 && pixel_checks==3 && display_access_allowed());

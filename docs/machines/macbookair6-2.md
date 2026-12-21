@@ -2720,3 +2720,34 @@ Next work is confined to the dedicated Air6,2 presentation build, input
 timing, damage packing and associated receipt and tests on the existing
 dependency pins. Retain both service windows, all lease and restoration
 checks, persistent USB Home, SSD write exclusion and the ordinary fallback.
+
+### Pointer timing trial
+
+The timed USB Home selector missed the paced desktop path. After blocking
+for a confirmed latch, a painted iteration also called srv_sleep_ticks(1).
+Use the existing present-or-input policy for this fenced selector. Poll
+immediately after presentation and wait on input when idle. Leave the
+trackpad curve, damage packing and GPU ownership sequence unchanged to
+isolate the scheduling change. The ordinary second desktop still uses
+the previous renderer.
+
+Use tools/air62_map.py --present --require-latency for this release.
+The v2 receipt pairs the latest dequeued trackpad motion with the next
+submission, split by primary button state. Counts are frames, not input
+reports. Queue, scan to submit, pack, other pre-arm work and arm to latch
+are microsecond sums. The decoder reports means, newest-event peak, count
+above 33333 us and mean age of the oldest coalesced event. Wheel reports
+are excluded. Scans over 250 ms before submission are counted separately.
+This association cannot prove visible cursor motion at a clipped edge or
+measure USB arrival, panel response or full touch-to-photon latency.
+
+Exercise free motion and Files dragging in the first 30 seconds. Let the
+lease close automatically and verify saved settings and Documents/M3.txt
+in the reopened Home, then use Console reboot. No internal drive exercise
+required. Physical improvement and tear-free behavior remain unconfirmed.
+
+Checked with Apps 5f574c75, widgets 4c05fc09 and Ports d1868d11.
+Passed pointer and display host suites, 474 Python regressions including
+fault injection, byte-identical decoding of the previous receipt, and
+VirtIO timed presentation with the wait policy asserted. Disposable USB
+Home save, restore, daily startup and malformed-settings fallback passed.

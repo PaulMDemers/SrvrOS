@@ -65,6 +65,34 @@ PRESENT_KEYS = ("plane_writes flips copies draws slowest_us initial final starte
                 "elapsed tiles partial damage checks late worst gap first last return_latch return_last surface")
 
 
+PHASES = ("queue", "compose", "pack", "checks", "latch")
+MODES = ("free", "drag")
+LATENCY_KEYS = "unmatched " + " ".join(
+    f"{mode}_{key}" for mode in MODES
+    for key in ("count", *PHASES, "oldest", "peak", "over33"))
+
+
+def pointer_timing(m):
+    result = {}
+    if m["unmatched"] + sum(m[k+"_count"] for k in MODES) > m["draws"]:
+        raise ValueError("Excess pointer samples")
+    for mode in MODES:
+        n = m[mode+"_count"]
+        sums = {key: m[mode+"_"+key] for key in PHASES}
+        latest = sum(sums.values())
+        oldest, peak, slow = (m[mode+"_"+k] for k in ("oldest", "peak", "over33"))
+        if (not peak <= latest <= n*peak or not latest <= oldest <= n*m["elapsed"]
+                or sums["pack"] > n*m["slowest_us"] or slow > n
+                or bool(slow) != (peak > 33333) or latest < slow*33334
+                or latest > slow*peak+(n-slow)*33333):
+            raise ValueError("Invalid pointer timing")
+        if n:
+            result[mode] = dict(samples=n, mean_us={k: v/n for k, v in sums.items()},
+                                newest_mean_us=latest/n, oldest_mean_us=oldest/n,
+                                peak_us=peak, over_33333_us=slow)
+    return result
+
+
 def check_present(m):
     if m["stage"] != "restored":
         if m["copies"] > 3 or any(m[k] for k in PRESENT_KEYS.split() if k != "copies"):
@@ -93,7 +121,7 @@ def check_present(m):
         raise ValueError("Invalid desktop frame evidence")
 
 
-def parse(data, release, require_v2=False, flip=False, motion=False, present=False):
+def parse(data, release, require_v2=False, flip=False, motion=False, present=False, require_latency=False):
     if len(data) >= 12288 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid mapping receipt size or release")
     header, _, body = data.partition(b"\n")
@@ -107,15 +135,18 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     name = "air62-flip-v1" if flip else f"air62-map-v{version}"
     if motion:
         name = "air62-motion-v1"
+    latency = present and header.startswith(b"air62-present-v2 ")
+    if require_latency and not latency:
+        raise ValueError("Missing pointer timing")
     if present:
-        name = "air62-present-v1"
+        name = "air62-present-v2" if latency else "air62-present-v1"
     if flip or pair:
         stages += "|frame"
     suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
     if motion:
         suffix = fields(MOTION_KEYS)
     if present:
-        suffix = fields(PRESENT_KEYS)
+        suffix = fields(PRESENT_KEYS + (" " + LATENCY_KEYS if latency else ""))
     match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
                          + suffix, header.decode("ascii"))
     if not match:
@@ -194,6 +225,10 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     # The backing subreport correctly refused empty-slot admission.
     # The separate cooperative rehearsal accounts for the alias restore.
     report["review"] = []
+    if latency:
+        report["pointer"] = pointer_timing(m)
+        if len(report["pointer"]) != 2:
+            report["review"].append("missing free motion or drag")
     if present and (not m["exited"] or m["draws"] < 3 or not m["damage"]):
         report["review"].append("incomplete desktop session")
     if present and m["late"]:
@@ -212,6 +247,7 @@ if __name__ == "__main__":
     kind.add_argument("--present", action="store_true", help="verify a synchronized USB Home session")
     kind.add_argument("--motion", action="store_true", help="verify all 181 motion transitions")
     kind.add_argument("--flip", action="store_true", help="require an identical-frame trial receipt")
+    parser.add_argument("--require-latency", action="store_true", help="require a v2 desktop receipt")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip, args.motion, args.present), indent=2))
+        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip, args.motion, args.present, args.require_latency), indent=2))

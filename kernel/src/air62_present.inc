@@ -4,6 +4,8 @@
 #include <srvros/process.h>
 #include <srvros/scheduler.h>
 #endif
+#include "drivers/air62_pointer.h"
+
 static struct {
     struct hsw_wake_result *wake;
     const struct hsw_wake_io *io;
@@ -15,6 +17,35 @@ static struct {
     uint8_t dirty[TILE_PAGES];
 } desk;
 
+struct pointer_timing {
+    uint64_t count,queue,compose,pack,checks,latch,oldest,peak,over33;
+};
+static struct pointer_timing motion_time[2];
+static unsigned unmatched;
+
+/* Associate the most recent motion with the next successful submission.
+ * This measures software delivery to confirmed latch, not panel scanout.
+ * A clipped cursor can leave an unmatched event until a later repaint. */
+static void desk_time(struct air62_pointer p,uint64_t submit,uint64_t begin,uint64_t end) {
+    if(!p.scan)return;
+    if(p.oldest<desk.begin || p.oldest>p.newest || p.newest>p.scan || p.scan>submit || submit-p.scan>250000 ||
+       begin<submit || end<begin || desk_arm_us<end || desk_latch_us<desk_arm_us) {
+        unmatched++;
+        return;
+    }
+    struct pointer_timing *t=&motion_time[p.drag];
+    uint64_t age=desk_latch_us-p.newest;
+    t->count++;
+    t->queue+=p.scan-p.newest;
+    t->compose+=submit-p.scan;
+    t->pack+=end-begin;
+    t->checks+=(begin-submit)+(desk_arm_us-end);
+    t->latch+=desk_latch_us-desk_arm_us;
+    t->oldest+=desk_latch_us-p.oldest;
+    if(age>t->peak)t->peak=age;
+    if(age>33333)t->over33++;
+}
+
 static bool desk_prepare(uint64_t pa,uint32_t w,uint32_t h) {
     return pa==APERTURE && w==1440 && h==900 && !desk.started;
 }
@@ -23,6 +54,7 @@ static bool desk_active(void){return desk.active;}
 static bool desk_begin(void) {
     if(!desk_ready() || desk.started || !display_access_pinned(&trial.s->token))return false;
     for(unsigned i=0;i<TILE_PAGES;i++)desk.dirty[i]=3;
+    (void)air62_pointer_take();
     desk.started=desk.active=true;
     return true;
 }
@@ -72,6 +104,8 @@ static bool desk_pack(const uint32_t *pixels,unsigned slot) {
     return true;
 }
 static bool desk_submit(const void *pixels,uint64_t pitch) {
+    struct air62_pointer sample=air62_pointer_take();
+    uint64_t submit=timer_monotonic_us();
     unsigned n=motion_draws;
     if(!pixels || pitch!=1440*4 || n>=MOTION_N || !desk.active || !desk_ready() ||
        !flip_check(desk.wake,desk.io,n) || !motion_guards())return false;
@@ -83,6 +117,7 @@ static bool desk_submit(const void *pixels,uint64_t pitch) {
     /* A service window can run USB input. Revalidate all state after it.
      * No yield is permitted from arm through confirmed latch. */
     if(!desk_checkpoint() || !flip_one(desk.wake,desk.io,n,false))return false;
+    desk_time(sample,submit,begin,end);
     motion_draws++;
     return desk_checkpoint() && flip_state(desk.wake,desk.io,expected_surface,confirmed_count);
 }
