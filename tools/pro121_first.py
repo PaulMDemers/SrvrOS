@@ -10,7 +10,7 @@ from pro121_mapping_report import FILES, replay as mappings
 def sample(text):
     rows = [line for line in text.splitlines() if line.startswith(
         ('pro121-first:', 'pro121-bcs:', 'pro121-wake:', 'pro121-queue:', 'pro121-controls:'))]
-    if len(rows) != 7:
+    if len(rows) not in (7, 8):
         raise ValueError('expected one guarded point and no further engine observations')
 
     def read(index, pattern):
@@ -28,7 +28,7 @@ def sample(text):
     read(4, 'pro121-bcs: samples=1 complete=0 base=139264 writes=0')
     begin, end, *words = read(5, r'pro121-bcs: point=0 begin_us=(\d+) end_us=(\d+) tail=(\d+) '
         r'head=(\d+) start=(\d+) ctl=(\d+) lo=(\d+) hi=(\d+)')
-    finished, = read(6, r'pro121-first: end=(\d+) same_table=1 bound=1')
+    finished, = read(-1, r'pro121-first: end=(\d+) same_table=1 bound=1')
     stamps = re.findall(r'^pro121-map: loaded=\d+ prepared=\d+ observed=(\d+) ', text, re.M)
     starts = re.findall(r'^pro121-efi-boot: start=(\d+) ', text, re.M)
     if (len(stamps) != 1 or starts != [str(start)] or
@@ -40,6 +40,11 @@ def sample(text):
         raise ValueError('invalid wake handshake, timestamp or BCS read')
     state = {(0, 0, 0, 0, 1, 0): 'disabled',
              (0, 0, 0x03eef000, 0xf001, 1, 0): 'enabled-empty'}.get(tuple(words), 'other')
+    # Seven records predate the kernel disposition. Preserve those captures.
+    if len(rows) == 8:
+        inherited, = read(6, r'pro121-first: inherited=([012]) first=16111 pages=16 stable=0 writes=0 retire=0 grant=0')
+        if inherited != {'disabled': 1, 'enabled-empty': 2, 'other': 0}[state]:
+            raise ValueError('kernel disposition disagrees with inherited queue')
     return dict(state=state, words=dict(zip(('tail', 'head', 'start', 'ctl', 'lo', 'hi'), words)),
                 awake_us=awake, begin_us=begin, end_us=end, release_us=elapsed)
 

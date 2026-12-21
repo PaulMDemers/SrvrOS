@@ -24,6 +24,7 @@ struct p121_readers {
 #ifdef SRVROS_PRO121_AUTO
 #define SRVROS_PRO121_TIMELINE
 #endif
+enum p121_entry { P121_BLOCKED, P121_DISABLED, P121_FIRMWARE };
 #define P121_PACKET_WORDS 23u
 #ifdef SRVROS_PRO121_CONTROLS
 #include <srvros/intel_takeover_preflight.h>
@@ -49,6 +50,8 @@ struct p121_wake {
         uint32_t words[INTEL_ENGINE_WORDS];
     } bcs[5];
     unsigned bcs_count;
+    uint64_t ring_serial;
+    enum p121_entry inherited;
     bool guard_complete;
     unsigned stamps;
     bool quiet_complete;
@@ -143,6 +146,7 @@ static enum intel_gt_write p121_store(void *ctx,uint32_t reg,uint32_t value) {
 static void p121_pause(void *p) {(void)p;__asm__ volatile("pause":::"memory");}
 #ifdef SRVROS_PRO121_TIMELINE
 #include "pro121_routes.inc"
+#include "pro121_init.inc"
 /* Called only at verified wake/check boundaries. Capture the same BCS
  * register group as the census. Never follow the ring start address. */
 static bool p121_bcs(struct p121_wake *w,unsigned point,uint32_t *census) {
@@ -163,6 +167,8 @@ static bool p121_bcs(struct p121_wake *w,unsigned point,uint32_t *census) {
     uint64_t end=now(w);
     if(end<t || end-t>1000)return false;
     s->end=end-w->lease.begin;
+    /* Keep collecting evidence on drift, but never requalify this boot. */
+    p121_track_ring(w,point);
     w->bcs_count++;
     return true;
 }
@@ -190,7 +196,6 @@ static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
 }
 #ifdef SRVROS_PRO121_TIMELINE
 #include "pro121_timeline.inc"
-#include "pro121_init.inc"
 #endif
 #ifdef SRVROS_PRO121_CONTROLS
 #include "pro121_controls.inc"
@@ -211,6 +216,7 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     static bool attempted;
 #ifdef SRVROS_PRO121_TIMELINE
     if(!p121_ring_verified || !p121_ring_held())return;
+    w->ring_serial=p121_ring_serial;
 #endif
     w->phase=1;
     if(attempted || !cmd || cmd->revision || !p121_recipe(cmd->cmdline))return;
@@ -323,6 +329,8 @@ static void p121_report_wake(const struct p121_wake *w) {
         w->awake_us,(uint64_t)w->bcs_count,(uint64_t)p121_ring_held(),
         (uint64_t)p121_ring_verified,(uint64_t)intel_bdw_bcs_port_sealed());
     p121_bcs_report(w);
+    console_printf("pro121-first: inherited=%u first=16111 pages=16 stable=0 writes=0 retire=0 grant=0\n",
+        (uint64_t)p121_disposition(w,1));
     return;
 #endif
     p121_completion_report(w);

@@ -92,6 +92,9 @@ static uint32_t mock_inl(uint16_t port) {
     return fault_case==19 && smi_reads==4?UINT32_MAX:0;
 }
 #define inl mock_inl
+#ifdef PRO121_FIRST
+bool pro121_first_ready(void){return true;}
+#endif
 #define SRVROS_PRO121_TIMELINE
 #include "../kernel/src/drivers/pro121_wake.inc"
 _Static_assert(P121_SA_STATUS==INTEL_GGTT_INVALIDATE_REGISTER,"wrong System Agent offset");
@@ -222,6 +225,33 @@ int main(int argc,char **argv) {
     assert(display_access_acquire(123,&g.token));
     p121_run_wake(&w,&gt);
     p121_report_wake(&w);
+#ifdef PRO121_FIRST
+    assert(p121_ring_held() && !intel_bdw_bcs_port_claim(&w));
+    assert(!w.observed && !w.engines.reads && !w.packets && p121_initialize(&w)==P121_BLOCKED);
+    enum p121_entry expected=fault_case==16?P121_DISABLED:fault_case==17?P121_FIRMWARE:P121_BLOCKED;
+    assert(p121_disposition(&w,1)==expected);
+    if(expected) {
+        for(unsigned i=0;i<6;i++) {
+            w.bcs[0].words[i]^=1;
+            assert(p121_disposition(&w,1)==P121_BLOCKED);
+            w.bcs[0].words[i]^=1;
+        }
+        w.ring_serial++;
+        assert(!p121_disposition(&w,1));
+        w.ring_serial--;
+        w.released=false;
+        assert(!p121_disposition(&w,1));
+        w.released=true;
+        w.lease.borrows++;
+        assert(!p121_disposition(&w,1));
+        w.lease.borrows--;
+        w.bcs[0].begin=w.awake_us-1;
+        assert(!p121_disposition(&w,1));
+    }
+    assert(p121_ring_held());
+    if(!g.uncertain)assert(display_access_release(&g.token,true));
+    return 0;
+#endif
     if(fault_case>=18) {
         assert(!g.uncertain && w.maps==16 && w.retired==16);
         if(fault_case==19)assert(w.routes==1 && w.released && w.lease.writes==3);
@@ -246,8 +276,22 @@ int main(int argc,char **argv) {
         w.engines.words[0][0][0]=8;
         assert(p121_initialize(&w)==P121_BLOCKED);
         w.engines.words[0][0][0]=0;
+        w.routes--;
+        assert(!p121_initialize(&w));
+        w.routes++;
         p121_ring_verified=false;
-        assert(p121_initialize(&w)==P121_BLOCKED && p121_ring_held());
+        assert(!p121_initialize(&w) && p121_ring_held());
+        p121_ring_verified=true;
+        assert(p121_initialize(&w));
+        /* A valid opposite state followed by the original is still drift. */
+        w.bcs[2].words[2]^=0x03eef000;
+        w.bcs[2].words[3]^=0xf001;
+        p121_track_ring(&w,2);
+        w.bcs[2].words[2]^=0x03eef000;
+        w.bcs[2].words[3]^=0xf001;
+        p121_track_ring(&w,3);
+        assert(!w.inherited && !p121_initialize(&w));
+        assert(p121_ring_held());
         assert(w.lease.writes==3 && !g.uncertain && display_access_release(&g.token,true));
         return 0;
     }

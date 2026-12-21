@@ -10,6 +10,18 @@ from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic
 
 
 class ProCompletion(unittest.TestCase):
+    def test_first_adapter(self):
+        exe = 'pro121-first-adapter' + ('.exe' if os.name == 'nt' else '')
+        path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
+        cmd = ('srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=first '
+               'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=' + 'a'*16)
+        for case in (2, 4, 15, 16, 17):
+            with self.subTest(case=case):
+                text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
+                                               text=True, env=dict(os.environ, PRO121_REPORT='1'))
+                state = {16: 1, 17: 2}.get(case, 0)
+                self.assertIn(f'pro121-first: inherited={state} first=16111 pages=16 stable=0 writes=0 retire=0 grant=0', text)
+
     def test_adapter(self):
         exe = 'pro121-wake-adapter' + ('.exe' if os.name == 'nt' else '')
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe

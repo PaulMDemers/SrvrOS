@@ -7071,3 +7071,35 @@ nor exclusive ownership. Wake release completed at 3,610 µs. All 16
 wake and 4,123 survey mappings closed. No grants, GPU mapping writes,
 reset or retirement. Both VT-d samples showed translation off and
 Wi-Fi remained fenced.
+
+### State-aware Pro initialization · 21 December 2026
+
+The operator confirmed automatic Ubuntu return for `000663272275e677-00`.
+Scope is the Pro diagnostic wake adapter, its host fixtures and the
+first-sample receipt reader. The shared Broadwell driver, production
+desktop and device timing are unchanged. Companion pins remain UI
+`4c05fc09c`, Apps `0f24b0aac` and Ports `d1868d112`.
+
+Both the early EFI observer and the longer survey now bind the wake to
+one firmware reservation serial. At each BCS sample the adapter checks
+the software seal, reservation and prior backing verification. It never
+reads the ring payload. Both disabled (1) and enabled-empty (2) keep
+pages [16111, 16127) reserved. Unknown words, a changed queue or a lost
+reservation block qualification (0) even if a later sample matches.
+The post-release check requires a closed wake lease, no outstanding
+borrowers, ordered bounded samples and all 16 temporary mappings removed.
+
+A first reading reports inheritance only, with stability and grants zero.
+Full initialization still requires five agreeing points, the two engine
+and completion passes, reader checks and all three route observations.
+The software reservation cannot exclude firmware or peer DMA. Reset,
+retirement, submission, VT-d activation and mapping changes remain blocked.
+
+`make test-pro121-wake HOST_CC=cc` passed both adapter builds, including
+opposite-state drift and return, altered words, stale reservation identity,
+incomplete release and invalid timing. Both December shutdown archives
+replayed with their original classifications. `make vm-pro121-first`
+built the native image and passed the 17 reader cases, synthetic EFI
+handoff, receipt, default return, missing-record and absent-media controls.
+The VM does not exercise physical Broadwell registers. The revised
+adapter has not been booted on this machine.

@@ -36,6 +36,21 @@ class First(unittest.TestCase):
             result = pro121_first.replay(session, receipt(start, ctl), release)
             self.assertEqual(result['first']['state'], state)
 
+    def test_disposition(self):
+        for start, ctl, expected in [(0, 0, 1), (0x03eef000, 0xf001, 2), (0, 0xf001, 0)]:
+            text = receipt(start, ctl)['boot.log'].decode()
+            for value in range(3):
+                row = f'pro121-first: inherited={value} first=16111 pages=16 stable=0 writes=0 retire=0 grant=0'
+                record = text.replace('pro121-first: end=', row+'\npro121-first: end=')
+                if value == expected:
+                    pro121_first.sample(record)
+                    for field in ('stable', 'writes', 'retire', 'grant'):
+                        with self.assertRaises(ValueError):
+                            pro121_first.sample(record.replace(row, row.replace(field+'=0', field+'=1')))
+                else:
+                    with self.assertRaises(ValueError):
+                        pro121_first.sample(record)
+
     def test_rejections(self):
         logs = receipt()
         for old, new in [('first: start=1', 'first: start=2'), ('imported=6', 'imported=5'),

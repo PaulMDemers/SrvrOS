@@ -40,7 +40,6 @@ static bool p121_ring_backing(const uint64_t *pt,unsigned entries,uint64_t base,
     return true;
 }
 
-enum p121_entry { P121_BLOCKED, P121_DISABLED, P121_FIRMWARE };
 static enum p121_entry p121_ring_state(const uint32_t *v) {
     if(v[0] || v[1] || v[4]!=1 || v[5])return P121_BLOCKED;
     if(!v[2] && !v[3])return P121_DISABLED;
@@ -48,25 +47,52 @@ static enum p121_entry p121_ring_state(const uint32_t *v) {
     return P121_BLOCKED;
 }
 
+/* Bind every point to the same permanent firmware reservation. A disabled
+ * queue retains exactly the same protection as an enabled empty queue. */
+static void p121_track_ring(struct p121_wake *w,unsigned point) {
+    enum p121_entry state=p121_ring_state(w->bcs[point].words);
+    if(!p121_ring_verified || !p121_ring_held() || w->ring_serial!=p121_ring_serial ||
+       (point && state!=w->inherited))state=P121_BLOCKED;
+    w->inherited=state;
+}
+
+/* A single point describes inheritance only. Neither path grants ownership. */
+static enum p121_entry p121_disposition(const struct p121_wake *w,unsigned count) {
+    const struct intel_gt_access *l=&w->lease;
+    if((count!=1 && count!=5) || w->bcs_count!=count || !w->inherited ||
+       !p121_ring_verified || !p121_ring_held() || w->ring_serial!=p121_ring_serial ||
+       w->g->uncertain || w->phase!=8 || !w->released ||
+       w->maps!=P_COUNT || w->retired!=P_COUNT || l->object!=l ||
+       l->state!=GT_ACCESS_CLOSED || l->reason || l->pinned || l->borrows || l->dependents ||
+       l->writes!=3 || l->write_attempts!=3 || l->idle_attempts || l->idle_writes ||
+       (l->requests&65535) || l->ack || l->last<=l->begin || l->last-l->begin>GT_ACCESS_TOTAL_US ||
+       !w->awake_us || w->bcs[0].begin<w->awake_us || w->bcs[0].begin-w->awake_us>1000)
+        return P121_BLOCKED;
+    for(unsigned i=0;i<count;i++) {
+        const struct p121_bcs_sample *s=&w->bcs[i];
+        if(s->begin>200000 || s->end<s->begin || s->end-s->begin>1000 ||
+           s->end>l->last-l->begin || (i && s->begin<=w->bcs[i-1].end) ||
+           p121_ring_state(s->words)!=w->inherited)return P121_BLOCKED;
+    }
+    return w->inherited;
+}
+
 /* A post-release disposition, never a capability to program hardware. */
 static enum p121_entry p121_initialize(const struct p121_wake *w) {
     const struct intel_completion_result *c=&w->completion;
     const struct intel_engine_census *e=&w->engines;
     const struct p121_readers *r=&w->readers;
-    if(w->g->uncertain || w->packets!=2 || !p121_ring_verified || !p121_ring_held() || !w->released || w->lease.reason ||
-       w->lease.pinned || w->lease.writes!=3 || w->maps!=P_COUNT || w->retired!=P_COUNT ||
-       !w->guard_complete || !w->quiet_complete || w->bcs_count!=5 ||
+    enum p121_entry state=p121_disposition(w,5);
+    if(state==P121_BLOCKED || w->packets!=2 || w->routes!=3 ||
+       !w->guard_complete || !w->quiet_complete ||
        !w->observed || !e->complete || !e->stable || e->samples!=2 || e->pending ||
        !c->complete || !c->stable || c->samples!=2 || c->reason || c->pending ||
        c->flip_wait || c->tlb_pending || c->parser_idle!=3 ||
        r->samples!=2 || r->drift || r->changed || r->mismatch || r->primary!=1 ||
        r->cursor || r->sprite || r->tp[0] || r->tp[1] || r->sa[0] || r->sa[1])
         return P121_BLOCKED;
-    enum p121_entry state=p121_ring_state(w->bcs[0].words);
-    if(state==P121_BLOCKED || e->enabled!=(state==P121_FIRMWARE?16u:0u) ||
-       c->enabled!=e->enabled)return P121_BLOCKED;
-    for(unsigned i=1;i<5;i++)
-        if(p121_ring_state(w->bcs[i].words)!=state)return P121_BLOCKED;
+    if(e->enabled!=(state==P121_FIRMWARE?16u:0u) || c->enabled!=e->enabled)
+        return P121_BLOCKED;
     for(unsigned n=0;n<2;n++)for(unsigned k=0;k<INTEL_ENGINE_COUNT;k++) {
         enum p121_entry expected=k==4?state:P121_DISABLED;
         if(p121_ring_state(e->words[n][k])!=expected ||
