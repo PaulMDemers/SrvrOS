@@ -2655,3 +2655,13 @@ flip and motion regressions, archived v24/v25 report replay and the
 USB Home persistence and recovery VM. The simulated controller completed
 181 on-time latches and detected a separately injected late latch.
 Physical motion and visual quality remain unqualified.
+
+### Air6,2 compositor trial scope
+
+Release c7dc88a78f91af89 (eab52de4f) passed physical motion. The
+operator saw a smooth bar. All 181 switches latched on the next refresh,
+zero missed refreshes, 2712 entries restored, Home and recovery verified.
+No SSD receipt. On ed685b4dd with the same pins, integrate a bounded
+interactive USB Home compositor session through the owned presentation
+broker before normal startup. Scope covers deskd, the dedicated Air6,2
+image, shared Haswell hooks, staging and verification. No SSD changes.
