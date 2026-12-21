@@ -4,8 +4,11 @@ dir=build/pro121-window
 if [[ ${1:-} == --schedule ]]; then dir=build/pro121-schedule; fi
 if [[ ${1:-} == --smp ]]; then dir=build/pro121-smp; fi
 if [[ ${1:-} == --ipi ]]; then dir=build/pro121-ipi; fi
+if [[ ${1:-} == --active ]]; then dir=build/pro121-active; fi
+ipi=0
+if [[ $dir == build/pro121-ipi || $dir == build/pro121-active ]]; then ipi=1; fi
 multi=0
-if [[ $dir == build/pro121-smp || $dir == build/pro121-ipi ]]; then multi=1; fi
+if [[ $dir == build/pro121-smp || $ipi == 1 ]]; then multi=1; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 ovmf=${OVMF_DIR:-/usr/share/OVMF}
@@ -51,10 +54,18 @@ trial() {
         tail -c 800 "$tmp/serial" >&2
         exit 1
     fi
+    if [[ $dir == build/pro121-active && $marker == 'REFUSED corrupt '* ]]; then
+        grep -Fxq 'PASS CPU1 joined kernel root' "$tmp/result"
+        ! grep -q 'PASS published request' "$tmp/result" || exit 1
+        return
+    fi
     if [[ $multi == 1 && $cpus == 2 ]]; then
-        if [[ $dir == build/pro121-ipi ]]; then
+        if [[ $ipi == 1 ]]; then
             grep -Fxq 'PASS published request stayed pending without IPI' "$tmp/result"
             if [[ $marker != 'REFUSED missing '* ]]; then
+                if [[ $dir == build/pro121-active ]]; then
+                    grep -Fxq 'PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals' "$tmp/result"
+                fi
                 grep -Fxq 'PASS 8205 IPIs, EOI and interrupt returns before acknowledgement' "$tmp/result"
             fi
         fi
@@ -87,7 +98,16 @@ trial "$cpus" 37 'REFUSED digest after cleanup'
 
 if [[ $multi == 1 ]]; then
     printf '\001' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
-    if [[ $dir == build/pro121-ipi ]]; then
+    if [[ $dir == build/pro121-active ]]; then
+        for reg in R10 XMM15; do
+            profile=bad-r10
+            if [[ $reg == XMM15 ]]; then profile=bad-xmm; fi
+            sed "/path:/a\    cmdline: $profile" "$tmp/limine.conf" >"$tmp/bad.conf"
+            mcopy -o -i "$disk" "$tmp/bad.conf" ::/limine.conf
+            trial 2 37 "REFUSED corrupt $reg before acknowledgement"
+        done
+    fi
+    if [[ $ipi == 1 ]]; then
         sed '/path:/a\    cmdline: lost-ipi' "$tmp/limine.conf" >"$tmp/drop.conf"
         mcopy -o -i "$disk" "$tmp/drop.conf" ::/limine.conf
         trial 2 37 'REFUSED missing invalidation IPI, root retained'

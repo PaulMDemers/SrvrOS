@@ -31,6 +31,9 @@ static void await_seq(uint64_t *p,uint64_t n){
 }
 #ifdef SRVROS_PRO121_IPI_VM
 #include "pro121_ipi_trial.inc"
+#ifdef SRVROS_PRO121_ACTIVE_VM
+#include "pro121_active_trial.inc"
+#endif
 #endif
 static void service(uint64_t seq){
     enum operation op=channel.op;
@@ -83,7 +86,11 @@ static void secondary(struct limine_mp_info *info){
     publish(&channel.ack,1);
     for(uint64_t seq=2;;seq++){
 #ifdef SRVROS_PRO121_IPI_VM
+#ifdef SRVROS_PRO121_ACTIVE_VM
+        run_worker(seq);
+#else
         pro121_ipi_wait();
+#endif
         CHECK(deliveries==seq-1 && !(reserved_guard_flags()&512));
 #else
         await_seq(&channel.sent,seq);
@@ -105,6 +112,9 @@ static void secondary(struct limine_mp_info *info){
     }
 }
 static void start_peer(void){
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    active_profile();
+#endif
     struct limine_mp_response *r=mp.response;
     CHECK(r && !r->flags && !r->revision && !r->bsp_lapic_id && r->cpu_count==2 && r->cpus);
     struct limine_mp_info *p=r->cpus[0],*q=r->cpus[1];
@@ -131,6 +141,9 @@ static uint64_t issue(enum operation op,bool delay){
 static uint64_t submit(enum operation op,bool delay){
     uint64_t n=issue(op,delay);
 #ifdef SRVROS_PRO121_IPI_VM
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    await_seq(&pro121_work_ready,n);
+#endif
     if(n==3){
         CHECK(op==REVOKE && delay && !reached(&channel.held,n,1000000));
         CHECK(acquire(&channel.ack)==n-1 && !vmm_reserved_guard_close(&guard,&inventory,&detail));
@@ -190,6 +203,10 @@ static void peer_teardown(void){
         CHECK(vmm_map_page_in_space(root,PRIVATE_VA,frames[3],VMM_PAGE_NO_EXECUTE));
         channel.root=root;
         submit(ENTER_ROOT,false);
+#ifdef SRVROS_PRO121_ACTIVE_VM
+        /* Require live CPU1 execution in this root before CPU0 unmaps. */
+        await_seq(&pro121_work_ready,acquire(&channel.sent)+1);
+#endif
         CHECK(channel.observed==root && !retire_root(root));
         CHECK(vmm_unmap_page_in_space(root,PRIVATE_VA,&old) && old==frames[3]);
         uint64_t held=pmm_free_frames();
@@ -217,6 +234,14 @@ static void peer_teardown(void){
                 stop(18,"REFUSED missing departure ack, root retained\n");
             }
             publish(&channel.resume,n);
+#ifdef SRVROS_PRO121_ACTIVE_VM
+            if(op==LEAVE_ROOT){
+                await_seq(&returned_seq,n);
+                CHECK(channel.observed==kernel_cr3 && acquire(&channel.ack)==n-1 &&
+                      !retire_root(root) && find_address_space_record(root) && pmm_free_frames()==held);
+                publish(&allow_ack,n);
+            }
+#endif
             await_seq(&channel.ack,n);
             if(op==DROP_LEAF)CHECK(channel.observed==root && !retire_root(root));
         }
@@ -225,6 +250,10 @@ static void peer_teardown(void){
 #ifdef SRVROS_PRO121_IPI_VM
     submit(PARK,false);
     CHECK(deliveries==8205 && channel.observed==kernel_cr3);
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    CHECK(runs[0]==4103 && runs[1]==4102 && returned_seq==8205 && allow_ack==8205);
+    trace("PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals\n");
+#endif
     trace("PASS 8205 IPIs, EOI and interrupt returns before acknowledgement\n");
 #endif
     trace("PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery\n");

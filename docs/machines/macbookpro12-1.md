@@ -8562,3 +8562,46 @@ Regression runs passed for `vm-pro121-smp`, `vm-pro121-window`,
 `vm-pro121-schedule`, `test-vmm-alias-inventory`, `test-pro121-post-exit`
 and `test-irq-completion`. The ordinary kernel and those three regression
 guests built without the diagnostic IPI symbols.
+
+### IPIs during scheduled CPU1 work · 21 December 2026
+
+`make vm-pro121-active` runs the two-CPU QEMU/KVM test with a
+[guest round-robin dispatcher](../../kernel/diagnostics/pro121_active_trial.inc)
+and the kernel's `scheduler_context_switch` assembly. Two CPU1 workers
+resume on separate 32 KiB stacks. CPU0 waits for a sequence published
+from the arithmetic loop before sending vector 0xe1. The
+[interrupt entry](../../kernel/diagnostics/pro121_active_vm.S) checks
+the interrupted instruction and stack pointers and saved IF. It clears
+DF for C code and saves the general registers, CR2 and FXSAVE state.
+The handler deliberately resets x87 and clears all 16 XMM registers.
+After IRETQ, the worker checks the arithmetic relationships, register
+sentinels, stack, direction flag, CR2 and the x87/SSE image. The
+dispatcher acknowledges only after switching back from that worker.
+
+The complete run handled 8,205 IPIs over 4,103 and 4,102 worker slices.
+All 4,099 revoked inspection mappings faulted as expected. During each
+of two private-root lifetimes, CPU0 waited for active CPU1 work in that
+root before removing the leaf. Destruction was refused while invalidation
+and departure were pending, including a separate pause after CPU1 had
+reloaded kernel CR3, returned from the interrupt and switched back to
+the dispatcher. Both roots were reclaimed after acknowledgement and
+the guest recovered the original free-frame count.
+
+Separate boots detected corruption of R10 and XMM15 before the first
+work acknowledgement. A lost invalidation IPI and a missing departure
+acknowledgement each left the root registered and its frames retained.
+One CPU refused entry and the altered synthetic table failed its digest
+after cleanup. The harness compared the complete synthetic BAR on exit.
+
+This diagnostic schedules cooperative kernel workers with one page-table
+writer. Interrupts are enabled in the workload loop only. The production
+scheduler's shared state, arbitrary kernel or user preemption, AVX state,
+multiple writers and changing CPU membership remain outside this test.
+No hardware was passed through. GPU reset, retirement and VT-d activation
+remained blocked. USB timing, SSD and Wi-Fi handling were unchanged.
+
+Regression runs passed for `vm-pro121-ipi`, `vm-pro121-smp`,
+`vm-pro121-window`, `vm-pro121-schedule`, `test-vmm-alias-inventory`,
+`test-pro121-post-exit`, `test-irq-completion` and `test-fpu-user-trap`.
+The ordinary kernel and four regression guests built without the active
+worker or corruption probes.
