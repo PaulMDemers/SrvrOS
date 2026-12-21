@@ -7563,7 +7563,8 @@ Wi-Fi fencing changes.
 Release `e94df44528f72134` from `a362e5ed7`, session
 `session-00066329c6cc322d-00`. All three USB receipts verified.
 Ubuntu boot ID changed, the one-shot entry cleared and the exit
-checkpoint passed. Both import walks and all six display walks passed.
+checkpoint passed. The operator confirmed automatic return to Ubuntu.
+Both import walks and all six display walks passed.
 Linear classification took 0.593 ms and the separate full-table RAM
 recheck took 1.182 ms. The first sample completed 7,855.683 ms after
 EFI observation started and 2,637.931 ms after import, 43.939 ms earlier
