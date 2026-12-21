@@ -193,9 +193,12 @@ static bool phy_request(unsigned off,unsigned n,bool write) {
     memcpy(regs+off,&exchange->data[i],2);
     return true;
 }
+static bool clock_replay;
+static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write);
 static bool reset_request(unsigned off,unsigned n,bool write) {
     struct reset_trial *t=reset_test;
     unsigned i=t->index;
+    if(clock_replay && i==1)return clock_request(1,off,n,write);
     /* Only the explicit exchange fixture may continue beyond the version.
      * All other replays stop at the first attempted access. */
     assert(i<=t->limit);
@@ -292,6 +295,10 @@ static bool pattern_request(uintptr_t p,unsigned n,bool write) {
     return false;
 }
 static bool trace_request(uintptr_t p,unsigned n,bool write) {
+    if(clock_replay && cursor==38) {
+        assert(p>=(uintptr_t)regs && p-(uintptr_t)regs<sizeof regs);
+        return clock_request(0,p-(uintptr_t)regs,n,write);
+    }
     if(pattern && cursor==PATTERN_START)return pattern_request(p,n,write);
     assert(cursor<REQUESTS && (n==2 || n==4));
     unsigned off=p-(uintptr_t)regs,bank=cfg[0x80/4];
@@ -831,6 +838,8 @@ int main(void) {
     printf("PASS Pro11,2 synthetic admission, unknown revision rejection, %u attach cases and retry\n",RESTORE_FAIL+1);
 }
 #else
+#include "test_pro112_d11_replay.inc"
+
 static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsigned clear_at) {
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
@@ -1272,6 +1281,7 @@ int main(void) {
     const uint32_t seeds[]={seed,0,UINT32_MAX,0x55aaaa55,0xaa5555aa};
     for(unsigned i=0;i<sizeof seeds/sizeof *seeds;i++)pattern_case(seeds[i],0,false,CONTROL,false);
     puts("PASS 79 pattern trials, both readback pairs, restore and control mismatch paths");
+    clock_cases();
     for(unsigned i=0;i<68;i++) {
         version_case(patterns[i],0xffff,ASSERT_THEN_CLEAR,1);
         version_case(patterns[i],0x0b01,ASSERT_THEN_CLEAR,1);

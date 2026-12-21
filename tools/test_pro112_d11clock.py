@@ -1,7 +1,7 @@
 import unittest
 
 import pro112_d11state as state
-from pro112_d11clock import HEADER, receipt
+from pro112_d11clock import HEADER, check_replay_profile, receipt
 from test_pro112_d11state import sample
 
 
@@ -13,6 +13,14 @@ def clock(value=0):
 
 
 class Clock(unittest.TestCase):
+    def test_replay_profile(self):
+        observed = receipt(clock(), True)
+        check_replay_profile(observed)
+        for field, value in (("ioctl", "0x1"), ("iost", "0x1009"),
+                             ("reset_asserted", False), ("reset_status", 1)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check_replay_profile({**observed, field: value})
+
     def test_flags(self):
         for i in range(4):
             for extra in (0, 0x408):

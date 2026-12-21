@@ -1,7 +1,7 @@
 """Require two matching IOCTL observations and the prior D11 wrapper profile."""
+import argparse
 import json
 import re
-import sys
 from pathlib import Path
 
 import pro112_d11state as state
@@ -42,5 +42,18 @@ def verify(folder):
     return evidence
 
 
+def check_replay_profile(sample):
+    require((sample["ioctl"], sample["iost"], sample["reset_asserted"], sample["reset_status"])
+            == ("0x0", "0x1008", True, 0), "D11 replay fixture differs from capture")
+
+
 if __name__ == "__main__":
-    print(json.dumps(verify(Path(sys.argv[1])), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("session", type=Path)
+    parser.add_argument("--replay-profile", action="store_true",
+                        help="require the initial state used by the private host replay")
+    args = parser.parse_args()
+    evidence = verify(args.session)
+    if args.replay_profile:
+        check_replay_profile(evidence["d11clock"])
+    print(json.dumps(evidence, indent=2))

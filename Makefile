@@ -12327,7 +12327,7 @@ build/tests/pro112-pciepi$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro11
 # Hosted attach only. The local variant streams a verified session into the
 # model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
 .PHONY: test-pro112-attach test-pro112-attach-local
-PRO112_ATTACH_SRC := tools/test_pro112_attach.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h
+PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_d11_replay.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h
 PRO112_ATTACH_CC := $(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffunction-sections -Wl,--gc-sections
 test-pro112-attach: build/tests/pro112-attach$(HOST_EXE)
 	$<
@@ -12336,6 +12336,9 @@ build/tests/pro112-attach$(HOST_EXE): $(PRO112_ATTACH_SRC) Makefile
 	$(PRO112_ATTACH_CC) $< -o $@
 
 test-pro112-attach-local: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
+ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
+	$(PYTHON) -B tools/pro112_d11clock.py "$(PRO112_CLOCK_SESSION)" --replay-profile >/dev/null
+endif
 	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
 	$(PRO112_ATTACH_CC) -no-pie -DPRO112_PRIVATE tools/test_pro112_attach.c "$<" -o "$(BCM4360_DIR)/test-pro112"
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112"

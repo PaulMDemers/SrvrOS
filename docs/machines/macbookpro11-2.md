@@ -9,11 +9,46 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 offline D11 replay scope · 21 December 2026
+### BCM4360 offline D11 clock and reset replay · 21 December 2026
 
-Continuing #681 with host-only measured wrapper replay, sequencing,
-timeout and recovery tests in tools. Same pinned private STA dependency
-and recorded EROM. No native changes, device access, attachment or DMA.
+Both observations from `cd0b12ba3e20b20c` matched the initial fixture
+(IOCTL 0, IOST 0x1008, reset control 1, reset status 0). The first
+sequence reads IOCTL and polls status without first reading reset control.
+All responses after attempted writes are synthetic. The pinned host STA
+object sees a synthetic board, the recorded EROM and the existing pattern
+fixture. Every MMIO store is denied.
+
+The driver requests IOCTL 7, reset assertion, reset release and IOCTL 5.
+After the pattern check, the second sequence reads IOST, sees the modeled
+IOCTL 5 and checks reset control again. It requests the same 7 and 5.
+Only flipping IOST bit 0 in a 32-bit sweep changed those requests to
+0x2007 and 0x2005. This explains the prior all-ones fixture result.
+
+At each of four status polls per sequence the driver accepts a ready
+response after 500 busy reads. After 501 busy or denied reads it continues
+anyway. It also reaches the next MAC control request after nine failed
+reset releases or zero clock readbacks. The harness stops at that request
+(+0x120) before allowing any effect. These are request counts, not elapsed
+hardware timings. Keep native writes and attachment blocked. Next test
+an independent guard that stops on invalid readback or timeout before
+further requests and treats the device state as unknown.
+
+Run the existing private host recipe with both archived session directories
+and the pinned external object. Supplying PRO112_CLOCK_SESSION checks the
+clock evidence against the fixture before the private replay.
+
+```sh
+make BCM4360_DIR="$abi" BCM4360_STA="$sta" PRO112_SESSION="$erom" \
+  PRO112_CLOCK_SESSION="$clock" test-pro112-d11clock test-pro112-attach test-pro112-attach-local
+```
+
+Passed 167 clock runs including 28 interrupted request positions and two
+delay aborts, each followed by a clean retry. Checked PCI fixture recovery,
+scratch contents, arena clearing and zero DMA activity. Cleanup after an
+abort is by the host harness. ASan and UBSan on the harness reproduced the
+same results with the private object uninstrumented. No physical access,
+native attachment, DMA or hardware recovery test.
+
 ### BCM4360 D11 clock control observation · 21 December 2026
 
 Source `2cc117995` adds the separate `pro112-d11clock` diagnostic on
