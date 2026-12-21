@@ -340,12 +340,20 @@ hashes (four), installed image and recovery verified. The Air failed
 to restart automatically. The operator restarted it manually after
 about a minute. Device recovery and Home resume remain unverified.
 
-Next scope on `86f982578` with unchanged pins is the attended Air7,2
-wake cleanup. Retire the wake page, verify controller and wake-source
-cleanup, compare PCI configuration and test a full reset after wake.
-Cover the Air event and entry paths, keyboard code, trial tooling and
-fault injection. Keep interrupts masked, storage offline and other
-hardware profiles unchanged.
+**Wake context retirement and automatic restart observed.** Release
+`47d74868324441e9` at `65144eab3` saved revision 3 startup in
+`session-000663275ccfdafb-00`. All four hashes, installed image and
+recovery verified. The operator reported two short flashes followed by
+the long light and automatic restart. Button wake, FACS withdrawal,
+TSS selector and page retirement passed. Controller cleanup stopped
+before the runtime events and PCI comparison. The signal does not
+identify which controller check failed.
+
+Next scope on `86f982578` with unchanged pins is Air7,2 wake controller
+recovery. Restore S0 control, handle EC readiness and distinguish the
+controller and event checks with a two-part light code. Cover the Air
+event and entry paths, SMC, evidence tools and fault tests. Keep USB
+and display offline and other hardware profiles unchanged.
 
 ## Unified Home on Air7,2
 
