@@ -9,6 +9,38 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Per-boot PCI0 decision and bounded RAM ECAM simulation · 21 December 2026
+
+**Both real archives remain denied.** The Ubuntu wording “OS assumes
+control of” matches the [Linux Apple special case](https://github.com/torvalds/linux/blob/master/drivers/acpi/pci_root.c#L526-L536),
+which can bypass PCI0 negotiation entirely. Neither that message nor an
+echoed control mask supplies a current SrvrOS grant.
+
+The offline fixture uses the [Linux support baseline](https://github.com/torvalds/linux/blob/master/drivers/acpi/pci_root.c#L34-L37)
+as a synthetic policy. Mask 0x17 assumes extended configuration, ASPM,
+clock power management and MSI. These capabilities, exclusive servicing
+and absence of firmware-first handling still need independent evidence.
+The model requires completed query then request responses for this same
+boot and bridge, revision 1, three DWORDs, exact AER and PCIe capability
+control (0x18), no error and no OSCC change. It pairs isolated ACPICA
+outputs in Python. This cannot demonstrate a live firmware transition.
+
+Across the two RP03 profiles, four hypothetical non-Darwin cases reached
+both RAM operations. Eight Darwin cases stopped on a UUID error or OSCC
+change. The fixture checks the unique adopted window, saved evidence,
+Command fence and endpoint and upstream profiles on both operations and
+through exit. Only two ordered 32-bit endpoint masks are accepted,
+0x2000 at 0xe0200110 then 0x8000 at 0xe0200104. RAM readback follows
+each. Uncertain completion terminates the sequence without retry. A
+same-bit race can still be invisible. No physical ECAM writer exists in
+the model. No live AML execution or change to the boot image.
+
+Run `python3 -m unittest discover -s tools -p 'test_pro112_ownership.py'`
+and `python3 tools/pro112_ownership.py ACPI_DIRECTORY UBUNTU_KERNEL_LOG WARM_SESSION COLD_SESSION`.
+The tests sweep both 16-bit offset spaces and every single-bit change
+in both 12-byte responses. Next audit actual SrvrOS service capabilities
+and firmware-first evidence before choosing any native ownership policy.
 ### Offline ownership and ECAM simulation scope · 21 December 2026
 
 From c86b1982a, main ed685b4dd reviewed. Limit work to Pro11,2 host

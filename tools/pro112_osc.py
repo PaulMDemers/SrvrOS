@@ -44,7 +44,7 @@ def method(text, name):
     return hits[0][1]
 
 
-def fixture(dsdt, ssdt):
+def fixture(dsdt, ssdt, support=0):
     # Substitute RAM Names for GNVS and the P0P2 Link Disable field.
     # Do not load original firmware tables or execute their initializers.
     source = r'''
@@ -71,17 +71,23 @@ DefinitionBlock ("", "DSDT", 2, "SRVR", "OSC112", 1) {
     OSCC = 0xFF
     Local0 = Buffer (12) {}
     CreateDWordField (Local0, 0, STS0)
+    CreateDWordField (Local0, 4, SUP0)
+    SUP0 = @SUPPORT
     CreateDWordField (Local0, 8, REQ0)
     STS0 = Arg3
     REQ0 = Arg4
     Local1 = _OSC (GUID, One, 3, Local0)
     CreateDWordField (Local1, 0, STS1)
     CreateDWordField (Local1, 8, RES1)
+    CreateDWordField (Local1, 4, SUP1)
+    If (SUP1 != @SUPPORT) { Return (Ones) }
     Return (STS1 | (RES1 << 8) | (OSCC << 40))
    }
   }
  }
 }'''
+    require(type(support) is int and support in (0, 0x17), "unsupported fixture mask")
+    source = source.replace("@SUPPORT", hex(support))
     guid, = re.findall(r"Name \(GUID, ToUUID \(\"33db4d5b-1ff7-401c-9657-7441c03dd766\"\).*", dsdt)
     source = source.replace("@GUID", guid)
     for name in ("OSDW", "NHPG", "NPME", "DTBP", "_OSC"):
@@ -90,7 +96,7 @@ DefinitionBlock ("", "DSDT", 2, "SRVR", "OSC112", 1) {
     return source
 
 
-def audit(folder, journal):
+def audit(folder, journal, support=0):
     result = dict(ecam=addresses((folder / "MCFG.dat").read_bytes()), ubuntu=ubuntu(journal),
                   srvros_grant_proven=False, native_clear_qualified=False)
     with tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +113,7 @@ def audit(folder, journal):
             (path / file).write_bytes(table(name, (folder / file).read_bytes()))
         run("iasl", "-e", "SSDT5.dat", "-d", "DSDT.dat")
         run("iasl", "-d", "SSDT5.dat")
-        source = fixture((path / "DSDT.dsl").read_text(), (path / "SSDT5.dsl").read_text())
+        source = fixture((path / "DSDT.dsl").read_text(), (path / "SSDT5.dsl").read_text(), support)
         (path / "model.asl").write_text(source)
         run("iasl", "model.asl")
         cases = []
@@ -128,7 +134,7 @@ def audit(folder, journal):
                 control = request if darwin or ldis else request & ~4
                 oscc = request if darwin and nexp else 0xff
                 require(int(value, 16) == status | control << 8 | oscc << 40, command + ": " + value)
-                cases.append(dict(osys=hex(osys), nexp=nexp, ldis=ldis, query=query,
+                cases.append(dict(support=support, osys=hex(osys), nexp=nexp, ldis=ldis, query=query,
                                   requested=hex(request), status=hex(status), returned=hex(control),
                                   oscc_changed=oscc != 0xff))
         result["synthetic"] = cases
