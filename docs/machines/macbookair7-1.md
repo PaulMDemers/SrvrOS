@@ -255,11 +255,25 @@ snapshot verified and archived replay matched. All 398 prior files
 matched and both offline checks passed. Ubuntu Wi-Fi recovered. The
 used request was cleared, recovery verified and no boot armed.
 
-The separate [gateway trial](../testing.md#air71-gateway-replies)
-permits bounded unicast answers only for the pinned router and current
-lease. Record replies, both post-idle TCP opens and all shutdown checks
-for each association. Keep the two 30-second pauses per association
-and the 44-frame ceiling. Hardware results are pending.
+The [gateway trial](../testing.md#air71-gateway-replies) passed on
+`755f5fe78`, release `a2d36bb65982f725`. The first series ran 60.971 s
+and answered two unicast gateway requests. The second ran 61.113 s
+and answered one broadcast gateway request. All three replies were
+unicast. The worker rejected 17 other requests and rate-limited none.
+All six TCP opens received a SYN-ACK, including all four after idle.
+All six GETs succeeded and both series ended at HTTP 200. The longest
+observed pause between worker polls was 15.628 ms. The filter recorded
+one CCMP open failure in each HTTP window. These counts do not identify
+the cause. No TCP filter rejections or queue drain timeouts occurred.
+
+The simulated local link loss was observed on the first wait. Both
+associations retired all 23 protected transmits and scrubbed their DMA
+pools. The final disconnect, key removal and provider retirement verified.
+One exit snapshot matched and archived replay agreed. All 401 prior files
+matched, both offline checks passed and Ubuntu Wi-Fi recovered. Used
+request cleared, recovery verified and no boot armed. This qualifies the
+bounded private trial. Home, DHCP renewal and physical outage recovery
+remain separate work.
 
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
