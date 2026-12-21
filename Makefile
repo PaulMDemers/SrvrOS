@@ -5756,6 +5756,18 @@ $(P121_WINDOW)/srvros.elf: $(P121_WINDOW)/window.o $(P121_WINDOW)/fault.o $(P121
 	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start $(filter %.o,$^) -o $@
 vm-pro121-window: $(P121_WINDOW)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_window_vm.sh
+.PHONY: vm-pro121-schedule
+P121_SCHEDULE := build/pro121-schedule
+$(P121_SCHEDULE)/window.o: kernel/diagnostics/pro121_window_vm.c kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc kernel/diagnostics/pro121_efi_*.h kernel/diagnostics/pro121_schedule*.inc) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_SCHEDULE_VM -Wframe-larger-than=2048 -c $< -o $@
+$(P121_SCHEDULE)/scheduler.o: kernel/diagnostics/pro121_schedule_vm.c kernel/src/scheduler.c $(wildcard kernel/src/*.inc kernel/src/*.h) $(KERNEL_HEADERS) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_SCHEDULE_VM -c $< -o $@
+$(P121_SCHEDULE)/srvros.elf: $(P121_SCHEDULE)/window.o $(P121_SCHEDULE)/scheduler.o $(P121_WINDOW)/fault.o $(P121_EFI)/snapshot.o $(addprefix build/kernel/src/,limine_requests.c.o memory/pmm.c.o memory/mem.c.o sha256.c.o arch/x86_64/gdt.c.o arch/x86_64/gdt.S.o arch/x86_64/fpu.c.o arch/x86_64/scheduler_switch.S.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_window_vm_start $(filter %.o,$^) -o $@
+vm-pro121-schedule: $(P121_SCHEDULE)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_window_vm.sh --schedule
 test-pro121-efi-import: $(P121_EFI)/import-test$(HOST_EXE) $(P121_EFI)/snapshot-test$(HOST_EXE) $(P121_EFI)/return-test$(HOST_EXE)
 	$<
 	$(P121_EFI)/snapshot-test$(HOST_EXE)

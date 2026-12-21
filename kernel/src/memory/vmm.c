@@ -483,7 +483,9 @@ static bool reserved_mutation_enter(enum reserved_mutation kind,uint64_t root,ui
  if(!reserved_guard.owner)return true;
  if(reserved_guard.state!=VMM_GUARD_ACTIVE ||
     reserved_guard.owner->object!=reserved_guard.owner || reserved_guard.owner->epoch!=reserved_guard.epoch ||
-#if defined(SRVROS_VMM_HOST_TEST) && defined(SRVROS_VMM_TEST_INSPECTION)
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    kind==RESERVED_ROOT || !window_root(kind,root))goto refuse;
+#elif defined(SRVROS_VMM_HOST_TEST) && defined(SRVROS_VMM_TEST_INSPECTION)
     kind==RESERVED_ROOT || !inspection_root_permits(kind,root))goto refuse;
 #else
     kind==RESERVED_ROOT || (root && root!=reserved_guard.root) || read_cr3()!=reserved_guard.root)goto refuse;
@@ -1171,6 +1173,9 @@ static void vmm_destroy_address_space_impl(uint64_t address_space) {
     pmm_free_frame(address_space);
 }
 void vmm_destroy_address_space(uint64_t address_space) {
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+ if(window_pinned(address_space))return;
+#endif
  if(!reserved_mutation_enter(RESERVED_ROOT,address_space,0,0,0))return ;
  vmm_destroy_address_space_impl(address_space);
  reserved_mutation_leave();

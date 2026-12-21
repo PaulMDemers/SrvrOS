@@ -8232,3 +8232,56 @@ The ordinary kernel built separately. Its preprocessed VMM matched
 Scheduled kernel integration still needs the lifetime, failure handling
 and remote invalidation work above. The synthetic test establishes no
 firmware, DMA, GPU or scanout ownership and enables no native operations.
+
+### Scheduled inspection and root lifetimes · 21 December 2026
+
+Run `make vm-pro121-schedule` for the separate one-vCPU guest. It reuses
+the disposable synthetic GGTT and fault probes from `vm-pro121-window`.
+The [scheduler fixture](../../kernel/diagnostics/pro121_schedule_vm.c)
+uses SrvrOS thread allocation, selection, FPU save/restore, stack switch
+assembly and CR3 switching. Interrupts stay masked. The test injects ticks
+through `scheduler_preempt_tick`. It does not measure hardware interrupt
+preemption or run userspace, process exit, syscall or device services.
+
+The [inventory](../../kernel/diagnostics/pro121_schedule_inventory.inc)
+admits just one additional registered root. It requires the expected PMM
+tag and registry slot, no private tables, an empty lower half and the
+same upper paths as the kernel, allowing accessed-bit differences on
+present entries. These checks bracket each kernel inventory. An extra
+private RAM mapping caused admission to fail. After unmapping, destruction
+reclaimed the root and all three child tables. General process roots
+still need a separate inventory of their private branches.
+
+The [trial](../../kernel/diagnostics/pro121_schedule_trial.inc) passed on
+QEMU/KVM. The live inspection leaf blocked selection before any scheduler
+commit. A successful handoff required both slots empty, no borrower and
+zero writers. The VMM consumed a single destination permit with exactly
+one writer, the switch itself. The initial development run incorrectly
+required zero at both points and stopped at the first handoff.
+
+* Eight round trips during the two walks alternated explicit yields and
+  four injected scheduling quanta. Twice the peer suspended in kernel
+  CR3 and resumed there despite its separate address-space binding.
+  The peer could use the unrelated RAM slot. It could neither inspect
+  nor close the guard, create a root, refresh mappings or gain an alias.
+* A pending continuation prevented destruction even after guard close.
+  After peer exit the fixture reclaimed the stack and destroyed the
+  root. A replacement worker reused the thread slot with a fresh ID.
+  The stale ID was refused. Two worker lifetimes took 20 actual context
+  switches including the final returns.
+* Both 2,048-page walks and 4,099 revocation probes passed. The guest
+  recovered its starting free-frame count. The changed final entry was
+  rejected after cleanup and the two-vCPU negative boot refused entry.
+
+This diagnostic uses the SrvrOS tree at `c29e677f9` plus these changes.
+Companion pins remained ports `d1868d112`, apps `0f24b0aac` and widgets
+`4c05fc09c`. All hooks are confined to the diagnostic build. The next
+gates are private-root inventory, actionable teardown refusal with real
+process records, interrupt-driven preemption and remote invalidation.
+No native GPU, firmware or DMA authority follows from this result.
+
+Regression checks passed for `vm-pro121-window`, `test-io-scheduler`,
+`test-scheduler-status`, `test-scheduler-trace`, `test-process-mapping-storage`,
+`test-vmm-alias-inventory` and `test-pro121-post-exit`. The ordinary kernel
+built without the guest hooks. Its preprocessed scheduler and VMM sources
+matched the baseline.

@@ -494,6 +494,9 @@ bool vmm_reserved_guard_register_pinned(const struct vmm_reserved_guard *g,uint6
 static bool reserved_guard_validate(struct vmm_reserved_guard *g,bool close,
  struct vmm_alias_inventory *out,struct vmm_unmapped_detail *d) {
  if(d)*d=(struct vmm_unmapped_detail){0};
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+ if(!window_owner())return reserved_guard_fail(d,VMM_ALIAS_BUSY);
+#endif
  if(!out || !reserved_guard_identity(g)) {
   if(g && reserved_guard.owner==g)reserved_guard.state=VMM_GUARD_FAULT;
   return reserved_guard_fail(d,VMM_ALIAS_GUARD);

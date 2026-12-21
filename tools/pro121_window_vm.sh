@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 dir=build/pro121-window
+if [[ ${1:-} == --schedule ]]; then dir=build/pro121-schedule; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 ovmf=${OVMF_DIR:-/usr/share/OVMF}
@@ -45,6 +46,9 @@ trial() {
         echo "unexpected VM exit $status" >&2
         tail -c 800 "$tmp/serial" >&2
         exit 1
+    fi
+    if [[ $dir == build/pro121-schedule && $cpus == 1 ]]; then
+        grep -Fxq "PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused" "$tmp/result"
     fi
 }
 trial 1 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'

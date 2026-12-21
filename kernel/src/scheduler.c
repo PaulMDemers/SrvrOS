@@ -1084,7 +1084,9 @@ static bool has_ready_thread_except(uint64_t skipped_index) {
 
 static void scheduler_trampoline(void) {
     switching = false;
+#ifndef SRVROS_PRO121_SCHEDULE_VM
     __asm__ volatile ("sti" : : : "memory");
+#endif
     struct thread *thread = thread_at(current_thread);
     thread->entry(thread->arg);
     io_gate_leave(thread);
@@ -1348,6 +1350,16 @@ static void yield_to(uint64_t preferred) {
         thread_at(preferred)->state==THREAD_READY && io_thread_allowed(preferred)
         ? preferred : next_ready_thread(old_index);
 
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    /* The guest cannot commit a switch that its VMM will refuse. */
+    extern bool window_select(uint64_t,uint64_t);
+    struct thread *candidate=thread_at(next_index);
+    if(next_index!=old_index && !window_select(candidate->identity,
+        candidate->resume_address_space ? candidate->resume_address_space : thread_address_space(candidate))) {
+        irq_restore(flags);
+        return;
+    }
+#endif
     /* A request is satisfied by a turn with no owner, including ordinary
      * scheduling. An allowed service turn during owned I/O does not consume it.
      * If preempted and excluded again, eligibility records a fresh request. */

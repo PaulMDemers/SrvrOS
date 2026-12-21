@@ -5,6 +5,13 @@
 #include "pro121_efi_fixture.h"
 static bool window_permits(unsigned,uint64_t,uint64_t,uint64_t);
 #define SRVROS_PRO121_WINDOW_VM
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+#include <srvros/scheduler.h>
+#include <srvros/fpu.h>
+static bool window_owner(void),window_root(unsigned,uint64_t);
+extern bool window_pinned(uint64_t);
+#define SRVROS_VMM_ALIAS_INVENTORY_FILE "../../diagnostics/pro121_schedule_inventory.inc"
+#endif
 #include "../src/memory/vmm.c"
 
 extern volatile uint64_t limine_base_revision[];
@@ -78,6 +85,9 @@ static uint64_t frames[4],bar,serial;
 static uint64_t *tables[3],*top;
 static uint32_t scratch[1024];
 static bool window_permits(unsigned kind,uint64_t va,uint64_t pa,uint64_t flags) {
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    if(kind==RESERVED_SWITCH)return true;
+#endif
     return va==OTHER && ((kind==RESERVED_MAP && pa==frames[3] && flags==RW) ||
            kind==RESERVED_REMOVE || (kind==RESERVED_PROTECT && flags==VMM_PAGE_NO_EXECUTE));
 }
@@ -123,6 +133,9 @@ static struct request request(unsigned n) {
     return (struct request){&guard,guard.epoch,kernel_cr3,SLOT,bar+4096ull*n,RO,serial};
 }
 static bool valid(struct request r) {
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    if(!window_owner())return false;
+#endif
     return reserved_guard_identity(r.owner) && r.epoch==guard.epoch &&
         r.root==kernel_cr3 && read_cr3()==r.root && r.va==SLOT && r.flags==RO &&
         r.sequence==serial && serial<4099 && !(r.page&4095) && r.page-bar<0x800000 &&
@@ -139,6 +152,9 @@ static void unique(struct request r) {
     CHECK(inventory.matches[0]==1 && detail.virtual_base==SLOT && detail.bytes==4096 &&
           detail.physical==r.page && !detail.writable && !detail.user && detail.no_execute);
 }
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+static void blocked_switch(void),handoff(void);
+#endif
 static bool inspect(struct request r) {
     if(!valid(r) || reserved_guard.io_borrower)return false;
     branch(0);
@@ -148,6 +164,9 @@ static bool inspect(struct request r) {
     unique(r);
     uint64_t old=0;
     if(!serial) {
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+        blocked_switch();
+#endif
         CHECK(!vmm_kernel_mmio_page_matches(r.root,SLOT,r.page,bits,false));
         CHECK(!inspect(r) && !vmm_reserved_guard_close(&guard,&inventory,&detail));
         CHECK(!vmm_unmap_page_in_space(r.root,SLOT,&old));
@@ -178,6 +197,9 @@ static bool words(unsigned off,unsigned n,uint32_t *out) {
     CHECK(inspect(request(index)));
     for(unsigned i=0;i<n;i++)out[i]=scratch[i];
     ++completed;
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    if(completed%512==0)handoff();
+#endif
     return true;
 }
 static bool admit(struct vmm_reserved_guard *g) {
@@ -214,6 +236,9 @@ static void exercise(void) {
     CHECK(inspect(request(0)) && scratch[0]==0x90001001);
     trace("PASS sentinels 0/1/0, guard refusals, RAM sibling, RO and absent faults\n");
 }
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+#include "pro121_schedule_trial.inc"
+#endif
 _Noreturn void pro121_window_vm_start(void) {
     __asm__ volatile("cli");
     uint32_t a,b,c,d;
@@ -253,6 +278,9 @@ _Noreturn void pro121_window_vm_start(void) {
     prepare();
     trace("private branch ready\n");
     alias_test();
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    schedule_start();
+#endif
     CHECK(admit(&guard));
     exercise();
     struct pro121_efi_expected x={.synthetic=true,.nonce=1,.exited=2,.page=0x203000,.smi=5};
@@ -262,6 +290,9 @@ _Noreturn void pro121_window_vm_start(void) {
     live.words=words;
     CHECK(pro121_collect(&live,&x) && completed==4096 && serial==4099);
     CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail) && !reserved_guard.owner);
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    schedule_finish();
+#endif
     release();
     CHECK(free==pmm_free_frames() && !(reserved_guard_flags()&512) && read_cr3()==kernel_cr3);
     if(memcmp(&x.initial,&x.live,sizeof(x.live)))stop(18,"REFUSED digest after cleanup\n");

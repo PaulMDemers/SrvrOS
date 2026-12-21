@@ -1,0 +1,153 @@
+/* Only the bootstrap inspector and one synthetic kernel worker exist.
+ * No switch is legal during a borrow, even between same-root contexts. */
+extern uint64_t window_spawn(scheduler_thread_fn,uint64_t),window_switches(void);
+extern bool window_reap(uint64_t);
+extern void window_quantum(void);
+static uint64_t worker,owner,turns,denials,permit;
+static bool exiting;
+static bool window_owner(void){return owner && scheduler_current_thread_id()==owner;}
+static bool empty_slot(unsigned expected_writers){
+    return !reserved_guard.io_borrower && reserved_mutations==expected_writers && !tables[2][1] && !tables[2][2];
+}
+bool window_select(uint64_t id,uint64_t dest) {
+    uint64_t current=read_cr3();
+    if(!id || !worker || permit || !empty_slot(0) || !twin() || (reserved_guard_flags()&512) ||
+       (reserved_guard.owner && (reserved_guard.state!=VMM_GUARD_ACTIVE || !reserved_guard_identity(&guard))) ||
+       (current!=kernel_cr3 && current!=peer_root) ||
+       !((id==owner && dest==kernel_cr3) || (id==worker && (dest==peer_root || dest==kernel_cr3)))) {
+        ++denials;
+        return false;
+    }
+    if(reserved_guard.owner)permit=dest;
+    return true;
+}
+static bool window_root(unsigned kind,uint64_t root) {
+    if(!twin() || (reserved_guard_flags()&512) ||
+       (read_cr3()!=kernel_cr3 && read_cr3()!=peer_root))return false;
+    if(kind==RESERVED_SWITCH){
+        /* Selection required zero writers. The switch now holds one
+         * reserved_mutation_enter reference, and consumes its permit. */
+        if(!root || permit!=root || !empty_slot(1))return false;
+        permit=0;
+        return true;
+    }
+    return root==read_cr3() && (root==kernel_cr3 || root==peer_root);
+}
+static void blocked_switch(void) {
+    uint64_t before=window_switches();
+    scheduler_yield();
+    CHECK(denials==1 && !permit && window_switches()==before && window_owner());
+    CHECK(read_cr3()==kernel_cr3 && reserved_guard.io_borrower==&serial);
+    CHECK(!window_select(worker,kernel_cr3) && !permit);
+    trace("PASS live leaf blocked selection before switch\n");
+}
+static void peer(void *arg) {
+    (void)arg;
+    CHECK(read_cr3()==peer_root && scheduler_current_thread_id()==worker);
+    for(unsigned i=0;i<8;i++){
+        CHECK(!exiting && !permit && twin() && empty_slot(0) && !(reserved_guard_flags()&512));
+        CHECK(read_cr3()==peer_root && pro121_window_read(SLOT)==1);
+        uint64_t old=0,unused=1;
+        CHECK(!vmm_create_address_space(&unused) && !unused);
+        CHECK(!vmm_prepare_user_kernel_mappings(peer_root));
+        CHECK(!vmm_map_page_in_space(peer_root,SLOT,frames[3],RW));
+        CHECK(!vmm_map_page_in_space(peer_root,OTHER,bar,RO));
+        CHECK(!vmm_unmap_page_in_space(peer_root,SLOT,&old));
+        CHECK(!vmm_protect_page_in_space(peer_root,SLOT,RW));
+        CHECK(!vmm_reserved_guard_close(&guard,&inventory,&detail));
+        CHECK(vmm_map_page_in_space(peer_root,OTHER,frames[3],RW));
+        *(volatile uint64_t *)OTHER=100+i;
+        CHECK(vmm_unmap_page_in_space(peer_root,OTHER,&old) && old==frames[3]);
+        CHECK(pro121_window_read(OTHER)==1);
+        vmm_destroy_address_space(peer_root);
+        CHECK(twin());
+        /* Suspend twice in the kernel CR3 despite the worker binding. */
+        bool temporary=i==2 || i==5;
+        if(temporary){
+            CHECK(window_select(worker,kernel_cr3));
+            vmm_switch_address_space(kernel_cr3);
+            CHECK(read_cr3()==kernel_cr3 && !inspect(request(0)));
+            CHECK(!vmm_reserved_guard_close(&guard,&inventory,&detail));
+        }
+        ++turns;
+        scheduler_yield();
+        CHECK(scheduler_current_thread_id()==worker && !permit);
+        CHECK(read_cr3()==(temporary?kernel_cr3:peer_root));
+        if(temporary){
+            CHECK(window_select(worker,peer_root));
+            vmm_switch_address_space(peer_root);
+        }
+    }
+    CHECK(exiting && !reserved_guard.owner && read_cr3()==peer_root);
+}
+static void handoff(void) {
+    CHECK(empty_slot(0) && window_owner() && twin());
+    uint64_t before=window_switches(),n=turns,free=pmm_free_frames();
+    if(n%2)window_quantum();else scheduler_yield();
+    CHECK(window_switches()==before+2 && turns==n+1 && window_owner() && !permit);
+    CHECK(read_cr3()==kernel_cr3 && twin() && empty_slot(0) && window_pinned(peer_root));
+    CHECK(*(volatile uint64_t *)pmm_phys_to_virt(frames[3])==100+n);
+    CHECK(pro121_window_read(OTHER)==1 && pro121_window_read(SLOT)==1);
+    vmm_destroy_address_space(peer_root);
+    CHECK(twin() && free==pmm_free_frames() && vmm_reserved_guard_check(&guard,&inventory,&detail));
+}
+static void private_root_test(void) {
+    uint64_t free=pmm_free_frames(),old=0;
+    CHECK(vmm_create_address_space(&peer_root) && twin());
+    /* This extra lower branch is outside the kernel inventory. Refuse
+     * admission even though its data frame is ordinary unrelated RAM. */
+    CHECK(vmm_map_page_in_space(peer_root,0x400000,frames[3],RW));
+    struct vmm_reserved_guard rejected={0};
+    CHECK(!twin() && !admit(&rejected) && detail.walk.reason==VMM_ALIAS_ROOT &&
+          !reserved_guard.owner && !window_pinned(peer_root));
+    CHECK(vmm_unmap_page_in_space(peer_root,0x400000,&old) && old==frames[3]);
+    CHECK(address_space_records[0].table_count==3);
+    vmm_destroy_address_space(peer_root);
+    peer_root=0;
+    CHECK(vmm_diagnostic_sole_kernel_root(kernel_cr3) && pmm_free_frames()==free);
+    trace("PASS private branch refused, 3 child tables reclaimed\n");
+}
+static void schedule_start(void) {
+    CHECK(fpu_init());
+    scheduler_init();
+    owner=scheduler_current_thread_id();
+    private_root_test();
+    CHECK(owner && vmm_create_address_space(&peer_root) && twin());
+    worker=window_spawn(peer,peer_root);
+    CHECK(worker && worker!=owner && window_pinned(peer_root));
+    CHECK(!window_select(worker+1,peer_root) && !window_select(worker,peer_root+4096));
+    CHECK(denials==2);
+    denials=0;
+}
+static void replacement(void *arg) {
+    (void)arg;
+    CHECK(read_cr3()==peer_root && scheduler_current_thread_id()==worker);
+    CHECK(pro121_window_read(SLOT)==1);
+}
+static void retire(void) {
+    CHECK(!window_pinned(peer_root) && window_reap(worker));
+    uint64_t old=peer_root;
+    vmm_destroy_address_space(old);
+    CHECK(!find_address_space_record(old) && pmm_frame_has_tag(old,PMM_FRAME_FREE));
+    peer_root=0;
+    CHECK(vmm_diagnostic_sole_kernel_root(kernel_cr3));
+}
+static void schedule_finish(void) {
+    CHECK(turns==8 && denials==2 && scheduler_preemptions()==4 && window_switches()==16);
+    /* Even after close, a continuation still pins the root. */
+    exiting=true;
+    CHECK(window_pinned(peer_root));
+    vmm_destroy_address_space(peer_root);
+    CHECK(twin());
+    scheduler_yield();
+    CHECK(window_switches()==18 && window_owner());
+    uint64_t stale=worker;
+    retire();
+    CHECK(vmm_create_address_space(&peer_root) && twin());
+    worker=window_spawn(replacement,peer_root);
+    CHECK(worker>stale && !window_select(stale,peer_root));
+    scheduler_yield();
+    CHECK(window_switches()==20 && window_owner());
+    retire();
+    trace("PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused\n");
+}

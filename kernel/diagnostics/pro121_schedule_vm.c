@@ -1,0 +1,58 @@
+/* Private scheduler build. Use real thread stacks, scheduler selection,
+ * FPU state and switch assembly, with deterministic ticks and no devices. */
+#include "../src/scheduler.c"
+
+static uint64_t ticks;
+uint64_t timer_ticks(void){return ticks;}
+uint64_t timer_monotonic_us(void){return ticks*10000;}
+bool timer_reference_ready(void){return false;}
+bool process_should_exit_current(void){return false;}
+uint64_t process_current_kill_status(void){halt_forever();}
+void process_exit(uint64_t status){(void)status;halt_forever();}
+void process_account_cpu(void *p,void *t,bool u,uint64_t elapsed){
+    (void)p;(void)t;(void)u;(void)elapsed;halt_forever();
+}
+uint64_t process_pid(const struct process *p){(void)p;halt_forever();}
+bool process_admit_prepared_child(void *p,void *c,uint64_t g,uint64_t r,struct process_user_binding *b){
+    (void)p;(void)c;(void)g;(void)r;(void)b;halt_forever();
+}
+bool process_admit_user_worker(void *p,void *w,uint64_t g,uint64_t r,struct process_user_binding *b){
+    (void)p;(void)w;(void)g;(void)r;(void)b;halt_forever();
+}
+bool process_resolve_user_binding(void *p,void *w,uint64_t g,uint64_t r,struct process_user_binding *b){
+    (void)p;(void)w;(void)g;(void)r;(void)b;halt_forever();
+}
+void serial_write(const char *s){console_write(s);}
+
+uint64_t window_spawn(scheduler_thread_fn fn,uint64_t root) {
+    if(current_thread || !scheduler_spawn("window peer",fn,NULL))return 0;
+    struct thread *peer=thread_at(1);
+    if(peer->state!=THREAD_READY || !peer->stack_physical || peer->entry!=fn)return 0;
+    peer->address_space=root;
+    return peer->identity;
+}
+uint64_t window_switches(void){return context_switches;}
+void window_quantum(void) {
+    for(unsigned i=0;i<SCHEDULER_PREEMPT_QUANTUM_TICKS;i++){
+        ++ticks;
+        scheduler_preempt_tick();
+    }
+}
+bool window_pinned(uint64_t root) {
+    for(unsigned i=0;i<thread_capacity;i++){
+        struct thread *t=thread_at(i);
+        if(t->state!=THREAD_UNUSED && t->state!=THREAD_DEAD &&
+           (t->address_space==root || t->resume_address_space==root))return true;
+    }
+    return false;
+}
+bool window_reap(uint64_t id) {
+    struct thread *t=thread_at(1);
+    if(current_thread || switching || t->identity!=id || t->state!=THREAD_DEAD ||
+       !t->stack_physical || thread_storage_bytes!=SCHEDULER_STACK_SIZE)return false;
+    fpu_invalidate_user_trap(&t->kernel_fpu);
+    pmm_free_frame_range(t->stack_physical,SCHEDULER_STACK_SIZE/PMM_FRAME_SIZE);
+    thread_storage_bytes-=SCHEDULER_STACK_SIZE;
+    *t=(struct thread){0};
+    return true;
+}
