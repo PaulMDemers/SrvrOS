@@ -9,6 +9,37 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 errors already visible in EFI · 21 December 2026
+
+Warm reboot and cold start passed on the same qualified 35c975e6d326c851
+image (bcedfd3cb). Ubuntu journals confirmed reboot.target and poweroff.target.
+The EFI helper ran after GRUB and before Limine. Both records matched the
+release and exposed the endpoint AER capability at 0x100 (0x13c10001).
+
+| EFI observation | Cold | Warm |
+| --- | --- | --- |
+| RP03 Device Status before and after endpoint reads | 0x0010 | 0x0011 |
+| BCM4360 Device Status | 0x0012 | 0x0012 |
+| Completer Abort | 0x8000 | 0x8000 |
+| Advisory Non-Fatal | 0x2000 | 0x2000 |
+
+Only RP03 Correctable Error Detected differed. Standard fields matched both
+early kernel samples. Endpoint AER matched before and after enumeration and
+at the final fence check. The flags predate Limine on both paths. These
+sticky bits cannot identify the triggering transaction, exclude recurrence,
+or distinguish retained state from activity by firmware, GRUB or the first
+EFI reads. Poweroff does not establish removal of all power to the card.
+
+The EFI observer used configuration reads only. SrvrOS inherited Command
+0x0006 and wrote 0x0402 once per boot. Bus mastering remained off through
+exit. No driver attachment, DMA grant, BAR access or error acknowledgement.
+Engine idle remains unproven. Four snapshots per boot matched replay, with
+368 warm and 372 cold prior files unchanged. Ubuntu recovered its original
+PCI binding and selectors, clean exFAT, unchanged GRUB and no pending boot.
+
+Next review whether the endpoint AER header log can be sampled read-only
+and decoded offline to identify the failed request. Keep attachment blocked.
+
 ### BCM4360 pre-Limine checkpoint scope · 21 December 2026
 
 On 95d61ed39 (reviewed main ed685b4dd), adapt the Pro12,1 EFI PCI I/O
