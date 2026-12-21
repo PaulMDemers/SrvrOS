@@ -61,7 +61,9 @@ int main(void) {
 #endif
     handshake_only=true;
     check("dummy only\r",true,1);
-#ifdef SRVROS_AIR71_DHCP
+#ifdef SRVROS_AIR71_HTTP
+    assert(strstr(output,"gateway, DNS and HTTP (example.com)"));
+#elif defined(SRVROS_AIR71_DHCP)
     assert(strstr(output,"encrypted DHCP") && !strstr(output,"HTTP"));
 #else
     assert(strstr(output,"without IP traffic") && !strstr(output,"DHCP"));

@@ -3139,7 +3139,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_DHCP
+#ifdef SRVROS_AIR71_HTTP
+    console_write("SrvrOS   |   Air7,1 HTTP trial. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_DHCP)
     console_write("SrvrOS   |   Air7,1 encrypted DHCP trial. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_WPA)
     console_write("SrvrOS   |   Air7,1 WPA2 trial. Leave AC and USB connected.\n");
@@ -4364,7 +4366,10 @@ void kmain(void) {
 #ifdef SRVROS_AIR71_WPA
                 uint8_t pmk[32],nonce[32];
                 if(bcm_local_prompt(pmk,nonce,true,false)) {
-#ifdef SRVROS_AIR71_DHCP
+#ifdef SRVROS_AIR71_HTTP
+                    const bool request_address=true;
+                    console_write("BCM4360  Checking DHCP, gateway, DNS and HTTP, then disconnecting.\n");
+#elif defined(SRVROS_AIR71_DHCP)
                     const bool request_address=true;
                     console_write("BCM4360  Checking encrypted DHCP, then disconnecting.\n");
 #else

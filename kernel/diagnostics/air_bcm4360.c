@@ -276,6 +276,11 @@ static const bool air71_receive=true;
 static const bool air71_receive=false;
 #endif
 
+#ifdef SRVROS_AIR71_HTTP
+static const bool air71_http=true;
+#else
+static const bool air71_http=false;
+#endif
 #ifdef SRVROS_AIR71_DHCP
 static const bool air71_dhcp=true;
 #else
@@ -577,7 +582,7 @@ static void attach(uint64_t root) {
                 x->mastered && x->published && x->stopped && x->fenced && x->filter_restored &&
                 x->mac_before==x->mac_after && !x->rx_error && !x->tx_fault && (air71_discover || air71_hold || x->beacon_fcs) &&
                 x->completed && x->checked_frames && !x->timed_out &&
-                (air71_dhcp?(x->tx_maps>=7 && x->tx_maps<=19 && x->tx_maps==link_result.finished &&
+                (air71_dhcp?(x->tx_maps>=7 && x->tx_maps<=(air71_http?40u:19u) && x->tx_maps==link_result.finished &&
                     link_result.check==8 && !link_result.data_mode && !link_result.data_fault &&
                     link_result.protected_valid && link_result.protected_checked<=link_result.protected_rx):
                  air71_wpa?(x->tx_maps>=5 && x->tx_maps<=16 && x->tx_maps==link_result.finished &&
@@ -832,7 +837,8 @@ static void validate_transfer(bool between) {
                             lease.cleared && lease.retired && lease.end==NET_DHCP_SUCCESS &&
                             lease.discover>=1 && lease.discover<=2 && lease.offer==1 && lease.request==1 && lease.ack==1 &&
                             lease.delivered>=2 && lease.delivered<=lease.received && lease.received<=l->protected_checked &&
-                            l->data_tx==lease.discover+lease.request && l->data_released==l->data_tx && l->data_check==5 &&
+                            (air71_http?lease_transfer_valid(l):l->data_tx==lease.discover+lease.request) &&
+                            l->data_released==l->data_tx && l->data_check==5 &&
                             l->data_queue==l->m4_queue && l->data_kind==l->m4_kind && l->leave && l->leave_released &&
                             l->data_rx==l->protected_checked+l->data_pending+l->data_drops &&
                             l->data_rx<=l->protected_rx && l->data_peak<=STA_DATA_RX &&
@@ -840,7 +846,9 @@ static void validate_transfer(bool between) {
                             l->sync_sent==l->sync_released && (!l->sync_sent || l->sync_check==6) &&
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
                             (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid));
-                        phase=passed?"dhcp-complete":"dhcp-incomplete";
+                        if(air71_http && lease.configured)
+                            phase=passed?"http-complete":lease.answer?"http-incomplete":"dns-incomplete";
+                        else phase=passed?"dhcp-complete":"dhcp-incomplete";
                     } else if(lease.requested) {
                         passed=passed && dma_owner.passes==2 &&
                             (between ? home.disconnect && provider_live : home.closed && home.exited && home.removed) &&

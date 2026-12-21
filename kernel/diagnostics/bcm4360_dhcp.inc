@@ -158,8 +158,9 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     if(!lease_current(ctx,epoch) || (!normal && !lease_idle(ctx,epoch)) || deferred.size ||
        l->data_tx+!!a->tx_size>=sta_lifetime_limit(personal.enabled,STA_LEASE_TX_MAX) || !f || n<(normal?34:42) || (client_mode && lease.configured && !normal) ||
        !bytes_equal(f+6,scan.station,6))return false;
-    /* The Air7,1 diagnostic permits only Discover, one retry and Request. */
-    if(air71_dhcp && (lease.configured || l->data_tx>=3))return false;
+    /* Three DHCP packets, two ARPs, three queries and one TCP flow
+     * with at most nine ACKs. Keep the original DHCP-only limit. */
+    if(air71_dhcp && (lease.configured?(!air71_http || l->data_tx>=20):l->data_tx>=3))return false;
     if(!lease.configured) {
         if(n!=STA_LEASE_PLAIN+6 || !bytes_equal(f,broadcast,6) || f[12]!=8 || f[13] ||
            f[14]!=0x45 || f[23]!=17 || !bytes_equal(f+34,ports,4) ||
@@ -195,6 +196,20 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
         if(!lease.dispatch)net_request_poll();
     }
     return queued;
+}
+
+/* A synchronous TCP poll may enqueue an ACK. Drain the single TX
+ * slot before returning to the stack, without reentering RX delivery. */
+static bool air71_drain_tcp(struct sta_data *a) {
+    uint64_t start=timer_monotonic_us();
+    for(unsigned i=0;i<2500;i++) {
+        if(lease_idle(a,epoch))return true;
+        uint64_t now=timer_monotonic_us();
+        if(!lease_current(a,epoch) || now-start>=250000 || now>=lease_probe.deadline_us ||
+           !a->pump())break;
+    }
+    link_result.data_fault=true;
+    return false;
 }
 
 static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
@@ -285,6 +300,7 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
     lease.delivered++;
     net_handle_ethernet_frame(lease_frame,n+6);
     erase_private(lease_frame,sizeof lease_frame);
+    if(air71_http && route.client && !air71_drain_tcp(a))return 0;
     return 1;
 }
 
@@ -364,6 +380,21 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     if(!lease.gateway) {
         route.target=0;
         erase_private(route.mac,sizeof route.mac);
+    }
+    if(air71_http) {
+        if(net_prepare_route_bounded(p,ip)!=0 || !lease.http_resolved || !lease_idle(io->context,epoch))return;
+        series.start=timer_monotonic_us();
+        int64_t status=net_http_status_bounded(p,ip);
+        if(air71_drain_tcp(io->context))lease_complete(1,status);
+        else {
+            /* The final RST is submitted after the last stack poll.
+             * Mark transport loss before close so the stack discards
+             * the lease without invoking the failed adapter again. */
+            p->failed=true;
+            p->protocol_failed=false;
+            lease.http_end=NET_HTTP_GUARD_FAILED;
+        }
+        return;
     }
     lease.supervisor=scheduler_current_thread_id();
     if(!lease.supervisor || net_prepare_route_bounded(p,ip)!=0 ||
@@ -456,6 +487,14 @@ static void lease_client(struct net_bounded_probe *p) {
 
 static bool lease_transfer_valid(const struct sta_link *l) {
     unsigned base=lease.discover+lease.request+lease.arp+lease.queries+lease.http_arp;
+    if(air71_http) {
+        return lease.arp==1 && lease.resolved && lease.queries && lease.queries<=3 &&
+            lease.answer && lease.dns_end==NET_DNS_ANSWER && lease.http_arp==!lease.gateway &&
+            lease.http_resolved && lease.http_end==NET_HTTP_ANSWER && series.completed==1 &&
+            lease.http_status>=200 && lease.http_status<400 && lease.syn==1 && lease.get==1 &&
+            lease.reset==1 && lease.acks>=2 && lease.acks<=9 && lease.acks<=lease.tcp_rx &&
+            l->data_tx==base+3+lease.acks && l->data_tx<=20;
+    }
     if(client_mode) {
         return lease.client && l->data_tx==lease.discover+lease.request+lease.frames_tx &&
             lease.packets==lease.frames_rx && lease.delivered==lease.packets+lease.bootstrap_rx && lease.bootstrap_rx>=2;
@@ -508,9 +547,9 @@ static void lease_network(struct sta_data *a) {
         lease.end=o->end_reason;lease.reject=o->last_reject;
         lease.configured=ip>0 && o->success && lease_idle(a,epoch) &&
             net_status_info(&info)==0 && info.dhcp_configured && info.local_ip==(uint32_t)ip;
-        if(!air71_dhcp && lease.configured && info.dns_ip && info.router_ip) {
+        if((!air71_dhcp || air71_http) && lease.configured && info.dns_ip && info.router_ip) {
             route.local=info.local_ip;route.router=info.router_ip;route.server=info.dns_ip;
-            if(client_mode)lease_client(p);
+            if(!air71_http && client_mode)lease_client(p);
             else {
                 uint32_t answer=0;
                 lease.answer=net_dns_resolve_bounded(p,"example.com",&answer)==0 && answer &&

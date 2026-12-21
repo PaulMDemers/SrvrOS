@@ -2494,6 +2494,17 @@ trial still requires the full DNS, disconnect and retirement evidence.
 
 #### Air BCM4360 HTTP
 
+For Air7,1 run `make -j2 test-air71-http air71-http`. Stage with
+`--desktop-volume 6ADA-85BB --air-bcm4360-http` and verify both EFI
+paths reject other hardware before the local prompt. Use the same
+hidden input and automatic return procedure as the DHCP test.
+The radio owner handles this single request synchronously. Require
+`net_worker=0` and `http_series=1`. Check `route_arp=1 resolved=1`.
+If `gateway=1`, DNS already used the router mapping and HTTP must
+report `arp=0 resolved=1`. Otherwise require a second ARP exchange
+for the router and `arp=1 resolved=1` on the HTTP line. A failed
+final transmission must prevent acceptance even if the status arrived.
+
 The isolated WPA2 image with `http_status` extends the DNS trial. After
 the first accepted answer for `example.com`, use the existing bounded HTTP
 client before any worker starts. Reuse the verified gateway mapping or

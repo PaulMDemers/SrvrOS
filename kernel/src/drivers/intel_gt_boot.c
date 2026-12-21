@@ -265,7 +265,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         if (equal(start,n,"srvros.smc=air71-keys") || equal(start,n,"srvros.smc=air71-range"))
             bit=1u<<13;
 #endif
-#ifdef SRVROS_AIR71_DHCP
+#ifdef SRVROS_AIR71_HTTP
+        if (equal(start,n,"srvros.bcm4360=http")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_DHCP)
         if (equal(start,n,"srvros.bcm4360=dhcp")) bit=1u<<12;
 #elif defined(SRVROS_AIR71_WPA)
         if (equal(start,n,"srvros.bcm4360=wpa-proof")) bit=1u<<12;

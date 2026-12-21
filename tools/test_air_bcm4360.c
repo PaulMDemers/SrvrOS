@@ -2614,16 +2614,18 @@ static int air71_proof_trial(void) {
     assert(proof_erased && retired && !bus && !maps && !session_os && !watching && !held_buffer);
     assert(grants==1 && exposed && frees==1 && calls==2 && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
     assert(!client_mode && lease.requested==air71_dhcp && !l->data_mode && !provider_live);
-    assert(!lease.worker && !lease.arp && !lease.queries && !lease.syn);
+    assert(!lease.worker && (air71_http || (!lease.arp && !lease.queries && !lease.syn)));
     assert(air71_dhcp || !l->data_tx);
     assert(radio_result.stopped && radio_result.fenced && l->installed==l->removed);
     for(unsigned i=0;i<sizeof secret;i++)assert(!((uint8_t *)&secret)[i]);
     for(unsigned i=0;i<sizeof live_join;i++)assert(!((uint8_t *)&live_join)[i]);
     if(air71_dhcp) {
-        bool success=PROOF("pairbarlease") || PROOF("pairbarleasegroup");
+        bool success=air71_http?(PROOF("pairbarlease") || PROOF("pairbarleasegateway") ||
+            PROOF("pairbarleasemax") || PROOF("pairbarleasednsretry")):
+            PROOF("pairbarlease") || PROOF("pairbarleasegroup");
         if(passed!=success)fprintf(stderr,"phase=%s step=%u configured=%d cleared=%d tx=%u released=%u rx=%u check=%u\n",
             phase,l->proof_step,lease.configured,lease.cleared,l->data_tx,l->data_released,l->protected_checked,l->check);
-        assert(passed==success && lease.configured==success);
+        assert(passed==success && lease.configured==(air71_http || success));
         assert(lease.registered && lease.admitted && lease.retired && lease.cleared);
         /* The sealed registry keeps its slot but must refuse every callback. */
         struct net_device_link down;
@@ -2632,10 +2634,30 @@ static int air71_proof_trial(void) {
         assert(!net_device_selected_is(&id) && !net_device_link(&down));
         assert(!net_device_poll(1,false) && !net_device_send(frame,sizeof frame));
         assert(!lease_probe.identity && !deferred.size && l->active && l->removed);
-        assert(!l->data_fault && l->data_tx==l->data_released && l->data_tx<=3);
+        if(air71_http && PROOF("pairbarleasehttprelease")) {
+            assert(!passed && !series.completed && lease.reset && lease.http_end==NET_HTTP_GUARD_FAILED);
+            assert(l->data_fault && l->data_tx==l->data_released+1 && !l->leave);
+            printf("PASS Air7,1 rejected missing TCP reset release and retired provider\n");
+            return 0;
+        }
+        assert(!l->data_fault && l->data_tx==l->data_released && l->data_tx<=(air71_http?20u:3u));
         assert(scan.policy_restored && radio_result.filter_restored && l->disconnected);
         assert(radio_result.unmaps==radio_result.rx_maps+radio_result.tx_maps && l->finished==l->freed);
         assert(!radio_result.allocated && !radio_result.active && !radio_result.timers && !radio_result.pending);
+        if(air71_http) {
+            assert(lease.offer && lease.ack && lease.arp==1 && lease.queries<=3 && !home.connected);
+            if(success) {
+                assert(!strcmp(phase,"http-complete") && series.completed==1 && lease.answer);
+                assert(lease.gateway==PROOF("pairbarleasegateway") && lease.http_arp==!lease.gateway);
+                assert(lease.syn==1 && lease.get==1 && lease.acks==3 && lease.reset==1 && lease.tcp_rx==3);
+                assert(lease.http_status==200 && lease.http_resolved && lease.dns_end==NET_DNS_ANSWER);
+            } else {
+                assert(!series.completed && strcmp(phase,"http-complete"));
+                if(!lease.answer)assert(!lease.syn && !lease.get);
+            }
+            printf("PASS Air7,1 HTTP %s\n",scenario);
+            return 0;
+        }
         if(success) {
             assert(!strcmp(phase,"dhcp-complete") && l->data_tx==2 && lease.offer && lease.ack);
             assert(lease.delivered==2 && lease.received==2 && l->protected_valid);

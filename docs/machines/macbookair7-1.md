@@ -140,6 +140,12 @@ mappings were released. Both PCI handbacks read 0x0402. Ubuntu reconnected
 with `wl`. All 381 prior files matched, both offline checks passed and the
 used boot request was cleared.
 
+The next [HTTP trial](../testing.md#air-bcm4360-http) uses the same
+local prompt and channel 161. It checks the gateway through ARP, resolves
+`example.com` using the DHCP resolver and requests one HTTP status over
+WPA2. Check the final TCP reset completion, lease cleanup, key removal
+and adapter retirement independently. Native results are pending.
+
 On all ten trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 
