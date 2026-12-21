@@ -10,11 +10,35 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Offline RP03 and D11 initialization scope · 21 December 2026
+### RP03 and inherited errors during offline initialization · 21 December 2026
 
-From c843a59c4 with main ed685b4dd reviewed. Compare archived poweroff and
-reboot samples and exercise guarded wrapper initialization in RAM while
-preserving inherited status. No hardware access, flag clearing, attachment or DMA.
+Run `python3 -B tools/pro112_inherited.py` with six pairs of archived run
+directories in RELEASES order, reboot first in each pair. All 12 sessions
+passed capture, transition, fence and recovery checks. Across the two
+35-dword passes per boot, only RP03 +0x48 differed. Reboot gave 0x0011000e
+six times and poweroff gave 0x0010000e six times. Per Linux pci_regs.h the
+upper half retains AUX Power Detected and varies only in Correctable Error
+Detected. Correctable reporting in Device Control was disabled in both.
+All four EFI pairs already show the split before Limine. Neither scan
+boundary showed a change. RP03 +0x100 returned zero. These observations
+cannot locate the event or distinguish retention from a new occurrence.
+
+Endpoint UE 0x8000 and masked CE 0x2000 persisted in both groups. All three
+pairs with fenced headers match all four words. Both pairs with early
+headers also match at EFI with selector 0x18001000. Preserve all flags.
+A repeated event on a sticky bit can leave an identical snapshot.
+
+`make test-pro112-preserve` combines the measured initial wrapper state and
+later PCI observations in a synthetic fixture. Archives alone fail admission.
+Only with simulated ownership, reset evidence and drain does either baseline
+complete two clock/reset phases (28 requests including eight RAM stores).
+The model stops before MAC access. No PCI stores, flag clearing, driver or
+DMA. Each of 89,088 single-bit changes across 58 checkpoints and 112 late or
+invalid operations stopped the attempt without retry. ASan and UBSan passed,
+as did 144 Pro11,2 Python tests. These checkpoints are model observations,
+not additional hardware samples. Next test independent completion evidence
+for posted writes and same-bit recurrence offline before considering native
+initialization. Keep native attachment blocked.
 
 ### Cold and warm ACPI and BCM4360 comparison · 21 December 2026
 

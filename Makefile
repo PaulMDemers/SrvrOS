@@ -12399,6 +12399,15 @@ build/tests/pro112-pciepi$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro11
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DPRO112_SWITCH_HOST_TEST -DSRVROS_PRO112_PCIEPI -DSRVROS_PRO112_WINSWITCH -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter tools/%.c,$^) -o $@
 
+# Host RAM only. No device backend or private driver dependency.
+.PHONY: test-pro112-preserve
+test-pro112-preserve: build/tests/pro112-preserve$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_inherited.py
+build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
 # Hosted attach only. The local variant streams a verified session into the
 # model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
 .PHONY: test-pro112-attach test-pro112-attach-local
