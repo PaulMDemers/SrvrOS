@@ -2440,3 +2440,17 @@ are hypotheses tested for vacancy. This neither reserves memory nor
 establishes DMA reachability, cache behavior or a safe page flip. Repeat
 all checks under ownership before any future binding. Physical results
 are pending. Use `make test-air62-scanout` for the host fixtures.
+
+### Air6,2 backing return and GGTT scope
+
+Release fc0a1cd319c5c9d0 on 869b2d399 returned to Ubuntu. All 1356
+padded front pages were contiguous in reserved graphics memory starting
+at 0x8da00000. Both full table passes agreed. A free host RAM span was
+observed at 0x01000000. Both proposed GGTT ranges had 2048 nonzero
+entries each. Keep the occupied refusal. No ownership was acquired.
+Home files were unchanged and no SSD session was requested.
+
+On main ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports d1868d1,
+extend only the Air6,2 opt-in survey and its host tools. Classify entries
+and search the already compared snapshot after register retirement.
+No new device accesses, mapping changes, flips or storage policy changes.
