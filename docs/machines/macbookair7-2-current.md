@@ -330,11 +330,22 @@ keyboard. All four hashes, the installed payload and recovery verified.
 There is no exit snapshot. Neither the sleep transition nor a CPU
 return is established by that evidence.
 
-Next scope on `86f982578` with unchanged pins is a revised attended
-Air7,2 S3 entry. Review low memory placement, distinguish the wake
-signal from repeated blinking and add a bounded reset fallback.
-Cover the fixture, SMC, boot evidence and simulation. Keep Home,
-the awake Air tests and Pro8,1 separate. No disk or display on wake.
+**Physical S3 CPU return observed.** Release `cceb17adcd709dbf` at
+`4d4c1afac` saved the revision 2 readiness record in
+`session-0006632713bc87d7-00`. The operator reported darkness until
+a power tap, three short keyboard flashes and the long end marker.
+That code requires the private and kernel roots, PAT, FACS withdrawal,
+fresh WAK_STS and power button status with the lid bit clear. Startup
+hashes (four), installed image and recovery verified. The Air failed
+to restart automatically. The operator restarted it manually after
+about a minute. Device recovery and Home resume remain unverified.
+
+Next scope on `86f982578` with unchanged pins is the attended Air7,2
+wake cleanup. Retire the wake page, verify controller and wake-source
+cleanup, compare PCI configuration and test a full reset after wake.
+Cover the Air event and entry paths, keyboard code, trial tooling and
+fault injection. Keep interrupts masked, storage offline and other
+hardware profiles unchanged.
 
 ## Unified Home on Air7,2
 
