@@ -9,6 +9,13 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 header log qualification scope · 21 December 2026
+
+On 8896ba3a6 (main ed685b4dd reviewed), qualify a fixed endpoint AER
+header read plan against archived observations and synthetic fixtures.
+Decode candidate TLP headers offline. Tools and host tests only, with
+unchanged pins. No live access, acknowledgements, attachment or DMA.
+
 ### BCM4360 errors already visible in EFI · 21 December 2026
 
 Warm reboot and cold start passed on the same qualified 35c975e6d326c851
