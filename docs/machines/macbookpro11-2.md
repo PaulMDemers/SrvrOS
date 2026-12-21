@@ -9,12 +9,49 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 RP03 recovery model scope · 21 December 2026
+### BCM4360 offline RP03 recovery and cold start · 21 December 2026
 
-Model RP03 secondary reset, link and fenced configuration recovery, and
-a separate cold-start fallback in host tests only. Reuse the D11 owner
-and archived profile on 59fe4c1a9. No physical access, attachment or DMA.
-Next checkpoint is fault coverage and comparison with saved evidence.
+**Keep native secondary bus reset disabled.** The saved evidence cannot
+meet the admission conditions. A cold-start comparison is the next
+read-only investigation. Air6,1's separate cold/warm AHCI records and
+Pro8,1's cold Wi-Fi trials are procedural precedents only.
+
+The host-only model in tools/test_pro112_rp03.inc runs under
+`make test-pro112-attach`. Start with an uncertain D11 owner. Require
+exclusive RP03 topology, the expected aperture and route, independent
+containment and drain evidence, and the fenced endpoint profile. Simulate
+one secondary reset pulse, checking deassertion and link loss. Require two
+consecutive stable Gen1 x1 link observations with training clear within
+16 polls. The pulse bounds of 2–4 ticks and all transitions are synthetic,
+not hardware timings. Stable link alone cannot advance the reset epoch.
+
+With independent full-reset evidence, verify identity, power, interrupt
+mode, selectors, link and clean error state. Only intact or unassigned
+BAR pairs are accepted. Model their restoration with decode off and
+upper halves already zero. Verify each change before returning to
+Command 0402. Never replay 0006, W1C status or vendor registers. Require
+two fresh D11 observations. Any uncertainty blocks reuse of the attempt.
+There is no simulated driver attach, DMA or physical I/O in this model.
+
+A separate cold path requires shutdown and fresh boot witnesses, a newer
+confirmed device reset, a newly fenced firmware profile and fresh samples.
+It never restores the old image. A simulated partial BAR failure recovered
+only with this extra evidence. A warm restart, repeated epoch, or the
+archived nonfatal status and AER values still fails. Positive fixtures
+assume clean post-reset status and independent containment. The model
+cannot show whether a laptop shutdown actually removes power to ARPT.
+
+Host checks on 59fe4c1a9 with local main 86f982578 and unchanged pins
+covered 174 rejection cases with retries blocked, interruption at each
+checkpoint, late link training, held reset, partial restoration, stale
+receipts and cold handoff. Repeated the 13-session PCI audit unchanged.
+Host ASan and UBSan checks passed. The pinned private STA object was uninstrumented.
+Run `make test-pro112-fence test-pro112-attach` and the matched private
+host replay below. No native candidate was built or installed.
+
+Next compare separately labeled cold and warm boot receipts for PCI
+status, AER, topology, selectors and the passive D11 profile. Preserve
+errors and quarantine on missing evidence. No admission from boot type.
 
 ### BCM4360 PCIe recovery evidence · 21 December 2026
 

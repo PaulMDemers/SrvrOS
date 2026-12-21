@@ -20,6 +20,9 @@
 #include "../kernel/diagnostics/bcm4360_sta.c"
 #include "test_pro112_d11_guard.h"
 #include "test_pro112_d11_recovery.h"
+#ifndef PRO112_PRIVATE
+#include "test_pro112_rp03.inc"
+#endif
 #undef osl_writel
 #undef osl_dma_alloc_consistent
 #undef osl_dma_map
@@ -756,6 +759,7 @@ static bool never_master(bool enable) { assert(false);return false; }
 int main(void) {
     d11_guard_tests();
     recovery_tests();
+    rp_tests();
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     assert(regs[SHADOW+467]==0xd5);
