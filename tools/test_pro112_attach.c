@@ -19,6 +19,7 @@
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
 #include "test_pro112_d11_guard.h"
+#include "test_pro112_d11_recovery.h"
 #undef osl_writel
 #undef osl_dma_alloc_consistent
 #undef osl_dma_map
@@ -754,6 +755,7 @@ unsigned wlc_detach(void *core) { detaches++;return scenario==PENDING; }
 static bool never_master(bool enable) { assert(false);return false; }
 int main(void) {
     d11_guard_tests();
+    recovery_tests();
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     assert(regs[SHADOW+467]==0xd5);
@@ -1298,6 +1300,7 @@ int main(void) {
     clock_cases();
     guard_cases();
     elapsed_cases();
+    recovery_cases();
     for(unsigned i=0;i<68;i++) {
         version_case(patterns[i],0xffff,ASSERT_THEN_CLEAR,1);
         version_case(patterns[i],0x0b01,ASSERT_THEN_CLEAR,1);

@@ -9,13 +9,41 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 offline D11 recovery scope · 21 December 2026
+### BCM4360 offline D11 recovery · 21 December 2026
 
-Extend the host guard and tests from 668a038e8 with recovery decisions
-that persist across fixture cleanup. Distinguish requalification from a
-required full device reset. Reuse the pinned STA and archived sessions.
-Next checkpoint is host fault and sanitizer coverage on #681. No native
-changes, device access, attachment or DMA.
+The host replay now retains a device owner outside the STA fixture.
+Cleanup, a new guard, elapsed time or a late good read cannot by
+themselves authorize another sequence. This conservative policy is
+specific to D11. Earlier non-D11 stores in the fixture remain denied.
+
+* Allow a fresh qualification for transient failures only before any
+  D11 store passed validation, with the PCI fence intact and all requests
+  accounted for. Require two distinct acquisitions after the failure
+  barrier matching IOCTL 0, IOST 0x1008, reset 1 and status 0.
+* Require a full device reset after any possibly effective D11 write,
+  including a failure at the start of phase two. Also require one for
+  a missing reply without drain evidence, lost fence, profile mismatch,
+  invalid sequencing or untrusted time. A timeout with a late reply
+  accounted for differs from a request that is still outstanding.
+* A confirmed external full reset advances the simulated device epoch.
+  Require the fence and two new matching samples again before admission.
+  Reject duplicate or old evidence. No compensating writes or automatic
+  physical resets exist in this model.
+
+Using the private host recipe below on 668a038e8 plus these changes,
+with main 86f982578 and the same pinned STA and archived sessions, 211
+of 222 injected failures required simulated full reset evidence. The
+other 11 passed fresh qualification without reset. All 222 two-phase
+retries succeeded. The failures include 166 guard cases, 48 elapsed
+expirations and eight new interruptions immediately after store approval.
+All eight required reset. Public host tests covered 96 profile and
+sample-position combinations plus loss of containment and stale evidence.
+Host ASan and UBSan results matched with the private object uninstrumented.
+
+No physical writes, driver attachment or DMA. Reset confirmation and
+drain evidence are synthetic inputs. Before considering native recovery,
+determine offline what evidence the platform can actually supply and
+keep the device quarantined when confirmation is unavailable.
 
 ### BCM4360 offline D11 elapsed time · 21 December 2026
 

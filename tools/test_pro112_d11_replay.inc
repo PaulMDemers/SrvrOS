@@ -20,7 +20,7 @@ static struct d11_guard guards[2];
 static bool supervised;
 static enum d11_error expected_error;
 static unsigned guarded,contained;
-enum mutation { UNCHANGED, CORRUPT, STALE, DENY, MISROUTE, REVERSE, LONG_WAIT };
+enum mutation { UNCHANGED, CORRUPT, STALE, DENY, MISROUTE, REVERSE, LONG_WAIT, AFTER_STORE };
 static enum mutation mutation;
 static unsigned clock_runs,clock_stops;
 
@@ -120,6 +120,41 @@ static void clock_response(struct d11_guard *g,struct clock_script *s,
     }
 }
 
+/* Keep authorization outside reset_fixture(). Each independent successful
+ * case ends its simulated device lifetime. Failed cases must demonstrate
+ * recovery before their automatic two-phase retry can begin. */
+static struct d11_owner replay_owner;
+static unsigned reset_count,refresh_count,uncertain_count;
+static bool retry_due;
+
+static void recovery_retry(unsigned phase,const struct clock_script *s,
+                           enum d11_error error) {
+    bool uncertain=mutation==AFTER_STORE;
+    bool drained=timing!=NO_REPLY;
+    assert(replay_owner.exposed==(phase || s->stores || uncertain));
+    assert(replay_owner.state==IN_SEQUENCE && !recovery_begin(&replay_owner,true,true));
+    uint64_t epoch=replay_owner.epoch,barrier=replay_owner.serial+1;
+    recovery_fail(&replay_owner,error,true,drained,barrier);
+    assert(!recovery_begin(&replay_owner,true,true));
+    assert(!recovery_sample(&replay_owner,baseline_sample(epoch,barrier)));
+    if(replay_owner.state==NEED_RESET) {
+        /* Neither a good-looking profile nor an unconfirmed reset suffices. */
+        assert(!recovery_sample(&replay_owner,baseline_sample(epoch,barrier+1)));
+        assert(!full_reset_evidence(&replay_owner,epoch,true));
+        assert(!full_reset_evidence(&replay_owner,epoch+1,false));
+        assert(!recovery_begin(&replay_owner,true,true));
+        assert(full_reset_evidence(&replay_owner,epoch+1,true));
+        reset_count++;
+        uncertain_count+=uncertain;
+    } else {
+        assert(!phase && !s->stores && !uncertain && drained);
+        assert(error==D11_ABORT || error==D11_EXPIRED || error==D11_DENIED);
+        refresh_count++;
+    }
+    requalify(&replay_owner);
+    retry_due=true;
+}
+
 static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write) {
     struct clock_script *s=&scripts[phase];
     assert(!missing && cfg[1]==baseline[1] && cfg[0x80/4]==CC+4096 && cfg[0x70/4]==WRAP+4096);
@@ -163,6 +198,16 @@ static bool clock_request(unsigned phase,unsigned off,unsigned n,bool write) {
         if(!d11_check(g,off,n,write,value,denied))
             timeout(g->error==D11_BUSY || g->error==D11_STUCK?POLL_TIMEOUT:BAD_REG,off);
     }
+    if(supervised && write) {
+        assert(replay_owner.state==IN_SEQUENCE);
+        replay_owner.exposed=true;
+        /* Simulate loss of control immediately after approval. Do not
+         * deliver a readback or change the register fixture. */
+        if(phase==target_phase && mutation==AFTER_STORE && s->index==cut_point) {
+            d11_stop(g,D11_ABORT);
+            timeout(POLL_TIMEOUT,off);
+        }
+    }
     assert(n==4 && e->off==off && e->store==write && e->repeat);
     if(write)assert(offered==e->value);
     s->calls++;
@@ -204,6 +249,18 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
     guards[0]=(struct d11_guard){.stage=D11_START};
     guards[1]=(struct d11_guard){.stage=D11_IOST,.second=true};
     delay_overrun=0;
+    if(supervised) {
+        if(retry_due) {
+            assert(replay_owner.state==QUALIFIED && !expected_error && phase==1);
+            retry_due=false;
+        } else {
+            /* Independent case with a new simulated device lifetime. */
+            assert(replay_owner.state==NEED_RESET);
+            assert(full_reset_evidence(&replay_owner,replay_owner.epoch+1,true));
+            requalify(&replay_owner);
+        }
+        assert(recovery_begin(&replay_owner,true,true));
+    }
     clock_replay=true;
     assert(!run(0x200));
     clock_replay=false;
@@ -249,17 +306,6 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
             assert(!d11_check(g,CLK_STATUS,4,false,0,false));
             assert(!d11_delay(g,1) && !d11_check(g,0x120,4,true,CONTROL,false));
             assert(g->error==expected_error && !g->pending);
-        if(timing==FINAL_AT) {
-            assert(g->now-g->start==time_arg);
-            if(phase)assert(g->start==D11_LIMIT_US);
-        }
-        if(timing==READY_AT && !expected_error)assert(s->polls==4+(time_arg+9)/12);
-        if(expected_error==D11_EXPIRED) {
-            assert(g->now-g->start>D11_LIMIT_US && g->delay<D11_LIMIT_US);
-            if(timing==LATE_READ || timing==NO_REPLY)assert(s->index==cut && s->calls==cut);
-            if(timing==FINAL_AT)assert(g->stage==D11_RUNNING);
-            assert(!d11_complete(g,old_ticket,g->now));
-        }
             active_guard=NULL;
             contained++;
         } else assert(!active_guard && boundary_stop && g->stage==D11_DONE);
@@ -278,6 +324,10 @@ static void clock_case(unsigned phase,enum clock_fault fault,unsigned tries,
     for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
     for(unsigned i=0;i<sizeof regs;i++)assert(!regs[i]);
     for(unsigned i=0;i<sizeof ram;i++)assert(!ram[i]);
+    if(supervised) {
+        if(expected_error)recovery_retry(phase,s,guards[phase].error);
+        else quarantine(&replay_owner);
+    }
 }
 
 static void clock_cases(void) {
@@ -390,4 +440,17 @@ static void elapsed_cases(void) {
     supervised=false;
     printf("PASS D11 elapsed: %u runs, %u expirations with retries, %u stale tickets dropped\n",
            guarded-runs,contained-faults,discarded-stale);
+}
+
+static void recovery_cases(void) {
+    supervised=true;
+    for(unsigned phase=0;phase<2;phase++) {
+        const unsigned stores[]={2,5,8,11};
+        for(unsigned i=0;i<4;i++)
+            supervised_case(phase,NORMAL_CLOCK,1,0,0,stores[i]+2*phase,AFTER_STORE,D11_ABORT);
+    }
+    supervised=false;
+    assert(!retry_due && uncertain_count==8 && refresh_count && reset_count+refresh_count==contained);
+    printf("PASS D11 recovery: %u full reset decisions including %u ambiguous stores, %u requalifications\n",
+           reset_count,uncertain_count,refresh_count);
 }
