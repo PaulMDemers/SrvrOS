@@ -31,6 +31,14 @@ static _Noreturn void finish(const char *s) {
     for (;;) __asm__ volatile("cli; hlt");
 }
 
+#ifdef PRO121_STREAM_VM
+int pro121_stream_vm(void);
+_Noreturn void pro121_stream_failure(const char *message) {
+    trace("stream assertion failed ");
+    finish(message);
+}
+#endif
+
 static bool fixture_safe(bool usb) { (void)usb;
 #ifdef PRO121_CPU_PARK
     return pro121_cpu_safe();
@@ -94,6 +102,10 @@ _Noreturn void pro121_efi_vm_start(void) {
         table[fault[i]]^=1ull<<(i*8);
     }
     trace("prewake table rejects=10 hardware=0\n");
+#ifdef PRO121_STREAM_VM
+    if(pro121_stream_vm()!=0)finish("stream failed\n");
+    trace("stream walks=6 points=5 enabled-empty=1 released=1 private_frames=0 hardware=0\n");
+#endif
 #endif
     struct pro121_efi_expected x=expected;
 #define REJECT(field,reason) do { x=expected; x.field^=1; \

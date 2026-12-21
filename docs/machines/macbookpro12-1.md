@@ -7352,3 +7352,40 @@ physical timing improvement or enabled-empty native acceptance follows.
 Passed `make test-pro121-wake test-pro121-owner test-pro121-efi-import
 test-intel-gt-access`. No native changes, reset, retirement, VT-d
 activation, USB timing changes, SSD intervention or Wi-Fi access.
+
+### Streamlined five-point profile · 21 December 2026
+
+From `28800119a`. The dedicated `build/pro121-stream/native.elf`
+requires `srvros.pro121-bcs=stream` in the exact one-shot EFI recipe.
+The original `first` and `init` images retain their own admission rules.
+The streamlined probe omits both private frame allocations, tile fill
+and readback, and the paired mapping rehearsal. It keeps the inherited
+framebuffer and the permanent 64 KiB firmware ring reservation.
+
+After EFI admission and the paired kernel import, the display reader
+checks the image and tail, then performs six complete walks before
+wake. Each pair checks the layout, all 1,048,576 raw entries against
+the imported baseline and all 16 ring translations. The last two pairs
+share a drift baseline and require four matching requester snapshots,
+CPU root and cache rechecks. The final ordered comparison precedes
+scratch classification and erasure. The existing guarded wake still
+checks the EFI binding before the first handshake write. Receipt replay
+uses `pro121_init_report.replay(..., stream=True)` and requires the
+stream marker before wake, with no private or paired rehearsal records.
+
+`make vm-pro121-stream` built the native image and a separate guest
+fixture. Under OVMF/KVM the guest compared its display walks to the
+imported EFI fixture, observed five enabled-empty samples in RAM,
+released simulated wake and closed all 16 views. It saved and unmounted
+the emulated USB volume and reached the default boot stand-in. Without
+a handoff it recorded refusal. Without a verified USB volume it refused
+to save or reset. The VM exercises shared mapping gates and the wake
+adapter with simulated hardware and platform inputs. It does not boot
+the native ELF on a physical GPU or measure any timing improvement.
+
+Host regressions passed for wake, private frames, CPU exclusion, EFI
+import and GT access. The original init image rebuilt. The stream
+adapter accepted both stable states and refused all 19 pre-wake faults
+without wake writes or blitter samples. No physical staging, GPU reset,
+retirement, VT-d activation, USB timing change, SSD intervention or
+Wi-Fi access.

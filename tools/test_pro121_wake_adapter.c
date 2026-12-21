@@ -1,10 +1,31 @@
 /* Run each case as a fresh boot. Only the register pages, platform and
  * clock are synthetic. Use the real Pro adapter and shared access core. */
+#ifdef PRO121_STREAM_VM
+#include <stddef.h>
+/* Keep fixture symbols distinct from the guest's real USB and EFI paths. */
+#define bootloader_info_request stream_mock_bootloader_info_request
+#define executable_cmdline_request stream_mock_executable_cmdline_request
+#define pci_device_count stream_mock_pci_device_count
+#define pci_device_at stream_mock_pci_device_at
+#define pci_read_config32 stream_mock_pci_read_config32
+#define pci_read_config16 stream_mock_pci_read_config16
+#define pci_read_config8 stream_mock_pci_read_config8
+#define vmm_virt_to_phys_in_space stream_mock_vmm_virt_to_phys_in_space
+#define vmm_map_page_in_space stream_mock_vmm_map_page_in_space
+#define vmm_unmap_page_in_space stream_mock_vmm_unmap_page_in_space
+#define vmm_diagnostic_kernel_alias stream_mock_vmm_diagnostic_kernel_alias
+#define pro121_first_ready stream_mock_pro121_first_ready
+_Noreturn void pro121_stream_failure(const char *);
+#define assert(e) do { if(!(e))pro121_stream_failure(#e "\n"); } while(0)
+#define memcpy __builtin_memcpy
+#define memcmp __builtin_memcmp
+#else
 #include <assert.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#endif
 #include <limine.h>
 #include <srvros/vmm.h>
 #include <srvros/intel_gt_preflight.h>
@@ -39,6 +60,9 @@ static bool p121_gt_live(struct pro121_gt *g){return display_access_held(&g->tok
 #define p121_gt_page_ok(g,p) ((void)(p),p121_gt_live(g))
 #define backing_range_reserved(p,n) ((p)>=0xc0000000ull)
 static void mock_printf(const char *fmt,...) {
+#ifdef PRO121_STREAM_VM
+    (void)fmt;
+#else
     if(!getenv("PRO121_REPORT"))return;
     va_list ap;
     va_start(ap,fmt);
@@ -51,6 +75,7 @@ static void mock_printf(const char *fmt,...) {
         }
     }
     va_end(ap);
+#endif
 }
 #define console_printf mock_printf
 volatile struct limine_bootloader_info_request bootloader_info_request;
@@ -172,9 +197,14 @@ static void protect_ring(void) {
 }
 
 #endif
+#ifdef PRO121_STREAM_VM
+int pro121_stream_vm(void) {
+    fault_case=17;
+#else
 int main(int argc,char **argv) {
     assert(argc==2);
     fault_case=atoi(argv[1]);
+#endif
 #ifdef PRO121_INIT_AUDIT
     assert(fault_case<=CPU_ALIAS && p121_reserve_ring() && !p121_ring_verified);
     p121_ring_verified=ram_observation();
@@ -182,6 +212,10 @@ int main(int argc,char **argv) {
 #else
     protect_ring();
 #endif
+#ifdef PRO121_STREAM_VM
+    char line[]=PRO121_FIRST_PREFIX "0123456789abcdef";
+    assert(p121_recipe(line));
+#else
     char line[600];
     assert(fgets(line,sizeof(line),stdin));
     line[strcspn(line,"\n")]=0;
@@ -189,6 +223,7 @@ int main(int argc,char **argv) {
     char bad[650];
     snprintf(bad,sizeof(bad),"%s srvros.audio=pro121",line);
     assert(!p121_recipe(bad) && !p121_recipe(line+1));
+#endif
     struct limine_executable_cmdline_response cmd={.cmdline=line};
     struct limine_bootloader_info_response b={.name="Limine",.version="11.4.1"};
     struct limine_firmware_type_response efi={.firmware_type=LIMINE_FIRMWARE_TYPE_EFI64};
@@ -252,8 +287,12 @@ int main(int argc,char **argv) {
         assert(!w.bcs_count && !w.engines.reads && !w.observed && !w.released);
         assert(p121_ring_held() && p121_initialize(&w)==P121_BLOCKED);
         assert(display_access_release(&g.token,true));
+#ifdef PRO121_STREAM_VM
+        pro121_stream_failure("unexpected refusal\n");
+#else
         puts("pre-wake refusal verified");
         return 0;
+#endif
     }
 #endif
     p121_report_wake(&w);
@@ -295,6 +334,9 @@ int main(int argc,char **argv) {
     assert(intel_bdw_bcs_port_sealed() && !intel_bdw_bcs_port_claim(&w));
     assert(!intel_bdw_bcs_port_release(&p121_ring) && !intel_bdw_bcs_port_lend(&p121_ring,&w));
     assert(p121_ring_held());
+#ifdef PRO121_STREAM_VM
+    assert(binding_checks && w.released && w.maps==16 && w.retired==16 && w.bcs_count==5);
+#endif
     if(fault_case==16 || fault_case==17) {
         assert(p121_initialize(&w)==(fault_case==16?P121_DISABLED:P121_FIRMWARE));
         for(unsigned i=0;i<5;i++)for(unsigned j=0;j<6;j++) {
@@ -351,4 +393,5 @@ int main(int argc,char **argv) {
             } else assert(!w.completion.complete && w.readers.samples<2);
         } else assert(!w.lease.writes && !w.observed);
     }
+    return 0;
 }

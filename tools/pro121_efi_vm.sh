@@ -8,6 +8,12 @@ src=boot/pro121-handoff
 out=build/pro121-efi
 if [[ ${1:-} == --mapping ]]; then out=build/pro121-map; fi
 if [[ ${1:-} == --first ]]; then out=build/pro121-first; fi
+stream=no
+if [[ ${1:-} == --stream ]]; then
+    stream=yes
+    out=build/pro121-stream
+    set -- --first
+fi
 mkdir -p "$out"
 tmp=$(mktemp -d "$out/trial.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
@@ -153,6 +159,7 @@ run_guest 33
     if [[ $kernel == yes ]]; then
         printf 'SrvrOS importer\nrecord matched\n'
         if [[ ${1:-} == --first ]]; then printf 'prewake table rejects=10 hardware=0\n'; fi
+        if [[ $stream == yes ]]; then printf 'stream walks=6 points=5 enabled-empty=1 released=1 private_frames=0 hardware=0\n'; fi
         if [[ ${1:-} == --mapping || ${1:-} == --first ]]; then printf 'mapping rejects=5\n'; fi
         printf 'PRO121 kernel import synthetic=1 rejects=9 grants=0\nUSB receipt saved and unmounted\ndefault boot reached\n'
     else

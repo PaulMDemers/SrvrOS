@@ -2,7 +2,12 @@
 #define PRO121_FIRST_H
 #include <stdbool.h>
 #include <stdint.h>
-#ifdef PRO121_INIT_AUDIT
+#if defined(PRO121_STREAMLINED)
+#if !defined(PRO121_FIRST) || !defined(PRO121_INIT_AUDIT) || !defined(PRO121_MAPPING_TRACE)
+#error Streamlined observation requires EFI mapping and five-point admission
+#endif
+#define PRO121_BCS_MODE "stream"
+#elif defined(PRO121_INIT_AUDIT)
 #define PRO121_BCS_MODE "init"
 #else
 #define PRO121_BCS_MODE "first"

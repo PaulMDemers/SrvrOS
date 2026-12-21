@@ -11,11 +11,17 @@ from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic
 
 class ProCompletion(unittest.TestCase):
     def test_init_adapter(self):
+        self.check_adapter('init')
+
+    def test_stream_adapter(self):
+        self.check_adapter('stream')
+
+    def check_adapter(self, profile):
         from pro121_init_report import replay, survey
         from test_pro121_first import receipt, session, release
-        exe = 'pro121-init-adapter' + ('.exe' if os.name == 'nt' else '')
+        exe = f'pro121-{profile}-adapter' + ('.exe' if os.name == 'nt' else '')
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
-        cmd = ('srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=init '
+        cmd = (f'srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs={profile} '
                'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=' + 'a'*16)
         # Missing backing and late binding, then the RAM-only survey faults.
         for case in range(21, 40):
@@ -34,7 +40,13 @@ class ProCompletion(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         survey(text.replace(old, new))
                 logs = receipt()
-                data = logs['boot.log'].decode().split('pro121-wake:')[0].replace('bcs=first', 'bcs=init')
+                data = logs['boot.log'].decode().split('pro121-wake:')[0].replace('bcs=first', f'bcs={profile}')
+                stream = profile == 'stream'
+                if stream:
+                    for n in range(4):
+                        data += f'pro121-page: sample={n} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=1\n'
+                    data += ('pro121-stream: layout=2 watched=4 entries=1048576 matches=3 ring=16 '
+                             'shared=49154 guard=1 private_frames=0 writes=0 grant=0\n')
                 data += text + 'pro121-first: end=7 same_table=1 bound=1\n'
                 data += 'list_running=1 receive_running=1 issued_or_active=0\ntranslation=0 root_present=1\n' * 2
                 data += 'observed=1 fenced=1 domain_verified=0 live_allowed=0\n'
@@ -43,10 +55,17 @@ class ProCompletion(unittest.TestCase):
                         data += 'pro121-efi-return: checkpoint=1 guards=1 workspace=8adf57e0\n'
                     data += f'workspace-log: snapshot={name} monotonic_us=1 total_before={len(data)} tail_limit=131072\n'
                     logs[name] = data.encode()
-                self.assertEqual(replay(session, logs, release)['initialization']['state'], state)
-                for old, new in [(b'bound=1', b'bound=0'), (b'fenced=1', b'fenced=0'), (b'bcs=init', b'bcs=test')]:
+                self.assertEqual(replay(session, logs, release, stream=stream)['initialization']['state'], state)
+                with self.assertRaises(ValueError):
+                    replay(session, logs, release, stream=not stream)
+                faults = [(b'bound=1', b'bound=0'), (b'fenced=1', b'fenced=0'),
+                          (f'bcs={profile}'.encode(), b'bcs=' + b'x'*len(profile))]
+                if stream:
+                    faults.extend([(b'matches=3', b'matches=2'), (b'sample=3 valid', b'sample=2 valid'),
+                                   (b'private_frames=0', b'private_frames=1'), (b'pro121-stream:', b'pro121-absent:')])
+                for old, new in faults:
                     with self.assertRaises(ValueError):
-                        replay(session, {k: v.replace(old, new) for k, v in logs.items()}, release)
+                        replay(session, {k: v.replace(old, new) for k, v in logs.items()}, release, stream=stream)
             else:
                 with self.assertRaises(ValueError):
                     survey(text)

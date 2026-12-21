@@ -449,7 +449,16 @@ static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capt
     struct pro121_layout l={0};
     console_write("pro121-fences: begin read-only\n");
     a.fence_entries=b->ggtt_bytes/8;
+#ifdef PRO121_STREAMLINED
+    static uint64_t table[P121_MAX_TABLE];
+    struct pro121_watch layout={.baseline=table};
+    bool complete=private_ram && a.fence_entries==P121_MAX_TABLE && p121_reserve_ring() &&
+        pro121_scan_watched(&l,&work,&scratch,c,&io,&layout) && fenced() &&
+        pro121_stream_pair(&l,&layout,b,0);
+    pro121_stream_clear(table);
+#else
     bool complete=pro121_scan_fences(&l,&work,&scratch,c,&io);
+#endif
     a.fence_entries=0;
     for(unsigned i=0;i<INTEL_BACKING_FENCES;i++) {
         const struct pro121_window *w=&l.windows[i];
@@ -476,7 +485,11 @@ static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capt
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
     if(complete && fenced()) {
         const struct pro121_cpu *cpu=pro121_observe_cpu(&l,b,&a);
+#ifdef PRO121_STREAMLINED
+        if(cpu && fenced())pro121_stream_trial(cpu,&a,&scratch,&work,&io,table);
+#else
         if(private_ram && cpu && fenced())pro121_private_trial(cpu,&a,&scratch,&work,&io);
+#endif
     }
 #else
     (void)private_ram;

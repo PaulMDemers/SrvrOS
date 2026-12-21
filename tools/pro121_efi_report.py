@@ -38,9 +38,10 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
     if first:
         if synthetic or park or residency or peer or wake:
             raise ValueError('invalid first BCS profile')
-        if first is not True and first != 'init':
+        if first is not True and first not in ('init', 'stream'):
             raise ValueError('invalid BCS survey')
-        option = 'srvros.pro121-bcs=init ' if first == 'init' else 'srvros.pro121-bcs=first '
+        profile = 'first' if first is True else first
+        option = f'srvros.pro121-bcs={profile} '
     if wake:
         if not park or peer or residency:
             raise ValueError('invalid wake profile')

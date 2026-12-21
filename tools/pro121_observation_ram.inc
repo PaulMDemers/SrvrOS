@@ -1,4 +1,4 @@
-/* Host only. Input is the EFI fixture plus a separately generated display
+/* Host and VM only. Input is the EFI fixture plus a separately generated display
  * view. No frame allocator, framebuffer data, submission or mapping writer. */
 #include "../kernel/diagnostics/pro121_efi_fixture.h"
 #include "../kernel/src/drivers/pro121_fences.h"
@@ -73,14 +73,7 @@ static bool ram_read(void *ctx,uint32_t off,uint32_t *out) {
     }
     return true;
 }
-static bool ram_layout(const struct pro121_layout *l) {
-    return l->passes==2 && l->entries==P121_MAX_TABLE && l->maps==4136 && !l->retained &&
-        l->reason==6 && l->aux==4 && !l->readers && l->psr_control==0x100001 &&
-        l->psr_status==0x4000000 && l->enabled==1 && !l->primary && !l->first &&
-        !l->windows[0].first && l->windows[0].end==8704 && !l->windows[0].y &&
-        l->windows[0].stride==10240 && l->usable==16128 && l->longest==7423 &&
-        l->run_gpu==8704 && l->span_gpu==8704 && l->run_data==8705 && l->span_data==8705;
-}
+#include "../kernel/src/drivers/pro121_stream.h"
 /* Simulated platform facts. Require four matching PCI snapshots around
  * the two watched checkpoints, independently of the backing endpoint. */
 static bool ram_requester(struct ram_view *v) {
@@ -128,8 +121,13 @@ static bool ram_observation(void) {
         .stolen_entry_base=0x90000000,.stolen_entry_length=0x4000000,.stolen_entry_type=1}};
     const struct intel_backing_io io={&v,ram_endpoint,ram_open,ram_close,ram_read,ram_clock};
     bool ok=false;
-    if(!pro121_collect(&model,&x) || x.live.aliases!=1032194 ||
-       !pro121_read_for_scan(&b,&c,&io) || b.audit.stolen_base!=x.live.stolen)goto done;
+#ifdef PRO121_STREAM_VM
+    /* Compare against the guest importer’s saved table without replacing it. */
+    x.live.stolen=model.config(0x5c);
+#else
+    if(!pro121_collect(&model,&x) || x.live.aliases!=1032194)goto done;
+#endif
+    if(!pro121_read_for_scan(&b,&c,&io) || b.audit.stolen_base!=x.live.stolen)goto done;
     v.scanning=true;
     /* First pair covers layout. Preserve the four watched passes as two
      * checkpoints with no private bands. Compare each pair to the EFI table. */
@@ -138,21 +136,18 @@ static bool ram_observation(void) {
         struct pro121_layout l;
         if(pair==1)w=(struct pro121_watch){.baseline=table};
         if(!ram_guard(&v) || !pro121_scan_watched(&l,&scratch,&b,&c,&io,&w) ||
-           !ram_guard(&v) || !ram_layout(&l) || w.drift || w.hits ||
-           w.passes!=(pair==2?4u:2u) || w.entries!=P121_MAX_TABLE ||
-           !pro121_table_equal(table,w.entries) ||
-           !p121_ring_backing(table,w.entries,b.audit.stolen_base,b.audit.stolen_end))goto done;
+           !ram_guard(&v) || !pro121_stream_pair(&l,&w,&b.audit,pair))goto done;
     }
     /* Exact synthetic layout includes the shared scratch runs, flag bits,
      * framebuffer padding and last guard. Never follow a translation. */
     if(fault_case==BAD_GUARD)table[P121_MAX_TABLE-1]^=2;
     for(unsigned i=0;i<P121_MAX_TABLE;i++)
         if(table[i]!=0x90001001ull+4096ull*(i<16383?i:0))goto done;
-    ok=v.walks==6 && v.checkpoints==6 && w.passes==4;
+    ok=v.walks==6 && v.checkpoints==6 && w.passes==4 && pro121_stream_classes(table,&b.audit);
 done:
     assert(!v.page && v.opened==v.closed && p121_ring_held());
     pro121_clear_words(&b);
-    memset(table,0,sizeof(table));
+    pro121_stream_clear(table);
     if(ok)mock_printf("ram-survey: import=2 layout=2 watched=4 entries=1048576 private_frames=0\n");
     return ok;
 }

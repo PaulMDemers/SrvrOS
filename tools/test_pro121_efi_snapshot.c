@@ -94,7 +94,14 @@ static void return_inputs(void) {
     assert(recipe(0x0123456789abcdef) && !recipe(1));
 #ifdef PRO121_FIRST
     assert(p121_recipe(line) && !p121_recipe(NULL));
-    const char *bad[]={"",PRO121_FIRST_PREFIX "0123456789abcdef extra",
+    const char *bad[]={
+#ifdef PRO121_STREAMLINED
+                       "srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=init "
+                       "srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0123456789abcdef",
+                       "srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=first "
+                       "srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=0123456789abcdef",
+#endif
+                       "",PRO121_FIRST_PREFIX "0123456789abcdef extra",
                        PRO121_FIRST_PREFIX "0123456789abcde",
                        PRO121_FIRST_PREFIX "0123456789abcdeG",
                        "srvros.storage=ram srvros.pro121-efi=observe srvros.workspace-volume=8adf57e0 "

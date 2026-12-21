@@ -19,8 +19,8 @@ def survey(text):
     return dict(wake=wake, initialization=policy, blitter=bcs, routing=routing)
 
 
-def replay(session, logs, release):
-    stages = mappings(session, logs, release, first='init')
+def replay(session, logs, release, *, stream=False):
+    stages = mappings(session, logs, release, first='stream' if stream else 'init')
     text = logs['boot.log'].decode()
     rows = [line for line in text.splitlines() if line.startswith('pro121-first:')]
     if len(rows) != 2:
@@ -33,6 +33,18 @@ def replay(session, logs, release):
             not re.search(rf'^pro121-efi-boot: start={start[1]} ', text, re.M) or
             not text.index(rows[0]) < text.index('pro121-wake: phase=') < text.index('pro121-init: state=') < text.index(rows[1])):
         raise ValueError('missing EFI or wake binding')
+    if stream:
+        expected = [f'pro121-page: sample={n} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=1'
+                    for n in range(4)]
+        expected.append('pro121-stream: layout=2 watched=4 entries=1048576 matches=3 ring=16 '
+                        'shared=49154 guard=1 private_frames=0 writes=0 grant=0')
+        evidence = [line for line in text.splitlines() if line.startswith(
+            ('pro121-stream:', 'pro121-page:', 'pro121-private:', 'pro121-pair:'))]
+        if (evidence != expected or
+                not text.index(rows[0]) < text.index(expected[0]) < text.index(expected[-1]) < text.index('pro121-wake: phase=')):
+            raise ValueError('invalid streamlined mapping or requester evidence')
+    elif 'pro121-stream:' in text:
+        raise ValueError('unexpected streamlined evidence')
     if any(line.startswith(('pro121-', 'bcm43602-')) and not line.startswith('pro121-efi-return: ')
            for line in logs['exit.log'][len(logs['boot.log']):].decode().splitlines()):
         raise ValueError('late diagnostic evidence')

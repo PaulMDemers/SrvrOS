@@ -22,6 +22,7 @@ struct private_trial {
     unsigned created,verified,scanned,returned,phase,reason;
 };
 
+#ifndef PRO121_STREAMLINED
 static uint64_t private_allocate(void *ctx,uint32_t pages) {
     struct private_band *b=ctx;
     if(b->base || pages!=b->pages)return 0;
@@ -135,110 +136,8 @@ static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,ui
     return true;
 }
 
-/* Preserve aperture positions before private_classify groups the saved
- * words in place. Only a uniform, present interior in the stolen range
- * identifies a candidate. No target dereference or physical address log. */
-enum { P121_SHARED_RANGES=32 };
-struct private_shared {
-    struct { unsigned first,end; } ranges[P121_SHARED_RANGES];
-    unsigned runs,total,guard,guard_present;
-    bool valid;
-};
-static struct private_shared private_locate(const uint64_t *words,uint64_t base,uint64_t end) {
-    struct private_shared s={0};
-    const uint64_t mask=0x0000007ffffff000ull;
-    uint64_t ref=words[P121_APERTURE],pa=ref&mask;
-    if(!(ref&1) || ref>>39 || pa<base || pa>=end)return s;
-    for(unsigned i=P121_APERTURE+1;i<P121_MAX_TABLE-1;i++)
-        if(words[i]!=ref)return s;
-    for(unsigned i=0;i<P121_APERTURE;i++) {
-        uint64_t v=words[i];
-        if(!(v&1) || (v&mask)!=pa)continue;
-        if(v!=ref)return s;
-        if(!s.runs || s.ranges[s.runs-1].end!=i) {
-            if(s.runs==P121_SHARED_RANGES)return s;
-            s.ranges[s.runs++].first=i;
-        }
-        s.ranges[s.runs-1].end=i+1;
-        s.total++;
-    }
-    uint64_t guard=words[P121_MAX_TABLE-1];
-    s.guard_present=guard&1;
-    s.guard=guard==ref;
-    if(s.guard_present && (guard&mask)==pa && !s.guard)return s;
-    s.valid=true;
-    return s;
-}
-
-/* Only operate on the saved words, after all MMIO views have retired.
- * Keep aperture and guard references in the grouping, but count only the
- * interior off-aperture slots in the five mutually exclusive classes. */
-struct private_classes {
-    unsigned zero,invalid,unknown,single,uniform,mixed;
-    unsigned groups,largest,cross,stolen,longest,flags;
-};
-static struct private_classes private_classify(uint64_t *words,unsigned count,
-                                              uint64_t base,uint64_t end) {
-    const uint64_t mask=0x0000007ffffff000ull,outside=1ull<<63;
-    struct private_classes c={0};
-    unsigned used=0,run=0;
-    uint64_t last=0;
-    for(unsigned i=0;i<count;i++) {
-        uint64_t v=words[i],pa=v&mask;
-        bool interior=i>=P121_APERTURE && i+1<count;
-        if(interior) {
-            if(!v)c.zero++;
-            else if(!(v&1))c.invalid++;
-            else if(v>>39)c.unknown++;
-            else {
-                if(pa>=base && pa<end)c.stolen++;
-                run=v==last?run+1:1;
-                if(run>c.longest)c.longest=run;
-                last=v;
-            }
-            if(!(v&1) || v>>39)run=0;
-        }
-        if((v&1) && !(v>>39))words[used++]=v|(interior?0:outside);
-        else if(v>>39 && (v&1) && !interior)c.unknown++;
-    }
-    /* In-place binary radix grouping by physical page only. The high
-     * software tag and low flag bits never participate in the key. */
-    for(uint64_t bit=1ull<<38;bit>=4096;bit>>=1) {
-        uint64_t prefix=mask&~(2*bit-1);
-        for(unsigned first=0;first<used;) {
-            unsigned split=first;
-            uint64_t key=words[first]&prefix;
-            do {
-                if(!(words[first]&bit)) {
-                    uint64_t tmp=words[split];
-                    words[split++]=words[first];
-                    words[first]=tmp;
-                }
-                first++;
-            } while(first<used && (words[first]&prefix)==key);
-        }
-    }
-    for(unsigned i=0;i<used;) {
-        unsigned start=i,n=0;
-        uint64_t v=words[i];
-        bool mixed=false;
-        do {
-            if(!(words[i]&outside))n++;
-            if((words[i]^v)&4095)mixed=true;
-            i++;
-        } while(i<used && !((words[i]^v)&mask));
-        if(!n)continue;
-        if(i-start==1){c.single++;continue;}
-        c.groups++;
-        if(i-start!=n)c.cross+=n;
-        if(mixed)c.mixed+=n;
-        else {
-            c.uniform+=n;
-            if(n>c.largest){c.largest=n;c.flags=v&4095;}
-        }
-    }
-    return c;
-}
+#endif
+#include "pro121_classes.h"
 
 #ifndef PRO121_PRIVATE_TEST
 static bool private_cpu_views(const struct private_trial *t,const struct pro121_cpu *cpu,uint64_t root) {
@@ -246,6 +145,9 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
     if(!vmm_diagnostic_sole_kernel_root(root) || !x86_cache_snapshot(&fresh,&io) ||
        !x86_cache_equal(&fresh,&cpu->before))return false;
+#ifdef PRO121_STREAMLINED
+    (void)t;
+#else
     for(unsigned n=0;n<P121_PRIVATE_BANDS;n++) {
         const struct private_band *b=&t->band[n];
         uint64_t va=(uintptr_t)pmm_phys_to_virt(b->base);
@@ -261,6 +163,7 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
            !x86_cache_range(&fresh,b->base,b->pages,leaf.pat_index,&m,&p,&e,&checks) ||
            !checks || m!=6 || p!=6 || e!=6)return false;
     }
+#endif
     return true;
 }
 
@@ -288,6 +191,9 @@ static bool private_requester(struct private_trial *t,struct backing_adapter *a,
     return true;
 }
 
+#ifdef PRO121_STREAMLINED
+#include "pro121_stream.inc"
+#else
 static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *cpu,
                                struct backing_adapter *a,const struct pro121_backing *pro,
                                struct pro121_scan *work,const struct intel_backing_io *io) {
@@ -371,4 +277,5 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
         pro121_gt_audit(a,cpu,t.pci[9],t.pci[10]);
     else console_write("pro121-gt: refused prerequisites\n");
 }
+#endif
 #endif
