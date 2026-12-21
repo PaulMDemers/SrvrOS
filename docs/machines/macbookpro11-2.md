@@ -9,6 +9,12 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 D11 clock scope · 21 December 2026
+
+Continuing #681 with a separate d11clock diagnostic, host fixtures and
+return verifier on unchanged pins. Gate BAR0 +1408 on the measured
+reset and IOST profile under the same PCI fence. No clock, reset, BAR
+or selector writes. No driver attachment, DMA enablement or Home changes.
 
 ### BCM4360 D11 wrapper page correction · 21 December 2026
 
