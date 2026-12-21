@@ -7141,3 +7141,22 @@ checkpoint passed, Ubuntu boot ID changed, GRUB next_entry cleared and
 both standard releases verified. The operator confirmed automatic
 return to Ubuntu. The enabled-empty path still needs a native five-point
 capture. Firmware and peer exclusion remain unproven.
+
+### Controlled copy and five-point return · 21 December 2026
+
+Session `00066327b2b494ad-00` repeated release `8aa3bdedad27991c`.
+After three warm-ups, all 15 private 4 KiB copies verified and closed.
+Five Ubuntu clients reported 49,440 ns of copy time in total. The
+archived receipt hashes are in
+`hardware-macbookpro12-1/init-copy-8aa3bdedad27991c/return.sha256`.
+
+All five BCS samples from 2,044 through 105,496 µs were disabled.
+Both engine passes agreed. The three mapping stages matched session
+`000663278cea40b4-00`. The kernel and replay selected `preserve_disabled`
+with the 64 KiB buffer protected and port sealed. Wake closed at
+107,370 µs. All 16 temporary wake mappings and 4,123 survey windows
+closed. No mapping writes, reset, retirement or grants. Both SSD
+engines remained running in both samples, translation was off and
+Wi-Fi was fenced. The return checkpoint passed, GRUB next_entry cleared
+and both standard releases verified. Automatic return awaits operator
+confirmation. The enabled-empty five-point path remains unverified.
