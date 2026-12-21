@@ -1,5 +1,14 @@
 /* Private scheduler build. Use real thread stacks, scheduler selection,
  * FPU state and switch assembly, with deterministic ticks and no devices. */
+/* Keep synthetic scheduler callbacks distinct from process.c symbols. */
+#define process_should_exit_current vm_should_exit
+#define process_current_kill_status vm_kill_status
+#define process_exit vm_exit
+#define process_account_cpu vm_account_cpu
+#define process_pid vm_pid
+#define process_admit_prepared_child vm_admit_child
+#define process_admit_user_worker vm_admit_worker
+#define process_resolve_user_binding vm_resolve_binding
 #include "../src/scheduler.c"
 
 static uint64_t ticks;
@@ -55,4 +64,13 @@ bool window_reap(uint64_t id) {
     thread_storage_bytes-=SCHEDULER_STACK_SIZE;
     *t=(struct thread){0};
     return true;
+}
+
+/* No device, signal delivery or I/O services in this guest. Fail loudly
+ * if teardown unexpectedly reaches one of those dependencies. */
+void net_process_wake(struct process *p){(void)p;halt_forever();}
+void keyboard_wake_waiters(void){halt_forever();}
+void pty_wake(void){halt_forever();}
+void sync_commit_owner_end(uint64_t seq,uint64_t thread,uint64_t start,uint64_t end){
+    (void)seq;(void)thread;(void)start;(void)end;halt_forever();
 }

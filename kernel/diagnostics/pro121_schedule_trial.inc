@@ -47,6 +47,9 @@ static void peer(void *arg) {
     for(unsigned i=0;i<8;i++){
         CHECK(!exiting && !permit && twin() && empty_slot(0) && !(reserved_guard_flags()&512));
         CHECK(read_cr3()==peer_root && pro121_window_read(SLOT)==1);
+        CHECK(image_touch(i) && pro121_window_write(0x401000)==1);
+        CHECK(image_denied() && !image_step() && twin());
+        CHECK(!vmm_protect_page_in_space(peer_root,0x401000,RW|VMM_PAGE_USER));
         uint64_t old=0,unused=1;
         CHECK(!vmm_create_address_space(&unused) && !unused);
         CHECK(!vmm_prepare_user_kernel_mappings(peer_root));
@@ -105,7 +108,7 @@ static void private_root_test(void) {
     vmm_destroy_address_space(peer_root);
     peer_root=0;
     CHECK(vmm_diagnostic_sole_kernel_root(kernel_cr3) && pmm_free_frames()==free);
-    trace("PASS private branch refused, 3 child tables reclaimed\n");
+    trace("PASS untracked private branch refused, 3 child tables reclaimed\n");
 }
 static void schedule_start(void) {
     CHECK(fpu_init());
@@ -113,6 +116,19 @@ static void schedule_start(void) {
     owner=scheduler_current_thread_id();
     private_root_test();
     CHECK(owner && vmm_create_address_space(&peer_root) && twin());
+    CHECK(image_create(peer_root));
+    CHECK(twin());
+    /* A tracked leaf with unexpected permissions and an extra leaf in
+     * the same PT must each prevent admission before either is used. */
+    struct vmm_reserved_guard drift={0},extra={0};
+    CHECK(vmm_protect_page_in_space(peer_root,0x401000,RW|VMM_PAGE_USER));
+    CHECK(!admit(&drift) && detail.walk.reason==VMM_ALIAS_ROOT && !reserved_guard.owner);
+    CHECK(vmm_protect_page_in_space(peer_root,0x401000,VMM_PAGE_USER|VMM_PAGE_NO_EXECUTE) && twin());
+    uint64_t removed=0;
+    CHECK(vmm_map_page_in_space(peer_root,0x402000,frames[3],RW|VMM_PAGE_USER));
+    CHECK(!admit(&extra) && detail.walk.reason==VMM_ALIAS_ROOT && !reserved_guard.owner);
+    CHECK(vmm_unmap_page_in_space(peer_root,0x402000,&removed) && removed==frames[3] && twin());
+    trace("PASS private process image, permission drift and extra leaf refused\n");
     worker=window_spawn(peer,peer_root);
     CHECK(worker && worker!=owner && window_pinned(peer_root));
     CHECK(!window_select(worker+1,peer_root) && !window_select(worker,peer_root+4096));
@@ -122,12 +138,29 @@ static void schedule_start(void) {
 static void replacement(void *arg) {
     (void)arg;
     CHECK(read_cr3()==peer_root && scheduler_current_thread_id()==worker);
-    CHECK(pro121_window_read(SLOT)==1);
+    CHECK(pro121_window_read(SLOT)==1 && image_touch(0));
+}
+/* With one CPU, IRQs masked and I/O services disabled, no writer or
+ * new scheduler pin can intervene between admission and destruction. */
+bool window_release_ready(uint64_t root){
+    return root==peer_root && read_cr3()==kernel_cr3 && window_owner() &&
+           !(reserved_guard_flags()&512) && !reserved_guard.owner && !permit &&
+           empty_slot(0) && !window_pinned(root) && twin();
 }
 static void retire(void) {
     CHECK(!window_pinned(peer_root) && window_reap(worker));
     uint64_t old=peer_root;
-    vmm_destroy_address_space(old);
+    CHECK(twin() && image_step() && twin());
+    /* A fresh guard interrupts retirement after one page. No runnable
+     * context pins the root here, so this refusal must come from VMM. */
+    struct vmm_reserved_guard retry={0};
+    CHECK(admit(&retry) && image_denied() && !image_step() && twin());
+    CHECK(vmm_reserved_guard_close(&retry,&inventory,&detail));
+    for(unsigned i=1;i<PRIVATE_PAGES;i++)CHECK(image_step() && twin());
+    struct vmm_reserved_guard late={0};
+    CHECK(admit(&late) && !image_finish() && twin());
+    CHECK(vmm_reserved_guard_close(&late,&inventory,&detail));
+    CHECK(image_finish());
     CHECK(!find_address_space_record(old) && pmm_frame_has_tag(old,PMM_FRAME_FREE));
     peer_root=0;
     CHECK(vmm_diagnostic_sole_kernel_root(kernel_cr3));
@@ -136,7 +169,7 @@ static void schedule_finish(void) {
     CHECK(turns==8 && denials==2 && scheduler_preemptions()==4 && window_switches()==16);
     /* Even after close, a continuation still pins the root. */
     exiting=true;
-    CHECK(window_pinned(peer_root));
+    CHECK(window_pinned(peer_root) && !image_step());
     vmm_destroy_address_space(peer_root);
     CHECK(twin());
     scheduler_yield();
@@ -144,10 +177,13 @@ static void schedule_finish(void) {
     uint64_t stale=worker;
     retire();
     CHECK(vmm_create_address_space(&peer_root) && twin());
+    CHECK(image_create(peer_root));
+    CHECK(twin());
     worker=window_spawn(replacement,peer_root);
     CHECK(worker>stale && !window_select(stale,peer_root));
     scheduler_yield();
     CHECK(window_switches()==20 && window_owner());
     retire();
+    trace("PASS 2 process lifetimes, 10 pages, guarded retry, futex and heap cleanup\n");
     trace("PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused\n");
 }

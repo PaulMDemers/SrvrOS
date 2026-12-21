@@ -2172,9 +2172,15 @@ static bool process_unmap_tracked_page_checked(struct process *process,uint64_t 
     int64_t i=process_mapping_index(process,page);uint64_t physical=0;
     if(i<0 || !vmm_virt_to_phys_in_space(process->address_space,page,&physical) ||
        physical!=process->mappings[i].physical_address)return false;
+#ifndef SRVROS_PRO121_PROCESS_VM
     process_futex_invalidate_page(process,page);
+#endif
     uint64_t removed=0;
     if(!vmm_unmap_page_in_space(process->address_space,page,&removed) || removed!=physical)return false;
+#ifdef SRVROS_PRO121_PROCESS_VM
+    /* The VM retries denied retirement with the original futex intact. */
+    process_futex_invalidate_page(process,page);
+#endif
     pmm_free_frame(physical);process->mappings[i]=process->mappings[--process->mapping_count];return true;
 }
 

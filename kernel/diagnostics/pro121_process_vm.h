@@ -1,0 +1,17 @@
+#ifndef PRO121_PROCESS_VM_H
+#define PRO121_PROCESS_VM_H
+#include <stdbool.h>
+#include <stdint.h>
+
+enum { PRIVATE_PAGES=5 };
+struct private_page {uint64_t va,pa,flags;};
+bool image_heap_start(void);
+bool image_create(uint64_t root);
+bool image_records(uint64_t root,struct private_page *out,unsigned *count);
+bool image_touch(unsigned turn);
+bool image_denied(void);
+bool image_step(void);
+bool image_finish(void);
+bool window_release_ready(uint64_t root);
+bool window_pinned(uint64_t root);
+#endif

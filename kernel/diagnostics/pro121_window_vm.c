@@ -81,7 +81,10 @@ static struct vmm_alias_ram ram[VMM_ALIAS_RAM_LIMIT];
 static struct vmm_alias_inventory inventory;
 static struct vmm_unmapped_detail detail;
 static unsigned count,bits,completed;
-static uint64_t frames[4],bar,serial;
+static uint64_t frames[4],serial;
+#ifndef SRVROS_PRO121_SCHEDULE_VM
+static uint64_t bar;
+#endif
 static uint64_t *tables[3],*top;
 static uint32_t scratch[1024];
 static bool window_permits(unsigned kind,uint64_t va,uint64_t pa,uint64_t flags) {
@@ -274,6 +277,9 @@ _Noreturn void pro121_window_vm_start(void) {
     }
     pmm_init(m,hhdm_request.response->offset);
     vmm_init();
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    CHECK(image_heap_start());
+#endif
     uint64_t free=pmm_free_frames();
     prepare();
     trace("private branch ready\n");

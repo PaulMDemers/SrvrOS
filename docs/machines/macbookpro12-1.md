@@ -8285,3 +8285,57 @@ Regression checks passed for `vm-pro121-window`, `test-io-scheduler`,
 `test-vmm-alias-inventory` and `test-pro121-post-exit`. The ordinary kernel
 built without the guest hooks. Its preprocessed scheduler and VMM sources
 matched the baseline.
+
+### Private mappings and retryable retirement in the scheduled VM · 21 December 2026
+
+The updated `make vm-pro121-schedule` uses the [process fixture](../../kernel/diagnostics/pro121_process_vm.c)
+with the kernel's process slots, image generation, mapping array, heap,
+PMM, futex records and VMM. The companion pins remain as above, on the
+SrvrOS baseline `c7dfd75d2`. The guest warms the heap for the full
+65,536-record allocation before sampling free frames because the heap
+retains its chunks. It also checks live heap usage after each release.
+
+The [private walk](../../kernel/diagnostics/pro121_schedule_inventory.inc)
+now checks the lower half of one registered peer at both ends of each
+kernel inventory. Each child must be a unique PMM-tagged page table in
+the root's VMM registry. Every 4 KiB leaf must match a process record,
+the original frame, the user-frame tag and expected permissions, with
+hardware accessed and dirty bits allowed. The five-page test spans two
+PML4 entries and includes a read-only page. Extra leaves, permission
+drift and an untracked branch each prevented admission. The worker
+read and wrote private data across scheduler turns and faulted on a
+write to the read-only page.
+
+The [scheduled trial](../../kernel/diagnostics/pro121_schedule_trial.inc)
+exercised two process lifetimes. A denied new mapping returned its
+unpublished frame. A blocked unmap preserved the original wait key,
+mapping, frame and translation. The VM build of the checked unmap moves
+futex invalidation after confirmed removal. A suspended worker pinned
+the root through guard close. After worker exit the guest retired one
+page, acquired a fresh guard, verified refusal and retried after close.
+Another guard delayed final release with zero leaves remaining. Only
+after the last guard closed did cleanup release mapping storage, child
+tables, the root and the process slot. The second image received a new
+PID and generation and zeroed pages. Both lifetimes recovered the heap
+baseline and the final free-frame count matched the warmed baseline.
+
+QEMU/KVM completed 20 context switches, both synthetic 2,048-page walks
+and 4,099 revocations. The two-vCPU entry and changed final PTE were
+rejected as expected. The guest uses masked interrupts, injected ticks
+and kernel workers. It stages mmap metadata and a futex key directly.
+There is no ring-3 program, queued futex waiter, device service or full
+process-exit syscall in this test.
+
+Production cleanup remains a separate gate. Ordinary unmap can still
+free a tracked frame on refusal, private cleanup can halt, and root
+destruction has no failure return. The VM retires through the checked
+path and calls final cleanup only when empty and unpinned. Before
+integration, propagate refusal through all teardown and rollback callers
+and test real exit, cancellation and waiters. No hardware ownership is
+granted by these checks.
+
+Regression checks passed for `vm-pro121-window`, `test-process-mapping-storage`,
+`test-process-private-lifecycle`, `test-futex-contracts`,
+`test-vmm-alias-inventory`, `test-pro121-post-exit` and `test-io-scheduler`.
+The ordinary kernel built without guest helpers. Production `process.c`
+matched the baseline after preprocessing.
