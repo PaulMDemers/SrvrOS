@@ -374,11 +374,18 @@ recovery verified. The operator observed 2 then 2 and automatic
 restart. The PCI command check stopped before BAR or controller
 access. The signal does not identify which bit caused the refusal.
 
-Next scope on `86f982578` with unchanged pins is to withdraw inherited
-bus mastering on this integrated controller, verify halted register
-access and distinguish that path in the wake report. Cover the Air
-PCI and xHCI guards, pulse decoder and trial observer. Keep USB
-unmounted, interrupts paused and the display untouched. The Air6,1
+**USB command accepted, register address unresolved.** Revision 7
+`bfb2947f3cd07439` at `04fdce9cc` saved startup in
+`session-00066329dfb58821-00`. All four hashes, installed image and
+recovery verified. The operator observed 2 then 1. The saved address
+was unavailable under the original rules or assignment failed.
+The signal does not establish whether bus mastering was withdrawn.
+
+Next scope on `86f982578` with unchanged pins is to restore the saved
+64 KiB USB register window even if firmware assigned another address.
+Cover the integrated controller's PCI handoff, fault tests, signal
+decoder and trial observer. Keep USB unmounted, interrupts paused
+and the display untouched. The Air6,1
 Home update on `ed685b4dd` overlaps boot tooling and deskd. Keep this
 hardware comparison on the existing base pending integration.
 
