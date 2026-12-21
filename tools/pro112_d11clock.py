@@ -1,0 +1,46 @@
+"""Require two matching IOCTL observations and the prior D11 wrapper profile."""
+import json
+import re
+import sys
+from pathlib import Path
+
+import pro112_d11state as state
+import pro112_fence
+from pro112_binding import require
+
+HEADER = state.HEADER.replace("loads=8", "loads=10")
+CLOCK = re.compile(r"pro112-d11clock: pass=([01]) offset=0x1408 ioctl=0x000000000000([0-9a-f]{4}) "
+                   r"writes=0 attach=0")
+
+
+def receipt(text, final):
+    lines = [s for s in text.splitlines() if s.startswith(("pro112-d11state", "pro112-d11clock"))]
+    require(len(lines) == 5 and lines[0] == HEADER, "incomplete D11 clock evidence")
+    values = []
+    for i, line in enumerate(lines[3:]):
+        m = CLOCK.fullmatch(line)
+        require(m and int(m[1]) == i, "IOCTL address, order or width")
+        values.append(int(m[2], 16))
+    v = values[0]
+    require(v == values[1] and v not in (0xffff, 0xdead), "dead or changing IOCTL")
+    clean = state.cc.selector.CLEAN
+    block = "\n".join([*lines, clean.replace("loads=2", "loads=22")])
+    require(block in text, "D11 clock count or cleanup")
+    baseline = "\n".join([state.HEADER, *lines[1:3], clean.replace("loads=2", "loads=20")])
+    sample = state.receipt(text.replace(block, baseline), final)
+    require(sample["reset_asserted"] and sample["iost"] == "0x1008", "unexpected wrapper profile")
+    sample.update(wrapper_loads=10, total_loads=22, ioctl=hex(v), clock_enable=bool(v & 1),
+                  force_gated_clocks=bool(v & 2), other_bits=hex(v & ~3))
+    return sample
+
+
+def verify(folder):
+    evidence = pro112_fence.verify(folder)
+    sample = receipt((folder/"boot.log").read_text(), False)
+    require(sample == receipt((folder/"exit.log").read_text(), True), "D11 clock exit mismatch")
+    evidence["d11clock"] = sample
+    return evidence
+
+
+if __name__ == "__main__":
+    print(json.dumps(verify(Path(sys.argv[1])), indent=2))

@@ -313,6 +313,11 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
         console_printf("pro112-d11state-data: pass=%u before=%x control=%x iost=%x after=%x\n",
             (uint64_t)i,(uint64_t)d11.sample[i][RESET_BEFORE],(uint64_t)d11.sample[i][RESET_CTL],
             (uint64_t)d11.sample[i][IO_STATUS],(uint64_t)d11.sample[i][RESET_AFTER]);
+#ifdef SRVROS_PRO112_D11CLOCK
+    if (ok) for (unsigned i=0;i<2;i++)
+        console_printf("pro112-d11clock: pass=%u offset=0x1408 ioctl=%x writes=0 attach=0\n",
+            (uint64_t)i,(uint64_t)d11.sample[i][IO_CONTROL]);
+#endif
 #elif defined(SRVROS_PRO112_BOARDID)
     total+=board.loads+board.guards;
 #ifdef SRVROS_PRO112_FULLROM
