@@ -7120,3 +7120,24 @@ receipt corruption. Replay the three returned USB snapshots with
 points, software seal, wake closure and DMA observations. One physical
 boot can qualify only the state encountered. Preserve failures without
 rearming. Production scheduling, USB timing and companion pins unchanged.
+
+### Native five-point initialization return · 21 December 2026
+
+Release `8aa3bdedad27991c` from `c0cbe799f`, session
+`000663278cea40b4-00`. Archived USB snapshot hashes are in
+`hardware-macbookpro12-1/init-8aa3bdedad27991c/return.sha256`.
+All three mapping stages matched both monitored shutdown boots. The
+same-boot table and platform binding passed. All five BCS readings
+from 2,040 through 105,577 µs showed the disabled tuple. Both engine
+passes agreed with no pending work. The kernel and replay selected
+`preserve_disabled`. The software port stayed sealed and the verified
+64 KiB reservation remained held. All three routing samples agreed.
+
+Wake closed at 107,482 µs. All 16 wake windows and 4,123 survey windows
+closed. No GPU mapping writes, grants, reset or retirement. Both samples
+showed VT-d translation off and the SSD command and receive engines
+running without active commands. Wi-Fi remained fenced. The return
+checkpoint passed, Ubuntu boot ID changed, GRUB next_entry cleared and
+both standard releases verified. Automatic return awaits operator
+confirmation. The enabled-empty path still needs a native five-point
+capture. Firmware and peer exclusion remain unproven.
