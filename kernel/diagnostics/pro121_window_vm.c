@@ -7,6 +7,7 @@ static bool window_permits(unsigned,uint64_t,uint64_t,uint64_t);
 #define SRVROS_PRO121_WINDOW_VM
 #ifdef SRVROS_PRO121_SCHEDULE_VM
 #include <srvros/scheduler.h>
+#include <srvros/timer.h>
 #include <srvros/fpu.h>
 static bool window_owner(void),window_root(unsigned,uint64_t);
 extern bool window_pinned(uint64_t);
@@ -69,20 +70,12 @@ static void exceptions(void) {
     uint64_t addr=(uint64_t)pro121_window_fault;
     idt[14][0]=(addr&65535)|(8ull<<16)|(0x8eull<<40)|((addr&0xffff0000)<<32);
     idt[14][1]=addr>>32;
-#ifdef SRVROS_PRO121_SCHEDULE_VM
-    extern void window_user_gate(void);
-    addr=(uint64_t)window_user_gate;
-    idt[128][0]=(addr&65535)|(8ull<<16)|(0xeeull<<40)|((addr&0xffff0000)<<32);
-    idt[128][1]=addr>>32;
-    extern void window_timer_gate(void);
-    addr=(uint64_t)window_timer_gate;
-    idt[32][0]=(addr&65535)|(8ull<<16)|(0x8eull<<40)|((addr&0xffff0000)<<32);
-    idt[32][1]=addr>>32;
-#endif
     __asm__ volatile("lidt %0"::"m"(desc):"memory");
 }
 
-#define SLOT 0xffffc00000001000ull
+/* Reserve the PT next to the production xAPIC VA. The timer is only
+ * mapped after the inspection and fault-probe phase has finished. */
+#define SLOT 0xffffc000fee01000ull
 #define OTHER (SLOT+4096)
 #define RO (VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITE_THROUGH)
 #define RW (VMM_PAGE_NO_EXECUTE|VMM_PAGE_WRITABLE)
@@ -109,7 +102,7 @@ static void branch(uint64_t leaf) {
     for(unsigned j=0;j<3;j++) {
         CHECK(pmm_frame_has_tag(frames[j],PMM_FRAME_PAGE_TABLE));
         for(unsigned i=0;i<512;i++) {
-            uint64_t want=j<2 ? (i==0 ? frames[j+1]|3 : 0) : (i==1 ? leaf : 0);
+            uint64_t want=j<2 ? (i==(j?pd_index(SLOT):pdpt_index(SLOT)) ? frames[j+1]|3 : 0) : (i==1 ? leaf : 0);
             CHECK((tables[j][i]&~(want?32ull:0))==want);
         }
     }
@@ -122,8 +115,8 @@ static void prepare(void) {
         CHECK(frames[j]);
         if(j<3)tables[j]=memset(pmm_phys_to_virt(frames[j]),0,4096);
     }
-    tables[0][0]=frames[1]|3;
-    tables[1][0]=frames[2]|3;
+    tables[0][pdpt_index(SLOT)]=frames[1]|3;
+    tables[1][pd_index(SLOT)]=frames[2]|3;
     uint64_t empty=0;
     CHECK(__atomic_compare_exchange_n(top,&empty,frames[0]|3,false,__ATOMIC_SEQ_CST,__ATOMIC_SEQ_CST));
     invlpg(SLOT);

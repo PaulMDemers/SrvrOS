@@ -1,4 +1,4 @@
-/* Real process slots and mapping storage. No userspace dispatch or devices. */
+/* Disposable user images with production syscall and interrupt dispatch. */
 #include "pro121_process_vm.h"
 #include <srvros/halt.h>
 #include "../src/process.c"
@@ -19,7 +19,7 @@ static bool user_trial,cancelling;
 static unsigned phase;
 static uint64_t status_pending,trial_root,trial_thread;
 static unsigned retry_count;
-static bool sibling_drained,wake_dispatched;
+static bool sibling_drained,wake_dispatched,invalid_stack_refused,worker_created;
 static bool retained_image(void){
     return image && image->allocated && image->pid==pid && image->image_generation==generation &&
            image->address_space==trial_root && image->mappings==storage;
@@ -59,7 +59,7 @@ bool image_create(uint64_t root){
 bool image_records(uint64_t root,struct private_page *out,unsigned *count){
     *count=0;
     if(!image)return true;
-    if(!image->allocated || image->active==image->exiting || image->pid!=pid || image->image_generation!=generation ||
+    if(!image->allocated || (image->active==image->exiting && !(user_trial && phase==5 && image->active && !sibling_drained)) || image->pid!=pid || image->image_generation!=generation ||
        image->address_space!=root || image->mappings!=storage || image->mapping_count>((user_trial && (phase==1 || phase==2))?PRIVATE_LIMIT:PRIVATE_PAGES) ||
        !image->mmap_regions[0].used || image->mmap_regions[0].base!=pages[0] ||
        image->mmap_regions[0].length!=8192 || image->mmap_next!=pages[0]+8192)return false;
@@ -142,27 +142,32 @@ bool image_finish(void){
 /* A suspended syscall holds the original mapping boundary until its
  * checked rollback succeeds. No process can be released on that stack. */
 extern const unsigned char window_program[],window_program_end[];
-extern bool window_bind(void *,uint64_t,struct fpu_state *);
+extern const unsigned char peer_program[];
+extern uint64_t window_worker_id(void *,uint64_t,uint64_t);
+extern void window_publish_worker(uint64_t);
+extern void window_arm_timer(void);
 extern bool window_blocked(struct scheduler_wait_queue *,unsigned);
-_Static_assert(SYS_EXIT==2 && SYS_MMAP==62 && SYS_FUTEX_WAIT==85 && SYS_FUTEX_WAKE==86,"VM program ABI");
+_Static_assert(SYS_EXIT==2 && SYS_MMAP==62 && SYS_FUTEX_WAIT==85 && SYS_FUTEX_WAKE==86 && SYS_THREAD_CREATE==79 && SYS_YIELD==23,"VM program ABI");
 #define REQUIRE(x) do {if(!(x)){console_write("FAIL " #x "\n");halt_forever();}}while(0)
 
 bool image_user_start(uint64_t root,bool cancel){
     user_trial=true;
     cancelling=cancel;
-    sibling_drained=wake_dispatched=false;
+    sibling_drained=wake_dispatched=invalid_stack_refused=worker_created=false;
     phase=0;
     status_pending=trial_thread=retry_count=0;
     trial_root=root;
-    if(!image_create(root) || process_exit_status(pid,NULL))return false;
+    if(!image_create(root) || !allocate_kernel_stack(image) || process_exit_status(pid,NULL))return false;
     uintptr_t n=(uintptr_t)window_program_end-(uintptr_t)window_program;
     if(!n || n>PAGE_SIZE)return false;
     uint8_t *code=pmm_phys_to_virt(original[1].pa);
     for(uintptr_t i=0;i<n;i++)code[i]=window_program[i];
     return true;
 }
-bool image_user_bind(void){
-    return window_bind(image,generation,&image->fpu);
+_Noreturn void image_enter(void *arg){
+    (void)arg;
+    scheduler_set_user_context(image,trial_root,image->kernel_stack_top,generation);
+    usermode_enter(pages[1],pages[1],0,0,0,0);
 }
 static bool rollback_owner(void){
     uint64_t pa;
@@ -194,10 +199,19 @@ void window_retry_rollback(struct process *p,uint64_t boundary){
 }
 extern void window_preempt_exit(void);
 _Noreturn void window_defer_exit(uint64_t status){
+    if(process_current_user_thread()){
+        struct process_user_thread *t=process_current_user_thread();
+        REQUIRE(t==&image->user_threads[0] && phase==5 && image->exiting && image->active &&
+                status==status_pending && !watch->active_waits && !watch->wait_queue.waiters && !sibling_drained);
+        t->active=false;
+        image->active=false;
+        sibling_drained=true;
+        scheduler_exit_current();
+        halt_forever();
+    }
     REQUIRE(user_trial && retained_image() && scheduler_current_thread_id()==trial_thread && phase==4 && image==process_current() && image->active &&
             status==(cancelling?128+SRV_SIGNAL_KILL:42) && watch->active_waits==1 &&
             !watch->wait_queue.waiters && !sibling_drained && wake_dispatched!=cancelling);
-    image->active=false;
     image->exiting=true;
     status_pending=image->exit_status=status;
     phase=5;
@@ -206,23 +220,25 @@ _Noreturn void window_defer_exit(uint64_t status){
     scheduler_exit_current();
     halt_forever();
 }
-extern void syscall_dispatch(struct isr_frame *);
-extern void window_timer_interrupt(bool);
-void window_interrupt(struct isr_frame *frame){
+extern void __real_isr_dispatch(struct isr_frame *);
+extern void window_timer_return(bool);
+void __wrap_isr_dispatch(struct isr_frame *frame){
     bool second=scheduler_current_thread_id()!=trial_thread && trial_thread;
     if(frame->vector==32 && frame->cs==8){
         REQUIRE(!second && phase==5 && (frame->rflags&512) && image==process_current() &&
                 !sibling_drained && watch->active_waits==1 && !watch->wait_queue.waiters);
-        window_timer_interrupt(true);
+        __real_isr_dispatch(frame);
+        window_timer_return(true);
         return;
     }
     uint64_t stack=pages[second?2:0];
     REQUIRE(user_trial && image==process_current() && image->address_space==vmm_current_address_space() &&
-        frame->cs==0x23 && frame->ss==0x1b && !!(frame->rflags&512)==second &&
+        frame->cs==0x23 && frame->ss==0x1b && (frame->rflags&512) &&
         frame->rip>=pages[1] && frame->rip<pages[1]+4096 && frame->rsp>=stack && frame->rsp<=stack+4096);
     if(frame->vector==32){
         REQUIRE(second && phase==3);
-        window_timer_interrupt(false);
+        __real_isr_dispatch(frame);
+        window_timer_return(false);
         return;
     }
     REQUIRE(frame->vector==128);
@@ -234,7 +250,7 @@ void window_interrupt(struct isr_frame *frame){
                 frame->rdx==(SRV_PROT_READ|SRV_PROT_WRITE) &&
                 frame->rcx==(SRV_MAP_FIXED|SRV_MAP_ANONYMOUS|SRV_MAP_PRIVATE) &&
                 frame->r8==UINT64_MAX && !frame->r9);
-        syscall_dispatch(frame);
+        __real_isr_dispatch(frame);
         uint64_t pa;
         REQUIRE(frame->rax==UINT64_MAX && phase==2 && retry_count==2 && image->mapping_count==PRIVATE_PAGES &&
                 !vmm_virt_to_phys_in_space(image->address_space,arg,&pa) &&
@@ -244,33 +260,52 @@ void window_interrupt(struct isr_frame *frame){
         phase=3;
         return;
     }
+    if(op==SYS_THREAD_CREATE){
+        uintptr_t offset=(uintptr_t)peer_program-(uintptr_t)window_program;
+        REQUIRE(!second && phase==3 && !worker_created && arg==pages[1]+offset &&
+                frame->rsi==0x121 && !frame->rcx &&
+                frame->rdx==(invalid_stack_refused?pages[2]:pages[1])+4096);
+        uint64_t free=pmm_free_frames();
+        __real_isr_dispatch(frame);
+        struct process_user_thread *t=&image->user_threads[0];
+        if(!invalid_stack_refused){
+            REQUIRE(frame->rax==UINT64_MAX && !t->used && image->next_thread_id==2 && pmm_free_frames()==free);
+            invalid_stack_refused=true;
+        }else{
+            REQUIRE(frame->rax==2 && t->tid==2 && t->used && t->active && t->owner==image &&
+                    t->entry==arg && t->stack_top==pages[2]+4096 && t->arg==0x121);
+            window_publish_worker(window_worker_id(t,trial_root,generation));
+            worker_created=true;
+        }
+        return;
+    }
+    if(op==SYS_YIELD){
+        /* The worker has entered ring 3 with the requested argument and
+         * stack. Yield to let bootstrap admit the guard before timing. */
+        REQUIRE(second && worker_created && phase==3 && arg==0x121 &&
+                process_current_user_thread()==&image->user_threads[0] && frame->rsp==pages[2]+4096);
+        __real_isr_dispatch(frame);
+        REQUIRE(frame->rax==0 && image_user_progress(3));
+        window_arm_timer();
+        return;
+    }
     if(op==SYS_FUTEX_WAIT){
-        REQUIRE(phase==3 && arg==pages[3] && !frame->rsi && !frame->rdx);
-        syscall_dispatch(frame);
-        if(second){
-            REQUIRE(phase==5 && process_should_exit_current() && frame->rax==UINT64_MAX &&
-                    !watch->active_waits && !watch->wait_queue.waiters && !sibling_drained);
-            sibling_drained=true;
-            scheduler_exit_current();
-            halt_forever();
-        }
-        REQUIRE(phase==4 && frame->rax==(cancelling?UINT64_MAX:0) && watch->active_waits==1);
-        if(cancelling){
-            REQUIRE(process_should_exit_current());
-            process_exit(process_current_kill_status());
-        }
+        REQUIRE(worker_created && phase==3 && arg==pages[3] && !frame->rsi && !frame->rdx);
+        __real_isr_dispatch(frame);
+        /* Production interrupt return handles both cancellation cases. */
+        REQUIRE(!second && !cancelling && phase==4 && frame->rax==0 && watch->active_waits==1);
         return;
     }
     if(op==SYS_FUTEX_WAKE){
         REQUIRE(!second && phase==4 && !cancelling && arg==pages[3] && frame->rsi==1 &&
                 watch->wait_queue.waiters==1 && !wake_dispatched);
-        syscall_dispatch(frame);
+        __real_isr_dispatch(frame);
         REQUIRE(frame->rax==1 && !watch->wait_queue.waiters && watch->active_waits==1);
         wake_dispatched=true;
         return;
     }
     REQUIRE(op==SYS_EXIT && phase==4 && !second && !cancelling && arg==42);
-    syscall_dispatch(frame);
+    __real_isr_dispatch(frame);
     halt_forever();
 }
 bool image_user_progress(unsigned stage){

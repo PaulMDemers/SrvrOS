@@ -8450,3 +8450,38 @@ entry points. Regression checks passed for `vm-pro121-window`,
 `test-syscall-cancel`, `test-process-mapping-storage`,
 `test-process-private-lifecycle`, `test-futex-contracts`,
 `test-vmm-alias-inventory`, `test-pro121-post-exit` and `test-io-scheduler`.
+
+### Production worker creation and local timer routing · 21 December 2026
+
+In `make vm-pro121-schedule`, the [ring-3 program](../../kernel/diagnostics/pro121_user_vm.S)
+now requests a worker through `SYS_THREAD_CREATE`. A read-only stack
+was rejected with the thread slot unused, next ID still 2 and free frame
+count unchanged. Retrying with a writable stack returned ID 2. The worker
+entered through `usermode_enter`, checked its argument and yielded through
+`SYS_YIELD`. The guest checked its stack pointer, process binding,
+address space, image generation and separate FPU state.
+
+After the early fault probes, the guest installs the kernel IDT and
+initializes the IRQ layer and virtual local APIC with the legacy PIC
+masked. Diagnostic wrappers forward to the kernel ISR and IRQ dispatchers.
+For each vector 32 delivery the guest observed the in-service bit set
+before dispatch, exactly one tick added and the bit cleared after EOI.
+Two deliveries preempted the user loop and two exercised kernel exit.
+Both normal exit and cancellation passed with two queued futex waiters,
+18 switches per case, deferred cleanup and restored frame and heap counts.
+
+Both single-CPU boots passed these checks. The altered mapping digest
+was rejected after cleanup and the two-CPU configuration refused entry.
+The guest still supplies the initial process, controls timer windows,
+substitutes device services and uses a diagnostic reaper. It suppresses
+recursive exit checks during the forced exit interruption. This covers
+software interrupts and the local timer on one CPU. External device IRQs,
+I/O APIC routing, concurrent CPUs and native hardware remain untested.
+No passthrough, GPU reset or retirement, VT-d activation, USB timing,
+SSD or Wi-Fi changes were involved.
+
+The separate window VM and host checks for thread IDs, IRQ handlers and
+completion, FPU traps, syscall cancellation, mapping storage, private
+lifetimes, futexes, VMM aliases, post-exit protection and I/O scheduling
+passed. The ordinary kernel built without the diagnostic dispatch wrappers
+or worker and preemption probes.

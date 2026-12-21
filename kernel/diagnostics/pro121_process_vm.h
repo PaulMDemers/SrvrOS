@@ -15,7 +15,7 @@ bool image_finish(void);
 bool window_release_ready(uint64_t root);
 bool window_pinned(uint64_t root);
 bool image_user_start(uint64_t root,bool cancel);
-bool image_user_bind(void);
+_Noreturn void image_enter(void *);
 bool image_user_progress(unsigned stage);
 bool image_resume_peer(void);
 bool image_two_blocked(void);

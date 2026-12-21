@@ -190,29 +190,43 @@ static void schedule_finish(void) {
 
 /* The VM has exactly one virtual xAPIC. Only enter with the QEMU
  * signature and one CPU already verified. Never expose this page to CPL3. */
-#define TIMER_VA (SLOT+8192)
+#include "../src/arch/x86_64/lapic.h"
+#include "../src/arch/x86_64/irq.h"
+#define TIMER_VA (SLOT-4096)
 static volatile uint32_t *const apic=(volatile uint32_t *)TIMER_VA;
 static volatile unsigned deliveries;
 static volatile bool irq_resumed,exit_irq;
-extern uint64_t window_sibling(uint64_t);
+bool window_exit_interrupt(void){return exit_irq;}
+extern void idt_init(void);
+extern volatile uint64_t timer_irq_ticks;
+extern void __real_irq_dispatch(uint64_t);
+void window_publish_worker(uint64_t id){
+    CHECK(!sibling && id>worker && scheduler_current_thread_id()==worker);
+    sibling=id;
+}
 extern bool window_reap_sibling(uint64_t);
-extern void window_irq_tick(bool);
+
 static void timer_map(void){
     uint32_t a,d;
     __asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(0x1b));
     CHECK(!d && (a&0xfffffc00u)==0xfee00800u);
-    CHECK(vmm_map_page_in_space(kernel_cr3,TIMER_VA,0xfee00000,RO|VMM_PAGE_WRITABLE));
-    CHECK(vmm_kernel_mmio_pat3_matches(kernel_cr3,TIMER_VA,0xfee00000,bits,true));
-    __asm__ volatile("outb %0,$0x21; outb %0,$0xa1"::"a"((uint8_t)255));
+    /* Replace the early fault-only IDT with the production gates. */
+    idt_init();
+    irq_init();
+    CHECK(irq_legacy_pic_mask()==0xffff && !kernel_mapping_count && lapic_init());
+    CHECK(kernel_mapping_count==1 && kernel_mappings[0].virtual_address==TIMER_VA &&
+        vmm_kernel_mmio_page_matches(kernel_cr3,TIMER_VA,0xfee00000,bits,true));
     apic[0x320/4]=1u<<16;
     apic[0x80/4]=0;
-    apic[0xf0/4]=0x1ff;
 }
 static void timer_unmap(void){
     uint64_t old;
     apic[0x320/4]=1u<<16;
     apic[0x380/4]=0;
+    CHECK(!(reserved_guard_flags()&512) && vmm_diagnostic_sole_kernel_root(kernel_cr3) &&
+          kernel_mapping_count==1 && kernel_mappings[0].virtual_address==TIMER_VA);
     CHECK(vmm_unmap_page_in_space(kernel_cr3,TIMER_VA,&old) && old==0xfee00000);
+    kernel_mappings[--kernel_mapping_count]=(struct kernel_mapping){0};
 }
 static void arm(void){
     apic[0x3e0/4]=3;
@@ -235,21 +249,27 @@ void window_preempt_exit(void){
     CHECK(deliveries==2 && irq_resumed && scheduler_current_thread_id()==worker);
     exit_irq=false;
 }
-void window_timer_interrupt(bool kernel){
-    CHECK(kernel==exit_irq && scheduler_current_thread_id()==(kernel?worker:sibling) && read_cr3()==peer_root &&
-          !(reserved_guard_flags()&512) && (apic[0x110/4]&1) && deliveries<2);
-    apic[0xb0/4]=0;
+/* Observe the real IRQ handler before preemption. EOI and tick
+ * advancement must have completed when it hands control back to IDT. */
+void __wrap_irq_dispatch(uint64_t vector){
+    CHECK(vector==32 && scheduler_current_thread_id()==(exit_irq?worker:sibling) &&
+          read_cr3()==peer_root && !(reserved_guard_flags()&512) &&
+          (apic[0x110/4]&1) && deliveries<2);
+    uint64_t tick=timer_irq_ticks;
+    __real_irq_dispatch(vector);
+    CHECK(timer_irq_ticks==tick+1 && timer_ticks()==tick+1 && !(apic[0x110/4]&1));
     if(++deliveries==1)arm();
     else apic[0x320/4]=1u<<16;
-    window_irq_tick(kernel);
+}
+void window_timer_return(bool kernel){
+    CHECK(kernel==exit_irq && scheduler_current_thread_id()==(kernel?worker:sibling));
     if(deliveries==2)irq_resumed=true;
 }
-extern _Noreturn void window_enter_user(void *);
 static void user_lifetime(bool cancel){
     uint64_t free=pmm_free_frames(),before=window_switches(),previous=worker;
     CHECK(vmm_create_address_space(&peer_root) && image_user_start(peer_root,cancel) && twin());
-    worker=window_spawn(window_enter_user,peer_root);
-    CHECK(worker>previous && image_user_bind());
+    worker=window_spawn(image_enter,kernel_cr3);
+    CHECK(worker>previous);
     scheduler_yield();
     CHECK(image_user_progress(1) && twin());
     guard=(struct vmm_reserved_guard){0};
@@ -267,7 +287,6 @@ static void user_lifetime(bool cancel){
     uint64_t switches=window_switches(),preemptions=scheduler_preemptions();
     deliveries=0;
     irq_resumed=false;
-    sibling=window_sibling(peer_root);
     CHECK(sibling>worker);
     scheduler_yield();
     CHECK(deliveries==2 && !irq_resumed && window_switches()==switches+2 &&
@@ -289,7 +308,8 @@ static void user_lifetime(bool cancel){
     CHECK(!image_step() && !image_finish() && image_user_progress(5) && twin());
     CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail));
     retire();
-    CHECK(image_user_done() && window_switches()==before+17 && pmm_free_frames()==free);
+    CHECK(image_user_done() && window_switches()==before+18 && pmm_free_frames()==free);
+    trace("PASS SYS_THREAD_CREATE, IDT and IRQ dispatch, 4 tick and EOI checks\n");
     trace("PASS syscall_dispatch, 2 queued waiters, 4 LAPIC interrupts, user and exit preempted\n");
     trace(cancel?"PASS ring3 cancellation, blocked futex, rollback and deferred reap\n":
                  "PASS ring3 exit, blocked futex, rollback and deferred reap\n");
