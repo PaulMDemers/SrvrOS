@@ -256,7 +256,7 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
 #ifdef SRVROS_PRO121_TIMELINE
     w->awake_us=w->lease.last-w->lease.begin;
     if(!p121_bcs(w,0,NULL))goto release;
-#ifdef PRO121_FIRST
+#if defined(PRO121_FIRST) && !defined(PRO121_INIT_AUDIT)
     goto release;
 #endif
     if(!p121_guard_series(w,0) || !p121_bcs(w,1,NULL))goto release;
@@ -324,7 +324,7 @@ static void p121_report_wake(const struct p121_wake *w) {
             (uint64_t)n,(uint64_t)intel_engine_pages[e],(uint64_t)v[0],(uint64_t)v[1],
             (uint64_t)v[2],(uint64_t)v[3],(uint64_t)v[4],(uint64_t)v[5]);
     }
-#ifdef PRO121_FIRST
+#if defined(PRO121_FIRST) && !defined(PRO121_INIT_AUDIT)
     console_printf("pro121-first: awake_us=%u samples=%u protected=%u backing=%u sealed=%u retire=0 grant=0\n",
         w->awake_us,(uint64_t)w->bcs_count,(uint64_t)p121_ring_held(),
         (uint64_t)p121_ring_verified,(uint64_t)intel_bdw_bcs_port_sealed());

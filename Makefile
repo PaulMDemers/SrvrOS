@@ -5774,12 +5774,19 @@ vm-pro121-efi-kernel: $(P121_EFI)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --kernel
 P121_FIRST := build/pro121-first
 P121_FIRST_FLAGS := -DPRO121_MAPPING_TRACE -DPRO121_FIRST
+# Independent native profile. Retain pre-wake EFI admission, then run the
+# read-only five-point survey instead of stopping after point zero.
+$(P121_FIRST)/init-probe.o: kernel/src/drivers/intel_display_probe.c
+$(P121_FIRST)/init-probe.o: private P121_FIRST_FLAGS += -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_TIMELINE
+$(P121_FIRST)/init-native.o: kernel/diagnostics/pro121_efi_native.c
+$(P121_FIRST)/init-native.o $(P121_FIRST)/init-probe.o: private P121_FIRST_FLAGS += -DPRO121_INIT_AUDIT
+-include $(P121_FIRST)/init-native.d $(P121_FIRST)/init-probe.d
 $(P121_FIRST)/probe.o: kernel/src/drivers/intel_display_probe.c
 $(P121_FIRST)/probe.o: private P121_FIRST_FLAGS += -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_TIMELINE
 $(P121_FIRST)/native.o: kernel/diagnostics/pro121_efi_native.c
 $(P121_FIRST)/vm.o: kernel/diagnostics/pro121_efi_vm.c
 $(P121_FIRST)/snapshot.o: kernel/diagnostics/pro121_efi_snapshot.c
-$(P121_FIRST)/vm.o $(P121_FIRST)/probe.o $(P121_FIRST)/native.o $(P121_FIRST)/snapshot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) $(wildcard kernel/diagnostics/pro121_*.h)
+$(P121_FIRST)/init-native.o $(P121_FIRST)/init-probe.o $(P121_FIRST)/vm.o $(P121_FIRST)/probe.o $(P121_FIRST)/native.o $(P121_FIRST)/snapshot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) $(wildcard kernel/diagnostics/pro121_*.h)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(P121_FIRST_FLAGS) -c $(filter %.c,$^) -o $@
 -include $(P121_FIRST)/vm.d $(P121_FIRST)/probe.d $(P121_FIRST)/native.d $(P121_FIRST)/snapshot.d
@@ -5792,6 +5799,8 @@ $(P121_TRACE)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_T
 	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
 $(P121_TRACE)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_TRACE)/snapshot.o $(P121_TRACE)/vm.o $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+$(P121_FIRST)/init-native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_FIRST)/snapshot.o $(P121_FIRST)/init-native.o $(P121_FIRST)/init-probe.o $(P121_EFI)/port.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
 $(P121_FIRST)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_FIRST)/snapshot.o $(P121_FIRST)/native.o $(P121_FIRST)/probe.o $(P121_EFI)/port.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
 $(P121_FIRST)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_FIRST)/snapshot.o $(P121_FIRST)/vm.o $(KERNEL_OBJ) kernel/linker.ld
@@ -11005,12 +11014,13 @@ build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c kernel/diag
 
 .PHONY: test-pro121-wake
 test-core: test-pro121-wake
-test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE)
+test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE)
 	$<
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_completion.py
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
 build/tests/pro121-first-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DPRO121_FIRST
-build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE): kernel/diagnostics/pro121_first.h tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro121-init-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DPRO121_FIRST -DPRO121_INIT_AUDIT
+build/tests/pro121-init-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE): kernel/diagnostics/pro121_first.h tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_routes.inc kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(P121_ADAPTER_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)

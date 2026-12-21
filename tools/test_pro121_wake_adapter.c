@@ -225,7 +225,7 @@ int main(int argc,char **argv) {
     assert(display_access_acquire(123,&g.token));
     p121_run_wake(&w,&gt);
     p121_report_wake(&w);
-#ifdef PRO121_FIRST
+#if defined(PRO121_FIRST) && !defined(PRO121_INIT_AUDIT)
     assert(p121_ring_held() && !intel_bdw_bcs_port_claim(&w));
     assert(!w.observed && !w.engines.reads && !w.packets && p121_initialize(&w)==P121_BLOCKED);
     enum p121_entry expected=fault_case==16?P121_DISABLED:fault_case==17?P121_FIRMWARE:P121_BLOCKED;

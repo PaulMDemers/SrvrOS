@@ -7103,3 +7103,20 @@ built the native image and passed the 17 reader cases, synthetic EFI
 handoff, receipt, default return, missing-record and absent-media controls.
 The VM does not exercise physical Broadwell registers. The revised
 adapter has not been booted on this machine.
+
+### Dedicated EFI initialization trial · 21 December 2026
+
+The point-zero profile deliberately returns before the full checks.
+Build `build/pro121-first/init-native.elf` for the separate
+`srvros.pro121-bcs=init` recipe. It retains the Pro EFI handoff,
+pre-wake table match and platform guards. It runs the existing five
+points, paired engine and completion surveys and route observations
+during one bounded wake. No desktop, GPU reset, retirement, translation
+changes or queue writes. The original first-read recipe stays separate.
+
+Host adapter tests passed for both queue states, refusal cases and
+receipt corruption. Replay the three returned USB snapshots with
+`pro121_init_report.replay` to check the EFI binding, protection, five
+points, software seal, wake closure and DMA observations. One physical
+boot can qualify only the state encountered. Preserve failures without
+rearming. Production scheduling, USB timing and companion pins unchanged.

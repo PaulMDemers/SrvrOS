@@ -10,6 +10,39 @@ from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic
 
 
 class ProCompletion(unittest.TestCase):
+    def test_init_adapter(self):
+        from pro121_init_report import replay, survey
+        from test_pro121_first import receipt, session, release
+        exe = 'pro121-init-adapter' + ('.exe' if os.name == 'nt' else '')
+        path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
+        cmd = ('srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=init '
+               'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=' + 'a'*16)
+        for case, state in [(16, 'preserve_disabled'), (17, 'preserve_firmware'), (4, None), (15, None)]:
+            text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
+                                           text=True, env=dict(os.environ, PRO121_REPORT='1'))
+            if state:
+                self.assertEqual(survey(text)['initialization']['state'], state)
+                for old, new in [('protected=1', 'protected=0'), ('retire=0', 'retire=1'), ('grant=0', 'grant=1')]:
+                    with self.assertRaises(ValueError):
+                        survey(text.replace(old, new))
+                logs = receipt()
+                data = logs['boot.log'].decode().split('pro121-wake:')[0].replace('bcs=first', 'bcs=init')
+                data += text + 'pro121-first: end=7 same_table=1 bound=1\n'
+                data += 'list_running=1 receive_running=1 issued_or_active=0\ntranslation=0 root_present=1\n' * 2
+                data += 'observed=1 fenced=1 domain_verified=0 live_allowed=0\n'
+                for name in logs:
+                    if name == 'exit.log':
+                        data += 'pro121-efi-return: checkpoint=1 guards=1 workspace=8adf57e0\n'
+                    data += f'workspace-log: snapshot={name} monotonic_us=1 total_before={len(data)} tail_limit=131072\n'
+                    logs[name] = data.encode()
+                self.assertEqual(replay(session, logs, release)['initialization']['state'], state)
+                for old, new in [(b'bound=1', b'bound=0'), (b'fenced=1', b'fenced=0'), (b'bcs=init', b'bcs=test')]:
+                    with self.assertRaises(ValueError):
+                        replay(session, {k: v.replace(old, new) for k, v in logs.items()}, release)
+            else:
+                with self.assertRaises(ValueError):
+                    survey(text)
+
     def test_first_adapter(self):
         exe = 'pro121-first-adapter' + ('.exe' if os.name == 'nt' else '')
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
