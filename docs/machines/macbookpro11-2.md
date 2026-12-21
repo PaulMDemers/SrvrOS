@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 cold and warm EFI comparison · 21 December 2026
+
+Ubuntu reached poweroff.target before the cold repeat of 53e79b39ab4daa8f.
+Both boots used the same qualified image. All six pre-Limine selector
+reads returned D11 (0x18001000). All eight four-word headers matched
+across EFI and the fenced kernel. BAR0 and endpoint AER status matched.
+RP03 Device Status was 0x0010 cold and 0x0011 warm.
+
+The candidate two-byte write to BAR0 +0x43c was already logged at both
+EFI checkpoints. Poweroff alone cannot establish that the endpoint lost
+power or distinguish a retained record from a recurring transaction.
+The selector at transaction time remains unknown. Do not replay the write.
+
+EFI inherited Command 0x0006. The kernel fence held at 0x0402 through
+exit. No STA attachment or DMA grant. All four cold snapshots matched
+archive replay. All 388 prior files survived unchanged. Ubuntu verified
+PCI recovery, clean exFAT, unchanged GRUB and no pending boot selection.
+
 ### BCM4360 header present before Limine · 21 December 2026
 
 Warm reboot 53e79b39ab4daa8f (e469ea8c1) passed. Before Limine the
