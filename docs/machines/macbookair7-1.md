@@ -217,12 +217,27 @@ results. All 392 prior files matched and both offline checks passed.
 Ubuntu reconnected on channel 161. Recovery verified and request
 cleared. No boot armed.
 
-The [endurance trial](../testing.md#air71-bcm4360-endurance) uses a
-separate private kernel and the same six GETs. Each connection must
-stay active across two 30-second pauses. Record the longest gap in
-observed worker progress, busy ticks and per-pass radio time. Keep
-the short worker image's bootstrap and shutdown checks. Hardware
-qualification is pending.
+The [endurance trial](../testing.md#air71-bcm4360-endurance) at
+`ae4c4fab6`, release `f0db1c30a7d9546a`, stopped on the second TCP
+open in the first association. WPA2, DHCP, gateway resolution, DNS
+and the first GET passed. Across the 30-second pause the worker polled
+3,001 times with a maximum observed gap of 13,381 µs. Ten busy ticks
+drained without timeout. The next SYN had no matching TCP receive
+before the two-second limit (`end=3`). The second GET, loss injection
+and reconnect were never reached. Radio time was 41.575 s. Endurance
+remains unqualified.
+
+All ten protected transmits retired with no driver fault. The worker
+stopped, the address cleared, keys were removed and the radio
+disconnected. All 7,873 DMA mappings were released. The exit snapshot
+verified and the incomplete result replayed from archive. All 395 prior
+files matched. Offline checks passed, Ubuntu Wi-Fi recovered, the used
+ticket was cleared and no boot is armed.
+
+Investigate the gateway return path after idle. The diagnostic accepts
+solicited ARP replies but ignores incoming ARP requests. Count requests
+for the leased address and rejected TCP frames around the second SYN
+before assigning a cause. Keep addresses and packet contents private.
 
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.
