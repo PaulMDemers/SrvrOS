@@ -9,6 +9,39 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 cold and warm AER headers match · 21 December 2026
+
+The cold repeat and warm run used the same qualified d4820ad610024399
+image (6a5d6be89). Ubuntu recorded poweroff.target before the cold run.
+Two prior poweroffs yielded no new USB sessions and remain inconclusive.
+
+Both copies on each successful boot matched across all four header words.
+BAR0 was identical. Both decoded as a Memory Write from requester 00:00.0
+covering bytes +0x43c and +0x43d relative to the observed BAR0. RP03 Device
+Status was 0x0010 cold and 0x0011 warm. Endpoint status remained 0x0012,
+with Completer Abort and Advisory Non-Fatal already visible in EFI.
+
+If the primary window selected D11 revision 42 at the time of the request,
+the [Broadcom AC layout](https://github.com/RMerl/asuswrt-merlin/blob/master/release/src-rt-6.x.4708/include/d11.h#L240-L275)
+places the 16-bit receive queue 1 buffer end pointer (rcv_bm_ep_q1) there.
+The legacy layout labels the same offset rcmta_size. Offline review of
+the pinned STA 6.30.223.271 object found no direct +0x43c entry in 1,277
+records across the four revision 42 initialization tables. The two examined
+direct D11 write paths skip revision 42. This leaves indirect accesses and
+other software unresolved.
+
+The repeat establishes matching observations. The event-time selector,
+write payload, writer and freshness remain unknown. A retained header and
+a recurring transaction could produce the same result. Do not replay it.
+A useful next comparison would capture the header and primary selector
+in EFI before Limine, subject to separate read-only qualification.
+
+Both fences held through exit after a single Command change from 0x0006
+to 0x0402. No driver attachment, DMA grant or BAR access. Four snapshots
+matched archive replay per successful boot. All 380 prior files survived
+the cold repeat unchanged. Ubuntu recovery verified PCI binding, clean
+exFAT, unchanged GRUB and no pending one-shot selection.
+
 ### BCM4360 fenced AER header capture · 21 December 2026
 
 Warm reboot d4820ad610024399 (6a5d6be89) passed. EFI, early kernel and
