@@ -9,6 +9,12 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### PCIe service and firmware-first audit scope · 21 December 2026
+
+From f7b854da5, main ed685b4dd reviewed. Compare saved firmware, both
+boot pairs, linked diagnostic and current kernel sources against the
+Apple ownership hypothesis. Host checks and documentation only. No
+native, shared subsystem or dependency changes.
 
 ### Per-boot PCI0 decision and bounded RAM ECAM simulation · 21 December 2026
 
