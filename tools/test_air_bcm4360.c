@@ -2597,24 +2597,52 @@ static bool proof_success(void) {
 
 #if defined(SRVROS_AIR71_ATTACH) && defined(SRVROS_AIR71_RECEIVE)
 static int air71_proof_trial(void) {
-    assert(proof_case() && !lease_case());
+    assert(proof_case() && lease_case()==air71_dhcp);
     uint8_t pmk[32]={1},sn[32]={2},next[32]={3};
     for(int m=STA_PREPARE;m<=STA_ASSOCIATE;m++)air_bcm4360_prepare(m);
     air_bcm4360_prove(pmk,sn,true,next,true);
     for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i] && !next[i]);
     assert(!grants && !preparing && !prove_mode && !rejoin.enabled && !lease.requested);
+    air_bcm4360_prove(pmk,sn,!air71_dhcp,NULL,false);
+    assert(!grants && !preparing && !prove_mode && !lease.requested);
     memcpy(pmk,hs_pmk,32);memcpy(sn,hs_sn,32);
     if(PROOF("badkey"))pmk[1]^=1;
-    air_bcm4360_prove(pmk,sn,false,NULL,false);
+    air_bcm4360_prove(pmk,sn,air71_dhcp,NULL,false);
     for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i]);
     air_bcm4360_prepare(STA_ASSOCIATE);
     const struct sta_link *l=&link_result;
     assert(proof_erased && retired && !bus && !maps && !session_os && !watching && !held_buffer);
     assert(grants==1 && exposed && frees==1 && calls==2 && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
-    assert(!client_mode && !lease.requested && !l->data_mode && !l->data_tx && !provider_live);
+    assert(!client_mode && lease.requested==air71_dhcp && !l->data_mode && !provider_live);
+    assert(!lease.worker && !lease.arp && !lease.queries && !lease.syn);
+    assert(air71_dhcp || !l->data_tx);
     assert(radio_result.stopped && radio_result.fenced && l->installed==l->removed);
     for(unsigned i=0;i<sizeof secret;i++)assert(!((uint8_t *)&secret)[i]);
     for(unsigned i=0;i<sizeof live_join;i++)assert(!((uint8_t *)&live_join)[i]);
+    if(air71_dhcp) {
+        bool success=PROOF("pairbarlease") || PROOF("pairbarleasegroup");
+        if(passed!=success)fprintf(stderr,"phase=%s step=%u configured=%d cleared=%d tx=%u released=%u rx=%u check=%u\n",
+            phase,l->proof_step,lease.configured,lease.cleared,l->data_tx,l->data_released,l->protected_checked,l->check);
+        assert(passed==success && lease.configured==success);
+        assert(lease.registered && lease.admitted && lease.retired && lease.cleared);
+        /* The sealed registry keeps its slot but must refuse every callback. */
+        struct net_device_link down;
+        uint8_t frame[64]={0};
+        const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
+        assert(!net_device_selected_is(&id) && !net_device_link(&down));
+        assert(!net_device_poll(1,false) && !net_device_send(frame,sizeof frame));
+        assert(!lease_probe.identity && !deferred.size && l->active && l->removed);
+        assert(!l->data_fault && l->data_tx==l->data_released && l->data_tx<=3);
+        assert(scan.policy_restored && radio_result.filter_restored && l->disconnected);
+        assert(radio_result.unmaps==radio_result.rx_maps+radio_result.tx_maps && l->finished==l->freed);
+        assert(!radio_result.allocated && !radio_result.active && !radio_result.timers && !radio_result.pending);
+        if(success) {
+            assert(!strcmp(phase,"dhcp-complete") && l->data_tx==2 && lease.offer && lease.ack);
+            assert(lease.delivered==2 && lease.received==2 && l->protected_valid);
+        } else assert(!lease.ack && strcmp(phase,"dhcp-complete"));
+        printf("PASS Air7,1 DHCP %s\n",scenario);
+        return 0;
+    }
     if(passed!=proof_success())fprintf(stderr,"phase=%s step=%u check=%u maps=%u finished=%u\n",
         phase,l->proof_step,l->check,radio_result.tx_maps,l->finished);
     assert(passed==proof_success());

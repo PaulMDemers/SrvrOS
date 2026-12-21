@@ -10569,6 +10569,7 @@ build/tests/air72-park-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKT
 build/tests/air72-idle-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK -DSRVROS_AIR72_IDLE
 build/tests/air72-rc6-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_RC6
 build/tests/air71-wpa-proof-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA
+build/tests/air71-dhcp-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP
 build/tests/air71-associate-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_ASSOC
 build/tests/air71-probe-once-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_PROBE
 build/tests/air71-tx-hold-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_HOLD
@@ -10577,7 +10578,7 @@ build/tests/air71-sustain-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DE
 build/tests/air71-receive-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE
 build/tests/air71-prepare-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE
 build/tests/air71-attach-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH
-build/tests/air71-wpa-proof-boot$(HOST_EXE) build/tests/air71-associate-boot$(HOST_EXE) build/tests/air71-probe-once-boot$(HOST_EXE) build/tests/air71-tx-hold-boot$(HOST_EXE) build/tests/air71-discover-boot$(HOST_EXE) build/tests/air71-sustain-boot$(HOST_EXE) build/tests/air71-receive-boot$(HOST_EXE) build/tests/air71-prepare-boot$(HOST_EXE) build/tests/air71-attach-boot$(HOST_EXE) build/tests/air72-rc6-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air71-dhcp-boot$(HOST_EXE) build/tests/air71-wpa-proof-boot$(HOST_EXE) build/tests/air71-associate-boot$(HOST_EXE) build/tests/air71-probe-once-boot$(HOST_EXE) build/tests/air71-tx-hold-boot$(HOST_EXE) build/tests/air71-discover-boot$(HOST_EXE) build/tests/air71-sustain-boot$(HOST_EXE) build/tests/air71-receive-boot$(HOST_EXE) build/tests/air71-prepare-boot$(HOST_EXE) build/tests/air71-attach-boot$(HOST_EXE) build/tests/air72-rc6-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP $(HOME_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/air72-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP
@@ -10911,6 +10912,20 @@ $(AIR71_WPA)/main.o $(AIR71_WPA)/boot.o $(AIR71_WPA)/air_bcm4360.o: $(ZIG) $(LIM
 -include $(addprefix $(AIR71_WPA)/,main.d boot.d air_bcm4360.d)
 $(AIR71_WPA)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
         $(addprefix $(AIR71_WPA)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_DHCP := build/air71-dhcp
+.PHONY: air71-dhcp
+air71-dhcp: $(AIR71_DHCP)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_DHCP)/main.o: kernel/src/main.c
+$(AIR71_DHCP)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_DHCP)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_DHCP)/main.o $(AIR71_DHCP)/boot.o $(AIR71_DHCP)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_DHCP)/,main.d boot.d air_bcm4360.d)
+$(AIR71_DHCP)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_DHCP)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
 	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
 
 # Only v55 maps the two PWM pages under the native presenter.
@@ -11712,6 +11727,14 @@ test-air71-probe-once: build/tests/air71-probe-once$(HOST_EXE) build/tests/air71
 test-air71-associate: build/tests/air71-associate$(HOST_EXE) build/tests/air71-associate-boot$(HOST_EXE)
 	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelink air71-rxscanfocustxprobelinkaway air71-rxscanfocustxprobelinkcrc air71-rxscanfocustxprobelinkdata air71-rxscanfocustxprobelinkdenied air71-rxscanfocustxprobelinkleave air71-rxscanfocustxprobelinkleaveaway air71-rxscanfocustxprobelinkleavebssid air71-rxscanfocustxprobelinkleavedeauth air71-rxscanfocustxprobelinkleavedeauthbad air71-rxscanfocustxprobelinkleavehigh air71-rxscanfocustxprobelinkleavelate air71-rxscanfocustxprobelinkleavemalformed air71-rxscanfocustxprobelinkleavepeer air71-rxscanfocustxprobelinkleavereason air71-rxscanfocustxprobelinkleavetimeout air71-rxscanfocustxprobelinkpeer air71-rxscanfocustxprobelinkread air71-rxscanfocustxprobelinkreject air71-rxscanfocustxprobelinkrsn air71-rxscanfocustxprobelinksilent air71-rxscanfocustxprobelinksplit air71-rxscanfocustxprobelinkstall air71-rxscanfocustxprobelinkswap air71-rxscanfocustxprobelinkvendor air71-rxscanfocustxprobelinkvendoralg air71-rxscanfocustxprobelinkvendoroui air71-rxscanfocustxprobelinkvendorseq air71-rxscanfocustxprobelinkvendorsize air71-rxscanfocustxprobelinkvendorversion air71-rxscanfocustxprobelinkvendorwide air71-rxscanfocustxprobelinkvendorwideband air71-rxscanfocustxprobelinkvendorwidecenter air71-rxscanfocustxprobelinkvendorwideconflict air71-rxscanfocustxprobelinkvendorwideforty air71-rxscanfocustxprobelinkvendorwidehigh air71-rxscanfocustxprobelinkvendorwidelow air71-rxscanfocustxprobelinkvendorwidemid air71-rxscanfocustxprobelinkvendorwidenoreply air71-rxscanfocustxprobelinkvendorwidepark air71-rxscanfocustxprobelinkvendorwideparkampdu air71-rxscanfocustxprobelinkvendorwideparkbytes air71-rxscanfocustxprobelinkvendorwideparkchange air71-rxscanfocustxprobelinkvendorwideparkerror air71-rxscanfocustxprobelinkvendorwideparkleave air71-rxscanfocustxprobelinkvendorwideparknoreply air71-rxscanfocustxprobelinkvendorwideparknosurvey air71-rxscanfocustxprobelinkvendorwideparkother air71-rxscanfocustxprobelinkvendorwideparkprobe air71-rxscanfocustxprobelinkvendorwideparkraw air71-rxscanfocustxprobelinkvendorwideparkshort air71-rxscanfocustxprobelinkvendorwideparkstart air71-rxscanfocustxprobelinkvendorwideparkswitch air71-rxscanfocustxprobelinkvendorwideparktx air71-rxscanfocustxprobelinkvendorwideretune air71-rxscanfocustxprobelinkvendorwidescan air71-rxscanfocustxprobelinkvendorwidesix air71-rxscanfocustxprobelinkvendorwidestaletx air71-rxscanfocustxprobelinkvendorwidesurvey air71-rxscanfocustxprobelinkvendorwideunsupported air71-rxscanfocustxprobelinkwrong; do $< $$t; done
 	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) associate
+.PHONY: test-air71-dhcp
+test-air71-dhcp: build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-dhcp-boot$(HOST_EXE) build/tests/air71-dhcp-prompt$(HOST_EXE)
+	$(word 3,$^)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelinkvendorwideparkproofpairbarlease air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegroup air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasewrong air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasemic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasecrc air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseretry air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasereplay; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) dhcp
+build/tests/air71-dhcp-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/air_bcm4360_prompt.inc kernel/src/console_local.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 .PHONY: test-air71-wpa-proof
 test-air71-wpa-proof: build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-wpa-proof-boot$(HOST_EXE) build/tests/air71-prompt$(HOST_EXE)
 	$(word 3,$^)
@@ -11721,6 +11744,7 @@ build/tests/air71-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_AIR71_WPA -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 build/tests/air71-wpa-proof$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA
+build/tests/air71-dhcp$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP
 build/tests/air71-associate$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_ASSOC
 build/tests/air71-probe-once$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_PROBE
 build/tests/air71-tx-hold$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_HOLD
@@ -11729,7 +11753,7 @@ build/tests/air71-sustain$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTA
 build/tests/air71-receive$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE
 build/tests/air71-prepare$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE
 build/tests/air71-attach$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH
-build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-associate$(HOST_EXE) build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-discover$(HOST_EXE) build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-associate$(HOST_EXE) build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-discover$(HOST_EXE) build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(RADIO_FLAGS) -std=c11 -pthread -DSRVROS_NET_DEVICE_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -idirafter userspace/lib/include $< userspace/init/http_trial.c $(BCM4360_TEST_WIFI) -o $@
 

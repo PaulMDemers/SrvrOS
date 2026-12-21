@@ -2378,6 +2378,17 @@ Do not collect packet dumps. Network access requires separate testing.
 
 #### Air BCM4360 encrypted DHCP
 
+For Air7,1 run `make -j2 test-air71-dhcp air71-dhcp` and stage only
+`--desktop-volume 6ADA-85BB --air-bcm4360-dhcp`. Check both VM boot
+paths for refusal before the password prompt. Follow the local input
+instructions above. The hardware test uses channel 161 and permits only
+DHCP data over the encrypted link. Check for no DNS queries, no ARP
+requests and no network worker. Count any block acknowledgement control
+frames separately when reconciling TX completions. Confirm reason 8
+disassociation or reason 3 deauthentication, key removal, zero active
+mappings and both PCI handbacks. The client clears its local address
+without sending a DHCP Release.
+
 Builds reporting `dhcp_registered` extend the same opt-in WPA2 recipe.
 The DHCP-only build requests a lease, clears its IP configuration and
 returns to Ubuntu. The stack must defer its first device selection until the radio

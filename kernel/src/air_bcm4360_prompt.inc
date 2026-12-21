@@ -46,7 +46,11 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
 #endif
     else {
         console_write(handshake_only ?
+#ifdef SRVROS_AIR71_DHCP
+                      "2. The Air requests an IP address using encrypted DHCP, disconnects and restarts.\n" :
+#else
                       "2. The Air checks WPA2 without IP traffic, disconnects and restarts.\n" :
+#endif
                       "2. The Air tests WPA2, DHCP, DNS and HTTP, disconnects and restarts.\n");
         console_write("3. Sign in to Ubuntu for the result. If it stops after the prompt,\n"
                       "   photograph the last test line and restart manually.\n\nPassword: ");

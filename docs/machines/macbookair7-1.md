@@ -126,6 +126,13 @@ transmissions completed and all 677 RX and nine TX mappings were released.
 Both PCI handbacks read 0x0402. Ubuntu reconnected with `wl`. All 378
 prior files matched, both offline checks passed and the ticket was cleared.
 
+The next [encrypted DHCP](../testing.md#air-bcm4360-encrypted-dhcp)
+trial uses a separate local password prompt on channel 161. Its success
+requires the stack to configure an address from an authenticated Offer
+and ACK, clear the address, retire the adapter callbacks and complete
+the radio handback. Native results are pending. DNS, web requests and
+Home networking remain outside this test.
+
 On all nine trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 

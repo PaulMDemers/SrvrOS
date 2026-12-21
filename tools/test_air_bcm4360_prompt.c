@@ -61,7 +61,11 @@ int main(void) {
 #endif
     handshake_only=true;
     check("dummy only\r",true,1);
+#ifdef SRVROS_AIR71_DHCP
+    assert(strstr(output,"encrypted DHCP") && !strstr(output,"HTTP"));
+#else
     assert(strstr(output,"without IP traffic") && !strstr(output,"DHCP"));
+#endif
     check("\n",false,1);
     handshake_only=false;
     interactive=true;

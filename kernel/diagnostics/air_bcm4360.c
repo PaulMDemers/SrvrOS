@@ -276,6 +276,11 @@ static const bool air71_receive=true;
 static const bool air71_receive=false;
 #endif
 
+#ifdef SRVROS_AIR71_DHCP
+static const bool air71_dhcp=true;
+#else
+static const bool air71_dhcp=false;
+#endif
 #ifdef SRVROS_AIR71_WPA
 static const bool air71_wpa=true;
 #else
@@ -514,10 +519,10 @@ static const bool private_air71=true;
 static const bool private_air71=false;
 #endif
 static bool air71_receive_scope(void) {
-    return prove_mode==air71_wpa && !client_mode && !lease.requested && !rejoin.enabled && !personal.enabled;
+    return prove_mode==air71_wpa && !client_mode && lease.requested==air71_dhcp && !rejoin.enabled && !personal.enabled;
 }
 static void attach(uint64_t root) {
-    if(private_air71 && (receiving!=(air71_receive && preparing) || exposed || layout!=&air71 || lease.requested || rejoin.enabled ||
+    if(private_air71 && (receiving!=(air71_receive && preparing) || exposed || layout!=&air71 || lease.requested!=(air71_dhcp && preparing) || rejoin.enabled ||
                         passive!=((air71_discover || air71_hold) && preparing) || tx_hold!=(air71_hold && preparing) ||
                         probe_once_mode!=(air71_probe && preparing) || association_mode!=(air71_assoc && preparing) ||
                         client_mode || prove_mode!=(air71_wpa && preparing) || personal.enabled))return;
@@ -572,7 +577,10 @@ static void attach(uint64_t root) {
                 x->mastered && x->published && x->stopped && x->fenced && x->filter_restored &&
                 x->mac_before==x->mac_after && !x->rx_error && !x->tx_fault && (air71_discover || air71_hold || x->beacon_fcs) &&
                 x->completed && x->checked_frames && !x->timed_out &&
-                (air71_wpa?(x->tx_maps>=5 && x->tx_maps<=16 && x->tx_maps==link_result.finished &&
+                (air71_dhcp?(x->tx_maps>=7 && x->tx_maps<=19 && x->tx_maps==link_result.finished &&
+                    link_result.check==8 && !link_result.data_mode && !link_result.data_fault &&
+                    link_result.protected_valid && link_result.protected_checked<=link_result.protected_rx):
+                 air71_wpa?(x->tx_maps>=5 && x->tx_maps<=16 && x->tx_maps==link_result.finished &&
                     link_result.check==8 && !link_result.data_mode && !link_result.data_tx &&
                     link_result.protected_checked<=8 && link_result.protected_checked<=link_result.protected_rx):
                  air71_assoc?(x->tx_maps>=3 && x->tx_maps<=12 && x->tx_maps==link_result.finished &&
@@ -604,7 +612,7 @@ static void attach(uint64_t root) {
                     x->polls<=8000 && x->elapsed_us<=1000000u;
             }
             if(exposed && (!x->fenced || (x->mastered && (!x->stopped || !x->filter_restored))))retired=false;
-            phase=air71_wpa?"proof-incomplete":air71_assoc?"association-incomplete":
+            phase=air71_dhcp?"dhcp-incomplete":air71_wpa?"proof-incomplete":air71_assoc?"association-incomplete":
                 air71_probe?"probe-incomplete":air71_hold?"tx-incomplete":air71_discover?"discover":sustained?(passed?"sustained":"sustain"):(passed?"received":"receive");
 #else
             passed=sta_prepare(&ops,x) && x->bands && x->channels && !x->mpc_error &&
@@ -818,7 +826,22 @@ static void validate_transfer(bool between) {
                         l->m1 && l->m2==1 && l->m2_released && l->m3 &&
                         l->verified && l->proof_step==11 && l->installed && l->m4==1 &&
                         l->m4_released && l->active && !l->repeat_m3 && l->removed && proof_erased;
-                    if(lease.requested) {
+                    if(air71_dhcp) {
+                        passed=passed && !between && !client_mode && !lease.worker && !provider_live &&
+                            lease.requested && lease.registered && lease.admitted && lease.configured &&
+                            lease.cleared && lease.retired && lease.end==NET_DHCP_SUCCESS &&
+                            lease.discover>=1 && lease.discover<=2 && lease.offer==1 && lease.request==1 && lease.ack==1 &&
+                            lease.delivered>=2 && lease.delivered<=lease.received && lease.received<=l->protected_checked &&
+                            l->data_tx==lease.discover+lease.request && l->data_released==l->data_tx && l->data_check==5 &&
+                            l->data_queue==l->m4_queue && l->data_kind==l->m4_kind && l->leave && l->leave_released &&
+                            l->data_rx==l->protected_checked+l->data_pending+l->data_drops &&
+                            l->data_rx<=l->protected_rx && l->data_peak<=STA_DATA_RX &&
+                            !l->sync_parked && !l->sync_tail && l->sync_sent==l->sync_mapped &&
+                            l->sync_sent==l->sync_released && (!l->sync_sent || l->sync_check==6) &&
+                            l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
+                            (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid));
+                        phase=passed?"dhcp-complete":"dhcp-incomplete";
+                    } else if(lease.requested) {
                         passed=passed && dma_owner.passes==2 &&
                             (between ? home.disconnect && provider_live : home.closed && home.exited && home.removed) &&
                             lease.configured && lease.cleared && (between || lease.retired) &&
@@ -851,7 +874,7 @@ static void arm_proof(const uint8_t *pmk,const uint8_t *nonce,bool dhcp) {
         secret.nonce[i]=nonce[i];
     }
     lease.requested=dhcp;
-    if(!air71_wpa&&dhcp)secret.wire.network=lease_network;
+    if((!air71_wpa || air71_dhcp) && dhcp)secret.wire.network=lease_network;
     secret.wire.advance=advance_proof;
     secret.wire.install=install_proof;
     secret.wire.activate=activate_proof;
@@ -1153,6 +1176,13 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     receiving=air71_receive;
     preparing=true;
     run_stage();
+    if(air71_dhcp) {
+        if(provider_live)lease.retired=retire_provider();
+        if(provider_live || (lease.admitted && !lease.cleared))retired=false;
+        erase_private(lease_plain,sizeof lease_plain);
+        erase_private(lease_frame,sizeof lease_frame);
+        erase_private(&deferred,sizeof deferred);
+    }
     if(air71_wpa)clear_proof();
     if(air71_hold) {
         /* Replay both surveys after fencing and PCI handback. Only the
@@ -1261,7 +1291,7 @@ void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_
     bool local=layout==&air61 && air61_trial && air61_trial!=&air61_profiles[AIR_BCM_PROFILES] && air61_trial->wpa &&
         dhcp==air61_trial->network && (next_nonce!=NULL)==dhcp && client==dhcp;
     bool single=air71_wpa && layout==&air71 && retired && !exposed && !personal.enabled &&
-        target_channel()==161 && !dhcp && !next_nonce && !client && !lease.requested && !rejoin.enabled;
+        target_channel()==161 && dhcp==air71_dhcp && !next_nonce && !client && !lease.requested && !rejoin.enabled;
     bool ready=(layout==&air72 || local || single) && probe_passed && !preparing && !prove_mode;
     if(next_nonce) {
         ready=ready && dhcp && !bytes_equal(nonce,next_nonce,32);

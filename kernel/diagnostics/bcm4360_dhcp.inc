@@ -158,6 +158,8 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     if(!lease_current(ctx,epoch) || (!normal && !lease_idle(ctx,epoch)) || deferred.size ||
        l->data_tx+!!a->tx_size>=sta_lifetime_limit(personal.enabled,STA_LEASE_TX_MAX) || !f || n<(normal?34:42) || (client_mode && lease.configured && !normal) ||
        !bytes_equal(f+6,scan.station,6))return false;
+    /* The Air7,1 diagnostic permits only Discover, one retry and Request. */
+    if(air71_dhcp && (lease.configured || l->data_tx>=3))return false;
     if(!lease.configured) {
         if(n!=STA_LEASE_PLAIN+6 || !bytes_equal(f,broadcast,6) || f[12]!=8 || f[13] ||
            f[14]!=0x45 || f[23]!=17 || !bytes_equal(f+34,ports,4) ||
@@ -480,7 +482,7 @@ static bool retire_provider(void) {
 
 static void lease_network(struct sta_data *a) {
     struct net_device_ops provider={.name="bcm4360",.context=a,.priority=100,
-        .send=lease_send,.poll=lease_poll,.link=lease_link};
+        .send=lease_send,.poll=air71_dhcp?lease_receive:lease_poll,.link=lease_link};
     for(unsigned i=0;i<6;i++)provider.mac[i]=scan.station[i];
     const struct net_bounded_probe_io io={.context=a,.current=lease_current,.retry_ready=lease_idle};
     struct net_bounded_probe *p=&lease_probe;
@@ -506,7 +508,7 @@ static void lease_network(struct sta_data *a) {
         lease.end=o->end_reason;lease.reject=o->last_reject;
         lease.configured=ip>0 && o->success && lease_idle(a,epoch) &&
             net_status_info(&info)==0 && info.dhcp_configured && info.local_ip==(uint32_t)ip;
-        if(lease.configured && info.dns_ip && info.router_ip) {
+        if(!air71_dhcp && lease.configured && info.dns_ip && info.router_ip) {
             route.local=info.local_ip;route.router=info.router_ip;route.server=info.dns_ip;
             if(client_mode)lease_client(p);
             else {

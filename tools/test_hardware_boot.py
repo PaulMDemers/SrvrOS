@@ -935,6 +935,32 @@ class InstallTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 boot.limine_config(stage.name, boot.AIR71_WPA.replace("wpa-proof",bad)+"v22-desktop-6ada85bb")
 
+    def test_air71_dhcp(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-dhcp/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="dhcp")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_DHCP+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=dhcp", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-dhcp/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_DHCP.replace("dhcp",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_DHCP+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="dhcp")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="dhcp")
+
     def test_air_bcm4360(self):
         opts = dict(desktop_volume="37d8c5d0", air_bcm4360=True)
         for other in (dict(air_edimax_package=self.root), dict(air_edimax_auto=True),

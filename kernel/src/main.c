@@ -3139,7 +3139,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_WPA
+#ifdef SRVROS_AIR71_DHCP
+    console_write("SrvrOS   |   Air7,1 encrypted DHCP trial. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_WPA)
     console_write("SrvrOS   |   Air7,1 WPA2 trial. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_ASSOC)
     console_write("SrvrOS   |   Air7,1 Association trial. Channel 161. Leave AC and USB connected.\n");
@@ -4362,10 +4364,16 @@ void kmain(void) {
 #ifdef SRVROS_AIR71_WPA
                 uint8_t pmk[32],nonce[32];
                 if(bcm_local_prompt(pmk,nonce,true,false)) {
+#ifdef SRVROS_AIR71_DHCP
+                    const bool request_address=true;
+                    console_write("BCM4360  Checking encrypted DHCP, then disconnecting.\n");
+#else
+                    const bool request_address=false;
                     console_write("BCM4360  Checking WPA2 and protected reception, then disconnecting.\n");
+#endif
                     console_sync();
                     __asm__ volatile("cli" ::: "memory");
-                    air_bcm4360_prove(pmk,nonce,false,NULL,false);
+                    air_bcm4360_prove(pmk,nonce,request_address,NULL,false);
                     __asm__ volatile("sti" ::: "memory");
                 } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
 #else
