@@ -9,6 +9,12 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### Offline ownership and ECAM simulation scope · 21 December 2026
+
+From c86b1982a, main ed685b4dd reviewed. Limit work to Pro11,2 host
+models, fixtures and this record. Bind synthetic PCI0 negotiation to
+one boot and test a restricted RAM-only endpoint status clear against
+the paired archives. No native changes, hardware access or pin changes.
 
 ### PCI0 ownership and BCM4360 configuration review · 21 December 2026
 
