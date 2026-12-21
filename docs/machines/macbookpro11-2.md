@@ -9,6 +9,60 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### PCI0 ownership and BCM4360 configuration review · 21 December 2026
+
+**Keep native AER clearing disabled.** The two preceding Ubuntu journals
+report that PNP0A08:00 assumed AER and PCIeCapability control. The platform
+support mask is separate. Neither Linux boot establishes a SrvrOS grant.
+No PCI0 negotiation or returned control/status record was found in the
+reviewed SrvrOS path. A bus-master fence does not transfer AER ownership.
+
+The archived Apple DSDT defines the serialized PCI host bridge `_OSC`.
+SSDT5 supplies DTBP via P0P2.LDIS. The processor methods in SSDT9 have
+different scope. With the host UUID, revision 1, three DWORDs and
+synthetic support DWORD zero, the isolated ACPICA fixture exercised
+24 query/request combinations. It substitutes RAM for the GNVS fields
+and P0P2 link bit. It never runs the firmware initializers.
+
+* For OSYS 0x07dc both AER (0x08) and capability control (0x10) pass
+  through. DTBP can strip PME (0x04). An echoed mask alone proves little.
+* For OSYS 0x2710 (Darwin), NEXP zero returns the UUID error bit even
+  though the request bits remain in the buffer. With NEXP set the
+  method assigns OSCC even on a query. The method also assigns SUPP
+  and CTRL before branching. A live query cannot be treated as read-only.
+
+MCFG segment zero spans buses 00–9b. Ubuntu flags partial bridge
+coverage, but bus 02 lies inside it. Both archived native runs adopted
+the checked ECAM window once. EFI uses PCI I/O configuration reads.
+In the kernel, endpoint 02:00.0 maps to 0xe0200000, so the AER status
+DWORDs are at 0xe0200104 and 0xe0200110. The diagnostic extended reader
+requires a unique mapped match, segment zero and aligned offsets
+0x100–0xffc. It has no CF8 fallback. Callers still need identity,
+route and value checks. The conventional write APIs use eight-bit
+offsets. Narrowing would alias Command/Status (0x04) and BAR0 (0x10).
+There is no corresponding public extended writer. The existing
+16-bit Command fence is a separate operation.
+
+Next model an explicit per-boot ownership decision with the real support
+bits, control dependencies, rejected and partial returns, and competing
+firmware ownership. Keep the default denial and avoid live AML execution.
+A future extended access design needs an independent review.
+
+Offline reproduction with ACPICA tools and a saved journal in cat format:
+
+```sh
+python3 tools/pro112_osc.py ACPI_DIRECTORY UBUNTU_KERNEL_LOG
+python3 -m unittest discover -s tools -p 'test_pro112_osc.py'
+mkdir -p build/tests
+cc -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+  -I kernel/include -I shared/include tools/test_pro112_osc_pci.c \
+  -Wl,--gc-sections -o build/tests/pro112-osc-pci
+build/tests/pro112-osc-pci
+```
+
+The host test executed the actual PCI reader against RAM over all
+65,536 offsets with port I/O trapped. Optimized and UBSan runs passed.
 ### Offline PCI ownership review scope · 21 December 2026
 
 From 4a5e76ebe, main ed685b4dd reviewed. Inspect archived Pro11,2
