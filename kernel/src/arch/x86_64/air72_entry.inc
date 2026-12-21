@@ -55,8 +55,10 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
             enum air72_cleanup code = AIR72_CONTEXT;
             if (provenance==3 && s3_vector_matches(v) && air_retire_context(w)) {
                 code=air72_wake_restore(interval->sources);
-                if (code==AIR72_CLEAN)
-                    code=air72_routes_intact(interval) ? AIR72_PCI_SAME : AIR72_PCI_CHANGED;
+                if (code==AIR72_CLEAN) {
+                    if (air72_routes_intact(interval)) code=AIR72_PCI_SAME;
+                    else code=interval->routes.command_only ? AIR72_PCI_COMMANDS : AIR72_PCI_LAYOUT;
+                }
             }
             (void)smc_air72_signal_finish(code);
         }

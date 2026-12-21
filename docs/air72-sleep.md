@@ -941,7 +941,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revision 4 sends **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 and 5 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -1060,9 +1060,49 @@ except for the final PCI match.
 | 3 | LPC GPIO decode | GPIO state | Runtime enables | Event acknowledgement |
 | 4 | PCI comparison failed | PCI comparison passed | Invalid | Invalid |
 
+Release `a6e179a72ef79abb` returned a complete 3 then 3 signal and
+restarted automatically. The Air verified the controller and GPIO
+through wake. The runtime enable check failed before acknowledgement
+and PCI comparison. Revision 4 combined fixed enable drift, GPE enable
+changes and pending events into one result.
+
+### Revision 5 early event handoff
+
+The two enabled firmware GPEs are not proof of registered SrvrOS
+handlers. The Air DSDT's level-triggered `_L66` accesses graphics
+state, but no GPU owner is available in this phase. Follow the
+[Linux early wake ordering](https://github.com/torvalds/linux/blob/v6.18/drivers/acpi/sleep.c#L612-L627)
+and distinguish [runtime subscriptions](https://github.com/torvalds/linux/blob/v6.18/drivers/acpi/acpica/hwgpe.c#L424-L434)
+from the firmware snapshot. No GPE subscriber is active in this pilot.
+Keep the lid source disabled after disarming it. Mask 0x66 and 0x72
+if still enabled, after checking all 16 enable bytes. Leave pending GPE
+status for later device owners. Reject any other enabled source. This
+is an intermediate state with interrupts masked. The awake rehearsal
+still restores its exact original masks.
+
+Accept a retained power-button enable or a cleared fixed enable.
+Acknowledge only the observed wake and button flags. Check readback
+before rearming a lost button enable. Reject changes, a new button
+event or a failed readback without another acknowledgement. Never
+copy unrelated fixed enables back. After this check, compare PCI
+configuration without starting devices. Complete the resource scan
+even after a command mismatch, so a changed bridge or missing device
+cannot masquerade as a command-only difference.
+
+The first two rows of the revision 4 signal table still apply. For
+revision 5 the remaining rows are as follows.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 3 | LPC GPIO decode | GPIO state | GPE isolation | Event acknowledgement |
+| 4 | Only PCI commands changed | PCI comparison passed | Fixed event enable | PCI layout or access failed |
+
+A 4 then 2 result establishes the register comparison only. A 4 then 1
+result leaves all bus-master and device restoration work pending.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revision 4 repeat that option for the second count. Never infer
+For revisions 4 and 5 repeat that option for the second count. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log
@@ -1075,7 +1115,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify controller and event cleanup and compare PCI resources on the Air,
+Verify early event handoff and compare PCI resources on the Air,
 interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this

@@ -101,12 +101,18 @@ static void test_routes(void) {
             if (k == 2) continue;
             uint32_t bit = k == 3 ? (1u << 16) : 1;
             cfg[i][k] ^= bit;
-            assert(!air_routes_check(&state, false));
+            assert(!air_routes_check(&state, false) && state.command_only==(k==1));
             cfg[i][k] ^= bit;
         }
     }
+    cfg[0][1]^=4;
+    cfg[25][4]^=16;
+    assert(!air_routes_check(&state, false) && !state.command_only);
+    cfg[25][4]^=16;
+    assert(!air_routes_check(&state, false) && state.command_only);
+    cfg[0][1]^=4;
     --count;
-    assert(!air_routes_check(&state, false));
+    assert(!air_routes_check(&state, false) && !state.command_only);
     ++count;
     assert(air_routes_check(&state, false) && writes == 3);
     assert(air_peers_restore(&hold));

@@ -231,7 +231,9 @@ def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
     revision = 1
-    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=4 sleep=0"]:
+    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=5 sleep=0"]:
+        revision = 5
+    elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=4 sleep=0"]:
         revision = 4
     elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=3 sleep=0"]:
         revision = 3
@@ -254,15 +256,19 @@ def verify_entry_start(log):
 
 def wake_observation(revision, count, second=None):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if revision == 4:
+    if revision in (4, 5):
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
             3: ("LPC GPIO decode", "GPIO state", "runtime enables", "event acknowledgement"),
             4: ("PCI comparison failed", "PCI comparison passed"),
         }
+        if revision == 5:
+            groups[3] = ("LPC GPIO decode", "GPIO state", "GPE isolation", "event acknowledgement")
+            groups[4] = ("PCI commands changed", "PCI comparison passed",
+                         "fixed event enable", "PCI layout or access failed")
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
-            raise ValueError("Expected two complete Air revision 4 signal groups")
+            raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         return dict(short=(count, second), long_end=True, meaning=groups[count][second-1])
     if second is not None:
         raise ValueError("Unexpected second signal group")
@@ -1188,7 +1194,7 @@ if __name__ == "__main__":
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, repeat for both revision 4 groups")
+                        help="one observed count per long ending, repeat for both groups on revision 4 or 5")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")

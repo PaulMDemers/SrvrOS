@@ -279,7 +279,7 @@ static void outw(uint16_t port, uint16_t value) {
     if(port==PM_STATUS) {
         if (m.returning) {
             assert(m.sources && !m.acks++ && value && value==(m.pm1&0x8100));
-            assert(!m.pad46 && m.enables[12]==0x40 && m.enables[14]==4);
+            assert(!m.pad46 && !pack(m.enables) && !pack(m.enables+8));
             if (m.fault!=WAKE_STUCK) m.pm1&=~value;
             return;
         }
@@ -287,6 +287,14 @@ static void outw(uint16_t port, uint16_t value) {
         assert(!m.acks && m.writes==3 && (m.wake&1) && !pack(m.enables) && !pack(m.enables+8));
         m.acks++;
         if(m.fault!=WAKE_STUCK)m.pm1&=~value;
+        return;
+    }
+    if (m.returning) {
+        assert(port==PM_ENABLE && value==POWER_BUTTON && !m.fixed && !(m.pm1&0x8100));
+        assert(!pack(m.enables) && !pack(m.enables+8) && !m.repairs++);
+        if (m.fault!=REPAIR_FAILED) m.fixed=value;
+        if (m.fault==WAKE_AGAIN) m.pm1|=POWER_BUTTON;
+        if (m.fault==WAKE_DRIFT) m.enables[6]=1;
         return;
     }
     assert(port==PM_ENABLE && value==0 && m.exits && !m.control && m.fixed==POWER_BUTTON);
@@ -324,7 +332,7 @@ static void wake_cleanup_tests(void) {
     struct snapshot runtime={.fixed=POWER_BUTTON,.gpe={[12]=0x40,[14]=4}};
     struct snapshot isolated={.fixed=POWER_BUTTON,.gpe={[14]=1}};
     const struct air72_sources sources={&isolated,&runtime,&owner};
-    for (unsigned bits=0; bits<64; bits++) {
+    for (unsigned bits=0; bits<128; bits++) {
         wake_reset(NORMAL);
         if (bits&1) m.ecss=0;
         if (bits&2) m.wake&=~1u;
@@ -332,12 +340,14 @@ static void wake_cleanup_tests(void) {
         if (bits&8) memcpy(m.enables,runtime.gpe,16);
         if (bits&16) m.pm1&=~0x8000;
         if (bits&32) m.pm1&=~POWER_BUTTON;
+        if (bits&64) m.fixed=0;
         m.pm1|=0x400;
         m.status[7]=0x80;
         assert(air72_wake_restore(&sources)==AIR72_CLEAN);
         assert(!m.ecss && m.wake==0xa4 && !m.pad46 && m.pm1==0x401 && m.status[7]==0x80);
         assert(m.ecss_writes==!(bits&1) && m.writes==!(bits&2) && m.pad_writes==!(bits&4));
-        assert(!memcmp(m.enables,runtime.gpe,16));
+        assert(!pack(m.enables) && !pack(m.enables+8));
+        assert(m.fixed==POWER_BUTTON && m.repairs==!!(bits&64));
     }
     for (unsigned b=0; b<256; b++) {
         wake_reset(NORMAL);m.pad46=b;
@@ -350,18 +360,43 @@ static void wake_cleanup_tests(void) {
         if (result!=AIR72_CLEAN) assert(m.enables[14]==b && !m.acks);
     }
     const enum fault faults[]={INTERRUPTS_ON,CT_DECODE,CONNECT_DROP,CT_PAD_LOST,
-        WAKE_RESTORE_OTHER,WAKE_RESTORE_NEIGHBOR,WAKE_STUCK};
+        WAKE_DROP_OTHER,WAKE_DROP_NEIGHBOR,WAKE_STUCK};
     const enum air72_cleanup expected[]={AIR72_CONTEXT,AIR72_DECODE,AIR72_ECSS,AIR72_PADS,
         AIR72_MASKS,AIR72_MASKS,AIR72_STATUS};
     for (unsigned i=0;i<sizeof faults/sizeof *faults;i++) {
         wake_reset(faults[i]);
+        if (i==4 || i==5) memcpy(m.enables,runtime.gpe,16);
         assert(air72_wake_restore(&sources)==expected[i]);
         assert(m.acks==(faults[i]==WAKE_STUCK));
     }
-    wake_reset(NORMAL);m.status[12]=0x40;
-    assert(air72_wake_restore(&sources)==AIR72_MASKS && !m.enables[12] && !m.acks);
-    wake_reset(NORMAL);m.fixed=0;
-    assert(air72_wake_restore(&sources)==AIR72_MASKS && !m.acks);
+    for (unsigned i=0;i<16;i++) {
+        for (unsigned bit=1;bit<=128;bit<<=1) {
+            wake_reset(NORMAL);
+            m.enables[i]=bit;
+            bool known=(bit==runtime.gpe[i] || bit==isolated.gpe[i]);
+            enum air72_cleanup rc=air72_wake_restore(&sources);
+            assert((rc==AIR72_CLEAN)==known);
+            assert(m.enables[i]==(known ? 0 : bit) && m.acks==known);
+        }
+    }
+    for (unsigned fixed=0; fixed<=65535; fixed++) {
+        wake_reset(NORMAL);m.fixed=fixed;
+        enum air72_cleanup rc=air72_wake_restore(&sources);
+        if (fixed && fixed!=POWER_BUTTON)
+            assert(rc==AIR72_FIXED && m.fixed==fixed && !m.repairs && !m.acks);
+        else assert(rc==AIR72_CLEAN && m.fixed==POWER_BUTTON && m.repairs==!fixed);
+    }
+    wake_reset(NORMAL);m.status[12]=0x40;m.status[14]=4;
+    memcpy(m.enables,runtime.gpe,16);
+    assert(air72_wake_restore(&sources)==AIR72_CLEAN && !m.enables[12] && !m.enables[14]);
+    assert(m.acks==1 && m.status[12]==0x40 && m.status[14]==4);
+    wake_reset(REPAIR_FAILED);m.fixed=0;
+    assert(air72_wake_restore(&sources)==AIR72_FIXED && m.repairs==1);
+    wake_reset(WAKE_AGAIN);m.fixed=0;
+    assert(air72_wake_restore(&sources)==AIR72_STATUS && m.acks==1 && (m.pm1&POWER_BUTTON));
+    wake_reset(WAKE_DRIFT);m.fixed=0;
+    assert(air72_wake_restore(&sources)==AIR72_MASKS && m.enables[6]==1);
+    puts("air72-handoff: PASS all 65536 fixed enables, 128 GPE bits, pending graphics, dropped rearm and fresh event");
     for (unsigned u=0;u<=65535;u++) {
         wake_reset(NORMAL);m.control=u;
         enum air72_cleanup rc=air72_wake_restore(&sources);

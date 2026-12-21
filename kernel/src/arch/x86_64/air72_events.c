@@ -305,24 +305,55 @@ static bool pads_match(const struct air72_controller *owner, uint8_t expected) {
     return owner->decoded() && !inb(PAD28) && inb(PAD46) == expected;
 }
 
-/* Firmware may retain the armed masks, clear them, or restore the
- * runtime bits. Claim only the two bytes changed by wake_window. Never
- * consume a GPE status, an EC query or an unrelated fixed event. */
-static bool wake_masks(const struct air72_sources *s, bool restored) {
-    if (!masked() || inw(PM_CONTROL)!=1 || inw(PM_ENABLE)!=POWER_BUTTON) return false;
+/* The firmware enable image is not a runtime subscription list.
+ * No GPE handler is ready in this phase. In particular _L66 can enter
+ * graphics AML while the GPU is still offline. Mask only the two
+ * inherited sources that wake_window isolated. Preserve all status bits
+ * for later owners and refuse unexpected enables anywhere in the bank. */
+static bool wake_gpes_quiet(const struct air72_sources *s, bool quiesce) {
+    if (!masked() || inw(PM_CONTROL)!=1) return false;
     for (unsigned i=0; i<16; ++i) {
         uint8_t live=inb(GPE_ENABLE+i);
-        if (live==s->runtime->gpe[i]) continue;
-        if (restored || (live && live!=s->isolated->gpe[i])) return false;
+        if (live && (!quiesce || live!=s->runtime->gpe[i])) return false;
+    }
+    if (quiesce) {
+        for (unsigned i=0; i<16; ++i) {
+            if (!s->runtime->gpe[i]) continue;
+            uint8_t live=inb(GPE_ENABLE+i);
+            if (!live) continue;
+            if (live!=s->runtime->gpe[i]) return false;
+            outb(GPE_ENABLE+i,0);
+            if (inb(GPE_ENABLE+i)) return false;
+        }
     }
     return true;
+}
+
+/* Only WAK_STS and PWRBTN_STS were observed on the verified return.
+ * Re-arm the saved fixed button if firmware reset its enable, but never
+ * replay other enables or swallow a newly arriving event on retry. */
+static enum air72_cleanup wake_events(const struct air72_sources *s) {
+    enum { BUTTON_WAKE=0x8000 | POWER_BUTTON, LID_PENDING_BIT=1u<<16 };
+    uint16_t fixed=inw(PM_ENABLE);
+    if (fixed && fixed!=POWER_BUTTON) return AIR72_FIXED;
+    if (!wake_gpes_quiet(s,true) || !wake_gpes_quiet(s,false)) return AIR72_MASKS;
+    if (inw(PM_ENABLE)!=fixed) return AIR72_FIXED;
+    uint32_t status=s3_read_status(S3_STATUS_AIR72);
+    if ((uint16_t)status==UINT16_MAX || (status & LID_PENDING_BIT)) return AIR72_STATUS;
+    if (status & BUTTON_WAKE) outw(PM_STATUS,status & BUTTON_WAKE);
+    if (s3_read_status(S3_STATUS_AIR72) & (BUTTON_WAKE | LID_PENDING_BIT)) return AIR72_STATUS;
+    if (inw(PM_ENABLE)!=fixed) return AIR72_FIXED;
+    if (!fixed) outw(PM_ENABLE,POWER_BUTTON);
+    if (inw(PM_ENABLE)!=POWER_BUTTON) return AIR72_FIXED;
+    if (!wake_gpes_quiet(s,false)) return AIR72_MASKS;
+    if (s3_read_status(S3_STATUS_AIR72) & (BUTTON_WAKE | LID_PENDING_BIT)) return AIR72_STATUS;
+    return pads_match(s->controller,0) ? AIR72_CLEAN : AIR72_PADS;
 }
 
 /* The sole caller observed fresh WAK_STS and PWRBTN_STS on the private
  * return, with the lid clear. IF remains clear through terminal reset.
  * Do not call snapshot() here: the interrupt fabric is not restored. */
 enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
-    enum { OTHER=12, BUTTON_WAKE=0x8000 | POWER_BUTTON };
     if (!s || !s->controller || !s->isolated || !s->runtime ||
         s->runtime->fixed!=POWER_BUTTON || s->isolated->fixed!=POWER_BUTTON ||
         pack(s->runtime->gpe) || pack(s->runtime->gpe+8)!=0x0004004000000000ull ||
@@ -348,21 +379,7 @@ enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
     if (pads_match(s->controller,SENSE_OFF)) outb(PAD46,0);
     if (!pads_match(s->controller,0)) return AIR72_PADS;
 
-    if (!wake_masks(s,false)) return AIR72_MASKS;
-    for (unsigned i=OTHER; i<=LID_BYTE; i+=2) {
-        uint8_t current=inb(GPE_ENABLE+i), target=s->runtime->gpe[i];
-        if (current==target) continue;
-        if (current || (inb(GPE_STATUS+i)&target)) return AIR72_MASKS;
-        outb(GPE_ENABLE+i,target);
-        if (inb(GPE_ENABLE+i)!=target) return AIR72_MASKS;
-    }
-    if (!wake_masks(s,true)) return AIR72_MASKS;
-    uint32_t status=s3_read_status(S3_STATUS_AIR72);
-    if ((uint16_t)status==UINT16_MAX || (status & (1u<<16))) return AIR72_STATUS;
-    if (status & BUTTON_WAKE) outw(PM_STATUS,status & BUTTON_WAKE);
-    status=s3_read_status(S3_STATUS_AIR72);
-    return !(status & (BUTTON_WAKE | (1u<<16))) && wake_masks(s,true) &&
-        pads_match(s->controller,0) ? AIR72_CLEAN : AIR72_STATUS;
+    return wake_events(s);
 }
 
 bool air72_sources_ready(const struct air72_sources *sources) {
