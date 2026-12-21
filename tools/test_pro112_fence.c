@@ -4,6 +4,13 @@
 #include <stdarg.h>
 #include <inttypes.h>
 #include "../kernel/diagnostics/pro112_aer.c"
+#ifdef SRVROS_PRO112_AERLOG
+#include <stdlib.h>
+#define PRO112_HANDOFF_TEST
+static bool hf_quiet(void) { return false; }
+static uint32_t inl(unsigned port_id) { (void)port_id; abort(); }
+static void outl(unsigned port_id,uint32_t value) { (void)port_id; (void)value; abort(); }
+#endif
 #include "../kernel/diagnostics/pro112_fence.c"
 
 static const char args[] = "srvros.storage=ram srvros.workspace-volume=12345678 srvros.trackpad=gestures "
@@ -28,6 +35,9 @@ static uint32_t ep[64] = {
     [26]=0x44ac09,[43]=0x20010,[45]=0x123c10,[47]=0x10110143
 };
 static uint32_t ext[] = {0x13c10001,0x8000,0,0x62030,0x2000,0x2000,0xaf};
+#ifdef SRVROS_PRO112_AERLOG
+#include "test_pro112_aerlog.inc"
+#endif
 #ifdef PRO112_SWITCH_HOST_TEST
 enum injection { NORMAL, IGNORE, BAD_READ, FOREIGN, CHANGED, ERROR_FLAG,
                  IDENTITY_LOST, MASTER_ON, STUCK, DRIFT, NO_DELAY };
@@ -59,6 +69,9 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
 #ifdef PRO112_SWITCH_HOST_TEST
     if (d==devices+1 && off==0x80 && bad_read) { bad_read=false; return UINT32_MAX; }
 #endif
+#ifdef SRVROS_PRO112_AERLOG
+    if (tracing && inject(d,off)) return corrupt ? ((d->bus ? ep : rp)[off/4]^1) : UINT32_MAX;
+#endif
     return (d->bus ? ep : rp)[off/4];
 }
 uint16_t pci_read_config16(const struct pci_device *d,uint8_t off) {
@@ -68,6 +81,14 @@ uint16_t pci_read_config16(const struct pci_device *d,uint8_t off) {
     return ep[45] >> 16;
 }
 bool pci_read_extended_config32(const struct pci_device *d,uint16_t off,uint32_t *out) {
+#ifdef SRVROS_PRO112_AERLOG
+    if (tracing) {
+        bool bad=inject(d,off);
+        if (bad && !corrupt) return false;
+        *out=(off>=284 ? words[(off-284)/4] : ext[(off-256)/4]) ^ (unsigned)bad;
+        return true;
+    }
+#endif
     assert(off>=256 && off<=280 && !(off&3));
     *out = d->bus ? ext[(off-256)/4] : 0;
     return true;
@@ -93,6 +114,9 @@ bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==series.root; 
 const struct air61_read_series_result *vmm_air61_read_window_result(void) { return &series; }
 const struct air61_read_pass_result *vmm_air61_read_window_pass(unsigned i) { return &passes[i]; }
 void console_printf(const char *fmt, ...) {
+#ifdef SRVROS_PRO112_AERLOG
+    note_log(fmt);
+#endif
     if (!emit) return;
     va_list args;
     va_start(args, fmt);
@@ -134,7 +158,9 @@ static void reset(void) {
     pro112_aer_capture(false);
     pro112_aer_capture(true);
 }
-#ifdef SRVROS_PRO112_EROM
+#ifdef SRVROS_PRO112_AERLOG
+#include "test_pro112_aerlog_main.inc"
+#elif defined(SRVROS_PRO112_EROM)
 #include "test_pro112_erom.inc"
 #elif defined(SRVROS_PRO112_PCIEPI)
 #include "test_pro112_pciepi.inc"

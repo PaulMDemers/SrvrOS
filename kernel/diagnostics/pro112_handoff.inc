@@ -45,10 +45,26 @@ static bool hf_sample(struct hf_snapshot *s) {
 }
 
 static unsigned hf_next;
+#ifdef SRVROS_PRO112_AERLOG
+static struct hf_snapshot early[2];
+static bool early_matches(uint32_t rp) {
+    if (hf_next!=2) return false;
+    for (unsigned i=0;i<2;i++) {
+        const struct hf_snapshot *s=&early[i];
+        if (s->upstream!=rp || s->final!=rp || s->link!=0x70110043 ||
+            s->command!=0x08100006 || s->device!=0x123c10 ||
+            s->endpoint_link!=0x10110143) return false;
+    }
+    return true;
+}
+#endif
 void pro112_handoff(unsigned phase,const char *args) {
     if (phase!=hf_next || phase>1 || !recipe(args))return;
     struct hf_snapshot s={0};
     bool ok=hf_sample(&s);
+#ifdef SRVROS_PRO112_AERLOG
+    if (ok) early[phase]=s;
+#endif
     hf_next=ok ? phase+1 : 3;
     console_printf("pro112-handoff: phase=%u ok=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x cfg_writes=0 attach=0\n",
         (uint64_t)phase,(uint64_t)ok,(uint64_t)s.upstream,(uint64_t)s.link,

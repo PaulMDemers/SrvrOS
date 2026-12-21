@@ -7617,7 +7617,7 @@ $(PRO112_PEER_OBJ) $(PRO112_REMAP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(K
 -include $(PRO112_PEER_OBJ:.o=.d) $(PRO112_REMAP_OBJ:.o=.d)
 build/pro112-peer/srvros.elf: $(PRO112_PEER_OBJ)
 build/pro112-remap/srvros.elf: $(PRO112_REMAP_OBJ)
-build/pro112-efipci/srvros.elf build/pro112-handoff/srvros.elf build/pro112-d11clock/srvros.elf build/pro112-d11state/srvros.elf build/pro112-fullrom/srvros.elf build/pro112-shadowid/srvros.elf build/pro112-boardid/srvros.elf build/pro112-ccinfo/srvros.elf build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-pciepi/srvros.elf build/pro112-erom/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
+build/pro112-aerlog/srvros.elf build/pro112-efipci/srvros.elf build/pro112-handoff/srvros.elf build/pro112-d11clock/srvros.elf build/pro112-d11state/srvros.elf build/pro112-fullrom/srvros.elf build/pro112-shadowid/srvros.elf build/pro112-boardid/srvros.elf build/pro112-ccinfo/srvros.elf build/pro112-peer/srvros.elf build/pro112-remap/srvros.elf build/pro112-pciepi/srvros.elf build/pro112-erom/srvros.elf build/pro112-winswitch/srvros.elf build/pro112-selector/srvros.elf build/pro112-barmap/srvros.elf build/pro112-fence/srvros.elf: $(filter-out %/main.o,$(PRO112_WLAN_OBJ)) $(filter-out %/main.o %/workspace_log.o %/pci.o %/vmm.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o build/pro112-alias/fw-adapter.o build/pro112-display/cache-walk.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Dedicated command-only BCM4360 fence. No private STA or radio objects.
@@ -7658,7 +7658,21 @@ build/pro112-efipci/P112PCI.EFI: boot/pro112/pci.zig $(ZIG)
 test-pro112-efipci: test-pro112-handoff $(ZIG)
 	$(ZIG) test boot/pro112/pci.zig
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_efipci.py
-$(PRO112_EFIPCI_OBJ) $(PRO112_HANDOFF_OBJ) $(PRO112_FENCE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+.PHONY: pro112-aerlog test-pro112-aerlog
+test-pro112-aerlog: test-pro112-aer-header build/tests/pro112-aerlog$(HOST_EXE)
+	build/tests/pro112-aerlog$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_aerlog.py
+build/tests/pro112-aerlog$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro112_aerlog.inc tools/test_pro112_aerlog_main.inc kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c kernel/diagnostics/pro112_aerlog.inc kernel/diagnostics/pro112_handoff.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_AERLOG -DSRVROS_PRO112_HANDOFF -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include $< -o $@
+PRO112_AERLOG_OBJ := build/pro112-aerlog/fence.o build/pro112-aerlog/observer.o
+pro112-aerlog: build/pro112-aerlog/srvros.elf build/pro112-efipci/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+build/pro112-aerlog/srvros.elf: $(PRO112_AERLOG_OBJ) build/pro112-efipci/main.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-aerlog/fence.o: kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_handoff.inc kernel/diagnostics/pro112_aerlog.inc
+build/pro112-aerlog/observer.o: kernel/diagnostics/pro112_efipci.c
+$(PRO112_AERLOG_OBJ): private override CFLAGS += -DSRVROS_PRO112_HANDOFF -DSRVROS_PRO112_EFIPCI -DSRVROS_PRO112_AERLOG
+-include $(PRO112_AERLOG_OBJ:.o=.d)
+$(PRO112_AERLOG_OBJ) $(PRO112_EFIPCI_OBJ) $(PRO112_HANDOFF_OBJ) $(PRO112_FENCE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
 -include $(PRO112_FENCE_OBJ:.o=.d)

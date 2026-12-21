@@ -131,6 +131,16 @@ static unsigned inspect(struct record *out) {
     return 0;
 }
 
+#ifdef SRVROS_PRO112_AERLOG
+static struct record observed;
+bool pro112_efi_matches(uint32_t rp) {
+    const struct record *r=&observed;
+    return r->valid && r->extended && r->rp==rp && r->final==rp &&
+        r->link==0x70110043 && r->command==0x08100006 && r->device==0x123c10 &&
+        r->ep_link==0x10110143 && r->ue==0x8000 && r->ce==0x2000;
+}
+#endif
+
 void pro112_efipci_report(void) {
     struct record r={0};
     unsigned error=inspect(&r);
@@ -138,6 +148,9 @@ void pro112_efipci_report(void) {
         console_printf("pro112-efipci: rejected=%u\n",(uint64_t)error);
         return;
     }
+#ifdef SRVROS_PRO112_AERLOG
+    observed=r;
+#endif
     console_printf("pro112-efipci: release=%x valid=%u rp=%x link=%x command=%x device=%x ep_link=%x final=%x header=%x ue=%x ce=%x extended=%u\n",
         r.release,r.valid,(uint64_t)r.rp,(uint64_t)r.link,(uint64_t)r.command,
         (uint64_t)r.device,(uint64_t)r.ep_link,(uint64_t)r.final,(uint64_t)r.header,

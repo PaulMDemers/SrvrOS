@@ -170,12 +170,19 @@ static bool run(bool ready, const char *cmdline) {
     return false;
 }
 
+#ifdef SRVROS_PRO112_AERLOG
+#include "pro112_aerlog.inc"
+#endif
+
 void pro112_fence_once(bool ready, const char *cmdline) {
     if (attempted) return;
     attempted = true;
     passed = run(ready,cmdline);
     console_printf("pro112-fence: writes=%u polls=%u held=%u attach=0\n",
         (uint64_t)writes,(uint64_t)polls,(uint64_t)passed);
+#ifdef SRVROS_PRO112_AERLOG
+    capture_header();
+#endif
 #if defined(SRVROS_PRO112_WINSWITCH) && !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
     rehearse();
 #endif
