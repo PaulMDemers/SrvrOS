@@ -2362,3 +2362,17 @@ battery view, audio service and HDA tests. Q35 opened the menu item,
 rendered normal and tiled windows, saved two distinct reports and closed
 with the desktop. The separate Home exercise passed save and restore,
 malformed preferences and RAM recovery. Physical qualification is pending.
+
+### Milestone 3 return and Air6,2 presentation scope
+
+The operator reported visible tearing and otherwise normal operation on
+7bcc3927bf50a6da. The storage verifier confirmed two launches and exits,
+1,198 reads, no errors, no replay, no writes and clean controller retirement.
+No Diagnostics snapshot was present. M3.txt was in Home with contents M3,
+so the guided observations and exact document edit remain unverified.
+
+Integrate main ed685b4dd (#682) with Apps 5f574c7, UI 4c05fc0 and Ports
+d1868d1. Keep both Home test recipes. Start with a separate Air6,2
+read-only scanout observer. Do not change Air6,1 PCI, firmware, backing
+or scanout admission. No new GPU writes, GGTT mappings, forcewake,
+page flips, SSD writes or recovery policy changes.
