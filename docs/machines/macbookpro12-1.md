@@ -7404,3 +7404,24 @@ end using the Pro's prior 2,700 ticks/µs calibration. Their point-zero
 times were relative to wake only. Compare the complete intervals directly
 and label any reconstructed historical point-zero timing as an estimate.
 The elapsed time from EFI start includes variable loader time.
+
+### Native streamlined survey · 21 December 2026
+
+Source `3840c63ef`, release `7808a276ec364cc6`, USB session
+`session-000663284e18561a-00`. The three receipts replayed successfully.
+Ubuntu boot ID changed, the one-shot entry cleared and the exit checkpoint
+passed. Automatic return still needs operator confirmation.
+
+Point zero completed 2,681.870 ms after import and 7,916.625 ms after
+EFI observation began. Import to survey end measured 2,787.832 ms,
+37.630–37.731 ms shorter than the three previous init trials. Subtracting
+each old wake tail and assuming the same remaining reporting overhead
+gives an estimated median first-sample advance of 37.684 ms. This is one
+stream boot. The old logs lack absolute point-zero stamps.
+
+All five samples showed a disabled blitter. The three full table pairs
+matched, no private frames were allocated and the 16-page reservation
+remained sealed. Wake released in 107,419 µs with all 16 views closed.
+No mapping writes, firmware or peer exclusion, ownership or retirement
+grant. The SSD continuity, VT-d inactive and Wi-Fi fence checks passed.
+No enabled-empty qualification or rearm.
