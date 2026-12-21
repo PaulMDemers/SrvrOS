@@ -7160,3 +7160,25 @@ engines remained running in both samples, translation was off and
 Wi-Fi was fenced. The return checkpoint passed, GRUB next_entry cleared
 and both standard releases verified. The operator confirmed automatic
 return to Ubuntu. The enabled-empty five-point path remains unverified.
+
+### Monitored five-point return · 21 December 2026
+
+Session `00066327c4b4cf77-00`, release `8aa3bdedad27991c`. Local
+`hardware-macbookpro12-1/init-late-8aa3bdedad27991c/combined.json`
+joins the shutdown journal and USB snapshots. All 15 measured copies
+verified and closed. The monitor recorded 193 samples over 9.600 s.
+All 984,415 ns of system-wide blitter activity fell within the two
+intervals around the helper. The counter stayed flat for 4.050 s.
+The final read ended 41.257 ms after reboot.target and 53.198 ms
+before journal stop. The remaining shutdown interval is unobserved.
+
+The three mapping stages matched both the prior five-point boot and
+the earlier enabled-empty single reading. All five current readings
+from 2,050 through 105,469 µs were disabled. The port remained sealed,
+64 KiB protected and wake released at 107,334 µs. All 16 wake and
+4,123 survey mappings closed. No grants, mapping writes, GPU reset or
+retirement. Both SSD engines remained running in both samples, VT-d
+translation was off and Wi-Fi fenced. The temporary unit was gone,
+GRUB next_entry clear and both standard releases verified. Automatic
+return awaits operator confirmation. Enabled-empty five-point validation
+remains outstanding.
