@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Offline RP03 and D11 initialization scope · 21 December 2026
+
+From c843a59c4 with main ed685b4dd reviewed. Compare archived poweroff and
+reboot samples and exercise guarded wrapper initialization in RAM while
+preserving inherited status. No hardware access, flag clearing, attachment or DMA.
+
 ### Cold and warm ACPI and BCM4360 comparison · 21 December 2026
 
 Ubuntu reached poweroff.target before the cold run of 6e16d02b5a964d92.
