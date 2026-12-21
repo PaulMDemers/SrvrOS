@@ -9,6 +9,12 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 full shadow scope · 21 December 2026
+
+Continuing #681 with an opt-in fullrom diagnostic, host tests, staging
+and decoder on unchanged pins. Reuse the Pro PCI Command fence until
+reset. Two guarded R11 passes, no selector or BAR writes, no raw
+shadow export, no driver or DMA enablement. Native acceptance pending.
 
 ### BCM4360 offline R11 validation · 21 December 2026
 
