@@ -132,18 +132,19 @@ enum { AIR_FUNCTIONS = 26, AIR_BRIDGES = 11 };
 struct air_routes {
     uint16_t command[AIR_FUNCTIONS];
     uint32_t window[AIR_BRIDGES][7];
-    bool captured, command_only;
+    bool captured, command_only, downstream;
 };
 
 static bool air_routes_check(struct air_routes *saved, bool capture) {
     /* A command mismatch must not hide a later lost bridge or BAR.
      * Classify it only after the entire resource comparison succeeds. */
-    saved->command_only = false;
+    saved->command_only = saved->downstream = false;
     bool changed = false;
     if (saved->captured == capture || pci_device_count() != AIR_FUNCTIONS) return false;
     unsigned bridges = 0;
     for (unsigned i = 0; i < AIR_FUNCTIONS; ++i) {
         const struct pci_device *p = pci_device_at(i);
+        saved->downstream = p && p->bus;
         if (!p || pci_read_config32(p, 0) != ((uint32_t)p->device_id << 16 | p->vendor_id) ||
             pci_read_config8(p, 0x0e) != p->header_type) return false;
         bool bridge = p->class_code == 6 && p->subclass == 4;
@@ -167,6 +168,7 @@ static bool air_routes_check(struct air_routes *saved, bool capture) {
         ++bridges;
     }
     if (bridges != AIR_BRIDGES) return false;
+    saved->downstream = false;
     saved->captured = true;
     saved->command_only = changed;
     return !changed;

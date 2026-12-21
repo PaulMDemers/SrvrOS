@@ -5665,6 +5665,34 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
     return NULL;
 }
 
+/* These capability fields are read before any operational register.
+ * The cold Q35 path and the Air's register-only test share the layout
+ * check, but only Q35 can start rebuilding controller state. */
+static bool sleep_layout_matches(void) {
+    return mmio_read8(0)==xhci.cap_length && (mmio_read32(0)>>16)==xhci.hci_version &&
+        mmio_read32(4)==xhci.hcs_params1 && mmio_read32(8)==xhci.hcs_params2 &&
+        mmio_read32(12)==xhci.hcs_params3 && mmio_read32(16)==xhci.hcc_params1 &&
+        (mmio_read32(20)&~3u)==xhci.db_off && (mmio_read32(24)&~31u)==xhci.rts_off;
+}
+
+bool xhci_air72_wake_halted(const struct pci_device *p, bool *layout) {
+    if (!layout) return false;
+    *layout=false;
+    if (!workspace_only || !xhci.present || !xhci.controller_owned || !xhci.mmio_virt ||
+        !p || p!=xhci.pci || p->bus || p->device!=20 || p->function ||
+        xhci.mmio_phys!=0xc1600000 || xhci.op_base!=xhci.cap_length ||
+        xhci.cap_length<0x20 || (xhci.cap_length&3) || xhci.hci_version!=0x100 ||
+        xhci.port_count!=15 || xhci.max_slots!=32 ||
+        pci_read_config32(p,0)!=0x9cb18086 || pci_read_config32(p,16)!=0xc1600004 ||
+        pci_read_config32(p,20) || (pci_read_config16(p,4)&~0x400u)!=2 ||
+        !sleep_layout_matches()) return false;
+    *layout=true;
+    if (!wait_status_set(XHCI_USBSTS_CNR,false,XHCI_RESET_TIMEOUT) ||
+        op_read32(XHCI_OP_USBCMD)!=0) return false;
+    return (op_read32(XHCI_OP_USBSTS)&(0x1f04u|XHCI_USBSTS_HCH))==XHCI_USBSTS_HCH &&
+        (pci_read_config16(p,4)&~0x400u)==2;
+}
+
 /* After actual sleep, a stale slot table and missing link state are
  * expected. Only read MMIO after the platform recovered the exact BAR
  * and left both decode and DMA disabled. Revalidate the register layout
@@ -5676,11 +5704,7 @@ static bool sleep_q35_decode(uint16_t paused) {
        pci_read_config32(p,0x10)!=p->bar[0] || pci_read_config32(p,0x14)!=p->bar[1] ||
        bar_mmio_base(p)!=xhci.mmio_phys)return false;
     pci_write_config16(p,4,paused);
-    if(pci_read_config16(p,4)!=paused || mmio_read8(0)!=xhci.cap_length ||
-       (mmio_read32(0)>>16)!=xhci.hci_version || mmio_read32(4)!=xhci.hcs_params1 ||
-       mmio_read32(8)!=xhci.hcs_params2 || mmio_read32(12)!=xhci.hcs_params3 ||
-       mmio_read32(16)!=xhci.hcc_params1 || (mmio_read32(20)&~3u)!=xhci.db_off ||
-       (mmio_read32(24)&~31u)!=xhci.rts_off)return false;
+    if(pci_read_config16(p,4)!=paused || !sleep_layout_matches())return false;
     return wait_status_set(XHCI_USBSTS_CNR,false,XHCI_RESET_TIMEOUT) &&
         !op_read32(XHCI_OP_USBCMD) && (op_read32(XHCI_OP_USBSTS)&(0x1f04u|XHCI_USBSTS_HCH))==XHCI_USBSTS_HCH &&
         !(op_read32(XHCI_OP_CONFIG)&255) && !sleep_read_pair(xhci.op_base+XHCI_OP_DCBAAP) &&

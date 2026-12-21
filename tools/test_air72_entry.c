@@ -9,7 +9,7 @@
 #include "../kernel/src/arch/x86_64/s3_status.h"
 #include "../kernel/src/arch/x86_64/s3_vector.h"
 
-struct air72_interval { bool entry, execute, live; uint64_t low; void *sources; struct { bool command_only; } routes; };
+struct air72_interval { bool entry, execute, live; uint64_t low; void *sources; unsigned routes; };
 struct wake_page { uint64_t low, kernel, root; };
 static struct { bool planned,failed; unsigned stage; } air_trace;
 static uint64_t s3_resume_wake_cr3;
@@ -26,8 +26,7 @@ static uint64_t load_le(const uint8_t *p,unsigned n) {
     return v;
 }
 static bool air72_routes_intact(struct air72_interval *p) {
-    p->routes.command_only=commits && fault==31;
-    return fault!=6 && !(commits && (fault==31 || fault==32));
+    return p && !commits && fault!=6;
 }
 static bool air72_interval_ready(void *p) { return p && fault!=7; }
 static bool air72_sources_ready(void *p) { return p && fault!=8; }
@@ -87,6 +86,11 @@ static enum air72_cleanup air72_wake_restore(void *p) {
     assert(p && (control==0x1401 || control==1) && retired==1 && !disarmed++);
     return fault==29 ? AIR72_ECSS : fault==30 ? AIR72_STATUS : fault==33 ? AIR72_FIXED : AIR72_CLEAN;
 }
+static unsigned air_wake_pci(unsigned *routes) {
+    assert(!(*routes)++ && disarmed==1 && retired==1 && !writes);
+    assert(fault!=29 && fault!=30 && fault!=33);
+    return fault==31 ? 41 : fault==32 ? 44 : 42;
+}
 static void outb(uint16_t port,uint8_t v) {
     assert(commits==1 && port==0xcf9 && writes==waits && writes<2);
     assert(v==(writes==0?2:14));
@@ -106,7 +110,7 @@ static void run(void) {
     struct s3_vector v={facs,saved,low,false};
     assert(s3_vector_publish(&v));
     struct wake_page page={low,0x9000,0x8000};
-    struct air72_interval i={fault!=1,fault!=2,fault!=3,low,&v,{0}};
+    struct air72_interval i={fault!=1,fault!=2,fault!=3,low,&v,0};
     air_trace.planned=true;air_trace.stage=5;air_trace.failed=fault==4;
     switch(setjmp(reset)) {
     case 0:
@@ -122,7 +126,7 @@ static void run(void) {
         assert((!fault || fault>=14) && writes==2);
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
-                         fault==29 ? 23 : fault==30 ? 34 : fault==31 ? 41 : fault==32 ? 44 : fault==33 ? 43 : 42));
+                         fault==29 ? 13 : fault==30 ? 14 : fault==31 ? 41 : fault==32 ? 44 : fault==33 ? 14 : 42));
         assert(retired==(flashes>11 || fault==28));
     }
 }

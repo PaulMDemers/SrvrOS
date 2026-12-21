@@ -231,7 +231,9 @@ def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
     revision = 1
-    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=5 sleep=0"]:
+    if rows == ["air72-entry: reset=1 signal=1 attended=1 revision=6 sleep=0"]:
+        revision = 6
+    elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=5 sleep=0"]:
         revision = 5
     elif rows == ["air72-entry: reset=1 signal=1 attended=1 revision=4 sleep=0"]:
         revision = 4
@@ -256,7 +258,7 @@ def verify_entry_start(log):
 
 def wake_observation(revision, count, second=None):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if revision in (4, 5):
+    if revision in (4, 5, 6):
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -267,6 +269,14 @@ def wake_observation(revision, count, second=None):
             groups[3] = ("LPC GPIO decode", "GPIO state", "GPE isolation", "event acknowledgement")
             groups[4] = ("PCI commands changed", "PCI comparison passed",
                          "fixed event enable", "PCI layout or access failed")
+        if revision == 6:
+            groups = {
+                1: ("context or ownership", "PM1 control or lid", "EC or GPIO", "wake events"),
+                2: ("USB identity or power", "USB command", "USB address", "USB BAR write failed"),
+                3: ("root decode conflict", "USB decode failed", "USB layout failed", "USB halt failed"),
+                4: ("USB halted, PCI commands changed", "USB halted, PCI matched",
+                    "USB halted, root layout changed", "USB halted, downstream layout changed"),
+            }
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         return dict(short=(count, second), long_end=True, meaning=groups[count][second-1])
@@ -1194,7 +1204,7 @@ if __name__ == "__main__":
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, repeat for both groups on revision 4 or 5")
+                        help="one observed count per long ending, repeat for both groups on revisions 4 through 6")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")

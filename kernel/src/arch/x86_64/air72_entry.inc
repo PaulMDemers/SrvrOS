@@ -1,6 +1,7 @@
 /* Air7,2 attended storage-only test. The only returning path is refusal
  * before SLP_EN. Do not resume C device owners, deliver interrupts, log,
- * access the framebuffer or touch a PCI BAR after the sleep request. */
+ * access the framebuffer or start DMA. Only the integrated USB register
+ * window may be recovered after the verified event handoff. */
 enum { AIR_PM1 = 0x1804, AIR_S3_TYPE = 1 | (5 << 10), AIR_S3_REQUEST = AIR_S3_TYPE | (1 << 13) };
 
 static bool air_entry_resources(const uint8_t *fadt, unsigned size) {
@@ -48,20 +49,19 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
         s3_read_pat() == pat;
     bool withdrawn = s3_vector_withdraw(v);
     unsigned provenance = air_wake_code(context, withdrawn, s3_resume_pm1_status, s3_resume_lid_status);
-    /* Keep one terminal owner. No PCI writes, BAR access, interrupt
-     * delivery or fallthrough to the awake unwind after firmware. */
-    if (context && !v->published) {
-        if (timer_delay_us(1000)) {
-            enum air72_cleanup code = AIR72_CONTEXT;
-            if (provenance==3 && s3_vector_matches(v) && air_retire_context(w)) {
-                code=air72_wake_restore(interval->sources);
-                if (code==AIR72_CLEAN) {
-                    if (air72_routes_intact(interval)) code=AIR72_PCI_SAME;
-                    else code=interval->routes.command_only ? AIR72_PCI_COMMANDS : AIR72_PCI_LAYOUT;
-                }
-            }
-            (void)smc_air72_signal_finish(code);
+    /* Never return to the awake owner. Only the PCI handoff may
+     * recover xHCI register access, with DMA and interrupts off. */
+    if (context && !v->published && timer_delay_us(1000)) {
+        unsigned signal=11;
+        if (provenance==3 && s3_vector_matches(v) && air_retire_context(w)) {
+            enum air72_cleanup cleanup=air72_wake_restore(interval->sources);
+            if (cleanup==AIR72_CLEAN) signal=air_wake_pci(&interval->routes);
+            else if (cleanup==AIR72_CONTEXT) signal=11;
+            else if (cleanup<=AIR72_LID_MASK) signal=12;
+            else if (cleanup<=AIR72_PADS) signal=13;
+            else signal=14;
         }
+        (void)smc_air72_signal_finish(signal);
     }
     /* On this PCH a warm reset (FADT value 6) did not return to Ubuntu
      * after S3. Select SYS_RST then assert FULL_RST and RST_CPU together.

@@ -941,7 +941,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 and 5 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 6 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -975,9 +975,9 @@ and halt. Do not retry a possibly delayed request.
 
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
-profile keeps interrupts masked, avoids device BARs, never reopens
-storage and never draws to the display after requesting sleep. No RTC
-alarm is used.
+profile keeps interrupts masked, leaves storage offline and never draws
+to the display after requesting sleep. Only revision 6 can recover the
+integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
 
@@ -1100,9 +1100,54 @@ revision 5 the remaining rows are as follows.
 A 4 then 2 result establishes the register comparison only. A 4 then 1
 result leaves all bus-master and device restoration work pending.
 
+Release `33a6f21e8d9aaca3` returned 4 then 4 in two attended starts.
+Both revision 5 receipts and the automatic restart were verified. This
+confirms early event handoff. The global PCI check could not establish
+resource continuity. It did not isolate the failing device.
+
+### Revision 6 integrated USB register recovery
+
+This trial leaves the drive unmounted. It never starts a USB transfer,
+writes an xHCI register or grants DMA permission after firmware wake.
+The startup logs for both revision 5 sessions and the Ubuntu inspection
+agree on Intel 8086:9cb1 at 00:14.0 and a 64 KiB window at 0xc1600000.
+An integrated controller can be checked independently of a downstream
+device when the root decoders still exclude its address range.
+
+1. After controller and event cleanup, check the captured function,
+   class and revision, subsystem, 64-bit BAR and D0 state. Reject live
+   bus mastering, I/O decode, an inaccessible capability or a moved BAR.
+2. Compare all other enumerated root identities and the memory resources
+   of enabled decoders, including the five root port memory windows.
+   Refuse a new active decoder or changed active resource.
+3. Only for an unassigned low BAR reading 4 with a zero upper half and
+   decode off, write the saved low word 0xc1600004 and read it back.
+   Never probe the BAR size or change a bridge. Enable memory decode
+   temporarily if needed, keeping bus mastering disabled. Check the
+   route and identity again before reading controller registers.
+4. Compare the xHCI capability layout with the boot driver, wait for
+   controller readiness and check the halted status and command.
+   Only a verified halted controller reaches the PCI survey. Withdraw
+   temporary decode before signalling, provided ownership still matches.
+   An assigned window remains programmed with decode off in that case.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | CPU or ownership | PM1 or lid | EC or GPIO | Events |
+| 2 | USB identity or power | USB command | USB address | BAR write or readback |
+| 3 | Root decode check | Memory decode | USB capability layout | Controller halt |
+| 4 | PCI commands changed | PCI matched | Root resource or access | Downstream resource or access |
+
+In revision 6 **any first count of 4** confirms the controller register
+and halt checks. A second count of 4 now isolates a downstream problem.
+No count establishes working transfers or an interactive desktop.
+For repeated starts, verify each boot log with its own hash and record
+each observed pair separately. A failed or partial start never borrows
+evidence from another one.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 and 5 repeat that option for the second count. Never infer
+For revisions 4 through 6 repeat that option for the second count. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log
@@ -1115,7 +1160,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify early event handoff and compare PCI resources on the Air,
+Verify integrated USB register recovery and isolate PCI resource changes on the Air,
 interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this

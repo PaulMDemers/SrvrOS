@@ -10409,6 +10409,43 @@ static void test_sleep_decode(void) {
         reject_bus_master=false;
     }
     puts("xhci-wake: PASS fenced PCI restore, BAR, capability, halt and stale DMA table refusals");
+    for (unsigned fault=0;fault<=10;fault++) {
+        reset_test();
+        workspace_only=xhci.present=xhci.controller_owned=true;
+        reclaim_pci=(struct pci_device){.vendor_id=0x8086,.device_id=0x9cb1,.device=20};
+        xhci.pci=&reclaim_pci;
+        resume_pci_id=0x9cb18086;
+        resume_pci_bar[0]=0xc1600004; resume_pci_bar[1]=0;
+        xhci.mmio_phys=0xc1600000;
+        pci_command=2;
+        memset(registers,0,sizeof(registers));
+        xhci.hci_version=0x100;
+        xhci.op_base=xhci.cap_length=0x40;
+        xhci.port_count=15; xhci.max_slots=32;
+        *(uint32_t *)registers=0x1000040;
+        *(uint32_t *)(registers+4)=xhci.hcs_params1=0x0f000020;
+        *(uint32_t *)(registers+0x14)=xhci.db_off;
+        *(uint32_t *)(registers+0x18)=xhci.rts_off;
+        uint32_t *status=(void *)(registers+xhci.op_base+XHCI_OP_USBSTS);
+        *status=XHCI_USBSTS_HCH;
+        switch(fault) {
+        case 1: resume_pci_id++; break;
+        case 2: resume_pci_bar[0]^=0x10000; break;
+        case 3: pci_command=6; break;
+        case 4: workspace_only=false; break;
+        case 5: registers[4]++; break;
+        case 6: registers[0x18]^=32; break;
+        case 7: *status=0; break;
+        case 8: *status=UINT32_MAX; break;
+        case 9: registers[xhci.op_base]=1; break;
+        case 10: *status|=4; break;
+        }
+        bool layout=false;
+        assert(xhci_air72_wake_halted(xhci.pci,&layout)==!fault);
+        assert(layout==(!fault || fault>=7) && pci_command==(fault==3?6:2));
+    }
+    workspace_only=false;
+    puts("xhci-air-wake: PASS register identity, DMA fence, capability, status and run checks");
 }
 
 static void test_sleep_identity(void) {

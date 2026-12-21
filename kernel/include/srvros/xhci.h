@@ -268,6 +268,10 @@ enum xhci_sleep_mode { XHCI_SLEEP_LINK, XHCI_SLEEP_AIR72, XHCI_SLEEP_Q35, XHCI_S
 /* Disposable Q35 guest. The callback must complete a vector wake and
  * recover the PCI BAR with memory decoding and bus mastering still off. */
 bool xhci_sleep_q35(struct block_device *parent, bool (*suspend)(void));
+struct pci_device;
+/* Air S3 early return. Caller has verified the live memory window,
+ * D0 and disabled DMA. No MMIO writes or endpoint access. */
+bool xhci_air72_wake_halted(const struct pci_device *device, bool *layout);
 bool xhci_sleep_rehearse(struct block_device *parent, void (*while_halted)(void), enum xhci_sleep_mode mode);
 bool xhci_hotplug_start(void);
 bool xhci_hotplug_finish(void);
