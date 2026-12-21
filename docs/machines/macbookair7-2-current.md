@@ -431,6 +431,23 @@ and the full set of entry and disk checks. Recheck the same controller
 reset after physical wake. Shared USB work in #590 and camera work in
 #574 remain separate. No change to ordinary Home or its dependencies.
 
+**First verified physical xHCI reset after wake.** Revision 11
+`c64a7d96d62245c5` at `1d07a7e16` produced three startup receipts
+on USB 3 port 13. The original collection covered one. A separate
+read-only collection verified all six hashes and the other two starts
+against the same release and marker. No exit snapshots. The operator
+reported 4 then 4 and automatic restart for the series. This confirms
+one halted controller reset with DMA disabled and cleared bindings.
+Both endpoint BARs and bridge resources differed. The three individual
+outcomes are unknown. No USB transfer or Home resume was attempted.
+
+Next scope on `86f982578` with unchanged pins covers the Air root PCI
+resource restore after xHCI reset, SMC signal repetition, host fixtures
+and return checks. Restore saved resources only on disabled functions.
+Never touch the SSD, enable downstream traffic or cross a changed bus
+route. Keep the Air6,1 integration separate pending the hardware check.
+The Pro11,2 PCI survey in #681 and USB work in #590 remain independent.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
