@@ -10932,6 +10932,8 @@ test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p build/tests
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O0 -fno-pie -no-pie -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_pro121_owner.c kernel/src/x86_cache.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c -Wl,--gc-sections -o build/tests/pro121-owner
 	build/tests/pro121-owner
+	build/tests/pro121-owner multi
+	@set -e; for fault in count bitmap record share alias ring cr3 epoch leaf stale return remap cache irq resume; do build/tests/pro121-owner peer-$$fault; done
 	@set -e; for fault in existing large occupied dag ptalias latept lostepoch shared crosslink detach swap extra superpage siblingpt siblingggtt borrower root irq wp epoch writable user execute cache redirect duplicate remote unmap invalidate drift; do build/tests/pro121-owner $$fault; done
 
 .PHONY: test-pro121-private

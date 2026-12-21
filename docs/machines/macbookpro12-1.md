@@ -7872,3 +7872,47 @@ kernel or device code changed in this step.
 Normal and AddressSanitizer/UndefinedBehaviorSanitizer runs of
 `test-pro121-owner` produced identical results. The
 `test-vmm-alias-inventory` and `test-pro121-post-exit` targets passed.
+
+### Controlled address-space switches in the host VMM · 21 December 2026
+
+The [root inventory](../../tools/pro121_peer_roots.inc) registers two
+preallocated, disjoint four-level address spaces after acquiring the
+inspection guard. Both remain registered through both complete GGTT
+walks. Each maps a different synthetic RAM frame at the same virtual
+address. The inspection root retains its three leaf tables. The
+ordinary sole-root diagnostic continues to reject registered peers.
+For this fixture only, the [alias walker adapter](../../tools/pro121_alias_roots.inc)
+requires the kernel root to be current and checks the exact peer
+registry, occupancy, frame identities, parent links and permitted leaves.
+The host mutation gate also checks the current and requested roots.
+
+[Switch tests](../../tools/pro121_peer_switch.inc) use the VMM's public
+switch function with a simulated CR3. Rejected targets are tested at
+the mutation gate because the public void API traps on a refused foreign
+switch. Each allowed route goes from the owner to peer 1, then peer 2,
+then the owner. The private slot must be vacant, its invalidation
+confirmed and the read serial and ownership epoch current. Each peer
+can map, protect and remove one private RAM leaf. A peer cannot leave
+with that temporary mapping present, change another root or use the
+inspection slot. The owner rechecks all roots before publishing the
+staged page. Only a successful round trip permits collection to continue.
+
+The first round follows removal of GGTT page 17. Subsequent rounds
+follow each 64-page group, including the end of each pass. The clean
+run completed 65 rounds, 130 peer visits and 195 switches. All 4,096
+protected reads and 24,576 ordinary owner mapping cycles completed.
+Fifteen peer fault cases stop before publishing page 17. They cover
+registry, mapping and control-state drift on either peer and an alias
+introduced on resumption. Failed cases retain the guard until the
+host process exits, even when the simulated CPU remains on a peer.
+
+The test uses one CPU with interrupts masked, fixed peer lifetimes and
+synthetic tables. It does not run the desktop scheduler or qualify
+preemption, live root creation, cross-CPU invalidation, or device
+exclusion. Native GPU reset, retirement and VT-d remain blocked.
+
+Normal and AddressSanitizer/UndefinedBehaviorSanitizer runs of
+`test-pro121-owner` matched, including all 45 retained failures.
+`test-vmm-alias-inventory` and `test-pro121-post-exit` passed. The
+native freestanding VMM preprocessor output was byte-identical to
+the parent revision.

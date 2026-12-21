@@ -60,9 +60,14 @@ static bool exact_leaf(uint64_t serial,unsigned block) {
         vmm_diagnostic_readonly_register_aliases(root,&leaf,1,39,state.ram,state.count) &&
         absent_except(block) && owner_live();
 }
+#include "pro121_peer_switch.inc"
 static void competitors(uint64_t page) {
     struct vmm_unmapped_detail why;
     uint64_t old=42;
+    if(peers.enabled) {
+        peers.serial=window.serial;
+        assert(!handoff(1));
+    }
     assert(!vmm_map_page_in_space(root,0x5000,page,VMM_PAGE_WRITABLE));
     assert(!vmm_map_page_in_space(root,WINDOW_VA,RAM_FIRST,0));
     assert(!vmm_map_page_in_space(root,0x403000,RAM_FIRST,0)); /* sparse hole */
@@ -159,9 +164,11 @@ static bool window_words(unsigned off,unsigned n,uint32_t *out) {
     window.changing=false;
     if(!vacant_window() || window.invalidations!=2*serial)return false;
     if(window.completed==4095 && inject("drift"))scratch[1022]^=2;
+    window.busy=false;
+    if(peers.enabled && (window.completed==17 || (window.completed+1)%64==0) &&
+       !peer_round())return false;
     memcpy(out,scratch,sizeof(scratch));
     ++window.completed;
-    window.busy=false;
     return true;
 }
 static int inspection_case(const char *fault) {
@@ -196,6 +203,8 @@ static int inspection_case(const char *fault) {
             assert(vmm_map_page_in_space(root,regions[i]+OTHER_VA+4096,
                                          RAM_FIRST+(1+i)*4096ull,VMM_PAGE_NO_EXECUTE));
     }
+    bool multi=!strcmp(fault,"multi") || !strncmp(fault,"peer-",5);
+    if(multi)register_peers();
     if(!strcmp(fault,"clean")) {
         uint32_t sentinel[1024]={42};
         assert(!window_words(TABLE_OFF+1,1024,sentinel));
@@ -204,7 +213,7 @@ static int inspection_case(const char *fault) {
         assert(sentinel[0]==42 && !window.serial && !window.busy && vacant_window());
     }
     bool ok=attached && vacant_window() && pro121_collect(&reader,&x) && !window.busy &&
-        window.completed==4096 && vacant_window() && vmm_reserved_guard_check(&state.guard,&result,&why) &&
+        window.completed==4096 && vacant_window() && finish_peers() && vmm_reserved_guard_check(&state.guard,&result,&why) &&
         owner_live() && !memcmp(&x.initial,&x.live,sizeof(x.live));
     if(!ok) {
         reserved_guard.state=VMM_GUARD_FAULT;
@@ -212,7 +221,14 @@ static int inspection_case(const char *fault) {
         assert(!vmm_reserved_guard_close(&state.guard,&result,&why));
         assert(!vmm_map_page_in_space(root,0x5000,ggtt,VMM_PAGE_WRITABLE));
         assert(!vacant_window());
-        if(!strcmp(fault,"drift"))assert(window.completed==4096 && !window.busy);
+        if(multi) {
+            unsigned stranded=!strcmp(fault,"peer-resume")?0:
+                (!strcmp(fault,"peer-return") || !strcmp(fault,"peer-remap") ||
+                 !strcmp(fault,"peer-cache") || !strcmp(fault,"peer-irq"))?2:1;
+            assert(peers.enabled && peers.active==stranded && window.completed==17 && !window.busy);
+            assert(!switch_ready(root) && !owner_live());
+            assert(!vmm_map_page_in_space(space_root(1),PEER_TEMP,peer_page(1)+4096,VMM_PAGE_NO_EXECUTE));
+        } else if(!strcmp(fault,"drift"))assert(window.completed==4096 && !window.busy);
         else if(!strcmp(fault,"dag") || !strcmp(fault,"ptalias") || !strcmp(fault,"existing") || !strcmp(fault,"large") || !strcmp(fault,"occupied"))
             assert(!window.completed && !window.serial);
         else assert(window.completed==17 && window.busy && window.serial==18);
@@ -220,19 +236,21 @@ static int inspection_case(const char *fault) {
         printf("Pro VMM retained %s after %u pages\n",fault,window.completed);
         return 0; /* Independent process per fault. Never recycle a failed guard. */
     }
-    assert(!strcmp(fault,"clean") && window.invalidations==8192);
+    assert((!strcmp(fault,"clean") || !strcmp(fault,"multi")) && window.invalidations==8192);
     assert(window.cycles==8192*INSPECTION_LEAVES && owner_live() && vacant_window());
     uint64_t old=0;
     for(unsigned i=0;i<INSPECTION_LEAVES;i++) {
         assert(vmm_unmap_page_in_space(root,regions[i]+OTHER_VA+4096,&old));
         assert(old==RAM_FIRST+(1+i)*4096ull);
     }
-    assert(window.other_invalidations==3*window.cycles+2*INSPECTION_LEAVES && vacant_window());
+    assert(window.other_invalidations==3*(window.cycles+peers.visits)+2*INSPECTION_LEAVES && vacant_window());
     reserved_guard.io_borrower=NULL;
     assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0)); /* detaching */
     assert(vmm_reserved_guard_close(&state.guard,&result,&why) && !reserved_guard.owner);
     window.epoch=0;
     window.attached=false;
+    if(multi)printf("Pro multi-root PASS rounds=%u peer_visits=%u switches=%u\n",
+                    peers.rounds,peers.visits,3*peers.rounds);
     printf("Pro VMM PASS 4096 protected reads, %u RAM cycles across %u leaf tables, both walks match\n",
            window.cycles,INSPECTION_LEAVES);
     return 0;

@@ -41,16 +41,22 @@ static bool unique_path(void) {
     }
     return true;
 }
-static bool inspection_context(void) {
+static bool inspection_mode(void) {
     return reserved_guard_identity(&state.guard) && reserved_guard.epoch==window.epoch &&
         reserved_guard.state==VMM_GUARD_ACTIVE && reserved_guard.io_borrower==&window &&
-        root==(uint64_t)tables && root==reserved_guard.root && read_cr3()==root &&
+        root==(uint64_t)tables && root==reserved_guard.root && kernel_cr3==root &&
         !(reserved_guard_flags()&512) && (vmm_test_guard_cr0()&(1u<<16)) &&
-        alias_inventory_cr4()==reserved_guard.cr4 && alias_inventory_efer()==reserved_guard.efer &&
-        !address_space_count && !address_space_occupancy;
+        alias_inventory_cr4()==reserved_guard.cr4 && alias_inventory_efer()==reserved_guard.efer;
+}
+#include "pro121_peer_roots.inc"
+static bool inspection_context(void) {
+    return inspection_mode() && read_cr3()==root && !peers.active &&
+        (peers.enabled ? peer_inventory() : !address_space_count && !address_space_occupancy);
 }
 static bool inspection_permits(enum reserved_mutation kind,uint64_t addr,uint64_t physical,uint64_t flags) {
     if(!window.attached)return true;
+    if(peers.enabled && (kind==RESERVED_SWITCH || peers.active))
+        return peer_permits(kind,addr,physical,flags);
     uint64_t *leaf=leaf_for(addr);
     if(!inspection_context() || reserved_mutations!=1 || window.changing ||
        (kind!=RESERVED_MAP && kind!=RESERVED_PROTECT && kind!=RESERVED_REMOVE) ||

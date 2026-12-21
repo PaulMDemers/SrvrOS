@@ -1,6 +1,7 @@
 /* Linux non-PIE fixture keeps the actual test tables below the 39-bit limit. */
 #include <stdint.h>
 static void inspect_invlpg(uint64_t address);
+#define SRVROS_VMM_ALIAS_INVENTORY_FILE "../../../tools/pro121_alias_roots.inc"
 #define SRVROS_VMM_TEST_INSPECTION
 #define SRVROS_VMM_TEST_INVLPG inspect_invlpg
 #define SRVROS_VMM_ALIAS_FIXTURE_MAIN inventory_regression
