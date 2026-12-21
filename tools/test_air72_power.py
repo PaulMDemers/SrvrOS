@@ -279,13 +279,30 @@ class ConnectedPower(unittest.TestCase):
                 meaning = wake_observation(10, a, b)["meaning"]
                 self.assertEqual(meaning.startswith("USB halted,"), a == 4 or (a == 3 and b >= 3))
         self.assertEqual(wake_observation(10, 3, 3)["meaning"], "USB halted, latency changed")
-        for bad_pattern in ((10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
+        self.assertEqual(wake_observation(10, 4, 3)["meaning"], "USB halted, root layout or access")
+        actual = "air72-usb-base: match=1" + "".join(
+            f" {k}=0x{v:016x}" for k, v in zip("header hcs1 hcs2 hcs3 hcc db rt".split(),
+                (0x1000080, 0xf000820, 0x84000054, 0x200000a, 0x200077c1, 0x3000, 0x2000)))
+        legacy = "air72-usb-legacy: offset=0x0000000000008000 id=0x0000000000000401 owned=1 quiet=1"
+        reset = baseline.replace("revision=10", "revision=11").replace(summary, actual+"\n"+legacy)
+        self.assertEqual(verify_entry_start(reset), dict(start, revision=11))
+        for bad in (reset.replace(legacy, ""), reset+legacy, reset.replace("quiet=1", "quiet=0"),
+                    reset.replace("owned=1 quiet", "owned=0 quiet"), reset.replace(actual, summary),
+                    reset.replace("8000 id", "8001 id"), reset.replace("8000 id", "8ffc id"),
+                    reset.replace("0401 owned", "0402 owned"), reset.replace("0401 owned", "0101 owned"),
+                    reset.replace("revision=11", "revision=10"), reset.replace(legacy, "")+legacy):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
+        for a in range(1, 5):
+            for b in range(1, 5):
+                self.assertEqual(wake_observation(11, a, b)["meaning"].startswith("USB reset,"), a == 4)
+        for bad_pattern in ((11, 4), (11, 1, 0), (11, 2, 5), (11, 5, 3), (10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
                             (9, 4), (9, 2, 0), (9, 2, 5), (9, 5, 3),
                             (8, 4), (8, 1, 0), (8, 0, 2), (8, 4, 5), (7, 4), (7, 5, 1), (7, 4, 0), (7, 2, 5), (6, 4), (6, 2, 0), (5, 3), (5, 4, 5), (1, 3), (2, 4), (3, 0), (3, 6), (3, 2, 2),
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=11"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=12"),
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
                     entry.replace("boot.log","exit.log"),entry.replace("PHYSICAL S3 TEST","")):

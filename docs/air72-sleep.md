@@ -941,7 +941,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 10 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 11 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -976,7 +976,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 10 can recover the
+to the display after requesting sleep. Revisions 6 through 11 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1299,9 +1299,50 @@ same signal for any owner or layout failure. Always match both counts
 to the saved revision. Row 4 requires a halted controller with all
 checked capability fields matching.
 
+On the reference Air, release `7f031f5c30ea1d4a` gave **4 then 3** and
+restarted automatically. This confirms the halt and register match.
+It does not identify which root resource differed or prove that the
+controller can transfer data after wake.
+
+### Revision 11 halted xHCI reset
+
+Require the Air register layout and an OS-owned legacy capability with
+SMI enables clear before the readiness light. Save the capability offset
+and header in `air72-usb-legacy`. Require that exact capability again
+after the PCI window and stable halt checks. The
+[Linux legacy handoff](https://codebrowser.dev/linux/linux/drivers/usb/host/pci-quirks.c.html#1199)
+and [legacy register masks](https://codebrowser.dev/linux/linux/drivers/usb/host/xhci-ext-caps.h.html#58)
+describe the ownership flags and interrupt controls. Give firmware up to
+one second to release its semaphore. Abort on timeout. Never clear the
+BIOS ownership flag to force a handoff.
+
+Recheck the halt, ownership and disabled bus mastering before issuing
+one HCRST. Wait at least 1 ms before reading the controller. Require
+reset completion, readiness, a matching register layout and page size,
+and a stable halt. Check slot count, command ring state, DCBAAP and the
+primary interrupter twice for stale bindings. Keep old buffers pinned,
+interrupts paused and the workspace unmounted until platform reset.
+No controller start, port reset or USB transfer is permitted.
+
+Read only the 16 root functions. Check active decodes for conflicts
+again and compare the other functions' raw BARs, including disabled
+ones. Compare the five bridges' bus numbers and range registers, omitting
+secondary status. Ignore command differences for this classification.
+Do not probe downstream devices through potentially changed bus numbers.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB PCI target | Root route | USB fence or decode |
+| 2 | Halt or layout check | Legacy capability | BIOS handoff | SMI or ownership check |
+| 3 | Reset wait or command | Post-reset controller check | Stale binding | Post-reset root check |
+| 4 | Root resources match | Endpoint BAR changes | Bridge changes | Both classes changed |
+
+Only row 4 confirms the controller reset and final checks. A successful
+reset alone does not authorize DMA or establish PCI continuity.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 10 repeat that option for the second count. Never infer
+For revisions 4 through 11 repeat that option for the second count. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log
@@ -1314,7 +1355,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify integrated USB register recovery and isolate PCI resource changes on the Air,
+Verify a halted USB controller reset and isolate PCI resource changes on the Air,
 interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this

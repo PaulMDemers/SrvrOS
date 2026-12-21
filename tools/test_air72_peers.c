@@ -13,14 +13,18 @@ static unsigned count, writes, log_bus[8], drop, pending, delay, bad_read;
 static bool clock_failed;
 static unsigned root_reads;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
-enum xhci_air72_result xhci_air72_wake(const struct pci_device *p) {
+enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
     assert(p==dev+3 && (cfg[3][1]&0xfbff)==2 && cfg[3][4]==AIR_USB_BAR && !cfg[3][5]);
     assert(!probes++);
     if (usb_fault==28) cfg[3][1]|=4;
-    if (usb_fault==11 || usb_fault==37) return XHCI_AIR_HEADER;
-    if (usb_fault==12 || usb_fault==36) return XHCI_AIR_STATUS;
-    if (usb_fault>=78) return (enum xhci_air72_result)(usb_fault-78);
-    return XHCI_AIR_MATCH;
+    if (usb_fault==11 || usb_fault==37 || usb_fault==12 || usb_fault==36) return XHCI_AIR_RESET_REFUSED;
+    if (usb_fault>=78 && usb_fault<86) return (enum xhci_air72_reset_result)(usb_fault-78);
+    if (usb_fault==86) cfg[8][7]^=1u<<31;
+    if (usb_fault==87) { cfg[8][8]=0xc150c140; cfg[1][4]=0xd0000004; }
+    if (usb_fault==88) cfg[8][8]=0xc160c160;
+    if (usb_fault==89) cfg[9][6]^=256;
+    if (usb_fault==90) cfg[8][7]^=1;
+    return XHCI_AIR_RESET_OK;
 }
 void pci_write_config32(const struct pci_device *p, uint8_t off, uint32_t value) {
     assert(p==dev+3 && !(cfg[3][1]&7) && !probes && !usb_commands);
@@ -194,15 +198,16 @@ static void setup_root(void) {
 
 static void test_air_wake(void) {
     static const unsigned expected[]={
-        42, 12, 12, 12, 42, 42, 42, 14, 13, 13,
-        14, 23, 32, 41, 44, 43, 42, 14, 12, 12,
-        13, 12, 44, 12, 42, 14, 14, 41, 14, 43,
-        44, 42, 12, 12, 13, 42, 32, 23, 42, 12,
+        41, 12, 12, 12, 41, 41, 41, 14, 13, 13,
+        14, 21, 21, 41, 41, 42, 41, 14, 12, 12,
+        13, 12, 41, 12, 41, 14, 14, 41, 14, 42,
+        41, 41, 12, 12, 13, 41, 21, 21, 41, 12,
         12, 41, 14, 14, 14, 14, 13, 14, 14, 12,
-        12, 12, 42, 42, 13, 42, 43, 43, 43, 43,
+        12, 12, 41, 41, 13, 41, 42, 42, 42, 42,
         13, 13, 13, 13, 43, 13, 13, 13, 13, 13,
-        13, 13, 43, 43, 13, 43, 13, 13,
-        21, 22, 23, 24, 31, 32, 33, 34, 42
+        13, 13, 43, 42, 13, 42, 13, 13, 21, 22,
+        23, 24, 31, 32, 33, 41, 41, 44, 34, 43,
+        43,
     };
     for (usb_fault=0;usb_fault<sizeof expected/sizeof *expected;usb_fault++) {
         setup();

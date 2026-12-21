@@ -10,16 +10,15 @@ enum air72_cleanup {
     AIR72_FIXED = 43
 };
 
-/* Revision 10 groups earlier PCI failures into row 1. The probe
- * distinguishes a stable halt with changed capabilities from a full
- * register match. Only the latter reaches the PCI continuity survey. */
+/* Revision 11 reserves row 4 for a verified reset with DMA off.
+ * Its suffix is 1 + endpoint change + 2 * bridge change. */
 enum air72_pci_signal {
     AIR_WAKE_INCOMPLETE = 11, AIR_USB_IDENTITY = 12, AIR_USB_COMMAND = 12, AIR_USB_ADDRESS = 12,
     AIR_ROOT_IDENTITY = 13, AIR_ROOT_ENDPOINT = 13, AIR_ROOT_BRIDGE = 13,
     AIR_USB_FENCE = 14, AIR_USB_ASSIGN = 14, AIR_USB_DECODE = 14,
-    AIR_USB_OWNER = 21, AIR_USB_ABSENT = 22, AIR_USB_HEADER = 23, AIR_USB_NOT_READY = 24,
-    AIR_USB_RUNNING = 31, AIR_USB_STATUS = 32, AIR_USB_LATENCY = 33, AIR_USB_CHANGED = 34,
-    AIR_PCI_COMMANDS = 41, AIR_PCI_SAME = 42, AIR_PCI_ROOT = 43, AIR_PCI_CHILD = 44
+    AIR_USB_PROBE = 21, AIR_USB_LEGACY = 22, AIR_USB_BIOS = 23, AIR_USB_SMI = 24,
+    AIR_USB_TIMEOUT = 31, AIR_USB_POST = 32, AIR_USB_STALE = 33, AIR_ROOT_POST = 34,
+    AIR_ROOT_SAME = 41, AIR_ROOT_BAR_CHANGE = 42, AIR_ROOT_BRIDGE_CHANGE = 43, AIR_ROOT_BOTH = 44
 };
 
 #endif

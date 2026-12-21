@@ -139,9 +139,11 @@ static const uint8_t reader_device[18]={18,1,0,3,0,0,0,9,0xac,5,6,0x84,1,0,0,0,0
 static const uint8_t reader_config[18]={9,2,18,0,1,1,0,128,1,9,4,0,0,0,8,6,80,0};
 static enum { SLEEP_OK,STOP_SLOT,STOP_STATE,REJECT_U3,REJECT_U0,NO_PLC,READ_FAIL,READ_CHANGED,
               SAVE_ERROR,SAVE_TIMEOUT,RESTORE_ERROR,RESTORE_TIMEOUT,NO_USB2_RESUME } sleep_fault;
-static bool air_wake_active;
+static bool air_wake_active,air_reset_active;
+static unsigned air_reset_fault,air_reset_count,air_os_requests,air_smi_writes,air_reset_delay;
 static unsigned air_wake_fault,air_wake_headers,air_wake_status,air_wake_features;
 static uint32_t xhci_test_read32(uint64_t offset) {
+    if (air_reset_active) assert(air_reset_count==air_reset_delay);
     if (air_wake_active) {
         assert(offset<=24 || offset==xhci.op_base || offset==xhci.op_base+XHCI_OP_USBSTS);
         if (offset==0 && ++air_wake_headers<=3 && air_wake_fault==18) return 0;
@@ -209,10 +211,36 @@ static bool recovery_integrated, recovery_delay_ok=true;
 static uint64_t rf_wait_expected_delay;
 static bool rtl_test_clock;
 static bool (*rtl_test_delay)(uint64_t);
-bool timer_delay_us(uint64_t us) { if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
+static bool air_reset_wait(uint64_t us) {
+    if (us==1000) {
+        assert(air_reset_count==1 && !air_reset_delay++);
+        if (air_reset_fault==7) pci_command=6;
+        if (air_reset_fault==21) registers[4]++;
+        return air_reset_fault!=6;
+    }
+    assert(us==10000);
+    if (air_reset_fault==1) *(uint32_t *)(registers+0x8000)&=~XHCI_LEGACY_BIOS_OWNED;
+    if (air_reset_fault==20) registers[xhci.op_base]=0;
+    return true;
+}
+bool timer_delay_us(uint64_t us) { if(air_reset_active)return air_reset_wait(us);if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
 
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
     assert(!air_wake_active);
+    if (air_reset_active) {
+        assert(pci_command==2);
+        if (offset==0x8000) {
+            assert(!air_os_requests++ && value==(0x401|XHCI_LEGACY_OS_OWNED|XHCI_LEGACY_BIOS_OWNED));
+        } else if (offset==0x8004) {
+            assert(!air_smi_writes++ && value==(2|XHCI_LEGACY_EVENTS));
+            if (air_reset_fault==4) return;
+        } else {
+            assert(offset==xhci.op_base && value==XHCI_USBCMD_HCRST && !air_reset_count++);
+            if (air_reset_fault!=5 && air_reset_fault!=20) value=0;
+        }
+        *(uint32_t *)(registers+offset)=value;
+        return;
+    }
     bool link=sleep_model && offset>=xhci.op_base+XHCI_OP_PORTS &&
         offset<xhci.op_base+XHCI_OP_PORTS+16*xhci.port_count && !(offset&15);
     assert(!forbid_reader_writes || offset!=xhci.op_base+port_offset(13));
@@ -10386,6 +10414,92 @@ static void test_workspace_port(void) {
     puts("xhci-workspace: PASS Air 0x281203, exact acknowledgements, failed readback and changes during discovery");
 }
 
+static uint32_t *air72_fixture(void) {
+    reset_test();
+    workspace_only=xhci.present=xhci.controller_owned=true;
+    reclaim_pci=(struct pci_device){.vendor_id=0x8086,.device_id=0x9cb1,.device=20};
+    xhci.pci=&reclaim_pci;
+    resume_pci_id=0x9cb18086;
+    resume_pci_bar[0]=0xc1600004; resume_pci_bar[1]=0;
+    xhci.mmio_phys=0xc1600000;
+    pci_command=2;
+    memset(registers,0,sizeof(registers));
+    xhci.hci_version=0x100;
+    xhci.op_base=xhci.cap_length=0x80;
+    xhci.port_count=15; xhci.max_slots=32;
+    *(uint32_t *)registers=0x1000080;
+    *(uint32_t *)(registers+4)=xhci.hcs_params1=0x0f000820;
+    uint32_t *status=(void *)(registers+xhci.op_base+XHCI_OP_USBSTS);
+    *status=XHCI_USBSTS_HCH;
+    pci_command=6;
+    xhci.operational=true;
+    xhci.hcs_params2=*(uint32_t *)(registers+8)=0x84000054;
+    xhci.hcc_params1=*(uint32_t *)(registers+16)=0x200077c1;
+    xhci.db_off=*(uint32_t *)(registers+20)=0x3000;
+    xhci.rt_base=xhci.rts_off=*(uint32_t *)(registers+24)=0x2000;
+    xhci.page_size=*(uint32_t *)(registers+xhci.op_base+XHCI_OP_PAGESIZE)=1;
+    *(uint32_t *)(registers+0x8000)=0x401|XHCI_LEGACY_OS_OWNED;
+    air72_reset_attempted=false;
+    assert(xhci_air72_baseline());
+    registers[12]=1;
+    assert(!xhci_air72_baseline());
+    registers[12]=0;
+    pci_command=2;
+    assert(!xhci_air72_baseline());
+    pci_command=6;
+    registers[0x8004]=1;
+    assert(!xhci_air72_baseline() && !air72_reset_armed);
+    registers[0x8004]=0;
+    assert(xhci_air72_baseline());
+    pci_command=2;
+    xhci.operational=false;
+    return status;
+}
+
+static void test_air72_reset(void) {
+    static const enum xhci_air72_reset_result expected[]={
+        XHCI_AIR_RESET_OK, XHCI_AIR_RESET_OK, XHCI_AIR_LEGACY, XHCI_AIR_BIOS, XHCI_AIR_SMI,
+        XHCI_AIR_TIMEOUT, XHCI_AIR_TIMEOUT, XHCI_AIR_POST_RESET, XHCI_AIR_POST_RESET,
+        XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_STALE,
+        XHCI_AIR_STALE, XHCI_AIR_STALE, XHCI_AIR_RESET_REFUSED, XHCI_AIR_RESET_REFUSED,
+        XHCI_AIR_LEGACY, XHCI_AIR_SMI, XHCI_AIR_RESET_OK, XHCI_AIR_POST_RESET
+    };
+    for (unsigned f=0;f<sizeof expected/sizeof *expected;f++) {
+        air72_fixture();
+        uint32_t *legacy=(void *)(registers+0x8000);
+        uint8_t *op=registers+xhci.op_base,*intr=registers+xhci.rt_base+XHCI_INTR0;
+        switch(f) {
+        case 1: case 3: *legacy=0x401|XHCI_LEGACY_BIOS_OWNED; legacy[1]=3; break;
+        case 2: *legacy^=0x200; break;
+        case 4: legacy[1]=3; break;
+        case 8: *(uint32_t *)(op+XHCI_OP_PAGESIZE)=UINT32_MAX; break;
+        case 9: op[XHCI_OP_CONFIG]=1; break;
+        case 10: op[XHCI_OP_CRCR+4]=1; break;
+        case 11: op[XHCI_OP_DCBAAP]=64; break;
+        case 12: intr[XHCI_INTR_IMAN]=2; break;
+        case 13: intr[XHCI_INTR_ERSTSZ]=1; break;
+        case 14: intr[XHCI_INTR_ERSTBA+4]=1; break;
+        case 15: intr[XHCI_INTR_ERDP]=16; break;
+        case 16: pci_command=6; break;
+        case 17: op[XHCI_OP_USBCMD]=1; break;
+        case 18: *legacy=0xff02; break;
+        case 19: legacy[1]=UINT32_MAX; break;
+        }
+        air_reset_fault=f;
+        air_reset_active=true;
+        air_reset_count=air_os_requests=air_smi_writes=air_reset_delay=0;
+        assert(xhci_air72_reset(xhci.pci)==expected[f]);
+        assert(xhci_air72_reset(xhci.pci)==XHCI_AIR_RESET_REFUSED);
+        assert(air_os_requests==(f==1 || f==3));
+        assert(air_smi_writes==(f==1 || f==4));
+        assert(air_reset_count==(f<=1 || (f>=5 && f<=15) || f>=20));
+        assert(air_reset_delay==air_reset_count);
+        air_reset_active=false;
+    }
+    workspace_only=false;
+    puts("xhci-air-reset: PASS handoff, bounded waits, SMI, halted reset, DMA fence and stale bindings");
+}
+
 static void test_sleep_decode(void) {
     for(unsigned fault=0;fault<12;fault++) {
         reset_test();
@@ -10430,37 +10544,7 @@ static void test_sleep_decode(void) {
         XHCI_AIR_STATUS, XHCI_AIR_ABSENT, XHCI_AIR_CHANGED, XHCI_AIR_OWNER, XHCI_AIR_ABSENT
     };
     for (unsigned fault=0;fault<sizeof expected/sizeof *expected;fault++) {
-        reset_test();
-        workspace_only=xhci.present=xhci.controller_owned=true;
-        reclaim_pci=(struct pci_device){.vendor_id=0x8086,.device_id=0x9cb1,.device=20};
-        xhci.pci=&reclaim_pci;
-        resume_pci_id=0x9cb18086;
-        resume_pci_bar[0]=0xc1600004; resume_pci_bar[1]=0;
-        xhci.mmio_phys=0xc1600000;
-        pci_command=2;
-        memset(registers,0,sizeof(registers));
-        xhci.hci_version=0x100;
-        xhci.op_base=xhci.cap_length=0x40;
-        xhci.port_count=15; xhci.max_slots=32;
-        *(uint32_t *)registers=0x1000040;
-        *(uint32_t *)(registers+4)=xhci.hcs_params1=0x0f000020;
-        *(uint32_t *)(registers+0x14)=xhci.db_off;
-        *(uint32_t *)(registers+0x18)=xhci.rts_off;
-        uint32_t *status=(void *)(registers+xhci.op_base+XHCI_OP_USBSTS);
-        *status=XHCI_USBSTS_HCH;
-        pci_command=6;
-        xhci.operational=true;
-        xhci.hcs_params2=*(uint32_t *)(registers+8)=16u<<27;
-        xhci.hcc_params1=*(uint32_t *)(registers+16)=0x20000001;
-        xhci.db_off=*(uint32_t *)(registers+20)=0x2000;
-        xhci.rts_off=*(uint32_t *)(registers+24)=0x1000;
-        assert(xhci_air72_baseline());
-        registers[12]=1;
-        assert(!xhci_air72_baseline());
-        registers[12]=0;
-        pci_command=2;
-        assert(!xhci_air72_baseline());
-        xhci.operational=false;
+        uint32_t *status=air72_fixture();
         switch(fault) {
         case 1: resume_pci_id++; break;
         case 2: resume_pci_bar[0]^=0x10000; break;
@@ -10476,7 +10560,7 @@ static void test_sleep_decode(void) {
         case 12: registers[8]=1; break;
         case 13: registers[16]^=4; break;
         case 14: *(uint32_t *)registers=UINT32_MAX; break;
-        case 15: registers[0]=0x80; break;
+        case 15: registers[0]=0x40; break;
         case 16: *status|=XHCI_USBSTS_CNR; break;
         case 21: *(uint32_t *)(registers+12)=UINT32_MAX; break;
         case 22: registers[20]=4; break;
@@ -10528,6 +10612,7 @@ static void test_sleep_identity(void) {
 
 static void test_sleep_rehearsal(void) {
     test_sleep_decode();
+    test_air72_reset();
     test_sleep_identity();
     test_workspace_port();
     test_controller_image();

@@ -173,6 +173,38 @@ static bool air_usb_assign(const struct pci_device *p, uint16_t command, uint64_
     return true;
 }
 
+/* Inventory only the root bus, including disabled resources. A changed
+ * bus number makes the old downstream addresses untrustworthy. */
+static unsigned air_root_changes(const struct air_routes *s) {
+    if (air_usb_window(s)) return AIR_ROOT_POST;
+    bool endpoint_changed=false,bridge_changed=false;
+    unsigned bridges=0;
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+        if (i==AIR_USB_INDEX) continue;
+        const struct pci_device *p=pci_device_at(i);
+        if (!p) return AIR_ROOT_POST;
+        bool bridge=(p->header_type&127)==1;
+        for (unsigned k=0;k<(bridge?2u:6u);k++) {
+            uint32_t bar=pci_read_config32(p,0x10+4*k);
+            if (bar==UINT32_MAX) return AIR_ROOT_POST;
+            if (bar==p->bar[k]) continue;
+            if (bridge) bridge_changed=true;
+            else endpoint_changed=true;
+        }
+        if (!bridge) continue;
+        if (bridges>=AIR_BRIDGES) return AIR_ROOT_POST;
+        for (unsigned k=0;k<7;k++) {
+            uint32_t v=pci_read_config32(p,0x18+4*k);
+            if (k==1) v&=0xffff; /* exclude secondary status */
+            if (v!=s->window[bridges][k]) bridge_changed=true;
+        }
+        bridges++;
+    }
+    if (bridges!=5 || air_usb_window(s)) return AIR_ROOT_POST;
+    if (bridge_changed) return endpoint_changed ? AIR_ROOT_BOTH : AIR_ROOT_BRIDGE_CHANGE;
+    return endpoint_changed ? AIR_ROOT_BAR_CHANGE : AIR_ROOT_SAME;
+}
+
 static unsigned air_wake_pci(struct air_routes *s) {
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
     if (!air_usb_identity(p)) return AIR_USB_IDENTITY;
@@ -206,20 +238,18 @@ static unsigned air_wake_pci(struct air_routes *s) {
     if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_DECODE;
     unsigned result=air_usb_window(s);
     if (!result) {
-        switch (xhci_air72_wake(p)) {
-        case XHCI_AIR_OWNER: result=AIR_USB_OWNER; break;
-        case XHCI_AIR_ABSENT: result=AIR_USB_ABSENT; break;
-        case XHCI_AIR_HEADER: result=AIR_USB_HEADER; break;
-        case XHCI_AIR_NOT_READY: result=AIR_USB_NOT_READY; break;
-        case XHCI_AIR_COMMAND: result=AIR_USB_RUNNING; break;
-        case XHCI_AIR_STATUS: result=AIR_USB_STATUS; break;
-        case XHCI_AIR_LATENCY: result=AIR_USB_LATENCY; break;
-        case XHCI_AIR_CHANGED: result=AIR_USB_CHANGED; break;
-        case XHCI_AIR_MATCH:
+        if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
+        switch (xhci_air72_reset(p)) {
+        case XHCI_AIR_RESET_REFUSED: result=AIR_USB_PROBE; break;
+        case XHCI_AIR_LEGACY: result=AIR_USB_LEGACY; break;
+        case XHCI_AIR_BIOS: result=AIR_USB_BIOS; break;
+        case XHCI_AIR_SMI: result=AIR_USB_SMI; break;
+        case XHCI_AIR_TIMEOUT: result=AIR_USB_TIMEOUT; break;
+        case XHCI_AIR_POST_RESET: result=AIR_USB_POST; break;
+        case XHCI_AIR_STALE: result=AIR_USB_STALE; break;
+        case XHCI_AIR_RESET_OK:
             if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
-            if (air_routes_check(s,false)) result=AIR_PCI_SAME;
-            else if (s->command_only) result=AIR_PCI_COMMANDS;
-            else result=s->downstream ? AIR_PCI_CHILD : AIR_PCI_ROOT;
+            result=air_root_changes(s);
             break;
         }
     }

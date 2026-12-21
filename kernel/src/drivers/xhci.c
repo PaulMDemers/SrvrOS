@@ -5722,14 +5722,57 @@ static enum xhci_air72_result air72_caps_compare(const struct air72_caps *a,cons
     return a->hcs3==xhci.hcs_params3 ? XHCI_AIR_MATCH : XHCI_AIR_LATENCY;
 }
 
+/* Match the legacy semaphore to the exact extended capability observed
+ * before sleep. Only walk the Air's one verified extended register page. */
+static uint32_t air72_legacy_offset,air72_legacy_id;
+static bool air72_reset_armed,air72_reset_attempted;
+
+static uint32_t air72_legacy_find(void) {
+    uint32_t off=(xhci.hcc_params1>>16)*4;
+    if (off!=0x8000) return 0;
+    for (unsigned n=0;n<32 && off<=0x8ff8;n++) {
+        uint32_t cap=mmio_read32(off);
+        if (!cap || cap==UINT32_MAX) return 0;
+        unsigned next=(cap>>8)&255;
+        if ((cap&255)==XHCI_EXT_CAP_LEGACY) return next==1 ? 0 : off;
+        if (!next) return 0;
+        off+=next*4;
+    }
+    return 0;
+}
+
+static bool air72_legacy_owned(void) {
+    uint32_t cap=mmio_read32(air72_legacy_offset);
+    return (cap&0xffff)==air72_legacy_id &&
+        (cap&(XHCI_LEGACY_OS_OWNED|XHCI_LEGACY_BIOS_OWNED))==XHCI_LEGACY_OS_OWNED;
+}
+
+static bool air72_legacy_quiet(void) {
+    uint32_t ctl=mmio_read32(air72_legacy_offset+4);
+    return !(ctl&(~XHCI_LEGACY_PRESERVE&0xffffu)) && air72_legacy_owned();
+}
+
 bool xhci_air72_baseline(void) {
+    air72_reset_armed=false;
     if (!air72_usb_owner(xhci.pci,true)) return false;
     struct air72_caps a=air72_caps_read(),b=air72_caps_read();
     bool matched=air72_caps_compare(&a,&b)==XHCI_AIR_MATCH && air72_usb_owner(xhci.pci,true);
     console_printf("air72-usb-base: match=%u header=%x hcs1=%x hcs2=%x hcs3=%x hcc=%x db=%x rt=%x\n",
         (uint64_t)matched,(uint64_t)a.header,(uint64_t)a.hcs1,(uint64_t)a.hcs2,(uint64_t)a.hcs3,
         (uint64_t)a.hcc,(uint64_t)a.db,(uint64_t)a.rt);
-    return matched;
+    if (!matched || air72_reset_attempted || xhci.page_size!=1 || a.header!=0x01000080 ||
+        a.db!=0x3000 || a.rt!=0x2000 ||
+        xhci.hcs_params1!=0x0f000820 || xhci.hcs_params2!=0x84000054 ||
+        xhci.hcc_params1!=0x200077c1 || xhci.db_off!=0x3000 ||
+        xhci.rts_off!=0x2000 || xhci.rt_base!=xhci.rts_off) return false;
+    air72_legacy_offset=air72_legacy_find();
+    if (!air72_legacy_offset) return false;
+    air72_legacy_id=mmio_read32(air72_legacy_offset)&0xffff;
+    if ((air72_legacy_id&255)!=XHCI_EXT_CAP_LEGACY || !air72_legacy_quiet()) return false;
+    console_printf("air72-usb-legacy: offset=%x id=%x owned=1 quiet=1\n",
+        (uint64_t)air72_legacy_offset,(uint64_t)air72_legacy_id);
+    air72_reset_armed=true;
+    return true;
 }
 
 enum xhci_air72_result xhci_air72_wake(const struct pci_device *p) {
@@ -5759,6 +5802,58 @@ enum xhci_air72_result xhci_air72_wake(const struct pci_device *p) {
     if (op_read32(XHCI_OP_USBCMD)!=0 ||
         (op_read32(XHCI_OP_USBSTS)&(0x1f04u|XHCI_USBSTS_HCH))!=XHCI_USBSTS_HCH) return XHCI_AIR_STATUS;
     return air72_caps_compare(&a,&b);
+}
+
+/* No console, allocation, event polling or old ring access here.
+ * The pre-sleep buffers remain pinned until the platform reset. */
+static bool air72_bindings_clear(void) {
+    uint64_t intr=xhci.rt_base+XHCI_INTR0;
+    return !(op_read32(XHCI_OP_CONFIG)&255) &&
+        !(sleep_read_pair(xhci.op_base+XHCI_OP_CRCR)&~1ull) &&
+        !sleep_read_pair(xhci.op_base+XHCI_OP_DCBAAP) &&
+        !(mmio_read32(intr+XHCI_INTR_IMAN)&2) &&
+        !(mmio_read32(intr+XHCI_INTR_ERSTSZ)&0xffff) &&
+        !sleep_read_pair(intr+XHCI_INTR_ERSTBA) &&
+        !(sleep_read_pair(intr+XHCI_INTR_ERDP)&~15ull);
+}
+
+enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
+    if (!air72_reset_armed || air72_reset_attempted) return XHCI_AIR_RESET_REFUSED;
+    air72_reset_attempted=true;
+    if (!air72_legacy_offset || xhci.rt_base!=0x2000 ||
+        xhci_air72_wake(p)!=XHCI_AIR_MATCH) return XHCI_AIR_RESET_REFUSED;
+    uint32_t off=air72_legacy_find();
+    if (off!=air72_legacy_offset) return XHCI_AIR_LEGACY;
+    uint32_t cap=mmio_read32(off);
+    if ((cap&0xffff)!=air72_legacy_id || !air72_usb_owner(p,false)) return XHCI_AIR_LEGACY;
+    /* Request OS ownership without ever forcing the BIOS semaphore low. */
+    if (!(cap&XHCI_LEGACY_OS_OWNED)) mmio_write32(off,cap|XHCI_LEGACY_OS_OWNED);
+    for (unsigned i=0;!air72_legacy_owned();i++) {
+        if (i==100 || !timer_delay_us(10000) || !air72_usb_owner(p,false) ||
+            (mmio_read32(off)&0xffff)!=air72_legacy_id) return XHCI_AIR_BIOS;
+    }
+    uint32_t ctl=mmio_read32(off+4);
+    if (ctl==UINT32_MAX || !air72_usb_owner(p,false) || !air72_legacy_owned()) return XHCI_AIR_SMI;
+    if (ctl&(~XHCI_LEGACY_PRESERVE&0xffffu))
+        mmio_write32(off+4,(ctl&XHCI_LEGACY_PRESERVE)|XHCI_LEGACY_EVENTS);
+    if (!air72_legacy_quiet() || xhci_air72_wake(p)!=XHCI_AIR_MATCH ||
+        !air72_legacy_quiet() || !air72_usb_owner(p,false)) return XHCI_AIR_SMI;
+
+    /* Intel requires a quiet interval after HCRST. Never issue a second
+     * reset, even on a timer failure or an inaccessible command. */
+    op_write32(XHCI_OP_USBCMD,XHCI_USBCMD_HCRST);
+    if (!timer_delay_us(1000)) return XHCI_AIR_TIMEOUT;
+    for (unsigned i=0;;i++) {
+        if (!air72_usb_owner(p,false)) return XHCI_AIR_POST_RESET;
+        uint32_t cmd=op_read32(XHCI_OP_USBCMD);
+        if (!cmd) break;
+        if (cmd!=XHCI_USBCMD_HCRST || i==100 || !timer_delay_us(10000)) return XHCI_AIR_TIMEOUT;
+    }
+    if (xhci_air72_wake(p)!=XHCI_AIR_MATCH || !air72_legacy_quiet() ||
+        op_read32(XHCI_OP_PAGESIZE)!=xhci.page_size) return XHCI_AIR_POST_RESET;
+    if (!air72_bindings_clear() || !air72_bindings_clear()) return XHCI_AIR_STALE;
+    if (!air72_usb_owner(p,false) || !air72_legacy_quiet()) return XHCI_AIR_POST_RESET;
+    return XHCI_AIR_RESET_OK;
 }
 
 /* After actual sleep, a stale slot table and missing link state are
