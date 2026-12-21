@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 evidence review scope · 21 December 2026
+
+Continuing #681 with archived evidence replay and a pre-attachment gap
+review in this unit record. No code or pin changes, physical access,
+native attachment, DMA or boot.
+
 ### BCM4360 wrapper status and host allocation · 20 December 2026
 
 The host replay continues only after the synthetic radio pair 4 and
