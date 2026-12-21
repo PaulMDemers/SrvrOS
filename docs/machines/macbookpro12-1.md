@@ -7158,5 +7158,5 @@ with the 64 KiB buffer protected and port sealed. Wake closed at
 closed. No mapping writes, reset, retirement or grants. Both SSD
 engines remained running in both samples, translation was off and
 Wi-Fi was fenced. The return checkpoint passed, GRUB next_entry cleared
-and both standard releases verified. Automatic return awaits operator
-confirmation. The enabled-empty five-point path remains unverified.
+and both standard releases verified. The operator confirmed automatic
+return to Ubuntu. The enabled-empty five-point path remains unverified.
