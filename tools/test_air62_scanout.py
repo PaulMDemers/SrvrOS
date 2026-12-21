@@ -28,6 +28,29 @@ class Scanout(unittest.TestCase):
         data = self.data.replace(b"001800 linear", b"001840 linear", 1)
         self.assertIn("unstable stride", parse(data, ID)["review"])
 
+    def test_backing(self):
+        data = subprocess.check_output([HARNESS, "backing"])
+        result = parse(data, ID, True)
+        self.assertEqual(result["review"], [])
+        self.assertEqual(result["backing"]["buffer_bytes"], 5554176)
+        self.assertFalse(result["backing"]["ownership"])
+        for bad in (self.data, data.replace(b"ownership=0", b"ownership=1"),
+                    data.replace(b"000408 words", b"000407 words"),
+                    data.replace(b"00054c stolen", b"000546 stolen"),
+                    data.replace(b"00800000 ownership", b"00801000 ownership")):
+            with self.assertRaises(ValueError):
+                parse(bad, ID, True)
+
+    def test_backing_refusal(self):
+        for mode, reason in (("bridge", "bridge"), ("reservation", "reservation"),
+                             ("scratch", "scratch"), ("ram", "ram"), ("front", "front"),
+                             ("occupied", "occupied"), ("alias", "ram"), ("change", "table")):
+            with self.subTest(mode=mode):
+                result = parse(subprocess.check_output([HARNESS, mode]), ID, True)
+                self.assertEqual(result["review"], [reason])
+                self.assertNotIn("ram_candidates", result["backing"])
+        self.assertEqual(subprocess.check_output([HARNESS, "retire"]), b"")
+
     def test_invalid(self):
         for data in (self.data[:-1], self.data * 2, self.data.replace(ID.encode(), b"a"*16),
                      self.data.replace(b"writes=0", b"writes=1"), self.data.replace(b"retained=0", b"retained=1"),

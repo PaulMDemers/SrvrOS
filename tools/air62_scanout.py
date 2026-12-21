@@ -12,10 +12,66 @@ def fields(names):
     return "".join(fr" {name}=(?P<{name}>[0-9a-f]{{16}})" for name in names.split())
 
 
-def parse(data, release):
+BACKING = ("gc base end table top tile arb fence enabled passes maps words checks extra "
+           "us0 us1 first present stolen contiguous occupied0 occupied1 free ram")
+OUTCOMES = ("skipped|scratch|layout|clock|bridge|reservation|endpoint|arb|fences|table|timeout|"
+            "front|tiling|occupied|ram|candidate")
+
+
+def backing_summary(line, report):
+    match = re.fullmatch("backing result=(" + OUTCOMES + ")" + fields(BACKING) + " ownership=0", line)
+    if not match:
+        raise ValueError("Malformed backing observation")
+    b = {key: int(value, 16) for key, value in match.groupdict().items()}
+    outcome = match[1]
+    if ((report["result"] == "sampled") == (outcome == "skipped")
+            or b["passes"] > 2 or b["maps"] > 1032 or b["words"] > 1048964
+            or b["checks"] > 36 or b["extra"] > 904):
+        raise ValueError("Inconsistent backing observation")
+    if outcome != "candidate":
+        report["review"].append(outcome)
+    else:
+        h = report["framebuffer"]
+        r = report["rows"][0]
+        gc, base, end, table, top = (b[k] for k in ("gc", "base", "end", "table", "top"))
+        gms = (gc >> 3) & 31
+        ram = b["ram"]
+        chunk = 8 << 20
+        if (report["review"] or h["physical"] != 0xa0000000 or h["kind"] != 7 or h["pitch"] != 6144
+                or r["control"] != 0xd8004400 or r["ddi"] != 0x82200000 or r["conf"] != 0xc0000018
+                or r["htotal"] != 0x063f059f or r["vtotal"] != 0x039d0383 or r["vblank"] != r["vtotal"]
+                or [r[k] for k in ("bios", "driver", "kvm", "debug")] != [0xc0000000] + [0x40000000]*3
+                or (b["passes"], b["maps"], b["words"], b["checks"], b["extra"]) != (2, 1032, 1048964, 36, 904)
+                or not all(0 < b[k] <= 2000000 for k in ("us0", "us1"))
+                or gc > 65535 or (gc >> 8) & 3 != 2 or not 1 <= gms <= 16
+                or (base | table | top) & 0xfffff or end != base + (gms << 25)
+                or max(end, table + 0x200000) > top or top > 0xa0000000
+                or (base < table + 0x200000 and table < end)
+                or b["first"] & 4095 != 1 or not base <= b["first"] - 1 <= end - 1356*4096
+                or any(b[k] != 1356 for k in ("present", "stolen", "contiguous"))
+                or b["tile"] or b["arb"] & (3 << 13) or b["enabled"] != 1 or b["fence"] != 0x00fff02f00000001
+                or b["occupied0"] or b["occupied1"] or b["free"] < 4096
+                or not ram or ram % chunk or ram + 2*chunk > min(base, table)):
+            raise ValueError("Unsubstantiated double-buffer candidate")
+        b["buffer_bytes"] = 1356*4096
+        b["ggtt_offsets"] = [0x14000000, 0x14800000]
+        b["ram_candidates"] = [ram, ram + chunk]
+    report["backing"] = dict(b, result=outcome, ownership=False)
+    return report
+
+
+def parse(data, release, require_backing=False):
     if len(data) >= 4096 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid report size or release")
     lines = data.decode("ascii").split("\n")
+    if lines[0].startswith("air62-scanout-v2 "):
+        if len(lines) < 4:
+            raise ValueError("Missing backing data")
+        lines[0] = lines[0].replace("air62-scanout-v2 ", "air62-scanout-v1 ", 1)
+        backing = lines.pop(-3)
+        return backing_summary(backing, parse("\n".join(lines).encode("ascii"), release))
+    if require_backing:
+        raise ValueError("Expected Air6,2 backing report")
     header = re.fullmatch(
         rf"air62-scanout-v1 release={release} result=(board|pci|framebuffer|busy|mapping|route|timer|sampled)"
         + fields(HEADER) + " writes=0 retained=0", lines[0])
@@ -78,6 +134,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("release")
+    parser.add_argument("--require-backing", action="store_true")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(4096), args.release), indent=2))
+        print(json.dumps(parse(stream.read(4096), args.release, args.require_backing), indent=2))

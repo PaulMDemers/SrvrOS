@@ -2414,3 +2414,29 @@ Next scope on main ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports
 d1868d1 is opt-in Air6,2 backing inspection before Home. Compare the
 inherited tiled span, fences, GGTT space and free host RAM. Do not change
 Air6,1 admission, bind pages, write GPU registers or change SSD policy.
+
+### Air6,2 backing trial (v22)
+
+Stage with `python3 -B tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-backing`.
+The selector requires regular USB Home with optional read-only SSD.
+v20 daily and v21 scanout keep their existing behavior. The probe runs
+before Home, saves automatically and does not require SSD attachment.
+Keep AC and USB attached. Check Home, then return to Console and run
+`reboot`. Photograph refusals or display corruption.
+
+The v21 measurements imply 1350 visible pages and 1356 pages through the
+last X tile row (6144 × 904). Require the Air6,2 pipe state and matching
+host/GPU memory configuration before sampling graphics translation entries.
+Compare all 524288 words twice with a two-second limit per pass, check
+all 32 fence pairs, CPU tiling and the complete padded front buffer.
+Use one additional read-only register window. No page table entry is
+followed. Uncertain mapping cleanup stops the session.
+
+Decode with `python3 -B tools/air62_scanout.py --require-backing REPORT RELEASE`.
+A candidate requires two empty 8 MiB GGTT ranges at 0x14000000 and
+0x14800000, one aligned 16 MiB span of usable free RAM below graphics
+reservations and no present GGTT references to either half. The offsets
+are hypotheses tested for vacancy. This neither reserves memory nor
+establishes DMA reachability, cache behavior or a safe page flip. Repeat
+all checks under ownership before any future binding. Physical results
+are pending. Use `make test-air62-scanout` for the host fixtures.

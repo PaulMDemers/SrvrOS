@@ -115,7 +115,9 @@ static bool sample(struct survey *s,struct sample *r) {
     return valid(s);
 }
 
-static const char *capture(struct survey *s,bool panel,bool *safe) {
+#include "air62_backing.inc"
+
+static const char *capture(struct survey *s,bool panel,bool *safe,struct backing *b,uint32_t *snapshot) {
     *safe=true;
     if(!panel || !display_profile_is_air62_board())return "board";
     s->gpu=pci_find_by_class(3,0);
@@ -142,6 +144,11 @@ static const char *capture(struct survey *s,bool panel,bool *safe) {
         s->count++;
     }
     reason="sampled";
+    if(b) {
+        unsigned before=s->reads;
+        b->result=survey_backing(s,b,safe,snapshot);
+        b->extra=s->reads-before;
+    }
 retire:
     while(s->mapped) {
         unsigned i=--s->mapped;
@@ -164,7 +171,7 @@ static void field(const char *key,uint64_t value) {
     for(unsigned i=0;i<16;i++)hex[15-i]="0123456789abcdef"[(value>>(4*i))&15];
     put(" ");put(key);put("=");put(hex);
 }
-bool air62_scanout_observe(const char release[16],bool panel_bound) {
+bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing) {
     char path[]="/work/srvros-work/air62-scanout-0000000000000000.log";
     char id[17]={0};
     for(unsigned i=0;i<16;i++)path[sizeof(path)-21+i]=id[i]=release[i];
@@ -177,13 +184,17 @@ bool air62_scanout_observe(const char release[16],bool panel_bound) {
     }
     struct survey s={0};
     bool safe;
-    const char *why=capture(&s,panel_bound,&safe);
+    struct backing b={.result="skipped"};
+    if(backing)console_write("Air6,2 checking display backing and free memory read-only. Please wait.\n");
+    uint32_t *snapshot=backing?kmalloc(TABLE_WORDS*sizeof(uint32_t)):NULL;
+    const char *why=capture(&s,panel_bound,&safe,backing?&b:NULL,snapshot);
+    if(snapshot)kfree(snapshot);
     if(!safe)return false;
     report.used=0;
-    put("air62-scanout-v1 release=");put(id);put(" result=");put(why);
+    put(backing?"air62-scanout-v2 release=":"air62-scanout-v1 release=");put(id);put(" result=");put(why);
     field("width",s.width);field("height",s.height);field("pitch",s.pitch);
     field("physical",s.pa);field("bytes",s.bytes);field("pages",s.pages);field("kind",s.kind);
-    field("reads",s.reads);field("samples",s.count);put(" writes=0 retained=0\n");
+    field("reads",s.reads-b.extra);field("samples",s.count);put(" writes=0 retained=0\n");
     for(unsigned i=0;i<s.count;i++) {
         struct sample *r=s.row+i;
         put("pipe-a");
@@ -194,9 +205,21 @@ bool air62_scanout_observe(const char release[16],bool panel_bound) {
         field("control",r->control);field("stride",r->stride);field("linear",r->linear);
         field("surface",r->surface);field("offset",r->offset);field("live",r->live);put("\n");
     }
+    if(backing) {
+        put("backing result=");put(b.result);
+        field("gc",b.gc);field("base",b.base);field("end",b.end);field("table",b.table);field("top",b.top);
+        field("tile",b.tile);field("arb",b.arb);field("fence",b.fence[0]);field("enabled",b.enabled);
+        field("passes",b.passes);field("maps",b.maps);field("words",b.words);
+        field("checks",b.checks);field("extra",b.extra);
+        field("us0",b.elapsed[0]);field("us1",b.elapsed[1]);
+        field("first",b.first);field("present",b.present);field("stolen",b.stolen);
+        field("contiguous",b.contiguous);field("occupied0",b.occupied[0]);field("occupied1",b.occupied[1]);
+        field("free",b.free);field("ram",b.ram);put(" ownership=0\n");
+    }
     put("end\n");
     if(report.used>=sizeof(report.text) || vfs_lookup(path) ||
        !fs_write_file(path,(const uint8_t *)report.text,report.used) || !workspace_sync())return false;
+    if(backing)console_printf("Air6,2 backing: %s. No pages claimed. Return to Console and run reboot.\n",b.result);
     console_printf("Air6,2 scanout: %s, report %s. No display register writes.\n",why,path);
     return true;
 }
