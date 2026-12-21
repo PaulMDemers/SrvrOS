@@ -2531,6 +2531,34 @@ A reply from another endpoint, bad CCMP tag, partial response timeout,
 these cases and checks the encrypted handshake, GET, split response
 acknowledgments and reset against independent AESCCM fixtures.
 
+#### Air7,1 worker reconnect
+
+Run `make -j2 test-air71-worker air71-worker` and stage only
+`--desktop-volume 6ADA-85BB --air-bcm4360-worker`. Check both EFI paths
+for board refusal before local input. Leave AC and the workspace drive
+connected. Confirm the network and enter the password once at the hidden
+prompt. The trial uses two distinct station challenges and disconnects
+between two sets of three GETs to `example.com`. It returns to Ubuntu
+automatically. Photograph only the final diagnostic line if it stalls
+for a minute after input.
+
+Check DHCP, gateway and DNS on each connection. Each series has one
+14-second budget starting before DHCP. Require three 2xx or 3xx results
+and at least 1.25 seconds between flows, with worker polls in each gap.
+Check one distinct network thread, a maximum of 44 protected transmissions
+per association, completed TCP resets and an empty connection table.
+The first summary requires a stopped worker, cleared address, retired
+keys, restored PCI state and a scrubbed DMA reservation. The provider
+remains registered and idle. Only then may a new association reuse the
+verified blank reservation. Refuse a changed station, stale key exchange
+or different worker identity.
+
+Require `epoch=2 complete=1 same_worker=1 scrubs=2 reuses=1` and
+`phase=worker-complete retired=1 ready=1`. Confirm final provider
+retirement, zero outstanding mappings, one PCI handback for the initial
+attach and one per connection. This test covers a deliberate reconnect.
+Home and recovery from an unexpected radio outage remain separate tests.
+
 #### Air BCM4360 scheduled TCP
 
 The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the

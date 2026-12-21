@@ -46,7 +46,9 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32],bool handshake_on
 #endif
     else {
         console_write(handshake_only ?
-#ifdef SRVROS_AIR71_HTTP
+#ifdef SRVROS_AIR71_WORKER
+                      "2. Wait for two connections and three example.com GETs each. Enter once.\n" :
+#elif defined(SRVROS_AIR71_HTTP)
                       "2. The Air checks DHCP, gateway, DNS and HTTP (example.com), then restarts.\n" :
 #elif defined(SRVROS_AIR71_DHCP)
                       "2. The Air requests an IP address using encrypted DHCP, disconnects and restarts.\n" :

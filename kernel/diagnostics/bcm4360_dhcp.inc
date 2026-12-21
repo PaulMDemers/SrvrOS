@@ -22,7 +22,7 @@ static struct {
 } lease;
 _Static_assert(STA_HTTP_TX_MAX==1+NET_HTTP_SERIES_COUNT*12,"gateway ARP and capped TCP flows");
 static struct {
-    unsigned completed,acks,received,turns;
+    unsigned completed,acks,received,turns,gap_polls;
     uint64_t start,span;
 } series;
 /* Only retain these addresses while the production stack owns the link. */
@@ -158,9 +158,9 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     if(!lease_current(ctx,epoch) || (!normal && !lease_idle(ctx,epoch)) || deferred.size ||
        l->data_tx+!!a->tx_size>=sta_lifetime_limit(personal.enabled,STA_LEASE_TX_MAX) || !f || n<(normal?34:42) || (client_mode && lease.configured && !normal) ||
        !bytes_equal(f+6,scan.station,6))return false;
-    /* Three DHCP packets, two ARPs, three queries and one TCP flow
+    /* Three DHCP packets, two ARPs, three queries and one or three TCP flows
      * with at most nine ACKs. Keep the original DHCP-only limit. */
-    if(air71_dhcp && (lease.configured?(!air71_http || l->data_tx>=20):l->data_tx>=3))return false;
+    if(air71_dhcp && (lease.configured?(!air71_http || l->data_tx>=(air71_worker?44u:20u)):l->data_tx>=3))return false;
     if(!lease.configured) {
         if(n!=STA_LEASE_PLAIN+6 || !bytes_equal(f,broadcast,6) || f[12]!=8 || f[13] ||
            f[14]!=0x45 || f[23]!=17 || !bytes_equal(f+34,ports,4) ||
@@ -300,7 +300,7 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
     lease.delivered++;
     net_handle_ethernet_frame(lease_frame,n+6);
     erase_private(lease_frame,sizeof lease_frame);
-    if(air71_http && route.client && !air71_drain_tcp(a))return 0;
+    if(air71_http && !air71_worker && route.client && !air71_drain_tcp(a))return 0;
     return 1;
 }
 
@@ -317,7 +317,9 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
      * the network worker may cross into STA after the handoff. */
     if(!lease_serviceable() || (client_mode && process_current()))return 0;
     uint64_t id=scheduler_current_thread_id();
-    if(!air_bcm4360_packet_owner(lease.supervisor,id) || (lease.service && id!=lease.service)) {
+    bool owner=air71_worker?(id && lease.supervisor && id!=lease.supervisor && !process_current() &&
+        (!rejoin.first || rejoin.worker==id)):air_bcm4360_packet_owner(lease.supervisor,id);
+    if(!owner || (lease.service && id!=lease.service)) {
         link_result.data_fault=true;
         return 0;
     }
@@ -356,16 +358,32 @@ static bool lease_complete(unsigned completed,int64_t status) {
     return true;
 }
 
+static bool series_interrupted(void *unused) {
+    (void)unused;
+    return !lease_serviceable();
+}
+
 static bool lease_between(unsigned completed,int64_t status) {
     if(!lease_complete(completed,status))return false;
-    if(completed==1)home_connected();
-    if(!home.connected)return false;
-    uint64_t start=timer_monotonic_us();
+    if(!air71_worker) {
+        if(completed==1)home_connected();
+        if(!home.connected)return false;
+    }
+    uint64_t start=timer_monotonic_us(),before=lease.polls;
     do {
-        if(++series.turns>500 || !air_bcm4360_home_turn() ||
-           !lease_serviceable() || !lease_idle(&secret.wire.data,epoch) ||
-           wifi_service_take(home.owner,&home,&home.command))return false;
+        if(++series.turns>500)return false;
+        if(air71_worker) {
+            static struct scheduler_wait_queue gap;
+            if(!lease_serviceable() ||
+               !scheduler_wait_timeout(&gap,series_interrupted,NULL,timer_ticks()+1))return false;
+        } else if(!air_bcm4360_home_turn())return false;
+        if(!lease_serviceable() || !lease_idle(&secret.wire.data,epoch) ||
+           (!air71_worker && wifi_service_take(home.owner,&home,&home.command)))return false;
     } while(timer_monotonic_us()-start<1250000);
+    if(air71_worker) {
+        if(lease.polls<=before)return false;
+        series.gap_polls+=lease.polls-before;
+    }
     route.client=0;
     lease.syn=lease.acks=lease.get=lease.reset=lease.tcp_rx=0;
     return true;
@@ -381,7 +399,7 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
         route.target=0;
         erase_private(route.mac,sizeof route.mac);
     }
-    if(air71_http) {
+    if(air71_http && !air71_worker) {
         if(net_prepare_route_bounded(p,ip)!=0 || !lease.http_resolved || !lease_idle(io->context,epoch))return;
         series.start=timer_monotonic_us();
         int64_t status=net_http_status_bounded(p,ip);
@@ -405,7 +423,7 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     if(!lease.worker)return;
     series.start=timer_monotonic_us();
     int64_t status=net_http_series_worker(p,ip,io,lease_between);
-    if(lease_complete(series.completed+1,status) && series.completed==NET_HTTP_SERIES_COUNT)
+    if(lease_complete(series.completed+1,status) && series.completed==NET_HTTP_SERIES_COUNT && !air71_worker)
         home.disconnect=home_request(SRV_WIFI_DISCONNECT,4000000);
     lease.stopped=net_bounded_connection_stop_worker(p);
     if(!lease.stopped || !lease_idle(io->context,epoch))link_result.data_fault=true;
@@ -487,7 +505,7 @@ static void lease_client(struct net_bounded_probe *p) {
 
 static bool lease_transfer_valid(const struct sta_link *l) {
     unsigned base=lease.discover+lease.request+lease.arp+lease.queries+lease.http_arp;
-    if(air71_http) {
+    if(air71_http && !air71_worker) {
         return lease.arp==1 && lease.resolved && lease.queries && lease.queries<=3 &&
             lease.answer && lease.dns_end==NET_DNS_ANSWER && lease.http_arp==!lease.gateway &&
             lease.http_resolved && lease.http_end==NET_HTTP_ANSWER && series.completed==1 &&
@@ -521,7 +539,7 @@ static bool retire_provider(void) {
 
 static void lease_network(struct sta_data *a) {
     struct net_device_ops provider={.name="bcm4360",.context=a,.priority=100,
-        .send=lease_send,.poll=air71_dhcp?lease_receive:lease_poll,.link=lease_link};
+        .send=lease_send,.poll=(air71_dhcp && !air71_worker)?lease_receive:lease_poll,.link=lease_link};
     for(unsigned i=0;i<6;i++)provider.mac[i]=scan.station[i];
     const struct net_bounded_probe_io io={.context=a,.current=lease_current,.retry_ready=lease_idle};
     struct net_bounded_probe *p=&lease_probe;
@@ -570,7 +588,7 @@ static void lease_network(struct sta_data *a) {
             lease.packets=info.rx_worker_packets-packets;
         }
     }
-    if(!rejoin.enabled)lease.retired=retire_provider();
+    if(!rejoin.enabled || (air71_worker && epoch==2))lease.retired=retire_provider();
     if(lease.retired || lease.cleared)erase_private(p,sizeof *p);
 }
 

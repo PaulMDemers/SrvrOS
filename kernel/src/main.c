@@ -3139,7 +3139,9 @@ void kmain(void) {
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
-#ifdef SRVROS_AIR71_HTTP
+#ifdef SRVROS_AIR71_WORKER
+    console_write("SrvrOS   |   Air7,1 worker trial. Leave AC and USB connected.\n");
+#elif defined(SRVROS_AIR71_HTTP)
     console_write("SrvrOS   |   Air7,1 HTTP trial. Leave AC and USB connected.\n");
 #elif defined(SRVROS_AIR71_DHCP)
     console_write("SrvrOS   |   Air7,1 encrypted DHCP trial. Leave AC and USB connected.\n");
@@ -4366,7 +4368,10 @@ void kmain(void) {
 #ifdef SRVROS_AIR71_WPA
                 uint8_t pmk[32],nonce[32];
                 if(bcm_local_prompt(pmk,nonce,true,false)) {
-#ifdef SRVROS_AIR71_HTTP
+#ifdef SRVROS_AIR71_WORKER
+                    const bool request_address=true;
+                    console_write("BCM4360  Checking worker, three GETs, reconnect and three more GETs.\n");
+#elif defined(SRVROS_AIR71_HTTP)
                     const bool request_address=true;
                     console_write("BCM4360  Checking DHCP, gateway, DNS and HTTP, then disconnecting.\n");
 #elif defined(SRVROS_AIR71_DHCP)
@@ -4378,7 +4383,18 @@ void kmain(void) {
 #endif
                     console_sync();
                     __asm__ volatile("cli" ::: "memory");
+#ifdef SRVROS_AIR71_WORKER
+                    uint8_t next[32];
+                    if(wpa2_nonce_generate(next))air_bcm4360_prove(pmk,nonce,request_address,next,false);
+                    else {
+                        bcm_forget(next,sizeof next);
+                        bcm_forget(pmk,sizeof pmk);
+                        bcm_forget(nonce,sizeof nonce);
+                        console_write("BCM4360  Could not prepare a fresh reconnect. Skipping.\n");
+                    }
+#else
                     air_bcm4360_prove(pmk,nonce,request_address,NULL,false);
+#endif
                     __asm__ volatile("sti" ::: "memory");
                 } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
 #else

@@ -157,6 +157,14 @@ remained. Both PCI handbacks read 0x0402. Ubuntu reconnected with `wl`.
 All 384 prior files matched, both offline checks passed and the used
 boot request was cleared.
 
+The next [background worker trial](../testing.md#air71-worker-reconnect)
+uses two planned connections to the same network on channel 161. Enter
+the password once on the built-in keyboard. Each connection must
+complete three HTTP requests with worker activity during both pauses.
+The second must start with fresh keys after a clean disconnect. Hardware
+results are pending. This does not qualify recovery from unexpected loss
+of signal or sustained Home networking.
+
 On all eleven trials xHCI failed to enumerate two children on the
 internal Bluetooth hub before Wi-Fi startup. Track separately.
 

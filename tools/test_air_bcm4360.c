@@ -261,7 +261,7 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condit
         return true;
     }
     assert(eligible(NULL) && !lease.dispatch);
-    if(!user_client)assert(!net_bounded_connection_stop_worker(&lease_probe));
+    if(!user_client && fn!=series_interrupted)assert(!net_bounded_connection_stop_worker(&lease_probe));
     simulated_us+=10000;
     net_timer_tick();
     if(PROOF("pairbarleaseworkerstarve"))return true;
@@ -809,7 +809,7 @@ bool timer_delay_us(uint64_t n) {
 uint64_t vmm_kernel_address_space(void) { return 1; }
 bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==1 && !user_roots; }
 bool vmm_kernel_root_current(uint64_t root) {
-    assert(user_roots && root==1 && !(cfg[1]&MASTER) && maps==PAGES);
+    assert((user_roots || air71_worker) && root==1 && !(cfg[1]&MASTER) && maps==PAGES);
     return !PROOF("pairbarleasedmaearly") && !(dma_owner.passes && PROOF("pairbarleasedmaroot"));
 }
 bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
@@ -819,7 +819,7 @@ bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
 }
 bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
                           unsigned bits,struct vmm_alias_observation *out) {
-    assert(user_roots && root==1 && va==(uintptr_t)memory && pa==PA_BASE && pages==ARENA && bits==39);
+    assert((user_roots || air71_worker) && root==1 && va==(uintptr_t)memory && pa==PA_BASE && pages==ARENA && bits==39);
     *out=(struct vmm_alias_observation){.pages=ARENA,.writable=1,
         .pat_index=dma_owner.passes && PROOF("pairbarleasedmapat")};
     if(epoch==2 && PROOF("pairbarleaserejoinalias"))return false;
@@ -2607,10 +2607,48 @@ static int air71_proof_trial(void) {
     assert(!grants && !preparing && !prove_mode && !lease.requested);
     memcpy(pmk,hs_pmk,32);memcpy(sn,hs_sn,32);
     if(PROOF("badkey"))pmk[1]^=1;
-    air_bcm4360_prove(pmk,sn,air71_dhcp,NULL,false);
+    if(air71_worker) {
+        memcpy(next,PROOF("pairbarleaserejoinsamenonce")?hs_sn:lease_again_sn,32);
+        on_controller=true;
+    }
+    air_bcm4360_prove(pmk,sn,air71_dhcp,air71_worker?next:NULL,false);
     for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i]);
     air_bcm4360_prepare(STA_ASSOCIATE);
     const struct sta_link *l=&link_result;
+    if(air71_worker) {
+        bool good=PROOF("pairbarleaserejoin");
+        if(!preparing) {
+            /* Refusing a duplicate nonce leaves only the initial detach
+             * checkpoint. Evaluate the same final result as the kernel. */
+            assert(PROOF("pairbarleaserejoinsamenonce") && !grants && !rejoin.enabled);
+            air_bcm4360_result();
+            assert(!strcmp(phase,"checkpoint"));
+        }
+        for(unsigned i=0;i<32;i++)assert(!next[i] && !rejoin.pmk[i] && !rejoin.nonce[i]);
+        assert(!provider_live && !running_service && !maps && !bus && !session_os && !watching);
+        assert(!(cfg[1]&MASTER) && (cfg[1]&INTX_OFF) && (!eligible || !eligible(NULL)));
+        for(unsigned i=0;i<sizeof secret;i++)assert(!((uint8_t *)&secret)[i]);
+        if(good!=passed)fprintf(stderr,"phase=%s epoch=%lu ready=%u retired=%u series=%u polls=%lu rx=%lu tx=%u scrubs=%u\n",
+            phase,epoch,passed,retired,series.completed,lease.turns,lease.packets,l->data_tx,rejoin.scrubs);
+        assert(good==passed && good==rejoin.complete);
+        if(good) {
+            assert(epoch==2 && grants==2 && calls==3 && detaches==3 && rejoin.first && retired);
+            assert(!strcmp(phase,"worker-complete") && lease.service==2 && rejoin.worker==lease.service);
+            assert(lease.worker && lease.stopped && lease.retired && lease.cleared && lease.packets==9);
+            assert(lease.http_status==200 && series.completed==3 && series.span>=2500000 && series.acks==9);
+            assert(proof_erased && l->removed && l->disconnected && l->leave_released && l->data_tx==23);
+            assert(rejoin.scrubs==2 && rejoin.reuses==1 && pool_blank() && !radio_result.active);
+        } else if(PROOF("pairbarleaserejoinsamenonce"))assert(!grants && !preparing);
+        else if(PROOF("pairbarleaserejointag") || PROOF("pairbarleaserejoinalias"))
+            assert(epoch==2 && grants==1 && !rejoin.reuses);
+        else if(PROOF("pairbarleaserejoinmic"))assert(epoch==2 && grants==2 && !l->verified);
+        else if(PROOF("pairbarleaserejoinup"))assert(epoch==2 && calls==3 && grants==1);
+        else if(PROOF("pairbarleaseseriesbad"))assert(epoch==1 && series.completed==1 && lease.http_status==503);
+        else if(PROOF("pairbarleaseseriesstall"))assert(epoch==1 && series.completed==2 && !lease.http_status);
+        else assert(epoch==1 && !rejoin.first && !series.completed);
+        printf("PASS Air7,1 worker %s\n",scenario);
+        return 0;
+    }
     assert(proof_erased && retired && !bus && !maps && !session_os && !watching && !held_buffer);
     assert(grants==1 && exposed && frees==1 && calls==2 && !(cfg[1]&MASTER) && (cfg[1]&INTX_OFF));
     assert(!client_mode && lease.requested==air71_dhcp && !l->data_mode && !provider_live);
