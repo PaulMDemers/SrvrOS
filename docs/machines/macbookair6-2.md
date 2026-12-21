@@ -2608,3 +2608,15 @@ Local validation with the pins above passed 464 host checks, the Air6,1
 wake, park, rehearsal, flip and motion suites, and USB Home save, restore,
 daily and RAM recovery. The first damaged-settings VM stopped at the
 Limine countdown. A fresh full Home run passed. Physical flip pending.
+
+### Air6,2 bounded continuous motion scope
+
+Release df09e195c79e1d47 (68de778eb) completed both switches in one
+frame each. Live addresses were 0x14000000 and zero, all 1356 entries
+restored. Home inventory and Ubuntu recovery verified. No SSD receipt.
+The operator reported stability with remaining ordinary desktop tearing.
+
+On ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports d1868d1, add a
+separate attended Air6,2 pre-Home motion image, reuse the shared Haswell
+latch and reverse-restore code, and extend staging, receipts and tests.
+No normal desktop rendering or storage driver changes.
