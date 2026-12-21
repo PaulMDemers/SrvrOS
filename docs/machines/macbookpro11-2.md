@@ -9,6 +9,14 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 offline D11 recovery scope · 21 December 2026
+
+Extend the host guard and tests from 668a038e8 with recovery decisions
+that persist across fixture cleanup. Distinguish requalification from a
+required full device reset. Reuse the pinned STA and archived sessions.
+Next checkpoint is host fault and sanitizer coverage on #681. No native
+changes, device access, attachment or DMA.
+
 ### BCM4360 offline D11 elapsed time · 21 December 2026
 
 Extended 3692e3bd1 on #681 with a deterministic host clock. The guard
