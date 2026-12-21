@@ -5,7 +5,21 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Interactive Wi-Fi Home trial
 
-Native verification pending for [session-only Wi-Fi Home](../testing.md#air71-wi-fi-home).
+[Session-only Wi-Fi Home](../testing.md#air71-wi-fi-home) passed manual join
+and exit while connected on release `5453c32fa5731176` at `dfcb61a32`.
+The scan took 2.414 s and published 13 rows. The selected network used
+channel 10 at 20 MHz. WPA2, DHCP and 339 decrypted frames verified.
+The worker processed 38 packets. No profile saves or autojoins occurred.
+No application TCP transfer was recorded.
+
+The operator left Wi-Fi connected on exit. Home issued the disconnect,
+stopped the worker, cleared the lease, removed the keys and provider,
+scrubbed the pool twice and retired all 1,984 DMA mappings. Audio was
+quiet and display handback completed. One session matched, archived replay
+agreed, all 404 prior files matched and offline checks passed. Ubuntu Wi-Fi
+recovered. The used request was cleared and recovery verified. Explicit
+Settings Disconnect, reselection and channel 161 remain unverified in Home.
+
 The isolated Air7,1 profile uses the matched desktop and Settings with
 the local BCM4360 driver. It keeps the Air7,1 panel, gestures, lighting,
 audio and USB workspace. The radio supervisor owns a single Home visit
