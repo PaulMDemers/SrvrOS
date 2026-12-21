@@ -24,12 +24,12 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
     return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
 }
 bool display_profile_is_pro81(void) { return false; }
-static uint64_t signal_waits[24];
+static uint64_t signal_waits[52];
 static unsigned signal_count;
 bool timer_delay_us(uint64_t us) {
     assert(us==8 || us==400000 || us==450000 || us==500000 || us==1200000);
     if (us!=8) {
-        assert(signal_count<24);
+        assert(signal_count<52);
         signal_waits[signal_count++]=us;
     }
     clock_us+=us;
@@ -162,9 +162,14 @@ static void test_wake_signal(void) {
         }
         assert(signal_wake_code(code) && signal_count==2*(a+b)+8 && !light_wire[5]);
         assert(signal_waits[2*a+2]==1200000 && signal_waits[signal_count-2]==1200000);
+        unsigned n=signal_count;
+        signal_count=light_commands=0;
+        assert(signal_wake_repeat(code) && signal_count==2*n+4 && !light_wire[5]);
+        for (unsigned i=n;i<n+4;i++) assert(signal_waits[i]==500000);
+        assert(!memcmp(signal_waits,signal_waits+n+4,n*sizeof *signal_waits));
     }
     delay_ok=false;light_commands=signal_count=0;
-    assert(!signal_wake_code(32) && light_commands==1 && !light_wire[5]);
+    assert(!signal_wake_repeat(32) && light_commands==1 && !light_wire[5]);
     delay_ok=true;reject_light=true;
     assert(!signal_pulses(1,1200000));
     reject_light=false;light_commands=0;

@@ -601,10 +601,17 @@ static bool signal_wake_code(unsigned code) {
         signal_wake_pattern(first) && signal_wake_pattern(second);
 }
 
+/* Repeat only the result. Never re-enter the hardware trial. */
+static bool signal_wake_repeat(unsigned code) {
+    if (!signal_wake_code(code)) return false;
+    for (unsigned i=0;i<4;i++) if (!timer_delay_us(500000)) return false;
+    return signal_wake_code(code);
+}
+
 bool smc_air72_signal_finish(unsigned code) {
     if (!signal_owner || working) return false;
     signal_owner = false;
-    return signal_info() && signal_wake_code(code);
+    return signal_info() && signal_wake_repeat(code);
 }
 
 /* The worker consumes only the latest requested target. A new key

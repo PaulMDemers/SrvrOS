@@ -1,5 +1,5 @@
 /* Air7,2 storage pilot only. Recover one integrated controller. Do not
- * reconstruct downstream bridges or use a sibling's saved BAR. */
+ * enable downstream traffic or grant a peer DMA during resource repair. */
 #include "air72_wake.h"
 #include <srvros/intel_ggtt_window.h>
 enum { AIR_USB_INDEX=3, AIR_USB_BAR=0xc1600004u, AIR_ROOT_COUNT=16 };
@@ -173,36 +173,139 @@ static bool air_usb_assign(const struct pci_device *p, uint16_t command, uint64_
     return true;
 }
 
-/* Inventory only the root bus, including disabled resources. A changed
- * bus number makes the old downstream addresses untrustworthy. */
-static unsigned air_root_changes(const struct air_routes *s) {
-    if (air_usb_window(s)) return AIR_ROOT_POST;
-    bool endpoint_changed=false,bridge_changed=false;
-    unsigned bridges=0;
+/* Capture a stable, root-only image. Type 1 offsets 0x18..0x30 are
+ * the seven route words in air_routes. Never sample secondary status
+ * as a resource, or replay the W1C high half of 0x1c. */
+enum { AIR_FIRST_BRIDGE=8, AIR_ROOT_BRIDGES=5, AIR_ENDPOINT=1, AIR_BRIDGE=2 };
+struct air_root_image {
+    uint32_t word[9];
+    uint16_t command;
+};
+
+static bool air_root_bridge(unsigned i) {
+    return i>=AIR_FIRST_BRIDGE && i<AIR_FIRST_BRIDGE+AIR_ROOT_BRIDGES;
+}
+
+static uint32_t air_saved_word(const struct air_routes *s,unsigned i,unsigned k) {
+    if (air_root_bridge(i) && k>=2) return s->window[i-AIR_FIRST_BRIDGE][k-2];
+    return pci_device_at(i)->bar[k];
+}
+
+static bool air_root_image_check(const struct air_routes *s,struct air_root_image *image,
+                                 uint16_t usb_command,bool capture) {
+    if (air_usb_window(s)) return false;
     for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
         if (i==AIR_USB_INDEX) continue;
         const struct pci_device *p=pci_device_at(i);
-        if (!p) return AIR_ROOT_POST;
-        bool bridge=(p->header_type&127)==1;
-        for (unsigned k=0;k<(bridge?2u:6u);k++) {
-            uint32_t bar=pci_read_config32(p,0x10+4*k);
-            if (bar==UINT32_MAX) return AIR_ROOT_POST;
-            if (bar==p->bar[k]) continue;
-            if (bridge) bridge_changed=true;
-            else endpoint_changed=true;
+        if (!p || (p->header_type&127)!=(unsigned)air_root_bridge(i)) return false;
+        uint16_t command=pci_read_config16(p,4);
+        if (command==UINT16_MAX || (!capture && command!=image[i].command)) return false;
+        if (capture) image[i].command=command;
+        for (unsigned k=0;k<(air_root_bridge(i)?9u:6u);k++) {
+            uint32_t value=pci_read_config32(p,0x10+4*k);
+            if (air_root_bridge(i) && k==3) value&=0xffff;
+            if (value==UINT32_MAX || (!capture && value!=image[i].word[k])) return false;
+            if (capture) image[i].word[k]=value;
         }
-        if (!bridge) continue;
-        if (bridges>=AIR_BRIDGES) return AIR_ROOT_POST;
-        for (unsigned k=0;k<7;k++) {
-            uint32_t v=pci_read_config32(p,0x18+4*k);
-            if (k==1) v&=0xffff; /* exclude secondary status */
-            if (v!=s->window[bridges][k]) bridge_changed=true;
-        }
-        bridges++;
+        if (pci_read_config16(p,4)!=command) return false;
     }
-    if (bridges!=5 || air_usb_window(s)) return AIR_ROOT_POST;
-    if (bridge_changed) return endpoint_changed ? AIR_ROOT_BOTH : AIR_ROOT_BRIDGE_CHANGE;
-    return endpoint_changed ? AIR_ROOT_BAR_CHANGE : AIR_ROOT_SAME;
+    return air_usb_selected(pci_device_at(AIR_USB_INDEX),usb_command,AIR_USB_BAR);
+}
+
+/* Bus numbers route configuration cycles even with memory decode off.
+ * Permit only an empty route -> its former, disjoint range. Refuse
+ * renumbering, swaps and latency changes before the first write. */
+static bool air_bus_targets(const struct air_routes *s,const struct air_root_image *image) {
+    for (unsigned i=0;i<AIR_ROOT_BRIDGES;i++) {
+        const struct air_root_image *b=&image[AIR_FIRST_BRIDGE+i];
+        uint32_t saved=s->window[i][0];
+        unsigned first=(saved>>8)&255,last=(saved>>16)&255;
+        if ((saved&0xff0000ff) || !first || first>last) return false;
+        if (b->word[2]!=saved && (b->word[2] || (b->command&~0x400u))) return false;
+        for (unsigned j=0;j<i;j++) {
+            uint32_t other=s->window[j][0];
+            if (first<=((other>>16)&255) && last>=((other>>8)&255)) return false;
+        }
+    }
+    return true;
+}
+
+/* Restore only lost BAR addresses. The saved values were matched to
+ * enumeration before entry. Never size a BAR or move a nonzero address. */
+static bool air_lost_bars(unsigned i,const struct air_root_image *live) {
+    const struct pci_device *p=pci_device_at(i);
+    const struct air_root_resource *r=air_root+i;
+    if (!r->bytes || air_endpoint_window(r,p->bar,1)) return false;
+    for (unsigned k=0;k<6;k++) {
+        if (live->word[k]==p->bar[k]) continue;
+        if (k==0) {
+            if (live->word[k]!=r->flags || p->bar[1]) return false;
+        } else if (k==2 && r->id==0x1626) {
+            if (live->word[k]!=12 || p->bar[3]) return false;
+        } else if (k==4 && (r->id==0x1626 || r->id==0x9ca2)) {
+            if (live->word[k]!=1) return false;
+        } else return false;
+    }
+    return true;
+}
+
+static bool air_closed_bridge(const struct air_routes *s,unsigned i,const struct air_root_image *live) {
+    const uint32_t *w=s->window[i-AIR_FIRST_BRIDGE];
+    if (live->word[0] || live->word[1] || pci_device_at(i)->bar[0] || pci_device_at(i)->bar[1] ||
+        !air_bridge_clear(w[2],w[3],w[4],w[5]) || w[1]>0xffff) return false;
+    /* No upper address fields on the reference Air's root ports.
+     * Check I/O and prefetch width bits before touching either window. */
+    return !w[4] && !w[5] && !w[6] && !live->word[6] && !live->word[7] && !live->word[8] &&
+        !((live->word[3]^w[1])&0x0f0f) && !(live->word[4]&0x000f000f) &&
+        !((live->word[5]^w[3])&0x000f000f);
+}
+
+/* Terminal path. Keep every command unchanged. Revalidate the entire
+ * image around each write. A partial restore remains disabled and is
+ * followed only by the terminal signal and the platform reset. */
+static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command) {
+    struct air_root_image image[AIR_ROOT_COUNT]={0};
+    if (!air_root_image_check(s,image,usb_command,true) ||
+        !air_root_image_check(s,image,usb_command,false)) return AIR_ROOT_POST;
+    if (!air_bus_targets(s,image)) return AIR_ROOT_BUS;
+    unsigned held=0,changed=0,targets=0;
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+        if (i==AIR_USB_INDEX) continue;
+        bool bridge=air_root_bridge(i);
+        unsigned kind=bridge?AIR_BRIDGE:AIR_ENDPOINT;
+        for (unsigned k=0;k<(bridge?9u:6u);k++) {
+            if (image[i].word[k]==air_saved_word(s,i,k)) continue;
+            if ((image[i].command&~0x400u) ||
+                !(bridge?air_closed_bridge(s,i,&image[i]):air_lost_bars(i,&image[i]))) {
+                if (bridge && image[i].word[2]!=air_saved_word(s,i,2)) return AIR_ROOT_BUS;
+                held|=kind;
+            } else {
+                changed|=kind;
+                targets|=1u<<i;
+            }
+            break;
+        }
+    }
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+        if (!(targets&(1u<<i))) continue;
+        const struct pci_device *p=pci_device_at(i);
+        /* Windows first, bus numbers last. No downstream access. */
+        for (unsigned k=6;k--;) {
+            uint32_t value=air_saved_word(s,i,k);
+            if (image[i].word[k]==value) continue;
+            if (!air_root_image_check(s,image,usb_command,false) ||
+                pci_read_config16(p,4)!=image[i].command) return AIR_ROOT_WRITE;
+            if (air_root_bridge(i) && k==3) pci_write_config16(p,0x1c,(uint16_t)value);
+            else pci_write_config32(p,0x10+4*k,value);
+            image[i].word[k]=value;
+            if (!air_root_image_check(s,image,usb_command,false)) return AIR_ROOT_WRITE;
+        }
+    }
+    if (!air_root_image_check(s,image,usb_command,false)) return AIR_ROOT_POST;
+    if (held) return held==AIR_BRIDGE?AIR_BRIDGE_HELD:held==AIR_ENDPOINT?AIR_ENDPOINT_HELD:AIR_BOTH_HELD;
+    if (changed==AIR_BRIDGE) return AIR_BRIDGE_RESTORED;
+    if (changed==AIR_ENDPOINT) return AIR_ENDPOINT_RESTORED;
+    return changed?AIR_BOTH_RESTORED:AIR_ROOT_SAME;
 }
 
 static unsigned air_wake_pci(struct air_routes *s) {
@@ -241,15 +344,13 @@ static unsigned air_wake_pci(struct air_routes *s) {
         if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
         switch (xhci_air72_reset(p)) {
         case XHCI_AIR_RESET_REFUSED: result=AIR_USB_PROBE; break;
-        case XHCI_AIR_LEGACY: result=AIR_USB_LEGACY; break;
-        case XHCI_AIR_BIOS: result=AIR_USB_BIOS; break;
-        case XHCI_AIR_SMI: result=AIR_USB_SMI; break;
-        case XHCI_AIR_TIMEOUT: result=AIR_USB_TIMEOUT; break;
-        case XHCI_AIR_POST_RESET: result=AIR_USB_POST; break;
-        case XHCI_AIR_STALE: result=AIR_USB_STALE; break;
+        case XHCI_AIR_LEGACY: case XHCI_AIR_BIOS: case XHCI_AIR_SMI:
+        case XHCI_AIR_TIMEOUT: case XHCI_AIR_POST_RESET: case XHCI_AIR_STALE:
+            result=AIR_USB_RESET;
+            break;
         case XHCI_AIR_RESET_OK:
             if (!air_usb_selected(p,fenced|2,AIR_USB_BAR)) return AIR_USB_FENCE;
-            result=air_root_changes(s);
+            result=air_restore_root(s,fenced|2);
             break;
         }
     }

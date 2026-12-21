@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 11 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 12 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -991,7 +991,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 11 can recover the
+to the display after requesting sleep. Revisions 6 through 12 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1363,9 +1363,53 @@ was not recorded. No S3 entry or wake reset occurred. The follow-up
 build keeps the revision 11 signal map and adds the stop reason and
 bounded reader wait described above.
 
+Release `c64a7d96d62245c5` on the same revision recorded three
+starts. The operator observed 4 then 4 and automatic restart. This
+confirms a reset with cleared bindings and changes to both resource
+classes for one observed wake. Startup logs alone cannot establish
+the outcome of each attempt.
+
+### Revision 12 root resource restoration
+
+Perform the same xHCI reset before touching any other root resources.
+The saved BARs come from the pre-sleep enumeration and the bridge
+windows from the held PCI snapshot. Check the 16 root functions twice.
+A write is eligible only if I/O decode, memory decode and bus mastering
+are all off, with no command bits other than optional INTx disable.
+Keep these commands unchanged. No downstream config or disk access.
+
+For an endpoint, restore only a missing address with the expected BAR
+type still present. Never move a foreign nonzero BAR. For the five
+root ports, validate saved bus ranges for overlap and check the width
+and upper fields of the supported windows. Only restore an empty bus
+route to its saved range. Refuse any different nonempty route before
+writing. Restore windows first and bus numbers last. Use a 16-bit write
+at 0x1c to avoid acknowledging secondary status. See the
+[Linux PCI configuration restore order](https://codebrowser.dev/linux/linux/drivers/pci/pci.c.html#1804).
+
+Recheck all root resources, commands and USB exclusion before and after
+each write. Stop on a mismatch and leave any partial repair disabled.
+The final comparison excludes unrelated command differences and
+secondary status. The classification covers the root resources other
+than USB, which has its own address recovery and fence checks.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB PCI target | Root route | USB fence or decode |
+| 2 | Halt or layout | Handoff or reset | Unsafe bus route | Write or readback |
+| 3 | Endpoint changes remain | Bridge changes remain | Both remain | Unstable or inaccessible image |
+| 4 | Matched without repair | Endpoint BARs restored | Bridge resources restored | Both restored |
+
+Only row 4 confirms the complete root resource comparison. It gives
+no evidence of downstream connectivity, USB traffic or desktop resume.
+The pair repeats once after an extra two seconds of darkness. This
+repeats the light signal only. Let both copies finish before restart.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 11 repeat that option for the second count. Never infer
+For revisions 4 through 12 repeat that option for the second count.
+On revision 12 include two further counts if both copies were observed.
+Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log
@@ -1378,7 +1422,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify a halted USB controller reset and isolate PCI resource changes on the Air,
+Verify root PCI resource restoration and downstream connectivity on the Air,
 interrupt restoration after power loss,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this

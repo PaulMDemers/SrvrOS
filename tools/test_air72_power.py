@@ -296,13 +296,27 @@ class ConnectedPower(unittest.TestCase):
         for a in range(1, 5):
             for b in range(1, 5):
                 self.assertEqual(wake_observation(11, a, b)["meaning"].startswith("USB reset,"), a == 4)
-        for bad_pattern in ((11, 4), (11, 1, 0), (11, 2, 5), (11, 5, 3), (10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
+        root = reset.replace("revision=11", "revision=12")
+        self.assertEqual(verify_entry_start(root), dict(start, revision=12))
+        with self.assertRaises(ValueError):
+            verify_entry_start(root.replace(legacy, ""))
+        self.assertEqual(wake_observation(11, 4, 4)["meaning"], "USB reset, both resource classes changed")
+        self.assertEqual(wake_observation(12, 4, 4)["meaning"], "restored endpoint BARs and bridge resources")
+        for a in range(1, 5):
+            for b in range(1, 5):
+                once = wake_observation(12, a, b)
+                self.assertFalse(once["repeat_confirmed"])
+                self.assertEqual(wake_observation(12, a, b, a, b), dict(once, repeat_confirmed=True))
+                with self.assertRaises(ValueError):
+                    wake_observation(12, a, b, a, b % 4 + 1)
+        for bad_pattern in ((12, 4), (12, 1, 2, 1), (12, 1, 2, 2, 1), (11, 4, 4, 4, 4),
+                            (12, 0, 2), (12, 3, 5), (11, 4), (11, 1, 0), (11, 2, 5), (11, 5, 3), (10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
                             (9, 4), (9, 2, 0), (9, 2, 5), (9, 5, 3),
                             (8, 4), (8, 1, 0), (8, 0, 2), (8, 4, 5), (7, 4), (7, 5, 1), (7, 4, 0), (7, 2, 5), (6, 4), (6, 2, 0), (5, 3), (5, 4, 5), (1, 3), (2, 4), (3, 0), (3, 6), (3, 2, 2),
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=12"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=13"),
                     entry+"air72-source-stop: sample=15 reason=clock value=0x0 sleep=0\n",
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
