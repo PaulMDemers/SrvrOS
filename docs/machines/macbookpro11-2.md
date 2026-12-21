@@ -9,12 +9,53 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 offline PCIe recovery audit scope · 21 December 2026
+### BCM4360 PCIe recovery evidence · 21 December 2026
 
-Review the archived endpoint and upstream snapshots, fence receipts,
-PCI capability coverage and firmware reset paths on 738a883ed. Add
-host-only evidence checks in tools. No hardware access or native changes.
-Next checkpoint is a decision on reset and drain evidence.
+**No qualified same-boot recovery after uncertain D11 state.** Keep
+the function fenced and unavailable for the rest of that boot. A fresh
+boot requires new admission checks. A warm reboot by itself is no proof
+of power loss or a complete device reset. Even the model's shorter
+pre-write retry needs independent request retirement evidence.
+
+Reviewed the saved Ubuntu 20261215-155055 verbose PCI inventory, privileged
+PCI snapshot, archived DSDT and 13 native fence sessions on 738a883ed
+(cached main 86f982578). No physical access. PCI field definitions were
+checked against the installed Linux pci_regs.h.
+
+| Mechanism | Evidence and decision |
+| --- | --- |
+| PCIe FLR | 02:00.0 DevCap reports FLReset-. Native captures omit Device Capabilities +0xb0. Do not infer support from DevCtl. |
+| Advanced Features FLR | Both captures show the standard chain PM → MSI → vendor → PCIe, without capability 0x13. |
+| D3hot → D0 | NoSoftRst+ in Ubuntu and PMCSR bit 3 set in both 0x4008 and 0x4108. No reset guarantee. |
+| Secondary bus reset | 00:1c.2 has secondary and subordinate 02. Only 02:00.0 appeared. Candidate for an offline model only. BridgeCtl Reset- shows state. No evidence of complete chip reset, isolation during link loss or safe configuration restoration. |
+| Slot or firmware power | RP03 reports PwrCtrl-. The saved DSDT contains no _RST or _PR3. RP03._PS3/_PS0 conditionally reach APPD/APPU, which can skip EC.APWC power cycling under OSDW/WOWE/TAPD and link conditions. WAPS also changes vendor configuration. ARPT.PSTA references +0x44 while captured PMCSR is +0x4c. Do not replay these methods as a reset recipe. |
+| D11 reset or chip watchdog | No verified full-device scope or completion evidence. No recovery writes authorized. |
+
+Each native Command transition 0006 → 0402 saw Transactions Pending
+clear on poll one. The hold sample intervals ranged from 20,090 to
+20,107 µs and the exit checks passed. The pending bit cannot establish
+retirement of old posted writes, a lost request or internal work. The
+exit marker restore=reset describes planned handoff. It is not an
+observation of reset completion. VT-d translation was disabled at the
+samples. Sticky AER 8000/2000 cannot exclude recurrence.
+
+In kernel/diagnostics/air_bcm4360.c, drained() polls pending only.
+pool_owned() requires separate retirement and mapping checks, and
+Device Status 0x12 fails its 0x2e mask. Preserve the Air checks.
+No archived evidence can supply the model's full-reset or drain token.
+
+Host regression and saved-session replay passed. Four altered inventory
+copies and 39 altered fence receipts were rejected in memory.
+
+```sh
+make test-pro112-fence test-pro112-attach
+python3 -B tools/pro112_reset_audit.py "$pci_resources" "$snapshot" "${sessions[@]}"
+```
+
+Next model the RP03 reset boundary offline, requiring exclusive topology,
+retained containment, no outstanding work, independent reset confirmation,
+link and configuration revalidation, and two matching D11 observations.
+Keep the branch quarantined whenever any prerequisite is unavailable.
 
 ### BCM4360 offline D11 recovery · 21 December 2026
 

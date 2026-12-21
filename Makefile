@@ -7634,6 +7634,7 @@ build/pro112-fence/srvros.elf: $(PRO112_FENCE_OBJ) $(filter-out %/main.o,$(PRO11
 test-pro112-fence: build/tests/pro112-fence$(HOST_EXE)
 	$<
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_fence.py
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_reset_audit.py
 build/tests/pro112-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include $< -o $@
