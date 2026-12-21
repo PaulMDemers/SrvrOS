@@ -31,8 +31,27 @@ or additional USB peripherals are needed.
 The disposable USB Home test with the Air6,1 archive saved settings
 and a screenshot, reopened both after restart and preserved malformed
 settings through a refused exit, explicit discard and RAM recovery.
-[Native workload validation](../testing.md#air61-connected-workload)
-is pending. Retain `1e2ee3dea08b01df` for recovery.
+
+On December 21, release `8d4bdf35e84b8260` ran the
+[connected workload](../testing.md#air61-connected-workload) for 253 seconds.
+The operator reported good visible results. All 4,091 latches were on time
+and all 2,112 mappings were restored. Two of 243 drag intervals exceeded
+25 ms, peaking at 32.424 ms. Input reported no errors or overflows.
+Saved Wi-Fi joined automatically, acquired DHCP, passed the gateway check
+and retired cleanly with zero link losses.
+
+F1 lowered the panel twice and F2 raised it five times. On battery the
+panel dimmed after 60.077 seconds and input restored it. Both AC changes
+were recorded. The last estimate across 33 updates was 130 minutes at
+11.787 W before AC cleared it. The settings commit finished cleanly.
+Ubuntu found the settings file and a 1366 by 768 BMP matching the durable
+save record. Accent and wallpaper indices were both zero. Reloading
+changed preferences in a second native boot remains unverified.
+
+The strict combined check remains incomplete. Both rotating snapshots
+had lost the Wi-Fi startup checkpoint. F5/F6 and keyboard slider activity
+were absent, so this run cannot confirm keyboard light handback. Retain
+`1e2ee3dea08b01df` for recovery and the previous lighting evidence.
 
 ## Saved networks in tear-free Home
 

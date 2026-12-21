@@ -24,19 +24,26 @@ def observations(folder, end):
             yield data
 
 
-def report(folder, combined=False):
+def review(folder, combined=False):
     end = (folder / "exit.log").read_text(errors="replace")
     require("laptop-capture: completed=yes" in end.splitlines() and "air61-fixture:" not in end,
             "Missing completed native session")
     require("srvros.air61-wifi=profiles" in (folder / "boot.log").read_text(), "Wrong Home profile")
+    # A rolled startup log should not hide independent exit measurements.
+    issues = []
+
+    def check(ok, message):
+        if not ok:
+            issues.append(message)
+
     snapshots = list(observations(folder, end))
-    require(any("air-bcm4360: board=air61 mode=profiles" in text and
-                "air-bcm4360-checkpoint: phase=detached clean=1 retired=1" in text and
-                "air61-wifi: attached=1 armed=1" in text for text in snapshots), "Missing Wi-Fi startup")
-    require("air-bcm4360-result: match=1 phase=home-complete retired=1 ready=1" in end and
-            "exit_connected=1 epoch=1 stopped=1 cleared=1 retired=1" in end and
-            "air-bcm4360: profiles=1 saves=0 forgets=0 scans=0 auto=1 losses=0 error=0" in end,
-            "Review automatic join and retirement")
+    check(any("air-bcm4360: board=air61 mode=profiles" in text and
+              "air-bcm4360-checkpoint: phase=detached clean=1 retired=1" in text and
+              "air61-wifi: attached=1 armed=1" in text for text in snapshots), "Missing Wi-Fi startup")
+    check("air-bcm4360-result: match=1 phase=home-complete retired=1 ready=1" in end and
+          "exit_connected=1 epoch=1 stopped=1 cleared=1 retired=1" in end and
+          "air-bcm4360: profiles=1 saves=0 forgets=0 scans=0 auto=1 losses=0 error=0" in end,
+          "Review automatic join and retirement")
 
     def one(tag, first=""):
         lines = [x for x in end.splitlines() if x.startswith(tag + ": " + first)]
@@ -49,13 +56,13 @@ def report(folder, combined=False):
     power = one("desktop-battery-source")
     idle = one("desktop-battery-dim")
     flips = one("hsw-session")
-    require(keys["baseline"] == keys["match"] == keys["stopped"] == light["off"] == 1 and
-            keys["errors"] == keys["final"] == 0, "Review keyboard handback")
-    require(panel["dims"] == panel["restores"] == idle["dims"] >= 1 and
-            idle["shortest_us"] >= 60000000 and idle["input_restores"] >= 1 and
-            panel["restored"] == 1 and panel["errors"] == 0, "Review panel dim and restoration")
-    require(power["changes"] >= 2 and power["first_ac"] == power["last_ac"] == 1,
-            "Review power transitions")
+    check(keys["baseline"] == keys["match"] == keys["stopped"] == light["off"] == 1 and
+          keys["errors"] == keys["final"] == 0, "Review keyboard handback")
+    check(panel["dims"] == panel["restores"] == idle["dims"] >= 1 and
+          idle["shortest_us"] >= 60000000 and idle["input_restores"] >= 1 and
+          panel["restored"] == 1 and panel["errors"] == 0, "Review panel dim and restoration")
+    check(power["changes"] >= 2 and power["first_ac"] == power["last_ac"] == 1,
+          "Review power transitions")
     result = dict(latches=flips["latches"], late=flips["late"], keyboard_peak=keys["peak"],
                   slider=light["slider"], panel_down=keys["lower"], panel_up=keys["raise"],
                   dims=panel["dims"], input_restores=idle["input_restores"],
@@ -63,15 +70,21 @@ def report(folder, combined=False):
     if combined:
         save = one("air61-home-save")
         runtime = one("air61-runtime")
-        require(save["committed"] == save["finished"] == 1 and save["dirty"] == save["discarded"] == 0,
-                "Settings save incomplete")
-        require(save["gateway_started"] == save["gateway_passed"] == 1, "Gateway run incomplete")
-        require(keys["lower"] and keys["raise"], "Review F1/F2")
-        require(runtime["samples"] > 0 and runtime["active"] == 0 and runtime["last_mw"] > 0 and
-                0 < runtime["last_minutes"] <= 1440, "Review discharge estimates")
-        require(any("deskd: screenshot saved status=0 path=/work/srvros-work/Screenshots/" in x
-                    for x in snapshots), "Missing screenshot save")
+        check(save["committed"] == save["finished"] == 1 and save["dirty"] == save["discarded"] == 0,
+              "Settings save incomplete")
+        check(save["gateway_started"] == save["gateway_passed"] == 1, "Gateway run incomplete")
+        check(keys["lower"] and keys["raise"], "Review F1/F2")
+        check(runtime["samples"] > 0 and runtime["active"] == 0 and runtime["last_mw"] > 0 and
+              0 < runtime["last_minutes"] <= 1440, "Review discharge estimates")
+        check(any("deskd: screenshot saved status=0 path=/work/srvros-work/Screenshots/" in x
+                  for x in snapshots), "Missing screenshot save")
         result.update(runtime)
+    return result, issues
+
+
+def report(folder, combined=False):
+    result, issues = review(folder, combined)
+    require(not issues, "\n".join(issues))
     return result
 
 
@@ -81,6 +94,10 @@ if __name__ == "__main__":
     parser.add_argument("--combined", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(report(args.session, args.combined), indent=2))
+        result, issues = review(args.session, args.combined)
+        if issues:
+            print(json.dumps(dict(issues=issues, measurements=result), indent=2))
+            raise SystemExit(1)
+        print(json.dumps(result, indent=2))
     except (ValueError, OSError, KeyError) as exc:
         parser.error(str(exc))

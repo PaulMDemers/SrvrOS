@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from air61_home_report import report
+from air61_home_report import report, review
 
 
 START = """air-bcm4360: board=air61 mode=profiles
@@ -27,6 +27,18 @@ laptop-capture: completed=yes
 
 
 class HomeReport(unittest.TestCase):
+    def test_lost_startup_and_unexercised_keyboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "boot.log").write_text("srvros.air61-wifi=profiles\n")
+            (folder / "session-a.log").write_text(START[START.index("deskd:"):])
+            (folder / "exit.log").write_text(END.replace("baseline=1", "baseline=0"))
+            result, issues = review(folder, True)
+            self.assertEqual(issues, ["Missing Wi-Fi startup", "Review keyboard handback"])
+            self.assertEqual(result["latches"], 100)
+            with self.assertRaises(ValueError):
+                report(folder, True)
+
     def test_rolled_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
