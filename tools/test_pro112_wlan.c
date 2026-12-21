@@ -88,7 +88,11 @@ int main(int argc, char **argv) {
         return run() ? 0 : 1;
     }
     assert(run() && reads == 70 && walks == 4);
-    count=3; assert(!run() && !reads);
+    for (unsigned i=0;i<2;i++) {
+        bridge[18]=0x10000e|(i<<16);
+        assert(run() && pro112_wlan_rp03_device()==bridge[18]);
+    }
+    count=3; assert(!run() && !reads && !pro112_wlan_rp03_device());
     count=1; assert(!run() && !reads);
     count=2; assert(!pro112_wlan_baseline(NULL) && !reads);
     endpoint[11]=0x0117106b; assert(!run() && !walks);

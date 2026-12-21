@@ -12180,13 +12180,18 @@ build/pro112-selector/fence.o: kernel/diagnostics/pro112_fence.c
 # Same PCI fence and five words, independent shadow/PCI comparison.
 .PHONY: pro112-d11clock test-pro112-d11clock
 pro112-d11clock: build/pro112-d11clock/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
-build/pro112-d11clock/srvros.elf: build/pro112-d11clock/barmap.o build/pro112-d11clock/main.o build/pro112-boardid/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-d11clock/srvros.elf: build/pro112-d11clock/barmap.o build/pro112-d11clock/main.o build/pro112-d11clock/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+build/pro112-d11clock/fence.o: kernel/diagnostics/pro112_fence.c
+build/tests/pro112-d11clock-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c
+build/pro112-d11clock/fence.o build/tests/pro112-d11clock-fence$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_BOARDID -DSRVROS_PRO112_D11CLOCK
+-include build/pro112-d11clock/fence.d
 build/pro112-d11clock/barmap.o: kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_d11state.inc
 build/pro112-d11clock/main.o: kernel/src/main.c
 build/pro112-d11clock/main.o build/pro112-d11clock/barmap.o build/tests/pro112-d11clock$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CCINFO -DSRVROS_PRO112_D11STATE -DSRVROS_PRO112_D11CLOCK
 -include build/pro112-d11clock/barmap.d build/pro112-d11clock/main.d
-test-pro112-d11clock: build/tests/pro112-d11clock$(HOST_EXE) test-pro112-d11state
+test-pro112-d11clock: build/tests/pro112-d11clock$(HOST_EXE) build/tests/pro112-d11clock-fence$(HOST_EXE) test-pro112-d11state
 	$<
+	$(word 2,$^)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_d11clock.py
 build/tests/pro112-d11clock$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c kernel/diagnostics/pro112_d11state.inc
 
@@ -12253,7 +12258,7 @@ test-pro112-ccinfo: test-pro112-selector build/tests/pro112-ccinfo$(HOST_EXE)
 	$(word 2,$^)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_ccinfo.py
 build/tests/pro112-ccinfo$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
-build/pro112-d11clock/main.o build/pro112-d11clock/barmap.o build/pro112-d11state/main.o build/pro112-d11state/barmap.o build/pro112-fullrom/main.o build/pro112-fullrom/barmap.o build/pro112-shadowid/barmap.o $(PRO112_BOARD_OBJ) $(PRO112_SELECTOR_OBJ) build/pro112-ccinfo/main.o build/pro112-ccinfo/barmap.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro112-d11clock/fence.o build/pro112-d11clock/main.o build/pro112-d11clock/barmap.o build/pro112-d11state/main.o build/pro112-d11state/barmap.o build/pro112-fullrom/main.o build/pro112-fullrom/barmap.o build/pro112-shadowid/barmap.o $(PRO112_BOARD_OBJ) $(PRO112_SELECTOR_OBJ) build/pro112-ccinfo/main.o build/pro112-ccinfo/barmap.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(CCINFO_FLAGS) -DSRVROS_PRO112_SELECTOR -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_FENCE -DSRVROS_PRO112_WLAN -DSRVROS_PRO112_PEER -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -c $(filter %.c,$^) -o $@
 -include $(PRO112_SELECTOR_OBJ:.o=.d)
@@ -12265,7 +12270,7 @@ test-pro112-selector: build/tests/pro112-selector-fence$(HOST_EXE) build/tests/p
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_selector.py
 build/tests/pro112-selector-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/diagnostics/pro112_fence.c kernel/diagnostics/pro112_aer.c
 build/tests/pro112-selector-map$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
-build/tests/pro112-d11clock$(HOST_EXE) build/tests/pro112-d11state$(HOST_EXE) build/tests/pro112-fullrom$(HOST_EXE) build/tests/pro112-shadowid$(HOST_EXE) $(PRO112_BOARD_TEST) build/tests/pro112-selector-fence$(HOST_EXE) build/tests/pro112-selector-map$(HOST_EXE) build/tests/pro112-ccinfo$(HOST_EXE): $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro112-d11clock-fence$(HOST_EXE) build/tests/pro112-d11clock$(HOST_EXE) build/tests/pro112-d11state$(HOST_EXE) build/tests/pro112-fullrom$(HOST_EXE) build/tests/pro112-shadowid$(HOST_EXE) $(PRO112_BOARD_TEST) build/tests/pro112-selector-fence$(HOST_EXE) build/tests/pro112-selector-map$(HOST_EXE) build/tests/pro112-ccinfo$(HOST_EXE): $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(CCINFO_FLAGS) -DSRVROS_PRO112_SELECTOR -DSRVROS_PRO112_BARMAP -DSRVROS_PRO112_PEER -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter tools/%.c,$^) -o $@
 

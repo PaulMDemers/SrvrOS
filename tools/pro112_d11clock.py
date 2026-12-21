@@ -36,6 +36,11 @@ def receipt(text, final):
 
 def verify(folder):
     evidence = pro112_fence.verify(folder)
+    port = evidence["boundaries"]["00:1c.2"]
+    device = int(port["before"]["device"], 16)
+    require(device in (0x10000e, 0x11000e) and port["before"] == port["after"] and
+            evidence["baseline"]["00:1c.2"]["device_status"] == hex(device >> 16),
+            "RP03 clock trial profile")
     sample = receipt((folder/"boot.log").read_text(), False)
     require(sample == receipt((folder/"exit.log").read_text(), True), "D11 clock exit mismatch")
     evidence["d11clock"] = sample

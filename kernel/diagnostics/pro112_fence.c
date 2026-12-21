@@ -6,7 +6,13 @@
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 
-extern bool pro112_aer_fence_ready(void);
+extern bool pro112_aer_fence_ready(uint32_t);
+#ifdef SRVROS_PRO112_D11CLOCK
+extern uint32_t pro112_wlan_rp03_device(void);
+static uint32_t port_device;
+#else
+static const uint32_t port_device=0x0011000e;
+#endif
 enum { INITIAL = 0x0006, FENCED = 0x0402, PENDING = 0x20 };
 static bool attempted, passed;
 static unsigned writes, polls;
@@ -99,9 +105,9 @@ enum { TARGET_PAGE=0x18003000 };
 #endif
 
 static bool check(unsigned phase, unsigned command) {
-    static const struct { uint8_t off; uint32_t value; } upstream[] = {
+    const struct { uint8_t off; uint32_t value; } upstream[] = {
         {0,0x8c148086},{8,0x060400d5},{0x18,0x20200},{0x20,0xa060a040},
-        {4,0x100007},{0x40,0x01428010},{0x48,0x0011000e},{0x50,0x70110043}
+        {4,0x100007},{0x40,0x01428010},{0x48,port_device},{0x50,0x70110043}
     }, endpoint[] = {
         {0,0x43a014e4},{8,0x02800003},{0x2c,0x0134106b},
         {0x10,0xa0600004},{0x14,0},{0x18,0xa0400004},{0x1c,0},
@@ -136,7 +142,12 @@ static bool check(unsigned phase, unsigned command) {
 #endif
 
 static bool run(bool ready, const char *cmdline) {
-    if (!ready || !recipe(cmdline) || !timer_reference_ready() || !pro112_aer_fence_ready() ||
+#ifdef SRVROS_PRO112_D11CLOCK
+    /* RP03 Correctable Error Detected differed between boots. Never
+     * accept a transition within one boot or acknowledge the flag. */
+    port_device=pro112_wlan_rp03_device();
+#endif
+    if (!ready || !recipe(cmdline) || !timer_reference_ready() || !pro112_aer_fence_ready(port_device) ||
         !remapper() || !route() || !check(0, INITIAL) ||
         pci_read_config16(card,0xb6) != 0x12 || pci_read_config16(card,4) != INITIAL) return false;
     /* Air fence: preserve MEM, clear MASTER, mask legacy INTx. Never touch

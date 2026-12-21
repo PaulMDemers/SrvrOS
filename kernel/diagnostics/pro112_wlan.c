@@ -77,7 +77,12 @@ static bool inspect(unsigned bar, uint64_t base, unsigned pages) {
     return outside_ram && absent;
 }
 
+/* Expose only a complete, stable two-pass RP03 observation. */
+static uint32_t rp03_device;
+uint32_t pro112_wlan_rp03_device(void) { return rp03_device; }
+
 bool pro112_wlan_baseline(const struct limine_memmap_response *map) {
+    rp03_device = 0;
     const struct pci_device *rp = unique(0, 28, 2), *ep = unique(2, 0, 0);
     if (!rp || !ep || !intel_alias_ram_prepare(&ram, map)) return false;
     uint32_t a[COUNT(port)], b[COUNT(card)];
@@ -90,5 +95,8 @@ bool pro112_wlan_baseline(const struct limine_memmap_response *map) {
     }
     console_printf("pro112-wlan: config_stable=%u bars_absent=%u\n",
                    (uint64_t)stable, (uint64_t)absent);
+    if (stable && absent)
+        for (unsigned i=0; i<COUNT(port); i++)
+            if (port[i].offset==0x48) rp03_device=a[i];
     return stable && absent;
 }

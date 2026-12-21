@@ -67,13 +67,14 @@ void pro112_aer_capture(bool after) {
         (uint64_t)complete[0],(uint64_t)complete[1]);
 }
 
-/* Only the command-only trial consumes this exact pre/post scan history.
+/* Pin both enumeration samples to the caller's exact port profile.
  * Require the known sticky flags without acknowledging any of them. */
-bool pro112_aer_fence_ready(void) {
+bool pro112_aer_fence_ready(uint32_t device) {
+    if (device!=0x0011000e && device!=0x0010000e) return false;
     for (unsigned i=0; i<2; i++) {
         const struct aer_snapshot *p = &samples[i][0], *e = &samples[i][1];
         if (!complete[i] || p->header || p->command != 0x00100007 ||
-            p->device != 0x0011000e || p->link != 0x70110043 ||
+            p->device != device || p->link != 0x70110043 ||
             !e->extended || e->header != 0x13c10001 || e->command != 0x08100006 ||
             e->device != 0x00123c10 || e->link != 0x10110143 ||
             e->ue != 0x8000 || e->mask || e->severity != 0x62030 ||

@@ -18,6 +18,10 @@ static uint32_t rp[64] = {
     [0]=0x8c148086,[1]=0x100007,[2]=0x060400d5,[6]=0x20200,[8]=0xa060a040,
     [16]=0x1428010,[18]=0x11000e,[20]=0x70110043
 };
+#ifdef SRVROS_PRO112_D11CLOCK
+static uint32_t observed=0x11000e;
+uint32_t pro112_wlan_rp03_device(void) { return observed; }
+#endif
 static uint32_t ep[64] = {
     [0]=0x43a014e4,[1]=0x8100006,[2]=0x02800003,[4]=0xa0600004,[6]=0xa0400004,
     [11]=0x0134106b,[13]=0x48,[18]=0xfe035801,[19]=0x4108,[22]=0x806805,
@@ -171,6 +175,29 @@ int main(int argc,char **argv) {
     trial(false,0); /* aligned but unexpected selector pair */
     ep[32]=0x18001000; ep[28]=0x18101000;
     reset();
+#endif
+#ifdef SRVROS_PRO112_D11CLOCK
+    for (unsigned i=0;i<2;i++) {
+        observed=rp[18]=0x10000e | (i<<16);
+        reset(); trial(true,1);
+        reset(); samples[0][0].device^=1u<<16; trial(false,0);
+        reset(); samples[1][0].device^=1u<<16; trial(false,0);
+        reset(); observed^=1u<<16; trial(false,0); observed=rp[18];
+        reset(); rp[18]^=1u<<16; trial(false,0); rp[18]=observed;
+        reset(); pro112_fence_once(true,args); assert(pro112_fence_held());
+        rp[18]^=1u<<16;
+        assert(!pro112_fence_held() && stores==1);
+        rp[18]=observed;
+    }
+    for (unsigned i=0;i<32;i++) if (i!=16) {
+        observed=rp[18]=0x11000e^(1u<<i);
+        reset(); trial(false,0);
+    }
+    observed=rp[18]=0x11000e;
+    reset();
+#else
+    rp[18]=0x10000e; reset(); trial(false,0);
+    rp[18]=0x11000e; reset();
 #endif
     if (argc==2) {
         emit=true;
