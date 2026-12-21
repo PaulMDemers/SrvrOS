@@ -5859,7 +5859,7 @@ vm-pro121-efi: $(ZIG)
 test-core: test-pro121-post-exit
 test-pro121-post-exit: build/tests/pro121-post-exit$(HOST_EXE)
 	$<
-build/tests/pro121-post-exit$(HOST_EXE): tools/test_pro121_post_exit.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
+build/tests/pro121-post-exit$(HOST_EXE): tools/test_pro121_post_exit.c tools/pro121_inspection_model.h kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
 

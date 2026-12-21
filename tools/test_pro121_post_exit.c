@@ -62,8 +62,13 @@ static bool held(void) {
         p->blocked_at<p->drained_at && p->drained_at<trial.now;
 }
 
+#include "pro121_inspection_model.h"
+
 static bool read_window(unsigned off,unsigned count,uint32_t *out) {
-    if (trial.phase!=READING || !held() || !model_words(off,count,out)) return false;
+    if (trial.phase!=READING || !held()) return false;
+    if (off>=TABLE_OFFSET) {
+        if (!inspect(off,count,out)) return false;
+    } else if (!vacant() || !model_words(off,count,out)) return false;
     unsigned n=++trial.windows;
     if (off>=0x800000) {
         unsigned start=(off-0x800000)/8;
@@ -104,7 +109,7 @@ static bool capture(const struct pro121_efi_expected *history,struct proof p,uin
     memset(&fresh.live,0,sizeof(fresh.live));
     bool ok=pro121_collect(&reader,&fresh);
     if (trial.revoke==WINDOWS+1) ++provider.generation;
-    if (!ok || !held() || trial.windows!=WINDOWS || trial.copied!=2*PAGES ||
+    if (!ok || !owned() || !vacant() || slot.completed!=2*BLOCKS || trial.windows!=WINDOWS || trial.copied!=2*PAGES ||
         memcmp(&fresh.live,&history->initial,sizeof(fresh.live))) {
         trial.phase=LOST;
         return false;
@@ -116,7 +121,7 @@ static bool capture(const struct pro121_efi_expected *history,struct proof p,uin
 /* Check on use without handing out an unguarded pointer to staged data. */
 static bool matches(unsigned index,uint64_t expected) {
     if (trial.phase!=SEALED || index>=PAGES) return false;
-    if (!held()) {
+    if (!context_held() || !vacant() || slot.completed!=2*BLOCKS) {
         trial.phase=LOST;
         return false;
     }
@@ -127,11 +132,92 @@ static bool matches(unsigned index,uint64_t expected) {
  * reacquisition of a failed native claim is modeled. */
 static void reset_trial(void) {
     memset(&trial,0,sizeof(trial));
+    reset_slot();
     provider.generation=73;
     provider.blocked=HANDOFF_ALL;
     provider.pending=0;
     provider.last_completion=0;
     provider.scope=ALL;
+}
+
+static void inspect_tests(const struct pro121_efi_expected *x,struct proof p) {
+    const unsigned at[]={0,17,31,BLOCKS-1,BLOCKS+17,2*BLOCKS-1};
+    const uint64_t base=0xc0800000,limit=base+BLOCKS*BLOCK_BYTES;
+    assert(public_map(0,base-4096,4096) && public_map(0,limit,4096));
+    assert(!public_map(0,base-4096,8192) && !public_map(0,limit-1,2));
+    assert(!public_map(0,UINT64_MAX,2) && !public_map(SLOT-4096,0,8192));
+    assert(!public_map(1ull<<30,0xc0000000,1ull<<30));
+    reset_trial();
+    trial.phase=READING;
+    trial.proof=p;
+    trial.boot=p.boot;
+    trial.release=p.release;
+    trial.now=80;
+    struct ticket old,current;
+    assert(!begin_read(TABLE_OFFSET+1,WORDS,&old));
+    assert(!begin_read(TABLE_OFFSET+4096,WORDS,&old));
+    assert(!begin_read(TABLE_OFFSET,WORDS-1,&old));
+    assert(!begin_read(TABLE_OFFSET+BLOCKS*BLOCK_BYTES,WORDS,&old));
+    assert(vacant());
+    uint32_t out[WORDS];
+    /* Keep a copy of the first ticket, then revisit the exact same page. */
+    old=(struct ticket){gate,provider.generation,slot.root,slot.serial+1,0};
+    for (unsigned i=0;i<BLOCKS;i++) {
+        assert(inspect(TABLE_OFFSET+i*BLOCK_BYTES,WORDS,out));
+        assert(vacant() && !valid_ticket(&old));
+    }
+    assert(begin_read(TABLE_OFFSET,WORDS,&current));
+    assert(valid_ticket(&current) && !valid_ticket(&old));
+    old=current;
+    ++old.block;
+    assert(!valid_ticket(&old));
+    ++provider.generation;
+    assert(!valid_ticket(&current));
+    assert(!quarantine() && software());
+
+    reset_trial();
+    trial.phase=READING;
+    trial.proof=p;
+    trial.boot=p.boot;
+    trial.release=p.release;
+    trial.now=80;
+    slot.fault=INVALIDATION_FAILED;
+    for (unsigned i=0;i<WORDS;i++) out[i]=UINT32_MAX;
+    assert(!inspect(TABLE_OFFSET,WORDS,out) && slot.quarantined);
+    for (unsigned i=0;i<WORDS;i++) assert(out[i]==UINT32_MAX);
+
+    unsigned rejected=0;
+    for (unsigned i=0;i<sizeof(at)/sizeof(at[0]);i++) {
+        for (enum inspect_fault f=WRONG_ROOT;f<=LOST_AFTER_INVALIDATION;f++) {
+            reset_trial();
+            slot.inject_at=at[i];
+            slot.fault=f;
+            assert(!capture(x,p,80) && trial.phase==LOST && software());
+            assert(slot.quarantined && slot.busy && slot.completed==at[i]);
+            if (f==UNMAP_FAILED) assert(slot.leaf && slot.cached);
+            if (f==INVALIDATION_FAILED) assert(!slot.leaf && slot.cached);
+            if (f==LOST_AFTER_INVALIDATION) assert(!slot.leaf && !slot.cached);
+            assert(!matches(0,trial.raw[0]) && !capture(x,p,80));
+            assert(!begin_read(TABLE_OFFSET+(at[i]%BLOCKS)*4096,WORDS,&current));
+            ++rejected;
+        }
+    }
+    /* Changes outside the spare must still fail whole-table comparison. */
+    reset_trial();
+    slot.inject_at=2*BLOCKS-1;
+    slot.fault=CHANGED_ENTRY;
+    assert(!capture(x,p,80) && trial.phase==LOST && slot.completed==2*BLOCKS);
+    assert(vacant() && !matches(0,trial.raw[0]) && software());
+    reset_trial();
+    assert(capture(x,p,80));
+    slot.root+=4096;
+    assert(!matches(0,trial.raw[0]) && trial.phase==LOST);
+    slot.root=ROOT;
+    assert(!matches(0,trial.raw[0]));
+    reset_trial();
+    slot.serial=UINT64_MAX;
+    assert(!capture(x,p,80) && slot.quarantined && vacant());
+    printf("Pro inspection PASS blocked_faults=%u final_entry_drift=denied serial_wrap=denied\n",rejected);
 }
 
 int main(void) {
@@ -153,6 +239,7 @@ int main(void) {
     assert(gate && scanout_interval_claim(&claim,ENDPOINT,spare));
     assert(software() && !display_access_enter());
 
+    inspect_tests(&x,complete);
     unsigned denied=0;
 #define DENY(field,value) do { reset_trial(); struct proof bad=complete; bad.field=(value); \
     assert(!capture(&x,bad,80) && !trial.windows && !matches(0,first)); ++denied; } while (0)
@@ -208,6 +295,7 @@ int main(void) {
     struct proof refreshed=complete;
     refreshed.drained_at=75;
     assert(capture(&x,refreshed,80) && !capture(&x,refreshed,80));
+    assert(slot.completed==4096 && slot.serial==4096 && vacant() && !slot.quarantined);
     for (unsigned bit=1;bit<=HANDOFF_CACHE;bit<<=1) assert(!request(bit));
     for (unsigned i=0;i<PAGES;i++) assert(matches(i,first+i*4096ull));
     assert(!matches(PAGES,0) && !matches(0,first+1));

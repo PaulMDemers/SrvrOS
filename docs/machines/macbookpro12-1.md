@@ -7725,3 +7725,38 @@ Neither observed queue state permits a spare write or flip.
 Passed host targets `test-pro121-owner`, `test-pro121-post-exit`,
 `test-pro121-flip-ownership` and `test-pro121-original-flip`. No native
 changes or boot trial.
+
+### Protected read-only GGTT inspection in RAM · 21 December 2026
+
+The [host model](../../tools/pro121_inspection_model.h) separates a
+permanent denial of ordinary mappings of the 8 MiB table from one
+private 4 KiB inspection slot. This is a proposed policy, separate
+from the actual VMM guard above. The [post-exit test](../../tools/test_pro121_post_exit.c)
+now routes both complete GGTT walks of the existing snapshot collector
+through this slot. It assumes an exclusive provider with completed prior
+work, a sole root, masked interrupts and no preexisting aliases. There
+is no parent release between reads and no assumption of RAM tags on
+the MMIO range.
+
+Each use binds the owner, provider generation, root, next block and
+nonwrapping serial. Only the exact next page can be read, with fixed
+supervisor read-only, NX and cache flags. The simulated translation and
+leaf must agree before and after reading into scratch. The caller gets
+the data only after removal, simulated invalidation and revalidation.
+Uncertain cleanup quarantines the slot and keeps the software claims.
+A reset in the fixture starts an independent experiment.
+
+The success case inspected 1,048,576 entries twice in 4,096 slot uses,
+with 27 additional register reads. The collector compared both passes
+and the historical digest before exposing the 4,160 spare entries.
+Thirteen failure modes at six positions stopped all 78 captures.
+Other checks covered partial and large overlaps, competing acquisition,
+stale tickets on the same page, serial exhaustion, unchanged output on
+failed invalidation, final-entry drift and root loss after publication.
+Run `make test-pro121-post-exit test-pro121-owner test-pro121-single-lease`.
+
+Continuous exclusion is an input to this experiment. Two equal walks
+cannot detect a silent external write followed by restoration. The
+model supplies neither actual page-table or TLB enforcement nor proof
+of firmware, engine or DMA exclusion. It grants no display writer,
+native flip or GPU operation. No native code or boot payload changed.
