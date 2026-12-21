@@ -41,12 +41,15 @@ static bool unique_path(void) {
     }
     return true;
 }
-static bool inspection_mode(void) {
+static bool inspection_identity(void) {
     return reserved_guard_identity(&state.guard) && reserved_guard.epoch==window.epoch &&
-        reserved_guard.state==VMM_GUARD_ACTIVE && reserved_guard.io_borrower==&window &&
         root==(uint64_t)tables && root==reserved_guard.root && kernel_cr3==root &&
         !(reserved_guard_flags()&512) && (vmm_test_guard_cr0()&(1u<<16)) &&
         alias_inventory_cr4()==reserved_guard.cr4 && alias_inventory_efer()==reserved_guard.efer;
+}
+static bool inspection_mode(void) {
+    return inspection_identity() && reserved_guard.state==VMM_GUARD_ACTIVE &&
+        reserved_guard.io_borrower==&window;
 }
 #include "pro121_peer_roots.inc"
 static bool inspection_context(void) {

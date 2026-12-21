@@ -8036,3 +8036,43 @@ Run `make test-pro121-owner` for the complete suite. The optimized
 suite passed with 64 retained failures. All 11 new `smp-*` cases passed
 under ThreadSanitizer and under AddressSanitizer/UndefinedBehaviorSanitizer.
 The alias-inventory and post-exit regressions passed.
+
+### CPU membership and address-space lifetime · 21 December 2026
+
+The [host membership fixture](../../tools/pro121_membership.inc) combines
+the registered peer roots with concurrent writers at GGTT page 17.
+Four threads still participate in the test barriers. Logical CPU 3
+leaves the target set after invalidation 2, stays offline for 3 and 4,
+then rejoins with a new incarnation before the next cache fill. Its
+old translations are drained before departure. A dirty rejoin attempt
+is rejected. Each invalidation freezes the online mask and CPU
+incarnations, and refuses membership changes while replies are pending.
+The successful run requires 1,154 replies for 289 invalidations.
+
+The [worker barriers](../../tools/pro121_parallel.inc) model delay in
+logical ticks. The last reply at tick 3 succeeds. A reply at tick 4
+cannot clear the expired operation even though the translation has
+been removed. Separate cases reject a prior CPU incarnation, a changed
+target mask, rejoining mid-operation and a replay from before departure.
+All five failures stop before publishing page 17, retain the guard and
+keep both peers registered. Three ticks is a fixture boundary with no
+native timing implication.
+
+The public VMM destroy operation returns no status. The fixture checks
+the registry, tracked tables, simulated CR3 and retirement log after
+every attempt. All 14 attempts on the successful path were refused
+during the live inspection, pending invalidation, peer execution and
+final check. Both peers stay registered through guard closure. After
+the workers have joined, the owner has resumed and the guard has
+closed, explicit retries retire each peer's three table frames in
+reverse order followed by its root. All eight synthetic releases are
+checked and the ordinary sole-root predicate must pass again.
+
+These are logical membership changes on a host. They do not exercise
+processor hotplug, device DMA, real TLB shootdown or production address
+space destruction. No native code, boot payload or device settings changed.
+
+All six `life-*` cases passed in optimized, AddressSanitizer plus
+UndefinedBehaviorSanitizer, and ThreadSanitizer builds. The complete
+optimized `test-pro121-owner` cases included 69 retained faults.
+`test-vmm-alias-inventory` and `test-pro121-post-exit` also passed.

@@ -51,11 +51,15 @@ static uint64_t vmm_test_cr4(void) { return test_cr4; }
 uint64_t pmm_alloc_frames_above_tagged(uint64_t n,uint64_t minimum,enum pmm_frame_tag tag) {
     (void)n;(void)minimum;(void)tag;assert(0 && "unexpected page-table allocation");return 0;
 }
+#ifdef SRVROS_VMM_TEST_INSPECTION
+static uint64_t retired[8]; /* two peer roots and their tracked frames */
+#else
 static uint64_t retired[3];
+#endif
 static unsigned retire_count;
 void pmm_free_frame(uint64_t frame) {
     /* Active address space must be switched before any table frame retires. */
-    assert(test_cr3==kernel_cr3 && retire_count<3);
+    assert(test_cr3==kernel_cr3 && retire_count<sizeof(retired)/sizeof(retired[0]));
     retired[retire_count++]=frame;
 }
 void *pmm_phys_to_virt(uint64_t address) { table_reads++;

@@ -42,6 +42,7 @@ static bool peer_round(void) {
         assert(!handoff(id==1?2:0));
         assert(vmm_protect_page_in_space(current,PEER_TEMP,VMM_PAGE_NO_EXECUTE));
         assert(vmm_unmap_page_in_space(current,PEER_TEMP,&pa) && pa==page);
+        if(lifecycle && !peers.rounds)verify_destroy_refused();
         ++peers.visits;
         interrupt_at(id==1?FIRST_PEER:SECOND_PEER);
         if(id==1 && !peers.rounds) {
@@ -72,6 +73,7 @@ static bool finish_peers(void) {
     if(!peers.enabled)return true;
     if(!vacant_window() || peers.pending || window.busy || peers.visits!=2*peers.rounds ||
        (!schedule.cancelled && (peers.rounds!=65+inbox.extra || peers.serial!=window.serial)))return false;
+    if(lifecycle)return peer_inventory() && !retire_count;
     for(unsigned i=PEER_COUNT;i;i--)unregister_address_space(space_root(i));
     peers.enabled=false;
     return vmm_diagnostic_sole_kernel_root(root) && vacant_window();

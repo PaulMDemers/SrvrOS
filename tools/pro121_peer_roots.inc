@@ -3,7 +3,7 @@
 enum { PEER_COUNT=2, PEER_PAGES=4, PEER_VA=0xa000, PEER_TEMP=0xb000 };
 static _Alignas(4096) uint64_t peer_tables[PEER_COUNT][PEER_PAGES][512];
 static struct {
-    bool enabled;
+    bool enabled,closing;
     unsigned active,rounds,visits;
     uint64_t pending,epoch,serial;
 } peers;
@@ -39,8 +39,13 @@ static bool peer_inventory(void) {
 static bool inspection_inventory_root(uint64_t expected,struct vmm_range_observation *d,
                                       unsigned phase,uint64_t checked) {
     if(!peers.enabled)return diagnostic_sole_root(expected,d,phase,checked);
+    /* Keep the full peer registry visible during the final guard census. */
+    bool census=lifecycle && reserved_guard.state==VMM_GUARD_CHECKING &&
+        inspection_identity() && !parallel_active && !shoot_pending && !window.busy &&
+        !window.changing && !window.translation && window.completed==4096 &&
+        reserved_guard.io_borrower==(peers.closing?NULL:&window);
     return diagnostic_current_root(expected,d,phase,checked) && expected==root &&
-        !peers.active && !peers.pending && inspection_mode() && peer_inventory();
+        !peers.active && !peers.pending && (inspection_mode() || census) && peer_inventory();
 }
 static void register_peers(void) {
     assert(!address_space_count && !address_space_occupancy);

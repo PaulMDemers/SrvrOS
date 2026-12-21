@@ -10934,6 +10934,7 @@ test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	build/tests/pro121-owner
 	build/tests/pro121-owner multi
 	build/tests/pro121-owner preempt
+	@set -e; for mode in run late recycled shrink rejoin previous; do build/tests/pro121-owner life-$$mode; done
 	@set -e; for mode in run missing replay duplicate root epoch serial page generation stale downgrade; do build/tests/pro121-owner smp-$$mode; done
 	@set -e; for mode in run cancel storm stale cleanup; do build/tests/pro121-owner async-$$mode; done
 	@set -e; for phase in before map live read unmap clear peer1 peer2 return publish last; do build/tests/pro121-owner cancel-$$phase; done

@@ -13,7 +13,7 @@ static struct {
 static bool parallel_permits(enum reserved_mutation,uint64_t,uint64_t,uint64_t);
 static void parallel_invlpg(uint64_t);
 static _Thread_local unsigned cpu_index;
-static bool parallel_active,shoot_pending;
+static bool parallel_active,shoot_pending,lifecycle;
 #include "pro121_selective_guard.inc"
 static bool inject(const char *name) {
     if(strcmp(window.fault,name))return false;
@@ -180,7 +180,7 @@ static bool window_words(unsigned off,unsigned n,uint32_t *out) {
         if(!owner_live())assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0));
     }
     if(!exact_leaf(serial,block))return false;
-    bool parallel=window.completed==17 && !strncmp(window.fault,"smp-",4);
+    bool parallel=window.completed==17 && (lifecycle || !strncmp(window.fault,"smp-",4));
     if(parallel && !parallel_trial()) {
         stop_cpus();
         return false;
@@ -250,10 +250,11 @@ static int inspection_case(const char *fault) {
             assert(vmm_map_page_in_space(root,regions[i]+OTHER_VA+4096,
                                          RAM_FIRST+(1+i)*4096ull,VMM_PAGE_NO_EXECUTE));
     }
+    lifecycle=!strncmp(fault,"life-",5);
     inbox.enabled=!strncmp(fault,"async-",6);
     schedule.enabled=inbox.enabled || !strcmp(fault,"preempt") || !strncmp(fault,"cancel-",7) || !strncmp(fault,"pause-",6);
-    if(schedule.enabled || !strncmp(fault,"smp-",4))reader.words=scheduled_words;
-    bool multi=schedule.enabled || !strcmp(fault,"multi") || !strncmp(fault,"peer-",5);
+    if(lifecycle || schedule.enabled || !strncmp(fault,"smp-",4))reader.words=scheduled_words;
+    bool multi=lifecycle || schedule.enabled || !strcmp(fault,"multi") || !strncmp(fault,"peer-",5);
     if(multi)register_peers();
     if(!strcmp(fault,"clean")) {
         uint32_t sentinel[1024]={42};
@@ -301,6 +302,10 @@ static int inspection_case(const char *fault) {
         if(schedule.enabled) {
             assert((inbox.enabled || !strncmp(fault,"pause-",6)) && schedule.failed && peers.enabled);
             assert(!switch_ready(root) && !owner_live());
+        } else if(lifecycle) {
+            assert(peers.enabled && !peers.active && window.completed==17 && window.busy);
+            assert(schedule.failed && !retire_count && shoot_pending);
+            verify_destroy_refused();
         } else if(multi) {
             unsigned stranded=!strcmp(fault,"peer-resume")?0:
                 (!strcmp(fault,"peer-return") || !strcmp(fault,"peer-remap") ||
@@ -317,7 +322,7 @@ static int inspection_case(const char *fault) {
         return 0; /* Independent process per fault. Never recycle a failed guard. */
     }
     if(!schedule.cancelled) {
-        assert(!strcmp(fault,"clean") || !strcmp(fault,"multi") || !strcmp(fault,"preempt") || !strcmp(fault,"async-run") || !strcmp(fault,"smp-run"));
+        assert(!strcmp(fault,"clean") || !strcmp(fault,"multi") || !strcmp(fault,"preempt") || !strcmp(fault,"async-run") || !strcmp(fault,"smp-run") || !strcmp(fault,"life-run"));
         assert(window.invalidations==8192 && window.completed==4096);
         if(schedule.enabled)assert(schedule.points==63 && schedule.requests==65+inbox.extra &&
             schedule.resumes==65 && schedule.deferred==44 && !schedule.pending);
@@ -329,9 +334,14 @@ static int inspection_case(const char *fault) {
         assert(old==RAM_FIRST+(1+i)*4096ull);
     }
     assert(window.other_invalidations==3*(window.cycles+peers.visits)+2*(INSPECTION_LEAVES+inbox.served) && vacant_window());
+    if(lifecycle) {
+        verify_destroy_refused();
+        peers.closing=true;
+    }
     reserved_guard.io_borrower=NULL;
     assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0)); /* detaching */
     assert(vmm_reserved_guard_close(&state.guard,&result,&why) && !reserved_guard.owner);
+    if(lifecycle)retire_peers();
     window.epoch=0;
     window.attached=false;
     if(schedule.cancelled) {

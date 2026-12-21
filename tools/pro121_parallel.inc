@@ -6,6 +6,7 @@ enum parallel_command { WRITE_LEAVES, CACHE_LEAVES, INVALIDATE, STOP_CPUS };
 struct shoot_ticket {
     uint64_t epoch,root,serial,generation,addr;
     unsigned cpu;
+    uint64_t incarnation;
 };
 struct cpu_model {
     uint64_t tlb[3];
@@ -23,6 +24,7 @@ static struct {
     unsigned winner,round,overlaps,collisions,shoots;
     bool same;
 } team;
+#include "pro121_membership.inc"
 static void rendezvous(pthread_barrier_t *barrier) {
     int rc=pthread_barrier_wait(barrier);
     assert(!rc || rc==PTHREAD_BARRIER_SERIAL_THREAD);
@@ -80,6 +82,7 @@ static void writer(unsigned id) {
 static bool acknowledged(void);
 static void cpu_step(unsigned id) {
     struct cpu_model *cpu=&team.cpu[id];
+    if(team.command!=INVALIDATE && !(members.online&(1u<<id)))return;
     if(team.command==WRITE_LEAVES) {
         if(id && id<=WRITERS)writer(id);
         else {
@@ -94,24 +97,37 @@ static void cpu_step(unsigned id) {
         cpu->tlb[2]=*leaf_for(WINDOW_VA);
     } else {
         assert(team.command==INVALIDATE && shoot_pending);
-        struct shoot_ticket ack={team.epoch,root,team.serial,team.generation,team.addr,id};
-        if(id!=3) {
+        struct shoot_ticket ack={team.epoch,root,team.serial,team.generation,team.addr,id,
+                                 members.incarnation[id]};
+        if(id!=members.delayed && (members.targets&(1u<<id))) {
             cpu->tlb[cache_index(team.addr)]=0;
             cpu->ack=ack;
         }
-        /* CPU 3 holds its prior translation until the coordinator has
-         * tested the barrier with the other three replies present. */
-        rendezvous(&team.phase);
-        if(!id) {
-            struct vmm_unmapped_detail why;
-            assert(!acknowledged() && !owner_live());
-            assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0));
-            assert(!vmm_reserved_guard_close(&state.guard,&result,&why));
-            if(team.addr==WINDOW_VA || team.kind!=RESERVED_MAP)
-                assert(team.cpu[3].tlb[cache_index(team.addr)]);
+        /* Logical ticks avoid wall-clock dependence on host scheduling.
+         * The final reply is delivered even after expiry to test replay. */
+        unsigned delay=lifecycle && team.generation==5?WAIT_LIMIT:1;
+        if(lifecycle && team.generation==5 && !strcmp(window.fault,"life-late"))++delay;
+        for(unsigned tick=1;tick<=delay;tick++) {
+            rendezvous(&team.phase);
+            if(!id) {
+                struct vmm_unmapped_detail why;
+                assert(!acknowledged() && !owner_live());
+                assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0));
+                assert(!vmm_reserved_guard_close(&state.guard,&result,&why));
+                if(members.delayed==OBSERVER && (team.addr==WINDOW_VA || team.kind!=RESERVED_MAP))
+                    assert(team.cpu[OBSERVER].tlb[cache_index(team.addr)]);
+                if(lifecycle) {
+                    assert(!change_observer(!(members.online&(1u<<OBSERVER))));
+                    if(team.generation==5)verify_destroy_refused();
+                    if(tick>WAIT_LIMIT) {
+                        members.expired=true;
+                        assert(inject("life-late"));
+                    }
+                }
+            }
+            rendezvous(&team.phase);
         }
-        rendezvous(&team.phase);
-        if(id==3 && !(team.addr==WINDOW_VA && inject("smp-missing"))) {
+        if(id==members.delayed && !(team.addr==WINDOW_VA && inject("smp-missing"))) {
             cpu->tlb[cache_index(team.addr)]=0;
             cpu->ack=ack;
         }
@@ -133,10 +149,13 @@ static void run_cpus(enum parallel_command cmd) {
     rendezvous(&team.phase);
 }
 static bool acknowledged(void) {
-    if(!shoot_pending || !inspection_context() || team.epoch!=window.epoch ||
+    if(members.expired || members.targets!=members.online || !shoot_pending || !inspection_context() || team.epoch!=window.epoch ||
        team.serial!=window.serial || !team.generation)return false;
     for(unsigned i=0;i<CPUS;i++) {
+        if(members.snapshot[i]!=members.incarnation[i])return false;
+        if(!(members.targets&(1u<<i)))continue;
         struct shoot_ticket a=team.cpu[i].ack;
+        if(a.incarnation!=members.snapshot[i])return false;
         if(a.cpu!=i || a.generation!=team.generation || a.epoch!=window.epoch ||
            a.root!=root || a.serial!=window.serial || a.addr!=team.addr ||
            team.cpu[i].tlb[cache_index(team.addr)])return false;
@@ -145,6 +164,10 @@ static bool acknowledged(void) {
 }
 static bool shoot(uint64_t addr) {
     assert(!parallel_active && !shoot_pending && team.generation!=UINT64_MAX);
+    if(lifecycle && team.generation==2)assert(change_observer(false));
+    members.targets=members.online;
+    members.delayed=members.online==ALL_CPUS?OBSERVER:2;
+    memcpy(members.snapshot,members.incarnation,sizeof(members.snapshot));
     team.addr=addr;
     ++team.generation;
     shoot_pending=true;
@@ -154,6 +177,14 @@ static bool shoot(uint64_t addr) {
     struct shoot_ticket previous=team.cpu[3].ack;
     run_cpus(INVALIDATE);
     struct shoot_ticket *a=&team.cpu[3].ack;
+    if(lifecycle && team.generation==5) {
+        assert(members.incarnation[OBSERVER]==2 && a->generation==team.generation);
+        if(members.expired)assert(!acknowledged() && !team.cpu[OBSERVER].tlb[cache_index(addr)]);
+        if(inject("life-recycled"))--a->incarnation;
+        if(inject("life-shrink"))members.online&=~(1u<<OBSERVER);
+        if(inject("life-rejoin"))++members.incarnation[OBSERVER];
+        if(inject("life-previous"))*a=previous;
+    }
     if(addr==WINDOW_VA) {
         assert(stale);
         if(inject("smp-replay"))*a=previous;
@@ -170,8 +201,16 @@ static bool shoot(uint64_t addr) {
         team.cpu[3].tlb[0]=stale;
     }
     if(!acknowledged())return false;
+    members.replies+=(unsigned)__builtin_popcount(members.targets);
     shoot_pending=false;
     ++team.shoots;
+    if(lifecycle && team.generation==4) {
+        assert(!(members.online&(1u<<OBSERVER)));
+        team.cpu[OBSERVER].tlb[2]=window.translation;
+        assert(!change_observer(true)); /* stale local state bars rejoin */
+        team.cpu[OBSERVER].tlb[2]=0;
+        assert(change_observer(true));
+    }
     return true;
 }
 static bool parallel_batch(enum reserved_mutation kind) {
@@ -208,6 +247,9 @@ static bool parallel_batch(enum reserved_mutation kind) {
     return true;
 }
 static bool parallel_trial(void) {
+    members.online=ALL_CPUS;
+    for(unsigned i=0;i<CPUS;i++)members.incarnation[i]=1;
+    if(lifecycle)verify_destroy_refused();
     team.epoch=window.epoch;
     team.serial=window.serial;
     assert(!pthread_barrier_init(&team.phase,NULL,CPUS));
@@ -232,8 +274,9 @@ static void stop_cpus(void) {
     assert(!pthread_barrier_destroy(&team.phase) && !pthread_barrier_destroy(&team.overlap));
     if(!shoot_pending) {
         assert(team.shoots==9*PARALLEL_ROUNDS+1);
+        assert(members.replies==CPUS*team.shoots-(lifecycle?2u:0u));
         printf("Parallel PASS overlaps=%u collisions=%u shootdowns=%u acknowledgements=%u\n",
-               team.overlaps,team.collisions,team.shoots,CPUS*team.shoots);
+               team.overlaps,team.collisions,team.shoots,members.replies);
     } else {
         assert(window.injected && !acknowledged() && !owner_live());
         assert(!vmm_map_page_in_space(root,team.addr,RAM_FIRST,0));
