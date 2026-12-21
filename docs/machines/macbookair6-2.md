@@ -2482,3 +2482,18 @@ survey. No observation establishes ownership or permission to write.
 Host coverage includes fragmented tables, cache and high address bits,
 repeated aliases, invalid entries, boundary exclusions, inconsistent
 snapshots and retirement failures. Native survey results are pending.
+
+### GGTT survey return and mapping rehearsal scope
+
+Release 2f7dea6043fe353f on 8f46c2856 found no empty GGTT entries.
+Both proposed windows and every entry above the 256 MiB aperture
+matched 0x8da00001. The aperture included 1267 external pages.
+Both full passes agreed and user files were unchanged. Occupied entries
+remain unavailable to the regular renderer.
+
+On main ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports d1868d1,
+adapt the cooperative Haswell v15 one-slot rehearsal only. Require a
+dedicated build, board-specific validation, private pinned memory and
+verified restoration. No page flips, no changes to daily admission, SSD
+write policy or recovery. Firmware and engine state remain unqualified
+on this unit until observed under the new guards.
