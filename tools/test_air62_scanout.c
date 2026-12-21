@@ -84,6 +84,20 @@ static uint32_t mock_read(unsigned reg){
         if(index==TABLE_WORDS-1 && scenario("alias"))return CHUNK+1;
         if(index==SLOT+2*STEP-1 && scenario("occupied"))return 2;
         if(index==1355 && scenario("front"))return 0;
+        if(index>=TILE_PAGES && scenario("mixed")){
+            if(index>=SLOT && index<SLOT+STEP)return 0x80000001;
+            if(index>=SLOT+STEP && index<SLOT+2*STEP)return 0x00000002;
+            if(index==42*STEP)return 0x80000011;
+            if(index==43*STEP)return 0x81000801;
+        }
+        if(index>=TILE_PAGES && scenario("repeat"))return 0x80000001;
+        if(index>=TILE_PAGES && scenario("fragment"))return index%(TILE_PAGES+1)==0?2:0;
+        if(index>=TILE_PAGES && scenario("edges")){
+            if(index>=32*STEP && index<33*STEP)return 0;
+            if(index>=127*STEP && index<129*STEP)return 0;
+            if(index>=TABLE_WORDS-STEP)return 0;
+            return 2;
+        }
         return index<TILE_PAGES?0x80000001+index*4096:0;
     }
     assert(maps==5);
@@ -145,19 +159,20 @@ int main(int argc,char **argv){
     off=true;check(true,"route",1);off=false;
     delay_fail=true;check(true,"timer",25);delay_fail=false;
     const char id[]="0123456789abcdef";
-    exists=true;assert(air62_scanout_observe(id,true,false)&&!saved);exists=false;
+    exists=true;assert(air62_scanout_observe(id,true,false,false)&&!saved);exists=false;
     reads=frames=0;
     if(argc>1)mode=argv[1];
+    bool ggtt=argc==3 && !strcmp(argv[2],"ggtt");
     if(argc>1&&!scenario("map")&&!scenario("unmap")){
         struct limine_memmap_entry ram={.base=CHUNK,.length=2*CHUNK,.type=LIMINE_MEMMAP_USABLE};
         struct limine_memmap_entry reserved={.base=0x80000000,.length=0x2000000,.type=LIMINE_MEMMAP_RESERVED};
         struct limine_memmap_entry *entries[]={ep,&ram,&reserved};
         mr.entry_count=scenario("reservation")?2:3;mr.entries=entries;
         if(scenario("retire")){
-            assert(!air62_scanout_observe(id,true,true)&&!display_access_allowed()&&!saved&&!maps);
-        }else assert(air62_scanout_observe(id,true,true)&&saved&&display_access_allowed()&&!maps);
+            assert(!air62_scanout_observe(id,true,true,ggtt)&&!display_access_allowed()&&!saved&&!maps);
+        }else assert(air62_scanout_observe(id,true,true,ggtt)&&saved&&display_access_allowed()&&!maps);
     }else if(argc>1){
         fail_map=!strcmp(argv[1],"map");fail_unmap=!strcmp(argv[1],"unmap");
-        assert(!air62_scanout_observe(id,true,false)&&!display_access_allowed()&&!saved&&!maps);
-    }else assert(air62_scanout_observe(id,true,false)&&saved&&reads==75&&frames==3);
+        assert(!air62_scanout_observe(id,true,false,false)&&!display_access_allowed()&&!saved&&!maps);
+    }else assert(air62_scanout_observe(id,true,false,false)&&saved&&reads==75&&frames==3);
 }

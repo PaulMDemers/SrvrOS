@@ -2454,3 +2454,31 @@ On main ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports d1868d1,
 extend only the Air6,2 opt-in survey and its host tools. Classify entries
 and search the already compared snapshot after register retirement.
 No new device accesses, mapping changes, flips or storage policy changes.
+
+### Air6,2 GGTT survey (v23)
+
+Stage with `python3 -B tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-ggtt`.
+The v22 read-only backing checks run unchanged, including the two complete
+GGTT passes. After register mappings and the display lease retire, analyze
+the private copy. Missing or inconsistent passes cannot yield alternatives.
+The report saves before Home. Leave AC and USB attached, verify Home,
+return to Console and run `reboot`. No SSD command is needed.
+
+Decode with `python3 -B tools/air62_scanout.py --require-ggtt REPORT RELEASE`.
+The six disjoint regions cover the CPU aperture, the managed area on either
+side of the original two slots, those slots separately and the upper GiB.
+Counts distinguish zero, nonzero invalid, front aliases, other stolen pages
+and other present mappings. Equality counts compare nonzero words against
+the region's first entry, table tail, first original slot and page zero.
+Repeated and linear counts cover adjacent pairs within each region.
+Even a uniform mapping to the first page remains occupied.
+
+The decoder cross-checks every fully empty 8 MiB slot with all maximal
+zero runs of at least 1356 pages. Intervals are half-open GGTT page indices.
+Alternative offsets are in bytes and restricted to whole aligned slots
+between 256 MiB and 1 GiB, excluding the original two. Smaller openings
+remain visible for review. The occupied result can coexist with a complete
+survey. No observation establishes ownership or permission to write.
+Host coverage includes fragmented tables, cache and high address bits,
+repeated aliases, invalid entries, boundary exclusions, inconsistent
+snapshots and retirement failures. Native survey results are pending.

@@ -60,7 +60,100 @@ def backing_summary(line, report):
     return report
 
 
-def parse(data, release, require_backing=False):
+REGION = "start end zero invalid front stolen external same tail slot page0 linear repeated longest flags"
+BOUNDS = (0, 65536, 81920, 83968, 86016, 262144, 524288)
+REGIONS = ("aperture", "managed_low", "slot0", "slot1", "managed_high", "upper")
+TILE_PAGES = 1356
+STEP = 2048
+
+
+def ggtt_summary(lines, report):
+    """Describe zero spans without authorizing either a bind or a change of ownership."""
+    b = report["backing"]
+    if b["passes"] != 2:
+        if lines != ["ggtt incomplete"] or b["result"] in ("candidate", "occupied", "ram", "front", "tiling"):
+            raise ValueError("Missing or premature GGTT survey")
+        return {"complete": False, "ownership": False}
+    if (len(lines) != 8 or b["result"] not in ("candidate", "occupied", "ram", "front", "tiling")
+            or (b["maps"], b["words"], b["checks"], b["extra"]) != (1032, 1048964, 36, 904)
+            or not all(0 < b[k] <= 2000000 for k in ("us0", "us1"))):
+        raise ValueError("Incomplete GGTT comparison")
+    runs = re.fullmatch(r"zero-runs ((?:[0-9a-f]{10}){0,386})", lines[-1])
+    if not runs:
+        raise ValueError("Malformed zero intervals")
+    spans = []
+    for start, end in re.findall(r"(.{5})(.{5})", runs[1]):
+        lo, hi = int(start, 16), int(end, 16)
+        if hi > BOUNDS[-1] or hi - lo < TILE_PAGES or (spans and lo <= spans[-1][1]):
+            raise ValueError("Invalid or overlapping zero intervals")
+        spans.append((lo, hi))
+
+    regions = {}
+    for i, name in enumerate(REGIONS):
+        match = re.fullmatch("region" + fields(REGION), lines[i])
+        if not match:
+            raise ValueError("Malformed GGTT region")
+        r = {key: int(value, 16) for key, value in match.groupdict().items()}
+        lo, hi = BOUNDS[i:i+2]
+        size = hi-lo
+        used = size-r["zero"]
+        valid = used-r["invalid"]
+        overlaps = [min(end, hi)-max(start, lo) for start, end in spans if start < hi and end > lo]
+        longest = max(overlaps, default=0)
+        if (r["start"] != lo or r["end"] != hi or r["flags"] & ~0x80f
+                or valid != sum(r[k] for k in ("front", "stolen", "external"))
+                or any(r[k] > used for k in ("same", "slot", "tail", "repeated"))
+                or r["page0"] > used or r["linear"] > valid
+                or r["linear"] + r["repeated"] > min(size-1, used)
+                or sum(overlaps) > r["zero"] or not longest <= r["longest"] <= r["zero"]
+                or bool(r["longest"]) != bool(r["zero"])
+                or (r["longest"] >= TILE_PAGES and r["longest"] != longest)
+                or (i in (2, 3) and used != b["occupied" + str(i-2)])):
+            raise ValueError("Inconsistent GGTT region " + name)
+        regions[name] = r
+
+    if b["result"] in ("candidate", "occupied", "ram"):
+        if (bool(b["occupied0"] or b["occupied1"]) != (b["result"] == "occupied")
+                or regions["aperture"]["front"] < TILE_PAGES or regions["aperture"]["page0"] < 1
+                or any(b[k] != TILE_PAGES for k in ("present", "contiguous", "stolen"))
+                or any(r["page0"] > r["front"] for r in regions.values())
+                or (spans and spans[0][0] < TILE_PAGES)):
+            raise ValueError("GGTT summary disagrees with backing")
+
+    # Check every 8 MiB slot independently against the kernel occupancy map.
+    mask = re.fullmatch("occupied" + fields("a b c d"), lines[6])
+    if not mask:
+        raise ValueError("Missing GGTT occupancy map")
+    occupied = sum(int(word, 16) << (64*i) for i, word in enumerate(mask.groups()))
+    vacant = [j for j in range(256) if not (occupied >> j) & 1]
+    from_runs = [j for lo, hi in spans for j in range((lo+STEP-1)//STEP, hi//STEP)]
+    if any((40+i in vacant) != (b[f"occupied{i}"] == 0) for i in range(2)):
+        raise ValueError("GGTT slot occupancy mismatch")
+    if vacant != from_runs:
+        raise ValueError("GGTT vacancy mismatch")
+    # Restrict the search results to the managed range above the CPU aperture.
+    # Exclude the two original slots even if one has become empty.
+    alternatives = [j*STEP*4096 for j in vacant if 32 <= j < 128 and j not in (40, 41)]
+    return dict(complete=True, ownership=False, regions=regions, zero_page_intervals=spans,
+                vacant_8mib_count=len(vacant), alternative_offsets=alternatives)
+
+
+def parse(data, release, require_backing=False, require_ggtt=False):
+    if data.startswith(b"air62-scanout-v3 "):
+        if len(data) >= 12288:
+            raise ValueError("Oversized GGTT report")
+        lines = data.decode("ascii").split("\n")
+        if len(lines) < 5 or lines[-2:] != ["end", ""]:
+            raise ValueError("Truncated GGTT report")
+        boundary = next((i+1 for i, line in enumerate(lines) if line.startswith("backing ")), 0)
+        if not boundary:
+            raise ValueError("Missing backing observation")
+        lines[0] = lines[0].replace("air62-scanout-v3 ", "air62-scanout-v2 ", 1)
+        report = parse("\n".join(lines[:boundary]+lines[-2:]).encode("ascii"), release, True)
+        report["ggtt"] = ggtt_summary(lines[boundary:-2], report)
+        return report
+    if require_ggtt:
+        raise ValueError("Expected Air6,2 GGTT survey")
     if len(data) >= 4096 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid report size or release")
     lines = data.decode("ascii").split("\n")
@@ -135,6 +228,7 @@ if __name__ == "__main__":
     parser.add_argument("report", type=Path)
     parser.add_argument("release")
     parser.add_argument("--require-backing", action="store_true")
+    parser.add_argument("--require-ggtt", action="store_true")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(4096), args.release, args.require_backing), indent=2))
+        print(json.dumps(parse(stream.read(12288), args.release, args.require_backing, args.require_ggtt), indent=2))

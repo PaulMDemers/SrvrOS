@@ -12117,5 +12117,5 @@ test-air62-scanout: $(LIMINE_PROTOCOL_DIR)/.ready
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_scanout.c kernel/src/display_access.c -o build/tests/air62-scanout$(HOST_EXE)
 	python3 -B tools/test_air62_scanout.py
 
-build/kernel/src/air62_scanout.c.o: kernel/src/air62_backing.inc kernel/src/air62_scanout.h
+build/kernel/src/air62_scanout.c.o: kernel/src/air62_backing.inc kernel/src/air62_ggtt.inc kernel/src/air62_scanout.h
 build/kernel/src/main.c.o: kernel/src/air62_scanout.h

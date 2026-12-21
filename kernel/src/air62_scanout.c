@@ -162,7 +162,7 @@ retire:
 }
 
 /* Fixed schema, no console text, pixels, process data or kernel addresses. */
-static struct { char text[4096]; unsigned used; } report;
+static struct { char text[12288]; unsigned used; } report;
 static void put(const char *text) {
     while(*text && report.used<sizeof(report.text))report.text[report.used++]=*text++;
 }
@@ -171,14 +171,17 @@ static void field(const char *key,uint64_t value) {
     for(unsigned i=0;i<16;i++)hex[15-i]="0123456789abcdef"[(value>>(4*i))&15];
     put(" ");put(key);put("=");put(hex);
 }
-bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing) {
+#include "air62_ggtt.inc"
+
+bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,bool ggtt) {
+    if(ggtt && !backing)return false;
     char path[]="/work/srvros-work/air62-scanout-0000000000000000.log";
     char id[17]={0};
     for(unsigned i=0;i<16;i++)path[sizeof(path)-21+i]=id[i]=release[i];
     struct fs_info space;
     if(!workspace_active() || !fs_is_writable("/work") || vfs_lookup(path) ||
        !fs_statfs("/work",&space) || !space.block_size ||
-       space.blocks_available<=sizeof(report.text)/space.block_size+1) {
+       space.blocks_available<=(ggtt?sizeof(report.text):4096)/space.block_size+1) {
         console_write("Air6,2 display observation skipped: check report space and name.\n");
         return true;
     }
@@ -188,10 +191,9 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing)
     if(backing)console_write("Air6,2 checking display backing and free memory read-only. Please wait.\n");
     uint32_t *snapshot=backing?kmalloc(TABLE_WORDS*sizeof(uint32_t)):NULL;
     const char *why=capture(&s,panel_bound,&safe,backing?&b:NULL,snapshot);
-    if(snapshot)kfree(snapshot);
-    if(!safe)return false;
+    if(!safe){if(snapshot)kfree(snapshot);return false;}
     report.used=0;
-    put(backing?"air62-scanout-v2 release=":"air62-scanout-v1 release=");put(id);put(" result=");put(why);
+    put(ggtt?"air62-scanout-v3 release=":backing?"air62-scanout-v2 release=":"air62-scanout-v1 release=");put(id);put(" result=");put(why);
     field("width",s.width);field("height",s.height);field("pitch",s.pitch);
     field("physical",s.pa);field("bytes",s.bytes);field("pages",s.pages);field("kind",s.kind);
     field("reads",s.reads-b.extra);field("samples",s.count);put(" writes=0 retained=0\n");
@@ -216,6 +218,8 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing)
         field("contiguous",b.contiguous);field("occupied0",b.occupied[0]);field("occupied1",b.occupied[1]);
         field("free",b.free);field("ram",b.ram);put(" ownership=0\n");
     }
+    if(ggtt)ggtt_summary(snapshot,&b);
+    if(snapshot)kfree(snapshot);
     put("end\n");
     if(report.used>=sizeof(report.text) || vfs_lookup(path) ||
        !fs_write_file(path,(const uint8_t *)report.text,report.used) || !workspace_sync())return false;

@@ -51,6 +51,38 @@ class Scanout(unittest.TestCase):
                 self.assertNotIn("ram_candidates", result["backing"])
         self.assertEqual(subprocess.check_output([HARNESS, "retire"]), b"")
 
+    def test_ggtt_regions(self):
+        data = subprocess.check_output([HARNESS, "mixed", "ggtt"])
+        r = parse(data, ID, require_ggtt=True)
+        self.assertEqual(r["review"], ["occupied"])
+        g = r["ggtt"]
+        self.assertFalse(g["ownership"])
+        a, b = g["regions"]["slot0"], g["regions"]["slot1"]
+        self.assertEqual((a["front"], a["page0"], a["repeated"]), (2048, 2048, 2047))
+        self.assertEqual(b["invalid"], 2048)
+        high = g["regions"]["managed_high"]
+        self.assertEqual((high["external"], high["stolen"]), (1, 1))
+        self.assertEqual(g["alternative_offsets"], [i << 23 for i in range(32, 128) if i not in range(40, 44)])
+        for bad in (self.data, data[:-5], data.replace(b"occupied a=", b"occupied b="),
+                    data.replace(b"zero-runs ", b"zero-runs 0000000800"),
+                    data.replace(b"slot=", b"same="), data.replace(b"000800 front", b"000801 front")):
+            with self.assertRaises(ValueError):
+                parse(bad, ID, require_ggtt=True)
+
+    def test_ggtt_edges(self):
+        def survey(mode):
+            return parse(subprocess.check_output([HARNESS, mode, "ggtt"]), ID, require_ggtt=True)["ggtt"]
+        self.assertEqual(survey("edges")["alternative_offsets"], [32 << 23, 127 << 23])
+        self.assertEqual(survey("edges")["vacant_8mib_count"], 4)
+        self.assertEqual(survey("repeat")["zero_page_intervals"], [])
+        self.assertEqual(survey("repeat")["regions"]["slot1"]["tail"], 2048)
+        self.assertEqual(survey("fragment")["alternative_offsets"], [])
+        self.assertGreater(len(survey("fragment")["zero_page_intervals"]), 380)
+        self.assertEqual(survey("backing")["zero_page_intervals"], [(1356, 524288)])
+        for mode in ("change", "scratch", "bridge"):
+            self.assertFalse(survey(mode)["complete"])
+        self.assertEqual(subprocess.check_output([HARNESS, "retire", "ggtt"]), b"")
+
     def test_invalid(self):
         for data in (self.data[:-1], self.data * 2, self.data.replace(ID.encode(), b"a"*16),
                      self.data.replace(b"writes=0", b"writes=1"), self.data.replace(b"retained=0", b"retained=1"),

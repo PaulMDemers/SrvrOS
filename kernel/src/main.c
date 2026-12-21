@@ -1205,7 +1205,8 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
     if (standard) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
          (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily") ||
-                   scratch_take(&p, " srvros.air62-home=scanout") || scratch_take(&p, " srvros.air62-home=backing")) && !*p))));
+                   scratch_take(&p, " srvros.air62-home=scanout") || scratch_take(&p, " srvros.air62-home=backing") ||
+                   scratch_take(&p, " srvros.air62-home=ggtt")) && !*p))));
     if (session) return browse && !partition && !fat && !ext4 && !walk && !files && !ranges &&
         scratch_take(&p, " srvros.ssd-browse=") &&
         (scratch_take(&p, "desktop") || scratch_take(&p, "files")) && !*p;
@@ -3225,7 +3226,8 @@ void kmain(void) {
     bool ssd_session = cmdline_has_token(cmdline, "srvros.ssd=read-only");
     bool standard_desktop = ssd_session && !ssd_browse;
     bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
-    bool backing62 = cmdline_has_token(cmdline,"srvros.air62-home=backing");
+    bool ggtt62 = cmdline_has_token(cmdline,"srvros.air62-home=ggtt");
+    bool backing62 = ggtt62 || cmdline_has_token(cmdline,"srvros.air62-home=backing");
     bool observe62 = backing62 || cmdline_has_token(cmdline,"srvros.air62-home=scanout");
     bool home62 = observe62 || home_trial || cmdline_has_token(cmdline,"srvros.air62-home=daily");
     if (ssd_browse || ssd_session || home62) {
@@ -5480,7 +5482,7 @@ void kmain(void) {
             console_sync();
             halt_forever();
         }
-        if (observe62 && !air62_scanout_observe(ssd_release, panel62, backing62)) {
+        if (observe62 && !air62_scanout_observe(ssd_release, panel62, backing62, ggtt62)) {
             console_write("Display mapping retirement or USB report failed. Restart manually.\n");
             console_sync();
             halt_forever();

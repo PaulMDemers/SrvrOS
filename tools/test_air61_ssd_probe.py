@@ -81,14 +81,15 @@ class Probe(unittest.TestCase):
 
 
     def test_air62_home(self):
-        for revision, mode in ((19, "trial"), (20, "daily"), (21, "scanout"), (22, "backing")):
+        for revision, mode in ((19, "trial"), (20, "daily"), (21, "scanout"), (22, "backing"), (23, "ggtt")):
             version = boot.air62_ssd_version(revision, VOLUME)
             cfg = boot.limine_config(RELEASE, version)
             self.assertIn(f"srvros.storage=ram srvros.desktop=session srvros.ssd=read-only "
                           f"srvros.workspace-volume={VOLUME} srvros.desktop-release={RELEASE} "
                           f"srvros.ssd-health=read srvros.air62-home={mode}\n", cfg)
         for bad in (dict(air62_home_trial=True),
-                    dict(air62_scanout=True), dict(air62_backing=True),
+                    dict(air62_scanout=True), dict(air62_backing=True), dict(air62_ggtt=True),
+                    dict(air62_ggtt=True, air62_backing=True, air62_desktop_volume=VOLUME),
                     dict(air62_scanout=True, air62_backing=True, air62_desktop_volume=VOLUME),
                     dict(air62_scanout=True, air62_desktop_volume=VOLUME, air62_ssd_first=True),
                     dict(air62_ssd_first=True),
@@ -102,6 +103,7 @@ class Probe(unittest.TestCase):
     def test_air62_desktop_profile_selection(self):
         for revision, options in (
                 (20, dict(air62_desktop_volume=VOLUME)),
+                (23, dict(air62_desktop_volume=VOLUME, air62_ggtt=True)),
                 (22, dict(air62_desktop_volume=VOLUME, air62_backing=True)),
                 (21, dict(air62_desktop_volume=VOLUME, air62_scanout=True)),
                 (20, dict(air62_home_volume=VOLUME)),
@@ -514,7 +516,7 @@ class Probe(unittest.TestCase):
             return air62.compare_receipt(data, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True,
                                          general=True, desktop_trial=True, standard=True, health=True, home=home)
         self.assertEqual(verify_lazy(lazy)["smart"]["temperature_c"], 32)
-        for mode in ("trial", "daily", "scanout", "backing"):
+        for mode in ("trial", "daily", "scanout", "backing", "ggtt"):
             record = lazy.replace("srvros.ssd-health=read", "srvros.ssd-health=read srvros.air62-home="+mode)
             self.assertEqual(verify_lazy(record, mode)["exits"], 2)
             with self.assertRaises(ValueError):
