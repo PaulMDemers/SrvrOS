@@ -9,6 +9,11 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 offline D11 replay scope · 21 December 2026
+
+Continuing #681 with host-only measured wrapper replay, sequencing,
+timeout and recovery tests in tools. Same pinned private STA dependency
+and recorded EROM. No native changes, device access, attachment or DMA.
 ### BCM4360 D11 clock control observation · 21 December 2026
 
 Source `2cc117995` adds the separate `pro112-d11clock` diagnostic on
