@@ -10,11 +10,41 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 R11 validation scope · 21 December 2026
+### BCM4360 offline R11 validation · 21 December 2026
 
-Continuing #681 with a pure R11 validator in kernel/diagnostics, host
-fixtures in tools and a Makefile test target. No native image or boot,
-hardware access, applied MMIO writes, DMA, driver attachment or pin changes.
+Run `make test-pro112-r11` with a host C compiler. This uses fabricated
+word arrays only. No STA object, saved session or hardware is required.
+The freestanding validator in `kernel/diagnostics/pro112_r11.h` has no
+native caller. Its callbacks model the shadow and SROM control only.
+They do not establish device ownership or disable bus mastering.
+
+* Require control `0x23` immediately before and after each pass. Read
+  234 halfwords in ascending order at BAR0 offsets `0x3800..0x39d2`.
+  Stop on a failed guard, load or image check without retry or fallback.
+* Reject word 0 equal to zero or `0xffff` as a conservative local policy.
+  The zero exclusion is stricter than the STA replay. Require words
+  2/3/64/65 equal to `0112/106b/0634/2420` in hex and revision 11 in
+  the low byte of word 233. PCI product `0134` remains separate.
+* Check all 468 bytes per pass, low byte first, including the final
+  stored byte. Reflected CRC-8 starts at `ff`, uses feedback `ab` and
+  requires residue `9f`. Compare every word across independently valid
+  images. Return only verdict and counts. Wipe both scratch arrays
+  on every return with supplied scratch.
+
+The normal and ASan/UBSan runs passed. Cases included all 7,488 one-bit
+faults across two passes, 468 interrupted loads, 24 guard failures,
+wrong lengths, byte order, erased images, resealed identity changes,
+valid 64/220-word prefixes with a bad full footer, changes to each of
+229 variable words and distinct valid images with an identical footer.
+The plain synthetic fixture matched the STA replay footer `d50b`.
+A freestanding compilation had no unresolved symbols.
+
+Replayed the 13 archived sessions and the public and private host suites
+from the review below. The original boardid rejection remained expected.
+The saved shadow evidence covers only five identity fields. **The actual
+234-word CRC remains unknown.** A separate future native check requires
+the PCI fence write described below. No hardware access, native attach,
+queue setup or DMA was performed here.
 
 ### BCM4360 attachment readiness review · 21 December 2026
 

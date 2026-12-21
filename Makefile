@@ -12303,3 +12303,11 @@ test-pro112-attach-local: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
 	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
 	$(PRO112_ATTACH_CC) -no-pie -DPRO112_PRIVATE tools/test_pro112_attach.c "$<" -o "$(BCM4360_DIR)/test-pro112"
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112"
+
+# Synthetic, host-only shadow checks. No firmware, device or STA dependency.
+.PHONY: test-pro112-r11
+test-pro112-r11: build/tests/pro112-r11$(HOST_EXE)
+	$<
+build/tests/pro112-r11$(HOST_EXE): tools/test_pro112_r11.c kernel/diagnostics/pro112_r11.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
