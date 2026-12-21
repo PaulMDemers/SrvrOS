@@ -349,11 +349,20 @@ TSS selector and page retirement passed. Controller cleanup stopped
 before the runtime events and PCI comparison. The signal does not
 identify which controller check failed.
 
-Next scope on `86f982578` with unchanged pins is Air7,2 wake controller
-recovery. Restore S0 control, handle EC readiness and distinguish the
-controller and event checks with a two-part light code. Cover the Air
-event and entry paths, SMC, evidence tools and fault tests. Keep USB
-and display offline and other hardware profiles unchanged.
+**Wake controller cleanup observed.** Release `a6e179a72ef79abb`
+at `1b4d70eb4` saved revision 4 startup in
+`session-00066327b778917d-00`. The four hashes, installed payload and
+recovery verified. The operator reported 3 then 3 and automatic restart.
+The PM1 control, embedded controller and GPIO checks passed. The
+runtime enable check stopped before acknowledgement and PCI comparison.
+The signal cannot distinguish a lost fixed enable from GPE state or
+a pending event.
+
+Next scope on `86f982578` with unchanged pins is the Air7,2 event
+handoff. Keep unhandled GPEs masked during early resume, verify the
+fixed power event separately and distinguish PCI command changes from
+resource changes. Cover Air events, PCI comparison, the terminal
+signal and evidence tests. Keep device access and interrupts parked.
 
 ## Unified Home on Air7,2
 
