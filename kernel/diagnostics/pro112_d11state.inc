@@ -5,24 +5,39 @@ enum { RESET_BEFORE, RESET_CTL, IO_STATUS, RESET_AFTER, D11_FIELDS };
 static struct {
     uint32_t sample[2][D11_FIELDS];
     unsigned loads;
+    const char *stage;
 } d11;
+
+static bool d11_guard(uint64_t link) {
+    d11.stage="controls";
+    if (!controls()) return false;
+    d11.stage="parents";
+    if (!parents(link)) return false;
+    d11.stage="leaves";
+    return exact();
+}
 
 static bool sample_d11(uint64_t link) {
     static const unsigned offsets[D11_FIELDS]={0x1804,0x1800,0x1500,0x1804};
+    d11.stage="profile";
     if (!board_profile() || d11.loads) return false;
     for (unsigned pass=0;pass<2;pass++) {
         for (unsigned i=0;i<D11_FIELDS;i++) {
-            if (!controls() || !parents(link) || !exact()) return false;
+            if (!d11_guard(link)) return false;
             uint32_t v=fixed_read(SLOT_BASE+offsets[i]);
             d11.sample[pass][i]=v;
             d11.loads++;
+            d11.stage="value";
             /* Stop on a busy transition, reserved bits, dead bus or drift.
              * An asserted reset is evidence only. Never change it. */
             if (i==IO_STATUS) {
                 if (v>=0xffff || v==0xdead) return false;
             } else if (i==RESET_CTL ? v>1 : v!=0) return false;
+            d11.stage="drift";
             if (pass && v!=d11.sample[0][i]) return false;
         }
     }
-    return controls() && parents(link) && exact();
+    if (!d11_guard(link)) return false;
+    d11.stage="retirement";
+    return true;
 }

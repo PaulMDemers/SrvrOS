@@ -82,6 +82,9 @@ static uint64_t word(unsigned table,unsigned i) {
     if (!table) return i<2 ? trial.frame[i+1]|3|(i==0?READ_A:0) : 0;
     const struct vmm_physical_span *b=&bars[table-1];
     bool read_path=i==3;
+#ifdef SRVROS_PRO112_D11STATE
+    read_path |= i==1; /* Existing secondary window, BAR0 +1000. */
+#endif
 #if defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
     read_path |= i==0;
 #endif
@@ -300,6 +303,12 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
     total+=d11.loads;
     console_printf("pro112-d11state: ok=%u loads=%u writes=0 attach=0\n",
         (uint64_t)ok,(uint64_t)d11.loads);
+    if (!ok && d11.stage) {
+        console_printf("pro112-d11state-stop: stage=%s loads=%u\n",d11.stage,(uint64_t)d11.loads);
+        for (unsigned i=0;i<d11.loads;i++)
+            console_printf("pro112-d11state-read: index=%u value=%x\n",
+                (uint64_t)i,(uint64_t)d11.sample[i/D11_FIELDS][i%D11_FIELDS]);
+    }
     if (ok) for (unsigned i=0;i<2;i++)
         console_printf("pro112-d11state-data: pass=%u before=%x control=%x iost=%x after=%x\n",
             (uint64_t)i,(uint64_t)d11.sample[i][RESET_BEFORE],(uint64_t)d11.sample[i][RESET_CTL],
