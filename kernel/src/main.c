@@ -1206,7 +1206,9 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
          (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily") ||
                    scratch_take(&p, " srvros.air62-home=scanout") || scratch_take(&p, " srvros.air62-home=backing") ||
-#ifdef SRVROS_AIR62_MOTION
+#ifdef SRVROS_AIR62_PRESENT
+                   scratch_take(&p, " srvros.air62-home=present") ||
+#elif defined(SRVROS_AIR62_MOTION)
                    scratch_take(&p, " srvros.air62-home=motion") ||
 #elif defined(SRVROS_AIR62_FLIP)
                    scratch_take(&p, " srvros.air62-home=flip") ||
@@ -3234,7 +3236,9 @@ void kmain(void) {
     bool standard_desktop = ssd_session && !ssd_browse;
     bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
 #ifdef SRVROS_AIR62_REHEARSE
-#ifdef SRVROS_AIR62_MOTION
+#ifdef SRVROS_AIR62_PRESENT
+    bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=present");
+#elif defined(SRVROS_AIR62_MOTION)
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=motion");
 #elif defined(SRVROS_AIR62_FLIP)
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=flip");
@@ -4467,7 +4471,7 @@ void kmain(void) {
 #endif
     bool panel62=false;
 #ifdef SRVROS_AIR62_REHEARSE
-    /* No userspace roots or legacy GPU client while borrowing the slot. */
+    /* Bind and restore before ordinary services, with sole-root checks at both boundaries. */
     if(!timer_running || !timer_reference_ready() || intel_boot_policy()!=INTEL_BOOT_BLOCKED ||
        intel_boot_claimed_client())halt_forever();
     boot_set_framebuffer_quiet(false);

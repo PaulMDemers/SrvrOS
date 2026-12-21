@@ -2665,3 +2665,43 @@ No SSD receipt. On ed685b4dd with the same pins, integrate a bounded
 interactive USB Home compositor session through the owned presentation
 broker before normal startup. Scope covers deskd, the dedicated Air6,2
 image, shared Haswell hooks, staging and verification. No SSD changes.
+
+Build `build/air62-present/srvros.elf` and the Air6,2 Home image. Stage
+with `tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-present`
+(v27). Only the dedicated kernel accepts that selector. The display
+owner pins an exclusive lease and registers the existing presentation
+broker. Only its kernel-root callbacks can touch the display while
+the scoped desktop process tree is present. CPU staging is private
+to the broker. Never publish its physical pages. Require the sole
+kernel root before registration and again before retiring the backend.
+
+The first USB Home runs deskd with Files open and requests normal exit
+after 30 seconds. Drag Files, scroll and move the cursor. Avoid edits.
+The two private X-tiled surfaces each track their outstanding damage.
+Copy and flush changed tiles into the inactive surface. Service input
+only at stable boundaries, recheck both PTE vectors, and require the
+live address and counter before reuse. The client has a 55-second budget
+checked on hardware access and handback. Setup and retirement share
+the prior eight-second limit. No automatic recovery store on an
+uncertain latch. A failed retirement keeps the display excluded.
+
+Require the original surface live for three frames, 2712 restored
+entries, unchanged guards and reference pixels, intact private tile
+digests, retired processes and mappings, and a synced workspace.
+Regular Home starts afterward using the previous renderer and the
+usual optional read-only SSD path. Check settings and Documents/M3.txt,
+then Console reboot. Photograph a halt or 60-second stall and power off
+fully. Leave AC and USB attached.
+
+Check `tools/air62_map.py --present REPORT RELEASE` on return. A gap
+between desktop frames includes idle time. Check late latches separately
+and pair timing with operator observations. Use `make test-air62-present`
+for simulated hardware with the real broker and
+`tools/host-env.sh python3 -B tools/air62_home_smoke.py --present`
+for a timed 1440 × 900 VirtIO desktop on disposable USB storage.
+
+Local validation passed 473 host checks, shared Air6,1 and presentation
+regressions, replay of the v26 physical receipt, the timed VirtIO session
+(15 frames, Files opened and reaped, preferences saved), and normal
+USB Home save, restore, malformed settings and RAM recovery. Physical
+compositor timing and visual quality remain pending.

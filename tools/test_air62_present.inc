@@ -1,0 +1,48 @@
+/* Link the real display broker and simulate a foreground process root. */
+bool vmm_diagnostic_sole_kernel_root(uint64_t root){return irq_off&&root==1&&!client_root&&root_now==1;}
+bool vmm_kernel_root_current(uint64_t root){return irq_off&&root==1&&root_now==1;}
+void vmm_switch_address_space(uint64_t root){assert(irq_off);root_now=root;}
+bool vmm_virt_to_phys(uint64_t va,uint64_t *pa){assert(va==FB);*pa=APERTURE;return true;}
+bool scheduler_io_begin(void){assert(!held);held=true;return true;}
+void scheduler_io_end(void){assert(held);held=false;}
+void scheduler_io_checkpoint(void){
+    assert(held&&root_now==2&&!broker_callback&&flip_arms==flip_latches);
+    assert(!display_present_owned_staging(7));
+}
+uint64_t service_window_test_irq_save(void){assert(!irq_off);irq_off=true;return 512;}
+void service_window_test_irq_restore(uint64_t f){assert(irq_off&&f==512);irq_off=false;}
+void console_set_graphics_framebuffer(struct limine_framebuffer *fb){(void)fb;abort();}
+uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag){
+    assert(tag==PMM_FRAME_GENERAL && n==(1440*900+1023)/1024);
+    return scenario("no-staging")?0:0x30000000;
+}
+void pmm_free_frame_range(uint64_t pa,uint64_t n){assert(pa==0x30000000&&n&&!freed);freed=true;}
+uint64_t workspace_mount_hold_acquire(void){return 1;}
+bool workspace_mount_hold_valid(uint64_t h){return h==1;}
+bool workspace_mount_hold_release(uint64_t h){return h==1;}
+bool workspace_sync(void){return true;}
+
+static bool desk_client(void){
+    assert(irq_off && root_now==1 && display_present_available());
+    client_root=true;root_now=2;irq_off=false;
+    if(scenario("overdue"))ticks+=55000001;
+    else ticks+=15000000; /* Longer than the hardware setup budget. */
+    bool ok=display_present_begin(7);
+    if(ok){
+        assert(!display_present_can_write(8) && !display_present_frame(8));
+        assert(display_present_owned_staging(7)->address==staging);
+        for(unsigned n=0;n<6 && ok;n++){
+            unsigned x=n==0?0:n==1?127:n==2?1439:n*128;
+            unsigned y=n==0?0:n==1?7:n==2?899:n*8;
+            unsigned w=n==0?1440:n==1?512:1,h=n==0?900:n==1?280:1;
+            for(unsigned j=y;j<y+h;j++)for(unsigned i=x;i<x+w;i++)staging[j*1440+i]=n+1;
+            display_present_damage(x,y,w,h);
+            if(n==3 && scenario("guard"))dma[TILE_PAGES*1024]^=1;
+            ok=display_present_frame(7);
+        }
+        if(ok)ok=display_present_end(7);
+    }
+    assert(root_now==2&&!irq_off);
+    irq_off=true;root_now=1;client_root=scenario("leak");
+    return ok&&!scenario("client-error");
+}

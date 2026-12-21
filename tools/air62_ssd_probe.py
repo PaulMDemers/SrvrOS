@@ -466,7 +466,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
                     require_readiness=False, require_snapshot=False, require_completion=False, require_baseline=False,
                     session=False, standard=False, health=False, home=None):
-    require(home is None or (home in ("trial","daily","scanout","backing","ggtt","map","flip","motion") and health), "Home requires health evidence")
+    require(home is None or (home in ("trial","daily","scanout","backing","ggtt","map","flip","motion","present") and health), "Home requires health evidence")
     require(not health or standard, "Health evidence requires a standard desktop")
     require(not standard or not automatic, "Standard desktop cannot use automatic evidence")
     session = session or standard
@@ -766,7 +766,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
-    check.add_argument("--home", choices=("trial","daily","scanout","backing","ggtt","map","flip","motion"), help="verify the Air6,2 Home profile")
+    check.add_argument("--home", choices=("trial","daily","scanout","backing","ggtt","map","flip","motion","present"), help="verify the Air6,2 Home profile")
     check.add_argument("--standard", action="store_true", help="require the attended Air6,2 desktop, exits and full shutdown proof")
     check.add_argument("--session", action="store_true", help="require integrated read-only desktop and full shutdown proof")
     check.add_argument("--require-baseline", action="store_true", help="require pre-command link and busy history")

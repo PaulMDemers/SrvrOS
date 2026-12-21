@@ -12162,3 +12162,17 @@ test-air62-motion: $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-motion$(HOST_EXE)
 	python3 -B tools/test_air62_motion.py
+
+AIR62_PRESENT_OBJ := build/air62-present/main.c.o build/air62-present/air62_scanout.c.o
+build/air62-present/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -c $< -o $@
+-include $(AIR62_PRESENT_OBJ:.o=.d)
+build/air62-present/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_PRESENT_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-present
+test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include -DSRVROS_SERVICE_WINDOW_HOST_TEST -ffunction-sections -Wl,--gc-sections tools/test_air62_map.c kernel/src/display_access.c kernel/src/display_present.c -o build/tests/air62-present$(HOST_EXE)
+	python3 -B tools/test_air62_present.py

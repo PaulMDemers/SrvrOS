@@ -3212,7 +3212,10 @@ int main(int argc,char **argv) {
         argc--;i--;
     }
     bool home_checklist=argc==2 && !strcmp(argv[1],"--air62-home-trial");
-    bool usb_home=home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
+    bool air62_present=argc==2 && !strcmp(argv[1],"--air62-present");
+    /* The kernel owns the entire bounded process tree for this session. */
+    if(air62_present)supervised_desktop=0;
+    bool usb_home=air62_present || home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
     bool temporary_home=argc==2 && !strcmp(argv[1],"--air62-ram");
     if(usb_home && (access(DESK_WORKSPACE_HOME "/.workspace",R_OK) || access(DESK_WORKSPACE_HOME,W_OK))) {
         srv_puts("deskd: prepared USB Home unavailable\n");return 1;
@@ -3292,6 +3295,7 @@ int main(int argc,char **argv) {
     if (argc==2 && strcmp(argv[1],"--license")==0) { ui_puts(desk_font_license); return 0; }
     struct gfx_info info={0};
     if (gfx_info(&info)!=0 || info.width<640 || info.height<480 || info.width>3840 || info.height>2160) return 1;
+    if(air62_present && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1440 || info.height!=900))return 1;
     if (!explicit_scale && info.scale_num==2 && info.scale_den==1 && info.width>=1280 && info.height>=960) scale=2;
     /* A single-use, pinned broker is already supervising this RAM desktop.
      * A profile picker would consume the only presentation lease. */
@@ -3571,6 +3575,10 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,temporary_home?"Temporary desktop. Settings will not survive reboot.":
             !access("/ssd",R_OK)?"Home on USB. Internal SSD is read-only in Files.":"Home on USB. Keep the drive connected.");
         desk_log("air62-home: location=%s preferences=%s supervised=%u\n",s.home,s.preferences.path,session_child);
+        if(air62_present) {
+            strcpy(s.scene.notice,"30s display test. Drag Files, move the cursor and scroll. Home will reopen.");
+            spawn_app(&s,DESK_APP_FILES,"");
+        }
         if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");
     }
     else if(wifi_radio_failed)
@@ -3761,6 +3769,8 @@ int main(int argc,char **argv) {
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
     uint64_t cursor_frames=0,drag_frames=0;
+    uint64_t air62_start=air62_present?(uint64_t)srv_monotonic_us():0;
+    bool air62_closing=false;
     int fenced_present=0,present_lease=0;
     if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
         ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
@@ -3846,6 +3856,10 @@ int main(int argc,char **argv) {
             }
         }
         uint64_t loop_now=(uint64_t)srv_monotonic_us();
+        if(air62_present && !air62_closing && !s.exiting && loop_now-air62_start>=30000000) {
+            air62_closing=true;
+            global_menu_action(&s,GLOBAL_EXIT);
+        }
         if(ssd_auto && ssd_trial_tick(&s,&ssd,loop_now)) {failed=1;break;}
         if(s.account_session && ordinary_lid_poll && !s.parked && !s.exiting && loop_now>=ehci_lid_next) {
             ehci_lid_next=loop_now+250000;

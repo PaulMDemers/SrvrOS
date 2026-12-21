@@ -205,7 +205,10 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
 #ifdef SRVROS_AIR62_REHEARSE
 #ifdef SRVROS_AIR62_FLIP
     console_write(
-#ifdef SRVROS_AIR62_MOTION
+#ifdef SRVROS_AIR62_PRESENT
+                  "Air6,2 USB Home: drag Files, move the cursor and scroll for 30 seconds.\n"
+                  "Avoid edits. Regular Home follows automatically. Keep AC and USB attached.\n"
+#elif defined(SRVROS_AIR62_MOTION)
                   "Air6,2 motion: watch the orange bar for tearing or pauses, then the original image.\n"
 #else
                   "Air6,2 identical frame and return. Watch for flashes or distortion.\n"
@@ -221,11 +224,23 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     if(backing)console_write("Air6,2 checking display backing and free memory read-only. Please wait.\n");
 #endif
     uint32_t *snapshot=backing?kmalloc(TABLE_WORDS*sizeof(uint32_t)):NULL;
+#ifdef SRVROS_AIR62_PRESENT
+    uint64_t hold=workspace_mount_hold_acquire();
+    if(!hold || !workspace_mount_hold_valid(hold)) {
+        if(snapshot)kfree(snapshot);
+        return !hold;
+    }
+#endif
     const char *why=capture(&s,panel_bound,&safe,backing?&b:NULL,snapshot);
     if(!safe)return false; /* Halt with journal and private pages retained. */
+#ifdef SRVROS_AIR62_PRESENT
+    if(!workspace_mount_hold_valid(hold) || !workspace_sync() || !workspace_mount_hold_release(hold))return false;
+#endif
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
-#ifdef SRVROS_AIR62_MOTION
+#ifdef SRVROS_AIR62_PRESENT
+    put("air62-present-v1 release=");
+#elif defined(SRVROS_AIR62_MOTION)
     put("air62-motion-v1 release=");
 #elif defined(SRVROS_AIR62_FLIP)
     put("air62-flip-v1 release=");
@@ -245,7 +260,24 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     field("restored",rh_restored);field("invalidate",rh_flushes);field("done",rh_done);
 #ifdef SRVROS_AIR62_FLIP
     field("plane_writes",flip_arms);field("flips",flip_latches);field("copies",pixel_checks);
-#ifdef SRVROS_AIR62_MOTION
+#ifdef SRVROS_AIR62_PRESENT
+    unsigned late=0,worst=0,gap=0;
+    for(unsigned i=0;i<flip_latches;i++) {
+        unsigned delay=flip_latch[i]-flip_first[i];
+        if(delay>1)late++;
+        if(delay>worst)worst=delay;
+        if(i && i<motion_draws && flip_latch[i]-flip_latch[i-1]>gap)gap=flip_latch[i]-flip_latch[i-1];
+    }
+    field("draws",motion_draws);field("slowest_us",slowest_draw);
+    field("initial",flip_counts[0]);field("final",flip_counts[flip_arms]);
+    field("started",desk.started);field("ended",desk.ended);field("exited",desk.exited);
+    field("clean",desk.clean);field("elapsed",desk.elapsed);field("tiles",desk.tiles);
+    field("partial",desk.partial);field("damage",desk.damage);field("checks",desk.checkpoints);
+    field("late",late);field("worst",worst);field("gap",gap);
+    field("first",flip_latch[0]);field("last",motion_draws?flip_latch[motion_draws-1]:0);
+    field("return_latch",flip_latch[motion_draws]);field("return_last",flip_last[motion_draws]);
+    field("surface",confirmed_live[motion_draws]);put("\n");
+#elif defined(SRVROS_AIR62_MOTION)
     field("draws",motion_draws);field("slowest_us",slowest_draw);
     field("initial",flip_counts[0]);field("final",flip_counts[FLIP_N]);
     field("return_last",flip_last[MOTION_N]);put("\ntrace ");

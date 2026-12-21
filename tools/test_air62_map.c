@@ -27,7 +27,13 @@ static uint64_t ticks=1;
 static uint64_t mappings[64],attrs[64];
 
 bool display_profile_is_air62_board(void){return true;}
+#ifdef SRVROS_AIR62_PRESENT
+static uint32_t staging[1440*900+1024];
+static uint64_t root_now=1;
+static bool client_root,held,freed;
+#else
 bool display_present_handoff_idle(void){return true;}
+#endif
 unsigned intel_boot_policy(void){return INTEL_BOOT_BLOCKED;}
 unsigned intel_boot_claimed_client(void){return scenario("owner");}
 bool timer_reference_ready(void){return true;}
@@ -56,6 +62,9 @@ uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t pa,enum pmm_frame
     pinned++;return pa;
 }
 void *pmm_phys_to_virt(uint64_t pa){
+#ifdef SRVROS_AIR62_PRESENT
+    if(pa==0x30000000)return staging;
+#endif
     assert(pa>=0x10000000 && pa<0x10000000+pinned*CHUNK && !(pa%CHUNK));
     return dma+(pa-0x10000000)/CHUNK*(HSW_COPY_BYTES/4);
 }
@@ -82,9 +91,15 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t off){
 }
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t o){(void)p;return o==0x50?0x209:o==4?2:0;}
 uint8_t pci_read_config8(const struct pci_device *p,uint8_t o){assert(p==&gpu&&o==0xd0);return 1;}
+#ifdef SRVROS_AIR62_PRESENT
+uint64_t vmm_current_address_space(void){return root_now;}
+#else
 uint64_t vmm_current_address_space(void){return 1;}
+#endif
 uint64_t vmm_kernel_address_space(void){return 1;}
+#ifndef SRVROS_AIR62_PRESENT
 bool vmm_diagnostic_sole_kernel_root(uint64_t root){return irq_off&&root==1;}
+#endif
 #define FB 0xffff8000a0000000ull
 static unsigned index_of(uint64_t va){assert(va>=WINDOW&&va<WINDOW+64*4096);return (va-WINDOW)/4096;}
 bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa){
@@ -124,7 +139,17 @@ static uint32_t flip_read(unsigned off){return mock_read(off);}
 static uint32_t flip_original(unsigned i){assert(i<HSW_SLOT_PAGES);return table[i];}
 static void flip_store(uint32_t to){
     assert(awake&&parked&&irq_off&&stores==RH_TOTAL&&invalidates==1);
-#ifdef SRVROS_AIR62_MOTION
+#ifdef SRVROS_AIR62_PRESENT
+    assert(root_now==1 && broker_callback && held && live==surface && live!=to);
+    if(to){
+        assert(to==FLIP_PRIVATE+(motion_draws%2)*CHUNK);
+        const uint32_t *p=dma+(motion_draws%2)*(HSW_COPY_BYTES/4);
+        for(unsigned y=0;y<904;y++)for(unsigned x=0;x<1536;x++){
+            unsigned off=(y&~7u)*1536+(x&~127u)*8+y%8*128+x%128;
+            assert(p[off]==(x<1440&&y<900?staging[y*1440+x]:0));
+        }
+    }
+#elif defined(SRVROS_AIR62_MOTION)
     unsigned n=flip_arms-1;
     assert(n<=180 && live==surface && to!=live && to==(n==180?0:0x14000000+(n%2)*CHUNK));
     if(to && (scenario("ok") || n==1)){
@@ -155,7 +180,7 @@ static bool flip_pause(void){
     /* Register reads also advance the simulated clock. Count from the
      * arm frame so a boundary between polls still latches the request. */
     unsigned before=flip_first[flip_arms-1];
-    if(scenario("late") && flip_arms==80)before++;
+    if(scenario("late") && flip_arms==(RH_SLOTS==2 && FLIP_N>181?3:80))before++;
     ticks+=100;
     if(ticks*60/1000000>before && live!=surface && !scenario("miss") &&
        !(scenario("stuck")&&!surface)){
@@ -225,7 +250,9 @@ static void hsw_disable_bcs(void){assert(awake&&!parked&&irq_off);parked=true;}
 static uint32_t rh_read(unsigned i){assert(i/STEP<RH_SLOTS&&i%STEP<HSW_SLOT_PAGES&&awake&&parked&&irq_off);return table[SLOT+i];}
 static void rh_store(unsigned i,uint32_t word){
     assert(pinned&&irq_off&&awake&&parked&&i/STEP<RH_SLOTS&&i%STEP<TILE_PAGES);
-#ifdef SRVROS_AIR62_FLIP
+#ifdef SRVROS_AIR62_PRESENT
+    if(stores>=RH_TOTAL)assert(!client_root && !live && !surface && counter==7+flip_latches && desk.clean);
+#elif defined(SRVROS_AIR62_FLIP)
     if(stores>=RH_TOTAL)assert(!live&&!surface&&counter==7+FLIP_N&&flip_latches==FLIP_N);
 #endif
     unsigned j=stores<RH_TOTAL?stores:2*RH_TOTAL-1-stores;
@@ -247,7 +274,11 @@ bool fs_write_file(const char *p,const uint8_t *data,uint64_t size){
     for(unsigned i=0;i<N(mappings);i++)assert(!mappings[i]);
     saved=true;return fwrite(data,1,size,stdout)==size;
 }
+#ifdef SRVROS_AIR62_PRESENT
+#include "test_air62_present.inc"
+#else
 bool workspace_sync(void){return saved;}
+#endif
 bool console_sync(void){return true;}
 void console_write(const char *p){(void)p;}
 void console_printf(const char *fmt,...){(void)fmt;}
@@ -280,6 +311,21 @@ int main(int argc,char **argv){
     if(scenario("flags"))table[8193]|=0x10;
     if(scenario("layout"))table[SLOT+STEP+2]=3;
     bool ok=air62_scanout_observe("0123456789abcdef",true,true,true);
+#ifdef SRVROS_AIR62_PRESENT
+    if(scenario("ok") || scenario("client-error") || scenario("late")){
+        assert(ok && saved && freed && desk.clean && desk.ended && !client_root && !held);
+        assert(stores==2*RH_TOTAL && invalidates==2 && motion_draws==6 && flip_latches==7);
+        assert(desk.partial==4 && pixel_checks==3 && display_access_allowed());
+    }else if(scenario("owner")||scenario("changed")||scenario("second")||scenario("wrap")||scenario("busy")){
+        assert(ok&&saved&&!stores&&!parked);
+    }else if(scenario("no-staging")){
+        assert(ok && saved && desk.clean && !flip_arms && !desk.started);
+    }else{
+        assert(!ok && !saved && pinned && !display_access_allowed());
+        if(scenario("stuck")||scenario("guard")||scenario("miss")||scenario("drift")||scenario("leak"))
+            assert(irq_off && awake && stores==RH_TOTAL && invalidates==1);
+    }
+#else
     if(scenario("ok")||scenario("above")||scenario("late")){
 #ifdef SRVROS_AIR62_FLIP
         assert(pixel_checks==3&&flip_arms==FLIP_N&&flip_latches==FLIP_N&&!live&&!surface);
@@ -303,4 +349,5 @@ int main(int argc,char **argv){
         if(scenario("reserved")||scenario("hole")||scenario("flags")||scenario("below")||
            scenario("over-table")||scenario("nvs"))assert(!pinned&&!trial.wake.writes);
     }
+#endif
 }

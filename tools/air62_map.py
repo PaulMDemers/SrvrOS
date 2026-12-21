@@ -61,11 +61,44 @@ def check_motion(m, trace):
     m["missed_refreshes"] = frames[-1]["latch"]-frames[0]["latch"]-180
 
 
-def parse(data, release, require_v2=False, flip=False, motion=False):
+PRESENT_KEYS = ("plane_writes flips copies draws slowest_us initial final started ended exited clean "
+                "elapsed tiles partial damage checks late worst gap first last return_latch return_last surface")
+
+
+def check_present(m):
+    if m["stage"] != "restored":
+        if m["copies"] > 3 or any(m[k] for k in PRESENT_KEYS.split() if k != "copies"):
+            raise ValueError("Unretired desktop")
+        return
+    n = m["draws"]
+    flips = n+1 if n else 0
+    if (m["clean"] != 1 or m["copies"] != 3 or m["surface"] or n > 4096
+            or m["started"] != m["ended"] or m["started"] > 1 or m["exited"] > 1
+            or m["elapsed"] > 55000000 or m["slowest_us"] > m["elapsed"]
+            or m["plane_writes"] != flips or m["flips"] != flips
+            or m["initial"]+flips != m["final"] or m["final"] >= 0xffffffff):
+        raise ValueError("Unsafe desktop handback")
+    if not n:
+        if any(m[k] for k in "tiles partial checks first last return_latch return_last late worst gap".split()):
+            raise ValueError("Invalid empty desktop")
+        return
+    if (not m["started"] or not m["elapsed"] or m["checks"] != 2*n
+            or not min(2,n)*1356 <= m["tiles"] <= n*1356
+            or m["partial"] > max(n-2,0) or m["tiles"] > n*1356-m["partial"]
+            or m["late"] > flips or not 1 <= m["worst"] <= 4
+            or bool(m["late"]) != (m["worst"] > 1)
+            or not m["first"]+n-1 <= m["last"] < m["return_latch"] < 0xffffffff
+            or not 3 <= m["return_last"]-m["return_latch"] <= 8
+            or not int(n>1) <= m["gap"] <= m["last"]-m["first"]):
+        raise ValueError("Invalid desktop frame evidence")
+
+
+def parse(data, release, require_v2=False, flip=False, motion=False, present=False):
     if len(data) >= 12288 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid mapping receipt size or release")
     header, _, body = data.partition(b"\n")
-    v2 = motion or flip or header.startswith(b"air62-map-v2 ")
+    pair = motion or present
+    v2 = pair or flip or header.startswith(b"air62-map-v2 ")
     if require_v2 and not v2:
         raise ValueError("Missing firmware reservation evidence")
     schema = ("ext_end reservations " if v2 else "") + KEYS
@@ -74,19 +107,23 @@ def parse(data, release, require_v2=False, flip=False, motion=False):
     name = "air62-flip-v1" if flip else f"air62-map-v{version}"
     if motion:
         name = "air62-motion-v1"
-    if flip or motion:
+    if present:
+        name = "air62-present-v1"
+    if flip or pair:
         stages += "|frame"
     suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
     if motion:
         suffix = fields(MOTION_KEYS)
+    if present:
+        suffix = fields(PRESENT_KEYS)
     match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
                          + suffix, header.decode("ascii"))
     if not match:
-        raise ValueError("Missing off-screen mapping receipt")
+        raise ValueError("Missing Air6,2 display receipt")
     m = {key: int(value, 16) for key, value in match.groupdict().items()}
-    maps = 25 if motion else 23 if flip else 20
-    bound = 2712 if motion else 1356
-    span = 1484*4096 + (2*0x800000 if motion else 0)
+    maps = 25 if pair else 23 if flip else 20
+    bound = 2712 if pair else 1356
+    span = 1484*4096 + (2*0x800000 if pair else 0)
     if motion:
         line, _, body = body.partition(b"\n")
         if not line.startswith(b"trace "):
@@ -106,7 +143,9 @@ def parse(data, release, require_v2=False, flip=False, motion=False):
         rows.append([int(word[2:], 16) for word in line.split()[1:]])
     report = survey(body, release, require_ggtt=True)
     m.update(stage=match[1], engines=rows)
-    if motion:
+    if present:
+        check_present(m)
+    elif motion:
         check_motion(m, trace)
     elif flip:
         check_flip(m)
@@ -155,6 +194,10 @@ def parse(data, release, require_v2=False, flip=False, motion=False):
     # The backing subreport correctly refused empty-slot admission.
     # The separate cooperative rehearsal accounts for the alias restore.
     report["review"] = []
+    if present and (not m["exited"] or m["draws"] < 3 or not m["damage"]):
+        report["review"].append("incomplete desktop session")
+    if present and m["late"]:
+        report["review"].append("late desktop latches")
     if motion and (m["late_latches"] or m["missed_refreshes"]):
         report["review"].append("motion cadence")
     return report
@@ -166,8 +209,9 @@ if __name__ == "__main__":
     parser.add_argument("release")
     kind = parser.add_mutually_exclusive_group()
     kind.add_argument("--require-v2", action="store_true")
+    kind.add_argument("--present", action="store_true", help="verify a synchronized USB Home session")
     kind.add_argument("--motion", action="store_true", help="verify all 181 motion transitions")
     kind.add_argument("--flip", action="store_true", help="require an identical-frame trial receipt")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip, args.motion), indent=2))
+        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip, args.motion, args.present), indent=2))

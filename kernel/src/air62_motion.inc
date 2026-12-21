@@ -1,7 +1,16 @@
 /* Two alternating X-tiled surfaces. The third CPU-only run is a reference
  * copy of the original framebuffer and never has a GGTT slot. */
 enum { BAR_WIDTH=96, BAR_STEP=22, BAR_MARGIN=12, BG=0x00383e };
+#ifdef SRVROS_AIR62_PRESENT
+static uint32_t tile_check[2][TILE_PAGES];
+static uint32_t tile_digest(const volatile uint32_t *p) {
+    uint32_t v=2166136261u;
+    for(unsigned i=0;i<1024;i++)v=(v^p[i])*16777619u;
+    return v;
+}
+#else
 _Static_assert(2*BAR_MARGIN+BAR_STEP*60+BAR_WIDTH==1440 && MOTION_N==180,"bar travel");
+#endif
 static unsigned motion_draws;
 static uint64_t slowest_draw;
 
@@ -25,17 +34,21 @@ static bool motion_guards(void) {
     return true;
 }
 
+#ifndef SRVROS_AIR62_PRESENT
 static unsigned motion_x(unsigned n) {
     unsigned phase=n%120;
     return BAR_MARGIN+BAR_STEP*(phase<=60?phase:120-phase);
 }
+#endif
 static unsigned tile_index(unsigned x,unsigned y) {
     return (y/8*12+x/128)*1024+(y%8)*128+x%128;
 }
+#ifndef SRVROS_AIR62_PRESENT
 static uint32_t stripe(unsigned dx) {
     if(dx>=BAR_WIDTH)return BG;
     return dx<8 || dx>=BAR_WIDTH-8?0xffffff:0xff8018;
 }
+#endif
 static void flush_lines(uint32_t *p,unsigned words) {
 #ifndef AIR62_MAP_TEST
     for(unsigned i=0;i<words;i+=16)__asm__ volatile("clflush (%0)"::"r"(p+i):"memory");
@@ -50,12 +63,24 @@ static bool motion_prepare(void) {
         for(unsigned y=0;y<904;y++)
             for(unsigned x=0;x<1536;x++)p[tile_index(x,y)]=x<1440 && y<900?BG:0;
         for(unsigned i=TILE_PAGES*1024;i<HSW_COPY_BYTES/4;i++)p[i]=0x62aaccee;
+#ifdef SRVROS_AIR62_PRESENT
+        for(unsigned i=0;i<TILE_PAGES;i++)tile_check[k][i]=tile_digest(p+1024*i);
+#endif
         flush_lines(p,HSW_COPY_BYTES/4);
     }
     __asm__ volatile("mfence":::"memory");
     return true;
 }
 static bool motion_intact(void) {
+#ifdef SRVROS_AIR62_PRESENT
+    if(!motion_guards())return false;
+    for(unsigned k=0;k<2;k++) {
+        const uint32_t *p=pmm_phys_to_virt(rh_pa+k*CHUNK);
+        for(unsigned i=0;i<TILE_PAGES;i++)if(tile_check[k][i]!=tile_digest(p+1024*i))return false;
+    }
+    return true;
+}
+#else
     if(!motion_guards() || (motion_draws && motion_draws!=MOTION_N))return false;
     for(unsigned k=0;k<2;k++) {
         volatile const uint32_t *p=pmm_phys_to_virt(rh_pa+k*CHUNK);
@@ -92,3 +117,4 @@ static bool motion_draw(unsigned n) {
     motion_draws++;
     return true;
 }
+#endif

@@ -31,6 +31,8 @@ def run(tmp, evidence, phase, disk, iso):
             "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
             "-drive", f"if=none,id=stick,format=raw,file={disk}",
             "-device", "usb-storage,drive=stick,bus=xhci.0"]
+    if phase == "present":
+        args += ["-vga", "none", "-device", "virtio-vga,disable-legacy=on"]
     with (evidence / f"{phase}.log").open("wb") as log:
         vm = subprocess.Popen(args, stdout=log, stderr=log)
         qmp = None
@@ -68,9 +70,20 @@ def run(tmp, evidence, phase, disk, iso):
                 wait(b"workspace: ready at /work/srvros-work")
                 wait(b"srv> ")
                 option = "--air62-home-trial" if phase == "restore" else "--air62-home"
+                if phase == "present":
+                    option = "--air62-present"
                 serial.sendall(f"run /fat/bin/deskd {option}\n".encode())
                 wait(b"air62-home: location=/work/srvros-work preferences=/work/srvros-work/desktop.conf")
-                if phase == "diagnostics":
+                if phase == "present":
+                    wait(b"deskd: gfx-present begin")
+                    wait(b"air62-home: first-frame")
+                    time.sleep(2)
+                    shot("present")
+                    for _ in range(6):
+                        qmp.mouse(35, 20)
+                        time.sleep(.12)
+                    wait(b"deskd: gfx-present end", 90)
+                elif phase == "diagnostics":
                     wait(b"air62-home: first-frame")
                     for name in ("f10", "home", "down", "down", "ret"):
                         key(name)
@@ -133,8 +146,9 @@ def run(tmp, evidence, phase, disk, iso):
                 if phase == "malformed":
                     wait(b"air62-home: preferences=discarded", 20)
                 else:
-                    for name in ("f10", "end", "ret"):
-                        key(name)
+                    if phase != "present":
+                        for name in ("f10", "end", "ret"):
+                            key(name)
                     wait(b"air62-home: preferences=saved", 30)
                 require(b"exited status=0" in wait(b"srv> "), "Desktop did not return normally")
                 serial.sendall(b"workspace unmount\n")
@@ -164,6 +178,7 @@ def main():
     build = root / "build"
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--present", action="store_true", help="exercise timed compositor handback on VirtIO")
     mode.add_argument("--diagnostics", action="store_true")
     mode.add_argument("--air61", action="store_true",
                         help="exercise the shared USB Home path with the Air6,1 RAM archive")
@@ -189,10 +204,21 @@ def main():
             stream.write(mbr)
             stream.seek(2048*512)
             stream.write(image.data)
-        iso = build_iso(str(root), directory, 1280, 800, os.environ.copy(),
+        width, height = (1440, 900) if args.present else (1280, 800)
+        extra = " srvros.virtio=on srvros.virtio-gpu=present" if args.present else ""
+        iso = build_iso(str(root), directory, width, height, os.environ.copy(),
                         kernel_path=build / "kernel/srvros.elf",
                         initramfs_path=build / ("air61-home/initramfs.tar" if air61 else "air62-home-image/initramfs.tar"),
-                        cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}")
+                        cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}{extra}")
+        if args.present:
+            run(tmp, evidence, "present", disk, iso)
+            volume.write_bytes(disk.read_bytes()[2048*512:])
+            check_clean_image(volume)
+            log = (evidence / "present.log").read_bytes()
+            require(b"deskd: opened pid=" in log and b"gfx-present frame failed" not in log,
+                    "No window or presentation failure")
+            print("PASS USB Home timed presentation, application launch and handback")
+            return
         if args.diagnostics:
             run(tmp, evidence, "diagnostics", disk, iso)
             volume.write_bytes(disk.read_bytes()[2048*512:])

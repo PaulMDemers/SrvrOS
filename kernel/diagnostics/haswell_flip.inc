@@ -88,7 +88,7 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
  if(from==to)return false;
 #if !defined(SRVROS_AIR61_MOTION) && !defined(SRVROS_AIR62_MOTION)
  if(to)hold=60;
-#elif !defined(SRVROS_AIR61_DESKTOP)
+#elif !defined(SRVROS_AIR61_DESKTOP) && !defined(SRVROS_AIR62_PRESENT)
  if(to && (!motion_draw(n) || !flip_state(r,io,from,count)))return false;
 #endif
  uint32_t first=flip_read(FLIP_FRAME);
@@ -140,12 +140,14 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
 }
 #ifdef SRVROS_AIR61_DESKTOP
 #include "haswell_desktop.inc"
+#elif defined(SRVROS_AIR62_PRESENT)
+#include "../src/air62_present.inc"
 #endif
 static bool flip_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  if(rh_bound!=RH_TOTAL || rh_restored || rh_flushes!=1 || flip_arms)return false;
  flip_counts[0]=flip_read(FLIP_COUNT);
  if(!FLIP_SESSION && flip_counts[0]>=UINT32_MAX-FLIP_N)return false;
-#ifdef SRVROS_AIR61_DESKTOP
+#if defined(SRVROS_AIR61_DESKTOP) || defined(SRVROS_AIR62_PRESENT)
  return desk_run(r,io);
 #else
  for(unsigned n=0;n<FLIP_N;n++)if(!flip_one(r,io,n,n==FLIP_N-1))return false;

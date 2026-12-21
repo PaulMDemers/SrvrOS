@@ -1,0 +1,157 @@
+/* First interactive Air6,2 lease. Only the broker sees CPU staging.
+ * The inherited aperture stays excluded until the journal is retired. */
+#ifndef AIR62_MAP_TEST
+#include <srvros/process.h>
+#include <srvros/scheduler.h>
+#endif
+static struct {
+    struct hsw_wake_result *wake;
+    const struct hsw_wake_io *io;
+    void (*service)(void *);
+    void *arg;
+    bool started,active,failed,ended,exited,clean;
+    unsigned tiles,partial,checkpoints,damage;
+    uint64_t begin,elapsed;
+    uint8_t dirty[TILE_PAGES];
+} desk;
+
+static bool desk_prepare(uint64_t pa,uint32_t w,uint32_t h) {
+    return pa==APERTURE && w==1440 && h==900 && !desk.started;
+}
+static bool desk_ready(void){return broker_open && !desk.failed && !desk.ended;}
+static bool desk_active(void){return desk.active;}
+static bool desk_begin(void) {
+    if(!desk_ready() || desk.started || !display_access_pinned(&trial.s->token))return false;
+    for(unsigned i=0;i<TILE_PAGES;i++)desk.dirty[i]=3;
+    desk.started=desk.active=true;
+    return true;
+}
+static void desk_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h) {
+    if(!desk.active || !w || !h || x>=1440 || y>=900 || w>1440-x || h>900-y){
+        desk.failed=true;return;
+    }
+    /* Each surface owes every change since its previous presentation. */
+    for(unsigned row=y/8;row<=(y+h-1)/8;row++)
+        for(unsigned col=x/128;col<=(x+w-1)/128;col++)desk.dirty[row*12+col]=3;
+    desk.damage++;
+}
+static void desk_set_checkpoint(void (*fn)(void *),void *arg) {
+    desk.service=fn;desk.arg=fn?arg:NULL;
+}
+static bool desk_checkpoint(void) {
+    if(flip_arms!=flip_latches)return false;
+    if(desk.service) {
+        broker_callback=false;
+        desk.service(desk.arg);
+        broker_callback=true;
+        desk.checkpoints++;
+    }
+    return ownership() && motion_pinned();
+}
+
+static bool desk_pack(const uint32_t *pixels,unsigned slot) {
+    uint32_t *dst=pmm_phys_to_virt(rh_pa+slot*CHUNK);
+    unsigned copied=0;
+    for(unsigned i=0;i<TILE_PAGES;i++) {
+        if(!(desk.dirty[i]&(1u<<slot)))continue;
+        unsigned x=i%12*128,y=i/12*8;
+        uint32_t *tile=dst+tile_index(x,y);
+        for(unsigned row=0;row<8;row++) {
+            for(unsigned col=0;col<128;col++)
+                tile[row*128+col]=(y+row<900 && x+col<1440)?pixels[(y+row)*1440+x+col]:0;
+        }
+        tile_check[slot][i]=tile_digest(tile);
+        flush_lines(tile,1024);
+        desk.dirty[i]&=~(1u<<slot);
+        copied++;
+    }
+    __asm__ volatile("mfence":::"memory");
+    if(motion_draws<2 && copied!=TILE_PAGES)return false;
+    desk.tiles+=copied;
+    if(copied<TILE_PAGES)desk.partial++;
+    return true;
+}
+static bool desk_submit(const void *pixels,uint64_t pitch) {
+    unsigned n=motion_draws;
+    if(!pixels || pitch!=1440*4 || n>=MOTION_N || !desk.active || !desk_ready() ||
+       !flip_check(desk.wake,desk.io,n) || !motion_guards())return false;
+    uint64_t begin=timer_monotonic_us();
+    if(!desk_pack(pixels,n&1))return false;
+    uint64_t end=timer_monotonic_us();
+    if(end<begin)return false;
+    if(end-begin>slowest_draw)slowest_draw=end-begin;
+    /* A service window can run USB input. Revalidate all state after it.
+     * No yield is permitted from arm through confirmed latch. */
+    if(!desk_checkpoint() || !flip_one(desk.wake,desk.io,n,false))return false;
+    motion_draws++;
+    return desk_checkpoint() && flip_state(desk.wake,desk.io,expected_surface,confirmed_count);
+}
+static bool desk_frame(const void *pixels,uint64_t pitch) {
+    broker_callback=true;
+    bool ok=desk_submit(pixels,pitch);
+    broker_callback=false;
+    if(!ok)desk.failed=true;
+    return ok;
+}
+static bool desk_end(void) {
+    if(!desk_ready() || !desk.active)return false;
+    broker_callback=true;
+    bool ok=motion_draws?flip_one(desk.wake,desk.io,motion_draws,true):flip_check(desk.wake,desk.io,0);
+    broker_callback=false;
+    if(!ok){desk.failed=true;return false;}
+    desk.active=false;desk.ended=true;
+    return true;
+}
+static const struct display_present_backend desk_backend={
+    .prepare=desk_prepare,.available=desk_ready,.active=desk_active,.begin=desk_begin,
+    .damage=desk_damage,.frame=desk_frame,.end=desk_end,.set_checkpoint=desk_set_checkpoint
+};
+
+#ifdef AIR62_MAP_TEST
+static bool desk_client(void);
+#else
+static bool desk_client(void) {
+    unsigned status=1;
+    __asm__ volatile("sti":::"memory");
+    uint64_t token=process_lifetime_create();
+    bool ok=token && process_lifetime_run(token,"/fat/bin/deskd","--air62-present",&status) && !status;
+    bool retired=false;
+    if(token && process_lifetime_revoke(token)) {
+        uint64_t start=timer_monotonic_us();
+        do {
+            struct process_lifetime_status state;
+            if(!process_lifetime_drain(token) || !process_lifetime_status(token,&state))break;
+            if(!state.members){retired=process_lifetime_release(token);break;}
+            scheduler_yield();
+        } while(timer_monotonic_us()-start<2000000);
+    }
+    __asm__ volatile("cli":::"memory");
+    if(token && !retired)desk.failed=true;
+    return ok && retired;
+}
+#endif
+
+static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
+    struct display_access_token *token=&trial.s->token;
+    if(!flip_check(r,io,0) || !display_access_pin(token))return false;
+    desk.wake=r;desk.io=io;
+    if(display_present_prepare_owned(framebuffer_request.response->framebuffers[0],&desk_backend,token)) {
+        desk.begin=io->now();
+        if(!hsw_wake_in_budget(r,desk.begin,0))return false;
+        r->desktop_begin=desk.begin;
+        broker_open=true;
+        desk.exited=desk_client();
+        broker_open=false;
+        desk.elapsed=io->now()-desk.begin;
+        r->desktop_us=desk.elapsed;
+        r->desktop_begin=0;
+        if(desk.elapsed>HSW_DESKTOP_US)return false;
+        if(desk.failed || desk.active || desk.service || desk.arg || broker_callback ||
+           !vmm_diagnostic_sole_kernel_root(trial.s->root) || !display_present_unprepare_owned(token))return false;
+    }
+    desk.wake=NULL;desk.io=NULL;
+    if(flip_arms!=flip_latches || expected_surface || !display_present_handoff_idle() ||
+       !flip_state(r,io,0,flip_counts[flip_arms]) || !display_access_unpin(token))return false;
+    desk.clean=true;
+    return true;
+}

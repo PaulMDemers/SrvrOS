@@ -15,7 +15,13 @@ enum { HSW_ENTRIES=TABLE_WORDS, HSW_SLOT_PAGES=TILE_PAGES+128,
        HSW_COPY_BYTES=HSW_SLOT_PAGES*4096, HSW_SLOT0=0x200000+SLOT*4,
 #ifdef SRVROS_AIR62_FLIP
 #ifdef SRVROS_AIR62_MOTION
-       HSW_WAKE_MAPS=16, HSW_SLOT1=HSW_SLOT0+8192, MOTION_N=180, LIVE_N=MOTION_N+1 };
+       HSW_WAKE_MAPS=16, HSW_SLOT1=HSW_SLOT0+8192,
+#ifdef SRVROS_AIR62_PRESENT
+       MOTION_N=4096,
+#else
+       MOTION_N=180,
+#endif
+       LIVE_N=MOTION_N+1 };
 #else
        HSW_WAKE_MAPS=14, LIVE_N=2 };
 #endif
@@ -54,10 +60,19 @@ static struct {
     bool used;
 } trial={.stage="skipped"};
 
+#ifdef SRVROS_AIR62_PRESENT
+static bool broker_open,broker_callback;
+#endif
 static bool ownership(void) {
-    return valid(trial.s) && display_present_handoff_idle() &&
-        intel_boot_policy()==INTEL_BOOT_BLOCKED && !intel_boot_claimed_client() &&
-        timer_reference_ready() && vmm_diagnostic_sole_kernel_root(trial.s->root);
+    if(!valid(trial.s) || intel_boot_policy()!=INTEL_BOOT_BLOCKED ||
+       intel_boot_claimed_client() || !timer_reference_ready())return false;
+#ifdef SRVROS_AIR62_PRESENT
+    /* User roots exist only inside the scoped client. Device access is
+     * restricted to broker callbacks on the kernel root with IRQs off. */
+    if(broker_open)return broker_callback && display_access_pinned(&trial.s->token) &&
+        vmm_kernel_root_current(trial.s->root);
+#endif
+    return display_present_handoff_idle() && vmm_diagnostic_sole_kernel_root(trial.s->root);
 }
 
 /* Both ranges are half-open. Include all 128 guard pages, even though
@@ -399,7 +414,7 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     if(ok) {
         trial.stage="frame";
         ok=private_intact() && hsw_wake_route() && reg(s,4,0x44)<UINT32_MAX-FLIP_N &&
-           reg(s,4,0x40)<UINT32_MAX-(FLIP_N>2?1024:200);
+           reg(s,4,0x40)<UINT32_MAX-(FLIP_N>2?FLIP_N*6:200);
     }
 #endif
     if(ok) {
@@ -413,8 +428,13 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
         *safe=false;return;
     }
 #ifdef SRVROS_AIR62_FLIP
-    if(ok && (expected_surface || flip_arms!=FLIP_N || flip_latches!=FLIP_N ||
-       reg(s,4,0x44)!=flip_counts[FLIP_N])){*safe=false;return;}
+#ifdef SRVROS_AIR62_PRESENT
+    unsigned required=motion_draws?motion_draws+1:0;
+#else
+    unsigned required=FLIP_N;
+#endif
+    if(ok && (expected_surface || flip_arms!=required || flip_latches!=required ||
+       reg(s,4,0x44)!=flip_counts[required])){*safe=false;return;}
 #endif
     if(ok && (!rh_done || rh_bound!=RH_TOTAL || rh_restored!=rh_bound || rh_flushes!=2 ||
        !hsw_wake_route() || !cache_check(false) || !rh_pin_ok())){*safe=false;return;}
