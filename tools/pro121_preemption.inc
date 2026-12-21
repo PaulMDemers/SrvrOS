@@ -11,6 +11,8 @@ static struct {
     unsigned requests,deferred,resumes,points;
     struct continuation saved;
 } schedule;
+static bool resumable(struct continuation c);
+#include "pro121_async.inc"
 static bool peer_round(void);
 static bool window_words(unsigned,unsigned,uint32_t *);
 static void interrupt_at(enum pause_point point) {
@@ -18,6 +20,10 @@ static void interrupt_at(enum pause_point point) {
         "cancel-unmap","cancel-clear","cancel-peer1","cancel-peer2","cancel-return","cancel-publish"};
     if(!schedule.enabled)return;
     bool first=window.completed==17;
+    if(first && inbox.enabled) {
+        async_event(point);
+        return;
+    }
     if(first && inject(names[point]))schedule.cancel=true;
     if(point==PUBLISH && window.completed==4095 && inject("cancel-last"))schedule.cancel=true;
     if(first && point==HALF_READ && inject("pause-unmap"))schedule.cancel=true;
@@ -49,8 +55,26 @@ static bool dispatch_inspection(void) {
         uint32_t probe[1024]={42};
         unsigned offset=TABLE_OFF+(window.completed%TABLE_PAGES)*4096;
         assert(!window_words(offset,1024,probe) && probe[0]==42);
-        if(!peer_round())return false;
-        interrupt_at(RETURNED);
+        for(;;) {
+            if(!peer_round())return false;
+            interrupt_at(RETURNED);
+            if(!schedule.pending || schedule.cancel)break;
+            /* No recursion or new continuation while the first is live. */
+            if(!resumable(schedule.saved))return false;
+            if(inbox.extra==MAX_ROUNDS-1) {
+                window.injected=inbox.storm;
+                return false;
+            }
+            ++inbox.extra;
+            schedule.pending=false;
+        }
+        if(inbox.enabled && window.completed==17) {
+            if(schedule.cancel)window.injected=inbox.cancelling;
+            else {
+                if(inject("async-stale"))--schedule.saved.serial;
+                if(!resumable(schedule.saved) || !drain_competitors())return false;
+            }
+        }
         if(inject("pause-epoch"))++schedule.saved.epoch;
         if(inject("pause-serial"))--schedule.saved.serial;
         if(inject("pause-offset"))++schedule.saved.completed;

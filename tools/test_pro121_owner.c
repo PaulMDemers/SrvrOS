@@ -1,5 +1,11 @@
 /* Linux non-PIE fixture keeps the actual test tables below the 39-bit limit. */
+#define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <signal.h>
+#include <errno.h>
+#include <time.h>
 static void inspect_invlpg(uint64_t address);
 #define SRVROS_VMM_ALIAS_INVENTORY_FILE "../../../tools/pro121_alias_roots.inc"
 #define SRVROS_VMM_TEST_INSPECTION

@@ -7954,3 +7954,44 @@ No production scheduling, USB timing or hardware settings changed.
 The `test-pro121-owner` cases produced matching results in optimized
 and AddressSanitizer/UndefinedBehaviorSanitizer builds, including 51
 retained faults. The alias-inventory and post-exit regressions passed.
+
+### Asynchronous requests during recovery · 21 December 2026
+
+The [Linux host producer](../../tools/pro121_async.inc) posts batches
+from a pthread and sends SIGUSR1 to the inspection thread. The handler
+only posts a semaphore. One notification is in flight at a time, with
+separate acknowledgements for delivery and batch publication. The
+fixture controls when the producer can start and when the owner must
+collect its reply. The first delivery is requested with the inspection
+leaf live. Further requests start on peer 1 and are consumed on return.
+The worker and signal handler never mutate page tables.
+
+The [scheduler fixture](../../tools/pro121_preemption.inc) retains one
+continuation and revalidates it after every round. It services at most
+four consecutive rounds before resuming a page. This is a test bound.
+A fifth request stops inspection with the guard retained. Cancellation
+takes priority over another round and discards all pending work. The
+owner services the queue only after confirmed removal and revalidation.
+
+The successful burst included three repeated interruptions during
+recovery. Both GGTT walks matched over 4,096 reads with 68 requests,
+65 completed resumes and 204 controlled switches. Four queued batches
+produced one winning RAM mapping, one stale epoch and two collisions.
+The losing batches could not remove the winner. All nine protected
+mapping attempts failed. The cleanup fault replaced the winning mapping
+before removal. Its replacement survived and the guard stayed held.
+
+Run `make test-pro121-owner` for the full fixture. The five threaded
+cases are `async-run`, `async-cancel`, `async-storm`, `async-stale` and
+`async-cleanup`. Each adverse case stopped before publishing page 17.
+Only clean cancellation released the guard among those four cases.
+
+This tests real host signal delivery with controlled timing and
+serialized VMM operations. Arbitrary native interrupt timing, simultaneous
+page-table writers and cross-CPU invalidations remain unqualified. No
+production scheduling, device code or boot configuration changed.
+
+The optimized and AddressSanitizer/UndefinedBehaviorSanitizer runs of
+the owner cases produced identical output, including 54 retained faults.
+All five threaded cases passed under ThreadSanitizer. The alias-inventory
+and post-exit regressions passed.

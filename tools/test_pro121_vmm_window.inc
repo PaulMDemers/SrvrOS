@@ -234,7 +234,8 @@ static int inspection_case(const char *fault) {
             assert(vmm_map_page_in_space(root,regions[i]+OTHER_VA+4096,
                                          RAM_FIRST+(1+i)*4096ull,VMM_PAGE_NO_EXECUTE));
     }
-    schedule.enabled=!strcmp(fault,"preempt") || !strncmp(fault,"cancel-",7) || !strncmp(fault,"pause-",6);
+    inbox.enabled=!strncmp(fault,"async-",6);
+    schedule.enabled=inbox.enabled || !strcmp(fault,"preempt") || !strncmp(fault,"cancel-",7) || !strncmp(fault,"pause-",6);
     if(schedule.enabled)reader.words=scheduled_words;
     bool multi=schedule.enabled || !strcmp(fault,"multi") || !strncmp(fault,"peer-",5);
     if(multi)register_peers();
@@ -245,14 +246,29 @@ static int inspection_case(const char *fault) {
         assert(!window_words(TABLE_OFF,1023,sentinel));
         assert(sentinel[0]==42 && !window.serial && !window.busy && vacant_window());
     }
+    if(inbox.enabled)start_producer();
     bool collected=attached && vacant_window() && pro121_collect(&reader,&x);
+    if(inbox.enabled) {
+        stop_producer();
+        if(collected || !strcmp(fault,"async-cleanup")) {
+            assert(inbox.received==4 && inbox.extra==3 && inbox.served==1 &&
+                   inbox.stale==1 && inbox.denied==9 && inbox.collisions==2);
+            if(!collected) {
+                uint64_t pa=0;
+                assert(vmm_virt_to_phys_in_space(root,COMPETE_VA,&pa) && pa==inbox.queue[0].second);
+            }
+        } else {
+            assert(!inbox.served && !inbox.denied);
+            assert(inbox.received==(inbox.cancelling?3u:inbox.storm?5u:4u));
+        }
+    }
     if(schedule.enabled && !collected) {
         struct pro121_efi_snapshot empty={0};
         assert(window.injected && !memcmp(&x.live,&empty,sizeof(empty)));
         assert(window.completed==(!strcmp(fault,"cancel-last")?4095u:17u));
         assert(schedule.cancelled!=schedule.failed);
         if(schedule.cancelled) {
-            assert(!strncmp(fault,"cancel-",7) && !window.busy && !schedule.suspended);
+            assert((inbox.cancelling || !strncmp(fault,"cancel-",7)) && !window.busy && !schedule.suspended);
             assert(!schedule.pending && !peers.active && vacant_window());
         }
     }
@@ -267,7 +283,7 @@ static int inspection_case(const char *fault) {
         assert(!vmm_map_page_in_space(root,0x5000,ggtt,VMM_PAGE_WRITABLE));
         assert(!vacant_window());
         if(schedule.enabled) {
-            assert(!strncmp(fault,"pause-",6) && schedule.failed && peers.enabled);
+            assert((inbox.enabled || !strncmp(fault,"pause-",6)) && schedule.failed && peers.enabled);
             assert(!switch_ready(root) && !owner_live());
         } else if(multi) {
             unsigned stranded=!strcmp(fault,"peer-resume")?0:
@@ -285,9 +301,9 @@ static int inspection_case(const char *fault) {
         return 0; /* Independent process per fault. Never recycle a failed guard. */
     }
     if(!schedule.cancelled) {
-        assert(!strcmp(fault,"clean") || !strcmp(fault,"multi") || !strcmp(fault,"preempt"));
+        assert(!strcmp(fault,"clean") || !strcmp(fault,"multi") || !strcmp(fault,"preempt") || !strcmp(fault,"async-run"));
         assert(window.invalidations==8192 && window.completed==4096);
-        if(schedule.enabled)assert(schedule.points==63 && schedule.requests==65 &&
+        if(schedule.enabled)assert(schedule.points==63 && schedule.requests==65+inbox.extra &&
             schedule.resumes==65 && schedule.deferred==44 && !schedule.pending);
     }
     assert(window.cycles==window.invalidations*INSPECTION_LEAVES && owner_live() && vacant_window());
@@ -296,7 +312,7 @@ static int inspection_case(const char *fault) {
         assert(vmm_unmap_page_in_space(root,regions[i]+OTHER_VA+4096,&old));
         assert(old==RAM_FIRST+(1+i)*4096ull);
     }
-    assert(window.other_invalidations==3*(window.cycles+peers.visits)+2*INSPECTION_LEAVES && vacant_window());
+    assert(window.other_invalidations==3*(window.cycles+peers.visits)+2*(INSPECTION_LEAVES+inbox.served) && vacant_window());
     reserved_guard.io_borrower=NULL;
     assert(!vmm_map_page_in_space(root,OTHER_VA,RAM_FIRST,0)); /* detaching */
     assert(vmm_reserved_guard_close(&state.guard,&result,&why) && !reserved_guard.owner);

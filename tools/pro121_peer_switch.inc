@@ -71,7 +71,7 @@ static bool peer_round(void) {
 static bool finish_peers(void) {
     if(!peers.enabled)return true;
     if(!vacant_window() || peers.pending || window.busy || peers.visits!=2*peers.rounds ||
-       (!schedule.cancelled && (peers.rounds!=65 || peers.serial!=window.serial)))return false;
+       (!schedule.cancelled && (peers.rounds!=65+inbox.extra || peers.serial!=window.serial)))return false;
     for(unsigned i=PEER_COUNT;i;i--)unregister_address_space(space_root(i));
     peers.enabled=false;
     return vmm_diagnostic_sole_kernel_root(root) && vacant_window();
