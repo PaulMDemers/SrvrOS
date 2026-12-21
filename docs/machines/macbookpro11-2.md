@@ -9,6 +9,12 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 D11 wrapper scope · 21 December 2026
+
+Continuing #681 on unchanged pins. Qualify a private d11state image,
+host fixtures and receipt verifier. Reuse the exact PCI Command fence
+and existing secondary window. Only passive wrapper status and reset
+reads. No selector, reset or BAR writes, no driver attachment or DMA.
 
 ### BCM4360 full R11 shadow diagnostic · 21 December 2026
 
