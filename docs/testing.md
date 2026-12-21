@@ -2599,6 +2599,24 @@ balanced mappings, key removal, two DMA scrubs, clean PCI handback and
 verified exit logs. Verify Ubuntu Wi-Fi after return. This test does
 not establish lease renewal, physical outage recovery or Home operation.
 
+For the Air7,1 endurance image, compare the `air71-route` and
+`air71-filter` rows by epoch and window. Windows 0, 2 and 4 cover TCP
+flows. Windows 1 and 3 cover the preceding idle periods for flows two
+and three. An incomplete run reports only the windows reached.
+`sealed_syn` counts locally encrypted openers using the pinned next hop.
+Use the TX release and mapping totals to check local completion. Neither
+counter proves over-the-air delivery.
+
+`ask_local` counts well-formed requests for the leased address addressed
+to this station or broadcast, with matching Ethernet and ARP sources.
+`router_ask` also requires the known gateway IP and MAC. `broadcast_ask`
+is the broadcast subset of that count. `changed` records a conflicting
+gateway MAC on an otherwise matching request or reply. These counters
+do not update the cache or trigger replies. Compare TCP frames admitted
+to the stack with the mutually exclusive rejection reasons. An admitted
+SYN-ACK still needs transport validation. Check CCMP open failures and
+short or unsupported SNAP frames separately. Report only aggregate counts.
+
 #### Air BCM4360 scheduled TCP
 
 The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the

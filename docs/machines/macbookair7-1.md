@@ -234,10 +234,12 @@ verified and the incomplete result replayed from archive. All 395 prior
 files matched. Offline checks passed, Ubuntu Wi-Fi recovered, the used
 ticket was cleared and no boot is armed.
 
-Investigate the gateway return path after idle. The diagnostic accepts
-solicited ARP replies but ignores incoming ARP requests. Count requests
-for the leased address and rejected TCP frames around the second SYN
-before assigning a cause. Keep addresses and packet contents private.
+The follow-up retains the same endurance profile and packet policy.
+The worker accepts solicited ARP replies during resolution but does
+not answer incoming requests. Compare the aggregate ARP and receive
+filter counters during each 30-second pause and the following TCP open.
+The cause of the timeout remains unverified. Do not infer gateway
+failure from a local TX completion alone.
 
 The recurring xHCI failures enumerating two children on the
 internal Bluetooth hub preceded Wi-Fi startup again. Track separately.

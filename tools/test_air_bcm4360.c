@@ -563,6 +563,13 @@ static void link_device(uint32_t *regs) {
                 memcpy(f,WIRE(http_router),length);
             } else if(!lease.acks) {
                 assert(lease.syn==1 && l->data_length==94);
+#ifdef SRVROS_AIR71_ENDURANCE
+                if(flow==1 && PROOF("pairbarleaseidlesyn")) {
+                    /* Report TX completion with no RX after the first gap. */
+                    regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                    return;
+                }
+#endif
                 length=sizeof lease_synack;
                 memcpy(f,PROOF("pairbarleasehttppeer")?lease_wrong_peer:synack[flow],length);
                 if(PROOF("pairbarleasehttpmic"))f[length-1]^=1;
@@ -2649,6 +2656,14 @@ static int air71_proof_trial(void) {
             phase,epoch,passed,retired,series.completed,lease.turns,lease.packets,l->data_tx,rejoin.scrubs);
         assert(good==passed && good==rejoin.complete);
         if(good) {
+#ifdef SRVROS_AIR71_ENDURANCE
+            assert(series.window==4);
+            for(unsigned i=0;i<=series.window;i++) {
+                const struct route_counts *c=&series.path[i];
+                assert(c->sealed_syn==(i%2?0u:1u) && c->accepted==(i%2?0u:3u));
+                assert(c->tcp==c->accepted && c->synack==(i%2?0u:1u));
+            }
+#endif
             if(air71_endurance)assert(series.span>=60000000 && series.turns>5000 && series.max_poll_gap<250000);
             if(PROOF("pairbarleasegapdelay"))assert(series.busy_ticks==5 && !series.drain_timeout);
             assert(!series.carrier_down && !series.inject_loss && !series.loss_verified && series.span>=4000000);
@@ -2668,6 +2683,15 @@ static int air71_proof_trial(void) {
             assert(!series.carrier_down && !series.loss_verified && lease.stopped && lease.cleared);
             assert(series.loss_waits==(PROOF("pairbarleaselosssilent")?25u:1u));
         }
+#ifdef SRVROS_AIR71_ENDURANCE
+        else if(PROOF("pairbarleaseidlesyn")) {
+            assert(epoch==1 && !rejoin.first && series.completed==1 && series.window==2);
+            assert(series.path[0].synack==1 && !series.path[1].sealed_syn);
+            assert(series.path[2].sealed_syn==1 && !series.path[2].tcp);
+            assert(lease.http_end==NET_HTTP_SYN_TIMEOUT && !lease.get && !series.inject_loss);
+            assert(lease.stopped && lease.cleared && lease.retired && l->disconnected && retired);
+        }
+#endif
         else if(PROOF("pairbarleasegapexpired") || PROOF("pairbarleasegapstarve")) {
             assert(air71_endurance && epoch==1 && !rejoin.first && series.completed==1);
             assert(series.turns<=125 && lease.stopped && lease.cleared && !series.inject_loss);
@@ -2865,7 +2889,41 @@ static int check_held_tx(void) {
     return 0;
 }
 
+#ifdef SRVROS_AIR71_ENDURANCE
+static void route_counts_test(void) {
+    struct route_counts c={0};
+    uint8_t e[54]={255,255,255,255,255,255,2,0,0,0,0,1,8,6,0,1,8,0,6,4,0,1};
+    memcpy(e+22,e+6,6);
+    memcpy(route.mac,e+6,6);
+    route.router=e[31]=1;
+    route.local=e[41]=2;
+    observe_route(&c,e,42,false);
+    memcpy(e,scan.station,6);
+    observe_route(&c,e,42,false);
+    e[21]=2;observe_route(&c,e,42,false);
+    e[11]=e[27]=3;observe_route(&c,e,42,false);
+    e[41]=3;observe_route(&c,e,42,false);
+    assert(c.arp==5 && c.ask_local==2 && c.router_ask==2 && c.broadcast_ask==1);
+    assert(c.router_reply==1 && c.changed==1 && route.mac[5]==1);
+    e[13]=0;e[14]=0x45;e[20]=e[21]=0;e[23]=6;
+    e[0]=255;observe_route(&c,e,54,false);
+    memcpy(e,scan.station,6);observe_route(&c,e,54,false);
+    e[11]=1;observe_route(&c,e,42,false);
+    observe_route(&c,e,54,false);
+    route.http_ip=lease_ip(e+26);route.local=lease_ip(e+30);
+    observe_route(&c,e,54,false);
+    route.client=49152;observe_route(&c,e,54,false);
+    e[47]=0x12;observe_route(&c,e,54,true);
+    assert(c.tcp==7 && c.accepted==1 && c.synack==1 && c.wrong_dst==1 &&
+           c.wrong_hop==1 && c.header==1 && c.wrong_ip==1 && c.stale==1 && c.wrong_port==1);
+    memset(&route,0,sizeof route);
+}
+#endif
+
 int main(int argc,char **argv) {
+#ifdef SRVROS_AIR71_ENDURANCE
+    route_counts_test();
+#endif
     assert(argc==2);scenario=argv[1];
     if(IS("profilestore")) {
         profile_load();

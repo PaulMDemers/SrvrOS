@@ -22,6 +22,16 @@ static struct {
 } lease;
 _Static_assert(STA_HTTP_TX_MAX==1+NET_HTTP_SERIES_COUNT*12,"gateway ARP and capped TCP flows");
 static struct {
+#ifdef SRVROS_AIR71_ENDURANCE
+    /* Even windows cover HTTP flows, odd windows the intervening pauses.
+     * Only aggregates survive frame erasure. Reset with each association. */
+    unsigned window;
+    struct route_counts {
+        uint64_t sealed_syn,open_failed,short_snap,other;
+        uint64_t arp,ask_local,router_ask,broadcast_ask,router_reply,changed;
+        uint64_t tcp,accepted,synack,wrong_dst,wrong_hop,header,wrong_ip,stale,wrong_port;
+    } path[2*NET_HTTP_SERIES_COUNT-1];
+#endif
     unsigned completed,acks,received,turns,gap_polls,busy_ticks;
     bool drain_timeout,inject_loss,loss_verified;
     volatile bool carrier_down;
@@ -65,6 +75,53 @@ static uint32_t lease_ip(const uint8_t *f) {
 }
 
 _Static_assert(NET_DEVICE_FRAME_MAX-6+16==STA_DATA_BODY_MAX,"Ethernet MTU");
+
+#ifdef SRVROS_AIR71_ENDURANCE
+/* Observe the existing verdict, never deliver additional traffic or
+ * update the ARP cache. The caller has authenticated and unpacked SNAP. */
+static void observe_route(struct route_counts *c,const uint8_t *e,unsigned size,bool delivered) {
+    static const uint8_t broadcast[]={255,255,255,255,255,255};
+    static const uint8_t arp[]={8,6,0,1,8,0,6,4,0};
+    bool local=bytes_equal(e,scan.station,6);
+    if(size>=42 && bytes_equal(e+12,arp,sizeof arp)) {
+        ++c->arp;
+        bool group=bytes_equal(e,broadcast,6);
+        if((!local && !group) || lease_ip(e+38)!=route.local ||
+           !bytes_equal(e+6,e+22,6) || (e[6]&1))return;
+        if(e[21]==1)++c->ask_local;
+        if(lease_ip(e+28)!=route.router || (e[21]!=1 && e[21]!=2))return;
+        if(!bytes_equal(e+22,route.mac,6))++c->changed;
+        else if(e[21]==1) {
+            ++c->router_ask;
+            if(group)++c->broadcast_ask;
+        } else ++c->router_reply;
+        return;
+    }
+    if(size<34 || e[12]!=8 || e[13] || e[23]!=6) { ++c->other;return; }
+    ++c->tcp;
+    if(delivered) {
+        ++c->accepted;
+        if(size>=54 && (e[47]&0x12)==0x12)++c->synack;
+    } else if(!local)++c->wrong_dst;
+    else if(!bytes_equal(e+6,route.mac,6))++c->wrong_hop;
+    else if(size<54 || e[14]!=0x45 || (e[20]&0x3f) || e[21])++c->header;
+    else if(lease_ip(e+26)!=route.http_ip || lease_ip(e+30)!=route.local)++c->wrong_ip;
+    else if(!route.client || lease.reset)++c->stale;
+    else ++c->wrong_port;
+}
+
+static void report_route(void) {
+    for(unsigned i=0;i<=series.window;i++) {
+        const struct route_counts *c=&series.path[i];
+        console_printf("air71-route: epoch=%u window=%u sealed_syn=%u open_failed=%u short_snap=%u other=%u arp=%u ask_local=%u router_ask=%u broadcast_ask=%u router_reply=%u changed=%u\n",
+            epoch,(uint64_t)i,c->sealed_syn,c->open_failed,c->short_snap,c->other,c->arp,
+            c->ask_local,c->router_ask,c->broadcast_ask,c->router_reply,c->changed);
+        console_printf("air71-filter: epoch=%u window=%u tcp=%u accepted=%u synack=%u wrong_dst=%u wrong_hop=%u header=%u wrong_ip=%u stale=%u wrong_port=%u\n",
+            epoch,(uint64_t)i,c->tcp,c->accepted,c->synack,c->wrong_dst,c->wrong_hop,
+            c->header,c->wrong_ip,c->stale,c->wrong_port);
+    }
+}
+#endif
 
 /* After DHCP the desktop stack owns addressing, transport and payloads.
  * Keep the station boundary and the supported Ethernet types here. */
@@ -194,6 +251,9 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
         lease.queries++;
     }
     bool queued=lease_seal(a,f,n,normal);
+#ifdef SRVROS_AIR71_ENDURANCE
+    if(queued && lease.worker && n==58 && f[47]==2)++series.path[series.window].sealed_syn;
+#endif
     if(queued && normal) {
         lease.quiet_since=0;
         if(!lease.dispatch)net_request_poll();
@@ -235,6 +295,9 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
     l->data_pending--;
     l->protected_checked++;
     unsigned n=wpa2_ccmp_open(&secret.ccmp,epoch,f,c->size,lease_plain,sizeof lease_plain);
+#ifdef SRVROS_AIR71_ENDURANCE
+    if(lease.worker && !n)++series.path[series.window].open_failed;
+#endif
     if(!n)return 0;
     l->protected_valid=true;
     if(personal.enabled)l->last_peer_us=timer_monotonic_us();
@@ -296,6 +359,11 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
             deliver=udp && bytes_equal(e+6,route.mac,6) && lease_ip(e+26)==route.server &&
                 lease_ip(e+30)==route.local && lease_ip(e+34)==(53u<<16 | 53000u);
         }
+#ifdef SRVROS_AIR71_ENDURANCE
+        if(lease.worker)observe_route(&series.path[series.window],e,n+6,deliver);
+    } else if(lease.worker) {
+        ++series.path[series.window].short_snap;
+#endif
     }
     erase_private(lease_plain,sizeof lease_plain);
     if(!deliver) { erase_private(lease_frame,sizeof lease_frame);return 0; }
@@ -377,6 +445,10 @@ static bool series_expired(uint64_t now,uint64_t deadline) {
 
 static bool lease_between(unsigned completed,int64_t status) {
     if(!lease_complete(completed,status))return false;
+#ifdef SRVROS_AIR71_ENDURANCE
+    if(completed>=NET_HTTP_SERIES_COUNT)return false;
+    series.window=2*completed-1;
+#endif
     if(!air71_worker) {
         if(completed==1)home_connected();
         if(!home.connected)return false;
@@ -426,6 +498,9 @@ static bool lease_between(unsigned completed,int64_t status) {
         if(lease.polls<=before)return false;
         series.gap_polls+=lease.polls-before;
     }
+#ifdef SRVROS_AIR71_ENDURANCE
+    series.window=2*completed;
+#endif
     route.client=0;
     lease.syn=lease.acks=lease.get=lease.reset=lease.tcp_rx=0;
     return true;

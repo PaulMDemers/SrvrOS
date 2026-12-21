@@ -1208,6 +1208,9 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     preparing=true;
     for(;;) {
         run_stage();
+#ifdef SRVROS_AIR71_ENDURANCE
+        if(lease.worker)report_route();
+#endif
         if(air71_endurance)
             console_printf("air71-endurance: epoch=%u span_us=%u waits=%u max_poll_gap_us=%u radio_us=%u\n",
                 epoch,series.span,(uint64_t)series.turns,series.max_poll_gap,(uint64_t)radio_result.elapsed_us);
