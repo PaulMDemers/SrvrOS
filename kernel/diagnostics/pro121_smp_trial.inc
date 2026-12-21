@@ -206,6 +206,10 @@ static void peer_teardown(void){
     bool lose=inject;
     for(unsigned j=0;lose && j<sizeof(stalled);j++)lose=args[j]==stalled[j];
     if(lose)inject=false;
+    const char drift[]="writer-drift";
+    race.drift=inject;
+    for(unsigned j=0;race.drift && j<sizeof(drift);j++)race.drift=args[j]==drift[j];
+    if(race.drift)inject=false;
 #endif
     if(inject){
         for(unsigned j=0;j<sizeof(lost);j++)CHECK(args[j]==lost[j]);
@@ -272,10 +276,13 @@ static void peer_teardown(void){
     submit(PARK,false);
     CHECK(deliveries==8205 && channel.observed==kernel_cr3);
 #ifdef SRVROS_PRO121_ACTIVE_VM
+    CHECK(recovery.interrupts==8 && !recovery.phase && !acquire(&recovery.cancel));
     CHECK(runs[0]==4103 && runs[1]==4102 && returned_seq==8205 && allow_ack==8205);
+    trace("PASS 8205 channel IPIs plus 8 writer IPIs, EOI and interrupt returns verified\n");
     trace("PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals\n");
-#endif
+#else
     trace("PASS 8205 IPIs, EOI and interrupt returns before acknowledgement\n");
+#endif
 #endif
     trace("PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery\n");
 }

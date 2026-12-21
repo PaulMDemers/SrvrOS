@@ -8646,3 +8646,46 @@ for `vm-pro121-ipi`, `vm-pro121-smp`, `vm-pro121-window`,
 `vm-pro121-schedule`, `test-vmm-alias-inventory`, `test-pro121-post-exit`,
 `test-process-private-lifecycle`, `test-irq-completion` and
 `test-fpu-user-trap`. The production kernel built without the writer probes.
+
+### Preempted writer cancellation and recovery · 21 December 2026
+
+The [recovery test](../../kernel/diagnostics/pro121_recovery_trial.inc) in
+`make vm-pro121-active` adds four controlled interrupt windows per private
+root. CPU0 sends a virtual xAPIC IPI while CPU1 holds its write reference.
+CPU1 verifies EOI and uses the kernel context-switch assembly to suspend
+the handler on the worker stack and run the guest dispatcher. The worker
+must resume through the saved handler and IRETQ. CPU0 and the dispatcher
+both attempt competing admission and retirement during each suspension.
+
+1. Before mapping, a cancellation for an older revision is refused. The
+   writer resumes and installs its writable page.
+2. With the page live, CPU0 cancels the current revision once. Duplicate
+   requests fail. CPU1 revalidates the frame and permissions, removes write
+   access and verifies a write fault.
+3. During rollback, CPU1 is interrupted again. It rechecks the lease,
+   current root, page size, backing frame and read-only permissions before
+   unmapping. The now-absent address must fault.
+4. After removal, the writer remains pinned across another suspension.
+   Only after resumption and an absence check can it release the lease.
+   CPU0 then maps a different frame. Replaying the cancelled cleanup
+   cannot remove that replacement.
+
+The complete QEMU/KVM run passed both lifetimes, including eight writer
+interrupts in addition to the existing 8,205 request interrupts and 128
+mapping contests. Register, CR2, x87/SSE, stack and frame-accounting
+checks passed. A separate fault-injection boot replaced the read-only
+page before rollback resumed. Cleanup refused to unmap the unexpected
+frame and the guest verified the replacement and retained root.
+
+These are diagnostic cancellation requests and interrupt windows between
+VMM calls. The test does not establish safe arbitrary interruption inside
+page-table edits or production scheduler cancellation. No physical devices
+were passed through. GPU reset, retirement and VT-d remained blocked.
+USB timing, SSD and Wi-Fi handling were unchanged.
+
+All nine active guest boots passed their expected outcomes. Regression
+checks passed for `vm-pro121-ipi`, `vm-pro121-smp`, `vm-pro121-window`,
+`vm-pro121-schedule`, `test-vmm-alias-inventory`, `test-pro121-post-exit`,
+`test-process-private-lifecycle`, `test-irq-completion`, `test-fpu-user-trap`
+and `test-syscall-cancel`. The ordinary kernel and four regression guest
+images built without the recovery probes.

@@ -28,12 +28,19 @@ static void notify_peer(void){
     wait_icr();
 }
 static void service(uint64_t seq);
+#ifdef SRVROS_PRO121_ACTIVE_VM
+static bool writer_interrupt(void);
+#endif
 void pro121_ipi_handle(void){
     unsigned isr=(0x100+16*(IPI_VECTOR/32))/4;
     uint32_t bit=1u<<(IPI_VECTOR%32);
     uint64_t seq=acquire(&channel.sent);
     CHECK(!(reserved_guard_flags()&512) && apic[0x20/4]==1u<<24 &&
-          (apic[isr]&bit) && seq==deliveries+2 && acquire(&channel.ack)==seq-1);
+          (apic[isr]&bit) && acquire(&channel.ack)==seq-1);
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    if(writer_interrupt())return;
+#endif
+    CHECK(seq==deliveries+2);
     service(seq);
     apic[0xb0/4]=0;
     CHECK(!(apic[isr]&bit));

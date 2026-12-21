@@ -25,6 +25,7 @@ static void active_profile(void){
     }
 }
 
+#include "pro121_recovery_trial.inc"
 static void active_worker(void){
     unsigned id=selected;
     for(;;){
@@ -64,6 +65,7 @@ static void run_worker(uint64_t seq){
     }
     active_seq=seq;
     scheduler_context_switch(&dispatcher,&contexts[id]);
+    while(recovery.phase)resume_writer(id);
     CHECK(runs[id]==(seq-2)/2+1 && contexts[id].rsp>(uintptr_t)stacks[id] &&
           contexts[id].rsp<(uintptr_t)&stacks[id][4096]);
     /* Keep the old root pinned even after the hardware CR3 switch, until

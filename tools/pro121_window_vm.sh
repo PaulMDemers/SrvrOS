@@ -61,12 +61,18 @@ trial() {
     fi
     if [[ $dir == build/pro121-active && $cpus == 2 ]]; then
         local rounds=2
+        if [[ $marker == 'REFUSED recovery drift, replacement and root retained' ]]; then
+            grep -Fxq 'PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused' "$tmp/result"
+            ! grep -q 'PASS four writer' "$tmp/result" || exit 1
+            return
+        fi
+        if [[ $marker == 'REFUSED missing '* || $marker == 'REFUSED stalled '* ]]; then rounds=1; fi
+        [[ $(grep -Fxc 'PASS four writer preemptions, cancellation, rollback and replacement retry' "$tmp/result") == "$rounds" ]]
         if [[ $marker == 'REFUSED stalled writer, root retained' ]]; then
             grep -Fxq 'PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused' "$tmp/result"
             ! grep -q 'PASS 64 competing' "$tmp/result" || exit 1
             return
         fi
-        if [[ $marker == 'REFUSED missing '* ]]; then rounds=1; fi
         [[ $(grep -Fxc 'PASS 64 competing maps, stale retry, protection, removal and writer drain' "$tmp/result") == "$rounds" ]]
     fi
     if [[ $multi == 1 && $cpus == 2 ]]; then
@@ -75,8 +81,10 @@ trial() {
             if [[ $marker != 'REFUSED missing '* ]]; then
                 if [[ $dir == build/pro121-active ]]; then
                     grep -Fxq 'PASS 4103/4102 CPU1 workloads, GPR and FX state, two post-return teardown refusals' "$tmp/result"
+                    grep -Fxq 'PASS 8205 channel IPIs plus 8 writer IPIs, EOI and interrupt returns verified' "$tmp/result"
+                else
+                    grep -Fxq 'PASS 8205 IPIs, EOI and interrupt returns before acknowledgement' "$tmp/result"
                 fi
-                grep -Fxq 'PASS 8205 IPIs, EOI and interrupt returns before acknowledgement' "$tmp/result"
             fi
         fi
         grep -Fxq 'PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused' "$tmp/result"
@@ -109,6 +117,9 @@ trial "$cpus" 37 'REFUSED digest after cleanup'
 if [[ $multi == 1 ]]; then
     printf '\001' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
     if [[ $dir == build/pro121-active ]]; then
+        sed '/path:/a\    cmdline: writer-drift' "$tmp/limine.conf" >"$tmp/drift.conf"
+        mcopy -o -i "$disk" "$tmp/drift.conf" ::/limine.conf
+        trial 2 37 'REFUSED recovery drift, replacement and root retained'
         sed '/path:/a\    cmdline: lost-writer' "$tmp/limine.conf" >"$tmp/stalled.conf"
         mcopy -o -i "$disk" "$tmp/stalled.conf" ::/limine.conf
         trial 2 37 'REFUSED stalled writer, root retained'

@@ -6,7 +6,7 @@
 enum { OWNER_MASK=3, DRAINING=4, REMOTE_REF=8, REVISION=16, ROUNDS=64 };
 static struct {
     uint64_t state,root,extra,epoch,stale,phase[2],wins[2],held,release;
-    bool lose_writer;
+    bool lose_writer,drift;
 } race;
 static bool retire_root(uint64_t root);
 
@@ -46,6 +46,7 @@ static void rendezvous(unsigned cpu,uint64_t *step){
     }
     stop(17,"FAIL writer rendezvous timeout\n");
 }
+static void recover_writer(unsigned,uint64_t,uint64_t *);
 static void compete(unsigned cpu){
     uint64_t step=0,root=race.root,pa=cpu?race.extra:frames[3];
     CHECK(root==channel.root && read_cr3()==(cpu?root:kernel_cr3));
@@ -98,6 +99,8 @@ static void compete(unsigned cpu){
         rendezvous(cpu,&step);
     }
     uint64_t ticket=(race.epoch|REMOTE_REF)+3*ROUNDS*REVISION;
+    recover_writer(cpu,ticket,&step);
+    ticket+=2*REVISION;
     if(cpu){
         CHECK(begin_write(1,ticket));
         /* Keep a live mapping under the final lease while retirement starts.
@@ -133,7 +136,7 @@ static void compete(unsigned cpu){
     CHECK(acquire(&race.state)==((ticket+REVISION)|DRAINING));
 }
 static uint64_t drained_state(void){
-    return (race.epoch|REMOTE_REF|DRAINING)+(3*ROUNDS+1)*REVISION;
+    return (race.epoch|REMOTE_REF|DRAINING)+(3*ROUNDS+3)*REVISION;
 }
 static bool writers_drained(uint64_t root){
     return root && root==race.root && acquire(&race.state)==drained_state();
