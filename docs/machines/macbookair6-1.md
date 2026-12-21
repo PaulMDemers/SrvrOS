@@ -53,12 +53,20 @@ had lost the Wi-Fi startup checkpoint. F5/F6 and keyboard slider activity
 were absent, so this run cannot confirm keyboard light handback. Retain
 `1e2ee3dea08b01df` for recovery and the previous lighting evidence.
 
-### Two-boot connected Home check
+### Desktop profile closeout
 
-From `ddad1bb19` with unchanged pins, extend Air6,1 Home exit retention
-without increasing periodic writes. Record the applied accent and wallpaper
-after preferences load and at exit. Check both in a disposable USB guest
-and then compare two native sessions. Keep `8d4bdf35e84b8260` for recovery.
+The disposable USB guest saved Graphite and Sand, loaded both before
+edits on the next boot and preserved the settings and screenshot bytes.
+It also preserved damaged settings through recovery. In the staged
+`b82ac23536a5cb9b` VM, periodic writes kept their 256 KiB cap and the
+exit snapshot allowed 512 KiB. Sustained drag and missing-workspace
+recovery passed. This release was installed without arming a reboot.
+The operator confirmed persistence and chose to skip further native
+runs. There is no paired native log for this release.
+
+Rebased onto `86f982578` with unchanged pins. Air6,1 enables the full
+keyboard range on its matched controller. Air7,1 retains its separate
+range selection. The native observations above precede this integration.
 
 ## Saved networks in tear-free Home
 
