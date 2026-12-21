@@ -8,6 +8,11 @@ enum observation_fault {
     LATE_CHANGE, SHORT_READ, PSR_CHANGE, PCI_CHANGE, CPU_CHANGE, LOST_FENCE,
     BAD_GUARD, EFI_DIFFERENCE, REQUESTER_DRIFT, PENDING, CACHE_DRIFT, CPU_ALIAS
 };
+#if defined(PRO121_STREAMLINED) && !defined(PRO121_STREAM_VM)
+#define PRO121_CONSOLIDATION_TEST
+enum { DRIFT_WALK=40, TORN_WALK=46, LAST_WALK_FAULT=51 };
+static unsigned injected;
+#endif
 struct ram_view {
     struct intel_backing_endpoint endpoint;
     unsigned page,opened,closed,walks,checkpoints;
@@ -47,6 +52,18 @@ static bool ram_read(void *ctx,uint32_t off,uint32_t *out) {
         unsigned i=(off-0x800000)/8;
         assert(i<P121_MAX_TABLE);
         uint64_t pte=0x90001001ull+4096ull*(i<16383?i:0);
+#ifdef PRO121_CONSOLIDATION_TEST
+        /* One remote entry changes only during this walk. The torn case
+         * changes only the second high dword of the high-low-high read. */
+        if(v->walks && i==700000) {
+            if(fault_case==DRIFT_WALK+v->walks-1 && !(off&4)) {
+                pte^=2;
+                injected++;
+            }
+            if(fault_case==TORN_WALK+v->walks-1 && (off&4) && ++injected==2)
+                pte^=1ull<<32;
+        }
+#endif
         if(v->walks==6) {
             if(fault_case==REMOTE_RING && i==8192)pte=0x90001001ull+4096ull*P121_RING_FIRST;
             if(fault_case==REMOTE_NVS && i==8192)pte=0x201001;

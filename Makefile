@@ -11040,9 +11040,11 @@ test-core: test-pro121-wake
 test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE) $(P121_FIRST)/reader-test$(HOST_EXE)
 	$<
 	$(P121_FIRST)/reader-test$(HOST_EXE)
+	build/tests/pro121-stream-adapter$(HOST_EXE) --classes
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_completion.py
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
 build/tests/pro121-first-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DPRO121_FIRST
+build/tests/pro121-stream-adapter$(HOST_EXE): tools/pro121_consolidation.inc
 build/tests/pro121-stream-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := $(P121_STREAM_FLAGS)
 build/tests/pro121-stream-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE): kernel/src/drivers/pro121_stream.h kernel/src/drivers/pro121_classes.h tools/pro121_observation_ram.inc kernel/diagnostics/pro121_efi_fixture.h kernel/diagnostics/pro121_efi_snapshot.h kernel/diagnostics/pro121_efi_import.h kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h
 build/tests/pro121-init-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DPRO121_FIRST -DPRO121_INIT_AUDIT

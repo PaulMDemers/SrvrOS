@@ -7410,7 +7410,7 @@ The elapsed time from EFI start includes variable loader time.
 Source `3840c63ef`, release `7808a276ec364cc6`, USB session
 `session-000663284e18561a-00`. The three receipts replayed successfully.
 Ubuntu boot ID changed, the one-shot entry cleared and the exit checkpoint
-passed. Automatic return still needs operator confirmation.
+passed. The operator confirmed automatic return to Ubuntu.
 
 Point zero completed 2,681.870 ms after import and 7,916.625 ms after
 EFI observation began. Import to survey end measured 2,787.832 ms,
@@ -7425,3 +7425,55 @@ remained sealed. Wake released in 107,419 µs with all 16 views closed.
 No mapping writes, firmware or peer exclusion, ownership or retirement
 grant. The SSD continuity, VT-d inactive and Wi-Fi fence checks passed.
 No enabled-empty qualification or rearm.
+
+### Mapping survey consolidation investigation · 21 December 2026
+
+The two kernel import walks bind the handoff and reject aliases of
+the NVS pages and the protected run. The six subsequent display walks
+check high-low-high PTE reads, plane and fence stability, PSR, endpoints,
+view closure, time limits and exact agreement with the imported table.
+The first pair precedes CPU exclusion. Four requester snapshots bracket
+the two later pairs, each followed by a sole-root and cache recheck.
+These are sampled observations. Neither the sealed software port nor
+agreement across samples establishes continuous exclusion of other writers.
+
+A change confined to an omitted walk is indistinguishable from a clean
+boot to the remaining walks. Reusing an earlier hash, copying the saved
+table, or rereading just the ring and framebuffer would miss such a
+change elsewhere. Combining two high reads into one also loses the
+torn-read check. Preserve the number and order of live reads, the
+intervening guards and the final EFI comparison before wake.
+
+**RAM-only alternative.** The current stream classifier requires the
+entire off-aperture interior to be a single present stolen page with
+flags 1. It must also match slot zero and every slot from 16,383 through
+the final guard. Those runs establish the required group size, uniformity,
+longest run and cross-region sharing. Check every intervening aperture
+slot for present addresses above bit 38 or extra references to the page.
+Other gap entries remain subject to the independent EFI, framebuffer,
+layout and ring checks. These predicates permit one read-only linear
+classification instead of sorting the saved words by 27 address bits.
+This argument applies only to the fixed stream acceptance predicate.
+Keep the general classifier for reports and other layouts.
+
+**Evidence.** The host reader refused a flag change isolated to either
+import walk. At remote entry 700,000 the stream adapter rejected a flag
+change and a second-high-word change independently in each display walk.
+All twelve cases closed the mapped views, preserved the reservation and
+reached neither wake writes nor blitter sampling. The two classifiers
+agreed on 66 synthetic tables (19 accepted, 47 refused), including extra
+aliases, guard drift, high address bits and changes to the whole group.
+
+Five clean host iterations averaged 275.616 ms CPU for grouping and
+5.656 ms for linear classification, excluding fixture copies. Do not
+project that difference onto native boots. Only the first pair had
+individual native durations (424.599 and 424.206 ms). If the other
+four walks cost the same on average, about 137 ms of the 2,681.870 ms
+to point zero remains for **all** other work. Before replacement,
+compare both predicates on the same saved native table before erasure,
+time them separately and reject any mismatch. Keep both outside wake.
+
+Passed `make test-pro121-wake test-pro121-private test-pro121-owner
+test-pro121-efi-import test-intel-gt-access`. Host tests only. No
+native change, reboot, GPU reset, retirement, VT-d activation, USB
+timing change, SSD intervention or Wi-Fi access.

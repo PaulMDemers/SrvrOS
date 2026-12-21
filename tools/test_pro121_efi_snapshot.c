@@ -11,7 +11,7 @@
 #endif
 
 enum fault { CLEAN, BUSY, MAP, ATTRIBUTE, UNMAP, WRONG, LEAK, DEVICE,
-    FENCE, MISSING, OBSERVER_ALIAS, STAMP_ALIAS, RING, LAST, DRIFT, SMI, CPU };
+    FENCE, MISSING, OBSERVER_ALIAS, STAMP_ALIAS, RING, LAST, FIRST_DRIFT, DRIFT, SMI, CPU };
 static enum fault fault;
 #ifdef PRO121_FIRST
 static unsigned alias_page;
@@ -64,7 +64,8 @@ bool vmm_map_page_in_space(uint64_t r,uint64_t va,uint64_t pa,uint64_t flags) {
 #endif
         if (off==0x81f000 && fault==RING) simulated[2*(16111%512)]^=4096;
         if (off==0xfff000 && fault==LAST) simulated[1022]=0;
-        if (off==0xfff000 && fault==DRIFT && pass==2) simulated[1022]^=2;
+        if (off==0xfff000 && ((fault==FIRST_DRIFT && pass==1) ||
+                              (fault==DRIFT && pass==2))) simulated[1022]^=2;
     } else {
         const unsigned regs[]={0x6001c,0x70180,0x70188,0x7019c,0x701a4,0x701ac,0x71180,0x72180};
         for (unsigned i=0;i<8;i++) if ((regs[i]&~4095u)==off)
@@ -180,6 +181,7 @@ int main(void) {
         struct pro121_efi_snapshot empty={0};
         bool valid=pro121_collect(&reader,&x);
         assert(valid==(fault==CLEAN));
+        if (fault==FIRST_DRIFT || fault==DRIFT) assert(pass==2);
         if (valid) assert(opened==4123 && pass==2 && x.live.aliases==1032194);
         else assert(!memcmp(&x.live,&empty,sizeof(empty)));
 #ifdef PRO121_FIRST

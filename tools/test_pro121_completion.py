@@ -25,7 +25,8 @@ class ProCompletion(unittest.TestCase):
         cmd = (f'srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs={profile} '
                'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=' + 'a'*16)
         # Missing backing and late binding, then the RAM-only survey faults.
-        for case in range(21, 40):
+        # Stream adds one remote flag change and one torn read per walk.
+        for case in range(21, 52 if profile == 'stream' else 40):
             with self.subTest(refusal=case):
                 output = subprocess.check_output([str(path), str(case)], input=cmd+'\n', text=True,
                                                  env={k:v for k,v in os.environ.items() if k != 'PRO121_REPORT'})

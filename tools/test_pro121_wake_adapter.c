@@ -162,6 +162,9 @@ bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t 
 }
 #ifdef PRO121_INIT_AUDIT
 #include "pro121_observation_ram.inc"
+#ifdef PRO121_CONSOLIDATION_TEST
+#include "pro121_consolidation.inc"
+#endif
 #else
 static void protect_ring(void) {
     static uint64_t pt[1048576];
@@ -203,11 +206,22 @@ int pro121_stream_vm(void) {
 #else
 int main(int argc,char **argv) {
     assert(argc==2);
+#ifdef PRO121_CONSOLIDATION_TEST
+    if(!strcmp(argv[1],"--classes"))return consolidation_test();
+#endif
     fault_case=atoi(argv[1]);
 #endif
 #ifdef PRO121_INIT_AUDIT
-    assert(fault_case<=CPU_ALIAS && p121_reserve_ring() && !p121_ring_verified);
+#ifdef PRO121_CONSOLIDATION_TEST
+    assert(fault_case<=LAST_WALK_FAULT);
+#else
+    assert(fault_case<=CPU_ALIAS);
+#endif
+    assert(p121_reserve_ring() && !p121_ring_verified);
     p121_ring_verified=ram_observation();
+#ifdef PRO121_CONSOLIDATION_TEST
+    if(fault_case>=DRIFT_WALK)assert(injected==(fault_case<TORN_WALK?1u:2u));
+#endif
     assert(p121_ring_verified==(fault_case<REMOTE_RING));
 #else
     protect_ring();
