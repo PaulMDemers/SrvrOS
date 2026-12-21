@@ -9,6 +9,12 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### ACPI root and HEST model scope · 21 December 2026
+
+From 99cd144b5, main ed685b4dd reviewed. Add Pro11,2 offline root
+enumeration, HEST decoding and negative fixtures in tools plus this
+record. Reconstruct missing root bytes only in RAM. No native changes,
+companion updates, firmware calls or device access.
 
 ### PCIe service and firmware-first findings · 21 December 2026
 
