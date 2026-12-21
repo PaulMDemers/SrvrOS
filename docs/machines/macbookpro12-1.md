@@ -7507,3 +7507,21 @@ Host tests passed for 66 table classifications, both stable queue
 states, 37 pre-wake refusal cases in the compare adapter, receipt replay,
 private RAM, CPU exclusion, EFI import and GT access. No change to GPU
 reset, retirement, VT-d, USB timing, SSD handling or Wi-Fi fencing.
+
+### Native classifier comparison · 21 December 2026
+
+Release `7431edf0a2f5341f` from `c3b6d9717`, session
+`session-0006632898d72b6c-00`. All three USB receipts verified. Both
+classifiers accepted before wake. The full intervening comparison
+matched every ordered entry. At 2,700 ticks/µs, linear took 1,604,452
+ticks (0.594 ms), rechecking took 3,238,642 (1.199 ms), and grouping
+took 124,874,920 (46.250 ms). The difference was 45.656 ms in one
+fixed-order trial. A linear-only boot has yet to measure the impact on
+time to point zero. The comparison boot reached that point 2,683.535 ms
+after import.
+
+All five blitter samples were disabled. Wake released in 107,234 µs,
+all 16 views closed, and the protected 64 KiB interval remained sealed.
+No mapping writes, retirement or ownership grant. SSD continuity,
+VT-d inactive and Wi-Fi fencing checks passed. The exit checkpoint was
+present, Ubuntu boot ID changed and the one-shot entry cleared.
