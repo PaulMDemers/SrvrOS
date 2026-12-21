@@ -9,19 +9,63 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
-### BCM4360 full shadow scope · 21 December 2026
 
-Continuing #681 with an opt-in fullrom diagnostic, host tests, staging
-and decoder on unchanged pins. Reuse the Pro PCI Command fence until
-reset. Two guarded R11 passes, no selector or BAR writes, no raw
-shadow export, no driver or DMA enablement. Native acceptance pending.
+### BCM4360 full R11 shadow diagnostic · 21 December 2026
+
+Source `061059494` adds the dedicated `pro112-fullrom` image on unchanged
+pins. Build with `make pro112-fullrom test-pro112-fullrom`. Use
+`SRVROS_PRO112_FULLROM=1 tools/trial qualify retina --uuid <workspace-uuid>`
+and replay saved evidence with `python3 tools/pro112_fullrom.py SESSION`.
+No change to Home or the default image.
+
+The one PCI Command write changes 0006 to 0402 until reset. Require
+the fixed chip and ChipCommon profile. Check the fence, selectors and
+read-only mapping before each halfword. Require four SROM guards and
+two valid identical 234-word passes. Verify the scratch wipe and
+retire the temporary BAR tree. No selector writes, BAR writes, serial
+commands, raw board export, driver attachment or DMA enablement.
+The successful count is 484 loads including 12 identification and
+capability loads and four guard reads. A rejected image is a stop,
+even if cleanup succeeded.
+
+Host mapping and decoder tests passed including ASan/UBSan on the
+mapping harness. A local synthetic replay rejected the previous
+five-word capture and 18 changes to boot or exit evidence.
+
+The first two workspace-present VM runs timed out waiting for Settings
+focus. Both serial captures split the focus line around Text shutdown
+and split the job-detached line around a canvas timing record. Host fix
+`b74666046` requires a reconstructed notice and matching Text PID,
+window, stage, lane and focus target. Both logs replayed successfully
+with the updated parser, including rejection of the wrong target.
+
+Both fresh VM cases passed on rerun for `3a9fddd469b4de30` at
+`b74666046`. Stage and recovery archive checks passed.
+
+**Native pass on this unit.** Both 234-word reads passed the full R11
+CRC and matched word for word. The shadow identifies 106b:0112 revision
+2420, distinct from PCI 106b:0134. Four SROM guards passed. The fence
+held after one write and one poll through the exit check. Scratch was
+cleared, both mappings were removed and all three page-table frames
+were freed. No raw shadow contents were saved.
+
+Live collection and archive replay matched all four logs. All 332
+prior files were unchanged. Ubuntu recovered its prior PCI binding,
+Command and selector values. exFAT was clean and Ubuntu remained first
+with no pending boot override.
+
+**Next** review passive D11 wrapper I/O and reset status access under
+the same fence before any new hardware trial. This result establishes
+the fixed shadow's integrity only. The board data source selected by
+STA and its reported identity are still unknown. Hold native attachment
+and DMA enablement.
 
 ### BCM4360 offline R11 validation · 21 December 2026
 
 Run `make test-pro112-r11` with a host C compiler. This uses fabricated
 word arrays only. No STA object, saved session or hardware is required.
-The freestanding validator in `kernel/diagnostics/pro112_r11.h` has no
-native caller. Its callbacks model the shadow and SROM control only.
+The freestanding validator in `kernel/diagnostics/pro112_r11.h` had no
+native caller at this stage. Its callbacks model the shadow and SROM control only.
 They do not establish device ownership or disable bus mastering.
 
 * Require control `0x23` immediately before and after each pass. Read
@@ -47,10 +91,10 @@ A freestanding compilation had no unresolved symbols.
 
 Replayed the 13 archived sessions and the public and private host suites
 from the review below. The original boardid rejection remained expected.
-The saved shadow evidence covers only five identity fields. **The actual
-234-word CRC remains unknown.** A separate future native check requires
-the PCI fence write described below. No hardware access, native attach,
-queue setup or DMA was performed here.
+The earlier shadow evidence covered only five identity fields. The
+subsequent native check above required
+the PCI fence write described below. The offline tests used no hardware,
+native attachment, queue setup or DMA.
 
 ### BCM4360 attachment readiness review · 21 December 2026
 
@@ -80,7 +124,7 @@ override. These are historical checks, not a live status report.
 
 #### Recommended order and stop conditions
 
-1. **Next hardware evidence, when separately authorized:** validate the
+1. **Completed in the full R11 trial above.** Validate the
    complete fixed-window R11 shadow in memory. First qualify the reader
    offline with good, truncated, erased, corrupt and drifting inputs.
    Require the exact device, idle SROM guard before and after each of two
