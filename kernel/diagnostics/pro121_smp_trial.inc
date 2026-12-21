@@ -1,5 +1,5 @@
-/* Two-vCPU guest only. CPU0 owns all page-table writes and PMM accounting.
- * CPU1 never calls the single-CPU registry or accesses a leaf between jobs.
+/* Two-vCPU guest only. CPU0 owns PMM accounting and root registration.
+ * The active guest also serializes private leaf edits from both CPUs.
  * One outstanding request, with publication and completion ordered both ways. */
 #include "../src/arch/x86_64/descriptor_tables.h"
 extern void gdt_load(const struct descriptor_pointer *);
@@ -32,6 +32,7 @@ static void await_seq(uint64_t *p,uint64_t n){
 #ifdef SRVROS_PRO121_IPI_VM
 #include "pro121_ipi_trial.inc"
 #ifdef SRVROS_PRO121_ACTIVE_VM
+#include "pro121_writer_trial.inc"
 #include "pro121_active_trial.inc"
 #endif
 #endif
@@ -150,6 +151,9 @@ static uint64_t submit(enum operation op,bool delay){
         trace("PASS published request stayed pending without IPI\n");
     }
     notify_peer();
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    if(op==ENTER_ROOT)compete(0);
+#endif
 #endif
     if(delay)await_seq(&channel.held,n);
     else await_seq(&channel.ack,n);
@@ -172,9 +176,15 @@ static void remote_revoke(void){
 /* Never call the production destructor with a remote reference. Its
  * current-root check is local. The fixture supplies the missing pin. */
 static bool retire_root(uint64_t root){
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    if(!writers_drained(root))return false;
+#endif
     if(!root || root!=channel.root || acquire(&channel.ack)!=acquire(&channel.sent) ||
        channel.observed!=kernel_cr3 || read_cr3()!=kernel_cr3 || channel.op!=LEAVE_ROOT ||
        !find_address_space_record(root))return false;
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    close_writers(root);
+#endif
     vmm_destroy_address_space(root);
     channel.root=0;
     return !find_address_space_record(root) && pmm_frame_has_tag(root,PMM_FRAME_FREE);
@@ -191,6 +201,12 @@ static void peer_teardown(void){
     for(unsigned j=0;drop && j<sizeof(missing);j++)drop=args[j]==missing[j];
     if(drop)inject=false;
 #endif
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    const char stalled[]="lost-writer";
+    bool lose=inject;
+    for(unsigned j=0;lose && j<sizeof(stalled);j++)lose=args[j]==stalled[j];
+    if(lose)inject=false;
+#endif
     if(inject){
         for(unsigned j=0;j<sizeof(lost);j++)CHECK(args[j]==lost[j]);
     }
@@ -202,8 +218,13 @@ static void peer_teardown(void){
         CHECK(vmm_create_address_space(&root));
         CHECK(vmm_map_page_in_space(root,PRIVATE_VA,frames[3],VMM_PAGE_NO_EXECUTE));
         channel.root=root;
+#ifdef SRVROS_PRO121_ACTIVE_VM
+        open_writers(root,i+1,lose);
+#endif
         submit(ENTER_ROOT,false);
 #ifdef SRVROS_PRO121_ACTIVE_VM
+        CHECK(writers_drained(root) && !begin_write(0,acquire(&race.state)&~(uint64_t)DRAINING));
+        trace("PASS 64 competing maps, stale retry, protection, removal and writer drain\n");
         /* Require live CPU1 execution in this root before CPU0 unmaps. */
         await_seq(&pro121_work_ready,acquire(&channel.sent)+1);
 #endif

@@ -49,6 +49,7 @@ static void active_worker(void){
         }
         CHECK(pro121_saved_r10==0x70a && !changed);
         CHECK(stacks[id][0]==0x121000+id && deliveries==seq-1);
+        if(channel.op==ENTER_ROOT)compete(1);
         ++runs[id];
         scheduler_context_switch(&contexts[id],&dispatcher);
     }

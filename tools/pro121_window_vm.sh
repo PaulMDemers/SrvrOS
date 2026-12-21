@@ -59,6 +59,16 @@ trial() {
         ! grep -q 'PASS published request' "$tmp/result" || exit 1
         return
     fi
+    if [[ $dir == build/pro121-active && $cpus == 2 ]]; then
+        local rounds=2
+        if [[ $marker == 'REFUSED stalled writer, root retained' ]]; then
+            grep -Fxq 'PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused' "$tmp/result"
+            ! grep -q 'PASS 64 competing' "$tmp/result" || exit 1
+            return
+        fi
+        if [[ $marker == 'REFUSED missing '* ]]; then rounds=1; fi
+        [[ $(grep -Fxc 'PASS 64 competing maps, stale retry, protection, removal and writer drain' "$tmp/result") == "$rounds" ]]
+    fi
     if [[ $multi == 1 && $cpus == 2 ]]; then
         if [[ $ipi == 1 ]]; then
             grep -Fxq 'PASS published request stayed pending without IPI' "$tmp/result"
@@ -99,6 +109,9 @@ trial "$cpus" 37 'REFUSED digest after cleanup'
 if [[ $multi == 1 ]]; then
     printf '\001' | dd of="$tmp/table" bs=1 seek=8388600 conv=notrunc status=none
     if [[ $dir == build/pro121-active ]]; then
+        sed '/path:/a\    cmdline: lost-writer' "$tmp/limine.conf" >"$tmp/stalled.conf"
+        mcopy -o -i "$disk" "$tmp/stalled.conf" ::/limine.conf
+        trial 2 37 'REFUSED stalled writer, root retained'
         for reg in R10 XMM15; do
             profile=bad-r10
             if [[ $reg == XMM15 ]]; then profile=bad-xmm; fi

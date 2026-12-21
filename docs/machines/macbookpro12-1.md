@@ -8605,3 +8605,44 @@ Regression runs passed for `vm-pro121-ipi`, `vm-pro121-smp`,
 `test-pro121-post-exit`, `test-irq-completion` and `test-fpu-user-trap`.
 The ordinary kernel and four regression guests built without the active
 worker or corruption probes.
+
+### Competing mapping writers and root retirement · 21 December 2026
+
+`make vm-pro121-active` now exercises two writers on a private leaf
+after CPU1 returns from the root-entry IPI and before it acknowledges
+the request. The [guest writer guard](../../kernel/diagnostics/pro121_writer_trial.inc)
+uses a compare-and-exchange on the root generation, revision, writer ID,
+draining flag and remote reference. Both CPUs call the kernel's page
+mapping, protection and removal functions on a preallocated page table.
+CPU0 alone allocates frames and registers and destroys address spaces.
+
+The normal QEMU/KVM boot ran 64 contests in each of two address spaces.
+The first two contests in each forced opposite ownership orders. In the
+other 62 both CPUs attempted admission from the same barrier. Every
+contest produced one winner. The loser rejected its stale revision,
+retried with the current revision and verified that a conflicting map
+could not replace the winning frame. It made the page read-only and
+the winner removed it. CPU1 invalidated its local translation at the
+barriers, checked the winning sentinel, faulted on write and then faulted
+on read after removal. The second lifetime rejected the first generation's
+ticket independently of the physical root address.
+
+CPU0 began retirement while CPU1 held a final writable mapping. Admission
+closed, destruction failed and CPU1 could finish removing the mapping.
+Reclamation required writer release, remote departure and acknowledgement.
+Both roots and their backing allocations returned to the frame baseline.
+A separate stalled-writer boot retained the registered root, its live
+mapping and the tagged backing frame through a bounded wait.
+
+The writer guard is diagnostic only. The competing edits use explicit
+barriers with interrupts masked. The existing IPI checks run around
+this phase. Concurrent page-table allocation, arbitrary preemption of a
+writer and production SMP scheduling remain untested. No passthrough
+or changes to GPU reset, retirement, VT-d, USB timing, SSD or Wi-Fi.
+
+All eight active guest boots passed their expected outcomes, including
+the existing corruption and lost-interrupt checks. Regression runs passed
+for `vm-pro121-ipi`, `vm-pro121-smp`, `vm-pro121-window`,
+`vm-pro121-schedule`, `test-vmm-alias-inventory`, `test-pro121-post-exit`,
+`test-process-private-lifecycle`, `test-irq-completion` and
+`test-fpu-user-trap`. The production kernel built without the writer probes.
