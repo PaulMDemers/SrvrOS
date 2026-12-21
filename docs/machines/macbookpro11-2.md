@@ -9,6 +9,13 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 offline PCIe recovery audit scope · 21 December 2026
+
+Review the archived endpoint and upstream snapshots, fence receipts,
+PCI capability coverage and firmware reset paths on 738a883ed. Add
+host-only evidence checks in tools. No hardware access or native changes.
+Next checkpoint is a decision on reset and drain evidence.
+
 ### BCM4360 offline D11 recovery · 21 December 2026
 
 The host replay now retains a device owner outside the STA fixture.
