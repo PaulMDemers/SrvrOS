@@ -53,6 +53,13 @@ had lost the Wi-Fi startup checkpoint. F5/F6 and keyboard slider activity
 were absent, so this run cannot confirm keyboard light handback. Retain
 `1e2ee3dea08b01df` for recovery and the previous lighting evidence.
 
+### Two-boot connected Home check
+
+From `ddad1bb19` with unchanged pins, extend Air6,1 Home exit retention
+without increasing periodic writes. Record the applied accent and wallpaper
+after preferences load and at exit. Check both in a disposable USB guest
+and then compare two native sessions. Keep `8d4bdf35e84b8260` for recovery.
+
 ## Saved networks in tear-free Home
 
 Branch `device/macbookair6-1/wifi-profiles` was rebased onto `70224da1b`

@@ -685,9 +685,15 @@ Keep the charger and workspace USB connected.
 
 
 AIR61_HOME_GUIDE = b"""Air6,1 Home check - leave the USB drive connected
-1. On AC, check Wi-Fi linked. Press F1 then F2. Leave the screen
-   above half brightness. Press F5, wait 2 seconds, then F6.
-2. In Settings change your accent and try a built-in wallpaper.
+SECOND BOOT ONLY: Stay on AC. Check Sand and Graphite in
+Settings without changing them. Check Wi-Fi and the screenshot.
+After 45 seconds, Ctrl+Alt+Esc. Skip the steps below.
+
+FIRST BOOT
+1. On AC check Wi-Fi. F1 then F2, leave screen above half.
+   F5, wait 2 seconds, F6 to full. Try the keyboard slider.
+2. Settings > Appearance > Accent color: Graphite.
+   Wallpaper: select Sand. Leave both set.
    Close private windows. Cmd+Shift+3 saves a screenshot on USB.
 3. Unplug AC. With Wi-Fi linked, press Ctrl+Alt+G once. Drag a
    window, scroll and test sound at low volume while Pinging.

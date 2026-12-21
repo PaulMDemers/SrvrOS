@@ -79,6 +79,7 @@ def run(tmp, evidence, phase, disk, iso):
                         key(name)
                 elif phase == "daily":
                     wait(b"air62-home: applied accent=1 cursor=1")
+                    wait(b"usb-home-loaded: accent=1 wallpaper=1")
                     time.sleep(2)
                     shot("daily")
                 elif phase == "restore":
@@ -107,6 +108,10 @@ def run(tmp, evidence, phase, disk, iso):
                     shot("settings")
                     click(233, 371)
                     click(233, 523)
+                    click(245, 140)  # Wallpaper tab
+                    time.sleep(.5)
+                    click(300, 270)  # Second built-in preset
+                    time.sleep(.5)
                     shot("edit")
                 if phase == "malformed":
                     wait(b"air62-home: preferences=discarded", 20)
@@ -187,6 +192,7 @@ def main():
             name, = (name for name, _ in current.entries(directory_entries) if name.endswith(".bmp"))
             capture = current.read("srvros-work/Screenshots/" + name)
             require(capture.startswith(b"BM") and len(capture) > 1000000, "Screenshot missing")
+            require(b"wallpaper=1" in prefs.splitlines(), "Wallpaper did not reach USB")
             require(b"theme_accent=1\n" in prefs and b"cursor_icon=1\n" in prefs, "Settings did not reach USB")
             if phase == "save":
                 saved = prefs, capture
@@ -204,7 +210,7 @@ def main():
         check_clean_image(volume)
         require(ExfatFixture(volume.read_bytes()).read("srvros-work/desktop.conf") == malformed,
                 "Malformed preferences overwritten")
-    print("PASS USB Home save, daily restore, damaged settings preserved and RAM recovery")
+    print("PASS USB Home save, daily accent and wallpaper restore, damaged settings preserved and RAM recovery")
 
 
 if __name__ == "__main__":

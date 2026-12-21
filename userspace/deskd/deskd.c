@@ -295,6 +295,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
+    unsigned home_loaded,home_accent,home_wallpaper;
     bool air61_light,air71_range,light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
@@ -4258,7 +4259,17 @@ int main(int argc,char **argv) {
         if(apps || coexist || control_capture)battery_update(&s,0);
         if(apps) {
             uint64_t now=srv_ticks();
-            if(desktop_preferences_poll(&s.preferences,now)) preferences_changed(&s);
+            bool loading=s.preferences.loading;
+            if(desktop_preferences_poll(&s.preferences,now)) {
+                preferences_changed(&s);
+                if(s.usb_home && loading && !s.preferences.loading && s.preferences.existing &&
+                   s.preferences.status==DESK_PREF_SAVED) {
+                    s.home_loaded=1;
+                    s.home_accent=s.preferences.value.theme_accent;
+                    s.home_wallpaper=s.scene.wallpaper;
+                    desk_log("usb-home-loaded: accent=%u wallpaper=%u\n",s.home_accent,s.home_wallpaper);
+                }
+            }
             wallpaper_removal_tick(&s,now);clock_update(&s,0);wallpaper_tick(&s,now);notifications_tick(&s);
         }
         if(apps && !s.parked) {
@@ -5853,6 +5864,8 @@ int main(int argc,char **argv) {
             (unsigned long long)coexist_sent,(unsigned long long)coexist_ack,(unsigned long long)(frames-coexist_frames),coexist_workspace?"workspace":coexist_files?"image":"ram");
     }
     if(s.air61_light && s.usb_home) {
+        desk_log("air61-appearance: loaded=%u initial_accent=%u initial_wallpaper=%u accent=%u wallpaper=%u\n",
+            s.home_loaded,s.home_accent,s.home_wallpaper,s.preferences.value.theme_accent,(unsigned)s.scene.wallpaper);
         desk_log("air61-home-save: committed=%u finished=%u discarded=%u dirty=%u gateway_started=%u gateway_passed=%u\n",
             (unsigned)s.end_committed,(unsigned)s.preferences.finish_complete,(unsigned)s.discard_settings,
             (unsigned)s.preferences.dirty,(unsigned)s.gateway_started,(unsigned)s.gateway_passed);

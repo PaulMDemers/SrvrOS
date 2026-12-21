@@ -2940,7 +2940,8 @@ the laptop's hardware supervisor.
 
 Use the guided staging option above. Keep the workspace attached throughout.
 F1/F2 should change the panel, F5 then F6 should light the keyboard.
-Change an accent and wallpaper. Hide private content before Cmd+Shift+3.
+Select Graphite under Accent color and Sand under Wallpaper. Leave both
+selected. Hide private content before Cmd+Shift+3.
 The screenshot stays in Home/Screenshots on USB. Unplug AC, press Ctrl+Alt+G
 once on linked Wi-Fi and exercise windows, scrolling and low-volume audio
 during the gateway check. After it finishes, leave
@@ -2955,6 +2956,14 @@ Use `python3 tools/air61_home_report.py --combined SESSION_DIRECTORY`
 on the archived return. Check visible results and the actual saved files
 separately. The report uses a prior snapshot for startup evidence only
 when its flush timestamp appears in the same session's exit log.
+Air6,1 Home retains up to 512 KiB at exit and limits periodic saves to
+256 KiB. A sufficiently long run can still lose startup evidence.
+
+Archive the first session and verify the two saved preset indices are 1.
+Boot the same release and workspace again on AC. Check both selections
+before editing, inspect the screenshot and exit after 45 seconds. Add
+`--reopen SECOND_SESSION_DIRECTORY` to the first report command to check
+the second startup and exit against the first save.
 
 #### Air6,1 saved networks
 

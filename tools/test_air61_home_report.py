@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from air61_home_report import report, review
+from air61_home_report import report, review, verify_reload
 
 
 START = """air-bcm4360: board=air61 mode=profiles
@@ -38,6 +38,29 @@ class HomeReport(unittest.TestCase):
             self.assertEqual(result["latches"], 100)
             with self.assertRaises(ValueError):
                 report(folder, True)
+
+    def test_appearance_requires_reload_before_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "a", Path(tmp) / "b"
+            first.mkdir()
+            second.mkdir()
+            boot = "srvros.workspace-volume=12345678 srvros.desktop-release=1234567890abcdef"
+            for folder in (first, second):
+                (folder / "boot.log").write_text(boot)
+            row = "air61-appearance: loaded=1 initial_accent=1 initial_wallpaper=1 accent=1 wallpaper=1"
+            (first / "exit.log").write_text(END + row.replace("initial_accent=1", "initial_accent=0"))
+            (second / "exit.log").write_text(END + row)
+            verify_reload(first, second)
+            with self.assertRaises(ValueError):
+                verify_reload(first, first)
+            (second / "boot.log").write_text(boot.replace("abcdef", "fedcba"))
+            with self.assertRaises(ValueError):
+                verify_reload(first, second)
+            (second / "boot.log").write_text(boot)
+            for field in ("loaded", "initial_accent", "initial_wallpaper", "finished"):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    (second / "exit.log").write_text((END + row).replace(field + "=1", field + "=0"))
+                    verify_reload(first, second)
 
     def test_rolled_log(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -82,6 +82,34 @@ def review(folder, combined=False):
     return result, issues
 
 
+def appearance(folder):
+    """Check the guided preset and a clean save, including on short reboots."""
+    end = (folder / "exit.log").read_text(errors="replace")
+    require("laptop-capture: completed=yes" in end.splitlines() and "air61-fixture:" not in end,
+            "Missing completed native session")
+    lines = [line for line in end.splitlines() if line.startswith("air61-appearance:")]
+    require(len(lines) == 1, "Missing or duplicate appearance record")
+    require("air61-home-save: committed=1 finished=1 discarded=0 dirty=0 " in end,
+            "Settings save incomplete")
+    require(lines[0].endswith(" accent=1 wallpaper=1"), "Expected Graphite and Sand at exit")
+    return lines[0]
+
+
+def verify_reload(first, second):
+    require(first.resolve() != second.resolve() and first.name != second.name, "Need two sessions")
+    def identity(folder):
+        boot = (folder / "boot.log").read_text(errors="replace")
+        ids = set(re.findall(r"\bsrvros\.workspace-volume=([0-9a-f]{8})\b", boot))
+        releases = set(re.findall(r"\bsrvros\.desktop-release=([0-9a-f]{16})\b", boot))
+        require(len(ids) == len(releases) == 1, "Ambiguous session identity")
+        return ids, releases
+
+    require(identity(first) == identity(second), "Release or workspace changed")
+    appearance(first)
+    require(appearance(second).startswith("air61-appearance: loaded=1 initial_accent=1 initial_wallpaper=1 "),
+            "Graphite and Sand were not loaded before edits")
+
+
 def report(folder, combined=False):
     result, issues = review(folder, combined)
     require(not issues, "\n".join(issues))
@@ -92,12 +120,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("session", type=Path)
     parser.add_argument("--combined", action="store_true")
+    parser.add_argument("--reopen", type=Path, help="second session from the same release and workspace")
     args = parser.parse_args()
     try:
         result, issues = review(args.session, args.combined)
         if issues:
             print(json.dumps(dict(issues=issues, measurements=result), indent=2))
             raise SystemExit(1)
+        if args.reopen:
+            verify_reload(args.session, args.reopen)
+            result["appearance_reloaded"] = True
         print(json.dumps(result, indent=2))
     except (ValueError, OSError, KeyError) as exc:
         parser.error(str(exc))
