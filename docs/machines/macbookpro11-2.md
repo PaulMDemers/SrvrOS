@@ -9,6 +9,12 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### Offline PCI ownership review scope · 21 December 2026
+
+From 4a5e76ebe, main ed685b4dd reviewed. Inspect archived Pro11,2
+PCI0 AML, Ubuntu journal and MCFG against the diagnostic PCI path.
+Limit work to host fixtures, evidence checks and this record. No native
+changes, hardware calls, attachment, DMA or companion changes.
 
 ### Offline BCM4360 selective clearing result · 21 December 2026
 
