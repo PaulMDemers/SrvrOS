@@ -12,11 +12,17 @@ KEYS = ("ext count mismatch asls swsci nvs size fw pin route value maps retired 
 STAGES = "skipped|layout|owner|firmware|pin|private|journal|maps|route|engine|restored"
 
 
-def parse(data, release):
+def parse(data, release, require_v2=False):
     if len(data) >= 12288 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid mapping receipt size or release")
     header, _, body = data.partition(b"\n")
-    match = re.fullmatch(rf"air62-map-v1 release={release} stage=({STAGES})" + fields(KEYS)
+    v2 = header.startswith(b"air62-map-v2 ")
+    if require_v2 and not v2:
+        raise ValueError("Missing firmware reservation evidence")
+    schema = ("ext_end reservations " if v2 else "") + KEYS
+    stages = STAGES + ("|reservation" if v2 else "")
+    version = 2 if v2 else 1
+    match = re.fullmatch(rf"air62-map-v{version} release={release} stage=({stages})" + fields(schema)
                          + " plane_writes=0 flips=0", header.decode("ascii"))
     if not match:
         raise ValueError("Missing off-screen mapping receipt")
@@ -36,12 +42,22 @@ def parse(data, release):
     report = survey(body, release, require_ggtt=True)
     m.update(stage=match[1], engines=rows, plane_writes=0, flips=0)
     report["mapping"] = m
+    b, g = report["backing"], report["ggtt"]
+    end = m["ext"] + m["count"]*4096
+    if v2:
+        if m["ext_end"] != end or m["reservations"] > 4:
+            raise ValueError("Inconsistent external interval")
+        if m["wake"] or m["stage"] == "restored":
+            if (m["reservations"] != 4 or end <= 0x80000000 or end > b["table"]
+                    or m["ext"] & 4095 or not 2 <= m["count"] <= 4096 or m["mismatch"]
+                    or not m["pin"] or m["pin"] + 1484*4096 > m["ext"]
+                    or ((m["asls"] & ~4095) < end and m["ext"] < m["asls"] + 8192)):
+                raise ValueError("Unverified or overlapping firmware allocation")
     if m["stage"] != "restored":
         if any(m[k] for k in ("park", "verified", "bound", "restored", "invalidate", "done")):
             raise ValueError("Uncertain transition")
         report["review"].append("mapping " + m["stage"])
         return report
-    b, g = report["backing"], report["ggtt"]
     if (report["review"] != ["occupied"] or b["result"] != "occupied" or not g["complete"]
             or m["wake"] != 2 or len(rows) != 2 or m["park"] != 1 or m["verified"] != 2
             or m["control"] != 0xf000 or m["debug"] or m["fifo"] == 0xffffffff or m["fifo"] & 127 <= 20
@@ -51,7 +67,7 @@ def parse(data, release):
             or m["swsci"] != 0x8000 or m["asls"] & 3 or m["asls"] % 4096 > 4096-0x308
             or not m["nvs"] <= (m["asls"] & ~4095) or m["asls"] + 8192 > m["nvs"] + m["size"]
             or m["asls"] + 8192 > b["table"] or not 2 <= m["count"] <= 4096
-            or m["ext"] & 4095 or m["ext"] < 0x80000000 or m["ext"] + m["count"]*4096 > b["table"]):
+            or m["ext"] & 4095 or (not v2 and m["ext"] < 0x80000000) or end > b["table"]):
         raise ValueError("Mapping transaction does not match the rehearsal")
     pos = rows[0][12]
     expected = [0]*12 + [pos, pos, 0x1ef0000, 0xf001, 0, 0x200, pos, 0, 0, 0]
@@ -75,6 +91,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("release")
+    parser.add_argument("--require-v2", action="store_true")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(12288), args.release), indent=2))
+        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2), indent=2))

@@ -2551,3 +2551,17 @@ Retry scope on main ed685b4dd with Apps 5f574c7, UI 4c05fc0 and Ports
 d1868d1 is confined to Air6,2 external interval validation, receipt and
 tests. Prove reservation and separation from the complete guarded DMA
 allocation. Keep the dedicated image, no plane writes and no flips.
+
+The retry accepts a run starting below 2 GiB only when it extends
+past that boundary. It reconstructs all 524288 entries and requires a
+terminated linear run of 2–4096 present-only pages below the GGTT table.
+Every external frame must remain reserved before allocation, after
+pinning, before wake and after cleanup. Exclude the firmware OpRegion
+and the entire private allocation including 128 guard pages. An uncertain
+restore or failed final reservation check requires a power cycle.
+
+Use `python3 -B tools/air62_map.py --require-v2 REPORT RELEASE` for this
+retry. A restored receipt must show four reservation checks, 1356 binds
+and restores, zero plane writes and zero flips. The v1 reader remains
+available for earlier captures. The simulated boundary crossing and
+refusal tests passed. Physical mapping remains unqualified.

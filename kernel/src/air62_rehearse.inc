@@ -25,7 +25,8 @@ static struct {
     struct survey *s;
     struct backing *b;
     struct hsw_wake_result wake;
-    uint64_t external,fw_base,fw_size;
+    uint64_t external,external_end,fw_base,fw_size;
+    unsigned reservations;
     unsigned mismatch,ext_count,asls,swsci,maps,retired,fw_checks,compares,route_index,route_value;
     const char *stage;
     bool used;
@@ -35,6 +36,20 @@ static bool ownership(void) {
     return valid(trial.s) && display_present_handoff_idle() &&
         intel_boot_policy()==INTEL_BOOT_BLOCKED && !intel_boot_claimed_client() &&
         timer_reference_ready() && vmm_diagnostic_sole_kernel_root(trial.s->root);
+}
+
+/* Both ranges are half-open. Include all 128 guard pages, even though
+ * only the padded display span is ever published. */
+static bool outside_external(uint64_t pa) {
+    return pa<=UINT64_MAX-HSW_COPY_BYTES &&
+        (pa+HSW_COPY_BYTES<=trial.external || pa>=trial.external_end);
+}
+
+static bool external_reserved(void) {
+    if(!pmm_frames_have_tag(trial.external,trial.ext_count,PMM_FRAME_RESERVED) ||
+       (rh_pa && !outside_external(rh_pa)))return false;
+    trial.reservations++;
+    return true;
 }
 
 /* Reconstruct and compare every firmware PTE, including both candidate
@@ -50,8 +65,12 @@ static bool inherited_table(struct backing *b,uint32_t *w) {
     trial.ext_count=n;
     uint64_t pa=w[first]&0xfffff000u;
     trial.external=pa;
-    if(n<2 || pa<0x80000000 || pa+n*4096ull>b->table || (w[first]&4095)!=1 ||
-       !pmm_frames_have_tag(pa,n,PMM_FRAME_RESERVED))return false;
+    /* Haswell low bits include upper PA and cache bits. Require exactly
+     * present-only entries and a terminator, then check the entire vector.
+     * A run beginning below 2 GiB must cross that boundary on this unit. */
+    trial.external_end=pa+4096ull*n;
+    if(n<2 || (w[first]&4095)!=1 || w[first+n]!=0x8da00001 ||
+       trial.external_end<=0x80000000ull || trial.external_end>b->table)return false;
     for(unsigned i=0;i<TABLE_WORDS;i++) {
         uint32_t expected=i<8192?0x8da00001+i*4096:
             i-first<n?w[first]+4096*(i-first):0x8da00001;
@@ -134,7 +153,8 @@ static bool firmware_location(void) {
     trial.swsci=pci_read_config32(s->gpu,0xe8);
     uint64_t page=trial.asls&~4095u,end=trial.asls+8192ull;
     if(trial.swsci!=0x8000 || (trial.asls&3) || (trial.asls&4095)>4096-0x308 ||
-       !page || end>trial.b->table || !memory_type(page,end,LIMINE_MEMMAP_ACPI_NVS))return false;
+       !page || end>trial.b->table || (page<trial.external_end && trial.external<end) ||
+       !memory_type(page,end,LIMINE_MEMMAP_ACPI_NVS))return false;
     const struct limine_memmap_response *m=memmap_request.response;
     for(unsigned i=0;i<m->entry_count;i++) {
         const struct limine_memmap_entry *e=m->entries[i];
@@ -216,10 +236,10 @@ static bool compare_table(bool *safe) {
 }
 static bool allocate_private(void) {
     for(uint64_t pa=0x10000000;pa+HSW_COPY_BYTES<=0x80000000;pa+=CHUNK) {
-        if(trial.b->used[pa/CHUNK] || !memory_type(pa,pa+HSW_COPY_BYTES,LIMINE_MEMMAP_USABLE) ||
+        if(!outside_external(pa) || trial.b->used[pa/CHUNK] || !memory_type(pa,pa+HSW_COPY_BYTES,LIMINE_MEMMAP_USABLE) ||
            !pmm_frames_have_tag(pa,HSW_SLOT_PAGES,PMM_FRAME_FREE))continue;
         rh_pa=pmm_alloc_frames_above_tagged(HSW_SLOT_PAGES,pa,PMM_FRAME_DMA);
-        if(rh_pa!=pa || !rh_pin_ok())return false;
+        if(rh_pa!=pa || !rh_pin_ok() || !outside_external(rh_pa))return false;
         return pmm_phys_to_virt(pa)!=NULL;
     }
     return false;
@@ -270,6 +290,8 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     trial.used=true;trial.s=s;trial.b=b;hsw_snapshot=words;
     trial.stage="layout";
     if(!inherited_table(b,words) || !hsw_park_pages())return;
+    trial.stage="reservation";
+    if(!external_reserved())return;
     trial.stage="owner";
     uint64_t flags=disable_irqs();
     bool ok=ownership();
@@ -279,6 +301,8 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     if(!firmware_location() || !cache_check(true) || !firmware_idle(safe))return;
     trial.stage="pin";
     if(!allocate_private())return;
+    trial.stage="reservation";
+    if(!external_reserved())return;
     flags=disable_irqs();
     ok=ownership() && cache_check(false);
     restore_irqs(flags);
@@ -293,7 +317,8 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     const struct hsw_wake_io io={wake_identity,wake_read,request_bit,timer_monotonic_us};
     flags=disable_irqs();
     trial.stage="route";
-    ok=ownership() && cache_check(false);
+    ok=ownership() && cache_check(false) && rh_pin_ok();
+    if(ok && !external_reserved()){trial.stage="reservation";ok=false;}
     for(unsigned i=0;ok && i<N(hsw_wake_pages);i++)ok=hsw_wake_mapping(i);
     for(unsigned n=0;ok && n<2;n++)
         ok=hsw_wake_route() && wake_read(HSW_REQ)==0 && wake_read(HSW_ACK)==0;
@@ -312,6 +337,6 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     restore_irqs(flags);
     if(!retire_wake()){*safe=false;return;}
     if(!trial.wake.writes)return;
-    if(!firmware_idle(safe) || !private_intact() || !compare_table(safe)){*safe=false;return;}
+    if(!firmware_idle(safe) || !private_intact() || !compare_table(safe) || !external_reserved()){*safe=false;return;}
     if(ok)trial.stage="restored";
 }

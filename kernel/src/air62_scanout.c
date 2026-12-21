@@ -214,7 +214,8 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     if(!safe)return false; /* Halt with journal and private pages retained. */
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
-    put("air62-map-v1 release=");put(id);put(" stage=");put(trial.stage);
+    put("air62-map-v2 release=");put(id);put(" stage=");put(trial.stage);
+    field("ext_end",trial.external_end);field("reservations",trial.reservations);
     field("ext",trial.external);field("count",trial.ext_count);field("mismatch",trial.mismatch);
     field("asls",trial.asls);field("swsci",trial.swsci);field("nvs",trial.fw_base);field("size",trial.fw_size);
     field("fw",trial.fw_checks);field("pin",rh_pa);field("route",trial.route_index);field("value",trial.route_value);

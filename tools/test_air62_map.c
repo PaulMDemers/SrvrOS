@@ -20,7 +20,8 @@ static const char *fault;
 static bool scenario(const char *s){return !strcmp(fault,s);}
 static uint32_t table[TABLE_WORDS],dma[HSW_COPY_BYTES/4];
 static bool pinned,irq_off,awake,parked,saved;
-static unsigned stores,invalidates,passes;
+static unsigned stores,invalidates,passes,reserve_checks;
+static uint32_t external;
 static uint64_t ticks=1;
 static uint64_t mappings[64],attrs[64];
 
@@ -38,7 +39,12 @@ void *kmalloc(size_t size){return malloc(size);}
 void kfree(void *ptr){free(ptr);}
 uint64_t pmm_free_frames(void){return 943057;}
 bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag){
-    if(tag==PMM_FRAME_RESERVED)return pa==0x82000000&&count==1267&&!scenario("reserved");
+    if(tag==PMM_FRAME_RESERVED) {
+        assert(pa==external && count==1267);
+        reserve_checks++;
+        return !scenario("reserved") && !(scenario("after-pin")&&reserve_checks==2) &&
+            !(scenario("before-wake")&&reserve_checks==3) && !(scenario("after-restore")&&reserve_checks==4);
+    }
     if(tag==PMM_FRAME_DMA)return pa==0x10000000&&pinned&&count==HSW_SLOT_PAGES;
     return tag==PMM_FRAME_FREE&&!pinned;
 }
@@ -175,6 +181,15 @@ void console_write(const char *p){(void)p;}
 void console_printf(const char *fmt,...){(void)fmt;}
 int main(int argc,char **argv){
     fault=argc>1?argv[1]:"ok";
+    external=scenario("above")?0x82000000:scenario("below")?0x80000000-1267*4096:
+        scenario("over-table")?0x8d700000:scenario("nvs")?0x8cd00000:0x7fcbe000;
+    trial.external=external;trial.external_end=external+1267*4096;
+    assert(outside_external(external-HSW_COPY_BYTES));
+    assert(!outside_external(external-HSW_COPY_BYTES+4096)); /* guard page only */
+    assert(!outside_external(trial.external_end-4096));
+    assert(outside_external(trial.external_end));
+    assert(!outside_external(UINT64_MAX-4095));
+    trial.external=trial.external_end=0;
     struct limine_framebuffer f={.address=(void *)FB,.width=1440,.height=900,.pitch=6144,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.green_mask_size=8,
         .blue_mask_size=8,.red_mask_shift=16,.green_mask_shift=8},*fp=&f;
@@ -188,13 +203,21 @@ int main(int argc,char **argv){
     struct limine_memmap_response mr={.entry_count=N(ep),.entries=ep};
     framebuffer_request.response=&fr;memmap_request.response=&mr;
     for(unsigned i=0;i<TABLE_WORDS;i++)
-        table[i]=i<8192?0x8da00001+4096*i:i-8193<1267?0x82000001+4096*(i-8193):0x8da00001;
+        table[i]=i<8192?0x8da00001+4096*i:i-8193<1267?external+1+4096*(i-8193):0x8da00001;
+    if(scenario("hole"))table[8193+834]+=4096;
+    if(scenario("flags"))table[8193]|=0x10;
     if(scenario("layout"))table[SLOT+STEP+2]=3;
     bool ok=air62_scanout_observe("0123456789abcdef",true,true,true);
-    if(scenario("ok")){
+    if(scenario("ok")||scenario("above")){
+        assert(reserve_checks==4);
         assert(ok&&saved&&parked&&pinned&&invalidates==2&&stores==2712&&passes==4);
         for(unsigned i=0;i<TILE_PAGES;i++)assert(table[SLOT+i]==0x8da00001);
-    }else if(scenario("bind")||scenario("restore")||scenario("invalidate")||scenario("post")||scenario("park")){
+    }else if(scenario("bind")||scenario("restore")||scenario("invalidate")||scenario("post")||scenario("park")||scenario("after-restore")){
         assert(!ok&&pinned&&parked&&!saved&&!display_access_allowed());
-    }else assert(ok&&saved&&!stores&&!parked);
+    }else {
+        assert(ok&&saved&&!stores&&!parked);
+        if(scenario("after-pin")||scenario("before-wake"))assert(pinned&&!trial.wake.writes);
+        if(scenario("reserved")||scenario("hole")||scenario("flags")||scenario("below")||
+           scenario("over-table")||scenario("nvs"))assert(!pinned&&!trial.wake.writes);
+    }
 }
