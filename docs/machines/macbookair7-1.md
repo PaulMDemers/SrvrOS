@@ -5,8 +5,20 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Combined Home reconnect trial
 
-[Home reconnect](../testing.md#air71-home-reconnect) is pending native
-verification. The separate profile keeps channel 161 selectable alongside
+The first [Home reconnect](../testing.md#air71-home-reconnect) run was
+incomplete on release `788e9eebf2dd1896` at `f7064b4ed`. Channel 10
+passed DNS and one HTTP 200 check in 1.268 seconds. TCP returned to idle
+on the same lease. The operator exited while connected before clicking
+Disconnect. No second join or sustained channel 161 series ran.
+
+Home disconnected on exit, removed keys, cleared the lease and retired
+all 8,119 DMA mappings. Audio and display closed cleanly. One session
+matched and the archived replay agreed. All 407 prior files matched.
+Offline checks passed and Ubuntu Wi-Fi recovered. The used request was
+cleared and Ubuntu remains the default. Repeat the installed image to
+test explicit Disconnect and the second connection.
+
+The separate profile keeps channel 161 selectable alongside
 another channel with the same network name. Settings owns both joins and
 the first disconnect. Home launches bounded background checks after each
 join, reports progress in the top bar and uses the existing shutdown path
