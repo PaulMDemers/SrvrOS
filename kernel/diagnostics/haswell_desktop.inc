@@ -16,6 +16,7 @@ static void *desk_service_arg;
 static uint64_t desk_checkpoints;
 #ifndef SRVROS_PLATFORM_HOST_TEST
 #include <srvros/backlight.h>
+#include <srvros/battery_service.h>
 extern bool air61_laptop_services;
 extern bool air61_drag_trial;
 extern void air61_presented(void);
@@ -176,7 +177,23 @@ static bool desk_end(void) {
 #endif
  return air61_pair_end(&desk_pair,&desk_provider);
 }
+#ifndef SRVROS_PLATFORM_HOST_TEST
+static bool desk_idle_dim(bool dim) {
+ if(!air61_laptop_services || !display_access_pinned(&desk_token))return false;
+ if(dim) {
+  struct battery_service_status b;
+  battery_service_status(&b);
+  unsigned mask=BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH|BATTERY_CACHE_STALE|BATTERY_CACHE_AC_PRESENT;
+  if(b.state!=BATTERY_SERVICE_ACTIVE || (b.flags&mask)!=(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH) ||
+     b.age_us>BATTERY_SERVICE_FRESH_US)return false;
+ }
+ return backlight_air61_idle(dim);
+}
+#endif
 static const struct display_present_backend desk_backend={
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ .idle_dim=desk_idle_dim,
+#endif
  .prepare=desk_prepare,.available=desk_ready,.active=desk_active,.begin=desk_begin,
  .damage=desk_damage,.frame=desk_frame,.end=desk_end,.set_checkpoint=desk_set_checkpoint
 };
@@ -204,7 +221,13 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
   if(home_idle.failed || home_idle.pending || r->writes!=1+2*home_idle.completed)return home_uncertain();
 #endif
 #ifndef SRVROS_PLATFORM_HOST_TEST
-  if(air61_laptop_services)backlight_air61_close();
+  if(air61_laptop_services) {
+   struct air61_pwm_result p=backlight_air61_close();
+   console_printf("air61-panel: initial=%u selected=%u lower=%u dims=%u restores=%u errors=%u restored=%u\n",
+    (uint64_t)(p.initial&65535),(uint64_t)(p.selected&65535),(uint64_t)(p.lower&65535),
+    (uint64_t)p.dims,(uint64_t)p.restores,(uint64_t)p.errors,(uint64_t)p.restored);
+   if(p.initial && !p.restored)desk_exited=false;
+  }
 #endif
   r->interactive=false;
   uint64_t end=io->now();

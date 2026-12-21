@@ -1,5 +1,73 @@
 # MacBookAir6,1 — local bring-up
 
+## Unified Home controls and battery idle dimming
+
+Branch `device/macbookair6-1/unified-home` starts at `db4e238eb` with
+Apps `c831f780`, UI `4c05fc09` and Ports `d1868d11`. Scope covers the
+Air6,1 SMC keyboard light, Settings, the Haswell panel duty under the
+existing display lease, and local connected or offline staging. The
+battery source remains the Air6,1 ACPI service. Preserve the two-boot
+Wi-Fi release `14a29ac3c1550661` for recovery.
+
+Release `1e2ee3dea08b01df` passed the [combined Home check](../testing.md#air61-unified-home)
+on December 20. The operator confirmed the visible changes. F5 established
+off, F6 reached 255, three Settings slider commands were recorded and
+shutdown turned the keyboard light off. The panel dimmed twice from 1228
+to 614, once restoring on input and once with AC reconnected. The shortest
+delay was 60.017 seconds. F1/F2 did not appear in this session.
+All 2,245 latches were on time. Wi-Fi joined automatically and exited
+connected. The exit log had rolled past radio startup. Both earlier
+snapshots retained the successful attach checkpoint.
+
+### Persistent Home and connected workload
+
+Rebased on `4ec9163fe` with unchanged dependencies. Share the Air6,2
+Documents and cooperative save path while retaining the Air6,1 ACPI,
+Wi-Fi and display owners. The 56 MiB RAM volume adds screenshot and image
+workers plus built-in wallpapers and keeps the audio workload. The menu
+bar estimates remaining time from fresh battery samples. No SSD access
+or additional USB peripherals are needed.
+
+The disposable USB Home test with the Air6,1 archive saved settings
+and a screenshot, reopened both after restart and preserved malformed
+settings through a refused exit, explicit discard and RAM recovery.
+
+On December 21, release `8d4bdf35e84b8260` ran the
+[connected workload](../testing.md#air61-connected-workload) for 253 seconds.
+The operator reported good visible results. All 4,091 latches were on time
+and all 2,112 mappings were restored. Two of 243 drag intervals exceeded
+25 ms, peaking at 32.424 ms. Input reported no errors or overflows.
+Saved Wi-Fi joined automatically, acquired DHCP, passed the gateway check
+and retired cleanly with zero link losses.
+
+F1 lowered the panel twice and F2 raised it five times. On battery the
+panel dimmed after 60.077 seconds and input restored it. Both AC changes
+were recorded. The last estimate across 33 updates was 130 minutes at
+11.787 W before AC cleared it. The settings commit finished cleanly.
+Ubuntu found the settings file and a 1366 by 768 BMP matching the durable
+save record. Accent and wallpaper indices were both zero. Reloading
+changed preferences in a second native boot remains unverified.
+
+The strict combined check remains incomplete. Both rotating snapshots
+had lost the Wi-Fi startup checkpoint. F5/F6 and keyboard slider activity
+were absent, so this run cannot confirm keyboard light handback. Retain
+`1e2ee3dea08b01df` for recovery and the previous lighting evidence.
+
+### Desktop profile closeout
+
+The disposable USB guest saved Graphite and Sand, loaded both before
+edits on the next boot and preserved the settings and screenshot bytes.
+It also preserved damaged settings through recovery. In the staged
+`b82ac23536a5cb9b` VM, periodic writes kept their 256 KiB cap and the
+exit snapshot allowed 512 KiB. Sustained drag and missing-workspace
+recovery passed. This release was installed without arming a reboot.
+The operator confirmed persistence and chose to skip further native
+runs. There is no paired native log for this release.
+
+Rebased onto `86f982578` with unchanged pins. Air6,1 enables the full
+keyboard range on its matched controller. Air7,1 retains its separate
+range selection. The native observations above precede this integration.
+
 ## Saved networks in tear-free Home
 
 Branch `device/macbookair6-1/wifi-profiles` was rebased onto `70224da1b`

@@ -1012,8 +1012,10 @@ static void smc_start(bool read_battery,bool with_power) {
         if(!admitted) { smc_print_status();return; }
         snapshot.state=SRV_SMC_STARTING;
     }
-    if(fan_keys() && !battery_mode && !combined && expected_fans==1)
+    if(fan_keys() && !battery_mode && !combined && expected_fans==1) {
         light_enabled=require_off=true;
+        full_range=air61_keys && air61_target;
+    }
 #ifdef SRVROS_PRO112_BATTERY_DESKTOP
     if(monitor112())battery_cache_begin(&trial_power,1);
 #endif

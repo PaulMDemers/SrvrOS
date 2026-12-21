@@ -684,15 +684,40 @@ Keep the charger and workspace USB connected.
 """
 
 
+AIR61_HOME_GUIDE = b"""Air6,1 Home check - leave the USB drive connected
+SECOND BOOT ONLY: Stay on AC. Check Sand and Graphite in
+Settings without changing them. Check Wi-Fi and the screenshot.
+After 45 seconds, Ctrl+Alt+Esc. Skip the steps below.
+
+FIRST BOOT
+1. On AC check Wi-Fi. F1 then F2, leave screen above half.
+   F5, wait 2 seconds, F6 to full. Try the keyboard slider.
+2. Settings > Appearance > Accent color: Graphite.
+   Wallpaper: select Sand. Leave both set.
+   Close private windows. Cmd+Shift+3 saves a screenshot on USB.
+3. Unplug AC. With Wi-Fi linked, press Ctrl+Alt+G once. Drag a
+   window, scroll and test sound at low volume while Pinging.
+   Look for watts then estimated time beside the battery percent.
+4. After Ping OK or 90 seconds, leave the laptop untouched for
+   75 seconds. Move the pointer to restore, then reconnect AC.
+5. Check Wi-Fi and your screenshot in Home/Screenshots. Close
+   apps. Ctrl+Alt+Esc returns to Ubuntu. Report any save errors.
+"""
+
+
 def add_air72_home_guide(path):
+    add_home_guide(path, AIR72_HOME_GUIDE)
+
+
+def add_home_guide(path, content):
     """Place the attended instructions only in this release's RAM image."""
     with tarfile.open(path, "a", format=tarfile.USTAR_FORMAT) as image:
         if any(Path(item.name) == Path("Home-check.txt") for item in image):
             raise ValueError("Home checklist already present")
         guide = tarfile.TarInfo("Home-check.txt")
         guide.mode = 0o444
-        guide.size = len(AIR72_HOME_GUIDE)
-        image.addfile(guide, io.BytesIO(AIR72_HOME_GUIDE))
+        guide.size = len(content)
+        image.addfile(guide, io.BytesIO(content))
 
 
 def bcm4360_option(mode):
@@ -2296,7 +2321,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3335,6 +3360,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     elif ehci_display_mode:
         sources["srvros.elf"] = ROOT / f"build/pro81-{ehci_display_mode}/srvros.elf"
     home = air_desktop_host() if desktop_volume and HOME_RE.fullmatch(version) else None
+    air61_guide = air_bcm4360 == "desktop-profiles-guide"
+    if air61_guide:
+        air_bcm4360 = "desktop-profiles"
     air61_wifi = air_bcm4360 in ("desktop", "desktop-profiles") and not home and air61_desktop_host()
     if air_bcm4360 == "desktop-profiles" and (not air61_wifi or version != f"ram-usb-v22-desktop-{desktop_volume}"):
         raise ValueError("Saved Wi-Fi profile staging requires MacBookAir6,1 Home")
@@ -3361,6 +3389,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["srvros.elf"] = ROOT / "build/air72-bcm4360/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
+        # Only ordinary staging follows this host's explicit package selection.
+        if not home and not air_bcm4360 and (ROOT / "build/air61-wifi/home.enabled").is_file():
+            air_bcm4360 = "desktop-profiles"
+            air61_wifi = True
         revision = 7 if air_bcm4360 == "desktop-profiles" else 6 if air61_wifi else 5
         version = f"ram-usb-v{revision}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / ("build/air61-wifi/srvros.elf" if air61_wifi else "build/air61-services/srvros.elf")
@@ -3466,6 +3498,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                 copy_sparse_image(source, target / name)
                 if air_bcm4360 == "desktop-guide":
                     add_air72_home_guide(target / name)
+                elif air61_guide:
+                    add_home_guide(target / name, AIR61_HOME_GUIDE)
                 shutil.copymode(source, target / name)
             else:
                 shutil.copyfile(source, target / name)
@@ -4009,6 +4043,9 @@ def main():
     parser.add_argument("--air-edimax-surprise", action="store_true", help="Air live unplug and automatic recovery test")
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
     bcm_group = parser.add_mutually_exclusive_group()
+    bcm_group.add_argument(bcm4360_option("desktop-profiles-guide"), dest="air_bcm4360",
+                           action="store_const", const="desktop-profiles-guide",
+                           help="Open the attended checklist in private Air6,1 Home")
     bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles",
                            help="Use Settings and saved BCM4360 networks in private Air6,1 Home")

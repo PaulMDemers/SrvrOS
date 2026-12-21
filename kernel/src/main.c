@@ -1740,6 +1740,8 @@ static bool air61_run_desktop(const char *args) {
                 (uint64_t)keys.kbd_dim,(uint64_t)keys.kbd_raise,(uint64_t)k.keyboard_checked,
                 (uint64_t)k.keyboard_match,(uint64_t)k.keyboard_attributes,(uint64_t)k.light_baseline,
                 (uint64_t)k.light_peak,(uint64_t)k.light_level,(uint64_t)k.light_errors,(uint64_t)stopped);
+            console_printf("air61-keyboard: slider=%u auto_off=%u off=%u\n",
+                (uint64_t)k.light_slider,(uint64_t)k.light_auto_off,(uint64_t)k.light_off);
             air61_report_points();
             if(!stopped)ok=false;
         }

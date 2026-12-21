@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise persistent settings, conflict handling and recovery on disposable Q35 storage."""
+import argparse
 import os
 from pathlib import Path
 import socket
@@ -78,6 +79,7 @@ def run(tmp, evidence, phase, disk, iso):
                         key(name)
                 elif phase == "daily":
                     wait(b"air62-home: applied accent=1 cursor=1")
+                    wait(b"usb-home-loaded: accent=1 wallpaper=1")
                     time.sleep(2)
                     shot("daily")
                 elif phase == "restore":
@@ -106,6 +108,10 @@ def run(tmp, evidence, phase, disk, iso):
                     shot("settings")
                     click(233, 371)
                     click(233, 523)
+                    click(245, 140)  # Wallpaper tab
+                    time.sleep(.5)
+                    click(300, 270)  # Second built-in preset
+                    time.sleep(.5)
                     shot("edit")
                 if phase == "malformed":
                     wait(b"air62-home: preferences=discarded", 20)
@@ -139,7 +145,11 @@ def run(tmp, evidence, phase, disk, iso):
 def main():
     root = Path(__file__).resolve().parents[1]
     build = root / "build"
-    evidence = build / "review/air62-home"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--air61", action="store_true",
+                        help="exercise the shared USB Home path with the Air6,1 RAM archive")
+    air61 = parser.parse_args().air61
+    evidence = build / ("review/air61-usb-home" if air61 else "review/air62-home")
     evidence.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="air62-home-", dir="/tmp") as directory:
         tmp = Path(directory)
@@ -161,9 +171,12 @@ def main():
             stream.write(image.data)
         iso = build_iso(str(root), directory, 1280, 800, os.environ.copy(),
                         kernel_path=build / "kernel/srvros.elf",
-                        initramfs_path=build / "air62-home-image/initramfs.tar",
+                        initramfs_path=build / ("air61-home/initramfs.tar" if air61 else "air62-home-image/initramfs.tar"),
                         cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}")
-        for phase in ("save", "restore", "daily"):
+        # The Air6,1 checklist is injected only at staging. Use the shared
+        # USB launcher here, with no Air6,2-specific help asset.
+        phases = ("save", "daily") if air61 else ("save", "restore", "daily")
+        for phase in phases:
             run(tmp, evidence, phase, disk, iso)
             if phase == "daily":
                 require(b"desktools: starting role=text" not in (evidence / "daily.log").read_bytes(),
@@ -179,6 +192,7 @@ def main():
             name, = (name for name, _ in current.entries(directory_entries) if name.endswith(".bmp"))
             capture = current.read("srvros-work/Screenshots/" + name)
             require(capture.startswith(b"BM") and len(capture) > 1000000, "Screenshot missing")
+            require(b"wallpaper=1" in prefs.splitlines(), "Wallpaper did not reach USB")
             require(b"theme_accent=1\n" in prefs and b"cursor_icon=1\n" in prefs, "Settings did not reach USB")
             if phase == "save":
                 saved = prefs, capture
@@ -196,7 +210,7 @@ def main():
         check_clean_image(volume)
         require(ExfatFixture(volume.read_bytes()).read("srvros-work/desktop.conf") == malformed,
                 "Malformed preferences overwritten")
-    print("PASS USB Home save, trial and daily restore, damaged settings preserved and RAM recovery")
+    print("PASS USB Home save, daily accent and wallpaper restore, damaged settings preserved and RAM recovery")
 
 
 if __name__ == "__main__":
