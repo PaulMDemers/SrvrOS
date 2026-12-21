@@ -1,5 +1,6 @@
 """Run each synthetic boot separately and parse the real adapter's output."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import unittest
@@ -47,7 +48,10 @@ class ProCompletion(unittest.TestCase):
                         data += f'pro121-page: sample={n} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=1\n'
                     data += ('pro121-stream: layout=2 watched=4 entries=1048576 matches=3 ring=16 '
                              'shared=49154 guard=1 private_frames=0 writes=0 grant=0\n')
-                data += text + 'pro121-first: end=7 same_table=1 bound=1\n'
+                    text, count = re.subn(r'pro121-clock: point0_done=\d+ released=\d+',
+                                          'pro121-clock: point0_done=7 released=8', text)
+                    self.assertEqual(count, 1)
+                data += text + 'pro121-first: end=9 same_table=1 bound=1\n'
                 data += 'list_running=1 receive_running=1 issued_or_active=0\ntranslation=0 root_present=1\n' * 2
                 data += 'observed=1 fenced=1 domain_verified=0 live_allowed=0\n'
                 for name in logs:
@@ -61,7 +65,8 @@ class ProCompletion(unittest.TestCase):
                 faults = [(b'bound=1', b'bound=0'), (b'fenced=1', b'fenced=0'),
                           (f'bcs={profile}'.encode(), b'bcs=' + b'x'*len(profile))]
                 if stream:
-                    faults.extend([(b'matches=3', b'matches=2'), (b'sample=3 valid', b'sample=2 valid'),
+                    faults.extend([(b'point0_done=7', b'point0_done=8'), (b'matches=3', b'matches=2'),
+                                   (b'sample=3 valid', b'sample=2 valid'),
                                    (b'private_frames=0', b'private_frames=1'), (b'pro121-stream:', b'pro121-absent:')])
                 for old, new in faults:
                     with self.assertRaises(ValueError):

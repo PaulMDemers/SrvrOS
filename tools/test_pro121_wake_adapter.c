@@ -338,6 +338,9 @@ int main(int argc,char **argv) {
     assert(binding_checks && w.released && w.maps==16 && w.retired==16 && w.bcs_count==5);
 #endif
     if(fault_case==16 || fault_case==17) {
+#ifdef PRO121_STREAMLINED
+        assert(w.point_ticks && w.release_ticks>w.point_ticks);
+#endif
         assert(p121_initialize(&w)==(fault_case==16?P121_DISABLED:P121_FIRMWARE));
         for(unsigned i=0;i<5;i++)for(unsigned j=0;j<6;j++) {
             w.bcs[i].words[j]^=1;

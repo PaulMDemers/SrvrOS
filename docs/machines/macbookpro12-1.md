@@ -7389,3 +7389,18 @@ adapter accepted both stable states and refused all 19 pre-wake faults
 without wake writes or blitter samples. No physical staging, GPU reset,
 retirement, VT-d activation, USB timing change, SSD intervention or
 Wi-Fi access.
+
+### Streamlined observation timing · 21 December 2026
+
+The stream image samples the same fenced TSC as the EFI handoff after
+point zero and after verified wake release. It emits both values only
+after closing the temporary wake views. Receipt replay requires import,
+first sample completion, release and survey end in strict order. No
+console output was added inside the wake lease.
+
+For comparison, the three archived init observations of release
+`8aa3bdedad27991c` spanned 2,825.46–2,825.56 ms from import to survey
+end using the Pro's prior 2,700 ticks/µs calibration. Their point-zero
+times were relative to wake only. Compare the complete intervals directly
+and label any reconstructed historical point-zero timing as an estimate.
+The elapsed time from EFI start includes variable loader time.

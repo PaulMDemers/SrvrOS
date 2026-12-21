@@ -29,7 +29,13 @@ enum p121_entry { P121_BLOCKED, P121_DISABLED, P121_FIRMWARE };
 #ifdef SRVROS_PRO121_CONTROLS
 #include <srvros/intel_takeover_preflight.h>
 #endif
+#ifdef PRO121_STREAMLINED
+#include "../../diagnostics/pro121_efi_snapshot.h"
+#endif
 struct p121_wake {
+#ifdef PRO121_STREAMLINED
+    uint64_t point_ticks,release_ticks;
+#endif
 #ifdef SRVROS_PRO121_CONTROLS
     struct intel_takeover_result controls;
 #endif
@@ -256,6 +262,10 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
 #ifdef SRVROS_PRO121_TIMELINE
     w->awake_us=w->lease.last-w->lease.begin;
     if(!p121_bcs(w,0,NULL))goto release;
+#ifdef PRO121_STREAMLINED
+    /* Same clock as EFI import. Defer output until wake is closed. */
+    w->point_ticks=pro121_ticks();
+#endif
 #if defined(PRO121_FIRST) && !defined(PRO121_INIT_AUDIT)
     goto release;
 #endif
@@ -286,6 +296,9 @@ release:
     if(intel_gt_access_close(&w->lease) && w->lease.writes==3 && p121_held(w) &&
        !(p121_load(P_REQ,INTEL_GT_REQUEST)&65535) && !p121_load(P_ACK,INTEL_GT_ACK)) {
         w->released=true;
+#ifdef PRO121_STREAMLINED
+        w->release_ticks=pro121_ticks();
+#endif
         w->phase=8;
 #ifdef SRVROS_PRO121_TIMELINE
         if(w->routes==2)(void)p121_route_sample(w,2);
@@ -309,6 +322,10 @@ static bool upload_boot_ok;
 static void p121_report_wake(const struct p121_wake *w) {
 #ifdef SRVROS_PRO121_TIMELINE
     p121_route_report(w);
+#ifdef PRO121_STREAMLINED
+    if(w->released && w->point_ticks && w->retired==w->maps)
+        console_printf("pro121-clock: point0_done=%u released=%u\n",w->point_ticks,w->release_ticks);
+#endif
 #endif
     const struct intel_engine_census *c=&w->engines;
     console_printf("pro121-wake: phase=%u maps=%u retired=%u writes=%u reason=%u released=%u mapping_writes=0\n",

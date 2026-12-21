@@ -34,6 +34,10 @@ def replay(session, logs, release, *, stream=False):
             not text.index(rows[0]) < text.index('pro121-wake: phase=') < text.index('pro121-init: state=') < text.index(rows[1])):
         raise ValueError('missing EFI or wake binding')
     if stream:
+        stamps = [line for line in text.splitlines() if line.startswith('pro121-clock:')]
+        timing = re.fullmatch(r'pro121-clock: point0_done=(\d+) released=(\d+)', stamps[0]) if len(stamps) == 1 else None
+        if not timing or not int(start[2]) < int(timing[1]) < int(timing[2]) < int(end[1]):
+            raise ValueError('missing or unordered blitter timestamps')
         expected = [f'pro121-page: sample={n} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=1'
                     for n in range(4)]
         expected.append('pro121-stream: layout=2 watched=4 entries=1048576 matches=3 ring=16 '
@@ -41,7 +45,7 @@ def replay(session, logs, release, *, stream=False):
         evidence = [line for line in text.splitlines() if line.startswith(
             ('pro121-stream:', 'pro121-page:', 'pro121-private:', 'pro121-pair:'))]
         if (evidence != expected or
-                not text.index(rows[0]) < text.index(expected[0]) < text.index(expected[-1]) < text.index('pro121-wake: phase=')):
+                not text.index(rows[0]) < text.index(expected[0]) < text.index(expected[-1]) < text.index(stamps[0]) < text.index('pro121-wake: phase=')):
             raise ValueError('invalid streamlined mapping or requester evidence')
     elif 'pro121-stream:' in text:
         raise ValueError('unexpected streamlined evidence')
@@ -53,4 +57,8 @@ def replay(session, logs, release, *, stream=False):
                           ('observed=1 fenced=1 domain_verified=0 live_allowed=0', 1)]:
         if text.count(marker) != count:
             raise ValueError('missing DMA guard')
-    return dict(stages=stages, **survey(text))
+    result = dict(stages=stages, **survey(text))
+    if stream:
+        result['ticks'] = dict(efi=int(start[1]), imported=int(start[2]), point0_done=int(timing[1]),
+                               released=int(timing[2]), end=int(end[1]))
+    return result
