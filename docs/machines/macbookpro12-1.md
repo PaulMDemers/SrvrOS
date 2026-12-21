@@ -7014,3 +7014,29 @@ This validates detection of activity during the control window.
 The engine and client counts differ, so do not infer client-specific
 duration or queue state. No reboot was requested. Late journal
 coverage after user-manager exit still requires a shutdown trial.
+
+### Combined Ubuntu shutdown and first BCS return · 21 December 2026
+
+Release `b2f82be9f7c72745`, session `00066327081d6cb5-00`. Local
+`hardware-macbookpro12-1/late-b2f82be9f7c72745/combined.json` joins
+the archived system journal and USB receipt via the launch record.
+The temporary observer supplied 197 consecutive samples over 9.800 s
+with full running time on both counters. Maximum spacing was 57.331 ms.
+The final read ended 74.466 ms after reboot.target and 34.235 ms before
+the journal stopped. The unit is gone and GRUB next_entry is clear.
+
+All 15 private copies verified and closed. All 668,607 ns of system-wide
+BCS busy time occurred in the three intervals bracketing the helper.
+The BCS counter stayed flat for the remaining 4.200 s and the render
+counter for the final 2.900 s. Neither increased across the 56 complete
+intervals after Plymouth's reboot service started. The measurement
+ends before kernel device shutdown. It cannot exclude later activity,
+identify the ring writer or measure the sleeping engine.
+
+All three mapping stages matched the prior controlled boot and the
+pre-wake GGTT comparison passed. The protected legacy ring was disabled
+at the first read, 2,041–2,043 µs from wake start, 1 µs after acknowledgement.
+Release completed at 3,638 µs. All 16 wake and 4,123 survey mappings
+closed. No grants, GPU mapping writes, reset or retirement. Wi-Fi was
+fenced and both VT-d observations showed translation off. Both standard
+releases verified. The remaining comparison needs an enabled sample.
