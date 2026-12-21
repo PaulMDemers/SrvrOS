@@ -9,14 +9,6 @@ static inline uint16_t shadow_load(uint64_t address) {
 }
 #endif
 
-static bool board_profile(void) {
-    static const uint32_t expected[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
-    if (trial.loads!=12) return false;
-    for (unsigned i=0;i<5;i++)
-        if (info[0][i]!=expected[i] || info[1][i]!=expected[i]) return false;
-    return true;
-}
-
 #ifdef SRVROS_PRO112_FULLROM
 #include "pro112_fullrom.inc"
 #else

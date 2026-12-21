@@ -3322,6 +3322,8 @@ void kmain(void) {
         boot_status("Pro11,2: reading PCIe shadow word zero twice and restoring BAR0\n");
 #elif defined(SRVROS_PRO112_EROM)
         boot_status("Pro11,2: comparing two Wi-Fi ROM reads and restoring BAR0\n");
+#elif defined(SRVROS_PRO112_D11STATE)
+        boot_status("Pro11,2: reading D11 wrapper reset and I/O status with bus mastering off\n");
 #elif defined(SRVROS_PRO112_FULLROM)
         boot_status("Pro11,2: verifying two 234-word Wi-Fi shadow reads with bus mastering off\n");
 #elif defined(SRVROS_PRO112_BOARDID)

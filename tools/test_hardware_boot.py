@@ -4495,6 +4495,9 @@ class InstallTests(unittest.TestCase):
     def test_pro112_pciepi_private_kernel(self):
         self.check_pro112_private_kernel("pciepi")
 
+    def test_pro112_d11state_private_kernel(self):
+        self.check_pro112_private_kernel("d11state")
+
     def test_pro112_fullrom_private_kernel(self):
         self.check_pro112_private_kernel("fullrom")
 

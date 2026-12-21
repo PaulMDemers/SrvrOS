@@ -20,8 +20,15 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
 #ifdef SRVROS_PRO112_SHADOWID
              PRODUCT_DRIFT, VENDOR_DRIFT, EMPTY_IDS,
 #endif
+#ifdef SRVROS_PRO112_D11STATE
+             PROFILE, OTP, ASSERTED, DEAD, RESERVED, RESET_DRIFT, IO_DRIFT,
+             ACTIVE, END_BUSY, SECOND_BUSY, FINAL_BUSY, DROP0, DROP8=DROP0+8,
+#endif
              AFTER };
 static enum fault fault;
+#ifdef SRVROS_PRO112_D11STATE
+static unsigned rows, headers;
+#endif
 #ifdef SRVROS_PRO112_SHADOWID
 static unsigned data_rows;
 static bool captured(void) {
@@ -91,7 +98,17 @@ static uint32_t fixed_read(uint64_t va) {
         return fault==BAD_ID ? 0xffffffff : 0x15034360;
     }
 #ifdef SRVROS_PRO112_CCINFO
-#ifdef SRVROS_PRO112_BOARDID
+#ifdef SRVROS_PRO112_D11STATE
+    if (trial.loads==12) {
+        static const unsigned offsets[]={0x1804,0x1800,0x1500,0x1804};
+        unsigned n=d11.loads;
+        assert(n<8 && va==SLOT_BASE+offsets[n%4]);
+        if (n%4==1) return fault==RESERVED?2:fault==ASSERTED || (fault==RESET_DRIFT && n==5);
+        if (n%4==2) return fault==DEAD?UINT32_MAX:fault==IO_DRIFT && n==6?1:0x1000;
+        return (fault==ACTIVE && !n) || (fault==END_BUSY && n==3) ||
+               (fault==SECOND_BUSY && n==4) || (fault==FINAL_BUSY && n==7);
+    }
+#elif defined(SRVROS_PRO112_BOARDID)
     if (trial.loads==12) {
         assert(va==SLOT_BASE+0x3190 && board.guards<=4);
         return fault==LAST_BUSY && board.guards==4?0x80000023:0x23;
@@ -101,7 +118,7 @@ static uint32_t fixed_read(uint64_t va) {
         static const unsigned offsets[]={4,0x2c,0xac,0x604,0x190};
         unsigned i=(trial.loads-2)%(fault==NO_OPTIONAL?3:5);
         assert(va==SLOT_BASE+0x3000+offsets[i]);
-#ifdef SRVROS_PRO112_BOARDID
+#if defined(SRVROS_PRO112_BOARDID) || defined(SRVROS_PRO112_D11STATE)
         if (fault!=NO_OPTIONAL && fault!=BAD_CAP && fault!=BUSY && fault!=DRIFT) {
             static const unsigned profile[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
             if (fault==PROFILE && i==1) return 1;
@@ -142,6 +159,26 @@ static void invalidate(uint64_t va) {
 #if !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
 void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-cc:")) return;
+#ifdef SRVROS_PRO112_D11STATE
+    if (strstr(fmt,"pro112-d11state")) {
+        bool ok=fault==GOOD || fault==ASSERTED;
+        va_list args;
+        va_start(args,fmt);
+        if (strstr(fmt,"-data:")) {
+            assert(ok && freed==3 && !ram[1][7] && headers==1);
+            assert(va_arg(args,uint64_t)==rows++);
+            assert(!va_arg(args,uint64_t));
+            assert(va_arg(args,uint64_t)==(fault==ASSERTED));
+            assert(va_arg(args,uint64_t)==0x1000);
+            assert(!va_arg(args,uint64_t));
+        } else {
+            assert(!headers++ && va_arg(args,uint64_t)==ok);
+            assert(va_arg(args,uint64_t)==d11.loads);
+        }
+        va_end(args);
+        return;
+    }
+#endif
 #ifdef SRVROS_PRO112_CCINFO
     if (strstr(fmt,"pro112-ccinfo:")) { assert(freed==3 && !ram[1][7]);return; }
 #endif
@@ -201,7 +238,9 @@ void console_printf(const char *fmt,...) {
     data_rows=0;
 #else
     assert(va_arg(ap,uint64_t)==(fault==GOOD
-#if defined(SRVROS_PRO112_CCINFO) && !defined(SRVROS_PRO112_BOARDID)
+#ifdef SRVROS_PRO112_D11STATE
+        || fault==ASSERTED
+#elif defined(SRVROS_PRO112_CCINFO) && !defined(SRVROS_PRO112_BOARDID)
         || fault==NO_OPTIONAL
 #endif
     ));
@@ -209,6 +248,9 @@ void console_printf(const char *fmt,...) {
     va_end(ap);
 }
 bool pro112_fence_held(void) {
+#ifdef SRVROS_PRO112_D11STATE
+    if (fault>=DROP0 && fault<=DROP8 && trial.loads==12 && d11.loads==fault-DROP0) return false;
+#endif
 #ifdef SRVROS_PRO112_CCINFO
 #ifdef SRVROS_PRO112_BOARDID
     if (fault==DROPPED && board.loads==3) return false;
@@ -310,6 +352,10 @@ int main(void) {
         memset(&result,0,sizeof result);
 #endif
 #endif
+#ifdef SRVROS_PRO112_D11STATE
+        memset(&d11,0,sizeof d11);
+        rows=headers=0;
+#endif
         memset(&trial,0,sizeof trial);
         memset(ram,0,sizeof ram);
         memset(&pass,0,sizeof pass);
@@ -326,6 +372,15 @@ int main(void) {
         pro112_barmap_once(&map);
         pro112_barmap_once(&map);
         assert(reports==1);
+#ifdef SRVROS_PRO112_D11STATE
+        assert(headers==1 && rows==((fault==GOOD || fault==ASSERTED)?2u:0u));
+        if (fault>=DROP0 && fault<=DROP8) assert(d11.loads==fault-DROP0);
+        else if (fault==GOOD || fault==ASSERTED || fault==AFTER) assert(d11.loads==8);
+        else if (fault>=DEAD && fault<=FINAL_BUSY) {
+            static const unsigned counts[]={3,2,6,7,1,4,5,8};
+            assert(d11.loads==counts[fault-DEAD]);
+        } else assert(!d11.loads);
+#endif
 #ifdef SRVROS_PRO112_BOARDID
 #ifdef SRVROS_PRO112_FULLROM
         if (fault==DROPPED) assert(board.loads==3 && result.verdict==R11_INCOMPLETE);
@@ -361,7 +416,7 @@ int main(void) {
         else if (fault==BUSY) assert(trial.loads==7);
         else if (fault==NO_OPTIONAL) assert(trial.loads==8);
         else if (fault==INFO_LOSS) assert(trial.loads==4);
-#ifdef SRVROS_PRO112_BOARDID
+#if defined(SRVROS_PRO112_BOARDID) || defined(SRVROS_PRO112_D11STATE)
         else if (fault>=PROFILE) assert(trial.loads==12);
 #endif
         else if (fault==GOOD || fault==AFTER || fault==DRIFT) assert(trial.loads==12);

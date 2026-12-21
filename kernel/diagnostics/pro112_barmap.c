@@ -158,7 +158,19 @@ static bool sample_info(uint64_t link) {
 }
 #endif
 
-#ifdef SRVROS_PRO112_BOARDID
+#if defined(SRVROS_PRO112_BOARDID) || defined(SRVROS_PRO112_D11STATE)
+static bool board_profile(void) {
+    static const uint32_t expected[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
+    if (trial.loads!=12) return false;
+    for (unsigned i=0;i<5;i++)
+        if (info[0][i]!=expected[i] || info[1][i]!=expected[i]) return false;
+    return true;
+}
+
+#endif
+#ifdef SRVROS_PRO112_D11STATE
+#include "pro112_d11state.inc"
+#elif defined(SRVROS_PRO112_BOARDID)
 #include "pro112_boardid.inc"
 #endif
 static bool identify(uint64_t link) {
@@ -220,7 +232,9 @@ static bool transact(const struct limine_memmap_response *map) {
     if (trial.verified) trial.verified=identify(link);
 #ifdef SRVROS_PRO112_CCINFO
     if (trial.verified) trial.verified=sample_info(link);
-#ifdef SRVROS_PRO112_BOARDID
+#ifdef SRVROS_PRO112_D11STATE
+    if (trial.verified) trial.verified=sample_d11(link);
+#elif defined(SRVROS_PRO112_BOARDID)
     if (trial.verified) trial.verified=board_identity(link);
 #endif
 #endif
@@ -282,7 +296,15 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
             (uint64_t)info[i][3],(uint64_t)info[i][4]);
 #endif
     unsigned total=trial.loads;
-#ifdef SRVROS_PRO112_BOARDID
+#ifdef SRVROS_PRO112_D11STATE
+    total+=d11.loads;
+    console_printf("pro112-d11state: ok=%u loads=%u writes=0 attach=0\n",
+        (uint64_t)ok,(uint64_t)d11.loads);
+    if (ok) for (unsigned i=0;i<2;i++)
+        console_printf("pro112-d11state-data: pass=%u before=%x control=%x iost=%x after=%x\n",
+            (uint64_t)i,(uint64_t)d11.sample[i][RESET_BEFORE],(uint64_t)d11.sample[i][RESET_CTL],
+            (uint64_t)d11.sample[i][IO_STATUS],(uint64_t)d11.sample[i][RESET_AFTER]);
+#elif defined(SRVROS_PRO112_BOARDID)
     total+=board.loads+board.guards;
 #ifdef SRVROS_PRO112_FULLROM
     console_printf("pro112-fullrom: ok=%u verdict=%u guards=%u words=%u passes=%u wiped=%u writes=0 attach=0\n",

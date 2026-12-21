@@ -1,0 +1,28 @@
+/* BCM4360 rev 3 D11 rev 42. The boardid fence verifies Gen2 WIN2
+ * 0x70 = 0x18101000 on every controls() call. No window programming.
+ * BCMA agent registers in the second 4 KiB slice, never D11 core space. */
+enum { RESET_BEFORE, RESET_CTL, IO_STATUS, RESET_AFTER, D11_FIELDS };
+static struct {
+    uint32_t sample[2][D11_FIELDS];
+    unsigned loads;
+} d11;
+
+static bool sample_d11(uint64_t link) {
+    static const unsigned offsets[D11_FIELDS]={0x1804,0x1800,0x1500,0x1804};
+    if (!board_profile() || d11.loads) return false;
+    for (unsigned pass=0;pass<2;pass++) {
+        for (unsigned i=0;i<D11_FIELDS;i++) {
+            if (!controls() || !parents(link) || !exact()) return false;
+            uint32_t v=fixed_read(SLOT_BASE+offsets[i]);
+            d11.sample[pass][i]=v;
+            d11.loads++;
+            /* Stop on a busy transition, reserved bits, dead bus or drift.
+             * An asserted reset is evidence only. Never change it. */
+            if (i==IO_STATUS) {
+                if (v>=0xffff || v==0xdead) return false;
+            } else if (i==RESET_CTL ? v>1 : v!=0) return false;
+            if (pass && v!=d11.sample[0][i]) return false;
+        }
+    }
+    return controls() && parents(link) && exact();
+}
