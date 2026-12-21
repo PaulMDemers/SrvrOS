@@ -7274,3 +7274,51 @@ flag changes on each ring page and unchanged fingerprints for adjacent
 pages. `make test-pro121-wake` passed the wake simulation, seven adapter
 tests and eight i915 tests. No changes to reset, retirement, VT-d, USB,
 SSD or Wi-Fi policy.
+
+### Can the five-point wake precede full GGTT surveys? · 21 December 2026
+
+Investigation from `9ad1ffb6f`. Retain the existing order. An EFI record
+at READY establishes the handoff identity. It still needs the post-exit
+live comparison. The two kernel passes check 1,048,576 entries each,
+including aliases of both NVS pages and the ring. The paired display
+fence scan and two watched checkpoints then validate layout, CPU views,
+requester stability and private RAM isolation. The watched baseline
+must match the kernel import before sorting. The interval reservation,
+port seal and verified backing remain mandatory. The final binding
+check occurs after mapping temporary register views and before the
+first forcewake store. An earlier EFI wake would also precede kernel
+display exclusion, cache checks and verification of the Wi-Fi fence.
+
+**RAM counterexamples.** After a clean paired read, change a flag in
+the last entry of each of the 2,048 table blocks in separate trials.
+The 16 ring entries stay identical in every case. The actual full
+comparator rejects each change. A remote mapping of either NVS page
+or any of the 16 ring pages likewise leaves the local slice intact.
+All 18 differences failed comparison. The reader also refused each
+injected ring alias without publishing a snapshot or retaining a view.
+These address checks protect the observation contract. They do not
+prove that any particular alias would cause DMA or that a GPU wake
+would itself submit work.
+
+The five-point host adapter refused missing backing before opening
+any wake views. With its final EFI readiness callback forced false it
+closed all 16 views. Both cases kept the reservation and produced zero
+wake write attempts and zero BCS samples. `make test-pro121-wake`,
+`make test-pro121-efi-import` and `make test-intel-gt-access` passed.
+
+**Timing.** Local `hardware-macbookpro12-1/early-efi/prewake.py`
+checked the three archived five-point boot logs against workspace
+hashes. Six individual full fence passes took 420,511–420,633 µs.
+The wake through release took 107,334–107,482 µs. Even one such pass
+alone exceeds the Pro's 300,000 µs aggregate wake limit. Do not hold
+wake over a scan, extend the deadline or treat later validation as
+permission for an earlier write.
+
+**Next experiment.** In RAM, test a separate observation-only path
+after the paired live import and full fence checks. Omit private frame
+allocation and fill entirely for that profile. Preserve the full
+pre-wake table comparison, layout and alias classification, requester
+and CPU checks, ring reservation, firmware checks and release bounds
+independently of the private rehearsal. This requires new evidence
+before native use. No native code, boot settings, USB timing, SSD,
+Wi-Fi fencing, GPU reset, retirement or VT-d changes in this investigation.

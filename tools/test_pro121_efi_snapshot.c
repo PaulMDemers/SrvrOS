@@ -13,6 +13,9 @@
 enum fault { CLEAN, BUSY, MAP, ATTRIBUTE, UNMAP, WRONG, LEAK, DEVICE,
     FENCE, MISSING, OBSERVER_ALIAS, STAMP_ALIAS, RING, LAST, DRIFT, SMI, CPU };
 static enum fault fault;
+#ifdef PRO121_FIRST
+static unsigned alias_page;
+#endif
 static uint64_t physical;
 static unsigned pass,samples;
 static struct pci_device fake;
@@ -56,6 +59,9 @@ bool vmm_map_page_in_space(uint64_t r,uint64_t va,uint64_t pa,uint64_t flags) {
         if (off==0x808000 && fault==MISSING) simulated[62]=0;
         if (off==0x810000 && fault==OBSERVER_ALIAS) simulated[0]=0x200001;
         if (off==0x810000 && fault==STAMP_ALIAS) simulated[0]=0x201001;
+#ifdef PRO121_FIRST
+        if (off==0x810000 && alias_page) simulated[0]=0x90001001u+4096*alias_page;
+#endif
         if (off==0x81f000 && fault==RING) simulated[2*(16111%512)]^=4096;
         if (off==0xfff000 && fault==LAST) simulated[1022]=0;
         if (off==0xfff000 && fault==DRIFT && pass==2) simulated[1022]^=2;
@@ -108,6 +114,50 @@ static void return_inputs(void) {
     assert(usb_range(4096,2) && !usb_range(8192,1));
     assert(usb_range(3*4096,766) && !usb_range(4096,1));
 }
+#ifdef PRO121_FIRST
+/* Compare a second RAM image against the real paired survey. For every
+ * candidate omitted 4 KiB block, change one flag outside the ring. */
+static void prewake_coverage(const struct pro121_reader *reader) {
+    static uint64_t later[1048576];
+    uint32_t data[1024];
+    for(unsigned block=0;block<2048;block++) {
+        assert(model_words(0x800000+4096*block,1024,data));
+        memcpy(later+512*block,data,sizeof(data));
+    }
+    assert(pro121_table_equal(later,1048576));
+    uint64_t ring[16];
+    memcpy(ring,later+16111,sizeof(ring));
+    for(unsigned block=0;block<2048;block++) {
+        unsigned i=block*512+511;
+        later[i]^=2;
+        assert(!memcmp(ring,later+16111,sizeof(ring)));
+        assert(!pro121_table_equal(later,1048576));
+        later[i]^=2;
+    }
+    /* Remote aliases of both handoff pages and every ring page leave
+     * all 16 local translations intact, even with the original flags. */
+    uint64_t old=later[8192];
+    for(unsigned i=0;i<18;i++) {
+        later[8192]=i<2 ? 0x200001u+4096*i : ring[i-2];
+        assert(!memcmp(ring,later+16111,sizeof(ring)));
+        assert(!pro121_table_equal(later,1048576));
+    }
+    later[8192]=old;
+    assert(pro121_table_equal(later,1048576));
+    /* Exercise the native reader too. A remote ring alias must prevent
+     * publication even when the original ring itself is pristine. */
+    for(alias_page=16111;alias_page<16127;alias_page++) {
+        struct pro121_efi_expected x={.nonce=1,.exited=2,.page=0x200000,.smi=5};
+        struct pro121_efi_snapshot empty={0};
+        assert(!pro121_collect(reader,&x));
+        assert(!memcmp(&x.live,&empty,sizeof(empty)));
+        assert(!retained && !physical && opened==closed);
+    }
+    alias_page=0;
+    puts("Pro pre-wake comparison PASS omitted blocks=2048 remote aliases=18 hardware=0");
+}
+#endif
+
 int main(void) {
     return_inputs();
     root=4096;
@@ -125,6 +175,9 @@ int main(void) {
         assert(valid==(fault==CLEAN));
         if (valid) assert(opened==4123 && pass==2 && x.live.aliases==1032194);
         else assert(!memcmp(&x.live,&empty,sizeof(empty)));
+#ifdef PRO121_FIRST
+        if (valid) prewake_coverage(&reader);
+#endif
         assert(retained==(fault==UNMAP || fault==WRONG || fault==LEAK));
         if (retained) assert(opened==1 && !closed && !admitted());
         else assert(opened==closed && (fault==BUSY || !physical));

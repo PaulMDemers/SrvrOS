@@ -93,7 +93,13 @@ static uint32_t mock_inl(uint16_t port) {
 }
 #define inl mock_inl
 #ifdef PRO121_FIRST
-bool pro121_first_ready(void){return true;}
+/* Isolate the final EFI binding gate from the earlier backing gate. */
+enum { MISSING_BACKING=21, REJECTED_BINDING=22 };
+static unsigned binding_checks;
+bool pro121_first_ready(void){
+    binding_checks++;
+    return fault_case!=REJECTED_BINDING;
+}
 #endif
 #define SRVROS_PRO121_TIMELINE
 #include "../kernel/src/drivers/pro121_wake.inc"
@@ -223,7 +229,23 @@ int main(int argc,char **argv) {
     }
     struct p121_wake w={.g=&g,.fw=&fw};
     assert(display_access_acquire(123,&g.token));
+#ifdef PRO121_FIRST
+    if(fault_case==MISSING_BACKING)p121_ring_verified=false;
+#endif
     p121_run_wake(&w,&gt);
+#ifdef PRO121_FIRST
+    if(fault_case==MISSING_BACKING || fault_case==REJECTED_BINDING) {
+        bool late=fault_case==REJECTED_BINDING;
+        assert(binding_checks==(unsigned)late && w.phase==(late?5u:0u));
+        assert(w.maps==(late?P_COUNT:0u) && w.retired==w.maps && !g.uncertain);
+        assert(!w.lease.write_attempts && !w.lease.writes && !w.lease.pinned);
+        assert(!w.bcs_count && !w.engines.reads && !w.observed && !w.released);
+        assert(p121_ring_held() && p121_initialize(&w)==P121_BLOCKED);
+        assert(display_access_release(&g.token,true));
+        puts("pre-wake refusal verified");
+        return 0;
+    }
+#endif
     p121_report_wake(&w);
 #if defined(PRO121_FIRST) && !defined(PRO121_INIT_AUDIT)
     assert(p121_ring_held() && !intel_bdw_bcs_port_claim(&w));

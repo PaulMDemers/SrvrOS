@@ -11014,8 +11014,9 @@ build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c kernel/diag
 
 .PHONY: test-pro121-wake
 test-core: test-pro121-wake
-test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE)
+test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE) build/tests/pro121-first-adapter$(HOST_EXE) build/tests/pro121-init-adapter$(HOST_EXE) $(P121_FIRST)/reader-test$(HOST_EXE)
 	$<
+	$(P121_FIRST)/reader-test$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_completion.py
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
 build/tests/pro121-first-adapter$(HOST_EXE): private P121_ADAPTER_FLAGS := -DPRO121_FIRST

@@ -17,6 +17,10 @@ class ProCompletion(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
         cmd = ('srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=init '
                'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=' + 'a'*16)
+        for case in (21, 22):
+            with self.subTest(refusal=case):
+                output = subprocess.check_output([str(path), str(case)], input=cmd+'\n', text=True)
+                self.assertEqual(output.strip(), 'pre-wake refusal verified')
         for case, state in [(16, 'preserve_disabled'), (17, 'preserve_firmware'), (4, None), (15, None)]:
             text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
                                            text=True, env=dict(os.environ, PRO121_REPORT='1'))
