@@ -7557,3 +7557,28 @@ states and 35 pre-wake refusals in the linear adapter, receipt replay,
 private RAM, CPU exclusion, EFI import and GT access. GPU reset,
 retirement and VT-d remain blocked. No USB timing, SSD handling or
 Wi-Fi fencing changes.
+
+### Native linear trial with enabled-empty blitter · 21 December 2026
+
+Release `e94df44528f72134` from `a362e5ed7`, session
+`session-00066329c6cc322d-00`. All three USB receipts verified.
+Ubuntu boot ID changed, the one-shot entry cleared and the exit
+checkpoint passed. Both import walks and all six display walks passed.
+Linear classification took 0.593 ms and the separate full-table RAM
+recheck took 1.182 ms. The first sample completed 7,855.683 ms after
+EFI observation started and 2,637.931 ms after import, 43.939 ms earlier
+than the grouped stream run and 45.605 ms earlier than the comparison
+run. These are observed single-boot differences.
+
+All five samples from 2,052 to 105,377 µs relative to wake showed
+head and tail zero, start 0x03eef000, control 0xf001 and low/high
+status 1/0. The enabled-empty path selected preserve_firmware and
+kept the 64 KiB interval sealed. Mapping records matched the previous
+disabled comparison boot. This does not identify the cause of the
+different queue state. All three routing samples showed no active
+mailbox and display audio bus mastering enabled. Firmware and peer
+exclusion remain unproven. No mapping or retirement authority.
+
+Wake released in 107,242 µs, all 16 views closed, and no mapping
+writes occurred. SSD continuity, VT-d inactive and Wi-Fi fencing
+checks passed. No reset, retirement, USB timing changes or rearm.
