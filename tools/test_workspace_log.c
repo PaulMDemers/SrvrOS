@@ -82,7 +82,9 @@ uint64_t bootlog_snapshot_lines(char *out,uint64_t capacity,uint64_t *seq) {
     if (!snapshot_fixture) return bootlog_snapshot(out,capacity,seq);
     size_t n=strlen(snapshot_fixture);assert(n<=capacity);memcpy(out,snapshot_fixture,n);*seq=total;return n;
 }
-uint64_t bootlog_snapshot(char *out,uint64_t capacity,uint64_t *seq) { assert(capacity==snapshot_limit);
+uint64_t bootlog_snapshot(char *out,uint64_t capacity,uint64_t *seq) {
+    assert(capacity==snapshot_limit || (allow_extended_wrap && defer_snapshot &&
+        snapshot_limit==BOOTLOG_FULL_CAPTURE_CAPACITY && capacity==BOOTLOG_LARGE_CAPTURE_CAPACITY));
     uint64_t n=snapshot_bytes<capacity?snapshot_bytes:capacity,skip=snapshot_bytes-n;
     if(snapshot_bytes==8)memcpy(out,"test log",8);
     else for(uint64_t i=0;i<n;i++)out[i]=(char)((skip+i)%251);
@@ -471,7 +473,12 @@ count=0;snapshot_bytes=8;
     assert(checkpoint==2 && writes==old_writes+2 && strstr(path,"session-b.log"));
     presenting=true;ticks=due;periodic_attempt();
     assert(writes==old_writes+2 && workspace_log_stop() && writes==old_writes+3 && strstr(path,"exit.log"));
-    assert(find(path)->node.size==BOOTLOG_LARGE_CAPTURE_CAPACITY);
+    assert(find(path)->node.size==snapshot_bytes);
+    count=0;
+    snapshot_bytes=8;total=8;
+    assert(workspace_log_start_present_home(recent_frame));
+    snapshot_bytes=BOOTLOG_FULL_CAPTURE_CAPACITY+123;total=snapshot_bytes;
+    assert(workspace_log_stop() && find(path)->node.size==BOOTLOG_FULL_CAPTURE_CAPACITY);
     snapshot_bytes=8;total=100;
     puts("workspace-log: PASS sustained presentation defers until idle, rolling saves and pending exit");
     count=0;

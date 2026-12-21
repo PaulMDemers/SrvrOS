@@ -99,7 +99,7 @@ static bool discover(struct hda_codec *c,struct hda_core *h,enum hda_profile pro
         c->afg=1;
         if(!verb(c,1,0xf20,0,&c->subsystem)) return false;
         bool air7=address==0 && c->vendor==0x10134208 &&
-            ((profile==HDA_AIR7 && c->subsystem==0x106b7d00) ||
+            (((profile==HDA_AIR7 || profile==HDA_AIR7_1) && c->subsystem==0x106b7d00) ||
              (profile==HDA_AIR7_2 && c->afg==1 && c->subsystem==0x106b7e00));
         bool pro121=profile==HDA_PRO12_1 && address==0 && c->vendor==0x10134208 && c->subsystem==0x106b7b00;
         bool pro=pro121 || (profile==HDA_PRO11_2 && c->vendor==0x10134208 && c->subsystem==0x106b5e00);

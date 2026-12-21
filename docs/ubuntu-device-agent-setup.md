@@ -518,6 +518,10 @@ retains terminal containment for fatal mounted ownership; see the
 [Air6,1 startup diagnostic](macbookair6-1-battery.md#startup-timing-and-automated-reopen-diagnostic).
 It does not change ordinary desktop timing or establish native reopen acceptance.
 
+For [Air7,1 services](machines/macbookair7-1.md#home-services-trial-2026-12-19),
+use the dedicated `air71-services` kernel with the Air7,1 battery model
+and exact EFI rehearsals. Reopen this profile with `desktop home`.
+
 The v55 combined profile adds `--desktop-services` to `--desktop-battery`.
 It enables the existing brightness, HDA, read-only CPU/SMC and ECM providers,
 without scaling or an isolated AML probe. Use `--services` with the ordinary

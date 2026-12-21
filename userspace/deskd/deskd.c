@@ -4,6 +4,8 @@
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
 #include "battery_dim.h"
+#include "volume_keys.h"
+#include "battery_runtime.h"
 #include <srvros/desk_log.h>
 #include <srvros/desk_paths.h>
 #include <srvros/desk_image_job.h>
@@ -293,7 +295,8 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
+    unsigned home_loaded,home_accent,home_wallpaper;
+    bool air61_light,air71_range,light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -305,6 +308,8 @@ struct session {
     uint64_t gateway_notice_until;
     struct srv_battery_status battery_status;
     int battery_result;
+    struct desk_runtime runtime;
+    unsigned estimate_samples,last_minutes,last_mw;
     struct desk_battery_alert battery_alert;
     uint64_t battery_notice_serial;
     uint64_t launch_notice_serial,launch_notice_at,last_launch_pid;
@@ -1205,6 +1210,22 @@ static void battery_update(struct session *s,int force) {
         s->battery_latest_ac=ac;
         s->battery_last=value.generation;
     }
+    if(s->air61_light) {
+        uint64_t previous=s->runtime.generation;
+        desk_runtime_update(&s->runtime,view.fresh?&value:NULL);
+        unsigned minutes=s->runtime.minutes;
+        if(minutes) {
+            snprintf(view.label,sizeof(view.label),"%u%% ~%uh%02um",value.soc,minutes/60,minutes%60);
+            if(s->runtime.generation!=previous) {
+                s->estimate_samples++;
+                s->last_minutes=minutes;
+                s->last_mw=s->runtime.mw;
+            }
+        } else if(s->runtime.mw) {
+            unsigned tenths=(s->runtime.mw+50)/100;
+            snprintf(view.label,sizeof(view.label),"%u%% %u.%u W",value.soc,tenths/10,tenths%10);
+        }
+    }
     unsigned warning=desk_battery_alert_update(&s->battery_alert,result?NULL:&value);
     if(warning && s->scene.apps && !s->exiting) {
         struct desk_notification text={0};
@@ -1291,7 +1312,7 @@ static void preferences_changed(struct session *s) {
     }
     clock_update(s,1);
     for(int n=0;n<session_capacity(s);n++) if(session_client(s,n)->pid) session_client(s,n)->preferences_dirty=1;
-    if(s->usb_home && s->preferences.status==DESK_PREF_SAVED)
+    if(s->usb_home && !s->air61_light && s->preferences.status==DESK_PREF_SAVED)
         desk_log("air62-home: applied accent=%u cursor=%u\n",
             s->preferences.value.theme_accent,s->scene.cursor_icon);
     if(s->trace) desk_log("deskd: preferences revision=%llu status=%u text=%u offset=%d flags=%u wallpaper=%u pointer_speed=%u acceleration=%u disable_while_typing=%u tap_to_click=%u two_finger_tap=%u theme_accent=%u glass_level=%u theme_style=%u cursor_icon=%u cursor_scale=%u wallpaper_layout=%u\n",
@@ -2487,10 +2508,13 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
             /* Width encodes the keyboard command plus one. Zero queries.
              * Height advertises available, awaiting baseline or unavailable. */
             if(s->keyboard_range) {
-                if(p->width && p->width<=256 && focus && !p->value)
-                    gui_brightness(SRV_LIGHT_KBD_SET+p->width-1);
+                if(p->width && p->width<=256 && focus && !p->value) {
+                    int requested=gui_brightness(SRV_LIGHT_KBD_SET+p->width-1);
+                    if(s->air71_range)
+                        desk_log("air71-slider: requested=%u result=%d\n",p->width-1,requested);
+                }
                 int level=gui_brightness(SRV_LIGHT_KBD_QUERY);
-                c->brightness_reply.height=level==-1?3:level==-2 && s->range_trial?2:1;
+                c->brightness_reply.height=level==-1?3:level==-2 && (s->range_trial || s->air61_light || s->air71_range)?2:1;
                 c->brightness_reply.width=level>=0?(unsigned)level+1:0;
             }
         }
@@ -3152,6 +3176,12 @@ static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
 }
 #include "wifi_check.h"
 
+static bool usb_documents_ready(void) {
+    const char *path=DESK_WORKSPACE_HOME "/Documents";
+    struct stat info;
+    return (mkdir(path,0755)==0 || errno==EEXIST) && !stat(path,&info) && S_ISDIR(info.st_mode);
+}
+
 int main(int argc,char **argv) {
     const char *account_home=NULL;
     if(argc==7 && !strcmp(argv[1],DESKTOP_SESSION_CHILD_ARG) && !strcmp(argv[2],"--apps-trace") &&
@@ -3199,13 +3229,9 @@ int main(int argc,char **argv) {
         if(result!=DESKTOP_SESSION_NOTSUP)return result;
         srv_puts("deskd: scoped switching unavailable in this diagnostic lifetime\n");
     }
-    if(usb_home) {
-        const char *documents=DESK_WORKSPACE_HOME "/Documents";
-        struct stat info;
-        if((mkdir(documents,0755)<0 && errno!=EEXIST) || stat(documents,&info) || !S_ISDIR(info.st_mode)) {
-            srv_puts("deskd: USB Documents unavailable. Check Home or use desktop ram.\n");
-            return 1;
-        }
+    if(usb_home && !usb_documents_ready()) {
+        srv_puts("deskd: USB Documents unavailable. Check Home or use desktop ram.\n");
+        return 1;
     }
     if(usb_home || temporary_home || ssd_files)argv[1]="--apps";
     struct srv_profile_session selected_profile={0};char portable_path[160];const char *profile_home=NULL;
@@ -3461,6 +3487,9 @@ int main(int argc,char **argv) {
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
     bool pro112_keys=retina_home && light_mode==SRV_LIGHT_PRO112_KEYS;
     bool air61_keys=light_mode==SRV_LIGHT_AIR61_KEYS;
+    s.air71_range=light_mode==SRV_LIGHT_AIR71_RANGE;
+    bool air71_keylight=s.air71_range || light_mode==SRV_LIGHT_AIR71_KEYLIGHT;
+    bool air71_keys=air71_keylight || light_mode==SRV_LIGHT_AIR71_KEYS;
     bool air72_keys=wifi_ready && light_mode==SRV_LIGHT_DESKTOP;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
     struct trial_wait_stats waits={0};
@@ -3470,12 +3499,24 @@ int main(int argc,char **argv) {
          (pro112_keys && bar_audio.codec_subsystem==0x106b5e00));
     if(s.speaker_keys) s.scene.sound_visible=true;
     s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
-    s.keyboard_range=s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.air61_light=air61_keys;
+    /* The Air6,1 supervisor still launches --home-apps. Share USB save
+     * and cooperative exit semantics without changing the supervisor ABI. */
+    if(air61_keys && ordinary_home && !profile_home && !account_home) {
+        if(access(DESK_WORKSPACE_HOME "/.workspace",R_OK) || access(DESK_WORKSPACE_HOME,W_OK) ||
+           !usb_documents_ready()) {
+            gfx_console_mute(0);
+            srv_puts("deskd: prepared Air6,1 USB Home unavailable\n");
+            return 1;
+        }
+        s.usb_home=true;
+    }
+    s.keyboard_range=air61_keys || s.air71_range || s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
     s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
-    s.light_keys=pro112_keys || air61_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.light_keys=pro112_keys || air61_keys || air71_keys || s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
@@ -3581,7 +3622,7 @@ int main(int argc,char **argv) {
             "F1 dim    F2 brighten    F12 finish trial and save report");
         spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
     }
-    else if((wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
+    else if((air61_keys || wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
             !access("/Home-check.txt",R_OK)) {
         desk_log("deskd: opening Home hardware checklist\n");
         spawn_app(&s,DESK_APP_TEXT,"/Home-check.txt");
@@ -3591,6 +3632,10 @@ int main(int argc,char **argv) {
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
+    if(air71_keys && !s.scene.notice[0])
+        strcpy(s.scene.notice,air71_keylight?
+            "F1/F2 Display    F5/F6 Keyboard (start dark, F5 first)    F10-F12 Sound":
+            "F1/F2 Brightness    F10 Mute    F11/F12 Volume    Shift+F1 Help");
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(pro81_present)strcpy(s.scene.notice,pro81_reopen ?
@@ -4217,7 +4262,17 @@ int main(int argc,char **argv) {
         if(apps || coexist || control_capture)battery_update(&s,0);
         if(apps) {
             uint64_t now=srv_ticks();
-            if(desktop_preferences_poll(&s.preferences,now)) preferences_changed(&s);
+            bool loading=s.preferences.loading;
+            if(desktop_preferences_poll(&s.preferences,now)) {
+                preferences_changed(&s);
+                if(s.usb_home && loading && !s.preferences.loading && s.preferences.existing &&
+                   s.preferences.status==DESK_PREF_SAVED) {
+                    s.home_loaded=1;
+                    s.home_accent=s.preferences.value.theme_accent;
+                    s.home_wallpaper=s.scene.wallpaper;
+                    desk_log("usb-home-loaded: accent=%u wallpaper=%u\n",s.home_accent,s.home_wallpaper);
+                }
+            }
             wallpaper_removal_tick(&s,now);clock_update(&s,0);wallpaper_tick(&s,now);notifications_tick(&s);
         }
         if(apps && !s.parked) {
@@ -4313,7 +4368,7 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
-            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || air72_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
+            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || ((air61_keys || air71_keys || air72_keys || s.speaker_keys) && key.usage>=SRV_KEY_F10)) &&
                key.usage<=SRV_KEY_F12 &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
@@ -4323,21 +4378,17 @@ int main(int argc,char **argv) {
                 }
                 struct srv_audio_status audio={0};
                 unsigned fn=key.usage-SRV_KEY_F8+8;
+                if(air71_keys) desk_log("air71-keys: F%u pressed\n",fn);
                 if(!sound_query(&audio)) strcpy(s.scene.notice,s.audio_trial?"Audio unavailable    F9 finish":
                     audio.headphone_present?"Unplug headphones to use speakers":"Speakers unavailable");
                 else if(audio.pending || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY))
                     strcpy(s.scene.notice,"Audio busy    Try again");
                 else {
-                    unsigned level=audio.volume;
-                    if(level) s.sound_last_volume=level;
-                    if(fn==10) level=level?0:(s.sound_last_volume?s.sound_last_volume:10);
-                    if(fn==11) level=level>5?level-5:0;
-                    if(fn==12) {
-                        unsigned limit=air61_keys || air72_keys?100:25;
-                        level=level+5<limit?level+5:limit;
-                    }
+                    unsigned limit=air61_keys || air72_keys?100:25;
+                    unsigned level=air71_keys?air71_volume_key(fn,audio.volume,&s.sound_last_volume):
+                        desk_volume_key(fn,audio.volume,limit,&s.sound_last_volume);
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
-                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air72_keys?"air72-audio":pro112_keys?"pro112-audio":"air62-audio",fn,level,result);
+                    desk_log("%s: F%u volume=%u result=%d\n",air61_keys?"air61-audio":air71_keys?"air71-audio":air72_keys?"air72-audio":pro112_keys?"pro112-audio":"air62-audio",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
                     else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
                         audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
@@ -4349,7 +4400,7 @@ int main(int argc,char **argv) {
                !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
                (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && !s.audio_trial && key.usage==SRV_KEY_F12) ||
-                ((air61_keys || pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
+                ((air61_keys || air71_keylight || pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
                 bool repeating_light=(s.keyboard_range || pro121_keys) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F12) {
@@ -4359,9 +4410,12 @@ int main(int argc,char **argv) {
                 if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
                     bool down=key.usage==SRV_KEY_F5;
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
-                    if(air61_keys || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
+                    if(air61_keys || air71_keylight || pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
+                        if(s.air71_range && (key.flags&SRV_KEY_REPEAT) && level==-4) continue;
                         const char *key_name=down?"F5":"F6";
-                        desk_log("%s: received %s result=%d\n",air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        if(s.air71_range && (key.flags&SRV_KEY_REPEAT))
+                            desk_log("air71-repeat: %s result=%d\n",key_name,level);
+                        else desk_log("%s: received %s result=%d\n",air71_keylight?"air71-keylight-input":air61_keys?"air61-keys":air72_keys?"air72-keys":pro121_keys?"pro121-keys":"air62-keys",key_name,level);
                         if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -4381,7 +4435,7 @@ int main(int argc,char **argv) {
                 }
                 bool dim=key.usage==SRV_KEY_F1;
                 int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
-                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
+                desk_log("%s: key=%s percent=%d\n",air61_keys?"air61-light":air71_keys?"air71-light":air72_keys?"air72-light":"air62-light",dim?"F1":"F2",percent);
                 if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                     "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 else snprintf(s.scene.notice,sizeof(s.scene.notice),
@@ -4460,7 +4514,8 @@ int main(int argc,char **argv) {
                 drag=resize=-1;pointer_cancel(&s);if(s.scene.launcher_open) launcher_close(&s);else launcher_open(&s);continue;
             }
             if((key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT) &&
-                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) && key.usage==SRV_KEY_F1) {
+                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META)) &&
+                (!(key.modifiers&SRV_KEY_SHIFT) || air71_keys) && key.usage==SRV_KEY_F1) {
                 drag=resize=-1;pointer_cancel(&s);
                 if(s.scene.launcher_open) launcher_close(&s);
                 if(s.scene.calendar_open) calendar_close(&s);
@@ -4517,13 +4572,13 @@ int main(int argc,char **argv) {
             int live=0;for(unsigned n=0;n<LIFE_LAUNCH_SLOTS;n++)live|=life_state(&worker.launch[n].state)!=LIFE_IDLE;
             for(int i=0;i<session_capacity(&s);i++) live|=session_client(&s,i)->pid!=0;
             if(!live && !s.wallpaper_removal.phase) {
-                if(s.session_child || usb_home) {
+                if(s.session_child || s.usb_home) {
                     if(!s.exit_wait)s.exit_wait=srv_ticks();
                     int saved=s.discard_settings?1:desktop_preferences_finish(&s.preferences,srv_ticks());
-                    if(saved<0 || (!saved && usb_home && srv_ticks()-s.exit_wait>1500)) {
-                        s.save_failed=usb_home;
+                    if(saved<0 || (!saved && s.usb_home && srv_ticks()-s.exit_wait>1500)) {
+                        s.save_failed=s.usb_home;
                         session_end_cancel(&s,"preferences",0);
-                        strcpy(s.scene.notice,usb_home?"Settings not saved. Stay here or use the SrvrOS menu to retry or discard.":
+                        strcpy(s.scene.notice,s.usb_home?"Settings not saved. Stay here or use the SrvrOS menu to retry or discard.":
                             "Session kept: preferences could not be saved. Check Settings before trying again.");
                         desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
                     } else {
@@ -4816,7 +4871,7 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-36,canvas.width,36});
             }
         }
-        if(wifi_ready || (discharge && connected_power)) {
+        if(air61_keys || wifi_ready || (discharge && connected_power)) {
             /* An SMC refresh can finish between loop entry and battery_update. */
             uint64_t now=loop_now;
             if(s.battery_status.sampled_us>now) now=(uint64_t)srv_monotonic_us();
@@ -5793,10 +5848,10 @@ int main(int argc,char **argv) {
             (unsigned long long)power_start,(unsigned long long)panel_trial.before[0],
             (unsigned long long)panel_trial.after[0],(unsigned long long)panel_trial.before[1],
             (unsigned long long)panel_trial.after[1],(unsigned)(panel_trial.invalid || panel_trial.lowered));
-    if(wifi_ready && dim_timer.dims)
+    if((air61_keys || wifi_ready) && dim_timer.dims)
         desk_log("desktop-battery-dim: dims=%u shortest_us=%llu input_restores=%u\n",
             dim_timer.dims,(unsigned long long)dim_timer.shortest_us,dim_timer.input_restores);
-    if(wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
+    if(air61_keys || wifi_ready)desk_log("desktop-battery-source: reads=%llu first_gen=%llu last_gen=%llu first_ac=%u last_ac=%u changes=%u\n",
         (unsigned long long)s.battery_reads,(unsigned long long)s.battery_first,(unsigned long long)s.battery_last,
         s.battery_initial_ac,s.battery_latest_ac,s.battery_changes);
     if(coexist)desk_log("desktop-battery: reads=%llu first_gen=%llu last_gen=%llu cached=yes\n",
@@ -5810,6 +5865,15 @@ int main(int argc,char **argv) {
             failed?"NO":"yes",(unsigned long long)coexist_begin,(unsigned long long)coexist_end,
             (unsigned long long)coexist_loops,(unsigned long long)coexist_gap,
             (unsigned long long)coexist_sent,(unsigned long long)coexist_ack,(unsigned long long)(frames-coexist_frames),coexist_workspace?"workspace":coexist_files?"image":"ram");
+    }
+    if(s.air61_light && s.usb_home) {
+        desk_log("air61-appearance: loaded=%u initial_accent=%u initial_wallpaper=%u accent=%u wallpaper=%u\n",
+            s.home_loaded,s.home_accent,s.home_wallpaper,s.preferences.value.theme_accent,(unsigned)s.scene.wallpaper);
+        desk_log("air61-home-save: committed=%u finished=%u discarded=%u dirty=%u gateway_started=%u gateway_passed=%u\n",
+            (unsigned)s.end_committed,(unsigned)s.preferences.finish_complete,(unsigned)s.discard_settings,
+            (unsigned)s.preferences.dirty,(unsigned)s.gateway_started,(unsigned)s.gateway_passed);
+        desk_log("air61-runtime: samples=%u last_minutes=%u last_mw=%u active=%u\n",
+            s.estimate_samples,s.last_minutes,s.last_mw,(unsigned)(s.runtime.minutes!=0));
     }
     if(usb_home)desk_log("air62-home: preferences=%s\n",s.discard_settings?"discarded":
         s.preferences.finish_complete?"saved":"incomplete");

@@ -105,12 +105,14 @@ class ServiceTests(unittest.TestCase):
                     receive()
             with patch.dict(hashes,{service.boot.AIR_HANDOFF:'0'*64}), self.assertRaises(ValueError):
                 receive()
-            for version, home in (("v22", service.EFI_HOME_PROFILE), ("v54", service.EFI_BATTERY_HOME_PROFILE)):
+            for version, home in (("v22", service.EFI_HOME_PROFILE), ("v54", service.EFI_BATTERY_HOME_PROFILE),
+                                  ("v55", service.EFI_SERVICES_HOME_PROFILE), ("v55-keys", service.EFI_KEYS_HOME_PROFILE),
+                                  ("v55-range", service.EFI_RANGE_HOME_PROFILE)):
                 with patch.dict(data, config_version=home):
                     receive()
                     for bad in (dict(config_version=home.replace('air71', 'air72')),
                                 dict(config_version=home.replace('6ada85bb', '37d8c5d0')),
-                                dict(config_version=home.replace(version, 'v55')),
+                                dict(config_version=home.replace(version, 'v58')),
                                 dict(config_version=home.replace(version, 'v53')),
                                 dict(native_scanout_version=3), dict(desktop_present_version=3),
                                 dict(source_bound=False), dict(efi_config_handoff=0)):

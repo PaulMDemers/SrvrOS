@@ -2898,6 +2898,73 @@ separately. Verify the first bootstrap TX count and final connection's
 DHCP, Ethernet and worker totals. Keep all eight file, teardown and
 Ubuntu recovery checks. The records contain counts and durations only.
 
+#### Air6,1 Unified Home
+
+On the matched Air6,1, `make air61-home-wifi` selects the private
+saved-network build for ordinary staging. `make air61-home-offline`
+clears that selection after building offline Home. Use
+`python3 tools/hardware_boot.py stage --desktop-volume UUID` for either.
+A leftover Wi-Fi kernel alone does not enable the private package.
+The [saved-network privacy notes](#air61-saved-networks) apply.
+
+Run `make test-smc test-backlight test-power test-display-present test-air61-wifi`.
+For the [connected workload](#air61-connected-workload) checklist add `--air-bcm4360-desktop-profiles-guide`
+to staging. Only that staged RAM image gets the checklist. Check sustained
+drag and missing-workspace recovery in QEMU before installation.
+
+For the full lighting check, follow these steps separately.
+
+1. Start on AC with a saved network. Confirm automatic connection.
+   Press F5 to establish off on the write-only keyboard light, wait two
+   seconds, then raise to full with F6. Lower one step and move the
+   Settings > Devices keyboard slider to midrange. Leave it on for exit.
+2. Try F1 and F2. Set the panel above half brightness. Unplug AC and
+   confirm battery status. Leave the keyboard and trackpad untouched
+   for 75 seconds. Confirm a dim and move the pointer to restore.
+3. Wait for a second dim. Restore AC without touching the controls.
+   Confirm restoration, drag a window and exit with Ctrl+Alt+Esc.
+4. Verify `air61-keys` peak 255 and final zero, slider and automatic
+   off counts, two matched panel dims and restores, no panel errors,
+   original duty at handback, at least 60 seconds per idle interval and
+   an input restore. Check the AC transitions, Wi-Fi lease, service
+   shutdown and display retirement alongside the visible results.
+
+#### Air6,1 connected workload
+
+Build `make air61-home-wifi build/kernel/srvros.elf test-battery-view test-preferences`.
+Run `python3 tools/air62_home_smoke.py --air61` against disposable media.
+The guest uses the shared USB Home launcher and Air6,1 RAM archive. It
+checks screenshot bytes and preference persistence across boots, refusal
+to overwrite malformed settings and RAM recovery. It does not exercise
+the laptop's hardware supervisor.
+
+Use the guided staging option above. Keep the workspace attached throughout.
+F1/F2 should change the panel, F5 then F6 should light the keyboard.
+Select Graphite under Accent color and Sand under Wallpaper. Leave both
+selected. Hide private content before Cmd+Shift+3.
+The screenshot stays in Home/Screenshots on USB. Unplug AC, press Ctrl+Alt+G
+once on linked Wi-Fi and exercise windows, scrolling and low-volume audio
+during the gateway check. After it finishes, leave
+the panel untouched for 75 seconds, move the pointer and reconnect AC.
+Verify the screenshot in Files. Exit with Ctrl+Alt+Esc.
+
+While discharging, watts give way to estimated time after at least four
+distinct samples spanning ten seconds. The estimate divides remaining
+energy by mean power over up to eight readings. A load change can shift
+it substantially. AC, stale readings or a gap over six seconds clear it.
+Use `python3 tools/air61_home_report.py --combined SESSION_DIRECTORY`
+on the archived return. Check visible results and the actual saved files
+separately. The report uses a prior snapshot for startup evidence only
+when its flush timestamp appears in the same session's exit log.
+Air6,1 Home retains up to 512 KiB at exit and limits periodic saves to
+256 KiB. A sufficiently long run can still lose startup evidence.
+
+Archive the first session and verify the two saved preset indices are 1.
+Boot the same release and workspace again on AC. Check both selections
+before editing, inspect the screenshot and exit after 45 seconds. Add
+`--reopen SECOND_SESSION_DIRECTORY` to the first report command to check
+the second startup and exit against the first save.
+
 #### Air6,1 saved networks
 
 For the matched Air6,1 only, use the private STA dependency and

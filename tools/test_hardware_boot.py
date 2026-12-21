@@ -675,7 +675,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-profiles", "check", "power"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "desktop-guide", "desktop-profiles", "desktop-profiles-guide", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -699,7 +699,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/air61-home/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 11):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""] * 15):
             for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "check", "home", "desktop"}:
                 with self.assertRaisesRegex(ValueError, "attach/prepare"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
@@ -717,6 +717,18 @@ class InstallTests(unittest.TestCase):
             kernel.write_text("private combined kernel")
             combined = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop")
             saved = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles")
+            offline = self.root / "build/air61-services/srvros.elf"
+            offline.parent.mkdir()
+            offline.write_text("offline kernel")
+            fallback = self.stage / boot.stage(desktop_volume="37d8c5d0")
+            self.assertEqual((fallback / "srvros.elf").read_bytes(), offline.read_bytes())
+            (kernel.parent / "home.enabled").touch()
+            self.assertEqual(boot.stage(desktop_volume="37d8c5d0"), saved.name)
+            self.assertEqual(boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop"), combined.name)
+            guided = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles-guide")
+            with tarfile.open(guided / "initramfs.tar") as image:
+                self.assertEqual(image.extractfile("Home-check.txt").read(), boot.AIR61_HOME_GUIDE)
+            self.assertNotEqual(guided, saved)
             with patch.object(boot, "air61_desktop_host", return_value=False):
                 with self.assertRaisesRegex(ValueError, "MacBookAir6,1"):
                     boot.stage(desktop_volume="37d8c5d0", air_bcm4360="desktop-profiles")
@@ -1043,6 +1055,24 @@ class InstallTests(unittest.TestCase):
             self.assertEqual((trial / "limine.conf").read_text(),
                              cfg.replace(release, adaptive).replace("home-idle-trial", "home-adaptive-trial"))
 
+    def test_air71_range_isolation(self):
+        for host,extra in ((boot.AIR_HOME, {}), (None, {}), (boot.AIR71_HOME, dict(air71_keylight=True)),
+                           (boot.AIR71_HOME, dict(desktop_services=False)), (boot.AIR71_HOME, dict(desktop_basic=True))):
+            self.air_host.return_value=host
+            opts=dict(desktop_battery=True, desktop_services=True, air71_keylight_range=True)
+            opts.update(extra)
+            with self.assertRaisesRegex(ValueError,"Keyboard light"):
+                boot.stage(desktop_volume="6ada85bb", **opts)
+
+    def test_air71_keyboard_isolation(self):
+        for host,extra in ((boot.AIR_HOME,{}),(None,{}),(boot.AIR71_HOME,dict(desktop_basic=True)),
+                           (boot.AIR71_HOME,dict(desktop_battery=False)),(boot.AIR71_HOME,dict(repeat=2))):
+            self.air_host.return_value=host
+            opts=dict(desktop_battery=True, desktop_services=True, air71_keylight=True)
+            opts.update(extra)
+            with self.assertRaisesRegex(ValueError,"Keyboard light"):
+                boot.stage(desktop_volume="6ada85bb", **opts)
+
     def test_ordinary_air_desktop(self):
         for prefix, kernel, helper in ((boot.AIR_HOME, "air72-desktop", "intel-gt-early"),
                                        (boot.AIR71_HOME, "air71-desktop", "intel-gt-air71")):
@@ -1052,12 +1082,16 @@ class InstallTests(unittest.TestCase):
     def check_ordinary_air_desktop(self, prefix, kernel, helper):
         self.air_host.return_value = prefix
         for name in ("limine-binary/BOOTX64.EFI", f"{helper}/AIRBOOT.EFI",
-                     f"{kernel}/srvros.elf", "initramfs.tar"):
+                     f"{kernel}/srvros.elf", "air71-services/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         for opts in ({}, dict(desktop_basic=True), dict(desktop_battery=True),
-                     dict(desktop_battery=True, desktop_services=True)):
+                     dict(desktop_battery=True, desktop_services=True),
+                     dict(desktop_battery=True, desktop_services=True, air71_keylight=True),
+                     dict(desktop_battery=True, desktop_services=True, air71_keylight_range=True)):
+            if (opts.get("air71_keylight") or opts.get("air71_keylight_range")) and prefix != boot.AIR71_HOME:
+                continue
             with patch.object(boot, "ROOT", self.root), patch.object(
                     boot.subprocess, "check_output", side_effect=["a"*40, ""]), patch.object(
                     boot.subprocess, "run") as strip:
@@ -1070,8 +1104,11 @@ class InstallTests(unittest.TestCase):
             stage = self.stage / release
             m = boot.verify(stage)
             self.assertTrue(m["config_version"].startswith(prefix))
+            self.assertEqual("srvros.smc=air71-range" in (stage/"limine.conf").read_text(),bool(opts.get("air71_keylight_range")))
+            self.assertEqual("srvros.smc=air71-keys" in (stage/"limine.conf").read_text(),bool(opts.get("air71_keylight")))
             self.assertTrue(m["source_bound"])
-            self.assertEqual((stage / "srvros.elf").read_text(), f"{kernel}/srvros.elf")
+            expected = "air71-services" if prefix == boot.AIR71_HOME and opts.get("desktop_services") else kernel
+            self.assertEqual((stage / "srvros.elf").read_text(), f"{expected}/srvros.elf")
             self.assertEqual((stage / boot.AIR_HANDOFF).read_text(), f"{helper}/AIRBOOT.EFI")
             cfg = (stage / "limine.conf").read_text()
             self.assertIn("srvros.desktop=session", cfg)

@@ -1,7 +1,176 @@
 # MacBookAir7,1 / A1465
 
-Updated 2026-12-16. Linux inventory complete. Console and diagnostic VM
+Updated 2026-12-20. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
+
+## Full keyboard brightness in Home, 2026-12-20
+
+On `device/macbookair7-1/desktop`, keep the existing companion pins and
+use the Settings → Devices keyboard slider already provided by desktools.
+The `--air71-keylight-range` option replaces `--air71-keylight` in the
+stage command below. It selects `srvros.smc=air71-range`. The limited
+and read-only profiles keep their original permissions. The same hardware
+and LKSB checks apply. The slider stays disabled until an explicit F5
+off command completes on each visit. It shows the requested level because
+the device is write-only. F5 and F6 repeat in steps of 16 with a final
+step to 255. New requests can replace pending ones while one worker
+serializes the controller writes. Exit cancels pending input and sends
+off if needed before display handback.
+
+Run `make test-smc test-keyboard test-settings test-slider test-air71-home`
+and `build/tests/gui-host`, then use `--air71-range-model` and both
+exact EFI paths. On AC with the workspace attached, start dark. In
+Settings → Devices press F5, hold F6 to full, release and hold F5 to
+dark. Verify repeat stops on release. Drag keyboard brightness low, high
+and halfway. Leave it halfway. Exit with Control + Option + Escape,
+check for dark keys and wait for the save. Run `desktop home` and repeat
+if dark. Exit, wait for the save, then `reboot`. Compare the repeat and
+slider receipts with both exits and the observed light levels.
+
+### Full-range native return, 2026-12-20
+
+Release `590c0948a7bd7267` from `0325c5bff` recorded two Home visits
+in one boot. On the first visit the light reached 255. The controller
+accepted slider values 152 and 44. The desktop logged 30 F5 and 15 F6
+repeat events. On reopening, individual presses reached 208. The
+slider and held repeats were exercised only on the first visit.
+Both exits completed automatic shutoff with zero controller errors.
+The operator confirmed slider response, repeat stopping on release,
+dark keys at both exits, and automatic Ubuntu return.
+
+The generic collector could identify only the first visit. Independent
+replay of the overlapping snapshots verified both visits, both exits,
+888 frames without display fault or fallback and 27 battery attempts
+without rejection. All 348 prior files matched. The service verified
+recovery and the filesystem, and the used request was cleared.
+
+### Remaining desktop checks
+
+The built-in BCM4360 is the main gap against the
+[Air7,2 Home reference](macbookair7-2-current.md). Ubuntu on this unit
+reports 03:00.0, 14e4:43a0 rev 03, subsystem 106b:0117, BAR0 at
+0xc1200000 (32 KiB) and BAR2 at 0xc1000000 (2 MiB). These match the
+reference inventory. This does not qualify the radio for Air7,1.
+Start with board admission and clean attach and retirement, then test
+discovery, connection, lease acquisition, reconnect and desktop exit.
+The keyboard profile leaves the radio alone.
+
+Other follow-up checks include idle dimming and activity restore on
+battery, stereo WAV playback and headphone changes, and hot-plug media
+while the workspace remains mounted. Lid sleep and resume require a
+separate power trial. Finish with a combined Home session, reopen and
+return to Ubuntu.
+
+## Keyboard lighting trial, 2026-12-20
+
+The operator confirmed the panel and audio hotkeys on release
+`5db1e58a7d697a0b` (source `b248d95c0`). One Home session recorded
+21 brightness changes, original duty restored, 448 display frames and
+15 battery attempts without errors. All 338 prior files matched.
+The generic collector interpreted the volume receipt as an audio power
+diagnostic. Independent replay of the archived Home stream verified
+the session and exit hashes. Reopening remains to be tested with these keys.
+
+On `device/macbookair7-1/desktop`, add `--air71-keylight` to the v55
+stage command below. This selects `srvros.smc=air71-keys` in place of
+the read-only SMC token. Keep the app, widget and ports pins unchanged.
+Run `make test-smc test-air71-home`, use the `--air71-keylight-model`
+rehearsal and verify both exact EFI paths. The existing fan worker must
+match the Air7,1 GPU, subsystem, PCH, firmware, one fan and exact LKSB
+metadata (two bytes, type `{lkb`, flags 0x50). No fan control or slider.
+The keyboard light is write-only. A successful transaction cannot prove
+the illumination level.
+
+Keep AC and USB connected. If the keyboard is already lit, exit without
+testing. In a dim room press F5 to establish off, F6 twice, F5 twice
+and F6 once, two seconds apart. Expect levels 0, 32, 64, 32, 0 and 32
+out of 255. Exit with Control + Option + Escape and check for dark keys.
+Wait for log save and repeat with `desktop home` if dark. Exit, wait for
+save and type `reboot`. Compare `air71-keylight-input` requests and the
+exit summary with visual results. F5/F6 counts are per visit, worker
+totals are cumulative. Require clean handback on both visits.
+
+Release `1e70be0baa884aa6` from `107966110` returned two Home visits
+in one boot. The operator confirmed the new hotkeys worked. Both visits
+matched LKSB flags 0x50 and reached 64. Of 41 presses, 24 requests
+were accepted, 15 reached a limit and two F6 presses found the worker
+busy. Both exits recorded level zero without errors. The first used
+automatic off and the second was already at zero. Physical shutoff
+was not separately confirmed. The general collector could identify
+only the first visit. Replay of all six overlapping snapshots verified
+both visits against the same release, both display handbacks and seven
+battery samples without rejection. All 342 prior files matched. The
+used request was cleared and Ubuntu remains the default.
+
+## Home services trial, 2026-12-19
+
+On the merged baseline `0cc06a506`, v54 release `ceb607aebcfe0e1b`
+passed normal Home, console return and `desktop home` on one mount.
+The long first session rotated its log. The shorter repeat provided
+overlapping snapshots of both sessions, 1,721 display frames, no display
+fault or fallback and 44 battery attempts with no rejections. The operator
+confirmed acceptable motion, battery label changes and automatic Ubuntu
+return. All 326 prior files matched. No whole-session pacing claim.
+
+The v55 profile on `device/macbookair7-1/desktop` keeps the same app,
+widget and ports pins. Scope
+covers the Air7,1 Home build, display owner, Settings, codec admission,
+boot profile, installer and tests. The v55 kernel alone adds manual
+brightness under the active presenter. It checks GPU subsystem 106b:011a,
+both mappings, route, period and readback. It restores the exact original
+duty before releasing the plane. No automatic dimming. The onboard
+controller must match 00:1b.0, 8086:9ca0 rev 03, subsystem 8086:7270.
+The CS4208 must match 106b:7d00. Start muted at 10% volume. Temperature,
+read-only SMC fan telemetry and USB ECM discovery persist across exits.
+No radio, charger control or diagnostic power transitions.
+
+Build `make air71-services build/air71-services/vm.elf build/srvros-x86_64.iso`.
+Run `make test-air71-brightness test-hda test-air71-home`. Rehearse with
+`tools/test_intel_gt_early_q35.py --air71-services-model`, then stage
+`tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --desktop-battery --desktop-services`
+and exercise both EFI paths with `tools/test_intel_gt_early_q35.py --release RELEASE`.
+Use the installed USB guard, preserve the recovery image and keep the
+charger and workspace connected.
+
+On each visit check the AC label, drag a window and change Settings brightness
+up one step and back. Test speakers at 10%, then 25% only if clear. Stop on
+distortion. Check left and right with `playwav /fat/share/examples/stereo.wav`.
+Observe System → Sensors for 30 seconds and try Pause and Refresh.
+Use Control + Option + Escape and wait for each log save. Run `desktop home`
+after the first exit and `reboot` after the second. Check both log tails,
+PWM restoration, PCM completion, fan and CPU samples, battery retirement,
+display handback and Ubuntu return. No Ethernet adapter is attached.
+
+### Services return and function keys
+
+Release `0fd72abcc6f1ad72` from `5302b15f3` returned one session on
+2026-12-19. All 334 previous files matched. Live and archived logs matched
+the same exit snapshot. The general collector recognizes prefix markers,
+so the longer receipt strings in this handoff did not all match. Replay
+of the four overlapping snapshots verified the release, display and
+battery service lifetimes. The display handed back after 935 frames
+without fault or fallback. The battery worker retired after 27 attempts
+without errors. Fan and CPU readings reached 80 samples each. The
+speaker test completed at 10% and the operator reported hearing it.
+Settings read 16% twice. No submitted PCM data, panel duty change or
+second session was recorded. Those checks remain open.
+
+The next v55 trial on the same branch adds an Air7,1 mode to the GUI
+brightness interface and desktop keyboard dispatch. Keep the companion
+pins and boot profile unchanged. F1 and F2 use the owned panel path.
+Shift+F1 opens Help. F10 toggles mute and F11/F12 change volume in
+five-point steps while idle. Volume Up stops at 25% and leaves higher
+settings unchanged. No keyboard illumination, automatic dimming or
+new SMC writes. The framebuffer fallback must refuse brightness.
+
+Run `make test-keyboard test-volume-keys test-air71-brightness` and the
+v55 model and exact-stage rehearsals above. On AC with the workspace
+attached, try F2 then F1 in Settings → Devices. Try the slider and
+return to the original setting. Pause between F12, F11, F10 and F10.
+Check the level and try the tone at 10%. Exit and reopen with
+`desktop home`, repeat, then exit and reboot. Compare the key requests
+and resulting levels with the panel restoration and audio state in each
+session. The USB guard tracks boot selection separately from Home re-entry.
 
 ## Identity and scope
 

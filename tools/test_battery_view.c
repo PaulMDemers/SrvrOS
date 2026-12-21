@@ -4,7 +4,42 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+#include "../userspace/deskd/battery_runtime.h"
+
+static void runtime_check(void) {
+    struct desk_runtime r={0};
+    struct srv_battery_status b={.state=SRV_BATTERY_ACTIVE,.epoch=1,
+        .flags=SRV_BATTERY_FRESH|SRV_BATTERY_VALID,
+        .valid=SRV_BATTERY_VOLTAGE_VALID|SRV_BATTERY_CURRENT_VALID|SRV_BATTERY_CAPACITY_VALID,
+        .voltage_uv=8000000,.current_ua=-1500000,.capacity_unit=SRV_BATTERY_CAPACITY_UAH,
+        .remaining_capacity=3000000,.full_capacity=5500000};
+    for(unsigned i=1;i<=12;i++) {
+        b.sampled_us=i*4000000;b.generation=i;
+        desk_runtime_update(&r,&b);
+        desk_runtime_update(&r,&b);
+        assert(r.mw==12000 && r.count==(i>8?8:i) && r.minutes==(i<4?0:120));
+    }
+    b.flags|=SRV_BATTERY_AC_PRESENT;desk_runtime_update(&r,&b);
+    assert(!r.minutes && !r.count && !r.mw);
+    b.flags&=~SRV_BATTERY_AC_PRESENT;b.capacity_unit=SRV_BATTERY_CAPACITY_UWH;
+    b.remaining_capacity=18000000;b.full_capacity=44000000;
+    for(unsigned i=1;i<=4;i++) {
+        b.sampled_us+=4000000;b.generation++;
+        desk_runtime_update(&r,&b);
+    }
+    assert(r.minutes==90);
+    b.sampled_us+=7000000;b.generation++;desk_runtime_update(&r,&b);
+    assert(r.count==1 && !r.minutes);
+    b.flags|=SRV_BATTERY_STALE;desk_runtime_update(&r,&b);assert(!r.count);
+    b.flags&=~SRV_BATTERY_STALE;b.current_ua=INT64_MIN;
+    desk_runtime_update(&r,&b);assert(!r.count);
+    b.current_ua=-1000000;b.capacity_unit=0;desk_runtime_update(&r,&b);assert(!r.count);
+    b.capacity_unit=SRV_BATTERY_CAPACITY_UWH;b.remaining_capacity=UINT64_MAX;
+    desk_runtime_update(&r,&b);assert(!r.count);
+    desk_runtime_update(&r,NULL);assert(!r.minutes);
+}
 int main(void) {
+    runtime_check();
     struct battery_service_status cached={.state=BATTERY_SERVICE_DISABLED,.age_us=UINT64_MAX};
     struct srv_battery_status s=battery_snapshot(&cached);
     assert(s.size==128 && s.version==1 && s.age_us==UINT64_MAX && !s.reserved);
