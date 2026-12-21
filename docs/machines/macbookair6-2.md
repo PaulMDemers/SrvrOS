@@ -2565,3 +2565,14 @@ retry. A restored receipt must show four reservation checks, 1356 binds
 and restores, zero plane writes and zero flips. The v1 reader remains
 available for earlier captures. The simulated boundary crossing and
 refusal tests passed. Physical mapping remains unqualified.
+
+### Air6,2 single identical-frame round trip
+
+Release f6a74e564acc6a01 on 12250cd0a passed physical mapping. All four
+reservation checks passed, all 1356 entries restored, no plane writes.
+USB contents and Ubuntu recovery verified. No SSD receipt was produced.
+
+Scope on ed685b4dd with the same pins above is a separate Air6,2 pre-Home
+image, shared Haswell bounded flip helper, profile staging and receipt
+tests. Copy and verify the visible frame, switch once, restore and prove
+the original live before unbinding. No desktop presenter or SSD changes.
