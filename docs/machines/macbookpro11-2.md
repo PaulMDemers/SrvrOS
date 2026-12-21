@@ -10,6 +10,41 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Offline BCM4360 selective clearing result · 21 December 2026
+
+Both 53e79b39ab4daa8f archives qualify as historical inputs. Neither
+establishes exclusive AER ownership or engine idle. **No native clear
+is qualified.** The default model refuses both. The alternative assumes
+exclusive ownership in memory and samples a synthetic fenced state.
+See the [Linux AER ownership and status handling](https://github.com/torvalds/linux/blob/master/drivers/pci/pcie/aer.c)
+and [PCI register definitions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h).
+
+The model retains the original four words and checks the exact profile
+before and after each simulated operation. It applies only the endpoint
+Advisory Non-Fatal bit (0x2000 at 0x110), then the nonfatal Completer
+Abort bit (0x8000 at 0x104), both as 32-bit write-one-to-clear masks.
+This order preserves the first-error record if the first readback fails.
+It is a hypothesis for testing. No mask, severity, control, Command,
+PCI Status, Device Status or RP03 field is cleared. In particular, the
+endpoint Signaled Target Abort and Non-Fatal Error Detected summaries
+can remain set even when both modeled AER bits are zero.
+
+After the abort clears, stored header contents and the first-error
+pointer cannot date an event. The model accepts retained or retired
+contents, guards the other control bits, and stops at the first failed
+sample, unexpected change, reassertion or uncertain completion. There
+is no retry or rollback of lost evidence. Hold and exit are discrete
+samples with no claim about intervening time. A different racing bit
+survives. Another occurrence of the same pending bit can coalesce and
+be lost. A later zero cannot rule it out.
+
+Run `python3 -m unittest discover -s tools -p 'test_pro112_aer_clear.py'`
+and `python3 tools/pro112_aer_clear.py ARCHIVED_SESSION`. Both RP03
+profiles passed. Eight corrupted archive copies were rejected locally.
+Next review archived ACPI ownership evidence and the actual PCI
+configuration access path before considering any physical clear.
+The existing native fence verifier requires unchanged inherited status.
+
 ### Offline inherited error clearing scope · 21 December 2026
 
 From 30acf99df, main ed685b4dd reviewed. Limit changes to a Pro11,2
