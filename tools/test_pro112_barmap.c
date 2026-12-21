@@ -37,6 +37,19 @@ static unsigned reports;
 #endif
 #ifdef SRVROS_PRO112_BOARDID
 static uint16_t shadow_load(uint64_t va) {
+#ifdef SRVROS_PRO112_FULLROM
+    static const uint16_t image[234]={[0]=1,[2]=0x112,[3]=0x106b,[64]=0x634,[65]=0x2420,[233]=0xd50b};
+    unsigned i=board.loads%234;
+    assert(board.loads<468 && va==SLOT_BASE+0x3800+2*i);
+    assert(board.guards==1+2*(board.loads/234) && !freed && flushes==520);
+    if ((fault==SIG && i==64) || (fault==FORMAT && i==233) ||
+        (fault==SSID && i==2) || (fault==SVID && i==3) ||
+        (fault==CHANGED && board.loads==466)) return image[i]^1;
+    if (fault==CRC_DRIFT && board.loads==467) return image[i]^0x100;
+    if (fault==BLANK && !i) return 0;
+    if (fault==ERASED && !i) return UINT16_MAX;
+    return image[i];
+#else
     static const unsigned offsets[]={0x3880,0x39d2,0x3804,0x3806,0x3882};
     static const uint16_t data[]={0x634,0xee0b,0x134,0x106b,0x7a01};
     unsigned i=board.loads%5;
@@ -52,6 +65,7 @@ static uint16_t shadow_load(uint64_t va) {
     if ((i<4 && fault==SIG+i) || (fault==CHANGED && board.loads==9)) return data[i]^1;
     if (i==4 && fault==ERASED) return UINT16_MAX;
     return data[i];
+#endif
 }
 #endif
 static const uint64_t base=0x2000000;
@@ -151,6 +165,20 @@ void console_printf(const char *fmt,...) {
         return;
     }
 #endif
+#ifdef SRVROS_PRO112_FULLROM
+    if (strstr(fmt,"pro112-fullrom:")) {
+        va_list args;
+        va_start(args,fmt);
+        assert(va_arg(args,uint64_t)==(fault==GOOD));
+        assert(va_arg(args,uint64_t)==result.verdict);
+        assert(va_arg(args,uint64_t)==board.guards);
+        assert(va_arg(args,uint64_t)==board.loads);
+        assert(va_arg(args,uint64_t)==result.passes);
+        assert(va_arg(args,uint64_t)==board.wiped);
+        va_end(args);
+        return;
+    }
+#else
     if (strstr(fmt,"pro112-boardid:")) {
         va_list args;
         va_start(args,fmt);
@@ -161,6 +189,7 @@ void console_printf(const char *fmt,...) {
         va_end(args);
         return;
     }
+#endif
 #endif
     assert(trial.attempted && !reports++);
     va_list ap;
@@ -277,6 +306,9 @@ int main(void) {
     for (fault=GOOD;fault<=AFTER;fault++) {
 #ifdef SRVROS_PRO112_BOARDID
         memset(&board,0,sizeof board);
+#ifdef SRVROS_PRO112_FULLROM
+        memset(&result,0,sizeof result);
+#endif
 #endif
         memset(&trial,0,sizeof trial);
         memset(ram,0,sizeof ram);
@@ -295,6 +327,16 @@ int main(void) {
         pro112_barmap_once(&map);
         assert(reports==1);
 #ifdef SRVROS_PRO112_BOARDID
+#ifdef SRVROS_PRO112_FULLROM
+        if (fault==DROPPED) assert(board.loads==3 && result.verdict==R11_INCOMPLETE);
+        else if (fault>=SIG && fault<=ERASED) assert(board.loads==234 && !result.passes);
+        else if (fault>=CHANGED || fault==GOOD) assert(board.loads==468 && board.guards==4);
+        else assert(!board.loads);
+        if (board.loads) assert(board.wiped && board.loads==result.loads);
+        if (fault==LAST_BUSY) assert(result.verdict==R11_GUARD);
+        if (fault==CRC_DRIFT || fault==CHANGED) assert(result.verdict==R11_CHECKSUM);
+        if (fault==GOOD) assert(result.verdict==R11_VALID && result.passes==2);
+#else
 #ifdef SRVROS_PRO112_SHADOWID
         if (captured()) assert(board.loads==10 && board.guards==4);
         else if (fault==PRODUCT_DRIFT || fault==VENDOR_DRIFT) assert(board.loads==(fault==PRODUCT_DRIFT?8u:9u));
@@ -306,6 +348,7 @@ int main(void) {
         else if (fault==DROPPED) assert(board.loads==3);
         else if (fault==GOOD || fault==CHANGED || fault==LAST_BUSY || fault==AFTER) assert(board.loads==10);
         else assert(!board.loads);
+#endif
 #endif
         if (fault==NOT_HELD) assert(!calls && !allocated);
         assert(fault!=FOREIGN && fault!=LOST_TAG && allocated==freed);

@@ -1,13 +1,5 @@
 /* Fixed ChipCommon shadow. Word indices per Broadcom bcmsrom_fmt.h.
  * No addresses or lengths supplied by the device. No serial commands. */
-static struct {
-    uint16_t rev[2], format;
-#ifdef SRVROS_PRO112_SHADOWID
-    uint16_t ids[2][2];
-#endif
-    unsigned loads, guards;
-} board;
-
 #ifdef BAR_HOST_TEST
 static uint16_t shadow_load(uint64_t address);
 #else
@@ -17,6 +9,25 @@ static inline uint16_t shadow_load(uint64_t address) {
 }
 #endif
 
+static bool board_profile(void) {
+    static const uint32_t expected[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
+    if (trial.loads!=12) return false;
+    for (unsigned i=0;i<5;i++)
+        if (info[0][i]!=expected[i] || info[1][i]!=expected[i]) return false;
+    return true;
+}
+
+#ifdef SRVROS_PRO112_FULLROM
+#include "pro112_fullrom.inc"
+#else
+static struct {
+    uint16_t rev[2], format;
+#ifdef SRVROS_PRO112_SHADOWID
+    uint16_t ids[2][2];
+#endif
+    unsigned loads, guards;
+} board;
+
 static bool shadow_guard(uint64_t link) {
     if (!controls() || !parents(link) || !exact()) return false;
     board.guards++;
@@ -24,12 +35,9 @@ static bool shadow_guard(uint64_t link) {
 }
 
 static bool board_identity(uint64_t link) {
-    static const uint32_t expected[]={0x58680001,0xa4d,3,0x10a22b11,0x23};
     static const uint8_t words[]={64,233,2,3,65};
     static const uint16_t match[]={0x0634,11,0x0134,0x106b};
-    if (trial.loads!=12 || board.loads || board.guards) return false;
-    for (unsigned i=0;i<5;i++)
-        if (info[0][i]!=expected[i] || info[1][i]!=expected[i]) return false;
+    if (board.loads || board.guards || !board_profile()) return false;
     for (unsigned pass=0;pass<2;pass++) {
         if (!shadow_guard(link)) return false;
         for (unsigned i=0;i<5;i++) {
@@ -61,3 +69,4 @@ static bool board_identity(uint64_t link) {
     }
     return controls() && parents(link) && exact();
 }
+#endif
