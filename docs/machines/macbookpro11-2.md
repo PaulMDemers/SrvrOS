@@ -9,6 +9,13 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### Native root inventory scope · 21 December 2026
+
+From f52da91a3, main ed685b4dd reviewed. Dedicated Pro11,2 diagnostic
+only. Walk both advertised ACPI roots twice under the existing Wi-Fi
+fence. Compare every table byte and report HEST presence or refusal.
+Touch the fence hook, diagnostic build/selection and host tests. Keep
+EFI, recovery, companion pins and ordinary boot unchanged.
 
 ### Offline ACPI enumeration and HEST results · 21 December 2026
 
