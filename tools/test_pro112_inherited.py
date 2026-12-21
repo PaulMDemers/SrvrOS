@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from pro112_inherited import CARD, RELEASES, RP, compare, inventory
+from pro112_inherited import CARD, RELEASES, RP, compare, completion, inventory
 
 
 class Inherited(unittest.TestCase):
@@ -16,8 +16,24 @@ class Inherited(unittest.TestCase):
     @staticmethod
     def capture(n, index, kind):
         run = dict(prior_boot_id=n, qualification_manifest_sha256=str(index))
+        fence = dict(command_before="0x0006", command_after="0x0402", writes=1,
+                     held_until_exit_check=True, checked_us=[1, 2, 20002, 20003], polls=1)
         return run, str(n), {RP: 0x10000e if kind == "poweroff" else 0x11000e,
-                            (CARD, 4): 0x08100006}, {"ue": "0x8000"}
+                            (CARD, 4): 0x08100006}, {"ue": "0x8000"}, fence, None
+
+    def test_completion_limits(self):
+        fence = self.capture(0, 0, "reboot")[4]
+        for wrapper in (None, dict(mmio_writes=0, wrapper_loads=10)):
+            result = completion(fence, wrapper)
+            self.assertTrue(result["command_effect_seen"])
+            self.assertFalse(result["posted_drain_proven"] or result["wrapper_write_effect_seen"]
+                             or result["same_bit_recurrence_excluded"])
+        for change in (dict(polls=0), dict(command_after="0x0006"), dict(writes=2),
+                       dict(held_until_exit_check=False), dict(checked_us=[1, 3, 20002, 20003])):
+            with self.assertRaises(ValueError):
+                completion({**fence, **change}, None)
+        with self.assertRaises(ValueError):
+            completion(fence, dict(mmio_writes=1, wrapper_loads=10))
 
     def replay(self, edit):
         def sample(n, index, kind):

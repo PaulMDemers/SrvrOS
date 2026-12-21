@@ -40,15 +40,35 @@ static const struct request script[]={
     GET(STATUS), SET(RESET,0), GET(STATUS), GET(RESET), SET(CTL,5), GET(CTL)
 };
 enum { LENGTH=sizeof script/sizeof *script, OPS=2*LENGTH-2 };
+/* A posted store only gets a local issue receipt. Keep model delivery
+ * separate from the observer, which sees only the ordered script and reads. */
+enum outcome { NORMAL, DROP, ECHO, LOST_READ, OLD_READ, LATE_READ };
+struct observation {
+    unsigned values[OPS], changed, unchanged;
+    struct request pending;
+    unsigned ctl, reset;
+};
 struct trial {
     struct image live;
     struct d11_owner owner;
     unsigned checks, issued, stores;
+    struct observation seen;
+    bool cross_check, require_transition;
 };
-struct fault { unsigned checkpoint, field; uint32_t bits; unsigned late, bad; };
+struct fault {
+    unsigned checkpoint, field;
+    uint32_t bits;
+    unsigned late, bad;
+    bool sticky;
+    unsigned target;
+    enum outcome outcome;
+};
 
 static bool stable(struct trial *t,const struct image *base,struct fault fault) {
-    if(++t->checks==fault.checkpoint)t->live.word[fault.field]^=fault.bits;
+    if(++t->checks==fault.checkpoint) {
+        if(fault.sticky)t->live.word[fault.field]|=fault.bits;
+        else t->live.word[fault.field]^=fault.bits;
+    }
     return !memcmp(base->word,t->live.word,sizeof base->word);
 }
 
@@ -62,6 +82,26 @@ static unsigned *slot(struct d11_sample *ram,unsigned offset) {
     }
 }
 
+/* Only a fresh, successful same-register read can close an observation.
+ * A status poll between RESET=0 and RESET readback cannot do so. */
+static bool observe(struct observation *s,unsigned index,struct request r,unsigned value) {
+    s->values[index]=value;
+    if(r.store) {
+        if(s->pending.store)return false;
+        s->pending=r;
+    } else if(r.offset==CLK_CTL || r.offset==CLK_RESET) {
+        unsigned *previous=r.offset==CLK_CTL?&s->ctl:&s->reset;
+        if(s->pending.store) {
+            if(s->pending.offset!=r.offset || s->pending.value!=value)return false;
+            if(*previous!=value)s->changed++;
+            else s->unchanged++;
+            s->pending=(struct request){0};
+        }
+        *previous=value;
+    }
+    return true;
+}
+
 static bool replay(struct trial *t,struct fault fault) {
     if(t->checks)return false; /* one attempt, including after a refusal */
     const struct image base=fixture(t->live.word[RP_DEVICE]==0x11000e);
@@ -70,6 +110,8 @@ static bool replay(struct trial *t,struct fault fault) {
        !full_reset_evidence(&t->owner,1,t->live.word[RESET_EVIDENCE]) ||
        !recovery_sample(&t->owner,baseline_sample(1,1)) || !recovery_sample(&t->owner,ram) ||
        !recovery_begin(&t->owner,!(t->live.word[COMMAND]&4),t->live.word[DRAIN]))goto stop;
+    t->seen.reset=ram.reset;
+    struct request posted={0};
     uint64_t now=0;
     for(unsigned phase=0;phase<2;phase++) {
         struct d11_guard g={.stage=phase?D11_IOST:D11_START,.second=phase,.start=now,.now=now};
@@ -81,21 +123,43 @@ static bool replay(struct trial *t,struct fault fault) {
             uint64_t ticket=d11_issue(&g,now);
             if(!ticket)goto stop;
             t->issued++;
+            enum outcome effect=t->stores==fault.target?fault.outcome:NORMAL;
+            /* Model delivery by the next ordered read, even if that read
+             * targets STATUS. Never use the issue ticket as delivery proof. */
+            if(!r.store && posted.store) {
+                if(effect!=DROP && effect!=ECHO)*slot(&ram,posted.offset)=posted.value;
+                posted=(struct request){0};
+            }
             unsigned value=r.store?r.value:*cell;
+            bool readback=!r.store && t->seen.pending.store && r.offset==t->seen.pending.offset;
+            if(readback) {
+                if(effect==ECHO)value=t->seen.pending.value;
+                if(effect==LOST_READ)goto stop;
+                if(effect==OLD_READ)ticket--;
+                if(effect==LATE_READ)now+=D11_LIMIT_US+1;
+            }
             if(t->issued==fault.bad)value^=0x80000000u;
             if(!d11_check(&g,r.offset,4,r.store,value,false))goto stop;
             if(r.store) {
+                unsigned known=r.offset==CLK_CTL?t->seen.ctl:t->seen.reset;
+                if(t->require_transition && known==value)goto stop;
                 t->owner.exposed=true;
-                *cell=value;
+                if(posted.store)goto stop;
+                posted=r;
                 t->stores++;
             }
             now+=t->issued==fault.late?D11_LIMIT_US+1:10;
-            if(!d11_complete(&g,ticket,now) || !stable(t,&base,fault))goto stop;
+            /* Guard tickets model software ordering, never PCIe tags. */
+            if(!d11_complete(&g,ticket,now) || !stable(t,&base,fault) ||
+               !observe(&t->seen,t->issued-1,r,value))goto stop;
+            /* Ideal independent state observation in the host model only.
+             * A second read through the same path need not be independent. */
+            if(readback && t->cross_check && *cell!=value)goto stop;
         }
-        if(g.stage!=D11_DONE || g.pending)goto stop;
+        if(g.stage!=D11_DONE || g.pending || posted.store || t->seen.pending.store)goto stop;
     }
     if(!stable(t,&base,fault))goto stop;
-    return true; /* terminal observation only, before MAC, queues or DMA */
+    return true; /* consistent transcript only, never a grant to continue */
 stop:
     quarantine(&t->owner);
     return false;
@@ -106,7 +170,10 @@ static void refused(struct trial t,struct fault fault,unsigned issued) {
     assert(!replay(&t,(struct fault){0}) && t.issued==issued);
 }
 
+#include "test_pro112_completion.inc"
+
 int main(void) {
+    completion_tests();
     d11_guard_tests();
     recovery_tests();
     unsigned cases=0;
@@ -118,7 +185,7 @@ int main(void) {
         for(unsigned c=1;c<=t.checks;c++) {
             unsigned issued=c==t.checks?OPS:(c-1)/2;
             for(unsigned f=0;f<FIELDS;f++)for(unsigned b=0;b<32;b++) {
-                refused(start,(struct fault){c,f,UINT32_C(1)<<b,0,0},issued);
+                refused(start,(struct fault){.checkpoint=c,.field=f,.bits=UINT32_C(1)<<b},issued);
                 cases++;
             }
         }
@@ -129,9 +196,6 @@ int main(void) {
         struct trial observed=start;
         observed.live.word[OWNER]=observed.live.word[DRAIN]=observed.live.word[RESET_EVIDENCE]=0;
         refused(observed,(struct fault){0},0);
-        /* Same-bit recurrence cannot be distinguished by equality. */
-        start.live.word[UE]|=0x8000;
-        assert(replay(&start,(struct fault){0}));
     }
     printf("PASS both inherited baselines, %u bit faults, %u late/invalid operations\n",cases,4*OPS);
 }

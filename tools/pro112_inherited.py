@@ -85,7 +85,24 @@ def sample(path, index, transition):
     for key, offset in zip(("header", "ue", "mask", "severity", "ce", "ce_mask", "control"),
                            range(0x100, 0x11c, 4), strict=True):
         require(int(card[key], 16) == expected[CARD, offset], "AER baseline mismatch")
-    return run, live["session"], regs, card
+    return run, live["session"], regs, card, data["fence"], data.get("d11clock")
+
+
+def completion(fence, wrapper):
+    """Use only verified fence and wrapper receipts. No ordering extrapolation."""
+    before, after, hold, exit_check = fence["checked_us"]
+    require(fence["command_before"] == "0x0006" and fence["command_after"] == "0x0402"
+            and fence["writes"] == 1 and fence["held_until_exit_check"]
+            and 0 < before <= after < hold < exit_check and hold-after >= 20000
+            and 1 <= fence["polls"] <= 1000, "incomplete Command observations")
+    if wrapper is not None:
+        require(wrapper["mmio_writes"] == 0 and wrapper["wrapper_loads"] == 10,
+                "unexpected wrapper experiment")
+    return dict(command_effect_seen=True, pending_polls=fence["polls"],
+                hold_interval_us=hold-after,
+                wrapper_loads=wrapper["wrapper_loads"] if wrapper is not None else None,
+                wrapper_write_effect_seen=False, posted_drain_proven=False,
+                same_bit_recurrence_excluded=False)
 
 
 def compare(paths):
@@ -96,7 +113,7 @@ def compare(paths):
         manifest = None
         row = dict(release=release)
         for j, kind in enumerate(("reboot", "poweroff")):
-            run, session, regs, card = sample(paths[2*i+j], i, kind)
+            run, session, regs, card, fence, wrapper = sample(paths[2*i+j], i, kind)
             require(session not in sessions and run["prior_boot_id"] not in boots, "duplicate boot")
             sessions.add(session)
             boots.add(run["prior_boot_id"])
@@ -104,6 +121,7 @@ def compare(paths):
                 manifest = run["qualification_manifest_sha256"]
             require(manifest and manifest == run["qualification_manifest_sha256"], "different images")
             row[kind] = hex(regs.pop(RP))
+            row[kind + "_observations"] = completion(fence, wrapper)
             if reference is None:
                 reference = regs, card
             require(reference == (regs, card), "other PCI differences")

@@ -10,12 +10,40 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Offline transaction evidence scope · 21 December 2026
+### BCM4360 transaction completion limits · 21 December 2026
 
-From b7836be49 with main ed685b4dd reviewed. Extend the public host-only
-D11 preservation tests to distinguish posted requests, observed effects
-and repeated errors. Check archived evidence against the resulting limits.
-No device operations, driver attachment, DMA or private dependencies.
+Replayed the same 12 archived sessions with `tools/pro112_inherited.py`.
+Command changed from 0x0006 to 0x0402 and held through the exit check.
+Transactions Pending was clear on poll one in all 12. The hold samples
+were 20,090–20,107 µs apart. This establishes the observed configuration
+change only. Neither the delay nor the pending bit proves posted-write
+retirement or engine idle. Both wrapper sessions had ten loads and zero
+MMIO stores. The inherited AER header has no demonstrated freshness.
+
+`make test-pro112-preserve` now separates local issue, synthetic delivery
+and same-register readback. A STATUS poll cannot confirm a RESET store.
+Both RP03 profiles produced the following results in RAM.
+
+- Seven of eight stores changed the last observed value. Losing any one of
+  those seven stopped the ordinary replay. The first RESET=1 repeats the
+  captured asserted state. Dropping it produced identical observations,
+  even with ideal independent access to the modeled state. A policy requiring
+  a transition stops before posting that assertion.
+- A synthetic echo of the requested value hid six of eight dropped stores
+  per profile. The next phase caught the other two by reading RESET and
+  CTL again. An ideal independent state check caught all seven changed-value
+  drops per profile. No such independent channel is established on hardware.
+- Lost, stale and late read responses all stopped the attempt. Across 58
+  checkpoints, 522 individual reassertions of already-set status bits produced
+  identical traces. All 58 newly set RP03 CED injections stopped the cold
+  profile. These are individual bit tests with the other observations held
+  fixed. They do not predict which indications a real fault would combine.
+
+145 Pro11,2 Python tests passed, plus the host replay with ASan and UBSan.
+Keep native initialization blocked and inherited flags intact. Next review
+whether the first assertion has required side effects or can be omitted
+under verified reset conditions. Model both possibilities before changing
+the sequence. Neither option proves the absence of repeated errors.
 
 ### RP03 and inherited errors during offline initialization · 21 December 2026
 
