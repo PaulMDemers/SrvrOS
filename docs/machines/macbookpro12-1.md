@@ -7322,3 +7322,33 @@ and CPU checks, ring reservation, firmware checks and release bounds
 independently of the private rehearsal. This requires new evidence
 before native use. No native code, boot settings, USB timing, SSD,
 Wi-Fi fencing, GPU reset, retirement or VT-d changes in this investigation.
+
+### Five-point RAM simulation without private frames · 21 December 2026
+
+From `7b0d6e415`. The host initialization adapter now reserves the
+firmware interval and obtains its backing result from the RAM survey
+instead of seeding an isolated ring. No private frame allocation, fill,
+tile copy, interval lending or paired mapping rehearsal runs in this
+path. The inherited display and 16 ring translations are metadata only.
+
+The real snapshot reader scans the synthetic EFI table twice. A separate
+display view goes through the backing reader, a pair of full layout
+walks and four watched walks. Each pair checks all 1,048,576 entries
+against the EFI baseline, the 64 KiB backing and the observed Pro layout.
+The final synthetic pattern check covers every entry including flags,
+scratch runs and the guard. Only the table and reader scratch use RAM.
+The real wake adapter then runs against simulated register pages.
+
+Both disabled and enabled-empty completed five samples, preserved the
+ring, released wake and closed all 16 wake views. All 19 pre-wake
+refusals had zero wake write attempts and zero blitter samples. Cases
+include remote aliases, ring boundaries, transient and stable drift,
+truncation, changed panel or PCI state, CPU alias and cache errors,
+lost fencing and failed final binding. The platform, PCI requester,
+cache, EFI binding and DMA fence inputs are modeled. CPU exclusion and
+EFI import have separate host regressions. No hardware ownership,
+physical timing improvement or enabled-empty native acceptance follows.
+
+Passed `make test-pro121-wake test-pro121-owner test-pro121-efi-import
+test-intel-gt-access`. No native changes, reset, retirement, VT-d
+activation, USB timing changes, SSD intervention or Wi-Fi access.

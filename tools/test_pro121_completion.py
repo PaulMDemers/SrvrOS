@@ -17,14 +17,18 @@ class ProCompletion(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
         cmd = ('srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-bcs=init '
                'srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=' + 'a'*16)
-        for case in (21, 22):
+        # Missing backing and late binding, then the RAM-only survey faults.
+        for case in range(21, 40):
             with self.subTest(refusal=case):
-                output = subprocess.check_output([str(path), str(case)], input=cmd+'\n', text=True)
+                output = subprocess.check_output([str(path), str(case)], input=cmd+'\n', text=True,
+                                                 env={k:v for k,v in os.environ.items() if k != 'PRO121_REPORT'})
                 self.assertEqual(output.strip(), 'pre-wake refusal verified')
         for case, state in [(16, 'preserve_disabled'), (17, 'preserve_firmware'), (4, None), (15, None)]:
             text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
                                            text=True, env=dict(os.environ, PRO121_REPORT='1'))
             if state:
+                self.assertEqual(text.splitlines()[0],
+                                 'ram-survey: import=2 layout=2 watched=4 entries=1048576 private_frames=0')
                 self.assertEqual(survey(text)['initialization']['state'], state)
                 for old, new in [('protected=1', 'protected=0'), ('retire=0', 'retire=1'), ('grant=0', 'grant=1')]:
                     with self.assertRaises(ValueError):

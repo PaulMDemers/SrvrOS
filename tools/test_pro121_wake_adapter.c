@@ -135,6 +135,9 @@ bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t 
     if(fault_case==3 && request)pages[P_FW+1][0x200/4]=1;
     return true;
 }
+#ifdef PRO121_INIT_AUDIT
+#include "pro121_observation_ram.inc"
+#else
 static void protect_ring(void) {
     static uint64_t pt[1048576];
     struct scanout_interval other={0};
@@ -168,10 +171,17 @@ static void protect_ring(void) {
     assert(p121_ring_verified);
 }
 
+#endif
 int main(int argc,char **argv) {
-    protect_ring();
     assert(argc==2);
     fault_case=atoi(argv[1]);
+#ifdef PRO121_INIT_AUDIT
+    assert(fault_case<=CPU_ALIAS && p121_reserve_ring() && !p121_ring_verified);
+    p121_ring_verified=ram_observation();
+    assert(p121_ring_verified==(fault_case<REMOTE_RING));
+#else
+    protect_ring();
+#endif
     char line[600];
     assert(fgets(line,sizeof(line),stdin));
     line[strcspn(line,"\n")]=0;
@@ -234,7 +244,7 @@ int main(int argc,char **argv) {
 #endif
     p121_run_wake(&w,&gt);
 #ifdef PRO121_FIRST
-    if(fault_case==MISSING_BACKING || fault_case==REJECTED_BINDING) {
+    if(!p121_ring_verified || fault_case==REJECTED_BINDING) {
         bool late=fault_case==REJECTED_BINDING;
         assert(binding_checks==(unsigned)late && w.phase==(late?5u:0u));
         assert(w.maps==(late?P_COUNT:0u) && w.retired==w.maps && !g.uncertain);
