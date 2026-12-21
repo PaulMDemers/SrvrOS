@@ -10,7 +10,7 @@ enum air72_cleanup {
     AIR72_FIXED = 43
 };
 
-/* Revision 8. Each count is terminated by a long light. Only row 4
+/* Revision 9. Each count is terminated by a long light. Only row 4
  * certifies a halted controller at the saved register address. */
 enum air72_pci_signal {
     AIR_WAKE_INCOMPLETE = 11, AIR_USB_IDENTITY = 12, AIR_USB_COMMAND = 13, AIR_USB_ADDRESS = 14,

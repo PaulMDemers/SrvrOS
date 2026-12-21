@@ -11,6 +11,7 @@ static struct pci_device dev[26];
 static uint32_t cfg[26][64];
 static unsigned count, writes, log_bus[8], drop, pending, delay, bad_read;
 static bool clock_failed;
+static unsigned root_reads;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
 static bool xhci_air72_wake_halted(const struct pci_device *p, bool *layout) {
     assert(p==dev+3 && (cfg[3][1]&0xfbff)==2 && cfg[3][4]==AIR_USB_BAR && !cfg[3][5]);
@@ -30,7 +31,7 @@ void pci_write_config32(const struct pci_device *p, uint8_t off, uint32_t value)
     }
     assert(off==16 && value==AIR_USB_BAR && cfg[3][4]!=value && !cfg[3][5] && !assignments++);
     if (usb_fault!=7 && usb_fault!=45) cfg[3][4]=value;
-    if (usb_fault==46) cfg[8][8]^=0x100000;
+    if (usb_fault==46) cfg[8][8]=0xc160c160;
     if (usb_fault==47) cfg[3][1]|=2;
 }
 
@@ -38,6 +39,8 @@ uint64_t pci_device_count(void) { return count; }
 const struct pci_device *pci_device_at(uint64_t n) { return n < count ? dev + n : NULL; }
 uint32_t pci_read_config32(const struct pci_device *p, uint8_t off) {
     assert(!(off & 3));
+    if (p==dev+2 && off==16 && usb_fault==77 && ++root_reads==2)
+        return cfg[2][4]^0x4000;
     return cfg[p - dev][off / 4];
 }
 uint8_t pci_read_config8(const struct pci_device *p, uint8_t off) {
@@ -160,6 +163,33 @@ static void test_routes(void) {
     puts("air72-resources: PASS commands, endpoints, bridge windows and status isolation");
 }
 
+/* Populate the 16 board functions before capturing the held routes.
+ * Keep the USB fixture and the downstream devices independent. */
+static void setup_root(void) {
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+        if (i==AIR_USB_INDEX) continue;
+        const struct air_root_resource *r=&air_root[i];
+        struct pci_device *p=dev+i;
+        p->device=r->devfn>>3;
+        p->function=r->devfn&7;
+        uint32_t *c=cfg[i];
+        c[0]=((uint32_t)r->id<<16)|0x8086;
+        c[2]=r->class_rev;
+        if (i>=8 && i<=12) {
+            c[8]=0xfff0; c[9]=0x1fff1;
+        } else {
+            c[1]=2;
+            c[4]=p->bar[0]=r->flags;
+        }
+    }
+    cfg[1][4]=dev[1].bar[0]=0xc0000004;
+    cfg[1][6]=dev[1].bar[2]=0xb000000c;
+    cfg[1][8]=dev[1].bar[4]=0x3001;
+    cfg[1][0x60/4]=1u<<16;
+    cfg[14][8]=dev[14].bar[4]=0xefa1;
+    cfg[2][4]=dev[2].bar[0]=0xc1610004;
+}
+
 static void test_air_wake(void) {
     static const unsigned expected[]={
         42, 12, 12, 13, 42, 42, 42, 31, 23, 22,
@@ -167,12 +197,15 @@ static void test_air_wake(void) {
         21, 12, 44, 12, 42, 24, 24, 41, 24, 43,
         44, 42, 13, 13, 23, 42, 34, 33, 42, 12,
         13, 41, 31, 31, 31, 31, 23, 31, 24, 14,
-        14, 14, 42, 42, 23, 42
+        14, 14, 42, 42, 23, 42, 43, 43, 43, 43,
+        21, 21, 22, 22, 43, 21, 21, 21, 21, 21,
+        23, 23, 43, 43, 22, 43, 21, 21
     };
     for (usb_fault=0;usb_fault<sizeof expected/sizeof *expected;usb_fault++) {
         setup();
         usb_commands=assignments=probes=revocations=upper_writes=0;
         cfg[3][1]=0x100002; cfg[3][2]=0x0c033003; cfg[3][4]=dev[3].bar[0]=AIR_USB_BAR;
+        setup_root();
         cfg[3][11]=0x72708086; cfg[3][13]=0x70; cfg[3][0x70/4]=0x30001;
         for (unsigned i=0;i<AIR_FUNCTIONS;i++) {
             if (!cfg[i][0]) cfg[i][0]=((i+1)<<16)|0x8086;
@@ -195,8 +228,8 @@ static void test_air_wake(void) {
         case 4: cfg[3][4]=0xc2000004; break;
         case 5: cfg[3][5]=1; break;
         case 6: cfg[3][1]|=2; break;
-        case 8: cfg[8][8]^=0x100000; break;
-        case 9: cfg[1][1]=2; break;
+        case 8: cfg[8][8]=0xc160c160; break;
+        case 9: cfg[1][4]=0xc1000004; break;
         case 13: cfg[17][1]^=4; break;
         case 14: cfg[17][4]=4; break;
         case 15: cfg[2][4]=4; break;
@@ -216,7 +249,7 @@ static void test_air_wake(void) {
         case 31: cfg[3][1]|=6; cfg[3][4]=AIR_USB_BAR; break;
         case 32: cfg[3][1]|=5; break;
         case 33: cfg[3][1]|=0x8004; break;
-        case 34: cfg[3][1]|=4; cfg[8][8]^=0x100000; break;
+        case 34: cfg[3][1]|=4; cfg[8][8]=0xc160c160; break;
         case 35: cfg[3][1]|=6; break;
         case 36: case 37: cfg[3][1]|=0x404; break;
         case 38: cfg[3][1]|=4; cfg[3][4]=0xc2000004; break;
@@ -229,8 +262,30 @@ static void test_air_wake(void) {
         case 51: cfg[3][5]=128; break;
         case 52: cfg[3][4]=AIR_USB_BAR; cfg[3][5]=1; cfg[3][1]|=6; break;
         case 53: cfg[3][4]=0xc2000004; cfg[3][1]|=6; break;
-        case 54: cfg[3][4]=0xc2000004; cfg[3][1]|=6; cfg[12][11]++; break;
+        case 54: cfg[3][4]=0xc2000004; cfg[3][1]|=6; cfg[12][9]=0xc161c161; break;
         case 55: cfg[3][4]=0xc2000004; cfg[3][1]|=2; break;
+        case 56: cfg[1][4]=0xd0000004; break;
+        case 57: cfg[1][8]=0x4001; break;
+        case 58: cfg[2][4]=0xc15fc004; break; /* last 16 KiB before USB */
+        case 59: cfg[2][4]=AIR_USB_BAR; cfg[2][5]=1; break;
+        case 60: cfg[2][5]=128; break;
+        case 61: cfg[14][8]=0x8000; break;
+        case 62: cfg[2][4]=0xc160c004; break;
+        case 63: cfg[1][6]=0xc000000c; break;
+        case 64: cfg[8][8]=0xc150c140; break;
+        case 65: cfg[1][12]=1; break;
+        case 66: cfg[1][0x60/4]=3u<<16; break; /* incompatible aperture alignment */
+        case 67: cfg[2][4]^=0x1000; break;
+        case 68: cfg[7][2]++; break;
+        case 69: cfg[7][9]=4; break;
+        case 70: cfg[8][9]=0xc161c150; break; /* mixed range widths */
+        case 71: cfg[8][9]=0xc151c141; cfg[8][11]=1; break;
+        case 72: cfg[8][9]=0xc161c161; cfg[8][10]=cfg[8][11]=1; break;
+        case 73: cfg[2][1]=0; cfg[2][4]=AIR_USB_BAR; break;
+        case 74: cfg[4][4]=0xc160f000; break;
+        case 75: cfg[2][4]=0xc1614004; break;
+        case 76: cfg[6][5]=UINT32_MAX; break;
+        case 77: root_reads=0; break; /* torn pair */
         }
         assert(air_wake_pci(&s)==expected[usb_fault]);
         assert(!writes);
@@ -347,4 +402,5 @@ int main(void) {
     assert(!air_peers_check(&hold, false) && air_peers_restore(&hold));
     originals();
     puts("air72-peers: PASS camera, WLAN, NHI, observed SSD, bounded pending, drift and reverse rollback");
+    return 0;
 }

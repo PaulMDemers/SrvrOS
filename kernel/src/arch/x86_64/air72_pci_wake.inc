@@ -1,6 +1,7 @@
 /* Air7,2 storage pilot only. Recover one integrated controller. Do not
  * reconstruct downstream bridges or use a sibling's saved BAR. */
 #include "air72_wake.h"
+#include <srvros/intel_ggtt_window.h>
 enum { AIR_USB_INDEX=3, AIR_USB_BAR=0xc1600004u, AIR_ROOT_COUNT=16 };
 
 static bool air_usb_d0(const struct pci_device *p) {
@@ -30,34 +31,119 @@ static bool air_usb_identity(const struct pci_device *p) {
     return true;
 }
 
-/* Before selecting the saved address, verify that no other active root
- * decoder has appeared or moved. Child endpoints can only reach this
- * address through a root port window. Never touch a downstream BAR. */
+/* The reference Air's root resource inventory. These are lengths,
+ * never addresses to program. No live BAR sizing or peer writes.
+ * USB has a separate identity and command gate. */
+struct air_root_resource {
+    uint8_t devfn;
+    uint16_t id;
+    uint32_t class_rev;
+    uint32_t bytes;
+    uint8_t flags;
+};
+static const struct air_root_resource air_root[AIR_ROOT_COUNT]={
+    {0x00,0x1604,0x06000009,0,0},
+    {0x10,0x1626,0x03000009,0x1000000,4}, /* also aperture and I/O */
+    {0x18,0x160c,0x04030009,0x4000,4},
+    {0xa0,0x9cb1,0x0c033003,0x10000,4},
+    {0xa8,0x9ce0,0x08010203,0x1000,0},
+    {0xac,0x9ce6,0x0c800003,0x1000,0},
+    {0xb0,0x9cba,0x07800003,0x20,4},
+    {0xd8,0x9ca0,0x04030003,0x4000,4},
+    {0xe0,0x9c90,0x060400e3,0,0},
+    {0xe1,0x9c92,0x060400e3,0,0},
+    {0xe2,0x9c94,0x060400e3,0,0},
+    {0xe4,0x9c98,0x060400e3,0,0},
+    {0xe5,0x9c9a,0x060400e3,0,0},
+    {0xf8,0x9cc3,0x06010003,0,0},
+    {0xfb,0x9ca2,0x0c050003,0x100,4}, /* also I/O */
+    {0xfe,0x9ca4,0x11800003,0x1000,4}
+};
+
+static bool air_usb_overlap(uint64_t base, uint64_t limit) {
+    uint64_t usb=AIR_USB_BAR & ~0xfull;
+    return base<=limit && base<usb+0x10000 && limit>=usb;
+}
+
+static unsigned air_endpoint_range(uint32_t lo,uint32_t hi,uint32_t bytes,unsigned flags) {
+    if (!bytes) return (lo || hi) ? AIR_ROOT_IDENTITY : 0;
+    if ((lo&(bytes-1))!=flags || hi>=128 || (hi && !(flags&4))) return AIR_ROOT_IDENTITY;
+    uint64_t base=((uint64_t)hi<<32)|(lo&~15u);
+    return air_usb_overlap(base,base+bytes-1) ? AIR_ROOT_ENDPOINT : 0;
+}
+
+static unsigned air_endpoint_window(const struct air_root_resource *r,const uint32_t *bar,uint8_t msac) {
+    unsigned result=air_endpoint_range(bar[0],bar[1],r->bytes,r->flags);
+    if (result) return result;
+    bool graphics=r->id==0x1626;
+    /* I/O space is disjoint, but do not accept a new memory BAR here. */
+    if (graphics || r->id==0x9ca2) {
+        if ((bar[4]&(graphics ? 63u : 31u))!=1 || bar[4]>>16) return AIR_ROOT_IDENTITY;
+    } else if (bar[4]) return AIR_ROOT_IDENTITY;
+    if (bar[5]) return AIR_ROOT_IDENTITY;
+    if (!graphics) return (bar[2] || bar[3]) ? AIR_ROOT_IDENTITY : 0;
+    uint64_t base,bytes;
+    if (!intel_ggtt_aperture(msac,((uint64_t)bar[3]<<32)|bar[2],&base,&bytes))
+        return AIR_ROOT_IDENTITY;
+    return air_usb_overlap(base,base+bytes-1) ? AIR_ROOT_ENDPOINT : 0;
+}
+
+/* Type 1 memory limits include the last MiB. Base above limit means
+ * the window is disabled. Decode both halves of 64-bit prefetch ranges. */
+static bool air_bridge_clear(uint32_t memory,uint32_t pref,uint32_t high_base,uint32_t high_limit) {
+    if (memory&0x000f000f) return false;
+    uint64_t base=(uint64_t)(memory&0xfff0)<<16;
+    uint64_t limit=(memory&0xfff00000u)|0xfffffu;
+    if (air_usb_overlap(base,limit)) return false;
+    unsigned type=pref&0x000f000f;
+    if (type!=0x00010001 && (type || high_base || high_limit)) return false;
+    base=((uint64_t)high_base<<32)|((uint64_t)(pref&0xfff0)<<16);
+    limit=((uint64_t)high_limit<<32)|(pref&0xfff00000u)|0xfffffu;
+    return !air_usb_overlap(base,limit);
+}
+
+static unsigned air_root_window(const struct pci_device *p,const struct air_root_resource *r) {
+    bool bridge=(r->class_rev>>16)==0x0604;
+    if (!p || p->bus || p->device!=r->devfn>>3 || p->function!=(r->devfn&7) ||
+        p->vendor_id!=0x8086 || p->device_id!=r->id || (p->header_type&127)!=(unsigned)bridge ||
+        pci_read_config32(p,0)!=((uint32_t)r->id<<16|0x8086) ||
+        pci_read_config32(p,8)!=r->class_rev || pci_read_config8(p,0xe)!=p->header_type)
+        return AIR_ROOT_IDENTITY;
+    uint16_t command=pci_read_config16(p,4);
+    if (command==UINT16_MAX) return AIR_ROOT_IDENTITY;
+    if (!(command&2)) return pci_read_config16(p,4)==command ? 0 : AIR_ROOT_IDENTITY;
+
+    /* Reject enabled expansion ROMs and any torn resource snapshot.
+     * The bridge bus and I/O registers can include volatile status. */
+    unsigned rom=bridge ? 0x38 : 0x30;
+    if (pci_read_config32(p,rom)&1) return AIR_ROOT_IDENTITY;
+    uint8_t msac=r->id==0x1626 ? pci_read_config8(p,0x62) : 0;
+    if (msac==UINT8_MAX) return AIR_ROOT_IDENTITY;
+    uint32_t word[6];
+    for (unsigned i=0;i<6;i++) {
+        unsigned offset=0x10+4*i+(bridge && i>=2 ? 8 : 0);
+        word[i]=pci_read_config32(p,offset);
+    }
+    for (unsigned i=0;i<6;i++) {
+        unsigned offset=0x10+4*i+(bridge && i>=2 ? 8 : 0);
+        if (word[i]!=pci_read_config32(p,offset)) return AIR_ROOT_IDENTITY;
+    }
+    if (pci_read_config16(p,4)!=command || (pci_read_config32(p,rom)&1)) return AIR_ROOT_IDENTITY;
+    if (r->id==0x1626 && pci_read_config8(p,0x62)!=msac) return AIR_ROOT_IDENTITY;
+    if (!bridge) return air_endpoint_window(r,word,msac);
+    if (word[0] || word[1]) return AIR_ROOT_IDENTITY;
+    return air_bridge_clear(word[2],word[3],word[4],word[5]) ? 0 : AIR_ROOT_BRIDGE;
+}
+
 static unsigned air_usb_window(const struct air_routes *s) {
     if (!s->captured || s->command[AIR_USB_INDEX]!=2 || pci_device_count()!=AIR_FUNCTIONS)
         return AIR_ROOT_IDENTITY;
-    unsigned bridges=0;
-    for (unsigned i=0; i<AIR_ROOT_COUNT; ++i) {
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
         if (i==AIR_USB_INDEX) continue;
-        const struct pci_device *p=pci_device_at(i);
-        if (!p || p->bus || pci_read_config32(p,0)!=((uint32_t)p->device_id<<16|p->vendor_id) ||
-            pci_read_config8(p,0xe)!=p->header_type) return AIR_ROOT_IDENTITY;
-        bool bridge=p->class_code==6 && p->subclass==4;
-        if ((p->header_type&127)!=(unsigned)bridge) return AIR_ROOT_IDENTITY;
-        unsigned b=bridges;
-        if (bridge && ++bridges>5) return AIR_ROOT_IDENTITY;
-        uint16_t command=pci_read_config16(p,4);
-        if (command==UINT16_MAX) return AIR_ROOT_IDENTITY;
-        if (!(command&2)) continue;
-        unsigned conflict=bridge ? AIR_ROOT_BRIDGE : AIR_ROOT_ENDPOINT;
-        if (!(s->command[i]&2)) return conflict;
-        for (unsigned j=0;j<(bridge?2u:6u);j++)
-            if (pci_read_config32(p,0x10+4*j)!=p->bar[j]) return conflict;
-        if (bridge)
-            for (unsigned j=2;j<=5;j++)
-                if (pci_read_config32(p,0x18+4*j)!=s->window[b][j]) return conflict;
+        unsigned result=air_root_window(pci_device_at(i),air_root+i);
+        if (result) return result;
     }
-    return bridges==5 ? 0 : AIR_ROOT_IDENTITY;
+    return 0;
 }
 
 static uint64_t air_usb_bar(const struct pci_device *p) {

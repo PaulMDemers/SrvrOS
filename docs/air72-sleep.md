@@ -941,7 +941,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 8 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 9 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -976,7 +976,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 8 can recover the
+to the display after requesting sleep. Revisions 6 through 9 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1220,9 +1220,47 @@ identify which BAR halves needed writing or prove working transfers.
 After the brief wake tap, release power and wait for automatic restart.
 Keep the manual 60-second fallback separate from the tap.
 
+Release `d419114d89fbf6ec` produced 2 then 2 and restarted automatically.
+Revision 8 rejected a changed BAR or newly enabled memory decoder on a
+root endpoint. It could not distinguish a harmless move from a collision.
+
+### Revision 9 live root range checks
+
+The Air driver checks whether another PCI function can decode any
+byte in the saved USB range 0xc1600000 through 0xc160ffff. It repeats
+the check before changing USB state, after restoring the BAR and
+before accessing registers. The later full PCI comparison still reports
+drift even when the USB range is free.
+
+- Match the exact root function addresses, IDs, class revisions and
+  header layouts. Use BAR types and lengths from the reference Air's
+  Ubuntu PCI resource inventory. The startup trace recorded a 256 MiB
+  graphics aperture. Decode its live size using the existing Broadwell
+  MSAC helper. Never size an active BAR or write peer configuration.
+- Read active memory resources twice. Reject unstable values, unknown
+  resource layouts, enabled expansion ROMs and invalid alignment.
+  Check both halves of 64-bit ranges. Allow a changed I/O port address
+  only on a known I/O BAR that retains its type and alignment.
+- Check the five root ports' memory and prefetchable ranges. Decode
+  inclusive limits and both upper words for 64-bit prefetchable windows
+  as in the [Linux PCI bridge reader](https://codebrowser.dev/linux/linux/drivers/pci/probe.c.html#463).
+  A base above the limit disables the corresponding window.
+
+In revision 9 only the second row of the revision 8 table changes.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 2 | Root identity, access or unsupported layout | Endpoint overlaps USB | Invalid or overlapping bridge window | USB ownership or fence |
+
+A first count of 4 still requires valid USB register access and a
+halted controller. It does not certify transfers or peer recovery.
+The host replay uses Ubuntu's first 64 configuration bytes per root
+function and the SrvrOS startup MSAC sample. Only a native trial
+can validate the state returned by firmware.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 8 repeat that option for the second count. Never infer
+For revisions 4 through 9 repeat that option for the second count. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
 or missing exit snapshot alone cannot establish a wake. An exit log
