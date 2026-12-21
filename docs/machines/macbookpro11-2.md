@@ -9,6 +9,39 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+### BCM4360 AER header log offline qualification · 21 December 2026
+
+Both 35c975e6d326c851 EFI archives passed the offline prerequisites.
+Endpoint 02:00.0 reports AER at 0x100, capability 0x13c10001. Control
+0xaf has first error pointer 15, matching the sole unmasked uncorrectable
+status bit 0x8000 (Completer Abort). **Neither archive contains the packet
+header.** This identifies an error class, without identifying a transaction.
+
+The proposed conventional header spans four endpoint configuration dwords
+at 0x11c, 0x120, 0x124 and 0x128. See the Linux
+[register definitions](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h)
+and [TLP log reader](https://github.com/torvalds/linux/blob/master/drivers/pci/pcie/tlp.c).
+No root error registers, prefixes, BAR or vendor windows are needed.
+The host model requires an established fence, then checks RP03 routing,
+endpoint identity, Command 0x0402, device/link and exact AER state before,
+between and after two copies. It refuses any failed or all-ones dword,
+changed profile or mismatched copy. No retries or status clearing.
+
+Run `make test-pro112-aer-header`. For archived evidence use
+`python3 tools/pro112_aer_header.py qualify SESSION_DIRECTORY 35c975e6d326c851`.
+For an offline fixture use
+`python3 tools/pro112_aer_header.py decode 04000001 00e25a0f 0200011c 00000000`.
+That synthetic Type 0 configuration read illustrates numeric dword order.
+The decoder covers conventional memory, I/O, configuration and completion
+headers with 8-bit tags. A completion cannot recover the full request address.
+A candidate does not establish freshness or causation. Keep raw headers local.
+
+Both RP03 profiles rejected interruptions and one-bit changes at all 68
+modeled read positions each. Sixteen altered archive replays were refused.
+No native reader is connected. Next qualify the exact access sequence in
+a dedicated diagnostic under the existing fence, before any header loads
+on hardware. Keep the driver detached and never grant DMA.
+
 ### BCM4360 header log qualification scope · 21 December 2026
 
 On 8896ba3a6 (main ed685b4dd reviewed), qualify a fixed endpoint AER

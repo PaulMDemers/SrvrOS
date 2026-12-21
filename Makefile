@@ -7640,6 +7640,10 @@ test-pro112-handoff: build/tests/pro112-handoff$(HOST_EXE) test-pro112-fence tes
 build/tests/pro112-handoff$(HOST_EXE): tools/test_pro112_handoff.c kernel/diagnostics/pro112_handoff.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+.PHONY: test-pro112-aer-header
+test-pro112-aer-header: test-pro112-efipci
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_aer_header.py
+
 .PHONY: pro112-efipci test-pro112-efipci
 PRO112_EFIPCI_OBJ := build/pro112-efipci/main.o build/pro112-efipci/observer.o
 pro112-efipci: build/pro112-efipci/srvros.elf build/pro112-efipci/P112PCI.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
