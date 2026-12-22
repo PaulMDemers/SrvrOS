@@ -2880,3 +2880,15 @@ that serviced most first-session transfers. Larger drag uploads provide
 more opportunities to service input. The aggregate console counts cannot
 prove this explains the difference. Next qualify synchronized presentation
 on reopen with fresh ownership checks and complete restoration per session.
+
+### Repeatable Home presentation scope
+
+Build on 847c151af with the same Apps, widgets and Ports pins. Extend the
+Air6,2 presentation profile to automatic Home, Console reopen, temporary
+RAM Home and opt-in read-only SSD Home. Reacquire display ownership and
+revalidate the retained DMA runs and already parked engine on each launch.
+Use per-session init lifetime supervision so no user root survives into
+the mapping boundary. Keep the existing trial deadlines and fail closed
+on uncertain retirement. Scope includes the dedicated Haswell path, Air6,2
+boot and monitor dispatch, deskd, receipt verification and tests. No
+changes to AHCI, filesystem policy or other machines' hardware gates.
