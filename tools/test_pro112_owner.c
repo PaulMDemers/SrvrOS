@@ -251,7 +251,9 @@ static void run_case(enum fault f,bool archived) {
     if(enumerating) { rom_faults(&map);return; }
 #endif
     const struct pro112_stop_receipt *r;
-    if(shadow_words==5)r=pro112_synthetic_word4_once(&map,chip,erom,words,76,cc_sample,
+    if(shadow_words==6)r=pro112_synthetic_word5_once(&map,chip,erom,words,76,cc_sample,
+                                                   PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample);
+    else if(shadow_words==5)r=pro112_synthetic_word4_once(&map,chip,erom,words,76,cc_sample,
                                                    PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample);
     else if(shadow_words==4)r=pro112_shadow_vendor_once(&map,chip,erom,words,76,cc_sample,
                                                  PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample);
@@ -278,6 +280,8 @@ static void run_case(enum fault f,bool archived) {
     assert(!pro112_d11_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
     assert(!pro112_synthetic_shadow_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
     assert(!pro112_synthetic_shadow_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
+    assert(!pro112_synthetic_word5_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,
+                                        pi_sample,product_sample,vendor_sample));
     assert(!pro112_synthetic_word4_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,
                                         pi_sample,product_sample,vendor_sample));
     assert(!pro112_shadow_vendor_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,
@@ -334,7 +338,7 @@ static void run_case(enum fault f,bool archived) {
         assert(r->shadow_words[1]==0x0000);
         assert(r->shadow_words[2]==(shadow_words>=3?0x0112u:0u));
         assert(r->shadow_words[3]==(shadow_words>=4?0x106bu:0u));
-        assert(r->shadow_words[4]==0x0000);
+        assert(r->shadow_words[4]==0x0000 && r->shadow_words[5]==0x0000);
         if(shadow_words>=4)assert(r->shadow_words[3]==vendor_sample && ep[0]==0x43a014e4);
         if(shadow_words>=3)assert(r->shadow_words[2]==product_sample && ep[0x2c/4]==0x0134106b);
         if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
@@ -436,6 +440,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--shadow-product"))shadow_words=3;
     if(argc==2 && !strcmp(argv[1],"--shadow-vendor"))shadow_words=4;
     if(argc==2 && !strcmp(argv[1],"--synthetic-word4"))shadow_words=5;
+    if(argc==2 && !strcmp(argv[1],"--synthetic-word5"))shadow_words=6;
     d11pair=shadow_words || (argc==2 && !strcmp(argv[1],"--d11-pair"));
     chipreply=d11pair || (argc==2 && !strcmp(argv[1],"--chipcontrol-archive"));
     srom=chipstop || chipreply || (argc==2 && !strcmp(argv[1],"--srom-archive"));
@@ -461,6 +466,7 @@ int main(int argc,char **argv) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             printf("PASS %s exit changes rejected after the intentional stop\n",
+                   shadow_words==6?"eleven synthetic word 5":
                    shadow_words==5?"eleven synthetic word 4":shadow_words==4?"eleven shadow vendor":
                    shadow_words==3?"eleven shadow product":shadow_words==2?"eleven synthetic pair":
                    shadow_words?"eleven synthetic shadow":d11pair?"eleven D11 pair":
@@ -469,7 +475,8 @@ int main(int argc,char **argv) {
         }
 #endif
         run_case(WARM,true);
-        puts(shadow_words==5?"PASS Pro owner stop with synthetic R11 word 4":
+        puts(shadow_words==6?"PASS Pro owner stop with synthetic R11 word 5":
+             shadow_words==5?"PASS Pro owner stop with synthetic R11 word 4":
              shadow_words==4?"PASS Pro owner stop with captured R11 product and vendor":
              shadow_words==3?"PASS Pro owner stop with captured R11 product and separate PCI product":
              shadow_words==2?"PASS Pro owner stop with synthetic R11 words 0 and 1":
