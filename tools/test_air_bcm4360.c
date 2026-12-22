@@ -58,7 +58,9 @@ static bool air61_rx,sticky_status,late_status,startup_status;
 static unsigned status_writes;
 static bool rx_mode;
 static unsigned grants;
-static bool user_roots;
+static bool user_roots,home_resume;
+static unsigned resume_pages;
+static bool resume_bad_page;
 static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
@@ -950,7 +952,8 @@ bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
     return !(dma_owner.passes && PROOF("pairbarleasedmapool"));
 }
 bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
-    unsigned offset=4096*dma_owner.bar_pages;
+    unsigned offset=4096*(home_resume && !home.started ? resume_pages++ : dma_owner.bar_pages);
+    if(resume_bad_page && offset==4096*(PAGES-1))return false;
     assert(user_roots && root==1 && va==aperture+offset && pa==(dev.bar[2]&~15u)+offset && bits==39 && writable);
     assert(maps==PAGES && !(cfg[1]&MASTER));
     return !(dma_owner.passes && ((PROOF("pairbarleasedmaram") && pa==(dev.bar[0]&~15u)-4096) ||
@@ -1182,12 +1185,54 @@ bool air_bcm4360_home_exited(void) {
     assert(bcm_is_owner() && bcm_state()==BCM_RUNNING && home.connected);
     return model_exit && !PROOF("pairbarleaseclientcrash");
 }
+/* Run the real handoff with the radio worker waiting, before the first
+ * DMA validation. The final success continues through saved-network join. */
+static void resume_radio_model(void) {
+    unsigned before=writes;
+    cfg[1]|=MASTER;
+    assert(!air_bcm4360_resume_card());
+    cfg[1]&=~MASTER;
+    cfg[0x48/4+1]|=3;
+    assert(!air_bcm4360_resume_card());
+    cfg[0x48/4+1]&=~3u;
+    assert(!resume_pages && writes==before);
+    resume_bad_page=true;
+    assert(!air_bcm4360_resume_card() && resume_pages==PAGES && writes==before);
+    resume_bad_page=false;
+    cfg[WINDOW/4]=COMMON;
+    cfg[0x70/4]=0x1811f000; /* outside this ROM's wrapper set */
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && resume_pages==PAGES && writes==before);
+    cfg[0x70/4]=0x18100000;
+    cfg[0x84/4]=COMMON;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    cfg[0x84/4]=0;
+    cfg[WINDOW/4]=0;
+    resume_pages=0;
+    rom[20]=0x181030c5; /* valid ROM with a different wrapper */
+    unsigned saved=wrapper_pages;
+    assert(!air_bcm4360_resume_card() && cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4]);
+    rom[20]=0x181020c5;
+    assert(wrapper_pages==saved);
+    for(unsigned i=0;i<4;i++) {
+        const uint32_t values[]={COMMON+4096,0,0x1810a000,COMMON};
+        cfg[WINDOW/4]=values[i];
+        cfg[0x70/4]=i==3?0x18100000:0;
+        resume_pages=0;
+        assert(air_bcm4360_resume_card());
+        assert(resume_pages==PAGES && !dma_owner.passes && !grants);
+        assert(cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4] && !(cfg[1]&MASTER));
+    }
+    puts("PASS Air7,2 S3 radio admission, selector resets, ROM drift and DMA denial");
+}
 static bool bcm_desktop_start(void) {
     assert(!on_controller && bcm_state()==BCM_OPEN_HOME);
     if(PROOF("pairbarleaseowneropen"))return false;
     assert(lease_case() && !(cfg[1]&MASTER) && !watching && !servicing);
     assert(!user_roots && dma_owner.root==1 && maps==PAGES);
     user_roots=true;
+    if(home_resume)resume_radio_model();
     client.directory=client_mode?"/test":NULL;
     assert(!vmm_diagnostic_sole_kernel_root(dma_owner.root));
     if(air_bcm4360_interactive())return true;
@@ -3174,7 +3219,8 @@ int main(int argc,char **argv) {
     endurance=IS("homeendurance");
     empty_confirm=IS("homeempty");
     absent_confirm=IS("homeabsent");
-    cold_join=IS("homeautojoin");
+    home_resume=IS("homeresume");
+    cold_join=IS("homeautojoin") || home_resume;
     if(cold_join) {
         /* A previous boot committed a peer. Keep only the simulated media. */
         struct saved_peer saved={.size=AIR_HOME_SSID_SIZE,.channel=AIR_HOME_CHANNEL};

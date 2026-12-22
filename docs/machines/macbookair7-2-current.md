@@ -12,10 +12,11 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-The next [attended test](../air72-sleep.md#revision-30-handles-a-pending-ec-notification-before-sleep)
-checks whether revision 30 completes the wake-source checks and wakes
-into the same Home session. Revision 29 rolled back before S3 on a
-pending EC notification. Display link training remains unverified.
+Revision 30 restored the visible desktop after physical S3. Home stayed
+frozen when the BCM4360 check failed. The next
+[attended test](../air72-sleep.md#revision-31-rechecks-the-radio-before-releasing-home)
+checks the radio while DMA is disabled, then requires Home to present
+new frames, publish Wi-Fi and start audio after wake.
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
 [latency capture](../device-latency.md) for desktop input measurements
@@ -712,6 +713,15 @@ Revision 30 targets the Air event owner and host evidence checks. Use
 the existing EC transport only during the desktop trial's isolated
 observation window. Handle a bounded notification before requesting
 sleep. The display, device and companion pins remain unchanged.
+
+Release `0f02f269fe80f5ac` from `36dc246a7` saved session
+`0006633f75f38c5d-00`. All ten archive hashes, Ubuntu return and
+recovery verified. The EC window completed without interruption.
+The original task reopened the workspace at generation 2. Both frame
+CRCs matched, Home PID 2 retained the front buffer and the operator
+saw the desktop. Keyboard and trackpad reattached. The radio check
+stopped before the compositor could run again. Audio, a new desktop
+frame and network service remain unverified after S3.
 
 ## Unified Home on Air7,2
 

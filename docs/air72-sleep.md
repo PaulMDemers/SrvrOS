@@ -2107,9 +2107,35 @@ receipt must have the matching pair or one uninterrupted watch record.
 For a refusal before S3, read the exit snapshot and the first
 `air72-source-stop` reason. No button press is needed during rollback.
 
+### Revision 31 rechecks the radio before releasing Home
+
+Revision 30 returned from physical S3 with PM1 `0x8100` and 25 fresh
+samples. No EC notification interrupted the window. The Air reset
+the DDI buffer to `0x81`. Training restored `0x80000011` and both
+post-wake CRCs matched the reference `0xf4d10207`. The operator saw
+the restored desktop. The original Home process was still frozen.
+PCI recovery and input attachment succeeded, then `air72-wlan` reported
+`silicon=0`. This result covered multiple checks, so it cannot identify
+the failed check or prove that the chip ID changed.
+
+Revision 31 checks all 520 mappings and the five saved selectors before
+writing. In addition to zero, allow the primary selector to point at
+ChipCommon or the verified enumeration ROM, and WIN2 at a wrapper from
+the original ROM. Re-read the chip, ROM location and interconnect layout,
+restore the selectors and check every readback with bus mastering off.
+The two normal Home DMA checks must still run. A changed selector is a
+hypothesis until a physical receipt identifies it.
+
+Look for `air72-radio-stop` in the exit snapshot on refusal. On success
+`air72-radio` records the changed selector mask in order of offsets
+`80`, `70`, `74`, `78`, `84` (hex). Require this record after input
+attachment and before the Wi-Fi worker resumes. After wake, move a
+window, check Wi-Fi, play a test tone and exit Home. Record association
+and audible sound separately from provider and codec discovery.
+
 ## Remaining sleep work
 
-Validate revision 30 on the Air. It targets one transition during startup.
+Validate revision 31 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

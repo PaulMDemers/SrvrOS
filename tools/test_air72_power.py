@@ -556,6 +556,19 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         step = b"air72-step: 4 "
         def check_watch(data):
             return verify_wake_receipt(start30, wake30.replace(step, data+step), session)
+        radio = b"air72-radio: pages=520 reset=0x3 chip=0x15034360 erom=0x1810a000 layout=1\n"
+        def check_radio(record):
+            def updated(data):
+                return (data.replace(b"revision=27", b"revision=31").replace(step, notice+watch+begin+step)
+                        .replace(b"air72-panel:", pwm+link+b"air72-panel:"))
+            return verify_kernel_return(updated(start27), updated(wake27), updated(end27).replace(wlan,record), session,
+                                        {k: updated(v) for k, v in stages.items()})["desktop"]
+        self.assertTrue(check_radio(radio+wlan))
+        for broken in (wlan, wlan+radio, radio+radio+wlan, radio.replace(b"520", b"519")+wlan,
+                       radio.replace(b"0x3",b"0x20")+wlan, radio.replace(b"15034360",b"15034361")+wlan,
+                       b"air72-radio-stop: gate=root\n"+radio+wlan, radio+wlan.replace(b"master=0",b"master=1")):
+            with self.assertRaises(ValueError):
+                check_radio(broken)
         self.assertEqual(check_watch(notice+watch+begin)["interrupted_sample"], 15)
         self.assertIsNone(check_watch(b"air72-watch: interrupted=0 code=0x0 fresh=25\n"+begin)["ec_notification"])
         for broken in (begin, watch+begin, notice+notice+watch+begin, notice+begin+watch,

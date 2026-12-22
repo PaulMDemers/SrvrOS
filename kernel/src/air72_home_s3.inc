@@ -96,9 +96,11 @@ static void air72_home_suspend(void) {
     console_printf("air72-input: keyboard_trackpad=%u\n",(uint64_t)input);
     if (!workspace_log_s3_checkpoint(S3_WORKSPACE_INPUT) || !input) air72_end_trial();
     __asm__ volatile("cli" ::: "memory");
-    bool wlan=s3_air72_hold_display(pid) && air_bcm4360_resume_card();
+    bool owned=s3_air72_hold_display(pid);
+    bool wlan=owned && air_bcm4360_resume_card();
     __asm__ volatile("sti" ::: "memory");
-    console_printf("air72-wlan: silicon=%u master=0\n",(uint64_t)wlan);
+    if (!owned) console_write("air72-radio-stop: gate=display\n");
+    console_write(wlan?"air72-wlan: silicon=1 master=0\n":"air72-wlan: silicon=0\n");
     if (!wlan) air72_end_trial();
     bool smc=smc_air72_signal_release();
     home_services_start();

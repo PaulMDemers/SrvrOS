@@ -1655,29 +1655,82 @@ void air_bcm4360_result(void) {
         U(matched),phase,U(retired),U(passed && retired));
 }
 
-/* Called only at the initial Home rendezvous, before the first
- * sta_prepare. Neither an inherited association nor any DMA ring is
- * reused. Revalidate the endpoint and its BCMA selector after S3. */
+static bool resume_stop(const char *gate,unsigned offset,unsigned live,unsigned saved) {
+    console_printf("air72-radio-stop: gate=%s offset=%x observed=%x expected=%x\n",
+        gate,(uint64_t)offset,(uint64_t)live,(uint64_t)saved);
+    return false;
+}
+
+/* A reset can leave the primary selector at ChipCommon or the EROM
+ * instead of zero. WIN2 can select a wrapper from the pre-sleep ROM.
+ * Never replay a nonzero change to an unrelated config register. */
+static bool resume_selector(unsigned offset,uint32_t value) {
+    if (!value) return true;
+    if (offset==WINDOW) return value==COMMON || value==erom;
+    return offset==0x70 && value>=0x18100000 && value<0x18120000 &&
+        !(value&4095) && (wrapper_pages&(1u<<((value-0x18100000)/4096)));
+}
+
+/* Only at the initial Home rendezvous, before the first sta_prepare.
+ * The radio worker is blocked. This check never grants bus mastering
+ * or accounts for either of the normal Home DMA admission passes. */
 bool air_bcm4360_resume_card(void) {
     if (layout!=&air72 || !probe_passed || !preparing || !home.attempted || home.started ||
-        !rejoin.surveying || epoch!=1 || !card || !identity(card) ||
-        pci_read_config16(card,4)!=(INTX_OFF|MEM) || (pci_read_config16(card,cap_pm+4)&3) ||
-        cfg_read(cap_pcie)!=cap_header || !drained() || !vmm_kernel_root_current(dma_owner.root))
-        return false;
+        !rejoin.surveying || epoch!=1 || !retired || exposed || dma_owner.passes)
+        return resume_stop("owner",0,epoch,1);
+    if (!card || !identity(card)) return resume_stop("identity",0,0,1);
+    unsigned cmd=pci_read_config16(card,4);
+    if (cmd!=(INTX_OFF|MEM)) return resume_stop("command",4,cmd,INTX_OFF|MEM);
+    unsigned pm=pci_read_config16(card,cap_pm+4);
+    if (pm&3) return resume_stop("power",cap_pm+4,pm,0);
+    unsigned header=cfg_read(cap_pcie);
+    if (header!=cap_header) return resume_stop("express",cap_pcie,header,cap_header);
+    if (!drained()) return resume_stop("drain",cap_pcie+10,1,0);
+    if (!vmm_kernel_root_current(dma_owner.root)) return resume_stop("root",0,0,1);
     for (unsigned i=0;i<PAGES;i++)
         if (!vmm_kernel_mmio_pat3_matches(dma_owner.root,aperture+i*4096,layout->ram+i*4096,39,true))
-            return false;
+            return resume_stop("mapping",i,0,1);
+
+    /* Admit every change before making the first write. */
+    unsigned reset=0;
     for (unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
         uint32_t value=cfg_read(windows[i]);
         if (value==original[i]) continue;
-        if (value || !cfg_write(windows[i],original[i])) return false;
+        if (original[i]==UINT32_MAX || !resume_selector(windows[i],value))
+            return resume_stop("selector",windows[i],value,original[i]);
+        reset|=1u<<i;
     }
-    if (!cfg_write(WINDOW,COMMON)) return false;
+    for (unsigned i=0;i<sizeof windows/sizeof *windows;i++)
+        if ((reset&(1u<<i)) && !cfg_write(windows[i],original[i]))
+            return resume_stop("restore",windows[i],cfg_read(windows[i]),original[i]);
+
+    /* Re-read the interconnect just as on cold attach. An identical PCI
+     * function alone does not prove the wrapper map survived. */
+    if (!cfg_write(WINDOW,COMMON)) return resume_stop("common",WINDOW,cfg_read(WINDOW),COMMON);
     volatile uint32_t *cc=(void *)(aperture+layout->regs-layout->ram);
-    bool match=cc[0]==0x15034360 && cc[0xfc/4]==0x1810a000;
-    return restore_windows() && match && identity(card) && drained() &&
-        pci_read_config16(card,4)==(INTX_OFF|MEM);
+    unsigned id=cc[0],table=cc[0xfc/4],gen=pcie2,pages=wrapper_pages,words=rom_words;
+    bool match=id==chip && table==erom;
+    bool layout_ok=match && cfg_write(WINDOW,erom) && read_layout(cc,256) &&
+        pcie2==gen && wrapper_pages==pages && rom_words==words;
+    /* A rejected scan must not replace the worker's trusted wrapper set. */
+    pcie2=gen;
+    wrapper_pages=pages;
+    rom_words=words;
+    if (!restore_windows()) return resume_stop("handback",WINDOW,cfg_read(WINDOW),original[0]);
+    if (id!=chip) return resume_stop("chip",0,id,chip);
+    if (table!=erom) return resume_stop("erom",0xfc,table,erom);
+    if (!layout_ok) return resume_stop("layout",0,0,1);
+    for (unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
+        unsigned live=cfg_read(windows[i]);
+        if (live!=original[i]) return resume_stop("readback",windows[i],live,original[i]);
+    }
+    if (!identity(card) || !drained() || pci_read_config16(card,4)!=(INTX_OFF|MEM))
+        return resume_stop("fence",4,pci_read_config16(card,4),INTX_OFF|MEM);
+    console_printf("air72-radio: pages=%u reset=%x chip=%x erom=%x layout=1\n",
+        (uint64_t)PAGES,(uint64_t)reset,(uint64_t)id,(uint64_t)table);
+    return true;
 }
+
 #ifdef SRVROS_AIR62_WIFI
 /* Only non-identifying counters leave the private radio controller. */
 struct air62_wifi_status air62_wifi_status(void) {
