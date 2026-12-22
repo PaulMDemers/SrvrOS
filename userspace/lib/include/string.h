@@ -33,6 +33,10 @@ char *strpbrk(const char *text, const char *accept);
 char *strstr(const char *haystack, const char *needle);
 size_t strspn(const char *text, const char *accept);
 size_t strcspn(const char *text, const char *reject);
+/* strtok shares one cursor. Use strtok_r for nested or concurrent scans. */
+char *strtok(char *__restrict text, const char *__restrict delimiters);
+char *strtok_r(char *__restrict text, const char *__restrict delimiters,
+               char **__restrict cursor);
 char *strerror(int error);
 int strerror_r(int error, char *buffer, size_t length);
 char *strdup(const char *text);

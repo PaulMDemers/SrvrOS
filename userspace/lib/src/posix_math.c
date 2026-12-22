@@ -81,6 +81,29 @@ static unsigned reduce_angle(double value, double *remainder) {
     return (negative ? 0u - quadrant : quadrant) & 3;
 }
 
+double copysign(double magnitude, double sign) {
+    union { double value; uint64_t bits; } x = { magnitude }, y = { sign };
+    const uint64_t sign_mask = UINT64_C(1) << 63;
+    x.bits = (x.bits & ~sign_mask) | (y.bits & sign_mask);
+    return x.value;
+}
+
+/* Scaling by the larger operand keeps the intermediate square in [0,1]. */
+double hypot(double x, double y) {
+    x = copysign(x, 1.0);
+    y = copysign(y, 1.0);
+    if (isinf(x) || isinf(y)) return HUGE_VAL;
+    if (isnan(x) || isnan(y)) return x + y;
+    if (x < y) {
+        double tmp = x;
+        x = y;
+        y = tmp;
+    }
+    if (y == 0.0) return x;
+    double ratio = y / x;
+    return x * sqrt(1.0 + ratio * ratio);
+}
+
 double fabs(double value) {
     if (value == 0.0) return 0.0;
     return value < 0.0 ? -value : value;

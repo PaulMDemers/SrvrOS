@@ -74,16 +74,28 @@ static int ensure_stream_buffer(FILE *stream);
 static void reset_buffer_state(FILE *stream);
 static void advance_position(FILE *stream, size_t count);
 
+#ifdef SRVROS_DEVKIT_STDIO
+#include "devkit_lock.h"
+/* The address of this thread's errno slot uniquely identifies it during
+ * its lifetime. Avoid querying the kernel for every character read. */
+static pthread_t stream_owner_id(void) { return (pthread_t)&errno; }
+#else
+static pthread_t stream_owner_id(void) { return pthread_self(); }
+#endif
+
 void flockfile(FILE *stream) {
     if (stream == 0) {
         return;
     }
-    pthread_t self = pthread_self();
+    pthread_t self = stream_owner_id();
     if (__atomic_load_n(&stream->lock, __ATOMIC_ACQUIRE) != 0 &&
         __atomic_load_n(&stream->lock_owner, __ATOMIC_RELAXED) == self) {
         stream->lock_depth++;
         return;
     }
+#ifdef SRVROS_DEVKIT_STDIO
+    devkit_lock(&stream->lock);
+#else
     int expected = 0;
     while (!__atomic_compare_exchange_n(&stream->lock,
             &expected,
@@ -94,6 +106,7 @@ void flockfile(FILE *stream) {
         expected = 0;
         (void)srv_futex_wait((uint32_t *)&stream->lock, 1, 0);
     }
+#endif
     __atomic_store_n(&stream->lock_owner, self, __ATOMIC_RELAXED);
     stream->lock_depth = 1;
 }
@@ -102,7 +115,7 @@ int ftrylockfile(FILE *stream) {
     if (stream == 0) {
         return -1;
     }
-    pthread_t self = pthread_self();
+    pthread_t self = stream_owner_id();
     if (__atomic_load_n(&stream->lock, __ATOMIC_ACQUIRE) != 0 &&
         __atomic_load_n(&stream->lock_owner, __ATOMIC_RELAXED) == self) {
         stream->lock_depth++;
@@ -125,7 +138,7 @@ int ftrylockfile(FILE *stream) {
 void funlockfile(FILE *stream) {
     if (stream == 0 ||
         __atomic_load_n(&stream->lock, __ATOMIC_ACQUIRE) == 0 ||
-        __atomic_load_n(&stream->lock_owner, __ATOMIC_RELAXED) != pthread_self()) {
+        __atomic_load_n(&stream->lock_owner, __ATOMIC_RELAXED) != stream_owner_id()) {
         return;
     }
     if (stream->lock_depth > 1) {
@@ -134,8 +147,12 @@ void funlockfile(FILE *stream) {
     }
     __atomic_store_n(&stream->lock_owner, 0, __ATOMIC_RELAXED);
     stream->lock_depth = 0;
+#ifdef SRVROS_DEVKIT_STDIO
+    devkit_unlock(&stream->lock);
+#else
     __atomic_store_n(&stream->lock, 0, __ATOMIC_RELEASE);
     (void)srv_futex_wake((uint32_t *)&stream->lock, 1);
+#endif
 }
 
 /* Registry locking never spans a FILE lock or stream I/O. A close removes the
@@ -1508,6 +1525,11 @@ FILE *fdopen(int fd, const char *mode) {
     stream->position = 0;
     int saved_errno=errno;off_t position=lseek(fd,0,SEEK_CUR);
     if(position>=0) stream->position=position;
+#ifdef SRVROS_DEVKIT_STDIO
+    /* Coalesce the many small assembler writes and header reads. Keep
+       the original buffering for pipes and other non-seekable streams. */
+    if (position >= 0) stream->buffer_size = stream->writable ? 65536 : 16384;
+#endif
     errno=saved_errno;
     stream->known_size = -1;
     stream->popen_pid = 0;

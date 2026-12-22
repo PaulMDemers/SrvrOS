@@ -21,6 +21,32 @@ submodule files.
 | linenoise | [BSD notice](ports/upstream/linenoise/LICENSE) | Line-editing source/adapter |
 | libuv | [license](ports/upstream/libuv/LICENSE), [additional notices](ports/upstream/libuv/LICENSE-extra) | Selected port and compatibility work |
 | SQLite | [source notice](ports/upstream/sqlite/sqlite3.h), [provenance](ports/upstream/sqlite/README.srvros) | SQLite port; upstream copyright disclaimer in source |
+| Limine 11.4.1 | [BSD notice](ports/upstream/limine/COPYING), [protocol header](ports/upstream/limine/limine.h), [source port](ports/srvros/limine/PORT.md) | Guest-built BIOS and x86-64 UEFI CD loaders, with limlz notices in the compressor and decompressor sources |
+| PicoEFI | [Notices](ports/upstream/picoefi/COPYING), [source pin](ports/srvros/limine/PORT.md) | EFI headers for the guest-built Limine loader |
+| NASM 2.10.09 | [BSD notice](ports/upstream/nasm/LICENSE), [port notes](ports/srvros/limine/PORT.md) | Guest assembler for both Limine builds |
+| Git | [Notice](ports/upstream/git/COPYING), [port notes](ports/srvros/git/PORT.md) | Local history and an optional Smart HTTPS client |
+| Mbed TLS 3.6.8 | [Source and license](ports/upstream/mbedtls/README.srvros), [port notes](ports/srvros/mbedtls/PORT.md) | Client TLS and certificate validation |
+| libcurl 8.24.0 | [Notice](ports/upstream/curl/COPYING), [port notes](ports/srvros/curl/PORT.md) | HTTP/1.1 transport for the HTTPS developer disk |
+| GNU nano | [Notice](ports/upstream/nano/COPYING), [port notes](ports/srvros/nano/PORT.md) | Terminal editor on the developer disk |
+| CPython | [Notice](ports/upstream/python3/LICENSE), [port notes](ports/srvros/python3/PORT.md) | Python interpreter on the developer disk |
+| Dash | [Notice](ports/upstream/dash/COPYING), [port notes](ports/srvros/dash/PORT.md) | Script interpreter on the developer disk |
+| GNU M4 | [Notice](ports/upstream/m4/COPYING), [port notes](ports/srvros/m4/PORT.md) | Macro processor on the developer disk |
+| Flex | [Notice](ports/upstream/flex/COPYING), [port notes](ports/srvros/flex/PORT.md) | Scanner generator on the developer disk |
+| GNU Bison | [Notice](ports/upstream/bison/COPYING), [port notes](ports/srvros/bison/PORT.md) | Parser generator on the developer disk |
+| Perl | [Notice](ports/upstream/perl/Artistic), [port notes](ports/srvros/perl/PORT.md) | Static Perl and miniperl on the developer disk |
+| GNU sed 4.1.5 | [Notice](ports/upstream/sed/COPYING-4.1.5), [port notes](ports/srvros/sed/PORT.md) | Multiline scripts used by Autotools |
+| GNU Autoconf | [Notice](ports/upstream/autoconf/COPYING), [port notes](ports/srvros/autoconf/PORT.md) | Configure script generation on the developer disk |
+| GNU Automake | [Notice](ports/upstream/automake/COPYING), [port notes](ports/srvros/automake/PORT.md) | Makefile generation on the developer disk |
+| pkgconf | [Notice](ports/upstream/pkgconf/COPYING), [port notes](ports/srvros/pkgconf/PORT.md) | Package metadata on the developer disk |
+| Ninja 1.7.2 | [Release and notices](ports/upstream/ninja/), [port notes](ports/srvros/ninja/PORT.md) | Native C++ build executor |
+| CMake 2.8.12.2 | [Notice](ports/upstream/cmake/Copyright.txt), [KWSys](ports/upstream/cmake/KWSys-Copyright.txt), [port notes](ports/srvros/cmake/PORT.md) | Bootstrap generator for Unix Makefiles |
+| Samurai | [Notice](ports/upstream/samurai/LICENSE), [port notes](ports/srvros/samurai/PORT.md) | Ninja build files on the developer disk |
+| Meson | [Notice](ports/upstream/meson/COPYING), [port notes](ports/srvros/meson/PORT.md) | Project configuration on the developer disk |
+| GNU GDB | [Notices](ports/upstream/gdb/), [port notes](ports/srvros/gdb/PORT.md) | Offline inspection of local ELF files |
+| uClibc++ | [Notices](ports/upstream/uclibcxx/), [port notes](ports/srvros/uclibcxx/PORT.md) | Static C++98 library profile |
+| GCC 4.2.4 | [Source archives with license files](ports/upstream/gcc/), [port notes](ports/srvros/gcc/PORT.md) | Optional x86-64 C and C++ front ends |
+| GNU Make 4.4.1 | [GPLv3](ports/upstream/gmake/COPYING), [port notes](ports/srvros/gmake/PORT.md) | Self-hosting build tool |
+| TinyCC | [LGPL-2.1](ports/upstream/tinycc/COPYING), [source and port notes](ports/srvros/tinycc/PORT.md) | Optional native C compiler and SDK helpers |
 | Berkeley Yacc | [upstream statement](ports/upstream/byacc/LICENSE) | Parser generator; upstream public-domain statement |
 | stb_image | [provenance and local patch](ports/upstream/stb/README.srvros.md), [license in source](ports/upstream/stb/stb_image.h) | PNG/JPEG/BMP worker; MIT option |
 | DejaVu fonts | [license](userspace/lib/assets/fonts/LICENSE-DejaVu.txt), [font provenance](userspace/lib/assets/fonts/README.md) | Native desktop and terminal fonts |

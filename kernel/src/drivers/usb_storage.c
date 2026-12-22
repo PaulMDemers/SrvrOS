@@ -514,6 +514,9 @@ static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,
     s->context=context; s->bulk=bulk;
     uint8_t inquiry[6]={0x12,0,0,0,36,0};
     if(command(s,inquiry,6,true,s->data,36)!=0 || (s->data[0]&0x1f)!=0 || (s->data[0]>>5)!=0) return false;
+#ifdef SRVROS_SELFHOST
+    s->removable=(s->data[1]&0x80)!=0;
+#endif
     /* Clear a bounded number of Unit Attention responses. Empty readers are
      * not disks; avoid issuing READ CAPACITY's data phase on absent media. */
     bool ready=false;
@@ -562,3 +565,7 @@ bool usb_storage_attach(struct usb_storage *s,void *context,usb_bulk_fn bulk,boo
     s->initializing=false;ok=ok && !s->retiring;
     restore_irq(flags);return ok;
 }
+
+#ifdef SRVROS_SELFHOST
+#include "usb_install.inc"
+#endif

@@ -1,11 +1,21 @@
 #ifndef SRVROS_POSIX_MATH_H
 #define SRVROS_POSIX_MATH_H
 
+#ifdef __TINYC__
+/* TinyCC 0.9.27 has no GCC floating-point builtins. Constant folding
+ * a finite product gives the IEEE positive infinity for each format. */
+#define HUGE_VAL (1e300 * 1e300)
+#define HUGE_VALF (1e30F * 1e30F)
+#define HUGE_VALL (1e4900L * 1e4900L)
+#define INFINITY HUGE_VALF
+#define NAN (((union { unsigned u; float f; }){0x7fc00000u}).f)
+#else
 #define HUGE_VAL (__builtin_huge_val())
 #define HUGE_VALF (__builtin_huge_valf())
 #define HUGE_VALL (__builtin_huge_vall())
 #define INFINITY (__builtin_huge_valf())
 #define NAN (__builtin_nanf(""))
+#endif
 
 #define FP_NAN 0
 #define FP_INFINITE 1
@@ -13,8 +23,15 @@
 #define FP_SUBNORMAL 3
 #define FP_NORMAL 4
 
+#ifdef __TINYC__
+#define signbit(v) (((union { double d; unsigned long bits; }){(double)(v)}).bits >> 63)
+#define fpclassify(v) (isnan(v) ? FP_NAN : isinf(v) ? FP_INFINITE : (v) == 0 ? FP_ZERO : \
+    ((v) < 0 ? -(v) : (v)) < (sizeof(v) == sizeof(float) ? 0x1p-126L : \
+    sizeof(v) == sizeof(double) ? 0x1p-1022L : 0x1p-16382L) ? FP_SUBNORMAL : FP_NORMAL)
+#else
 #define fpclassify(value) __builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, FP_SUBNORMAL, FP_ZERO, (value))
 #define signbit(value) __builtin_signbit(value)
+#endif
 #define isnan(value) ((value) != (value))
 #define isinf(value) (!isnan(value) && isnan((value) - (value)))
 #define isfinite(value) (!isnan(value) && !isinf(value))
@@ -31,6 +48,8 @@
 extern "C" {
 #endif
 
+double copysign(double magnitude, double sign);
+double hypot(double x, double y);
 double fabs(double value);
 float fabsf(float value);
 long double fabsl(long double value);

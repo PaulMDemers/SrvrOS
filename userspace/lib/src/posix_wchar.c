@@ -14,6 +14,53 @@ size_t wcslen(const wchar_t *s) {
     return length;
 }
 
+wchar_t *wcscpy(wchar_t *__restrict dest, const wchar_t *__restrict src) {
+    wchar_t *p = dest;
+    while ((*p++ = *src++) != 0) {
+    }
+    return dest;
+}
+
+wchar_t *wcsncpy(wchar_t *__restrict dest, const wchar_t *__restrict src, size_t n) {
+    size_t i = 0;
+    while (i < n && src[i] != 0) {
+        dest[i] = src[i];
+        i++;
+    }
+    /* A truncated copy occupies all n elements without a terminator. */
+    while (i < n) {
+        dest[i++] = 0;
+    }
+    return dest;
+}
+
+wchar_t *wcscat(wchar_t *__restrict dest, const wchar_t *__restrict src) {
+    wcscpy(dest + wcslen(dest), src);
+    return dest;
+}
+
+wchar_t *wcsncat(wchar_t *__restrict dest, const wchar_t *__restrict src, size_t n) {
+    wchar_t *p = dest + wcslen(dest);
+    while (n && *src) {
+        *p++ = *src++;
+        n--;
+    }
+    *p = 0;
+    return dest;
+}
+
+int wcsncmp(const wchar_t *left, const wchar_t *right, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (left[i] != right[i]) {
+            return left[i] < right[i] ? -1 : 1;
+        }
+        if (left[i] == 0) {
+            break;
+        }
+    }
+    return 0;
+}
+
 int wcscmp(const wchar_t *left, const wchar_t *right) {
     while (*left != 0 && *right != 0) {
         if (*left != *right) {
@@ -44,6 +91,25 @@ wchar_t *wcspbrk(const wchar_t *s, const wchar_t *accept) {
         }
     }
     return 0;
+}
+
+wchar_t *wcstok(wchar_t *__restrict s, const wchar_t *__restrict delim,
+                wchar_t **__restrict state) {
+    if (!s) {
+        s = *state;
+    }
+    if (!s) {
+        return 0;
+    }
+    while (*s && wcschr(delim, *s)) {
+        s++;
+    }
+    wchar_t *end = wcspbrk(s, delim);
+    if (end) {
+        *end++ = 0;
+    }
+    *state = end;
+    return *s ? s : 0;
 }
 
 wchar_t *wcsrchr(const wchar_t *s, wchar_t c) {
@@ -267,6 +333,18 @@ long double wcstold(const wchar_t *nptr, wchar_t **endptr) {
     return value;
 }
 
+size_t mbstowcs(wchar_t *__restrict dest, const char *__restrict src, size_t n) {
+    const char *cursor = src;
+    mbstate_t state = {0};
+    return mbsrtowcs(dest, &cursor, dest ? n : (size_t)-1, &state);
+}
+
+size_t wcstombs(char *__restrict dest, const wchar_t *__restrict src, size_t n) {
+    const wchar_t *cursor = src;
+    mbstate_t state = {0};
+    return wcsrtombs(dest, &cursor, dest ? n : (size_t)-1, &state);
+}
+
 size_t mbsrtowcs(wchar_t *dest, const char **src, size_t len, mbstate_t *ps) {
     return mbsnrtowcs(dest, src, (size_t)-1, len, ps);
 }
@@ -431,7 +509,7 @@ enum {
 };
 
 static int wide_ascii(wint_t wc) {
-    return wc >= 0 && wc <= 0x7f;
+    return (unsigned long)wc <= 0x7f;
 }
 
 int iswprint(wint_t wc) {

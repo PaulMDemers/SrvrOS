@@ -1,7 +1,25 @@
 #include <srvros/cli.h>
 #include <srvros/sys.h>
 
-static char decode_escape(char c) {
+static unsigned char set_byte(const char *text, size_t *index) {
+    unsigned char c = (unsigned char)text[*index];
+    if (c != '\\' || !text[*index + 1]) {
+        return c;
+    }
+    c = (unsigned char)text[++*index];
+    if (c >= '0' && c <= '7') {
+        /* Read at most three octal digits, stopping before overflow. */
+        unsigned int value = c - '0';
+        for (int digits = 1; digits < 3 && value < 32; ++digits) {
+            char next = text[*index + 1];
+            if (next < '0' || next > '7') {
+                break;
+            }
+            ++*index;
+            value = 8 * value + (next - '0');
+        }
+        return (unsigned char)value;
+    }
     if (c == 'n') {
         return '\n';
     }
@@ -17,13 +35,10 @@ static char decode_escape(char c) {
 static size_t expand_set(const char *text, unsigned char *out, size_t capacity) {
     size_t count = 0;
     for (size_t i = 0; text[i] != '\0' && count < capacity; i++) {
-        unsigned char c = (unsigned char)text[i];
-        if (text[i] == '\\' && text[i + 1] != '\0') {
-            out[count++] = (unsigned char)decode_escape(text[++i]);
-            continue;
-        }
+        unsigned char c = set_byte(text, &i);
         if (text[i + 1] == '-' && text[i + 2] != '\0') {
-            unsigned char end = (unsigned char)text[i + 2];
+            i += 2;
+            unsigned char end = set_byte(text, &i);
             if (c <= end) {
                 for (unsigned char value = c; value <= end && count < capacity; value++) {
                     out[count++] = value;
@@ -39,7 +54,6 @@ static size_t expand_set(const char *text, unsigned char *out, size_t capacity) 
                     }
                 }
             }
-            i += 2;
             continue;
         }
         out[count++] = c;

@@ -48,6 +48,45 @@ static uint32_t live_slots[VFS_MAX_NODES];
 static struct vfs_node *node_slot(uint64_t i) {
     return &node_blocks[i / VFS_NODE_BLOCK][i % VFS_NODE_BLOCK];
 }
+
+/* Exact names only. Link resolution, lazy population and alternate spellings
+ * run outside the index. A chain stores slot + 1, leaving zero as its end.
+ * No pointers into a chain survive callbacks or namespace changes. */
+#define VFS_PATH_BUCKETS 16384u
+#if VFS_MAX_NODES > 65535
+#error VFS path index links must fit every slot plus one
+#endif
+static uint16_t path_heads[VFS_PATH_BUCKETS];
+static uint16_t path_next[VFS_MAX_NODES];
+
+static uint32_t vfs_path_bucket(const char *path) {
+    uint32_t hash = 2166136261u;
+    while (*path) hash = (hash ^ (unsigned char)*path++) * 16777619u;
+    return (hash ^ (hash >> 16)) & (VFS_PATH_BUCKETS - 1);
+}
+
+static void index_path(uint64_t slot) {
+    uint32_t bucket = vfs_path_bucket(node_slot(slot)->path);
+    path_next[slot] = path_heads[bucket];
+    path_heads[bucket] = (uint16_t)(slot + 1);
+}
+
+static void unindex_path(uint64_t slot) {
+    uint16_t *link = &path_heads[vfs_path_bucket(node_slot(slot)->path)];
+    while (*link && *link != slot + 1) link = &path_next[*link - 1];
+    if (!*link) __builtin_trap();
+    *link = path_next[slot];
+    path_next[slot] = 0;
+}
+
+void vfs_reindex_borrowed_paths(void) {
+    /* FAT and ext2 can move a whole subtree by rewriting borrowed buffers.
+     * The writer still holds publication exclusion. Rebuild without retiring
+     * any nodes, allocating memory or changing the enumeration order. */
+    for (uint32_t i = 0; i < VFS_PATH_BUCKETS; i++) path_heads[i] = 0;
+    for (uint64_t i = 0; i < node_count; i++) index_path(live_slots[i]);
+}
+
 static bool vfs_reserve_nodes_impl(uint64_t additional) {
     if(additional > VFS_MAX_NODES-node_count) return false;
     while(node_capacity-node_count < additional) {
@@ -62,9 +101,11 @@ static void publish_slot(uint64_t slot) {
     uint64_t at=node_count;
     while(at && live_slots[at-1]>slot) { live_slots[at]=live_slots[at-1];at--; }
     live_slots[at]=(uint32_t)slot;node_count++;
+    index_path(slot);
 }
 static void remove_slot(uint64_t slot) {
     for(uint64_t i=0;i<node_count;i++) if(live_slots[i]==slot) {
+        unindex_path(slot);
         for(uint64_t j=i+1;j<node_count;j++) live_slots[j-1]=live_slots[j];
         node_slot(slot)->used=false;node_count--;return;
     }
@@ -187,13 +228,19 @@ static struct vfs_metadata default_metadata(const char *path, enum vfs_node_type
     };
 }
 
-static struct vfs_node *mutable_lookup(const char *path) {
-    for (uint64_t i = 0; i < node_capacity; i++) {
-        if (node_slot(i)->used && streq(node_slot(i)->path, path)) {
-            return node_slot(i);
-        }
+static uint16_t lookup_path_id(const char *path) {
+    if (!path) return 0;
+    uint16_t id = path_heads[vfs_path_bucket(path)];
+    while (id) {
+        if (streq(node_slot(id - 1)->path, path)) return id;
+        id = path_next[id - 1];
     }
-    return NULL;
+    return 0;
+}
+
+static struct vfs_node *mutable_lookup(const char *path) {
+    uint16_t id = lookup_path_id(path);
+    return id ? node_slot(id - 1) : NULL;
 }
 
 static bool streq(const char *a, const char *b) {
@@ -249,13 +296,10 @@ static bool vfs_register_directory_with_metadata_impl(const char *path,
         return false;
     }
 
-    for (uint64_t i = 0; i < node_capacity; i++) {
-        if (node_slot(i)->used && streq(node_slot(i)->path, path)) {
-            if (metadata != NULL) {
-                node_slot(i)->metadata = import_metadata(metadata, node_slot(i));
-            }
-            return true;
-        }
+    struct vfs_node *existing = mutable_lookup(path);
+    if (existing) {
+        if (metadata != NULL) existing->metadata = import_metadata(metadata, existing);
+        return true;
     }
 
     if (!vfs_reserve_nodes(1)) {
@@ -376,6 +420,7 @@ static void vfs_init_impl(void) {
     if (retire_callback) retire_callback("/", true);
     retire_callback = NULL;
     node_count = 0;
+    vfs_reindex_borrowed_paths();
     next_inode = 1;
     next_boot_inode = VFS_BOOT_INODE_BASE;
     boot_directory_count = 0;
@@ -659,31 +704,28 @@ static bool vfs_utime_impl(const char *path, uint64_t atime, uint64_t mtime) {
 static bool vfs_replace_file_path_impl(const char *old_path, const char *new_path,
     char *storage, uint64_t capacity) {
     if(!old_path || !new_path || !storage || !capacity) return false;
-    struct vfs_node *source=mutable_lookup(old_path), *target=mutable_lookup(new_path);
+    uint16_t source_id=lookup_path_id(old_path);
+    struct vfs_node *source=source_id?node_slot(source_id-1):NULL, *target=mutable_lookup(new_path);
     if(!source || !target || source==target || source->type!=VFS_NODE_FILE ||
         target->type!=VFS_NODE_FILE) return false;
     uint64_t length=0;while(length<capacity && new_path[length]) length++;
     if(length==capacity) return false;
     if(!vfs_unregister_path(new_path)) return false;
+    /* storage can be the source's currently borrowed name. */
+    unindex_path(source_id-1);
     for(uint64_t i=0;i<=length;i++) storage[i]=new_path[i];
     source->path=storage;
+    index_path(source_id-1);
     source->metadata.ctime=metadata_time();
     return true;
 }
 
 static bool vfs_unregister_path_impl(const char *path) {
-    if (path == NULL) {
-        return false;
-    }
-
-    for (uint64_t i = 0; i < node_capacity; i++) {
-        if (node_slot(i)->used && streq(node_slot(i)->path, path)) {
-            if (retire_callback) retire_callback(path, false);
-            remove_slot(i);
-            return true;
-        }
-    }
-    return false;
+    uint16_t id = lookup_path_id(path);
+    if (!id) return false;
+    if (retire_callback) retire_callback(path, false);
+    remove_slot(id-1);
+    return true;
 }
 
 static uint64_t vfs_unregister_prefix_impl(const char *prefix) {
@@ -699,7 +741,10 @@ static uint64_t vfs_unregister_prefix_impl(const char *prefix) {
     uint64_t kept=0,old=node_count;
     for(uint64_t i=0;i<old;i++) {
         struct vfs_node *node=node_slot(live_slots[i]);
-        if(path_under_prefix(node->path,prefix)) node->used=false;
+        if(path_under_prefix(node->path,prefix)) {
+            unindex_path(live_slots[i]);
+            node->used=false;
+        }
         else live_slots[kept++]=live_slots[i];
     }
     node_count=kept;
