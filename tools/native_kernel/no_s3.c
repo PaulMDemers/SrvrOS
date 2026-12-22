@@ -3,6 +3,7 @@
 #include <srvros/arch.h>
 bool s3_pro81_preflight(const struct limine_memmap_response *map) { return false; }
 bool s3_pro81_mode_roundtrip(void) { return false; }
+bool s3_q35_ready(void) { return false; }
 bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) { return false; }
 bool s3_pro81_lid_sleep(void *rsdp, const struct limine_memmap_response *map, const char *release,
     bool (*checkpoint_and_retire)(void *), void *context, bool *usb_safe, bool *woke,

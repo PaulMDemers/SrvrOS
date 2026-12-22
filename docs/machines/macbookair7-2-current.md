@@ -5,6 +5,22 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Sleep and wake on Air7,2
 
+**Current integration.** The sleep branch is rebased on main `3f191f990`
+(#687) with Apps `6815962d0`, UI `4c05fc09c` and Ports `9ee416270`.
+The Air7,1 Wi-Fi profiles share the radio code and use their own battery
+and desktop services. Keep the Air7,2 lid handler out of those builds.
+
+The next [attended test](../air72-sleep.md#revision-30-handles-a-pending-ec-notification-before-sleep)
+checks whether revision 30 completes the wake-source checks and wakes
+into the same Home session. Revision 29 rolled back before S3 on a
+pending EC notification. Display link training remains unverified.
+Follow the [device bringup standard](../device-bringup.md) and use the
+Air7,2 S3 entry profile with AC and the workspace attached. Reserve
+[latency capture](../device-latency.md) for desktop input measurements
+after resume. Earlier source IDs below describe the original trials.
+
+### Batch 9 history
+
 Batch 9 starts from `4eaaa7dbf` on `device/macbookair7-2/sleep-wake`
 with Apps `0f24b0a`, UI `4c05fc09c` and Ports `d1868d112`. Use the
 accepted connected Home session as the baseline. Start with physical
@@ -149,7 +165,7 @@ hashes and Ubuntu recovery verified. GNVS reported OSYS and PWRS
 zero, LIDS one and TCNT four. The old graphics check used a relative PCI offset, so
 this result says nothing about the graphics lid field.
 
-This branch includes main `70224da1b` (#673) with Apps `c831f78`, UI
+This branch includes main `db4e238eb` (#680) with Apps `c831f78`, UI
 `4c05fc09c` and Ports `d1868d112`.
 
 Release `fd0f2a44705e72c2` from `c8664b8f7`

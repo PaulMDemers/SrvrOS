@@ -168,7 +168,9 @@ static bool bcm_home_due(void *arg) {
     return timer_ticks()>=*(const uint64_t *)arg;
 }
 
+#ifndef SRVROS_AIR71_WIFI_HOME
 #include "air72_lid.inc"
+#endif
 
 static bool bcm_desktop_wait(unsigned ticks) {
     static struct scheduler_wait_queue wait;

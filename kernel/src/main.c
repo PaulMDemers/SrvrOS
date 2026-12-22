@@ -2339,11 +2339,11 @@ static int desktop_lid_transition(bool regular, bool *did_wake) {
     return desktop_lid.resumed ? 1 : -1;
 }
 
-#ifdef SRVROS_AIR_BCM4360
+#if defined(SRVROS_AIR_BCM4360) && !defined(SRVROS_AIR71_WIFI_HOME)
 static int air72_desktop_lid_poll(void);
 #endif
 int s3_desktop_lid_poll(void) {
-#ifdef SRVROS_AIR_BCM4360
+#if defined(SRVROS_AIR_BCM4360) && !defined(SRVROS_AIR71_WIFI_HOME)
     if(display_profile_is_air72_board())return air72_desktop_lid_poll();
 #endif
     bool regular = desktop_lid.regular;
