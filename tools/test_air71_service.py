@@ -111,7 +111,7 @@ class ServiceTests(unittest.TestCase):
                                   ("v22", service.EFI_PREPARE_PROFILE), ("v22", service.EFI_RECEIVE_PROFILE),
                                   ("v22", service.EFI_SUSTAIN_PROFILE), ("v22", service.EFI_DISCOVER_PROFILE),
                                   ("v22", service.EFI_HOLD_PROFILE), ("v22", service.EFI_PROBE_PROFILE),
-                                  ("v22", service.EFI_ASSOC_PROFILE), ("v22", service.EFI_WPA_PROFILE), ("v22", service.EFI_DHCP_PROFILE), ("v22", service.EFI_HTTP_PROFILE), ("v22", service.EFI_WORKER_PROFILE), ("v22", service.EFI_ENDURANCE_PROFILE), ("v22", service.EFI_CONNECTED_PROFILE), ("v22", service.EFI_RECONNECT_PROFILE), ("v22", service.EFI_WIFI_PROFILE), ("v22", service.EFI_GATEWAY_PROFILE)):
+                                  ("v22", service.EFI_ASSOC_PROFILE), ("v22", service.EFI_WPA_PROFILE), ("v22", service.EFI_DHCP_PROFILE), ("v22", service.EFI_HTTP_PROFILE), ("v22", service.EFI_WORKER_PROFILE), ("v22", service.EFI_ENDURANCE_PROFILE), ("v22", service.EFI_DAILY_PROFILE), ("v22", service.EFI_CONNECTED_PROFILE), ("v22", service.EFI_RECONNECT_PROFILE), ("v22", service.EFI_WIFI_PROFILE), ("v22", service.EFI_GATEWAY_PROFILE)):
                 with patch.dict(data, config_version=home):
                     receive()
                     for bad in (dict(config_version=home.replace('air71', 'air72')),
@@ -324,11 +324,12 @@ class OnceTests(unittest.TestCase):
 
     def test_max_baseline_roundtrip(self):
         request = f'arm-usb {self.current} {self.seal}\n'
-        for count in (128, 129, self.once.MAX_SESSIONS):
+        for count in (128, 129, 146, 147, self.once.MAX_SESSIONS):
             names = [f'session-{n:016x}-00' for n in range(count)]
             self.assertEqual(self.send(request + ' '.join(names))['selection'], 'armed')
             self.assertEqual(self.once.state(self.current), 'armed')
             self.assertIn(f'"$#" = "{count}"', self.hook.read_text())
+            self.assertLessEqual(self.hook.stat().st_size, self.once.HOOK_BYTES)
             self.assertIn('/Logs/' + names[-1], self.hook.read_text())
             self.once.cancel()
         extra = names + ['session-ffffffffffffffff-00']

@@ -128,7 +128,7 @@ def verify_saved(root, expected, desktop, battery=False):
             if b"srvros.bcm4360=home" in start:
                 assert b"Interactive Home." in start and b"Automatic Wi-Fi input" not in final
                 assert b"Input is hidden." not in final and b"proof_step=" not in final
-            if b"srvros.bcm4360=wifi" in start or b"srvros.bcm4360=reconnect" in start or b"srvros.bcm4360=connected" in start:
+            if b"srvros.bcm4360=wifi" in start or b"srvros.bcm4360=reconnect" in start or b"srvros.bcm4360=connected" in start or b"srvros.bcm4360=daily" in start:
                 assert b"Starting built-in Wi-Fi" in start and b"Network selection deferred" in start
                 assert b"air71-wifi: attach-only" not in final and b"air-bcm4360: controller=" not in final
                 assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
@@ -349,7 +349,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp", "srvros.bcm4360=http", "srvros.bcm4360=wifi", "srvros.bcm4360=connected", "srvros.bcm4360=reconnect", "srvros.bcm4360=gateway", "srvros.bcm4360=endurance", "srvros.bcm4360=worker", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=sustain", "srvros.bcm4360=discover", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp", "srvros.bcm4360=http", "srvros.bcm4360=wifi", "srvros.bcm4360=daily", "srvros.bcm4360=connected", "srvros.bcm4360=reconnect", "srvros.bcm4360=gateway", "srvros.bcm4360=endurance", "srvros.bcm4360=worker", "srvros.bcm4360=home", "srvros.bcm4360=rc6", "srvros.bcm4360=idle", "srvros.bcm4360=park", "srvros.bcm4360=discharge", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
@@ -362,14 +362,17 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         if home:
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
             profile = boot.verify(stage, RELEASE)["config_version"] if stage else ""
-            if profile.startswith((boot.AIR71_WIFI, boot.AIR71_RECONNECT, boot.AIR71_CONNECTED)):
+            if profile.startswith((boot.AIR71_WIFI, boot.AIR71_RECONNECT, boot.AIR71_CONNECTED, boot.AIR71_DAILY)):
+                daily = profile.startswith(boot.AIR71_DAILY)
                 connected = profile.startswith(boot.AIR71_CONNECTED)
-                assert battery == connected
-                if connected:
+                assert battery == (connected or daily)
+                if connected or daily:
                     assert " T battery_home_display_session_run" in symbols
-                    assert b"--wifi-connected" in (stage / "srvros.elf").read_bytes()
+                    kernel = (stage / "srvros.elf").read_bytes()
+                    assert (b"--wifi-connected" in kernel) == connected
+                    assert (b"--wifi-daily" in kernel) == daily
                 reconnect = profile.startswith(boot.AIR71_RECONNECT)
-                assert bcm and recipe.split().count("srvros.bcm4360=" + ("connected" if connected else "reconnect" if reconnect else "wifi")) == 1
+                assert bcm and recipe.split().count("srvros.bcm4360=" + ("daily" if daily else "connected" if connected else "reconnect" if reconnect else "wifi")) == 1
                 assert (b"--wifi-reconnect" in (stage / "srvros.elf").read_bytes()) == reconnect
                 for name in ("air_bcm4360_home_start", "air_bcm4360_personal", "air_bcm4360_retired",
                              "wifi_service_join", "wifi_service_rearm_connection", "display_profile_is_air71_board",
@@ -642,7 +645,7 @@ if __name__ == "__main__":
         home = manifest["config_version"].startswith(boot.AIR_HOME_PREFIXES)
         if check_usb and (not home or "srvros.bcm4360=" in RECIPE or "srvros.usb-network=edimax5" in RECIPE):
             raise ValueError("Use an ordinary offline Home release for USB testing")
-        if home and "srvros.battery=on" in RECIPE and manifest["config_version"] not in (combined, services_profile, keys_profile, range_profile, boot.AIR71_CONNECTED+"v22-desktop-6ada85bb"):
+        if home and "srvros.battery=on" in RECIPE and manifest["config_version"] not in (combined, services_profile, keys_profile, range_profile, boot.AIR71_CONNECTED+"v22-desktop-6ada85bb", boot.AIR71_DAILY+"v22-desktop-6ada85bb"):
             raise ValueError("The physical battery provider needs a supported ACPI machine")
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:

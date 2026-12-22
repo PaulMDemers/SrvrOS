@@ -2665,6 +2665,32 @@ zero saves and autojoins. Confirm Ubuntu wireless recovery and verify
 the workspace and return guard. Keep DHCP renewal, persistence and
 battery coexistence as separate qualifications.
 
+#### Air7,1 daily Home
+
+Use the Air7,1 private driver build. Run
+`make -j2 test-air71-daily test-air71-connected air71-daily`, then stage
+`tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-daily`.
+Rehearse the exact release on both EFI paths. The kernel must request
+`--home-apps --wifi-daily`. Keep the connected automation and reconnect
+modes confined to their separate images. Verify the installed recovery
+and confirm the operator saved the checklist before arming.
+
+Keep AC and the workspace USB attached. Check ordinary Home and the
+battery percentage. Open Settings → Wi-Fi manually, select a network
+and enter the password only in SrvrOS. Leave Settings or use Home normally
+for at least five minutes after joining, past the automated trial deadline.
+Exit while connected with Control + Option + Escape. Allow the save and
+return to Ubuntu. Photograph any halt without credentials.
+
+Check for a single supervised lifetime, advancing battery generations,
+a user-directed join, a clean lease and radio shutdown, display handback
+and a complete exit snapshot. Reject automatic client, HTTP series or
+device-test receipts. No saved credentials, automatic join or application
+traffic are required. The one-shot service retains the entire sorted USB
+baseline up to 256 sessions. After guard changes, exercise
+`tools/air71-service/rehearse.py` using the local GRUB snapshot and
+scratch images, including a changed workspace with the same session count.
+
 #### Air7,1 connected Home
 
 Build the private Air7,1 target with

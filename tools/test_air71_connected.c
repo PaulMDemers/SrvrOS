@@ -34,7 +34,11 @@ static bool workspace_log_active(void) { return false; }
 
 int64_t __real_process_lifetime_spawn(uint64_t token,const char *path,const char *args) {
     assert(token==5 && !strcmp(path,"/fat/bin/deskd"));
+#ifdef SRVROS_AIR71_DAILY
+    assert(!strcmp(args,"--home-apps --wifi-daily") && !spawns++);
+#else
     assert(!strcmp(args,"--home-apps --wifi-connected") && !spawns++);
+#endif
     return trial==NO_PID?-1:42;
 }
 static bool battery_home_display_session_run(void *root,void *map) {

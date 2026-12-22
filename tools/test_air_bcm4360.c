@@ -184,7 +184,11 @@ bool process_exit_status(uint64_t pid,uint64_t *status) { assert(pid==123 && !st
 #include "../kernel/src/air_bcm4360_owner.inc"
 #ifdef SRVROS_AIR71_CONNECTED
 int64_t __real_process_lifetime_spawn(uint64_t token,const char *path,const char *args) {
+#ifdef SRVROS_AIR71_DAILY
+    assert(token && !strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-apps --wifi-daily"));
+#else
     assert(token && !strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-apps --wifi-connected"));
+#endif
     assert(bcm_state()==BCM_OPEN_HOME);
     return 123;
 }

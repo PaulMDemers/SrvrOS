@@ -269,7 +269,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
             bit=1u<<13;
 #endif
 #ifdef SRVROS_AIR71_WIFI_HOME
-#ifdef SRVROS_AIR71_CONNECTED
+#ifdef SRVROS_AIR71_DAILY
+        if (equal(start,n,"srvros.bcm4360=daily")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_CONNECTED)
         if (equal(start,n,"srvros.bcm4360=connected")) bit=1u<<12;
 #elif defined(SRVROS_AIR71_RECONNECT)
         if (equal(start,n,"srvros.bcm4360=reconnect")) bit=1u<<12;

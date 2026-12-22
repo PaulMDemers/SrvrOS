@@ -3430,9 +3430,10 @@ int main(int argc,char **argv) {
     unsigned power_countdown=0;
     uint64_t power_start=connected_power?(uint64_t)srv_monotonic_us():0;
     uint64_t power_exit=power_start+180000000;
+    bool daily_home=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-daily");
     bool connected_trial=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-connected");
     bool reconnect=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-reconnect");
-    bool wifi_ready=connected_trial || reconnect || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
+    bool wifi_ready=daily_home || connected_trial || reconnect || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
     bool home_notify=connected_power || wifi_ready;
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
@@ -3643,7 +3644,7 @@ int main(int argc,char **argv) {
             "F1 dim    F2 brighten    F12 finish trial and save report");
         spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
     }
-    else if((air61_keys || wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
+    else if(!daily_home && (air61_keys || wifi_ready || (apps_trace && ordinary_desktop && !account_home && !profile_home)) &&
             !access("/Home-check.txt",R_OK)) {
         desk_log("deskd: opening Home hardware checklist\n");
         spawn_app(&s,DESK_APP_TEXT,"/Home-check.txt");
@@ -3653,7 +3654,7 @@ int main(int argc,char **argv) {
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
-    if(air71_keys && !s.scene.notice[0])
+    if(air71_keys && !daily_home && !s.scene.notice[0])
         strcpy(s.scene.notice,air71_keylight?
             "F1/F2 Display    F5/F6 Keyboard (start dark, F5 first)    F10-F12 Sound":
             "F1/F2 Brightness    F10 Mute    F11/F12 Volume    Shift+F1 Help");

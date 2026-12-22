@@ -3,6 +3,23 @@
 Updated 2026-12-21. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Normal Home with built-in Wi-Fi
+
+[Daily Home](../testing.md#air71-daily-home) is pending native validation.
+It starts the ordinary desktop with battery monitoring, gestures, tear-free
+display, HDA, panel and keyboard brightness, sensors, the USB workspace and
+interactive BCM4360 Wi-Fi. The user chooses whether to join. Nothing opens
+Wi-Fi Settings, tests the connection, moves a window, changes the lights
+or ends Home on a timer. One manual exit retires the desktop and radio,
+saves the log, unmounts the workspace and returns to Ubuntu.
+
+The local one-shot service accepts 2–256 distinct sorted session names.
+It checks the count and every prior directory before selecting the release.
+The new baseline contains 147 sessions and 416 files. No history was removed.
+With 256 directory names the local GRUB scratch test selected current once,
+then Ubuntu on both sector sizes. Replay, same-count replacement, missing
+USB, a write failure and cancellation all selected Ubuntu.
+
 ## Connected Home with battery monitoring
 
 [Connected Home](../testing.md#air71-connected-home) passed the automated
@@ -19,8 +36,8 @@ The desktop lifetime drained, the battery service retired without errors,
 and Wi-Fi disconnected, cleared its lease, removed keys and released all
 30,491 DMA mappings. One session matched. Archived replay and offline USB
 checks passed with all 413 prior files unchanged. Ubuntu Wi-Fi recovered
-and the used boot request was cleared. The workspace now has 147 sessions,
-above the current 146-session limit for arming another guarded boot.
+and the used boot request was cleared. That run brought the workspace to
+147 sessions, exceeding the previous 146-session guard limit.
 
 The Air7,1 private image combines the existing battery
 supervisor with one interactive Wi-Fi Home visit, tear-free display,

@@ -14,7 +14,12 @@ int64_t __wrap_process_lifetime_spawn(uint64_t token,const char *path,const char
         return __real_process_lifetime_spawn(token,path,args);
     if(!token || !connected_exact(path,"/fat/bin/deskd") || !connected_exact(args,"--home-apps"))
         return -1;
-    int64_t pid=__real_process_lifetime_spawn(token,path,"--home-apps --wifi-connected");
+#ifdef SRVROS_AIR71_DAILY
+    const char *home_args="--home-apps --wifi-daily";
+#else
+    const char *home_args="--home-apps --wifi-connected";
+#endif
+    int64_t pid=__real_process_lifetime_spawn(token,path,home_args);
     bcm_home_ready=pid>0 && process_wait_startup(pid,1000) && !process_exit_status(pid,NULL);
     bcm_job.started=bcm_home_ready;
     bcm_notify(&bcm_job.radio,BCM_RUNNING);
