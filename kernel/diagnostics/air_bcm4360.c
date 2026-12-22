@@ -53,6 +53,9 @@ static struct sta_hold proposal;
 static bool preparing, probe_passed, probed, receiving, exposed;
 static const char *phase="not-run";
 static unsigned chip, erom, command, cap_pm, cap_pcie, power, config_refused, refused_value;
+#ifdef SRVROS_AIR62_WIFI
+static unsigned air62_rows;
+#endif
 static bool matched, retired=true, passed;
 static unsigned pcie2, wrapper_pages, translated, rom_words, rejected, cap_header;
 static unsigned rom_component, rom_descriptor, rom_revision;
@@ -694,7 +697,11 @@ static void run_stage(void) {
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
     if(!matched || !layout)return;
+#ifdef SRVROS_AIR62_WIFI
+    if(!preparing)console_write("air-bcm4360: board=air62 mode=session\n");
+#else
     if(layout==&air61 && !preparing)console_printf("air-bcm4360: board=air61 mode=%s\n",air61_trial->name);
+#endif
     phase="pci";
     for(uint64_t i=0;i<pci_device_count();i++) {
         const struct pci_device *p=pci_device_at(i);
@@ -783,7 +790,15 @@ static void run_stage(void) {
 bool air_bcm4360_probe(enum air_bcm_scope scope) {
     if(probed)return false;
     probed=true;
-#if defined(SRVROS_AIR71_ATTACH) || defined(SRVROS_AIR71_WIFI_HOME)
+#ifdef SRVROS_AIR62_WIFI
+    /* Same Haswell BAR layout, independently qualified board and recipe.
+     * No diagnostic or pre-provisioned network grants on this kernel. */
+    if(scope!=AIR_BCM_PROFILES || !display_profile_is_air62_wifi_board() ||
+       display_profile_is_air61_wifi_board() || display_profile_is_air71_board() ||
+       display_profile_is_air72_board())return false;
+    layout=&air61;
+    air61_trial=&air61_profiles[AIR_BCM_PROFILES];
+#elif defined(SRVROS_AIR71_ATTACH) || defined(SRVROS_AIR71_WIFI_HOME)
 #ifdef SRVROS_AIR71_WIFI_HOME
     const enum air_bcm_scope expected=AIR_BCM_HOME;
 #elif defined(SRVROS_AIR71_WPA)
@@ -1352,6 +1367,9 @@ void air_bcm4360_prepare(enum sta_mode mode) {
             (uint64_t)profiles.list.count,(uint64_t)profiles.commits,(uint64_t)profiles.forgets,
             (uint64_t)profiles.rescans,(uint64_t)profiles.autojoin,(uint64_t)profiles.losses,(uint64_t)profiles.error);
         erase_private(&profiles,sizeof profiles);
+#ifdef SRVROS_AIR62_WIFI
+        air62_rows=personal.count;
+#endif
         erase_private(&personal,sizeof personal);
     }
     if(rejoin.enabled) {
@@ -1620,3 +1638,18 @@ void air_bcm4360_result(void) {
     console_printf("air-bcm4360-result: match=%u phase=%s retired=%u ready=%u\n",
         U(matched),phase,U(retired),U(passed && retired));
 }
+
+#ifdef SRVROS_AIR62_WIFI
+#include "../src/air62_wifi.h"
+/* Only non-identifying counters leave the private radio controller. */
+struct air62_wifi_status air62_wifi_status(void) {
+    return (struct air62_wifi_status){
+        .attached=probe_passed,.started=home.started,.published=!!home.owner,
+        .connected=home.connected,.configured=lease.configured,.removed=home.removed,
+        .retired=retired && !provider_live && (!lease.worker || lease.stopped) &&
+                 (!lease.admitted || lease.cleared),.rows=air62_rows,
+        .closed=rejoin.complete && passed && home.closed && home.exited && lease.stopped && lease.cleared && lease.retired,
+        .tx=lease.frames_tx,.rx=lease.frames_rx
+    };
+}
+#endif

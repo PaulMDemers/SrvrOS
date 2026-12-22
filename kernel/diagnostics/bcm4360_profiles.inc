@@ -3,7 +3,7 @@
 #include <srvros/wpa2_keywrap.h>
 /* Keep every existing Air7,1 session-only build free of profile I/O
  * and wrapping keys, including the daily and diagnostic kernels. */
-#if defined(SRVROS_AIR71_WIFI_HOME) && !defined(SRVROS_AIR71_SAVED)
+#if defined(SRVROS_AIR62_WIFI) || (defined(SRVROS_AIR71_WIFI_HOME) && !defined(SRVROS_AIR71_SAVED))
 static const bool session_only=true;
 #else
 static const bool session_only=false;

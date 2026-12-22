@@ -12015,7 +12015,7 @@ test-air71-wifi: build/tests/air71-wifi$(HOST_EXE) build/tests/air71-wifi-boot$(
 	@for mode in dualband homepassword homedisconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
 
 build/tests/air71-wifi$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME
-build/tests/air71-savedcheck$(HOST_EXE) build/tests/air71-saved$(HOST_EXE) build/tests/air71-daily$(HOST_EXE) build/tests/air71-connected$(HOST_EXE) build/tests/air71-reconnect$(HOST_EXE) build/tests/air71-wifi$(HOST_EXE) build/tests/air71-gateway$(HOST_EXE) build/tests/air71-endurance$(HOST_EXE) build/tests/air71-worker$(HOST_EXE) build/tests/air71-http$(HOST_EXE) build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-associate$(HOST_EXE) build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-discover$(HOST_EXE) build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/air71-savedcheck$(HOST_EXE) build/tests/air71-saved$(HOST_EXE) build/tests/air71-daily$(HOST_EXE) build/tests/air71-connected$(HOST_EXE) build/tests/air71-reconnect$(HOST_EXE) build/tests/air71-wifi$(HOST_EXE) build/tests/air71-gateway$(HOST_EXE) build/tests/air71-endurance$(HOST_EXE) build/tests/air71-worker$(HOST_EXE) build/tests/air71-http$(HOST_EXE) build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-associate$(HOST_EXE) build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-discover$(HOST_EXE) build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE) build/tests/air62-wifi$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(RADIO_FLAGS) -std=c11 -pthread -DSRVROS_NET_DEVICE_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -idirafter userspace/lib/include $< userspace/init/http_trial.c $(BCM4360_TEST_WIFI) -o $@
 
@@ -12668,3 +12668,27 @@ test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/air62-ring$(HOST_E
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include -DSRVROS_SERVICE_WINDOW_HOST_TEST -ffunction-sections -Wl,--gc-sections tools/test_air62_map.c kernel/src/display_access.c kernel/src/display_present.c -DSRVROS_MOUSE_TEST_HOST kernel/src/drivers/mouse_input.c -o build/tests/air62-present$(HOST_EXE)
 	python3 -B tools/test_air62_present.py
+
+# Air6,2 private STA link. The public synchronized image stays independent
+# of Broadcom's local object and never accepts the Wi-Fi boot recipe.
+AIR62_WIFI_DIR := build/air62-wifi
+AIR62_WIFI_FLAGS := -DSRVROS_AIR62_WIFI -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT
+AIR62_WIFI_OBJ := $(addprefix $(AIR62_WIFI_DIR)/,main.o air62_scanout.o air62_wifi.o air_bcm4360.o)
+$(AIR62_WIFI_DIR)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR62_WIFI_DIR)/main.o: kernel/src/main.c
+$(AIR62_WIFI_DIR)/air62_scanout.o: kernel/src/air62_scanout.c
+$(AIR62_WIFI_DIR)/air62_wifi.o: kernel/diagnostics/air62_wifi.c
+$(AIR62_WIFI_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(AIR62_WIFI_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
+-include $(AIR62_WIFI_OBJ:.o=.d)
+.PHONY: air62-wifi
+air62-wifi: $(AIR62_WIFI_DIR)/srvros.elf build/air62-home-image/initramfs.tar
+$(AIR62_WIFI_DIR)/srvros.elf: $(AIR62_WIFI_OBJ) $(filter-out build/air62-present/main.c.o build/air62-present/air62_scanout.c.o,$(AIR62_PRESENT_OBJ)) $(filter-out $(AIR62_PRESENT_OBJ:build/air62-present/%=build/kernel/src/%),$(KERNEL_OBJ)) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+build/tests/air62-wifi$(HOST_EXE): RADIO_FLAGS := -DTEST_AIR62_WIFI
+build/tests/air62-wifi$(HOST_EXE): kernel/src/air62_wifi.h
+.PHONY: test-air62-wifi
+test-air62-wifi: build/tests/air62-wifi$(HOST_EXE)
+	@set -e; for t in air61wrong air61both board bar scope air62-homepassword air62-homedisconnect air62-homereconnect; do $< $$t; done

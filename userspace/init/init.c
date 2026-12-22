@@ -556,6 +556,7 @@ static int system_main(void) {
 int main(int argc, char **argv) {
     char line[LINE_MAX];
 
+    if (argc > 1 && streq(argv[1], "--air-gateway-quick")) return argc==2?air_gateway_quick_main():2;
     if (argc > 1 && streq(argv[1], "--air-gateway")) return argc==2?air_gateway_trial_main():2;
     if (argc > 1 && streq(argv[1], "--air-reconnect")) {
         if (argc != 3 || (!streq(argv[2], "1") && !streq(argv[2], "2"))) return 2;

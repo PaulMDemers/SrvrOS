@@ -219,7 +219,11 @@ static bool desk_client(void);
 #else
 static bool desk_client(void) {
     __asm__ volatile("sti":::"memory");
+#ifdef SRVROS_AIR62_WIFI
+    bool ok=sessions.number==1 ? air62_wifi_run(desk_launch) : desk_launch();
+#else
     bool ok=desk_launch();
+#endif
     __asm__ volatile("cli":::"memory");
     return ok;
 }

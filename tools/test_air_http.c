@@ -168,5 +168,10 @@ int main(void){
         assert(!requests && !live);
         assert(echoes==(fault==12?4u:fault==13?0u:fault==14?6u:1041u));
     }
+    for(fault=0;fault<=13;fault=fault?fault+1:12) {
+        requests=echoes=0;now=1;
+        assert(air_gateway_quick_main()==(fault!=0));
+        assert(!requests && !live && echoes<=6);
+    }
     puts("PASS Air HTTP pacing, in-flight file verification, replacement, stale owner, HTTP, file and TCP failure paths");
 }

@@ -18,6 +18,7 @@ bool display_profile_is_air61_board(void);
 bool display_profile_is_air61_wifi_board(void);
 bool display_profile_is_air62(void);
 bool display_profile_is_air62_board(void);
+bool display_profile_is_air62_wifi_board(void);
 bool display_profile_is_pro81(void);
 bool display_profile_is_pro81_board(void);
 

@@ -3132,3 +3132,30 @@ Settings path in a private Air6,2 synchronized Home build. Ubuntu reports
 pinned hash. Keep the ordinary image offline, retain the hardware and DMA
 checks and use the existing session-only network UI for this first boot.
 Check attach, join, address configuration and clean retirement together.
+
+### Private synchronized Wi-Fi desktop (v28)
+
+Build locally with `make -j3 air62-wifi` and stage with
+`python3 tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-wifi`
+using the prepared Home workspace ID. This image links the locally installed,
+hash-checked Broadcom STA object. Keep the kernel and stage private.
+The ordinary v27 build and recovery selection stay independent of STA.
+
+The first Home launch uses the Air6,1 controller and the Air6,2 display
+and input services. The exact board, PCI layout, controller watchdog,
+DMA fencing and retirement checks still apply. A clean attach refusal
+leaves Home offline. Reopening from Console does not reclaim the radio.
+Internal SSD access stays opt-in and read-only.
+
+In Settings → Wi-Fi, select a WPA2-Personal network and enter the password
+locally. The connection lasts for this session. No saved profile or wrapping
+key is used. Once connected, a background check requests three replies
+from the local private IPv4 gateway. A router can decline pings even when
+DHCP succeeds. The check does not test internet access. Leave the connection
+active when exiting Home to exercise automatic disconnect and retirement.
+
+The v7 display report includes radio attachment, network list availability,
+connection and DHCP flags, data frame counters, provider removal and shutdown
+status without recording SSIDs or credentials. The host model covers board,
+scope, subsystem and BAR refusal, manual join, disconnect and reconnect.
+Physical Wi-Fi acceptance is pending.

@@ -22,6 +22,19 @@ class Present(unittest.TestCase):
         self.assertEqual((m["draws"], m["partial"], m["checks"]), (6, 4, 12))
         self.assertEqual((m["flips"], m["restored"]), (7, 2712))
 
+    def test_wifi_evidence(self):
+        from air62_map import WIFI_KEYS
+        def receipt(**changes):
+            fields = "".join(f" {key}={changes.get(key, 1):016x}" for key in WIFI_KEYS.split())
+            return self.data.replace(b"present-v6", b"present-v7").replace(
+                b" usb_wait=", fields.encode() + b" usb_wait=")
+        self.assertFalse(parse(receipt(), ID, present=True)["review"])
+        for key in ("wifi_rx", "wifi_tx", "wifi_closed", "wifi_retired", "wifi_removed"):
+            self.assertTrue(parse(receipt(**{key: 0}), ID, present=True)["review"])
+        for key, value in (("wifi_dhcp", 0), ("wifi_rows", 25), ("wifi_start", 2)):
+            with self.assertRaises(ValueError):
+                parse(receipt(**{key: value}), ID, present=True)
+
     def test_latency(self):
         report = parse(self.data, ID, present=True, require_latency=True)
         for mode in ("free", "drag"):
