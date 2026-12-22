@@ -2675,12 +2675,12 @@ the scoped desktop process tree is present. CPU staging is private
 to the broker. Never publish its physical pages. Require the sole
 kernel root before registration and again before retiring the backend.
 
-The first USB Home runs deskd with Files open and requests normal exit
-after 30 seconds. Drag Files, scroll and move the cursor. Avoid edits.
+The original timed v27 trial opened Files and requested normal exit
+after 30 seconds. For current v5 receipts use the sustained procedure below. Drag Files, scroll and move the cursor. Avoid edits.
 The two private X-tiled surfaces each track their outstanding damage.
 Copy and flush changed tiles into the inactive surface. Service input
 only at stable boundaries, recheck both PTE vectors, and require the
-live address and counter before reuse. The client has a 55-second budget
+live address and counter before reuse. The original client had a 55-second budget
 checked on hardware access and handback. Setup and retirement share
 the prior eight-second limit. No automatic recovery store on an
 uncertain latch. A failed retirement keeps the display excluded.
@@ -2983,6 +2983,7 @@ Files, settings save and handback. SrvrApps PR #42 contains the pinned
 diagnostics revision. Use the opt-in v27 image for physical verification.
 The daily profile remains v20 pending repeated launches, sustained display
 qualification and separate read-only SSD retirement confirmation.
+
 ### USB Home reopen return 55f0c1e8d49bc306
 
 The operator reported success. The initial desktop and automatic reopen
@@ -3010,3 +3011,38 @@ history storage and accumulate full-session diagnostics. Scope is the
 Air6,2 presenter, gated Haswell code, deskd, verifier and host/VM tests.
 Keep the daily image, SSD policy and recovery release unchanged. Next
 checkpoint is a sustained physical USB Home launch and manual reopen.
+
+### Sustained v27 procedure (presentation receipt v5)
+
+Use the same dedicated presentation selector. Home now waits for a menu
+exit in every session. The first exit starts the second desktop. Later
+exits return to Console. During idle time deskd requests a small repaint
+after five seconds without a frame. Only a confirmed latch followed by
+the post-submit ownership, surface and counter checks renews progress.
+The kernel checks the 55-second progress limit on hardware access and
+at handback. It does not interrupt a hung client asynchronously. Setup
+and retirement still share eight seconds, and both process lifetimes
+must retire under their existing two-second deadline.
+
+Trace slots can be reused after verification. Counts and timing summaries
+span the session, including late latches before the history rolls over.
+Hardware counter wrap remains prohibited. The v5 report includes
+`max_progress_us`, the longest interval between startup, confirmed frames
+and retirement. Older receipts retain their original acceptance limits.
+
+Keep AC and the prepared USB connected with no external display. Exercise
+free cursor movement, Files dragging and scrolling for at least two minutes
+total, including a minute idle. Check input again and exit via the top
+menu. Check saved settings in the automatic reopen. Exit and run `desktop`
+at Console for the manual reopen. Repeat motion tests on each launch, then
+return to Console and `reboot`. Leave SSD access unselected. Photograph
+a refusal or stall. If instructed to power off or unresponsive for a full
+minute, power off fully. Collect all three reports and verify continuity.
+
+Local evidence includes 484 host checks, Air6,1 desktop and park tests,
+input, display and process lifetime tests, and documentation checks.
+The sanitized controller simulation ran 4102 draws over 243 simulated
+seconds, preserved one deliberately late early latch through history
+rollover and restored 2712 entries. A separate mid-session stall was
+refused. VirtIO passed 60 seconds, explicit exit, preference saving and
+reopen. Physical sustained operation is pending.

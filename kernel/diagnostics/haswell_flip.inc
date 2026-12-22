@@ -65,7 +65,9 @@ static uint32_t flip_from(uint64_t n) {
  return n?FLIP_PRIVATE+((n-1)&1)*0x800000:0;
 }
 static bool flip_check(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint64_t n) {
+#ifndef SRVROS_AIR62_PRESENT
  if(!FLIP_SESSION && n>=FLIP_N)return false;
+#endif
  uint32_t from=flip_from(n);
  uint32_t count=flip_counts[n%(FLIP_N+1)];
  if(flip_arms!=n || flip_latches!=n || (!FLIP_SESSION && count>=UINT32_MAX-1) ||
@@ -142,8 +144,8 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
     flip_last[n%FLIP_N]=frame;
     flip_counts[(n+1)%(FLIP_N+1)]=count+1;
 #ifdef SRVROS_AIR62_FLIP
-    confirmed_live[n]=flip_read(FLIP_LIVE);
-    if(confirmed_live[n]!=to)return false;
+    confirmed_live[n%LIVE_N]=flip_read(FLIP_LIVE);
+    if(confirmed_live[n%LIVE_N]!=to)return false;
     expected_surface=to;
     confirmed_count=count+1;
 #endif

@@ -151,6 +151,11 @@ static void flip_store(uint32_t to){
     if(to){
         assert(to==FLIP_PRIVATE+(motion_draws%2)*CHUNK);
         const uint32_t *p=dma+(motion_draws%2)*(HSW_COPY_BYTES/4);
+        /* Check full images at both ends of a long history rollover. */
+        if(scenario("sustain") && motion_draws>=3 && motion_draws<MOTION_N-1) {
+            surface=to;
+            return;
+        }
         for(unsigned y=0;y<904;y++)for(unsigned x=0;x<1536;x++){
             unsigned off=(y&~7u)*1536+(x&~127u)*8+y%8*128+x%128;
             assert(p[off]==(x<1440&&y<900?staging[y*1440+x]:0));
@@ -186,8 +191,8 @@ static bool flip_pause(void){
     if(flip_arms==80 && scenario("lost"))live=0x1c000000;
     /* Register reads also advance the simulated clock. Count from the
      * arm frame so a boundary between polls still latches the request. */
-    unsigned before=flip_first[flip_arms-1];
-    if(scenario("late") && flip_arms==(RH_SLOTS==2 && FLIP_N>181?3:80))before++;
+    unsigned before=flip_first[(flip_arms-1)%FLIP_N];
+    if((scenario("late") || scenario("sustain")) && flip_arms==(RH_SLOTS==2 && FLIP_N>181?3:80))before++;
     ticks+=100;
     if(ticks*60/1000000>before && live!=surface && !scenario("miss") &&
        !(scenario("stuck")&&!surface)){
@@ -258,7 +263,7 @@ static uint32_t rh_read(unsigned i){assert(i/STEP<RH_SLOTS&&i%STEP<HSW_SLOT_PAGE
 static void rh_store(unsigned i,uint32_t word){
     assert(pinned&&irq_off&&awake&&parked&&i/STEP<RH_SLOTS&&i%STEP<TILE_PAGES);
 #ifdef SRVROS_AIR62_PRESENT
-    if(stores>=RH_TOTAL)assert(!client_root && !live && !surface && counter==flip_counts[0]+flip_latches && desk.clean);
+    if(stores>=RH_TOTAL)assert(!client_root && !live && !surface && counter==desk.initial+flip_latches && desk.clean);
 #elif defined(SRVROS_AIR62_FLIP)
     if(stores>=RH_TOTAL)assert(!live&&!surface&&counter==7+FLIP_N&&flip_latches==FLIP_N);
 #endif
@@ -365,7 +370,11 @@ int main(int argc,char **argv){
         }
         return 0;
     }
-    if(scenario("ok") || scenario("wheel") || scenario("stale") || scenario("client-error") || scenario("late")){
+    if(scenario("sustain")){
+        assert(ok && saved && freed && desk.clean && desk.ended && !client_root && !held);
+        assert(stores==2*RH_TOTAL && invalidates==2 && motion_draws==4102 && flip_latches==4103);
+        assert(desk.partial==4100 && pixel_checks==3 && display_access_allowed());
+    }else if(scenario("ok") || scenario("renew") || scenario("wheel") || scenario("stale") || scenario("client-error") || scenario("late")){
         assert(ok && saved && freed && desk.clean && desk.ended && !client_root && !held);
         assert(stores==2*RH_TOTAL && invalidates==2 && motion_draws==6 && flip_latches==7);
         assert(desk.partial==4 && pixel_checks==3 && display_access_allowed());

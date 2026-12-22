@@ -89,9 +89,14 @@ bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsig
     if(ok){
         assert(!display_present_can_write(8) && !display_present_frame(8));
         assert(display_present_owned_staging(7)->address==staging);
-        for(unsigned n=0;n<6 && ok;n++){
-            unsigned x=n==0?0:n==1?127:n==2?1439:n*128;
-            unsigned y=n==0?0:n==1?7:n==2?899:n*8;
+        unsigned frames=scenario("sustain")?4102:6;
+        for(unsigned n=0;n<frames && ok;n++){
+            if(n && n%1000==0)ticks+=40000000;
+            if(n==3 && scenario("stalled"))ticks+=55000001;
+            if(n==3 && scenario("renew"))ticks+=30000000;
+            if(n==4 && scenario("renew"))ticks+=35000000;
+            unsigned x=n==0?0:n==1?127:n==2?1439:(n%10)*128;
+            unsigned y=n==0?0:n==1?7:n==2?899:(n%100)*8;
             unsigned w=n==0?1440:n==1?512:1,h=n==0?900:n==1?280:1;
             for(unsigned j=y;j<y+h;j++)for(unsigned i=x;i<x+w;i++)staging[j*1440+i]=n+1;
             struct mouse_event e;

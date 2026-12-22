@@ -10,7 +10,8 @@ static struct {
     void (*service)(void *);
     void *arg;
     bool started,active,failed,ended,exited,clean,servicing;
-    unsigned tiles,partial,checkpoints,damage;
+    uint64_t tiles,partial,checkpoints,damage,late,max_progress_us;
+    uint32_t initial,first,last,worst,gap;
     uint64_t begin,elapsed;
     uint8_t dirty[TILE_PAGES];
 } desk;
@@ -104,11 +105,29 @@ static bool desk_pack(const uint32_t *pixels,unsigned slot) {
     if(copied<TILE_PAGES)desk.partial++;
     return true;
 }
+/* The hardware counter and all per-flip checks stay absolute. Only the
+ * trace storage wraps. Fold each verified transition into the receipt. */
+static void desk_record_flip(unsigned n,bool restore) {
+    uint32_t latch=flip_latch[n%FLIP_N],delay=latch-flip_first[n%FLIP_N];
+    if(delay>1)desk.late++;
+    if(delay>desk.worst)desk.worst=delay;
+    if(restore)return;
+    if(!n)desk.first=latch;
+    else if(latch-desk.last>desk.gap)desk.gap=latch-desk.last;
+    desk.last=latch;
+}
+static bool desk_progress(uint64_t elapsed,bool renew) {
+    uint64_t previous=desk.wake->desktop_progress;
+    if(elapsed<previous || elapsed-previous>HSW_DESKTOP_US)return false;
+    if(elapsed-previous>desk.max_progress_us)desk.max_progress_us=elapsed-previous;
+    if(renew)desk.wake->desktop_progress=elapsed;
+    return true;
+}
 static bool desk_submit(const void *pixels,uint64_t pitch) {
     struct air62_pointer sample=air62_pointer_take();
     uint64_t submit=timer_monotonic_us();
     unsigned n=motion_draws;
-    if(!pixels || pitch!=1440*4 || n>=MOTION_N || !desk.active || !desk_ready() ||
+    if(!pixels || pitch!=1440*4 || confirmed_count>=UINT32_MAX-2 || !desk.active || !desk_ready() ||
        !flip_check(desk.wake,desk.io,n) || !motion_guards())return false;
     uint64_t begin=timer_monotonic_us();
     if(!desk_pack(pixels,n&1))return false;
@@ -120,7 +139,9 @@ static bool desk_submit(const void *pixels,uint64_t pitch) {
     if(!desk_checkpoint() || !flip_one(desk.wake,desk.io,n,false))return false;
     desk_time(sample,submit,begin,end);
     motion_draws++;
-    return desk_checkpoint() && flip_state(desk.wake,desk.io,expected_surface,confirmed_count);
+    if(!desk_checkpoint() || !flip_state(desk.wake,desk.io,expected_surface,confirmed_count))return false;
+    desk_record_flip(n,false);
+    return desk_progress(desk.io->now()-desk.begin,true);
 }
 static bool desk_frame(const void *pixels,uint64_t pitch) {
     broker_callback=true;
@@ -137,6 +158,7 @@ static bool desk_end(void) {
     bool ok=motion_draws?flip_one(desk.wake,desk.io,motion_draws,true):flip_check(desk.wake,desk.io,0);
     broker_callback=false;
     if(!ok){desk.failed=true;return false;}
+    if(motion_draws)desk_record_flip(motion_draws,true);
     desk.active=false;desk.ended=true;
     return true;
 }
@@ -194,6 +216,7 @@ static bool desk_client(void) {
 static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     struct display_access_token *token=&trial.s->token;
     if(!flip_check(r,io,0) || !display_access_pin(token))return false;
+    desk.initial=flip_counts[0];
     desk.wake=r;desk.io=io;
     if(display_present_prepare_owned(framebuffer_request.response->framebuffers[0],&desk_backend,token)) {
         desk.begin=io->now();
@@ -206,13 +229,13 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
         desk.elapsed=io->now()-desk.begin;
         r->desktop_us=desk.elapsed;
         r->desktop_begin=0;
-        if(desk.elapsed>HSW_DESKTOP_US)return false;
+        if(!desk_progress(desk.elapsed,false))return false;
         if(desk.failed || desk.active || desk.service || desk.arg || broker_callback ||
            !vmm_diagnostic_sole_kernel_root(trial.s->root) || !display_present_unprepare_owned(token))return false;
     }
     desk.wake=NULL;desk.io=NULL;
     if(flip_arms!=flip_latches || expected_surface || !display_present_handoff_idle() ||
-       !flip_state(r,io,0,flip_counts[flip_arms]) || !display_access_unpin(token))return false;
+       !flip_state(r,io,0,flip_counts[flip_arms%(FLIP_N+1)]) || !display_access_unpin(token))return false;
     desk.clean=true;
     return true;
 }

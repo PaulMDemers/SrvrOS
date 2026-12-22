@@ -29,7 +29,7 @@ struct hsw_wake_result {
  bool acknowledged,released,stable;
  uint64_t start,last;
 #ifdef SRVROS_AIR62_PRESENT
- uint64_t desktop_begin,desktop_us;
+ uint64_t desktop_begin,desktop_us,desktop_progress;
 #endif
 #ifdef SRVROS_AIR61_DESKTOP
  bool interactive;
@@ -109,10 +109,11 @@ static inline uint64_t hsw_progress_origin(const struct hsw_wake_result *r) {
 static bool hsw_wake_in_budget(const struct hsw_wake_result *r,uint64_t now,unsigned slack) {
  uint64_t elapsed=now-hsw_progress_origin(r);
 #ifdef SRVROS_AIR62_PRESENT
- /* Only the bounded client gets extra time. Charge setup and retirement
-  * against the motion trial's original combined budget. */
+ /* Exclude only client time. Progress is elapsed client time through
+  * the last fully verified frame, never an input or a wake poll. */
  uint64_t client=r->desktop_begin?now-r->desktop_begin:r->desktop_us;
- if(client>HSW_DESKTOP_US || elapsed<client)return false;
+ if(client<r->desktop_progress || client-r->desktop_progress>HSW_DESKTOP_US ||
+    elapsed<client)return false;
  elapsed-=client;
 #endif
 #ifdef SRVROS_AIR61_DESKTOP

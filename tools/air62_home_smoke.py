@@ -85,7 +85,10 @@ def run(tmp, evidence, phase, disk, iso):
                     for _ in range(6):
                         qmp.mouse(35, 20)
                         time.sleep(.12)
-                    wait(b"deskd: gfx-present end", 90)
+                    wait(b"air62-home: sustained frame after 60s", 120)
+                    for name in ("f10", "end", "ret"):
+                        key(name)
+                    wait(b"deskd: gfx-present end", 30)
                 elif phase == "input":
                     wait(b"air62-home: first-frame")
                     for _ in range(6):
@@ -197,7 +200,7 @@ def main():
     build = root / "build"
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--present", action="store_true", help="exercise timed compositor handback on VirtIO")
+    mode.add_argument("--present", action="store_true", help="exercise sustained compositor handback on VirtIO")
     mode.add_argument("--input", action="store_true", help="exercise the unfenced input loop")
     mode.add_argument("--diagnostics", action="store_true")
     mode.add_argument("--air61", action="store_true",
@@ -251,7 +254,7 @@ def main():
             for event in (b"deskd: gfx-present begin", b"deskd: gfx-present end",
                           b"cursor-wait: policy=present-or-input", b"air62-home: preferences=saved"):
                 require(log.count(event)==2, f"Missing repeated presentation evidence {event}")
-            print("PASS USB Home timed presentation, application launch and handback")
+            print("PASS USB Home sustained presentation, application launch and handback")
             return
         if args.diagnostics:
             run(tmp, evidence, "diagnostics", disk, iso)

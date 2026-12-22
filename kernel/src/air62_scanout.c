@@ -254,8 +254,8 @@ static bool observe_session(const char release[16],bool panel_bound,bool backing
 #ifdef SRVROS_AIR62_FLIP
     console_write(
 #ifdef SRVROS_AIR62_PRESENT
-                  "Air6,2 USB Home: drag Files, move the cursor and scroll for 30 seconds.\n"
-                  "Avoid edits. Repeat after automatic reopen. Exit to Console and type desktop.\n"
+                  "Air6,2 USB Home: use the desktop for at least two minutes. Exit via the top menu.\n"
+                  "The first exit reopens Home automatically. At Console type desktop or reboot.\n"
 #elif defined(SRVROS_AIR62_MOTION)
                   "Air6,2 motion: watch the orange bar for tearing or pauses, then the original image.\n"
 #else
@@ -289,7 +289,7 @@ static bool observe_session(const char release[16],bool panel_bound,bool backing
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
 #ifdef SRVROS_AIR62_PRESENT
-    put("air62-present-v4 release=");
+    put("air62-present-v5 release=");
 #elif defined(SRVROS_AIR62_MOTION)
     put("air62-motion-v1 release=");
 #elif defined(SRVROS_AIR62_FLIP)
@@ -316,24 +316,18 @@ static bool observe_session(const char release[16],bool panel_bound,bool backing
 #ifdef SRVROS_AIR62_FLIP
     field("plane_writes",flip_arms);field("flips",flip_latches);field("copies",pixel_checks);
 #ifdef SRVROS_AIR62_PRESENT
-    unsigned late=0,worst=0,gap=0;
-    for(unsigned i=0;i<flip_latches;i++) {
-        unsigned delay=flip_latch[i]-flip_first[i];
-        if(delay>1)late++;
-        if(delay>worst)worst=delay;
-        if(i && i<motion_draws && flip_latch[i]-flip_latch[i-1]>gap)gap=flip_latch[i]-flip_latch[i-1];
-    }
     field("draws",motion_draws);field("slowest_us",slowest_draw);
-    field("initial",flip_counts[0]);field("final",flip_counts[flip_arms]);
+    field("initial",desk.initial);field("final",flip_counts[flip_arms%(FLIP_N+1)]);
     field("started",desk.started);field("ended",desk.ended);field("exited",desk.exited);
     field("clean",desk.clean);field("elapsed",desk.elapsed);field("tiles",desk.tiles);
     field("partial",desk.partial);field("damage",desk.damage);field("checks",desk.checkpoints);
-    field("late",late);field("worst",worst);field("gap",gap);
-    field("first",flip_latch[0]);field("last",motion_draws?flip_latch[motion_draws-1]:0);
-    field("return_latch",flip_latch[motion_draws]);field("return_last",flip_last[motion_draws]);
-    field("surface",confirmed_live[motion_draws]);
+    field("late",desk.late);field("worst",desk.worst);field("gap",desk.gap);
+    field("first",desk.first);field("last",desk.last);
+    field("return_latch",flip_latch[motion_draws%FLIP_N]);field("return_last",flip_last[motion_draws%FLIP_N]);
+    field("surface",confirmed_live[motion_draws%LIVE_N]);
     field("session",sessions.number);field("epoch",s.token.epoch);
     field("ram_home",sessions.temporary);field("park_reuse",sessions.number>1 && park_verified==2);
+    field("max_progress_us",desk.max_progress_us);
     field("usb_wait",input_counts.waits);field("usb_scan",input_counts.scans);
     field("usb_upload",input_counts.uploads);field("usb_blocked",input_counts.blocked);
     field("usb_served",input_counts.served);field("usb_pairs",input_counts.pairs);
@@ -418,7 +412,7 @@ static bool observe_session(const char release[16],bool panel_bound,bool backing
         trial.wake.acknowledged && trial.wake.stable && trial.wake.writes==2 &&
         trial.wake.released && trial.compares==2 && trial.reservations==4 &&
         trial.retired==N(hsw_wake_pages) && s.token.epoch>sessions.epoch &&
-        pixel_checks==3 && motion_draws && !expected_surface && confirmed_count==flip_counts[flip_arms];
+        pixel_checks==3 && motion_draws && !expected_surface && confirmed_count==flip_counts[flip_arms%(FLIP_N+1)];
     if(sessions.ready) {
         sessions.epoch=s.token.epoch;
         sessions.position=trial.wake.words[0][12];

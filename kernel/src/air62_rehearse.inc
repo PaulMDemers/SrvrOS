@@ -467,7 +467,7 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     unsigned required=FLIP_N;
 #endif
     if(ok && (expected_surface || flip_arms!=required || flip_latches!=required ||
-       reg(s,4,0x44)!=flip_counts[required])){*safe=false;return;}
+       reg(s,4,0x44)!=flip_counts[required%(FLIP_N+1)])){*safe=false;return;}
 #endif
     if(ok && (!rh_done || rh_bound!=RH_TOTAL || rh_restored!=rh_bound || rh_flushes!=2 ||
        !hsw_wake_route() || !cache_check(false) || !rh_pin_ok())){*safe=false;return;}
