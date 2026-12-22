@@ -185,6 +185,29 @@ static bool identify(uint64_t link) {
     trial.loads++;
     return controls() && parents(link) && exact() && trial.erom==0x1810a000;
 }
+#ifdef SRVROS_PRO112_CHIPWORD
+/* Dedicated fixed-page sample. Recheck the ID and EROM pointer in
+ * reverse order after each word. Zero is a valid guarded reply. */
+static uint32_t chipword[2];
+static bool sample_chipword(uint64_t link) {
+    for (unsigned i=0;i<2;i++) {
+        if (!identify(link)) return false;
+        chipword[i]=fixed_read(SLOT_BASE+0x3028);
+        trial.loads++;
+        if (!controls() || !parents(link) || !exact()) return false;
+        uint32_t pointer=fixed_read(SLOT_BASE+0x30fc);
+        trial.loads++;
+        if (pointer!=trial.erom) return false;
+        if (!controls() || !parents(link) || !exact()) return false;
+        uint32_t id=fixed_read(SLOT_BASE+0x3000);
+        trial.loads++;
+        if (id!=trial.chip) return false;
+        if (!controls() || !parents(link) || !exact() || chipword[i]==UINT32_MAX ||
+            chipword[i]==0xdeadbeef || (i && chipword[i]!=chipword[0])) return false;
+    }
+    return trial.loads==10;
+}
+#endif
 #endif
 
 static void flush(void) {
@@ -232,7 +255,11 @@ static bool transact(const struct limine_memmap_response *map) {
     flush();
     trial.verified=parents(link) && exact() && controls() && exact();
 #if defined(SRVROS_PRO112_SELECTOR) || defined(SRVROS_PRO112_EROM) || defined(SRVROS_PRO112_PCIEPI)
+#ifdef SRVROS_PRO112_CHIPWORD
+    if (trial.verified) trial.verified=sample_chipword(link);
+#else
     if (trial.verified) trial.verified=identify(link);
+#endif
 #ifdef SRVROS_PRO112_CCINFO
     if (trial.verified) trial.verified=sample_info(link);
 #ifdef SRVROS_PRO112_D11STATE
@@ -297,6 +324,11 @@ void pro112_barmap_once(const struct limine_memmap_response *map) {
         console_printf("pro112-ccinfo: pass=%u cap=%x status=%x ext=%x pmu=%x srom=%x writes=0 board_reads=0\n",
             (uint64_t)i,(uint64_t)info[i][0],(uint64_t)info[i][1],(uint64_t)info[i][2],
             (uint64_t)info[i][3],(uint64_t)info[i][4]);
+#endif
+#ifdef SRVROS_PRO112_CHIPWORD
+    if (ok) for (unsigned i=0;i<2;i++)
+        console_printf("pro112-chipword: pass=%u bar0=3028 width=4 value=%x writes=0 attach=0\n",
+            (uint64_t)i,(uint64_t)chipword[i]);
 #endif
     unsigned total=trial.loads;
 #ifdef SRVROS_PRO112_D11STATE

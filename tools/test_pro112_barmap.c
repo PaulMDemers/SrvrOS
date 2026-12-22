@@ -10,6 +10,10 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
              LOST, BAD_LEAF, FOREIGN, LOST_TAG,
 #ifdef SRVROS_PRO112_SELECTOR
              BAD_ID, BAD_ROM, MID_LOSS, LATE_LOSS,
+#ifdef SRVROS_PRO112_CHIPWORD
+             NONZERO, ONES, DEAD_WORD, CHANGED_WORD, BAD_READ, BAD_LAST=BAD_READ+9,
+             LOST_AT, LOST_END=LOST_AT+10,
+#endif
 #endif
 #ifdef SRVROS_PRO112_CCINFO
              BAD_CAP, BUSY, DRIFT, NO_OPTIONAL, INFO_LOSS,
@@ -30,6 +34,9 @@ enum fault { GOOD, NOT_HELD, ALIAS, CACHE, OCCUPIED, FIRST, SECOND, THIRD,
 #endif
              AFTER };
 static enum fault fault;
+#ifdef SRVROS_PRO112_CHIPWORD
+static unsigned samples;
+#endif
 #ifdef SRVROS_PRO112_D11STATE
 static unsigned rows, headers, stops, partial;
 #ifdef SRVROS_PRO112_D11CLOCK
@@ -100,6 +107,20 @@ static uint32_t fixed_read(uint64_t va) {
 #elif defined(SRVROS_PRO112_SELECTOR)
 static uint32_t fixed_read(uint64_t va) {
     assert(flushes==520 && !freed && ram[1][7]==0x2002023);
+#ifdef SRVROS_PRO112_CHIPWORD
+    static const unsigned order[]={0,0xfc,0x28,0xfc,0};
+    unsigned i=trial.loads;
+    assert(i<10 && va==SLOT_BASE+0x3000+order[i%5]);
+    uint32_t reply=order[i%5]==0?0x15034360:order[i%5]==0xfc?0x1810a000:0;
+    if (fault==BAD_READ+i || (fault==BAD_ID && !i) || (fault==BAD_ROM && i==1)) return reply^1;
+    if (i%5==2) {
+        if (fault==NONZERO) return 0x12340000;
+        if (fault==ONES) return UINT32_MAX;
+        if (fault==DEAD_WORD) return 0xdeadbeef;
+        if (fault==CHANGED_WORD && i==7) return 1;
+    }
+    return reply;
+#else
     if (!trial.loads) {
         assert(va==0xffffc001c0003000ull);
         return fault==BAD_ID ? 0xffffffff : 0x15034360;
@@ -161,6 +182,7 @@ static uint32_t fixed_read(uint64_t va) {
 #endif
     assert(trial.loads==1 && va==0xffffc001c00030fcull);
     return fault==BAD_ROM ? 0 : 0x1810a000;
+#endif
 }
 #endif
 static _Noreturn void stop(void) { longjmp(halted,1); }
@@ -193,6 +215,17 @@ static void invalidate(uint64_t va) {
 #if !defined(SRVROS_PRO112_EROM) && !defined(SRVROS_PRO112_PCIEPI)
 void console_printf(const char *fmt,...) {
     if (strstr(fmt,"pro112-cc:")) return;
+#ifdef SRVROS_PRO112_CHIPWORD
+    if (strstr(fmt,"pro112-chipword:")) {
+        assert((fault==GOOD || fault==NONZERO) && freed==3 && !ram[1][7] && trial.loads==10);
+        va_list args;
+        va_start(args,fmt);
+        assert(va_arg(args,uint64_t)==samples++);
+        assert(va_arg(args,uint64_t)==(fault==NONZERO?0x12340000:0));
+        va_end(args);
+        return;
+    }
+#endif
 #ifdef SRVROS_PRO112_D11STATE
 #ifdef SRVROS_PRO112_D11CLOCK
     if (strstr(fmt,"pro112-d11clock:")) {
@@ -301,6 +334,9 @@ void console_printf(const char *fmt,...) {
     data_rows=0;
 #else
     assert(va_arg(ap,uint64_t)==(fault==GOOD
+#ifdef SRVROS_PRO112_CHIPWORD
+        || fault==NONZERO
+#endif
 #ifdef SRVROS_PRO112_D11STATE
         || fault==ASSERTED
 #elif defined(SRVROS_PRO112_CCINFO) && !defined(SRVROS_PRO112_BOARDID)
@@ -311,6 +347,9 @@ void console_printf(const char *fmt,...) {
     va_end(ap);
 }
 bool pro112_fence_held(void) {
+#ifdef SRVROS_PRO112_CHIPWORD
+    if (fault>=LOST_AT && fault<=LOST_END && trial.loads==fault-LOST_AT && ram[1][7]) return false;
+#endif
 #ifdef SRVROS_PRO112_D11STATE
     if (fault>=DROP0 && fault<=DROP_END && trial.loads==12 && d11.loads==fault-DROP0) return false;
 #endif
@@ -426,6 +465,9 @@ int main(void) {
         memset(ram,0,sizeof ram);
         memset(&pass,0,sizeof pass);
         allocated=freed=flushes=calls=reports=0;
+#ifdef SRVROS_PRO112_CHIPWORD
+        samples=0;
+#endif
         pass.evidence.retired=true;
         pass.window.pdpt=base+4096;
         ram[0][384]=pass.evidence.root_retired[384]=pass.window.pdpt|0x23;
@@ -438,6 +480,9 @@ int main(void) {
         pro112_barmap_once(&map);
         pro112_barmap_once(&map);
         assert(reports==1);
+#ifdef SRVROS_PRO112_CHIPWORD
+        assert(samples==((fault==GOOD || fault==NONZERO)?2u:0u));
+#endif
 #ifdef SRVROS_PRO112_D11STATE
 #ifdef SRVROS_PRO112_D11CLOCK
         assert(clocks==rows);
@@ -496,6 +541,15 @@ int main(void) {
         else if (fault>=PROFILE) assert(trial.loads==12);
 #endif
         else if (fault==GOOD || fault==AFTER || fault==DRIFT) assert(trial.loads==12);
+#elif defined(SRVROS_PRO112_CHIPWORD)
+        else if (fault>=LOST_AT && fault<=LOST_END) assert(trial.loads==fault-LOST_AT);
+        else if (fault>=BAD_READ && fault<=BAD_LAST) {
+            unsigned i=fault-BAD_READ;
+            assert(trial.loads==(i%5==2?10:i+1));
+        }
+        else if (fault==DEAD_WORD || fault==ONES) assert(trial.loads==5);
+        else if (fault==GOOD || fault==AFTER || fault==NONZERO || fault==CHANGED_WORD)
+            assert(trial.loads==10);
 #else
         else if (fault==GOOD || fault==AFTER) assert(trial.loads==2);
 #endif

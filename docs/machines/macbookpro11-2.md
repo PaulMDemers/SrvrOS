@@ -10,6 +10,19 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro pre-attachment ChipControl diagnostic · 22 December 2026
+
+Based on 64766e246 with main ba5945d0f and open PRs reviewed. Use
+`make pro112-chipword` and qualify Retina with `SRVROS_PRO112_CHIPWORD=1`.
+This separate image uses the existing PCI command fence, read-only BAR
+mapping and unchanged D11 selectors. Two 32-bit reads at fixed BAR0
++0x3028 are bracketed by chip ID and EROM pointer checks. No MMIO
+stores, selector writes, DMA grant, shadow access or STA attachment.
+The freestanding owner still withholds read 96. Verify both logs with
+`python3 tools/pro112_chipword.py SESSION` and compare the warm and
+cold sessions with Ubuntu zero and the synthetic 0x12340000. Neither
+native sample has been established yet.
+
 ### Pro ChipControl evidence · 22 December 2026
 
 **ChipCommon +0x28 read 0x00000000 twice on Ubuntu.** The hosted
