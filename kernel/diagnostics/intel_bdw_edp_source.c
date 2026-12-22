@@ -274,7 +274,7 @@ static bool panel_resources_ready(struct source_attempt *a)
            expect(a, BDW_EDP_PPS_OFF_DELAYS, UINT32_MAX, BDW_EDP_PPS_OFF_AIR72, BDW_EDP_SOURCE_PANEL) &&
            expect(a, BDW_EDP_PPS_DIVISOR, UINT32_MAX, BDW_EDP_PPS_DIV_AIR72, BDW_EDP_SOURCE_PANEL) &&
            expect(a, 0x48250, 1u << 31, 0, BDW_EDP_SOURCE_PANEL) &&
-           expect(a, 0xc2004, UINT32_MAX, 0x24, BDW_EDP_SOURCE_PANEL) &&
+           expect(a, BDW_EDP_SOUTH_CHICKEN2, UINT32_MAX, BDW_EDP_AIR72_CHICKEN2, BDW_EDP_SOURCE_PANEL) &&
            expect(a, BDW_EDP_PWM_CONTROL, UINT32_MAX, 0xc0000000, BDW_EDP_SOURCE_PANEL) &&
            expect(a, BDW_EDP_PWM_DATA, UINT32_MAX, pwm, BDW_EDP_SOURCE_PANEL);
 }

@@ -1998,9 +1998,44 @@ the complete ordered chain before accepting a desktop wake. Run
 discovers these four files alongside `boot.log`. Omit `--resume-log`
 to inspect partial progress after a forced shutdown.
 
+### Revision 28 restores the Air backlight clock
+
+Release `a588fdc06c371b17` from `2dcc754ef` saved session
+`0006633e3a78d148-00`. The revision 27 receipt showed a power-button
+wake with the lid open, two timer ticks and the original task reopening
+workspace generation 2. PCI restoration passed. The display well
+reached phase 4, then panel step 6 refused register `0xc2004` at
+`0x04`. PID 2 stayed parked. The driver verified zero frames and
+saved an exit log without reaching input or services.
+
+The missing bit is LPT PWM granularity in
+[Linux i915 display registers](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_regs.h).
+The [i915 backlight driver](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_backlight.c)
+selects the increment before setting the period, posting the override,
+enabling PWM and restoring duty.
+
+The Air S3 path verifies `0x24` before suspending. With the panel off,
+CPU PWM disabled and the sampled PCH controller disabled, only the
+observed `0x04` can be changed. Recheck control, data and the whole
+clock word before setting bit 5. Require exact readback before writing
+the period. Duty stays zero until the panel checks and unblank.
+An enabled controller must already match the saved clock and PWM image.
+An uncertain store stops recovery. The inherited-display rehearsal
+never writes the clock.
+
+Check `air72-pwm` in `panel.log` for the initial clock, control and
+period, final clock, write count and completion. Five writes recover
+the lost bit, four reprogram disabled PWM with the clock intact and
+zero preserve a matching enabled controller. The verifier requires
+the restored clock before accepting the two panel CRC checks.
+`air72-panel-reset` records VGA, port clock, buffer, transport and
+interrupt mask before mapping repair. A rejected mapping reports
+table 1 for the boot surface, 2 or 3 for private ranges and 4 for
+fences. An index of zero can be a real failure, so check the table.
+
 ## Remaining sleep work
 
-Validate revision 27 on the Air. It targets one transition during startup.
+Validate revision 28 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

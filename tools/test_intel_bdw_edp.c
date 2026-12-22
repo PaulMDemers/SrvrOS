@@ -141,6 +141,7 @@ struct source_fixture {
     struct bdw_edp_pps_report pps;
     struct bdw_edp_pwm_report pwm;
     struct bdw_edp_pwm_image live_pwm;
+    bool reset_increment, increment_missing;
     uint32_t display_cdclk, display_gate, well_request;
     uint64_t well_ready_at;
     bool exercise_flr, function_reset, preserve_platform;
@@ -508,7 +509,7 @@ static bool source_read(void *context, uint32_t offset, uint32_t *word)
     }
     switch (offset) {
     case BDW_EDP_LP_CLOCK_GATE: *word = s->display_gate; break;
-    case 0xc2004: *word = 0x24; break;
+    case BDW_EDP_SOUTH_CHICKEN2: *word = s->increment_missing ? 4 : 0x24; break;
     case 0x48250: *word = 0; break;
     case BDW_EDP_PWM_CONTROL: *word = s->live_pwm.control; break;
     case BDW_EDP_PWM_DATA:
@@ -1135,6 +1136,7 @@ static enum intel_gt_write flr_write(void *context, uint8_t offset, unsigned byt
         s->panel.pp_delay[1] = 0;
         s->panel.cycle_until = s->panel.time + 500000;
         s->live_pwm = (struct bdw_edp_pwm_image){0};
+        s->increment_missing = s->reset_increment;
         s->well_request = 0;
         if (!s->preserve_platform) {
             s->display_cdclk = s->flr_fault == 20 ? 539u : 449u;
@@ -1190,8 +1192,13 @@ static enum intel_gt_write resource_write(void *context, uint32_t offset, uint32
         assert(f->time >= f->cycle_until);
         f->pp_delay[(offset - PP_ON_DELAYS) / 4] = word ^ (s->flr_fault == 10);
         break;
+    case BDW_EDP_SOUTH_CHICKEN2:
+        assert(s->pps.complete && !s->pps.retained && !s->live_pwm.control);
+        assert(s->increment_missing && word == 0x24 && !f->backlight && !f->power_requested);
+        s->increment_missing = false;
+        break;
     case BDW_EDP_PWM_CONTROL:
-        assert(s->pps.complete && !s->pps.retained);
+        assert(s->pps.complete && !s->pps.retained && !s->increment_missing);
         s->live_pwm.control = word;
         break;
     case BDW_EDP_PWM_DATA:
@@ -1836,8 +1843,12 @@ static unsigned test_cycle(void)
     assert(f.reopen.cdclk_before == 449u && !f.reopen.gate_before);
     assert(f.primary == 0x98000400u && f.panel.pp_writes == 2 && f.proofs == 2);
     assert(f.pps.complete && f.pps.writes == 3 && f.pps.wait_us >= 390000 && !f.pps.retained);
-    assert(f.pwm.complete && f.pwm.writes == 3 && !f.pwm.retained);
+    assert(f.pwm.complete && f.pwm.writes == 4 && !f.pwm.retained);
     assert(r.mask_writes == 3 && r.mask_restored && f.irq_mask == UINT32_MAX);
+    f = (struct source_fixture){.exercise_flr = true, .reset_increment = true};
+    assert(run_cycle(&f, &r) && !r.retained && f.panel.backlight);
+    assert(f.pwm.complete && f.pwm.clock_before == 4 && f.pwm.clock_after == 0x24);
+    assert(f.pwm.writes == 5 && !f.pwm.retained && r.restore.crc_checks == 2);
     f = (struct source_fixture){.exercise_flr = true, .preserve_platform = true};
     assert(run_cycle(&f, &r) && !r.retained && f.panel.backlight);
     assert(f.reopen.writes == 1 && f.reopen.driver_before == 0x40000000u);

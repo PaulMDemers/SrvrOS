@@ -155,18 +155,27 @@ static bool pwm_expect(struct pwm_attempt *a, uint32_t reg, uint32_t mask, uint3
            (word & mask) == expected && pwm_held(a);
 }
 
-static bool pwm_dark(struct pwm_attempt *a)
+static bool pwm_panel_off(struct pwm_attempt *a)
 {
     return pwm_expect(a, 0xc7204, UINT32_MAX, 0) && /* Panel and backlight requests clear. */
            pwm_expect(a, 0xc7200, 0xb0000000u, 0) && /* T12 may still be active. */
-           pwm_expect(a, 0x48250, 0x80000000u, 0) && /* CPU PWM disabled. */
-           pwm_expect(a, 0xc2004, UINT32_MAX, 0x24);  /* Original polarity/clock profile. */
+           pwm_expect(a, 0x48250, 0x80000000u, 0); /* CPU PWM disabled. */
 }
 
 static bool pwm_store(struct pwm_attempt *a, uint32_t reg, uint32_t word)
 {
-    if (!pwm_dark(a))
+    if (!pwm_panel_off(a))
         return false;
+    if (reg == BDW_EDP_SOUTH_CHICKEN2) {
+        /* Only the disabled, sampled PCH may change increment. Check
+         * the whole word again so no unrelated change is overwritten. */
+        if (!pwm_expect(a, BDW_EDP_PWM_CONTROL, UINT32_MAX, a->report->before.control) ||
+            !pwm_expect(a, BDW_EDP_PWM_DATA, UINT32_MAX, a->report->before.data) ||
+            !pwm_expect(a, reg, UINT32_MAX, a->report->clock_before))
+            return false;
+    } else if (!pwm_expect(a, BDW_EDP_SOUTH_CHICKEN2, UINT32_MAX, BDW_EDP_AIR72_CHICKEN2)) {
+        return false;
+    }
     enum intel_gt_write status = a->io->write(a->io->context, reg, word);
     if (status != GT_WRITE_NONE) {
         ++a->report->writes;
@@ -192,10 +201,12 @@ bool intel_bdw_edp_pwm_restore(const struct bdw_edp_pwm_io *io, struct bdw_edp_p
         (saved.data & 0xffffu) > (PWM_PERIOD >> 16))
         return false;
     struct pwm_attempt a = {.io = io, .report = r};
-    if (!pwm_dark(&a) || !pwm_sample(&a, &r->before))
+    if (!pwm_panel_off(&a) || !pwm_sample(&a, &r->before) ||
+        !io->read(io->context, BDW_EDP_SOUTH_CHICKEN2, &r->clock_before) || !pwm_held(&a))
         return false;
     if (rehearse) {
-        if (r->before.control != saved.control || r->before.data != saved.data ||
+        if (r->clock_before != BDW_EDP_AIR72_CHICKEN2 ||
+            r->before.control != saved.control || r->before.data != saved.data ||
             !pwm_store(&a, BDW_EDP_PWM_DATA, PWM_PERIOD) ||
             !pwm_store(&a, BDW_EDP_PWM_CONTROL, PWM_OVERRIDE))
             return false;
@@ -203,11 +214,20 @@ bool intel_bdw_edp_pwm_restore(const struct bdw_edp_pwm_io *io, struct bdw_edp_p
                (r->before.data && r->before.data != PWM_PERIOD && r->before.data != saved.data)) {
         return false;
     }
+    /* LPT loses its alternate increment across S3 on Air7,2. Set it
+     * before programming the period and posting override, then enable. */
+    if (r->clock_before != BDW_EDP_AIR72_CHICKEN2 &&
+        ((r->clock_before | BDW_EDP_PWM_INCREMENT) != BDW_EDP_AIR72_CHICKEN2 ||
+         !pwm_store(&a, BDW_EDP_SOUTH_CHICKEN2, r->clock_before | BDW_EDP_PWM_INCREMENT)))
+        return false;
     if (!pwm_store(&a, BDW_EDP_PWM_DATA, PWM_PERIOD) ||
+        (!rehearse && !pwm_store(&a, BDW_EDP_PWM_CONTROL, PWM_OVERRIDE)) ||
         !pwm_store(&a, BDW_EDP_PWM_CONTROL, saved.control) ||
         !pwm_store(&a, BDW_EDP_PWM_DATA, saved.data) ||
         !pwm_sample(&a, &r->after) || r->after.control != saved.control ||
-        r->after.data != saved.data || !pwm_dark(&a))
+        r->after.data != saved.data || !pwm_panel_off(&a) ||
+        !io->read(io->context, BDW_EDP_SOUTH_CHICKEN2, &r->clock_after) ||
+        r->clock_after != BDW_EDP_AIR72_CHICKEN2 || !pwm_held(&a))
         return false;
     r->complete = true;
     r->retained = false;

@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-7]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-8]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -348,7 +348,7 @@ def verify_wake_receipt(startup, report, session):
     """The parked receipt alone cannot prove normal task dispatch."""
     header = startup.decode(errors="replace")
     revision = verify_entry_start(header)["revision"]
-    if revision not in (21, 22, 23, 24, 25, 26, 27) or not report.startswith(startup):
+    if revision not in (21, 22, 23, 24, 25, 26, 27, 28) or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -454,7 +454,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if revision not in (22, 23, 24, 25, 26, 27) or not final.startswith(receipt):
+    if revision not in (22, 23, 24, 25, 26, 27, 28) or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -508,6 +508,17 @@ def verify_home_return(before, rows, revision):
         _, devices = once(rows, "air72-pci-return: ", "ready=1")
         attach = rows.index("air72-input: keyboard_trackpad=1")
         order = pci < devices < display < front < attach < wifi < ready
+        if revision >= 28:
+            pwm, at = once(rows, "air72-pwm: ", r"before=0x0*(24|4) control=0x([0-9a-f]+) "
+                           r"data=0x([0-9a-f]+) after=0x0*24 writes=([045]) complete=1 retained=0")
+            control, data = int(pwm[2], 16), int(pwm[3], 16)
+            if pwm[4] == "0":
+                valid = pwm[1] == "24" and control == 0xc0000000 and data == 0x0ad90000
+            else:
+                valid = (int(pwm[4]) == (5 if pwm[1] == "4" else 4) and
+                         control in (0, 0x40000000) and data in (0, 0x0ad90000))
+            if not valid or not devices < at < display:
+                raise ValueError("Invalid Air backlight clock recovery")
     else:
         order = pci < wifi < display < front < ready
     if not (rows.index("air72-s3: kernel_resumed=1 scheduler=1 workspace=1") < pci and order and
@@ -520,9 +531,9 @@ def verify_home_return(before, rows, revision):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 27 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 28 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 27:
+    if 4 <= revision <= 28:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

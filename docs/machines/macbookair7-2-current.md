@@ -656,6 +656,21 @@ starting input and the radio survey. Shared work covers xHCI attachment
 with a pinned workspace, the log writer and Q35 fixture. Companion pins
 are unchanged. Physical return to Home, Wi-Fi and audio remains open.
 
+### S3 panel timing on the reference Air
+
+Revision 27 (`2dcc754ef`, release `a588fdc06c371b17`, session
+`0006633e3a78d148-00`) recovered the original task, workspace generation
+2 and PCI devices. All nine archived hashes matched. PID 2 remained
+parked. The panel stopped at step 6 with SOUTH_CHICKEN2 at `0x04`
+and no verified frames. The exit snapshot survived. Input, Wi-Fi and
+audio recovery were never reached.
+
+Revision 28 targets the Air7,2 S3 panel adapter and shared Broadwell
+PWM helper, their tests and the power log verifier. Preserve the captured
+PWM clock selection through S3 and verify the existing desktop, then
+exercise input, Wi-Fi and audio. Companion pins stay unchanged.
+Physical validation is pending.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**

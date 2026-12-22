@@ -6,10 +6,17 @@ static struct {
     struct bdw_edp_baseline_report baseline;
     struct bdw_edp_cycle_report cycle;
     struct bdw_edp_reopen_report reopen;
+    struct bdw_edp_pwm_report light;
     struct bdw_edp_source_image image;
     bool (*sleep)(void);
     unsigned step,command;
     uint32_t offset,value;
+    struct {
+        uint32_t vga,clock,buffer,transport,mask;
+        unsigned table,index;
+        uint64_t expected,observed;
+        bool sampled;
+    } reset;
 } panel_s3;
 
 static bool panel_layout(void) {
@@ -66,6 +73,15 @@ static enum intel_gt_write panel_write(void *ctx,uint32_t offset,uint32_t value)
 static uint64_t panel_now(void *ctx) { (void)ctx; return desk_clock(); }
 static void panel_delay(void *ctx,uint32_t us) { (void)ctx; (void)timer_delay_us(us); }
 
+/* Keep the first rejected entry separate from the last MMIO read. */
+static bool panel_backing_mismatch(unsigned table,unsigned index,uint64_t expected,uint64_t live) {
+    panel_s3.reset.table=table;
+    panel_s3.reset.index=index;
+    panel_s3.reset.expected=expected;
+    panel_s3.reset.observed=live;
+    return false;
+}
+
 /* First inspect the entire set. Only a cleared entry can be repaired.
  * The source is fixed stolen memory plus two withdrawn private ranges.
  * Never substitute a fresh physical page or overwrite a foreign mapping. */
@@ -82,7 +98,8 @@ static bool panel_backing(bool repair,uint64_t *hash) {
             for (unsigned i=0;i<DESK_PAGES;i++) {
                 uint64_t expected=NATIVE_DUMMY+(b?0:4096ull*i),live=table[i];
                 if (live!=expected) {
-                    if (live || !repair || pass==2) return false;
+                    if (live || !repair || pass==2)
+                        return panel_backing_mismatch(b+1,i,expected,live);
                     if (pass==1) {
                         if (intel_bdw_ggtt_exchange(table+i,0,expected)!=GT_WRITE_DONE) return false;
                         changed=true;
@@ -94,7 +111,8 @@ static bool panel_backing(bool repair,uint64_t *hash) {
         for (unsigned i=0;i<32;i++) {
             uint64_t expected=backing.sample[1].fence[i],live=fences[i];
             if (live!=expected) {
-                if (i || live || !repair || pass==2 || expected!=BDW_AIR_TILE_FENCE) return false;
+                if (i || live || !repair || pass==2 || expected!=BDW_AIR_TILE_FENCE)
+                    return panel_backing_mismatch(4,i,expected,live);
                 if (pass==1) {
                     volatile uint32_t *reg=desk_reg(8,0);
                     reg[1]=expected>>32;
@@ -139,7 +157,7 @@ static bool panel_resources(void) {
     void *ctx=&panel_s3;
     const struct bdw_edp_dark_io dark={ctx,panel_owned,panel_read,panel_write,panel_now,panel_delay};
     const struct bdw_edp_pwm_io pwm={ctx,panel_owned,panel_read,panel_write,panel_now};
-    struct bdw_edp_pwm_report light;
+    struct bdw_edp_pwm_report *light=&panel_s3.light;
     struct bdw_edp_pps_report timing;
     const struct bdw_edp_pps_image pps={BDW_EDP_PPS_ON_AIR72,BDW_EDP_PPS_OFF_AIR72,BDW_EDP_PPS_DIV_AIR72};
     const struct bdw_edp_pwm_image saved={0xc0000000,panel_s3.image.pch_pwm_data};
@@ -152,8 +170,16 @@ static bool panel_resources(void) {
     if ((on!=pps.on || off!=pps.off || div!=pps.divisor) &&
         !intel_bdw_edp_pps_restore(&dark,pps,false,&timing)) return false;
     panel_s3.step=6;
-    return panel_read(ctx,BDW_EDP_PWM_CONTROL,&control) && panel_read(ctx,BDW_EDP_PWM_DATA,&data) &&
-        ((control==saved.control && data==saved.data) || intel_bdw_edp_pwm_restore(&pwm,saved,false,&light));
+    if (!panel_read(ctx,BDW_EDP_PWM_CONTROL,&control) || !panel_read(ctx,BDW_EDP_PWM_DATA,&data))
+        return false;
+    if (control!=saved.control || data!=saved.data)
+        return intel_bdw_edp_pwm_restore(&pwm,saved,false,light);
+    /* An already enabled controller must retain the exact clock. */
+    light->before=light->after=saved;
+    if (!panel_read(ctx,BDW_EDP_SOUTH_CHICKEN2,&light->clock_before)) return false;
+    light->clock_after=light->clock_before;
+    light->complete=light->clock_after==BDW_EDP_AIR72_CHICKEN2;
+    return light->complete;
 }
 
 static enum bdw_edp_dark_result panel_suspend(void *ctx,const struct bdw_edp_source_image *image) {
@@ -164,6 +190,14 @@ static enum bdw_edp_dark_result panel_suspend(void *ctx,const struct bdw_edp_sou
     panel_s3.command=2;
     if (!panel_layout() || !panel_resources()) return BDW_EDP_DARK_REFUSED;
     panel_s3.step=7;
+    /* Capture the reset image together before repairing any translations.
+     * Later checks still use live reads at the point of use. */
+    if (!panel_read(ctx,0x41000,&panel_s3.reset.vga) ||
+        !panel_read(ctx,0x46100,&panel_s3.reset.clock) ||
+        !panel_read(ctx,0x64000,&panel_s3.reset.buffer) ||
+        !panel_read(ctx,0x64040,&panel_s3.reset.transport) ||
+        !panel_read(ctx,DESK_IMR,&panel_s3.reset.mask)) return BDW_EDP_DARK_REFUSED;
+    panel_s3.reset.sampled=true;
     /* No active consumer may overlap the translations. */
     uint32_t value;
     const uint32_t stopped[]={0x70180,0x71180,0x72180,0x70280,0x71280,0x72280,0x64000,0x7f008,0x6f400,0x43208,0x6f800};
@@ -198,8 +232,9 @@ bool intel_air72_s3_cycle(bool (*sleep)(void)) {
     const struct bdw_edp_source_io source={&panel_s3,panel_source,panel_read,panel_write,panel_now,panel_delay,panel_hash};
     struct bdw_edp_baseline_report *base=&panel_s3.baseline;
     struct bdw_edp_source_image *image=&panel_s3.image;
-    uint32_t well;
-    if (!intel_bdw_edp_baseline(&io,base) || !panel_read(&panel_s3,BDW_EDP_WELL_DRIVER,&well) ||
+    uint32_t well,clock;
+    if (!panel_read(&panel_s3,BDW_EDP_SOUTH_CHICKEN2,&clock) || clock!=BDW_EDP_AIR72_CHICKEN2 ||
+        !intel_bdw_edp_baseline(&io,base) || !panel_read(&panel_s3,BDW_EDP_WELL_DRIVER,&well) ||
         well!=BDW_EDP_WELL_ON || panel_write(&panel_s3,BDW_EDP_WELL_DRIVER,BDW_EDP_WELL_REQUEST)!=GT_WRITE_DONE)
         return false;
     panel_s3.step=2;
@@ -217,6 +252,16 @@ uint64_t intel_air72_s3_frames(void) { return desk.frames; }
 
 void intel_air72_s3_report(void) {
     struct bdw_edp_cycle_report *c=&panel_s3.cycle;
+    const struct bdw_edp_pwm_report *light=&panel_s3.light;
+    console_printf("air72-pwm: before=%x control=%x data=%x after=%x writes=%u complete=%u retained=%u\n",
+        (uint64_t)light->clock_before,(uint64_t)light->before.control,(uint64_t)light->before.data,
+        (uint64_t)light->clock_after,(uint64_t)light->writes,(uint64_t)light->complete,(uint64_t)light->retained);
+    if (panel_s3.reset.sampled)
+        console_printf("air72-panel-reset: vga=%x clock=%x buffer=%x transport=%x mask=%x table=%u index=%u expected=%x observed=%x\n",
+            (uint64_t)panel_s3.reset.vga,(uint64_t)panel_s3.reset.clock,(uint64_t)panel_s3.reset.buffer,
+            (uint64_t)panel_s3.reset.transport,(uint64_t)panel_s3.reset.mask,
+            (uint64_t)panel_s3.reset.table,(uint64_t)panel_s3.reset.index,
+            panel_s3.reset.expected,panel_s3.reset.observed);
     console_printf("air72-panel: step=%u baseline=%u stage=%u well=%u offset=%x value=%x shutdown=%u source=%u register=%x word=%x link=%u frames=%u crc=%u retained=%u\n",
         (uint64_t)panel_s3.step,(uint64_t)panel_s3.baseline.status,(uint64_t)c->stage,
         (uint64_t)panel_s3.reopen.phase,(uint64_t)panel_s3.offset,(uint64_t)panel_s3.value,

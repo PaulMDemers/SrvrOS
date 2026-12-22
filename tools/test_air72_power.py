@@ -512,6 +512,23 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             stages[name] = end27[:end27.index(b"\n",end27.index(prefix))+1]
             self.assertEqual(len(verify_home_progress(wake27, stages)), len(stages))
         self.assertTrue(verify_kernel_return(start27,wake27,end27,session,stages)["desktop"])
+        start28 = start27.replace(b"revision=27", b"revision=28")
+        wake28 = wake27.replace(b"revision=27", b"revision=28")
+        pwm = b"air72-pwm: before=0x04 control=0x0 data=0x0 after=0x24 writes=5 complete=1 retained=0\n"
+        def check_pwm(row):
+            def updated(data):
+                return data.replace(b"revision=27", b"revision=28").replace(b"air72-panel:", row + b"air72-panel:")
+            return verify_kernel_return(start28, wake28, updated(end27), session,
+                                        {k: updated(v) for k, v in stages.items()})["desktop"]
+        self.assertTrue(check_pwm(pwm))
+        self.assertTrue(check_pwm(pwm.replace(b"0x04", b"0x24").replace(b"writes=5", b"writes=4")))
+        self.assertTrue(check_pwm(b"air72-pwm: before=0x24 control=0xc0000000 data=0x0ad90000 "
+                                   b"after=0x24 writes=0 complete=1 retained=0\n"))
+        for bad_row in (b"", pwm+pwm, pwm.replace(b"writes=5", b"writes=4"), pwm.replace(b"0x04", b"0x05"),
+                        pwm.replace(b"after=0x24", b"after=0x04"), pwm.replace(b"control=0x0", b"control=0x80000000"),
+                        pwm.replace(b"complete=1", b"complete=0"), pwm.replace(b"retained=0", b"retained=1")):
+            with self.assertRaises(ValueError):
+                check_pwm(bad_row)
         for name in HOME_STAGES:
             bad = stages.copy()
             del bad[name]
