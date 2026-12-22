@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### D11 reset implementation review scope · 21 December 2026
+
+From abd6a5885 with main ed685b4dd reviewed. Compare published driver
+sequences and register definitions with the rev 42 wrapper receipts and
+public RAM model. No imported driver build, hardware operations, attachment
+or DMA. Record source applicability and reset assumptions.
+
 ### Initial D11 assertion decision · 21 December 2026
 
 **Retain the first RESET=1 in the reference sequence.** No native write
