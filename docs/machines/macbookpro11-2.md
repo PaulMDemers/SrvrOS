@@ -10,6 +10,14 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 PHY and radio identity study · 21 December 2026
+
+At fd82beda4 with main 86cca508e and open PRs reviewed. Compare the
+Pro's Ubuntu b43 observations and archived diagnostic receipts with
+the private STA replay. Trace D11 PHY version and both radio replies
+through GET_REVINFO. Preserve independent reset, identity and DMA
+requirements. Read existing host evidence and use RAM fixtures only.
+
 ### BCM4360 board selection study · 21 December 2026
 
 **The pinned STA object reports 106b:0134 revision 2420 in RAM.**
