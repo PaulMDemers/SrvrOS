@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Offline BCM4360 read-path audit scope · 21 December 2026
+
+From fddecc853 with main ed685b4dd reviewed. Check the native passive
+wrapper mapping and instructions against archived receipts. Compare the
+host model and assess stale reads without hardware, attachment or DMA.
+
 ### D11 release evidence and containment · 21 December 2026
 
 **No independent release observation qualified before IOCTL 5.** Keep
