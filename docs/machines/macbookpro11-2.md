@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Synthetic serial ROM word 0 · 22 December 2026
+
+**Read 97 returned synthetic 0x0001 once at BAR0 +0x3800.** The owner
+refused STA's next 16-bit request at +0x3802 before the load. Both
+warm and cold RP03 profiles retained the D11 pair, 28 selectors and
+24 PCI reads. The original control still refuses the first halfword
+after 96 completed reads. See the [comparison](macbookpro11-2-bcm4360-query.md#synthetic-first-shadow-word).
+
+Host-only change `741feef54` uses the first word of the hosted R11 fixture.
+The actual word is unknown. Each profile rejected 126 faults and eleven
+exit-state changes. Normal and sanitized receipts agreed. Scratch,
+PCI stability and mapping checks passed, as did all 179 Pro Python
+tests and the hosted query regression. No hardware access, DMA grant,
+new boot image or recovery change.
+
+**Next RAM-only question.** Can STA consume the fixture's synthetic
+second word at +0x3802 and stop before +0x3804? Keep both existing
+shadow refusals and verify the order of both halfword reads.
+
 ### D11 selector pair replay · 22 December 2026
 
 **Requests 27 and 28 matched the captured D11 revision 42 pages.**
@@ -26,7 +45,7 @@ and no BAR mapping or DMA grant occurred. All 179 Pro Python tests
 and the hosted query regression passed. The selector 27 refusal remains
 a separate control. No new image, hardware trial or recovery change.
 
-**Next RAM-only question.** Can the owner return one explicitly
+**Question after selector 28.** Can the owner return one explicitly
 synthetic shadow word at +0x3800 and stop before +0x3802? Preserve
 the current no-reply test. The native R11 check saved no raw words.
 
