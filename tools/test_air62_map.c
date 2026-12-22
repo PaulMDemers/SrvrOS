@@ -41,7 +41,14 @@ uint64_t timer_monotonic_us(void){return ticks++;}
 bool timer_delay_us(uint64_t us){ticks+=us;return true;}
 static uint64_t disable_irqs(void){assert(!irq_off);irq_off=true;return 1;}
 static void restore_irqs(uint64_t f){assert(irq_off&&f);irq_off=false;}
-static bool cache_check(bool first){return first||!scenario("cache");}
+static bool cache_check(bool first){
+    /* vmm_kernel_dma_alias refuses walks with interrupts enabled. */
+    if(rh_pa && !irq_off)return false;
+#ifdef SRVROS_AIR62_PRESENT
+    if(sessions.number>1 && (first || scenario("again-cache")))return false;
+#endif
+    return first||!scenario("cache");
+}
 void *kmalloc(size_t size){return malloc(size);}
 void kfree(void *ptr){free(ptr);}
 uint64_t pmm_free_frames(void){return 943057;}
@@ -326,6 +333,7 @@ int main(int argc,char **argv){
         bool invalid=true;
         assert(air62_scanout_reopen("0123456789abcdef",1,false,&invalid) && !invalid && sessions.ready);
         for(unsigned session=2;session<=3;session++) {
+            assert(air62_scanout_can_reopen());
             uint64_t epoch=sessions.epoch;
             stores=invalidates=passes=reserve_checks=0;
             saved=freed=false;
@@ -342,7 +350,7 @@ int main(int argc,char **argv){
                 return 0;
             }
             if(!scenario("again")){
-                assert(safe && !closed && !sessions.ready && !stores && !awake && !invalidates);
+                assert(safe && !closed && !air62_scanout_can_reopen() && !stores && !awake && !invalidates && !irq_off);
                 return 0;
             }
             assert(safe && closed && saved && freed && !awake && parked && !held && pinned==3);

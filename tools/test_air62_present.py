@@ -70,7 +70,7 @@ class Present(unittest.TestCase):
             m[key] = value
 
     def test_reopen_refusal(self):
-        for mode in ("owner", "guard", "counter", "engine", "leak"):
+        for mode in ("owner", "guard", "counter", "engine", "leak", "cache"):
             with self.subTest(mode=mode):
                 run("again-"+mode)
 

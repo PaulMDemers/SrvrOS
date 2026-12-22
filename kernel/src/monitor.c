@@ -1648,6 +1648,12 @@ static void home62_desktop(const char *mode) {
 #endif
         return;
     }
+#ifdef SRVROS_AIR62_PRESENT
+    if (!air62_scanout_can_reopen()) {
+        console_write("Display checks blocked another desktop. Keep USB attached and type reboot.\n");
+        return;
+    }
+#endif
     if (attach && !home62.attempted) {
         /* No AHCI access until the operator opts in and the receipt has
          * a destination. Refuse retries once controller ownership changes. */
@@ -1683,6 +1689,9 @@ static void home62_desktop(const char *mode) {
         if (ok && !temporary) home62.trial=false;
     }
     if (!temporary && !workspace_sync()) console_write("Home sync failed. Keep USB attached.\n");
+#ifdef SRVROS_AIR62_PRESENT
+    if (!air62_scanout_can_reopen()) return;
+#endif
     console_write("desktop to reopen Home, desktop ssd for read-only Internal SSD, reboot to return to Ubuntu.\n");
 }
 

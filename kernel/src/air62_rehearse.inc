@@ -406,10 +406,19 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     trial.stage="firmware";
     if(!firmware_location())return;
 #ifdef SRVROS_AIR62_PRESENT
-    if(sessions.number>1 && (sessions.asls!=trial.asls || sessions.external!=trial.external ||
-       sessions.end!=trial.external_end || !cache_check(false)))return;
+    if(sessions.number>1) {
+        if(sessions.asls!=trial.asls || sessions.external!=trial.external ||
+           sessions.end!=trial.external_end || !rh_pa || rh_pa!=sessions.base)return;
+        /* Retained DMA aliases require an IRQ-excluded page-table walk.
+         * Compare against the original cache snapshot, never rebase it. */
+        flags=disable_irqs();
+        ok=ownership() && cache_check(false);
+        restore_irqs(flags);
+        if(!ok)return;
+    } else
 #endif
-    if(!cache_check(true) || !firmware_idle(safe))return;
+    if(!cache_check(true))return;
+    if(!firmware_idle(safe))return;
     trial.stage="pin";
     if(!allocate_private())return;
     trial.stage="reservation";

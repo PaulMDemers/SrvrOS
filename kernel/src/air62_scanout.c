@@ -450,6 +450,7 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
 }
 
 #ifdef SRVROS_AIR62_PRESENT
+bool air62_scanout_can_reopen(void) {return sessions.ready;}
 bool air62_scanout_reopen(const char release[16],uint64_t hold,bool temporary,bool *closed) {
     *closed=false;
     if(!hold || !workspace_mount_hold_valid(hold) || !next_session(release,temporary))return true;

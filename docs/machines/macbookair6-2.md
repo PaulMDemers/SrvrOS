@@ -2941,3 +2941,13 @@ Preserve both failures in the release archive.
 On bfd776035 with unchanged pins, correct the Air6,2 retained DMA alias
 inspection context, test the IRQ requirement and prevent launching optional
 SSD Home when another lease is already barred. No change to AHCI policy.
+
+The retained-buffer path called the DMA alias walker with IRQs enabled.
+The VMM rejects that context. Modeling the predicate in the host fixture
+reproduced the failure. Reentry now compares against the original cache
+snapshot under IRQ exclusion and restores flags before firmware sampling.
+The monitor suppresses the reopen hint and blocks SSD activation after
+refusal. Both kernel builds and 30 scanout, mapping, flip, motion and
+presentation tests passed, including three leases and a cache mismatch.
+Physical confirmation is pending. Use USB Home only for the next repeat.
+The SSD shutdown refusal remains separately open.
