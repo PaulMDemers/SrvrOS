@@ -10370,3 +10370,27 @@ timeout 25 build/pro121-burst-host > build/burst-host.txt
 python3 tools/pro121_coherent.py build/burst-host.txt
 PYTHONPATH=tools python3 -m unittest test_pro121_coherent test_pro121_burst test_pro121_presenter test_pro121_band_trace test_pro121_phase
 ```
+
+#### 2026-12-22 · Native combined-copy measurement scope
+
+Starting at `5a5443285`, main `4ff0f466b`, matched SrvrUI `4c05fc09c`,
+SrvrApps `0f24b0aac`, SrvrPorts `d1868d112`. Build `make -j2 pro121-burst`
+using the existing scan kernel and a separate automatic desktop. After
+Help settles, sample before and after 64 ordinary waits with no copy,
+then 64 waits each followed by eight consecutive unchanged 1056×96
+blits at x=256 starting at y=320. Buffer timestamps through one MFENCE
+and the final scanline read. Do not gate uploads or add waits.
+
+Use `python3 tools/pro121_defer_smoke.py RELEASE --burst` on the staged
+image. Require all 384 scanline queries refused on Q35, all 128 records
+in the saved exit log, clean USB unmount and reset. For native returns
+use `python3 tools/pro121_burst_trace.py EXIT_LOG` after device and
+session checks. Report line 1090–1156 hits, conservative query returns
+inside that window, signed time from the first future opening estimated
+before the wait, and nearest phase offsets. Use nominal timing, reject
+inconsistent brackets, and retain rejected timings separately from
+phase qualification. Compare ordinary wake alignment only. No targeted
+timer is armed. CPU ordering cannot establish panel visibility.
+
+Keep PSR unchanged, GPU reset, retirement and VT-d blocked, Wi-Fi fenced,
+SSD undisturbed, production scheduling and USB timing unchanged.

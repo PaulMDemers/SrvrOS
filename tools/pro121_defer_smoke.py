@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 controls=sys.argv[2:]==['--controls']
-assert fixture or controls or len(sys.argv)==2
+burst=sys.argv[2:]==['--burst']
+assert fixture or controls or burst or len(sys.argv)==2
 sweep_vm=r=='--sweep-vm'
 phase_vm=sweep_vm or r=='--phase-vm'
 motion=phase_vm or r=='--motion-vm'
@@ -40,9 +41,10 @@ if scan_vm:
 else:
  stage=b.STAGE/r
 manifest=b.verify(stage,r)
-if controls:
+if controls or burst:
  assert not scan_vm and not manifest['git_dirty']
- assert b'pro121-controls: batches=' in (stage/'srvros.elf').read_bytes()
+ token=b'pro121-scan-check:' if burst else b'pro121-controls: batches='
+ assert token in (stage/'srvros.elf').read_bytes()
 assert manifest['config_version']=='ram-usb-v1-pro121-auto-desktop-8adf57e0'
 logs=root/'build/review'/('auto-121-'+str(time.time_ns()))
 logs.mkdir(parents=True)
@@ -179,7 +181,7 @@ with tempfile.TemporaryDirectory() as tmp:
    assert b'bcm43602: refused identity' in saved.read(session+'/boot.log')
    assert r.encode() in saved.read(session+'/boot.log')
    verify_exit(saved.read(session+'/exit.log').decode(errors='replace'),motion=motion)
-   if controls:
+   if controls or burst:
     assert 'pro121-controls:' not in text and 'pro121-timer:' not in text
     assert 'pro121-scan:' not in text and 'pro121-scan-check:' not in text
     assert b.verify(stage,r)==manifest
@@ -188,6 +190,9 @@ with tempfile.TemporaryDirectory() as tmp:
     proof=dict(status='PASS',release=r,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),
                exit_sha256=b.digest(end),serial_sha256=b.digest(serial),pro121_refused=True,
                saved=True,unmounted=True,automatic_reset=True)
+    if burst:
+     from pro121_burst_trace import measure
+     proof['burst']=measure(end.read_text(errors='replace'),vm=True)
     (logs/'hardware-grub-result.json').write_text(json.dumps(proof,indent=2))
     print('PASS Q35 automatic control observation refusal and clean reset',r,flush=True)
     sys.exit(0)

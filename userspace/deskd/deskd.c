@@ -157,12 +157,15 @@ static void ui_log(const char *format,...) {
     ui_puts(text);
 }
 #define desk_log(...) ui_log(__VA_ARGS__)
+#ifdef SRVROS_PRO121_BURST
+#include "pro121_burst.h"
+#endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
 #include "pro121_scan_present.h"
 #ifdef SRVROS_PRO121_MOTION
 #include "pro121_motion.h"
 #endif
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
 #include "pro121_timer.h"
 #endif
 /* Keep both observed durations together in one bounded console record. A saved
@@ -3540,7 +3543,7 @@ int main(int argc,char **argv) {
 #endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     static struct scan_trial scan_trial;
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
     static struct timer_trial measurement;
 #endif
     while (!quit) {
@@ -4824,7 +4827,7 @@ int main(int argc,char **argv) {
                 s.damage.count=0;
             }
         } else
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
         if(gpu_cycle && !pairs.initial && !fenced_present && s.damage.count) {
             pairs.initial=srv_monotonic_us();
             srv_yield();
@@ -5254,6 +5257,10 @@ int main(int argc,char **argv) {
             if(srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&wait->scheduler))loop_trace.invalid++;
             else wait->valid=1;
         }
+#ifdef SRVROS_PRO121_BURST
+        if(gpu_cycle && cycle_ready && !quit && !s.exiting &&
+           (wait || !burst_begin(cycle_ready))) {failed=1;break;}
+#endif
         int track_gap=drags.extended && drags.last_move;
         int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial || ehci_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
@@ -5298,6 +5305,12 @@ int main(int argc,char **argv) {
             if(track_gap)drag_poll_wait(&gap,0,gap_start,srv_monotonic_us());
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
         }
+#ifdef SRVROS_PRO121_BURST
+        if(gpu_cycle && !burst_end(&canvas,info.width,info.height,fenced_present)) {
+            desk_log("pro121-burst: failed\n");
+            failed=1;break;
+        }
+#endif
         if(wait) {
             if(wait->valid && srv_sched_trace(SRV_SCHED_TRACE_END,&wait->scheduler)) {
                 wait->valid=0;loop_trace.invalid++;
@@ -5305,7 +5318,7 @@ int main(int argc,char **argv) {
             wait->end=(uint64_t)srv_monotonic_us();
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
-#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS)
+#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
         if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
            (wait || !timer_probe_pass(&measurement,&canvas,info.width,info.height,
                                       fenced_present,cycle_ready))) {
@@ -5319,7 +5332,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_MOTION
     if(gpu_cycle)motion_report(&movement);
 #endif
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
     if(gpu_cycle && !pairs.retired) {
         if(pairs.opened)desk_file_job_close(&pairs.job);
         failed=1;
