@@ -11229,3 +11229,55 @@ or reboot. Leave AC and workspace attached. After the physical trial,
 confirm automatic return, run `python3 -I collect.py` there, compare
 waited fits, fits beyond 32 yields and second checks separately from
 immediate hits. Do not reuse an existing attempt. Observation only.
+
+#### 2026-12-22 · Staggered native return and pre-copy handoff observation
+
+Automatic Ubuntu return confirmed from `62f6c9c6d689dbc4`, boot
+`bb658502-b47d-463f-8f32-3b5043461b42`. Collected USB `8ADF-57E0`
+session `0006633f197e764f-00`, exit SHA-256
+`da39e85da46a9db9102b2b9b6ef49fd526b5f9c308c15e50427977d69ebb6659`.
+One-shot empty despite GRUB lookup warnings. Recovery and EFI matched,
+only metadata changed among existing workspace files. The desktop
+returned and saved normally. Calibrated 100 Hz tick, SSD engines held
+with no active command, Wi-Fi fenced, translation off, GPU writes,
+retirement and grant zero.
+
+All 96 moves ran. The 70 offsets overshot by 0–4 µs. 43 immediate
+modeled fits, no rejected triples or over-budget copies. The longest
+query to ordering took 1067 µs. The 18 short observations split as follows.
+
+| Outcome | Count |
+|---|---:|
+| Immediate worker hit without yielding | 4 |
+| Second read eligible after more than 32 total yields | 11 |
+| Superseded by a new generation before the first read | 2 |
+| Still early after the time cap | 1 |
+
+No deadline misses or yield-count exhaustion. Move 19 reached line
+1053 after 375 yields. Moves 39 and 79 skipped reads on replacement.
+For the 15 fits, subtract the last sample end and 1545 µs from the next
+recorded stagger begin. Remaining time ranges from 371 to 1579 µs.
+The next generation can be published before that timestamp. These
+are estimates, never an ownership check. All original copies were
+already issued, so this trial cannot show successful retry delivery.
+
+From `7ba2d9499`, same component pins and scan kernel. In the cooperative
+diagnostic alone, publish an immutable post-compose query to the worker.
+Record completion generation with release and acquire operations. The
+UI takes a fresh sample before the unconditional eight-strip copy. The
+worker never sees the canvas. There is no wait for completion and no
+decision based on the reply or line values. Use fixed pre-copy offsets
+of zero for the first 16 moves, then up to 1600 µs with the sum of
+both requested offsets capped at 3200 µs. Each delay has its own 768
+attempt cap and may overrun on descheduling. The original worker
+limits remain. In this profile the glide compose interval includes
+the pre-copy offset. Use the handoff request for composition alone.
+
+Require a matching generation already observed by the UI, eligible
+worker and fresh samples, consistent brackets, fresh check completed
+within 3500 µs and actual query to ordering within 1545 µs. Report
+refusals and misses without granting live presentation. 55 host tests
+passed including malformed generations, timing, late copies and
+inconsistent scanlines. No production scheduling, 100 Hz tick or USB
+timing changes. Keep PSR unchanged, GPU reset, retirement and VT-d
+blocked, SSD undisturbed and Wi-Fi fenced.

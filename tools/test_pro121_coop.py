@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from pro121_coop import END, TIMED_END, STAGGER_END, measure, offset, stagger_delay
+from pro121_coop import END, TIMED_END, STAGGER_END, HANDOFF_END, measure, offset, stagger_delay
 from test_pro121_glide import motion
 
 
@@ -101,6 +101,57 @@ class Coop(unittest.TestCase):
             fields[col]=str(int(fields[col])+delta)
             with self.subTest(col=col), self.assertRaises(ValueError):
                 measure(text.replace(shifts[17],' '.join(fields)))
+
+    def test_handoff(self):
+        lines = fixture().replace(END,HANDOFF_END).splitlines()
+        records = []
+        seen = 0
+        for n, line in enumerate(lines):
+            if line.startswith('pro121-coop: '):
+                lines[n] += ' 0 '+line.split()[8]
+            if not line.startswith('pro121-glide: '):
+                continue
+            fields = list(map(int,line.split()[1:]))
+            i,t,q,pos = fields[0],fields[3],fields[6],fields[7]
+            shift = stagger_delay(i)
+            records.append(f'pro121-stagger: {i} {t-shift} {t-4 if shift else 0} {t} {shift//4}')
+            delay = min(1600,3200-shift) if i>=16 else 0
+            if i%4 == 3 and delay:
+                seen = i+1
+            a = q+1
+            gap = [i,q,pos,a,a,a+delay-4 if delay else 0,a+delay,delay//4,seen]
+            records.append('pro121-handoff: '+' '.join(map(str,gap)))
+            fields[6:9] = [a+delay,(pos+round((delay+1)*537/5440))%1646,a+delay+1]
+            for k in (9,10,11,13):
+                fields[k] += delay+1
+            fields[12] = (pos+round((fields[11]-q)*537/5440))%1646
+            lines[n] = 'pro121-glide: '+' '.join(map(str,fields))
+        text = '\n'.join(lines).replace(HANDOFF_END, '\n'.join(records+[HANDOFF_END]))
+        result = measure(text)['handoff']
+        self.assertEqual((result['received'],result['worker_hits'],result['confirmed']), (20,20,20))
+        hand = records[2*19+1]
+        for col,value in ((9,19),(9,21),(6,hand.split()[7]),(8,769),(2,1)):
+            parts = hand.split()
+            parts[col] = str(value)
+            with self.subTest(col=col), self.assertRaises(ValueError):
+                measure(text.replace(hand,' '.join(parts)))
+        for bad in (text.replace(hand,''),text.replace(HANDOFF_END,STAGGER_END)):
+            with self.assertRaises(ValueError):
+                measure(bad)
+        # Worker completion cannot be acquired before the second query.
+        parts = records[7].split()
+        parts[-1]='4'
+        with self.assertRaises(ValueError):
+            measure(text.replace(records[7],' '.join(parts)))
+        row = next(s for s in lines if s.startswith('pro121-glide: 19 '))
+        for col,delta in ((8,-400),(11,600)):
+            parts=row.split()
+            parts[col]=str(int(parts[col])+delta)
+            if col==11:
+                for k in (12,14):
+                    parts[k]=str(int(parts[k])+delta)
+                parts[13]=str((int(parts[13])+59)%1646)
+            self.assertEqual(measure(text.replace(row,' '.join(parts)))['handoff']['confirmed'],19)
 
     def test_worker(self):
         with tempfile.TemporaryDirectory() as tmp:

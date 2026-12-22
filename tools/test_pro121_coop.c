@@ -49,17 +49,22 @@ int main(int argc,char **argv) {
     for(unsigned i=0;i<96;i++) {
         struct coop_stagger s={0};
         long delay=i<16?0:delays[i%8];
-        assert(coop_stagger_move(&s,i));
+        assert(coop_phase_delay(i)==delay);
+        assert(coop_delay(&s,coop_phase_delay(i)));
+        struct coop_stagger gap={0};
+        long expect=i<16?0:delay>1600?3200-delay:1600;
+        assert(coop_delay(&gap,coop_copy_delay(i)) && gap.end-gap.begin==expect);
+        assert(delay+expect<=3200);
         assert(s.end-s.begin==delay && s.yields==delay/4);
         assert(s.last_start==(delay?s.end-4:0));
     }
     struct coop_stagger frozen={0},late={0},bad={0};
     cost=0;
-    assert(coop_stagger_move(&frozen,23) && frozen.yields==768);
+    assert(coop_delay(&frozen,2800) && frozen.yields==768);
     cost=4000;
-    assert(coop_stagger_move(&late,23) && late.yields==1);
+    assert(coop_delay(&late,2800) && late.yields==1);
     cost=-1;
-    assert(!coop_stagger_move(&bad,23));
+    assert(!coop_delay(&bad,2800));
     struct dispatch_row r=run(2000,100,0);
     assert(calls==2 && r.look[0].yields==14 && r.look[1].yields==1);
     assert(r.look[1].last_start==3400 && now==3500);

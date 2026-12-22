@@ -8,9 +8,16 @@ struct coop_stagger {
     long begin,last_start,end;
     unsigned yields;
 };
-static bool coop_stagger_move(struct coop_stagger *s,unsigned i) {
+static long coop_phase_delay(unsigned i) {
     static const unsigned order[]={0,4,2,6,1,5,3,7};
-    long delay=i<16?0:400*order[i%8];
+    return i<16?0:400*order[i%8];
+}
+static long coop_copy_delay(unsigned i) {
+    if(i<16)return 0;
+    long room=3200-coop_phase_delay(i);
+    return room<1600?room:1600;
+}
+static bool coop_delay(struct coop_stagger *s,long delay) {
     s->begin=s->end=srv_monotonic_us();
     if(s->begin<=0)return false;
     while(s->end-s->begin<delay && s->yields<768) {

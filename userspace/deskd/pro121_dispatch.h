@@ -4,6 +4,7 @@
 #include <time.h>
 #ifdef SRVROS_PRO121_COOP
 #include "pro121_coop.h"
+static unsigned dispatch_observed;
 #else
 struct dispatch_row {
     long due,entered;
@@ -31,7 +32,11 @@ static void *dispatch_worker(void *unused) {
             if(life_state(&dispatch_count)>i)break;
             life_wait(&dispatch_event);
         }
+#ifdef SRVROS_PRO121_COOP
+        const struct glide_point *p=&glide_rows[i].request;
+#else
         const struct glide_point *p=&glide_rows[i].launch;
+#endif
         long delay=dispatch_offset(p->line);
         if(!delay)continue;
         if(p->begin<=0 || p->begin>INT64_MAX-delay)goto done;
@@ -39,6 +44,7 @@ static void *dispatch_worker(void *unused) {
 #ifdef SRVROS_PRO121_COOP
         if(delay>3500)continue;
         if(!coop_measure(r,p,delay,i+1,&dispatch_generation,&dispatch_stop))goto done;
+        life_publish(&dispatch_observed,i+1);
 #else
         r->due=p->begin+delay;
         r->entered=srv_monotonic_us();

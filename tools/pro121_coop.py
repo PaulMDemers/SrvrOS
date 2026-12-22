@@ -10,17 +10,27 @@ from pro121_glide import eligible, measure as motion
 
 END = 'pro121-coop-end: joined=1 policy=observe'
 TIMED_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 policy=observe'
-
 STAGGER_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 policy=observe'
+
+HANDOFF_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 handoff=1 policy=observe'
 
 
 def stagger_delay(i):
     return 0 if i < 16 else (0,1600,800,2400,400,2000,1200,2800)[i%8]
 
 
+def check_delay(delay, begin, issued, end, n):
+    if not delay:
+        if n or issued or begin != end:
+            raise ValueError('altered control move')
+    elif (not 1 <= n <= 768 or not begin <= issued <= end or issued >= begin+delay
+          or (n == 1 and issued != begin) or (n < 768 and end < begin+delay)):
+        raise ValueError('invalid stagger yield')
+
+
 def check_stagger(text, body, marker, launches):
     count = text.count('pro121-stagger:')
-    if marker != STAGGER_END:
+    if marker not in (STAGGER_END, HANDOFF_END):
         if count:
             raise ValueError('unexpected stagger records')
         return None
@@ -37,28 +47,94 @@ def check_stagger(text, body, marker, launches):
             raise ValueError('stagger outside move boundary')
         last = src[-1]
         delay = stagger_delay(i)
+        check_delay(delay, begin, issued, end, n)
         if not delay:
-            if n or issued or begin != end:
-                raise ValueError('altered control move')
             continue
-        if (not 1 <= n <= 768 or not begin <= issued <= end or issued >= begin+delay
-                or (n == 1 and issued != begin) or (n < 768 and end < begin+delay)):
-            raise ValueError('invalid stagger yield')
         capped += n == 768
         errors.append(end-begin-delay)
     return dict(shifted=len(errors), capped=capped, error_us=stats(errors))
 
 
+def handoff_records(text, body, marker, launches, vm):
+    count = text.count('pro121-handoff:')
+    if marker != HANDOFF_END:
+        if count:
+            raise ValueError('unexpected handoff evidence')
+        return launches, []
+    records = [s for s in body.split(marker)[0].splitlines() if s.startswith('pro121-handoff:')]
+    if count != 96 or len(records) != count:
+        raise ValueError('incomplete handoff evidence')
+    requests, observed = [], []
+    for src, record in zip(launches, records, strict=True):
+        if not re.fullmatch(r'pro121-handoff:(?: -?[0-9]{1,12}){9}', record):
+            raise ValueError('malformed handoff')
+        i, a, line, b, begin, issued, end, n, seen = map(int,record.split()[1:])
+        if (i != src[0] or not src[5] <= a <= b <= begin <= end <= src[6]
+                or not -1 <= line < 1646 or (vm and line != -1) or not 0 <= seen <= i+1):
+            raise ValueError('handoff outside move')
+        delay = min(1600,3200-stagger_delay(i)) if i >= 16 else 0
+        check_delay(delay, begin, issued, end, n)
+        requests.append(src[:6]+[a,line,b]+src[9:])
+        observed.append((seen,end-begin-delay))
+    return requests, observed
+
+
+def score_handoff(requests, launches, observed, rows):
+    if not observed:
+        return None
+    by_id = {r['index']+1:r for r in rows}
+    previous = received = matched = qualified = 0
+    latencies, errors = [], []
+    for req, src, (seen,error) in zip(requests, launches, observed, strict=True):
+        i, _, _, pre, before, pre_end, a, line, b, *_ = req
+        c, fresh, d, _, fence, post_begin, after, post_end = src[6:]
+        if i >= 16:
+            errors.append(error)
+        if seen < previous or (seen and seen not in by_id):
+            raise ValueError('unpublished worker generation')
+        previous = seen
+        if not seen:
+            continue
+        row = by_id[seen]
+        look = row['looks'][-1]
+        origin = requests[seen-1][6]
+        completed = origin+look['age_us']+(row['entry_us'] if row['control'] else 0)
+        if completed > c:
+            raise ValueError('worker not finished at acquisition')
+        if seen != i+1:
+            continue
+        received += 1
+        if look['stale']:
+            raise ValueError('future scene before same-generation copy')
+        if not look['fit']:
+            continue
+        matched += 1
+        latencies.append(c-completed)
+        # Every check below scores recorded evidence only. A worker hit
+        # alone is insufficient even when the compositor saw its reply.
+        if (min(before,line,fresh,after) >= 0 and eligible(fresh)
+                and max(pre_end-pre,b-a,d-c,post_end-post_begin) <= 50
+                and d-a <= 3500 and fence-c+1 <= 1545
+                and consistent(before,line,a-pre_end-1,b-pre+1)
+                and consistent(line,fresh,c-b-1,d-a+1)
+                and consistent(look['line'],fresh,c-completed-1,d-origin-row['entry_us']-look['elapsed_us']+1)
+                and consistent(fresh,after,post_begin-d-1,post_end-c+1)):
+            qualified += 1
+    return dict(received=received, worker_hits=matched, confirmed=qualified,
+                sample_to_query_us=stats(latencies), gap_error_us=stats(errors))
+
+
 def measure(text, vm=False):
     baseline = motion(text, vm=vm)
     body = text.split('pro121-cycle: Help rendered')[1].split('pro121-cycle: requesting normal exit')[0]
-    marker = next((m for m in (STAGGER_END, TIMED_END) if m in body.splitlines()), END)
+    marker = next((m for m in (HANDOFF_END, STAGGER_END, TIMED_END) if m in body.splitlines()), END)
     timed = marker != END
     cap = 384 if timed else 32
     raw = [s for s in body.split(marker)[0].splitlines() if s.startswith('pro121-coop:')]
     launches = [list(map(int, s.split()[1:])) for s in text.splitlines() if s.startswith('pro121-glide:')]
     stagger = check_stagger(text, body, marker, launches)
-    expected = [r for r in launches if 0 < offset(r[7]) <= 3500]
+    requests, observed = handoff_records(text, body, marker, launches, vm)
+    expected = [r for r in requests if 0 < offset(r[7]) <= 3500]
     if (not expected or len(raw) != len(expected) or text.count('pro121-coop:') != len(raw)
             or text.count('pro121-coop-end:') != 1 or marker not in body.splitlines() or 'pro121-dispatch:' in text):
         raise ValueError('incomplete cooperative worker evidence')
@@ -115,7 +191,8 @@ def measure(text, vm=False):
                          looks=looks, fit=any(o['fit'] for o in looks)))
         last_end = now
     waited = [r for r in rows if r['yields'] and not r['control']]
-    return dict(motion=baseline, stagger=stagger, waited=len(waited),
+    handoff = score_handoff(requests, launches, observed, rows)
+    return dict(motion=baseline, stagger=stagger, handoff=handoff, waited=len(waited),
                 waited_fits=sum(r['fit'] for r in waited),
                 beyond_32=sum(r['yields']>32 for r in waited),
                 beyond_32_fits=sum(r['fit'] and r['yields']>32 for r in waited),
