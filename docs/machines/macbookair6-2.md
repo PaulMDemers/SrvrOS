@@ -2848,3 +2848,10 @@ matches live sysfs exactly. Interface 0 is generic HID, interface 1 is
 keyboard and interface 2 is the trackpad. Scope the retry to correcting
 the private match and replaying real configuration parsing in the ring
 fixture, keeping the integration pins and all other gates unchanged.
+
+Corrected only the keyboard DCI equality from 3 to 5 in the trial kernel.
+The host fixture now selects both endpoints via the production parsers
+from apple-05ac-0291-config.bin and explicitly refuses DCI 3. Air6,2 and
+Pro11,2 ring checks and all six presentation tests passed. Retry the
+same movement sequence and capture the second console counters. Native
+service and subjective responsiveness still require confirmation.

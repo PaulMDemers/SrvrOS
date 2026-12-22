@@ -15,13 +15,26 @@ int main(void) {
     uint32_t *ports=(uint32_t *)(registers+xhci.op_base+XHCI_OP_PORTS);
     ports[4*4]=ports[2*4]=XHCI_PORTSC_CCS;
     xhci_set_trackpad_pointer(true);xhci_set_trackpad_gestures(true);
+    /* Interface zero is generic HID. Let the production parsers select
+     * the keyboard and trackpad independently from the captured topcase. */
+    uint8_t descriptor[84],config=0;
+    FILE *file=fopen("tools/fixtures/apple-05ac-0291-config.bin","rb");
+    assert(file && fread(descriptor,1,sizeof descriptor,file)==sizeof descriptor);
+    assert(fgetc(file)==EOF && !ferror(file));
+    fclose(file);
     struct xhci_device *d=xhci.devices;
     *d=(struct xhci_device){.present=true,.addressed=true,.configured=true,.port_id=5,
         .slot_id=7,.vendor_id=0x05ac,.product_id=0x0291,.device_bcd=0x0171,.speed=1,
-        .hid_keyboard=true,.interrupt_ready=true,.interrupt_dci=3};
-    d->trackpad=(struct xhci_trackpad_endpoint){.ready=true,.candidate=true,.dci=7,
-        .packet=64,.interval=1,.report_type=3,.trb=0x100004000ull,.pending=true,
-        .ring=requests,.ring_phys=0x5000,.buffer=report,.buffer_phys=0x6000,.cycle=true};
+        .descriptor_buffer=descriptor,.interrupt_ready=true};
+    assert(parse_hid_input_config(d,sizeof descriptor,&config));
+    assert(d->hid_keyboard && d->interface_number==1 && d->interrupt_dci==5);
+    assert(parse_trackpad_config(d,sizeof descriptor));
+    struct xhci_trackpad_endpoint *t=&d->trackpad;
+    assert(t->candidate && t->dci==7 && t->report_type==3);
+    t->ready=t->pending=t->cycle=true;
+    t->trb=0x100004000ull;
+    t->ring=requests;t->ring_phys=0x5000;
+    t->buffer=report;t->buffer_phys=0x6000;
     struct xhci_trb pad={.control=(7u<<24)|(7u<<16)|(32u<<10)|1,
         .status=(13u<<24)|(apple_trackpad_request_bytes(3)-66),.parameter_low=0x4000,.parameter_high=1};
     events[0]=pad;
@@ -35,6 +48,7 @@ int main(void) {
     REFUSE(events[0].parameter_high,0);
     REFUSE(events[0].status,6u<<24);
     REFUSE(events[0].status,(13u<<24)|0xffff);
+    REFUSE(d->interrupt_dci,3);
     REFUSE(d->port_id,12);
     REFUSE(d->product_id,0x0290);
     REFUSE(d->device_bcd,0);
@@ -53,7 +67,7 @@ int main(void) {
     assert(d->trackpad.reports==1 && xhci.event_dequeue==1 && d->trackpad.pending &&
            d->trackpad.trb==0x5000 && !xhci.poll_users);
     struct air62_counts a=air62_input_end();
-    assert(a.served==1 && a.during_wait==1 && !a.pairs && a.rearmed==1 && a.blocked==6 && a.waits==19);
+    assert(a.served==1 && a.during_wait==1 && !a.pairs && a.rearmed==1 && a.blocked==6 && a.waits==20);
     air62_input_begin();
     uint8_t reply[4]={3,1,0,0};
     struct xhci_device *hub=xhci.devices+1;

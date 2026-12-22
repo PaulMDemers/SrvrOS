@@ -34,7 +34,7 @@ static struct xhci_trackpad_endpoint *air62_pad(const struct xhci_trb *e) {
        d->device_bcd!=0x0171 || d->speed!=1 || d->port_id!=5 || d->parent_slot_id ||
        d->route_string || !d->addressed || !d->configured || d->removed || d->retiring ||
        d->slot_disabled || d->ep0_quarantined || d->control_failed || d->control_pending ||
-       !d->hid_keyboard || !d->interrupt_ready || d->interrupt_failed || d->interrupt_dci!=3 ||
+       !d->hid_keyboard || !d->interrupt_ready || d->interrupt_failed || d->interrupt_dci!=5 ||
        !trackpad_pointer_enabled || !trackpad_gestures)return NULL;
     struct xhci_trackpad_endpoint *t=&d->trackpad;
     uint64_t addr=e->parameter_low|((uint64_t)e->parameter_high<<32);
