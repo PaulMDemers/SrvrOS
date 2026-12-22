@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Cold ChipControl refusal · 22 December 2026
+
+**The cold start yielded no ChipControl value.** Ubuntu reached
+poweroff.target and release 3a669cbde85ee8a2 saved a distinct session,
+0006633ed998b17f-00. RP03 +0x48 was stable at 0x0010000e. The selector
+fence in that image required 0x0011000e. Admission stopped before
+the PCI command write. There were no BAR mappings, device reads through
+the BAR, selector writes or STA attachment. The zeroes in the empty
+identity record are placeholders. The earlier warm result remains valid.
+
+All four logs matched on replay. Ubuntu recovered the bridge and
+the expected PCI configuration. The workspace retained 408 previous
+files. Two hub children failed enumeration. The workspace was clean.
+
+Based on a506fc57e with main 3f191f990 and open PRs reviewed. Reuse
+the D11 clock trial's fence object for the separate ChipControl image
+only. Check the observed RP03 profile throughout the trial and require
+the exact D11 window pair. Keep the fixed-page reader and the STA stop
+unchanged. A new cold measurement is pending.
+
 ### Warm pre-attachment ChipControl result · 22 December 2026
 
 **Both SrvrOS reads returned 0x00000000 before attachment**, matching

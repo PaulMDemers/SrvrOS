@@ -1,7 +1,7 @@
 import subprocess
 import unittest
 
-from pro112_chipword import receipt, compare, selector
+from pro112_chipword import receipt, compare, selector, check_port
 
 
 def fixture(value):
@@ -16,6 +16,27 @@ def fixture(value):
 
 
 class ChipWord(unittest.TestCase):
+    def test_port(self):
+        for device in (0x10000e, 0x11000e):
+            state = {"device": hex(device)}
+            port = {"before": state.copy(), "after": state.copy()}
+            baseline = {"device_status": hex(device >> 16)}
+            evidence = {"boundaries": {"00:1c.2": port}, "baseline": {"00:1c.2": baseline}}
+            check_port(evidence)
+            for row in port.values():
+                row["device"] = hex(device ^ 0x10000)
+                with self.assertRaises(ValueError):
+                    check_port(evidence)
+                row.update(state)
+            baseline["device_status"] = hex((device >> 16) ^ 1)
+            with self.assertRaises(ValueError):
+                check_port(evidence)
+            baseline["device_status"] = hex(device >> 16)
+            for row in port.values():
+                row["device"] = hex(device ^ 1)
+            with self.assertRaises(ValueError):
+                check_port(evidence)
+
     def test_comparison(self):
         for value in (0, 1, 0x12340000, 0xfffffffe):
             text = fixture(value)

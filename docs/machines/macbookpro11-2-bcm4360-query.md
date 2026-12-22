@@ -403,6 +403,31 @@ three page-table frames freed. No DMA grant or attachment occurred.
 VT-d translation was off at the samples and engine idle remains
 unproven. The live effects of the later ChipControl echo are unknown.
 
+## Cold-start refusal before the fence
+
+After a confirmed power-off, the same image recorded session
+0006633ed998b17f-00. Both RP03 +0x48 observations were 0x0010000e.
+The earlier warm observations were 0x0011000e. The endpoint PCI and
+AER observations matched. The original selector fence passed a constant
+0x0011000e to [the AER check](../../kernel/diagnostics/pro112_aer.c).
+The cold profile fails that condition. There is no phase-zero record,
+so the log cannot distinguish other possible earlier refusals.
+
+**No cold ChipControl measurement was taken.** The fence reported zero
+writes and zero polls. No BAR mapping was linked and the load count was
+zero. All four logs were saved. The empty chip identity fields cannot
+supply a register value.
+
+The dedicated image now reuses the D11 clock diagnostic's
+[fence](../../kernel/diagnostics/pro112_fence.c). Its expected RP03
+dword comes from the stable two-pass PCI inventory. Both enumeration
+snapshots must match it and the only supported values are 0x0010000e
+and 0x0011000e. Every later fence check requires that exact dword.
+The D11 selectors are also checked before the command write. The
+ChipControl reader and boot entry objects are unchanged. The D11
+register reader is absent. Run `make test-pro112-chipword` to check
+both port states, refusal on drift, read order and cleanup.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -490,9 +515,10 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-Repeat the fixed BAR0 +0x3028 sample after shutdown and power-on using
-the same image. Require a distinct session and a verified power-off
-transition before comparing with the warm reboot and Ubuntu. Keep the
-freestanding stop before read 96. The
+Repeat the shutdown and power-on measurement with the revised image.
+Require a distinct session, verified power-off transition, held fence
+and two guarded replies. Retain the earlier refusal separately. Label
+the image revision for each observation and keep the freestanding stop
+before read 96. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

@@ -12321,13 +12321,16 @@ build/tests/pro112-boardid-fence$(HOST_EXE): tools/test_pro112_fence.c kernel/di
 
 .PHONY: pro112-chipword test-pro112-chipword
 pro112-chipword: build/pro112-chipword/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
-build/pro112-chipword/srvros.elf: build/pro112-chipword/barmap.o build/pro112-chipword/main.o build/pro112-selector/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
+# Use the D11 clock fence only. It pins the observed RP03 status and
+# D11 selectors without linking the D11 register reader.
+build/pro112-chipword/srvros.elf: Makefile build/pro112-chipword/barmap.o build/pro112-chipword/main.o build/pro112-d11clock/fence.o $(filter-out %/main.o,$(PRO112_REMAP_OBJ))
 build/pro112-chipword/barmap.o: kernel/diagnostics/pro112_barmap.c
 build/pro112-chipword/main.o: kernel/src/main.c
 build/pro112-chipword/main.o build/pro112-chipword/barmap.o build/tests/pro112-chipword$(HOST_EXE): private override CCINFO_FLAGS := -DSRVROS_PRO112_CHIPWORD
 -include build/pro112-chipword/barmap.d build/pro112-chipword/main.d
-test-pro112-chipword: test-pro112-selector build/tests/pro112-chipword$(HOST_EXE)
+test-pro112-chipword: test-pro112-selector build/tests/pro112-chipword$(HOST_EXE) build/tests/pro112-d11clock-fence$(HOST_EXE)
 	$(word 2,$^)
+	$(word 3,$^)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_chipword.py
 build/tests/pro112-chipword$(HOST_EXE): tools/test_pro112_barmap.c kernel/diagnostics/pro112_barmap.c
 

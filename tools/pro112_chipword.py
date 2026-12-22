@@ -42,8 +42,17 @@ def compare(sample):
             for k, v in (("ubuntu_runtime", int(match[1], 16)), ("synthetic", 0x12340000))}
 
 
+def check_port(result):
+    port = result["boundaries"]["00:1c.2"]
+    device = int(port["before"]["device"], 16)
+    require(device in (0x10000e, 0x11000e) and port["before"] == port["after"] and
+            result["baseline"]["00:1c.2"]["device_status"] == hex(device >> 16),
+            "unexpected or changing RP03 ChipControl profile")
+
+
 def verify(folder):
     result = pro112_fence.verify(folder)
+    check_port(result)
     sample = receipt((folder / "boot.log").read_text(), False)
     require(sample == receipt((folder / "exit.log").read_text(), True), "ChipControl exit mismatch")
     result.update(chipword=sample, comparison=compare(sample))

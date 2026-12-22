@@ -35,6 +35,8 @@ def verify(folder):
     boot, final = [(folder/n).read_text() for n in ("boot.log", "exit.log")]
     require(result["dma_isolation"] == "translation_disabled_at_samples" and
             not any(v["changed"] for v in result["boundaries"].values()), "unexpected preflight")
+    require("pro112-fence-state: phase=0 " in boot,
+            "no initial fence snapshot, no verified command fence")
     require(boot.index(pro112_peer.SAMPLED) < boot.index("pro112-fence-state: phase=0") and
             final.index("pro112-fence-end:") < final.index("pro112-wlan: saving baseline"), "phase order")
     result["fence"] = states(boot, final)
