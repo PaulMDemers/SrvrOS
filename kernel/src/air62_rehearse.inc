@@ -62,6 +62,15 @@ static struct {
 
 #ifdef SRVROS_AIR62_PRESENT
 static bool broker_open,broker_callback;
+/* Only a completely retired and durably reported session can admit a
+ * successor. The DMA runs and the parked engine belong to this boot. */
+static struct {
+    unsigned number;
+    bool ready,temporary,panel;
+    uint64_t epoch,base,external,end;
+    uint32_t position,count,asls;
+    char release[16];
+} sessions;
 #endif
 static bool ownership(void) {
     if(!valid(trial.s) || intel_boot_policy()!=INTEL_BOOT_BLOCKED ||
@@ -294,6 +303,16 @@ static bool compare_table(bool *safe) {
     return true;
 }
 static bool allocate_private(void) {
+#ifdef SRVROS_AIR62_PRESENT
+    if(sessions.number>1) {
+        if(rh_pa!=sessions.base || !rh_pin_ok() || !motion_intact())return false;
+        for(unsigned k=0;k<PRIVATE_RUNS;k++) {
+            uint64_t pa=rh_pa+k*CHUNK;
+            if(trial.b->used[pa/CHUNK] || !memory_type(pa,pa+HSW_COPY_BYTES,LIMINE_MEMMAP_USABLE))return false;
+        }
+        return true;
+    }
+#endif
     const uint64_t span=(PRIVATE_RUNS-1)*CHUNK+HSW_COPY_BYTES;
     for(uint64_t base=0x10000000;base+span<=0x80000000;base+=CHUNK) {
         unsigned k=0;
@@ -385,7 +404,12 @@ static void rehearse(struct survey *s,struct backing *b,uint32_t *words,bool *sa
     restore_irqs(flags);
     if(!ok)return;
     trial.stage="firmware";
-    if(!firmware_location() || !cache_check(true) || !firmware_idle(safe))return;
+    if(!firmware_location())return;
+#ifdef SRVROS_AIR62_PRESENT
+    if(sessions.number>1 && (sessions.asls!=trial.asls || sessions.external!=trial.external ||
+       sessions.end!=trial.external_end || !cache_check(false)))return;
+#endif
+    if(!cache_check(true) || !firmware_idle(safe))return;
     trial.stage="pin";
     if(!allocate_private())return;
     trial.stage="reservation";

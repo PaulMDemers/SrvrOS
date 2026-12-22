@@ -3212,12 +3212,14 @@ int main(int argc,char **argv) {
         argc--;i--;
     }
     bool home_checklist=argc==2 && !strcmp(argv[1],"--air62-home-trial");
-    bool air62_present=argc==2 && !strcmp(argv[1],"--air62-present");
+    bool air62_reopen=argc==2 && !strcmp(argv[1],"--air62-reopen");
+    bool air62_ram=argc==2 && !strcmp(argv[1],"--air62-reopen-ram");
+    bool air62_present=air62_reopen || air62_ram || (argc==2 && !strcmp(argv[1],"--air62-present"));
     /* The kernel owns the entire bounded process tree for this session. */
     if(air62_present)supervised_desktop=0;
     bool air62_input=argc==2 && !strcmp(argv[1],"--air62-input");
-    bool usb_home=air62_input || air62_present || home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
-    bool temporary_home=argc==2 && !strcmp(argv[1],"--air62-ram");
+    bool usb_home=air62_input || (air62_present && !air62_ram) || home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
+    bool temporary_home=air62_ram || (argc==2 && !strcmp(argv[1],"--air62-ram"));
     if(usb_home && (access(DESK_WORKSPACE_HOME "/.workspace",R_OK) || access(DESK_WORKSPACE_HOME,W_OK))) {
         srv_puts("deskd: prepared USB Home unavailable\n");return 1;
     }
@@ -3577,7 +3579,9 @@ int main(int argc,char **argv) {
             !access("/ssd",R_OK)?"Home on USB. Internal SSD is read-only in Files.":"Home on USB. Keep the drive connected.");
         desk_log("air62-home: location=%s preferences=%s supervised=%u\n",s.home,s.preferences.path,session_child);
         if(air62_present) {
-            strcpy(s.scene.notice,"30s display test. Drag Files, move the cursor and scroll. Home will reopen.");
+            strcpy(s.scene.notice,air62_ram?"Temporary RAM Home. Test motion. Console in 30 seconds.":
+                air62_reopen?"Synchronized Home. Drag Files and scroll. Console in 30 seconds.":
+                "30s display test. Drag Files, move the cursor and scroll. Home will reopen.");
             spawn_app(&s,DESK_APP_FILES,"");
         }
         if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");

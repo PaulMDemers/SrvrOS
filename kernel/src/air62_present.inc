@@ -1,4 +1,4 @@
-/* First interactive Air6,2 lease. Only the broker sees CPU staging.
+/* Repeatable interactive Air6,2 lease. Only the broker sees CPU staging.
  * The inherited aperture stays excluded until the journal is retired. */
 #ifndef AIR62_MAP_TEST
 #include <srvros/process.h>
@@ -154,7 +154,16 @@ static bool desk_client(void) {
     unsigned status=1;
     __asm__ volatile("sti":::"memory");
     uint64_t token=process_lifetime_create();
-    bool ok=token && process_lifetime_run(token,"/fat/bin/deskd","--air62-present",&status) && !status;
+    /* Keep the initial pre-init trial unchanged. On reentry supervise
+     * init and its descendants within the same revocable lifetime. */
+    bool ready=token!=0;
+    if(ready && sessions.number>1) {
+        int64_t pid=process_lifetime_spawn(token,"/init","--system");
+        ready=pid>0 && process_set_reaper(pid) && process_wait_startup(pid,300);
+    }
+    const char *args=sessions.temporary?"--air62-reopen-ram":
+        sessions.number>1?"--air62-reopen":"--air62-present";
+    bool ok=ready && process_lifetime_run(token,"/fat/bin/deskd",args,&status) && !status;
     bool retired=false;
     if(token && process_lifetime_revoke(token)) {
         uint64_t start=timer_monotonic_us();

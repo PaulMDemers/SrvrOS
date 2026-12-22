@@ -149,7 +149,8 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     name = "air62-flip-v1" if flip else f"air62-map-v{version}"
     if motion:
         name = "air62-motion-v1"
-    service = present and header.startswith(b"air62-present-v3 ")
+    repeated = present and header.startswith(b"air62-present-v4 ")
+    service = repeated or (present and header.startswith(b"air62-present-v3 "))
     if require_service and not service:
         raise ValueError("Missing continuous input evidence")
     latency = service or (present and header.startswith(b"air62-present-v2 "))
@@ -157,13 +158,16 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
         raise ValueError("Missing pointer timing")
     if present:
         name = "air62-present-v3" if service else "air62-present-v2" if latency else "air62-present-v1"
+    if repeated:
+        name = "air62-present-v4"
     if flip or pair:
         stages += "|frame"
     suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
     if motion:
         suffix = fields(MOTION_KEYS)
     if present:
-        suffix = fields(PRESENT_KEYS + (" " + SERVICE_KEYS if service else "")
+        suffix = fields(PRESENT_KEYS + (" session epoch ram_home park_reuse" if repeated else "")
+                        + (" " + SERVICE_KEYS if service else "")
                         + (" " + LATENCY_KEYS if latency else ""))
     match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
                          + suffix, header.decode("ascii"))
@@ -192,6 +196,11 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
         rows.append([int(word[2:], 16) for word in line.split()[1:]])
     report = survey(body, release, require_ggtt=True)
     m.update(stage=match[1], engines=rows)
+    reuse = repeated and m["session"] > 1
+    if repeated and (not 1 <= m["session"] <= 9999 or m["ram_home"] > int(reuse)
+                     or m["park_reuse"] > int(reuse) or (m["stage"] == "restored"
+                     and (not m["epoch"] or m["park_reuse"] != int(reuse)))):
+        raise ValueError("Invalid desktop session")
     if present:
         check_present(m)
         if service:
@@ -220,7 +229,7 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
         report["review"].append("mapping " + m["stage"])
         return report
     if (report["review"] != ["occupied"] or b["result"] != "occupied" or not g["complete"]
-            or m["wake"] != 2 or len(rows) != 2 or m["park"] != 1 or m["verified"] != 2
+            or m["wake"] != 2 or len(rows) != 2 or m["park"] != int(not reuse) or m["verified"] != 2
             or m["control"] != 0xf000 or m["debug"] or m["fifo"] == 0xffffffff or m["fifo"] & 127 <= 20
             or m["mismatch"] or m["route"] or m["value"] or m["done"] != 1 or m["invalidate"] != 2
             or m["bound"] != bound or m["restored"] != bound
@@ -231,7 +240,7 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
             or m["ext"] & 4095 or (not v2 and m["ext"] < 0x80000000) or end > b["table"]):
         raise ValueError("Mapping transaction does not match the rehearsal")
     pos = rows[0][12]
-    expected = [0]*12 + [pos, pos, 0x1ef0000, 0xf001, 0, 0x200, pos, 0, 0, 0]
+    expected = [0]*12 + [pos, pos, 0x1ef0000, 0xf000 if reuse else 0xf001, 0, 0x200, pos, 0, 0, 0]
     if not 0 < pos < 65536 or pos & 7 or rows != [expected, expected]:
         raise ValueError("Inconsistent engine state")
     aperture = g["regions"]["aperture"]
@@ -259,6 +268,22 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     if motion and (m["late_latches"] or m["missed_refreshes"]):
         report["review"].append("motion cadence")
     return report
+
+
+def verify_sessions(reports):
+    """Bind separately decoded display reports to one boot in launch order."""
+    if len(reports) < 2:
+        raise ValueError("Missing reopened Home")
+    for index, report in enumerate(reports, 1):
+        m = report["mapping"]
+        if (report["release"] != reports[0]["release"] or m.get("session") != index
+                or m["stage"] != "restored" or not m["exited"] or not m["draws"]):
+            raise ValueError("Incomplete desktop session")
+        if index > 1 and (m["epoch"] <= prior["epoch"] or m["initial"] != prior["final"]
+                          or m["engines"][0][12] != prior["engines"][0][12]
+                          or any(m[k] != prior[k] for k in ("pin", "ext", "ext_end", "asls", "nvs", "size"))):
+            raise ValueError("Discontinuous desktop handback")
+        prior = m
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """Simulated Air6,2 with the actual display broker and mock desktop."""
 import subprocess
 import unittest
-from air62_map import parse
+from air62_map import parse, verify_sessions
 
 ID = "0123456789abcdef"
 
@@ -38,7 +38,9 @@ class Present(unittest.TestCase):
             self.assertEqual(skipped["pointer"], {})
             self.assertEqual(skipped["mapping"]["unmatched"], unmatched)
         header, body = self.data.split(b"\n", 1)
-        prefix = header.split(b" usb_wait=")[0]
+        prefix = header.split(b" session=")[0].replace(b"present-v4", b"present-v3")
+        v3 = prefix+b" usb_wait="+self.data.split(b" usb_wait=")[1]
+        parse(v3, ID, present=True, require_service=True)
         prior = prefix.replace(b"present-v3", b"present-v2")+b" unmatched="+self.data.split(b" unmatched=")[1]
         parse(prior, ID, present=True, require_latency=True)
         with self.assertRaises(ValueError):
@@ -47,6 +49,30 @@ class Present(unittest.TestCase):
         self.assertNotIn("pointer", parse(old, ID, present=True))
         with self.assertRaises(ValueError):
             parse(old, ID, present=True, require_latency=True)
+
+    def test_reopen(self):
+        data = run("again").split(b"end\n")
+        self.assertEqual(len(data), 4)
+        reports = [parse(row+b"end\n", ID, present=True, require_service=True) for row in data[:-1]]
+        verify_sessions(reports)
+        self.assertEqual([r["mapping"]["park"] for r in reports], [1, 0, 0])
+        self.assertEqual([r["mapping"]["ram_home"] for r in reports], [0, 0, 1])
+        self.assertTrue(all(not r["review"] for r in reports))
+        for rows in (reports[:1], reports[::-1], [reports[0]]*2):
+            with self.assertRaises(ValueError):
+                verify_sessions(rows)
+        for key in ("epoch", "initial", "pin", "asls"):
+            m = reports[1]["mapping"]
+            value = m[key]
+            m[key] = 0
+            with self.assertRaises(ValueError):
+                verify_sessions(reports)
+            m[key] = value
+
+    def test_reopen_refusal(self):
+        for mode in ("owner", "guard", "counter", "engine", "leak"):
+            with self.subTest(mode=mode):
+                run("again-"+mode)
 
     def test_service(self):
         m = parse(self.data, ID, present=True, require_service=True)["mapping"]

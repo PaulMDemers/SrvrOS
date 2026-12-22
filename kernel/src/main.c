@@ -4483,7 +4483,14 @@ void kmain(void) {
         halt_forever();
     }
 #endif
-    bool init_ready = !air61_preinit && boot_system_init_mode(cmdline, timer_running,
+    /* Reopened Air6,2 sessions own init through a scoped lifetime. A
+     * permanent user root would prevent the next guarded GGTT bind. */
+#ifdef SRVROS_AIR62_PRESENT
+    const bool scoped_init62=map62;
+#else
+    const bool scoped_init62=false;
+#endif
+    bool init_ready = !air61_preinit && !scoped_init62 && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
     http_network_vm_enable(http_child_trial && init_ready && timer_running && cmdline_tokens_unique(cmdline) &&
@@ -5514,7 +5521,7 @@ void kmain(void) {
      * retirement and the USB report for every power transition. */
     if (home62) {
         boot_set_framebuffer_quiet(false);
-        if (!init_ready || !timer_running) {
+        if ((!scoped_init62 && !init_ready) || !timer_running) {
             console_write("Air6,2 Home requires init and timer. Restart manually.\n");
             console_sync();
             halt_forever();

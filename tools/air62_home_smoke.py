@@ -160,7 +160,8 @@ def run(tmp, evidence, phase, disk, iso):
                     wait(b"air62-home: preferences=saved", 30)
                 require(b"exited status=0" in wait(b"srv> "), "Desktop did not return normally")
                 if phase == "present":
-                    serial.sendall(b"run /fat/bin/deskd --air62-input\n")
+                    serial.sendall(b"run /fat/bin/deskd --air62-reopen\n")
+                    wait(b"deskd: gfx-present begin")
                     wait(b"air62-home: first-frame")
                     for _ in range(6):
                         qmp.mouse(25, 15)
@@ -168,7 +169,7 @@ def run(tmp, evidence, phase, disk, iso):
                     for name in ("f10", "end", "ret"):
                         key(name)
                     wait(b"air62-home: preferences=saved", 30)
-                    require(b"exited status=0" in wait(b"srv> "), "Direct desktop exit failed")
+                    require(b"exited status=0" in wait(b"srv> "), "Reopened desktop exit failed")
                 serial.sendall(b"workspace unmount\n")
                 wait(b"workspace: unmounted")
                 wait(b"srv> ")
@@ -247,7 +248,9 @@ def main():
             require(b"deskd: opened pid=" in log and b"gfx-present frame failed" not in log,
                     "No window or presentation failure")
             require(b"cursor-wait: policy=present-or-input" in log, "Unexpected post-present sleep policy")
-            require(b"cursor-wait: policy=direct-or-input" in log, "Reopened Home did not use input waits")
+            for event in (b"deskd: gfx-present begin", b"deskd: gfx-present end",
+                          b"cursor-wait: policy=present-or-input", b"air62-home: preferences=saved"):
+                require(log.count(event)==2, f"Missing repeated presentation evidence {event}")
             print("PASS USB Home timed presentation, application launch and handback")
             return
         if args.diagnostics:

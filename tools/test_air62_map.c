@@ -251,7 +251,7 @@ static uint32_t rh_read(unsigned i){assert(i/STEP<RH_SLOTS&&i%STEP<HSW_SLOT_PAGE
 static void rh_store(unsigned i,uint32_t word){
     assert(pinned&&irq_off&&awake&&parked&&i/STEP<RH_SLOTS&&i%STEP<TILE_PAGES);
 #ifdef SRVROS_AIR62_PRESENT
-    if(stores>=RH_TOTAL)assert(!client_root && !live && !surface && counter==7+flip_latches && desk.clean);
+    if(stores>=RH_TOTAL)assert(!client_root && !live && !surface && counter==flip_counts[0]+flip_latches && desk.clean);
 #elif defined(SRVROS_AIR62_FLIP)
     if(stores>=RH_TOTAL)assert(!live&&!surface&&counter==7+FLIP_N&&flip_latches==FLIP_N);
 #endif
@@ -269,6 +269,13 @@ bool fs_is_writable(const char *p){return !strcmp(p,"/work");}
 bool fs_statfs(const char *p,struct fs_info *f){(void)p;f->block_size=512;f->blocks_available=100;return true;}
 const struct vfs_node *vfs_lookup(const char *p){(void)p;return NULL;}
 bool fs_write_file(const char *p,const uint8_t *data,uint64_t size){
+#ifdef SRVROS_AIR62_PRESENT
+    if(sessions.number>1) {
+        char name[80];
+        snprintf(name,sizeof name,"/work/srvros-work/air62-scanout-0123456789abcdef-%04u.log",sessions.number);
+        assert(!strcmp(p,name));
+    } else
+#endif
     assert(!strcmp(p,"/work/srvros-work/air62-scanout-0123456789abcdef.log"));
     assert(display_access_allowed()&&!awake&&!irq_off);
     for(unsigned i=0;i<N(mappings);i++)assert(!mappings[i]);
@@ -293,17 +300,17 @@ int main(int argc,char **argv){
     assert(outside_external(trial.external_end));
     assert(!outside_external(UINT64_MAX-4095));
     trial.external=trial.external_end=0;
-    struct limine_framebuffer f={.address=(void *)FB,.width=1440,.height=900,.pitch=6144,
+    static struct limine_framebuffer f={.address=(void *)FB,.width=1440,.height=900,.pitch=6144,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.green_mask_size=8,
         .blue_mask_size=8,.red_mask_shift=16,.green_mask_shift=8},*fp=&f;
-    struct limine_framebuffer_response fr={.framebuffer_count=1,.framebuffers=&fp};
-    struct limine_memmap_entry entries[]={
+    static struct limine_framebuffer_response fr={.framebuffer_count=1,.framebuffers=&fp};
+    static struct limine_memmap_entry entries[]={
         {.base=APERTURE,.length=5529600,.type=LIMINE_MEMMAP_FRAMEBUFFER},
         {.base=0x8da00000,.length=0x2000000,.type=LIMINE_MEMMAP_RESERVED},
         {.base=0x10000000,.length=3*CHUNK,.type=LIMINE_MEMMAP_USABLE},
         {.base=0x8cd14000,.length=0x3f000,.type=LIMINE_MEMMAP_ACPI_NVS}
     },*ep[]={entries,entries+1,entries+2,entries+3};
-    struct limine_memmap_response mr={.entry_count=N(ep),.entries=ep};
+    static struct limine_memmap_response mr={.entry_count=N(ep),.entries=ep};
     framebuffer_request.response=&fr;memmap_request.response=&mr;
     for(unsigned i=0;i<TABLE_WORDS;i++)
         table[i]=i<8192?0x8da00001+4096*i:i-8193<1267?external+1+4096*(i-8193):0x8da00001;
@@ -312,6 +319,39 @@ int main(int argc,char **argv){
     if(scenario("layout"))table[SLOT+STEP+2]=3;
     bool ok=air62_scanout_observe("0123456789abcdef",true,true,true);
 #ifdef SRVROS_AIR62_PRESENT
+    if(!strncmp(fault,"again",5)) {
+        assert(ok && saved && sessions.ready && pinned==3 && parked && !awake && counter==14);
+        assert(!mount_owner);
+        mount_owner=2;
+        bool invalid=true;
+        assert(air62_scanout_reopen("0123456789abcdef",1,false,&invalid) && !invalid && sessions.ready);
+        for(unsigned session=2;session<=3;session++) {
+            uint64_t epoch=sessions.epoch;
+            stores=invalidates=passes=reserve_checks=0;
+            saved=freed=false;
+            if(scenario("again-guard"))dma[TILE_PAGES*1024]^=1;
+            if(scenario("again-counter"))counter++;
+            if(scenario("again-engine"))parked=false;
+            if(scenario("again-owner"))client_root=true;
+            if(scenario("again-leak"))fault="leak";
+            bool closed=true;
+            bool safe=air62_scanout_reopen("0123456789abcdef",2,session==3,&closed);
+            assert(mount_owner==2);
+            if(scenario("again-engine") || scenario("leak")) {
+                assert(!safe && !closed && !saved && !sessions.ready && !display_access_allowed());
+                return 0;
+            }
+            if(!scenario("again")){
+                assert(safe && !closed && !sessions.ready && !stores && !awake && !invalidates);
+                return 0;
+            }
+            assert(safe && closed && saved && freed && !awake && parked && !held && pinned==3);
+            assert(sessions.number==session && sessions.epoch>epoch && sessions.ready);
+            assert(stores==2*RH_TOTAL && invalidates==2 && reserve_checks==4 && passes==4);
+            assert(counter==7*(session+1) && desk.clean && desk.ended && display_access_allowed());
+        }
+        return 0;
+    }
     if(scenario("ok") || scenario("wheel") || scenario("stale") || scenario("client-error") || scenario("late")){
         assert(ok && saved && freed && desk.clean && desk.ended && !client_root && !held);
         assert(stores==2*RH_TOTAL && invalidates==2 && motion_draws==6 && flip_latches==7);

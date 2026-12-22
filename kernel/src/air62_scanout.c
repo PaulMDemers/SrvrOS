@@ -130,6 +130,9 @@ static const char *capture(struct survey *s,bool panel,bool *safe,struct backing
     if(!display_access_acquire(0x4169723632ull,&s->token))return "busy";
     const char *reason="mapping";
     uint64_t pa;
+#ifdef SRVROS_AIR62_PRESENT
+    if(s->token.epoch<=sessions.epoch)goto retire;
+#endif
     for(unsigned i=0;i<N(pages);i++) {
         uint64_t va=WINDOW+4096*i;
         if(!valid(s) || vmm_virt_to_phys_in_space(s->root,va,&pa))goto retire;
@@ -184,14 +187,59 @@ static void field(const char *key,uint64_t value) {
 }
 #include "air62_ggtt.inc"
 
-bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,bool ggtt) {
+#ifdef SRVROS_AIR62_PRESENT
+static bool next_session(const char release[16],bool temporary) {
+    if(!sessions.ready || !sessions.number || sessions.number>=9999)return false;
+    for(unsigned i=0;i<16;i++)if(sessions.release[i]!=release[i])return false;
+    sessions.ready=false;
+    uint64_t flags=disable_irqs();
+    bool idle=!broker_open && !broker_callback && !desk.active && !desk.servicing &&
+        desk.ended && desk.clean && desk.exited && !desk.failed && !desk.service && !desk.arg &&
+        !expected_surface && confirmed_count==sessions.count && flip_arms==flip_latches && rh_done && rh_flushes==2 &&
+        rh_bound==RH_TOTAL && rh_restored==rh_bound && trial.maps==trial.retired &&
+        trial.wake.released && park_attempts==1 && park_verified==2 &&
+        display_access_allowed() && display_present_handoff_idle() &&
+        vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space());
+    restore_irqs(flags);
+    if(!idle)return false;
+    /* Preserve the previous confirmed counter through the next preflight.
+     * Arrays are written before use. Clear the zero-frame sentinel too. */
+    trial=(__typeof__(trial)){.stage="skipped"};
+    desk=(__typeof__(desk)){0};
+    motion_time[0]=motion_time[1]=(struct pointer_timing){0};
+    input_counts=(struct air62_counts){0};
+    unmatched=motion_draws=pixel_checks=0;
+    slowest_draw=flip_arms=flip_latches=desk_arm_us=desk_latch_us=0;
+    flip_counts[0]=flip_first[0]=flip_latch[0]=flip_last[0]=confirmed_live[0]=0;
+    rh_bound=rh_restored=rh_flushes=0;
+    rh_done=false;
+    park_verified=park_control=park_debug=park_fifo=0;
+    sessions.number++;
+    sessions.temporary=temporary;
+    return true;
+}
+#endif
+
+static bool observe_session(const char release[16],bool panel_bound,bool backing,bool ggtt,uint64_t borrowed) {
+#ifndef SRVROS_AIR62_PRESENT
+    (void)borrowed;
+#endif
 #ifdef SRVROS_AIR62_REHEARSE
     if(!ggtt || !backing)return false;
 #endif
     if(ggtt && !backing)return false;
-    char path[]="/work/srvros-work/air62-scanout-0000000000000000.log";
+    char path[64]="/work/srvros-work/air62-scanout-0000000000000000.log";
     char id[17]={0};
-    for(unsigned i=0;i<16;i++)path[sizeof(path)-21+i]=id[i]=release[i];
+    unsigned base=sizeof("/work/srvros-work/air62-scanout-")-1;
+    for(unsigned i=0;i<16;i++)path[base+i]=id[i]=release[i];
+#ifdef SRVROS_AIR62_PRESENT
+    if(sessions.number>1) {
+        char *suffix=path+base+16;
+        suffix[0]='-';
+        for(unsigned i=4,n=sessions.number;i;i--,n/=10)suffix[i]='0'+n%10;
+        for(unsigned i=0;i<5;i++)suffix[5+i]=".log"[i];
+    }
+#endif
     struct fs_info space;
     if(!workspace_active() || !fs_is_writable("/work") || vfs_lookup(path) ||
        !fs_statfs("/work",&space) || !space.block_size ||
@@ -207,7 +255,7 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     console_write(
 #ifdef SRVROS_AIR62_PRESENT
                   "Air6,2 USB Home: drag Files, move the cursor and scroll for 30 seconds.\n"
-                  "Avoid edits. Regular Home follows automatically. Keep AC and USB attached.\n"
+                  "Avoid edits. Repeat after automatic reopen. Exit to Console and type desktop.\n"
 #elif defined(SRVROS_AIR62_MOTION)
                   "Air6,2 motion: watch the orange bar for tearing or pauses, then the original image.\n"
 #else
@@ -225,7 +273,9 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
 #endif
     uint32_t *snapshot=backing?kmalloc(TABLE_WORDS*sizeof(uint32_t)):NULL;
 #ifdef SRVROS_AIR62_PRESENT
-    uint64_t hold=workspace_mount_hold_acquire();
+    /* The monitor retains the exclusive hold across console and SSD
+     * sessions. Only the pre-init pass owns a short-lived hold. */
+    uint64_t hold=borrowed?borrowed:workspace_mount_hold_acquire();
     if(!hold || !workspace_mount_hold_valid(hold)) {
         if(snapshot)kfree(snapshot);
         return !hold;
@@ -234,12 +284,12 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     const char *why=capture(&s,panel_bound,&safe,backing?&b:NULL,snapshot);
     if(!safe)return false; /* Halt with journal and private pages retained. */
 #ifdef SRVROS_AIR62_PRESENT
-    if(!workspace_mount_hold_valid(hold) || !workspace_sync() || !workspace_mount_hold_release(hold))return false;
+    if(!workspace_mount_hold_valid(hold) || !workspace_sync() || (!borrowed && !workspace_mount_hold_release(hold)))return false;
 #endif
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
 #ifdef SRVROS_AIR62_PRESENT
-    put("air62-present-v3 release=");
+    put("air62-present-v4 release=");
 #elif defined(SRVROS_AIR62_MOTION)
     put("air62-motion-v1 release=");
 #elif defined(SRVROS_AIR62_FLIP)
@@ -255,7 +305,12 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     field("maps",trial.maps);field("retired",trial.retired);field("compares",trial.compares);
     field("wake",trial.wake.writes);field("samples",trial.wake.samples);field("release_ok",trial.wake.released);
     field("acquire_polls",trial.wake.polls[0]);field("release_polls",trial.wake.polls[1]);
-    field("park",park_attempts);field("verified",park_verified);field("control",park_control);
+#ifdef SRVROS_AIR62_PRESENT
+    field("park",sessions.number>1?0:park_attempts);
+#else
+    field("park",park_attempts);
+#endif
+    field("verified",park_verified);field("control",park_control);
     field("fifo",park_fifo);field("debug",park_debug);field("bound",rh_bound);
     field("restored",rh_restored);field("invalidate",rh_flushes);field("done",rh_done);
 #ifdef SRVROS_AIR62_FLIP
@@ -277,6 +332,8 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     field("first",flip_latch[0]);field("last",motion_draws?flip_latch[motion_draws-1]:0);
     field("return_latch",flip_latch[motion_draws]);field("return_last",flip_last[motion_draws]);
     field("surface",confirmed_live[motion_draws]);
+    field("session",sessions.number);field("epoch",s.token.epoch);
+    field("ram_home",sessions.temporary);field("park_reuse",sessions.number>1 && park_verified==2);
     field("usb_wait",input_counts.waits);field("usb_scan",input_counts.scans);
     field("usb_upload",input_counts.uploads);field("usb_blocked",input_counts.blocked);
     field("usb_served",input_counts.served);field("usb_pairs",input_counts.pairs);
@@ -356,10 +413,48 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     if(report.used>=sizeof(report.text) || vfs_lookup(path) ||
        !fs_write_file(path,(const uint8_t *)report.text,report.used) || !workspace_sync())return false;
 #ifdef SRVROS_AIR62_REHEARSE
+#ifdef SRVROS_AIR62_PRESENT
+    sessions.ready=rh_done && desk.clean && desk.exited && desk.ended && !desk.failed &&
+        trial.wake.acknowledged && trial.wake.stable && trial.wake.writes==2 &&
+        trial.wake.released && trial.compares==2 && trial.reservations==4 &&
+        trial.retired==N(hsw_wake_pages) && s.token.epoch>sessions.epoch &&
+        pixel_checks==3 && motion_draws && !expected_surface && confirmed_count==flip_counts[flip_arms];
+    if(sessions.ready) {
+        sessions.epoch=s.token.epoch;
+        sessions.position=trial.wake.words[0][12];
+        sessions.count=confirmed_count;
+        sessions.base=rh_pa;sessions.asls=trial.asls;
+        sessions.external=trial.external;sessions.end=trial.external_end;
+    }
+    trial.s=NULL;trial.b=NULL;hsw_snapshot=NULL;
+    console_printf("Air6,2 session %u: %s, frames=%u served=%u rearmed=%u reopen=%u\n",
+        (uint64_t)sessions.number,trial.stage,(uint64_t)motion_draws,input_counts.served,
+        input_counts.rearmed,(uint64_t)sessions.ready);
+#else
     console_printf("Air6,2 rehearsal: %s. Report saved. Return to Console and run reboot.\n",trial.stage);
+#endif
 #else
     if(backing)console_printf("Air6,2 backing: %s. No pages claimed. Return to Console and run reboot.\n",b.result);
     console_printf("Air6,2 scanout: %s, report %s. No display register writes.\n",why,path);
 #endif
     return true;
 }
+
+bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,bool ggtt) {
+#ifdef SRVROS_AIR62_PRESENT
+    if(sessions.number)return false;
+    sessions.number=1;sessions.panel=panel_bound;
+    for(unsigned i=0;i<16;i++)sessions.release[i]=release[i];
+#endif
+    return observe_session(release,panel_bound,backing,ggtt,0);
+}
+
+#ifdef SRVROS_AIR62_PRESENT
+bool air62_scanout_reopen(const char release[16],uint64_t hold,bool temporary,bool *closed) {
+    *closed=false;
+    if(!hold || !workspace_mount_hold_valid(hold) || !next_session(release,temporary))return true;
+    if(!observe_session(release,sessions.panel,true,true,hold) || !workspace_mount_hold_valid(hold))return false;
+    *closed=sessions.ready;
+    return true;
+}
+#endif

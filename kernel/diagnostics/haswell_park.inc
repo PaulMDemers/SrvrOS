@@ -58,6 +58,21 @@ static bool hsw_park_check(struct hsw_wake_result *r,const struct hsw_wake_io *i
 #endif
 static bool hsw_park(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  park_gate="geometry";
+#ifdef SRVROS_AIR62_PRESENT
+ /* BCS was disabled once. Require the original position and exact parked
+  * register image on every subsequent acquisition. Never disable again. */
+ if(sessions.number>1) {
+  if(park_attempts!=1 || park_verified || r->words[0][15]!=0xf000 ||
+     r->words[0][12]!=sessions.position)return false;
+  uint32_t initial[HSW_WORDS];
+  for(unsigned i=0;i<HSW_WORDS;i++)initial[i]=r->words[0][i];
+  initial[15]=0xf001;
+  if(!hsw_park_expected(initial))return false;
+  park_control=r->words[0][15];
+  for(;park_verified<2;park_verified++)if(!hsw_park_check(r,io,true))return false;
+  return rh_run(r,io);
+ }
+#endif
  if(park_attempts || !hsw_park_expected(r->words[0]) || !hsw_park_check(r,io,false))return false;
  park_attempts=1;
  hsw_disable_bcs();

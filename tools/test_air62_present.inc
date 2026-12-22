@@ -17,9 +17,10 @@ uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag){
     return scenario("no-staging")?0:0x30000000;
 }
 void pmm_free_frame_range(uint64_t pa,uint64_t n){assert(pa==0x30000000&&n&&!freed);freed=true;}
-uint64_t workspace_mount_hold_acquire(void){return 1;}
-bool workspace_mount_hold_valid(uint64_t h){return h==1;}
-bool workspace_mount_hold_release(uint64_t h){return h==1;}
+static uint64_t mount_owner;
+uint64_t workspace_mount_hold_acquire(void){assert(!mount_owner);return mount_owner=1;}
+bool workspace_mount_hold_valid(uint64_t h){return h && h==mount_owner;}
+bool workspace_mount_hold_release(uint64_t h){assert(h==1 && mount_owner==h);mount_owner=0;return true;}
 bool workspace_sync(void){return true;}
 
 #include <srvros/mouse.h>
@@ -65,6 +66,7 @@ static bool running_input;
 static struct air62_counts counts;
 void air62_input_begin(void) {
     assert(!running_input);
+    counts=(struct air62_counts){0};
     running_input=true;
 }
 void air62_input_poll(enum air62_site site) {

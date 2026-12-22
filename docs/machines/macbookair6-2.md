@@ -2892,3 +2892,34 @@ the mapping boundary. Keep the existing trial deadlines and fail closed
 on uncertain retirement. Scope includes the dedicated Haswell path, Air6,2
 boot and monitor dispatch, deskd, receipt verification and tests. No
 changes to AHCI, filesystem policy or other machines' hardware gates.
+
+### Repeated presentation qualification
+
+The dedicated v27 presentation image now uses the same synchronized
+presenter and input callbacks for every Home launch. The first launch
+still runs before system init. On each subsequent launch the monitor
+retains its exclusive workspace hold and the display client starts init
+and deskd inside one revocable lifetime. Each session has the existing
+30-second cooperative close and independent controller limits. No direct
+framebuffer fallback is allowed in this image. Even temporary Home needs
+the prepared USB for the display report. The legacy daily image is
+unchanged pending hardware qualification.
+
+The first acquisition parks BCS once. Later acquisitions require two
+matching samples of that parked engine at its original position, a new
+display epoch, unchanged firmware layout, intact pinned buffers and the
+previous confirmed switch counter. A failed or unreported retirement
+blocks another acquisition. Uncertain hardware ownership still halts.
+The SSD remains opt-in and read-only with its existing shutdown gates.
+
+The first v4 report keeps the original name. Later reports append
+`-0002`, `-0003` and so on before `.log`. Decode each with
+`tools/air62_map.py --present --require-latency --require-service` and
+use `verify_sessions` in launch order. Only the first report may show
+a park write. Compare free motion with dragging on the initial launch,
+automatic reopen and a manual `desktop` from Console. Verify saved Home
+and return with `reboot`. Host simulation exercises three leases and
+changed guards, counters, engine state, ownership and leaked roots.
+QEMU verified two timed Home launches with Files and saved preferences
+on virtio, plus standard Home persistence and damaged settings recovery.
+Physical repeat acquisition and pointer feel remain unverified.
