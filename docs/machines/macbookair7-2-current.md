@@ -511,6 +511,27 @@ identity and field-specific preparation diagnostics. Keep all other
 device and activity gates. No change to the matched pins, integration
 point ed685b4dd or the scope of PRs #681 and #590.
 
+**Root PCI restoration verified twice on the Air.** Release
+046b362b1d0b9804 from 82890c0d4 saved three valid starts with the
+disabled prefetch encoding on functions 0, 2 and 5. All seven hashes,
+installation and recovery verified. The operator observed 4 then 4
+after Ubuntu (session-0006632f75afa3f0-00) and cold startup
+(session-0006632f7d417079-00). Both reached physical return, USB reset,
+and endpoint and bridge repair with complete root resource readback.
+
+Manual GRUB reselection between them (session-0006632f799ed49d-00)
+refused before sleep. The switch on bus 5 had command zero. Buses
+6 and 7 returned inaccessible commands. The peer hold stopped on
+Thunderbolt without attempting any writes. USB recovered with a sector
+match and the workspace reopened. Do not count this as a failed wake.
+
+Next scope covers a parked CPU0 timer delivery check with no console,
+device callbacks or USB transfers and a bounded read-only Thunderbolt
+check before parking USB. Test the same isolated interrupt path on Q35.
+Keep the normal scheduler parked to reset on the Air. Shared scope is
+clock, interrupt gates and the S3 fixture. No pin change or ordinary
+Home change. Main ed685b4dd, #681 and #590 remain independent.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
