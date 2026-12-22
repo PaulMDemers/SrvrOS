@@ -53,10 +53,15 @@ static struct scheduler_wait_queue queue;
 static volatile struct receipt slot;
 static volatile uint64_t epoch,completed,spurious,period_fs;
 static volatile bool armed;
-#ifdef SRVROS_FRAME_STREAM_VM
+#if defined(SRVROS_FRAME_STREAM_VM) || defined(SRVROS_TRANSIT_VM)
 static volatile uint64_t ambiguous,discarded;
 #endif
 
+#ifdef SRVROS_TRANSIT_VM
+/* Cancellation alone makes subsequent same-vector deliveries ambiguous.
+ * Never clear this latch just because the LAPIC appears idle. */
+static volatile bool tracking,quarantine;
+#endif
 static void disarm(void) { HPET(CONFIG)=ROUTE; REQUIRE(!(HPET(CONFIG)&ENABLE)); }
 
 enum arm_status { OK, BUSY, LIMIT, PAST, SHORT, FAR, OVERFLOW, DISABLED, MISSED, PM_LATE };
@@ -93,7 +98,7 @@ static void stall(unsigned stage) {
 static uint64_t arm(uint64_t due) {
     stall(ENTRY);
     uint64_t now=timer_monotonic_us();
-#ifdef SRVROS_FRAME_STREAM_VM
+#if defined(SRVROS_FRAME_STREAM_VM) || defined(SRVROS_TRANSIT_VM)
     if(discarded || ambiguous)return refuse(BUSY);
 #endif
     if(armed || completed)return refuse(BUSY);
@@ -127,10 +132,16 @@ static uint64_t arm(uint64_t due) {
     if(status!=OK) {
         disarm();armed=false;return 0;
     }
+#ifdef SRVROS_TRANSIT_VM
+    if(quarantine)ambiguous=epoch;
+#endif
     return epoch;
 }
 static bool cancel(uint64_t generation) {
     if(!armed || slot.generation!=generation)return false;
+#ifdef SRVROS_TRANSIT_VM
+    if(tracking)quarantine=true;
+#endif
     disarm();armed=false;return true;
 }
 static bool expired(void *unused) {
@@ -141,7 +152,7 @@ static bool expired(void *unused) {
     disarm();
     armed=false;
     slot.irq=now;
-#ifdef SRVROS_FRAME_STREAM_VM
+#if defined(SRVROS_FRAME_STREAM_VM) || defined(SRVROS_TRANSIT_VM)
     /* An overdue stale interrupt can release the waiter, but must
      * never publish a successful completion for the new image. */
     if(ambiguous==slot.generation)discarded=slot.generation;
@@ -156,7 +167,9 @@ static bool done(void *arg) { return completed==*(uint64_t *)arg; }
 #ifdef SRVROS_RECOVERY_VM
 #include "pro121_recovery.h"
 #endif
+#ifndef SRVROS_TRANSIT_VM
 static struct receipt samples[SAMPLES];
+#endif
 #ifdef SRVROS_SECOND_VM
 #include "pro121_second.h"
 #endif
@@ -173,6 +186,8 @@ static void load(void *unused) {
 }
 #ifdef SRVROS_FRAME_STREAM_VM
 #include "pro121_frame_stream.h"
+#elif defined(SRVROS_TRANSIT_VM)
+#include "pro121_transit.h"
 #endif
 void __real_lapic_timer_init(uint8_t,uint32_t);
 _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
@@ -201,7 +216,11 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     REQUIRE((original&(1ull<<(32+GSI))) && (original&32) && !(original&ENABLE));
     uint32_t low,high;
     REQUIRE(ioapic_read_gsi(GSI,&low,&high) && (low&65536));
+#ifdef SRVROS_TRANSIT_VM
+    uint64_t token=irq_handler_register_observed(VECTOR-32,transit_irq,transit_eoi,NULL);
+#else
     uint64_t token=irq_handler_register(VECTOR-32,expired,NULL);
+#endif
     REQUIRE(token && ioapic_prepare_gsi(GSI,VECTOR,false,false));
     disarm();
     HPET(GLOBAL)=1;
@@ -226,12 +245,14 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
 #ifdef SRVROS_RECOVERY_VM
     recovery();
 #endif
-#ifndef SRVROS_FRAME_STREAM_VM
+#if !defined(SRVROS_FRAME_STREAM_VM) && !defined(SRVROS_TRANSIT_VM)
     uint64_t prior=spurious;
 #endif
     print("timeout recovered\n");
 #ifdef SRVROS_FRAME_STREAM_VM
     stream();
+#elif defined(SRVROS_TRANSIT_VM)
+    transit(caps);
 #else
     enable();
 #ifndef SRVROS_EARLY_VM
@@ -306,6 +327,8 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     REQUIRE(timer_ticks()==ticks && ticks>=10);
 #ifdef SRVROS_FRAME_STREAM_VM
     REQUIRE(spurious==frames[SAMPLES-1].ignored);
+#elif defined(SRVROS_TRANSIT_VM)
+    REQUIRE(spurious==6);
 #else
     REQUIRE(spurious==prior+1);
 #endif
@@ -313,6 +336,9 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     report_recovery();
 #endif
     print("tick");field(ticks);field(last_tick-first_tick);field(slices);print("\n");
+#ifdef SRVROS_TRANSIT_VM
+    report_transit();
+#else
     for(unsigned i=0;i<SAMPLES;i++) {
         struct receipt r=samples[i];
         print("sample");field(i);field(r.generation);field(r.requested);field(r.due);field(r.irq);
@@ -328,5 +354,6 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
 #endif
         print("\n");
     }
+#endif
     finish("PASS restored",1);
 }

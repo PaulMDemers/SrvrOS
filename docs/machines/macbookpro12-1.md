@@ -10935,3 +10935,73 @@ Next test late in-flight edges and overlapping delivery from both
 generations before integrating the desktop worker. Production 100 Hz
 tick and USB timing unchanged. No physical trial, PSR changes, GPU
 reset or retirement, VT-d activation, SSD operations or Wi-Fi access.
+
+#### 2026-12-22 · Interrupts in transit and overlapping HPET delivery
+
+The single-vCPU Q35 transit profile uses KVM with a QEMU IOAPIC and
+a kernel LAPIC. Record HPET comparator writes and rising edges at
+IOAPIC inputs 16 and 17. Both routes target vector 43. Match the
+comparator values, enable and disable order and input pulses against
+the guest receipt. Check LAPIC in-service and pending bits, callback
+times, post-EOI counts and generation ownership. Reject an unmatched
+trace, missing interrupt or unexpected order. The trace format was
+tested with QEMU 10.2.1.
+
+Each run exercises six cases idle and again with a competing task.
+
+| Case | Controlled condition | Observed callbacks before clean request |
+|---|---|---:|
+| In service | Cancel A inside its IRQ before expiry processing. B becomes pending while A remains in service | 2 |
+| Early | Delayed A arrives before B is due | 2 |
+| Late only | B input masked. Delayed A arrives after B is due | 1 |
+| Old first | Both inputs pulse with interrupts held, A then B | 1 |
+| New first | Both inputs pulse with interrupts held, B then A | 1 |
+| Tail | B disarmed before delayed A arrives | 2 |
+
+The in-service case uses the same virtual comparator for both requests.
+For the other five cases, mask A at input 16, let it expire, then
+program comparator 1 on input 17 before cancelling A. It replays one
+delayed pulse. Require the LAPIC vector to look idle at cancellation
+and after rearming B. This models a delivery still in transit. It
+does not measure a physical controller's propagation delay.
+
+Cancellation marks the shared vector ambiguous even when its pending
+bit is clear. Expiry can publish a discard for B, never a successful
+completion. Keep that result until the expected callbacks and EOIs
+have drained. Recheck the count after every scheduler wake with the
+original five-tick timeout. The test clears the restriction only at a
+controlled boundary with both sources disabled, known pulse counts
+and a clear LAPIC. Verify a clean timer afterwards and restore both
+comparators and routes. A native driver cannot assume these test
+conditions or use an empty pending bit as proof of safe reuse.
+
+Local evidence is under `../hardware-macbookpro12-1/transit-vm-f5467e7ba/`.
+Keep each result and matching trace together. After setup probes, the
+first three numbered attempts failed the intended pending, callback
+count or rearm checks. Separate the two-callback targets by 6000 µs
+and the held targets by 2200 µs. Allow the tick to run during the
+masked old expiry and bound the wait for pending status. Keep strict
+ordering checks. Of five revised attempts, runs 5, 6 and 8 passed.
+Run 4 failed the old arm check before enable. Added explicit arm
+refusal details. Run 7 reached guest restoration but the host trace
+lacked an old input pulse before cancellation. Exclude both.
+
+The three complete runs discarded all 36 ambiguous replacements and
+delivered all 36 clean controls. Twelve pairs of pulses produced one
+callback per pair. Six in-service cancellations showed simultaneous
+ISR and IRR bits. In total 90 callbacks matched 90 EOIs including
+the clean controls. Mean tick intervals ranged from 9.986 to 9.996 ms.
+Absent HPET refusal, frame-stream regression and 33 host tests passed.
+
+```sh
+make -s -j2 vm-pro121-transit
+python3 tools/pro121_transit_result.py build/pro121-transit/on.result
+make -s -j2 vm-pro121-frame-stream
+PYTHONPATH=tools python3 -m unittest test_pro121_transit_result test_pro121_frame_stream_result test_pro121_recovery_result test_pro121_second_result test_pro121_early_result test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide
+```
+
+Keep desktop integration disabled. Next test distinct delivery vectors
+with delayed old edges and bounded refusal when no clean vector remains.
+No changes to the production 100 Hz tick, scheduling or USB timing.
+No native trial or device passthrough. PSR unchanged, GPU reset and
+retirement and VT-d activation blocked, SSD undisturbed and Wi-Fi fenced.
