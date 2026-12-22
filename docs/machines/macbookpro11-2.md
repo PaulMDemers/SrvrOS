@@ -10,12 +10,57 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### D11 restore evidence scope · 21 December 2026
+### D11 lost restores and stale observations · 21 December 2026
 
-From 334be3444 with main ed685b4dd reviewed. Inject lost D11 scratch
-restores in the private hosted replay, compare stale and independent
-observations in public RAM tests, and exercise the reset gate. No
-hardware operations, native attachment or DMA.
+From 334be3444 with main ed685b4dd reviewed. Hosted evidence only.
+**No in-place retry after possible D11 exposure.** PCI configuration
+restoration, a blank arena and matching register-window values cannot
+establish internal object integrity.
+
+The [private replay](../../tools/test_pro112_stage_cases.inc) exercised
+19 combinations of cuts and losses at pattern steps 32 through 38.
+Object selector 10000 uses +164 and +166. The driver saves both,
+exercises both patterns, writes the original halves at steps 33 and
+36 (completed request counts), then requests +18c and +120. It does
+not read the data halves again before the +15c boundary. Suppressing
+propagation of the low, high or both restoring stores left the same
+request and allocation counts as the control at each cut. All four
+final cases had 31 verified array stores. The three loss cases left
+changed contents. Two hypothetical stale pairs hid every loss.
+Those extra reads are observations of a saved simulation result only.
+
+The [public model](../../tools/test_pro112_restore.inc) varied six
+original pairs, nine combinations of attempted and lost lanes including
+a high-only negative control, and 16 stale masks over four reads.
+Of 864 schedules, 576 ended with changed contents and 108 of those
+passed a naive two-pair comparison. The stricter model accepted zero
+changed objects. Its 11 positive controls include writes lost when the
+previous pattern already equaled the original. This establishes contents
+under the assumptions below, never delivery of a particular store.
+The counts are synthetic coverage, not hardware failure rates.
+
+| Evidence | Decision |
+| --- | --- |
+| Transient abort before **any** possible store, ownership and containment intact, drained and newer barrier | Existing owner can request two fresh guarded samples. This exception ends at first exposure, including earlier clock or reset work. |
+| Both restores issued, known original, correct selector, stable exclusive ownership, fence, verified drain and two complete ordered pairs with independent acquisition evidence after the barrier in this attempt | Confirm the two words only. The model assumes witnesses unavailable on this unit. CPU return order and repeated equal values cannot supply them. |
+| Any interrupted or uncertain exposed attempt, even with confirmed object contents | Quarantine. Do not retry or repair in place. Require independent evidence of full device reset and fresh requalification. |
+| No proven warm reset route | Require verified device power removal and a fresh boot. Check the new reset epoch, link, PCI identity, fence, error baseline, drain and two fresh wrapper samples before considering another attempt. Stay blocked if any check fails. |
+
+Revalidated six archived reboot/poweroff pairs. RP03 device status was
+11 after reboot and 10 after poweroff (hex). Endpoint UE 8000 and CE
+2000 remained set in all 12. With these flags the existing strict RP03
+model rejects both paths even when given synthetic reset proof. This
+does not identify when an error occurred or prove a power cycle failed.
+A shutdown record alone cannot prove card power removal. Preserve the
+flags and the [native gate](macbookpro11-2-bcm4360-reset-trial.md).
+No native device operations, driver attachment or DMA.
+
+Run `make test-pro112-attach` for the public cases and the existing
+`test-pro112-attach-local` target with the pinned external dependencies
+for the private cases. The host replay, 148 Python tests and ASan/UBSan
+checks passed. The vendor object itself was uninstrumented. Next assess
+what independent evidence of endpoint power loss or reset the platform
+can actually supply, keeping the strict error policy in place.
 
 ### BCM4360 GPIO, PMU and D11 failure comparison · 21 December 2026
 

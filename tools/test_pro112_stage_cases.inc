@@ -2,11 +2,11 @@
  * fresh RAM and independent PCI/board admission. No interrupted retry. */
 static unsigned modified,partial,verified,cases;
 struct stage_receipt {
-    unsigned callbacks,allocated,timers,reads,peak;
+    unsigned callbacks,allocated,timers,reads,peak,attempted,writes;
     uint16_t words[2];
 };
 static struct stage_receipt stage_case(enum stage_policy policy,unsigned cut,
-                                       uint32_t input,unsigned fault,bool drop) {
+                                       uint32_t input,unsigned fault,bool drop,unsigned lost) {
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     pi_model=ctl_model=tracing=inject_pmu=true;
@@ -16,7 +16,7 @@ static struct stage_receipt stage_case(enum stage_policy policy,unsigned cut,
     pmu_input=input;
     clear_at=1;
     struct pattern_trial t={.original={0x1234,0x5678},.words={0x1234,0x5678},
-                            .control=CONTROL,.fault=fault,.drop=drop};
+                            .control=CONTROL,.fault=fault,.drop=drop,.lose_restore=lost};
     struct stage_run s={.policy=policy,.cut=cut};
     stage=&s;
     pattern=&t;
@@ -42,19 +42,21 @@ static struct stage_receipt stage_case(enum stage_policy policy,unsigned cut,
         assert(s.pmu==(policy>=THROUGH_PMU?9u:0u));
     }
     if(s.completed==STAGE_END) {
-        assert(!memcmp(t.words,t.original,sizeof t.words));
+        assert(t.attempted==3);
+        assert(t.words[0]==(lost&1?0xaa55:t.original[0]));
+        assert(t.words[1]==(lost&2?0x55aa:t.original[1]));
         assert(s.object==(policy==THROUGH_PATTERN?19u:0u));
     }
     struct stage_receipt receipt={report.callbacks,report.allocated,report.timers,
-                                 report.reads,report.peak,{t.words[0],t.words[1]}};
+                                 report.reads,report.peak,t.attempted,report.writes,{t.words[0],t.words[1]}};
     memset(&t,0,sizeof t);
     assert(!run(0x200) && report.callbacks==receipt.callbacks);
     return receipt;
 }
 static void compare_stages(unsigned cut,uint32_t input,unsigned fault,bool drop) {
-    struct stage_receipt a=stage_case(BLOCK_ALL,cut,input,fault,drop);
+    struct stage_receipt a=stage_case(BLOCK_ALL,cut,input,fault,drop,0);
     for(unsigned policy=CHIP_ONLY;policy<=THROUGH_PATTERN;policy++) {
-        struct stage_receipt b=stage_case(policy,cut,input,fault,drop);
+        struct stage_receipt b=stage_case(policy,cut,input,fault,drop,0);
         assert(a.callbacks==b.callbacks && a.allocated==b.allocated && a.timers==b.timers &&
                a.reads==b.reads && a.peak==b.peak && !memcmp(a.words,b.words,sizeof a.words));
     }
@@ -68,6 +70,40 @@ static void compare_stages(unsigned cut,uint32_t input,unsigned fault,bool drop)
      * writes to either half. Owner erasure is not a driver restore. */
     assert(a.words[0]==(step<9?0x1234:step<21?0x55aa:step<33?0xaa55:0x1234));
     assert(a.words[1]==(step<12?0x5678:step<24?0xaa55:step<36?0x55aa:0x5678));
+}
+/* Differential runs through the unmodified private STA object. The
+ * hypothetical post-restore observations happen offline, after retirement.
+ * The driver itself never requests another data read in this interval. */
+static void lost_restore_cases(void) {
+    const uint16_t saved[]={0x1234,0x5678};
+    unsigned runs=0,hidden=0;
+    for(unsigned step=32;step<=PATTERN_STEPS;step++) {
+        struct stage_receipt control={0};
+        unsigned attempted=step<33?0:step<36?1:3;
+        for(unsigned lost=0;lost<=3;lost++) {
+            if(lost&~attempted)continue;
+            struct stage_receipt r=stage_case(THROUGH_PATTERN,PATTERN_START+step,
+                                              0x12340000,0,false,lost);
+            runs++;
+            if(!lost)control=r;
+            assert(r.attempted==attempted && r.callbacks==control.callbacks &&
+                   r.reads==control.reads && r.writes==control.writes &&
+                   r.allocated==control.allocated && r.timers==control.timers &&
+                   r.peak==control.peak);
+            assert(r.words[0]==((attempted&~lost)&1?saved[0]:0xaa55));
+            assert(r.words[1]==((attempted&~lost)&2?saved[1]:0x55aa));
+            struct restore_evidence e=observe_object(saved,r.words,r.attempted,0);
+            assert(object_confirmed(&e,7,10)==(attempted==3 && !lost));
+            e=observe_object(saved,r.words,r.attempted,15);
+            assert(repeated_match(&e) && !object_confirmed(&e,7,10));
+            if(step==PATTERN_STEPS) {
+                assert(r.writes==31);
+                hidden+=memcmp(saved,r.words,sizeof saved)!=0;
+            }
+        }
+    }
+    assert(runs==19 && hidden==3);
+    printf("PASS %u restore runs: all three loss masks hidden by stale samples after 31 verified aperture stores\n",runs);
 }
 static void stage_cases(void) {
     /* Capture the existing denied baseline once in this process. */
@@ -91,5 +127,6 @@ static void stage_cases(void) {
     assert(modified==27 && partial==6 && cases==990);
     printf("PASS %u hosted cases, %u verified array stores, %u dirty cuts including %u single-half cuts\n",
            cases,verified,modified,partial);
+    lost_restore_cases();
     puts("PASS five RAM policies, 126 interruption points, 8 readback faults and 64 PMU inputs");
 }

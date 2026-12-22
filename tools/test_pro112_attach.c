@@ -24,6 +24,7 @@
 #ifndef PRO112_PRIVATE
 #include "test_pro112_rp03.inc"
 #endif
+#include "test_pro112_restore.inc"
 #undef osl_writel
 #undef osl_dma_alloc_consistent
 #undef osl_dma_map
@@ -96,6 +97,7 @@ enum { PATTERN_START=87, CONTROL=0x04000400 };
 struct pattern_trial {
     uint16_t words[2],original[2];
     unsigned step,fault,control;
+    unsigned lose_restore,attempted;
     bool final_read;
     bool drop,deny_control;
 };
@@ -299,6 +301,13 @@ static bool pattern_request(uintptr_t p,unsigned n,bool write) {
             static const uint16_t tests[][2]={{0x55aa,0xaa55},{0xaa55,0x55aa}};
             uint16_t expected=pair==5?t->original[lane]:tests[pair/2][lane];
             assert(offered==expected);
+            if(pair==5) {
+                /* A store reaching the emulated aperture need not have
+                 * propagated to the selected internal object. */
+                assert(!(t->attempted&(1u<<lane)));
+                t->attempted|=1u<<lane;
+                if(t->lose_restore&(1u<<lane))return false;
+            }
             t->words[lane]=(uint16_t)offered;
             return false;
         }
@@ -859,6 +868,7 @@ int main(int argc,char **argv) {
     if(argc!=1)return 2;
     d11_guard_tests();
     recovery_tests();
+    restore_tests();
     rp_tests();
     admission_tests();
     reset_fixture();
