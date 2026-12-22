@@ -260,6 +260,37 @@ package identity. Local file installation and download still handle a single
 archive. To upgrade, refresh the catalog and repeat `srvpkg install --repo PACKAGE-ID`. The existing
 list, rollback, remove and clean commands apply.
 
+### Automatic catalog refresh
+
+After a successful HTTPS update, opt in from the persistent profile that
+owns the repository. The default is off.
+
+```sh
+srvpkg auto-refresh enable
+srvpkg auto-refresh status
+srvpkg auto-refresh check
+```
+
+The optional `check` runs one refresh immediately and requires opt-in.
+At the next graphical login, the desktop starts a worker in that profile's
+session. It checks as soon as the network is ready and every six hours
+after success. Failures retry after 15 seconds, doubling up to one hour.
+Logout or profile switching retires the worker. Each login starts a fresh
+schedule. The system CA service runs independently.
+
+The setting applies to the saved HTTPS origin, pinned root and TLS trust
+choice. Run `enable` again to authorize a different mirror or CA choice.
+`srvpkg auto-refresh disable` prevents future checks and blocks publication
+of an in-flight result. Manual `srvpkg update` remains available.
+
+The worker reads the current CA store for system-trusted sources. It
+fetches only signed metadata and applies the same verification and
+rollback checks as a manual update. Searches can use the previous
+unexpired catalog during downloads. If the cache changes during the
+check, the worker discards its result. A failed check leaves the existing
+catalog intact. App downloads, installations and upgrades require a
+separate command.
+
 ### Plan a repository install
 
 `srvpkg plan PACKAGE-ID` downloads and verifies the requested archive and
