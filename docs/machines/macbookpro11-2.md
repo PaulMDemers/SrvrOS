@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Bounded post-readback hold scope · 21 December 2026
+
+From 35f58ad17 with main ed685b4dd reviewed. Extend only the public
+RAM timing tests for two reset phases, stale observations, dropped stores
+and delayed release. Retain the shared guard and archive prerequisites.
+No hardware operations, attachment or DMA.
+
 ### D11 rev 42 reset implementation review · 21 December 2026
 
 **Keep both assertions in the reference sequence.** No native reset is
