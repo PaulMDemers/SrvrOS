@@ -44,6 +44,29 @@ static uint16_t pi_sample,product_sample,vendor_sample;
 static uint32_t cc_sample[PRO112_CC_WITH_CHIPCONTROL];
 static uint32_t words[PRO112_ROM_WORDS];
 static uint32_t chip_sample,erom_sample;
+
+/* Both host harnesses select the same one-shot owner by reply count. */
+static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,unsigned count,uint16_t product,uint16_t vendor) {
+    const size_t n=PRO112_ROM_WORDS,cc=PRO112_CC_WITH_CHIPCONTROL;
+    switch(count) {
+    case 0:return pro112_d11_pair_once(map,chip,erom,words,n,cc_sample,cc,pi_sample);
+    case 1:return pro112_synthetic_shadow_once(map,chip,erom,words,n,cc_sample,cc,pi_sample);
+    case 2:return pro112_synthetic_shadow_pair_once(map,chip,erom,words,n,cc_sample,cc,pi_sample);
+    case 3:return pro112_shadow_product_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product);
+    case 4:return pro112_shadow_vendor_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case 5:return pro112_synthetic_word4_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case 6:return pro112_synthetic_word5_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case 7:return pro112_synthetic_word6_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    default:abort();
+    }
+}
+
+static void check_shadow_retries(const struct limine_memmap_response *map,uint32_t chip,uint32_t erom) {
+    for(unsigned n=0;n<=7;n++)
+        assert(!shadow_case(map,chip,erom,n,product_sample,vendor_sample));
+}
+
 static unsigned walks,reads,ecam;
 static bool after;
 static struct pci_device devices[]={
@@ -251,16 +274,7 @@ static void run_case(enum fault f,bool archived) {
     if(enumerating) { rom_faults(&map);return; }
 #endif
     const struct pro112_stop_receipt *r;
-    if(shadow_words==6)r=pro112_synthetic_word5_once(&map,chip,erom,words,76,cc_sample,
-                                                   PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample);
-    else if(shadow_words==5)r=pro112_synthetic_word4_once(&map,chip,erom,words,76,cc_sample,
-                                                   PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample);
-    else if(shadow_words==4)r=pro112_shadow_vendor_once(&map,chip,erom,words,76,cc_sample,
-                                                 PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample,vendor_sample);
-    else if(shadow_words==3)r=pro112_shadow_product_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample);
-    else if(shadow_words==2)r=pro112_synthetic_shadow_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
-    else if(shadow_words==1)r=pro112_synthetic_shadow_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
-    else if(d11pair)r=pro112_d11_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
+    if(d11pair)r=shadow_case(&map,chip,erom,shadow_words,product_sample,vendor_sample);
     else if(chipreply)r=pro112_after_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
     else if(chipstop)r=pro112_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample);
     else if(srom)r=pro112_srom_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample);
@@ -277,16 +291,7 @@ static void run_case(enum fault f,bool archived) {
     assert(!pro112_srom_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample));
     assert(!pro112_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample));
     assert(!pro112_after_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
-    assert(!pro112_d11_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
-    assert(!pro112_synthetic_shadow_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
-    assert(!pro112_synthetic_shadow_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
-    assert(!pro112_synthetic_word5_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,
-                                        pi_sample,product_sample,vendor_sample));
-    assert(!pro112_synthetic_word4_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,
-                                        pi_sample,product_sample,vendor_sample));
-    assert(!pro112_shadow_vendor_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,
-                                      pi_sample,product_sample,vendor_sample));
-    assert(!pro112_shadow_product_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample));
+    check_shadow_retries(&map,chip,erom);
     assert(reads==prior && writes==1);
     assert(!pro112_stop_attach(NULL,NULL));
     if(f==CHIP_MISMATCH || f==EROM_MISMATCH)assert(!walks && !reads && !ecam);
@@ -338,7 +343,7 @@ static void run_case(enum fault f,bool archived) {
         assert(r->shadow_words[1]==0x0000);
         assert(r->shadow_words[2]==(shadow_words>=3?0x0112u:0u));
         assert(r->shadow_words[3]==(shadow_words>=4?0x106bu:0u));
-        assert(r->shadow_words[4]==0x0000 && r->shadow_words[5]==0x0000);
+        assert(r->shadow_words[4]==0x0000 && r->shadow_words[5]==0x0000 && r->shadow_words[6]==0x0000);
         if(shadow_words>=4)assert(r->shadow_words[3]==vendor_sample && ep[0]==0x43a014e4);
         if(shadow_words>=3)assert(r->shadow_words[2]==product_sample && ep[0x2c/4]==0x0134106b);
         if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
@@ -441,6 +446,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--shadow-vendor"))shadow_words=4;
     if(argc==2 && !strcmp(argv[1],"--synthetic-word4"))shadow_words=5;
     if(argc==2 && !strcmp(argv[1],"--synthetic-word5"))shadow_words=6;
+    if(argc==2 && !strcmp(argv[1],"--synthetic-word6"))shadow_words=7;
     d11pair=shadow_words || (argc==2 && !strcmp(argv[1],"--d11-pair"));
     chipreply=d11pair || (argc==2 && !strcmp(argv[1],"--chipcontrol-archive"));
     srom=chipstop || chipreply || (argc==2 && !strcmp(argv[1],"--srom-archive"));
@@ -466,7 +472,7 @@ int main(int argc,char **argv) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             printf("PASS %s exit changes rejected after the intentional stop\n",
-                   shadow_words==6?"eleven synthetic word 5":
+                   shadow_words==7?"eleven synthetic word 6":shadow_words==6?"eleven synthetic word 5":
                    shadow_words==5?"eleven synthetic word 4":shadow_words==4?"eleven shadow vendor":
                    shadow_words==3?"eleven shadow product":shadow_words==2?"eleven synthetic pair":
                    shadow_words?"eleven synthetic shadow":d11pair?"eleven D11 pair":
@@ -475,7 +481,8 @@ int main(int argc,char **argv) {
         }
 #endif
         run_case(WARM,true);
-        puts(shadow_words==6?"PASS Pro owner stop with synthetic R11 word 5":
+        puts(shadow_words==7?"PASS Pro owner stop with synthetic R11 word 6":
+             shadow_words==6?"PASS Pro owner stop with synthetic R11 word 5":
              shadow_words==5?"PASS Pro owner stop with synthetic R11 word 4":
              shadow_words==4?"PASS Pro owner stop with captured R11 product and vendor":
              shadow_words==3?"PASS Pro owner stop with captured R11 product and separate PCI product":

@@ -22,23 +22,24 @@ static bool claimed,armed;
 enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI, STOP_AFTER_SROM,
                 STOP_CHIPCONTROL, STOP_AFTER_CHIPCONTROL, STOP_R11, STOP_AFTER_SYNTHETIC_WORD,
                 STOP_AFTER_SYNTHETIC_PAIR, STOP_AFTER_SHADOW_PRODUCT, STOP_AFTER_SHADOW_VENDOR,
-                STOP_AFTER_SYNTHETIC_WORD4, STOP_AFTER_SYNTHETIC_WORD5 };
+                STOP_AFTER_SYNTHETIC_WORD4, STOP_AFTER_SYNTHETIC_WORD5, STOP_AFTER_SYNTHETIC_WORD6 };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
 enum { D11_PAGE=0x18001000, D11_WRAPPER=0x18101000 };
-/* Words 0, 1, 4 and 5 come from the synthetic fixture. The two IDs
+/* Words 0, 1 and 4 through 6 come from the synthetic fixture. The two IDs
  * must come from the R11 identity capture, independently of PCI config. */
 enum { PRODUCT_INDEX=2, VENDOR_INDEX=3, R11_PRODUCT=0x0112, R11_VENDOR=0x106b };
-enum { SYNTHETIC_WORD4=0x0000, SYNTHETIC_WORD5=0x0000 };
+enum { SYNTHETIC_WORD4=0x0000, SYNTHETIC_WORD5=0x0000, SYNTHETIC_WORD6=0x0000 };
 static const uint16_t shadow_expected[]={
-    0x0001,0x0000,R11_PRODUCT,R11_VENDOR,SYNTHETIC_WORD4,SYNTHETIC_WORD5
+    0x0001,0x0000,R11_PRODUCT,R11_VENDOR,SYNTHETIC_WORD4,SYNTHETIC_WORD5,SYNTHETIC_WORD6
 };
 _Static_assert(sizeof shadow_expected==sizeof receipt.shadow_words,"shadow receipt size");
 
 static unsigned shadow_limit(void) {
+    if(stop_at==STOP_AFTER_SYNTHETIC_WORD6)return 7;
     if(stop_at==STOP_AFTER_SYNTHETIC_WORD5)return 6;
     if(stop_at==STOP_AFTER_SYNTHETIC_WORD4)return 5;
     if(stop_at==STOP_AFTER_SHADOW_VENDOR)return 4;
@@ -683,4 +684,10 @@ const struct pro112_stop_receipt *pro112_synthetic_word5_once(const struct limin
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi,uint16_t product,uint16_t vendor) {
     return observe(map,STOP_AFTER_SYNTHETIC_WORD5,chip,erom,words,count,cc,ncc,pi,product,vendor);
+}
+
+const struct pro112_stop_receipt *pro112_synthetic_word6_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi,uint16_t product,uint16_t vendor) {
+    return observe(map,STOP_AFTER_SYNTHETIC_WORD6,chip,erom,words,count,cc,ncc,pi,product,vendor);
 }
