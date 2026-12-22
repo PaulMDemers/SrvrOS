@@ -325,7 +325,13 @@ int main(void) {
     }
     air62_trial=air62_speakers=false;
     test_pro81_resume();
-    setup();air72_home=true;codec.apple=true;codec.subsystem=0x106b7e00;
+    setup();air72_home=true;codec.apple=true;codec.subsystem=HDA_AIR72_RESET_SSID;
+    assert(!automatic_route());
+    air72_resume=true;
+    assert(automatic_route());
+    codec.available=false;
+    assert(!automatic_route());
+    codec.available=true;air72_resume=false;codec.subsystem=0x106b7e00;
     assert(automatic_route());
     assert(audio_stream_request(42,SRV_PCM_OPEN,0,NULL,0)>0);
     assert(audio_home_finish() && !stream_owner && codec.muted && !controller.playing);

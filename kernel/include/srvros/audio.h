@@ -9,6 +9,7 @@ void audio_init(void);
 void audio_init_pro112_home(void);
 void audio_init_air71(void);
 void audio_init_air72(void);
+void audio_init_air72_resume(void);
 bool audio_home_finish(void);
 void audio_init_air62(bool listening_trial);
 struct audio_trial_stats { unsigned inserted, removed, speaker_tests, headphone_tests, muted_tests, volume_changes, mutes; };

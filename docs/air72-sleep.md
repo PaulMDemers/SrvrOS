@@ -2151,9 +2151,46 @@ Bit zero of the reset mask must agree with the two values. A retained
 window can pass without exercising the observed reset case. Check the
 original Home process for new frames and verify Wi-Fi and audio separately.
 
+### Revision 33 restores radio control and recognizes the reset codec
+
+The revision 32 Air restored both radio selectors and thawed Home.
+The operator restarted the first slow session after input attachment.
+The second added 448 frames and exited cleanly. Wi-Fi requested
+`0x00103c10` at `0xb4` before its first scan turn. The request was
+refused. No packet DMA grant was issued. That request does not tell
+us the exact pre-sleep or live Device Control values.
+
+Save the radio's Device Control before sleep. Check the wake value
+against the saved control before changing selectors. After validating
+the chip, ROM, selectors and bus master fence, restore only the low
+16 bits through the kernel's PCI interface. Permit differences only in
+maximum read request size, relaxed ordering, auxiliary power and no-snoop.
+Leave the adjacent write-one-to-clear status and STA's config permissions
+alone. Require `air72-radio-control` between the window and silicon reports,
+with the saved value read back. Check publication and association separately.
+
+The codec returned its own ID in the subsystem field. Only the Air7,2
+resume path admits that identity on the matched controller at codec zero.
+Require the CS4208 revision, audio function group with unsolicited response
+support, raw speaker and headphone defaults, GPIO, both routes and amplifier
+capabilities before enabling output. Keep the actual subsystem ID through
+shutdown. Cold boot still requires the Apple ID.
+
+Compare `air72-cost` before sleep and after panel recovery in `panel.log`.
+Both samples run with Home parked and interrupts masked. They compare the
+boot cache snapshot, power and frequency registers, firmware interrupt
+counts, an integer dependency chain, a small memory loop and 64 clock reads.
+No MSR writes are made by this measurement. Check desktop responsiveness
+separately. The two Settings first draws took 50 and 39 ms on revision 32.
+That boot did not run a network scan, so a long scan cannot explain the lag.
+
+Keep AC and the direct workspace drive attached and the lid open.
+After wake, drag Settings, check for networks and a connection, play
+a test tone and exit Home normally to save the full session.
+
 ## Remaining sleep work
 
-Validate revision 32 on the Air. It targets one transition during startup.
+Validate revision 33 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

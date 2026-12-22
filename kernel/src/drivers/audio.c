@@ -25,6 +25,7 @@ static struct srv_audio_status status={.version=SRV_AUDIO_VERSION,.volume=25};
 static struct scheduler_wait_queue wake;
 static bool initialized, worker_started;
 static uint64_t pcm_phys, bdl_phys, started_us, next_jack_tick;
+static bool air72_resume;
 static bool air62_trial, air62_speakers, air71_home, air72_home, pro112_home;
 static bool speakers_only(void) { return air62_speakers || pro112_home; }
 static bool home_closing,home_stopped;
@@ -66,7 +67,10 @@ static void relax(void *ctx) {
     else __asm__ volatile("pause":::"memory");
 }
 static bool automatic_route(void) {
-    return !speakers_only() && codec.apple && ((air72_home && codec.subsystem==0x106b7e00) || codec.subsystem==0x106b5e00 || codec.subsystem==0x106b7b00 || (air62_trial && codec.subsystem==0x106b7200));
+    bool air72=air72_home && (codec.subsystem==0x106b7e00 ||
+        (air72_resume && codec.available && codec.subsystem==HDA_AIR72_RESET_SSID));
+    return !speakers_only() && codec.apple && (air72 || codec.subsystem==0x106b5e00 ||
+        codec.subsystem==0x106b7b00 || (air62_trial && codec.subsystem==0x106b7200));
 }
 static bool speakers_blocked(void) {
     return speakers_only() && (!jack_known || jack_present);
@@ -356,12 +360,15 @@ void audio_init_air71(void) {
     air71_home=true;
     audio_init_profile(HDA_AIR7_1);
 }
-void audio_init_air72(void) {
+static void audio_air72_start(bool resume) {
     if(initialized)return;
     air72_home=true;
+    air72_resume=resume;
     status.volume=10;
-    audio_init_profile(HDA_AIR7_2);
+    audio_init_profile(resume?HDA_AIR7_2_RESUME:HDA_AIR7_2);
 }
+void audio_init_air72(void) { audio_air72_start(false); }
+void audio_init_air72_resume(void) { audio_air72_start(true); }
 
 /* The worker retains DMA allocations through reboot. Let it finish the
  * current command and perform a final synchronous mute and stream stop. */

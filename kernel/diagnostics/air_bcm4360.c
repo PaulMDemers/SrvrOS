@@ -66,6 +66,7 @@ static uint64_t elapsed;
 /* Only the BAR window registers can change. Never forward a write to PCI
  * command, interrupt routing, resources, link controls or power management. */
 static const unsigned windows[]={ WINDOW,0x70,0x74,0x78,0x84 };
+static uint16_t air72_control;
 static uint32_t original[sizeof windows/sizeof *windows];
 static bool changed[sizeof windows/sizeof *windows];
 
@@ -138,7 +139,11 @@ static bool cfg_write(unsigned offset,unsigned value) {
         offset=0x70;
         translated++;
     }
-    if(cfg_read(offset)==value)return true;
+    unsigned live=cfg_read(offset);
+    if(live==value)return true;
+    if(layout==&air72 && offset==0xb4 && !rejected)
+        console_printf("air72-radio-refused: live=%x saved=%x requested=%x\n",
+            (uint64_t)live,(uint64_t)air72_control,(uint64_t)value);
     for(unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
         if(offset!=windows[i] || original[i]==UINT32_MAX)continue;
         if((value<COMMON || value>=0x18200000 || (value&4095)) && value!=original[i])break;
@@ -747,6 +752,8 @@ static void run_stage(void) {
     if(count==PAGES) {
         progress(1,"Reading chip and PCIe layout");
         for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)original[i]=cfg_read(windows[i]);
+        if(layout==&air72 && preparing && cap_pcie==0xac)
+            air72_control=pci_read_config16(card,cap_pcie+8);
         phase="selector";
         if(original[0]!=UINT32_MAX && cfg_write(WINDOW,COMMON)) {
             volatile uint32_t *cc=(void *)(aperture+layout->regs-layout->ram);
@@ -1697,6 +1704,15 @@ bool air_bcm4360_resume_card(void) {
         if (!vmm_kernel_mmio_pat3_matches(dma_owner.root,aperture+i*4096,layout->ram+i*4096,39,true))
             return resume_stop("mapping",i,0,1);
 
+    /* Only restore read request size, relaxed ordering, auxiliary power
+     * and no-snoop policy from the same fenced device. Never replay the
+     * adjacent W1C status or a function reset. */
+    unsigned control=cap_pcie+8, before=pci_read_config16(card,control);
+    /* MRRS encodings 6 and 7 are reserved. Bit 15 can initiate FLR. */
+    if (cap_pcie!=0xac || before>=0x6000 || air72_control>=0x6000 ||
+        ((before^air72_control)&~0x7c10u) || (device_status()&0x2e))
+        return resume_stop("control",control,before,air72_control);
+
     /* Admit every change before making the first write. */
     unsigned reset=0,primary=0;
     bool admitted=true;
@@ -1737,6 +1753,16 @@ bool air_bcm4360_resume_card(void) {
     }
     if (!identity(card) || !drained() || pci_read_config16(card,4)!=(INTX_OFF|MEM))
         return resume_stop("fence",4,pci_read_config16(card,4),INTX_OFF|MEM);
+    if (cfg_read(cap_pcie)!=cap_header || pci_read_config16(card,control)!=before ||
+        (device_status()&0x2e))
+        return resume_stop("control-drift",control,pci_read_config16(card,control),before);
+    if (before!=air72_control) pci_write_config16(card,control,air72_control);
+    unsigned after=pci_read_config16(card,control);
+    console_printf("air72-radio-control: before=%x saved=%x after=%x\n",
+        (uint64_t)before,(uint64_t)air72_control,(uint64_t)after);
+    if (after!=air72_control || !drained() || (device_status()&0x2e) ||
+        pci_read_config16(card,4)!=(INTX_OFF|MEM))
+        return resume_stop("control-readback",control,after,air72_control);
     console_printf("air72-radio: pages=%u reset=%x chip=%x erom=%x layout=1\n",
         (uint64_t)PAGES,(uint64_t)reset,(uint64_t)id,(uint64_t)table);
     return true;

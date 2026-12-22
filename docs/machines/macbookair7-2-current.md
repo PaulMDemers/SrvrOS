@@ -12,11 +12,11 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revisions 30 and 31 restored the display after physical S3. Home stayed
-frozen when the BCM4360 check failed. The next
-[attended test](../air72-sleep.md#revision-32-restores-the-observed-primary-radio-window)
-restores the observed radio window while DMA is disabled, then requires
-Home to present new frames, publish Wi-Fi and start audio after wake.
+Revision 32 restored the running desktop after physical S3. Home ran
+slowly, Wi-Fi never reached scanning and audio rejected the reset codec.
+The next [attended test](../air72-sleep.md#revision-33-restores-radio-control-and-recognizes-the-reset-codec)
+checks PCIe Device Control, audio and the cost of identical CPU, memory
+and timer work before and after sleep. Ordinary Home still uses connected idle.
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
 [latency capture](../device-latency.md) for desktop input measurements
@@ -730,7 +730,17 @@ keyboard and trackpad reattached. At PCI offset `0x80`, the BCM4360
 returned `0x18003000` instead of `0x18001000`. The driver refused the
 change before writing selectors or starting DMA. The host reproduced
 the refusal and passed the same transition through saved-profile
-startup with the revision 32 change. Physical verification is pending.
+startup with the revision 32 change.
+
+Revision 32 (`e75b8ceaf`, release `fadc53735e0b656c`) saved two sessions.
+All 16 archive hashes verified. Both restored the display and input.
+The operator restarted `00066340e8c0f12f-00` because Home was slow or
+unresponsive. The last checkpoint was input attachment. Session
+`00066340f1933a79-00` restored the primary selector and WIN2, validated
+520 mappings and presented 448 new frames under the original Home PID 2.
+It exited cleanly but did not pass the device checks. The BCM4360 driver
+refused a change at PCI offset `0xb4`, and the CS4208 returned subsystem
+`0x10134208`. Revision 33 still needs a physical check.
 
 ## Unified Home on Air7,2
 

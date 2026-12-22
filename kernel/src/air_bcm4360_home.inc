@@ -38,7 +38,11 @@ static void home_services_start(void) {
     thermal_init();
     bcm_battery_started=smc_air72_home_init(true);
     gui_light_air72();
-    audio_init_air72();
+#ifdef SRVROS_AIR72_S3_HOME
+    if(home_sleep_requested)audio_init_air72_resume();
+    else
+#endif
+        audio_init_air72();
     /* The S3 image reconstructed just the direct drive and top case.
      * Keep the deferred reader and hub out of normal enumeration. */
 #ifdef SRVROS_AIR72_S3_HOME

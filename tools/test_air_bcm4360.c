@@ -85,7 +85,16 @@ const struct pci_device *pci_device_at(uint64_t i) { assert(!i);return &dev; }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) { assert(p==&dev);return cfg[off/4]; }
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 uint8_t pci_read_config8(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
+static unsigned control_writes;
+static bool control_stuck;
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
+    if(off==0xb4) {
+        assert(p==&dev && home_resume && !grants && (cfg[1]&0xffff)==0x402);
+        assert(v==0x3c10 && resume_pages==PAGES && !dma_owner.passes);
+        control_writes++;
+        if(!control_stuck)cfg[off/4]=(cfg[off/4]&0xffff0000u)|v;
+        return;
+    }
     if(off==0xb6) {
         assert(p==&dev && air61_rx && !preparing && !maps && !calls && !status_writes);
         assert(v==2 && (cfg[1]&0xffff)==0x402 && !grants);
@@ -1240,12 +1249,25 @@ static void resume_radio_model(void) {
     assert(!air_bcm4360_resume_card() && cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4]);
     rom[20]=0x181020c5;
     assert(wrapper_pages==saved);
+    assert(air72_control==0x3c10 && !control_writes);
+    const unsigned invalid[]={0x103c30,0x106c10,0x107c10,0x10bc10,0x123c10,UINT32_MAX};
+    for(unsigned i=0;i<sizeof invalid/sizeof *invalid;i++) {
+        cfg[0xb4/4]=invalid[i];
+        resume_pages=0;
+        assert(!air_bcm4360_resume_card() && !control_writes && !grants);
+    }
+    cfg[0xb4/4]=0x102810;
+    resume_pages=0;
+    control_stuck=true;
+    assert(!air_bcm4360_resume_card() && control_writes==1 && !grants);
+    control_stuck=false;
     const uint32_t values[]={COMMON+4096,0,0x1810a000,COMMON,0x18003000};
     for(unsigned i=0;i<sizeof values/sizeof *values;i++) {
         cfg[WINDOW/4]=values[i];
         cfg[0x70/4]=i==3?0x18100000:0;
         resume_pages=0;
         assert(air_bcm4360_resume_card());
+        assert(control_writes==2 && cfg[0xb4/4]==0x103c10 && cfg_write(0xb4,0x103c10));
         assert(resume_pages==PAGES && !dma_owner.passes && !grants);
         assert(cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4] && !(cfg[1]&MASTER));
     }
@@ -3314,6 +3336,7 @@ int main(int argc,char **argv) {
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
     cfg[4]=REG|4;cfg[6]=RAM|4;cfg[11]=0x0117106b;
     cfg[0x34/4]=0x48;cfg[0x48/4]=0xac01;cfg[0xac/4]=0x10;
+    if(home_resume)cfg[0xb4/4]=0x103c10;
     cfg[WINDOW/4]=COMMON+4096;
     uint32_t *cc=(void *)(bars+(REG-RAM));
     cc[0]=0x15034360;cc[0xfc/4]=0x1810a000;

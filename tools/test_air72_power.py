@@ -557,11 +557,12 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         def check_watch(data):
             return verify_wake_receipt(start30, wake30.replace(step, data+step), session)
         radio = b"air72-radio: pages=520 reset=0x3 chip=0x15034360 erom=0x1810a000 layout=1\n"
-        def check_radio(record, revision=b"31"):
+        def check_radio(record, revision=b"31", reset=0):
             def updated(data):
                 return (data.replace(b"revision=27", b"revision="+revision).replace(step, notice+watch+begin+step)
                         .replace(b"air72-panel:", pwm+link+b"air72-panel:"))
-            return verify_kernel_return(updated(start27), updated(wake27), updated(end27).replace(wlan,record), session,
+            final = updated(end27).replace(wlan,record).replace(b"106b7e00", b"10134208", reset)
+            return verify_kernel_return(updated(start27), updated(wake27), final, session,
                                         {k: updated(v) for k, v in stages.items()})["desktop"]
         self.assertTrue(check_radio(radio+wlan))
         for broken in (wlan, wlan+radio, radio+radio+wlan, radio.replace(b"520", b"519")+wlan,
@@ -577,6 +578,19 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                        window+radio.replace(b"0x3",b"0x2")+wlan):
             with self.assertRaises(ValueError):
                 check_radio(broken, b"32")
+        ctl = b"air72-radio-control: before=0x2810 saved=0x3c10 after=0x3c10\n"
+        ok = window+ctl+radio+wlan
+        for reset in (0, 2):
+            self.assertTrue(check_radio(ok, b"33", reset))
+        with self.assertRaises(ValueError):
+            check_radio(ok, b"33", 1)
+        with self.assertRaises(ValueError):
+            check_radio(window+radio+wlan, b"32", 2)
+        for broken in (window+radio+wlan, ctl+window+radio+wlan, window+ctl+ctl+radio+wlan,
+                       ok.replace(b"2810", b"2830"), ok.replace(b"2810", b"a810"), ok.replace(b"2810", b"6810"),
+                       ok.replace(b"after=0x3c10", b"after=0x2810"), ok+b"air72-radio-refused: live=0x0\n"):
+            with self.assertRaises(ValueError):
+                check_radio(broken, b"33")
         self.assertEqual(check_watch(notice+watch+begin)["interrupted_sample"], 15)
         self.assertIsNone(check_watch(b"air72-watch: interrupted=0 code=0x0 fresh=25\n"+begin)["ec_notification"])
         for broken in (begin, watch+begin, notice+notice+watch+begin, notice+begin+watch,

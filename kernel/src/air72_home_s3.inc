@@ -54,6 +54,43 @@ static bool air72_home_dark(void) {
     return devices;
 }
 
+/* Compare identical work on the parked Home CPU, outside the sleep
+ * interval. No clock, power or cache policy is changed by this probe. */
+#include <srvros/x86_cache.h>
+static uint64_t air72_read_msr(uint32_t reg) {
+    uint32_t lo,hi;
+    __asm__ volatile("rdmsr":"=a"(lo),"=d"(hi):"c"(reg):"memory");
+    return ((uint64_t)hi<<32)|lo;
+}
+
+static void air72_home_cost(const char *phase) {
+    struct x86_cache_snapshot cache={0};
+    bool equal=intel_cache_probe_context(&cache);
+    if (cache.cpu.signature!=0x306d4 || cache.cpu.vendor[0]!=0x756e6547 ||
+        cache.cpu.vendor[1]!=0x49656e69 || cache.cpu.vendor[2]!=0x6c65746e ||
+        !(cache.cpu.features&(1u<<5))) return;
+    uint32_t a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    if ((c&(1u<<31)) || !(c&(1u<<7)) || !(d&(1u<<22))) return;
+    uint64_t target=air72_read_msr(0x199), modulation=air72_read_msr(0x19a);
+    uint32_t smi=air72_read_msr(0x34);
+    uint64_t value=1;
+    volatile uint64_t scratch[64]={0};
+    uint64_t begin=timer_monotonic_us();
+    for (unsigned i=0;i<32768;i++)
+        __asm__ volatile("imulq $17,%0,%0":"+r"(value));
+    uint64_t math=timer_monotonic_us();
+    for (unsigned i=0;i<4096;i++) scratch[i&63]+=value;
+    uint64_t memory=timer_monotonic_us();
+    for (unsigned i=0;i<64;i++) (void)timer_monotonic_us();
+    uint64_t end=timer_monotonic_us();
+    uint32_t delta=(uint32_t)air72_read_msr(0x34)-smi;
+    uint64_t status=air72_read_msr(0x198);
+    console_printf("air72-cost: phase=%s cache=%u sample=%u cr0=%x pat=%x def=%x target=%x status=%x modulation=%x smi=%u delta=%u math_us=%u memory_us=%u clock_us=%u\n",
+        phase,(uint64_t)equal,(uint64_t)cache.status,cache.cpu.cr0,cache.pat,cache.def_type,
+        target,status,modulation,(uint64_t)smi,(uint64_t)delta,math-begin,memory-math,end-memory);
+}
+
 static void air72_home_suspend(void) {
     uint64_t start=timer_monotonic_us();
     uint64_t pid=bcm_home_pid;
@@ -81,7 +118,9 @@ static void air72_home_suspend(void) {
         air72_end_trial();
     }
     __asm__ volatile("cli" ::: "memory");
+    air72_home_cost("before");
     bool restored=intel_air72_s3_cycle(air72_home_dark);
+    if (restored) air72_home_cost("wake");
     __asm__ volatile("sti" ::: "memory");
     intel_air72_s3_report();
     if (!s3_air72_resume_ticket() && workspace_sleep_parked(home_park_ticket))
