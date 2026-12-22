@@ -54,6 +54,7 @@ enum srv_package_store_result srv_package_rollback(const char *home, const char 
     struct srv_package_identity *release);
 enum srv_package_store_result srv_package_clean(const char *home, srv_package_generation_busy busy,
     struct srv_package_cleanup *out);
+int srv_package_repository_directory(const char *home, int create);
 int srv_package_key_directory(const char *home, int create);
 const char *srv_package_store_error(enum srv_package_store_result result);
 

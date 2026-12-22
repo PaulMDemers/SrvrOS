@@ -1,0 +1,194 @@
+/* Reference repository profile of TUF. Only accept the compact canonical
+ * serialization, one Ed25519 key per role, and a single generation number.
+ * The root is provisioned out of band. Never take a root from the mirror. */
+#include "repository.h"
+#include "vendor/monocypher-ed25519.h"
+
+#include <stdio.h>
+#include <time.h>
+
+struct key {
+    char id[65];
+    unsigned char public[32];
+};
+
+struct signature {
+    char id[65];
+    unsigned char bytes[64];
+    const char *body;
+};
+
+static int take(const char **p, const char *literal) {
+    size_t n = strlen(literal);
+    if (strncmp(*p, literal, n)) return 0;
+    *p += n;
+    return 1;
+}
+
+static int hex(const char **p, char *out, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        char c = **p;
+        if (!c || !strchr("0123456789abcdef", c)) return 0;
+        out[i] = c;
+        (*p)++;
+    }
+    out[n] = 0;
+    return 1;
+}
+
+static int text(const char **p, char *out, size_t capacity) {
+    if (!take(p, "\"")) return 0;
+    size_t n = 0;
+    while (**p != '"') {
+        unsigned char c = **p;
+        if (c < 32 || c > 126 || n + 1 >= capacity) return 0;
+        (*p)++;
+        if (c == '\\') {
+            if (**p != '"' && **p != '\\') return 0;
+            c = *(*p)++;
+        }
+        out[n++] = c;
+    }
+    (*p)++;
+    out[n] = 0;
+    return n != 0;
+}
+
+static int positive(const char **p, uint32_t *out) {
+    if (**p < '1' || **p > '9') return 0;
+    uint64_t n = 0;
+    while (**p >= '0' && **p <= '9') {
+        n = n * 10 + (*(*p)++ - '0');
+        if (n > INT32_MAX) return 0;
+    }
+    *out = (uint32_t)n;
+    return 1;
+}
+
+static int expires(const char **p, const char *now) {
+    char date[21];
+    if (!take(p, ",\"expires\":") || !text(p, date, sizeof(date)) || strlen(date) != 20) return 0;
+    const char *pattern = "0000-00-00T00:00:00Z";
+    for (unsigned i = 0; i < 20; i++) {
+        if (pattern[i] == '0' ? date[i] < '0' || date[i] > '9' : date[i] != pattern[i]) return 0;
+    }
+    return strcmp(date, now) > 0;
+}
+
+static int start(const char **p, struct signature *sig, const char *role) {
+    char raw[129];
+    if (!take(p, "{\"signatures\":[{\"keyid\":\"") || !hex(p, sig->id, 64) ||
+        !take(p, "\",\"sig\":\"") || !hex(p, raw, 128) || !package_unhex(raw, sig->bytes, 64) ||
+        !take(p, "\"}],\"signed\":")) return 0;
+    sig->body = *p;
+    return take(p, "{\"_type\":\"") && take(p, role) && take(p, "\"");
+}
+
+static int finish(const char *p, const struct signature *sig, const struct key *key, uint32_t *version) {
+    if (!take(&p, ",\"version\":") || !positive(&p, version) || !take(&p, "}") || strcmp(p, "}")) return 0;
+    return !strcmp(sig->id, key->id) && !crypto_ed25519_check(sig->bytes, key->public,
+        (const unsigned char *)sig->body, (size_t)(p - sig->body));
+}
+
+enum { ROOT, SNAPSHOT, TARGETS, TIMESTAMP, ROLES };
+static const char *const names[] = {"root", "snapshot", "targets", "timestamp"};
+#define SPEC ",\"spec_version\":\"1.0.31\""
+
+static int root(const char *p, const char *now, struct key roles[ROLES]) {
+    struct signature sig;
+    struct key keys[ROLES];
+    if (!start(&p, &sig, "root") || !take(&p, ",\"consistent_snapshot\":false") ||
+        !expires(&p, now) || !take(&p, ",\"keys\":{")) return 0;
+    for (unsigned i = 0; i < ROLES; i++) {
+        char raw[65];
+        if (!take(&p, i ? ",\"" : "\"") || !hex(&p, keys[i].id, 64) ||
+            (i && strcmp(keys[i - 1].id, keys[i].id) >= 0) ||
+            !take(&p, "\":{\"keytype\":\"ed25519\",\"keyval\":{\"public\":\"") ||
+            !hex(&p, raw, 64) || !package_unhex(raw, keys[i].public, 32) ||
+            !take(&p, "\"},\"scheme\":\"ed25519\"}")) return 0;
+    }
+    if (!take(&p, "},\"roles\":{")) return 0;
+    unsigned used = 0;
+    for (unsigned i = 0; i < ROLES; i++) {
+        char id[65];
+        if (!take(&p, i ? ",\"" : "\"") || !take(&p, names[i]) ||
+            !take(&p, "\":{\"keyids\":[\"") || !hex(&p, id, 64) ||
+            !take(&p, "\"],\"threshold\":1}")) return 0;
+        unsigned k = 0;
+        while (k < ROLES && strcmp(keys[k].id, id)) k++;
+        if (k == ROLES || (used & (1u << k))) return 0;
+        used |= 1u << k;
+        roles[i] = keys[k];
+    }
+    uint32_t version;
+    return take(&p, "}" SPEC) && finish(p, &sig, &roles[ROOT], &version) && version == 1;
+}
+
+#define HASH "\"hashes\":{\"sha256\":\""
+#define LENGTH "\"},\"length\":"
+
+static int link_metadata(const char *p, const char *now, unsigned role, const struct key *key,
+                         const char *child, uint32_t *version) {
+    struct signature sig;
+    char hash[65], actual[65];
+    uint32_t length, linked;
+    if (!start(&p, &sig, names[role]) || !expires(&p, now) || !take(&p, ",\"meta\":{\"") ||
+        !take(&p, role == TIMESTAMP ? "snapshot" : "targets") ||
+        !take(&p, ".json\":{" HASH) || !hex(&p, hash, 64) || !take(&p, LENGTH) ||
+        !positive(&p, &length) || length != strlen(child) || !take(&p, ",\"version\":") ||
+        !positive(&p, &linked) || !take(&p, "}}" SPEC) ||
+        !finish(p, &sig, key, version) || linked != *version) return 0;
+    package_digest((const unsigned char *)child, length, actual);
+    return !strcmp(hash, actual);
+}
+
+static int target(const char **p, struct repo_target *item) {
+    char hash[65];
+    struct srv_package_identity *pkg = &item->package;
+    return take(p, "\"pool/") && hex(p, item->hash, 64) && take(p, ".srvpkg\":{\"custom\":{\"id\":") &&
+        text(p, pkg->id, sizeof(pkg->id)) && srv_bundle_id_valid(pkg->id) && strncmp(pkg->id, "srvros.", 7) &&
+        take(p, ",\"name\":") && text(p, item->name, sizeof(item->name)) &&
+        take(p, ",\"revision\":") && positive(p, &pkg->revision) &&
+        take(p, ",\"version\":") && text(p, pkg->version, sizeof(pkg->version)) &&
+        srv_package_version_valid(pkg->version) && take(p, "}," HASH) &&
+        hex(p, hash, 64) && !strcmp(hash, item->hash) && take(p, LENGTH) &&
+        positive(p, &item->length) && item->length <= PACKAGE_LIMIT && take(p, "}");
+}
+
+static int targets(const char *p, const char *now, const struct key *key, struct repo_catalog *catalog) {
+    struct signature sig;
+    if (!start(&p, &sig, "targets") || !expires(&p, now) || !take(&p, SPEC ",\"targets\":{")) return 0;
+    catalog->count = 0;
+    do {
+        unsigned n = catalog->count;
+        if (n == REPO_ITEMS || !target(&p, &catalog->items[n])) return 0;
+        if (n && strcmp(catalog->items[n - 1].hash, catalog->items[n].hash) >= 0) return 0;
+        for (unsigned i = 0; i < n; i++)
+            if (!strcmp(catalog->items[i].package.id, catalog->items[n].package.id)) return 0;
+        catalog->count++;
+    } while (take(&p, ","));
+    return take(&p, "}") && finish(p, &sig, key, &catalog->version);
+}
+
+const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
+    struct key keys[ROLES];
+    char now[21] = "";
+    /* Expired cached metadata is useful only as a rollback floor on update. */
+    if (fresh) {
+        time_t seconds = time(NULL);
+        struct tm utc;
+        if (seconds <= 0 || !gmtime_r(&seconds, &utc) ||
+            snprintf(now, sizeof(now), "%04d-%02d-%02dT%02d:%02d:%02dZ", utc.tm_year + 1900,
+                     utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec) != 20)
+            return "A working UTC clock is required.";
+    }
+    uint32_t timestamp, snapshot;
+    if (!root(docs->root, now, keys)) return "Invalid or expired repository root.";
+    if (!link_metadata(docs->timestamp, now, TIMESTAMP, &keys[TIMESTAMP], docs->snapshot, &timestamp))
+        return "Invalid or expired timestamp or snapshot mismatch.";
+    if (!link_metadata(docs->snapshot, now, SNAPSHOT, &keys[SNAPSHOT], docs->targets, &snapshot) ||
+        snapshot != timestamp) return "Invalid or expired snapshot or targets mismatch.";
+    if (!targets(docs->targets, now, &keys[TARGETS], catalog) || catalog->version != snapshot)
+        return "Invalid or expired targets.";
+    return NULL;
+}
