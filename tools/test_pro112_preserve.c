@@ -223,10 +223,12 @@ static void refused(struct trial t,struct fault fault,unsigned issued) {
 
 #include "test_pro112_completion.inc"
 #include "test_pro112_omit.inc"
+#include "test_pro112_reset_timing.inc"
 
 int main(void) {
     completion_tests();
     omission_tests();
+    reset_timing_tests();
     d11_guard_tests();
     recovery_tests();
     unsigned cases=0;

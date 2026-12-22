@@ -10,12 +10,48 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### D11 reset implementation review scope · 21 December 2026
+### D11 rev 42 reset implementation review · 21 December 2026
 
-From abd6a5885 with main ed685b4dd reviewed. Compare published driver
-sequences and register definitions with the rev 42 wrapper receipts and
-public RAM model. No imported driver build, hardware operations, attachment
-or DMA. Record source applicability and reset assumptions.
+**Keep both assertions in the reference sequence.** No native reset is
+qualified. The available documentation confirms register locations and
+software behavior. I found no BCM4360 rev 3 hardware specification for
+same-level assertion side effects, a required edge or minimum reset time.
+
+- The [rev 42 MAC caller](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/mac/bmac_clk.c#L293-L320)
+  passes PHY clock enable (4) through the [MAC adapter](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/core/env_mac.c#L37-L40).
+  With no other flags the [wrapper reset](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/chip/si.c#L538-L590)
+  produces IOCTL 7, RESET 1, a 10 µs delay, release while reset reads
+  asserted, IOCTL 5 and a 1 µs delay. Disable has an already-asserted
+  shortcut. Reset does not. The [reconstruction notes](https://github.com/xZinio/bcm4360/blob/6a58d4ea39b5b1fff775aa6dfd98a6394743edd5/docs/re/spec/chip.md#L435-L466)
+  and implementation share provenance. They agree with the saved STA
+  request order but cannot independently prove silicon requirements.
+  Keep the stricter host guard on stale reads, timeouts and failed release.
+- [Linux BCMA](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/core.c#L42-L76)
+  and [brcmfmac](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c#L350-L384)
+  can skip assertion during disable, before configuring forced clocks.
+  [Broadcom DHD](https://android.googlesource.com/kernel/common/+/4f750cefc34ed7fc0ba4ef8b72d28b7924c24c6e/drivers/net/wireless/bcmdhd/aiutils.c#878)
+  asserts before forcing clocks. None establishes this card's behavior.
+- [Agent definitions](https://android.googlesource.com/kernel/common/+/4f750cefc34ed7fc0ba4ef8b72d28b7924c24c6e/drivers/net/wireless/bcmdhd/include/aidmp.h#311)
+  and [Linux definitions](https://github.com/torvalds/linux/blob/v6.12/include/linux/bcma/bcma_regs.h#L28-L43)
+  agree on wrapper offsets 0x408, 0x800 and 0x804. The names RESETREADID
+  and RESETWRITEID do not establish a completion counter or safe access.
+  The [rev 42 b43 RFC](https://lists.openwall.net/linux-kernel/2026/11/12/3238)
+  changes PHY reset via IOCTL, a separate operation from wrapper RESETCTRL.
+
+Run `make test-pro112-preserve`. The new host timing test sweeps delivery
+lags 0–6001 µs in each phase. It assumes ordered reads and zero other
+latency. With 10 µs lag the modeled assertion can arrive just as the
+software wait ends. The lower bound on time from delivery to release is
+then zero, even with matching readback. This says nothing about actual
+pulse duration on this unit, especially if reset was high at entry.
+The guard counts the final 1 µs delay against its 6000 µs phase deadline.
+A late finish still fails after the last store. No recovery is implied.
+
+12,004 delivery cases, aggregate deadline tests, 145 Python tests and
+ASan/UBSan passed. All twelve archive results reproduced. No imported
+driver execution, device access, attachment or DMA. Next compare a bounded
+post-readback hold in RAM including stale levels, lost assertion and late
+release. Keep the distinction between time at a level and proof of delivery.
 
 ### Initial D11 assertion decision · 21 December 2026
 
