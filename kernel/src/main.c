@@ -1206,7 +1206,11 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
          (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily") ||
                    scratch_take(&p, " srvros.air62-home=scanout") || scratch_take(&p, " srvros.air62-home=backing") ||
-#ifdef SRVROS_AIR62_PRESENT
+#ifdef SRVROS_AIR62_SAVED
+                   scratch_take(&p, " srvros.air62-home=saved") ||
+#elif defined(SRVROS_AIR62_WIFI)
+                   scratch_take(&p, " srvros.air62-home=wifi") ||
+#elif defined(SRVROS_AIR62_PRESENT)
                    scratch_take(&p, " srvros.air62-home=present") ||
 #elif defined(SRVROS_AIR62_MOTION)
                    scratch_take(&p, " srvros.air62-home=motion") ||
@@ -3285,7 +3289,11 @@ void kmain(void) {
     bool standard_desktop = ssd_session && !ssd_browse;
     bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
 #ifdef SRVROS_AIR62_REHEARSE
-#ifdef SRVROS_AIR62_PRESENT
+#ifdef SRVROS_AIR62_SAVED
+    bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=saved");
+#elif defined(SRVROS_AIR62_WIFI)
+    bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=wifi");
+#elif defined(SRVROS_AIR62_PRESENT)
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=present");
 #elif defined(SRVROS_AIR62_MOTION)
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=motion");
@@ -3303,6 +3311,13 @@ void kmain(void) {
     bool observe62 = backing62 || cmdline_has_token(cmdline,"srvros.air62-home=scanout");
     bool home62 = observe62 || home_trial || cmdline_has_token(cmdline,"srvros.air62-home=daily");
     if (ssd_browse || ssd_session || home62) {
+#ifdef SRVROS_AIR62_WIFI
+        if (!display_profile_is_air62_wifi_board() || !cmdline_tokens_unique(cmdline)) {
+            console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
+            console_sync();
+            halt_forever();
+        }
+#endif
         if ((home62 && !standard_desktop) || !display_profile_is_air62_board() ||
             !air62_ssd_profile(cmdline,false,false,false,false,false,false,true,ssd_release)) {
             console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
@@ -4047,7 +4062,12 @@ void kmain(void) {
     bool ordinary_bcm_wifi = !ehci_display && !ehci_trackpad_desktop_trial && (!ehci_s3_regular || wifi_resume_check) &&
         !cmdline_has_token(cmdline,"srvros.capture=wifi-firmware") && bcm4331_desktop_configured();
     bool bcm_wifi_desktop = ehci_s3_wifi || ehci_wifi_desktop || ordinary_bcm_wifi;
-    if (!air61_wifi && !ehci_display && !ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
+#ifdef SRVROS_AIR62_WIFI
+    const bool defer_radio = map62;
+#else
+    const bool defer_radio = air61_wifi;
+#endif
+    if (!defer_radio && !ehci_display && !ehci_ethernet_desktop && !bcm_wifi_desktop && !ehci_s3_regular) e1000_init();
     if(virtio_baseline) {
         virtio_net_init();
         virtio_net_print_status();
@@ -4102,6 +4122,9 @@ void kmain(void) {
         console_write("air71-wifi: ordinary network worker deferred for private attach\n");
 #elif defined(SRVROS_AIR_BCM4360)
     else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
+#endif
+#ifdef SRVROS_AIR62_WIFI
+    else if(defer_radio)console_write("air62-wifi: network deferred to Home\n");
 #endif
     else if(air61_wifi)console_write("air61-wifi: network deferred to Home\n");
     else if(air_wifi)console_write("air-edimax: network selection deferred to Home\n");

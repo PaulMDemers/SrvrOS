@@ -12,7 +12,13 @@
 #include "fixtures/wpa2-ccmp-synthetic.h"
 #include "../kernel/diagnostics/bcm4360_sta.c"
 #define SRVROS_BCM4360_MODEL
+#ifdef TEST_AIR62_WIFI
+#define SRVROS_AIR62_WIFI
+#endif
 #include "../kernel/diagnostics/air_bcm4360.c"
+#ifdef TEST_AIR62_WIFI
+#undef SRVROS_AIR62_WIFI
+#endif
 
 static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
@@ -57,10 +63,18 @@ static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
+#ifdef TEST_AIR62_WIFI
+bool display_profile_is_air62_wifi_board(void) { return air61_rx && !IS("air61wrong"); }
+bool display_profile_is_air61_wifi_board(void) { return IS("air61both"); }
+#else
 bool display_profile_is_air61_wifi_board(void) { return air61_rx || !strncmp(scenario,"air61",5); }
+#endif
 static bool air71_rx;
 bool display_profile_is_air71_board(void) { return (air71_home && manual_case) || air71_rx || !strncmp(scenario,"air71",5); }
 bool display_profile_is_air72_board(void) {
+#ifdef TEST_AIR62_WIFI
+    return false;
+#endif
     if(display_profile_is_air71_board())return IS("air71both");
     return !IS("profile") && (!display_profile_is_air61_wifi_board() || IS("air61both"));
 }
@@ -175,6 +189,13 @@ static bool bcm_desktop_stop(void);
 static void bcm_forget(void *p,size_t size) { memset(p,0,size); }
 #ifdef SRVROS_AIR71_CONNECTED
 static bool connected_clean,connected_done,bcm_home_ready;
+#ifdef SRVROS_AIR71_SAVED
+/* The host radio model has no ACPI tables. Check the observation phase
+ * against the real foreground lifetime, including a refused start. */
+static void air71_battery_tables(const char *phase) {
+    assert(!strcmp(phase,connected_done?"retired":"preflight"));
+}
+#endif
 static struct { struct { void *address; } *response; } rsdp_request,memmap_request;
 static bool battery_home_display_session_run(void *,void *);
 bool workspace_log_active(void) { return !connected_done; }
@@ -3029,6 +3050,23 @@ int main(int argc,char **argv) {
     route_counts_test();
 #endif
     assert(argc==2);scenario=argv[1];
+#ifdef SRVROS_AIR62_SAVED
+    if(IS("totals")) {
+        lease.frames_tx=4;lease.frames_rx=5;
+        reset_generation();
+        lease.frames_rx=1;
+        struct air62_wifi_status w=air62_wifi_status();
+        assert(!w.tx && w.rx==1 && w.total_tx==4 && w.total_rx==6);
+        struct air62_ping_status p={0};
+        air62_ping_record(&p,0x5101,25,false,true);
+        air62_ping_record(&p,1,100,true,false);
+        air62_ping_record(&p,2,100,true,true);
+        air62_ping_record(&p,1,25,false,true);
+        assert(p.gateway_tries==1 && p.gateway_ok==1 && p.manual_tries==2 && p.manual_ok==1);
+        puts("PASS Air6,2 lease reset and ping accounting");
+        return 0;
+    }
+#endif
     if(IS("dualband")) {
         networks.count=4;
         for(unsigned i=0;i<4;i++) {
@@ -3125,7 +3163,11 @@ int main(int argc,char **argv) {
         puts("PASS BCM4360 profilestore");
         return 0;
     }
+#ifdef TEST_AIR62_WIFI
+    bool air61_settings=!strncmp(scenario,"air62-home",10);
+#else
     bool air61_settings=!strncmp(scenario,"air61-home",10);
+#endif
     if(air61_settings)scenario+=6;
     beacon_loss=IS("homebeaconloss");
     lease_loss=IS("homeexpiry");
@@ -3217,6 +3259,18 @@ int main(int argc,char **argv) {
     air_bcm4360_prepare(mode);
     assert(!calls && !writes);
     bool air61_test=display_profile_is_air61_wifi_board();
+#ifdef TEST_AIR62_WIFI
+    air61_test=air61_settings;
+    if(!air61_settings) {
+        air61_rx=true;
+        cfg[4]=dev.bar[0]=0xb0600004;
+        cfg[6]=dev.bar[2]=0xb0400004;
+        if(IS("bar"))cfg[6]^=0x400000;
+        assert(!air_bcm4360_probe(IS("scope")?AIR_BCM_HOME:AIR_BCM_PROFILES));
+        assert(!calls && !writes && !maps && !grants);
+        return 0;
+    }
+#endif
     if(air61_test && !IS("air61wrong")) {
         cfg[4]=dev.bar[0]=0xb0600004;
         cfg[6]=dev.bar[2]=0xb0400004;
@@ -3470,6 +3524,10 @@ int main(int argc,char **argv) {
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
             if(retry_focus)assert(startup_filters==2);
+#ifdef SRVROS_AIR62_SAVED
+            if(cold_join)assert(air62_session.auto_attempts==1 && air62_session.auto_connected==1 && air62_session.saved && !air62_session.saves && air62_session.leases==1);
+            if(IS("homeprofiles"))assert(air62_session.saves && air62_session.leases==2);
+#endif
             if(miss_twice) {
                 assert(!passed && retired && !binding.ready && !home.owner && !radio_result.tx_maps);
                 assert(!maps && !(cfg[1]&MASTER) && !provider_live && pool_blank());
@@ -3496,6 +3554,16 @@ int main(int argc,char **argv) {
                 return 0;
             }
             if(manual_case) {
+#ifdef TEST_AIR62_WIFI
+                struct air62_wifi_status wifi=air62_wifi_status();
+#ifdef SRVROS_AIR62_SAVED
+                assert(!session_only && wifi.total_tx>=wifi.tx && wifi.total_rx>=wifi.rx && wifi.leases);
+#else
+                assert(session_only);
+#endif
+                assert(!profile_written && wifi.attached && wifi.started && wifi.published &&
+                       wifi.rows && wifi.connected && wifi.configured && wifi.removed && wifi.retired && wifi.closed);
+#endif
                 assert(home.rejections==1 && home.closed && home.exited && home.removed && home.exit_connected!=manual_disconnect);
                 assert(rejoin.complete && passed && retired && epoch==(manual_reconnect?2u:1u) && proof_erased && !provider_live);
                 assert(rejoin.scrubs==(manual_reconnect?4u:3u) && pool_blank() && !maps && !(cfg[1]&MASTER));

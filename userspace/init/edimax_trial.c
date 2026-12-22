@@ -243,22 +243,24 @@ int air_reconnect_main(unsigned cycle) {
 /* Exercise the local link between the sixth and seventh requests.
  * One small echo at a time, never catch up with a burst after a delay.
  * Only use this lease's private gateway. Stop on a silent gateway. */
-static bool air_gateway_run(bool timed) {
-    enum { TARGET=1040, LIMIT=1060, GAP_US=50000, WINDOW_US=80000000 };
+static bool air_gateway_run(bool timed, bool quick) {
+    enum { GAP_US=50000 };
+    const unsigned target=quick?3:1040, limit=quick?6:1060;
+    const long window=quick?5000000:80000000;
     struct srv_net_status_info net;
     if (srv_net_status_info(&net) || !net.worker_started || !net.dhcp_configured ||
         !net.local_ip || net.local_ip==net.router_ip) return false;
     uint32_t router=net.router_ip, local=net.local_ip;
     if (router>>24!=10 && router>>20!=0xac1 && router>>16!=0xc0a8) return false;
     long start=srv_monotonic_us(),due=start;
-    if (start<0 || start>INT64_MAX-WINDOW_US-GAP_US) return false;
+    if (start<0 || start>INT64_MAX-window-GAP_US) return false;
     unsigned attempts=0,replies=0,misses=0;
     long previous=start,peak=0;
-    while (attempts<LIMIT && replies<TARGET && misses<4) {
+    while (attempts<limit && replies<target && misses<4) {
         long now;
         while ((now=srv_monotonic_us())>=0 && now<due)
             if (srv_sleep_ticks(1)) return false;
-        if (now<start || now-start>=WINDOW_US || srv_net_status_info(&net) ||
+        if (now<start || now-start>=window || srv_net_status_info(&net) ||
             !net.worker_started || !net.dhcp_configured || net.router_ip!=router ||
             net.local_ip!=local) break;
         if (now-previous>peak) peak=now-previous;
@@ -277,12 +279,16 @@ static bool air_gateway_run(bool timed) {
     printf("air-gateway: attempts=%u replies=%u span_us=%llu\n",
            attempts,replies,(unsigned long long)(end-start));
     fflush(stdout);
-    return replies==TARGET && end-start>=GAP_US*(TARGET-1) && end-start<=WINDOW_US;
+    return replies==target && end-start>=GAP_US*(target-1) && end-start<=window;
 }
 
 /* Standalone background client for a manually requested drag comparison. */
+int air_gateway_quick_main(void) {
+    return air_gateway_run(false,true)?0:1;
+}
+
 int air_gateway_trial_main(void) {
-    return air_gateway_run(true)?0:1;
+    return air_gateway_run(true,false)?0:1;
 }
 
 static bool air_http_series(const char *directory, unsigned cycle, bool internal) {
@@ -292,7 +298,7 @@ static bool air_http_series(const char *directory, unsigned cycle, bool internal
     if (start<0 || start>INT64_MAX-AIR_REQUESTS*AIR_INTERVAL_US) return false;
     unsigned count = cycle==1 ? AIR_REQUESTS : 1;
     for (unsigned i=0; i<count; i++) {
-        if (internal && i==AIR_REQUESTS-1 && !air_gateway_run(false)) return false;
+        if (internal && i==AIR_REQUESTS-1 && !air_gateway_run(false,false)) return false;
         long due = start + (long)i*AIR_INTERVAL_US;
         long now;
         while ((now=srv_monotonic_us())>=0 && now<due)

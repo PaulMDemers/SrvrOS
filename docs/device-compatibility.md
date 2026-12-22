@@ -2,11 +2,11 @@
 
 Baseline reviewed 19 December 2026 against [main at 300e05a0e](https://github.com/PaulMDemers/SrvrOS/commit/300e05a0e).
 The Air6,1 Wi-Fi results include the two-boot test of release `14a29ac3c1550661`.
-Air6,2 reviewed 22 December 2026 through [the synchronized Home merge](https://github.com/PaulMDemers/SrvrOS/pull/684).
+Air6,2 reviewed 22 December 2026 through [private Home release `11b8a6446c8a4dd3`](machines/macbookair6-2.md#saved-wi-fi-desktop-return-11b8a6446c8a4dd3).
 Air7,1 reviewed 22 December 2026 through [Saved Home release `7d205a635fa64b5c`](machines/macbookair7-1.md#saved-home-trackpad-timing).
 
 Seven Intel Macs have run the native desktop. Six have demonstrated tear-free
-presentation on the internal panel. Four have connected using built-in Wi-Fi.
+presentation on the internal panel. Five have connected using built-in Wi-Fi.
 Two more models are planned. No model has a qualified internal-disk installation.
 
 **How to read the tables** — **Yes** means the function worked on the recorded
@@ -56,7 +56,7 @@ measurements do not count as a lid suspend and wake cycle.
 
 | Capability | Air6,1 | Air6,2 | Air7,1 | Air7,2 | Pro8,1 | Pro11,2 | Pro12,1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Built-in Wi-Fi | Yes | — | Yes | Yes | Limited | — | Blocked |
+| Built-in Wi-Fi | Yes | Yes | Yes | Yes | Limited | — | Blocked |
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -80,10 +80,10 @@ does not qualify a physical device.
 ### MacBookAir6,2
 
 - **Display and input.** [Three USB Home launches](machines/macbookair6-2.md#physical-home-return-f485a6abd9575e4c) recorded 1,505 synchronized flips, zero late latches and full display mapping restoration after each exit. Continuous input servicing worked across launches. The extended duration check was waived. [Two-finger scrolling](machines/macbookair6-2.md#physical-vertical-reversal-return-2026-12-15) passed in both vertical directions. Horizontal scrolling remains untested.
-- **Power and sensors.** Earlier runs verified the [menu percentage, AC disconnect and reconnect, and panel brightness](machines/macbookair6-2.md#battery-and-brightness-return-2026-12-15) and [CPU temperature and one fan](machines/macbookair6-2.md#sensor-trial-return-2026-12-15-local). The synchronized build skipped service startup. The [regular profile](machines/macbookair6-2.md#regular-desktop-2026-12-22) now starts these services before Home. The combined profile still needs physical confirmation.
+- **Power and sensors.** Earlier runs verified the [menu percentage, AC disconnect and reconnect, and panel brightness](machines/macbookair6-2.md#battery-and-brightness-return-2026-12-15) and [CPU temperature and one fan](machines/macbookair6-2.md#sensor-trial-return-2026-12-15-local). The [regular synchronized desktop](machines/macbookair6-2.md#regular-desktop-return-643916abaae1b9c6) confirmed fresh battery data on AC and both sensor services in one session.
 - **Storage.** [USB Home](machines/macbookair6-2.md#daily-home-result-and-desktop-diagnostics-scope) restored files and settings. Use `desktop ssd` to opt into [read-only ext4 browsing and SMART](machines/macbookair6-2.md#health-return-and-integration-scope-2026-12-19) on the matched AHCI layout. A [later SSD shutdown](machines/macbookair6-2.md#reopen-return-ce3edc07339ccf6d-and-corrective-scope) stopped at the interrupt-status check. The three-launch USB test did not exercise the SSD.
 - **Lighting and audio.** [Keyboard brightness](machines/macbookair6-2.md#keyboard-illumination-range-and-settings) reached 255, but the manual return to zero was unconfirmed. The [speaker test](machines/macbookair6-2.md#first-audio-return) confirmed one tone. Volume, mute and headphones remain unverified.
-- **Wi-Fi.** The shared BCM4360 PCI ID does not qualify the Air6,1 Wi-Fi profile here.
+- **Wi-Fi.** The [private BCM4360 desktop](machines/macbookair6-2.md#saved-wi-fi-desktop-return-11b8a6446c8a4dd3) obtained a DHCP lease, received 3/3 automatic and 4/4 manual Ping replies and retired the radio cleanly. The operator chose a one-time connection. Saved networks and automatic startup passed controller simulations only on this model.
 
 ### MacBookAir7,1
 

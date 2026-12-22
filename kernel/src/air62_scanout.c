@@ -1,6 +1,9 @@
 /* Air6,2 only. Survey the inherited pipe before Home starts. The Air6,1
  * observer supplies register definitions, never addresses of usable slots. */
 #include "air62_scanout.h"
+#ifdef SRVROS_AIR62_WIFI
+#include "air62_wifi.h"
+#endif
 #include <limine.h>
 #include <srvros/console.h>
 #include <srvros/display_access.h>
@@ -338,7 +341,13 @@ static bool observe_session(const char release[16],bool panel_bound,bool backing
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
 #ifdef SRVROS_AIR62_PRESENT
+#ifdef SRVROS_AIR62_SAVED
+    put("air62-present-v8 release=");
+#elif defined(SRVROS_AIR62_WIFI)
+    put("air62-present-v7 release=");
+#else
     put("air62-present-v6 release=");
+#endif
 #elif defined(SRVROS_AIR62_MOTION)
     put("air62-motion-v1 release=");
 #elif defined(SRVROS_AIR62_FLIP)
@@ -378,6 +387,30 @@ static bool observe_session(const char release[16],bool panel_bound,bool backing
     field("ram_home",sessions.temporary);field("park_reuse",sessions.number>1 && park_verified==2);
     field("max_progress_us",desk.max_progress_us);
     report_services();
+#ifdef SRVROS_AIR62_WIFI
+    struct air62_wifi_status wifi=sessions.number==1?air62_wifi_status():(struct air62_wifi_status){0};
+    field("wifi_attach",wifi.attached);field("wifi_start",wifi.started);
+    field("wifi_publish",wifi.published);field("wifi_rows",wifi.rows);
+    field("wifi_connected",wifi.connected);field("wifi_dhcp",wifi.configured);
+    field("wifi_removed",wifi.removed);field("wifi_retired",wifi.retired);
+    field("wifi_closed",wifi.closed);field("wifi_tx",wifi.tx);field("wifi_rx",wifi.rx);
+#ifdef SRVROS_AIR62_SAVED
+    field("wifi_total_tx",wifi.total_tx);
+    field("wifi_total_rx",wifi.total_rx);
+    field("wifi_leases",wifi.leases);
+    field("wifi_auto_connected",wifi.auto_connected);
+    field("wifi_auto_attempts",wifi.auto_attempts);
+    field("wifi_saves",wifi.saves);
+    field("wifi_saved",wifi.saved);
+    field("wifi_forgets",wifi.forgets);
+    field("wifi_profile_error",wifi.profile_error);
+    struct air62_ping_status ping=sessions.number==1?air62_pings:(struct air62_ping_status){0};
+    field("wifi_gateway_tries",ping.gateway_tries);
+    field("wifi_gateway_ok",ping.gateway_ok);
+    field("wifi_manual_tries",ping.manual_tries);
+    field("wifi_manual_ok",ping.manual_ok);
+#endif
+#endif
     field("usb_wait",input_counts.waits);field("usb_scan",input_counts.scans);
     field("usb_upload",input_counts.uploads);field("usb_blocked",input_counts.blocked);
     field("usb_served",input_counts.served);field("usb_pairs",input_counts.pairs);

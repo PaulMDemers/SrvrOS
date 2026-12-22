@@ -97,12 +97,17 @@ static bool profile_publish(uint64_t generation,uint64_t serial) {
     if(!home.owner || !wifi_service_profiles(home.owner,&home,generation,serial-1,
         profiles.saved,profiles.offline,profiles.error))return false;
     if(!profiles.paused && profiles.list.count) {
+#ifdef SRVROS_AIR62_SAVED
+        const bool prefer_channel=true;
+#else
+        const bool prefer_channel=air71_home;
+#endif
         for(unsigned n=0;n<profiles.list.count;n++)
-        for(unsigned pass=0;pass<(air71_home?2u:1u);pass++)
+        for(unsigned pass=0;pass<(prefer_channel?2u:1u);pass++)
         for(unsigned i=0;i<personal.count;i++) {
             if((profiles.offline&(1u<<i)) || profile_find(i)!=&profiles.list.peer[n])continue;
             /* Try the saved channel before a same-name alternate. */
-            if(air71_home && (personal.row[i].channel!=profiles.list.peer[n].channel)!=pass)continue;
+            if(prefer_channel && (personal.row[i].channel!=profiles.list.peer[n].channel)!=pass)continue;
             const struct srv_wifi_select select={.version=SRV_WIFI_VERSION,.size=sizeof select,
                 .owner=home.owner,.generation=generation,.index=i};
             if(wifi_service_request(SRV_WIFI_CONNECT,&select)!=SRV_WIFI_OK)return false;
@@ -242,7 +247,7 @@ static void home_connected(void) {
     if(profiles.remember) {
         if(profile_commit(&profiles.candidate,false)) {
             profiles.saved|=1u<<personal.index;
-#ifdef SRVROS_AIR71_SAVED
+#if defined(SRVROS_AIR71_SAVED) || defined(SRVROS_AIR62_SAVED)
             for(unsigned i=0;i<personal.count;i++)
                 if(profile_equal(&profiles.candidate,personal.row[i].ssid,personal.row[i].size))
                     profiles.saved|=1u<<i;
@@ -253,9 +258,15 @@ static void home_connected(void) {
         profiles.remember=false;
         wifi_service_profile_result(home.owner,&home,profiles.saved,profiles.error);
     }
+#ifdef SRVROS_AIR62_SAVED
+    bool automatic=profiles.automatic;
+#endif
     profiles.delay=0;
     profiles.automatic=false;
     home.connected=home.connect && wifi_service_finish(home.owner,&home,&home.command,true);
+#ifdef SRVROS_AIR62_SAVED
+    if(home.connected && automatic)++air62_session.auto_connected;
+#endif
     if(home.connected && rejoin.surveyed)connection_clock.connected=timer_monotonic_us();
 }
 

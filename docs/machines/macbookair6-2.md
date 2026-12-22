@@ -1,6 +1,10 @@
 # MacBookAir6,2 bring-up
 
-2026-12-15. Native console boot, USB persistence, raw trackpad capture desktop pointer event delivery, trial brightness controls and menu exit with automatic reporting verified.
+The USB Home desktop bring-up is complete for the agreed scope. For this
+laptop with Wi-Fi, use [private Home v29](#private-saved-wi-fi-desktop-v29).
+The portable build defaults to offline v27 and requires no private radio
+object. See the [compatibility matrix](../device-compatibility.md#macbookair62)
+for the limits of the native evidence.
 
 ## Regular desktop (2026-12-22)
 
@@ -31,8 +35,8 @@ session number. Preserve the reports for diagnostics.
 The preceding sustained build completed three operator-accepted sessions
 with 1,505 flips, no late latches and all 2,712 mappings restored each time.
 The operator waived the extended duration check. The longest recorded
-session was 21.6 seconds. The integrated service startup and battery
-indicator still need physical confirmation on the synchronized profile.
+session was 21.6 seconds. The [regular desktop return](#regular-desktop-return-643916abaae1b9c6)
+confirmed the integrated providers in one synchronized session. Use v29 for built-in Wi-Fi on the first desktop launch.
 
 ## Scope and coordination
 
@@ -3101,3 +3105,161 @@ display reports on later boots. Keep USB Home, read-only opt-in SSD,
 legacy profiles and the display and shutdown refusal paths. Record
 provider readiness in session evidence. Physical provider confirmation
 is distinct from the waived duration check.
+
+### Regular desktop return 643916abaae1b9c6
+
+Release `643916abaae1b9c6` from `7b5c3f260` passed the regular synchronized
+Home and services check. The operator reported everything worked except
+Wi-Fi. The single 48.6-second session recorded fresh battery data with
+AC present, CPU and fan readings, panel and keyboard lighting availability
+and ready audio. All 915 flips latched on time. The input service rearmed
+all 1,570 transfers. Desktop exit restored all 2,712 mappings.
+
+The collector verified the installed image, Ubuntu EFI files and recovery
+release `f70946c32098ef3f`. Only workspace metadata and the display report
+changed. This boot provided no second session, AC transition or SSD report.
+The earlier SSD shutdown refusal remains open.
+
+Ubuntu identifies a BCM4360 at `03:00.0` (14e4:43a0 revision 03, Apple
+106b:0117). The synchronized kernel lacked the BCM4360 driver and its
+boot recipe did not request one. This run provides no association or
+network traffic evidence. Compare the Air6,1 hardware checks with the
+Air6,2 board and PCI layout before enabling any radio access.
+
+### Air6,2 Wi-Fi integration scope
+
+Starting from 7b5c3f260 and the desktop return, reuse the Air6,1 BCM4360
+Settings path in a private Air6,2 synchronized Home build. Ubuntu reports
+03:00.0, 14e4:43a0 rev 03, 106b:0117, 32 KiB registers at 0xb0600000 and
+2 MiB RAM at 0xb0400000. The installed Broadcom STA object matches the
+pinned hash. Keep the ordinary image offline, retain the hardware and DMA
+checks and use the existing session-only network UI for this first boot.
+Check attach, join, address configuration and clean retirement together.
+
+### Private synchronized Wi-Fi desktop (v28)
+
+Build locally with `make -j3 air62-wifi` and stage with
+`python3 tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-wifi`
+using the prepared Home workspace ID. This image links the locally installed,
+hash-checked Broadcom STA object. Keep the kernel and stage private.
+The ordinary v27 build and recovery selection stay independent of STA.
+
+The first Home launch uses the Air6,1 controller and the Air6,2 display
+and input services. The exact board, PCI layout, controller watchdog,
+DMA fencing and retirement checks still apply. A clean attach refusal
+leaves Home offline. Reopening from Console does not reclaim the radio.
+Internal SSD access stays opt-in and read-only.
+
+In Settings → Wi-Fi, select a WPA2-Personal network and enter the password
+locally. The connection lasts for this session. No saved profile or wrapping
+key is used. Once connected, a background check requests three replies
+from the local private IPv4 gateway. A router can decline pings even when
+DHCP succeeds. The check does not test internet access. Leave the connection
+active when exiting Home to exercise automatic disconnect and retirement.
+
+The v7 display report includes radio attachment, network list availability,
+connection and DHCP flags, data frame counters, provider removal and shutdown
+status without recording SSIDs or credentials. The host model covers board,
+scope, subsystem and BAR refusal, manual join, disconnect and reconnect.
+See the [first physical Wi-Fi result](#first-private-wi-fi-return-d7d5a1646bbaa35b) for the current limits.
+
+### First private Wi-Fi return d7d5a1646bbaa35b
+
+The operator connected and saw Ping OK, but manual Ping in Network Utility
+failed. Release `d7d5a1646bbaa35b` from `ac5c8bedc` reported 12 rows,
+a connected station, DHCP, clean disconnection, provider removal and radio
+retirement. Preserve the REVIEW result. The final lease recorded zero
+transmitted and one received data frame. The report cannot establish a
+gateway round trip or internet reachability.
+
+The 69.5-second session completed 1,860 flips with no late latches, restored
+all 2,712 mappings and rearmed all 3,462 serviced transfers. Ubuntu EFI,
+the installed payload and recovery were verified. Only the display report
+and USB metadata changed. No SSD trial ran.
+
+The verified RAM image lacks both programs used by Network Utility,
+`/fat/bin/ping` and `/fat/bin/host`. The automatic check uses `/init`.
+Include both utilities in the Air6,2 Home image and exercise their exact
+paths on a disposable guest network.
+
+After adding both commands, `tools/host-env.sh python3 -B tools/air62_home_smoke.py --network`
+booted the rebuilt Home archive on an isolated Q35 network. The packaged
+Ping command received four replies from the virtual gateway. The DNS helper
+printed its usage and exited successfully. Live DNS and the corrected
+Network Utility on the physical laptop remain unverified.
+
+### Saved network integration scope
+
+On the Air6,2 Wi-Fi branch at d49f12400, keep v28 session-only. Add a
+separate private build with the shared saved-network controller, a local
+Air6,2 wrapping key, USB profile storage, and counters across connection
+generations. The first trial will exercise Save & join, the short gateway
+check, manual Ping and DNS lookup. A subsequent cold start is needed to
+confirm automatic connection on this unit. Keep the firmware recovery
+entry, read-only SSD policy, synchronized Home and radio retirement checks.
+
+### Private saved Wi-Fi desktop (v29)
+
+Build with `make -j3 air62-saved`, then use
+`python3 tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-saved`.
+The offline default and v28 remain separate. The first desktop owns the
+radio. Console relaunches and the optional read-only SSD desktop do not
+claim it again. Keep Home attached through shutdown.
+
+In Settings → Wi-Fi, **Save & join** remembers a WPA2-Personal network
+after connection. Enter alone joins once. **Forget** removes a saved
+entry. At startup the controller tries visible saved networks, preferring
+the saved channel. Up to eight entries fit in the sealed 544-byte
+`/work/srvros-work/air62-networks-v1.bin` on USB Home. The private kernel
+contains the wrapping key from `~/.local/share/srvros/private/air62-wifi-v1.key`.
+Protect that file, the image, EFI copies and the USB. Anyone with the
+image and profile could recover reusable network credentials. Do not
+publish them or include the profile in diagnostic archives.
+
+The v8 presentation report keeps the final lease's post-DHCP frame counts
+and adds totals across resets, completed leases, save and automatic join
+results, and separate gateway and manual Ping attempts and replies.
+Transmit counts cover frames accepted for transmission, including queued
+frames. They do not establish delivery. A simulated reset reproduced
+zero final transmissions and one receive after earlier traffic. The v7
+report cannot establish whether the physical connection reset.
+
+Run `make test-air62-saved test-air62-wifi` for the simulated controller.
+For hardware, save once, check the automatic gateway result, Ping the
+router by IPv4 and use DNS lookup on example.com. Exit connected and
+reboot. Check for automatic connection on the next saved-profile boot
+before entering anything. The physical result below covers the one-time connection.
+
+### Saved Wi-Fi desktop return 11b8a6446c8a4dd3
+
+On the first v29 boot (219e34a7a), the operator reported success.
+One DHCP lease recorded 10 transmitted and 12 received frames in both
+the final and cumulative counters. The gateway check received 3/3 replies
+and manual Ping received 4/4. No reconnect occurred in this sample.
+The report does not measure DNS answers.
+
+The driver closed, removed and retired the provider. Display restoration
+completed after 982 flips with zero late latches. Ubuntu returned first
+in boot order with no BootNext and recovery f70946c32098ef3f retained.
+The return check found only the new display report and workspace metadata
+changed. No optional SSD session ran.
+
+Keep the overall result at REVIEW. No profile commit, saved entry,
+storage error or autojoin attempt was recorded. The read-only USB check
+found no profile file. Automatic connection needs a successful explicit
+save first. The receipt does not identify which join button was used.
+
+
+### Desktop profile closeout
+
+The operator confirmed a deliberate one-time join on 11b8a6446c8a4dd3
+and waived a separate save and restart trial. Zero saved entries were
+expected. Retain the original REVIEW flag for the unused save checklist.
+Accept the on-device connection, traffic counters, Ping and radio teardown.
+Save and autojoin passed controller simulations. A live DNS answer was
+not separately recorded. Neither is a prerequisite for this handoff.
+
+The integration baseline is ba5945d0f with SrvrApps 5f574c75f,
+SrvrUI 4c05fc09c and SrvrPorts d1868d112. The physical result belongs to
+219e34a7a. Keep the installed private release and Ubuntu recovery available.
+The one-shot trial launcher is spent. Do not reuse its pre-boot record.

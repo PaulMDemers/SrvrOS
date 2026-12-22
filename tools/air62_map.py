@@ -65,6 +65,11 @@ PRESENT_KEYS = ("plane_writes flips copies draws slowest_us initial final starte
                 "elapsed tiles partial damage checks late worst gap first last return_latch return_last surface")
 
 
+SAVED_KEYS = ("wifi_total_tx wifi_total_rx wifi_leases wifi_auto_connected wifi_auto_attempts "
+              "wifi_saves wifi_saved wifi_forgets wifi_profile_error wifi_gateway_tries "
+              "wifi_gateway_ok wifi_manual_tries wifi_manual_ok")
+WIFI_KEYS = ("wifi_attach wifi_start wifi_publish wifi_rows wifi_connected wifi_dhcp "
+             "wifi_removed wifi_retired wifi_closed wifi_tx wifi_rx")
 PROVIDER_KEYS = "boot battery ac fan cpu audio keyboard panel"
 SERVICE_KEYS = "usb_wait usb_scan usb_upload usb_blocked usb_served usb_pairs usb_during_wait usb_rearmed usb_max"
 
@@ -157,7 +162,9 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     name = "air62-flip-v1" if flip else f"air62-map-v{version}"
     if motion:
         name = "air62-motion-v1"
-    providers = present and header.startswith(b"air62-present-v6 ")
+    saved = present and header.startswith(b"air62-present-v8 ")
+    wifi = saved or (present and header.startswith(b"air62-present-v7 "))
+    providers = wifi or (present and header.startswith(b"air62-present-v6 "))
     sustained = providers or (present and header.startswith(b"air62-present-v5 "))
     repeated = sustained or (present and header.startswith(b"air62-present-v4 "))
     service = repeated or (present and header.startswith(b"air62-present-v3 "))
@@ -170,6 +177,8 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
         name = "air62-present-v3" if service else "air62-present-v2" if latency else "air62-present-v1"
     if repeated:
         name = "air62-present-v6" if providers else "air62-present-v5" if sustained else "air62-present-v4"
+    if wifi:
+        name = "air62-present-v8" if saved else "air62-present-v7"
     if flip or pair:
         stages += "|frame"
     suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
@@ -179,6 +188,8 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
         suffix = fields(PRESENT_KEYS + (" session epoch ram_home park_reuse" if repeated else "")
                         + (" max_progress_us" if sustained else "")
                         + (" " + PROVIDER_KEYS if providers else "")
+                        + (" " + WIFI_KEYS if wifi else "")
+                        + (" " + SAVED_KEYS if saved else "")
                         + (" " + SERVICE_KEYS if service else "")
                         + (" " + LATENCY_KEYS if latency else ""))
     match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
@@ -269,6 +280,28 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     # The backing subreport correctly refused empty-slot admission.
     # The separate cooperative rehearsal accounts for the alias restore.
     report["review"] = []
+    if saved and ((m["session"] > 1 and any(m[k] for k in SAVED_KEYS.split()))
+                  or m["wifi_total_tx"] < m["wifi_tx"] or m["wifi_total_rx"] < m["wifi_rx"]
+                  or m["wifi_auto_connected"] > m["wifi_auto_attempts"]
+                  or m["wifi_gateway_ok"] > m["wifi_gateway_tries"] or m["wifi_gateway_tries"] > 6
+                  or m["wifi_manual_ok"] > m["wifi_manual_tries"]):
+        raise ValueError("Invalid Air6,2 session traffic evidence")
+    if wifi:
+        flags = [k for k in WIFI_KEYS.split() if k not in ("wifi_rows", "wifi_tx", "wifi_rx")]
+        if (any(m[k] > 1 for k in flags) or m["wifi_rows"] > 24
+                or (m["session"] > 1 and any(m[k] for k in WIFI_KEYS.split()))
+                or m["wifi_start"] > m["wifi_attach"] or m["wifi_publish"] > m["wifi_start"]
+                or m["wifi_removed"] > m["wifi_publish"] or m["wifi_connected"] > m["wifi_dhcp"]):
+            raise ValueError("Invalid Air6,2 Wi-Fi evidence")
+        if m["session"] == 1:
+            required = WIFI_KEYS.split()
+            if saved:
+                required = required[:-2] + ["wifi_total_tx", "wifi_total_rx", "wifi_leases"]
+                if m["wifi_profile_error"] or m["wifi_gateway_ok"] < 3 or m["wifi_manual_tries"] > m["wifi_manual_ok"]:
+                    report["review"].append("check saved network and ping results")
+            missing = [k for k in required if not m[k]]
+            if missing:
+                report["review"].append("unconfirmed " + ", ".join(missing))
     if providers:
         missing = [k for k in ("battery", "fan", "cpu", "audio", "keyboard", "panel") if not m[k]]
         if missing:

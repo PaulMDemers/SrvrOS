@@ -1144,13 +1144,13 @@ static const char *wifi_label(const struct srv_wifi_snapshot *v) {
     if(v->flags&SRV_WIFI_FAILED)return "Join failed";
     return "Wi-Fi idle";
 }
-/* Only the Air6,1 capture shortcut starts this child. Keep all synchronous
+/* Keep the Air6,1 shortcut and brief Air6,2 check asynchronous. Run
  * network calls off the compositor and reap at the existing status cadence. */
-static void gateway_start(struct session *s) {
+static void gateway_start(struct session *s,bool quick) {
     struct srv_wifi_snapshot view;
     if(s->gateway_started || s->exiting || srv_wifi_snapshot(0,&view)!=SRV_WIFI_OK ||
        !(view.flags&SRV_WIFI_CONNECTED) || strcmp(view.adapter,"Broadcom BCM4360"))return;
-    char *args[]={"/init","--air-gateway",NULL};
+    char *args[]={"/init",quick?"--air-gateway-quick":"--air-gateway",NULL};
     struct srv_exec_request request={.path=args[0],.argv=args,.flags=SRV_EXEC_BACKGROUND,
         .stdin_fd=0,.stdout_fd=1,.stderr_fd=2};
     long pid=srv_exec(&request);
@@ -1165,6 +1165,8 @@ static void wifi_update(struct session *s) {
     struct srv_wifi_snapshot v;
     int available=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK;
     s->wifi_flags=available?v.flags:0;
+    if(s->usb_home && !s->gateway_started && (s->wifi_flags&SRV_WIFI_CONNECTED) &&
+       !strcmp(v.adapter,"Broadcom BCM4360"))gateway_start(s,true);
     const char *label=available?wifi_label(&v):"";
     if(s->gateway_pid) {
         uint64_t status=1;
@@ -4500,7 +4502,7 @@ int main(int argc,char **argv) {
             if(drags.extended && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT) &&
                (key.modifiers&SRV_KEY_CTRL) && (key.modifiers&SRV_KEY_ALT) &&
                !(key.modifiers&(SRV_KEY_SHIFT|SRV_KEY_META)) && key.usage==0x0a) { /* HID G */
-                gateway_start(&s);
+                gateway_start(&s,false);
                 continue;
             }
             if((key.flags&SRV_KEY_DOWN_EVENT) && (key.modifiers&SRV_KEY_CTRL) &&
