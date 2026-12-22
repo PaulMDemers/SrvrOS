@@ -1877,6 +1877,24 @@ build/examples/hello-bundle/hello.elf: $(ZIG) $(USER_CRT0_OBJ) build/examples/he
 	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
 -include build/examples/hello-bundle/hello.c.d
 
+# Static TLS for the package client. Keep the host and target ABIs separate.
+SRVPKG_TLS := build/srvpkg-tls
+SRVPKG_TLS_SRC := $(SRVPKG_TLS)/src
+SRVPKG_TLS_HOST := $(SRVPKG_TLS)/host/libtls.a
+SRVPKG_TLS_GUEST := $(SRVPKG_TLS)/guest/libtls.a
+$(SRVPKG_TLS_SRC)/.ready: ports/srvros/mbedtls/stage.py ports/srvros/mbedtls/profile.h \
+		ports/srvros/mbedtls/srvr_platform.c $(wildcard ports/upstream/mbedtls/*.tar.bz2)
+	$(PYTHON) ports/srvros/mbedtls/stage.py $(@D)
+	@touch $@
+
+$(SRVPKG_TLS_HOST): $(SRVPKG_TLS_SRC)/.ready tools/srvpkg_tls.mk
+	$(MAKE) -f tools/srvpkg_tls.mk src=$(SRVPKG_TLS_SRC) out=$(@D) \
+		CC="$(HOST_CC)" AR="$(HOST_AR)" CFLAGS="-Os"
+
+$(SRVPKG_TLS_GUEST): $(SRVPKG_TLS_SRC)/.ready tools/srvpkg_tls.mk $(ZIG) $(USER_SYSROOT_HEADERS)
+	$(MAKE) -f tools/srvpkg_tls.mk src=$(SRVPKG_TLS_SRC) out=$(@D) \
+		CC="$(CC)" AR="$(AR)" CFLAGS="$(USER_CFLAGS) -Os -Wno-error" sdk="$(ZIG) $(USER_SYSROOT_HEADERS)"
+
 .PHONY: test-srvpkg
 SRVPKG_CORE := userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
 	userspace/srvpkg/main.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
@@ -1886,11 +1904,11 @@ SRVPKG_HOST_ZLIB := $(addprefix ports/upstream/zlib/,$(addsuffix .c,adler32 crc3
 SRVPKG_HEADERS := userspace/srvpkg/package.h userspace/srvpkg/repository.h userspace/srvpkg/vendor/monocypher-ed25519.h \
 	$(APP_BUNDLE_HEADER) $(APP_STORE_HEADER) kernel/include/srvros/sha256.h \
 	userspace/localauth/vendor/monocypher.h
-build/tools/srvpkg-host$(HOST_EXE): $(SRVPKG_CORE) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h)
+build/tools/srvpkg-host$(HOST_EXE): $(SRVPKG_CORE) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h) $(SRVPKG_TLS_HOST)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -DSRVPKG_HOST -D_XOPEN_SOURCE=700 -O2 -Wall -Wextra -Werror \
 		-idirafter userspace/lib/include -I shared/include -I kernel/include -I userspace/localauth/vendor \
-		-I ports/upstream/zlib $(filter %.c,$^) -o $@
+		-DSRVPKG_TLS -I $(SRVPKG_TLS_SRC)/include -I ports/upstream/zlib $(filter %.c %.a,$^) -o $@
 
 test-srvpkg: build/tools/srvapp-host$(HOST_EXE) build/tools/srvpkg-host$(HOST_EXE)
 	SRVPKG_NATIVE=$(word 2,$^) $(PYTHON) tools/test_srvpkg.py
@@ -1926,6 +1944,12 @@ $(eval $(call release_app_bundle,Network,$(USER_DESKNET),network,userspace/apps/
 $(eval $(call release_app_bundle,Find,$(USER_DESKFIND),find,userspace/apps/deskfind/bundle/manifest.json))
 $(eval $(call release_app_bundle,Profiles,$(USER_DESKPROFILES),profiles,userspace/apps/deskprofiles/bundle/manifest.json))
 $(eval $(call release_app_bundle,Packages,$(USER_SRVPKG),packages,userspace/srvpkg/bundle/manifest.json))
+
+build/app-bundles/Packages.app/Contents/resources/mbedtls-LICENSE.txt: $(SRVPKG_TLS_SRC)/.ready
+	@mkdir -p $(@D)
+	cp $(SRVPKG_TLS_SRC)/LICENSE $@
+
+build/app-bundles/Packages.valid: build/app-bundles/Packages.app/Contents/resources/mbedtls-LICENSE.txt
 
 build/app-bundles/Sketch.app/Contents/resources/welcome.txt: userspace/apps/desksketch/bundle/welcome.txt
 	@mkdir -p $(@D)
@@ -3568,11 +3592,13 @@ build/tests/document-view-host$(HOST_EXE): tools/test_document_view.c $(HOST_DES
 test-desktop: test-document-view
 
 SRVPKG_OBJ := $(SRVPKG_CORE:%.c=build/%.c.o) build/userspace/srvpkg/review.c.o build/userspace/srvpkg/sha256.c.o
+build/userspace/srvpkg/repo_http.c.o: $(SRVPKG_TLS_SRC)/.ready
+build/userspace/srvpkg/repo_http.c.o: private USER_CFLAGS += -DSRVPKG_TLS -I $(SRVPKG_TLS_SRC)/include
 $(SRVPKG_OBJ): USER_CFLAGS += -I kernel/include -I userspace/localauth/vendor -I ports/upstream/zlib -I $(DESK_WIDGETS_INCLUDE)
 build/userspace/srvpkg/sha256.c.o: kernel/src/sha256.c $(ZIG) $(USER_SYSROOT_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(USER_CFLAGS) -c $< -o $@
-$(USER_SRVPKG): $(ZIG) $(USER_CRT0_OBJ) $(SRVPKG_OBJ) build/userspace/localauth/vendor/monocypher.c.o $(ZLIB_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
+$(USER_SRVPKG): $(ZIG) $(USER_CRT0_OBJ) $(SRVPKG_OBJ) build/userspace/localauth/vendor/monocypher.c.o $(SRVPKG_TLS_GUEST) $(ZLIB_OBJ) $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
 	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
 -include $(SRVPKG_OBJ:.o=.d)
 
