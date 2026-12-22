@@ -11597,3 +11597,47 @@ device lookup warnings. Direct check of next_entry empty and menu
 unchanged. Native trial pending. Operator command in this directory
 is `sudo python3 -I launch.py --run`. On return collect once with
 `python3 -I -B collect.py` and inspect merge and handoff.stops.
+
+### 2026-12-22 — live coalescing return, visible tearing remains
+
+Physical release c54d3ec35f4ddf7f from 2b1f1c9e5, workspace 8ADF-57E0,
+session 00066340e966462c-00. Ubuntu boot changed to
+`ae7a8df3-abc4-4610-9d8e-1183e4312ae6`. Returned automatically per
+operator convention. Exit SHA-256
+`ef3a26e934b48a75b2f866ff8e5de00c0168da8a3ca0b4a4a4352cee8cc87362`.
+Collected with `python3 -I -B collect.py` in
+`../hardware-macbookpro12-1/merge-c54d3ec35f4ddf7f/`. Complete,
+do not rearm. Desktop exited normally, saved and cleaned up. EFI,
+Ubuntu loaders, standard and recovery releases, one-shot menu and USB
+archive verified. GRUB device lookup warnings persisted, next_entry
+empty. Only .srvros/meta changed among prior USB files. 100 Hz LAPIC
+calibrated, SSD samples running with no commands active, Wi-Fi fenced,
+translation off, GPU writes, retirement and grant zero.
+
+Operator observed tearing without stutter. Do not promote this policy.
+The script coalesced 42 of 96 moves (43.75% less scripted traffic
+than 90939aa338a4380d). 54 complete uploads, 175177728 bytes, peak
+two holds and zero fallbacks, repairs, interruptions or invalid
+triples. All 16 stop coordinates matched. Request to ordering took
+1038–10272 µs, median 5559.5 µs against a 20000 µs budget. Move 96
+reached x=128 in 5778 µs with nothing pending. Across all uploads,
+fresh sample to ordering took 1008–1052 µs. Longest gap between
+uploads was 33895 µs. Nine uploads repeated the previous x. The
+fastest oscillation could repeat x=128 for 99259 µs between changes.
+
+Local motion-comparison.csv pairs moves against the previous run.
+Running `python3 -I -B scan-opportunity.py` reconstructs the interval
+between uploads in scan-opportunity.csv. No scripted copy bracket
+crossed rows 320–1087. Four stop generations (6, 48, 66, 84) were
+overwritten by a different position before the next modeled pass
+reached row 320, even allowing one line and 0.2% period uncertainty.
+The other 11 nonterminal stops had time for a complete scan. There
+was no later scripted upload after 96. Neither ordering nor a scan
+opportunity proves the panel displayed a complete image. The four
+overwrites do not establish the cause of tearing.
+
+Next diagnostic should keep each stop through one complete pass of
+the affected rows, using frame and line together. Trace all writes
+overlapping the window, including ordinary desktop damage, and
+correlate individual strip boundaries with scanout. Keep the existing
+hardware restrictions and avoid production scheduling changes.
