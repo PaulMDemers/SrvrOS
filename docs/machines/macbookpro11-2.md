@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Air attach audit and Pro admission scope · 21 December 2026
+
+From d8dff9fff with main ed685b4dd reviewed. Audit the Air6,1 attach
+implementation in PR 676 and adapt PCI, ROM and revision admission for
+the Pro11,2 in the hosted attach path. No native grant, radio or DMA.
+Preserve Air admission and the private dependency pin.
+
 ### D11 propagation and reset reassertion · 21 December 2026
 
 **Native trial remains blocked.** See the [trial criteria and recovery
