@@ -10,6 +10,50 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### RX base register probe · 21 December 2026
+
+From 2f02c33b6, main ed685b4dd and open PRs reviewed. **The initial
+D11 +228 store probes the RX descriptor pointer mask.** It writes a
+real queue register in the driver algorithm. It neither supplies a
+descriptor address nor publishes a producer. Its purpose does not
+establish that issuing it against an inherited physical ring is safe.
+
+The pinned amd64 STA object's dma_attach at text offset 10380
+writes ffffffff to RX base low (+228) and reads it back. If the low
+12 bits are zero it stores 1fff in the 304-byte client at +124.
+Otherwise it reads RX pointer +224, ORs in 0f and stores that result.
+The analogous TX +208/+204 pair sets the two masks at +11c and +120.
+Offsets and values in this paragraph are hexadecimal. The
+[RAM script](../../tools/test_pro112_base_probe.inc) checks each
+mask before the next allocation using different RX and TX pointers.
+
+With synthetic control replies of zero, the next TX control stores
+are 30000 and zero at +200. A separate ff0 test at +208 changes
+the alignment argument on the first 16,384-byte coherent allocation
+request from 13 for zero readback to 4 for ff0. Compare Linux
+[brcmsmac descriptor alignment](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/dma.c#L386-L402).
+All five accepted stores target the host array. No original base
+restoration was observed before allocation in this script. Subsequent
+replies come from the fixture, independent of the last array write.
+The earlier synthetic PHY exchange and IOST 1008 inputs still apply.
+
+The private test-pro112-attach-local target runs the new
+[--base-probe cases](../../tools/test_pro112_base_cases.inc) separately.
+The original stop before +228 remains tested.
+
+| Cases | Result |
+| --- | --- |
+| 76 interrupted | Stop before each register operation on all four mask paths. Preserve 28,713 bytes and two timers in the interrupted receipt. |
+| 16 ordinary allocation failures | Fail the first or second 8,192-byte vector. Error 19 and all acquired objects released. |
+| 68 coherent allocation denials | Both ordinary vectors obtained. Return NULL without supplying a DMA address. Error 19, no live allocations or timers. |
+
+All 160 cases checked selector retirement, arena erasure, rejection of
+reentry and absence of DMA mappings. No core returned for wlc_detach.
+The normal failures exercise internal driver unwind. The public mock
+continues to exercise successful detach. No native changes. Next
+model descriptor allocation using isolated host storage and synthetic
+identifiers only, with a stop before publishing a ring or starting DMA.
+
 ### Air attach-only lifecycle adaptation · 21 December 2026
 
 Based on e628a0ad1 with main ed685b4dd and open PRs reviewed. The

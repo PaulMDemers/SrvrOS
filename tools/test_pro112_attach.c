@@ -128,9 +128,6 @@ struct phy_trial {
     uint16_t data[PHY_PAIRS];
 };
 /* No DMA allocation or mapping service is available to the private replay. */
-void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
-    assert(false);
-}
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     assert(false);
 }
@@ -144,7 +141,9 @@ struct wrapper_trial {
 };
 static struct wrapper_trial *wrapper;
 static struct phy_trial *exchange;
+#include "test_pro112_base_probe.inc"
 void *osl_malloc(void *os,unsigned n) {
+    if(probe_script && wrapper->samples==2)return probe_vector(os,n);
     if(wrapper && wrapper->samples) {
         assert(wrapper->samples==1 && !wrapper->requests && n==CLIENT_BYTES);
         assert(used==PHY_PEAK && exchange->required==used);
@@ -176,6 +175,11 @@ void *osl_malloc(void *os,unsigned n) {
 void osl_mfree(void *os,void *ptr,unsigned n) {
     if(exchange) {
         if(ptr && ptr==exchange->block)exchange->frees++;
+        if(probe_script && ptr) {
+            if(ptr==wrapper->block)probe_script->client_frees++;
+            for(unsigned i=0;i<probe_script->acquired;i++)
+                if(ptr==probe_script->vector[i])probe_script->freed++;
+        }
         assert(ptr && n && result->allocated>=n);
         unsigned before=result->allocated;
         checked_mfree(os,ptr,n);
@@ -189,7 +193,12 @@ static void inspect_allocation(void) {
     assert(x->requests==1 && x->bytes==bytes);
     if(wrapper) {
         assert(x->block && x->required==PHY_PEAK && wrapper->requests==1);
-        if(wrapper->block) {
+        if(probe_script && !report.timed_out) {
+            assert(x->frees==1 && probe_script->client_frees==1);
+            assert(probe_script->freed==probe_script->acquired);
+            assert(!report.allocated && !report.timers && report.error==19);
+            assert(report.peak==CLIENT_PEAK+VECTOR_SPACE*probe_script->acquired);
+        } else if(wrapper->block) {
             assert(!x->frees && report.peak==CLIENT_PEAK);
             assert(((uint32_t *)x->block)[-1]==bytes);
             assert(((uint32_t *)wrapper->block)[-1]==CLIENT_BYTES);
@@ -557,6 +566,7 @@ enum { D11_STEPS=sizeof d11_sequence/sizeof *d11_sequence };
 static bool wrapper_request(uintptr_t p,unsigned n,bool write) {
     unsigned i=wrapper->samples;
     if(i==2) {
+        if(probe_script)return probe_register(p,n,write);
         /* Intercept the attempted queue access before reg_ok can approve
          * any load, store or queue handler. Only inspect its metadata. */
         bool wide=!(wrapper->supplied&2) || (wrapper->status[1]&0x1000);
@@ -768,6 +778,7 @@ static bool attach_and_retire(void) {
     unsigned permitted=echoes;
 #ifdef PRO112_PRIVATE
     if(stage)permitted+=stage->accepted;
+    if(probe_script)permitted+=probe_script->writes;
     assert(report.writes==verified_stores);
 #endif
     retirement.restored=restored && pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
@@ -1116,7 +1127,8 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     assert(!memcmp(t.words,t.original,sizeof t.words) && probe.index==probe.limit);
     assert(!probe.run && probe.polls==(2+2*retries)*(clear_at?clear_at:501));
     unsigned extra=(exchange?exchange->step/2:0)+(polling?polling->writes:0);
-    assert(denied_writes==58+retries+extra && !report.writes && !ops.master);
+    assert(denied_writes==58+retries+extra && !ops.master);
+    assert(report.writes==(probe_script?probe_script->writes:0));
     assert(report.refused==BAD_REG && report.detail==0x28 && !report.attached && !report.queried);
     assert(!report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
     assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
@@ -1127,7 +1139,10 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
         assert(progressed && polling->d11_step==D11_STEPS && radio_matches(polling->radio));
         assert(!report.ring_count && !report.map_count && !report.active && !report.staged);
         assert(!report.ring_frees && !report.unmaps && !restores);
-        if(wrapper->obtained) {
+        if(probe_script && probe_script->index==probe_script->count) {
+            assert(wrapper->samples==2 && !probe.stopped && !report.timed_out);
+            assert(report.error==19 && !report.allocated && !report.timers);
+        } else if(wrapper->obtained) {
             assert(wrapper->samples==2 && probe.stopped && report.timed_out);
             assert(!report.error && report.allocated==28713 && report.timers==2);
         } else {
@@ -1174,10 +1189,13 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     assert(trial.step==(reached?2*PHY_PAIRS:0));
     bool normal_return=polling && polling->return_d11 && !radio_matches(polling->radio);
     if(wrapper)normal_return=!wrapper->obtained;
+    if(probe_script) {
+        normal_return=probe_script->index==probe_script->count;
+    }
     assert(report.timed_out==(reached && !normal_return));
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
-    assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0));
+    assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0)+(probe_script?probe_script->reads:0));
     assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0)+(polling?polling->denials:0));
     if(!fit)assert(report.error==17 && !report.allocated);
 }
@@ -1393,10 +1411,12 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
     memset(&t,0,sizeof t);
 }
 #include "test_pro112_stage_cases.inc"
+#include "test_pro112_base_cases.inc"
 int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
+    if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }
     assert(argc==1);
     /* Sweep the index with synthetic low bits and with the actual low
      * bits from Pro11,2 release 82a48d83d0514a33 (two reads of 0x3801). */
