@@ -10596,3 +10596,23 @@ so this cannot qualify an actual release drain. All original copies
 still run. Delays include their interference and any earlier worker
 backlog. No timer reprogramming, policy, PSR, GPU reset, retirement,
 VT-d, USB timing, SSD or Wi-Fi changes.
+
+#### Targeted dispatch VM and native handoff
+
+Release `68c73db79a93b2ed` from `151d507b1`, kernel identical to
+`b4b5250bce7dfa2f`. All 34 host tests passed. Q35 completed 96 control
+callbacks, all hardware queries refused, zero usable grants, worker
+joined, no dropped messages, clean unmount and reset. VM exit SHA-256
+`06aecc9a4a23b1d689eeca5e11075b569983565431a9ea7be807e78704ddac55`.
+Recheck the staged payload via
+`python3 tools/pro121_defer_smoke.py 68c73db79a93b2ed --dispatch`.
+
+Prepared `../hardware-macbookpro12-1/dispatch-68c73db79a93b2ed` on
+Ubuntu boot `c3273939-5fa5-44af-ac27-57e6805a4119`. Verified EFI
+`8021-69D8`, current `67797f99737744c2`, recovery `f9cbab44a38847a8`,
+Ubuntu loaders, menu and USB `8ADF-57E0`. GRUB reported disk lookup
+warnings with no pending one-shot. Privileged Terminal needed to launch.
+Keep AC and USB connected, no interaction during automatic Help motion.
+After return check launch.json, changed boot and one-shot consumption,
+then `python3 -I collect.py` in the run directory. Confirm automatic
+return separately. Do not rearm. Native dispatch accuracy pending.
