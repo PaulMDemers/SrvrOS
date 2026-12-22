@@ -2751,3 +2751,32 @@ Passed pointer and display host suites, 474 Python regressions including
 fault injection, byte-identical decoding of the previous receipt, and
 VirtIO timed presentation with the wait policy asserted. Disposable USB
 Home save, restore, daily startup and malformed-settings fallback passed.
+
+### Pointer timing return, December 21
+
+Release 00960d221afa1aff (bdcb94989) returned to Ubuntu. The operator
+reported cursor delay in both otherwise working sessions. Display recovery
+passed. Pointer latency remains open. The first session ran 30.452 s with
+1188 frames and 2376 checkpoints. All 1189 flips including restoration
+latched on the next refresh after arm. All 2712 entries were restored and
+three reference comparisons passed. Home files were unchanged. Only USB
+metadata and the new scanout receipt changed. No SSD receipt was produced.
+
+| Motion | Samples | Queue mean | Compose | Pack | Checks | Arm to latch | Latest to latch mean / max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Free | 485 | 0.23 | 0.09 | 0.11 | 2.33 | 13.49 | 16.25 / 16.63 |
+| Primary held | 590 | 2.46 | 2.02 | 5.27 | 2.41 | 6.58 | 18.74 / 25.71 |
+
+Times in ms. Zero unmatched samples. Oldest held motion averaged 24.39 ms.
+Only the first desktop was instrumented. The ordinary --air62-home path
+still sleeps a tick after paint. Both load saved speed 4 with acceleration.
+
+Air6,1 commit 5e116a335 added the two stable checkpoints already used here.
+Air7,2 desk_pause in intel_bdw_desktop.inc additionally calls its service
+checkpoint during the flip wait and rechecks ownership. Haswell excludes
+a scheduler yield there. A completed USB transfer could wait before enqueue
+and delay posting the next request. This remains a hypothesis. Compare
+passive xHCI completion observation, dispatch and rearm with both desktop
+loops, following the bounded observation in pro112_ring.inc. Preserve the
+Air's own endpoint identity, FIFO order and all display and storage gates.
+Do not import the Pro device match or introduce an in-flight scheduler yield.
