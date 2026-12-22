@@ -10528,3 +10528,50 @@ Replay with `python3 tools/pro121_glide.py ../hardware-macbookpro12-1/glide-b4b5
 composed image with a fresh phase check, replacement on new damage and
 explicit final-position delivery before an attended comparison. Keep
 live gating disabled.
+
+#### 2026-12-22 · Bounded retry and final-position replay
+
+Host only from `bba8c5590`. Replay the same 96 qualified Help updates
+and their ordered costs. Hold the recorded composition starts fixed.
+Freeze a generation for the entire envelope. During movement allow
+one retry within 3500 µs of the launch query. This leaves the 1545 µs
+budget before the shortest observed 5202 µs gap to the next composition.
+A replacement at or before the callback cancels it. Once copying begins,
+finish and report any overlap. At explicit release allow two retries
+within 20 ms. Compare a fixed 10 ms delay with aiming 250 µs inside
+the next opening. The fixed delay is a reference, not an emulation
+of the time remaining to the next timer interrupt.
+
+Use the nominal line clock, both ends of the query uncertainty interval
+and the frozen 1090–1645 or 0–156 range. Retry samples are virtual.
+The simulator assumes a running watchdog at 20 ms and a successful
+ordinary redraw if resampling fails. Such a redraw can tear. A stalled
+CPU, loss of ownership or permanent upload failure has no delivery
+guarantee. The full envelope is represented by generation labels, not
+the actual Help pixels. Final-position checks fork at each of the 96
+possible stops. Times below start at the post-composition query.
+
+| Delay policy | Extra delay | Active retries recovered | Longest gap µs | Final fits / redraws | Worst final ordering µs |
+|---|---:|---:|---:|---:|---:|
+| Fixed | 0 | 0 | 30030 | 96 / 0 | 21028 |
+| Fixed | 500 µs | 0 | 30030 | 77 / 19 | 21028 |
+| Target | 0 | 19 | 20189 | 96 / 0 | 9962 |
+| Target | 500 µs | 19 | 20189 | 96 / 0 | 10462 |
+| Either | 8000 µs or missing retry sample | 0 | 30030 | 38 / 58 | 21066 |
+
+The target policy with 500 µs added delay delivered the last x=128
+after a 6150 µs launch delay. No modeled copy overlapped the next
+composition. All 768 final images matched. Test all 1646 starting lines,
+replacement races, overruns and each interrupted strip prefix. Failed
+repair retains pending damage. All 19 host tests passed. No device,
+timer, production, USB, SSD, PSR, GPU, Wi-Fi or VT-d changes.
+
+```sh
+python3 tools/pro121_glide_retry.py ../hardware-macbookpro12-1/glide-b4b5250bce7dfa2f/session-0006633d96f47d58-00/exit.log
+PYTHONPATH=tools python3 -m unittest test_pro121_glide_retry test_pro121_glide test_pro121_burst_trace test_pro121_coherent test_pro121_burst
+```
+
+Before live gating, verify whether an independent callback can actually
+reach the target during composition and pending input without changing
+USB or production scheduling. A real callback must recheck generation,
+ownership and scanline. A stale prediction alone grants nothing.
