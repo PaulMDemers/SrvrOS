@@ -65,7 +65,10 @@ static void install(void)
     for (;;) {
         if (end-next < 2) fail("missing edit");
         char op = *next++;
-        if (op == 'E' && *next++ == '\n') break;
+        if (op == 'E') {
+            if (*next++ != '\n') fail("invalid end record");
+            break;
+        }
         if (*next++ != ' ') fail("invalid edit");
         unsigned long offset = op == 'C' ? number(' ') : 0;
         unsigned long n = number('\n');
@@ -81,8 +84,9 @@ static void install(void)
         used += n;
     }
     if (used != expected || crc32(0, after, used) != checksum) fail("source adaptation mismatch");
-    int fd = open(dst, O_WRONLY|O_TRUNC);
-    if (fd < 0) fail("missing SDK target");
+    /* The boot seed can predate files added by this revision. */
+    int fd = open(dst, O_WRONLY|O_TRUNC|O_CREAT, 0644);
+    if (fd < 0) fail("cannot prepare SDK target");
     for (unsigned long i = 0; i < used;) {
         long n = write(fd, after+i, used-i > 65536 ? 65536 : used-i);
         if (n <= 0) fail("write");

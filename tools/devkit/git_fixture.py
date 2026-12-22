@@ -31,6 +31,8 @@ class Remote:
         self.private = False
         self.denied = 0
         self.push_trailer = b"0000"
+        self.pack_trailer = b""
+        self.interrupt_packs = 0
         self.git("init", "--quiet", "--bare", "--object-format=sha1", "-b", "main", self.repo)
         self.git("config", "http.receivepack", "true")
         self.first = self.advance("hello.txt", "seed from server")
@@ -126,6 +128,9 @@ class Handler(BaseHTTPRequestHandler):
                 fields.get("Content-Type") == "application/x-git-receive-pack-result"):
             # GitHub sends another flush after the report-status flush.
             content += remote.push_trailer
+        download = fields.get("Content-Type") == "application/x-git-upload-pack-result"
+        if download:
+            content += remote.pack_trailer
         self.send_response(int(fields.pop("Status", "200").split()[0]))
         for key, value in fields.items():
             if key.lower() not in ("connection", "content-length"):
@@ -133,6 +138,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Connection", "close")
         self.end_headers()
+        if download and remote.interrupt_packs:
+            remote.interrupt_packs -= 1
+            content = content[:len(content)//2]
         self.wfile.write(content)
         self.close_connection = True
         remote.requests.append((self.command, self.path))

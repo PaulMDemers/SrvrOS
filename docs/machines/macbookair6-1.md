@@ -2,6 +2,20 @@
 
 ## Self-hosted developer tools
 
+### Git streaming integration
+
+The December 22 Q35 KVM run used merged SrvrOS `3f191f990`, SrvrApps
+`6815962`, SrvrUI `4c05fc09` and SrvrPorts `9ee4162` with the local
+streaming Git port and source build harness. The guest built the client,
+cloned all seven repositories over public HTTPS and verified the three
+large archives. It prepared 1,699 inputs, rebuilt the system and exported
+a 208 MiB UEFI USB image. Both filesystems passed their checks and all
+11,296 working files matched the committed blobs. An independent offline
+boot compiled and ran C and loaded the Sketch welcome resource. See
+[Git HTTPS](../git-https.md#verified-workspace) for the image digest
+and launch command. Evidence is in `.local/devkit/merged-sources`.
+Physical USB validation remains open.
+
 ### December 22 Git HTTPS validation
 
 The [HTTPS developer workspace](../git-https.md) passed in a Q35 KVM
