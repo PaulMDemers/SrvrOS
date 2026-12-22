@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### D11 selector pair replay · 22 December 2026
+
+**Requests 27 and 28 matched the captured D11 revision 42 pages.**
+STA selected 0x18001000 at PCI +0x80 and 0x18101000 at +0x70.
+The [owner](macbookpro11-2-bcm4360-query.md#d11-selection-and-first-shadow-read)
+refused the next 16-bit request at BAR0 +0x3800 before the load.
+The completed count stayed at 96. No shadow word was supplied.
+
+Host-only change `87091a591` on the same branch and pins as the integration
+below. Both RP03 profiles matched the archived STA order. Each rejected
+87 faults and eleven exit-state changes. The normal and sanitized
+receipts agreed. Scratch was cleared, simulated PCI state stayed stable
+and no BAR mapping or DMA grant occurred. All 179 Pro Python tests
+and the hosted query regression passed. The selector 27 refusal remains
+a separate control. No new image, hardware trial or recovery change.
+
+**Next RAM-only question.** Can the owner return one explicitly
+synthetic shadow word at +0x3800 and stop before +0x3802? Preserve
+the current no-reply test. The native R11 check saved no raw words.
+
 ### Measured ChipControl replay · 22 December 2026
 
 **Read 96 returned 0x00000000 once. STA requested D11 at PCI +0x80
@@ -25,7 +45,7 @@ stable PCI state and unmapped BARs. The no-reply control still stops at
 95 reads. All 179 Pro Python tests and the full hosted query regression
 passed. No boot image changed, no hardware ran and no DMA was granted.
 
-**Next RAM-only question.** Do requests 27 and 28 match the D11
+**Question at read 96.** Do requests 27 and 28 match the D11
 primary and wrapper from the captured EROM? Check both selectors in
 order, forbid reads between them and stop before the next register
 reply. Retain the request 27 refusal and the cleanup checks.
