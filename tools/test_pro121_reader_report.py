@@ -1,6 +1,7 @@
 import unittest
 
 from pro121_reader_report import decode
+from pro121_irq_report import decode_irq
 
 
 class Readers(unittest.TestCase):
@@ -39,6 +40,52 @@ class Readers(unittest.TestCase):
         self.rows[2] = self.rows[2].replace('status2=0', 'status2=1')
         self.rows[0] = self.rows[0].replace('blockers=132', 'blockers=4')
         self.assertEqual(decode(self.rows, 9, False)['blockers'], 4)
+
+    def irq_rows(self):
+        return [f'pro121-irq: n={i} begin={t} end={t+1} imr=2 iir=5 isr=524288 misc_imr=0 '
+                'misc_iir=524288 ier=524288 master=2151677952 status=67108864 perf=9 '
+                'cmd=1048583 pin=256 msi=53253' for i, t in enumerate((10, 14, 16, 20))]
+
+    def irq(self, rows):
+        samples = [dict(begin=t, end=t+1, raw=dict(status=0x04000000)) for t in (12, 18)]
+        return decode_irq(rows, 9, samples)
+
+    def test_irq(self):
+        rows = self.irq_rows()
+        rows[1] = rows[1].replace('imr=2 ', 'imr=4294967295 ').replace('status=67108864', 'status=67174400')
+        rows[2] = rows[2].replace('misc_imr=0', 'misc_imr=4294967295').replace('perf=9', 'perf=16777216')
+        rows[3] = rows[3].replace('iir=5 ', 'iir=0 ').replace('msi=53253', 'msi=118789')
+        report = self.irq(rows)
+        a, b, c, d = report['snapshots']
+        self.assertFalse(report['delivery_verified'])
+        self.assertEqual(a['pending'], ['pre_entry', 'error'])
+        self.assertEqual(a['masked'], ['post_exit'])
+        self.assertTrue(a['misc_enabled'] and a['misc_level'] and a['misc_pending'])
+        self.assertTrue(a['master_enabled'] and a['master_misc_pending'])
+        self.assertFalse(a['msi_enabled'] or a['misc_masked'])
+        self.assertIsNone(b['masked'])
+        self.assertIsNone(c['misc_masked'])
+        self.assertIsNone(c['perf_ms'])
+        self.assertEqual(report['entry_counts'], [0, 0, 1, 0, 0, 0])
+        self.assertEqual(d['pending'], [])
+        self.assertTrue(d['msi_enabled'])
+        self.assertEqual(report['changed'], ['imr', 'iir', 'misc_imr', 'status', 'perf', 'msi'])
+
+    def test_irq_refusals(self):
+        rows = self.irq_rows()
+        for bad in (rows[:-1], rows[::-1], rows + rows[:1]):
+            with self.assertRaises(ValueError):
+                self.irq(bad)
+        for old, new in [('begin=14', 'begin=13'), ('end=11', 'end=12'),
+                         ('begin=16', 'begin=15'), ('pin=256', 'pin=4294967295'),
+                         ('iir=5 ', 'iir=4294967295 '), ('imr=2 ', 'imr=4294967296 '),
+                         ('msi=53253', 'msi=0'), ('cmd=1048583', 'cmd=7')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                self.irq([r.replace(old, new) for r in rows])
+        header = self.rows[0].replace('v=1', 'v=2').replace('grants=', 'blockers=0 grants=')
+        with self.assertRaises(ValueError):
+            decode([header, *self.rows[1:]], 9, False, irq=True)
+        decode([header.replace('53', '89'), *self.rows[1:]], 9, False, irq=True)
 
     def test_reject(self):
         for old, new in [('n=1 ', 'n=0 '), ('unmaps=53', 'unmaps=52'), ('complete=1', 'complete=0'),

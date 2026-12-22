@@ -190,24 +190,62 @@ static bool inject(unsigned off,unsigned n,uint32_t *out) {
     }
     return true;
 }
+#ifdef PRO121_IRQ
+static unsigned bad_config;
+static uint32_t wrong_config(unsigned off) {
+    return off==bad_config?UINT32_MAX:model_config(off);
+}
+#endif
 static void aux_cases(struct pro121_reader reader,struct pro121_efi_expected *x) {
     struct pro121_aux a;
     assert(!allowed(0x43210,1) && !allowed(0x43214,2) && !allowed(0x45401,1));
     assert(pro121_aux_collect(&reader,x,&a) && a.guards==3 && a.samples==2);
-    assert(opened==4123+53 && closed==opened && !memcmp(a.raw[0],a.raw[1],sizeof(a.raw[0])));
+    assert(opened==4123+PRO121_AUX_MAPS && closed==opened && !memcmp(a.raw[0],a.raw[1],sizeof(a.raw[0])));
+#ifdef PRO121_IRQ
+    assert(a.irq_count==4 && PRO121_AUX_MAPS==89);
+    for(unsigned i=0;i<4;i++) {
+        assert(a.irq[i].begin<a.irq[i].end && a.irq[i].raw[1]==1 && a.irq[i].raw[8]==37);
+        assert(a.irq[i].msi==0xd005 && a.irq[i].pin==0x100);
+        if(i%2)assert(a.irq[i].begin>a.end[i/2]);
+        else assert(a.irq[i].end<a.begin[i/2]);
+    }
+    assert(!allowed(0x64830,1) && !allowed(0x64838,2) && !allowed(0x44470,1));
+    struct pro121_reader bad=reader;
+    bad.config=wrong_config;
+    const unsigned pci[]={4,0x34,0x3c,0x90};
+    for(unsigned i=0;i<4;i++) {
+        bad_config=pci[i];
+        assert(!pro121_aux_collect(&bad,x,&a) && !a.irq_count && !a.samples);
+    }
+#endif
     reader.words=inject;
-    for (mode=0;mode<3;mode++) for (injection=1;injection<=53;injection++) {
+    for (mode=0;mode<3;mode++) for (injection=1;injection<=PRO121_AUX_MAPS;injection++) {
         reads=0;
         bool ok=pro121_aux_collect(&reader,x,&a);
+#ifdef PRO121_IRQ
+        /* guard(13), irq(9), pair half(7), irq(9), guard(13), repeat. */
+        unsigned pos=injection>38?injection-38:injection;
+        bool data=pos>=14 && pos<=38;
+        bool mask=pos==14 || pos==17 || pos==30 || pos==33;
+        assert(ok==((mode==2 && data) || (mode==1 && mask)));
+        if(ok) {
+            bool changed=memcmp(a.raw[0],a.raw[1],sizeof(a.raw[0]))!=0;
+            for(unsigned i=1;i<4;i++)
+                changed|=memcmp(a.irq[0].raw,a.irq[i].raw,sizeof(a.irq[0].raw))!=0;
+            assert(changed);
+        }
+#else
         bool data=(injection>=14 && injection<=20) || (injection>=34 && injection<=40);
         assert(ok==(mode==2 && data));
         if (ok) assert(memcmp(a.raw[0],a.raw[1],sizeof(a.raw[0])));
+#endif
         assert(!retained && !physical && opened==closed);
     }
     x->smi++;
     assert(!pro121_aux_collect(&reader,x,&a) && !a.samples);
     x->smi--;
-    puts("Pro display readers PASS guarded=53 injections=159 hardware=0");
+    printf("Pro display readers PASS guarded=%u injections=%u hardware=0\n",
+           PRO121_AUX_MAPS,3*PRO121_AUX_MAPS);
 }
 #endif
 int main(void) {

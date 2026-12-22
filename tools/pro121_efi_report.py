@@ -38,7 +38,9 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
     if readers:
         if synthetic or park or residency or peer or wake or first:
             raise ValueError('invalid reader profile')
-        option = 'srvros.pro121-readers=pair '
+        if readers is not True and readers != 'irq':
+            raise ValueError('unknown reader profile')
+        option = 'srvros.pro121-readers=irq ' if readers == 'irq' else 'srvros.pro121-readers=pair '
     if first:
         if synthetic or park or residency or peer or wake:
             raise ValueError('invalid first BCS profile')

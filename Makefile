@@ -5861,8 +5861,16 @@ $(P121_FIRST)/init-native.o $(P121_FIRST)/init-probe.o $(P121_FIRST)/vm.o $(P121
 -include $(P121_FIRST)/vm.d $(P121_FIRST)/probe.d $(P121_FIRST)/native.d $(P121_FIRST)/snapshot.d
 .PHONY: vm-pro121-map
 P121_TRACE := build/pro121-map
-P121_AUX := build/pro121-readers
 P121_AUX_FLAGS := -DPRO121_MAPPING_TRACE -DPRO121_AUX
+P121_AUX_MODE := readers
+ifeq ($(P121_IRQ),1)
+P121_AUX_FLAGS += -DPRO121_IRQ
+P121_AUX_MODE := reader-irq
+endif
+P121_AUX := build/pro121-$(P121_AUX_MODE)
+.PHONY: vm-pro121-reader-irq
+vm-pro121-reader-irq:
+	$(MAKE) P121_IRQ=1 vm-pro121-readers
 $(P121_AUX)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_aux.h kernel/diagnostics/pro121_readers.h $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(P121_AUX_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
@@ -5877,7 +5885,7 @@ $(P121_AUX)/reader-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diag
 vm-pro121-readers: $(P121_AUX)/native.elf $(P121_AUX)/srvros.elf $(P121_AUX)/reader-test$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
 	$(PYTHON) tools/test_pro121_reader_report.py
 	$(P121_AUX)/reader-test$(HOST_EXE)
-	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --readers
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --$(P121_AUX_MODE)
 $(P121_TRACE)/%.o: kernel/diagnostics/pro121_efi_%.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DPRO121_MAPPING_TRACE -Wframe-larger-than=2048 -c $< -o $@

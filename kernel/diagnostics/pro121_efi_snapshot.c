@@ -104,7 +104,39 @@ bool pro121_collect(const struct pro121_reader *r,struct pro121_efi_expected *x)
 #include "pro121_aux.h"
 #include <srvros/console.h>
 static const unsigned aux_regs[]={0x41000,0x43208,0x43214,0x6f400,0x6f800,0x6f840,0x7f008};
+#ifdef PRO121_IRQ
+/* BDW vol 2c pp. 361-362, 953-954, 1468-1474. Loads only. Never
+ * acknowledge either identity register, including on a refused sample. */
+static const unsigned irq_regs[PRO121_IRQ_WORDS]={
+    0x64834,0x64838,0x44460,0x44464,0x44468,0x4446c,0x44200,0x6f840,0x6f844
+};
+static bool irq_set(const struct pro121_reader *r,const struct pro121_efi_expected *x,
+                    struct pro121_aux *a,uint64_t after) {
+    if (a->irq_count>=PRO121_IRQ_SETS || !cpu_matches(r,x)) return false;
+    struct pro121_irq_sample *s=&a->irq[a->irq_count];
+    s->begin=pro121_ticks();
+    if (s->begin<=after) return false;
+    s->command=r->config(4);
+    s->pin=r->config(0x3c);
+    if ((s->command&0x10ffff)!=0x100007 || s->pin==UINT32_MAX ||
+        (r->config(0x34)&255)!=0x90) return false;
+    s->msi=r->config(0x90);
+    if ((s->msi&255)!=5) return false;
+    for (unsigned i=0;i<PRO121_IRQ_WORDS;i++) {
+        /* An all-ones mask may be legitimate. Preserve it as ambiguous. */
+        if (!r->words(irq_regs[i],1,&s->raw[i]) ||
+            (s->raw[i]==UINT32_MAX && i!=0 && i!=3)) return false;
+    }
+    s->end=pro121_ticks();
+    if (s->end<=s->begin || !cpu_matches(r,x)) return false;
+    ++a->irq_count;
+    return true;
+}
+#endif
 bool pro121_aux_offset(unsigned off) {
+#ifdef PRO121_IRQ
+    for (unsigned i=0;i<PRO121_IRQ_WORDS;i++) if (off==irq_regs[i]) return true;
+#endif
     for (unsigned i=0;i<7;i++) if (off==aux_regs[i]) return true;
     return off>=0x45400 && off<=0x4540c && !(off&3);
 }
@@ -135,13 +167,21 @@ bool pro121_aux_collect(const struct pro121_reader *r,const struct pro121_efi_ex
     *a=(struct pro121_aux){0};
     if (r->synthetic!=x->synthetic || !aux_guard(r,x,a)) return false;
     for (unsigned n=0;n<2;n++) {
+        uint64_t after=n?a->end[0]:x->observed;
+#ifdef PRO121_IRQ
+        if (!irq_set(r,x,a,n?a->irq[1].end:x->observed)) return false;
+        after=a->irq[2*n].end;
+#endif
         a->begin[n]=pro121_ticks();
-        if (a->begin[n]<=(n?a->end[0]:x->observed)) return false;
+        if (a->begin[n]<=after) return false;
         for (unsigned i=0;i<7;i++)
             if (!r->words(aux_regs[i],1,&a->raw[n][i]) || a->raw[n][i]==UINT32_MAX) return false;
         a->end[n]=pro121_ticks();
         if (a->end[n]<=a->begin[n]) return false;
         a->samples++;
+#ifdef PRO121_IRQ
+        if (!irq_set(r,x,a,a->end[n])) return false;
+#endif
         if (!aux_guard(r,x,a)) return false;
     }
     return true;
@@ -149,6 +189,17 @@ bool pro121_aux_collect(const struct pro121_reader *r,const struct pro121_efi_ex
 
 void pro121_aux_log(const struct pro121_efi_expected *x,const struct pro121_aux *a,
                      unsigned maps,unsigned unmaps,bool complete) {
+#ifdef PRO121_IRQ
+    complete=complete && a->irq_count==PRO121_IRQ_SETS;
+    for (unsigned n=0;n<a->irq_count && n<PRO121_IRQ_SETS;n++) {
+        const struct pro121_irq_sample *s=&a->irq[n];
+        const uint32_t *w=s->raw;
+        console_printf("pro121-irq: n=%u begin=%u end=%u imr=%u iir=%u isr=%u misc_imr=%u misc_iir=%u ier=%u master=%u status=%u perf=%u cmd=%u pin=%u msi=%u\n",
+            (uint64_t)n,s->begin,s->end,(uint64_t)w[0],(uint64_t)w[1],(uint64_t)w[2],
+            (uint64_t)w[3],(uint64_t)w[4],(uint64_t)w[5],(uint64_t)w[6],(uint64_t)w[7],
+            (uint64_t)w[8],(uint64_t)s->command,(uint64_t)s->pin,(uint64_t)s->msi);
+    }
+#endif
     unsigned blockers=pro121_reader_blockers(a,x->observed,maps,unmaps,complete,x->synthetic);
     console_printf("pro121-readers: v=2 samples=%u guards=%u maps=%u unmaps=%u complete=%u blockers=%u grants=0\n",
         (uint64_t)a->samples,(uint64_t)a->guards,(uint64_t)maps,(uint64_t)unmaps,(uint64_t)complete,(uint64_t)blockers);

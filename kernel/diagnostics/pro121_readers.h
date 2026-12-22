@@ -4,7 +4,12 @@
 #include <stdint.h>
 
 enum {
-    PRO121_AUX_MAPS = 3*(4+9)+2*7,
+#ifdef PRO121_IRQ
+    PRO121_IRQ_WORDS=9, PRO121_IRQ_SETS=4,
+    PRO121_AUX_MAPS=3*(4+9)+2*7+PRO121_IRQ_SETS*PRO121_IRQ_WORDS,
+#else
+    PRO121_AUX_MAPS=3*(4+9)+2*7,
+#endif
     /* Bits 0..6 identify deviations in capture order. */
     PRO121_READER_DRIFT = 1u<<7,
     PRO121_READER_INVALID = 1u<<8
@@ -13,6 +18,13 @@ struct pro121_aux {
     uint64_t begin[2],end[2];
     uint32_t wells[4],raw[2][7];
     unsigned samples,guards;
+#ifdef PRO121_IRQ
+    struct pro121_irq_sample {
+        uint64_t begin,end;
+        uint32_t raw[PRO121_IRQ_WORDS],command,pin,msi;
+    } irq[PRO121_IRQ_SETS];
+    unsigned irq_count;
+#endif
 };
 
 /* Zero means only that both guarded observations match release

@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from pro121_mapping_report import FILES, replay as mapping
+from pro121_irq_report import decode_irq
 
 KEYS = ('vga', 'fbc', 'status2', 'ddi', 'psr', 'status', 'trans')
 
@@ -12,8 +13,8 @@ KEYS = ('vga', 'fbc', 'status2', 'ddi', 'psr', 'status', 'trans')
 PROFILE = dict(zip(KEYS, (0x80002900, 0, 0, 0x82010006, 0x100001, 0x04000000, 0xc0000000)))
 
 
-def decode(rows, observed, fixture):
-    count = 0 if fixture else 53
+def decode(rows, observed, fixture, irq=False):
+    count = 0 if fixture else (89 if irq else 53)
     if len(rows) != 3 or not observed or observed < 0:
         raise ValueError('incomplete reader observation')
     summary = re.fullmatch(
@@ -47,8 +48,9 @@ def decode(rows, observed, fixture):
                 profile_match=not blockers, version=int(summary[1]), grants=0)
 
 
-def replay(session, logs, release, fixture=False):
-    stages = mapping(session, logs, release, fixture, readers=not fixture)
+def replay(session, logs, release, fixture=False, *, irq=False):
+    profile = 'irq' if irq else True
+    stages = mapping(session, logs, release, fixture, readers=False if fixture else profile)
     boot = logs['boot.log'].decode()
 
     def rows(name):
@@ -70,13 +72,32 @@ def replay(session, logs, release, fixture=False):
                for line in logs['exit.log'].decode().splitlines()):
             raise ValueError('unexpected engine trial')
     observed = int(re.search(r'^pro121-map: loaded=\d+ prepared=\d+ observed=(\d+)', boot, re.M)[1])
-    return dict(stages=stages, **decode(evidence, observed, fixture))
+    result = dict(stages=stages, **decode(evidence, observed, fixture, irq))
+    records = [s for s in boot.splitlines() if s.startswith('pro121-irq')]
+    if any([s for s in logs[name].decode().splitlines() if s.startswith('pro121-irq')] != records
+           for name in FILES):
+        raise ValueError('late interrupt evidence')
+    if irq:
+        if result['version'] != 2:
+            raise ValueError('missing reader verdict')
+        result['irq'] = decode_irq(records, observed, result['samples'])
+    elif records:
+        raise ValueError('interrupt data outside profile')
+    return result
 
 
 if __name__ == '__main__':
     root = Path(sys.argv[1])
     logs = {n: (root/n).read_bytes() for n in FILES}
-    result = replay((root/'first').read_text(), logs, '0000000000000001', True)
+    irq = sys.argv[2:] == ['reader-irq']
+    result = replay((root/'first').read_text(), logs, '0000000000000001', True, irq=irq)
+    if irq:
+        expected = [0x03030302, 1, 1 << 19, 0xfff7ffff, 1 << 19, 1 << 19,
+                    0x80400000, 0x04000000, 37, 0x100007, 0x100, 0xd005]
+        for row in result['irq']['snapshots']:
+            if list(row['raw'].values()) != expected:
+                raise ValueError('unexpected IRQ fixture')
+        print('PASS four interrupt brackets, pending event retained, delivery unverified')
     if result['version'] != 2 or not result['profile_match']:
         raise ValueError('wrong simulated reader verdict')
     print('PASS paired reader receipt, 14 synthetic words, grants=0')

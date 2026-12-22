@@ -9664,3 +9664,35 @@ unlock a flip. No native trial or kernel changes in this investigation.
 make -j2 test-pro121-reader-events test-pro121-readers test-pro121-flip-ownership
 make -j2 test-pro121-single-lease test-pro121-original-flip
 ```
+
+### Inherited display interrupt audit · 21 December 2026
+
+`make -j2 vm-pro121-reader-irq` builds a dedicated observation kernel
+with the exact `srvros.pro121-readers=irq` option. The prior paired
+profile remains separate. Four timestamped snapshots bracket the two
+reader samples. Each reads SRD mask and identity, DE miscellaneous
+status, mask, identity and enable, master control, SRD status and the
+sleep counter. It also records PCI command/status, pin/line and the
+MSI capability header after checking the fixed capability pointer.
+This describes the route through the GPU's PCI interface. It does not
+verify CPU delivery, consult an interrupt handler or change routing.
+
+The extra 36 read-only windows bring the reader total to 89 in addition
+to 4,123 mapping survey windows. Three power and plane guards and the
+CPU/SMI checks remain required. No identity acknowledgement, mask write,
+forced transition, reset, engine retirement or VT-d activation is part
+of the observer. The existing USB receipt and return path is unchanged.
+
+Use `pro121_reader_report.replay(..., irq=True)` on the archived session.
+Treat the samples as sequential. Compare raw changes separately from the
+reader verdict, including six entry counts and four sleep counters.
+All-ones mask words remain unknown. Unexpected upper sleep-counter bits
+suppress the millisecond interpretation. A pending source can predate
+the trial. Quiet snapshots cannot establish delivery or exclusion.
+
+Host tests passed 267 read injections and refusal of four incorrect PCI
+inputs. OVMF preserved a synthetic pending source across all four reads,
+saved the receipt, and returned to the default entry. Missing handoff
+and missing workspace controls refused. The previous native pair replayed
+under its own profile and failed IRQ profile verification as expected.
+Physical measurements remain pending.
