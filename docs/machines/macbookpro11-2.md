@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 native attachment review · 22 December 2026
+
+**Keep native reset, STA attachment and DMA blocked.** The
+[reset and recovery review](macbookpro11-2-bcm4360-reset-trial.md#native-attachment-review)
+covers 89ebaf14b with main 86cca508e and open PRs reviewed. Identity
+matches Ubuntu. The hosted driver requested all 230 MMIO writes during
+attachment, including D11 and ARM CR4 reset controls and 17 D11 DMA
+register writes. The first selector change precedes the first MMIO read.
+
+Of 26 archived attempts, 25 held the Command fence at each check through
+exit and one refused before writing. None established retirement of old
+work. Next assess an independent full-device reset or verified power
+removal that also works through a stalled access. Keep the separate
+ownership, isolation, reset completion and error detection requirements.
+
+Host regressions, 160 Pro Python tests, five VT-d capability tests and
+archived replays passed. Ubuntu, warm and cold PCI inputs yielded the
+same hosted requests. This was an offline review. No image or boot change.
+
 ### BCM4360 STA board measured under Ubuntu · 22 December 2026
 
 **The live STA query returned Apple 106b:0134 revision 0x2420.**
