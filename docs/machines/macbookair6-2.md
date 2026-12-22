@@ -3227,3 +3227,22 @@ router by IPv4 and use DNS lookup on example.com. Exit connected and
 reboot. Check for automatic connection on the next saved-profile boot
 before entering anything. Physical save, utility and autojoin results
 remain pending.
+
+### Saved Wi-Fi desktop return 11b8a6446c8a4dd3
+
+On the first v29 boot (219e34a7a), the operator reported success.
+One DHCP lease recorded 10 transmitted and 12 received frames in both
+the final and cumulative counters. The gateway check received 3/3 replies
+and manual Ping received 4/4. No reconnect occurred in this sample.
+The report does not measure DNS answers.
+
+The driver closed, removed and retired the provider. Display restoration
+completed after 982 flips with zero late latches. Ubuntu returned first
+in boot order with no BootNext and recovery f70946c32098ef3f retained.
+The return check found only the new display report and workspace metadata
+changed. No optional SSD session ran.
+
+Keep the overall result at REVIEW. No profile commit, saved entry,
+storage error or autojoin attempt was recorded. The read-only USB check
+found no profile file. Automatic connection needs a successful explicit
+save first. The receipt does not identify which join button was used.
