@@ -97,8 +97,12 @@ static bool profile_publish(uint64_t generation,uint64_t serial) {
     if(!home.owner || !wifi_service_profiles(home.owner,&home,generation,serial-1,
         profiles.saved,profiles.offline,profiles.error))return false;
     if(!profiles.paused && profiles.list.count) {
-        for(unsigned n=0;n<profiles.list.count;n++)for(unsigned i=0;i<personal.count;i++) {
+        for(unsigned n=0;n<profiles.list.count;n++)
+        for(unsigned pass=0;pass<(air71_home?2u:1u);pass++)
+        for(unsigned i=0;i<personal.count;i++) {
             if((profiles.offline&(1u<<i)) || profile_find(i)!=&profiles.list.peer[n])continue;
+            /* Try the saved channel before a same-name alternate. */
+            if(air71_home && (personal.row[i].channel!=profiles.list.peer[n].channel)!=pass)continue;
             const struct srv_wifi_select select={.version=SRV_WIFI_VERSION,.size=sizeof select,
                 .owner=home.owner,.generation=generation,.index=i};
             if(wifi_service_request(SRV_WIFI_CONNECT,&select)!=SRV_WIFI_OK)return false;
@@ -122,9 +126,9 @@ static bool home_publish_peer(void) {
     if(personal.enabled) {
         rank_catalog();
         personal_catalog();
-        /* The Air7,1 trial accepts only an explicit, session-local join.
+        /* Session-only Air7,1 Home accepts only an explicit, session-local join.
          * Never read saved keys or advertise Save and autojoin. */
-        if(air71_home) {
+        if(session_only) {
             if(personal.automatic || !personal.count)return false;
             home.owner=wifi_service_publish_personal(&home_provider,personal.row,personal.count);
             return home.owner!=0;
@@ -236,7 +240,14 @@ static bool home_prepare_peer(void) {
 
 static void home_connected(void) {
     if(profiles.remember) {
-        if(profile_commit(&profiles.candidate,false))profiles.saved|=1u<<personal.index;
+        if(profile_commit(&profiles.candidate,false)) {
+            profiles.saved|=1u<<personal.index;
+#ifdef SRVROS_AIR71_SAVED
+            for(unsigned i=0;i<personal.count;i++)
+                if(profile_equal(&profiles.candidate,personal.row[i].ssid,personal.row[i].size))
+                    profiles.saved|=1u<<i;
+#endif
+        }
         else profiles.error=true;
         erase_private(&profiles.candidate,sizeof profiles.candidate);
         profiles.remember=false;

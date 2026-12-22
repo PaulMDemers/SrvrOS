@@ -2665,6 +2665,40 @@ zero saves and autojoins. Confirm Ubuntu wireless recovery and verify
 the workspace and return guard. Keep DHCP renewal, persistence and
 battery coexistence as separate qualifications.
 
+#### Air7,1 saved Home
+
+Use the private driver build and run
+`make -j2 test-air71-saved test-air71-savedcheck air71-saved air71-savedcheck`.
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB` and
+either `--air-bcm4360-saved` for ordinary use or `--air-bcm4360-savedcheck`
+for the channel 161 reliability check. Verify both EFI paths for the exact
+release, recovery and the saved checklist before arming a single boot.
+
+Both images use the local wrapping key in
+`~/.local/share/srvros/private/air71-wifi-v1.key`. Keep this file,
+objects, private images and recovery copies private. The image and USB
+together allow recovery of saved network keys. Profiles are shared by
+all Home users. The controller wraps up to eight names, channels and
+derived WPA2 keys using AES key wrap in `srvros-work/air-networks-v1.bin`.
+Never include the store, temporary file or private images in shared logs.
+Keep the USB mounted during use. Forget removes the selected profile
+from the active list and does not securely erase flash or backups.
+
+In Settings → Wi-Fi, Enter joins once. Choose Save & join explicitly to
+save after a successful connection. Check for Saved. Disconnect pauses
+autojoin even across Rescan. Select the saved row to reconnect without
+typing. Startup prefers the recorded channel among matching rows.
+After link loss, check for clean retirement before another survey.
+
+Keep AC and USB attached. In savedcheck save a channel 161 connection,
+use Home until Net OK or Net failed, disconnect, rescan and rejoin
+without input. Exit connected with Control + Option + Escape. Expect five
+DNS and HTTP checks to example.com at least 30 seconds apart, two clean
+leases, a single committed 544-byte store, no temporary file and clean
+battery, radio and DMA retirement. Check cold autojoin separately on
+a later boot without touching Settings. Ordinary saved Home runs no
+automatic internet checks. Both wait for manual exit.
+
 #### Air7,1 daily Home
 
 Use the Air7,1 private driver build. Run

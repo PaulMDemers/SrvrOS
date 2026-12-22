@@ -4,7 +4,7 @@ struct wifi_reconnect {
     enum { REJOIN_OFF, REJOIN_FIRST, REJOIN_LEAVE, REJOIN_SECOND, REJOIN_DONE } phase;
     uint64_t owner,generation;
     long pid;
-    bool passed;
+    bool passed,saved_only;
 };
 
 static const char *reconnect_update(struct wifi_reconnect *r,const struct srv_wifi_snapshot *v,
@@ -38,6 +38,8 @@ static const char *reconnect_update(struct wifi_reconnect *r,const struct srv_wi
     bool second=r->phase==REJOIN_SECOND;
     if(!(v->flags&SRV_WIFI_CONNECTED) || v->count>SRV_WIFI_ROWS || v->selected>=v->count)
         return second && (v->flags&SRV_WIFI_DISCONNECTED)?"Join 161":label;
+    if(r->saved_only && (!(v->flags&SRV_WIFI_PROFILES) ||
+       !(v->row[v->selected].flags&SRV_WIFI_ROW_SAVED)))return label;
     unsigned channel=v->row[v->selected].channel;
     if(second && (channel!=161 || v->generation<=r->generation))return "Need 161";
     char *args[]={"/init","--air-reconnect",second?"2":"1",NULL};

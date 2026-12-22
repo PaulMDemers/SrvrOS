@@ -14,7 +14,9 @@ int64_t __wrap_process_lifetime_spawn(uint64_t token,const char *path,const char
         return __real_process_lifetime_spawn(token,path,args);
     if(!token || !connected_exact(path,"/fat/bin/deskd") || !connected_exact(args,"--home-apps"))
         return -1;
-#ifdef SRVROS_AIR71_DAILY
+#ifdef SRVROS_AIR71_SAVEDCHECK
+    const char *home_args="--home-apps --wifi-saved-check";
+#elif defined(SRVROS_AIR71_DAILY)
     const char *home_args="--home-apps --wifi-daily";
 #else
     const char *home_args="--home-apps --wifi-connected";

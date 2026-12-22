@@ -14,13 +14,13 @@ import sys
 MARKER = b'SRVBCM4360-WRAP1'
 
 
-def profile_key(directory):
+def profile_key(directory, *, air71=False):
     """Keep a stable wrapping key outside the checkout for private Air builds."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Expected private SrvrOS key directory")
-    path = directory / "air72-wifi-v1.key"
+    path = directory / ("air71-wifi-v1.key" if air71 else "air72-wifi-v1.key")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
@@ -113,9 +113,12 @@ def stage(workspace, image, release, ssid, path):
 if __name__ == '__main__':
     # Only the dedicated local kernel link invokes this pipe. It does
     # not access the Desktop or any network configuration.
-    if sys.argv[1:] != ['--compiler-input'] or sys.stdout.isatty():
+    air71 = sys.argv[1:] == ['--air71-compiler-input']
+    if (not air71 and sys.argv[1:] != ['--compiler-input']) or sys.stdout.isatty():
         raise SystemExit('Build through the air72-bcm4360 target')
-    persistent = profile_key(Path.home() / '.local' / 'share' / 'srvros' / 'private')
+    persistent = profile_key(Path.home() / '.local' / 'share' / 'srvros' / 'private', air71=air71)
     print('const unsigned char bcm_home_wrap[16]={' + ','.join(map(str, persistent)) + '};')
+    if air71:
+        sys.exit(0)
     data = MARKER + secrets.token_bytes(16)
     print('const unsigned char bcm_trial_wrap[32]={' + ','.join(map(str, data)) + '};')

@@ -87,6 +87,8 @@ AIR_BCM4360_MODES = {
     "home": (AIR_BCM4360_HOME, "Open interactive Air Home with the private BCM4360 provider"),
 }
 AIR71_HOME = "ram-usb-air71-"
+AIR71_SAVED = AIR71_HOME + "bcm4360-saved-"
+AIR71_SAVEDCHECK = AIR71_HOME + "bcm4360-savedcheck-"
 AIR71_DAILY = AIR71_HOME + "bcm4360-daily-"
 AIR71_CONNECTED = AIR71_HOME + "bcm4360-connected-"
 AIR71_RECONNECT = AIR71_HOME + "bcm4360-reconnect-"
@@ -1028,6 +1030,16 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         return config.replace("srvros.wifi-scan-batch=1","srvros.wifi-scan-batch=1 srvros.wifi-desktop-trial=1")
     if legacy_wifi_calibration and not version.startswith(("ram-usb-v43-","ram-usb-v44-")):
         raise ValueError("Legacy calibration applies only to collided v43/v44")
+    if version.startswith(AIR71_SAVED):
+        if version != AIR71_SAVED + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Home with saved networks requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_SAVED, AIR71_WIFI, 1))
+        return base.replace("srvros.bcm4360=wifi", "srvros.bcm4360=saved srvros.battery=on")
+    if version.startswith(AIR71_SAVEDCHECK):
+        if version != AIR71_SAVEDCHECK + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Home saved profile check requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_SAVEDCHECK, AIR71_WIFI, 1))
+        return base.replace("srvros.bcm4360=wifi", "srvros.bcm4360=savedcheck srvros.battery=on")
     if version.startswith(AIR71_DAILY):
         if version != AIR71_DAILY + "v22-desktop-6ada85bb":
             raise ValueError("Air7,1 Home daily requires the verified workspace")
@@ -2414,7 +2426,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3468,16 +3480,16 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     air61_wifi = air_bcm4360 in ("desktop", "desktop-profiles") and not home and air61_desktop_host()
     if air_bcm4360 == "desktop-profiles" and (not air61_wifi or version != f"ram-usb-v22-desktop-{desktop_volume}"):
         raise ValueError("Saved Wi-Fi profile staging requires MacBookAir6,1 Home")
-    if air_bcm4360 in ("sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily") and home != AIR71_HOME:
+    if air_bcm4360 in ("sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and home != AIR71_HOME:
         raise ValueError("This BCM4360 mode requires MacBookAir7,1")
     if air_bcm4360 and home == AIR71_HOME:
-        if air_bcm4360 in ("tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily") and desktop_volume != "6ada85bb":
+        if air_bcm4360 in ("tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and desktop_volume != "6ada85bb":
             raise ValueError("Air7,1 transmit testing requires the verified workspace")
-        if air_bcm4360 not in ("attach", "prepare", "receive", "sustain", "discover", "tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily") or version != f"ram-usb-v22-desktop-{desktop_volume}":
+        if air_bcm4360 not in ("attach", "prepare", "receive", "sustain", "discover", "tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") or version != f"ram-usb-v22-desktop-{desktop_volume}":
             raise ValueError("MacBookAir7,1 permits only BCM4360 attach, prepare, receive, sustain, discover, tx-hold, probe-once, associate, wpa-proof, dhcp, http, worker, endurance, gateway, wifi or reconnect")
         home = {"attach": AIR71_ATTACH, "prepare": AIR71_PREPARE, "receive": AIR71_RECEIVE,
                 "sustain": AIR71_SUSTAIN, "discover": AIR71_DISCOVER, "tx-hold": AIR71_HOLD,
-                "probe-once": AIR71_PROBE, "associate": AIR71_ASSOC, "wpa-proof": AIR71_WPA, "dhcp": AIR71_DHCP, "http": AIR71_HTTP, "worker": AIR71_WORKER, "endurance": AIR71_ENDURANCE, "gateway": AIR71_GATEWAY, "wifi": AIR71_WIFI, "reconnect": AIR71_RECONNECT, "connected": AIR71_CONNECTED, "daily": AIR71_DAILY}[air_bcm4360]
+                "probe-once": AIR71_PROBE, "associate": AIR71_ASSOC, "wpa-proof": AIR71_WPA, "dhcp": AIR71_DHCP, "http": AIR71_HTTP, "worker": AIR71_WORKER, "endurance": AIR71_ENDURANCE, "gateway": AIR71_GATEWAY, "wifi": AIR71_WIFI, "reconnect": AIR71_RECONNECT, "connected": AIR71_CONNECTED, "daily": AIR71_DAILY, "saved": AIR71_SAVED, "savedcheck": AIR71_SAVEDCHECK}[air_bcm4360]
     elif air_bcm4360 and home != AIR_HOME and not air61_wifi:
         if (home or air_bcm4360 not in AIR61_RADIO or not air61_desktop_host()
                 or version != f"ram-usb-v22-desktop-{desktop_volume}"):
@@ -3495,7 +3507,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"ram-usb-v{4 if air61_idle_trial == 'adaptive' else 3}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
-    elif home in (AIR71_ATTACH, AIR71_PREPARE, AIR71_RECEIVE, AIR71_SUSTAIN, AIR71_DISCOVER, AIR71_HOLD, AIR71_PROBE, AIR71_ASSOC, AIR71_WPA, AIR71_DHCP, AIR71_HTTP, AIR71_WORKER, AIR71_ENDURANCE, AIR71_GATEWAY, AIR71_WIFI, AIR71_RECONNECT, AIR71_CONNECTED, AIR71_DAILY):
+    elif home in (AIR71_ATTACH, AIR71_PREPARE, AIR71_RECEIVE, AIR71_SUSTAIN, AIR71_DISCOVER, AIR71_HOLD, AIR71_PROBE, AIR71_ASSOC, AIR71_WPA, AIR71_DHCP, AIR71_HTTP, AIR71_WORKER, AIR71_ENDURANCE, AIR71_GATEWAY, AIR71_WIFI, AIR71_RECONNECT, AIR71_CONNECTED, AIR71_DAILY, AIR71_SAVED, AIR71_SAVEDCHECK):
         version = version.replace("ram-usb-", home, 1)
         sources["srvros.elf"] = ROOT / f"build/air71-{air_bcm4360}/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-air71/AIRBOOT.EFI"
@@ -4176,6 +4188,10 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles-guide",
                            help="Open the attended checklist in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("saved"), dest="air_bcm4360", action="store_const",
+                           const="saved", help="Air7,1 private Home with saved Wi-Fi profiles")
+    bcm_group.add_argument(bcm4360_option("savedcheck"), dest="air_bcm4360", action="store_const",
+                           const="savedcheck", help="Air7,1 saved Wi-Fi Home with bounded example.com checks")
     bcm_group.add_argument(bcm4360_option("daily"), dest="air_bcm4360", action="store_const",
                            const="daily", help="Air7,1 Home with interactive Wi-Fi and battery monitoring")
     bcm_group.add_argument(bcm4360_option("connected"), dest="air_bcm4360", action="store_const",

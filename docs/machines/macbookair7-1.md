@@ -3,6 +3,13 @@
 Updated 2026-12-21. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Saved Wi-Fi in Home
+
+[Saved Home](../testing.md#air71-saved-home) extends daily Home with
+opt-in, shared WPA2 profiles and automatic reconnection. Native qualification
+is pending. The separate savedcheck image runs five internet checks on
+a saved channel 161 connection. The daily image remains session-only.
+
 ## Normal Home with built-in Wi-Fi
 
 [Daily Home](../testing.md#air71-daily-home) passed its first native run

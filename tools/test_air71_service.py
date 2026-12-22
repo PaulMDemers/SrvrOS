@@ -111,7 +111,7 @@ class ServiceTests(unittest.TestCase):
                                   ("v22", service.EFI_PREPARE_PROFILE), ("v22", service.EFI_RECEIVE_PROFILE),
                                   ("v22", service.EFI_SUSTAIN_PROFILE), ("v22", service.EFI_DISCOVER_PROFILE),
                                   ("v22", service.EFI_HOLD_PROFILE), ("v22", service.EFI_PROBE_PROFILE),
-                                  ("v22", service.EFI_ASSOC_PROFILE), ("v22", service.EFI_WPA_PROFILE), ("v22", service.EFI_DHCP_PROFILE), ("v22", service.EFI_HTTP_PROFILE), ("v22", service.EFI_WORKER_PROFILE), ("v22", service.EFI_ENDURANCE_PROFILE), ("v22", service.EFI_DAILY_PROFILE), ("v22", service.EFI_CONNECTED_PROFILE), ("v22", service.EFI_RECONNECT_PROFILE), ("v22", service.EFI_WIFI_PROFILE), ("v22", service.EFI_GATEWAY_PROFILE)):
+                                  ("v22", service.EFI_ASSOC_PROFILE), ("v22", service.EFI_WPA_PROFILE), ("v22", service.EFI_DHCP_PROFILE), ("v22", service.EFI_HTTP_PROFILE), ("v22", service.EFI_WORKER_PROFILE), ("v22", service.EFI_ENDURANCE_PROFILE), ("v22", service.EFI_SAVED_PROFILE), ("v22", service.EFI_SAVEDCHECK_PROFILE), ("v22", service.EFI_DAILY_PROFILE), ("v22", service.EFI_CONNECTED_PROFILE), ("v22", service.EFI_RECONNECT_PROFILE), ("v22", service.EFI_WIFI_PROFILE), ("v22", service.EFI_GATEWAY_PROFILE)):
                 with patch.dict(data, config_version=home):
                     receive()
                     for bad in (dict(config_version=home.replace('air71', 'air72')),

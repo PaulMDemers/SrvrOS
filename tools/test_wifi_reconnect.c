@@ -70,6 +70,15 @@ int main(void) {
         STEP(failed?"Net failed":"Net OK");
         STEP(failed?"Net failed":"Net OK");
         assert(!running && started==2);
+        r=(struct wifi_reconnect){.phase=REJOIN_SECOND,.saved_only=true};
+        started=1;
+        STEP("idle");
+        v.flags|=SRV_WIFI_PROFILES;
+        STEP("idle");
+        v.row[0].flags|=SRV_WIFI_ROW_SAVED;
+        STEP("Test 161");
+        STEP(failed?"Net failed":"Net OK");
+        assert(!running && started==2);
     }
     puts("PASS Home manual disconnect, clean idle, channel gate and HTTP child outcomes");
 }

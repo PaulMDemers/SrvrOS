@@ -1,6 +1,13 @@
 /* The controller owns this store. Only sealed bytes cross the workspace
  * boundary. No key or raw SSID goes through the desktop snapshot ABI. */
 #include <srvros/wpa2_keywrap.h>
+/* Keep every existing Air7,1 session-only build free of profile I/O
+ * and wrapping keys, including the daily and diagnostic kernels. */
+#if defined(SRVROS_AIR71_WIFI_HOME) && !defined(SRVROS_AIR71_SAVED)
+static const bool session_only=true;
+#else
+static const bool session_only=false;
+#endif
 enum { PROFILE_SLOTS=8 };
 struct saved_peer {
     uint8_t size,channel,ssid[32],pmk[32];
@@ -87,7 +94,7 @@ static bool profile_valid(const struct saved_list *list) {
     return true;
 }
 static void profile_load(void) {
-    if(air71_home)return;
+    if(session_only)return;
     profiles.loaded=false;
     erase_private(&profiles.list,sizeof profiles.list);
     erase_private(profiles.sealed,sizeof profiles.sealed);
@@ -112,7 +119,7 @@ static const struct saved_peer *profile_find(unsigned index) {
     return NULL;
 }
 static bool profile_commit(const struct saved_peer *target,bool forget) {
-    if(air71_home)return false;
+    if(session_only)return false;
     struct saved_list *next=&profiles.next;
     if(!profiles.loaded || !target || !target->size || target->size>32)return false;
     erase_private(next,sizeof *next);
@@ -165,5 +172,11 @@ static void profile_rows(void) {
             profiles.offline|=1u<<i;
         }
         profiles.saved|=1u<<i;
+#ifdef SRVROS_AIR71_SAVED
+        /* Discovery keeps separate rows for channel 161 and the other
+         * band. The saved network identity covers both advertisements. */
+        for(unsigned j=i+1;j<personal.count;j++)
+            if(profile_equal(p,personal.row[j].ssid,personal.row[j].size))profiles.saved|=1u<<j;
+#endif
     }
 }

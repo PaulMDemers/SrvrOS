@@ -999,7 +999,7 @@ static void reset_generation(void) {
 /* Resume from a fully parked lease or survey. Temporarily count the
  * upcoming lease while reusing the same DMA reservation for RX only. */
 static bool profile_rescan(uint64_t serial) {
-    if(air71_home)return false;
+    if(session_only)return false;
     uint64_t root=rejoin.root;
     bool after=serial==2*epoch+home.rejections+1;
     if(!rejoin.surveyed || !home.owner || !pool_owned(root) || !pool_blank() ||
@@ -1188,7 +1188,7 @@ static void restart_radio(uint64_t root) {
         if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
         if(personal.enabled && !personal.automatic) {
             profiles.paused=!profiles.lost;
-            if(profiles.lost && !air71_home) {
+            if(profiles.lost && !session_only) {
                 profiles.lost=false;
                 profiles.retry_at=timer_monotonic_us()+2000000;
             }

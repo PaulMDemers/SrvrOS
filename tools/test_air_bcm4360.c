@@ -184,7 +184,9 @@ bool process_exit_status(uint64_t pid,uint64_t *status) { assert(pid==123 && !st
 #include "../kernel/src/air_bcm4360_owner.inc"
 #ifdef SRVROS_AIR71_CONNECTED
 int64_t __real_process_lifetime_spawn(uint64_t token,const char *path,const char *args) {
-#ifdef SRVROS_AIR71_DAILY
+#ifdef SRVROS_AIR71_SAVEDCHECK
+    assert(token && !strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-apps --wifi-saved-check"));
+#elif defined(SRVROS_AIR71_DAILY)
     assert(token && !strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-apps --wifi-daily"));
 #else
     assert(token && !strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-apps --wifi-connected"));
@@ -1349,7 +1351,7 @@ bool air_bcm4360_home_turn(void) {
         assert(v.generation==1u+home.rejections+(manual_reconnect && rejoin.first));
         if(manual_case && (!home.connect || (manual_reconnect && (v.flags&SRV_WIFI_DISCONNECTED)))) {
             assert((v.flags&SRV_WIFI_PERSONAL) && v.count==2 && !(cfg[1]&MASTER));
-            if(air71_home)assert(!(v.flags&SRV_WIFI_PROFILES) && !profile_written);
+            if(session_only)assert(!(v.flags&SRV_WIFI_PROFILES) && !profile_written);
             assert(!(v.row[1].flags&SRV_WIFI_ROW_PROVISIONED));
             if(home.rejections)assert(proof_erased && (v.flags&SRV_WIFI_DISCONNECTED) && pool_blank());
             struct srv_wifi_join j={.select={.version=SRV_WIFI_VERSION,.size=sizeof j.select,
@@ -3039,6 +3041,24 @@ int main(int argc,char **argv) {
         assert(personal.row[0].channel==10 && personal.ap[0].rssi==-40);
 #ifdef SRVROS_AIR71_RECONNECT
         assert(personal.count==2 && personal.row[1].channel==161 && personal.ap[1].rssi==-58);
+#ifdef SRVROS_AIR71_SAVED
+        /* A louder same-name 2.4 GHz peer must not steal a saved 5 GHz join. */
+        for(unsigned i=0;i<2;i++) {
+            personal.row[i].observations=1;
+            personal.row[i].privacy=personal.row[i].rsn=true;
+        }
+        profile_load();
+        struct saved_peer peer={.size=1,.channel=161,.ssid={'X'}};
+        memcpy(peer.pmk,hs_pmk,32);
+        assert(profile_commit(&peer,false));
+        home.attempted=true;
+        assert(profile_publish(1,1) && profiles.saved==3 && profiles.autojoin==1);
+        struct srv_wifi_join req;
+        struct wifi_service_command cmd;
+        assert(wifi_service_take_join(home.owner,&home,&cmd,&req));
+        assert(req.select.index==1 && !req.length && cmd.operation==SRV_WIFI_CONNECT);
+        wifi_service_remove(home.owner);
+#endif
 #else
         assert(personal.count==1);
 #endif
