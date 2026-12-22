@@ -4,7 +4,9 @@
 #if !defined(PRO121_MAPPING_TRACE) || defined(PRO121_FIRST) || defined(PRO121_CPU_PARK)
 #error Dedicated EFI display reader observation only
 #endif
-#ifdef PRO121_IRQ
+#ifdef PRO121_PSR_DRY
+#define PRO121_AUX_PREFIX "srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-readers=psr-dry srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release="
+#elif defined(PRO121_IRQ)
 #define PRO121_AUX_PREFIX "srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-readers=irq srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release="
 #else
 #define PRO121_AUX_PREFIX "srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-readers=pair srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release="

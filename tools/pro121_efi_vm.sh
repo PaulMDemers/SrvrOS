@@ -187,7 +187,7 @@ run_guest 33
         printf 'SrvrOS importer\nrecord matched\n'
         if [[ ${1:-} == --first ]]; then printf 'prewake table rejects=10 hardware=0\n'; fi
         if [[ $psr == yes ]]; then
-            printf 'PSR inherited refused=4 writes=0\nPSR RAM clean=1 events=21 faults=6 grants=0\n'
+            printf 'PSR inherited refused=4 writes=0\nPSR port refusal and retry=5 hardware=0\nPSR RAM clean=1 events=21 faults=6 grants=0\n'
         fi
         if [[ $linear == yes ]]; then printf 'linear accepted=1 unchanged=1 grouped=0 rejects=5 hardware=0\n'; fi
         if [[ $compare == yes ]]; then printf 'classifiers accepted=2 unchanged=1 rejects=7 hardware=0\n'; fi

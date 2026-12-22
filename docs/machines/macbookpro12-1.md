@@ -9845,3 +9845,37 @@ default boot marker. The same ELF skipped monitoring when the EFI record
 was absent and refused to save without the virtual USB device. The
 harness checks the monitor verdicts on the debug port separately from
 the unchanged reader receipt.
+
+### Guarded PSR register adapter before physical mask changes
+
+`make -j2 test-pro121-psr-port` builds a separate native observer ELF
+with the exact `srvros.pro121-readers=psr-dry` recipe and runs its
+RAM-backed host fixture. It does not stage or boot that ELF. The existing
+IRQ profile keeps its previous recipe and observation count.
+
+The new profile requires the complete 89-window observation, matching
+reader pair and four ordered quiet IRQ samples from the profile recorded
+in session `session-000663309fc59494-00`. It then requests two fresh
+snapshots. Each of eight reads per snapshot is bracketed by three route
+reads on each side, for 112 read-only windows in total. The observer
+checks the EFI nonce, CPU and SMI count, GPU claim, sealed blitter port,
+sole kernel root, PCI routing, Wi-Fi fence and window cleanup. It treats
+the live DE misc ISR separately from the pending IIR. The native setter
+is absent. A quiet result grants no exclusive access.
+
+The host fixture passed 48 IRQ field mutations, malformed timestamps,
+336 failed, floating or changed loads, and five mapping or cleanup
+faults. A retained window prevents further access. The fixture passed
+again with address and undefined behavior sanitizers. Source and lease
+regressions passed. The VM uses the same offset decoder with a private
+RAM mask setter. QEMU/KVM session `session-00066330f04d98fe-00` passed
+five additional refusal and recovery cases covering the misc mask,
+enable, master, foreign mask and floating mask. Recovery required the
+fixture to restore the external condition under the same ticket.
+Generation loss still quarantines the bank. The default boot marker and
+both refusal controls passed.
+
+No physical trial was run. The observer cannot exclude transient
+firmware interference or establish physical posted-write ordering.
+GPU reset, retirement, VT-d and flips remain blocked. USB timing, the
+SSD and Wi-Fi fencing are unchanged.

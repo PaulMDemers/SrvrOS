@@ -19,6 +19,9 @@ static unsigned alias_page;
 static uint64_t physical;
 static unsigned pass,samples;
 static struct pci_device fake;
+#ifdef PRO121_PSR_DRY
+static bool quiet_bank;
+#endif
 bool intel_boot_check(unsigned client,const struct pci_device *p) {
     assert(p==&fake && client==INTEL_BOOT_OBSERVER);
     return true;
@@ -28,6 +31,9 @@ bool vmm_diagnostic_sole_kernel_root(uint64_t r) { return r==root && r==4096; }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) {
     assert(p==&fake);
     if (fault==DEVICE && off==0x2c) return 0;
+#ifdef PRO121_PSR_DRY
+    if (quiet_bank && off==4) return 0x00900007;
+#endif
     return model_config(off);
 }
 bool vmm_virt_to_phys_in_space(uint64_t r,uint64_t va,uint64_t *pa) {
@@ -70,6 +76,20 @@ bool vmm_map_page_in_space(uint64_t r,uint64_t va,uint64_t pa,uint64_t flags) {
 #ifdef PRO121_AUX
         for (unsigned i=0;i<4096;i+=4) if (pro121_aux_offset(off+i))
             assert(model.words(off+i,1,&simulated[i/4]));
+#ifdef PRO121_PSR_DRY
+        if (quiet_bank) {
+            if (off==0x64000) {
+                simulated[0x834/4]=0x03030307;
+                simulated[0x838/4]=0;
+            }
+            if (off==0x44000) {
+                simulated[0x200/4]=0;
+                simulated[0x460/4]=simulated[0x468/4]=simulated[0x46c/4]=0;
+                simulated[0x464/4]=0xbbf88000;
+            }
+            if (off==0x6f000) simulated[0x844/4]=0;
+        }
+#endif
 #endif
         const unsigned regs[]={0x6001c,0x70180,0x70188,0x7019c,0x701a4,0x701ac,0x71180,0x72180};
         for (unsigned i=0;i<8;i++) if ((regs[i]&~4095u)==off)
@@ -196,6 +216,84 @@ static uint32_t wrong_config(unsigned off) {
     return off==bad_config?UINT32_MAX:model_config(off);
 }
 #endif
+#ifdef PRO121_PSR_DRY
+static bool fixture_safe(void) {
+    return opened==closed && !physical && admitted();
+}
+static uint32_t port_config(unsigned off) {
+    return off==bad_config ? UINT32_MAX : config(off);
+}
+static void port_cases(struct pro121_reader reader,struct pro121_efi_expected *x,
+                       struct pro121_aux *a) {
+    const unsigned n=PRO121_AUX_MAPS;
+    x->observed=1;
+    assert(!psr_baseline(a,x->observed,n,n,true));
+    quiet_bank=true;
+    assert(pro121_aux_collect(&reader,x,a));
+    assert(psr_baseline(a,x->observed,n,n,true));
+    assert(!psr_baseline(a,x->observed,n,n-1,true));
+    assert(!psr_baseline(a,x->observed,n,n,false));
+    for (unsigned i=0;i<4;i++) {
+        struct pro121_irq_sample *q=&a->irq[i];
+        uint32_t *fields[]={&q->command,&q->pin,&q->msi};
+        for (unsigned j=0;j<12;j++) {
+            uint32_t *v=j<9 ? &q->raw[j] : fields[j-9];
+            *v^=1;
+            assert(!psr_baseline(a,x->observed,n,n,true));
+            *v^=1;
+        }
+        uint64_t saved=q->end;
+        q->end=q->begin;
+        assert(!psr_baseline(a,x->observed,n,n,true));
+        q->end=saved;
+    }
+    struct psr_observer observer={&reader,x,fixture_safe};
+    unsigned start=opened;
+    assert(psr_observe(&observer) && opened-start==112 && fixture_safe());
+    struct psr_port p={.self=&p,.ctx=&observer,.ticket=x->nonce,
+                       .bound=observer_bound,.load=observer_load};
+    struct psr_source s={0};
+    assert(!port_io(&p).set_masked && !psr_start(&s,port_io(&p),x->nonce));
+    x->nonce++;
+    assert(!port_held(&p,p.ticket));
+    x->nonce--;
+    x->synthetic=true;
+    assert(!psr_observe(&observer));
+    x->synthetic=false;
+    for (fault=SMI;fault<=CPU;fault++) {
+        samples=0;
+        assert(!psr_observe(&observer) && fixture_safe());
+    }
+    fault=CLEAN;
+    reader.config=port_config;
+    const unsigned pci[]={4,0x34,0x3c,0x90};
+    for (unsigned i=0;i<4;i++) {
+        bad_config=pci[i];
+        assert(!psr_observe(&observer));
+    }
+    reader.config=config;
+    reader.words=inject;
+    for (mode=0;mode<3;mode++) for (injection=1;injection<=112;injection++) {
+        reads=0;
+        assert(!psr_observe(&observer) && reads>=injection && fixture_safe());
+    }
+    reader.words=words;
+    for (fault=MAP;fault<=LEAK;fault++) {
+        assert(!psr_observe(&observer));
+        if (fault>=UNMAP) {
+            assert(retained && !fixture_safe() && !psr_observe(&observer));
+            /* Discard the quarantined fixture, never retry through its window. */
+            physical=0;
+            retained=false;
+            closed=opened;
+        }
+    }
+    fault=CLEAN;
+    quiet_bank=false;
+    x->observed=0;
+    puts("Pro PSR port PASS baseline=48 read faults=336 cleanup=5 setter=absent hardware=0");
+}
+#endif
 static void aux_cases(struct pro121_reader reader,struct pro121_efi_expected *x) {
     struct pro121_aux a;
     assert(!allowed(0x43210,1) && !allowed(0x43214,2) && !allowed(0x45401,1));
@@ -210,6 +308,9 @@ static void aux_cases(struct pro121_reader reader,struct pro121_efi_expected *x)
         else assert(a.irq[i].end<a.begin[i/2]);
     }
     assert(!allowed(0x64830,1) && !allowed(0x64838,2) && !allowed(0x44470,1));
+#ifdef PRO121_PSR_DRY
+    port_cases(reader,x,&a);
+#endif
     struct pro121_reader bad=reader;
     bad.config=wrong_config;
     const unsigned pci[]={4,0x34,0x3c,0x90};

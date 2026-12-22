@@ -5866,11 +5866,20 @@ P121_AUX_MODE := readers
 ifeq ($(P121_IRQ),1)
 P121_AUX_FLAGS += -DPRO121_IRQ
 P121_AUX_MODE := reader-irq
+ifeq ($(P121_PSR_DRY),1)
+P121_AUX_FLAGS += -DPRO121_PSR_DRY
+P121_AUX_MODE := psr-dry
+endif
 endif
 P121_AUX := build/pro121-$(P121_AUX_MODE)
 .PHONY: vm-pro121-reader-irq
 vm-pro121-reader-irq:
 	$(MAKE) P121_IRQ=1 vm-pro121-readers
+# Compile and host-test the read-only native adapter. No staging or boot.
+.PHONY: test-pro121-psr-port
+test-pro121-psr-port:
+	$(MAKE) P121_IRQ=1 P121_PSR_DRY=1 build/pro121-psr-dry/native.elf build/pro121-psr-dry/reader-test$(HOST_EXE)
+	build/pro121-psr-dry/reader-test$(HOST_EXE)
 # Separate VM entry and RAM provider. Reuse the unmodified IRQ survey.
 .PHONY: vm-pro121-psr-source
 vm-pro121-psr-source:
@@ -5886,7 +5895,7 @@ $(P121_PSR)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_AUX
 run-pro121-psr-source: $(P121_PSR)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --psr-source
 endif
-$(P121_AUX)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_aux.h kernel/diagnostics/pro121_readers.h $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+$(P121_AUX)/%.o: kernel/diagnostics/pro121_efi_%.c $(wildcard kernel/diagnostics/pro121_psr_*.h) kernel/diagnostics/pro121_aux.h kernel/diagnostics/pro121_readers.h $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(P121_AUX_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
 $(P121_AUX)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_AUX)/snapshot.o $(P121_AUX)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
