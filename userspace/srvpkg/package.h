@@ -30,6 +30,14 @@ struct package {
     unsigned char *payload;
 };
 
+int package_unhex(const char *in, unsigned char *out, size_t length);
+void package_digest(const unsigned char *data, size_t size, char hex[65]);
+int package_write_all(int fd, const void *in, size_t length);
+int package_read_record(int directory, const char *name, char *out, size_t cap);
+unsigned char *package_archive_buffer(size_t length);
+const char *package_envelope(struct package *pkg, const unsigned char *snapshot, size_t length, const char *home);
+const char *package_repository(const char *home, int argc, char **argv);
+
 const char *package_manifest(struct package *pkg, const char *json);
 int package_signatures(struct package *pkg, const char *json);
 void package_release(struct package *pkg);

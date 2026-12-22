@@ -984,11 +984,19 @@ enum srv_package_store_result srv_package_clean(const char *home, srv_package_ge
     return result;
 }
 
-int srv_package_key_directory(const char *home, int create) {
+static int package_directory(const char *home, const char *suffix, int create) {
     char config[SRV_BUNDLE_PATH], directory[SRV_BUNDLE_PATH];
     if (!home || !strcmp(home, "/") || !srv_profile_path(config, sizeof(config), home, SRV_PROFILE_CONFIG) ||
-        !joined(directory, sizeof(directory), config, "srvros/package-keys")) return -1;
+        !joined(directory, sizeof(directory), config, suffix)) return -1;
     return store_directory(directory, create);
+}
+
+int srv_package_key_directory(const char *home, int create) {
+    return package_directory(home, "srvros/package-keys", create);
+}
+
+int srv_package_repository_directory(const char *home, int create) {
+    return package_directory(home, "srvros/repository", create);
 }
 
 const char *srv_package_store_error(enum srv_package_store_result result) {

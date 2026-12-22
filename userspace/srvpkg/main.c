@@ -16,6 +16,10 @@ static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
+          "       srvpkg update [http://IPv4:PORT ROOT-FILE]\n"
+          "       srvpkg search TEXT\n"
+          "       srvpkg download PACKAGE-ID OUTPUT\n"
+          "       srvpkg install --repo PACKAGE-ID\n"
           "       srvpkg list\n"
           "       srvpkg rollback PACKAGE-ID\n"
           "       srvpkg clean\n"
@@ -79,6 +83,14 @@ int main(int argc, char **argv) {
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
+    if (((argc == 2 || argc == 4) && !strcmp(argv[1], "update")) ||
+        (argc == 3 && !strcmp(argv[1], "search")) ||
+        (argc == 4 && (!strcmp(argv[1], "download") ||
+                       (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo"))))) {
+        if (!home) return fail("An active persistent profile is required.");
+        const char *error = package_repository(home, argc, argv);
+        return error ? fail(error) : 0;
+    }
     int inspect = argc == 3 && !strcmp(argv[1], "inspect");
     int verify = argc == 3 && !strcmp(argv[1], "verify");
     int install = argc == 3 && !strcmp(argv[1], "install");

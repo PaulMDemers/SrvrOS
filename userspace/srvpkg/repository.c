@@ -1,0 +1,164 @@
+#define _DEFAULT_SOURCE
+#include "repository.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <strings.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* Save origin, pinned root and all three signed documents as one transaction.
+ * Compact metadata never contains literal newlines. */
+#define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + 6)
+struct state {
+    char saved[CACHE_BYTES], next[CACHE_BYTES];
+    struct repo_catalog catalog;
+};
+
+static int split(char *record, struct repo_documents *docs) {
+    const char **parts[] = {&docs->origin, &docs->root, &docs->timestamp, &docs->snapshot, &docs->targets};
+    for (unsigned i = 0; i < 5; i++) {
+        *parts[i] = record;
+        char *end = strchr(record, '\n');
+        if (!end || end == record) return 0;
+        *end = 0;
+        record = end + 1;
+    }
+    return !*record && repo_origin_valid(docs->origin) && strlen(docs->root) <= REPO_ROOT &&
+        strlen(docs->timestamp) <= REPO_META && strlen(docs->snapshot) <= REPO_META &&
+        strlen(docs->targets) <= REPO_INDEX;
+}
+
+static int save(int dir, const char *data, size_t length) {
+    /* Writers share the repository lock. Discard any interrupted staging file. */
+    unlinkat(dir, "pending", 0);
+    int fd = openat(dir, "pending", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) return 0;
+    int ok = package_write_all(fd, data, length);
+    if (close(fd)) ok = 0;
+    if (ok && !renameat(dir, "pending", dir, "active")) return 1;
+    unlinkat(dir, "pending", 0);
+    return 0;
+}
+
+static const char *update(int dir, struct state *state, struct repo_documents *old, int argc, char **argv) {
+    uint32_t floor = state->catalog.version;
+    const char *origin = argc == 4 ? argv[2] : old->origin;
+    if (!origin || !repo_origin_valid(origin)) return "Use srvpkg update http://IPv4:PORT ROOT-FILE.";
+    char *next = state->next;
+    strcpy(next, origin);
+    char *root = next + strlen(origin) + 1;
+    if (argc == 4) {
+        if (!package_read_record(AT_FDCWD, argv[3], root, REPO_ROOT + 1) || strchr(root, '\n'))
+            return "Cannot read the compact trusted root file.";
+        if (floor && strcmp(root, old->root)) return "Repository root differs from the pinned root.";
+    } else {
+        strcpy(root, old->root);
+    }
+    char *cursor = root + strlen(root) + 1;
+    const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
+    for (unsigned i = 0; i < 3; ++i) {
+        size_t n = repo_get(origin, paths[i], (unsigned char *)cursor, i == 2 ? REPO_INDEX : REPO_META);
+        if (!n || memchr(cursor, 0, n) || memchr(cursor, '\n', n)) return "Repository metadata download failed.";
+        cursor[n] = 0;
+        cursor += n + 1;
+    }
+    struct repo_documents docs = {.origin = next, .root = root, .timestamp = root + strlen(root) + 1};
+    docs.snapshot = docs.timestamp + strlen(docs.timestamp) + 1;
+    docs.targets = docs.snapshot + strlen(docs.snapshot) + 1;
+    const char *error = repo_verify(&docs, &state->catalog, 1);
+    if (error) return error;
+    uint32_t version = state->catalog.version;
+    if (version < floor || (version == floor && strcmp(docs.timestamp, old->timestamp)))
+        return "Refusing a repository rollback or changed generation.";
+    for (char *p = next; p < cursor; p++) if (!*p) *p = '\n';
+    if (!save(dir, next, (size_t)(cursor - next))) return "Cannot save repository state.";
+    printf("Repository generation %u: %u package(s).\n", version, state->catalog.count);
+    return NULL;
+}
+
+static int contains(const char *value, const char *query) {
+    size_t n = strlen(query);
+    for (; *value; value++) if (!strncasecmp(value, query, n)) return 1;
+    return 0;
+}
+
+static const char *fetch(const char *origin, const struct repo_target *target, const char *home, const char *out) {
+    char path[96], digest[65];
+    snprintf(path, sizeof(path), "pool/%s.srvpkg", target->hash);
+    struct package *pkg = calloc(1, sizeof(*pkg));
+    if (!pkg) return "Cannot allocate package.";
+    size_t length = target->length;
+    unsigned char *data = package_archive_buffer(length);
+    const char *error = "Incomplete package download.";
+    if (data && repo_get(origin, path, data, length) == length) {
+        package_digest(data, length, digest);
+        error = strcmp(digest, target->hash) ? "Repository archive hash mismatch." :
+            package_envelope(pkg, data, length, home);
+        const struct srv_package_identity *id = &pkg->receipt.package;
+        if (!error && (strcmp(id->id, target->package.id) || strcmp(id->version, target->package.version) ||
+                       id->revision != target->package.revision || strcmp(pkg->name, target->name)))
+            error = "Package identity differs from repository metadata.";
+        if (!error && out) {
+            int fd = open(out, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+            if (fd < 0) error = "Cannot create a new output file.";
+            else {
+                int ok = package_write_all(fd, data, length);
+                if (close(fd) || !ok) {
+                    unlink(out);
+                    error = "Cannot save package.";
+                }
+            }
+        } else if (!error) error = package_install(pkg, home);
+        if (!error) printf("%s %s %s-%u\n", out ? "Downloaded" : "Installed", id->id, id->version, id->revision);
+    }
+    if (data) munmap(data, length);
+    package_release(pkg);
+    return error;
+}
+
+static const char *command(int dir, struct state *state, const char *home, int argc, char **argv) {
+    int refresh = !strcmp(argv[1], "update");
+    struct repo_documents old = {0};
+    struct stat st;
+    if (!fstatat(dir, "active", &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!package_read_record(dir, "active", state->saved, sizeof(state->saved)) ||
+            !split(state->saved, &old)) return "Cannot read the repository cache.";
+        const char *error = repo_verify(&old, &state->catalog, !refresh);
+        if (error) return error;
+    } else if (errno != ENOENT || !refresh || argc != 4) {
+        return "Initialize with srvpkg update http://IPv4:PORT ROOT-FILE.";
+    }
+    if (refresh) return update(dir, state, &old, argc, argv);
+    int search = !strcmp(argv[1], "search"), download = !strcmp(argv[1], "download");
+    for (unsigned i = 0; i < state->catalog.count; i++) {
+        const struct repo_target *item = state->catalog.items + i;
+        const struct srv_package_identity *id = &item->package;
+        if (search) {
+            if (contains(id->id, argv[2]) || contains(item->name, argv[2]))
+                printf("%s\t%s-%u\t%s\t%u bytes\n", id->id, id->version, id->revision, item->name, item->length);
+        } else if (!strcmp(id->id, argv[download ? 2 : 3])) {
+            return fetch(old.origin, item, home, download ? argv[3] : NULL);
+        }
+    }
+    return search ? NULL : "Package ID not in repository.";
+}
+
+const char *package_repository(const char *home, int argc, char **argv) {
+    int dir = srv_package_repository_directory(home, !strcmp(argv[1], "update"));
+    if (dir < 0) return "Repository unavailable. Run srvpkg update first.";
+    int fd = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
+    struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+    const char *error = "Could not lock repository.";
+    if (fd >= 0 && !fcntl(fd, F_SETLKW, &lock)) {
+        struct state *state = calloc(1, sizeof(*state));
+        error = state ? command(dir, state, home, argc, argv) : "Cannot allocate repository cache.";
+        free(state);
+    }
+    if (fd >= 0) close(fd);
+    close(dir);
+    return error;
+}
