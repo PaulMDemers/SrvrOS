@@ -31,8 +31,9 @@ session number. Preserve the reports for diagnostics.
 The preceding sustained build completed three operator-accepted sessions
 with 1,505 flips, no late latches and all 2,712 mappings restored each time.
 The operator waived the extended duration check. The longest recorded
-session was 21.6 seconds. The integrated service startup and battery
-indicator still need physical confirmation on the synchronized profile.
+session was 21.6 seconds. The [regular desktop return](#regular-desktop-return-643916abaae1b9c6)
+confirmed the integrated providers in one synchronized session. Built-in
+Wi-Fi remains unavailable in this profile.
 
 ## Scope and coordination
 
@@ -3101,3 +3102,23 @@ display reports on later boots. Keep USB Home, read-only opt-in SSD,
 legacy profiles and the display and shutdown refusal paths. Record
 provider readiness in session evidence. Physical provider confirmation
 is distinct from the waived duration check.
+
+### Regular desktop return 643916abaae1b9c6
+
+Release `643916abaae1b9c6` from `7b5c3f260` passed the regular synchronized
+Home and services check. The operator reported everything worked except
+Wi-Fi. The single 48.6-second session recorded fresh battery data with
+AC present, CPU and fan readings, panel and keyboard lighting availability
+and ready audio. All 915 flips latched on time. The input service rearmed
+all 1,570 transfers. Desktop exit restored all 2,712 mappings.
+
+The collector verified the installed image, Ubuntu EFI files and recovery
+release `f70946c32098ef3f`. Only workspace metadata and the display report
+changed. This boot provided no second session, AC transition or SSD report.
+The earlier SSD shutdown refusal remains open.
+
+Ubuntu identifies a BCM4360 at `03:00.0` (14e4:43a0 revision 03, Apple
+106b:0117). The synchronized kernel lacked the BCM4360 driver and its
+boot recipe did not request one. This run provides no association or
+network traffic evidence. Compare the Air6,1 hardware checks with the
+Air6,2 board and PCI layout before enabling any radio access.

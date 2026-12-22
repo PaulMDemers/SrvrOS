@@ -79,10 +79,10 @@ does not qualify a physical device.
 ### MacBookAir6,2
 
 - **Display and input.** [Three USB Home launches](machines/macbookair6-2.md#physical-home-return-f485a6abd9575e4c) recorded 1,505 synchronized flips, zero late latches and full display mapping restoration after each exit. Continuous input servicing worked across launches. The extended duration check was waived. [Two-finger scrolling](machines/macbookair6-2.md#physical-vertical-reversal-return-2026-12-15) passed in both vertical directions. Horizontal scrolling remains untested.
-- **Power and sensors.** Earlier runs verified the [menu percentage, AC disconnect and reconnect, and panel brightness](machines/macbookair6-2.md#battery-and-brightness-return-2026-12-15) and [CPU temperature and one fan](machines/macbookair6-2.md#sensor-trial-return-2026-12-15-local). The synchronized build skipped service startup. The [regular profile](machines/macbookair6-2.md#regular-desktop-2026-12-22) now starts these services before Home. The combined profile still needs physical confirmation.
+- **Power and sensors.** Earlier runs verified the [menu percentage, AC disconnect and reconnect, and panel brightness](machines/macbookair6-2.md#battery-and-brightness-return-2026-12-15) and [CPU temperature and one fan](machines/macbookair6-2.md#sensor-trial-return-2026-12-15-local). The [regular synchronized desktop](machines/macbookair6-2.md#regular-desktop-return-643916abaae1b9c6) confirmed fresh battery data on AC and both sensor services in one session.
 - **Storage.** [USB Home](machines/macbookair6-2.md#daily-home-result-and-desktop-diagnostics-scope) restored files and settings. Use `desktop ssd` to opt into [read-only ext4 browsing and SMART](machines/macbookair6-2.md#health-return-and-integration-scope-2026-12-19) on the matched AHCI layout. A [later SSD shutdown](machines/macbookair6-2.md#reopen-return-ce3edc07339ccf6d-and-corrective-scope) stopped at the interrupt-status check. The three-launch USB test did not exercise the SSD.
 - **Lighting and audio.** [Keyboard brightness](machines/macbookair6-2.md#keyboard-illumination-range-and-settings) reached 255, but the manual return to zero was unconfirmed. The [speaker test](machines/macbookair6-2.md#first-audio-return) confirmed one tone. Volume, mute and headphones remain unverified.
-- **Wi-Fi.** The shared BCM4360 PCI ID does not qualify the Air6,1 Wi-Fi profile here.
+- **Wi-Fi.** The tested Air6,2 kernel lacked the BCM4360 driver. The shared PCI ID alone does not qualify the Air6,1 profile here.
 
 ### MacBookAir7,1
 
