@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Synthetic serial ROM word 1 · 22 December 2026
+
+**Read 98 returned synthetic 0x0000 at BAR0 +0x3802.** STA received
+0x0001 at +0x3800 first. The owner refused the 16-bit request at
++0x3804 before loading word 2. Both values come from the hosted R11
+fixture. The Pro's actual words 0 and 1 remain unknown. See the
+[three replay results](macbookpro11-2-bcm4360-query.md#synthetic-second-shadow-word).
+
+Host-only change `ebb05d0ce` follows `ffcf74270` on the matched pins below.
+Main `2f456eb6e` and the open PRs were reviewed. Each RP03 profile
+rejected 166 faults and eleven exit-state changes. Normal and sanitized
+results agreed. Both earlier stops matched their previous receipts.
+All 179 Pro Python tests and the hosted query regression passed.
+Scratch was cleared and the PCI and mapping checks passed. No hardware
+access, DMA grant, boot image or recovery change.
+
+**Next RAM-only question.** Can the saved R11 identity independently
+verify product word 2 at +0x3804 before returning it to STA? Keep
+the two synthetic words explicit and stop before +0x3806.
+
 ### Synthetic serial ROM word 0 · 22 December 2026
 
 **Read 97 returned synthetic 0x0001 once at BAR0 +0x3800.** The owner
@@ -25,7 +45,7 @@ PCI stability and mapping checks passed, as did all 179 Pro Python
 tests and the hosted query regression. No hardware access, DMA grant,
 new boot image or recovery change.
 
-**Next RAM-only question.** Can STA consume the fixture's synthetic
+**Question after word 0.** Can STA consume the fixture's synthetic
 second word at +0x3802 and stop before +0x3804? Keep both existing
 shadow refusals and verify the order of both halfword reads.
 
