@@ -2244,10 +2244,12 @@ build/tests/pro112-gain$(HOST_EXE): tools/pro112_gain.c kernel/src/drivers/track
 .PHONY: test-pro112-ring
 test-pro112-ring: build/tests/pro112-ring$(HOST_EXE)
 	$<
+build/tests/air62-ring$(HOST_EXE): tools/test_air62_ring.c kernel/diagnostics/air62_input.inc kernel/src/drivers/air62_input.h
+build/tests/air62-ring$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE): kernel/diagnostics/pointer_hub.inc
 build/tests/pro112-ring$(HOST_EXE): tools/test_pro112_ring.c kernel/diagnostics/pro112_ring.inc kernel/diagnostics/pro112_pointer.h
-build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
+build/tests/air62-ring$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(if $(findstring pro112-ring,$@),tools/test_pro112_ring.c,$<) kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(if $(findstring air62-ring,$@),tools/test_air62_ring.c,$(if $(findstring pro112-ring,$@),tools/test_pro112_ring.c,$<)) kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
 
 # Same actual xHCI translation unit with an explicit modeled RF-parent fixture.
 .PHONY: test-xhci-cal5-mcu
@@ -12110,3 +12112,71 @@ vm-pro121-cpu-all: $(P121_ALL)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 .PHONY: test-pro121-cpu-all
 test-pro121-cpu-all: test-pro121-peer test-ioapic
 	PYTHONPATH=tools $(PYTHON) -m unittest test_pro121_all test_pro121_cpu_wake
+
+.PHONY: test-air62-scanout
+test-air62-scanout: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_scanout.c kernel/src/display_access.c -o build/tests/air62-scanout$(HOST_EXE)
+	python3 -B tools/test_air62_scanout.py
+
+build/kernel/src/air62_scanout.c.o: kernel/src/air62_backing.inc kernel/src/air62_ggtt.inc kernel/src/air62_scanout.h
+build/kernel/src/main.c.o: kernel/src/air62_scanout.h
+
+# The Air6,2 off-screen write path is absent from the regular kernel.
+AIR62_REHEARSE_OBJ := build/air62-rehearse/main.c.o build/air62-rehearse/air62_scanout.c.o
+build/air62-rehearse/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -c $< -o $@
+-include $(AIR62_REHEARSE_OBJ:.o=.d)
+build/air62-rehearse/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_REHEARSE_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-map
+test-air62-map: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-map$(HOST_EXE)
+	python3 -B tools/test_air62_map.py
+
+AIR62_FLIP_OBJ := build/air62-flip/main.c.o build/air62-flip/air62_scanout.c.o
+build/air62-flip/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -c $< -o $@
+-include $(AIR62_FLIP_OBJ:.o=.d)
+build/air62-flip/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_FLIP_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-flip
+test-air62-flip: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-flip$(HOST_EXE)
+	python3 -B tools/test_air62_flip.py
+
+AIR62_MOTION_OBJ := build/air62-motion/main.c.o build/air62-motion/air62_scanout.c.o
+build/air62-motion/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -c $< -o $@
+-include $(AIR62_MOTION_OBJ:.o=.d)
+build/air62-motion/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_MOTION_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-motion
+test-air62-motion: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-motion$(HOST_EXE)
+	python3 -B tools/test_air62_motion.py
+
+AIR62_PRESENT_SRC := drivers/xhci drivers/mouse_input arch/x86_64/syscall monitor main air62_scanout
+AIR62_PRESENT_OBJ := $(addprefix build/air62-present/,$(addsuffix .c.o,$(AIR62_PRESENT_SRC)))
+build/air62-present/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -c $< -o $@
+-include $(AIR62_PRESENT_OBJ:.o=.d)
+build/air62-present/srvros.elf: $(filter-out $(AIR62_PRESENT_OBJ:build/air62-present/%=build/kernel/src/%),$(KERNEL_OBJ)) $(AIR62_PRESENT_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-present
+test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/air62-ring$(HOST_EXE)
+	build/tests/air62-ring$(HOST_EXE)
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include -DSRVROS_SERVICE_WINDOW_HOST_TEST -ffunction-sections -Wl,--gc-sections tools/test_air62_map.c kernel/src/display_access.c kernel/src/display_present.c -DSRVROS_MOUSE_TEST_HOST kernel/src/drivers/mouse_input.c -o build/tests/air62-present$(HOST_EXE)
+	python3 -B tools/test_air62_present.py

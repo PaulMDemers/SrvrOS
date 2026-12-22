@@ -1,3 +1,6 @@
+#ifdef SRVROS_AIR62_PRESENT
+#include "air62_scanout.h"
+#endif
 #include <srvros/filesystem.h>
 #include <srvros/ahci.h>
 #include <srvros/air62_ext4.h>
@@ -1566,6 +1569,19 @@ static void ssd_checklist(void) {
         "Type ssd to repeat this list. Photograph any error.\n");
 }
 
+#ifdef SRVROS_AIR62_PRESENT
+static bool home62_present(bool temporary) {
+    bool closed=false;
+    if(!air62_scanout_reopen(home62.release,home62.hold,temporary,&closed)) {
+        console_write("Air6,2 display or USB retirement uncertain. Photograph and power off fully.\n");
+        console_sync();
+        for(;;)__asm__ volatile("cli; hlt");
+    }
+    if(!closed)console_write("Air6,2 presentation refused. Keep USB attached and use reboot.\n");
+    return closed;
+}
+#endif
+
 static bool ssd_open_desktop(bool automatic) {
     if (!ssd_session || ssd_retired || !ahci_air62_browsing() ||
         !workspace_active() || !vfs_lookup("/ssd") || fs_is_writable("/ssd")) return false;
@@ -1579,7 +1595,11 @@ static bool ssd_open_desktop(bool automatic) {
     uint64_t before = ext4_selected_bytes("/ssd");
     uint64_t start = timer_monotonic_us();
     unsigned status = 1;
-    bool ok = process_run_elf_args_status("/fat/bin/deskd", args, &status) && !status;
+    bool ok =
+#ifdef SRVROS_AIR62_PRESENT
+        home62.cmdline ? home62_present(false) :
+#endif
+        process_run_elf_args_status("/fat/bin/deskd", args, &status) && !status;
     ssd_desktop_us += timer_monotonic_us() - start;
     uint64_t after = ext4_selected_bytes("/ssd");
     if (after > before) ssd_desktop_bytes += after - before;
@@ -1621,9 +1641,19 @@ static void home62_desktop(const char *mode) {
     }
     if (!temporary && (!home62.hold || !workspace_mount_hold_valid(home62.hold) ||
                        !fs_is_writable("/work"))) {
+#ifdef SRVROS_AIR62_PRESENT
+        console_write("Synchronized sessions require the prepared USB. Keep it attached and use reboot.\n");
+#else
         console_write("Persistent Home unavailable. Type desktop ram for a temporary session or reboot.\n");
+#endif
         return;
     }
+#ifdef SRVROS_AIR62_PRESENT
+    if (!air62_scanout_can_reopen()) {
+        console_write("Display checks blocked another desktop. Keep USB attached and type reboot.\n");
+        return;
+    }
+#endif
     if (attach && !home62.attempted) {
         /* No AHCI access until the operator opts in and the receipt has
          * a destination. Refuse retries once controller ownership changes. */
@@ -1645,16 +1675,23 @@ static void home62_desktop(const char *mode) {
     if (ssd_session) {
         ssd_command("desktop");
     } else {
+        uint64_t start=timer_monotonic_us();
+#ifdef SRVROS_AIR62_PRESENT
+        bool ok=home62_present(temporary);
+#else
         unsigned status=1;
         const char *args = temporary ? "--air62-ram" :
             home62.trial ? "--air62-home-trial" : "--air62-home";
-        uint64_t start=timer_monotonic_us();
         bool ok=process_run_elf_args_status("/fat/bin/deskd",args,&status) && !status;
+#endif
         console_printf("air62-home: desktop=%s storage=%s elapsed_us=%u\n",
             ok?"closed":"FAILED",temporary?"temporary":"workspace",timer_monotonic_us()-start);
         if (ok && !temporary) home62.trial=false;
     }
     if (!temporary && !workspace_sync()) console_write("Home sync failed. Keep USB attached.\n");
+#ifdef SRVROS_AIR62_PRESENT
+    if (!air62_scanout_can_reopen()) return;
+#endif
     console_write("desktop to reopen Home, desktop ssd for read-only Internal SSD, reboot to return to Ubuntu.\n");
 }
 

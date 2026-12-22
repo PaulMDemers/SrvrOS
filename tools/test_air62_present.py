@@ -1,0 +1,110 @@
+"""Simulated Air6,2 with the actual display broker and mock desktop."""
+import subprocess
+import unittest
+from air62_map import parse, verify_sessions
+
+ID = "0123456789abcdef"
+
+
+def run(mode):
+    return subprocess.check_output(["build/tests/air62-present", mode])
+
+
+class Present(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = run("ok")
+
+    def test_damage_and_restore(self):
+        report = parse(self.data, ID, present=True)
+        self.assertEqual(report["review"], [])
+        m = report["mapping"]
+        self.assertEqual((m["draws"], m["partial"], m["checks"]), (6, 4, 12))
+        self.assertEqual((m["flips"], m["restored"]), (7, 2712))
+
+    def test_latency(self):
+        report = parse(self.data, ID, present=True, require_latency=True)
+        for mode in ("free", "drag"):
+            p = report["pointer"][mode]
+            self.assertEqual(p["samples"], 3)
+            self.assertGreaterEqual(p["mean_us"]["queue"], 20)
+            self.assertGreaterEqual(p["mean_us"]["compose"], 50)
+            self.assertGreater(p["mean_us"]["latch"], 0)
+        self.assertGreater(report["pointer"]["free"]["oldest_mean_us"],
+                           report["pointer"]["free"]["newest_mean_us"])
+        for mode, unmatched in (("stale", 6), ("wheel", 0)):
+            skipped = parse(run(mode), ID, present=True, require_latency=True)
+            self.assertTrue(skipped["review"])
+            self.assertEqual(skipped["pointer"], {})
+            self.assertEqual(skipped["mapping"]["unmatched"], unmatched)
+        header, body = self.data.split(b"\n", 1)
+        prefix = header.split(b" session=")[0].replace(b"present-v4", b"present-v3")
+        v3 = prefix+b" usb_wait="+self.data.split(b" usb_wait=")[1]
+        parse(v3, ID, present=True, require_service=True)
+        prior = prefix.replace(b"present-v3", b"present-v2")+b" unmatched="+self.data.split(b" unmatched=")[1]
+        parse(prior, ID, present=True, require_latency=True)
+        with self.assertRaises(ValueError):
+            parse(prior, ID, present=True, require_service=True)
+        old = prefix.replace(b"present-v3", b"present-v1")+b"\n"+body
+        self.assertNotIn("pointer", parse(old, ID, present=True))
+        with self.assertRaises(ValueError):
+            parse(old, ID, present=True, require_latency=True)
+
+    def test_reopen(self):
+        data = run("again").split(b"end\n")
+        self.assertEqual(len(data), 4)
+        reports = [parse(row+b"end\n", ID, present=True, require_service=True) for row in data[:-1]]
+        verify_sessions(reports)
+        self.assertEqual([r["mapping"]["park"] for r in reports], [1, 0, 0])
+        self.assertEqual([r["mapping"]["ram_home"] for r in reports], [0, 0, 1])
+        self.assertTrue(all(not r["review"] for r in reports))
+        for rows in (reports[:1], reports[::-1], [reports[0]]*2):
+            with self.assertRaises(ValueError):
+                verify_sessions(rows)
+        for key in ("epoch", "initial", "pin", "asls"):
+            m = reports[1]["mapping"]
+            value = m[key]
+            m[key] = 0
+            with self.assertRaises(ValueError):
+                verify_sessions(reports)
+            m[key] = value
+
+    def test_reopen_refusal(self):
+        for mode in ("owner", "guard", "counter", "engine", "leak", "cache", "init", "drain"):
+            with self.subTest(mode=mode):
+                run("again-"+mode)
+
+    def test_service(self):
+        m = parse(self.data, ID, present=True, require_service=True)["mapping"]
+        self.assertTrue(0 < m["usb_wait"] <= 32*m["draws"])
+        self.assertEqual(m["usb_rearmed"], 6)
+        for key in ("usb_wait", "usb_blocked", "usb_pairs", "usb_during_wait", "usb_served", "usb_max"):
+            start = self.data.index(b" "+key.encode()+b"=")+len(key)+2
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                parse(self.data[:start]+b"ffffffffffffffff"+self.data[start+16:], ID, present=True)
+        missing = self.data.replace(b"usb_rearmed=0000000000000006", b"usb_rearmed=0000000000000000")
+        self.assertTrue(parse(missing, ID, present=True)["review"])
+
+    def test_refuse(self):
+        for mode in ("owner", "changed", "wrap", "second", "busy", "no-staging", "client-error", "late"):
+            with self.subTest(mode=mode):
+                self.assertTrue(parse(run(mode), ID, present=True)["review"])
+
+    def test_retain(self):
+        for mode in ("overdue", "guard", "stuck", "miss", "drift", "leak", "restore", "after-restore", "post", "invalidate"):
+            with self.subTest(mode=mode):
+                self.assertEqual(run(mode), b"")
+
+    def test_receipt(self):
+        with self.assertRaises(ValueError):
+            parse(self.data, ID, motion=True)
+        for key in ("copies", "draws", "final", "plane_writes", "flips", "return_last", "restored",
+                    "reservations", "pin", "retired", "checks", "clean", "surface", "partial", "tiles",
+                    "unmatched", "free_count", "drag_peak", "free_pack", "drag_over33", "drag_oldest"):
+            start = self.data.index(b" "+key.encode()+b"=")+len(key)+2
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                parse(self.data[:start]+b"ffffffffffffffff"+self.data[start+16:], ID, present=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

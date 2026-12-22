@@ -1114,7 +1114,7 @@ static void cycle_windows(struct session *s,int reverse,unsigned application) {
 static void cycle_focus(struct session *s,int reverse) {cycle_windows(s,reverse,0);}
 enum global_action { GLOBAL_ABOUT=65536,GLOBAL_SETTINGS,GLOBAL_TEXT,GLOBAL_TERMINAL,GLOBAL_EXIT,
     GLOBAL_MINIMIZE,GLOBAL_ZOOM,GLOBAL_NEXT,GLOBAL_LAUNCHER,GLOBAL_CALENDAR,GLOBAL_HELP,GLOBAL_NOTIFICATIONS,GLOBAL_FILES,GLOBAL_SYSTEM,GLOBAL_CAPTURE,GLOBAL_FIND,GLOBAL_TILE_LEFT,GLOBAL_TILE_RIGHT,GLOBAL_CENTER,GLOBAL_PREVIOUS,GLOBAL_SAME_APP,GLOBAL_CLOSE,GLOBAL_PROFILES,GLOBAL_SWITCH_PROFILE,GLOBAL_CANCEL_END,
-    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_WINDOW=65792 };
+    GLOBAL_SOUND,GLOBAL_SOUND_LEVEL,GLOBAL_SOUND_SPEAKERS,GLOBAL_SOUND_HEADPHONES,GLOBAL_SOUND_DOWN,GLOBAL_SOUND_UP,GLOBAL_SOUND_MUTE,GLOBAL_SHUTDOWN,GLOBAL_RESTART,GLOBAL_MANAGE_USERS,GLOBAL_CHANGE_PASSWORD,GLOBAL_SWITCH_USER,GLOBAL_LOCK_SCREEN,GLOBAL_RETRY_SETTINGS,GLOBAL_DISCARD_SETTINGS,GLOBAL_DIAGNOSTICS,GLOBAL_WINDOW=65792 };
 static unsigned arrange_shortcut(const struct srv_key_event *key) {
     if(!(key->flags&SRV_KEY_DOWN_EVENT) || (key->flags&SRV_KEY_REPEAT) ||
        !(key->modifiers&SRV_KEY_META) || !(key->modifiers&SRV_KEY_ALT) || (key->modifiers&(SRV_KEY_CTRL|SRV_KEY_SHIFT))) return 0;
@@ -1529,7 +1529,8 @@ static void global_menu_rebuild(struct session *s) {
     unsigned launching=s->exiting?DESK_MENU_DISABLED:0;
     const struct desk_menu_item system_items[]={
         {0,DESK_MENU_HEADING,"SrvrOS",""},{GLOBAL_ABOUT,launching,"About SrvrOS",""},
-        {GLOBAL_SETTINGS,launching,"Settings",""},{GLOBAL_PROFILES,launching,"Profiles…",""},
+        {GLOBAL_SETTINGS,launching,"Settings",""},
+        {GLOBAL_DIAGNOSTICS,launching,"Desktop Diagnostics",""},{GLOBAL_PROFILES,launching,"Profiles…",""},
         {GLOBAL_LAUNCHER,launching,"Open application or window…","Cmd-Space"},
         {GLOBAL_FIND,launching,"Find Files…","Cmd-Shift-F"},
         {GLOBAL_CALENDAR,launching,"Calendar",""},{GLOBAL_TEXT,launching,"New Text document",""},
@@ -1554,6 +1555,7 @@ static void global_menu_rebuild(struct session *s) {
     unsigned count=0;
     for(unsigned n=0;n<sizeof(system_items)/sizeof(*system_items);n++) {
         unsigned id=system_items[n].id;
+        if(id==GLOBAL_DIAGNOSTICS && !s->usb_home)continue;
         if(s->usb_home && (id==GLOBAL_SWITCH_PROFILE || id==GLOBAL_SHUTDOWN || id==GLOBAL_PROFILES))continue;
         if((id==GLOBAL_RETRY_SETTINGS || id==GLOBAL_DISCARD_SETTINGS) &&
            (!s->usb_home || !s->save_failed || s->exiting))continue;
@@ -1690,6 +1692,7 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if(id==GLOBAL_FIND) spawn_app(s,DESK_APP_FIND,"");
     else if(id==GLOBAL_PROFILES) spawn_app(s,DESK_APP_PROFILES,"");
     else if(id==GLOBAL_FILES) spawn_app(s,DESK_APP_FILES,"");
+    else if(id==GLOBAL_DIAGNOSTICS && s->usb_home) spawn_app(s,DESK_APP_SYSTEM,"--air62-checks");
     else if(id==GLOBAL_SYSTEM) spawn_app(s,DESK_APP_SYSTEM,"");
     else if(id==GLOBAL_ABOUT) spawn_app(s,DESK_APP_HELP,"about");
     else if(id==GLOBAL_HELP) {
@@ -3209,8 +3212,14 @@ int main(int argc,char **argv) {
         argc--;i--;
     }
     bool home_checklist=argc==2 && !strcmp(argv[1],"--air62-home-trial");
-    bool usb_home=home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
-    bool temporary_home=argc==2 && !strcmp(argv[1],"--air62-ram");
+    bool air62_reopen=argc==2 && !strcmp(argv[1],"--air62-reopen");
+    bool air62_ram=argc==2 && !strcmp(argv[1],"--air62-reopen-ram");
+    bool air62_present=air62_reopen || air62_ram || (argc==2 && !strcmp(argv[1],"--air62-present"));
+    /* The kernel owns the entire bounded process tree for this session. */
+    if(air62_present)supervised_desktop=0;
+    bool air62_input=argc==2 && !strcmp(argv[1],"--air62-input");
+    bool usb_home=air62_input || (air62_present && !air62_ram) || home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
+    bool temporary_home=air62_ram || (argc==2 && !strcmp(argv[1],"--air62-ram"));
     if(usb_home && (access(DESK_WORKSPACE_HOME "/.workspace",R_OK) || access(DESK_WORKSPACE_HOME,W_OK))) {
         srv_puts("deskd: prepared USB Home unavailable\n");return 1;
     }
@@ -3289,6 +3298,7 @@ int main(int argc,char **argv) {
     if (argc==2 && strcmp(argv[1],"--license")==0) { ui_puts(desk_font_license); return 0; }
     struct gfx_info info={0};
     if (gfx_info(&info)!=0 || info.width<640 || info.height<480 || info.width>3840 || info.height>2160) return 1;
+    if(air62_present && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1440 || info.height!=900))return 1;
     if (!explicit_scale && info.scale_num==2 && info.scale_den==1 && info.width>=1280 && info.height>=960) scale=2;
     /* A single-use, pinned broker is already supervising this RAM desktop.
      * A profile picker would consume the only presentation lease. */
@@ -3568,6 +3578,12 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,temporary_home?"Temporary desktop. Settings will not survive reboot.":
             !access("/ssd",R_OK)?"Home on USB. Internal SSD is read-only in Files.":"Home on USB. Keep the drive connected.");
         desk_log("air62-home: location=%s preferences=%s supervised=%u\n",s.home,s.preferences.path,session_child);
+        if(air62_present) {
+            strcpy(s.scene.notice,air62_ram?"Temporary RAM Home. Test motion. Console in 30 seconds.":
+                air62_reopen?"Synchronized Home. Drag Files and scroll. Console in 30 seconds.":
+                "30s display test. Drag Files, move the cursor and scroll. Home will reopen.");
+            spawn_app(&s,DESK_APP_FILES,"");
+        }
         if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");
     }
     else if(wifi_radio_failed)
@@ -3758,6 +3774,8 @@ int main(int argc,char **argv) {
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
     uint64_t cursor_frames=0,drag_frames=0;
+    uint64_t air62_start=air62_present?(uint64_t)srv_monotonic_us():0;
+    bool air62_closing=false;
     int fenced_present=0,present_lease=0;
     if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
         ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
@@ -3766,8 +3784,8 @@ int main(int argc,char **argv) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
-    int paced=retina_broker || air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
-    int timed=hardware_trial || paced || home_check;
+    int paced=retina_broker || air_sweep || pro81_present || presentation_trial || (fenced_present && (air62_present || ordinary_desktop || regular_lid_trial || ordinary_home));
+    int timed=hardware_trial || paced || home_check || air62_input;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
     static struct drag_wait drag_waits[AIR61_STALLS];
@@ -3843,6 +3861,10 @@ int main(int argc,char **argv) {
             }
         }
         uint64_t loop_now=(uint64_t)srv_monotonic_us();
+        if(air62_present && !air62_closing && !s.exiting && loop_now-air62_start>=30000000) {
+            air62_closing=true;
+            global_menu_action(&s,GLOBAL_EXIT);
+        }
         if(ssd_auto && ssd_trial_tick(&s,&ssd,loop_now)) {failed=1;break;}
         if(s.account_session && ordinary_lid_poll && !s.parked && !s.exiting && loop_now>=ehci_lid_next) {
             ehci_lid_next=loop_now+250000;
@@ -5501,8 +5523,9 @@ int main(int argc,char **argv) {
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         /* A successful synchronous present already waited for the panel.
          * Poll input immediately after it. Idle iterations still sleep. */
-        if(paced && painted && fenced_present && !quit) sleep=0;
-        else if(!sleep || (paced && fenced_present && !quit)) {
+        bool quick_input=air62_input || (paced && fenced_present);
+        if(quick_input && painted && !quit) sleep=0;
+        else if(!sleep || (quick_input && !quit)) {
             /* While dragging, wake on fresh pointer, key or client input
              * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
@@ -5621,7 +5644,7 @@ int main(int argc,char **argv) {
     }
     if(timed) {
         desk_log("cursor-timing: software-only; excludes USB arrival and display scanout; percentile bounds are histogram buckets\n");
-        desk_log("cursor-wait: policy=%s\n",paced?"present-or-input":"fixed-one-tick");
+        desk_log("cursor-wait: policy=%s\n",air62_input?"direct-or-input":paced?"present-or-input":"fixed-one-tick");
         timing_print("poll-gap",&timing.poll_gap);timing_print("consecutive-motion-gap",&timing.active_gap);
         timing_print("consume-to-final-blit",&timing.consume_to_blit);timing_print("draw-blit",&timing.draw_blit);
     }

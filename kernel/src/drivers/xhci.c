@@ -5522,3 +5522,7 @@ bool pro121_xhci_pages(pro121_dma_visit visit) {
     return ok;
 }
 #include "xhci_hotplug.inc"
+
+#ifdef SRVROS_AIR62_PRESENT
+#include "../../diagnostics/air62_input.inc"
+#endif

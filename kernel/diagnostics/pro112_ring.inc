@@ -20,34 +20,7 @@ static bool ptr112_match(const struct xhci_trb *e) {
         addr && t->trb==addr;
 }
 
-/* A normal worker pass can leave one asynchronous hub GET_STATUS
- * outstanding. Match its final Status TRB without mutating control state.
- * A changed port or a reply that could quarantine a live child must wait. */
-static struct xhci_device *ptr112_hub(const struct xhci_trb *e) {
-    if (((e->control>>10)&63)!=XHCI_TRB_TYPE_TRANSFER_EVENT ||
-        (e->control&4) || ((e->control>>16)&31)!=1 || e->status!=(1u<<24)) return NULL;
-    struct xhci_device *d=device_by_slot(e->control>>24);
-    if (!d || d->vendor_id!=0x0a5c || d->product_id!=0x4500 || d->port_id!=8 ||
-        d->parent_slot_id || d->route_string || d->hub_ports!=3 || !d->configured ||
-        !d->addressed || d->removed || d->retiring || d->ep0_quarantined ||
-        !d->hub_status_pending || !d->control_pending || d->control_failed ||
-        d->control_short || d->control_td_count!=3 || d->tt_cleanup_owner ||
-        !d->descriptor_buffer || !d->hub_poll_port || d->hub_poll_port>3) return NULL;
-    uint64_t address=e->parameter_low|((uint64_t)e->parameter_high<<32);
-    return address && address==d->control_td[2] ? d : NULL;
-}
-
-static bool ptr112_quiet(const struct xhci_device *hub) {
-    const volatile uint8_t *s=hub->descriptor_buffer;
-    if (s[2] || s[3] || (s[0]&0x1c)) return false;
-    if ((s[0]&3)==3) return true;
-    for (unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
-        const struct xhci_device *d=xhci.devices+i;
-        if (d->present && d->parent_slot_id==hub->slot_id &&
-            d->hub_port_id==hub->hub_poll_port) return false;
-    }
-    return true;
-}
+#include "pointer_hub.inc"
 
 void ptr112_peek(unsigned mode) {
     if (mode>1) return;
@@ -115,10 +88,10 @@ release:
                 c->transfers++;
                 if (((control>>16)&31)==1) c->ep0++;
             }
-            hub=ptr112_hub(&e);
+            hub=pointer_hub(&e,8);
             if (hub) {
                 c->hub++;
-                quiet=ptr112_quiet(hub);
+                quiet=pointer_quiet(hub);
                 if (quiet) c->quiet++;
             }
         }

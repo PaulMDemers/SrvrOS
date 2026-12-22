@@ -28,6 +28,9 @@ struct hsw_wake_result {
  unsigned samples,polls[2];
  bool acknowledged,released,stable;
  uint64_t start,last;
+#ifdef SRVROS_AIR62_PRESENT
+ uint64_t desktop_begin,desktop_us;
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
  bool interactive;
  uint64_t client_us;
@@ -80,6 +83,12 @@ enum { HSW_HELD_US=8000000 };
 enum { HSW_HELD_US=68000000 }; /* 60 s desktop plus setup and rollback. */
 #elif defined(SRVROS_PRO112_MOTION)
 enum { HSW_HELD_US=8000000 };
+#elif defined(SRVROS_AIR62_PRESENT)
+enum { HSW_HELD_US=8000000, HSW_DESKTOP_US=55000000 };
+#elif defined(SRVROS_AIR62_MOTION)
+enum { HSW_HELD_US=8000000 }; /* Bounded 180 frames plus original restore. */
+#elif defined(SRVROS_AIR62_FLIP)
+enum { HSW_HELD_US=2000000 }; /* One second on the copy and three frames back. */
 #elif defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_PRO112_FLIP)
 enum { HSW_HELD_US=6000000 }; /* Includes 300 private and 3 restored frames. */
 #else
@@ -99,6 +108,13 @@ static inline uint64_t hsw_progress_origin(const struct hsw_wake_result *r) {
  * entry, retirement, acknowledgement and individual latch bounds intact. */
 static bool hsw_wake_in_budget(const struct hsw_wake_result *r,uint64_t now,unsigned slack) {
  uint64_t elapsed=now-hsw_progress_origin(r);
+#ifdef SRVROS_AIR62_PRESENT
+ /* Only the bounded client gets extra time. Charge setup and retirement
+  * against the motion trial's original combined budget. */
+ uint64_t client=r->desktop_begin?now-r->desktop_begin:r->desktop_us;
+ if(client>HSW_DESKTOP_US || elapsed<client)return false;
+ elapsed-=client;
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
  if(r->interactive)return true;
  elapsed-=r->client_us;
@@ -113,7 +129,7 @@ static bool hsw_wake_held(struct hsw_wake_result *r,const struct hsw_wake_io *io
  r->thread=io->read(HSW_THREAD);
  return !(r->thread&7);
 }
-#if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_PRO112_PARK_ONCE)
+#if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_PRO112_PARK_ONCE) || defined(SRVROS_AIR62_REHEARSE)
 static bool hsw_park(struct hsw_wake_result *,const struct hsw_wake_io *);
 static unsigned park_attempts;
 #endif
@@ -139,7 +155,7 @@ static bool hsw_wake_run(struct hsw_wake_result *r,const struct hsw_wake_io *io)
   }
   r->stable=true;
   for(unsigned i=0;i<HSW_WORDS;i++)if(r->words[0][i]!=r->words[1][i])r->stable=false;
-#if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_PRO112_PARK_ONCE)
+#if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_PRO112_PARK_ONCE) || defined(SRVROS_AIR62_REHEARSE)
   if(r->stable && !hsw_park(r,io)) {
    if(park_attempts)return false; /* Retain wake on uncertain disable. */
    r->stable=false;

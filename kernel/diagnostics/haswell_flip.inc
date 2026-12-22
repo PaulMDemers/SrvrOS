@@ -6,6 +6,10 @@ _Static_assert(HSW_WAKE_MAPS==12+2*RH_SLOTS && FLIP_PRIVATE==RH_FIRST*4096,"flip
 _Static_assert(!(FLIP_PRIVATE & 0x3ffff) && HSW_SLOT_PAGES==RH_PAGES+128 &&
                HSW_SLOT_PAGES<=2048,"Haswell primary prefetch coverage");
 static uint64_t flip_arms,flip_latches;
+#ifdef SRVROS_AIR62_PRESENT
+#include "../src/drivers/air62_input.h"
+static uint64_t desk_arm_us,desk_latch_us;
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
 extern bool air61_session;
 static uint64_t flip_late;
@@ -13,7 +17,7 @@ static uint64_t flip_late;
 #else
 #define FLIP_SESSION false
 #endif
-#ifdef SRVROS_AIR61_MOTION
+#if defined(SRVROS_AIR61_MOTION) || defined(SRVROS_AIR62_MOTION)
 enum { FLIP_N=MOTION_N+1 };
 #else
 enum { FLIP_N=2 };
@@ -25,7 +29,11 @@ static void flip_store(uint32_t to);
 static bool flip_pause(void);
 static uint32_t flip_original(unsigned i);
 #else
+#ifdef SRVROS_AIR62_FLIP
+static uint32_t flip_read(unsigned off) {return reg(trial.s,4,off-0x70000);}
+#else
 static uint32_t flip_read(unsigned off) {return resource_read(off);}
+#endif
 static void flip_store(uint32_t to) {
  *(volatile uint32_t *)(HSW_WAKE_VA+11*4096+0x19c)=to;
 }
@@ -40,12 +48,17 @@ static bool flip_state(struct hsw_wake_result *r,const struct hsw_wake_io *io,
  if(!hsw_park_check(r,io,true) || !rh_pin_ok() ||
     hsw_wake_pages[11]!=0x70000 || hsw_wake_pages[12]!=0x200000 ||
     hsw_wake_pages[13]!=0x201000 || flip_read(FLIP_COUNT)!=count)return false;
+#ifdef SRVROS_AIR62_FLIP
+ /* hsw_park_check verifies the complete Air6,2 route at the expected surface. */
+ if(surface!=expected_surface || flip_read(FLIP_SURF)!=surface || flip_read(FLIP_LIVE)!=surface)return false;
+#else
  for(unsigned i=0;i<9;i++) {
   unsigned off=backing_offsets[i];
   uint32_t expected=(off==FLIP_SURF || off==FLIP_LIVE)?surface:
                     (uint32_t)hsw_result.sample[0].endpoint.v[HW_CONTROL+i];
   if(flip_read(off)!=expected)return false;
  }
+#endif
  return flip_read(FLIP_COUNT)==count && hsw_wake_held(r,io);
 }
 static uint32_t flip_from(uint64_t n) {
@@ -77,15 +90,18 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
  uint32_t count=flip_counts[n%(FLIP_N+1)],from=flip_from(n);
  uint32_t to=restore?0:FLIP_PRIVATE+(n&1)*0x800000,hold=restore?3:0;
  if(from==to)return false;
-#ifndef SRVROS_AIR61_MOTION
+#if !defined(SRVROS_AIR61_MOTION) && !defined(SRVROS_AIR62_MOTION)
  if(to)hold=60;
-#elif !defined(SRVROS_AIR61_DESKTOP)
+#elif !defined(SRVROS_AIR61_DESKTOP) && !defined(SRVROS_AIR62_PRESENT)
  if(to && (!motion_draw(n) || !flip_state(r,io,from,count)))return false;
 #endif
  uint32_t first=flip_read(FLIP_FRAME);
  if(!FLIP_SESSION && first>=UINT32_MAX-100)return false;
  flip_first[n%FLIP_N]=first;
  flip_arms++;
+#ifdef SRVROS_AIR62_PRESENT
+ desk_arm_us=timer_monotonic_us();
+#endif
  flip_store(to);
  if(flip_read(FLIP_SURF)!=to)return false;
  bool latched=false;
@@ -98,6 +114,9 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
   if(!latched && live==to && delta==1 && frame!=first) {
    if(frame-first>4)return false;
    latched=true;
+#ifdef SRVROS_AIR62_PRESENT
+   desk_latch_us=timer_monotonic_us();
+#endif
    flip_latch[n%FLIP_N]=frame;
    flip_latches++;
 #ifdef SRVROS_AIR61_STATIONARY
@@ -112,11 +131,22 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
 #endif
   }
   if(!latched && frame-first>4)return false;
+#ifdef SRVROS_AIR62_PRESENT
+  /* No scheduler checkpoint or change of root. The next iteration
+   * rechecks wake, mapping and plane state. Never service handback. */
+  if(!restore && !latched && poll<160 && poll%5==0)air62_input_poll(AIR62_WAIT);
+#endif
   if(latched) {
    if(live!=to || delta!=1 || frame-first<flip_latch[n%FLIP_N]-first)return false;
    if(frame-flip_latch[n%FLIP_N]>=hold) {
     flip_last[n%FLIP_N]=frame;
     flip_counts[(n+1)%(FLIP_N+1)]=count+1;
+#ifdef SRVROS_AIR62_FLIP
+    confirmed_live[n]=flip_read(FLIP_LIVE);
+    if(confirmed_live[n]!=to)return false;
+    expected_surface=to;
+    confirmed_count=count+1;
+#endif
     return flip_state(r,io,to,count+1);
    }
   }
@@ -125,12 +155,14 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
 }
 #ifdef SRVROS_AIR61_DESKTOP
 #include "haswell_desktop.inc"
+#elif defined(SRVROS_AIR62_PRESENT)
+#include "../src/air62_present.inc"
 #endif
 static bool flip_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  if(rh_bound!=RH_TOTAL || rh_restored || rh_flushes!=1 || flip_arms)return false;
  flip_counts[0]=flip_read(FLIP_COUNT);
  if(!FLIP_SESSION && flip_counts[0]>=UINT32_MAX-FLIP_N)return false;
-#ifdef SRVROS_AIR61_DESKTOP
+#if defined(SRVROS_AIR61_DESKTOP) || defined(SRVROS_AIR62_PRESENT)
  return desk_run(r,io);
 #else
  for(unsigned n=0;n<FLIP_N;n++)if(!flip_one(r,io,n,n==FLIP_N-1))return false;

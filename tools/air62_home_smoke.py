@@ -3,12 +3,14 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
 import tempfile
 import time
 
+from air62_diagnostics import decode
 from desktop_foundation_smoke import QMP
 from displayd_resolution_smoke import build_iso, choose_port, connect_serial
 from displayd_frame_smoke import stop_process
@@ -30,6 +32,8 @@ def run(tmp, evidence, phase, disk, iso):
             "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
             "-drive", f"if=none,id=stick,format=raw,file={disk}",
             "-device", "usb-storage,drive=stick,bus=xhci.0"]
+    if phase == "present":
+        args += ["-vga", "none", "-device", "virtio-vga,disable-legacy=on"]
     with (evidence / f"{phase}.log").open("wb") as log:
         vm = subprocess.Popen(args, stdout=log, stderr=log)
         qmp = None
@@ -67,9 +71,43 @@ def run(tmp, evidence, phase, disk, iso):
                 wait(b"workspace: ready at /work/srvros-work")
                 wait(b"srv> ")
                 option = "--air62-home-trial" if phase == "restore" else "--air62-home"
+                if phase == "present":
+                    option = "--air62-present"
+                elif phase == "input":
+                    option = "--air62-input"
                 serial.sendall(f"run /fat/bin/deskd {option}\n".encode())
                 wait(b"air62-home: location=/work/srvros-work preferences=/work/srvros-work/desktop.conf")
-                if phase == "malformed":
+                if phase == "present":
+                    wait(b"deskd: gfx-present begin")
+                    wait(b"air62-home: first-frame")
+                    time.sleep(2)
+                    shot("present")
+                    for _ in range(6):
+                        qmp.mouse(35, 20)
+                        time.sleep(.12)
+                    wait(b"deskd: gfx-present end", 90)
+                elif phase == "input":
+                    wait(b"air62-home: first-frame")
+                    for _ in range(6):
+                        qmp.mouse(25, 15)
+                        time.sleep(.12)
+                elif phase == "diagnostics":
+                    wait(b"air62-home: first-frame")
+                    for name in ("f10", "home", "down", "down", "ret"):
+                        key(name)
+                    wait(b"diagnostics: first frame", 15)
+                    time.sleep(1)
+                    shot("diagnostics")
+                    for name in ("p", "f", "k", "meta_l-alt-left"):
+                        key(name)
+                    time.sleep(1)
+                    shot("diagnostics-small")
+                    key("s")
+                    wait(b"diagnostics: verified=1", 20)
+                    key("k")
+                    key("s")
+                    wait(b"diagnostics: verified=1", 20)
+                elif phase == "malformed":
                     time.sleep(2)
                     for name in ("f10", "end", "ret"):
                         key(name)
@@ -116,10 +154,22 @@ def run(tmp, evidence, phase, disk, iso):
                 if phase == "malformed":
                     wait(b"air62-home: preferences=discarded", 20)
                 else:
+                    if phase != "present":
+                        for name in ("f10", "end", "ret"):
+                            key(name)
+                    wait(b"air62-home: preferences=saved", 30)
+                require(b"exited status=0" in wait(b"srv> "), "Desktop did not return normally")
+                if phase == "present":
+                    serial.sendall(b"run /fat/bin/deskd --air62-reopen\n")
+                    wait(b"deskd: gfx-present begin")
+                    wait(b"air62-home: first-frame")
+                    for _ in range(6):
+                        qmp.mouse(25, 15)
+                        time.sleep(.12)
                     for name in ("f10", "end", "ret"):
                         key(name)
                     wait(b"air62-home: preferences=saved", 30)
-                require(b"exited status=0" in wait(b"srv> "), "Desktop did not return normally")
+                    require(b"exited status=0" in wait(b"srv> "), "Reopened desktop exit failed")
                 serial.sendall(b"workspace unmount\n")
                 wait(b"workspace: unmounted")
                 wait(b"srv> ")
@@ -146,9 +196,14 @@ def main():
     root = Path(__file__).resolve().parents[1]
     build = root / "build"
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--air61", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--present", action="store_true", help="exercise timed compositor handback on VirtIO")
+    mode.add_argument("--input", action="store_true", help="exercise the unfenced input loop")
+    mode.add_argument("--diagnostics", action="store_true")
+    mode.add_argument("--air61", action="store_true",
                         help="exercise the shared USB Home path with the Air6,1 RAM archive")
-    air61 = parser.parse_args().air61
+    args = parser.parse_args()
+    air61 = args.air61
     evidence = build / ("review/air61-usb-home" if air61 else "review/air62-home")
     evidence.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="air62-home-", dir="/tmp") as directory:
@@ -169,10 +224,54 @@ def main():
             stream.write(mbr)
             stream.seek(2048*512)
             stream.write(image.data)
-        iso = build_iso(str(root), directory, 1280, 800, os.environ.copy(),
+        width, height = (1440, 900) if args.present else (1280, 800)
+        extra = " srvros.virtio=on srvros.virtio-gpu=present" if args.present else ""
+        iso = build_iso(str(root), directory, width, height, os.environ.copy(),
                         kernel_path=build / "kernel/srvros.elf",
                         initramfs_path=build / ("air61-home/initramfs.tar" if air61 else "air62-home-image/initramfs.tar"),
-                        cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}")
+                        cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}{extra}")
+        if args.input:
+            run(tmp, evidence, "input", disk, iso)
+            volume.write_bytes(disk.read_bytes()[2048*512:])
+            check_clean_image(volume)
+            log = (evidence / "input.log").read_bytes()
+            require(b"cursor-wait: policy=direct-or-input" in log and b"deskd: gfx-present begin" not in log,
+                    "Missing unfenced input path")
+            require(re.search(rb"consume-to-final-blit count=[1-9]", log), "No pointer motion")
+            print("PASS direct USB Home input, save and exit")
+            return
+        if args.present:
+            run(tmp, evidence, "present", disk, iso)
+            volume.write_bytes(disk.read_bytes()[2048*512:])
+            check_clean_image(volume)
+            log = (evidence / "present.log").read_bytes()
+            require(b"deskd: opened pid=" in log and b"gfx-present frame failed" not in log,
+                    "No window or presentation failure")
+            require(b"cursor-wait: policy=present-or-input" in log, "Unexpected post-present sleep policy")
+            for event in (b"deskd: gfx-present begin", b"deskd: gfx-present end",
+                          b"cursor-wait: policy=present-or-input", b"air62-home: preferences=saved"):
+                require(log.count(event)==2, f"Missing repeated presentation evidence {event}")
+            print("PASS USB Home timed presentation, application launch and handback")
+            return
+        if args.diagnostics:
+            run(tmp, evidence, "diagnostics", disk, iso)
+            volume.write_bytes(disk.read_bytes()[2048*512:])
+            check_clean_image(volume)
+            current = ExfatFixture(volume.read_bytes())
+            names = [name for name, _ in current.entries(current.read("srvros-work"))
+                     if name.startswith("Air62-")]
+            require(len(names) == 2 and all(n.endswith(".txt") for n in names), "Expected two reports")
+            reports = [decode(current.read("srvros-work/" + name)) for name in names]
+            require({r["snapshot"]["operator.redraw"] for r in reports} == {"skip", "pending"},
+                    "Earlier report changed")
+            for r in reports:
+                fields = r["snapshot"]
+                require(fields["ssd"] == "inactive" and fields["operator.scroll"] == "pass" and
+                        fields["operator.input"] == "fail" and fields["operator.display"] == "skip" and
+                        fields["resized"] and "operator.input" in r["review"] and "no left" in r["review"],
+                        f"Bad diagnostic evidence {r}")
+            print("PASS menu, diagnostics, resize, independent USB reports and desktop exit")
+            return
         # The Air6,1 checklist is injected only at staging. Use the shared
         # USB launcher here, with no Air6,2-specific help asset.
         phases = ("save", "daily") if air61 else ("save", "restore", "daily")
