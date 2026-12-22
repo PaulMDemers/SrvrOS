@@ -12426,6 +12426,30 @@ build/tests/pro112-attach$(HOST_EXE): $(PRO112_ATTACH_SRC) Makefile
 	@mkdir -p $(@D)
 	$(PRO112_ATTACH_CC) $< -o $@
 
+# Unlinked Pro owner. Exercise the freestanding objects with host stubs.
+PRO112_OWNER_OBJ := build/pro112-owner/pro112_owner.o build/pro112-owner/bcm4360_sta.o
+$(PRO112_OWNER_OBJ): build/pro112-owner/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -DSRVROS_PRO112_OWNER -c $< -o $@
+-include $(PRO112_OWNER_OBJ:.o=.d)
+.PHONY: pro112-owner-objects
+pro112-owner-objects: $(PRO112_OWNER_OBJ)
+
+PRO112_OWNER_CC := $(PRO112_ATTACH_CC) -no-pie -DSRVROS_PRO112_OWNER -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include
+PRO112_OWNER_TEST := tools/test_pro112_owner.c $(PRO112_OWNER_OBJ) kernel/diagnostics/pro112_fence.c
+.PHONY: test-pro112-owner test-pro112-owner-local
+test-pro112-owner: $(PRO112_OWNER_TEST)
+	$(PRO112_OWNER_CC) $< $(PRO112_OWNER_OBJ) -o build/pro112-owner/test
+	ulimit -c 0; timeout 30 build/pro112-owner/test
+
+test-pro112-owner-local: $(PRO112_OWNER_TEST) $(BCM4360_DIR)/sta.o
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $(BCM4360_DIR)/sta.o" | sha256sum -c -
+	$(PRO112_OWNER_CC) -DPRO112_PRIVATE $< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-owner"
+	ulimit -c 0; timeout 30 "$(BCM4360_DIR)/test-owner"
+ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
+	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-owner" "$(PRO112_CLOCK_SESSION)"
+endif
+
 # Private, host-only STA. The clock validator also checks the complete
 # archived fence. This does not perform or authorize native attachment.
 .PHONY: test-pro112-query-local pro112-build-replay

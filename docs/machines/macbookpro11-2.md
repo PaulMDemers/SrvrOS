@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA first selector boundary · 22 December 2026
+
+**The freestanding Pro owner withheld the first selector store on both
+archived RP03 profiles.** See the [owner and test results](macbookpro11-2-bcm4360-query.md#first-selector-refusal-in-the-kernel-objects).
+On 457e102fc with main 4ff0f466b and open PRs reviewed, the isolated
+adapter requested 0x18000000 at +0x80. It stopped before BAR access,
+DMA, query or detach. The owner retained the 2,008-byte outstanding
+count, cleared private RAM and checked the exit state. No retry.
+
+The kernel objects passed 47 public and 31 private host cases. Both
+sanitizer builds passed, as did the Pro and Air regressions and 167 Pro
+Python tests. Platform services were simulated. No boot integration,
+hardware access or Air policy change. Next model the first selection
+and two fixed ChipCommon replies in RAM while keeping physical stores
+blocked.
+
 ### Pro STA query containment · 22 December 2026
 
 **The hosted driver matched Ubuntu with every D11 DMA probe intercepted.**

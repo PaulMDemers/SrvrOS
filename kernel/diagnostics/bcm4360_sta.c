@@ -3,6 +3,12 @@
  * leave this synchronous owner. No Linux module or Linux runtime is loaded. */
 #include "bcm4360_sta.h"
 #include <stdarg.h>
+#ifdef SRVROS_PRO112_OWNER
+#include "pro112_owner.h"
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+#error The native owner cannot use the scripted model
+#endif
+#endif
 
 extern bool wlc_chipmatch(uint16_t,uint16_t);
 extern void *wlc_attach(void *,uint16_t,uint16_t,unsigned,bool,void *,void *,unsigned,void *,unsigned *);
@@ -61,6 +67,14 @@ static _Noreturn void timeout(unsigned reason,unsigned detail) {
     refuse(reason,detail);
     __builtin_longjmp(escape,1);
 }
+#ifdef SRVROS_PRO112_OWNER
+/* Policy stops use the same synchronous unwind as a deadline. Preserve
+ * the distinction in the receipt. Only attach can enter this variant. */
+static _Noreturn void owner_stop(unsigned reason,unsigned detail) {
+    refuse(reason,detail);
+    __builtin_longjmp(escape,1);
+}
+#endif
 static void budget(void) {
     unsigned n=++result->callbacks;
     if(n<4000000 && ((n&255) || bus->now()-began<3000000))return;
@@ -198,6 +212,9 @@ void osl_mfree(void *os,void *ptr,unsigned n) {
 }
 unsigned osl_malloced(void *os) { (void)os;return result->allocated; }
 void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
+#ifdef SRVROS_PRO112_OWNER
+    owner_stop(BAD_MAP,n);
+#endif
     (void)os;
     if(servicing) { refuse(BAD_QUEUE,n);return NULL; }
     if(bits>20) { refuse(NO_SPACE,bits);return NULL; }
@@ -242,6 +259,8 @@ void osl_delay(unsigned us) {
 static bool model_register(uintptr_t p,unsigned n,bool write);
 static bool model_authorized(const struct sta_bus *ops);
 static bool model_revision(const struct sta_revision *r);
+#endif
+#if defined(SRVROS_PRO112_ATTACH_MODEL) || defined(SRVROS_PRO112_OWNER)
 unsigned osl_pci_bus(void *os) { (void)os;return 2; }
 #else
 unsigned osl_pci_bus(void *os) { (void)os;return 3; }
@@ -250,15 +269,29 @@ unsigned osl_pci_slot(void *os) { (void)os;return 0; }
 unsigned osl_pci_read_config(void *os,unsigned off,unsigned n) {
     (void)os;
     budget();
+#ifdef SRVROS_PRO112_OWNER
+    if(n!=4 || off>252 || (off&3))owner_stop(BAD_CFG,off);
+    unsigned value=bus->read(off);
+    if(value==UINT32_MAX)owner_stop(BAD_CFG,off);
+    return value;
+#else
     if(n!=4 || off>252 || (off&3)) { refuse(BAD_CFG,off);return UINT32_MAX; }
     return bus->read(off);
+#endif
 }
 void osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
     (void)os;
     budget();
+#ifdef SRVROS_PRO112_OWNER
+    /* The sole callback records the request. Never update window or
+     * resume the driver, even for an equal-value selector request. */
+    if(n==4 && off<=252 && !(off&3))bus->write(off,value);
+    owner_stop(BAD_CFG,off);
+#else
     if(servicing) { refuse(BAD_CFG,off);return; }
     if(n!=4 || off>252 || (off&3) || !bus->write(off,value))refuse(BAD_CFG,off);
     else if(off==0x80)window=value;
+#endif
 }
 static bool inside(uintptr_t p,uintptr_t base,unsigned length,unsigned n) {
     return n && n<=length && p-base<=length-n;
@@ -271,6 +304,9 @@ void *osl_reg_map(unsigned addr,unsigned n) {
 void osl_reg_unmap(void *va) { (void)va; } /* mappings owned by the PCI caller */
 static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     result->last_reg=(unsigned)(p-(uintptr_t)bus->regs);
+#ifdef SRVROS_PRO112_OWNER
+    owner_stop(BAD_REG,result->last_reg);
+#endif
     budget();
     if((p&(n-1)) || (!inside(p,(uintptr_t)bus->regs,32768,n) &&
                     !inside(p,(uintptr_t)bus->ram,2097152,n))) {
@@ -454,6 +490,9 @@ static bool data_bar_window(const struct sta_link *l) {
 /* No DMA address may point outside a live packet's own data area. The
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
+#ifdef SRVROS_PRO112_OWNER
+    owner_stop(BAD_MAP,n);
+#endif
     struct buffer *b=owner(pkt);
     bool tx=dir==1 && servicing && holding();
     if(dir==1 && bus->hold && !tx) { refuse(BAD_MAP,n);return 0; }
@@ -1802,6 +1841,12 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     unsigned unit=0;
     step(2,"Attaching the driver");
     void *core=wlc_attach(&unit,0x14e4,0x43a0,0,false,&os,(void *)ops->regs,PCI,(void *)ops,&out->error);
+#ifdef SRVROS_PRO112_OWNER
+    /* The only permitted observation is an interruption before the
+     * first selector store. Even an unexpected return cannot reach ioctl. */
+    out->attached=core!=NULL;
+    owner_stop(UNEXPECTED_IO,2);
+#endif
     if(core) {
         out->attached=true;
         step(3,"Checking board and radio revisions");
@@ -1837,10 +1882,15 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         (!prepare || !ops->master || out->received) &&
         (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));
 }
+#ifdef SRVROS_PRO112_OWNER
+bool pro112_stop_attach(const struct sta_bus *ops,struct sta_result *out) {
+    if(!pro112_owner_take(ops,out) || ops->master)return false;
+#else
 bool sta_attach(const struct sta_bus *ops,struct sta_result *out) {
-#ifdef SRVROS_PRO112_ATTACH_MODEL
-    /* The hosted owner retires its entire arena. Never detach twice or
-     * manufacture frees after longjmp. Preserve counts in the receipt. */
+#endif
+#if defined(SRVROS_PRO112_ATTACH_MODEL) || defined(SRVROS_PRO112_OWNER)
+    /* Preserve counts across the unwind. Only the owner retires the
+     * private arena. Never call back into an interrupted driver. */
     if(bus)return false;
     bool ok=session(ops,out,false);
     used=packets=cached=window=0;
@@ -1849,11 +1899,17 @@ bool sta_attach(const struct sta_bus *ops,struct sta_result *out) {
     osl_memset(rings,0,sizeof rings);
     osl_memset(buffers,0,sizeof buffers);
     osl_memset(outer_escape,0,sizeof outer_escape);
+#ifdef SRVROS_PRO112_OWNER
+    return !ok && out->refused && !out->timed_out;
+#else
     if(!ok)return false;
     out->transaction_clean=true;
     return model_revision(&out->rev);
+#endif
 #else
     return session(ops,out,false);
 #endif
 }
+#ifndef SRVROS_PRO112_OWNER
 bool sta_prepare(const struct sta_bus *ops,struct sta_result *out) { return session(ops,out,true); }
+#endif

@@ -1,9 +1,10 @@
 # MacBookPro11,2 BCM4360 attach, query and detach
 
 22 December 2026. **The pinned STA driver can return the Ubuntu identity
-with all 59 D11 DMA probes handled in software.** This is a host diagnostic.
-The Pro has no native STA attach entry point. No driver, boot image,
-interrupt registration or live PCI access is part of this change.
+with all 59 D11 DMA probes handled in software.** The complete query is a
+host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_owner.c)
+now compiles for the kernel and stops at the first selector request.
+Neither path is in a Pro boot image.
 
 ## What ran on this card
 
@@ -100,12 +101,70 @@ five target the CR4 wrapper. The selection describes the window at the
 time, including fixed apertures. Attach accounts for all writes. The query
 has no BAR traffic. Detach only reads +0x3064, +0x3068 and +0x308c.
 
+## First selector refusal in the kernel objects
+
+The [owner](../../kernel/diagnostics/pro112_owner.c) and
+[adapter](../../kernel/diagnostics/bcm4360_sta.c) build separately with
+`SRVROS_PRO112_OWNER`. Their only connection to the Broadcom core is via
+`wlc_chipmatch` and `wlc_attach`. The adapter exports a separate
+`pro112_stop_attach` entry restricted to the owner's exact bus and result.
+The ordinary attach, query, prepare and network paths are unreachable in
+this build. The hosted full simulation remains a separate target.
+
+1. Consume the single attempt. Require the Pro board, one RP03 route,
+   the exact endpoint and resources, segment-zero ECAM for both buses,
+   a usable timer and the existing held fence. This code cannot establish
+   the fence. An inherited Command of 0x0006 fails admission.
+2. Require a sole kernel root and both physical BAR ranges outside RAM
+   and absent from the root. Provide private memory for the STA register,
+   device RAM and allocation pointers. Deny DMA allocation and packet
+   mapping. The pool base is an arithmetic token.
+3. Read the verified snapshot in order. The adapter initializes its
+   window from +0x80. STA reads +0x88, then +0x80. Both profiles gave
+   0x18001000, 0 and 0x18001000 respectively. The next operation requests
+   **0x18000000 at PCI +0x80**, changing the primary window from D11 to
+   ChipCommon. Record the request and unwind before the store. An
+   unexpected core return also stops before interface lookup or query.
+4. Preserve the outstanding allocation count, check for changes in the
+   RAM apertures and clear and verify the entire scratch area. Recheck
+   mapping absence, PCI identity, selectors, command, error status and
+   RP03 profile. No restore write is necessary on a matching exit. A
+   mismatch invalidates the result and cannot trigger a corrective write
+   or another attempt.
+
+The pinned object stopped with three adapter callbacks, a 2,024-byte
+allocation high-water mark, 2,008 bytes outstanding and zero timers.
+The owner cleared the storage. This interruption did not call vendor
+detach or prove driver cleanup. No BAR reads or writes, descriptor
+allocations, packet maps or bus-master requests occurred through the
+adapter. This tests a returning software refusal. It cannot establish
+recovery from a stalled hardware transaction.
+
+### Verification
+
+- `make pro112-owner-objects` compiles the freestanding x86-64 pair
+  without linking a kernel or changing startup.
+- `make test-pro112-owner` runs 47 Linux host cases against those
+  objects. Each starts in a fresh process. The [harness](../../tools/test_pro112_owner.c)
+  supplies PCI, memory-management and timer services, seeds an existing
+  fence and exercises its real readback checks. It supplies no PCI
+  writer. Tests include wrong hardware, changed windows, loss of
+  isolation, illegal accesses, a deadline and a direct scratch-store
+  control. Both normal and failed attempts reject reuse.
+- `make test-pro112-owner-local` runs 31 cases with the hash-checked
+  private object using BCM4360_DIR and BCM4360_STA. With PRO112_CLOCK_SESSION
+  set, the [archive reader](../../tools/pro112_owner.py) also feeds
+  validated PCI, AER and window fields from that session. The +0x88 and
+  +0xd4 inputs come from the separate Ubuntu capture. Both RP03 profiles
+  (0x0011000e and 0x0010000e) reproduced the stop. Host services and
+  topology are fixtures even during archive replay.
+
 ## Decision before native testing
 
 **Hold live attachment.** No discrepancy in the board, radio or PCI pair
 currently justifies another identity probe. The [existing Pro fence](../../kernel/diagnostics/pro112_fence.c)
-can change 0x0006 to 0x0402 and check pending state. It does not incorporate
-the hosted interception or provide a native STA owner.
+can change 0x0006 to 0x0402 and check pending state. The new owner requires
+that fence on entry and has no way to grant DMA.
 
 1. **Containment.** The hosted test removed the observed DMA register
    operations. On the Pro, firmware handed off with bus mastering enabled
@@ -126,10 +185,10 @@ the hosted interception or provide a native STA owner.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next software checkpoint is a Pro-specific owner with the STA object
-confined to a private register aperture. Start with **zero forwarded
-stores**, including PCI selectors. Compare its first requested side effect
-with the current profile and test refusal, selector cleanup and unmapped
-exit under injected faults. Keep physical writes disabled while the
+The next software checkpoint is to handle the first selector only in
+private RAM, verify the next two ChipCommon reads against the saved chip
+ID and EROM pointer, and stop before selecting the ROM. Keep both hardware
+BARs unmapped and retain the first-refusal test as a control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
-remain unresolved. No electrical measurement is needed for this software work.
+for a live trial remain unresolved. No electrical measurement is needed
+for this software work.
