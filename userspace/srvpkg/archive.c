@@ -29,7 +29,7 @@ static const char domain[] = "SRVPKG-MANIFEST-v1";
 
 /* Large buffers use mappings because the guest's brk heap ends below its
  * initial stack. Each buffer remains private to this verification process. */
-static unsigned char *archive_buffer(size_t length) {
+unsigned char *package_archive_buffer(size_t length) {
     void *data = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return data == MAP_FAILED ? NULL : data;
 }
@@ -56,7 +56,7 @@ static int read_all(int fd, void *out, size_t length) {
     return read_once(fd, &trailing, 1) == 0;
 }
 
-static int write_all(int fd, const void *in, size_t length) {
+int package_write_all(int fd, const void *in, size_t length) {
     while (length) {
         ssize_t n = write(fd, in, length < IO_CHUNK ? length : IO_CHUNK);
         if (n < 0 && errno == EINTR) continue;
@@ -69,7 +69,7 @@ static int write_all(int fd, const void *in, size_t length) {
     return !result;
 }
 
-static int read_record(int directory, const char *name, char *out, size_t cap) {
+int package_read_record(int directory, const char *name, char *out, size_t cap) {
     int fd = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return 0;
     struct stat st;
@@ -82,7 +82,7 @@ static int read_record(int directory, const char *name, char *out, size_t cap) {
 
 static const char hexadecimal[] = "0123456789abcdef";
 
-static int unhex(const char *in, unsigned char *out, size_t length) {
+int package_unhex(const char *in, unsigned char *out, size_t length) {
     for (size_t i = 0; i < length; i++) {
         const char *high = strchr(hexadecimal, in[2 * i]);
         const char *low = strchr(hexadecimal, in[2 * i + 1]);
@@ -92,7 +92,7 @@ static int unhex(const char *in, unsigned char *out, size_t length) {
     return 1;
 }
 
-static void digest(const unsigned char *data, size_t size, char hex[65]) {
+void package_digest(const unsigned char *data, size_t size, char hex[65]) {
     unsigned char hash[32];
     sha256_digest(data, size, hash);
     for (unsigned i = 0; i < sizeof(hash); i++) {
@@ -105,7 +105,7 @@ static void digest(const unsigned char *data, size_t size, char hex[65]) {
 static void key_id(const unsigned char raw[32], char fingerprint[65]) {
     unsigned char spki[44] = {0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00};
     memcpy(spki + 12, raw, 32);
-    digest(spki, sizeof(spki), fingerprint);
+    package_digest(spki, sizeof(spki), fingerprint);
 }
 
 static int publisher_valid(const char *text) {
@@ -119,9 +119,9 @@ const char *package_trust(const char *home, const char *path, const char *publis
     unsigned char raw[32];
     char text[66], record[130], temporary[80];
     if (!publisher_valid(publisher)) return "Use a publisher name of 1 to 63 printable characters.";
-    if (!read_record(AT_FDCWD, path, text, sizeof(text)) ||
+    if (!package_read_record(AT_FDCWD, path, text, sizeof(text)) ||
         (strlen(text) != 64 && !(strlen(text) == 65 && text[64] == '\n')) ||
-        !unhex(text, raw, sizeof(raw))) return "Expected a 32-byte Ed25519 public key in lowercase hex.";
+        !package_unhex(text, raw, sizeof(raw))) return "Expected a 32-byte Ed25519 public key in lowercase hex.";
     key_id(raw, fingerprint);
     int fd = srv_package_key_directory(home, 1);
     if (fd < 0) return "Publisher trust directory is unavailable.";
@@ -133,7 +133,7 @@ const char *package_trust(const char *home, const char *path, const char *publis
         key = openat(fd, temporary, O_WRONLY | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
     }
     int length = snprintf(record, sizeof(record), "%.64s\n%s\n", text, publisher);
-    int ok = key >= 0 && write_all(key, record, (size_t)length);
+    int ok = key >= 0 && package_write_all(key, record, (size_t)length);
     if (key >= 0) {
         if (close(key)) ok = 0;
         if (ok) ok = !renameat(fd, temporary, fd, fingerprint);
@@ -145,9 +145,9 @@ const char *package_trust(const char *home, const char *path, const char *publis
 
 static int trusted_key(int directory, const char *id, unsigned char raw[32], char publisher[64]) {
     char text[130], fingerprint[65];
-    if (!read_record(directory, id, text, sizeof(text))) return 0;
+    if (!package_read_record(directory, id, text, sizeof(text))) return 0;
     size_t length = strlen(text);
-    if (length < 67 || text[64] != '\n' || text[length - 1] != '\n' || !unhex(text, raw, 32)) return 0;
+    if (length < 67 || text[64] != '\n' || text[length - 1] != '\n' || !package_unhex(text, raw, 32)) return 0;
     text[length - 1] = 0;
     if (!publisher_valid(text + 65)) return 0;
     key_id(raw, fingerprint);
@@ -173,7 +173,7 @@ static const char *authenticate(struct package *pkg, const char *home, const uns
         unsigned char public_key[32], signed_value[64];
         char publisher[64];
         if (!trusted_key(fd, signature->key, public_key, publisher) ||
-            !unhex(signature->value, signed_value, sizeof(signed_value))) continue;
+            !package_unhex(signature->value, signed_value, sizeof(signed_value))) continue;
         if (crypto_ed25519_check(signed_value, public_key, message, sizeof(domain) + length)) continue;
         strcpy(pkg->publisher, publisher);
         strcpy(pkg->receipt.signer, signature->key);
@@ -270,9 +270,9 @@ static int memory_file(void *context, const char *name, size_t offset, void *dat
 
 static const char *extract(struct package *pkg, const unsigned char *compressed) {
     char hash[65];
-    digest(compressed, pkg->compressed_size, hash);
+    package_digest(compressed, pkg->compressed_size, hash);
     if (strcmp(hash, pkg->payload_hash)) return "Compressed payload hash mismatch.";
-    pkg->payload = archive_buffer(pkg->tar_size + 1);
+    pkg->payload = package_archive_buffer(pkg->tar_size + 1);
     if (!pkg->payload) return "Not enough memory to verify the payload.";
     z_stream stream = {.next_in = (unsigned char *)compressed, .avail_in = pkg->compressed_size,
         .next_out = pkg->payload, .avail_out = (uInt)pkg->tar_size + 1};
@@ -289,7 +289,7 @@ static const char *extract(struct package *pkg, const unsigned char *compressed)
         item->data = member(&archive, item->path, item->mode, item->directory, &size, item->size);
         if (!item->data || size != item->size) return "Payload does not match the signed file inventory.";
         if (!item->directory) {
-            digest(item->data, item->size, hash);
+            package_digest(item->data, item->size, hash);
             if (strcmp(hash, item->hash)) return "Payload file hash mismatch.";
         }
     }
@@ -316,7 +316,7 @@ static char *text_member(const unsigned char *in, size_t length) {
     return out;
 }
 
-static const char *envelope(struct package *pkg, const unsigned char *snapshot, size_t length,
+const char *package_envelope(struct package *pkg, const unsigned char *snapshot, size_t length,
                             const char *home) {
     struct archive archive = {snapshot, length};
     uint32_t size;
@@ -342,7 +342,7 @@ static const char *envelope(struct package *pkg, const unsigned char *snapshot, 
     if (error) return error;
     error = extract(pkg, payload);
     if (error) return error;
-    digest(snapshot, length, pkg->receipt.archive);
+    package_digest(snapshot, length, pkg->receipt.archive);
     return NULL;
 }
 
@@ -351,10 +351,10 @@ const char *package_read(struct package *pkg, const char *path, const char *home
     if (fd < 0) return "Could not open the package file.";
     struct stat st;
     int valid = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= PACKAGE_LIMIT;
-    unsigned char *snapshot = valid ? archive_buffer((size_t)st.st_size) : NULL;
+    unsigned char *snapshot = valid ? package_archive_buffer((size_t)st.st_size) : NULL;
     int ok = snapshot && read_all(fd, snapshot, (size_t)st.st_size);
     if (close(fd)) ok = 0;
-    const char *error = ok ? envelope(pkg, snapshot, (size_t)st.st_size, home)
+    const char *error = ok ? package_envelope(pkg, snapshot, (size_t)st.st_size, home)
         : "Could not read a complete regular package within the profile size limit.";
     if (snapshot) munmap(snapshot, (size_t)st.st_size);
     return error;
@@ -373,7 +373,7 @@ static int populate(void *context, const char *root) {
         } else {
             int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, item->mode);
             if (fd < 0) return 0;
-            int ok = !fchmod(fd, item->mode) && write_all(fd, item->data, item->size);
+            int ok = !fchmod(fd, item->mode) && package_write_all(fd, item->data, item->size);
             if (close(fd) || !ok) return 0;
         }
     }

@@ -1869,12 +1869,21 @@ test-app-bundle: build/tools/srvapp-host$(HOST_EXE)
 	$(PYTHON) tools/test_app_bundle.py $<
 test-desktop: test-app-bundle
 
+# Cross-build the SDK example for package publishers without a guest compiler.
+build/examples/hello-bundle/hello.c.o: examples/hello-bundle/hello.c $(ZIG) $(USER_SYSROOT_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -c $< -o $@
+build/examples/hello-bundle/hello.elf: $(ZIG) $(USER_CRT0_OBJ) build/examples/hello-bundle/hello.c.o $(DESK_WIDGETS_A) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(filter %.o %.a,$^) -o $@
+-include build/examples/hello-bundle/hello.c.d
+
 .PHONY: test-srvpkg
-SRVPKG_CORE := userspace/srvpkg/main.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
+SRVPKG_CORE := userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
+	userspace/srvpkg/main.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
 	userspace/srvpkg/vendor/monocypher-ed25519.c
 SRVPKG_CRYPTO := kernel/src/sha256.c userspace/localauth/vendor/monocypher.c
 SRVPKG_HOST_ZLIB := $(addprefix ports/upstream/zlib/,$(addsuffix .c,adler32 crc32 inffast inflate inftrees zutil))
-SRVPKG_HEADERS := userspace/srvpkg/package.h userspace/srvpkg/vendor/monocypher-ed25519.h \
+SRVPKG_HEADERS := userspace/srvpkg/package.h userspace/srvpkg/repository.h userspace/srvpkg/vendor/monocypher-ed25519.h \
 	$(APP_BUNDLE_HEADER) $(APP_STORE_HEADER) kernel/include/srvros/sha256.h \
 	userspace/localauth/vendor/monocypher.h
 build/tools/srvpkg-host$(HOST_EXE): $(SRVPKG_CORE) $(SRVPKG_CRYPTO) $(APP_STORE_SRC) $(APP_BUNDLE_SRC) $(SRVPKG_HEADERS) $(SRVPKG_HOST_ZLIB) $(wildcard ports/upstream/zlib/*.h)

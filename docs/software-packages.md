@@ -7,7 +7,8 @@ upgrades and removal. A bundle ID controls launch, Search, and Open With.
 [Application bundle format](application-bundles.md)
 
 The host tool packs, inspects, and verifies both scopes. SrvrOS installs
-profile packages from Files and Terminal.
+profile packages from Files and Terminal. Terminal also supports a local
+[reference repository](#reference-repository) for profile packages.
 
 ## Format 1
 
@@ -200,7 +201,91 @@ The install store serializes changes and managed bundle launches through Files,
 Search, and `srvapp`. These transactions cover process interruption. Physical
 power-loss recovery still needs qualification.
 
-## System installation and repositories
+## Reference repository
+
+The SrvrAppRepo development mirror publishes immutable archives and signed
+[The Update Framework](https://theupdateframework.github.io/specification/latest/)
+metadata. Use a persistent profile and set the clock to UTC. Transfer the
+compact initial root and publisher public key independently of the mirror,
+and compare the file hashes with the publisher's initialization output.
+For QEMU user networking with the mirror on the host's loopback port 8080,
+bring up networking and run these commands in Terminal.
+
+```sh
+srvpkg trust /fat/repo/publisher.hex "Reference publisher"
+srvpkg update http://10.0.2.2:8080 /fat/repo/root.json
+srvpkg source
+srvpkg search Hello
+srvpkg plan example.hello
+srvpkg download example.hello /fat/hello.srvpkg
+srvpkg install --repo example.hello
+srvapp run example.hello -- --check
+```
+
+The first successful update pins the supplied root and stores the origin
+and authenticated catalog under `$XDG_CONFIG_HOME/srvros/repository`.
+Use `srvpkg source` to see the configured origin, root file SHA-256, generation
+and package count. Subsequent `srvpkg update` calls reuse those settings.
+A new origin needs the same root. The client verifies the root, timestamp, snapshot and
+targets signatures, metadata expiry and linked lengths, hashes and versions.
+It rejects an older generation or different bytes at the same generation.
+One replacement record publishes the complete refresh. A failed refresh
+leaves the previous catalog in place. Search uses that local catalog while
+it is current, matching package ID and name without regard to ASCII case.
+
+Download requires a new output file. Installation by ID downloads directly
+and passes the verified archive to the normal profile installer. Both
+operations check length and SHA-256, publisher signature, bundle and
+package identity. Local file installation and download still handle a single
+archive. To upgrade, refresh the catalog and repeat `srvpkg install --repo PACKAGE-ID`. The existing
+list, rollback, remove and clean commands apply.
+
+### Plan a repository install
+
+`srvpkg plan PACKAGE-ID` downloads and verifies the requested archive and
+reads exact requirements from its signed manifest. It reuses active releases
+only when ID, version and revision match. Remaining requirements must match
+the current catalog exactly. The command shows dependencies first, with
+`Keep` for satisfied dependencies and `Install` for verified candidates.
+A preview does not activate anything or keep the downloaded files.
+
+With both reference apps available, try the following in a fresh profile.
+
+```sh
+srvpkg plan example.postcard
+srvpkg install --repo example.postcard
+srvapp run example.postcard -- --check
+```
+
+The install command performs its own verification and keeps each verified
+payload in memory until activation. It refuses cycles, conflicting requirements,
+unavailable exact releases, and duplicate application ownership before
+installing any packages. Shared requirements are processed once. Each plan
+allows up to 16 downloads and 64 MiB of expanded tar archives.
+
+Each activation uses the existing store transaction and rechecks the complete
+receipt under the install lock. The group has no shared transaction. If an
+activation fails, run `srvpkg list` to see which dependencies are already
+active. Removing Postcard leaves Hello installed. Remove dependent packages
+before upgrading a pinned dependency to a different release.
+
+### Reference protocol limits
+
+The reference profile accepts compact canonical TUF 1.0.31 JSON, four
+distinct Ed25519 role keys with threshold one, a provisioned version-one
+root, no delegations or consistent snapshots, and a shared positive version
+for timestamp, snapshot and targets. Each target is `pool/<sha256>.srvpkg`
+with custom fields `id`, `name`, `revision` and `version`. The targets file
+has at most 128 unique package IDs and 64 KiB. The client supports a
+single numeric IPv4 HTTP origin with a port and Content-Length responses.
+This development transport exposes requests and can be disrupted. Native
+root rotation, HTTPS, multiple sources and version ranges remain open.
+
+From a sibling SrvrAppRepo checkout, follow its README to initialize the
+Python environment. Run `make test` there for host interoperability and
+`make vm` for the disposable guest install, upgrade and rollback test.
+
+## System installation
 
 System package payload roots correspond to `/usr/bin`, `/usr/lib`,
 `/usr/include`, `/usr/share`, and `/usr/apps`. The existing `/bin` alias and
@@ -212,9 +297,3 @@ for recovery. Admin authorization and a publisher key trusted for system
 packages are required. Boot-critical updates belong to the boot-slot flow.
 [Filesystem namespace](filesystem-layout.md#namespace-proof-interface-and-migration-boundary)
 · [System-disk recovery direction](disk-installation.md#upgrade-and-recovery-direction)
-
-A future repository indexes immutable `.srvpkg` files and publishes their
-package metadata, byte sizes, and whole-archive hashes. Use The Update Framework
-for signed repository metadata, key rotation, and freshness. The repository
-client resolves dependencies, then passes the authenticated downloads to the
-same installer used for local files. [The Update Framework](https://theupdateframework.github.io/specification/latest/)
