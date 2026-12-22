@@ -6,9 +6,9 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and models D11 selectors 27 and 28. A separate replay
-returns synthetic 0x0001 at read 97 and refuses the second serial ROM
-shadow read. The original first-read refusal remains a control.
+zero at read 96 and models D11 selectors 27 and 28. The two-word RAM
+replay returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then
+refuses the third serial ROM shadow read. Both earlier stops remain controls.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -523,18 +523,37 @@ D11 pair control. Only after selector 28 passes does the owner put
 value of bytes 01 00 in the [hosted R11 fixture](../../tools/test_pro112_attach.c).
 The Pro's actual word 0 remains unknown. No board image is loaded.
 
-| RAM replay | BAR0 +0x3800 | BAR0 +0x3802 | Completed register reads |
-| --- | --- | --- | --- |
-| D11 pair control | Refused | Never requested | 96 |
-| Synthetic word 0 | Returned 0x0001 once | Refused before the load | 97 |
-
 Both RP03 profiles followed the archived STA request order. The owner
 requires the exact halfword pointer and width, the selected D11 pair and
 the measured ChipControl reply. It checks word 0 again at retirement,
-clears it and verifies the remaining aperture is blank. Each synthetic
+clears it and verifies the remaining aperture is blank. Each one-word
 run recorded 28 selectors, 24 PCI reads, 148 callbacks and zero timers.
 Scratch, PCI stability and mapping checks passed. No driver write, DMA
 grant, query or hardware access occurred in this replay.
+
+## Synthetic second shadow word
+
+`pro112_synthetic_shadow_pair_once` extends the replay by one 16-bit
+load. Bytes 2 and 3 in the same fixture
+are both zero. The first two words are explicitly synthetic. The native
+R11 validation retained neither value.
+
+| RAM replay | BAR0 +0x3800 | BAR0 +0x3802 | BAR0 +0x3804 | Completed reads |
+| --- | --- | --- | --- | --- |
+| D11 pair control | Refused | — | — | 96 |
+| One word | 0x0001 | Refused | — | 97 |
+| Two words | 0x0001 | 0x0000 | Refused | 98 |
+
+The reply count distinguishes a returned zero from an untouched slot.
+The wrapped test checks the actual return value at each address and
+requires the next STA request to be a halfword at BAR0 +0x3804.
+The owner refuses it before the load. It checks both supplied words
+again during cleanup and verifies the cleared scratch storage.
+
+Both RP03 profiles matched the archived order and retained the D11
+pair. Each recorded 28 selectors, 24 PCI reads, 149 callbacks and no
+timers. The simulated PCI and mapping checks passed. No driver write,
+hardware access, DMA grant or query occurred in the two-word replay.
 
 ## Verification
 
@@ -612,6 +631,11 @@ grant, query or hardware access occurred in this replay.
   wrapped test checks the actual 0x0001 return and the second request
   independently. It flips every bit of word 0 before and after the read,
   retries the first address and tests faults at both halfword positions.
+- With the same inputs, `--synthetic-shadow-pair` rejected 166 faults
+  and eleven exit-state changes per profile. Cases include single-bit
+  changes before and after both loads, skipped and repeated addresses,
+  a return to word 0 after word 1, and incorrect access widths, writes
+  and DMA requests at all three positions.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -642,8 +666,9 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next RAM experiment can supply an explicitly synthetic second
-halfword at BAR0 +0x3802 and stop before +0x3804. Preserve the two
-earlier shadow stops. The
+The next RAM experiment can verify word 2 against the
+[saved shadow identity](macbookpro11-2.md#bcm4360-shadow-observation--20-december-2026)
+before supplying it at +0x3804 and stopping before +0x3806. Keep the
+R11 product 0x0112 separate from the PCI product 0x0134. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.
