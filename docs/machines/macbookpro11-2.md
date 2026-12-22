@@ -10,12 +10,35 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Bounded post-readback hold scope · 21 December 2026
+### Post-readback hold results · 21 December 2026
 
-From 35f58ad17 with main ed685b4dd reviewed. Extend only the public
-RAM timing tests for two reset phases, stale observations, dropped stores
-and delayed release. Retain the shared guard and archive prerequisites.
-No hardware operations, attachment or DMA.
+**Keep native reset blocked.** The host-only experiment retains the 10 µs
+issue wait and adds 10 µs from the first high read to a second high read.
+Both reads must succeed with fresh tickets. After the idle check, issue
+release once and poll at 10 µs intervals for up to 5000 µs for the first
+low. Confirm low again 10 µs later. A rebound stops the attempt. The
+6000 µs phase deadline includes delivery, oversleep, confirmation and
+the final 1 µs settle. These are experimental budgets, not device limits.
+
+With ordered delivery, truthful reads and a stable level the model kept
+reset asserted for at least 10 µs after readback. Earliest finish was
+31 µs. At 979 µs assertion latency and 5000 µs release latency it finished
+exactly at 6000 µs. One extra µs during the hold stopped the sequence
+before the run store. No timeout reissues release.
+
+- Phase one starts high. Dropping the assertion can still look successful.
+  Phase two starts low and rejects loss unless both reads falsely report high.
+- A 1 µs low excursion between high observations escaped detection.
+- A stuck release failed on timeout. A single stale low followed by a high
+  stopped the attempt. Two stale lows could permit the synthetic run store
+  while reset remained asserted. Fresh software tickets cannot detect this.
+
+Run `make test-pro112-preserve`. Both phases passed 24,008 timing sweep
+cases plus targeted faults. ASan, UBSan and 145 Python tests passed.
+All 12 archived comparisons were unchanged. No shared guard changes,
+driver attachment, physical writes or DMA. Before native use, establish
+independent evidence of reset completion and safe containment on stale
+release. Additional time alone cannot supply either.
 
 ### D11 rev 42 reset implementation review · 21 December 2026
 
