@@ -3,7 +3,8 @@
 22 December 2026. **The pinned STA driver can return the Ubuntu identity
 with all 59 D11 DMA probes handled in software.** The complete query is a
 host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_owner.c)
-now compiles for the kernel and stops at the first selector request.
+compiles for the kernel and can stop at either the first selector request
+or the request to select the enumeration ROM (EROM).
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -119,8 +120,8 @@ this build. The hosted full simulation remains a separate target.
    and absent from the root. Provide private memory for the STA register,
    device RAM and allocation pointers. Deny DMA allocation and packet
    mapping. The pool base is an arithmetic token.
-3. Read the verified snapshot in order. The adapter initializes its
-   window from +0x80. STA reads +0x88, then +0x80. Both profiles gave
+3. In the control run, read the verified snapshot in order. The adapter
+   initializes its window from +0x80. STA reads +0x88, then +0x80. Both profiles gave
    0x18001000, 0 and 0x18001000 respectively. The next operation requests
    **0x18000000 at PCI +0x80**, changing the primary window from D11 to
    ChipCommon. Record the request and unwind before the store. An
@@ -132,31 +133,64 @@ this build. The hosted full simulation remains a separate target.
    mismatch invalidates the result and cannot trigger a corrective write
    or another attempt.
 
-The pinned object stopped with three adapter callbacks, a 2,024-byte
-allocation high-water mark, 2,008 bytes outstanding and zero timers.
+The control run stopped after three adapter callbacks. Peak storage was
+2,024 bytes, with 2,008 bytes outstanding and zero timers.
 The owner cleared the storage. This interruption did not call vendor
 detach or prove driver cleanup. No BAR reads or writes, descriptor
 allocations, packet maps or bus-master requests occurred through the
 adapter. This tests a returning software refusal. It cannot establish
 recovery from a stalled hardware transaction.
 
+## ChipCommon selection in private RAM
+
+`pro112_chipcommon_once` shares the original owner's one attempt. The
+[archive reader](../../tools/pro112_owner.py) verifies identical fixed
+ChipCommon records in the boot and exit logs of each clock session.
+The hardware measurement used the fixed BAR0 slice at +0x3000. The
+adapter presents those two saved values in the first page of a RAM
+array, where STA expects them after selecting ChipCommon.
+
+| Driver operation | Result in the freestanding owner |
+| --- | --- |
+| Read PCI +0x80, +0x88 and +0x80 | The same three values as the control |
+| Request 0x18000000 at PCI +0x80 | Only the private window changes. The PCI snapshot retains 0x18001000. |
+| Read class, header, command and capability chain | 11 snapshot reads in order at +08, +0c, +04, +34, +48 twice, +58 twice, +68 twice and +ac |
+| Read 32 bits at window +0 | Chip ID 0x15034360 |
+| Read 32 bits at window +0xfc | EROM pointer 0x1810a000 |
+| Request 0x1810a000 at PCI +0x80 | Stop before switching windows or reading any ROM word |
+
+Each of the 14 configuration reads uses the saved entry values. The
+adapter checks access width, the complete RAM address, window, order
+and contents of both replies. No driver register store is allowed.
+The owner rechecks both words and all other bytes of the RAM apertures
+before clearing the scratch area. Exit checks still require both device
+BARs unmapped and original PCI selectors intact.
+
+Both archived RP03 profiles produced 17 callbacks with the pinned object.
+Peak and outstanding storage stayed at 2,024 and 2,008 bytes. The test
+deliberately interrupted attachment before the query and detach. There
+was no packet mapping, DMA allocation, bus-master grant or live PCI access.
+
 ### Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 pair
   without linking a kernel or changing startup.
-- `make test-pro112-owner` runs 47 Linux host cases against those
-  objects. Each starts in a fresh process. The [harness](../../tools/test_pro112_owner.c)
+- `make test-pro112-owner` runs 47 control and 84 ChipCommon cases
+  against those objects on Linux. Each starts in a fresh process.
+  The [harness](../../tools/test_pro112_owner.c)
   supplies PCI, memory-management and timer services, seeds an existing
   fence and exercises its real readback checks. It supplies no PCI
   writer. Tests include wrong hardware, changed windows, loss of
   isolation, illegal accesses, a deadline and a direct scratch-store
-  control. Both normal and failed attempts reject reuse.
-- `make test-pro112-owner-local` runs 31 cases with the hash-checked
-  private object using BCM4360_DIR and BCM4360_STA. With PRO112_CLOCK_SESSION
-  set, the [archive reader](../../tools/pro112_owner.py) also feeds
-  validated PCI, AER and window fields from that session. The +0x88 and
+  control. ChipCommon cases also change each capability read, corrupt
+  the saved words, reorder or repeat reads and attempt writes or DMA
+  after selection. Both normal and failed attempts reject reuse.
+- `make test-pro112-owner-local` runs 31 control and 33 ChipCommon cases
+  with the hash-checked private object using BCM4360_DIR and BCM4360_STA.
+  With PRO112_CLOCK_SESSION set, the [archive reader](../../tools/pro112_owner.py) also feeds
+  validated PCI, AER, window and ChipCommon fields from that session. The +0x88 and
   +0xd4 inputs come from the separate Ubuntu capture. Both RP03 profiles
-  (0x0011000e and 0x0010000e) reproduced the stop. Host services and
+  (0x0011000e and 0x0010000e) reproduced both stops. Host services and
   topology are fixtures even during archive replay.
 
 ## Decision before native testing
@@ -185,10 +219,11 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next software checkpoint is to handle the first selector only in
-private RAM, verify the next two ChipCommon reads against the saved chip
-ID and EROM pointer, and stop before selecting the ROM. Keep both hardware
-BARs unmapped and retain the first-refusal test as a control. The
+The next software checkpoint is to replay the separately verified EROM
+image in RAM. The earlier complete hosted trace predicts 87 dword reads
+across 76 distinct offsets through +0x12c before STA requests ChipCommon
+again. Stop before that switch. Keep both control runs, both BARs
+unmapped and all hardware writes blocked. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved. No electrical measurement is needed
 for this software work.

@@ -10,6 +10,24 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA ChipCommon window in RAM · 22 December 2026
+
+**The pinned driver read the saved chip ID and EROM pointer and stopped
+before selecting the EROM.** On 5da3e60e3 with main 4ff0f466b and open
+PRs reviewed, both RP03 archives reproduced the same two reads in the
+[isolated owner](macbookpro11-2-bcm4360-query.md#chipcommon-selection-in-private-ram).
+The selector change to 0x18000000 existed only in RAM. STA read
+0x15034360 and 0x1810a000, then requested 0x1810a000 at PCI +0x80.
+The owner denied that request, retained the 2,008-byte outstanding
+count, cleared scratch and verified the exit state. No live PCI access,
+DMA, boot changes, query or detach.
+
+The control and ChipCommon runs passed 47 and 84 public cases and 31
+and 33 private cases respectively, including sanitizer builds of the
+open code. The Air and Pro regressions and 169 Python tests passed.
+Next replay the saved 76-word EROM in RAM, keeping the current stops
+as controls and withholding the subsequent selector request.
+
 ### Pro STA first selector boundary · 22 December 2026
 
 **The freestanding Pro owner withheld the first selector store on both

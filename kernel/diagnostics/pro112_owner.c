@@ -19,13 +19,17 @@ static struct pro112_stop_receipt receipt;
 static struct sta_result result;
 static bool claimed,armed;
 static uint64_t root;
-static uint32_t primary,sprom;
+static uint32_t config[64];
+enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
+/* The control run leaves both saved words zero. */
+static uint32_t saved_chip,saved_erom;
 static const struct pci_device *card,*port;
 
 /* A pointer into either aperture resolves only to private RAM. No actual
  * physical addresses for pool allocations are computed. */
 static _Alignas(4096) struct pro112_scratch {
-    uint8_t regs[32768],ram[2097152],pool[65536];
+    uint32_t regs[32768/4];
+    uint8_t ram[2097152],pool[65536];
 } scratch;
 
 static bool blank(size_t length) {
@@ -85,39 +89,72 @@ static bool snapshot(void) {
         unsigned off=pro112_endpoint[i].offset;
         uint32_t value=pci_read_config32(card,off);
         if(value!=pro112_endpoint[i].expected)return false;
-        if(!receipt.entered && off==0x80)primary=value;
+        if(!receipt.entered)config[off/4]=value;
     }
     uint32_t value=pci_read_config32(card,0x88);
-    if(!receipt.entered)sprom=value;
+    if(!receipt.entered)config[0x88/4]=value;
     return !value && pci_read_config32(card,0xd4)==0x400 &&
            pci_read_config32(card,0xd4)==0x400 && pci_read_config32(card,0x88)==0 &&
            pci_read_config32(card,0)==0x43a014e4 && pro112_fence_held();
 }
 
-/* The adapter snapshots WIN immediately before installing its escape
- * frame. STA then reads +88 and WIN. No further PCI reads are needed. */
+/* The adapter samples WIN before entering STA. STA reads +88 and WIN.
+ * Only after the modeled selection may it walk the saved PCI capabilities.
+ * Repeated offsets are intentional. No callback performs a PCI read. */
+static const unsigned order[]={0x80,0x88,0x80, 8,12,4,0x34,0x48,0x48,0x58,0x58,0x68,0x68,0xac};
+enum { BEFORE_SELECT=3, THROUGH_CAPS=sizeof order/sizeof *order };
+_Static_assert(sizeof order==sizeof receipt.offsets,"PCI receipt size");
 static unsigned read_snapshot(unsigned off) {
-    static const unsigned expected[]={0x80,0x88,0x80};
     unsigned i=receipt.cfg_reads++;
-    if(i>=3)return UINT32_MAX;
+    if(i>=THROUGH_CAPS)return UINT32_MAX;
     receipt.offsets[i]=off;
-    if(off!=expected[i])return UINT32_MAX;
-    return off==0x80?primary:sprom;
+    if(off!=order[i] || (i>=BEFORE_SELECT && !receipt.simulated_window))return UINT32_MAX;
+    return config[off/4];
 }
 
-static bool deny(unsigned off,unsigned value) {
-    if(!receipt.requests++) {
-        receipt.offset=off;
-        receipt.value=value;
+static bool selector(unsigned off,unsigned value) {
+    receipt.requests++;
+    receipt.offset=off;
+    receipt.value=value;
+    if(!saved_chip || receipt.requests!=1 || off!=0x80 || value!=COMMON_PAGE ||
+       receipt.cfg_reads!=BEFORE_SELECT || result.step!=2 || result.refused ||
+       !blank(offsetof(struct pro112_scratch,pool)))return false;
+    /* Only expose the two previously verified dwords in the private
+     * aperture. Neither the saved selector nor the real PCI state changes. */
+    scratch.regs[0]=saved_chip;
+    scratch.regs[0xfc/4]=saved_erom;
+    receipt.simulated_window=value;
+    return true;
+}
+
+/* Called only for 32-bit reads. Check the entire pointer before allowing
+ * the OSL load, even if an unrelated address has the same low dword. */
+bool pro112_owner_read(uintptr_t address,unsigned window) {
+    if(!saved_chip || window!=COMMON_PAGE || receipt.simulated_window!=window ||
+       receipt.requests!=1 || receipt.cfg_reads!=THROUGH_CAPS || result.step!=2 ||
+       result.refused || receipt.replies!=result.reads || receipt.replies>=2)return false;
+    unsigned index=receipt.replies?0xfc/4:0;
+    if(address!=(uintptr_t)&scratch.regs[index] ||
+       scratch.regs[index]!=(index?EROM_PAGE:CHIP_ID))return false;
+    if(index)receipt.erom=scratch.regs[index];
+    else receipt.chip=scratch.regs[index];
+    receipt.replies++;
+    return true;
+}
+
+static bool retire_aperture(void) {
+    if(receipt.simulated_window) {
+        if(scratch.regs[0]!=CHIP_ID || scratch.regs[0xfc/4]!=EROM_PAGE)return false;
+        scratch.regs[0]=scratch.regs[0xfc/4]=0;
     }
-    return false;
+    return blank(offsetof(struct pro112_scratch,pool));
 }
 
 static const struct sta_bus ops={
-    .regs=scratch.regs,.ram=scratch.ram,.pool=scratch.pool,
+    .regs=(volatile uint8_t *)scratch.regs,.ram=scratch.ram,.pool=scratch.pool,
     .base=0xa0600000,.ram_base=0xa0400000,
     .physical=0x1000000,.capacity=sizeof scratch.pool,
-    .read=read_snapshot,.write=deny,.now=timer_monotonic_us,.delay=timer_delay_us
+    .read=read_snapshot,.write=selector,.now=timer_monotonic_us,.delay=timer_delay_us
 };
 
 bool pro112_owner_take(const struct sta_bus *candidate,struct sta_result *out) {
@@ -127,9 +164,13 @@ bool pro112_owner_take(const struct sta_bus *candidate,struct sta_result *out) {
     return true;
 }
 
-const struct pro112_stop_receipt *pro112_owner_once(const struct limine_memmap_response *map) {
+static const struct pro112_stop_receipt *observe(const struct limine_memmap_response *map,
+                                                 bool common,uint32_t chip,uint32_t erom) {
     if(claimed)return NULL;
     claimed=true;
+    if(common && (chip!=CHIP_ID || erom!=EROM_PAGE))return &receipt;
+    saved_chip=chip;
+    saved_erom=erom;
     root=vmm_kernel_address_space();
     receipt.port_status=pro112_wlan_rp03_device();
     if((receipt.port_status!=0x10000e && receipt.port_status!=0x11000e) ||
@@ -147,8 +188,8 @@ const struct pro112_stop_receipt *pro112_owner_once(const struct limine_memmap_r
     receipt.timers=result.timers;
     receipt.callbacks=result.callbacks;
     receipt.timed_out=result.timed_out;
-    receipt.unexpected=!blank(offsetof(struct pro112_scratch,pool)) ||
-        result.reads || result.writes || result.attached || result.queried ||
+    receipt.unexpected=!retire_aperture() ||
+        result.reads!=receipt.replies || result.writes || result.attached || result.queried ||
         result.ring_count || result.map_count || result.active || result.packets ||
         result.attempted || result.mastered || result.published || result.activation ||
         result.up || result.powered || result.pending || result.init_calls || result.reset_calls;
@@ -159,9 +200,25 @@ const struct pro112_stop_receipt *pro112_owner_once(const struct limine_memmap_r
     receipt.exit_stable=snapshot();
     /* A refusal is the observation. No PCI restore write is permitted,
      * including on drift. An interrupted core is never called again. */
+    bool sequence=common ?
+        receipt.simulated_window==COMMON_PAGE && receipt.cfg_reads==THROUGH_CAPS &&
+        receipt.replies==2 && receipt.chip==CHIP_ID && receipt.erom==EROM_PAGE &&
+        receipt.requests==2 && receipt.value==EROM_PAGE :
+        !receipt.simulated_window && receipt.cfg_reads==BEFORE_SELECT &&
+        !receipt.replies && receipt.requests==1 && receipt.value==COMMON_PAGE;
     receipt.expected_stop=receipt.entered && receipt.interrupted && !receipt.timed_out &&
         !receipt.unexpected && result.step==2 && result.detail==0x80 && !result.error &&
-        receipt.cfg_reads==3 && receipt.requests==1 && receipt.offset==0x80 && receipt.value==0x18000000 &&
+        !receipt.timers && receipt.callbacks==(common?17u:3u) &&
+        sequence && receipt.offset==0x80 &&
         receipt.scrubbed && receipt.exit_unmapped && receipt.exit_stable;
     return &receipt;
+}
+
+const struct pro112_stop_receipt *pro112_owner_once(const struct limine_memmap_response *map) {
+    return observe(map,false,0,0);
+}
+
+const struct pro112_stop_receipt *pro112_chipcommon_once(const struct limine_memmap_response *map,
+                                                        uint32_t chip,uint32_t erom) {
+    return observe(map,true,chip,erom);
 }

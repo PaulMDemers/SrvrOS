@@ -26,9 +26,19 @@ enum fault {
     COMMAND,LEGACY,SECONDARY,BAD_TARGET,SHORT_CFG,UNKNOWN_CFG,REG_READ,REG_WRITE,
     RAM_WRITE,DMA_ALLOC,PACKET_MAP,DRIVER_RETURN,DEADLINE,RAW_STORE,EARLY_WRITE,WRONG_READ,
 #endif
+    CONTROL_CASES,
+    CHIP_MISMATCH=CONTROL_CASES,EROM_MISMATCH,
+#ifndef PRO112_PRIVATE
+    EARLY_CAP,EARLY_ID,WRONG_CAP,LAST_CAP=WRONG_CAP+10,
+    SHORT_ID,UNALIGNED,ADDRESS_ALIAS,READ_RAM,SKIP_ID,REPEAT_ID,REPEAT_POINTER,
+    CORRUPT_ID,CORRUPT_POINTER,CORRUPT_FINAL,WRITE_ID,WRITE_POINTER,
+    FIRST_ONLY,SECOND_EARLY,SECOND_TARGET,SECOND_OFFSET,SECOND_SHORT,SECOND_MASTER,
+    EXTRA_CFG,AFTER_MAP,AFTER_ALLOC,AFTER_DELAY,
+#endif
     CASES
 };
 static enum fault fault;
+static bool common;
 static unsigned walks,reads,ecam;
 static bool after;
 static struct pci_device devices[]={
@@ -110,9 +120,54 @@ extern void osl_pci_write_config(void *,unsigned,unsigned,unsigned);
 extern unsigned osl_pci_read_config(void *,unsigned,unsigned);
 extern void *osl_dma_alloc_consistent(void *,unsigned,uint16_t,unsigned *,unsigned long *);
 extern unsigned osl_dma_map(void *,void *,unsigned,int,void *,void *);
+extern uint16_t osl_readw(volatile uint16_t *);
 extern uint32_t osl_readl(volatile uint32_t *);
 extern void osl_writel(uint32_t,volatile uint32_t *);
 extern void osl_delay(unsigned);
+/* The first request can return only in the private ChipCommon model.
+ * Verify both the returned words and the absence of a physical switch. */
+static void chipcommon(void *os,struct sta_bus *ops,void *mem) {
+    assert(common && ep[0x80/4]==0x18001000);
+    volatile uint32_t *id=(volatile uint32_t *)ops->regs;
+    volatile uint32_t *rom=(volatile uint32_t *)(ops->regs+0xfc);
+    if(fault==EARLY_ID)(void)osl_readl(id);
+    if(fault==FIRST_ONLY)osl_pci_write_config(os,0x80,4,0x1810a000);
+    static const unsigned offsets[]={8,12,4,0x34,0x48,0x48,0x58,0x58,0x68,0x68,0xac};
+    for(unsigned i=0;i<sizeof offsets/sizeof *offsets;i++) {
+        if(fault==WRONG_CAP+i)(void)osl_pci_read_config(os,0x80,4);
+        assert(osl_pci_read_config(os,offsets[i],4)==ep[offsets[i]/4]);
+    }
+    if(fault==SHORT_ID)(void)osl_readw((volatile uint16_t *)id);
+    if(fault==UNALIGNED)(void)osl_readl((volatile uint32_t *)(ops->regs+1));
+    if(fault==ADDRESS_ALIAS)(void)osl_readl((volatile uint32_t *)((uintptr_t)id+(1ull<<32)));
+    if(fault==READ_RAM)(void)osl_readl((volatile uint32_t *)ops->ram);
+    if(fault==SKIP_ID)(void)osl_readl(rom);
+    if(fault==WRITE_ID)osl_writel(0,id);
+    if(fault==CORRUPT_ID)*id^=1;
+    assert(osl_readl(id)==0x15034360);
+    if(fault==REPEAT_ID)(void)osl_readl(id);
+    if(fault==SECOND_EARLY)osl_pci_write_config(os,0x80,4,0x1810a000);
+    if(fault==WRITE_POINTER)osl_writel(0,rom);
+    if(fault==CORRUPT_POINTER)*rom^=4;
+    assert(osl_readl(rom)==0x1810a000);
+    unsigned total=0;
+    unsigned long pa=0;
+    switch(fault) {
+    case REPEAT_POINTER:(void)osl_readl(rom);break;
+    case EXTRA_CFG:(void)osl_pci_read_config(os,0x80,4);break;
+    case SECOND_TARGET:osl_pci_write_config(os,0x80,4,0x18000000);break;
+    case SECOND_OFFSET:osl_pci_write_config(os,0x70,4,0x1810a000);break;
+    case SECOND_SHORT:osl_pci_write_config(os,0x80,2,0x1810a000);break;
+    case SECOND_MASTER:osl_pci_write_config(os,4,4,0x406);break;
+    case AFTER_MAP:(void)osl_dma_map(os,mem,48,1,NULL,NULL);break;
+    case AFTER_ALLOC:(void)osl_dma_alloc_consistent(os,4096,12,&total,&pa);break;
+    case AFTER_DELAY:osl_delay(3000001);break;
+    default:
+        if(fault==CORRUPT_FINAL)*id=0;
+        osl_pci_write_config(os,0x80,4,0x1810a000);
+    }
+    abort();
+}
 bool wlc_chipmatch(uint16_t v,uint16_t d) { return v==0x14e4 && d==0x43a0; }
 void *wlc_attach(void *wl,uint16_t v,uint16_t d,unsigned unit,bool pio,void *os,
                  void *base,unsigned type,void *arg,unsigned *err) {
@@ -129,6 +184,7 @@ void *wlc_attach(void *wl,uint16_t v,uint16_t d,unsigned unit,bool pio,void *os,
     if(fault==WRONG_READ)(void)osl_pci_read_config(os,0xd4,4);
     assert(!osl_pci_read_config(os,0x88,4));
     assert(osl_pci_read_config(os,0x80,4)==0x18001000);
+    if(fault==EARLY_CAP)(void)osl_pci_read_config(os,8,4);
     if(fault==RAW_STORE)ops->regs[0x228]=1;
     switch(fault) {
     case COMMAND:osl_pci_write_config(os,4,4,0x406);break;
@@ -144,7 +200,9 @@ void *wlc_attach(void *wl,uint16_t v,uint16_t d,unsigned unit,bool pio,void *os,
     case PACKET_MAP:(void)osl_dma_map(os,mem,48,1,NULL,NULL);break;
     case DRIVER_RETURN:return mem;
     case DEADLINE:osl_delay(3000001);break;
-    default:osl_pci_write_config(os,0x80,4,0x18000000);break;
+    default:
+        osl_pci_write_config(os,0x80,4,0x18000000);
+        chipcommon(os,ops,mem);
     }
     abort(); /* No callback after a stop, even for an equal write. */
 }
@@ -152,6 +210,8 @@ void *wlc_attach(void *wl,uint16_t v,uint16_t d,unsigned unit,bool pio,void *os,
 
 static void run_case(enum fault f,bool archived) {
     fault=f;
+    uint32_t chip=f==CHIP_MISMATCH?0x15034361:0x15034360;
+    uint32_t erom=f==EROM_MISMATCH?0x1810b000:0x1810a000;
     /* Seed only the pre-existing fence. Use its real readback predicate.
      * There is no writer definition in this executable. */
     card=devices+1;port=devices;
@@ -160,7 +220,9 @@ static void run_case(enum fault f,bool archived) {
     if(f==EXTRA_DEVICE)devices[2].function=1;
     if(archived) {
         assert(fread(rp,sizeof rp,1,stdin)==1 && fread(ep,sizeof ep,1,stdin)==1);
-        assert(fread(ext,sizeof ext,1,stdin)==1 && getchar()==EOF && !ferror(stdin));
+        assert(fread(ext,sizeof ext,1,stdin)==1);
+        if(common)assert(fread(&chip,4,1,stdin)==1 && fread(&erom,4,1,stdin)==1);
+        assert(getchar()==EOF && !ferror(stdin));
     } else {
         if(f==COLD)rp[18]=0x10000e;
         for(unsigned i=0;i<sizeof pro112_endpoint/sizeof *pro112_endpoint;i++)
@@ -173,31 +235,48 @@ static void run_case(enum fault f,bool archived) {
     struct limine_memmap_entry *entries[]={&area};
     struct limine_memmap_response map={.entry_count=1,.entries=entries};
     assert(!pro112_stop_attach(NULL,NULL));
-    const struct pro112_stop_receipt *r=pro112_owner_once(&map);
+    const struct pro112_stop_receipt *r=common?pro112_chipcommon_once(&map,chip,erom):pro112_owner_once(&map);
     unsigned prior=reads;
-    assert(r && !pro112_owner_once(&map) && reads==prior && writes==1);
+    assert(r && !pro112_owner_once(&map) && !pro112_chipcommon_once(&map,0x15034360,0x1810a000));
+    assert(reads==prior && writes==1);
     assert(!pro112_stop_attach(NULL,NULL));
-    if(f>=BOARD && f<=PORT) {
+    if(f==CHIP_MISMATCH || f==EROM_MISMATCH)assert(!walks && !reads && !ecam);
+    if((f>=BOARD && f<=PORT) || f==CHIP_MISMATCH || f==EROM_MISMATCH) {
         assert(!r->entered && !r->expected_stop && !r->requests && !r->callbacks);
         return;
     }
     if(f==WARM || f==COLD)
-        printf("RP03=%x stop=%u cfg_reads=%u (%x,%x,%x) requests=%u +%x=%x refused=%u detail=%x peak=%u retained=%u timers=%u callbacks=%u\n",
-               r->port_status,r->expected_stop,r->cfg_reads,r->offsets[0],r->offsets[1],r->offsets[2],r->requests,r->offset,r->value,
+        printf("RP03=%x stop=%u cfg_reads=%u window=%x replies=%u chip=%x erom=%x requests=%u +%x=%x refused=%u detail=%x peak=%u retained=%u timers=%u callbacks=%u\n",
+               r->port_status,r->expected_stop,r->cfg_reads,r->simulated_window,r->replies,r->chip,r->erom,
+               r->requests,r->offset,r->value,
                r->refused,r->detail,r->peak,r->allocated,r->timers,r->callbacks);
     assert(r->entered && r->scrubbed && r->allocated && r->peak>=r->allocated && walks==2);
     assert(r->expected_stop==(f==WARM || f==COLD));
     if(f<=EXIT_PAIR) {
-        assert(r->cfg_reads==3 && r->offsets[0]==0x80 && r->offsets[1]==0x88 && r->offsets[2]==0x80);
+        assert(r->cfg_reads==(common?14:3) && r->offsets[0]==0x80 && r->offsets[1]==0x88 && r->offsets[2]==0x80);
 #ifdef PRO112_PRIVATE
-        assert(r->allocated==2008 && r->peak==2024 && !r->timers && r->callbacks==3);
+        assert(r->allocated==2008 && r->peak==2024 && !r->timers && r->callbacks==(common?17:3));
 #endif
-        assert(r->requests==1 && r->offset==0x80 && r->value==0x18000000);
+        if(common) {
+            assert(r->simulated_window==0x18000000 && r->replies==2);
+            assert(r->chip==0x15034360 && r->erom==0x1810a000);
+            assert(r->requests==2 && r->offset==0x80 && r->value==r->erom);
+        } else {
+            assert(!r->simulated_window && !r->replies && !r->chip && !r->erom);
+            assert(r->requests==1 && r->offset==0x80 && r->value==0x18000000);
+        }
         assert(r->interrupted && !r->unexpected && !r->timed_out);
         assert(r->exit_unmapped==(f!=EXIT_ALIAS));
         assert(r->exit_stable==(f<=COLD || f==EXIT_ALIAS));
     }
 #ifndef PRO112_PRIVATE
+    else if(f>=EARLY_CAP) {
+        assert(common && r->exit_unmapped && r->exit_stable);
+        assert(r->timed_out==(f==AFTER_DELAY) && r->interrupted==(f!=AFTER_DELAY));
+        assert(r->unexpected==(f==CORRUPT_ID || f==CORRUPT_POINTER || f==CORRUPT_FINAL));
+        assert(r->replies==(f<=SKIP_ID || f==CORRUPT_ID || f==WRITE_ID || f==FIRST_ONLY?0:
+               f==CORRUPT_POINTER || f==WRITE_POINTER || f==SECOND_EARLY || f==REPEAT_ID?1:2));
+    }
     else {
         assert(r->exit_unmapped && r->exit_stable && r->allocated==48);
         assert(r->unexpected==(f==DRIVER_RETURN || f==RAW_STORE) && r->timed_out==(f==DEADLINE));
@@ -209,22 +288,28 @@ static void run_case(enum fault f,bool archived) {
 
 int main(int argc,char **argv) {
     setbuf(stdout,NULL);
-    if(argc==2 && !strcmp(argv[1],"--archive")) {
+    common=argc==2 && !strcmp(argv[1],"--chipcommon-archive");
+    if(common || (argc==2 && !strcmp(argv[1],"--archive"))) {
         run_case(WARM,true);
         puts("PASS archived Pro owner stop with separate Ubuntu PCI pair");
         return 0;
     }
     assert(argc==1);
-    for(unsigned f=0;f<CASES;f++) {
-        /* A fresh process per independent lifetime. Never reset the owner. */
-        pid_t pid=fork();
-        assert(pid>=0);
-        if(!pid) { run_case(f,false);_exit(0); }
-        int status;
-        assert(waitpid(pid,&status,0)==pid);
-        if(!WIFEXITED(status) || WEXITSTATUS(status)) {
-            fprintf(stderr,"owner case %u failed\n",f);return 1;
+    for(unsigned mode=0;mode<=1;mode++) {
+        common=mode;
+        unsigned count=common?CASES:CONTROL_CASES;
+        for(unsigned f=0;f<count;f++) {
+            /* A fresh process per independent lifetime. Never reset the owner. */
+            pid_t pid=fork();
+            assert(pid>=0);
+            if(!pid) { run_case(f,false);_exit(0); }
+            int status;
+            assert(waitpid(pid,&status,0)==pid);
+            if(!WIFEXITED(status) || WEXITSTATUS(status)) {
+                fprintf(stderr,"owner case %u failed\n",f);return 1;
+            }
         }
+        printf("PASS %u Pro owner cases, %s selector withheld, no retry\n",
+               count,common?"EROM":"first");
     }
-    printf("PASS %u Pro owner cases, first selector withheld, no retry\n",CASES);
 }

@@ -5,15 +5,27 @@ import subprocess
 import sys
 
 import pro112_d11clock
+import pro112_selector
 import pro112_inherited as history
 from pro112_binding import require
+
+
+def chipcommon(boot, final):
+    expected = pro112_selector.CHIP.replace("loads=2", "loads=12")
+    for text in (boot, final):
+        rows = [line for line in text.splitlines() if line.startswith("pro112-cc:")]
+        require(rows == [expected], "missing, changed or repeated ChipCommon identity")
+    fields = dict(field.split("=") for field in rows[0].split()[1:])
+    return struct.pack("<II", int(fields["id"], 16), int(fields["erom"], 16))
 
 
 def profile(folder):
     evidence = pro112_d11clock.verify(folder)
     clock = evidence["d11clock"]
     pro112_d11clock.check_replay_profile(clock)
-    fields = history.inventory((folder / "exit.log").read_text())
+    final = (folder / "exit.log").read_text()
+    words_cc = chipcommon((folder / "boot.log").read_text(), final)
+    fields = history.inventory(final)
     port, card = history.PORT, history.CARD
     rp = {off: value for (dev, off), value in fields.items() if dev == port}
     ep = {off: value for (dev, off), value in fields.items() if dev == card and off < 256}
@@ -32,9 +44,11 @@ def profile(folder):
     require(len(ep) == 23 and 0x88 not in ep and 0xd4 not in ep, "unexpected endpoint fields")
     ep[0x88], ep[0xd4] = (int(s, 16) for s in pair.splitlines()[2:4])
     words = [bank.get(off, 0xffffffff) for bank in (rp, ep) for off in range(0, 256, 4)]
-    return struct.pack("<135I", *words, *aer)
+    return struct.pack("<135I", *words, *aer), words_cc
 
 
 if __name__ == "__main__":
     executable, folder = map(Path, sys.argv[1:])
-    subprocess.run([executable.resolve(), "--archive"], input=profile(folder), timeout=30, check=True)
+    pci, cc = profile(folder)
+    for mode, data in (("--archive", pci), ("--chipcommon-archive", pci + cc)):
+        subprocess.run([executable.resolve(), mode], input=data, timeout=30, check=True)

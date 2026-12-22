@@ -283,10 +283,10 @@ void osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
     (void)os;
     budget();
 #ifdef SRVROS_PRO112_OWNER
-    /* The sole callback records the request. Never update window or
-     * resume the driver, even for an equal-value selector request. */
-    if(n==4 && off<=252 && !(off&3))bus->write(off,value);
-    owner_stop(BAD_CFG,off);
+    /* The isolated owner may model the first ChipCommon selection in
+     * private RAM. No callback has access to a PCI writer. */
+    if(n!=4 || off>252 || (off&3) || !bus->write(off,value))owner_stop(BAD_CFG,off);
+    window=value;
 #else
     if(servicing) { refuse(BAD_CFG,off);return; }
     if(n!=4 || off>252 || (off&3) || !bus->write(off,value))refuse(BAD_CFG,off);
@@ -305,7 +305,7 @@ void osl_reg_unmap(void *va) { (void)va; } /* mappings owned by the PCI caller *
 static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     result->last_reg=(unsigned)(p-(uintptr_t)bus->regs);
 #ifdef SRVROS_PRO112_OWNER
-    owner_stop(BAD_REG,result->last_reg);
+    if(write || n!=4 || !pro112_owner_read(p,window))owner_stop(BAD_REG,result->last_reg);
 #endif
     budget();
     if((p&(n-1)) || (!inside(p,(uintptr_t)bus->regs,32768,n) &&
