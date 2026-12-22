@@ -37,6 +37,14 @@ class Trace(unittest.TestCase):
             with self.assertRaises(ValueError):
                 measure(bad)
 
+    def test_native_replay(self):
+        data = [row(64+i, line, 1042) for i, line in enumerate((1089,1090,1645,0,156,157))]
+        result = score(data)
+        self.assertEqual(result['retrospective'], dict(budget_us=1045, first=1090,
+                         lines=713, width_us=7222.94, hits=4, prospective=False))
+        self.assertEqual(result['sampled_in_window'], 1)
+        self.assertIsNone(measure(fixture(True),vm=True)['combined']['retrospective'])
+
     def test_vm(self):
         self.assertEqual(measure(fixture(True),vm=True)['combined']['rejected'],64)
         with self.assertRaises(ValueError):

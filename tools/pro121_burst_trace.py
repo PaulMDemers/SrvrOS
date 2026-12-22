@@ -20,6 +20,7 @@ def stats(values):
 
 def score(rows):
     hits = safe = rejected = 0
+    phases = []
     offsets = []
     next_open = []
     bounded = 0
@@ -41,6 +42,7 @@ def score(rows):
                 consistent(line, post, e-d-1, f-c+1)):
             rejected += 1
             continue
+        phases.append(line)
         delta = (line-1090+VTOTAL//2) % VTOTAL-VTOTAL//2
         offsets.append(round(delta*LINE/CLOCK/1000, 2))
         # Estimate the first upcoming opening from the pre-wait observation.
@@ -55,7 +57,19 @@ def score(rows):
             # modeled visibility lag. No direct observation of scanout.
             if (fence-c+1+20)*1000*CLOCK < (VTOTAL+320-8-line-1)*LINE:
                 safe += 1
+    replay = None
+    if phases and all(r[0] >= 64 for r in rows):
+        from pro121_coherent import limits
+        # Include the entire launch query and one microsecond of rounding.
+        # Retain the longest timing even if its line evidence was rejected.
+        budget = max(r[8]-r[4]+1 for r in rows)
+        lo, hi = limits(budget*1000)
+        replay = dict(budget_us=budget, first=lo % VTOTAL, lines=hi-lo,
+                      width_us=round((hi-lo)*LINE/CLOCK/1000, 2),
+                      hits=sum(lo <= p < hi or lo <= p-VTOTAL < hi for p in phases),
+                      prospective=False)
     return dict(count=len(rows), rejected=rejected, sampled_in_window=hits,
+                retrospective=replay,
                 query_return_in_window=bounded, next_open_error_us=stats(next_open),
                 in_window_before_deadline=safe, offset_from_open_us=stats(offsets),
                 ordered_us=stats(ordered), ready_us=stats([r[-2] for r in rows]),

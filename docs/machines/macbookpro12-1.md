@@ -10424,3 +10424,31 @@ cc -Wall -Wextra -Werror -Ishared/include tools/test_pro121_burst_trace.c -o bui
 build/check-burst >build/check-burst.log
 PYTHONPATH=tools python3 -m unittest test_pro121_burst_trace test_pro121_coherent test_pro121_burst test_pro121_presenter test_pro121_band_trace test_pro121_phase
 ```
+
+#### 2026-12-22 · Native combined-copy return
+
+Release `ee8dc54485373460`, session `0006633caf55b900-00`, Ubuntu boot
+`3917ce2d-d210-4129-8952-e654296796da`. The archived exit SHA-256 is
+`715141fe2a3db9122baad8930a606127fdbd4a200aa047b25af2507680bfb244`.
+Collection verified EFI, menu, recovery, new log files and the sole
+existing file change in workspace metadata. GRUB reported device lookup
+warnings, next_entry empty. Both SSD engines remained active and the
+reservation held. Translation stayed off, Wi-Fi fenced, GPU grants,
+mapping writes and retirement zero. No PSR, reset or USB timing changes.
+
+All 128 brackets qualified with no dropped UI messages. Neither the
+64 controls nor the 64 copies sampled lines 1090–1156. Median launch
+spacing was 10 ms in both sets. Combined copies through ordering took
+947–1036 µs, median 957 µs and p95 999 µs. Controls took 4–5 µs.
+Combined ready time was 31.5 µs median and 218 µs maximum. A short ready
+delay does not imply alignment with the scan.
+
+Replay with `python3 tools/pro121_burst_trace.py ../hardware-macbookpro12-1/burst-ee8dc54485373460/session-0006633caf55b900-00/exit.log`.
+Using the longest launch-query start through CPU ordering plus 1 µs
+rounding gives 1045 µs. With the prior 500 µs stall allowance, 20 µs
+visibility assumption and unchanged line guards, the modeled interval
+spans 1090–1645 and 0–156. This covers 713 lines or 7222.94 µs.
+26 of 64 combined launches fall inside. This retrospective estimate
+reuses its calibration data. Test it frozen on independent moving
+content with recomposition and superseding damage before live gating.
+The unchanged image did not test visible tearing or targeted dispatch.
