@@ -23,8 +23,8 @@ static void second_check(unsigned i,uint64_t requested,uint64_t image) {
         s->token=arm(s->alarm);
         if(!s->token) {
             uint64_t elapsed=timer_monotonic_us()-s->at;
-            print("rearm refused: index delay elapsed epoch");field(i);
-            field(s->alarm-s->at);field(elapsed);field(epoch);print("\n");
+            print("rearm refused: index delay elapsed epoch status");field(i);
+            field(s->alarm-s->at);field(elapsed);field(epoch);field(status);print("\n");
             finish("FAIL second arm",2);
         }
         REQUIRE(s->token!=image && !cancel(image));

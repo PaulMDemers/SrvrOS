@@ -54,22 +54,66 @@ static volatile struct receipt slot;
 static volatile uint64_t epoch,completed,spurious,period_fs;
 static volatile bool armed;
 
-static void disarm(void) { HPET(CONFIG)=ROUTE; (void)HPET(CONFIG); }
+static void disarm(void) { HPET(CONFIG)=ROUTE; REQUIRE(!(HPET(CONFIG)&ENABLE)); }
+
+enum arm_status { OK, BUSY, LIMIT, PAST, SHORT, FAR, OVERFLOW, DISABLED, MISSED, PM_LATE };
+static enum arm_status status;
+static uint64_t refuse(enum arm_status reason) { status=reason;return 0; }
+#ifdef SRVROS_RECOVERY_VM
+enum { ENTRY=1, CLOCK, COUNT, PROGRAM, ENABLED, NO_ENABLE, CANCEL_EARLY, CANCEL_PENDING };
+static unsigned fault;
+static bool pending(void);
+static void await_edge(void) {
+    REQUIRE(timer_delay_us(2500));
+    uint64_t start=timer_monotonic_us();
+    for(unsigned n=0;n<100000 && timer_monotonic_us()-start<3000;n++) {
+        if(pending())return;
+        __asm__ volatile("pause");
+    }
+    finish("FAIL pending edge timeout",2);
+}
+static void stall(unsigned stage) {
+    if(stage==ENABLED && fault==stage) {await_edge();return;}
+    if(fault==stage)REQUIRE(timer_delay_us(2500));
+}
+#else
+#define stall(stage) ((void)0)
+#endif
 
 /* The caller owns CPU0 with interrupts masked. Never overwrite a live or
  * unconsumed generation. Convert against the independent PM clock. */
 static uint64_t arm(uint64_t due) {
+    stall(ENTRY);
     uint64_t now=timer_monotonic_us();
-    if(armed || completed || epoch==UINT64_MAX || due<=now ||
-       due-now<100 || due-now>20000)return 0;
+    if(armed || completed)return refuse(BUSY);
+    if(epoch==UINT64_MAX)return refuse(LIMIT);
+    if(due<=now)return refuse(PAST);
+    if(due-now<100)return refuse(SHORT);
+    if(due-now>20000)return refuse(FAR);
     uint64_t delta=((due-now)*1000000000ull+period_fs-1)/period_fs;
+    stall(CLOCK);
     uint64_t count=HPET(COUNTER);
-    if(count>UINT64_MAX-delta)return 0;
+    if(count>UINT64_MAX-delta)return refuse(OVERFLOW);
+    stall(COUNT);
     slot=(struct receipt){.generation=++epoch,.due=due,.before=timer_ticks()};
     HPET(COMPARE)=count+delta;
+    stall(PROGRAM);
+    /* Avoid enabling an already stale comparator. Recheck after enable
+     * as the guest can also lose CPU time during the MMIO write. */
+    if(HPET(COUNTER)>=count+delta)return refuse(MISSED);
+    if(timer_monotonic_us()>=due)return refuse(PM_LATE);
     armed=true;
-    HPET(CONFIG)=ROUTE|ENABLE;
-    if(!(HPET(CONFIG)&ENABLE) || HPET(COUNTER)>=count+delta) {
+    uint64_t config=ROUTE|ENABLE;
+#ifdef SRVROS_RECOVERY_VM
+    if(fault==NO_ENABLE)config=ROUTE;
+#endif
+    HPET(CONFIG)=config;
+    stall(ENABLED);
+    status=OK;
+    if(!(HPET(CONFIG)&ENABLE))status=DISABLED;
+    else if(HPET(COUNTER)>=count+delta)status=MISSED;
+    else if(timer_monotonic_us()>=due)status=PM_LATE;
+    if(status!=OK) {
         disarm();armed=false;return 0;
     }
     return epoch;
@@ -92,6 +136,9 @@ static bool expired(void *unused) {
     return true;
 }
 static bool done(void *arg) { return completed==*(uint64_t *)arg; }
+#ifdef SRVROS_RECOVERY_VM
+#include "pro121_recovery.h"
+#endif
 static struct receipt samples[SAMPLES];
 #ifdef SRVROS_SECOND_VM
 #include "pro121_second.h"
@@ -155,6 +202,11 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     disable();
     REQUIRE(timer_ticks()>=cutoff && !queue.waiters && !completed && cancel(lost));
     REQUIRE(ioapic_mask_gsi(GSI,false));
+    REQUIRE(!spurious);
+#ifdef SRVROS_RECOVERY_VM
+    recovery();
+#endif
+    uint64_t prior=spurious;
     print("timeout recovered\n");
     enable();
 #ifndef SRVROS_EARLY_VM
@@ -177,8 +229,11 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
         slot.requested=requested;
         if(!id) {
             uint64_t elapsed=timer_monotonic_us()-requested;
-            print("arm refused: index delay elapsed epoch");field(i);field(delay);
-            field(elapsed);field(epoch);print("\n");
+            print("arm refused: index delay elapsed epoch status");field(i);field(delay);
+            field(elapsed);field(epoch);field(status);print("\n");
+#ifdef SRVROS_RECOVERY_VM
+            report_recovery();
+#endif
             finish("FAIL initial arm",2);
         }
         REQUIRE(!cancel(cancelled));
@@ -222,7 +277,10 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     REQUIRE(timer_wait_ticks_bounded(3,100000000));
     disable();
     REQUIRE(APIC(0x380)==initial && APIC(0x320)==(32|(1u<<17)) && APIC(0x3e0)==3);
-    REQUIRE(timer_ticks()==ticks && ticks>=10 && spurious==1);
+    REQUIRE(timer_ticks()==ticks && ticks>=10 && spurious==prior+1);
+#ifdef SRVROS_RECOVERY_VM
+    report_recovery();
+#endif
     print("tick");field(ticks);field(last_tick-first_tick);field(slices);print("\n");
     for(unsigned i=0;i<SAMPLES;i++) {
         struct receipt r=samples[i];

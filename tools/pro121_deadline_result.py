@@ -15,7 +15,7 @@ def stats(values):
     return dict(median=median(values), maximum=max(values))
 
 
-def parse(text):
+def parse(text, *, first_generation=3, earliest=0):
     lines = text.splitlines()
     if lines[2:3]!=['timeout recovered']:
         raise ValueError('no timeout recovery')
@@ -28,7 +28,7 @@ def parse(text):
     if tag!='tick' or ticks<10 or int(work)<=0 or not 9500*(ticks-1)<=int(span)<=10500*(ticks-1):
         raise ValueError('missing load or tick drift')
     result = dict(ticks=ticks, mean_tick_us=round(int(span)/(ticks-1),2), load_slices=int(work))
-    last = last_tick = 0
+    last, last_tick = earliest, 0
     for group in ('idle','loaded'):
         irq,ready,resume = [],[],[]
         between = fits = 0
@@ -36,7 +36,7 @@ def parse(text):
             index = i+(len(DELAYS) if group=='loaded' else 0)
             row = lines[3+index].split()
             n,gen,start,due,entry,wake,ran,before,after = map(int,row[1:])
-            if (row[0]!='sample' or n!=index or gen!=n+3 or due-start!=delay or
+            if (row[0]!='sample' or n!=index or gen!=n+first_generation or due-start!=delay or
                     not last<=start<due<=entry<=wake<=ran or
                     not last_tick<=before<=after<=ticks):
                 raise ValueError('invalid delivery or clock order')

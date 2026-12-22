@@ -10821,3 +10821,59 @@ Next isolate missed arm and cancellation behavior under injected
 delays before desktop integration. Production tick, USB timing, PSR,
 GPU reset and retirement, VT-d, SSD and Wi-Fi paths are unchanged.
 No native trial or physical device access.
+
+#### 2026-12-22 · Timer arm and cancellation recovery in Q35
+
+The guest can lose time between reading the PM clock and reading the
+HPET counter. A relative comparator can still be in the future after
+the absolute deadline has expired. Check both clocks before enabling
+the source and again after enable readback. Verify disable readback
+on cancellation and failure. Keep issued generations consumed even
+when the caller receives no token. Arm refusal receipts include elapsed
+time, epoch and the arm status (8 means comparator missed, 9 means
+absolute PM deadline expired with comparator still ahead at its check).
+
+The one-vCPU fixture injects a 2.5 ms delay at entry, after reading
+each clock, after comparator programming and after enabling the source
+for a 1.5 ms request. Also suppress enable, cancel early and cancel
+with an interrupt pending. For the two pending cases, allow up to
+3 ms extra for the local APIC pending bit before disarming. Require
+the bit to survive disarm. Keep interrupts masked until a fresh 4 ms
+request owns the slot. Require one ignored edge for each pending
+case, zero for the others, and a replacement
+IRQ at or after its own deadline. Reject stale and duplicate cancellation
+and overwriting an unconsumed completion. Then run all 74 ordinary
+deliveries with the original checks, including cooperative load.
+
+Local evidence is in `../hardware-macbookpro12-1/recovery-vm-6b7b3b676/`.
+The initial fixed-delay probe failed a pending-bit assertion once and
+passed once. It did not identify the failing case. Exclude both from
+the revised test. In the revised runs, one injection failed the expected
+status or generation assertion. Added case and status logging for any
+repeat. Retain incomplete runs separately. Ordinary 1 ms arms also
+failed outside the injected cases, including a comparator miss after
+1247 µs and an absolute deadline rejection after 1207 µs. The earlier
+combined assertion failure remains unattributed.
+
+Three of seven revised recovery runs completed, including both final
+runs. Four stopped (one injection mismatch above and three subsequent
+ordinary arm failures). Across completed runs, 24 replacements completed
+at or after their own deadlines, six pending edges were ignored and
+222 ordinary deliveries passed. Mean periodic tick intervals were
+9.976–9.995 ms. The baseline deadline profile passed on its third run
+after two arm failures. Earlier wake and second-check profiles passed.
+All completed profiles verified restoration and absent HPET refusal.
+All 28 host tests passed.
+
+```sh
+make -s -j2 vm-pro121-recovery
+PYTHONPATH=tools python3 -m unittest test_pro121_recovery_result test_pro121_second_result test_pro121_early_result test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide
+python3 tools/pro121_recovery_result.py ../hardware-macbookpro12-1/recovery-vm-6b7b3b676/7.result
+```
+
+Keep desktop integration disabled. Next exercise dropping a missed
+arm and continuing with a fresh image under load in the VM, including
+a stale edge delivered after the replacement deadline. The current
+pending-edge cases require delivery before that deadline. Production
+100 Hz tick and USB timing unchanged. No physical trial, PSR changes,
+GPU reset or retirement, VT-d activation, SSD operations or Wi-Fi access.
