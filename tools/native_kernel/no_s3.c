@@ -1,4 +1,5 @@
 /* No firmware sleep entry or mixed-mode wake trampoline in the Q35 build. */
+#include "kcompat.h"
 #include <limine.h>
 #include <srvros/arch.h>
 bool s3_pro81_preflight(const struct limine_memmap_response *map) { return false; }

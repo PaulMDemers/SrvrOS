@@ -7,6 +7,8 @@
 
 static char last[160];
 static bool visible = true;
+static bool home_held;
+static bool scheduler_home_held(void) { return home_held; }
 static void console_printf(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -18,7 +20,10 @@ static void console_printf(const char *fmt, ...) {
     }
     va_end(args);
 }
-static bool console_sync(void) { return visible; }
+static bool console_sync(void) {
+    assert(!home_held);
+    return visible;
+}
 
 /* Intentionally provide no port I/O or RTC hooks. */
 #include "../kernel/src/arch/x86_64/air72_progress.inc"
@@ -48,5 +53,13 @@ int main(void) {
             fault == 13 ? "air72-trace: stage=1 complete=0\n" :
             fault == 9 ? "air72-trace: stage=8 complete=0\n" : "air72-trace: stage=9 complete=0\n"));
     }
-    puts("air72-trace: PASS console only, OSYS drift, fixed enables, all nine omissions and display failure");
+    /* While Home owns the panel, keep the trace without driving the console. */
+    memset(&air_trace, 0, sizeof air_trace);
+    home_held = true;
+    visible = false;
+    assert(air_trace_plan(true, 0));
+    for (unsigned stage = 1; stage <= 9; stage++) s3_air72_progress(stage);
+    s3_air72_complete();
+    assert(!strcmp(last, "air72-trace: stage=9 complete=1\n"));
+    puts("air72-trace: PASS Home ownership, OSYS drift, fixed enables, all nine omissions and display failure");
 }
