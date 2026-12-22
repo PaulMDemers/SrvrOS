@@ -6,10 +6,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "../kernel/include/srvros/s3_interrupts.h"
 #include "../kernel/src/arch/x86_64/s3_status.h"
 #include "../kernel/src/arch/x86_64/s3_vector.h"
 
-struct air72_interval { bool entry, execute, live; uint64_t low; void *sources; unsigned routes; };
+struct air72_interval { bool entry, execute, live; uint64_t low; void *sources; unsigned routes; struct s3_timer_window timer; };
 struct wake_page { uint64_t low, kernel, root; };
 static struct { bool planned,failed; unsigned stage; } air_trace;
 static uint64_t s3_resume_wake_cr3;
@@ -18,7 +19,7 @@ static uint8_t s3_resume_lid_status;
 enum { S3_WAKE_FLOOR = 0x10000 };
 static unsigned writes, waits, retired;
 static jmp_buf reset;
-static unsigned fault, typed, commits, flashes, disarmed;
+static unsigned fault, typed, commits, flashes, disarmed, samples;
 static uint8_t facs[64] __attribute__((aligned(64))), saved[64];
 static uint64_t load_le(const uint8_t *p,unsigned n) {
     uint64_t v=0;
@@ -91,6 +92,15 @@ static unsigned air_wake_pci(unsigned *routes) {
     assert(fault!=29 && fault!=30 && fault!=33);
     return fault==31 ? 31 : fault==32 ? 44 : 42;
 }
+static bool timer_reference_reanchor(void) {
+    assert(commits && !writes && !retired);
+    return fault!=34;
+}
+enum s3_probe_result s3_interrupts_probe(const struct s3_interrupt_state *saved_irq) {
+    assert(saved_irq && !samples++ && disarmed && retired && fault!=31 && !writes);
+    return fault==35 ? S3_PROBE_RESTORE : fault==36 ? S3_PROBE_DELIVERY :
+           fault==37 ? S3_PROBE_GUARD : S3_PROBE_OK;
+}
 static void outb(uint16_t port,uint8_t v) {
     assert(commits==1 && port==0xcf9 && writes==waits && writes<2);
     assert(v==(writes==0?2:14));
@@ -103,14 +113,14 @@ static _Noreturn void air_cpu_reset(void) {
 }
 #include "../kernel/src/arch/x86_64/air72_entry.inc"
 static void run(void) {
-    retired=writes=waits=typed=commits=flashes=disarmed=0;
+    samples=retired=writes=waits=typed=commits=flashes=disarmed=0;
     control=fault==5?0:1;
     memcpy(facs,saved,64);
     uint32_t low=fault==25?4096:S3_WAKE_FLOOR;
     struct s3_vector v={facs,saved,low,false};
     assert(s3_vector_publish(&v));
     struct wake_page page={low,0x9000,0x8000};
-    struct air72_interval i={fault!=1,fault!=2,fault!=3,low,&v,0};
+    struct air72_interval i={fault!=1,fault!=2,fault!=3,low,&v,0,{.parked=fault!=38,.changed=fault!=39,.stopped=fault!=40}};
     air_trace.planned=true;air_trace.stage=5;air_trace.failed=fault==4;
     switch(setjmp(reset)) {
     case 0:
@@ -126,7 +136,9 @@ static void run(void) {
         assert((!fault || fault>=14) && writes==2);
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
-                         fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 31 : fault==32 ? 44 : 42));
+                         fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 31 :
+                         fault==34 || fault>=37 ? 41 : fault==35 ? 42 : fault==36 ? 43 : 44));
+        assert(samples==(flashes==44 || fault==35 || fault==36 || fault==37));
         assert(retired==(disarmed || fault==28));
     }
 }
@@ -140,7 +152,7 @@ int main(void) {
         assert(!air_entry_resources(fadt,244));
         fadt[offset]^=1;
     }
-    for(fault=0;fault<=33;fault++)run();
+    for(fault=0;fault<=40;fault++)run();
     assert(air_wake_code(true,false,0x8101,0)==1 && air_wake_code(true,true,0xffff,0)==1);
     puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, cleanup levels, low page refusal and full reset");
 }

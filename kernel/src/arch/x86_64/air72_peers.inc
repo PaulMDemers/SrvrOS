@@ -1,4 +1,4 @@
-/* Workspace-only Air7,2. Called on the sole CPU before driver attachment,
+/* Workspace-only Air7,2. The peer hold runs on the sole CPU before driver attachment,
  * with xHCI halted and interrupts masked. This tests reversible permission
  * changes and PCIe Transactions Pending, not retirement of posted writes. */
 struct air_peer_spec {
@@ -55,6 +55,38 @@ static const struct pci_device *air_peer_match(struct air_peer_hold *hold, unsig
     if (!cap || (!capture && cap != hold->express[i])) return NULL;
     if (capture) hold->express[i] = cap;
     return p;
+}
+
+/* Before the readiness light, allow a slow returning Thunderbolt
+ * switch to settle while USB is still online. This is read-only. The
+ * later hold must independently revalidate the entire peer set. */
+struct air_nhi_sample {
+    uint16_t bridge, command;
+    unsigned polls;
+};
+static bool air_nhi_ready(struct air_nhi_sample *result) {
+    const struct pci_device *bridge=pci_device_at(19), *nhi=pci_device_at(25);
+    *result=(struct air_nhi_sample){UINT16_MAX,UINT16_MAX,0};
+    if (pci_device_count()!=26 || !bridge || bridge->bus!=5 || bridge->device ||
+        bridge->function || bridge->vendor_id!=0x8086 || bridge->device_id!=0x156b ||
+        !nhi || nhi->bus!=7 || nhi->device || nhi->function) return false;
+    for (unsigned i=0;i<=250;i++) {
+        if (i && !timer_delay_us(1000)) break;
+        result->polls++;
+        if (pci_read_config32(bridge,0)!=0x156b8086) return false;
+        result->bridge=pci_read_config16(bridge,4);
+        if (result->bridge==UINT16_MAX) return false;
+        if (!result->bridge) continue;
+        if (result->bridge!=7) return false;
+        uint32_t id=pci_read_config32(nhi,0);
+        if (id==UINT32_MAX) continue;
+        if (id!=air_peers[3].id) return false;
+        result->command=pci_read_config16(nhi,4);
+        struct air_peer_hold probe={0};
+        return result->command==air_peers[3].original && air_peer_match(&probe,3,true) &&
+            pci_read_config16(nhi,4)==result->command && pci_read_config16(bridge,4)==result->bridge;
+    }
+    return false;
 }
 
 static bool air_peer_idle(struct air_peer_hold *hold, unsigned i, const struct pci_device *p,

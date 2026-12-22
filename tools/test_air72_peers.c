@@ -11,6 +11,7 @@ static struct pci_device dev[26];
 static uint32_t cfg[26][64];
 static unsigned count, writes, log_bus[8], drop, pending, delay, bad_read;
 static bool clock_failed;
+static unsigned switch_ready_at;
 static unsigned root_reads,root_writes,root_fences,decode_writes;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
 enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
@@ -141,8 +142,9 @@ void pci_write_config16(const struct pci_device *p, uint8_t off, uint16_t value)
     if (drop != writes) cfg[p - dev][1] = 0x100000 | value;
 }
 bool timer_delay_us(uint64_t us) {
-    assert(us == 10);
+    assert(us == 10 || us == 1000);
     delay++;
+    if (us==1000 && switch_ready_at==delay) cfg[19][1]=7;
     return !clock_failed;
 }
 
@@ -507,7 +509,28 @@ static void test_air_wake(void) {
     puts("air72-pci-wake: PASS integrated xHCI master withdrawal, 64-bit BAR recovery, active root conflicts, dropped writes and isolated downstream drift");
 }
 
+static void test_nhi_ready(void) {
+    for (unsigned mode=0;mode<8;mode++) {
+        setup();
+        struct air_nhi_sample sample;
+        dev[19]=(struct pci_device){.bus=5,.vendor_id=0x8086,.device_id=0x156b};
+        cfg[19][0]=0x156b8086;
+        cfg[19][1]=mode<3 ? 0 : 7;
+        switch_ready_at=mode==1 ? 250 : 0;
+        clock_failed=mode==2;
+        if (mode==3) cfg[25][0]=UINT32_MAX;
+        if (mode==4) cfg[25][0]^=1;
+        if (mode==5) cfg[25][1]=3;
+        if (mode==6) cfg[25][4]^=0x1000;
+        assert(air_nhi_ready(&sample)==(mode==1 || mode==7));
+        assert(!writes && delay==(mode==2?1:mode<=3?250:0));
+        assert(sample.polls==(mode==2?1:delay+1));
+    }
+    puts("air72-nhi: PASS slow switch, timeout, missing NHI, changed BAR and command, no writes");
+}
+
 int main(void) {
+    test_nhi_ready();
     test_air_wake();
     test_routes();
     struct air_peer_hold hold = setup();

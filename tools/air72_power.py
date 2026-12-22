@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-6]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-7]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -274,9 +274,9 @@ def verify_entry_start(log):
     elif legacy:
         raise ValueError("Unexpected Air USB legacy ownership")
     ports = [line for line in log.splitlines() if line.startswith("air72-root-bus")]
-    if revision in (13, 14, 15, 16):
+    if revision >= 13:
         fields = ("route", "command", "io", "mem", "pref")
-        if revision in (15, 16):
+        if revision >= 15:
             fields += ("pref_base_hi", "pref_limit_hi", "io_hi")
         pattern = "air72-root-bus: fn=([01245])" + "".join(f" {key}=0x([0-9a-f]{{16}})" for key in fields)
         covered = set()
@@ -291,7 +291,7 @@ def verify_entry_start(log):
             route, command, io, mem, pref, *upper = (int(v, 16) for v in port.groups()[1:])
             if revision == 15 and max(route, mem, pref, *upper) >= 0xffffffff:
                 raise ValueError("Invalid Air bridge window")
-            if revision == 16:
+            if revision >= 16:
                 base_hi, limit_hi, io_hi = upper
                 closed = pref == 0x1fff1 and limit_hi == 0
                 if (io == 0xffff or max(route, mem, pref, limit_hi, io_hi) >= 0xffffffff
@@ -311,6 +311,14 @@ def verify_entry_start(log):
             raise ValueError("Incomplete Air root bus coverage")
     elif ports:
         raise ValueError("Unexpected Air root ports")
+    nhi = [line for line in log.splitlines() if line.startswith("air72-thunderbolt")]
+    if revision == 17:
+        ready = re.fullmatch(r"air72-thunderbolt: switch=0x0{15}7 command=0x0{15}7 "
+                             r"polls=([1-9][0-9]{0,2}) ready=1 sleep=0", nhi[0]) if len(nhi)==1 else None
+        if not ready or int(ready[1]) > 251 or not previous < log.index(nhi[0]) < log.index(rows[0]):
+            raise ValueError("Missing or invalid Thunderbolt readiness")
+    elif nhi:
+        raise ValueError("Unexpected Thunderbolt readiness")
     if any(s in log for s in ("air72-s3:", "air72-step:", "air72-source-stop:", "s3-dispatch:", "s3-vector:",
                               "air72-controller:", "air72-policy: preparation refused",
                               "workspace-log: snapshot=exit.log", "exception:", "deskd: opening")):
@@ -326,9 +334,9 @@ def verify_entry_start(log):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (revision not in (12, 13, 14, 15, 16) or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 17 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 16:
+    if 4 <= revision <= 17:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -384,7 +392,7 @@ def wake_observation(revision, count, second=None, *repeat):
                 4: ("USB reset, root resources matched", "USB reset, endpoint BARs changed",
                     "USB reset, bridge resources changed", "USB reset, both resource classes changed"),
             }
-        if revision in (12, 13, 14, 15, 16):
+        if revision >= 12:
             groups = {
                 1: ("early wake or cleanup", "USB identity, power, command or BAR", "root routes", "USB fence or decode"),
                 2: ("halt or layout check", "USB handoff or reset", "unsafe root bus route", "root write or readback"),
@@ -393,22 +401,25 @@ def wake_observation(revision, count, second=None, *repeat):
                 4: ("root resources matched without repair", "restored endpoint BARs",
                     "restored bridge resources", "restored endpoint BARs and bridge resources"),
             }
-        if revision in (13, 14, 15, 16):
+        if revision >= 13:
             groups[2] = ("USB layout, handoff or reset", "invalid bus plan or unsupported bridge BARs",
                          "changed nonempty route with unsupported command", "empty route with unsupported command")
             groups[3] = groups[3][:3] + ("root image, write or readback failed",)
-        if revision in (14, 15, 16):
+        if revision >= 14:
             groups[2] = groups[2][:2] + ("unsupported root command or active bus change",
                                          "root command withdrawal or readback failed")
             groups[3] = ("unsupported endpoint BAR layout", "unsupported bridge window layout",
                          "unsupported endpoint and bridge layouts", "root image, write or readback failed")
-        if revision in (15, 16):
+        if revision >= 15:
             groups[3] = ("unsupported endpoint BAR layout", "unsupported bridge I/O or memory encoding",
                          "bridge prefetch layout or replay failed", "root image, write or readback failed")
+        if revision == 17:
+            groups[4] = ("PCI verified, timer prerequisites failed", "PCI verified, interrupt restore failed",
+                         "PCI verified, isolated delivery or shutdown failed", "PCI verified, isolated timer delivered")
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         result = dict(short=(count, second), long_end=True, meaning=groups[count][second-1])
-        if revision in (12, 13, 14, 15, 16):
+        if revision >= 12:
             result["repeat_confirmed"] = bool(repeat)
         return result
     if second is not None:
@@ -485,6 +496,10 @@ def verify_air_plan(log):
     if int(plan[2], 16):
         raise ValueError("PM1 wake enables already set. " + rows[1])
     if len(rows) != 2:
+        for row in log.splitlines():
+            if re.fullmatch(r"air72-thunderbolt: switch=0x[0-9a-f]{16} command=0x[0-9a-f]{16} "
+                            r"polls=[0-9]{1,3} ready=0 sleep=0", row):
+                raise ValueError("Thunderbolt unavailable before USB shutdown. " + row)
         raise ValueError("Repeated or refused preparation. " + " ".join(rows)[:250])
     return rows[1]
 
@@ -1347,7 +1362,7 @@ if __name__ == "__main__":
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, pass both groups on revisions 4 through 16 and optionally both copies on 12 through 16")
+                        help="one observed count per long ending, pass both groups on revisions 4 through 17 and optionally both copies on 12 through 17")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")

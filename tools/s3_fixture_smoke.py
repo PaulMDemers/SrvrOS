@@ -206,6 +206,7 @@ def main():
         report = image.read("srvros-work/ehci-lidstate-0000000000000033.txt")
         assert b"q35-s3-usb: checkpoint=1 unowned_replace_refused=1" in report
         assert b"s3-fixture: resumed=1" in report and b"q35-s3-usb: bar_restored=1" in report
+        assert report.count(b"s3-isolated: anchored=1 result=3 parked=1 paused=1") == 1
         assert b"s3-fixture: retained_root=1 runtime_clock=1" in report
         assert b"s3-interrupts: timer_delivered=1" in report
         assert b"s3-private: damaged_rejected=1 retired=1" in report

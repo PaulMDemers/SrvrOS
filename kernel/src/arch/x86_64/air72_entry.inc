@@ -1,7 +1,6 @@
 /* Air7,2 attended storage-only test. The only returning path is refusal
- * before SLP_EN. Do not resume C device owners, deliver interrupts, log,
- * access the framebuffer or start DMA. Only the integrated USB register
- * window may be recovered after the verified event handoff. */
+ * before SLP_EN. No device callbacks, logging, framebuffer access or
+ * DMA startup. The isolated timer probe requires full root readback. */
 enum { AIR_PM1 = 0x1804, AIR_S3_TYPE = 1 | (5 << 10), AIR_S3_REQUEST = AIR_S3_TYPE | (1 << 13) };
 
 static bool air_entry_resources(const uint8_t *fadt, unsigned size) {
@@ -48,6 +47,7 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
     bool context = s3_resume_wake_cr3 == w->root && vmm_kernel_root_current(w->kernel) &&
         s3_read_pat() == pat;
     bool withdrawn = s3_vector_withdraw(v);
+    bool clock = context && withdrawn && timer_reference_reanchor();
     unsigned provenance = air_wake_code(context, withdrawn, s3_resume_pm1_status, s3_resume_lid_status);
     /* Never return to the awake owner. Only the PCI handoff may
      * recover xHCI register access, with DMA and interrupts off. */
@@ -55,7 +55,16 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
         unsigned signal=AIR_WAKE_INCOMPLETE;
         if (provenance==3 && s3_vector_matches(v) && air_retire_context(w)) {
             enum air72_cleanup cleanup=air72_wake_restore(interval->sources);
-            if (cleanup==AIR72_CLEAN) signal=air_wake_pci(&interval->routes);
+            if (cleanup==AIR72_CLEAN) {
+                signal=air_wake_pci(&interval->routes);
+                if (signal>=AIR_ROOT_SAME && signal<=AIR_BOTH_RESTORED) {
+                    enum s3_probe_result result=S3_PROBE_GUARD;
+                    if (clock && interval->timer.parked && interval->timer.stopped && interval->timer.changed)
+                        result=s3_interrupts_probe(&interval->timer.saved);
+                    signal=result==S3_PROBE_OK ? 44 : result==S3_PROBE_DELIVERY ? 43 :
+                           result==S3_PROBE_RESTORE ? 42 : 41;
+                }
+            }
         }
         (void)smc_air72_signal_finish(signal);
     }

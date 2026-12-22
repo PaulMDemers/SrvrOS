@@ -80,6 +80,22 @@ bool timer_reference_init(void) {
 
 bool timer_reference_ready(void) { return pm_port != 0; }
 
+/* The PM timer may have wrapped or reset in S3. Resume from the last
+ * accumulated tick without consulting firmware tables or the console. */
+bool timer_reference_reanchor(void) {
+    if (!pm_port) return false;
+    uint32_t first = read_counter();
+    for (unsigned i = 0; i < 100000; ++i) {
+        uint32_t now = read_counter();
+        if (now != first) {
+            last_counter = now;
+            return true;
+        }
+        __asm__ volatile ("pause");
+    }
+    return false;
+}
+
 bool timer_reference_resume(uint64_t before_us) {
     if (!timer_reference_init()) return false;
     accumulated = (before_us / 1000000) * PM_FREQUENCY +

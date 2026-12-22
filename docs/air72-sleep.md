@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 16 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 17 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -990,8 +990,9 @@ and halt. Do not retry a possibly delayed request.
 
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
-profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 16 can recover the
+profile keeps normal interrupt handlers offline, leaves storage unmounted
+and never draws
+to the display after requesting sleep. Revisions 6 through 17 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1536,10 +1537,49 @@ offset, reason and both samples. Review boot.log and exit.log before
 assigning a wake result. There is no flash code for a failed baseline.
 Revision 16 uses the same flash pairs as revision 15.
 
+### Revision 17 isolated timer delivery
+
+Release 046b362b1d0b9804 gave 4–4 both after Ubuntu and from cold
+startup. Revision 16 restored both endpoint addresses and bridge
+windows on each wake. The intervening manual GRUB reselection
+returned before S3. Bus 5 had command zero and the Thunderbolt
+controller on bus 7 was unreachable. No peer command was changed.
+USB recovered and the workspace saved the exit log.
+
+Before the readiness pulse, check the switch and controller while
+USB is still online. Allow up to 250 one-millisecond waits for the
+switch command or downstream identity. Record air72-thunderbolt
+and refuse if either device fails validation. This check makes no
+PCI writes. Repeat full peer validation after USB has stopped.
+
+After wake, sample a moving PM timer and retain the accumulated
+time without charging a counter reset or wrap to the session.
+Require complete root readback before testing the local timer.
+With the scheduler parked, restore interrupt routing and use a
+temporary interrupt table to catch external vectors. Require
+three edge-triggered timer deliveries with in-service state
+checked before and after each acknowledgement. The first may have
+been pending. Pause the timer and restore the original table with
+interrupts masked. The ordinary tick count must stay unchanged.
+
+Rows 1 through 3 keep their revision 16 meanings. Every pair in
+row 4 requires complete root PCI readback.
+
+| Short flashes | Result |
+| --- | --- |
+| 4–1 | Clock, scheduler or interrupt prerequisites failed |
+| 4–2 | Interrupt state or timer restoration failed |
+| 4–3 | Delivery, timer pause or final isolation checks failed |
+| 4–4 | Isolated timer delivery and cleanup passed |
+
+Q35 exercises this probe after guest S3 and then verifies normal
+timer delivery. The Air sends its result and resets with USB DMA
+disabled. Leave the lid open and let Ubuntu start after each run.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 16 repeat that option for the second count.
-On revisions 12 through 16 include two further counts if both copies were observed.
+For revisions 4 through 17 repeat that option for the second count.
+On revisions 12 through 17 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
@@ -1553,8 +1593,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify root PCI resource restoration and downstream connectivity on the Air,
-interrupt restoration after power loss,
+Verify downstream connectivity and timer interrupts after S3 on the Air,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

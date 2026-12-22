@@ -578,6 +578,15 @@ static bool air_bus_baseline(void) {
     return air_bus_ranges(buses,true) || air_bus_stop(0,0x18,"ranges",0,0);
 }
 
+static bool air_nhi_baseline(void) {
+    struct air_nhi_sample sample;
+    bool ready=air_nhi_ready(&sample);
+    console_printf("air72-thunderbolt: switch=%x command=%x polls=%u ready=%u sleep=0\n",
+        (uint64_t)sample.bridge,(uint64_t)sample.command,(uint64_t)sample.polls,(uint64_t)ready);
+    if (!ready) console_write("Thunderbolt unavailable. USB stays online. Returning without sleep.\n");
+    return ready;
+}
+
 static bool air_bus_unchanged(const struct air_routes *routes) {
     for (unsigned i=0;i<AIR_ROOT_BRIDGES;i++)
         for (unsigned k=0;k<7;k++)
@@ -691,8 +700,8 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "If still dark, tap power ONCE and release. Count TWO groups of 1-4 short flashes.\n"
                       "Each group ends with a LONG light. The pair repeats once after a pause.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
-        air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=16 sleep=0\n",
+        air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() && console_sync() && smc_air72_signal_start();
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=17 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -1239,7 +1248,12 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
         vmm_virt_to_phys_in_space(retained_root, test_address, &retained_mapping) &&
         retained_mapping == frame && *contents == sentinel;
     if (woke) gdt_resume_tss();
-    bool clock = woke && timer_reference_resume(before_sleep) &&
+    bool anchored = woke && timer_reference_reanchor() && timer_monotonic_us() >= before_sleep;
+    enum s3_probe_result sample = anchored ? s3_interrupts_probe(&interrupts) : S3_PROBE_GUARD;
+    console_printf("s3-isolated: anchored=%u result=%u parked=%u paused=%u\n",
+        (uint64_t)anchored, (uint64_t)sample, (uint64_t)scheduler_s3_parked(),
+        (uint64_t)lapic_periodic_timer_paused());
+    bool clock = sample == S3_PROBE_OK && timer_reference_resume(before_sleep) &&
         timer_monotonic_us() >= before_sleep && s3_interrupts_restore(&interrupts) &&
         s3_interrupts_check_timer();
     if (parked) scheduler_s3_unpark();

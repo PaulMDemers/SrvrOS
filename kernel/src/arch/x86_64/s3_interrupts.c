@@ -4,6 +4,7 @@
 #include <srvros/scheduler.h>
 #include <srvros/timer.h>
 #include "irq.h"
+#include "descriptor_tables.h"
 #include "lapic.h"
 
 #define DEBUG_ENABLED 0x20ffu /* DR7 general-detect and breakpoint enables. */
@@ -38,7 +39,7 @@ static bool restore(const struct s3_interrupt_state *saved, const char *phase) {
     if (!interrupts_masked() || (saved->dr7 & DEBUG_ENABLED)) return false;
     struct s3_interrupt_state firmware, restored;
     bool routing = read_state(&firmware);
-    log_state(phase, &firmware, routing);
+    if (phase) log_state(phase, &firmware, routing);
     if (!routing) return false;
 
     __asm__ volatile ("mov %0,%%dr7; mov %1,%%dr6" : : "r"(saved->dr7), "r"(saved->dr6) : "memory");
@@ -46,11 +47,49 @@ static bool restore(const struct s3_interrupt_state *saved, const char *phase) {
     bool lapic = lapic_s3_restore_routing(saved->task_priority, saved->lint0, saved->lint1);
     bool timer = pic && lapic && lapic_resume_timer();
     bool valid = read_state(&restored);
-    log_state("restored", &restored, valid);
+    if (phase) log_state("restored", &restored, valid);
     bool debug = restored.dr6 == saved->dr6 && restored.dr7 == saved->dr7;
-    console_printf("s3-interrupts: pic_restored=%u lapic_restored=%u timer_restored=%u debug_restored=%u\n",
+    if (phase) console_printf("s3-interrupts: pic_restored=%u lapic_restored=%u timer_restored=%u debug_restored=%u\n",
         (uint64_t)pic, (uint64_t)lapic, (uint64_t)timer, (uint64_t)debug);
     return valid && timer && debug;
+}
+
+extern void s3_sample_timer(void);
+extern void s3_sample_other(void);
+volatile uint32_t s3_sample_vector;
+
+static bool isolated_tick(void) {
+    struct lapic_vector_state state;
+    if (!lapic_vector_snapshot(IRQ_VECTOR_BASE, &state) || (state.bits & 5)) return false;
+    s3_sample_vector=0;
+    __asm__ volatile ("sti" : : : "memory");
+    for (unsigned spin=0; !s3_sample_vector && spin<10000000; ++spin)
+        __asm__ volatile ("pause");
+    __asm__ volatile ("cli" : : : "memory");
+    if (s3_sample_vector!=IRQ_VECTOR_BASE ||
+        !lapic_vector_snapshot(IRQ_VECTOR_BASE, &state) || (state.bits & 5)!=1) return false;
+    lapic_send_eoi();
+    return lapic_vector_snapshot(IRQ_VECTOR_BASE, &state) && !(state.bits & 5);
+}
+
+/* With the scheduler parked, prove fresh local interrupt delivery
+ * without invoking the scheduler, network timers, console or drivers.
+ * Discard the first edge, which might have been pending at entry. */
+enum s3_probe_result s3_interrupts_probe(const struct s3_interrupt_state *saved) {
+    if (!saved || !interrupts_masked() || !scheduler_s3_parked() || !timer_reference_ready() ||
+        saved->pic_mask!=UINT16_MAX || saved->task_priority ||
+        !(saved->lint0 & (1u<<16)) || !(saved->lint1 & (1u<<16))) return S3_PROBE_GUARD;
+    if (!restore(saved, NULL)) return S3_PROBE_RESTORE;
+    uint64_t before=timer_ticks();
+    bool selected=idt_s3_select(true,s3_sample_timer,s3_sample_other);
+    bool delivered=selected && isolated_tick() && isolated_tick() && isolated_tick();
+    bool changed=false;
+    bool stopped=lapic_pause_periodic_timer(&changed) && changed && lapic_periodic_timer_paused();
+    bool original=selected && idt_s3_select(false,NULL,NULL);
+    if (!original || !stopped || !delivered || !interrupts_masked() ||
+        !scheduler_s3_parked() || timer_ticks()!=before || irq_legacy_pic_mask()!=UINT16_MAX)
+        return S3_PROBE_DELIVERY;
+    return S3_PROBE_OK;
 }
 
 bool s3_interrupts_restore(const struct s3_interrupt_state *saved) {
