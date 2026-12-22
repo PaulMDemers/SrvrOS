@@ -10490,3 +10490,41 @@ Leave AC and USB attached and allow Help to move without user input.
 On return check launch.json, boot ID and pending entry, then run
 `python3 -I collect.py` from that directory and confirm automatic
 return separately. Keep any failed receipt and do not rearm.
+
+#### 2026-12-22 · Moving Help native return
+
+Release `b4b5250bce7dfa2f`, session `0006633d96f47d58-00`, Ubuntu
+boot `c3273939-5fa5-44af-ac27-57e6805a4119`. Operator confirmed automatic
+return and did not watch the motion. Visible tearing is unassessed.
+Archived exit SHA-256
+`2e850bae7b00c933344d0adc447d5d292de5cb691ece929188820abfba4778e7`.
+EFI, menu, recovery and USB verified. Only workspace metadata changed
+among existing files. GRUB warned on device lookup with next_entry
+empty. SSD reservation held with both engines running, Wi-Fi fenced,
+translation off and GPU writes, retirement and grants zero. PSR and
+USB timing unchanged.
+
+All 96 automatic moves qualified for analysis. No dropped messages.
+Every move was drawn. The following choices are offline predictions
+on the recorded cadence, using the frozen 713-line launch interval.
+
+| Physical step | Median composition µs | Median ordered copy µs | Before hits | Lost | Gained | Launch hits | Repeated x |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 4636.5 | 1013.5 | 20 | 13 | 6 | 13 | 1 |
+| 16 | 4615.5 | 1005 | 19 | 13 | 6 | 12 | 3 |
+| 32 | 4607 | 1002 | 19 | 13 | 7 | 13 | 7 |
+
+All 38 post-composition hits finished before the modeled deadline,
+minimum margin 2551.67 µs. Maximum query through ordering plus rounding
+was 1066 µs versus the 1545 µs allowance. Eligible starts were
+19.822–30.030 ms apart, median 29.955 ms. Eleven would repeat the
+last selected x coordinate due to the short oscillating trajectory.
+Equal x does not prove equal pixels. In replay 57 pending moves were
+superseded. The last remained pending at logical x=128 after the last
+selection at x=144. These results cannot establish panel visibility.
+
+Replay with `python3 tools/pro121_glide.py ../hardware-macbookpro12-1/glide-b4b5250bce7dfa2f/session-0006633d96f47d58-00/exit.log`.
+26 host tests passed. Prefer simulating a bounded retry of an immutable
+composed image with a fresh phase check, replacement on new damage and
+explicit final-position delivery before an attended comparison. Keep
+live gating disabled.

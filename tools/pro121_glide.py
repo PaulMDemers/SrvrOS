@@ -24,6 +24,8 @@ def measure(text, vm=False):
             'pro121-glide:' in body.split(END)[1]):
         raise ValueError('incomplete motion receipt')
     groups = []
+    launches, margins = [], []
+    selected_x = 128
     last, x, pending, superseded = 0, 128, False, 0
     for i, record in enumerate(rows):
         if not re.fullmatch(r'pro121-glide:(?: -?[0-9]{1,12}){14}', record):
@@ -40,7 +42,7 @@ def measure(text, vm=False):
         if not i%32:
             g = dict(step_pixels=step*2, compose_us=[], ordered_us=[], query_to_order_us=[],
                      rejected=0, before_hits=0, lost_during_compose=0, gained=0,
-                     launch_hits=0, late=0, over_budget=0)
+                     launch_hits=0, late=0, over_budget=0, repeated_x=0)
             groups.append(g)
         g['compose_us'].append(c-b)
         g['ordered_us'].append(fence-d)
@@ -59,15 +61,23 @@ def measure(text, vm=False):
         if eligible(line):
             pending = False
             g['launch_hits'] += 1
+            launches.append(c)
+            g['repeated_x'] += new == selected_x
+            selected_x = new
             # Crossing line zero does not reset the deadline for this update.
             unwrapped = line-VTOTAL if line >= 1090 else line
-            g['late'] += (fence-c+1+20)*1000*CLOCK >= (320-8-unwrapped-1)*LINE
+            margin = (320-8-unwrapped-1)*LINE - (fence-c+1+20)*1000*CLOCK
+            margins.append(round(margin/CLOCK/1000, 2))
+            g['late'] += margin <= 0
     for g in groups:
         if not vm and g['rejected']==32:
             raise ValueError('no usable motion samples at this speed')
         for k in ('compose_us','ordered_us','query_to_order_us'):
             g[k] = stats(g[k])
     return dict(groups=groups, superseded=None if vm else superseded,
+                launch_gap_us=stats([b-a for a,b in zip(launches,launches[1:])]),
+                modeled_margin_us=stats(margins),
+                last_selected_x=None if vm else selected_x, final_x=x,
                 pending=None if vm else pending, visibility_verified=False, live_allowed=False)
 
 

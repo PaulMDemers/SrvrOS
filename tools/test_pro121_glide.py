@@ -30,6 +30,10 @@ class TestGlide(unittest.TestCase):
         r = measure(motion())
         self.assertEqual(r['superseded'],47)
         self.assertTrue(r['pending'])
+        self.assertEqual(r['launch_gap_us']['max'],90000)
+        self.assertGreater(r['modeled_margin_us']['min'],0)
+        self.assertEqual([g['repeated_x'] for g in r['groups']], [0,0,1])
+        self.assertLess(measure(motion(overrun=True))['modeled_margin_us']['max'],0)
         for g in r['groups']:
             self.assertEqual((g['launch_hits'],g['lost_during_compose'],g['gained']), (16,8,8))
             self.assertEqual((g['rejected'],g['late'],g['over_budget']), (0,0,0))
@@ -37,7 +41,8 @@ class TestGlide(unittest.TestCase):
             self.assertEqual((g['late'],g['over_budget']), (16,32))
 
     def test_vm_and_corruption(self):
-        self.assertIsNone(measure(motion(vm=True),vm=True)['superseded'])
+        for key in ('superseded','modeled_margin_us','launch_gap_us','last_selected_x'):
+            self.assertIsNone(measure(motion(vm=True),vm=True)[key])
         with self.assertRaises(ValueError):
             measure(motion(),vm=True)
         t = motion()
