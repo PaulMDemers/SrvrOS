@@ -318,9 +318,9 @@ and requires the installed publisher's key to remain trusted. It checks
 consent and catalog freshness again after download. The store rechecks
 the activation and exact dependencies under its writer lock. Missing
 dependencies and changes that would break another app require manual
-resolution. For example, Postcard pins Hello at revision 1.
+resolution unless compatible updates are available for all affected apps.
 
-Each upgrade commits separately and keeps the previous release available
+Independent upgrades commit separately and keep the previous release available
 for `srvpkg rollback`. A failed upgrade leaves that app's active release
 in place. A manual replacement, removal or rollback during download takes
 precedence. Check `auto-update status` and explicitly enable updates again
@@ -328,6 +328,41 @@ after a rollback. The worker never starts an upgraded app.
 
 Run `make vm-app-updates` in SrvrAppRepo to exercise desktop activation,
 launch and rollback on a disposable guest disk.
+
+### Automatic dependency updates
+
+An app with an exact dependency may need to move together with that
+dependency. For example, Postcard revision 1 requires Hello revision 1.
+Install both, enable automatic catalog refresh and opt in to each package.
+
+```sh
+srvpkg auto-update enable example.hello
+srvpkg auto-update enable example.postcard
+srvpkg auto-update check
+```
+
+If the catalog offers Hello revision 2 and a new Postcard requiring it,
+the updater verifies both archives, checks the proposed releases against
+all installed packages and stages the pair under the store lock. It
+rejects cycles and conflicting pins. A third app that still requires
+Hello revision 1 blocks the upgrade. New installations and packages with
+automatic updates disabled remain under manual control.
+
+One activation record publishes each coordinated set. Readers follow it
+until the individual app markers agree. If the worker exits during that
+step, the next store writer finishes it. The updater can hold up to 16
+deferred packages and 64 MiB of expanded archives per check.
+
+To restore a compatible set, specify every package to roll back together.
+The store checks the previous releases as a group before switching them.
+
+```sh
+srvpkg rollback --group example.hello example.postcard
+srvpkg list
+```
+
+Check the opt-in state after rollback. Run `make vm-dependency-updates`
+in SrvrAppRepo to exercise this sequence on a disposable guest.
 
 ### Plan a repository install
 
