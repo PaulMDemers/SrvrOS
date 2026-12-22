@@ -2,7 +2,8 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from pro112_owner import chipcommon, erom_image
+from pro112_owner import chipcommon, erom_image, return_words
+from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
 
@@ -22,6 +23,21 @@ class OwnerInputs(unittest.TestCase):
             for pair in ((text, changed), (changed, text), (changed, changed)):
                 with self.subTest(row=bad), self.assertRaises(ValueError):
                     chipcommon(*pair)
+
+    def test_return_order(self):
+        info = receipt(clock(), True)["ccinfo"]
+        self.assertEqual(struct.unpack("<4I", return_words(info)), (0xa4d, 0x58680001, 3, 0x10a22b11))
+
+    def test_return_refusals(self):
+        info = receipt(clock(), True)["ccinfo"]
+        for k in ("status", "cap", "ext", "pmu"):
+            for value in (None, hex(int(info[k], 16) ^ 1)):
+                with self.subTest(key=k, value=value), self.assertRaises(ValueError):
+                    return_words({**info, k: value})
+        for change in (dict(windows={"70": "0x18100000"}), dict(writes=1), dict(attach=True),
+                       dict(passes=1), dict(board_reads=1)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                return_words({**info, **change})
 
     def test_erom_refusals(self):
         evidence = dict(erom=dict(passes=2), winswitch=dict(saved="0x18001000", restored="0x18001000"),

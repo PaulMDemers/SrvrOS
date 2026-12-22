@@ -3,9 +3,10 @@
 22 December 2026. **The pinned STA driver can return the Ubuntu identity
 with all 59 D11 DMA probes handled in software.** The complete query is a
 host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_owner.c)
-compiles for the kernel. In host tests it now follows the driver through
-the enumeration ROM (EROM) and stops before the return to ChipCommon.
-The earlier stops before ChipCommon and EROM selection remain available.
+compiles for the kernel. Host tests now follow the driver through the
+enumeration ROM (EROM), the return to ChipCommon, wrapper selection
+and four reads. The owner refuses the next ChipCommon selection.
+All three earlier stops remain available.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -199,7 +200,45 @@ was no DMA allocation, packet mapping, bus-master grant or hardware
 access. Attachment ended before the query and vendor detach. Clearing
 private memory does not demonstrate recovery of a physical device.
 
-### Verification
+## Return to ChipCommon in private RAM
+
+`pro112_return_once` continues after EROM read 87. The pinned driver
+requested 0x18000000 at PCI +0x80, then 0x18100000 at PCI +0xac. The
+[decoded Pro EROM](../../tools/pro112_erom.py) identifies those pages as
+ChipCommon revision 43 and its first wrapper. The second wrapper is
+0x18105000. Only the first is expected here.
+
+The Pro adapter now changes the primary window only on +0x80. The
+owner models the legacy wrapper request at Gen2 +0x70 in a private
+copy of PCI configuration. It checks the selected pair before every
+read and verifies the whole copy before clearing it. The entry snapshot
+retains +0x80 = 0x18001000 and +0x70 = 0x18101000. **PCI +0xac remains
+the capability header 0x00020010.** The third read below is in the
+ChipCommon register window, a separate address space.
+
+| STA read | ChipCommon register | Archived BAR0 offset | Both RP03 profiles |
+| --- | --- | --- | --- |
+| 90 | Status +0x2c | +0x302c | 0x00000a4d |
+| 91 | Capabilities +0x04 | +0x3004 | 0x58680001 |
+| 92 | Extended capabilities +0xac | +0x30ac | 0x00000003 |
+| 93 | PMU capabilities +0x604 | +0x3604 | 0x10a22b11 |
+
+The earlier hosted trace supplied the order. Each profile supplied its
+own [fixed BAR0 measurements](../../kernel/diagnostics/pro112_barmap.c)
+from two passes checked against the boot and exit logs. The driver asked
+for status first, reversing the first two fields in the capture. The
+owner checked width, full address, order and contents. It refused request
+five, another 0x18000000 at PCI +0x80, before applying it.
+
+Both runs ended at 111 callbacks, 14 PCI reads, 93 register reads,
+zero timers and 2,008 outstanding bytes from a 2,024-byte peak.
+The owner cleared and verified scratch memory and rechecked the
+simulated PCI state. Both BARs remained unmapped. No hardware access,
+DMA allocation, bus-master grant, query or vendor detach occurred.
+This result tests the software translation and replay of prior reads.
+It cannot establish how the card would respond to a live window change.
+
+## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
   STA adapter and SHA-256 implementation
@@ -222,14 +261,23 @@ private memory does not demonstrate recovery of a physical device.
   (0x0011000e and 0x0010000e) reproduced both earlier stops. Host services
   and topology are fixtures even during archive replay.
 - Set PRO112_SESSION to the separate EROM session as well as
-  PRO112_CLOCK_SESSION to run the third stop and ten exit-state changes.
+  PRO112_CLOCK_SESSION to run the third and fourth stops. The EROM
+  control rejects ten exit-state changes.
   A [separate test executable](../../tools/test_pro112_owner_erom.inc)
   verifies the read order by counting repetitions. On each profile it
   rejected a changed word at each of 76 positions, a wrong address at
   each of 87 reads and eight other faults covering width, stores,
   selector requests, DMA, data changes and a read past the end.
-  AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
+- The return replay rejects eleven exit-state changes including a changed
+  PCI header. A [separate check](../../tools/test_pro112_owner_return.inc)
+  intercepts STA selector requests and loads, checks their sequence and
+  injects 44 faults per profile. These include missing or altered samples,
+  a direct +0x70 request in place of the expected legacy request, a read
+  before wrapper selection, wrong addresses and widths, writes, DMA,
+  early reselection and changes after the last read.
+- AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
+  Preprocessed Air and complete hosted model code matched 218fb9def.
 
 ## Decision before native testing
 
@@ -257,11 +305,10 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next software checkpoint is the return to ChipCommon in private RAM.
-Check the legacy wrapper request for 0x18100000 against the hosted model.
-Represent it at the simulated Gen2 selector +0x70 and preserve the
-capability header at PCI +0xac. Verify the four ChipCommon reads at
-+0x2c, +0x04, +0xac and +0x604 against saved evidence, then stop before
-the next selector. Keep the three earlier stops and both BARs unmapped.
-The [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
+The next software checkpoint is to replay selector requests 5 through
+16 in RAM and check the first 16-bit PCIe Gen2 shadow read at page
+0x18003000 +0x800. The [separate capture](../../tools/pro112_pciepi.py)
+recorded 0x3801 twice, giving core index 3. Stop before request 17
+and retain the four earlier stops. The
+[recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

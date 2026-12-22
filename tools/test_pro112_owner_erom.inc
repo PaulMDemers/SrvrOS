@@ -23,6 +23,8 @@ static unsigned repetitions(unsigned index) {
     }
 }
 
+#include "test_pro112_owner_return.inc"
+
 uint32_t __wrap_osl_readl(volatile uint32_t *p) {
     unsigned i=loads++;
     if(!i)aperture=p;
@@ -32,6 +34,7 @@ uint32_t __wrap_osl_readl(volatile uint32_t *p) {
         assert(value==(i?erom_sample:chip_sample));
         return value;
     }
+    if(returning && i>=89)return return_load(p,i-89);
     i-=2;
     assert(i<87 && index_word<76 && p==aperture+index_word);
     if(i==position) {

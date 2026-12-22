@@ -283,10 +283,10 @@ void osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
     (void)os;
     budget();
 #ifdef SRVROS_PRO112_OWNER
-    /* The isolated owner may model the first ChipCommon selection in
-     * private RAM. No callback has access to a PCI writer. */
+    /* The owner models both selectors in RAM. A legacy wrapper request
+     * must leave the primary register window selected. */
     if(n!=4 || off>252 || (off&3) || !bus->write(off,value))owner_stop(BAD_CFG,off);
-    window=value;
+    if(off==0x80)window=value;
 #else
     if(servicing) { refuse(BAD_CFG,off);return; }
     if(n!=4 || off>252 || (off&3) || !bus->write(off,value))refuse(BAD_CFG,off);

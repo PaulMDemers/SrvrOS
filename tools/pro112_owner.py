@@ -21,6 +21,16 @@ def chipcommon(boot, final):
     return struct.pack("<II", int(fields["id"], 16), int(fields["erom"], 16))
 
 
+def return_words(info):
+    # Fixed BAR0 +0x3000 samples. STA asks for status before capabilities.
+    keys = ("status", "cap", "ext", "pmu")
+    require(info["passes"] == 2 and not info["writes"] and not info["attach"] and
+            not info["board_reads"] and info["windows"]["70"] == "0x18101000" and
+            tuple(info.get(k) for k in keys) == ("0xa4d", "0x58680001", "0x3", "0x10a22b11"),
+            "unexpected ChipCommon return evidence")
+    return struct.pack("<4I", *(int(info[k], 16) for k in keys))
+
+
 def profile(folder):
     evidence = pro112_d11clock.verify(folder)
     clock = evidence["d11clock"]
@@ -46,7 +56,7 @@ def profile(folder):
     require(len(ep) == 23 and 0x88 not in ep and 0xd4 not in ep, "unexpected endpoint fields")
     ep[0x88], ep[0xd4] = (int(s, 16) for s in pair.splitlines()[2:4])
     words = [bank.get(off, 0xffffffff) for bank in (rp, ep) for off in range(0, 256, 4)]
-    return struct.pack("<135I", *words, *aer), words_cc
+    return struct.pack("<135I", *words, *aer), words_cc, return_words(clock["ccinfo"])
 
 
 def erom_image(folder):
@@ -74,12 +84,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.cuts and not args.erom:
         parser.error("--cuts requires --erom")
-    pci, cc = profile(args.folder)
+    pci, cc, replies = profile(args.folder)
     cases = [(args.executable, "--archive", pci), (args.executable, "--chipcommon-archive", pci + cc)]
     if args.erom:
         data = pci + cc + erom_image(args.erom)
         cases.append((args.executable, "--erom-archive", data))
+        cases.append((args.executable, "--return-archive", data + replies))
         if args.cuts:
             cases.append((args.cuts, "--erom-archive", data))
+            cases.append((args.cuts, "--return-archive", data + replies))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)

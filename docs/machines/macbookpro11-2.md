@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA return to ChipCommon in RAM · 22 December 2026
+
+**Both archived RP03 profiles reproduced the ChipCommon return and
+all four reads in order.** The private Gen2 wrapper at +0x70 selected
+0x18100000 while PCI +0xac retained 0x00020010. The owner stopped
+before the next primary selection. See the
+[register comparison](macbookpro11-2-bcm4360-query.md#return-to-chipcommon-in-private-ram).
+
+Based on 218fb9def with main 7b5c3f260 and open PRs reviewed. Only
+the Pro owner build of the shared adapter changed. All three controls,
+44 injected faults and 11 exit changes per profile, Pro and Air
+regressions, sanitizers on the open C code and 172 Python tests passed.
+No live access, DMA grant, boot change, query or detach in this path.
+Next replay selections 5 through 16 and check the saved PCIe Gen2
+shadow word at +0x800 in RAM before refusing selection 17.
+
 ### Pro STA enumeration ROM in private RAM · 22 December 2026
 
 **The pinned driver made 87 reads across all 76 EROM words in the
