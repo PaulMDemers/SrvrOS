@@ -1,0 +1,204 @@
+/* Disposable one-vCPU Q35 only. Stop before any device or storage startup. */
+#ifndef SRVROS_DEADLINE_VM
+#error VM diagnostic only
+#endif
+#include <srvros/console.h>
+#include <srvros/irq_handlers.h>
+#include <srvros/scheduler.h>
+#include <srvros/timer.h>
+#include <srvros/vmm.h>
+#include "../src/arch/x86_64/io.h"
+#include "../src/arch/x86_64/ioapic.h"
+#include "../src/arch/x86_64/lapic.h"
+
+enum { GSI=16, VECTOR=43, GLOBAL=0x10, COUNTER=0xf0, CONFIG=0x100,
+       COMPARE=0x108, ENABLE=4, ROUTE=GSI<<9, SAMPLES=74 };
+#define BASE 0xffffc000fed00000ull
+#define HPET(off) (*(volatile uint64_t *)(BASE+(off)))
+#define APIC(off) (*(volatile uint32_t *)(0xffffc000fee00000ull+(off)))
+static inline void disable(void) { __asm__ volatile("cli":::"memory"); }
+static inline void enable(void) { __asm__ volatile("sti":::"memory"); }
+static void print(const char *s) { while(*s)outb(0xe9,*s++); }
+static void number(uint64_t n) {
+    if(n>=10)number(n/10);
+    outb(0xe9,'0'+n%10);
+}
+static void field(uint64_t n) { outb(0xe9,' ');number(n); }
+static _Noreturn void finish(const char *s,unsigned code) {
+    disable();print(s);print("\n");outb(0xf4,code);
+    for(;;)__asm__ volatile("hlt");
+}
+#define REQUIRE(x) do {if(!(x)){print("FAIL ");finish(#x,2);}}while(0)
+
+static volatile uint64_t ticks,first_tick,last_tick;
+void __real_timer_handle_tick(void);
+void __wrap_timer_handle_tick(void) {
+    uint64_t t=timer_monotonic_us();
+    if(!ticks)first_tick=t;
+    last_tick=t;
+    ticks++;
+    __real_timer_handle_tick();
+}
+
+struct receipt {
+    uint64_t generation,requested,due,irq,ready,resume,before,after;
+};
+static struct scheduler_wait_queue queue;
+static volatile struct receipt slot;
+static volatile uint64_t epoch,completed,spurious,period_fs;
+static volatile bool armed;
+
+static void disarm(void) { HPET(CONFIG)=ROUTE; (void)HPET(CONFIG); }
+
+/* The caller owns CPU0 with interrupts masked. Never overwrite a live or
+ * unconsumed generation. Convert against the independent PM clock. */
+static uint64_t arm(uint64_t due) {
+    uint64_t now=timer_monotonic_us();
+    if(armed || completed || epoch==UINT64_MAX || due<=now ||
+       due-now<100 || due-now>20000)return 0;
+    uint64_t delta=((due-now)*1000000000ull+period_fs-1)/period_fs;
+    uint64_t count=HPET(COUNTER);
+    if(count>UINT64_MAX-delta)return 0;
+    slot=(struct receipt){.generation=++epoch,.due=due,.before=timer_ticks()};
+    HPET(COMPARE)=count+delta;
+    armed=true;
+    HPET(CONFIG)=ROUTE|ENABLE;
+    if(!(HPET(CONFIG)&ENABLE) || HPET(COUNTER)>=count+delta) {
+        disarm();armed=false;return 0;
+    }
+    return epoch;
+}
+static bool cancel(uint64_t generation) {
+    if(!armed || slot.generation!=generation)return false;
+    disarm();armed=false;return true;
+}
+static bool expired(void *unused) {
+    (void)unused;
+    uint64_t now=timer_monotonic_us();
+    /* An old edge after cancellation cannot complete a newer future job. */
+    if(!armed || now<slot.due) { spurious++;return true; }
+    disarm();
+    armed=false;
+    slot.irq=now;
+    completed=slot.generation;
+    scheduler_wake_all(&queue);
+    slot.ready=timer_monotonic_us();
+    return true;
+}
+static bool done(void *arg) { return completed==*(uint64_t *)arg; }
+static struct receipt samples[SAMPLES];
+static volatile bool stop,retired;
+static volatile unsigned slices;
+static void load(void *unused) {
+    (void)unused;
+    while(!stop) {
+        (void)timer_delay_us(200);
+        slices++;
+        scheduler_yield();
+    }
+    retired=true;
+}
+void __real_lapic_timer_init(uint8_t,uint32_t);
+_Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
+    disable();
+    uint32_t a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    if(!(c&(1u<<31)) || (b>>24))for(;;)__asm__ volatile("hlt");
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(0x40000000),"c"(0));
+    if(b!=0x4b4d564b || c!=0x564b4d56 || d!=0x4d)for(;;)__asm__ volatile("hlt");
+    print("KVM deadline fixture\n");
+    REQUIRE(vector==32 && timer_reference_ready() && ioapic_init());
+    __real_lapic_timer_init(vector,count);
+    uint32_t initial=APIC(0x380);
+    REQUIRE(!timer_ticks() && initial && APIC(0x320)==(32|(1u<<17)) && APIC(0x3e0)==3);
+    scheduler_enable_io_services();
+    enable();
+    REQUIRE(timer_wait_ticks_bounded(3,100000000));
+    disable();
+    REQUIRE(vmm_map_page(BASE,0xfed00000,VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
+    uint64_t caps=HPET(0);
+    if(!caps || caps==UINT64_MAX)finish("REFUSED absent HPET",3);
+    period_fs=caps>>32;
+    uint64_t original=HPET(CONFIG),saved=HPET(COUNTER),cmp=HPET(COMPARE);
+    print("caps");field(caps);field(original);field(HPET(GLOBAL));print("\n");
+    REQUIRE(period_fs && period_fs<=100000000 && (caps&8192) && !HPET(GLOBAL));
+    REQUIRE((original&(1ull<<(32+GSI))) && (original&32) && !(original&ENABLE));
+    uint32_t low,high;
+    REQUIRE(ioapic_read_gsi(GSI,&low,&high) && (low&65536));
+    uint64_t token=irq_handler_register(VECTOR-32,expired,NULL);
+    REQUIRE(token && ioapic_prepare_gsi(GSI,VECTOR,false,false));
+    disarm();
+    HPET(GLOBAL)=1;
+    REQUIRE(ioapic_mask_gsi(GSI,false));
+    uint64_t now=timer_monotonic_us();
+    REQUIRE(!arm(now) && !arm(now+30000));
+    uint64_t cancelled=arm(now+5000);
+    REQUIRE(cancelled && !arm(now+3000) && !cancel(cancelled+1) && cancel(cancelled));
+    REQUIRE(!cancel(cancelled));
+    /* Withhold the edge. The independent tick must release the waiter,
+     * cancel the generation and permit a fresh request without a false wake. */
+    REQUIRE(ioapic_mask_gsi(GSI,true));
+    uint64_t lost=arm(timer_monotonic_us()+1500);
+    uint64_t cutoff=timer_ticks()+2;
+    REQUIRE(lost);
+    enable();
+    (void)scheduler_wait_timeout(&queue,done,&lost,cutoff);
+    disable();
+    REQUIRE(timer_ticks()>=cutoff && !queue.waiters && !completed && cancel(lost));
+    REQUIRE(ioapic_mask_gsi(GSI,false));
+    print("timeout recovered\n");
+    enable();
+    /* Positive remaining times at worker entry for the 13 sleeping short
+     * retries from 68c73db79a93b2ed. The fourteenth was already late. */
+    static const unsigned remaining[]={2075,2088,2132,2134,1815,2257,2284,
+                                      2289,2325,2358,2382,2407,2434};
+    for(unsigned i=0;i<SAMPLES;i++) {
+        if(i==SAMPLES/2)REQUIRE(scheduler_spawn("deadline-load",load,NULL));
+        disable();
+        unsigned j=i%(SAMPLES/2);
+        uint64_t delay=j<24?1000+500*(j%6):remaining[j-24];
+        uint64_t requested=timer_monotonic_us();
+        uint64_t id=arm(requested+delay);
+        slot.requested=requested;
+        REQUIRE(id && !cancel(cancelled));
+        if(i==0)REQUIRE(expired(NULL) && armed && !completed);
+        enable();
+        REQUIRE(scheduler_wait_timeout(&queue,done,&id,timer_ticks()+4));
+        disable();
+        slot.resume=timer_monotonic_us();
+        slot.after=timer_ticks();
+        REQUIRE(completed==id && !armed && !queue.waiters && !arm(slot.resume+1000));
+        REQUIRE(slot.irq>=slot.due && slot.ready>=slot.irq && slot.resume>=slot.ready);
+        samples[i]=slot;
+        completed=0;
+        enable();
+    }
+    stop=true;
+    for(unsigned j=0;j<10 && !retired;j++)scheduler_yield();
+    REQUIRE(retired && slices);
+    disable();
+    disarm();
+    REQUIRE(ioapic_mask_gsi(GSI,true));
+    HPET(GLOBAL)=0;
+    HPET(COMPARE)=cmp;
+    HPET(COUNTER)=saved;
+    HPET(CONFIG)=original;
+    REQUIRE(!HPET(GLOBAL) && HPET(CONFIG)==original && HPET(COMPARE)==cmp && HPET(COUNTER)==saved);
+    REQUIRE(irq_handler_remove(token) && ioapic_restore_masked_gsi(GSI,low,high));
+    uint32_t lo,hi;
+    REQUIRE(ioapic_read_gsi(GSI,&lo,&hi) && lo==low && hi==high);
+    uint64_t phys;
+    REQUIRE(vmm_unmap_page(BASE,&phys) && phys==0xfed00000);
+    enable();
+    REQUIRE(timer_wait_ticks_bounded(3,100000000));
+    disable();
+    REQUIRE(APIC(0x380)==initial && APIC(0x320)==(32|(1u<<17)) && APIC(0x3e0)==3);
+    REQUIRE(timer_ticks()==ticks && ticks>=10 && spurious==1);
+    print("tick");field(ticks);field(last_tick-first_tick);field(slices);print("\n");
+    for(unsigned i=0;i<SAMPLES;i++) {
+        struct receipt r=samples[i];
+        print("sample");field(i);field(r.generation);field(r.requested);field(r.due);field(r.irq);
+        field(r.ready);field(r.resume);field(r.before);field(r.after);print("\n");
+    }
+    finish("PASS restored",1);
+}

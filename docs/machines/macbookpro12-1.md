@@ -10658,3 +10658,59 @@ ready and actual dispatch timestamps.
 Replay using `python3 tools/pro121_dispatch.py ../hardware-macbookpro12-1/dispatch-68c73db79a93b2ed/session-0006633dddf1d190-00/exit.log`.
 The report now separates worker entry from time to resample. All
 34 host tests passed.
+
+#### 2026-12-22 · Independent high-resolution deadlines in Q35
+
+From `9731bd5cf`, main `7b5c3f260`, unchanged SrvrUI `4c05fc09c`,
+SrvrApps `0f24b0aac`, SrvrPorts `d1868d112`. The
+[VM kernel](../../kernel/diagnostics/pro121_deadline_vm.c) links only
+into a dedicated one-vCPU KVM image. Early link wrappers initialize
+the ordinary calibrated 100 Hz LAPIC and count its normal tick path.
+The guest exits before device startup. Production kernel, scheduler,
+POSIX sleeps and USB code are unchanged. No host boot, device passthrough,
+physical timer programming, PSR, GPU reset, retirement, VT-d, SSD or
+Wi-Fi changes. Guest timing under USB traffic remains untested.
+
+Use Q35's dedicated 64-bit HPET comparator 0 with legacy replacement
+off, GSI 16 and vector 43. The [register reference](https://github.com/torvalds/linux/blob/master/arch/x86/include/asm/hpet.h)
+and [emulated device](https://github.com/qemu/qemu/blob/master/hw/timer/hpet.c)
+describe this guest interface. The fixed guest address and spare
+interrupt route convey no permission to use them on a physical Mac.
+The single-owner prototype accepts one absolute ACPI PM deadline at
+a time, with 100–20000 µs remaining and interrupts masked. Enforce
+generation checks and no reuse before completion is consumed. Record
+ISR entry, completion of scheduler wake and actual thread return.
+An idle worker or competing kernel task runs during the blocked wait.
+The load task yields after 200 µs slices.
+
+Test expired and excessive requests, double arms, wrong-generation
+cancellation, an injected early callback and a masked edge. The
+independent tick releases the timed-out waiter after two ticks.
+Then cancel its generation and verify subsequent deliveries. Restore
+the comparator, counter, configuration and masked route, remove the
+handler, unmap the guest page and observe another three ticks. A
+second guest with HPET disabled must refuse. No native admission.
+
+```sh
+make -s -j2 vm-pro121-deadline
+PYTHONPATH=tools python3 -m unittest test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide
+python3 tools/pro121_deadline_result.py build/pro121-deadline/on.result
+```
+
+20 host tests passed. Three complete on/off runs archived under
+`../hardware-macbookpro12-1/deadline-vm-9731bd5cf`. Mean tick intervals
+were 9992.25, 9995.55 and 9998.43 µs. Each workload per run includes
+24 deadlines at 1–3.5 ms and the 13 positive remaining delays from
+native release `68c73db79a93b2ed`. Exclude the already-late request.
+
+| Guest workload | Same tick start and return | Median IRQ lateness | Median wake completion lateness | Median / max thread lateness | Projected within 3500 µs |
+|---|---:|---:|---:|---:|---:|
+| Idle | 79/111 | 261 µs | 429 µs | 535 / 3209 µs | 3/39 |
+| Competing task | 80/111 | 195 µs | 374 µs | 493 / 4230 µs | 2/39 |
+
+All 222 requests completed. The last column adds guest thread lateness
+to the original native target offset. It excludes the subsequent scanline
+query, so these are optimistic projections. Timing includes guest clock
+reads, emulation and host scheduling. Keep live gating disabled. Compare
+earlier wake targets with a mandatory fresh phase and generation check
+before considering a desktop worker integration.

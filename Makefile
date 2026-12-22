@@ -11776,3 +11776,15 @@ $(P121_CA)/initramfs.tar: $(P121_CA)/deskd.elf
 -include $(P121_CA)/main.d $(P121_CA)/probe.d $(P121_CA)/deskd.d
 .PHONY: pro121-controls-auto
 pro121-controls-auto: $(P121_CA)/srvros.elf $(P121_CA)/initramfs.tar
+
+# Disposable Q35 only. The normal kernel does not link the HPET test or wrappers.
+P121_DEADLINE := build/pro121-deadline
+$(P121_DEADLINE)/test.o: kernel/diagnostics/pro121_deadline_vm.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_DEADLINE_VM -c $< -o $@
+-include $(P121_DEADLINE)/test.d
+$(P121_DEADLINE)/srvros.elf: $(P121_DEADLINE)/test.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=lapic_timer_init --wrap=timer_handle_tick $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-deadline
+vm-pro121-deadline: $(P121_DEADLINE)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_deadline_vm.sh
