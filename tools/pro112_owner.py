@@ -8,6 +8,7 @@ import subprocess
 import pro112_d11clock
 import pro112_selector
 import pro112_erom
+import pro112_pciepi
 import pro112_inherited as history
 from pro112_binding import require
 
@@ -75,15 +76,29 @@ def erom_image(folder):
     return image
 
 
+def pi_image(folder):
+    # A third session, independent of the EROM and clock records. The
+    # high nibble alone cannot validate the returned halfword.
+    evidence = pro112_pciepi.verify(folder)
+    pi, fence = evidence["pciepi"], evidence["fence"]
+    require(pi["page"] == "0x18003000" and pi["offset"] == "0x800" and
+            pi["word"] == "0x3801" and pi["index"] == 3 and pi["matches_model"] and
+            pi["loads"] == 2 and pi["selector_writes"] == 2 and pi["restored"] and
+            not pi["mmio_writes"] and not pi["attach"] and
+            fence["held_until_exit_check"] and not fence["attach"], "unexpected Gen2 shadow evidence")
+    return struct.pack("<H", int(pi["word"], 16))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--erom", type=Path, help="separate verified EROM session")
+    parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
-    if args.cuts and not args.erom:
-        parser.error("--cuts requires --erom")
+    if (args.cuts or args.pciepi) and not args.erom:
+        parser.error("--cuts and --pciepi require --erom")
     pci, cc, replies = profile(args.folder)
     cases = [(args.executable, "--archive", pci), (args.executable, "--chipcommon-archive", pci + cc)]
     if args.erom:
@@ -93,5 +108,10 @@ if __name__ == "__main__":
         if args.cuts:
             cases.append((args.cuts, "--erom-archive", data))
             cases.append((args.cuts, "--return-archive", data + replies))
+        if args.pciepi:
+            shadow = data + replies + pi_image(args.pciepi)
+            cases.append((args.executable, "--pciepi-archive", shadow))
+            if args.cuts:
+                cases.append((args.cuts, "--pciepi-archive", shadow))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)

@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA Gen2 shadow in RAM · 22 December 2026
+
+**Both RP03 replays completed requests 5–16. STA read 0x3801 once at
+PCIe Gen2 +0x800 and the owner blocked request 17.** Both used the
+same independent two-read shadow capture. The full hosted trace also
+revealed ten PCI reads between requests 14 and 15. The owner now checks
+that second capability walk, including the unchanged header at +0xac.
+See the [selector table and Gen2 results](macbookpro11-2-bcm4360-query.md#pcie-gen2-shadow-word-in-private-ram).
+
+Based on edd176c8c with main 7b5c3f260 and open PRs reviewed. The four
+earlier stops, 94 Gen2 faults and 11 exit changes per profile, sanitizers
+on the open C code, Pro and Air regressions and 173 Python tests passed.
+The separate full host simulation completed attach, query and detach.
+No live access, DMA grant or boot change. Next replay requests 17–22
+and check ChipCommon +0x190 against 0x23 before request 23.
+
 ### Pro STA return to ChipCommon in RAM · 22 December 2026
 
 **Both archived RP03 profiles reproduced the ChipCommon return and

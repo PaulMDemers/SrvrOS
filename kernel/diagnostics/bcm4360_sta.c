@@ -305,7 +305,7 @@ void osl_reg_unmap(void *va) { (void)va; } /* mappings owned by the PCI caller *
 static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     result->last_reg=(unsigned)(p-(uintptr_t)bus->regs);
 #ifdef SRVROS_PRO112_OWNER
-    if(write || n!=4 || !pro112_owner_read(p,window))owner_stop(BAD_REG,result->last_reg);
+    if(write || !pro112_owner_read(p,window,n))owner_stop(BAD_REG,result->last_reg);
 #endif
     budget();
     if((p&(n-1)) || (!inside(p,(uintptr_t)bus->regs,32768,n) &&

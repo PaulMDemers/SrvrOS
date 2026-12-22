@@ -2,7 +2,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from pro112_owner import chipcommon, erom_image, return_words
+from pro112_owner import chipcommon, erom_image, return_words, pi_image
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
@@ -38,6 +38,23 @@ class OwnerInputs(unittest.TestCase):
                        dict(passes=1), dict(board_reads=1)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 return_words({**info, **change})
+
+    def test_pi_capture(self):
+        pi = dict(page="0x18003000", offset="0x800", word="0x3801", index=3, matches_model=True,
+                  loads=2, mmio_writes=0, selector_writes=2, restored=True, attach=False)
+        fence = dict(held_until_exit_check=True, attach=False)
+        with patch("pro112_owner.pro112_pciepi.verify", return_value=dict(pciepi=pi, fence=fence)):
+            self.assertEqual(pi_image(None), bytes.fromhex("01 38"))
+        for change in (dict(page="0x18103000"), dict(offset="0x802"), dict(word="0x3800"),
+                       dict(word="0x2801"), dict(index=2), dict(matches_model=False), dict(loads=1),
+                       dict(mmio_writes=1), dict(selector_writes=1), dict(restored=False), dict(attach=True)):
+            with self.subTest(change=change), patch("pro112_owner.pro112_pciepi.verify",
+                    return_value=dict(pciepi={**pi, **change}, fence=fence)), self.assertRaises(ValueError):
+                pi_image(None)
+        for change in (dict(held_until_exit_check=False), dict(attach=True)):
+            with self.subTest(change=change), patch("pro112_owner.pro112_pciepi.verify",
+                    return_value=dict(pciepi=pi, fence={**fence, **change})), self.assertRaises(ValueError):
+                pi_image(None)
 
     def test_erom_refusals(self):
         evidence = dict(erom=dict(passes=2), winswitch=dict(saved="0x18001000", restored="0x18001000"),

@@ -4,9 +4,9 @@
 with all 59 D11 DMA probes handled in software.** The complete query is a
 host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_owner.c)
 compiles for the kernel. Host tests now follow the driver through the
-enumeration ROM (EROM), the return to ChipCommon, wrapper selection
-and four reads. The owner refuses the next ChipCommon selection.
-All three earlier stops remain available.
+enumeration ROM (EROM), the return to ChipCommon and the first PCIe
+Gen2 shadow read. The owner refuses selector request 17.
+All four earlier stops remain available.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -238,6 +238,46 @@ DMA allocation, bus-master grant, query or vendor detach occurred.
 This result tests the software translation and replay of prior reads.
 It cannot establish how the card would respond to a live window change.
 
+## PCIe Gen2 shadow word in private RAM
+
+`pro112_pciepi_once` accepts the next twelve selector requests after
+the four ChipCommon replies. The pinned STA driver visited five cores
+and returned to PCIe Gen2. All primary and wrapper addresses matched the
+[decoded EROM](../../tools/pro112_erom.py). The owner checks each request
+against a fixed sequence and never treats a captured address as a pointer.
+
+| Requests | Core | Primary at +0x80 | Wrapper | STA wrapper offset |
+| --- | --- | --- | --- | --- |
+| 5–6 | ChipCommon | 0x18000000 | 0x18100000 | +0xac |
+| 7–8 | D11 | 0x18001000 | 0x18101000 | +0xac |
+| 9–10 | ARM CR4 | 0x18002000 | 0x18102000 | +0xac |
+| 11–12 | PCIe Gen2 | 0x18003000 | 0x18103000 | +0xac |
+| 13–14 | USB device | 0x18004000 | 0x18104000 | +0xac |
+| 15–16 | PCIe Gen2 | 0x18003000 | 0x18103000 | +0x70 |
+
+The selector trace alone omitted a second PCI capability walk. Between
+requests 14 and 15, STA read +0x0c, +0x04, +0x34, +0x48 twice, +0x58
+twice, +0x68 twice and +0xac. Each value matched the saved snapshot.
+The last read returned 0x00020010 because legacy wrapper requests had
+changed only the private +0x70 selector. Request 16 used +0x70 directly.
+
+Only then did the owner expose a single 16-bit value at Gen2 +0x800.
+The [separate Pro capture](../../tools/pro112_pciepi.py) in
+`session-00066316eb0a6993-00` recorded **0x3801 twice** and verified
+selector restoration. Both RP03 replays used this same capture. Both
+returned the full word 0x3801 to STA on register read 94, consistent
+with core index 3. This tests delivery of the recorded value and the
+driver's next request. It provides no new hardware measurement.
+
+The owner refused request 17, 0x18004000 at PCI +0x80, leaving the
+simulated Gen2 pair selected until scratch cleanup. Both profiles
+reached 134 callbacks, 24 PCI reads and zero timers. Outstanding bytes
+rose from 2,008 to 2,320 between request 14 and the second PCI walk,
+matching the full hosted model. Peak usage was 2,360 bytes. The owner
+cleared and checked scratch storage, then verified the simulated exit
+state. No live access, DMA allocation, bus-master grant, query or vendor
+detach occurred in this run.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -275,9 +315,16 @@ It cannot establish how the card would respond to a live window change.
   a direct +0x70 request in place of the expected legacy request, a read
   before wrapper selection, wrong addresses and widths, writes, DMA,
   early reselection and changes after the last read.
+- Add PRO112_PCIEPI_SESSION to the clock and EROM inputs for the fifth
+  stop. The [Gen2 tests](../../tools/test_pro112_owner_pi.inc) independently
+  check all twelve selectors, the ten PCI replies and the halfword
+  returned to STA. Each profile rejected eleven exit-state changes and
+  94 faults. Tests flip each bit of the input, change or interrupt every
+  selector and PCI read, and attempt wrong addresses, incorrect widths,
+  a store, DMA, a repeated read, data changes and a wrong final request.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
-  Preprocessed Air and complete hosted model code matched 218fb9def.
+  Preprocessed Air and complete hosted model code matched edd176c8c.
 
 ## Decision before native testing
 
@@ -305,10 +352,9 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next software checkpoint is to replay selector requests 5 through
-16 in RAM and check the first 16-bit PCIe Gen2 shadow read at page
-0x18003000 +0x800. The [separate capture](../../tools/pro112_pciepi.py)
-recorded 0x3801 twice, giving core index 3. Stop before request 17
-and retain the four earlier stops. The
+The next software checkpoint is to replay requests 17 through 22 in
+RAM and check the ChipCommon serial ROM control read at +0x190.
+Both clock archives recorded 0x00000023. Stop before request 23 and
+keep all five earlier stops. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

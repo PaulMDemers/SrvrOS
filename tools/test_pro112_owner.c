@@ -38,7 +38,8 @@ enum fault {
     CASES,EXIT_HEADER
 };
 static enum fault fault;
-static bool common,enumerating,returning;
+static bool common,enumerating,returning,gen2;
+static uint16_t pi_sample;
 static uint32_t cc_sample[PRO112_CC_READS];
 static uint32_t words[PRO112_ROM_WORDS];
 static uint32_t chip_sample,erom_sample;
@@ -241,11 +242,13 @@ static void run_case(enum fault f,bool archived) {
     struct limine_memmap_response map={.entry_count=1,.entries=entries};
     assert(!pro112_stop_attach(NULL,NULL));
 #ifdef PRO112_ROM_FAULTS
+    if(gen2) { pi_faults(&map);return; }
     if(returning) { return_faults(&map);return; }
     if(enumerating) { rom_faults(&map);return; }
 #endif
     const struct pro112_stop_receipt *r;
-    if(returning)r=pro112_return_once(&map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,PRO112_CC_READS);
+    if(gen2)r=pro112_pciepi_once(&map,chip,erom,words,76,cc_sample,4,pi_sample);
+    else if(returning)r=pro112_return_once(&map,chip,erom,words,PRO112_ROM_WORDS,cc_sample,PRO112_CC_READS);
     else if(enumerating)r=pro112_erom_once(&map,chip,erom,words,PRO112_ROM_WORDS);
     else if(common)r=pro112_chipcommon_once(&map,chip,erom);
     else r=pro112_owner_once(&map);
@@ -253,6 +256,7 @@ static void run_case(enum fault f,bool archived) {
     assert(r && !pro112_owner_once(&map) && !pro112_chipcommon_once(&map,0x15034360,0x1810a000));
     assert(!pro112_erom_once(&map,chip,erom,words,PRO112_ROM_WORDS));
     assert(!pro112_return_once(&map,chip,erom,words,76,cc_sample,4));
+    assert(!pro112_pciepi_once(&map,chip,erom,words,76,cc_sample,4,pi_sample));
     assert(reads==prior && writes==1);
     assert(!pro112_stop_attach(NULL,NULL));
     if(f==CHIP_MISMATCH || f==EROM_MISMATCH)assert(!walks && !reads && !ecam);
@@ -269,25 +273,38 @@ static void run_case(enum fault f,bool archived) {
         printf("wrapper +%x -> +%x=%x PCI +ac=%x reads=%u +2c=%x +04=%x +ac=%x +604=%x\n",
                r->wrapper_request,r->wrapper_offset,r->simulated_wrapper,r->pci_header,r->cc_reads,
                r->cc_values[0],r->cc_values[1],r->cc_values[2],r->cc_values[3]);
+    if(gen2 && f==WARM)
+        printf("core_steps=%u Gen2 +800 R2=%04x reads=%u index=%u\n",
+               r->core_steps,r->pi_word,r->pi_reads,r->pi_word>>12);
     assert(r->entered && r->scrubbed && r->allocated && r->peak>=r->allocated && walks==2);
     assert(r->expected_stop==(f==WARM || f==COLD));
     if(f<=EXIT_PAIR || f==EXIT_HEADER) {
-        assert(r->cfg_reads==(common?14:3) && r->offsets[0]==0x80 && r->offsets[1]==0x88 && r->offsets[2]==0x80);
+        assert(r->cfg_reads==(gen2?24:common?14:3) && r->offsets[0]==0x80 && r->offsets[1]==0x88 && r->offsets[2]==0x80);
 #ifdef PRO112_PRIVATE
-        assert(r->allocated==2008 && r->peak==2024 && !r->timers);
-        assert(r->callbacks==(returning?111u:enumerating?105u:common?17u:3u));
+        assert(r->allocated==(gen2?2320u:2008u) && r->peak==(gen2?2360u:2024u) && !r->timers);
+        assert(r->callbacks==(gen2?134u:returning?111u:enumerating?105u:common?17u:3u));
 #endif
         if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
         if(!enumerating)assert(!r->rom_words && !r->rom_reads);
         if(enumerating) {
             assert(r->rom_reads==87 && r->rom_words==76);
             if(returning) {
-                assert(r->requests==5 && r->simulated_window==0x18000000);
-                assert(r->wrapper_request==0xac && r->wrapper_offset==0x70 && r->simulated_wrapper==0x18100000);
+                if(gen2) {
+                    static const unsigned second[]={12,4,0x34,0x48,0x48,0x58,0x58,0x68,0x68,0xac};
+                    assert(!memcmp(r->offsets+14,second,sizeof second));
+                    assert(r->requests==17 && r->simulated_window==0x18003000 && r->core_steps==12);
+                    assert(r->wrapper_request==0x70 && r->simulated_wrapper==0x18103000);
+                    assert(r->pi_reads==1 && r->pi_word==pi_sample && r->pi_word==0x3801);
+                } else {
+                    assert(r->requests==5 && r->simulated_window==0x18000000);
+                    assert(r->wrapper_request==0xac && r->simulated_wrapper==0x18100000);
+                    assert(!r->core_steps && !r->pi_reads);
+                }
+                assert(r->wrapper_offset==0x70);
                 assert(r->pci_header==0x20010 && ep[0xac/4]==0x20010);
                 assert(r->cc_reads==4 && !memcmp(r->cc_values,cc_sample,sizeof cc_sample));
             } else assert(r->requests==3 && r->simulated_window==0x1810a000 && !r->cc_reads && !r->wrapper_offset);
-            assert(r->offset==0x80 && r->value==0x18000000);
+            assert(r->offset==0x80 && r->value==(gen2?0x18004000u:0x18000000u));
             assert(ep[0x80/4]==0x18001000 && ep[0x70/4]==0x18101000);
         } else if(common) {
             assert(r->simulated_window==0x18000000);
@@ -333,7 +350,8 @@ static void isolated_case(enum fault f,bool archived) {
 int main(int argc,char **argv) {
     setbuf(stdout,NULL);
 #ifdef PRO112_PRIVATE
-    returning=argc==2 && !strcmp(argv[1],"--return-archive");
+    gen2=argc==2 && !strcmp(argv[1],"--pciepi-archive");
+    returning=gen2 || (argc==2 && !strcmp(argv[1],"--return-archive"));
     enumerating=returning || (argc==2 && !strcmp(argv[1],"--erom-archive"));
 #endif
     common=enumerating || (argc==2 && !strcmp(argv[1],"--chipcommon-archive"));
@@ -343,13 +361,14 @@ int main(int argc,char **argv) {
         if(common)assert(fread(&chip_sample,4,1,stdin)==1 && fread(&erom_sample,4,1,stdin)==1);
         if(enumerating)assert(fread(words,sizeof words,1,stdin)==1);
         if(returning)assert(fread(cc_sample,sizeof cc_sample,1,stdin)==1);
+        if(gen2)assert(fread(&pi_sample,sizeof pi_sample,1,stdin)==1);
         assert(getchar()==EOF && !ferror(stdin));
 #ifndef PRO112_ROM_FAULTS
         if(enumerating) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             printf("PASS %s exit changes rejected after the final selector refusal\n",
-                   returning?"eleven ChipCommon return":"ten EROM");
+                   gen2?"eleven Gen2":returning?"eleven ChipCommon return":"ten EROM");
         }
 #endif
         run_case(WARM,true);

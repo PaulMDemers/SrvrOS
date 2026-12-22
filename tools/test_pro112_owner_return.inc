@@ -11,7 +11,10 @@ static enum return_fault cut;
 static unsigned selectors;
 static const unsigned cc_offsets[]={0x2c,4,0xac,0x604};
 
+#include "test_pro112_owner_pi.inc"
+
 void __wrap_osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
+    if(gen2 && selectors>=4) { pi_select(os,off,n,value);return; }
     if(returning) {
         static const unsigned targets[]={0x18000000,0x1810a000,0x18000000,0x18100000,0x18000000};
         static const unsigned prior[]={0,2,89,89,93};

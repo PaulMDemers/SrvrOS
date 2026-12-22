@@ -4,10 +4,11 @@
 struct limine_memmap_response;
 enum { PRO112_ROM_WORDS=76, PRO112_ROM_READS=87, PRO112_CC_READS=4 };
 struct pro112_stop_receipt {
-    unsigned port_status, cfg_reads, offsets[14], requests, offset, value;
+    unsigned port_status, cfg_reads, offsets[24], requests, offset, value;
     unsigned simulated_window, replies, chip, erom, rom_reads, rom_words;
     unsigned wrapper_request, wrapper_offset, simulated_wrapper, pci_header, cc_reads;
     uint32_t cc_values[PRO112_CC_READS];
+    unsigned core_steps, pi_reads, pi_word;
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -31,9 +32,14 @@ const struct pro112_stop_receipt *pro112_erom_once(const struct limine_memmap_re
 const struct pro112_stop_receipt *pro112_return_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc);
 
+/* One independently captured Gen2 shadow halfword after selector 16. */
+const struct pro112_stop_receipt *pro112_pciepi_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi);
+
 #ifdef SRVROS_PRO112_OWNER
 /* Dedicated adapter linkage. The ordinary Air adapter cannot satisfy it. */
-bool pro112_owner_read(uintptr_t address,unsigned window);
+bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width);
 bool pro112_owner_take(const struct sta_bus *,struct sta_result *);
 bool pro112_stop_attach(const struct sta_bus *,struct sta_result *);
 #endif

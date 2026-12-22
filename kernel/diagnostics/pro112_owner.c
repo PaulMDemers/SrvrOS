@@ -19,12 +19,25 @@ static struct intel_alias_ram_catalog catalog;
 static struct pro112_stop_receipt receipt;
 static struct sta_result result;
 static bool claimed,armed;
-enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT };
+enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
+enum { PI_PAGE=0x18003000, PI_WRAPPER=0x18103000, PI_OFFSET=0x800, PI_WORD=0x3801 };
+/* STA requests 5..16. The first visit to Gen2 uses the legacy selector.
+ * The second uses +70 directly. Never derive addresses from ROM data. */
+static const struct pro112_field core_order[]={
+    {0x80,COMMON_PAGE},{LEGACY_WRAP,COMMON_WRAPPER},
+    {0x80,0x18001000},{LEGACY_WRAP,0x18101000},
+    {0x80,0x18002000},{LEGACY_WRAP,0x18102000},
+    {0x80,PI_PAGE},{LEGACY_WRAP,PI_WRAPPER},
+    {0x80,0x18004000},{LEGACY_WRAP,0x18104000},
+    {0x80,PI_PAGE},{GEN2_WRAP,PI_WRAPPER}
+};
+enum { CORE_STEPS=sizeof core_order/sizeof *core_order };
+_Static_assert(CORE_STEPS==12,"Gen2 selector count");
 /* Fixed-slice measurements reordered for STA. The third register lives
  * in the ChipCommon window, independent of the PCI capability at +ac. */
 static const struct pro112_field cc_order[PRO112_CC_READS]={
@@ -37,9 +50,10 @@ static const struct pci_device *card,*port;
 /* A pointer into either aperture resolves only to private RAM. No actual
  * physical addresses for pool allocations are computed. */
 static _Alignas(4096) struct pro112_scratch {
-    uint32_t regs[32768/4];
+    union { uint32_t regs[32768/4]; uint16_t halves[32768/2]; };
     uint8_t ram[2097152],pool[65536];
     uint32_t rom[PRO112_ROM_WORDS],cc[PRO112_CC_READS],pci[64];
+    uint16_t pi;
 } scratch;
 
 static bool blank(size_t length) {
@@ -111,14 +125,22 @@ static bool snapshot(void) {
 /* The adapter samples WIN before entering STA. STA reads +88 and WIN.
  * Only after the modeled selection may it walk the saved PCI capabilities.
  * Repeated offsets are intentional. No callback performs a PCI read. */
-static const unsigned order[]={0x80,0x88,0x80, 8,12,4,0x34,0x48,0x48,0x58,0x58,0x68,0x68,0xac};
-enum { BEFORE_SELECT=3, THROUGH_CAPS=sizeof order/sizeof *order };
+static const unsigned order[]={
+    0x80,0x88,0x80, 8,12,4,0x34,0x48,0x48,0x58,0x58,0x68,0x68,0xac,
+    /* A second capability walk between selector requests 14 and 15. */
+    12,4,0x34,0x48,0x48,0x58,0x58,0x68,0x68,0xac
+};
+enum { BEFORE_SELECT=3, THROUGH_CAPS=14, THROUGH_GEN2=sizeof order/sizeof *order };
 _Static_assert(sizeof order==sizeof receipt.offsets,"PCI receipt size");
+static bool wrapper_selected(void);
 static unsigned read_snapshot(unsigned off) {
     unsigned i=receipt.cfg_reads++;
-    if(i>=THROUGH_CAPS)return UINT32_MAX;
+    if(i>=THROUGH_GEN2)return UINT32_MAX;
     receipt.offsets[i]=off;
     if(off!=order[i] || (i>=BEFORE_SELECT && !receipt.simulated_window))return UINT32_MAX;
+    if(i>=THROUGH_CAPS && (stop_at!=STOP_AFTER_PI || receipt.requests!=14 ||
+       receipt.core_steps!=10 || !wrapper_selected() || scratch.pci[off/4]!=config[off/4]))
+        return UINT32_MAX;
     return scratch.pci[off/4];
 }
 
@@ -142,7 +164,12 @@ static void scrub(void) {
 }
 
 static bool retire_aperture(void) {
-    if(receipt.simulated_window==COMMON_PAGE && receipt.rom_reads) {
+    if(receipt.core_steps) {
+        if(receipt.core_steps==CORE_STEPS) {
+            if(scratch.halves[PI_OFFSET/2]!=PI_WORD)return false;
+            scratch.halves[PI_OFFSET/2]=0;
+        }
+    } else if(receipt.simulated_window==COMMON_PAGE && receipt.rom_reads) {
         for(unsigned i=0;i<PRO112_CC_READS;i++) {
             unsigned index=cc_order[i].offset/4;
             if(scratch.regs[index]!=cc_order[i].expected)return false;
@@ -166,12 +193,44 @@ static bool cc_matches(void) {
 }
 
 static bool wrapper_selected(void) {
-    return receipt.wrapper_request==LEGACY_WRAP && receipt.wrapper_offset==GEN2_WRAP &&
-           receipt.simulated_wrapper==COMMON_WRAPPER && receipt.pci_header==0x20010 &&
-           scratch.pci[GEN2_WRAP/4]==COMMON_WRAPPER && scratch.pci[0x80/4]==COMMON_PAGE &&
-           scratch.pci[LEGACY_WRAP/4]==receipt.pci_header && config[LEGACY_WRAP/4]==receipt.pci_header &&
-           config[GEN2_WRAP/4]==0x18101000 &&
+    /* At an odd step the primary has advanced and the previous wrapper
+     * is still selected. No register read is allowed between the pair. */
+    unsigned done=receipt.core_steps;
+    if(done>CORE_STEPS)return false;
+    unsigned pairs=done/2;
+    unsigned primary=done?core_order[(done-1)&~1u].expected:COMMON_PAGE;
+    unsigned secondary=pairs?core_order[2*pairs-1].expected:COMMON_WRAPPER;
+    unsigned request=pairs?core_order[2*pairs-1].offset:LEGACY_WRAP;
+    return receipt.wrapper_request==request && receipt.wrapper_offset==GEN2_WRAP &&
+           receipt.simulated_wrapper==secondary && receipt.simulated_window==primary &&
+           scratch.pci[GEN2_WRAP/4]==secondary && scratch.pci[0x80/4]==primary &&
+           receipt.pci_header==0x20010 && scratch.pci[LEGACY_WRAP/4]==receipt.pci_header &&
+           config[LEGACY_WRAP/4]==receipt.pci_header && config[GEN2_WRAP/4]==0x18101000 &&
            config[0x80/4]==0x18001000;
+}
+
+static bool select_core(unsigned off,unsigned value) {
+    unsigned i=receipt.core_steps;
+    if(i>=CORE_STEPS || receipt.requests!=5+i || receipt.cc_reads!=PRO112_CC_READS ||
+       receipt.cfg_reads!=(i<10?THROUGH_CAPS:THROUGH_GEN2) ||
+       result.reads!=2+PRO112_ROM_READS+PRO112_CC_READS || !wrapper_selected() ||
+       off!=core_order[i].offset || value!=core_order[i].expected)return false;
+    if(!i && !retire_aperture())return false;
+    if(off==0x80) {
+        scratch.pci[0x80/4]=value;
+        receipt.simulated_window=value;
+    } else {
+        scratch.pci[GEN2_WRAP/4]=value;
+        receipt.wrapper_request=off;
+        receipt.simulated_wrapper=value;
+    }
+    receipt.core_steps++;
+    if(!wrapper_selected())return false;
+    if(receipt.core_steps==CORE_STEPS) {
+        if(scratch.pi!=PI_WORD || !blank(offsetof(struct pro112_scratch,pool)))return false;
+        scratch.halves[PI_OFFSET/2]=scratch.pi;
+    }
+    return true;
 }
 
 static bool selector(unsigned off,unsigned value) {
@@ -179,7 +238,8 @@ static bool selector(unsigned off,unsigned value) {
     receipt.offset=off;
     receipt.value=value;
     if(result.step!=2 || result.refused)return false;
-    if(stop_at==STOP_RESELECT && receipt.requests==4) {
+    if(stop_at==STOP_AFTER_PI && receipt.requests>=5)return select_core(off,value);
+    if(stop_at>=STOP_RESELECT && receipt.requests==4) {
         if(off!=LEGACY_WRAP || value!=COMMON_WRAPPER || receipt.simulated_window!=COMMON_PAGE ||
            receipt.rom_reads!=PRO112_ROM_READS || receipt.cc_reads ||
            scratch.pci[LEGACY_WRAP/4]!=0x20010 || scratch.pci[GEN2_WRAP/4]!=0x18101000)return false;
@@ -201,7 +261,7 @@ static bool selector(unsigned off,unsigned value) {
               receipt.simulated_window==COMMON_PAGE && receipt.cfg_reads==THROUGH_CAPS &&
               receipt.replies==2 && result.reads==2 && rom_matches() && retire_aperture()) {
         for(unsigned i=0;i<PRO112_ROM_WORDS;i++)scratch.regs[i]=scratch.rom[i];
-    } else if(receipt.requests==3 && stop_at==STOP_RESELECT && value==COMMON_PAGE &&
+    } else if(receipt.requests==3 && stop_at>=STOP_RESELECT && value==COMMON_PAGE &&
               receipt.simulated_window==EROM_PAGE && receipt.rom_reads==PRO112_ROM_READS &&
               receipt.rom_words==PRO112_ROM_WORDS && result.reads==2+PRO112_ROM_READS &&
               rom_matches() && cc_matches() && retire_aperture()) {
@@ -222,12 +282,23 @@ static const uint8_t rom_order[]={
 };
 _Static_assert(sizeof rom_order==PRO112_ROM_READS,"STA enumeration order");
 
-/* Called only for 32-bit reads. Check the entire pointer before allowing
+/* Check the width and the entire pointer before allowing
  * the OSL load, even if an unrelated address has the same low dword. */
-bool pro112_owner_read(uintptr_t address,unsigned window) {
-    if(receipt.simulated_window!=window || receipt.cfg_reads!=THROUGH_CAPS ||
-       result.step!=2 || result.refused || receipt.replies+receipt.rom_reads+receipt.cc_reads!=result.reads)
+bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width) {
+    if(receipt.simulated_window!=window ||
+       receipt.cfg_reads!=(receipt.core_steps==CORE_STEPS?THROUGH_GEN2:THROUGH_CAPS) ||
+       result.step!=2 || result.refused || receipt.replies+receipt.rom_reads+receipt.cc_reads+receipt.pi_reads!=result.reads)
         return false;
+    if(window==PI_PAGE) {
+        if(stop_at!=STOP_AFTER_PI || receipt.requests!=16 || receipt.core_steps!=CORE_STEPS ||
+           !wrapper_selected() || receipt.pi_reads || width!=2 ||
+           address!=(uintptr_t)&scratch.halves[PI_OFFSET/2] ||
+           scratch.pi!=PI_WORD || scratch.halves[PI_OFFSET/2]!=scratch.pi)return false;
+        receipt.pi_word=scratch.halves[PI_OFFSET/2];
+        receipt.pi_reads++;
+        return true;
+    }
+    if(width!=4)return false;
     if(window==EROM_PAGE) {
         if(stop_at<STOP_RETURN || receipt.requests!=2 || receipt.replies!=2 ||
            receipt.rom_reads>=PRO112_ROM_READS)return false;
@@ -239,7 +310,7 @@ bool pro112_owner_read(uintptr_t address,unsigned window) {
         return true;
     }
     if(window!=COMMON_PAGE)return false;
-    if(receipt.requests==4 && stop_at==STOP_RESELECT) {
+    if(receipt.requests==4 && stop_at>=STOP_RESELECT) {
         unsigned i=receipt.cc_reads;
         if(!wrapper_selected() || i>=PRO112_CC_READS)return false;
         unsigned index=cc_order[i].offset/4;
@@ -278,13 +349,18 @@ static bool expected_sequence(void) {
         return !receipt.simulated_window && receipt.cfg_reads==BEFORE_SELECT &&
             !receipt.replies && receipt.requests==1 && receipt.value==COMMON_PAGE &&
             receipt.callbacks==3;
-    if(receipt.cfg_reads!=THROUGH_CAPS || receipt.replies!=2 ||
+    if(receipt.cfg_reads!=(stop_at==STOP_AFTER_PI?THROUGH_GEN2:THROUGH_CAPS) || receipt.replies!=2 ||
        receipt.chip!=CHIP_ID || receipt.erom!=EROM_PAGE)return false;
     if(stop_at==STOP_EROM)
         return receipt.simulated_window==COMMON_PAGE && receipt.requests==2 &&
             receipt.value==EROM_PAGE && receipt.callbacks==17 && !receipt.rom_reads;
-    if(receipt.value!=COMMON_PAGE || receipt.rom_reads!=PRO112_ROM_READS ||
-       receipt.rom_words!=PRO112_ROM_WORDS)return false;
+    if(receipt.rom_reads!=PRO112_ROM_READS || receipt.rom_words!=PRO112_ROM_WORDS)return false;
+    if(stop_at==STOP_AFTER_PI)
+        return receipt.core_steps==CORE_STEPS && receipt.requests==17 && receipt.value==0x18004000 &&
+            receipt.cc_reads==PRO112_CC_READS && receipt.wrapper_request==GEN2_WRAP &&
+            receipt.simulated_window==PI_PAGE && receipt.simulated_wrapper==PI_WRAPPER &&
+            receipt.pi_reads==1 && receipt.pi_word==PI_WORD && receipt.callbacks==134;
+    if(receipt.value!=COMMON_PAGE)return false;
     if(stop_at==STOP_RETURN)
         return receipt.simulated_window==EROM_PAGE && receipt.requests==3 &&
             receipt.callbacks==18+PRO112_ROM_READS;
@@ -294,7 +370,7 @@ static bool expected_sequence(void) {
 
 static const struct pro112_stop_receipt *observe(const struct limine_memmap_response *map,
         enum boundary boundary,uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,
-        const uint32_t *cc,size_t ncc) {
+        const uint32_t *cc,size_t ncc,uint16_t pi) {
     if(claimed)return NULL;
     claimed=true;
     stop_at=boundary;
@@ -302,16 +378,18 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
     saved_chip=chip;
     saved_erom=erom;
     if(!blank(sizeof scratch))return &receipt;
-    if(boundary==STOP_RESELECT && (!cc || ncc!=PRO112_CC_READS))return &receipt;
+    if(boundary==STOP_AFTER_PI && pi!=PI_WORD)return &receipt;
+    if(boundary>=STOP_RESELECT && (!cc || ncc!=PRO112_CC_READS))return &receipt;
     if(boundary>=STOP_RETURN) {
         if(!words || count!=PRO112_ROM_WORDS)return &receipt;
         for(unsigned i=0;i<PRO112_ROM_WORDS;i++)scratch.rom[i]=words[i];
         if(!rom_matches()) { scrub();return &receipt; }
     }
-    if(boundary==STOP_RESELECT) {
+    if(boundary>=STOP_RESELECT) {
         for(unsigned i=0;i<PRO112_CC_READS;i++)scratch.cc[i]=cc[i];
         if(!cc_matches()) { scrub();return &receipt; }
     }
+    scratch.pi=pi;
     root=vmm_kernel_address_space();
     receipt.port_status=pro112_wlan_rp03_device();
     if((receipt.port_status!=0x10000e && receipt.port_status!=0x11000e) ||
@@ -334,8 +412,10 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
     receipt.timed_out=result.timed_out;
     receipt.unexpected=!retire_aperture() ||
         (stop_at>=STOP_RETURN && !rom_matches()) ||
-        (stop_at==STOP_RESELECT && !cc_matches()) ||
-        result.reads!=receipt.replies+receipt.rom_reads+receipt.cc_reads || result.writes || result.attached || result.queried ||
+        (stop_at>=STOP_RESELECT && !cc_matches()) ||
+        (stop_at==STOP_AFTER_PI && scratch.pi!=PI_WORD) ||
+        result.reads!=receipt.replies+receipt.rom_reads+receipt.cc_reads+receipt.pi_reads ||
+        result.writes || result.attached || result.queried ||
         result.ring_count || result.map_count || result.active || result.packets ||
         result.attempted || result.mastered || result.published || result.activation ||
         result.up || result.powered || result.pending || result.init_calls || result.reset_calls;
@@ -359,20 +439,26 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
 }
 
 const struct pro112_stop_receipt *pro112_owner_once(const struct limine_memmap_response *map) {
-    return observe(map,STOP_FIRST,0,0,NULL,0,NULL,0);
+    return observe(map,STOP_FIRST,0,0,NULL,0,NULL,0,0);
 }
 
 const struct pro112_stop_receipt *pro112_chipcommon_once(const struct limine_memmap_response *map,
                                                         uint32_t chip,uint32_t erom) {
-    return observe(map,STOP_EROM,chip,erom,NULL,0,NULL,0);
+    return observe(map,STOP_EROM,chip,erom,NULL,0,NULL,0,0);
 }
 
 const struct pro112_stop_receipt *pro112_erom_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count) {
-    return observe(map,STOP_RETURN,chip,erom,words,count,NULL,0);
+    return observe(map,STOP_RETURN,chip,erom,words,count,NULL,0,0);
 }
 
 const struct pro112_stop_receipt *pro112_return_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc) {
-    return observe(map,STOP_RESELECT,chip,erom,words,count,cc,ncc);
+    return observe(map,STOP_RESELECT,chip,erom,words,count,cc,ncc,0);
+}
+
+const struct pro112_stop_receipt *pro112_pciepi_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi) {
+    return observe(map,STOP_AFTER_PI,chip,erom,words,count,cc,ncc,pi);
 }
