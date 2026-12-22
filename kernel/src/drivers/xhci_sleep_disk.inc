@@ -2,7 +2,7 @@
  * retired DMA pages. No mounted filesystem or second disk registration. */
 static struct sleep_disk_source {
     struct xhci_device *old;
-    xhci_sleep_inspector inspect;
+    struct xhci_sleep_ops ops;
     struct sleep_serial serial;
     uint8_t sector[512],descriptor[18],config[PMM_FRAME_SIZE];
     uint16_t length;
@@ -59,8 +59,15 @@ static enum xhci_air72_command_result sleep_read_disk(struct sleep_disk_source *
     /* Reuse the existing read-only block and partition views. No new
      * devices or hot-plug callbacks. Only the VM retains this binding. */
     if(!usb_storage_resume_readonly(old,next,fresh,storage_bulk_transfer,src->sector))return XHCI_AIR_MEDIA;
-    if(!usb_storage_inspect_readonly(next,src->inspect,publish) ||
-       (!publish && (!next->retired || next->bulk || !next->block || next->block->private_data)))return XHCI_AIR_WORKSPACE;
+    if(!usb_storage_inspect_readonly(next,src->ops.inspect,true))return XHCI_AIR_WORKSPACE;
+    bool saved=sleep_port_at(fresh,0) && !fresh->bulk_failed && !fresh->bulk_pending &&
+        !xhci.command_failed && !xhci.command_pending && !xhci.sync_users &&
+        !scheduler_io_active() && src->ops.record(next->block);
+    if(!publish || !saved) {
+        if(!usb_storage_retire(next) || !next->retired || next->bulk || !next->block ||
+           next->block->private_data || next->block->write || next->block->flush)return XHCI_AIR_FINAL;
+    }
+    if(!saved)return XHCI_AIR_RECEIPT;
     if(!sleep_port_at(fresh,0) || fresh->bulk_failed || fresh->bulk_pending || fresh->control_failed ||
        fresh->control_pending || xhci.sync_users || xhci.storage_sync_owner || xhci.command_pending ||
        xhci.command_failed || xhci.command_pointer_mismatches || xhci.addressed_devices!=1 ||
@@ -74,7 +81,7 @@ static enum xhci_air72_command_result sleep_recover_disk(struct sleep_disk_sourc
         uint64_t pool,struct xhci_device **out) {
     struct xhci_device *old=src->old;
     bool publish=xhci.pci && xhci.pci->vendor_id==0x1b36;
-    if(!old || !src->inspect || !workspace_only || !xhci.pci || sleep_private || xhci.operational || scheduler_io_active() ||
+    if(!old || !src->ops.inspect || !src->ops.record || !workspace_only || !xhci.pci || sleep_private || xhci.operational || scheduler_io_active() ||
        xhci.command_pending || xhci.command_failed || xhci.sync_users || xhci.storage_sync_owner ||
        xhci_poll_worker_started || hotplug_enabled || !old->present || !old->storage.block ||
        old->storage.block->private_data!=&old->storage || old->storage.block->write || old->storage.block->flush ||

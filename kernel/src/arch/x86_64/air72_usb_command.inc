@@ -24,8 +24,17 @@ static bool air_inspect_workspace(struct block_device *parent) {
     if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !air_dma_ready()) return false;
     console_set_serial_output(false);
     console_set_framebuffer_muted(true);
-    return console_framebuffer_muted() && workspace_sleep_inspect(parent) &&
+    return console_framebuffer_muted() && workspace_log_s3_check(parent) &&
         scheduler_s3_parked() && lapic_periodic_timer_paused() && air_dma_ready();
+}
+
+static bool air_record_workspace(struct block_device *parent) {
+    if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !console_framebuffer_muted() ||
+        !air_dma_ready()) return false;
+    console_printf("air72-wake: revision=21 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
+        (uint64_t)s3_resume_pm1_status,(uint64_t)s3_resume_lid_status);
+    return workspace_log_s3_save(parent) && scheduler_s3_parked() &&
+        lapic_periodic_timer_paused() && air_dma_ready();
 }
 
 static bool air_command_reserve(void) {
@@ -38,8 +47,8 @@ static bool air_command_reserve(void) {
                                VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE);
     if (mapped) air_unit_root=root;
     bool direct=mapped && air_dma_ready();
-    bool fresh=direct && xhci_air72_reserve(air_inspect_workspace);
+    bool fresh=direct && xhci_air72_reserve((struct xhci_sleep_ops){air_inspect_workspace,air_record_workspace});
     if (flags&(1u<<9)) __asm__ volatile ("sti" : : : "memory");
-    console_printf("air72-command: direct=%u fresh=%u read_only=1 workspace=1 sleep=0\n",(uint64_t)direct,(uint64_t)fresh);
+    console_printf("air72-command: direct=%u fresh=%u workspace=1 receipt=1 sleep=0\n",(uint64_t)direct,(uint64_t)fresh);
     return fresh;
 }

@@ -10542,7 +10542,7 @@ static void test_sleep_disk_private(void) {
     config[2]=sector[0]=serial.data[2]=0;
     assert(sleep_source.config[2]==9 && sleep_source.sector[0]==1 && sleep_source.serial.data[2]==65);
     xhci.operational=false;
-    sleep_source.inspect=inspect_stub;
+    sleep_source.ops=(struct xhci_sleep_ops){inspect_stub,inspect_stub};
     sleep_source.port=12;
     assert(sleep_recover_disk(&sleep_source,(uintptr_t)pool,NULL)==XHCI_AIR_LINK);
     assert(!old->slot_disabled && parent->private_data==&old->storage);
@@ -10588,9 +10588,11 @@ static void test_air72_command(void) {
         pci_command=6;
         xhci.operational=true;
         if (f==14) fail_after=20;
-        assert(!xhci_air72_reserve(NULL));
-        assert(xhci_air72_reserve(inspect_stub)==(f!=14));
-        assert(!xhci_air72_reserve(inspect_stub));
+        struct xhci_sleep_ops ops={inspect_stub,inspect_stub};
+        assert(!xhci_air72_reserve((struct xhci_sleep_ops){.inspect=inspect_stub}));
+        assert(!xhci_air72_reserve((struct xhci_sleep_ops){.record=inspect_stub}));
+        assert(xhci_air72_reserve(ops)==(f!=14));
+        assert(!xhci_air72_reserve(ops));
         pci_command=2;
         xhci.operational=false;
         assert(xhci_air72_command(xhci.pci,air_test_translation)==XHCI_AIR_BIND);

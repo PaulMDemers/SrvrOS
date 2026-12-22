@@ -1,6 +1,6 @@
 import unittest
 
-from air72_power import wake_observation, verify_entry_start, AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
+from air72_power import verify_wake_receipt, wake_observation, verify_entry_start, AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
@@ -427,7 +427,30 @@ class ConnectedPower(unittest.TestCase):
             for b in range(1, 5):
                 result = wake_observation(20, a, b, a, b)
                 self.assertEqual("marker matched" in result["meaning"], a == b == 4)
-        for bad_pattern in ((20, 4), (20, 4, 3, 4, 4), (20, 4, 2, 4),
+        session = "session-000663317c3f5c91-00"
+        receipt = volume.replace("revision=20", "revision=21").replace("read_only=1 workspace=1", "workspace=1 receipt=1")
+        boot = receipt.replace("workspace-log: snapshot=boot.log",
+            f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10\n"
+            "workspace-log: snapshot=boot.log").encode()
+        steps = [f"air72-step: {i} {label}" for i, label in enumerate(AIR_STEPS[:5], 1)]
+        wake_bytes = boot + "\n".join(["workspace: unmounted; USB writes disabled", steps[0],
+            "xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1", *steps[1:],
+            "air72-wake: revision=21 pm1=0x0000000000008101 lid=0x0000000000000000 context=1 vector_retired=1 timer=1 usb=1 workspace=1",
+            "workspace: ready at /work/srvros-work",
+            f"s3-receipt: startup_bytes={len(boot)} parked=1 inspected=1 reopened=1", ""]).encode()
+        self.assertTrue(verify_wake_receipt(boot, wake_bytes, session)["wake_verified"])
+        with self.assertRaises(ValueError):
+            verify_wake_receipt(boot, wake_bytes, session[:-1]+"1")
+        for bad in (wake_bytes[1:],wake_bytes[:-1],wake_bytes+wake_bytes,wake_bytes.replace(b"8101 lid", b"8001 lid"),
+                    wake_bytes.replace(b"0000 context", b"0001 context"),wake_bytes.replace(b"reopened=1", b"reopened=0"),
+                    wake_bytes.replace(b"air72-step: 3",b"air72-step: 5")):
+            with self.assertRaises(ValueError):
+                verify_wake_receipt(boot,bad,session)
+        for a in range(1,5):
+            for b in range(1,5):
+                self.assertEqual("receipt read back" in wake_observation(21,a,b,a,b)["meaning"], a==b==4)
+        for bad_pattern in ((21, 4), (21, 4, 3, 4, 4), (21, 4, 2, 4),
+                            (20, 4), (20, 4, 3, 4, 4), (20, 4, 2, 4),
                             (19, 4), (19, 4, 3, 4, 4), (19, 4, 2, 4), (18, 4), (18, 4, 3, 4, 4), (18, 4, 2, 4), (17, 4), (17, 4, 3, 4, 4), (17, 4, 2, 4),
                             (16, 2), (16, 1, 3, 2, 3), (16, 2, 3, 2),
                             (15, 2), (15, 3, 2, 3, 3), (15, 2, 3, 2),

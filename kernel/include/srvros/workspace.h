@@ -20,7 +20,8 @@ bool workspace_suspend_ready(void);
 uint64_t workspace_sleep_park(void);
 bool workspace_sleep_parked(uint64_t generation);
 /* Temporary read-only mount. Retains the original sleep ticket. */
-bool workspace_sleep_inspect(struct block_device *parent);
+bool workspace_sleep_inspect(struct block_device *parent, bool (*check)(void));
+uint64_t workspace_sleep_commit(struct block_device *parent, bool (*write)(void), bool (*verify)(void));
 bool workspace_sleep_reopen(uint64_t generation);
 /* CPU0 mounted-lifetime pin, not an I/O lock or permission to access raw blocks.
  * One owner; acquisition requires a healthy mount and no active I/O scope.

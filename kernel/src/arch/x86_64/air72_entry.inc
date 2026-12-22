@@ -1,6 +1,6 @@
 /* Air7,2 attended storage-only test. The only returning path is refusal
- * before SLP_EN. No device callbacks, logging, framebuffer access or
- * workspace publication. Only the private read probe can start DMA. */
+ * before SLP_EN. Only the isolated USB owner can start DMA and
+ * persist the session receipt. No normal dispatch or framebuffer. */
 enum { AIR_PM1 = 0x1804, AIR_S3_TYPE = 1 | (5 << 10), AIR_S3_REQUEST = AIR_S3_TYPE | (1 << 13) };
 
 static bool air_entry_resources(const uint8_t *fadt, unsigned size) {

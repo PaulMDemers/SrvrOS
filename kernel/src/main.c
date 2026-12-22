@@ -2788,11 +2788,21 @@ static void air72_arm_with_usb_halted(void) {
 }
 #endif
 
+static uint64_t q35_receipt_ticket;
 static bool q35_inspect_workspace(struct block_device *parent) {
     if (!scheduler_s3_park()) return false;
-    bool ok = workspace_sleep_inspect(parent) && scheduler_s3_parked() && !scheduler_io_active();
+    bool ok = workspace_log_s3_check(parent) && scheduler_s3_parked() && !scheduler_io_active();
     scheduler_s3_unpark();
     console_printf("q35-s3-usb: parked_inspection=%u\n", (uint64_t)ok);
+    return ok;
+}
+
+static bool q35_record_workspace(struct block_device *parent) {
+    if (!scheduler_s3_park()) return false;
+    q35_receipt_ticket = workspace_log_s3_save(parent);
+    bool ok = workspace_sleep_parked(q35_receipt_ticket) && scheduler_s3_parked() && !scheduler_io_active();
+    scheduler_s3_unpark();
+    console_printf("q35-s3-usb: receipt_readback=%u\n", (uint64_t)ok);
     return ok;
 }
 
@@ -3750,12 +3760,12 @@ void kmain(void) {
             bool rejected = checkpoint && !ehci_lid_desktop_report(release, &unowned) && !unowned;
             console_printf("q35-s3-usb: checkpoint=%u unowned_replace_refused=%u\n",
                 (uint64_t)checkpoint, (uint64_t)rejected);
-            uint64_t ticket = rejected ? workspace_sleep_park() : 0;
+            uint64_t ticket = rejected && workspace_log_s3_prepare(true) ? workspace_sleep_park() : 0;
             bool revoked = workspace_sleep_parked(ticket);
             bool restarted = revoked && xhci_sleep_q35(block_parent(workspace_parked_device()),
-                q35_sleep_while_halted, q35_inspect_workspace);
+                q35_sleep_while_halted, (struct xhci_sleep_ops){q35_inspect_workspace,q35_record_workspace});
             if(!restarted)halt_forever();
-            bool reopened = workspace_sleep_reopen(ticket);
+            bool reopened = q35_receipt_ticket > ticket && workspace_sleep_reopen(q35_receipt_ticket);
             console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
             bool saved = reopened && ehci_lid_desktop_report(release, &owned);
             bool retired = ehci_desktop_workspace_stop() && xhci_stop();
@@ -4598,6 +4608,11 @@ void kmain(void) {
                     if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();
                     console_write("Could not save refusal. Photograph the screen and restart manually.\n");
                     console_sync();
+                    halt_forever();
+                }
+                if (entry_trial && !workspace_log_s3_prepare(false)) {
+                    console_write("S3 startup log ownership check failed. Keeping USB online.\n");
+                    if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();
                     halt_forever();
                 }
                 uint64_t ticket=parking ? workspace_sleep_park() : 0;

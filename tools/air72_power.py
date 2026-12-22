@@ -240,10 +240,10 @@ def check_window_stop(log):
 
 
 def verify_entry_start(log):
-    """The terminal pilot never writes a post-S3 log. Read-only media checks use the signal."""
+    """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|20))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[01]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -324,6 +324,8 @@ def verify_entry_start(log):
         mode = " read_only=1" if revision >= 19 else ""
         if revision == 20:
             mode += " workspace=1"
+        if revision == 21:
+            mode = " workspace=1 receipt=1"
         if (command != [f"air72-command: direct=1 fresh=1{mode} sleep=0"] or
                 not log.index(nhi[0]) < log.index(command[0]) < log.index(rows[0])):
             raise ValueError("Missing or invalid Air USB command preparation")
@@ -342,11 +344,45 @@ def verify_entry_start(log):
                 revision=revision, ready=True, sleep_verified=False, wake_verified=False)
 
 
+def verify_wake_receipt(startup, report, session):
+    """Check a post-wake file. Later readback and halt still need the signal."""
+    header = startup.decode(errors="replace")
+    if verify_entry_start(header)["revision"] != 21 or not report.startswith(startup):
+        raise ValueError("Wake receipt does not continue this boot")
+    directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
+    if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
+            [row for row in header.splitlines() if row.startswith("workspace-log: directory=")] != [directory] or
+            header.count("workspace-log: snapshot=boot.log ") != 1 or not startup.endswith(b"\n") or
+            "air72-wake:" in header or "s3-receipt:" in header):
+        raise ValueError("Wrong wake receipt session")
+    body = report[len(startup):].decode(errors="replace")
+    rows = body.splitlines()
+    expected = f"s3-receipt: startup_bytes={len(startup)} parked=1 inspected=1 reopened=1"
+    wake = [row for row in rows if row.startswith("air72-wake:")]
+    match = re.fullmatch(r"air72-wake: revision=21 pm1=(0x[0-9a-f]{16}) lid=(0x[0-9a-f]{16}) "
+                         r"context=1 vector_retired=1 timer=1 usb=1 workspace=1", wake[0]) if len(wake)==1 else None
+    if (not match or not body.endswith(expected+"\n") or body.count("s3-receipt:") != 1 or
+            "air72-source-stop:" in body or "workspace-log: snapshot=" in body or "air72-entry:" in body):
+        raise ValueError("Missing or conflicting Air wake evidence")
+    pm1, lid = (int(value, 16) for value in match.groups())
+    if not (pm1 < 0xffff and pm1 & 0x8100 == 0x8100 and lid < 0xff and not lid & 1):
+        raise ValueError("Missing fresh power-button wake status")
+    steps = [f"air72-step: {i} {label}" for i, label in enumerate(AIR_STEPS[:5], 1)]
+    order = ["workspace: unmounted; USB writes disabled", steps[0],
+             "xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1", *steps[1:],
+             wake[0], "workspace: ready at /work/srvros-work", expected]
+    if ([row for row in rows if row.startswith("air72-step:")] != steps or
+            [row for row in rows if row in order] != order):
+        raise ValueError("Invalid park, wake or workspace ordering")
+    return dict(session=session, pm1=hex(pm1), lid=hex(lid), wake_verified=True,
+                workspace_reopened=True, receipt_bytes=len(report))
+
+
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 20 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 21 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 20:
+    if 4 <= revision <= 21:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -445,6 +481,12 @@ def wake_observation(revision, count, second=None, *repeat):
             groups[4] = ("descriptor, serial or link mismatch", "endpoint setup or sector check failed",
                          "read-only workspace inspection or retirement failed",
                          "workspace marker matched, unmounted and USB halted")
+        if revision == 21:
+            groups[3] = groups[3][:2] + ("port, address or descriptor recovery failed",
+                                         "wake receipt write, close or readback failed")
+            groups[4] = ("descriptor, serial or link mismatch", "endpoint setup or sector check failed",
+                         "read-only workspace or session mismatch",
+                         "wake receipt read back, unmounted and USB halted")
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         result = dict(short=(count, second), long_end=True, meaning=groups[count][second-1])
@@ -1390,14 +1432,19 @@ if __name__ == "__main__":
     mode.add_argument("--sleep", action="store_true", help="verify attended Air7,2 connected idle and wake")
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
+    parser.add_argument("--wake-log", type=Path, help="verify the matching revision 21 wake.log")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, pass both groups on revisions 4 through 20 and optionally both copies on 12 through 20")
+                        help="one observed count per long ending, pass both groups on revisions 4 through 21 and optionally both copies on 12 through 21")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")
+    if args.wake_log and not args.s3_entry:
+        parser.error("--wake-log requires --s3-entry")
     log = args.log.read_text(errors="replace")
     if args.s3_entry:
         result = {"startup": verify_entry_start(log)}
+        if args.wake_log:
+            result["receipt"] = verify_wake_receipt(args.log.read_bytes(), args.wake_log.read_bytes(), args.log.parent.name)
         if args.short_before_long is not None:
             if len(args.short_before_long) > 4:
                 parser.error("Too many signal groups")

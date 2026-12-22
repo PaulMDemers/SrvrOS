@@ -225,6 +225,9 @@ def main():
         wake_line = ("q35-s3-status: pm1=%s lid=0" % status[0]).encode()
         assert report.count(base_line) == report.count(wake_line) == 1
         assert report.count(b"xhci-media: port=1 speed=4 packet=1024/1024") == 1
+        receipt = image.read("srvros-work/wake.log")
+        assert report.startswith(receipt) and receipt.count(b"s3-receipt: ") == 1
+        assert re.search(rb"s3-receipt: startup_bytes=[1-9][0-9]* parked=1 inspected=1 reopened=1\n$", receipt)
         assert b"q35-s3-usb: mounted=1" in report
         inspection = report.split(b"xhci-reset-command: fresh=1 completion=1 dispatch=0", 1)[1].split(
             b"q35-s3-usb: parked_inspection=1", 1)[0]
@@ -243,6 +246,8 @@ def main():
             b"q35-s3-usb: decode=1 master_off=1 halted=1 state_lost=1") < report.index(
             b"xhci-reset-command: fresh=1 completion=1 dispatch=0") < report.index(
             b"q35-s3-usb: parked_inspection=1") < report.index(
+            b"s3-receipt: startup_bytes=") < report.index(
+            b"q35-s3-usb: receipt_readback=1") < report.index(
             b"xhci-reset-read: result=4 workspace=1") < report.index(
             b"xhci-reset: halted=1 cleared=1 fresh=1 devices=1 port=1 speed=4 "
             b"serial=1 descriptors=1 geometry=1 sector=1") < report.index(
@@ -265,7 +270,7 @@ def main():
                "interrupt_delivery_verified": True,
                "pm1_before_sleep": baseline[0][1], "fresh_wake_status": True,
                "early_pm1_status": status[0], "workspace_parked_before_sleep": True, "usb_state_lost": True,
-               "parked_workspace_inspected": True, "inspection_files": 802,
+               "receipt_readback": True, "parked_workspace_inspected": True, "inspection_files": 802,
                "disk_identity_revalidated": True, "controller_rebuilt": True,
                "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")

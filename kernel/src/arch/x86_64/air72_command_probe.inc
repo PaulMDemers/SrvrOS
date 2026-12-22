@@ -20,10 +20,11 @@ static unsigned air_command_probe(const struct air_routes *s) {
         case XHCI_AIR_COMPLETION: signal=32; break;
         case XHCI_AIR_STOP: signal=24; break;
         case XHCI_AIR_LINK: signal=33; break;
-        case XHCI_AIR_DESCRIPTOR: signal=34; break;
+        case XHCI_AIR_DESCRIPTOR: signal=33; break;
         case XHCI_AIR_SERIAL: signal=41; break;
         case XHCI_AIR_ENDPOINTS: case XHCI_AIR_MEDIA: signal=42; break;
         case XHCI_AIR_WORKSPACE: signal=43; break;
+        case XHCI_AIR_RECEIPT: signal=34; break;
         case XHCI_AIR_FINAL: signal=24; break;
         case XHCI_AIR_DONE: signal=44; break;
         }

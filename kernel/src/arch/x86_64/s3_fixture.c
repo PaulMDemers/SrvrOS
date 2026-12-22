@@ -8,6 +8,7 @@
 #include <srvros/pci.h>
 #include <srvros/xhci.h>
 #include <srvros/workspace.h>
+#include <srvros/workspace_log.h>
 #include <srvros/pmm.h>
 #include <srvros/pro81_sleep_aml.h>
 #include <srvros/s3_interrupts.h>
@@ -701,13 +702,14 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
         const struct acpi_table_info *fadt = air72_single_table(0x50434146);
         bool reset = fadt && air_entry_resources(pmm_phys_to_virt(fadt->physical_address), fadt->length);
         console_write("\nPHYSICAL S3 TEST   |   Keep AC and workspace USB attached. Leave the lid open.\n"
+                      "After wake, SrvrOS will save a new wake.log to this session.\n"
                       "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
                       "If still dark, tap power ONCE and release. Count TWO groups of 1-4 short flashes.\n"
                       "Each group ends with a LONG light. The pair repeats once after a pause.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=20 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=21 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }

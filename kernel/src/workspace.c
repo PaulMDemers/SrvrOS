@@ -200,7 +200,7 @@ uint64_t workspace_sleep_park(void) {
 
 /* CPU0, before exposing a replacement transport. Only the parked
  * partition is eligible. Discard cached data on both sides of the test. */
-bool workspace_sleep_inspect(struct block_device *parent) {
+bool workspace_sleep_inspect(struct block_device *parent, bool (*check)(void)) {
     uint64_t ticket = sleep_park.generation;
     struct block_device *volume = sleep_park.volume;
     char compact[9];
@@ -212,7 +212,7 @@ bool workspace_sleep_inspect(struct block_device *parent) {
     bool ok = false;
     if (find_volume(serial, parent) == volume && workspace_sleep_parked(ticket) &&
         exfat_mount_inspection("/work", volume)) {
-        bool valid = !fs_is_writable("/work") && marker_valid(compact);
+        bool valid = !fs_is_writable("/work") && marker_valid(compact) && (!check || check());
         ok = fs_unmount("/work") && valid && !vfs_lookup("/work") &&
             block_claim_available(parent, NULL) && workspace_sleep_parked(ticket);
     }
@@ -267,6 +267,19 @@ bool workspace_mount(const char *uuid) {
 
 bool workspace_sleep_reopen(uint64_t generation) {
     return generation && mount_checked(active_uuid, generation);
+}
+
+/* Isolated boot probe only. Revoke write authority before readback.
+ * Never reuse a ticket, even if the diagnostic writer reports failure. */
+uint64_t workspace_sleep_commit(struct block_device *parent, bool (*write)(void), bool (*verify)(void)) {
+    uint64_t ticket = sleep_park.generation;
+    if (!parent || parent != sleep_park.parent || !write || !verify ||
+        !scheduler_s3_parked() || !workspace_sleep_parked(ticket) ||
+        !workspace_sleep_reopen(ticket)) return 0;
+    bool saved = write();
+    uint64_t next = workspace_sleep_park();
+    return saved && next > ticket && scheduler_s3_parked() &&
+        workspace_sleep_inspect(parent, verify) ? next : 0;
 }
 
 static bool flush_locked(bool process_files) {

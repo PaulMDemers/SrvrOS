@@ -101,7 +101,30 @@ static void reset(void) {
     dir=(struct vfs_node){.type=VFS_NODE_DIRECTORY};
     marker=(struct vfs_node){.type=VFS_NODE_FILE,.size=sizeof(marker_text)-1};
 }
+static bool cpu_parked;
+bool scheduler_s3_parked(void) { return cpu_parked; }
+static unsigned report_fault;
+static bool write_receipt(void) {
+    assert(mounted && active && disks[0].write && disks[0].flush);
+    return report_fault!=1;
+}
+static bool verify_receipt(void) {
+    assert(mounted && !active && !disks[0].write && !disks[0].flush);
+    return report_fault!=2;
+}
 static void sleep_roundtrip(void) {
+    for(report_fault=0;report_fault<3;report_fault++) {
+        reset();assert(workspace_mount("37d8c5d0"));
+        uint64_t before=workspace_sleep_park();
+        assert(before && !workspace_sleep_commit(disks,write_receipt,verify_receipt));
+        cpu_parked=true;
+        assert(!workspace_sleep_commit(disks+1,write_receipt,verify_receipt));
+        uint64_t after=workspace_sleep_commit(disks,write_receipt,verify_receipt);
+        assert(!mounted && !active && !disks[0].write && !workspace_sleep_parked(before));
+        assert(report_fault?!after:after>before && workspace_sleep_parked(after));
+        cpu_parked=false;
+    }
+    puts("workspace-host: PASS wake receipt repark and independent readback");
     reset();
     assert(!workspace_sleep_park() && !workspace_sleep_reopen(0));
     assert(workspace_mount("37d8c5d0"));
@@ -110,12 +133,12 @@ static void sleep_roundtrip(void) {
     assert(ticket && workspace_sleep_parked(ticket) && !mounted && !active);
     assert(flushes==1 && file_syncs==1 && disables==1 && !disks[0].write && !disks[0].flush);
     assert(!workspace_mount("37d8c5d0") && !workspace_sleep_reopen(ticket+1));
-    assert(!workspace_sleep_inspect(NULL) && !workspace_sleep_inspect(disks+1));
-    dirty=true;assert(!workspace_sleep_inspect(disks));dirty=false;
-    bad_marker=true;assert(!workspace_sleep_inspect(disks) && !mounted);bad_marker=false;
-    missing=true;assert(!workspace_sleep_inspect(disks) && !mounted);missing=false;
-    count=2;assert(!workspace_sleep_inspect(disks) && !mounted);count=1;
-    assert(workspace_sleep_inspect(disks) && !mounted && workspace_sleep_parked(ticket));
+    assert(!workspace_sleep_inspect(NULL,NULL) && !workspace_sleep_inspect(disks+1,NULL));
+    dirty=true;assert(!workspace_sleep_inspect(disks,NULL));dirty=false;
+    bad_marker=true;assert(!workspace_sleep_inspect(disks,NULL) && !mounted);bad_marker=false;
+    missing=true;assert(!workspace_sleep_inspect(disks,NULL) && !mounted);missing=false;
+    count=2;assert(!workspace_sleep_inspect(disks,NULL) && !mounted);count=1;
+    assert(workspace_sleep_inspect(disks,NULL) && !mounted && workspace_sleep_parked(ticket));
     assert(invalidations==10 && enables==1 && !raw_writes && !disks[0].write && !disks[0].flush);
     puts("workspace-host: PASS read-only inspection, cache purge and marker rejection");
     count=2;assert(!workspace_sleep_reopen(ticket) && enables==1);count=1;

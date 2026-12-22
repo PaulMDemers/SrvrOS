@@ -4,14 +4,14 @@
 enum { AIR_SCRATCH = 16, AIR_RINGS = 5 + AIR_SCRATCH, AIR_PAGES = AIR_RINGS + SLEEP_DISK_PAGES };
 static uint64_t air_arena;
 
-bool xhci_air72_reserve(xhci_sleep_inspector inspect) {
-    if (!inspect || air_arena || !air72_reset_armed || air72_reset_attempted ||
+bool xhci_air72_reserve(struct xhci_sleep_ops ops) {
+    if (!ops.inspect || !ops.record || air_arena || !air72_reset_armed || air72_reset_attempted ||
         !air72_usb_owner(xhci.pci,true) || required_scratchpads(xhci.hcs_params2)!=AIR_SCRATCH ||
         xhci.db_base!=0x3000) return false;
     air_arena=pmm_alloc_frames_tagged(AIR_PAGES,PMM_FRAME_DMA);
     if (!air_arena) return false;
     zero_bytes(pmm_phys_to_virt(air_arena),AIR_PAGES*PMM_FRAME_SIZE);
-    sleep_source.inspect=inspect;
+    sleep_source.ops=ops;
     return true;
 }
 

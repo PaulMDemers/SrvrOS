@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 20 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 21 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -992,7 +992,7 @@ A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps normal interrupt handlers offline, leaves storage unmounted
 and never draws
-to the display after requesting sleep. Revisions 6 through 20 can recover the
+to the display after requesting sleep. Revisions 6 through 21 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1710,10 +1710,52 @@ workspace inspection from raw disk matching.
 | 4–3 | Workspace inspection, unmount or transport retirement failed |
 | 4–4 | Marker matched, workspace unmounted, transport retired and USB halted |
 
+### Revision 21 wake receipt
+
+Release 9b6aa5bb850ba6d6 recorded revision 20 on the Air. The operator
+reported 4–4 and automatic return. This verifies a read-only mount,
+marker match, unmount, retirement and USB halt after S3.
+
+Revision 21 creates one new `wake.log` in the current session. Before
+sleep, quiesce the logger and verify that the complete startup file is
+a prefix of this boot's retained console data and that no destination
+exists. A failed check refuses entry. Keep the lid open and leave the
+charger and direct workspace connected through the automatic restart.
+
+After power-button wake, repeat the parked read-only check and compare
+the original startup file before permitting the writable reopen. The
+old transport stays retired. Check the session again at write time.
+Save the full log including wake status, restored context, isolated
+timer and USB checks and the original startup length. Flush, unmount,
+revoke writes, discard cached block aliases and mount read-only again.
+Compare both files byte for byte before unmounting. Keep normal
+dispatch and the display offline. Retire USB and reset as before.
+
+Collect both files from the same session. Run
+`python3 tools/air72_power.py --s3-entry SESSION/boot.log --wake-log SESSION/wake.log`
+with the original session directory name. The receipt proves progress
+through writable reopen. Only the later 4–4 confirms fresh readback,
+unmount and USB shutdown. An absent receipt leaves wake unverified
+by the logs. Treat a changed prefix, missing end marker or mismatched
+session as incomplete evidence.
+
+Revision 21 retains the earlier meanings except for these pairs.
+
+| Short flashes | Result |
+| --- | --- |
+| 3–3 | Port, addressing or descriptor recovery failed |
+| 3–4 | Writable reopen, receipt write, close or readback failed |
+| 4–3 | Read-only workspace or session inspection failed |
+| 4–4 | Wake receipt read back, workspace unmounted and USB halted |
+
+The Q35 test uses its existing pre-sleep checkpoint as the prefix,
+verifies the new report after a fresh mount and checks the saved
+disk image from the host. Only Q35 reopens the disk for further use.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 20 repeat that option for the second count.
-On revisions 12 through 20 include two further counts if both copies were observed.
+For revisions 4 through 21 repeat that option for the second count.
+On revisions 12 through 21 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
@@ -1727,7 +1769,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify read-only workspace inspection and downstream connectivity after S3 on the Air,
+Verify the new wake receipt and downstream connectivity after S3 on the Air,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary
