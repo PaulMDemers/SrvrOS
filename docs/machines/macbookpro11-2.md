@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 staged comparison scope · 21 December 2026
+
+From ce86fdd62 with main ed685b4dd reviewed. Extend the hosted
+Pro attach comparison through +0x58, PMU and the D11 pattern path.
+Inject failures and check cleanup with the pinned private replay in
+RAM. No native access, driver installation or DMA.
+
 ### ChipControl comparison and failure cleanup · 21 December 2026
 
 From 7bfedf405 with main ed685b4dd reviewed. Hosted tests only. The
