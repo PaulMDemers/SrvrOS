@@ -1912,7 +1912,7 @@ build/tools/srvpkg-host$(HOST_EXE): $(SRVPKG_CORE) $(SRVPKG_CRYPTO) $(APP_STORE_
 		-idirafter userspace/lib/include -I shared/include -I kernel/include -I userspace/localauth/vendor \
 		-DSRVPKG_TLS -I $(SRVPKG_TLS_SRC)/include -I ports/upstream/zlib $(filter %.c %.a,$^) -o $@
 
-build/tests/ca-refresh-host$(HOST_EXE): tools/test_ca_refresh.c userspace/ca-refresh/main.c $(SRVPKG_HEADERS) $(USER_SYSROOT_HEADERS)
+build/tests/ca-refresh-host$(HOST_EXE): tools/test_ca_refresh.c userspace/ca-refresh/main.c userspace/srvpkg/refresh_schedule.h $(SRVPKG_HEADERS) $(USER_SYSROOT_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include $< -o $@
 

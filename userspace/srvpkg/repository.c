@@ -67,19 +67,48 @@ static int split(char *record, struct repo_documents *docs) {
         strlen(docs->targets) <= REPO_INDEX;
 }
 
-int repo_save(int dir, const char *data, size_t length, mode_t mode) {
+static int save_record(int dir, const char *name, const char *data, size_t length, mode_t mode) {
     /* The caller holds the directory writer lock. Discard any interrupted staging file. */
     unlinkat(dir, "pending", 0);
     int fd = openat(dir, "pending", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
     if (fd < 0) return 0;
     int ok = package_write_all(fd, data, length);
     if (close(fd)) ok = 0;
-    if (ok && !renameat(dir, "pending", dir, "active")) return 1;
+    if (ok && !renameat(dir, "pending", dir, name)) return 1;
     unlinkat(dir, "pending", 0);
     return 0;
 }
 
-static const char *update(int dir, struct state *state, struct repo_documents *old, int argc, char **argv) {
+int repo_save(int dir, const char *data, size_t length, mode_t mode) {
+    return save_record(dir, "active", data, length, mode);
+}
+
+/* Consent covers one HTTPS origin, pinned root and TLS trust choice. */
+#define POLICY_BYTES (REPO_ORIGIN + 132)
+static int policy(int dir, const struct repo_documents *old, int enable) {
+    char root[65], ca[65], expected[POLICY_BYTES], saved[POLICY_BYTES];
+    if (!old->ca) return 0;
+    package_digest((const unsigned char *)old->root, strlen(old->root), root);
+    package_digest((const unsigned char *)old->ca, strlen(old->ca), ca);
+    int n = snprintf(expected, sizeof(expected), "%s\n%s\n%s\n", old->origin, root, ca);
+    if (n < 0 || (size_t)n >= sizeof(expected)) return 0;
+    if (enable) return save_record(dir, "auto-refresh", expected, (size_t)n, 0600);
+    return package_read_record(dir, "auto-refresh", saved, sizeof(saved)) && !strcmp(expected, saved);
+}
+
+static int set_lock(int fd, int type) {
+    struct flock lock = {.l_type = type, .l_whence = SEEK_SET};
+    return !fcntl(fd, F_SETLK, &lock);
+}
+
+static const char *update(int dir, struct state *state, struct repo_documents *old, int argc, char **argv,
+                          int background_fd, const char *baseline) {
+    int automatic = background_fd >= 0;
+    if (automatic) {
+        if (!policy(dir, old, 0)) return "Automatic catalog refresh is disabled for this source.";
+        /* Do not hold the profile lock across a slow network request. */
+        if (!set_lock(background_fd, F_UNLCK)) return "Could not release repository lock.";
+    }
     uint32_t floor = state->catalog.version;
     const char *origin = argc >= 4 ? argv[2] : old->origin;
     if (!origin || !repo_origin_valid(origin))
@@ -112,7 +141,7 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     }
     char *cursor = root + strlen(root) + 1;
     struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
-    const char *trust = resolve_trust(state, &docs, CA_UPDATE);
+    const char *trust = resolve_trust(state, &docs, automatic ? CA_READ : CA_UPDATE);
     if (trust) return trust;
     const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
     for (unsigned i = 0; i < 3; ++i) {
@@ -133,6 +162,17 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
         size_t size = strlen(ca);
         memcpy(cursor, ca, size);
         cursor += size;
+    }
+    if (automatic) {
+        /* The foreground may have updated or disabled this source meanwhile.
+         * All fields needed from old have been copied into next at this point. */
+        char current[65];
+        if (!set_lock(background_fd, F_WRLCK) || !policy(dir, old, 0) ||
+            !package_read_record(dir, "active", state->saved, sizeof(state->saved)))
+            return "Catalog refresh canceled. Repository busy or settings changed.";
+        package_digest((const unsigned char *)state->saved, strlen(state->saved), current);
+        if (strcmp(current, baseline)) return "Catalog changed during automatic refresh.";
+        if (version == floor) return NULL;
     }
     if (!repo_save(dir, next, (size_t)(cursor - next), 0600)) return "Cannot save repository state.";
     printf("Repository generation %u: %u package(s).\n", version, state->catalog.count);
@@ -177,19 +217,38 @@ const char *repo_fetch(const struct repo_documents *source, const struct repo_ta
     return error;
 }
 
-static const char *command(int dir, struct state *state, const char *home, int argc, char **argv) {
+static const char *command(int dir, int fd, struct state *state, const char *home, int argc, char **argv) {
+    int settings = !strcmp(argv[1], "auto-refresh");
+    int automatic = settings && !strcmp(argv[2], "check");
     int refresh = !strcmp(argv[1], "update");
+    char baseline[65] = {0};
+    if (settings && !strcmp(argv[2], "disable")) {
+        if (unlinkat(dir, "auto-refresh", 0) && errno != ENOENT)
+            return "Cannot disable automatic catalog refresh.";
+        puts("Automatic catalog refresh disabled.");
+        return NULL;
+    }
     struct repo_documents old = {0};
     struct stat st;
     if (!fstatat(dir, "active", &st, AT_SYMLINK_NOFOLLOW)) {
-        if (!package_read_record(dir, "active", state->saved, sizeof(state->saved)) ||
-            !split(state->saved, &old)) return "Cannot read the repository cache.";
-        const char *error = repo_verify(&old, &state->catalog, !refresh);
+        if (!package_read_record(dir, "active", state->saved, sizeof(state->saved)))
+            return "Cannot read the repository cache.";
+        if (automatic) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
+        if (!split(state->saved, &old)) return "Cannot read the repository cache.";
+        const char *error = repo_verify(&old, &state->catalog, !refresh && !settings);
         if (error) return error;
     } else if (errno != ENOENT || !refresh || argc < 4) {
         return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca].";
     }
-    if (refresh) return update(dir, state, &old, argc, argv);
+    if (refresh || automatic) return update(dir, state, &old, argc, argv, automatic ? fd : -1, baseline);
+    if (settings) {
+        int enable = !strcmp(argv[2], "enable");
+        if (enable && !old.ca) return "Automatic catalog refresh requires HTTPS.";
+        int enabled = policy(dir, &old, enable);
+        if (enable && !enabled) return "Cannot enable automatic catalog refresh.";
+        printf("Automatic catalog refresh %s.\n", enabled ? "enabled" : "disabled");
+        return NULL;
+    }
     if (!strcmp(argv[1], "source")) {
         char hash[65];
         package_digest((const unsigned char *)old.root, strlen(old.root), hash);
@@ -231,9 +290,10 @@ const char *package_repository(const char *home, int argc, char **argv) {
     int fd = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
     struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
     const char *error = "Could not lock repository.";
-    if (fd >= 0 && !fcntl(fd, F_SETLKW, &lock)) {
+    int automatic = !strcmp(argv[1], "auto-refresh") && !strcmp(argv[2], "check");
+    if (fd >= 0 && !fcntl(fd, automatic ? F_SETLK : F_SETLKW, &lock)) {
         struct state *state = calloc(1, sizeof(*state));
-        error = state ? command(dir, state, home, argc, argv) : "Cannot allocate repository cache.";
+        error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
         if (state) free(state->system_ca);
         free(state);
     }

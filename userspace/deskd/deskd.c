@@ -1,4 +1,5 @@
 #include <sys/stat.h>
+#include <fcntl.h>
 #include "power_trial.h"
 #include "trial_wait.h"
 #include <srvros/desk_battery.h>
@@ -3188,6 +3189,33 @@ static bool usb_documents_ready(void) {
     return (mkdir(path,0755)==0 || errno==EEXIST) && !stat(path,&info) && S_ISDIR(info.st_mode);
 }
 
+/* The worker polls the read end during scheduled waits. Closing the only
+ * writer wakes it even if deskd exits before normal session teardown. */
+static int start_catalog_refresh(const struct srv_profile_session *profile, long *child) {
+    if (!srv_profile_has_store(profile)) return -1;
+    int dir = srv_package_repository_directory(profile->home, 0);
+    if (dir < 0) return -1;
+    struct stat st;
+    int enabled = !fstatat(dir, "auto-refresh", &st, AT_SYMLINK_NOFOLLOW) && S_ISREG(st.st_mode);
+    close(dir);
+    if (!enabled) return -1;
+    struct srv_profile_environment env;
+    int stop[2];
+    if (!srv_profile_environment_init(&env, profile, "/fat/bin:/bin") || pipe(stop)) return -1;
+    char *args[] = {"/fat/bin/srvpkg", "--catalog-worker", NULL};
+    struct srv_exec_request request = {.path=args[0], .argv=args, .envp=env.envp,
+        .flags=SRV_EXEC_BACKGROUND, .stdin_fd=stop[0], .stdout_fd=1, .stderr_fd=2};
+    long pid = srv_exec(&request);
+    close(stop[0]);
+    desk_log("deskd: catalog worker result=%ld\n", pid);
+    if (pid > 0) {
+        *child = pid;
+        return stop[1];
+    }
+    close(stop[1]);
+    return -1;
+}
+
 int main(int argc,char **argv) {
     const char *account_home=NULL;
     if(argc==7 && !strcmp(argv[1],DESKTOP_SESSION_CHILD_ARG) && !strcmp(argv[2],"--apps-trace") &&
@@ -3484,6 +3512,9 @@ int main(int argc,char **argv) {
         s.profile=selected_profile;s.home=s.profile.home;
         desk_log("deskd: profile id=%s home=%s credentials=unchanged\n",s.profile.id,s.home);
     } else if(!srv_profile_session_init(&s.profile,s.home,NULL))return 1;
+    long catalog_pid = 0;
+    int catalog_stop = session_child && (profile_home || account_home) ?
+        start_catalog_refresh(&s.profile, &catalog_pid) : -1;
     s.profile_transfer_stop=profile_transfer_stop;
     s.scale=scale;s.display.canvas=&canvas;s.display.info=&info;s.display.explicit_scale=explicit_scale;
     /* A temporary capture scale does not apply or update the user's saved scale. */
@@ -5608,6 +5639,21 @@ int main(int argc,char **argv) {
         failed=1;
     }
 #endif
+    if (catalog_stop >= 0) {
+        close(catalog_stop);
+        /* A slow HTTPS request must not hold logout until its timeout. */
+        uint64_t status;
+        for (unsigned i = 0; ; i++) {
+            long result = srv_wait(catalog_pid, &status, SRV_WAIT_NOHANG);
+            if (result && result != SRV_ERR_INTR) break;
+            if (i == 10) {
+                srv_kill(catalog_pid);
+                while (srv_wait(catalog_pid, &status, 0) == SRV_ERR_INTR) {}
+                break;
+            }
+            srv_sleep_ticks(1);
+        }
+    }
     if(s.reconnect.pid) {
         uint64_t status;
         srv_kill(s.reconnect.pid);
