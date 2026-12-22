@@ -156,14 +156,16 @@ downloads full Git histories reachable from the following commits.
 
 | Checkout | Revision | Guest directory |
 | --- | --- | --- |
-| SrvrOS | `3f191f990342bc9cc2ec3cae911a4fc33d0646af` | `/devkit/os` |
+| SrvrOS | `fa77a437d52878796f74bbd372ad736f9d7cb894` | `/devkit/os` |
 | SrvrApps | `6815962d` | `/devkit/os/userspace/apps` |
-| SrvrUI | `4c05fc09` | `/devkit/os/userspace/widgets` |
+| SrvrUI | `29001462` | `/devkit/os/userspace/widgets` |
 | SrvrPorts | `9ee41627` | `/out/ports` |
 | cJSON, linenoise, zlib | SrvrPorts gitlinks | `/out/ports/upstream/` |
 
-The base matches the local SDK. Each child revision and URL comes from
-its parent commit. Git initializes one fresh path at a time, including
+The base includes the package repository and dependency sources used by
+the current SDK. The guest builds the streaming Git client from the
+local Ports pin before it clones the source tree. Each parent commit
+supplies its child revisions and URLs. Git initializes one fresh path at a time, including
 only the nested dependencies used by the build. For example, in
 `/devkit/os` the SrvrPorts command is
 `git submodule update --init --directory=/out/ports ports`. The two
@@ -227,7 +229,8 @@ Exit the shell and run `sync` at the monitor before closing the VM.
 
 ### Verified workspace
 
-On 2026-12-22 the guest downloaded seven packs, including the
+The 2026-12-22 validation used SrvrOS `3f191f990` and SrvrUI `4c05fc09`
+before the package repository changes. The guest downloaded seven packs, including the
 155,307,064-byte SrvrPorts pack. All 11,296 checked-out files matched
 their Git blobs. The guest prepared 1,699 SDK inputs using 29,292,748
 bytes copied from the checkouts and ran all 253 kernel and 112 userspace
