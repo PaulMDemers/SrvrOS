@@ -1932,9 +1932,34 @@ the receipt and the exit log from the same session before accepting
 desktop resume. The Q35 fixture exercises both normal timer checks,
 including the intervening stop and restart.
 
+### Revision 26 replaces the masked SCI entry
+
+Revision 25 (`40ad98e19af1ff7c`) confirmed the cause of its 2–2
+refusal. The Air woke on power with PM1 `0x8100`. GSI 9 went from
+`00000000:00010000` to `96dd0000:00010fc1` (high:low). It was
+masked and quiet. The old guard applied a legacy destination check to
+the discarded high word, so `route=0` preceded any attempt to restore
+the CPU or resume Home. The parked USB receipt passed verification.
+
+Revision 26 takes two matching idle samples before replacing a changed
+route. It permits payload in bits 63 through 48 of the discarded entry.
+It never infers the state of interrupt remapping from that payload.
+The saved Air route must still be the empty masked entry. The shared
+I/O APIC restore helper checks the mask, delivery status and remote IRR
+again, writes the saved high and low words without echoing either stale
+word, and verifies both. The Air then samples the route before disabling
+the fixed button and once more before handing over event ownership.
+The receipt includes `air72-sci-readback`. CPU readiness requires the
+saved route to have been read back in order.
+
+The exact register pair reproduced the refusal in the host event test.
+The combined event and I/O APIC replay restored the saved route in two
+writes. Tests also cover unmasked and pending entries, dropped writes
+and stale readback. A replay does not prove physical CPU dispatch.
+
 ## Remaining sleep work
 
-Validate revision 25 on the Air. It targets one transition during startup.
+Validate revision 26 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

@@ -433,15 +433,24 @@ bool air72_resume_sources(const struct air72_sources *s) {
      * Both routes must be masked with no delivery or remote IRR pending.
      * Never enable an interrupt or replay the firmware GPE subscriptions. */
     bool changed=quiet && !same_routes(saved,&now);
-    bool route=quiet && (!changed || (saved->low==0x10000 && !saved->high &&
-        !(now.low & ~0x1ffffu) && !(now.high & 0xffffffu) &&
-        ioapic_restore_masked_gsi(9,saved->low,saved->high)));
+    /* A masked post-S3 entry can retain data in bits 63:48, including
+     * bit 48. It is not a destination to install. Compare two idle
+     * samples and replace both halves with the saved empty route. */
+    struct snapshot confirm={0};
+    bool route=quiet && saved->low==0x10000 && !saved->high &&
+        (!changed || (!(now.low & ~0x1ffffu) && !(now.high & 0xffffu) &&
+          snapshot(&confirm) && same_routes(&now,&confirm) && confirm.fixed==POWER_BUTTON &&
+          wake_gpes_quiet(s,false) && pads_match(s->controller,0) &&
+          ioapic_restore_masked_gsi(9,saved->low,saved->high)));
     console_printf("air72-sci: quiet=%u changed=%u route=%u pic=%x low=%x high=%x fixed=%x control=%x\n",
         (uint64_t)quiet,(uint64_t)changed,(uint64_t)route,(uint64_t)now.pic,
         (uint64_t)now.low,(uint64_t)now.high,(uint64_t)now.fixed,(uint64_t)now.control);
-    if (!route || !snapshot(&now) || !same_routes(saved,&now) || now.fixed!=POWER_BUTTON ||
-        !wake_gpes_quiet(s,false) || !pads_match(s->controller,0) || inw(PM_ENABLE)!=POWER_BUTTON)
-        return false;
+    struct snapshot after={0};
+    bool checked=snapshot(&after) && same_routes(saved,&after) && after.fixed==POWER_BUTTON &&
+        wake_gpes_quiet(s,false) && pads_match(s->controller,0);
+    console_printf("air72-sci-readback: checked=%u low=%x high=%x\n",
+        (uint64_t)checked,(uint64_t)after.low,(uint64_t)after.high);
+    if (!route || !checked || inw(PM_ENABLE)!=POWER_BUTTON) return false;
     outw(PM_ENABLE,0);
     if (!snapshot(&now) || !same_routes(s->runtime,&now) || now.fixed ||
         !wake_gpes_quiet(s,false) || !pads_match(s->controller,0)) return false;

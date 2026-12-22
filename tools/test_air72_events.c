@@ -36,6 +36,7 @@ static struct {
     uint8_t status[16], enables[16], facs[64], ec_address;
     unsigned requests, exits, repairs, commands, reads, toggles;
     unsigned sci_writes;
+    uint32_t sci_low, sci_high;
     bool route_changed, refuse_route, stale_route;
     bool address_expected, available, writing, need_value;
     unsigned writes, paired, ecss_reads, ecss_writes;
@@ -93,8 +94,8 @@ bool ioapic_read_gsi(uint32_t gsi, uint32_t *low, uint32_t *high) {
     assert(gsi == 9);
     *low = m.fault == APIC_OPEN ? 0 : 1u<<16;
     if (m.fault == IN_SERVICE) *low |= 1u<<14;
-    if (m.route_changed) *low |= 0x8029;
-    *high = m.fault == LOST_ROUTE && m.requests ? 0x1000000 : 0;
+    if (m.route_changed) *low |= m.sci_low;
+    *high = m.fault == LOST_ROUTE && m.requests ? 0x1000000 : (m.route_changed ? m.sci_high : 0);
     return true;
 }
 bool ioapic_restore_masked_gsi(uint32_t gsi,uint32_t low,uint32_t high) {
@@ -383,6 +384,7 @@ static void wake_cleanup_tests(void) {
         owner=(struct air72_controller){.decoded=decoded,.unsafe=true};
         assert(air72_wake_restore(&sources)==AIR72_CLEAN);
         m.route_changed=true;
+        m.sci_low=0x8029;
         m.refuse_route=fault==1;
         m.stale_route=fault==2;
         if(fault==3)m.fault=APIC_OPEN;
@@ -392,6 +394,27 @@ static void wake_cleanup_tests(void) {
         if(fault==7)m.fault=INTERRUPTS_ON;
         assert(air72_resume_sources(&sources)==!fault);
         assert(m.sci_writes==(fault<3) && owner.resumed==!fault && owner.unsafe==!!fault);
+        assert(m.fixed==(fault ? POWER_BUTTON : 0));
+    }
+    owner=(struct air72_controller){.decoded=decoded};
+    /* Revision 25 saw a masked GSI 9 with unrelated firmware payload
+     * bits. Only the pre-sleep entry may be written back. */
+    for (unsigned fault=0;fault<7;fault++) {
+        wake_reset(NORMAL);
+        owner=(struct air72_controller){.decoded=decoded,.unsafe=true};
+        assert(air72_wake_restore(&sources)==AIR72_CLEAN);
+        m.route_changed=true;
+        m.sci_low=0x0fc1;
+        m.sci_high=0x96dd0000;
+        if(fault==1)m.sci_low|=1u<<12;
+        if(fault==2)m.sci_low|=1u<<14;
+        if(fault==3)m.fault=APIC_OPEN;
+        if(fault==4)m.stale_route=true;
+        if(fault==5)m.refuse_route=true;
+        if(fault==6)m.sci_high=UINT32_MAX;
+        assert(air72_resume_sources(&sources)==!fault);
+        assert(m.sci_writes==(!fault || fault==4 || fault==5));
+        assert(owner.resumed==!fault && owner.unsafe==!!fault);
         assert(m.fixed==(fault ? POWER_BUTTON : 0));
     }
     owner=(struct air72_controller){.decoded=decoded};

@@ -637,8 +637,16 @@ Neither reached normal dispatch. [Revision 25](../air72-sleep.md#revision-25-res
 uses the Pro8,1 masked SCI restore helper, checks normal timer delivery
 before and after USB recovery and records the first check on disk.
 Scope covers the Air wake path, shared Q35 CPU recovery fixture and
-report verifier. No companion pin or Pro8,1 behavior changes. Physical
-resume to Home, Wi-Fi and audio still need confirmation on this Air.
+report verifier. No companion pin changes.
+
+Revision 25 found GSI 9 masked and idle after S3 with a high word of
+`0x96dd0000`. A legacy destination check refused that discarded word
+before CPU restoration. [Revision 26](../air72-sleep.md#revision-26-replaces-the-masked-sci-entry)
+checks stability and replaces the route with the original masked pair.
+The shared masked restore helper also serves Air7,1 and Pro8,1. It no
+longer echoes the stale low word. Both the exact register replay and
+Q35 S3 passed. Physical resume to Home, Wi-Fi and audio still need
+confirmation on this Air.
 
 ## Unified Home on Air7,2
 

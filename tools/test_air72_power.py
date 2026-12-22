@@ -487,6 +487,19 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
             with self.assertRaises(ValueError):
                 verify_wake_receipt(start25,broken,session)
         self.assertIn("final timer",wake_observation(25,4,4)["meaning"])
+        start26 = start25.replace(b"revision=25", b"revision=26")
+        actual = sci.replace(b"18029",b"10fc1").replace(b"high=0x0000000000000000",b"high=0x0000000096dd0000")
+        readback = b"air72-sci-readback: checked=1 low=0x0000000000010000 high=0x0000000000000000\n"
+        wake26 = wake25.replace(b"revision=25", b"revision=26").replace(sci,actual+readback)
+        end26 = wake26 + end25[len(wake25):]
+        self.assertTrue(verify_kernel_return(start26, wake26, end26, session)["desktop"])
+        self.assertTrue(verify_wake_receipt(start26, wake26, session)["sci_checked"])
+        for broken in (wake26.replace(readback,b""), wake26.replace(readback,readback+readback),
+                       wake26.replace(readback,readback.replace(b"10000 ",b"10fc1 ")),
+                       wake26.replace(b"96dd0000",b"96dd0001"),wake26.replace(b"checked=1 low=",b"checked=0 low="),
+                       wake26.replace(readback+ticks,ticks+readback)):
+            with self.assertRaises(ValueError):
+                verify_wake_receipt(start26,broken,session)
         for broken in (wake24.replace(display, b""), wake24.replace(display, display+display),
                        wake24.replace(b"pid=9 owner=", b"pid=8 owner="), wake24.replace(b"retained=1\n"+first, b"retained=0\n"+first),
                        wake24.replace(display+first, first+b"\n"+display)):
