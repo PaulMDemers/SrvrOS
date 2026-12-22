@@ -11691,7 +11691,7 @@ build/pro121-coop/deskd.elf: build/pro121-coop/deskd.o $(USER_CRT0_OBJ) $(PRO121
 -include build/pro121-coop/deskd.d
 build/pro121-coop/initramfs.tar: build/pro121-coop/deskd.elf
 .PHONY: pro121-coop
-pro121-coop: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-coop/initramfs.tar
+pro121-coop: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-coop/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
 
 $(PRO121_SCAN_DIR)/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
 	@mkdir -p $(@D)

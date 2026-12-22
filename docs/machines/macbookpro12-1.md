@@ -11493,3 +11493,22 @@ ESP space, recovery and USB verification on boot
 persisted with independently verified empty next_entry. This is an
 unlaunched candidate. After a future run collect with
 `python3 -I collect.py` in that folder and check all 16 stops.
+
+#### 2026-12-22 · Scripted stop preflight dependency restored
+
+First launch of `90939aa338a4380d` stopped before EFI installation,
+receipt or one-shot. Cleanup had removed `build/tests/exfat-driver`.
+The missing helper was detected after USB unmount. The expected
+bitmap-size warning was present and fsck was run without repairs.
+No native allocation result or graphics result came from this attempt.
+
+Rebuilt with `make build/tests/exfat-driver`. Added the host inspector
+as a prerequisite of `pro121-coop`. The local launcher now checks
+the executable and tested digest before unmount. Missing and altered
+helpers were rejected in host tests. `make test-exfat-inspection`
+passed 49 synthetic checks with zero writes or flushes and five
+allocation-check tests. Mounted USB `8ADF-57E0` read-only in Ubuntu
+and verified its unchanged contents, recovery and exact staged VM
+evidence again. Preflight logs preserved in `preflight-missing-driver/`.
+The physical allocation check still runs after unmount on the retry.
+No guest payload, safety gate or boot configuration changed.
