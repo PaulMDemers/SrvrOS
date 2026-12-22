@@ -9506,3 +9506,27 @@ with `pro121_reader_report.replay` to check all three snapshots, DMA
 guards, mapping history, sample order, changes and the separate window
 counts. Missing data is a refusal. A complete observation can still show
 an active reader or a changed route. Physical results remain pending.
+
+### Paired reader native result · 21 December 2026
+
+Release `707adea4bb41f7e1` from `d1618535a` returned one verified USB
+session `session-0006633038b71576-00`. Boot, session and exit snapshots
+preserved the same early pair. Both samples matched exactly.
+
+| VGA | FBC | FBC status 2 | DDI | PSR | PSR status | eDP config |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0x80002900 | 0 | 0 | 0x82010006 | 0x00100001 | 0x04000000 | 0xc0000000 |
+
+VGA was disabled, FBC disabled with no segments, and PSR disabled with
+state zero. The Pro panel route matched. The nonzero PSR link indication
+still trips the existing whole-word veto. All three guards passed.
+All 4,123 survey and 53 reader windows closed. Frame and blitter mapping
+digests, full GGTT and plane/fence fingerprints matched across preload,
+prestart and kernel. The SSD buffers remained pinned with both engines
+running and no active commands in either sample. Wi-Fi remained fenced
+and translation disabled. No ownership was granted.
+
+Ubuntu boot ID changed and the one-shot entry was empty. The current
+and recovery releases verified. Automatic return awaits operator
+confirmation. Keep flips blocked pending continuous protection and
+proof that prior readers have finished.
