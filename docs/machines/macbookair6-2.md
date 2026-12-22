@@ -3122,3 +3122,13 @@ Ubuntu identifies a BCM4360 at `03:00.0` (14e4:43a0 revision 03, Apple
 boot recipe did not request one. This run provides no association or
 network traffic evidence. Compare the Air6,1 hardware checks with the
 Air6,2 board and PCI layout before enabling any radio access.
+
+### Air6,2 Wi-Fi integration scope
+
+Starting from 7b5c3f260 and the desktop return, reuse the Air6,1 BCM4360
+Settings path in a private Air6,2 synchronized Home build. Ubuntu reports
+03:00.0, 14e4:43a0 rev 03, 106b:0117, 32 KiB registers at 0xb0600000 and
+2 MiB RAM at 0xb0400000. The installed Broadcom STA object matches the
+pinned hash. Keep the ordinary image offline, retain the hardware and DMA
+checks and use the existing session-only network UI for this first boot.
+Check attach, join, address configuration and clean retirement together.
