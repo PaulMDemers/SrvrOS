@@ -11,7 +11,7 @@ struct pro112_stop_receipt {
     uint32_t cc_values[PRO112_CC_READS];
     unsigned core_steps, pi_reads, pi_word, srom_reads, srom_control;
     unsigned completed_reads, chipcontrol_width, chipcontrol_reads, chipcontrol;
-    unsigned shadow_request_width;
+    unsigned shadow_request_width, synthetic_shadow_reads, synthetic_shadow_word;
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -61,6 +61,12 @@ const struct pro112_stop_receipt *pro112_after_chipcontrol_once(const struct lim
 /* Same six words. Model D11 selectors 27 and 28, then refuse the
  * first serial ROM shadow load. No board contents are supplied. */
 const struct pro112_stop_receipt *pro112_d11_pair_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi);
+
+/* Return only the synthetic host fixture's first R11 halfword in RAM.
+ * No board image input. Stop before the second halfword load. */
+const struct pro112_stop_receipt *pro112_synthetic_shadow_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi);
 

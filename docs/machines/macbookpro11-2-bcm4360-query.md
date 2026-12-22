@@ -6,9 +6,9 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96, models D11 selectors 27 and 28 and refuses the first
-serial ROM shadow read. The earlier stops remain available, including
-the no-reply control and the refusal of selector 27.
+zero at read 96 and models D11 selectors 27 and 28. A separate replay
+returns synthetic 0x0001 at read 97 and refuses the second serial ROM
+shadow read. The original first-read refusal remains a control.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -515,6 +515,27 @@ driver held 3,088 bytes from a 7,264-byte peak. The owner scrubbed its
 private storage and checked the unchanged PCI snapshot, +0xac header
 and mapping exclusions. The host simulation used no hardware or DMA.
 
+## Synthetic first shadow word
+
+`pro112_synthetic_shadow_once` uses the same archived inputs as the
+D11 pair control. Only after selector 28 passes does the owner put
+0x0001 in the private aperture at BAR0 +0x3800. This is the little-endian
+value of bytes 01 00 in the [hosted R11 fixture](../../tools/test_pro112_attach.c).
+The Pro's actual word 0 remains unknown. No board image is loaded.
+
+| RAM replay | BAR0 +0x3800 | BAR0 +0x3802 | Completed register reads |
+| --- | --- | --- | --- |
+| D11 pair control | Refused | Never requested | 96 |
+| Synthetic word 0 | Returned 0x0001 once | Refused before the load | 97 |
+
+Both RP03 profiles followed the archived STA request order. The owner
+requires the exact halfword pointer and width, the selected D11 pair and
+the measured ChipControl reply. It checks word 0 again at retirement,
+clears it and verifies the remaining aperture is blank. Each synthetic
+run recorded 28 selectors, 24 PCI reads, 148 callbacks and zero timers.
+Scratch, PCI stability and mapping checks passed. No driver write, DMA
+grant, query or hardware access occurred in this replay.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -586,6 +607,11 @@ and mapping exclusions. The host simulation used no hardware or DMA.
   each single-bit selector change, early accesses, wrong widths, a store,
   DMA, an extra selector and a different address with identical low bits.
   Returning any value from the final halfword accessor fails the test.
+- The archive reader also runs `--synthetic-shadow` on the host binaries.
+  Each profile rejected 126 faults and eleven exit-state changes. The
+  wrapped test checks the actual 0x0001 return and the second request
+  independently. It flips every bit of word 0 before and after the read,
+  retries the first address and tests faults at both halfword positions.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -616,8 +642,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next RAM experiment can supply one explicitly synthetic R11 word
-at BAR0 +0x3800 and stop before the following halfword. Preserve the
-first-read refusal as a separate control. The
+The next RAM experiment can supply an explicitly synthetic second
+halfword at BAR0 +0x3802 and stop before +0x3804. Preserve the two
+earlier shadow stops. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

@@ -150,11 +150,11 @@ if __name__ == "__main__":
                 cases.append((args.cuts, "--chipcontrol-stop", shadow + control))
             if args.chipword:
                 measured = shadow + control + chipcontrol_image(args.chipword, pci)
-                cases.append((args.executable, "--chipcontrol-archive", measured))
-                # The pair stop uses exactly the same inputs. No R11 words.
-                cases.append((args.executable, "--d11-pair", measured))
-                if args.cuts:
-                    cases.append((args.cuts, "--chipcontrol-archive", measured))
-                    cases.append((args.cuts, "--d11-pair", measured))
+                # All three use the same measured inputs. Only the last
+                # mode creates a synthetic halfword, entirely inside RAM.
+                for binary in (args.executable, args.cuts):
+                    if binary:
+                        for mode in ("--chipcontrol-archive", "--d11-pair", "--synthetic-shadow"):
+                            cases.append((binary, mode, measured))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)

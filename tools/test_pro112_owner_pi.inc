@@ -49,7 +49,7 @@ unsigned __wrap_osl_pci_read_config(void *os,unsigned off,unsigned n) {
 
 uint16_t __wrap_osl_readw(volatile uint16_t *p) {
     if(!gen2)return __real_osl_readw(p);
-    if(d11pair && halfwords)d11_shadow_request(p);
+    if(d11pair && halfwords)return d11_shadow_request(p);
     assert(selectors==16 && loads==93 && caps==10 && !halfwords++);
     assert((uintptr_t)p==(uintptr_t)aperture+0x800);
     unsigned total=0;

@@ -20,13 +20,16 @@ static struct pro112_stop_receipt receipt;
 static struct sta_result result;
 static bool claimed,armed;
 enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI, STOP_AFTER_SROM,
-                STOP_CHIPCONTROL, STOP_AFTER_CHIPCONTROL, STOP_R11 };
+                STOP_CHIPCONTROL, STOP_AFTER_CHIPCONTROL, STOP_R11, STOP_AFTER_SYNTHETIC_WORD };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
 enum { D11_PAGE=0x18001000, D11_WRAPPER=0x18101000 };
+/* First two bytes of synthetic_shadow(..., false, ...) in the host
+ * attach test. The Pro's raw R11 words were never archived. */
+enum { SYNTHETIC_R11_WORD0=0x0001 };
 enum { PI_PAGE=0x18003000, PI_WRAPPER=0x18103000, PI_OFFSET=0x800, PI_WORD=0x3801 };
 enum { SROM_OFFSET=0x190, SROM_CONTROL=0x23, CHIPCONTROL_OFFSET=0x28, CHIPCONTROL_WORD=0 };
 /* STA requests 5..28. The first visit to Gen2 uses the legacy selector.
@@ -179,7 +182,10 @@ static void scrub(void) {
 
 static bool retire_aperture(void) {
     if(receipt.core_steps) {
-        if(receipt.core_steps==SROM_STEPS) {
+        if(receipt.core_steps==CORE_STEPS && stop_at==STOP_AFTER_SYNTHETIC_WORD) {
+            if(scratch.halves[R11_BASE/2]!=SYNTHETIC_R11_WORD0)return false;
+            scratch.halves[R11_BASE/2]=0;
+        } else if(receipt.core_steps==SROM_STEPS) {
             if(scratch.regs[SROM_OFFSET/4]!=SROM_CONTROL)return false;
             scratch.regs[SROM_OFFSET/4]=0;
         } else if(receipt.core_steps==PI_STEPS) {
@@ -229,7 +235,7 @@ static bool wrapper_selected(void) {
 static bool select_core(unsigned off,unsigned value) {
     unsigned i=receipt.core_steps;
     unsigned limit=stop_at==STOP_AFTER_PI?PI_STEPS:stop_at==STOP_AFTER_SROM?SROM_STEPS:
-                   stop_at==STOP_R11?CORE_STEPS:CHIP_STEPS;
+                   stop_at>=STOP_R11?CORE_STEPS:CHIP_STEPS;
     if(i>=limit || receipt.requests!=5+i || receipt.cc_reads!=PRO112_CC_READS ||
        receipt.cfg_reads!=(i<10?THROUGH_CAPS:THROUGH_GEN2) ||
        receipt.pi_reads!=(i>=PI_STEPS) || receipt.srom_reads!=(i>=SROM_STEPS) ||
@@ -262,6 +268,9 @@ static bool select_core(unsigned off,unsigned value) {
     } else if(receipt.core_steps==CHIP_STEPS && stop_at>=STOP_AFTER_CHIPCONTROL) {
         if(scratch.chipcontrol!=CHIPCONTROL_WORD || !blank(offsetof(struct pro112_scratch,pool)))return false;
         scratch.regs[CHIPCONTROL_OFFSET/4]=scratch.chipcontrol;
+    } else if(receipt.core_steps==CORE_STEPS && stop_at==STOP_AFTER_SYNTHETIC_WORD) {
+        if(!blank(offsetof(struct pro112_scratch,pool)))return false;
+        scratch.halves[R11_BASE/2]=SYNTHETIC_R11_WORD0;
     }
     return true;
 }
@@ -317,7 +326,7 @@ _Static_assert(sizeof rom_order==PRO112_ROM_READS,"STA enumeration order");
 
 static unsigned register_reads(void) {
     return receipt.replies+receipt.rom_reads+receipt.cc_reads+receipt.pi_reads+receipt.srom_reads+
-           receipt.chipcontrol_reads;
+           receipt.chipcontrol_reads+receipt.synthetic_shadow_reads;
 }
 
 /* Check the width and the entire pointer before allowing
@@ -328,12 +337,19 @@ bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width) {
        result.step!=2 || result.refused || register_reads()!=result.reads)
         return false;
     if(window==D11_PAGE) {
-        /* BAR0 +0x3800 is the fixed shadow aperture. Observe the
-         * first request only, before OSL can load even a zero word. */
-        if(stop_at==STOP_R11 && receipt.requests==28 && receipt.core_steps==CORE_STEPS &&
-           wrapper_selected() && receipt.chipcontrol_reads==1 && result.reads==96 &&
-           width==2 && address==(uintptr_t)&scratch.halves[R11_BASE/2])
-            receipt.shadow_request_width=width;
+        unsigned done=receipt.synthetic_shadow_reads;
+        if(stop_at<STOP_R11 || receipt.requests!=28 || receipt.core_steps!=CORE_STEPS ||
+           !wrapper_selected() || receipt.chipcontrol_reads!=1 || done>1 ||
+           result.reads!=96+done || width!=2 ||
+           address!=(uintptr_t)&scratch.halves[R11_BASE/2+done])return false;
+        if(stop_at==STOP_AFTER_SYNTHETIC_WORD && !done) {
+            if(scratch.halves[R11_BASE/2]!=SYNTHETIC_R11_WORD0)return false;
+            receipt.synthetic_shadow_word=scratch.halves[R11_BASE/2];
+            receipt.synthetic_shadow_reads++;
+            return true;
+        }
+        /* Only an exact refused request records a width. Never load word 1. */
+        receipt.shadow_request_width=width;
         return false;
     }
     if(window==PI_PAGE) {
@@ -413,8 +429,12 @@ bool pro112_owner_take(const struct sta_bus *candidate,struct sta_result *out) {
 }
 
 static bool expected_sequence(void) {
-    if(stop_at==STOP_R11) {
-        if(receipt.shadow_request_width!=2 || receipt.detail!=R11_BASE || result.last_reg!=R11_BASE ||
+    if(stop_at>=STOP_R11) {
+        unsigned supplied=stop_at==STOP_AFTER_SYNTHETIC_WORD;
+        unsigned offset=R11_BASE+2*supplied;
+        if(receipt.synthetic_shadow_reads!=supplied ||
+           receipt.synthetic_shadow_word!=(supplied?SYNTHETIC_R11_WORD0:0) ||
+           receipt.shadow_request_width!=2 || receipt.detail!=offset || result.last_reg!=offset ||
            receipt.offset!=GEN2_WRAP || receipt.value!=D11_WRAPPER)return false;
     } else if(stop_at==STOP_CHIPCONTROL) {
         if(receipt.chipcontrol_width!=4 || receipt.chipcontrol_reads || receipt.detail!=CHIPCONTROL_OFFSET ||
@@ -441,9 +461,10 @@ static bool expected_sequence(void) {
         if(receipt.srom_reads!=1 || receipt.srom_control!=SROM_CONTROL)return false;
         if(stop_at>=STOP_AFTER_CHIPCONTROL && (receipt.chipcontrol_width!=4 ||
            receipt.chipcontrol_reads!=1 || receipt.chipcontrol!=CHIPCONTROL_WORD ||
-           receipt.completed_reads!=96))return false;
-        if(stop_at==STOP_R11)
-            return receipt.core_steps==CORE_STEPS && receipt.requests==28 && receipt.callbacks==147 &&
+           receipt.completed_reads!=96+receipt.synthetic_shadow_reads))return false;
+        if(stop_at>=STOP_R11)
+            return receipt.core_steps==CORE_STEPS && receipt.requests==28 &&
+                receipt.callbacks==147+receipt.synthetic_shadow_reads &&
                 receipt.simulated_window==D11_PAGE && receipt.simulated_wrapper==D11_WRAPPER;
         if(receipt.simulated_window!=COMMON_PAGE || receipt.simulated_wrapper!=COMMON_WRAPPER)return false;
         if(stop_at==STOP_AFTER_SROM)
@@ -588,4 +609,10 @@ const struct pro112_stop_receipt *pro112_d11_pair_once(const struct limine_memma
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
     return observe(map,STOP_R11,chip,erom,words,count,cc,ncc,pi);
+}
+
+const struct pro112_stop_receipt *pro112_synthetic_shadow_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi) {
+    return observe(map,STOP_AFTER_SYNTHETIC_WORD,chip,erom,words,count,cc,ncc,pi);
 }
