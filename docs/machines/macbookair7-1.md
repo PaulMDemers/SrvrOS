@@ -11,9 +11,19 @@ before taking ownership. The desktop lifetime drained and the exit
 snapshot verified. All 426 prior workspace files were unchanged.
 The subsequent Ubuntu DSDT and eight SSDTs match the working baseline
 byte for byte. The failed boot has no table identity or checksum in its
-log. Keep the original admission rules. Compare read-only SSDT metadata
-at discovery, before the Home battery session and on return to isolate
-boot-specific variation from a change during startup.
+log. The original admission rules remain in force.
+
+**Instrumented Home passed.** Release `18fa2a5ff5669a6e` at `6a76c9771`
+matched the baseline for all eight SSDTs at discovery, before battery
+startup and after Home retired. All checksums were valid and both the
+full table and AML fingerprints were stable. Home read the battery cache
+67 times on AC, advancing from generation 3 to 27. The service recorded
+26 attempts, no rejections, errors or denied operations, and a clean
+detach. The operator reported normal operation. Live and archived exit
+evidence agree. One profile save accounted for the only change among
+429 existing workspace files. Ubuntu remains the default with no pending
+request. The earlier refusal did not recur, so its cause remains open.
+Retain the read-only checkpoints for any recurrence.
 
 ## Saved Wi-Fi in Home
 
