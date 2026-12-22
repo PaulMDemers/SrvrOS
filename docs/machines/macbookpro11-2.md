@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Captured R11 vendor replay · 22 December 2026
+
+**Read 100 returned Apple vendor 0x106b once at BAR0 +0x3806.**
+The owner refused STA's next 16-bit request at +0x3808 before loading
+word 4. Both [identity passes and the full-ROM check](macbookpro11-2-bcm4360-query.md#captured-r11-vendor-at-word-3)
+agree. The replay uses R11 product and vendor 0x0112 and 0x106b.
+Words 0 and 1 remain synthetic.
+
+Host-only change `daa617566` follows `0117125f6` on the same pins. Main
+`0b5f15296` and open PRs were reviewed. Both RP03 profiles preserved
+the four earlier stops and matched the archived STA request order.
+Each rejected 288 faults and eleven exit-state changes. Sanitized and
+normal receipts agreed. All 180 Pro Python tests and the hosted query
+regression passed. No hardware access, DMA grant or boot changes.
+
+**Next RAM-only question.** Can STA take an explicitly synthetic
+0x0000 at +0x3808 and stop before +0x380a? Preserve the word 4
+refusal as a control. The identity capture did not record word 4.
+
 ### Captured R11 product replay · 22 December 2026
 
 **Read 99 returned 0x0112 once at BAR0 +0x3804.** STA requested
@@ -26,7 +45,7 @@ receipts agreed. All 180 Pro Python tests and the hosted query regression
 passed. Scratch, PCI stability and mapping checks passed. No hardware
 access, DMA grant, boot image or recovery change.
 
-**Next RAM-only question.** Does the word 3 vendor in both identity
+**Question after word 2.** Does the word 3 vendor in both identity
 passes agree with the R11 validator? Verify it before supplying it to
 STA and stop before +0x3808. Keep the current vendor refusal as a control.
 
