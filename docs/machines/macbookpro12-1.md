@@ -11465,3 +11465,31 @@ Initial local handoff preflight correctly refused installation.
 The EFI volume had 73.1 MiB free before the approximately 55 MiB
 payload and 32 MiB reserve. Keep the reserve intact. The VM result
 does not qualify physical stop timing.
+
+#### 2026-12-22 · Disk cleanup and refreshed scripted stop handoff
+
+Retired 27 archived SrvrOS EFI images and 25 superseded custom entries.
+Preserved Ubuntu and fallback loaders, current `67797f99737744c2`,
+recovery `f9cbab44a38847a8`, and recent diagnostic copies
+`2e9cb377ccf041ac` and `8b068f389fe95d17`. Verified the archive and
+retained hashes after cleanup. EFI free space increased from 73.1 to
+750.2 MiB. The root filesystem gained approximately 4.3 GiB, with
+83.7 GiB available at the final check. No reboot or one-shot pending.
+
+The local ledger and extraction instructions are in
+`../hardware-macbookpro12-1/cleanup-20261222/README.md`. Standalone
+retired payloads and older log collections may now require extraction
+into a separate folder before replay. Source, toolchains, current
+and recovery backups, recent run evidence and the stop trial remain.
+The December 19 archive was recompressed with matching uncompressed
+SHA-256. Its updated checksum is stored alongside it.
+
+Refreshed only the local menu snapshots and associated digests in
+`../hardware-macbookpro12-1/stop-90939aa338a4380d/` against the
+cleaned menu. The staged image and Q35 evidence were unchanged.
+Unprivileged `python3 -I launch.py` passed stage, VM evidence, desktop,
+ESP space, recovery and USB verification on boot
+`af37cff1-d19a-438f-b501-eb42e54b088a`. The GRUB device lookup warning
+persisted with independently verified empty next_entry. This is an
+unlaunched candidate. After a future run collect with
+`python3 -I collect.py` in that folder and check all 16 stops.
