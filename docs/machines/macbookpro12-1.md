@@ -10575,3 +10575,24 @@ Before live gating, verify whether an independent callback can actually
 reach the target during composition and pending input without changing
 USB or production scheduling. A real callback must recheck generation,
 ownership and scanline. A stale prediction alone grants nothing.
+
+#### 2026-12-22 · Targeted retry dispatch observation
+
+From `14122c7bf`, main `4ff0f466b`, unchanged component pins. Separate
+`make -j2 pro121-dispatch` desktop and existing scan kernel. During
+the 96 automatic Help moves, publish the post-composition line to a
+joinable worker before copying. On a miss, request the first opening
+plus 250 µs via absolute monotonic sleep. Record worker entry even
+when the target has passed, sleep count, time and phase at resampling,
+and generation on either side. Do not cancel stale measurements or use
+them to upload. A refused initial query schedules a 2 ms control only.
+The worker never receives a framebuffer address or changes presentation.
+Join before logging and on early exit.
+
+Score intended active targets within 3500 µs separately from longer
+targets. Exclude stale, early, inconsistent, refused and over-limit
+callbacks from usable counts. Longer targets still occur under motion,
+so this cannot qualify an actual release drain. All original copies
+still run. Delays include their interference and any earlier worker
+backlog. No timer reprogramming, policy, PSR, GPU reset, retirement,
+VT-d, USB timing, SSD or Wi-Fi changes.

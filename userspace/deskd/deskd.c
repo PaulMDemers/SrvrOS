@@ -5345,6 +5345,13 @@ int main(int argc,char **argv) {
         }
 #endif
     }
+#ifdef SRVROS_PRO121_DISPATCH
+    if(gpu_cycle) {
+        life_publish(&dispatch_stop,1);
+        life_notify(&dispatch_event);
+        if(!dispatch_join() || glide_logged<=GLIDE_COUNT)failed=1;
+    }
+#endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     if(gpu_cycle)scan_report_trial(&scan_trial);
 #ifdef SRVROS_PRO121_MOTION

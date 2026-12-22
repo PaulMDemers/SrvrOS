@@ -18,6 +18,10 @@ static struct glide_point glide_sample(void) {
     return (struct glide_point){begin,line,end};
 }
 
+#ifdef SRVROS_PRO121_DISPATCH
+#include "pro121_dispatch.h"
+#endif
+
 static bool glide_step(struct session *s,uint64_t ready) {
     if(glide_count==GLIDE_COUNT || s->damage.count)return false;
     long now=srv_monotonic_us();
@@ -25,6 +29,12 @@ static bool glide_step(struct session *s,uint64_t ready) {
     struct desktop_window *w=desktop_window_at(&s->scene,0);
     if(!w || !w->pixels || w->application!=DESK_APP_HELP || w->maximized || w->minimized ||
        !session_client(s,0)->pid || session_client(s,0)->awaiting)return false;
+#ifdef SRVROS_PRO121_DISPATCH
+    if(!dispatch_started) {
+        if(pthread_create(&dispatch_thread,NULL,dispatch_worker,NULL))return false;
+        dispatch_started=true;
+    }
+#endif
     if(!glide_resized) {
         glide_resized=resize_apply(s,0,(struct desk_rect){128,160,506,376});
         return false;
@@ -35,6 +45,9 @@ static bool glide_step(struct session *s,uint64_t ready) {
     int step=glide_count<32?2:glide_count<64?8:16;
     int phase=((glide_count%32+1)*step)%32;
     struct glide_row *r=&glide_rows[glide_count];
+#ifdef SRVROS_PRO121_DISPATCH
+    life_publish(&dispatch_generation,glide_count+1);
+#endif
     r->old_x=old;
     w->frame.x=r->new_x=128+(phase>16?32-phase:phase);
     desk_damage_add(&s->damage,(struct desk_rect){128,160,528,384});
@@ -49,6 +62,10 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
     r->before=glide_sample();
     compose_frame_rect(frame,(struct desk_rect){128,160,528,384});
     r->launch=glide_sample();
+#ifdef SRVROS_PRO121_DISPATCH
+    life_publish(&dispatch_count,glide_count+1);
+    life_notify(&dispatch_event);
+#endif
     for(int y=320;y<1088;y+=96)
         if(blitrect(256,y,1056,96,c->pixels+y*c->stride+256,c->stride))return false;
     r->returned=srv_monotonic_us();
@@ -62,13 +79,25 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
 
 static void glide_report(void) {
     if(glide_count!=GLIDE_COUNT || glide_logged>GLIDE_COUNT)return;
+#ifdef SRVROS_PRO121_DISPATCH
+    if(!life_state(&dispatch_done) || !dispatch_join())return;
+#endif
     for(unsigned n=0;n<4;n++) {
+#ifdef SRVROS_PRO121_DISPATCH
+        if(ui_logger && life_state(&ui_logger->logs[(ui_logger->log_write+1)%LIFE_LOG_SLOTS].state)!=LIFE_IDLE)return;
+#endif
         if(ui_logger && life_state(&ui_logger->logs[ui_logger->log_write].state)!=LIFE_IDLE)return;
         unsigned i=glide_logged++;
         if(i==GLIDE_COUNT) {
+#ifdef SRVROS_PRO121_DISPATCH
+            desk_log("pro121-dispatch-end: joined=1 policy=observe\n");
+#endif
             desk_log("pro121-glide-end: count=96 strips=8 bytes=3244032 policy=observe\n");
             return;
         }
+#ifdef SRVROS_PRO121_DISPATCH
+        dispatch_log(i);
+#endif
         const struct glide_row *p=&glide_rows[i];
         desk_log("pro121-glide: %u %d %d %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n",
             i,p->old_x,p->new_x,p->before.begin,p->before.line,p->before.end,
