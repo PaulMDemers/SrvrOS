@@ -577,6 +577,21 @@ reopen on disposable Q35 media. Shared scope includes the scheduler I/O
 gate, xHCI, storage, workspace, exFAT and return checks. No ordinary
 Home or pin changes. Main 86cca508e, #681 and #590 remain independent.
 
+**Read-only workspace recovery verified after S3.** Release
+9b6aa5bb850ba6d6 from 3e9a3f174 saved session-000663317c3f5c91-00.
+The port 13 startup, installed image, recovery and all four hashes
+verified. The operator reported 4–4 and automatic return to Ubuntu.
+This confirms a fresh read-only exFAT mount, marker comparison,
+unmount, transport retirement and USB halt. No post-wake disk write
+was enabled. Only one copy of the signal was reported.
+
+Next scope covers a single new wake receipt on the same workspace
+after checking the original session, then fresh readback and retirement.
+Exercise this path before ordinary Q35 reopening. Keep Home, the SSD
+and other devices offline through reset. Shared scope includes storage,
+workspace logs, xHCI, S3 and automated collection. No pin changes.
+Main 86cca508e, #681 and #590 remain independent.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
