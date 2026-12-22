@@ -11358,3 +11358,32 @@ tested cases. At 3500 µs extra, all 11 were late and overlapped the
 next recorded move. Predictions cannot establish actual handoff or
 visible tear removal. 57 host tests passed, including every line,
 refused probes, expired targets and malformed gaps.
+
+#### 2026-12-22 · Selective wait VM and hardware handoff
+
+Source `1028ed523`, release `8b068f389fe95d17`. Unchanged kernel
+and component pins. Desktop archive SHA-256
+`6c33315c8abadc5b5774a874e43e2062f0a1d8e3dc29cf796ebec6845e674e49`.
+
+```sh
+make -s -j2 pro121-coop
+python3 tools/pro121_coop_stage.py
+python3 tools/pro121_defer_smoke.py 8b068f389fe95d17 --coop
+```
+
+Exact-stage Q35 refused all 96 probes. Zero UI pre-copy waits, zero
+eligible callbacks and zero confirmed copies. The worker ran its
+controls with 16 stale and 23 late observations. Diagnostic logs saved,
+virtual USB cleanly unmounted and automatic guest reset verified.
+VM exit SHA-256
+`133ab54a8a4261106e0571bdf56932cb0016a90f10f66e48cfca1638566e701e`.
+
+Prepared `../hardware-macbookpro12-1/select-8b068f389fe95d17/` on
+the Ubuntu boot above. Saved VM log replay matched. Unprivileged
+`python3 -I launch.py` verified stage, desktop, VM, USB and recovery.
+GRUB device lookup warnings persisted, with empty next_entry verified
+directly. No installation, menu change or pending boot. Leave AC and
+USB connected. After the trial confirm automatic return and run
+`python3 -I collect.py` in that directory. Compare same-boot gains,
+losses, rejected samples, waits and ordered copy times before any
+decision about production use. Do not reuse an earlier launch.
