@@ -140,8 +140,8 @@ static void run(void) {
         assert((!fault || fault>=14) && writes==2);
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
-                         fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 24 :
-                         fault>=41 ? fault : fault==34 || fault>=37 ? 31 : fault==35 || fault==36 ? 32 : 44));
+                         fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 21 :
+                         fault>=41 ? fault : fault>=34 ? 22 : 44));
         assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37));
         assert(retired==(disarmed || fault==28));
     }

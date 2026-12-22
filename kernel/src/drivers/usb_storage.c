@@ -293,6 +293,21 @@ static void record_error(struct usb_storage *s, uint8_t opcode, uint8_t phase,
 static int command(struct usb_storage *s, const uint8_t *cdb, uint8_t cdb_len,
     bool in, void *data, uint32_t length) {
     if (s->failed || cdb_len==0 || cdb_len>16 || length>sizeof(s->data)) return -1;
+    /* A terminal verification can only issue the fixed discovery
+     * sequence and one READ(10) of logical block zero. */
+    if(s->probe_only) {
+        if(!s->initializing || s->retired || (length && !in))return -1;
+        switch(cdb[0]) {
+        case 0: if(cdb_len!=6 || length)return -1;break;
+        case 3: if(cdb_len!=6 || length!=18)return -1;break;
+        case 0x12: if(cdb_len!=6 || length!=36)return -1;break;
+        case 0x25: if(cdb_len!=10 || length!=8)return -1;break;
+        case 0x28:
+            if(cdb_len!=10 || length!=512 || be32(cdb+2) || cdb[7] || cdb[8]!=1)return -1;
+            break;
+        default:return -1;
+        }
+    }
     uint8_t cbw[31]={0}, csw[13]={0};
     struct commit_command_anchor anchor={0};
     uint32_t actual=0, transferred=0, tag=++s->tag;
@@ -324,7 +339,7 @@ static int command(struct usb_storage *s, const uint8_t *cdb, uint8_t cdb_len,
         /* A short data transfer ends the phase. Do not consume its CSW as
          * another data chunk; the existing status/residue checks decide it. */
         if(actual<chunk)break;
-        if(transferred<length)timed_checkpoint();
+        if(transferred<length && !s->probe_only)timed_checkpoint();
     }
     phase = 3;
     actual=0; reason="csw-transfer";
@@ -349,7 +364,7 @@ static int command(struct usb_storage *s, const uint8_t *cdb, uint8_t cdb_len,
     phase = 4;
     reason="data-length";
     if (le32(csw+8)!=0 || transferred!=length) goto bad;
-    timed_checkpoint();
+    if(!s->probe_only)timed_checkpoint();
     commit_command_done(s,cdb,cdb_len,content_observed,true,&anchor);
     content_command_end(content_observed,true);
     return 0;
@@ -358,7 +373,7 @@ bad:
     if(s->block)block_invalidate(s->block);
     record_error(s,cdb[0],phase,reason,tag,(phase==2 || phase==4)?transferred:actual,csw);
     s->error_status=255; /* No trustworthy command status. */
-    console_printf("usb-storage: transport failed; device quarantined commands=%u\n",s->commands);
+    if(!s->probe_only)console_printf("usb-storage: transport failed; device quarantined commands=%u\n",s->commands);
     commit_command_done(s,cdb,cdb_len,content_observed,false,&anchor);
     content_command_end(content_observed,false);
     return -1;
@@ -554,14 +569,15 @@ static bool resume_source(struct usb_storage *s,struct block_device *p) {
     return true;
 }
 
-bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fresh,
-    void *context,usb_bulk_fn bulk,const uint8_t sector[512]) {
+static bool recover_media(struct usb_storage *old,struct usb_storage *fresh,
+    void *context,usb_bulk_fn bulk,const uint8_t sector[512],bool publish) {
     uint64_t flags=save_irq();
     struct block_device *p=old?old->block:NULL;
     bool ok=false;
     if(!sector || !context || !fresh || fresh==old || !resume_source(old,p) || old->bulk!=bulk ||
        fresh->initializing || fresh->retiring || fresh->retired || fresh->diagnostic_users ||
        fresh->context || fresh->block || fresh->failed || fresh->busy || scheduler_io_active())goto out;
+    fresh->probe_only=!publish;
     fresh->initializing=true;
     ok=probe_storage(fresh,context,bulk) && fresh->sectors==old->sectors &&
         fresh->sector_size==old->sector_size && sectors(fresh,0,1,false);
@@ -569,7 +585,11 @@ bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fre
     if(ok)for(unsigned i=0;i<512;i++)if(fresh->data[i]!=sector[i]) {ok=false;break;}
     ok=ok && !fresh->failed && !fresh->retiring && !fresh->retired &&
         !fresh->busy && !fresh->block && resume_source(old,p);
-    if(ok) {
+    if(!publish) {
+        /* Keep the old block owner and retire the unpublished transport. */
+        fresh->retired=true;
+        fresh->failed=!ok;
+    } else if(ok) {
         for(unsigned i=0;i<sizeof(fresh->name);i++)fresh->name[i]=old->name[i];
         fresh->block=p;
         old->block=NULL;
@@ -579,6 +599,16 @@ bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fre
 out:
     restore_irq(flags);
     return ok;
+}
+
+bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fresh,
+    void *context,usb_bulk_fn bulk,const uint8_t sector[512]) {
+    return recover_media(old,fresh,context,bulk,sector,true);
+}
+
+bool usb_storage_verify_readonly(struct usb_storage *old,struct usb_storage *fresh,
+    void *context,usb_bulk_fn bulk,const uint8_t sector[512]) {
+    return recover_media(old,fresh,context,bulk,sector,false);
 }
 
 static bool attach_storage(struct usb_storage *s,void *context,usb_bulk_fn bulk,bool writable) {

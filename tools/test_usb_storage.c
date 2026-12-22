@@ -387,7 +387,7 @@ static void test_validated_owner_command(void) {
 static void test_reset_resume(void) {
     static struct usb_storage fresh;
     uint8_t before[512];
-    for(unsigned failure=0;failure<9;failure++) {
+    for(unsigned probe=0;probe<2;probe++)for(unsigned failure=0;failure<9;failure++) {
         reset();
         memset(&alias,0,sizeof(alias));
         memset(&fresh,0,sizeof(fresh));
@@ -402,15 +402,34 @@ static void test_reset_resume(void) {
         if(failure==7)storage.sectors=--block.block_count;
         if(failure==8)storage.diagnostic_users=1;
         unsigned n=calls;
-        assert(usb_storage_resume_readonly(&storage,&fresh,&storage,bulk,before)==!failure);
+        bool ok=probe?usb_storage_verify_readonly(&storage,&fresh,&storage,bulk,before):
+                      usb_storage_resume_readonly(&storage,&fresh,&storage,bulk,before);
+        assert(ok==!failure);
         if(failure==3 || failure==4 || failure==5 || failure==8)assert(calls==n);
         assert(!writes && !syncs && gpt_scans==1 && !block.write && !block.flush);
+        if(probe) {
+            assert(block.private_data==&storage && storage.block==&block && !storage.retired && !fresh.block);
+            if(ok) {
+                assert(fresh.retired && !fresh.failed && !memcmp(fresh.data,before,sizeof(before)));
+                assert(!usb_storage_verify_readonly(&storage,&fresh,&storage,bulk,before));
+            }
+            continue;
+        }
         assert(block.private_data==(failure?&storage:&fresh));
         if(!failure) {
             assert(!storage.block && storage.retired && fresh.block==&block);
             assert(block.read(&block,0,before,sizeof(before)) && !memcmp(before,disk,sizeof(before)));
         }
     }
+    memset(&fresh,0,sizeof fresh);
+    fresh.probe_only=fresh.initializing=true;
+    fresh.bulk=bulk;
+    fresh.context=&storage;
+    fresh.sector_size=512;
+    unsigned prior=calls;
+    assert(!sectors(&fresh,0,1,true) && !sectors(&fresh,1,1,false) && !sectors(&fresh,0,2,false));
+    assert(command(&fresh,(uint8_t[10]){0x35},10,true,NULL,0)<0 && calls==prior);
+    puts("usb-storage: PASS isolated read without publication, replay or write");
     puts("usb-storage: PASS private resume, geometry and sector comparison, write and owner refusals");
 }
 int main(void) {

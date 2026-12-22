@@ -407,7 +407,17 @@ class ConnectedPower(unittest.TestCase):
             for b in range(1, 5):
                 result = wake_observation(18, a, b, a, b)
                 self.assertEqual("completed and halted" in result["meaning"], a == b == 4)
-        for bad_pattern in ((18, 4), (18, 4, 3, 4, 4), (18, 4, 2, 4), (17, 4), (17, 4, 3, 4, 4), (17, 4, 2, 4),
+        read_trial = usb.replace("revision=18", "revision=19").replace("fresh=1", "fresh=1 read_only=1")
+        self.assertEqual(verify_entry_start(read_trial), dict(start, revision=19))
+        for bad in (read_trial.replace(" read_only=1", ""), read_trial.replace("read_only=1", "read_only=0"),
+                    read_trial.replace("revision=19", "revision=18"), read_trial.replace("revision=19", "revision=20")):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
+        for a in range(1, 5):
+            for b in range(1, 5):
+                result = wake_observation(19, a, b, a, b)
+                self.assertEqual("sector matched" in result["meaning"], a == b == 4)
+        for bad_pattern in ((19, 4), (19, 4, 3, 4, 4), (19, 4, 2, 4), (18, 4), (18, 4, 3, 4, 4), (18, 4, 2, 4), (17, 4), (17, 4, 3, 4, 4), (17, 4, 2, 4),
                             (16, 2), (16, 1, 3, 2, 3), (16, 2, 3, 2),
                             (15, 2), (15, 3, 2, 3, 3), (15, 2, 3, 2),
                             (14, 2), (14, 2, 3, 2, 4), (14, 2, 3, 2),

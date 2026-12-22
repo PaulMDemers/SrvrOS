@@ -1,6 +1,6 @@
 /* Air7,2 attended storage-only test. The only returning path is refusal
  * before SLP_EN. No device callbacks, logging, framebuffer access or
- * transfer requests. Only the isolated command probe can start DMA. */
+ * workspace publication. Only the private read probe can start DMA. */
 enum { AIR_PM1 = 0x1804, AIR_S3_TYPE = 1 | (5 << 10), AIR_S3_REQUEST = AIR_S3_TYPE | (1 << 13) };
 
 static bool air_entry_resources(const uint8_t *fadt, unsigned size) {
@@ -61,9 +61,8 @@ static void air_terminal_entry(struct air72_interval *interval, struct wake_page
                     enum s3_probe_result result=S3_PROBE_GUARD;
                     if (clock && interval->timer.parked && interval->timer.stopped && interval->timer.changed)
                         result=s3_interrupts_probe(&interval->timer.saved);
-                    signal=result==S3_PROBE_OK ? air_command_probe(&interval->routes) :
-                           result==S3_PROBE_GUARD ? 31 : 32;
-                } else if (signal>=31) signal=24;
+                    signal=result==S3_PROBE_OK ? air_command_probe(&interval->routes) : 22;
+                } else if (signal>=21) signal=21;
             }
         }
         (void)smc_air72_signal_finish(signal);

@@ -9,23 +9,27 @@ static bool air_usb_recheck(const struct air_routes *s,uint16_t command) {
 static unsigned air_command_probe(const struct air_routes *s) {
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
     if (!air_usb_identity(p) || !air_dma_ready() || !scheduler_s3_parked() ||
-        !lapic_periodic_timer_paused()) return 34;
+        !lapic_periodic_timer_paused()) return 23;
     uint16_t command=pci_read_config16(p,4);
-    if ((command&~0x402u) || !air_usb_recheck(s,command)) return 34;
+    if ((command&~0x402u) || !air_usb_recheck(s,command)) return 23;
     if (!(command&2)) pci_write_config16(p,4,command|2);
-    unsigned signal=34;
+    unsigned signal=23;
     if (air_usb_recheck(s,command|2)) {
         switch (xhci_air72_command(p,air_dma_ready)) {
-        case XHCI_AIR_BIND: signal=41; break;
-        case XHCI_AIR_RUN: signal=42; break;
-        case XHCI_AIR_COMPLETION: signal=43; break;
-        case XHCI_AIR_STOP: signal=33; break;
+        case XHCI_AIR_BIND: case XHCI_AIR_RUN: signal=31; break;
+        case XHCI_AIR_COMPLETION: signal=32; break;
+        case XHCI_AIR_STOP: signal=24; break;
+        case XHCI_AIR_LINK: signal=33; break;
+        case XHCI_AIR_DESCRIPTOR: signal=34; break;
+        case XHCI_AIR_SERIAL: signal=41; break;
+        case XHCI_AIR_ENDPOINTS: signal=42; break;
+        case XHCI_AIR_MEDIA: case XHCI_AIR_FINAL: signal=43; break;
         case XHCI_AIR_DONE: signal=44; break;
         }
     }
-    if (!air_usb_selected(p,command|2,AIR_USB_BAR)) return 33;
+    if (!air_usb_selected(p,command|2,AIR_USB_BAR)) return 24;
     if (!(command&2)) pci_write_config16(p,4,command);
     if (!air_usb_recheck(s,command) || !scheduler_s3_parked() ||
-        !lapic_periodic_timer_paused()) return 33;
+        !lapic_periodic_timer_paused()) return 24;
     return signal;
 }

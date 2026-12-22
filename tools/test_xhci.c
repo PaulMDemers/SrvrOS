@@ -228,8 +228,8 @@ bool timer_delay_us(uint64_t us) { if(air_reset_active)return air_reset_wait(us)
 static unsigned air_command_fault,air_bells,air_checks;
 static bool air_command_active;
 static bool air_test_translation(void) {
-    assert(pci_command==2);
-    return ++air_checks!=(air_command_fault==1?1:air_command_fault==12?2:3);
+    assert(pci_command==2 || (pci_command==6 && air_bells));
+    return ++air_checks!=(air_command_fault==1?1:air_command_fault==12?3:4);
 }
 static void air_command_write(uint64_t offset,uint32_t value) {
     assert(pci_command==6 && !xhci.operational);
@@ -603,6 +603,10 @@ void net_handle_ethernet_frame(const uint8_t *frame,uint16_t length) {
 #else
     (void)frame;(void)length;abort();
 #endif
+}
+bool usb_storage_verify_readonly(struct usb_storage *old,struct usb_storage *fresh,void *ctx,
+        usb_bulk_fn bulk,const uint8_t sector[512]) {
+    (void)old;(void)fresh;(void)ctx;(void)bulk;(void)sector;abort();
 }
 bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fresh,void *ctx,
         usb_bulk_fn bulk,const uint8_t sector[512]) {
@@ -10512,6 +10516,64 @@ static uint32_t *air72_fixture(void) {
     return status;
 }
 
+static void test_sleep_disk_private(void) {
+    for(unsigned f=0;f<4;f++) {
+        setup_port_model(0);
+        workspace_only=true;
+        port_model.connected=true;
+        port_model.state=0x281203;
+        if(f==1)port_model.frozen=true;
+        if(f==2)port_model.after_ack=XHCI_PORTSC_CSC;
+        if(f==3)port_model.state=0xe03;
+        assert(!sleep_select_disk_port(0,4) && !sleep_select_disk_port(2,4));
+        assert(sleep_select_disk_port(1,4)==!f);
+    }
+    struct block_device *parent=sleep_air_fixture();
+    struct xhci_device *old=&xhci.devices[0],*fresh=&xhci.devices[4];
+    uint8_t config[9]={9,2,9},sector[512]={1};
+    struct sleep_serial serial={{4,3,65,0}};
+    old->descriptor_buffer=config;
+    old->workspace_config_length=sizeof config;
+    assert(sleep_capture_disk(old,&serial,sector) && !sleep_capture_disk(old,&serial,sector));
+    config[2]=sector[0]=serial.data[2]=0;
+    assert(sleep_source.config[2]==9 && sleep_source.sector[0]==1 && sleep_source.serial.data[2]==65);
+    xhci.operational=false;
+    sleep_source.port=12;
+    assert(sleep_recover_disk(&sleep_source,(uintptr_t)pool,NULL)==XHCI_AIR_LINK);
+    assert(!old->slot_disabled && parent->private_data==&old->storage);
+    sleep_source.old=NULL;
+    sleep_private=fresh;
+    sleep_pool=(uintptr_t)pool+10*4096;
+    sleep_used=0;
+    uint64_t physical;
+    void *virt;
+    for(unsigned i=0;i<7;i++) {
+        assert(alloc_frame_zero(&physical,&virt) && physical==sleep_pool+i*4096 &&
+            virt==(void *)(uintptr_t)physical && !*(uint8_t *)virt);
+    }
+    assert(!alloc_frame_zero(&physical,&virt));
+    fresh->slot_id=1;
+    fresh->bulk_dci=5;
+    fresh->bulk_trb=0x100000010ull;
+    fresh->bulk_pending=true;
+    struct xhci_trb event={16,1,1u<<24,(32u<<10)|(5u<<16)|(1u<<24)|1};
+    for(unsigned i=0;i<5;i++) {
+        struct xhci_trb bad=event;
+        if(i==0)bad.parameter_low+=16;
+        if(i==1)bad.parameter_high=0;
+        if(i==2)bad.control|=4;
+        if(i==3)bad.control^=1u<<16;
+        if(i==4)bad.control^=1u<<24;
+        assert(!sleep_bulk_event(fresh,&bad) && fresh->bulk_pending);
+    }
+    assert(sleep_bulk_event(fresh,&event) && fresh->bulk_done && !fresh->bulk_pending);
+    assert(!sleep_bulk_event(fresh,&event));
+    sleep_private=NULL;
+    sleep_pool=sleep_used=0;
+    workspace_only=sleep_air=sleep_model=false;
+    puts("xhci-private-read: PASS port, identity copy, bounded arena, exact completion and stale event refusal");
+}
+
 static void test_air72_command(void) {
     for (unsigned f=0;f<=17;f++) {
         air72_fixture();
@@ -10537,7 +10599,7 @@ static void test_air72_command(void) {
         if (f==16) xhci.command_pending=true;
         if (f==17) xhci.stopping=true;
         enum xhci_air72_command_result result=xhci_air72_command(xhci.pci,air_test_translation);
-        assert(result==(!f?XHCI_AIR_DONE:f<=3 || f>=14?XHCI_AIR_BIND:f==4?XHCI_AIR_RUN:
+        assert(result==(!f?XHCI_AIR_LINK:f<=3 || f>=14?XHCI_AIR_BIND:f==4?XHCI_AIR_RUN:
                         f<=10?XHCI_AIR_COMPLETION:XHCI_AIR_STOP));
         assert(!xhci.operational && !freed && pci_command==(f==13?6:2));
         assert(xhci_air72_command(xhci.pci,air_test_translation)==XHCI_AIR_BIND);
@@ -10545,6 +10607,7 @@ static void test_air72_command(void) {
         air_command_active=false;
     }
     workspace_only=false;
+    air_arena=0;
     puts("xhci-air-command: PASS fresh rings, exact completion, port events, faults, halt and DMA withdrawal");
 }
 
@@ -10706,6 +10769,7 @@ static void test_sleep_rehearsal(void) {
     test_sleep_decode();
     test_air72_reset();
     test_air72_command();
+    test_sleep_disk_private();
     test_sleep_identity();
     test_workspace_port();
     test_controller_image();

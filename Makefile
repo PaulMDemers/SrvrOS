@@ -7232,7 +7232,7 @@ build/tests/xhci-wpa5-host$(HOST_EXE): tools/test_xhci_wifi_wpa5.c kernel/src/dr
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WIFI_PROVIDER5_SOURCE) $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c -o $@
 build/tests/xhci-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_wpa5.inc
-build/tests/xhci-host$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-cal5-mcu-host$(HOST_EXE) build/tests/xhci-fence5-host$(HOST_EXE): kernel/src/drivers/xhci_air72_command.inc
+build/tests/xhci-host$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-cal5-mcu-host$(HOST_EXE) build/tests/xhci-fence5-host$(HOST_EXE): kernel/src/drivers/xhci_air72_command.inc kernel/src/drivers/xhci_sleep_disk.inc
 
 .PHONY: test-wifi-wpa5-log
 test-core: test-wifi-wpa5-log

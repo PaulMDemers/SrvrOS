@@ -1294,6 +1294,13 @@ static uint64_t port_offset(uint64_t index) {
     return XHCI_OP_PORTS + index * 0x10;
 }
 
+/* The storage-only S3 owner runs with interrupts masked and no USB
+ * workers. Its single new slot gets four control and three bulk pages. */
+enum { SLEEP_DISK_PAGES=7 };
+static struct xhci_device *sleep_private;
+static uint64_t sleep_pool;
+static unsigned sleep_used;
+
 /* MFINDEX advances in 125 us units while the controller runs. Unlike the
  * uncalibrated LAPIC tick, it supplies the USB reset recovery interval here. */
 static bool wait_microframes(uint32_t count) {
@@ -1305,7 +1312,7 @@ static bool wait_microframes(uint32_t count) {
         }
         __asm__ volatile ("pause");
     }
-    console_write("xhci: microframe wait timed out\n");
+    if(!sleep_private)console_write("xhci: microframe wait timed out\n");
     return false;
 }
 
@@ -1423,13 +1430,14 @@ static bool reset_port_mode(uint64_t index,bool replacement) {
 
 static bool reset_port(uint64_t index) {return reset_port_mode(index,false);}
 
-static void reset_connected_ports_except(const struct xhci_device *unassigned) {
+static void reset_selected_ports(const struct xhci_device *unassigned,unsigned only_port) {
     uint64_t count = xhci.port_count < XHCI_MAX_PORTS ? xhci.port_count : XHCI_MAX_PORTS;
     uint8_t stable[XHCI_MAX_PORTS] = {0};
     bool handled[XHCI_MAX_PORTS] = {false};
     for (uint64_t i = 0; i < count; i++) {
         struct xhci_port_state *port = &xhci.ports[i];
         uint32_t state = op_read32(port_offset(i));
+        if(only_port && only_port!=i+1) { handled[i]=true;continue; }
         port->initial_portsc = port->portsc = state;
         if(unassigned && i+1==unassigned->port_id) {
             /* No power, change-bit, address or reset writes to this link. */
@@ -1484,12 +1492,20 @@ static void reset_connected_ports_except(const struct xhci_device *unassigned) {
     }
 }
 
+static void reset_connected_ports_except(const struct xhci_device *unassigned) {
+    reset_selected_ports(unassigned,0);
+}
+
 static void reset_connected_ports(void) {
     reset_connected_ports_except(NULL);
 }
 
 static bool alloc_frame_zero(uint64_t *phys_out, void **virt_out) {
-    uint64_t physical = pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    uint64_t physical;
+    if (sleep_private && sleep_pool) {
+        if (sleep_used>=SLEEP_DISK_PAGES) return false;
+        physical=sleep_pool+PMM_FRAME_SIZE*sleep_used++;
+    } else physical=pmm_alloc_frame_tagged(PMM_FRAME_DMA);
     if (physical == 0) {
         return false;
     }
@@ -1670,7 +1686,7 @@ static bool poll_event(struct xhci_trb *event_out) {
     ptr112_seen[xhci.event_dequeue]=0;
     ptr112_depth[xhci.event_dequeue]=0;
 #endif
-    wifi_mcu_loss_event(event_out,0);
+    if(!sleep_private) wifi_mcu_loss_event(event_out,0);
     xhci.event_dequeue++;
     if (xhci.event_dequeue >= XHCI_EVENT_TRB_COUNT) {
         xhci.event_dequeue = 0;
@@ -1679,6 +1695,12 @@ static bool poll_event(struct xhci_trb *event_out) {
     uint64_t erdp = xhci.event_ring_phys + xhci.event_dequeue * sizeof(struct xhci_trb);
     rt_write64(XHCI_INTR0 + XHCI_INTR_ERDP, erdp | (1u << 3));
     return true;
+}
+
+static bool sleep_notification(const struct xhci_trb *event) {
+    unsigned port=event->parameter_low>>24;
+    return ((event->control>>10)&63)==34 && (event->status>>24)==1 &&
+        port && port<=xhci.port_count;
 }
 
 static bool wait_command_completion(uint64_t command_phys, uint64_t expected_type, uint64_t *slot_out) {
@@ -1690,7 +1712,11 @@ static bool wait_command_completion(uint64_t command_phys, uint64_t expected_typ
         }
 
         uint64_t type = (event.control >> 10) & 0x3f;
-        if(type==XHCI_TRB_TYPE_COMMAND_COMPLETION && wifi_fence5_command_event(&event,command_phys))continue;
+        if(sleep_private) {
+            if(sleep_notification(&event))continue;
+            if(type!=XHCI_TRB_TYPE_COMMAND_COMPLETION ||
+               (expected_type!=XHCI_TRB_TYPE_ENABLE_SLOT && (event.control>>24)!=sleep_private->slot_id))return false;
+        } else if(type==XHCI_TRB_TYPE_COMMAND_COMPLETION && wifi_fence5_command_event(&event,command_phys))continue;
         if (type != XHCI_TRB_TYPE_COMMAND_COMPLETION) {
             dispatch_transfer_event(&event);
             continue;
@@ -1705,12 +1731,13 @@ static bool wait_command_completion(uint64_t command_phys, uint64_t expected_typ
         xhci.last_command_pointer = pointer;
         xhci.last_expected_command_pointer = command_phys;
         if(pointer!=command_phys) {
+            if(sleep_private)return false;
             if(firmware_command_exact)continue;
             xhci.command_pointer_mismatches++;
             continue; /* A different TRB cannot complete this command. */
         }
         if (completion_code != 1) {
-            console_printf("xhci: command type=%u failed cc=%u slot=%u\n",
+            if(!sleep_private)console_printf("xhci: command type=%u failed cc=%u slot=%u\n",
                 expected_type,
                 completion_code,
                 slot_id);
@@ -1723,7 +1750,7 @@ static bool wait_command_completion(uint64_t command_phys, uint64_t expected_typ
     }
 
     xhci.command_failed=true; /* Progress is ambiguous; never recycle its TRB. */
-    console_printf("xhci: command type=%u timeout events=%u last_cc=%u last_ptr=%x expected=%x mismatches=%u\n",
+    if(!sleep_private)console_printf("xhci: command type=%u timeout events=%u last_cc=%u last_ptr=%x expected=%x mismatches=%u\n",
         expected_type,
         xhci.command_events,
         xhci.last_completion_code,
@@ -2009,11 +2036,16 @@ static bool wait_transfer_completion(struct xhci_device *d,uint64_t *completion_
         if(xhci.stopping || device_removed(d))return false;
         struct xhci_trb event;
         if(!poll_event(&event))continue;
+        if(sleep_private) {
+            if(sleep_notification(&event))continue;
+            if(sleep_private!=d || (event.control&4))return false;
+        }
         int result=control_event_result(d,&event);
+        if(sleep_private && !result)return false;
         if(result) {
             xhci.transfer_events++;xhci.last_completion_code=d->control_completion;
             xhci.last_slot_id=d->slot_id;
-            if(result<0 && d->vendor_id==0x05ac && d->product_id==0x0262 && !d->configured)
+            if(!sleep_private && result<0 && d->vendor_id==0x05ac && d->product_id==0x0262 && !d->configured)
                 console_printf("xhci: topcase EP0 slot=%u port=%u stage=%s cc=%u short=%u residual=%u\n",
                     (uint64_t)d->slot_id,(uint64_t)d->port_id,d->stage?d->stage:"unknown",
                     (uint64_t)d->control_completion,(uint64_t)d->control_short,(uint64_t)(event.status&0xffffff));
@@ -2096,7 +2128,7 @@ static bool control_transfer(struct xhci_device *device,const struct usb_setup_p
     if (!completed || device_removed(device)) {
         device->control_failed=true;
         if(completion)device->control_pending=false;
-        console_printf("xhci: control request=%u failed cc=%u\n",
+        if(!sleep_private)console_printf("xhci: control request=%u failed cc=%u\n",
             (uint64_t)setup->request,
             completion);
         return false;
@@ -2456,7 +2488,7 @@ static bool address_device(struct xhci_device *device) {
     uint64_t slot = 0;
     uint32_t enable_flags = ((uint32_t)device->slot_type << 16);
     if (!submit_command(XHCI_TRB_TYPE_ENABLE_SLOT, enable_flags, &slot) || slot == 0 || slot > xhci.max_slots) {
-        console_printf("xhci: enable slot failed port=%u slot_type=%u flags=%x\n",
+        if(!sleep_private)console_printf("xhci: enable slot failed port=%u slot_type=%u flags=%x\n",
             (uint64_t)device->port_id,
             (uint64_t)device->slot_type,
             (uint64_t)enable_flags);
@@ -2487,7 +2519,7 @@ static bool address_device(struct xhci_device *device) {
     device->stage = "address-recovery";
     if (!wait_microframes(80)) {
         device->ep0_quarantined = true;
-        console_printf("xhci: address recovery clock stalled slot=%u\n", (uint64_t)device->slot_id);
+        if(!sleep_private)console_printf("xhci: address recovery clock stalled slot=%u\n", (uint64_t)device->slot_id);
         return false;
     }
     return true;
@@ -2946,6 +2978,7 @@ static bool device_removed(struct xhci_device *d) {
         if((state&XHCI_PORTSC_CCS) && !(state&XHCI_PORTSC_CSC) &&
            (!workspace_only || d->speed<3 || sleep_link_valid(state,d->speed)))return false;
     }
+    if(d==sleep_private) {d->removed=true;return true;}
     d->removed=true;d->configured=false;d->interrupt_ready=false;
     d->stage="removed-quarantined";
     cancel_hid_input(d);
@@ -4557,6 +4590,22 @@ static bool storage_bulk_ready(void *context) {
     const struct xhci_device *d=context;
     return d->bulk_done || d->bulk_failed || d->removed || xhci.stopping;
 }
+/* The isolated generation cannot dispatch against a retained slot, wake
+ * a waiter or invoke a class handler. Only the one outstanding TD counts. */
+static bool sleep_bulk_event(struct xhci_device *d,const struct xhci_trb *event) {
+    if(sleep_notification(event))return true;
+    uint64_t pointer=event->parameter_low|((uint64_t)event->parameter_high<<32);
+    if(d!=sleep_private || !d->bulk_pending || d->bulk_done || (event->control&4) ||
+       ((event->control>>10)&63)!=XHCI_TRB_TYPE_TRANSFER_EVENT ||
+       (event->control>>24)!=d->slot_id || ((event->control>>16)&31)!=d->bulk_dci ||
+       pointer!=d->bulk_trb)return false;
+    d->bulk_completion=event->status>>24;
+    d->bulk_remaining=event->status&0xffffff;
+    d->bulk_pending=false;
+    d->bulk_done=true;
+    return true;
+}
+
 static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t length,uint32_t *actual) {
     struct xhci_device *d=context;
     if(device_removed(d) || d->bulk_failed || d->bulk_pending || !length || length>PMM_FRAME_SIZE || xhci.sync_users==UINT64_MAX) return false;
@@ -4567,7 +4616,7 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
     xhci.sync_users++;
     if(tracked)xhci.storage_sync_owner=d;
     d->bulk_timing=(struct usb_bulk_timing){0};
-    d->bulk_timed=usb_storage_timing_enabled();
+    d->bulk_timed=!sleep_private && usb_storage_timing_enabled();
     struct xhci_bulk_endpoint *ep=&d->bulk_ep[in?1:0];
     d->bulk_reason="pending"; d->bulk_length=length; d->bulk_elapsed_us=0; d->bulk_spins=0;
     d->bulk_completion=0; d->bulk_remaining=0;
@@ -4593,7 +4642,10 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
     for(;;spins++) {
         if(device_removed(d) || d->bulk_failed) { d->bulk_reason="removed-or-cancelled";break; }
         struct xhci_trb event;
-        if(poll_event(&event)) dispatch_transfer_event(&event);
+        if(poll_event(&event)) {
+            if(!sleep_private)dispatch_transfer_event(&event);
+            else if(!sleep_bulk_event(d,&event)) {d->bulk_reason="unexpected-event";break;}
+        }
         if(d->bulk_done) {
             if(d->bulk_timed) {
                 d->bulk_timing.resumed=timer_monotonic_us();
@@ -4620,7 +4672,7 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
             stalled_spins=now==clock_at ? stalled_spins+256 : 0;
             clock_at=now;
             if(stalled_spins>=XHCI_TRANSFER_TIMEOUT) { d->bulk_reason="clock-stalled"; break; }
-            if(now-last>=1000 && scheduler_io_active()) {
+            if(!sleep_private && now-last>=1000 && scheduler_io_active()) {
                 /* Keep ordinary sub-20ms completions on the fast path. Slow
                  * commands retain their DMA/gate while eligible services and
                  * idle run. A matching completion wakes early; one tick bounds
@@ -4652,7 +4704,7 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
     xhci.sync_users--;
     d->bulk_failed=true; d->stage="storage-quarantined";
     quarantine_unsafe_tt(d);
-    console_printf("xhci: bulk failed slot=%u dci=%u cc=%u done=%u\n",(uint64_t)d->slot_id,
+    if(!sleep_private)console_printf("xhci: bulk failed slot=%u dci=%u cc=%u done=%u\n",(uint64_t)d->slot_id,
         (uint64_t)ep->dci,(uint64_t)d->bulk_completion,(uint64_t)d->bulk_done);
     return false;
 }
@@ -4735,7 +4787,7 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
 
     device->stage = "address";
     if (!allocate_device_runtime(device) || !address_device(device)) {
-        console_printf("xhci: enumerate port%u route=%x address failed\n",
+        if(!sleep_private)console_printf("xhci: enumerate port%u route=%x address failed\n",
             (uint64_t)device->port_id,
             (uint64_t)device->route_string);
         return false;
@@ -4749,7 +4801,7 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
     device->stage = "device-descriptor";
     zero_bytes(device->descriptor_buffer, 18);
     if (!get_descriptor(device, USB_DESC_DEVICE, 0, 0, 18)) {
-        console_printf("xhci: slot=%u device descriptor failed\n", (uint64_t)device->slot_id);
+        if(!sleep_private)console_printf("xhci: slot=%u device descriptor failed\n", (uint64_t)device->slot_id);
         return false;
     }
     /* Refuse a changed/malformed size instead of changing an active endpoint
@@ -4762,7 +4814,7 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
 
     device->stage = "config-descriptor";
     if (!get_descriptor(device, USB_DESC_CONFIGURATION, 0, 0, 9)) {
-        console_printf("xhci: slot=%u config header failed\n", (uint64_t)device->slot_id);
+        if(!sleep_private)console_printf("xhci: slot=%u config header failed\n", (uint64_t)device->slot_id);
         return false;
     }
     uint16_t total_length =
@@ -4770,11 +4822,11 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
         ((uint16_t)device->descriptor_buffer[3] << 8);
     if (total_length < 9 || total_length > PMM_FRAME_SIZE) return false;
     if (!get_descriptor(device, USB_DESC_CONFIGURATION, 0, 0, total_length)) {
-        if(device->vendor_id==0x05ac && device->product_id==0x0262)
+        if(!sleep_private && device->vendor_id==0x05ac && device->product_id==0x0262)
             console_printf("xhci: topcase config bytes=%u removed=%u pending=%u short=%u\n",
                 (uint64_t)total_length,(uint64_t)device->removed,(uint64_t)device->control_pending,
                 (uint64_t)device->control_short);
-        console_printf("xhci: slot=%u config descriptor failed\n", (uint64_t)device->slot_id);
+        if(!sleep_private)console_printf("xhci: slot=%u config descriptor failed\n", (uint64_t)device->slot_id);
         return false;
     }
 
@@ -5599,6 +5651,8 @@ static bool sleep_fresh_noop(void) {
     return false;
 }
 
+#include "xhci_sleep_disk.inc"
+
 /* One-shot, workspace-only rehearsal. HCRST invalidates ALL slot IDs.
  * Pin the previous DMA allocations until reboot. No old ring, slot or
  * endpoint doorbell may be used to recover the new controller. */
@@ -5646,6 +5700,18 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
     if(lost) {
         if(!sleep_fresh_noop())return "reset-noop";
         console_write("xhci-reset-command: fresh=1 completion=1 dispatch=0\n");
+        if(count!=1 || xhci.pci->vendor_id!=0x1b36)return "reset-private-owner";
+        struct xhci_device *fresh=NULL;
+        enum xhci_air72_command_result result=sleep_recover_disk(&sleep_source,0,&fresh);
+        console_printf("xhci-reset-read: result=%u matched=%u\n",(uint64_t)result,(uint64_t)(result==XHCI_AIR_DONE));
+        if(result!=XHCI_AIR_DONE)return "reset-private-read";
+        (*disk)->present=false;
+        *disk=fresh;
+        xhci.operational=true;
+        fresh->stage="storage-ready";
+        console_printf("xhci-reset: halted=1 cleared=1 fresh=1 devices=%u port=%u speed=%u serial=1 descriptors=1 geometry=1 sector=1\n",
+            xhci.addressed_devices,(uint64_t)fresh->port_id,(uint64_t)fresh->speed);
+        return NULL;
     } else if(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL))return "reset-start";
     xhci.operational=true;
     /* The pre-halt Air topology requires this exact reader. HCRST
@@ -5954,6 +6020,10 @@ static bool sleep_cycle(struct block_device *parent,void (*while_halted)(void),e
     if(!parent->read(parent,0,before,sizeof(before)) || !sleep_idle(parent) || !sleep_port_at(disk,0))goto done;
     stage="disk-serial";
     if(cold && (!sleep_read_serial(disk,&serial) || !sleep_idle(parent)))goto done;
+    if(suspend || air_arena) {
+        stage="disk-identity";
+        if(!cold || !sleep_capture_disk(disk,&serial,before))goto done;
+    }
     stage="stop-endpoints";
     if(!sleep_stop_endpoint(disk,out) || !sleep_stop_endpoint(disk,in) ||
        !sleep_stop_endpoint(disk,1) || !sleep_idle(parent))goto done;
@@ -6039,6 +6109,7 @@ resumed:
         (uint64_t)(!cold && mode==XHCI_SLEEP_AIR72),xhci.addressed_devices-(retired!=NULL));
     console_write("xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1\n");
 done:
+    sleep_source.old=NULL;
     if(!ok) {
         if(workspace_only)xhci.operational=false;
         if(offset)console_printf("xhci-sleep: failed=%s disk_port=%u speed=%u disk_portsc=%x\n",stage,

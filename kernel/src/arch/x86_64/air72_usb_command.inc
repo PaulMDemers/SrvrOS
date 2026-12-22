@@ -31,6 +31,6 @@ static bool air_command_reserve(void) {
     bool direct=mapped && air_dma_ready();
     bool fresh=direct && xhci_air72_reserve();
     if (flags&(1u<<9)) __asm__ volatile ("sti" : : : "memory");
-    console_printf("air72-command: direct=%u fresh=%u sleep=0\n",(uint64_t)direct,(uint64_t)fresh);
+    console_printf("air72-command: direct=%u fresh=%u read_only=1 sleep=0\n",(uint64_t)direct,(uint64_t)fresh);
     return fresh;
 }

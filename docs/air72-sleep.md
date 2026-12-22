@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 18 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 19 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -992,7 +992,7 @@ A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps normal interrupt handlers offline, leaves storage unmounted
 and never draws
-to the display after requesting sleep. Revisions 6 through 18 can recover the
+to the display after requesting sleep. Revisions 6 through 19 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1619,10 +1619,60 @@ The first row and pairs 2–1 through 2–3 retain their earlier meanings.
 | 4–3 | Completion or ring check failed |
 | 4–4 | No Op completed, controller halted and mastering withdrawn |
 
+### Revision 19 private workspace read
+
+Release a0bfe5cfc40bc332 saved the revision 18 startup record on port
+13 at SuperSpeed. The operator reported 4–4, confirming that a fresh
+USB controller command completed after wake, halt succeeded and bus
+mastering was withdrawn. The test did not access the drive after wake.
+
+Revision 19 keeps the workspace unmounted with writes revoked. Before
+sleep, retain the device and configuration descriptors, serial string
+and first 512 bytes outside the controller's DMA pages. Reserve seven
+additional pages for the new slot's contexts, control ring, descriptor
+buffer, bulk rings and transfer buffer. A failed preparation or entry
+may still save an exit log through the awake recovery path.
+
+After the timer and No Op checks, quarantine every old slot and reset
+only the captured workspace port. Require the original root port,
+speed, descriptors and serial before configuring the bulk endpoints.
+Route completions only to the new slot. Accept port notifications
+without invoking the hot-plug worker. Keep the SD reader unassigned.
+
+The private storage transport allows inquiry, readiness, request
+sense, capacity and a single 512-byte READ(10) at LBA zero. Require
+the original geometry and compare every byte with the pre-sleep
+read. Keep the original block object unchanged and retire the private
+transport. Halt the controller and withdraw mastering before signaling
+success. No workspace mount, writes, filesystem operations, serial
+logging or display output are part of this wake path.
+
+The Q35 S3 fixture uses the same port selection and polled transfers
+with its virtual disk. It can publish the matched transport to test
+reopening the disposable workspace. The Air stops at private readback.
+
+Row 1 retains its previous meanings. The remaining pairs are specific
+to this revision.
+
+| Short flashes | Result |
+| --- | --- |
+| 2–1 | Controller reset or PCI resource repair failed |
+| 2–2 | Timer check failed |
+| 2–3 | DMA or root resource prerequisite failed |
+| 2–4 | Halt, withdrawal of mastering or final checks failed |
+| 3–1 | Controller bindings or start failed |
+| 3–2 | No Op completion or DMA check failed |
+| 3–3 | Workspace port recovery failed |
+| 3–4 | Address assignment or descriptor read failed |
+| 4–1 | Descriptor, serial or link mismatch |
+| 4–2 | Configuration or bulk endpoint setup failed |
+| 4–3 | Media read, geometry, sector or final device check failed |
+| 4–4 | The original sector matched and the controller shut down |
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 18 repeat that option for the second count.
-On revisions 12 through 18 include two further counts if both copies were observed.
+For revisions 4 through 19 repeat that option for the second count.
+On revisions 12 through 19 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
@@ -1636,7 +1686,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify the isolated USB command and downstream connectivity after S3 on the Air,
+Verify the private workspace read and downstream connectivity after S3 on the Air,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

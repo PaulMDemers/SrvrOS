@@ -1,7 +1,7 @@
 /* Terminal Air S3 probe. Reserve a disjoint generation before sleep.
  * Both generations stay pinned, even after timeout or a failed halt.
- * No slot commands, port writes, transfer events or device callbacks. */
-enum { AIR_SCRATCH = 16, AIR_PAGES = 5 + AIR_SCRATCH };
+ * Only the captured workspace port may acquire a fresh slot. */
+enum { AIR_SCRATCH = 16, AIR_RINGS = 5 + AIR_SCRATCH, AIR_PAGES = AIR_RINGS + SLEEP_DISK_PAGES };
 static uint64_t air_arena;
 
 bool xhci_air72_reserve(void) {
@@ -69,7 +69,10 @@ enum xhci_air72_command_result xhci_air72_command(const struct pci_device *p,boo
             result=XHCI_AIR_RUN;
             if (start_controller() && air72_bound(active,XHCI_USBCMD_RUN)) {
                 result=XHCI_AIR_COMPLETION;
-                if (sleep_fresh_noop() && air72_bound(active,XHCI_USBCMD_RUN)) result=XHCI_AIR_DONE;
+                if (sleep_fresh_noop() && air72_bound(active,XHCI_USBCMD_RUN) && dma_ready()) {
+                    result=sleep_recover_disk(&sleep_source,air_arena+AIR_RINGS*PMM_FRAME_SIZE,NULL);
+                    if (result==XHCI_AIR_DONE && !air72_bound(active,XHCI_USBCMD_RUN))result=XHCI_AIR_FINAL;
+                }
             }
         }
     }
