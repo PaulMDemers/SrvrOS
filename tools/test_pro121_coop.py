@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from pro121_coop import END, TIMED_END, STAGGER_END, HANDOFF_END, measure, offset, stagger_delay
+from pro121_coop import END, TIMED_END, STAGGER_END, HANDOFF_END, SELECT_END, measure, offset, stagger_delay, selective_delay
 from test_pro121_glide import motion
 
 
@@ -102,7 +102,20 @@ class Coop(unittest.TestCase):
             with self.subTest(col=col), self.assertRaises(ValueError):
                 measure(text.replace(shifts[17],' '.join(fields)))
 
-    def test_handoff(self):
+    def test_selective_limits(self):
+        for pos in range(-1,1647):
+            for i in range(16,24):
+                gap = selective_delay(i,pos,10,20)
+                room = min(1600,3200-stagger_delay(i))
+                if 157 <= pos < 1090 and offset(pos)<=room:
+                    self.assertTrue(offset(pos)<=gap+20<=min(room,offset(pos)+80))
+                    self.assertEqual(selective_delay(i,pos,10,offset(pos)),0)
+                else:
+                    self.assertEqual(gap,0)
+        self.assertEqual(selective_delay(1,1089,51,60),0)
+        self.assertEqual(selective_delay(1,1089,10,9),0)
+
+    def handoff_fixture(self,selective=False):
         lines = fixture().replace(END,HANDOFF_END).splitlines()
         records = []
         seen = 0
@@ -116,6 +129,8 @@ class Coop(unittest.TestCase):
             shift = stagger_delay(i)
             records.append(f'pro121-stagger: {i} {t-shift} {t-4 if shift else 0} {t} {shift//4}')
             delay = min(1600,3200-shift) if i>=16 else 0
+            if selective:
+                delay = selective_delay(i,pos,1,1)
             if i%4 == 3 and delay:
                 seen = i+1
             a = q+1
@@ -127,6 +142,30 @@ class Coop(unittest.TestCase):
             fields[12] = (pos+round((fields[11]-q)*537/5440))%1646
             lines[n] = 'pro121-glide: '+' '.join(map(str,fields))
         text = '\n'.join(lines).replace(HANDOFF_END, '\n'.join(records+[HANDOFF_END]))
+        if selective:
+            text = text.replace(HANDOFF_END,SELECT_END)
+        return text,lines,records
+
+    def test_selective(self):
+        from pro121_select_replay import replay
+        text,_,_ = self.handoff_fixture(True)
+        proof = measure(text)
+        self.assertTrue(proof['selective'])
+        result = proof['handoff']
+        self.assertEqual((result['delayed'],result['confirmed'],result['gained']), (24,24,24))
+        self.assertEqual(result['lost'],0)
+        with self.assertRaises(ValueError):
+            measure(text.replace(SELECT_END,HANDOFF_END))
+        with self.assertRaises(ValueError):
+            replay(text)
+        fixed,_,_ = self.handoff_fixture()
+        with self.assertRaises(ValueError):
+            measure(fixed.replace(HANDOFF_END,SELECT_END))
+        self.assertEqual(replay(fixed)['gained'],24)
+        self.assertEqual(replay(fixed,3500)['late'],24)
+
+    def test_handoff(self):
+        text,lines,records = self.handoff_fixture()
         result = measure(text)['handoff']
         self.assertEqual((result['received'],result['worker_hits'],result['confirmed']), (20,20,20))
         hand = records[2*19+1]

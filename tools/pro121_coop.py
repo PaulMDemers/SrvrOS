@@ -11,12 +11,21 @@ from pro121_glide import eligible, measure as motion
 END = 'pro121-coop-end: joined=1 policy=observe'
 TIMED_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 policy=observe'
 STAGGER_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 policy=observe'
-
 HANDOFF_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 handoff=1 policy=observe'
+
+SELECT_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 handoff=1 lead_us=80 policy=selective-wait'
 
 
 def stagger_delay(i):
     return 0 if i < 16 else (0,1600,800,2400,400,2000,1200,2800)[i%8]
+
+
+def selective_delay(i, line, width, age):
+    room = min(1600,3200-stagger_delay(i))
+    if not 157 <= line < 1090 or not 0 <= width <= min(age,50):
+        return 0
+    target = offset(line)
+    return min(room,target+80)-age if age < target <= room else 0
 
 
 def check_delay(delay, begin, issued, end, n):
@@ -30,7 +39,7 @@ def check_delay(delay, begin, issued, end, n):
 
 def check_stagger(text, body, marker, launches):
     count = text.count('pro121-stagger:')
-    if marker not in (STAGGER_END, HANDOFF_END):
+    if marker not in (STAGGER_END, HANDOFF_END, SELECT_END):
         if count:
             raise ValueError('unexpected stagger records')
         return None
@@ -57,7 +66,7 @@ def check_stagger(text, body, marker, launches):
 
 def handoff_records(text, body, marker, launches, vm):
     count = text.count('pro121-handoff:')
-    if marker != HANDOFF_END:
+    if marker not in (HANDOFF_END, SELECT_END):
         if count:
             raise ValueError('unexpected handoff evidence')
         return launches, []
@@ -72,10 +81,13 @@ def handoff_records(text, body, marker, launches, vm):
         if (i != src[0] or not src[5] <= a <= b <= begin <= end <= src[6]
                 or not -1 <= line < 1646 or (vm and line != -1) or not 0 <= seen <= i+1):
             raise ValueError('handoff outside move')
-        delay = min(1600,3200-stagger_delay(i)) if i >= 16 else 0
+        if marker == SELECT_END:
+            delay = selective_delay(i,line,b-a,begin-a)
+        else:
+            delay = min(1600,3200-stagger_delay(i)) if i >= 16 else 0
         check_delay(delay, begin, issued, end, n)
         requests.append(src[:6]+[a,line,b]+src[9:])
-        observed.append((seen,end-begin-delay))
+        observed.append((seen,end-begin-delay,delay))
     return requests, observed
 
 
@@ -85,11 +97,23 @@ def score_handoff(requests, launches, observed, rows):
     by_id = {r['index']+1:r for r in rows}
     previous = received = matched = qualified = 0
     latencies, errors = [], []
-    for req, src, (seen,error) in zip(requests, launches, observed, strict=True):
+    initial = gained = lost = invalid = 0
+    delays = []
+    for req, src, (seen,error,delay) in zip(requests, launches, observed, strict=True):
         i, _, _, pre, before, pre_end, a, line, b, *_ = req
         c, fresh, d, _, fence, post_begin, after, post_end = src[6:]
-        if i >= 16:
+        if delay:
+            delays.append(delay)
             errors.append(error)
+        if (min(before,line,fresh,after) < 0 or max(pre_end-pre,b-a,d-c,post_end-post_begin)>50
+                or not consistent(before,line,a-pre_end-1,b-pre+1)
+                or not consistent(line,fresh,c-b-1,d-a+1)
+                or not consistent(fresh,after,post_begin-d-1,post_end-c+1)):
+            invalid += 1
+        else:
+            initial += eligible(line)
+            gained += not eligible(line) and eligible(fresh)
+            lost += eligible(line) and not eligible(fresh)
         if seen < previous or (seen and seen not in by_id):
             raise ValueError('unpublished worker generation')
         previous = seen
@@ -121,13 +145,15 @@ def score_handoff(requests, launches, observed, rows):
                 and consistent(fresh,after,post_begin-d-1,post_end-c+1)):
             qualified += 1
     return dict(received=received, worker_hits=matched, confirmed=qualified,
+                initial=initial, gained=gained, lost=lost, invalid=invalid,
+                delayed=len(delays), requested_us=sum(delays),
                 sample_to_query_us=stats(latencies), gap_error_us=stats(errors))
 
 
 def measure(text, vm=False):
     baseline = motion(text, vm=vm)
     body = text.split('pro121-cycle: Help rendered')[1].split('pro121-cycle: requesting normal exit')[0]
-    marker = next((m for m in (HANDOFF_END, STAGGER_END, TIMED_END) if m in body.splitlines()), END)
+    marker = next((m for m in (SELECT_END, HANDOFF_END, STAGGER_END, TIMED_END) if m in body.splitlines()), END)
     timed = marker != END
     cap = 384 if timed else 32
     raw = [s for s in body.split(marker)[0].splitlines() if s.startswith('pro121-coop:')]
@@ -192,7 +218,8 @@ def measure(text, vm=False):
         last_end = now
     waited = [r for r in rows if r['yields'] and not r['control']]
     handoff = score_handoff(requests, launches, observed, rows)
-    return dict(motion=baseline, stagger=stagger, handoff=handoff, waited=len(waited),
+    return dict(motion=baseline, stagger=stagger, handoff=handoff,
+                selective=marker == SELECT_END, waited=len(waited),
                 waited_fits=sum(r['fit'] for r in waited),
                 beyond_32=sum(r['yields']>32 for r in waited),
                 beyond_32_fits=sum(r['fit'] and r['yields']>32 for r in waited),

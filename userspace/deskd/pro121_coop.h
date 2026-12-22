@@ -1,5 +1,4 @@
-/* Observation only. No timer programming, frame pointers or presentation
- * authority. The control clock starts on worker entry only for an absent
+/* Timing diagnostic only. No timer programming or frame pointers. The control clock starts on worker entry only for an absent
  * line probe. A valid launch always retains its original time budget. */
 enum { COOP_YIELDS=384, COOP_WAIT=1500, COOP_LEAD=600, COOP_LIMIT=3500 };
 /* Vary the diagnostic workload before composition, independently of all
@@ -12,13 +11,19 @@ static long coop_phase_delay(unsigned i) {
     static const unsigned order[]={0,4,2,6,1,5,3,7};
     return i<16?0:400*order[i%8];
 }
-static long coop_copy_delay(unsigned i) {
-    if(i<16)return 0;
+/* Only spend a gap on a short miss. Count notification time against the
+ * same absolute budget. Allow up to 80 us for publishing the second read. */
+static long coop_copy_delay(unsigned i,const struct glide_point *p,long target,long now) {
     long room=3200-coop_phase_delay(i);
-    return room<1600?room:1600;
+    if(room>1600)room=1600;
+    if(p->line<157 || p->line>=1090 || p->begin<=0 || p->end<p->begin ||
+       p->end-p->begin>50 || now<p->end || target<=0 || target>room)return 0;
+    long age=now-p->begin;
+    if(age>=target)return 0;
+    return (target+80<room?target+80:room)-age;
 }
-static bool coop_delay(struct coop_stagger *s,long delay) {
-    s->begin=s->end=srv_monotonic_us();
+static bool coop_wait_from(struct coop_stagger *s,long delay,long start) {
+    s->begin=s->end=start;
     if(s->begin<=0)return false;
     while(s->end-s->begin<delay && s->yields<768) {
         s->last_start=s->end;

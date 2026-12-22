@@ -11312,3 +11312,49 @@ automatic return and run `python3 -I collect.py` in the new directory.
 Compare worker fits, same-generation replies available to the desktop
 and fresh confirmations. Do not rearm the old trial or infer visible
 tear removal from timing alone.
+
+#### 2026-12-22 · Pre-copy handoff native return and selective wait replay
+
+Automatic Ubuntu return confirmed for `2e9cb377ccf041ac` on boot
+`5693739a-795d-4a0c-be07-794416d5b417`. USB `8ADF-57E0` session
+`0006633f35fc2f0c-00`, exit SHA-256
+`bd4e1004e6a8b70ff6df3c5ed8476e160300c3df14f9d1f7a93abd80c4f48490`.
+Only metadata changed among existing files. GRUB lookup warnings with
+empty next_entry. Recovery, menu and EFI matched. Clean desktop exit,
+calibrated 100 Hz tick, SSD engines held without active commands,
+Wi-Fi fenced, translation off and GPU writes, retirement and grant zero.
+
+96 moves, 19 short requests. Worker entry was 1055–1065 µs after query
+on the three no-delay requests, 23–26 µs on the other 16. Twelve
+worker hits, no stale or late samples. Ten replies reached the UI in
+time. Eight were usable, all eight confirmed by the fresh read and
+actual ordered copy. Four other worker hits came after the fresh check.
+No rejected triples or over-budget copies. Maximum fresh query to order
+1047 µs. Both initial and fresh readings had 41 eligible frames. The
+80 fixed gaps cost 104000 µs requested and gained eight opportunities
+while losing eight. The last move was ineligible but was drawn in full
+as required. Equal x coordinates do not prove final image delivery.
+
+From `1e4a5e908`, main `3f191f990`, unchanged pins. For the automatic
+diagnostic alone, request a wait only on a qualified short miss. Aim
+250 µs inside the opening plus up to 80 µs for worker publication.
+Count elapsed time since the request against a 1600 µs cap and keep
+the sum with the pre-compose target within 3200 µs. Skip extra waits
+on invalid, already eligible, expired and distant requests. Always
+sample again and draw all eight strips regardless of a reply or line
+value. A single yield can still overrun. No production scheduling,
+100 Hz tick, USB timing or kernel changes. Keep PSR unchanged, GPU
+reset, retirement and VT-d blocked, SSD undisturbed and Wi-Fi fenced.
+
+```sh
+python3 tools/pro121_select_replay.py ../hardware-macbookpro12-1/handoff-2e9cb377ccf041ac/session-*/exit.log
+```
+
+Holding the original composition times and query overhead fixed,
+11 waits requested 11443 µs. Nominal whole-bracket replay projected
+51 eligible copies, gaining 11 and excluding one ambiguous boundary
+case. Adding up to 1500 µs to each wait retained that score in the
+tested cases. At 3500 µs extra, all 11 were late and overlapped the
+next recorded move. Predictions cannot establish actual handoff or
+visible tear removal. 57 host tests passed, including every line,
+refused probes, expired targets and malformed gaps.
