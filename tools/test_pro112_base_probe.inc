@@ -47,7 +47,7 @@ static bool probe_register(uintptr_t p,unsigned n,bool write) {
     t->index++;
     if(write)t->writes++;
     else {
-        memcpy(regs+t->op[i].off,&t->op[i].value,4);
+        probe_reply(t->op[i].off,t->op[i].value,4);
         t->reads++;
     }
     return true;

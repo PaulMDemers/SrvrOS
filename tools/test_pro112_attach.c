@@ -5,6 +5,7 @@
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define SRVROS_PRO112_ATTACH_MODEL
 /* Host-only hooks. MMIO requests pass through adapter validation.
@@ -17,6 +18,7 @@
 #define osl_mfree checked_mfree
 #define osl_writew checked_writew
 #define osl_readw checked_readw
+#define osl_readl checked_readl
 #endif
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
@@ -35,6 +37,8 @@
 #undef osl_mfree
 #undef osl_writew
 #undef osl_readw
+#undef osl_readl
+#include "pro112_query.h"
 
 enum { CC=0x18000000, WRAP=0x18100000, ROM=0x1810a000, ID=0x15034360 };
 static const unsigned baseline[64]={
@@ -146,6 +150,65 @@ struct wrapper_trial {
 static struct wrapper_trial *wrapper;
 static struct phy_trial *exchange;
 #include "test_pro112_policy.inc"
+static struct query_dma *query;
+static unsigned query_cut;
+static bool intercepting;
+static uint32_t query_reply;
+static unsigned query_cc,query_d11,query_clock,query_cr4,query_detach;
+
+static bool dma_register(uintptr_t p) {
+    uintptr_t off=p-(uintptr_t)regs;
+    return query && cfg[0x80/4]==CC+4096 && off>=0x200 && off<0x380;
+}
+
+static void audit_query_access(uintptr_t p,unsigned n,bool write) {
+    static const unsigned detach[]={0x3064,0x3068,0x308c};
+    uintptr_t off=p-(uintptr_t)regs;
+    if(dma_register(p) && (!intercepting || n!=4))timeout(BAD_QUEUE,result->last_reg);
+    if(result->step==13) {
+        if(write || n!=4 || query_detach>=3 || off!=detach[query_detach])
+            timeout(BAD_REG,result->last_reg);
+        query_detach++;
+        return;
+    }
+    if(result->step!=2 || off>=sizeof regs)timeout(BAD_REG,result->last_reg);
+    if(!write || intercepting)return;
+    bool control=off==0x1408 || off==0x1800;
+    if(cfg[32]==CC && cfg[28]==WRAP)query_cc++;
+    else if(cfg[32]==CC+4096 && cfg[28]==WRAP+4096) {
+        if(control)query_clock++;
+        else query_d11++;
+    } else if(cfg[32]==CC+8192 && cfg[28]==WRAP+8192 && control)query_cr4++;
+    else timeout(BAD_REG,result->last_reg);
+}
+
+/* Keep the replay cursor and its independent expected replies. Neither
+ * a scripted reply nor a driver store should touch the DMA aperture. */
+static void probe_reply(unsigned off,unsigned value,unsigned n) {
+    if(dma_register((uintptr_t)regs+off)) {
+        assert(intercepting && n==4 && value==query_reply);
+    } else memcpy(regs+off,&value,n);
+}
+
+static uint32_t isolate_probe(volatile uint32_t *p,bool write,uint32_t value) {
+    unsigned off=(uintptr_t)p-(uintptr_t)regs;
+    unsigned width=query_cut==query->reads+query->writes+1?2:4;
+    if(bus->master || result->attempted || result->mastered || result->active ||
+       result->map_count || result->published || window!=cfg[0x80/4] ||
+       !query_probe(query,cfg[1]&0xffff,window,cfg[0x70/4],result->step,off,width,write,&value))
+        timeout(BAD_QUEUE,off);
+    query_reply=value;
+    intercepting=true;
+    /* Run the adapter's budget, alignment, bounds and script checks,
+     * without ever entering its volatile load/store or queue path. */
+    if(!reg_ok((uintptr_t)p,4,write))timeout(BAD_QUEUE,off);
+    intercepting=false;
+    return value;
+}
+uint32_t osl_readl(volatile uint32_t *p) {
+    if(dma_register((uintptr_t)p))return isolate_probe(p,false,0);
+    return checked_readl(p);
+}
 #include "test_pro112_descriptors.inc"
 #include "test_pro112_base_probe.inc"
 void *osl_malloc(void *os,unsigned n) {
@@ -208,6 +271,11 @@ static void inspect_allocation(void) {
                 assert(report.error==19);
                 assert(report.peak==CLIENT_PEAK+VECTOR_SPACE*probe_script->acquired);
             }
+        } else if(query_cut) {
+            /* Later cuts may already hold descriptor and vector storage. */
+            assert(report.timed_out && wrapper->block && report.allocated && !x->frees);
+            assert(((uint32_t *)x->block)[-1]==bytes);
+            assert(((uint32_t *)wrapper->block)[-1]==CLIENT_BYTES);
         } else if(wrapper->block) {
             assert(!x->frees && report.peak==CLIENT_PEAK);
             assert(((uint32_t *)x->block)[-1]==bytes);
@@ -421,6 +489,10 @@ static bool trace_request(uintptr_t p,unsigned n,bool write) {
 void osl_writel(uint32_t value,volatile uint32_t *p) {
 #ifdef PRO112_PRIVATE
     offered=value;
+    if(dma_register((uintptr_t)p)) {
+        isolate_probe(p,true,value);
+        return;
+    }
     unsigned before=result->writes;
 #endif
     if(pi_model && pi_word==0x3801 && cfg[0x80/4]==CC && (uintptr_t)p==(uintptr_t)regs+0x28) {
@@ -501,6 +573,8 @@ static unsigned read_cfg(unsigned off) {
 }
 static bool write_cfg(unsigned off,unsigned value) {
 #ifdef PRO112_PRIVATE
+    if(query && result && off!=0x80 && off!=0xac && off!=0x70 && off!=0xd4)
+        timeout(BAD_CFG,off);
     if(access_test) {
         access_test->cfg_writes++;
         if(off==0xd4)return policy_d4(value);
@@ -712,6 +786,7 @@ static bool model_allowed(uintptr_t p,unsigned n,bool write) {
 }
 static bool model_register(uintptr_t p,unsigned n,bool write) {
 #ifdef PRO112_PRIVATE
+    if(query)audit_query_access(p,n,write);
     if(access_test) {
         assert(!bus->master && !result->active && !result->map_count && cfg[1]==baseline[1]);
         if(access_test->trace && scripted())trace_access(p,n,write);
@@ -845,6 +920,10 @@ static bool attach_and_retire(void) {
     }
     if(probe_script)permitted+=probe_script->writes;
     if(desc) { permitted+=desc->writes;expected_rings=desc->issued; }
+    if(query) {
+        assert(permitted>=query->writes);
+        permitted-=query->writes;
+    }
     assert(report.writes==verified_stores);
 #endif
     retirement.restored=restored && pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
@@ -869,7 +948,24 @@ static bool attach_and_retire(void) {
 static bool run(unsigned bdf) {
     if(retirement.claimed || bdf!=inventory.endpoint_bdf || !pci_profile() || memcmp(cfg,baseline,sizeof cfg) ||
        !board_admitted())return false;
-    return attach_and_retire();
+    bool ok=attach_and_retire();
+#ifdef PRO112_PRIVATE
+    if(query_cut) {
+        /* Each injected interruption has its own process. Stop here after
+         * owner cleanup, before the success-only script postconditions. */
+        assert(!ok && query->stopped && query->reads+query->writes+1==query_cut);
+        assert(report.timed_out && report.refused==BAD_QUEUE && report.refusals==1);
+        assert(report.detail==query_expected(query_cut-1).off && report.step==2);
+        assert(!report.attached && !report.queried && !report.detach_started);
+        assert(!report.attempted && !report.mastered && !report.published && !report.map_count);
+        assert(!report.active && !report.up && !report.powered && !report.transaction_clean);
+        assert(!memcmp(cfg,baseline,sizeof cfg) && retirement.outstanding && retirement.scrubbed);
+        assert(!retirement.observed && retirement.quarantined && !attach_and_retire());
+        printf("PASS quarantined probe %u\n",query_cut);
+        exit(0);
+    }
+#endif
+    return ok;
 }
 
 #ifndef PRO112_PRIVATE
@@ -956,6 +1052,7 @@ unsigned wlc_detach(void *core) {
     if(scenario==DETACH_STALL)timeout(POLL_TIMEOUT,result->step);
     return scenario==PENDING;
 }
+#include "test_pro112_query.inc"
 static bool never_master(bool enable) { assert(false);return false; }
 int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--inventory")) {
@@ -971,6 +1068,7 @@ int main(int argc,char **argv) {
     restore_tests();
     rp_tests();
     admission_tests();
+    query_tests();
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     assert(regs[SHADOW+467]==0xd5);
@@ -1291,7 +1389,7 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
         assert(access_test->reads==12+7+2 && access_test->reset_reads==1);
         reads+=access_test->reads;
     } else assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0)+(polling?polling->denials:0));
-    assert(report.reads==reads);
+    assert(report.reads+(query?query->reads:0)==reads);
     if(!fit)assert(report.error==17 && !report.allocated);
 }
 static void expect_poll(enum poll_action action,unsigned off,unsigned value,unsigned count) {
@@ -1513,6 +1611,28 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
 int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
+    if((argc==5 || argc==6) && !strcmp(argv[1],"--query-only")) {
+        if(argc==6) {
+            char extra;
+            assert(sscanf(argv[5],"%u%c",&query_cut,&extra)==1 && query_cut && query_cut<=QUERY_OPS);
+        }
+        unsigned sprom,d4;
+        read_ubuntu_pair(argv[2],&sprom,&d4);
+        check_ubuntu_radio(argv[3]);
+        struct query_dma isolated={0};
+        query=&isolated;
+        phy_case(sprom,d4,PRO_PHY_VERSION,PRO_RADIO_REV,false);
+        assert(query_complete(query) && !intercepting && !ops.master);
+        assert(query_cc==118 && query_d11==71 && query_clock==19 && query_cr4==5 && query_detach==3);
+        assert(report.reads==548 && report.writes==213 && !report.refusals);
+        assert(retirement.observed && retirement.quarantined && !attach_and_retire());
+        compare_ubuntu_sta(argv[4]);
+        printf("PASS hosted one-shot attach/query/detach, isolated %u reads + %u writes, "
+               "RAM BAR %u reads + %u writes, rings %u/%u, maps %u, native blocked\n",
+               query->reads,query->writes,report.reads,report.writes,
+               report.ring_count,report.ring_frees,report.map_count);
+        return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--access-policy")) { access_cases();return 0; }
     if(argc==3 && !strcmp(argv[1],"--ubuntu-pair")) { ubuntu_pair(argv[2]);return 0; }

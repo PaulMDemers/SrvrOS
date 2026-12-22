@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA query containment · 22 December 2026
+
+**The hosted driver matched Ubuntu with every D11 DMA probe intercepted.**
+The [driver comparison and risk review](macbookpro11-2-bcm4360-query.md)
+covers the Linux wrapper, native Air owner and Pro software diagnostic.
+On 64b739563 with main 4ff0f466b reviewed, host tools and make targets
+used the pinned STA object and archived Pro evidence. No native change.
+
+One attach, command 98 and detach completed with 42 synthetic reads,
+17 absorbed writes, ten rings freed, zero packet maps and no master grant.
+All 59 probe interruptions stopped without retry. Ubuntu, warm and cold
+PCI inputs passed the sanitizer build. The public and private attach,
+Air BCM4360, Pro fence and preservation suites and 167 Python tests passed.
+
+Keep physical attachment disabled. The 213 remaining modeled writes
+include D11 and CR4 clock/reset operations. Next test a Pro owner with
+all physical stores withheld, including the first PCI window selection.
+Keep that work separate from the earlier electrical investigation.
+
 ### Independent wireless supply observation · 22 December 2026
 
 **Bench access appears feasible on the reference drawing. Actual

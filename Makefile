@@ -12414,7 +12414,7 @@ build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_
 # Hosted attach only. The local variant streams a verified session into the
 # model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
 .PHONY: test-pro112-attach test-pro112-attach-local
-PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_policy.inc tools/test_pro112_base_probe.inc tools/test_pro112_base_cases.inc tools/test_pro112_board.inc tools/test_pro112_descriptors.inc tools/test_pro112_restore.inc tools/test_pro112_stages.inc tools/test_pro112_stage_cases.inc tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
+PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/pro112_query.h tools/test_pro112_query.inc tools/test_pro112_policy.inc tools/test_pro112_base_probe.inc tools/test_pro112_base_cases.inc tools/test_pro112_board.inc tools/test_pro112_descriptors.inc tools/test_pro112_restore.inc tools/test_pro112_stages.inc tools/test_pro112_stage_cases.inc tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
 PRO112_ATTACH_CC := $(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffunction-sections -Wl,--gc-sections
 test-pro112-attach: build/tests/pro112-attach$(HOST_EXE) build/tests/pro112-air-access$(HOST_EXE)
 	$<
@@ -12426,12 +12426,21 @@ build/tests/pro112-attach$(HOST_EXE): $(PRO112_ATTACH_SRC) Makefile
 	@mkdir -p $(@D)
 	$(PRO112_ATTACH_CC) $< -o $@
 
-test-pro112-attach-local: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC) build/tests/pro112-air-access$(HOST_EXE) tools/fixtures/pro112-ubuntu-pci-pair.txt
+# Private, host-only STA. The clock validator also checks the complete
+# archived fence. This does not perform or authorize native attachment.
+.PHONY: test-pro112-query-local pro112-build-replay
+pro112-build-replay: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
+	$(PRO112_ATTACH_CC) -no-pie -DPRO112_PRIVATE tools/test_pro112_attach.c "$<" -o "$(BCM4360_DIR)/test-pro112"
+
+.PHONY: test-pro112-query-cuts-local
+test-pro112-query-local test-pro112-query-cuts-local: pro112-build-replay
+	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" $(if $(findstring -cuts-,$@),--cuts)
+
+test-pro112-attach-local: pro112-build-replay build/tests/pro112-air-access$(HOST_EXE) tools/fixtures/pro112-ubuntu-pci-pair.txt
 ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
 	$(PYTHON) -B tools/pro112_d11clock.py "$(PRO112_CLOCK_SESSION)" --replay-profile >/dev/null
 endif
-	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
-	$(PRO112_ATTACH_CC) -no-pie -DPRO112_PRIVATE tools/test_pro112_attach.c "$<" -o "$(BCM4360_DIR)/test-pro112"
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --stages
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --base-probe
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --descriptors

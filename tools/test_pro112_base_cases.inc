@@ -104,7 +104,10 @@ static void access_pair(unsigned sprom,unsigned d4,enum d4_expectation expected,
     assert(a.cfg_reads==34 && a.cfg_writes==131);
     assert(a.reads88==1 && a.reads_d4==3 && a.requests_d4==1);
     assert(a.unchanged==equal && a.denied_cfg==!equal);
-    if(!compare)assert(report.reads==590 && report.writes==230);
+    if(!compare) {
+        assert(report.reads+(query?query->reads:0)==590);
+        assert(report.writes+(query?query->writes:0)==230);
+    }
     assert(report.refusals==denied_reads+denied_writes+a.denied_cfg);
     if(compare) {
         assert(denied_reads==10074 && denied_writes==184 && report.refusals==10259);
@@ -207,7 +210,7 @@ static void check_ubuntu_radio(const char *path) {
     assert(!memcmp(line,expected,(size_t)n));
     fclose(f);
     assert((((uint32_t)(PRO_RADIO_REV&15)<<28)|((uint32_t)PRO_RADIO_ID<<12))==0x42069000);
-    fprintf(stderr,"PASS Ubuntu PHY %04x, raw revision %04x and radio ID %04x match hosted inputs\n",
+    if(!query_cut)fprintf(stderr,"PASS Ubuntu PHY %04x, raw revision %04x and radio ID %04x match hosted inputs\n",
             (unsigned)PRO_PHY_VERSION,(unsigned)PRO_RADIO_REV,(unsigned)PRO_RADIO_ID);
 }
 

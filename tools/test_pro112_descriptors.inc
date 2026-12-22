@@ -111,7 +111,7 @@ static bool descriptor_register(uintptr_t p,unsigned n,bool write) {
         assert(offered==desc->plan[i].value);
         desc->writes++;
     } else {
-        memcpy(regs+desc->plan[i].off,&desc->plan[i].value,n);
+        probe_reply(desc->plan[i].off,desc->plan[i].value,n);
         desc->reads++;
     }
     return true;
