@@ -38,7 +38,9 @@ enum fault {
     CASES
 };
 static enum fault fault;
-static bool common;
+static bool common,enumerating;
+static uint32_t words[PRO112_ROM_WORDS];
+static uint32_t chip_sample,erom_sample;
 static unsigned walks,reads,ecam;
 static bool after;
 static struct pci_device devices[]={
@@ -208,6 +210,10 @@ void *wlc_attach(void *wl,uint16_t v,uint16_t d,unsigned unit,bool pio,void *os,
 }
 #endif
 
+#ifdef PRO112_ROM_FAULTS
+#include "test_pro112_owner_erom.inc"
+#endif
+
 static void run_case(enum fault f,bool archived) {
     fault=f;
     uint32_t chip=f==CHIP_MISMATCH?0x15034361:0x15034360;
@@ -219,10 +225,7 @@ static void run_case(enum fault f,bool archived) {
     if(f==WRONG_BAR)devices[1].bar[2]^=0x100000;
     if(f==EXTRA_DEVICE)devices[2].function=1;
     if(archived) {
-        assert(fread(rp,sizeof rp,1,stdin)==1 && fread(ep,sizeof ep,1,stdin)==1);
-        assert(fread(ext,sizeof ext,1,stdin)==1);
-        if(common)assert(fread(&chip,4,1,stdin)==1 && fread(&erom,4,1,stdin)==1);
-        assert(getchar()==EOF && !ferror(stdin));
+        if(common) { chip=chip_sample;erom=erom_sample; }
     } else {
         if(f==COLD)rp[18]=0x10000e;
         for(unsigned i=0;i<sizeof pro112_endpoint/sizeof *pro112_endpoint;i++)
@@ -235,9 +238,16 @@ static void run_case(enum fault f,bool archived) {
     struct limine_memmap_entry *entries[]={&area};
     struct limine_memmap_response map={.entry_count=1,.entries=entries};
     assert(!pro112_stop_attach(NULL,NULL));
-    const struct pro112_stop_receipt *r=common?pro112_chipcommon_once(&map,chip,erom):pro112_owner_once(&map);
+#ifdef PRO112_ROM_FAULTS
+    if(enumerating) { rom_faults(&map);return; }
+#endif
+    const struct pro112_stop_receipt *r;
+    if(enumerating)r=pro112_erom_once(&map,chip,erom,words,PRO112_ROM_WORDS);
+    else if(common)r=pro112_chipcommon_once(&map,chip,erom);
+    else r=pro112_owner_once(&map);
     unsigned prior=reads;
     assert(r && !pro112_owner_once(&map) && !pro112_chipcommon_once(&map,0x15034360,0x1810a000));
+    assert(!pro112_erom_once(&map,chip,erom,words,PRO112_ROM_WORDS));
     assert(reads==prior && writes==1);
     assert(!pro112_stop_attach(NULL,NULL));
     if(f==CHIP_MISMATCH || f==EROM_MISMATCH)assert(!walks && !reads && !ecam);
@@ -246,20 +256,26 @@ static void run_case(enum fault f,bool archived) {
         return;
     }
     if(f==WARM || f==COLD)
-        printf("RP03=%x stop=%u cfg_reads=%u window=%x replies=%u chip=%x erom=%x requests=%u +%x=%x refused=%u detail=%x peak=%u retained=%u timers=%u callbacks=%u\n",
+        printf("RP03=%x stop=%u cfg_reads=%u window=%x replies=%u chip=%x erom=%x rom_reads=%u words=%u requests=%u +%x=%x refused=%u detail=%x peak=%u retained=%u timers=%u callbacks=%u\n",
                r->port_status,r->expected_stop,r->cfg_reads,r->simulated_window,r->replies,r->chip,r->erom,
-               r->requests,r->offset,r->value,
+               r->rom_reads,r->rom_words,r->requests,r->offset,r->value,
                r->refused,r->detail,r->peak,r->allocated,r->timers,r->callbacks);
     assert(r->entered && r->scrubbed && r->allocated && r->peak>=r->allocated && walks==2);
     assert(r->expected_stop==(f==WARM || f==COLD));
     if(f<=EXIT_PAIR) {
         assert(r->cfg_reads==(common?14:3) && r->offsets[0]==0x80 && r->offsets[1]==0x88 && r->offsets[2]==0x80);
 #ifdef PRO112_PRIVATE
-        assert(r->allocated==2008 && r->peak==2024 && !r->timers && r->callbacks==(common?17:3));
+        assert(r->allocated==2008 && r->peak==2024 && !r->timers);
+        assert(r->callbacks==(enumerating?105u:common?17u:3u));
 #endif
-        if(common) {
-            assert(r->simulated_window==0x18000000 && r->replies==2);
-            assert(r->chip==0x15034360 && r->erom==0x1810a000);
+        if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
+        if(!enumerating)assert(!r->rom_words && !r->rom_reads);
+        if(enumerating) {
+            assert(r->simulated_window==0x1810a000 && r->rom_reads==87 && r->rom_words==76);
+            assert(r->requests==3 && r->offset==0x80 && r->value==0x18000000);
+            assert(ep[0x80/4]==0x18001000 && ep[0x70/4]==0x18101000);
+        } else if(common) {
+            assert(r->simulated_window==0x18000000);
             assert(r->requests==2 && r->offset==0x80 && r->value==r->erom);
         } else {
             assert(!r->simulated_window && !r->replies && !r->chip && !r->erom);
@@ -286,28 +302,63 @@ static void run_case(enum fault f,bool archived) {
 #endif
 }
 
+/* Each run consumes the entire owner lifetime, including failed admission. */
+static void isolated_case(enum fault f,bool archived) {
+    pid_t pid=fork();
+    assert(pid>=0);
+    if(!pid) { run_case(f,archived);_exit(0); }
+    int status;
+    assert(waitpid(pid,&status,0)==pid);
+    if(!WIFEXITED(status) || WEXITSTATUS(status)) {
+        fprintf(stderr,"owner case %u failed\n",f);
+        abort();
+    }
+}
+
 int main(int argc,char **argv) {
     setbuf(stdout,NULL);
-    common=argc==2 && !strcmp(argv[1],"--chipcommon-archive");
+#ifdef PRO112_PRIVATE
+    enumerating=argc==2 && !strcmp(argv[1],"--erom-archive");
+#endif
+    common=enumerating || (argc==2 && !strcmp(argv[1],"--chipcommon-archive"));
     if(common || (argc==2 && !strcmp(argv[1],"--archive"))) {
+        assert(fread(rp,sizeof rp,1,stdin)==1 && fread(ep,sizeof ep,1,stdin)==1);
+        assert(fread(ext,sizeof ext,1,stdin)==1);
+        if(common)assert(fread(&chip_sample,4,1,stdin)==1 && fread(&erom_sample,4,1,stdin)==1);
+        if(enumerating)assert(fread(words,sizeof words,1,stdin)==1);
+        assert(getchar()==EOF && !ferror(stdin));
+#ifndef PRO112_ROM_FAULTS
+        if(enumerating) {
+            for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
+            puts("PASS ten EROM exit changes rejected after the final selector refusal");
+        }
+#endif
         run_case(WARM,true);
         puts("PASS archived Pro owner stop with separate Ubuntu PCI pair");
         return 0;
     }
     assert(argc==1);
+    /* Invalid inputs must consume the attempt before any platform call. */
+    for(unsigned i=0;i<4;i++) {
+        pid_t pid=fork();
+        assert(pid>=0);
+        if(!pid) {
+            size_t count=i==1?75:i==2?77:76;
+            const struct pro112_stop_receipt *r=pro112_erom_once(NULL,0x15034360,0x1810a000,
+                                                               i?words:NULL,count);
+            assert(r && !r->entered && !r->expected_stop && !r->callbacks && !walks && !reads && !ecam);
+            assert(!pro112_owner_once(NULL) && (i!=3 || r->scrubbed));
+            _exit(0);
+        }
+        int status;
+        assert(waitpid(pid,&status,0)==pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    }
+    puts("PASS missing, short, oversized and empty EROM rejected");
     for(unsigned mode=0;mode<=1;mode++) {
         common=mode;
         unsigned count=common?CASES:CONTROL_CASES;
         for(unsigned f=0;f<count;f++) {
-            /* A fresh process per independent lifetime. Never reset the owner. */
-            pid_t pid=fork();
-            assert(pid>=0);
-            if(!pid) { run_case(f,false);_exit(0); }
-            int status;
-            assert(waitpid(pid,&status,0)==pid);
-            if(!WIFEXITED(status) || WEXITSTATUS(status)) {
-                fprintf(stderr,"owner case %u failed\n",f);return 1;
-            }
+            isolated_case(f,false);
         }
         printf("PASS %u Pro owner cases, %s selector withheld, no retry\n",
                count,common?"EROM":"first");

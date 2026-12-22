@@ -10,6 +10,19 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA enumeration ROM in private RAM · 22 December 2026
+
+**The pinned driver made 87 reads across all 76 EROM words in the
+expected order on both archived RP03 profiles.** The owner blocked the
+return to ChipCommon at PCI +0x80. Both runs used the same separately
+verified capture. See the [replay and fault tests](macbookpro11-2-bcm4360-query.md#enumeration-rom-replay-in-private-ram).
+
+Based on 65c817926 with main 7b5c3f260 and open PRs reviewed. The
+freestanding owner and Linux harness retain both earlier stops. Pro
+and Air regressions passed. No live access, DMA grant, boot change or
+Air driver change. Next model the return to ChipCommon and wrapper
+selection in RAM, checking the four replies before the next selector.
+
 ### Pro STA ChipCommon window in RAM · 22 December 2026
 
 **The pinned driver read the saved chip ID and EROM pointer and stopped

@@ -1,11 +1,13 @@
 """Run the freestanding owner on saved clock, PCI and selector evidence."""
+import argparse
+import hashlib
 from pathlib import Path
 import struct
 import subprocess
-import sys
 
 import pro112_d11clock
 import pro112_selector
+import pro112_erom
 import pro112_inherited as history
 from pro112_binding import require
 
@@ -47,8 +49,37 @@ def profile(folder):
     return struct.pack("<135I", *words, *aer), words_cc
 
 
+def erom_image(folder):
+    # The ROM was captured on a different boot. Check both recorded
+    # passes, component layout, fence and selector restoration.
+    evidence, words = pro112_erom.verified_capture(folder)
+    windows = evidence["winswitch"]
+    require(len(words) == 76 and evidence["erom"]["passes"] == 2 and
+            windows["saved"] == windows["restored"] == "0x18001000" and
+            evidence["fence"]["held_until_exit_check"] and not evidence["fence"]["attach"],
+            "unexpected EROM evidence")
+    image = struct.pack("<76I", *words)
+    require(hashlib.sha256(image).hexdigest() ==
+            "cd32ab0d551609fce9e9afe0f92cee7e9067c9643e2d4e54adc7d99ec82434c2",
+            "EROM contents changed")
+    return image
+
+
 if __name__ == "__main__":
-    executable, folder = map(Path, sys.argv[1:])
-    pci, cc = profile(folder)
-    for mode, data in (("--archive", pci), ("--chipcommon-archive", pci + cc)):
-        subprocess.run([executable.resolve(), mode], input=data, timeout=30, check=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable", type=Path)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--erom", type=Path, help="separate verified EROM session")
+    parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
+    args = parser.parse_args()
+    if args.cuts and not args.erom:
+        parser.error("--cuts requires --erom")
+    pci, cc = profile(args.folder)
+    cases = [(args.executable, "--archive", pci), (args.executable, "--chipcommon-archive", pci + cc)]
+    if args.erom:
+        data = pci + cc + erom_image(args.erom)
+        cases.append((args.executable, "--erom-archive", data))
+        if args.cuts:
+            cases.append((args.cuts, "--erom-archive", data))
+    for binary, mode, data in cases:
+        subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)

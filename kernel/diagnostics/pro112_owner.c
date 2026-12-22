@@ -5,6 +5,7 @@
 #include <srvros/display_profile.h>
 #include <srvros/pci.h>
 #include <srvros/timer.h>
+#include <srvros/sha256.h>
 #include <srvros/vmm.h>
 #include "pro112_admission.h"
 #include "pro112_owner.h"
@@ -18,6 +19,8 @@ static struct intel_alias_ram_catalog catalog;
 static struct pro112_stop_receipt receipt;
 static struct sta_result result;
 static bool claimed,armed;
+enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN };
+static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
@@ -30,6 +33,7 @@ static const struct pci_device *card,*port;
 static _Alignas(4096) struct pro112_scratch {
     uint32_t regs[32768/4];
     uint8_t ram[2097152],pool[65536];
+    uint32_t rom[PRO112_ROM_WORDS];
 } scratch;
 
 static bool blank(size_t length) {
@@ -112,27 +116,82 @@ static unsigned read_snapshot(unsigned off) {
     return config[off/4];
 }
 
+/* Pinned little-endian capture. Keep the raw words outside the repository.
+ * STA sees a separate copy. Verify the reference on admission and retirement. */
+static bool rom_matches(void) {
+    static const uint8_t expected[32]={
+        0xcd,0x32,0xab,0x0d,0x55,0x16,0x09,0xfc,0xe9,0xe9,0xaf,0xe0,0xf9,0x2c,0xee,0x7e,
+        0x90,0x67,0xc9,0x64,0x3e,0x2d,0x4e,0x54,0xad,0xc7,0xd9,0x9e,0xc8,0x24,0x34,0xc2
+    };
+    uint8_t digest[32];
+    sha256_digest((const uint8_t *)scratch.rom,sizeof scratch.rom,digest);
+    for(unsigned i=0;i<sizeof digest;i++)if(digest[i]!=expected[i])return false;
+    return true;
+}
+
+static void scrub(void) {
+    volatile uint8_t *p=(volatile uint8_t *)&scratch;
+    for(size_t i=0;i<sizeof scratch;i++)p[i]=0;
+    receipt.scrubbed=blank(sizeof scratch);
+}
+
+static bool retire_aperture(void) {
+    if(receipt.simulated_window==COMMON_PAGE) {
+        if(scratch.regs[0]!=CHIP_ID || scratch.regs[0xfc/4]!=EROM_PAGE)return false;
+        scratch.regs[0]=scratch.regs[0xfc/4]=0;
+    } else if(receipt.simulated_window==EROM_PAGE) {
+        for(unsigned i=0;i<PRO112_ROM_WORDS;i++)
+            if(scratch.regs[i]!=scratch.rom[i])return false;
+        for(unsigned i=0;i<PRO112_ROM_WORDS;i++)scratch.regs[i]=0;
+    }
+    return blank(offsetof(struct pro112_scratch,pool));
+}
+
 static bool selector(unsigned off,unsigned value) {
     receipt.requests++;
     receipt.offset=off;
     receipt.value=value;
-    if(!saved_chip || receipt.requests!=1 || off!=0x80 || value!=COMMON_PAGE ||
-       receipt.cfg_reads!=BEFORE_SELECT || result.step!=2 || result.refused ||
-       !blank(offsetof(struct pro112_scratch,pool)))return false;
-    /* Only expose the two previously verified dwords in the private
-     * aperture. Neither the saved selector nor the real PCI state changes. */
-    scratch.regs[0]=saved_chip;
-    scratch.regs[0xfc/4]=saved_erom;
+    if(off!=0x80 || result.step!=2 || result.refused)return false;
+    if(receipt.requests==1 && stop_at!=STOP_FIRST && value==COMMON_PAGE &&
+       receipt.cfg_reads==BEFORE_SELECT && retire_aperture()) {
+        scratch.regs[0]=saved_chip;
+        scratch.regs[0xfc/4]=saved_erom;
+    } else if(receipt.requests==2 && stop_at==STOP_RETURN && value==EROM_PAGE &&
+              receipt.simulated_window==COMMON_PAGE && receipt.cfg_reads==THROUGH_CAPS &&
+              receipt.replies==2 && result.reads==2 && rom_matches() && retire_aperture()) {
+        for(unsigned i=0;i<PRO112_ROM_WORDS;i++)scratch.regs[i]=scratch.rom[i];
+    } else return false;
     receipt.simulated_window=value;
     return true;
 }
 
+/* Dword indices in the complete hosted STA trace, including lookahead.
+ * The last word is the end marker. Never use descriptor data as an address. */
+static const uint8_t rom_order[]={
+    0,1,2,3,4,4,5,6,6,7,8,9,10,11,12,12,13,14,15,16,17,18,18,19,20,21,22,22,
+    23,24,25,26,27,28,28,29,30,31,32,33,34,34,35,36,37,38,39,40,40,41,42,43,
+    43,44,45,45,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,
+    65,66,67,68,69,70,71,72,73,74,75
+};
+_Static_assert(sizeof rom_order==PRO112_ROM_READS,"STA enumeration order");
+
 /* Called only for 32-bit reads. Check the entire pointer before allowing
  * the OSL load, even if an unrelated address has the same low dword. */
 bool pro112_owner_read(uintptr_t address,unsigned window) {
-    if(!saved_chip || window!=COMMON_PAGE || receipt.simulated_window!=window ||
-       receipt.requests!=1 || receipt.cfg_reads!=THROUGH_CAPS || result.step!=2 ||
-       result.refused || receipt.replies!=result.reads || receipt.replies>=2)return false;
+    if(receipt.simulated_window!=window || receipt.cfg_reads!=THROUGH_CAPS ||
+       result.step!=2 || result.refused || receipt.replies+receipt.rom_reads!=result.reads)
+        return false;
+    if(window==EROM_PAGE) {
+        if(stop_at!=STOP_RETURN || receipt.requests!=2 || receipt.replies!=2 ||
+           receipt.rom_reads>=PRO112_ROM_READS)return false;
+        unsigned i=rom_order[receipt.rom_reads];
+        if(i>=PRO112_ROM_WORDS || address!=(uintptr_t)&scratch.regs[i] ||
+           scratch.regs[i]!=scratch.rom[i])return false;
+        if(i==receipt.rom_words)receipt.rom_words++;
+        receipt.rom_reads++;
+        return true;
+    }
+    if(window!=COMMON_PAGE || receipt.requests!=1 || receipt.replies>=2)return false;
     unsigned index=receipt.replies?0xfc/4:0;
     if(address!=(uintptr_t)&scratch.regs[index] ||
        scratch.regs[index]!=(index?EROM_PAGE:CHIP_ID))return false;
@@ -140,14 +199,6 @@ bool pro112_owner_read(uintptr_t address,unsigned window) {
     else receipt.chip=scratch.regs[index];
     receipt.replies++;
     return true;
-}
-
-static bool retire_aperture(void) {
-    if(receipt.simulated_window) {
-        if(scratch.regs[0]!=CHIP_ID || scratch.regs[0xfc/4]!=EROM_PAGE)return false;
-        scratch.regs[0]=scratch.regs[0xfc/4]=0;
-    }
-    return blank(offsetof(struct pro112_scratch,pool));
 }
 
 static const struct sta_bus ops={
@@ -164,19 +215,43 @@ bool pro112_owner_take(const struct sta_bus *candidate,struct sta_result *out) {
     return true;
 }
 
+static bool expected_sequence(void) {
+    if(stop_at==STOP_FIRST)
+        return !receipt.simulated_window && receipt.cfg_reads==BEFORE_SELECT &&
+            !receipt.replies && receipt.requests==1 && receipt.value==COMMON_PAGE &&
+            receipt.callbacks==3;
+    if(receipt.cfg_reads!=THROUGH_CAPS || receipt.replies!=2 ||
+       receipt.chip!=CHIP_ID || receipt.erom!=EROM_PAGE)return false;
+    if(stop_at==STOP_EROM)
+        return receipt.simulated_window==COMMON_PAGE && receipt.requests==2 &&
+            receipt.value==EROM_PAGE && receipt.callbacks==17 && !receipt.rom_reads;
+    return receipt.simulated_window==EROM_PAGE && receipt.requests==3 &&
+        receipt.value==COMMON_PAGE && receipt.rom_reads==PRO112_ROM_READS &&
+        receipt.rom_words==PRO112_ROM_WORDS && receipt.callbacks==18+PRO112_ROM_READS;
+}
+
 static const struct pro112_stop_receipt *observe(const struct limine_memmap_response *map,
-                                                 bool common,uint32_t chip,uint32_t erom) {
+        enum boundary boundary,uint32_t chip,uint32_t erom,const uint32_t *words,size_t count) {
     if(claimed)return NULL;
     claimed=true;
-    if(common && (chip!=CHIP_ID || erom!=EROM_PAGE))return &receipt;
+    stop_at=boundary;
+    if(boundary!=STOP_FIRST && (chip!=CHIP_ID || erom!=EROM_PAGE))return &receipt;
     saved_chip=chip;
     saved_erom=erom;
+    if(!blank(sizeof scratch))return &receipt;
+    if(boundary==STOP_RETURN) {
+        if(!words || count!=PRO112_ROM_WORDS)return &receipt;
+        for(unsigned i=0;i<PRO112_ROM_WORDS;i++)scratch.rom[i]=words[i];
+        if(!rom_matches()) { scrub();return &receipt; }
+    }
     root=vmm_kernel_address_space();
     receipt.port_status=pro112_wlan_rp03_device();
     if((receipt.port_status!=0x10000e && receipt.port_status!=0x11000e) ||
        !timer_reference_ready() || !display_profile_is_pro112_board() ||
-       !intel_alias_ram_prepare(&catalog,map) || !unmapped() || !blank(sizeof scratch) || !snapshot())
+       !intel_alias_ram_prepare(&catalog,map) || !unmapped() || !snapshot()) {
+        scrub();
         return &receipt;
+    }
 
     armed=true;
     receipt.interrupted=pro112_stop_attach(&ops,&result);
@@ -189,36 +264,33 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
     receipt.callbacks=result.callbacks;
     receipt.timed_out=result.timed_out;
     receipt.unexpected=!retire_aperture() ||
-        result.reads!=receipt.replies || result.writes || result.attached || result.queried ||
+        (stop_at==STOP_RETURN && !rom_matches()) ||
+        result.reads!=receipt.replies+receipt.rom_reads || result.writes || result.attached || result.queried ||
         result.ring_count || result.map_count || result.active || result.packets ||
         result.attempted || result.mastered || result.published || result.activation ||
         result.up || result.powered || result.pending || result.init_calls || result.reset_calls;
-    volatile uint8_t *p=(volatile uint8_t *)&scratch;
-    for(size_t i=0;i<sizeof scratch;i++)p[i]=0;
-    receipt.scrubbed=blank(sizeof scratch);
+    scrub();
     receipt.exit_unmapped=unmapped();
     receipt.exit_stable=snapshot();
     /* A refusal is the observation. No PCI restore write is permitted,
      * including on drift. An interrupted core is never called again. */
-    bool sequence=common ?
-        receipt.simulated_window==COMMON_PAGE && receipt.cfg_reads==THROUGH_CAPS &&
-        receipt.replies==2 && receipt.chip==CHIP_ID && receipt.erom==EROM_PAGE &&
-        receipt.requests==2 && receipt.value==EROM_PAGE :
-        !receipt.simulated_window && receipt.cfg_reads==BEFORE_SELECT &&
-        !receipt.replies && receipt.requests==1 && receipt.value==COMMON_PAGE;
     receipt.expected_stop=receipt.entered && receipt.interrupted && !receipt.timed_out &&
         !receipt.unexpected && result.step==2 && result.detail==0x80 && !result.error &&
-        !receipt.timers && receipt.callbacks==(common?17u:3u) &&
-        sequence && receipt.offset==0x80 &&
+        !receipt.timers && expected_sequence() && receipt.offset==0x80 &&
         receipt.scrubbed && receipt.exit_unmapped && receipt.exit_stable;
     return &receipt;
 }
 
 const struct pro112_stop_receipt *pro112_owner_once(const struct limine_memmap_response *map) {
-    return observe(map,false,0,0);
+    return observe(map,STOP_FIRST,0,0,NULL,0);
 }
 
 const struct pro112_stop_receipt *pro112_chipcommon_once(const struct limine_memmap_response *map,
                                                         uint32_t chip,uint32_t erom) {
-    return observe(map,true,chip,erom);
+    return observe(map,STOP_EROM,chip,erom,NULL,0);
+}
+
+const struct pro112_stop_receipt *pro112_erom_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count) {
+    return observe(map,STOP_RETURN,chip,erom,words,count);
 }

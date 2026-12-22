@@ -12427,16 +12427,19 @@ build/tests/pro112-attach$(HOST_EXE): $(PRO112_ATTACH_SRC) Makefile
 	$(PRO112_ATTACH_CC) $< -o $@
 
 # Unlinked Pro owner. Exercise the freestanding objects with host stubs.
-PRO112_OWNER_OBJ := build/pro112-owner/pro112_owner.o build/pro112-owner/bcm4360_sta.o
-$(PRO112_OWNER_OBJ): build/pro112-owner/%.o: kernel/diagnostics/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
+PRO112_OWNER_OBJ := build/pro112-owner/pro112_owner.o build/pro112-owner/bcm4360_sta.o build/pro112-owner/sha256.o
+build/pro112-owner/pro112_owner.o: kernel/diagnostics/pro112_owner.c
+build/pro112-owner/bcm4360_sta.o: kernel/diagnostics/bcm4360_sta.c
+build/pro112-owner/sha256.o: kernel/src/sha256.c
+$(PRO112_OWNER_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready Makefile
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -DSRVROS_PRO112_OWNER -c $< -o $@
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -DSRVROS_PRO112_OWNER -c $(filter %.c,$^) -o $@
 -include $(PRO112_OWNER_OBJ:.o=.d)
 .PHONY: pro112-owner-objects
 pro112-owner-objects: $(PRO112_OWNER_OBJ)
 
 PRO112_OWNER_CC := $(PRO112_ATTACH_CC) -no-pie -DSRVROS_PRO112_OWNER -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include
-PRO112_OWNER_TEST := tools/test_pro112_owner.c $(PRO112_OWNER_OBJ) kernel/diagnostics/pro112_fence.c
+PRO112_OWNER_TEST := tools/test_pro112_owner.c tools/test_pro112_owner_erom.inc $(PRO112_OWNER_OBJ) kernel/diagnostics/pro112_fence.c
 .PHONY: test-pro112-owner test-pro112-owner-local
 test-pro112-owner: $(PRO112_OWNER_TEST)
 	$(PRO112_OWNER_CC) $< $(PRO112_OWNER_OBJ) -o build/pro112-owner/test
@@ -12447,7 +12450,12 @@ test-pro112-owner-local: $(PRO112_OWNER_TEST) $(BCM4360_DIR)/sta.o
 	$(PRO112_OWNER_CC) -DPRO112_PRIVATE $< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-owner"
 	ulimit -c 0; timeout 30 "$(BCM4360_DIR)/test-owner"
 ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
+ifneq ($(strip $(PRO112_SESSION)),)
+	$(PRO112_OWNER_CC) -DPRO112_PRIVATE -DPRO112_ROM_FAULTS -Wl,--wrap=osl_readl $< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-owner-cuts"
+	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-owner" "$(PRO112_CLOCK_SESSION)" --erom "$(PRO112_SESSION)" --cuts "$(BCM4360_DIR)/test-owner-cuts"
+else
 	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-owner" "$(PRO112_CLOCK_SESSION)"
+endif
 endif
 
 # Private, host-only STA. The clock validator also checks the complete

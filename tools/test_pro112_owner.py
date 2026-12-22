@@ -1,7 +1,8 @@
 import struct
 import unittest
+from unittest.mock import patch
 
-from pro112_owner import chipcommon
+from pro112_owner import chipcommon, erom_image
 from test_pro112_d11clock import clock
 
 
@@ -21,3 +22,17 @@ class OwnerInputs(unittest.TestCase):
             for pair in ((text, changed), (changed, text), (changed, changed)):
                 with self.subTest(row=bad), self.assertRaises(ValueError):
                     chipcommon(*pair)
+
+    def test_erom_refusals(self):
+        evidence = dict(erom=dict(passes=2), winswitch=dict(saved="0x18001000", restored="0x18001000"),
+                        fence=dict(held_until_exit_check=True, attach=False))
+        for change, count in (({}, 75), ({}, 77), ({}, 76), (dict(erom=dict(passes=1)), 76),
+                              (dict(winswitch=dict(saved="0x18001000", restored="0x1810a000")), 76),
+                              (dict(fence=dict(held_until_exit_check=False, attach=False)), 76),
+                              (dict(fence=dict(held_until_exit_check=True, attach=True)), 76)):
+            with self.subTest(change=change, count=count), patch(
+                    "pro112_owner.pro112_erom.verified_capture",
+                    return_value=(dict(evidence, **change), [0]*count)):
+                reason = "contents changed" if count == 76 and not change else "unexpected EROM evidence"
+                with self.assertRaisesRegex(ValueError, reason):
+                    erom_image(None)
