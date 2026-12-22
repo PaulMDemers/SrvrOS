@@ -185,21 +185,25 @@ struct home_link {
     uint64_t owner,generation;
     unsigned index,channel;
     uint32_t local,router;
+    bool profiles;
 };
 
 static bool home_link_current(struct home_link *link) {
     struct srv_wifi_snapshot v;
     struct srv_net_status_info net;
+    const unsigned connected=SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_PERSONAL|SRV_WIFI_CONNECTED;
     if(srv_wifi_snapshot(link->owner,&v)!=SRV_WIFI_OK || !v.owner || !v.generation ||
        v.adapter_count!=1 || strcmp(v.adapter,"Broadcom BCM4360") ||
-       v.flags!=(SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_PERSONAL|SRV_WIFI_CONNECTED) ||
        v.selected>=v.count || v.count>SRV_WIFI_ROWS ||
+       (v.flags!=connected && (v.flags!=(connected|SRV_WIFI_PROFILES) ||
+                               !(v.row[v.selected].flags&SRV_WIFI_ROW_SAVED))) ||
        srv_net_status_info(&net) || !net.worker_started || !net.dhcp_configured ||
        !(net.link_flags&SRV_NET_LINK_UP) || !net.local_ip || !net.router_ip)return false;
     if(!link->owner)
         *link=(struct home_link){v.owner,v.generation,v.selected,v.row[v.selected].channel,
-                                 net.local_ip,net.router_ip};
-    return link->owner==v.owner && link->generation==v.generation &&
+                                 net.local_ip,net.router_ip,(v.flags&SRV_WIFI_PROFILES)!=0};
+    return link->profiles==((v.flags&SRV_WIFI_PROFILES)!=0) &&
+        link->owner==v.owner && link->generation==v.generation &&
         link->index==v.selected && link->channel==v.row[v.selected].channel &&
         link->local==net.local_ip && link->router==net.router_ip;
 }

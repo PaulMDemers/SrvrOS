@@ -47,11 +47,13 @@ static int test_close(int fd){assert(fd==22);return fault==5?-1:0;}
 
 long srv_monotonic_us(void){return now;}
 long srv_sleep_ticks(uint64_t ticks){assert(ticks==1);now+=10000;return 0;}
+static unsigned profile_flags;
+static bool saved_row;
 long srv_wifi_snapshot(uint64_t id,struct srv_wifi_snapshot *s){
     if(reconnect) {
         *s=(struct srv_wifi_snapshot){.owner=4,.adapter_count=1,.generation=fault==16 && requests?2:1,
-            .flags=SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_PERSONAL|SRV_WIFI_CONNECTED,
-            .adapter="Broadcom BCM4360",.selected=0,.count=1,.row={{.channel=fault==15?10:161}}};
+            .flags=SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_PERSONAL|SRV_WIFI_CONNECTED|profile_flags,
+            .adapter="Broadcom BCM4360",.selected=0,.count=1,.row={{.channel=fault==15?10:161,.flags=saved_row?SRV_WIFI_ROW_SAVED:0}}};
         return SRV_WIFI_OK;
     }
     if(!id && state==(surprise?SRV_WIFI_CONNECTED:SRV_WIFI_CLOSED) && owner==1 && fault!=6 && ++attempts>2){
@@ -141,6 +143,18 @@ int main(void){
     requests=0;now=1;fault=0;
     assert(!air_reconnect_main(1) && requests==1 && !live);
     assert(!air_reconnect_main(2) && requests==6 && now>=120000001 && !live);
+    profile_flags=SRV_WIFI_PROFILES;
+    requests=0;now=1;
+    assert(air_reconnect_main(2)==2 && !requests);
+    saved_row=true;
+    assert(!air_reconnect_main(2) && requests==5 && now>=120000001 && !live);
+    requests=0;
+    profile_flags=SRV_WIFI_PROFILES|SRV_WIFI_STORAGE_ERROR;
+    assert(air_reconnect_main(2)==2 && !requests);
+    profile_flags=SRV_WIFI_PROFILES|SRV_WIFI_REFRESH_PENDING;
+    assert(air_reconnect_main(2)==2 && !requests);
+    profile_flags=0;
+    saved_row=false;
     for(fault=8;fault<=16;fault++) {
         if(fault>11 && fault<15)continue;
         requests=0;now=1;

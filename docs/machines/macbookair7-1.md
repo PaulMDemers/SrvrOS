@@ -6,9 +6,22 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 ## Saved Wi-Fi in Home
 
 [Saved Home](../testing.md#air71-saved-home) extends daily Home with
-opt-in, shared WPA2 profiles and automatic reconnection. Native qualification
-is pending. The separate savedcheck image runs five internet checks on
+opt-in, shared WPA2 profiles and automatic reconnection. The separate savedcheck image runs five internet checks on
 a saved channel 161 connection. The daily image remains session-only.
+
+Release `471d4b94835e9255` at `eba4d6b95` saved one profile and completed
+two channel 161 leases. The operator reported working ping. Both leases
+retired cleanly with no recorded loss. The USB gained one 544-byte store
+and one session with a verified exit. Prior files were unchanged and Ubuntu
+is the default with no outstanding request.
+
+**Partial result.** Net failed appeared before DNS. The HTTP client exited
+with status 2 because its exact flags check excluded profile support.
+The client now accepts profile mode only on a saved row and still rejects
+storage errors and pending refresh. The run recorded zero rescans and
+zero automatic joins. On a corrected savedcheck boot, leave Settings
+alone to verify cold autojoin and five DNS and HTTP checks. Then disconnect,
+rescan, verify no automatic join and rejoin the saved row before exiting.
 
 ## Normal Home with built-in Wi-Fi
 
