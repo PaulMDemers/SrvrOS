@@ -7,7 +7,7 @@ import subprocess
 import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "fa77a437d52878796f74bbd372ad736f9d7cb894"
+BASE = "0b5f15296c2c66e69befcdfbf50d46074e523fc5"
 MODULES = ("userspace/apps", "userspace/widgets", "ports",
            "ports/upstream/cjson", "ports/upstream/linenoise", "ports/upstream/zlib")
 

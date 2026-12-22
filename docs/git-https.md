@@ -156,16 +156,16 @@ downloads full Git histories reachable from the following commits.
 
 | Checkout | Revision | Guest directory |
 | --- | --- | --- |
-| SrvrOS | `fa77a437d52878796f74bbd372ad736f9d7cb894` | `/devkit/os` |
+| SrvrOS | `0b5f15296c2c66e69befcdfbf50d46074e523fc5` | `/devkit/os` |
 | SrvrApps | `6815962d` | `/devkit/os/userspace/apps` |
 | SrvrUI | `29001462` | `/devkit/os/userspace/widgets` |
-| SrvrPorts | `9ee41627` | `/out/ports` |
+| SrvrPorts | `88f7a4c4` | `/out/ports` |
 | cJSON, linenoise, zlib | SrvrPorts gitlinks | `/out/ports/upstream/` |
 
-The base includes the package repository and dependency sources used by
-the current SDK. The guest builds the streaming Git client from the
-local Ports pin before it clones the source tree. Each parent commit
-supplies its child revisions and URLs. Git initializes one fresh path at a time, including
+The guest first builds the streaming Git client from a source kit
+staged from the same SrvrPorts revision that SrvrOS pins. It then
+clones SrvrOS from GitHub. Each parent commit supplies its child
+revisions and URLs. Git initializes one fresh path at a time, including
 only the nested dependencies used by the build. For example, in
 `/devkit/os` the SrvrPorts command is
 `git submodule update --init --directory=/out/ports ports`. The two
@@ -229,7 +229,27 @@ Exit the shell and run `sync` at the monitor before closing the VM.
 
 ### Verified workspace
 
-The 2026-12-22 validation used SrvrOS `3f191f990` and SrvrUI `4c05fc09`
+On 2026-12-22 the guest booted the previous `merged-sources` image and
+cloned the seven revisions listed above over HTTPS. The SrvrPorts pack
+was 155,326,405 bytes. All 11,304 checked-out files matched their Git
+blobs. The guest prepared 1,704 SDK inputs from 29,327,712 source bytes,
+ran all 253 kernel and 113 userspace commands and exported a 208 MiB
+UEFI USB image. Both source volumes passed guest and host checks.
+The exported image has SHA-256
+`42d71e122635e469a1a32c3047ce18bfd719f14062a6d3dbec538b83f9df7a5f`.
+
+An offline QEMU boot from this image compiled and ran a C program,
+launched Terminal and opened Sketch with its welcome resource.
+The development machine retains the image, both source disks, logs
+and screenshots in the directory used by this command.
+
+```sh
+tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/validated-0b5f15296
+```
+
+### Previous seed
+
+The earlier 2026-12-22 validation used SrvrOS `3f191f990` and SrvrUI `4c05fc09`
 before the package repository changes. The guest downloaded seven packs, including the
 155,307,064-byte SrvrPorts pack. All 11,296 checked-out files matched
 their Git blobs. The guest prepared 1,699 SDK inputs using 29,292,748
