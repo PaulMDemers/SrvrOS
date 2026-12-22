@@ -5,15 +5,24 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Connected Home with battery monitoring
 
-The first combined image was superseded before boot. The automated
-replacement opens Wi-Fi Settings and asks for one channel 161 join.
-It checks internet access, battery and sensor updates, sound readiness,
-both light controls and window motion, then requests a normal exit.
-Physical key delivery, visual quality, audible output and AC transitions
-remain separate observations. This run stays on AC.
+[Connected Home](../testing.md#air71-connected-home) passed the automated
+native trial on release `9dbee12f59e5a85e` at `581450820`. One channel 161
+join sustained five DNS lookups and HTTP 200 responses on the same lease
+over 126.803 seconds. Each request returned TCP to idle. Home observed
+148 fresh battery reads across generations 1 through 56 on AC, advancing
+CPU and fan samples, and audio readiness. Settings completed 120 motion
+steps during 244 frames. Both lights returned to baseline without errors.
+The trial did not assess visual quality, speaker output, physical keys
+or a charger transition.
 
-[Connected Home](../testing.md#air71-connected-home) is pending a first
-native run. The Air7,1 private image combines the existing battery
+The desktop lifetime drained, the battery service retired without errors,
+and Wi-Fi disconnected, cleared its lease, removed keys and released all
+30,491 DMA mappings. One session matched. Archived replay and offline USB
+checks passed with all 413 prior files unchanged. Ubuntu Wi-Fi recovered
+and the used boot request was cleared. The workspace now has 147 sessions,
+above the current 146-session limit for arming another guarded boot.
+
+The Air7,1 private image combines the existing battery
 supervisor with one interactive Wi-Fi Home visit, tear-free display,
 gestures, panel and keyboard lighting, sensors, HDA and the USB workspace.
 The radio waits for the supervised desktop's first frame. The monitor
