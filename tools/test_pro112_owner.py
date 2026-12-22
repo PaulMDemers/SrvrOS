@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from pro112_owner import (chipcommon, chipcontrol_image, erom_image, return_words, pi_image,
-                          shadow_product_image, srom_control)
+                          shadow_identity_image, shadow_product_image, srom_control)
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
@@ -99,7 +99,7 @@ class OwnerInputs(unittest.TestCase):
 
     @patch("pro112_owner.pro112_fullrom.verify")
     @patch("pro112_owner.pro112_shadowid.verify")
-    def test_shadow_product(self, identity, fullrom):
+    def test_shadow_identity(self, identity, fullrom):
         fence = dict(held_until_exit_check=True, attach=False)
         common = dict(shadow_subsystem="106b:0112", revision="0x2420", passes=2,
                       attach=False, mmio_writes=0)
@@ -111,7 +111,10 @@ class OwnerInputs(unittest.TestCase):
         self.assertEqual(shadow_product_image("identity", "full"), bytes.fromhex("12 01"))
         identity.assert_called_once_with("identity")
         fullrom.assert_called_once_with("full")
+        self.assertEqual(shadow_identity_image("identity", "full"), bytes.fromhex("12 01 6b 10"))
         shared = [dict(shadow_subsystem="106b:0134"), dict(shadow_subsystem="106b:1201"),
+                  dict(shadow_subsystem="6b10:0112"), dict(shadow_subsystem="0112:106b"),
+                  dict(shadow_subsystem="0000:0112"), dict(shadow_subsystem="ffff:0112"),
                   dict(shadow_subsystem="14e4:0112"), dict(revision="0x2421"), dict(passes=1),
                   dict(attach=True), dict(mmio_writes=1)]
         for source, key, changes in (
@@ -124,11 +127,11 @@ class OwnerInputs(unittest.TestCase):
             for change in shared + changes:
                 source.return_value = {**original, key: {**original[key], **change}}
                 with self.subTest(source=key, change=change), self.assertRaises(ValueError):
-                    shadow_product_image("identity", "full")
+                    shadow_identity_image("identity", "full")
             for change in (dict(held_until_exit_check=False), dict(attach=True)):
                 source.return_value = dict(original, fence={**fence, **change})
                 with self.subTest(source=key, fence=change), self.assertRaises(ValueError):
-                    shadow_product_image("identity", "full")
+                    shadow_identity_image("identity", "full")
             source.return_value = original
 
     def test_erom_refusals(self):

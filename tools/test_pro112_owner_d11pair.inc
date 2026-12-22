@@ -5,7 +5,7 @@ enum d11_fault {
     DP_ROM, DP_SKIP_CHIP, DP_STALE_CHIP,
     DP_TARGET, DP_OFFSET, DP_LEGACY, DP_SHORT, DP_EARLY, DP_CONFIG, DP_STORE,
     DP_NEIGHBOR, DP_ALIAS, DP_WIDTH, DP_WRITE, DP_DMA, DP_EXTRA, DP_DIRTY,
-    DP_CHANGED, DP_RETIRED, DP_REPEAT, DP_REWIND, DP_PRODUCT_INPUT, DP_OK
+    DP_CHANGED, DP_RETIRED, DP_REPEAT, DP_REWIND, DP_PRODUCT_INPUT, DP_VENDOR_INPUT, DP_SWAP, DP_OK
 };
 static enum d11_fault dp_cut;
 static unsigned accepted,target_bit;
@@ -44,7 +44,9 @@ static uint16_t d11_shadow_request(volatile uint16_t *p) {
     bool replace=i==position && ((dp_cut>=DP_NEIGHBOR && dp_cut<=DP_EXTRA) || dp_cut==DP_REPEAT);
     if(i<shadow_words && !replace) {
         uint16_t value=__real_osl_readw(p);
-        assert(value==(i==2?0x0112:i?0x0000:0x0001));
+        static const uint16_t expected[]={0x0001,0x0000,0x0112,0x106b};
+        assert(value==expected[i]);
+        if(i==3)assert(value==vendor_sample && ep[0]==0x43a014e4);
         if(i==2)assert(value==product_sample && ep[0x2c/4]==0x0134106b);
         shadow_returned++;
         if(dp_cut==DP_RETIRED && i==position)*p^=1u<<target_bit;
@@ -79,12 +81,20 @@ static void d11_case(const struct limine_memmap_response *map) {
     sr_cut=SR_OK;
     ct_cut=dp_cut==DP_SKIP_CHIP?CT_NEXT:dp_cut==DP_STALE_CHIP?CT_RETIRED:CT_OK;
     if(dp_cut==DP_ROM)words[11+position]^=0x1000;
-    uint16_t product=product_sample;
+    uint16_t product=product_sample,vendor=vendor_sample;
     if(dp_cut==DP_PRODUCT_INPUT) {
         static const uint16_t wrong[]={0x0134,0,0xffff,0x1201};
         product=position<16?product^(1u<<position):wrong[position-16];
+    } else if(dp_cut==DP_VENDOR_INPUT) {
+        static const uint16_t wrong[]={0x14e4,0,0xffff,0x6b10,0x0112};
+        vendor=position<16?vendor^(1u<<position):wrong[position-16];
+    } else if(dp_cut==DP_SWAP) {
+        product=vendor_sample;
+        vendor=product_sample;
     }
-    const struct pro112_stop_receipt *r=shadow_words==3?
+    const struct pro112_stop_receipt *r=shadow_words==4?
+        pro112_shadow_vendor_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample,product,vendor):
+        shadow_words==3?
         pro112_shadow_product_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample,product):
         shadow_words==2?
         pro112_synthetic_shadow_pair_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample):
@@ -94,11 +104,13 @@ static void d11_case(const struct limine_memmap_response *map) {
     assert(r && !pro112_d11_pair_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample));
     assert(!pro112_synthetic_shadow_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample));
     assert(!pro112_synthetic_shadow_pair_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample));
+    assert(!pro112_shadow_vendor_once(map,chip_sample,erom_sample,words,76,cc_sample,6,
+                                      pi_sample,product_sample,vendor_sample));
     assert(!pro112_shadow_product_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample,product_sample));
     assert(!pro112_owner_once(map) && !pro112_after_chipcontrol_once(map,chip_sample,erom_sample,
                                                                    words,76,cc_sample,6,pi_sample));
     assert(writes==1 && ep[0x80/4]==0x18001000 && ep[0x70/4]==0x18101000 && ep[0xac/4]==0x20010);
-    if(dp_cut==DP_PRODUCT_INPUT) {
+    if(dp_cut==DP_PRODUCT_INPUT || dp_cut==DP_VENDOR_INPUT || dp_cut==DP_SWAP) {
         assert(!r->entered && !r->expected_stop && !r->callbacks && !r->shadow_reads);
         assert(!walks && !reads && !ecam && !selectors && !loads);
         return;
@@ -124,7 +136,8 @@ static void d11_case(const struct limine_memmap_response *map) {
     assert(r->shadow_reads==shadow_returned);
     assert(r->shadow_words[0]==(shadow_returned?0x0001u:0u));
     assert(r->shadow_words[1]==0x0000);
-    assert(r->shadow_words[2]==(shadow_returned==3?0x0112u:0u));
+    assert(r->shadow_words[2]==(shadow_returned>=3?0x0112u:0u));
+    assert(r->shadow_words[3]==(shadow_returned==4?0x106bu:0u));
     assert(r->shadow_request_width==(dp_cut==DP_OK || dp_cut==DP_DIRTY || dp_cut==DP_RETIRED?2u:0u));
     if(dp_cut==DP_OK) {
         assert(shadow_returned==shadow_words);
@@ -144,7 +157,9 @@ static void d11_faults(const struct limine_memmap_response *map) {
         else if(dp_cut==DP_CHANGED || dp_cut==DP_RETIRED)count=16*shadow_words;
         else if(dp_cut==DP_REPEAT)count=shadow_words;
         else if(dp_cut==DP_REWIND)count=shadow_words>1?shadow_words-1:0;
-        else if(dp_cut==DP_PRODUCT_INPUT)count=shadow_words==3?20:0;
+        else if(dp_cut==DP_PRODUCT_INPUT)count=shadow_words>=3?20:0;
+        else if(dp_cut==DP_VENDOR_INPUT)count=shadow_words==4?21:0;
+        else if(dp_cut==DP_SWAP)count=shadow_words==4;
         for(unsigned i=0;i<count;i++) {
             position=i;
             if(dp_cut==DP_TARGET) { position=i%2;target_bit=i/2; }
@@ -163,6 +178,7 @@ static void d11_faults(const struct limine_memmap_response *map) {
         }
     }
     printf("PASS %u D11 pair faults and %s\n",cases-1,
+           shadow_words==4?"captured vendor before word 4 refusal":
            shadow_words==3?"captured product before vendor read refusal":
            shadow_words==2?"two synthetic shadow replies before third read refusal":shadow_words?
            "one synthetic shadow reply before second read refusal":"first shadow read refusal without a reply");

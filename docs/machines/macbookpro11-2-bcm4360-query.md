@@ -6,9 +6,10 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and models D11 selectors 27 and 28. The product replay
+zero at read 96 and models D11 selectors 27 and 28. The vendor replay
 returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then the
-captured R11 product 0x0112 at read 99. It refuses the vendor read.
+captured R11 product 0x0112 and vendor 0x106b at reads 99 and 100.
+It stops before loading word 4 at +0x3808.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -564,13 +565,6 @@ replay takes bytes 12 01 from the logged identity and uses the full-ROM
 verdict as a cross-check. Both sets of four archived snapshots matched
 their original hashes.
 
-| RAM replay | +0x3800 | +0x3802 | +0x3804 | +0x3806 | Completed reads |
-| --- | --- | --- | --- | --- | --- |
-| D11 pair control | Refused | — | — | — | 96 |
-| Synthetic word 0 | 0x0001 | Refused | — | — | 97 |
-| Synthetic words 0 and 1 | 0x0001 | 0x0000 | Refused | — | 98 |
-| Same prefix and captured product | 0x0001 | 0x0000 | 0x0112 | Refused | 99 |
-
 `pro112_shadow_product_once` accepts the product as a separate 16-bit
 input. Both RP03 profiles matched the archived STA order and stopped
 before loading the vendor halfword. Each recorded 28 selectors, 24 PCI
@@ -578,6 +572,33 @@ reads, 150 callbacks and zero timers. The owner verified the three
 supplied words, scrubbed scratch storage and rechecked PCI stability and
 BAR mapping exclusions. No hardware access, DMA grant or query occurred
 in this replay.
+
+## Captured R11 vendor at word 3
+
+**Read 100 returned Apple vendor 0x106b once at BAR0 +0x3806.** The
+[saved shadow identity](macbookpro11-2.md#bcm4360-shadow-observation--20-december-2026)
+logged that value in both passes at 0x3800 + 2 × 3. The separate
+full-ROM validator required word 3 to equal 0x106b. The PCI subsystem
+vendor agrees. The PCI device vendor is Broadcom 0x14e4.
+
+The [archive reader](../../tools/pro112_owner.py) packs the logged R11
+product and vendor in word order as bytes `12 01 6b 10`.
+`pro112_shadow_vendor_once` checks both inputs before entry. With the D11
+window and wrapper selected, the owner supplies exactly four halfwords
+in RAM. STA next requested a 16-bit read at +0x3808. The owner refused
+that request before the load. No value for word 4 was supplied.
+
+| RAM replay | +0x3800 | +0x3802 | +0x3804 | +0x3806 | +0x3808 | Completed reads |
+| --- | --- | --- | --- | --- | --- | --- |
+| D11 pair control | Refused | — | — | — | — | 96 |
+| Synthetic word 0 | 0x0001 | Refused | — | — | — | 97 |
+| Synthetic words 0 and 1 | 0x0001 | 0x0000 | Refused | — | — | 98 |
+| Add captured product | 0x0001 | 0x0000 | 0x0112 | Refused | — | 99 |
+| Add captured vendor | 0x0001 | 0x0000 | 0x0112 | 0x106b | Refused | 100 |
+
+Both RP03 profiles matched the archived STA request order. Each recorded
+28 selectors, 24 PCI reads, 151 callbacks and zero timers. Scratch was
+scrubbed, PCI state stayed stable and the BARs remained unmapped.
 
 ## Verification
 
@@ -667,6 +688,12 @@ in this replay.
   These include substituting the PCI product, swapping the bytes,
   changing each input bit and revisiting earlier halfwords. All three
   earlier stops matched their prior receipts.
+- With those same archives the reader also runs `--shadow-vendor`.
+  Both profiles preserved the four earlier stops. Each rejected 288
+  faults and eleven exit-state changes. Tests substitute 0x14e4,
+  reverse the vendor bytes, swap the IDs and flip every vendor bit
+  on input and before and after the load. The wrapper checks the
+  returned 0x106b and fails if the +0x3808 accessor returns at all.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -697,8 +724,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next RAM experiment can check the vendor at word 3 against the
-[saved shadow identity](macbookpro11-2.md#bcm4360-shadow-observation--20-december-2026)
-before supplying it at +0x3806 and stopping before +0x3808. The
+The identity capture did not log word 4. A future RAM experiment could
+use the explicitly synthetic fixture value 0x0000 at +0x3808 and stop
+before +0x380a, keeping the current refusal as a control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.
