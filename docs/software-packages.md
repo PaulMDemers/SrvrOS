@@ -205,15 +205,21 @@ power-loss recovery still needs qualification.
 
 The SrvrAppRepo development mirror publishes immutable archives and signed
 [The Update Framework](https://theupdateframework.github.io/specification/latest/)
-metadata. Use a persistent profile and set the clock to UTC. Transfer the
-compact initial root and publisher public key independently of the mirror,
-and compare the file hashes with the publisher's initialization output.
-For QEMU user networking with the mirror on the host's loopback port 8080,
-bring up networking and run these commands in Terminal.
+metadata. Use a persistent profile and a working UTC clock. Transfer the
+initial TUF root, publisher public key and TLS CA certificate independently
+of the mirror. Compare the file hashes with the publisher's initialization
+output. These files authorize the catalog, application code and transport
+respectively. Keep all private keys off the guest.
+
+The standard cross-build links the pinned SrvrPorts Mbed TLS client into
+`srvpkg`. The host tests build the same profile. HTTPS needs kernel entropy.
+Use a virtio RNG device with QEMU. For a local SrvrAppRepo server launched
+with `repo.py serve --https`, bring up QEMU user networking and run these
+commands in Terminal.
 
 ```sh
 srvpkg trust /fat/repo/publisher.hex "Reference publisher"
-srvpkg update http://10.0.2.2:8080 /fat/repo/root.json
+srvpkg update https://10.0.2.2:8443 /fat/repo/root.json /fat/repo/ca.pem
 srvpkg source
 srvpkg search Hello
 srvpkg plan example.hello
@@ -222,12 +228,15 @@ srvpkg install --repo example.hello
 srvapp run example.hello -- --check
 ```
 
-The first successful update pins the supplied root and stores the origin
-and authenticated catalog under `$XDG_CONFIG_HOME/srvros/repository`.
-Use `srvpkg source` to see the configured origin, root file SHA-256, generation
-and package count. Subsequent `srvpkg update` calls reuse those settings.
-A new origin needs the same root. The client verifies the root, timestamp, snapshot and
-targets signatures, metadata expiry and linked lengths, hashes and versions.
+The first successful update pins the supplied root and stores the origin,
+public CA and authenticated catalog under `$XDG_CONFIG_HOME/srvros/repository`.
+Use `srvpkg source` to see the configured origin, root and CA file hashes,
+generation and package count. Subsequent `srvpkg update` calls reuse those
+settings. To replace the CA or origin, supply the same pinned root and the
+new HTTPS settings. They take effect only after a successful refresh.
+The client refuses a downgrade to HTTP after accepting HTTPS. It verifies
+the root, timestamp, snapshot and targets signatures, metadata expiry and
+linked lengths, hashes and versions.
 It rejects an older generation or different bytes at the same generation.
 One replacement record publishes the complete refresh. A failed refresh
 leaves the previous catalog in place. Search uses that local catalog while
@@ -276,10 +285,20 @@ distinct Ed25519 role keys with threshold one, a provisioned version-one
 root, no delegations or consistent snapshots, and a shared positive version
 for timestamp, snapshot and targets. Each target is `pool/<sha256>.srvpkg`
 with custom fields `id`, `name`, `revision` and `version`. The targets file
-has at most 128 unique package IDs and 64 KiB. The client supports a
-single numeric IPv4 HTTP origin with a port and Content-Length responses.
-This development transport exposes requests and can be disrupted. Native
-root rotation, HTTPS, multiple sources and version ranges remain open.
+has at most 128 unique package IDs and 64 KiB.
+
+Use `https://HOST[:PORT]` with an ASCII DNS name or an IPv4 address. The
+default port is 443. Supply an explicit public PEM CA file of at most 8 KiB.
+The TLS 1.2/1.3 client checks the chain, validity dates and hostname or IP
+before sending the request. There is no system trust bundle, automatic
+fallback, redirect handling or support for origins with path prefixes.
+Responses need a bounded Content-Length. The standalone self-hosted TinyCC
+system recipe does not link the TLS libraries and refuses HTTPS requests.
+
+For existing local fixtures, `srvpkg update http://IPv4:PORT ROOT-FILE`
+still works in a profile that has never accepted HTTPS. Plain HTTP exposes
+requests and can be disrupted. Native TUF root rotation, multiple sources
+and version ranges remain open.
 
 From a sibling SrvrAppRepo checkout, follow its README to initialize the
 Python environment. Run `make test` there for host interoperability and

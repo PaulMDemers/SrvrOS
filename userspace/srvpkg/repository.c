@@ -11,10 +11,11 @@
 #include <unistd.h>
 
 /* Save origin, pinned root and all three signed documents as one transaction.
- * Compact metadata never contains literal newlines. */
-#define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + 6)
+ * The optional PEM trust anchor follows the five newline-delimited fields.
+ * Original HTTP-only records end immediately after the targets line. */
+#define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + REPO_CA + 6)
 struct state {
-    char saved[CACHE_BYTES], next[CACHE_BYTES];
+    char saved[CACHE_BYTES], next[CACHE_BYTES], ca[REPO_CA + 1];
     struct repo_catalog catalog;
 };
 
@@ -27,7 +28,9 @@ static int split(char *record, struct repo_documents *docs) {
         *end = 0;
         record = end + 1;
     }
-    return !*record && repo_origin_valid(docs->origin) && strlen(docs->root) <= REPO_ROOT &&
+    docs->ca = *record ? record : NULL;
+    if (!!docs->ca != !strncmp(docs->origin, "https://", 8) || strlen(record) > REPO_CA) return 0;
+    return repo_origin_valid(docs->origin) && strlen(docs->root) <= REPO_ROOT &&
         strlen(docs->timestamp) <= REPO_META && strlen(docs->snapshot) <= REPO_META &&
         strlen(docs->targets) <= REPO_INDEX;
 }
@@ -46,12 +49,23 @@ static int save(int dir, const char *data, size_t length) {
 
 static const char *update(int dir, struct state *state, struct repo_documents *old, int argc, char **argv) {
     uint32_t floor = state->catalog.version;
-    const char *origin = argc == 4 ? argv[2] : old->origin;
-    if (!origin || !repo_origin_valid(origin)) return "Use srvpkg update http://IPv4:PORT ROOT-FILE.";
+    const char *origin = argc >= 4 ? argv[2] : old->origin;
+    if (!origin || !repo_origin_valid(origin))
+        return "Use https://HOST[:PORT] or http://IPv4:PORT without a path.";
+    int secure = !strncmp(origin, "https://", 8);
+    if (old->ca && !secure) return "Refusing to downgrade this HTTPS repository to HTTP.";
+    if (argc >= 4 && secure != (argc == 5)) return "Supply a CA certificate file only for HTTPS.";
+    const char *ca = old->ca;
+    if (argc == 5) {
+        if (!package_read_record(AT_FDCWD, argv[4], state->ca, sizeof(state->ca)) ||
+            strncmp(state->ca, "-----BEGIN CERTIFICATE-----", 27) || strstr(state->ca, "PRIVATE KEY"))
+            return "Expected a public PEM CA certificate up to 8 KiB.";
+        ca = state->ca;
+    }
     char *next = state->next;
     strcpy(next, origin);
     char *root = next + strlen(origin) + 1;
-    if (argc == 4) {
+    if (argc >= 4) {
         if (!package_read_record(AT_FDCWD, argv[3], root, REPO_ROOT + 1) || strchr(root, '\n'))
             return "Cannot read the compact trusted root file.";
         if (floor && strcmp(root, old->root)) return "Repository root differs from the pinned root.";
@@ -59,14 +73,14 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
         strcpy(root, old->root);
     }
     char *cursor = root + strlen(root) + 1;
+    struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
     const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
     for (unsigned i = 0; i < 3; ++i) {
-        size_t n = repo_get(origin, paths[i], (unsigned char *)cursor, i == 2 ? REPO_INDEX : REPO_META);
+        size_t n = repo_get(&docs, paths[i], (unsigned char *)cursor, i == 2 ? REPO_INDEX : REPO_META);
         if (!n || memchr(cursor, 0, n) || memchr(cursor, '\n', n)) return "Repository metadata download failed.";
         cursor[n] = 0;
         cursor += n + 1;
     }
-    struct repo_documents docs = {.origin = next, .root = root, .timestamp = root + strlen(root) + 1};
     docs.snapshot = docs.timestamp + strlen(docs.timestamp) + 1;
     docs.targets = docs.snapshot + strlen(docs.snapshot) + 1;
     const char *error = repo_verify(&docs, &state->catalog, 1);
@@ -75,6 +89,11 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     if (version < floor || (version == floor && strcmp(docs.timestamp, old->timestamp)))
         return "Refusing a repository rollback or changed generation.";
     for (char *p = next; p < cursor; p++) if (!*p) *p = '\n';
+    if (ca) {
+        size_t size = strlen(ca);
+        memcpy(cursor, ca, size);
+        cursor += size;
+    }
     if (!save(dir, next, (size_t)(cursor - next))) return "Cannot save repository state.";
     printf("Repository generation %u: %u package(s).\n", version, state->catalog.count);
     return NULL;
@@ -86,14 +105,14 @@ static int contains(const char *value, const char *query) {
     return 0;
 }
 
-const char *repo_fetch(const char *origin, const struct repo_target *target, const char *home,
+const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,
                        struct package *pkg, const char *out) {
     char path[96], digest[65];
     snprintf(path, sizeof(path), "pool/%s.srvpkg", target->hash);
     size_t length = target->length;
     unsigned char *data = package_archive_buffer(length);
     const char *error = "Incomplete package download.";
-    if (data && repo_get(origin, path, data, length) == length) {
+    if (data && repo_get(source, path, data, length) == length) {
         package_digest(data, length, digest);
         error = strcmp(digest, target->hash) ? "Repository archive hash mismatch." :
             package_envelope(pkg, data, length, home);
@@ -127,8 +146,8 @@ static const char *command(int dir, struct state *state, const char *home, int a
             !split(state->saved, &old)) return "Cannot read the repository cache.";
         const char *error = repo_verify(&old, &state->catalog, !refresh);
         if (error) return error;
-    } else if (errno != ENOENT || !refresh || argc != 4) {
-        return "Initialize with srvpkg update http://IPv4:PORT ROOT-FILE.";
+    } else if (errno != ENOENT || !refresh || argc < 4) {
+        return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE CA.pem.";
     }
     if (refresh) return update(dir, state, &old, argc, argv);
     if (!strcmp(argv[1], "source")) {
@@ -136,6 +155,10 @@ static const char *command(int dir, struct state *state, const char *home, int a
         package_digest((const unsigned char *)old.root, strlen(old.root), hash);
         printf("Origin: %s\nRoot SHA-256: %s\nGeneration: %u\nPackages: %u\n",
                old.origin, hash, state->catalog.version, state->catalog.count);
+        if (old.ca) {
+            package_digest((const unsigned char *)old.ca, strlen(old.ca), hash);
+            printf("CA file SHA-256: %s\n", hash);
+        }
         return NULL;
     }
     int search = !strcmp(argv[1], "search"), download = !strcmp(argv[1], "download");
@@ -147,10 +170,10 @@ static const char *command(int dir, struct state *state, const char *home, int a
             if (contains(id->id, argv[2]) || contains(item->name, argv[2]))
                 printf("%s\t%s-%u\t%s\t%u bytes\n", id->id, id->version, id->revision, item->name, item->length);
         } else if (!strcmp(id->id, argv[download || preview ? 2 : 3])) {
-            if (!download) return repo_install(old.origin, &state->catalog, item, home, preview);
+            if (!download) return repo_install(&old, &state->catalog, item, home, preview);
             struct package *pkg = calloc(1, sizeof(*pkg));
             if (!pkg) return "Cannot allocate package.";
-            const char *error = repo_fetch(old.origin, item, home, pkg, argv[3]);
+            const char *error = repo_fetch(&old, item, home, pkg, argv[3]);
             package_release(pkg);
             return error;
         }

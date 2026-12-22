@@ -16,7 +16,8 @@ static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
-          "       srvpkg update [http://IPv4:PORT ROOT-FILE]\n"
+          "       srvpkg update [https://HOST[:PORT] ROOT-FILE CA.pem]\n"
+          "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
@@ -85,7 +86,7 @@ int main(int argc, char **argv) {
         return package_review(argc > 1 ? argv[1] : NULL, home);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
-    if (((argc == 2 || argc == 4) && !strcmp(argv[1], "update")) ||
+    if (((argc == 2 || argc == 4 || argc == 5) && !strcmp(argv[1], "update")) ||
         (argc == 2 && !strcmp(argv[1], "source")) ||
         (argc == 3 && (!strcmp(argv[1], "search") || !strcmp(argv[1], "plan"))) ||
         (argc == 4 && (!strcmp(argv[1], "download") ||

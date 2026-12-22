@@ -3,7 +3,8 @@
 
 #include "package.h"
 
-#define REPO_ORIGIN 32
+#define REPO_ORIGIN 272
+#define REPO_CA 8192
 #define REPO_ROOT 4096
 #define REPO_META 2048
 #define REPO_INDEX 65536
@@ -23,15 +24,15 @@ struct repo_catalog {
 
 /* Each input is a separate, NUL-terminated compact TUF document. */
 struct repo_documents {
-    const char *origin, *root, *timestamp, *snapshot, *targets;
+    const char *origin, *root, *timestamp, *snapshot, *targets, *ca;
 };
 
-const char *repo_fetch(const char *origin, const struct repo_target *target, const char *home,
+const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,
                        struct package *pkg, const char *out);
-const char *repo_install(const char *origin, const struct repo_catalog *catalog,
+const char *repo_install(const struct repo_documents *source, const struct repo_catalog *catalog,
                          const struct repo_target *target, const char *home, int preview);
 int repo_origin_valid(const char *origin);
-size_t repo_get(const char *origin, const char *path, unsigned char *out, size_t limit);
+size_t repo_get(const struct repo_documents *source, const char *path, unsigned char *out, size_t limit);
 const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh);
 
 #endif
