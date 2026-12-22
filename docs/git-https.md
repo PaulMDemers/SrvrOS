@@ -170,7 +170,7 @@ only the nested dependencies used by the build. For example, in
 volumes keep each working tree within the per-mount entry limit.
 Large checkouts can take many minutes without a new serial message.
 
-The public commits predate the local self-hosting changes. The host
+The pinned commits predate the self-hosting changes. The host
 script [checkout.py](../tools/selfhost/checkout.py) compares the pinned
 blobs with the matching staged SDK and emits copy ranges and inserted
 bytes for local changes. In the guest, [checkout.c](../tools/selfhost/checkout.c)
@@ -178,8 +178,16 @@ reads the cloned files, applies the edits, checks output sizes and CRCs,
 and replaces the corresponding inputs in volatile `/build/sdk`. The
 checkout stays intact. The onboard seed supplies the remaining inputs,
 including TinyCC, four compiler headers, build recipes, Limine sources
-and the local USB installer include. The build depends on this seed
-and adaptation plan until the self-hosting changes are published.
+and the USB installer include. This test continues to use the seed
+and adaptation plan to reproduce the original build.
+
+Keep the pins above for the guest test. The published toolchain in
+[SrvrPorts #27](https://github.com/PaulMDemers/SrvrPorts/pull/27) adds
+upstream archives. A local full pack of `9b45e884` was 155,213,801 bytes,
+over the guest client's 128 MiB response limit. The GCC, GDB and Python
+source archives also exceed the ordinary 16 MiB checkout write limit.
+Use host Git to prepare the current matched checkout. The guest test
+downloads the earlier pinned histories from GitHub.
 
 The guest rebuilds the compiler and libraries, bootloaders, kernel,
 userspace and initramfs, then writes the GPT USB image to
