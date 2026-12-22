@@ -77,7 +77,8 @@ static void descriptor_case(unsigned fail,bool empty_mac) {
         assert(report.attached && report.queried && !report.error);
         assert(report.detach_started && report.detach_returned && report.reclaimed==1);
         if(!board_test)assert(retirement.source==PRO112_PCI_ID && report.rev.boardrev==0x2420);
-        assert(report.rev.phy==11 && report.rev.radio==0x42069000);
+        assert(report.rev.phy==11 && !report.rev.analog);
+        if(!phy_test)assert(report.rev.phyrev==1 && report.rev.radio==0x42069000);
         if(!access_test)printf("PASS synthetic GET_REVINFO board=%x rev=%x core=%u, %u allocations, peak live %u, all freed, detached, still refused\n",
                report.rev.board,report.rev.boardrev,report.rev.core,trial.issued,trial.peak_live);
     }
@@ -113,7 +114,7 @@ static void access_pair(unsigned sprom,unsigned d4,enum d4_expectation expected,
         assert(!report.refusals && !report.refused && !report.detail);
         assert(report.transaction_clean && retirement.observed && retirement.quarantined);
         assert(!model_revision(&report.rev));
-        if(!board_test)fprintf(stderr,"PASS clean hosted attach, GET_REVINFO and detach: d4=%x, %u reads, %u writes, identity unapproved\n",
+        if(!board_test && !phy_test)fprintf(stderr,"PASS clean hosted attach, GET_REVINFO and detach: d4=%x, %u reads, %u writes, identity unapproved\n",
                 d4,report.reads,report.writes);
     }
 }
@@ -174,5 +175,37 @@ static void access_cases(void) {
         assert(a.unchanged && !report.refusals && !retirement.observed);
     }
     fprintf(stderr,"PASS 10259 original refusals, six PCI negatives, missing MAC and ten allocation failures\n");
+    puts("complete");
+}
+
+/* The amd64 object packs the radio ID at bit 12 and only the low
+ * revision nibble at bit 28. Its GET_REVINFO anarev field is always
+ * zero on this path, even if the PHY version has a nonzero high nibble. */
+static void phy_case(unsigned sprom,unsigned d4,uint16_t version,uint16_t rev,bool trace) {
+    const struct phy_input input={version,rev};
+    assert(!phy_test && !board_test);
+    phy_test=&input;
+    access_pair(sprom,d4,EQUAL_VALUE,trace);
+    phy_test=NULL;
+    assert(report.rev.core==42 && report.rev.phy==((version>>8)&15));
+    assert(report.rev.phyrev==(version&255) && report.rev.analog==0);
+    assert(report.rev.radio==(((uint32_t)(rev&15)<<28)|0x02069000u));
+}
+
+static void phy_cases(const char *path) {
+    unsigned sprom,d4;
+    read_ubuntu_pair(path,&sprom,&d4);
+    assert(PRO_PHY_VERSION==((12u<<12)|(11u<<8)|1u));
+    /* Emit just the paired traces. All other controls stay in RAM. */
+    phy_case(sprom,d4,0x0b01,4,true);
+    phy_case(sprom,d4,PRO_PHY_VERSION,4,true);
+    assert(report.rev.phy==11 && report.rev.phyrev==1 && report.rev.radio==0x42069000);
+    for(unsigned i=0;i<16;i++) {
+        if(i!=0 && i!=12)phy_case(sprom,d4,(i<<12)|0xb01,4,false);
+        if(i!=4)phy_case(sprom,d4,PRO_PHY_VERSION,i,false);
+        if(i>=4)phy_case(sprom,d4,PRO_PHY_VERSION,4^(1u<<i),false);
+    }
+    for(unsigned i=0;i<=4;i++)if(i!=1)phy_case(sprom,d4,0xcb00|i,4,false);
+    fprintf(stderr,"PASS hosted PHY: 16 analog inputs, revisions 0..4, anarev zero, synthetic radio 2069 with 16 revision nibbles and 12 upper-bit controls\n");
     puts("complete");
 }

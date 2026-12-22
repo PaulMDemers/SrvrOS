@@ -12,11 +12,54 @@ Dated sections retain the bring-up history.
 
 ### BCM4360 PHY and radio identity study · 21 December 2026
 
-At fd82beda4 with main 86cca508e and open PRs reviewed. Compare the
-Pro's Ubuntu b43 observations and archived diagnostic receipts with
-the private STA replay. Trace D11 PHY version and both radio replies
-through GET_REVINFO. Preserve independent reset, identity and DMA
-requirements. Read existing host evidence and use RAM fixtures only.
+**The Pro confirms AC PHY type 11 and revision 1. Its analog field
+is 12. The radio ID and revision remain unmeasured.**
+
+Based on fd82beda4 with main 86cca508e and open PRs reviewed.
+In 105 distinct Ubuntu boots, the kernel journal tied 0000:02:00.0
+to BCM4360 rev 3, BCMA core 1 (D11 rev 42) and the same b43 PHY
+diagnostic. These include the Ubuntu returns from warm run
+`retina-epltqewt` and cold run `retina-99812atk`. Those SrvrOS
+sessions measured PCI only for this comparison.
+
+| Field | Original replay | Pro evidence |
+| --- | --- | --- |
+| PHY version, D11 +0x3e0 | 0x0b01 | 0xcb01 reconstructed from Ubuntu |
+| Analog, type, revision | 0, 11, 1 | 12, 11, 1 |
+| Radio ID, revision low nibble | 0x2069, 4 | Unknown |
+| Packed STA radio | 0x42069000 | Unknown |
+
+The [b43 masks](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/phy_common.h#L25-L30)
+give `(12 << 12) | (11 << 8) | 1`. The installed Ubuntu 7.0.0-48-generic
+b43 module reads +0x3e0 in b43_phy_versioning. Type 11 takes the
+unsupported path and returns -95 at .text +0x1ecb, consistent with
+the [Linux probe order](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4256-L4283).
+The probe stops before selecting a radio register. Linux
+[expects ID 0x2069 for AC](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4346-L4349).
+That expectation cannot identify the installed radio or its revision.
+
+In the hosted attach, request 457 reads the 16-bit PHY version.
+Requests 657–660 alternate 16-bit stores of selectors 0 and 1 at
+D11 +0x3d8 with reads at +0x3da. The fixture supplies 4 then 0x2069.
+The pinned 6.30.223.271 amd64 wlc_get_revision_info packs
+`((revision & 15) << 28) | (id << 12)` at .text +0x25b18..0x25b2b.
+It writes zero to anarev at +0x25bc1. GET_REVINFO therefore hides
+the analog discrepancy and the upper bits of the radio revision.
+
+The [private replay](../../tools/test_pro112_base_cases.inc) now uses
+0xcb01 with 0x0b01 retained as a control. Run `make test-pro112-attach-local`
+with the existing EROM and clock sessions. The `--phy-source` check
+covers all 16 analog values, PHY revisions 0–4, all 16 radio revision
+nibbles and 12 upper-bit changes. All 47 cases completed hosted attach,
+GET_REVINFO and detach with zero refusals on each of the Ubuntu, warm
+and cold PCI inputs. For the two PHY versions all 820 ordered requests
+matched, including write data. The 590 read requests exclude reply data.
+A repeated selector and a truncated trace both failed comparison.
+
+Next obtain an independent radio report from this card. A packed
+revision can confirm only the low nibble. Keep the synthetic radio
+and board identity quarantined. No native access changes, attachment,
+reset or DMA grant.
 
 ### BCM4360 board selection study · 21 December 2026
 

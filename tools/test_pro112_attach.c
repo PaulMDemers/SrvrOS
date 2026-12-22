@@ -306,7 +306,10 @@ static bool reset_request(unsigned off,unsigned n,bool write) {
     t->index++;
     if(write)return policy_reply(off,n,true,0);
     if(off==0x15c)value=t->cap;
-    else if(off==0x3e0)value=t->phy;
+    else if(off==0x3e0) {
+        if(phy_test)assert(result->reads+result->writes==456 && t->phy==phy_test->version);
+        value=t->phy;
+    }
     else if(off==0x1804 && t->clear_at)value=0;
     else if(off==0x1800 && t->reply!=UNREADABLE)value=i==8 && t->reply==ASSERT_THEN_CLEAR;
     else if(off==0x1500)return policy_reply(off,n,false,0x1008);
@@ -578,7 +581,7 @@ struct radio_trial {
     unsigned supplied;
 };
 static bool radio_matches(struct radio_trial radio) {
-    return (radio.supplied&2) && radio.word[1]==0x2069;
+    return (radio.supplied&2) && radio.word[1]==SYNTHETIC_RADIO_ID;
 }
 struct poll_trial {
     struct radio_trial radio;
@@ -640,6 +643,10 @@ static bool d11_request(uintptr_t p,unsigned n,bool write) {
         unsigned address=i==4?1:0;
         assert(d11_sequence[i-1].value==address);
         if(!(polling->radio.supplied&(1u<<address)))return false;
+        if(phy_test) {
+            assert(result->reads+result->writes==657+2*address);
+            assert(polling->radio.word[address]==(address?SYNTHETIC_RADIO_ID:phy_test->radio_revision));
+        }
         memcpy(regs+0x3da,&polling->radio.word[address],2);
         return true;
     }
@@ -742,7 +749,7 @@ static bool model_revision(const struct sta_revision *r) {
     return false;
 #else
     /* Only a test fixture supplies a revision. PCI subsystem is a candidate,
-     * never proof of STA board identity. PHY and radio are Air hypotheses. */
+     * never proof of STA board identity. Only the PHY has Pro b43 evidence. */
     return pro112_classify_revision(r)==PRO112_PCI_ID && expected_revision &&
         r->boardrev==expected_revision && r->phy==11 && r->phyrev==1 && r->radio==0x42069000;
 #endif
@@ -1439,7 +1446,8 @@ static void otp_replay(unsigned layout,unsigned status,uint16_t first,enum otp_f
             else trial.denials++;
         }
     }
-    exchange_case(0xb01,wrapper?wrapper->capacity:sizeof pool,0,0x1234);
+    unsigned version=phy_test?phy_test->version:PRO_PHY_VERSION;
+    exchange_case(version,wrapper?wrapper->capacity:sizeof pool,0,0x1234);
     assert(trial.index==trial.length);
     polling=NULL;
 }
@@ -1457,7 +1465,8 @@ static void radio_case(unsigned layout,uint16_t zero,uint16_t one,unsigned suppl
 static unsigned stopped_reads,stopped_writes,allocation_failures;
 static void wrapper_case(unsigned first,unsigned second,unsigned supplied,unsigned capacity) {
     struct wrapper_trial trial={.status={first,second},.capacity=capacity,.supplied=supplied};
-    const struct extension_trial x={.radio={.word={4,0x2069},.supplied=3}};
+    unsigned rev=phy_test?phy_test->radio_revision:SYNTHETIC_RADIO_REV;
+    const struct extension_trial x={.radio={.word={rev,SYNTHETIC_RADIO_ID},.supplied=3}};
     wrapper=&trial;
     otp_replay(256,0,0,OTP_OK,0,0,&x);
     wrapper=NULL;
@@ -1507,6 +1516,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--access-policy")) { access_cases();return 0; }
     if(argc==3 && !strcmp(argv[1],"--ubuntu-pair")) { ubuntu_pair(argv[2]);return 0; }
+    if(argc==3 && !strcmp(argv[1],"--phy-source")) { phy_cases(argv[2]);return 0; }
     if(argc==3 && !strcmp(argv[1],"--board-source")) { board_cases(argv[2]);return 0; }
     if(argc==2 && !strcmp(argv[1],"--descriptors")) { descriptor_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }

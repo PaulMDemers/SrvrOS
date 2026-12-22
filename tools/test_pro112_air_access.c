@@ -15,7 +15,7 @@ static uint64_t now(void) { return 0; }
 /* Compare the original refusals or the paired clean Pro transactions.
  * Only addresses, widths, directions and requested stores are compared.
  * The Air array does not supply read replies to the private driver. */
-enum trace_kind { DENIALS, CLEAN, UBUNTU };
+enum trace_kind { DENIALS, CLEAN, UBUNTU, PHY };
 static void compare_accesses(unsigned reads,unsigned writes,enum trace_kind kind) {
     static unsigned reference[820][6];
     *result=(struct sta_result){.step=2};
@@ -33,7 +33,7 @@ static void compare_accesses(unsigned reads,unsigned writes,enum trace_kind kind
             unsigned row[]={bank,wrap,dir,n,off,value};
             if(kind==CLEAN)memcpy(reference[i],row,sizeof row);
             else {
-                if(i==376) {
+                if(kind==UBUNTU && i==376) {
                     /* Only the data on request 377 may differ. */
                     assert(bank==0x18001000 && wrap==0x18101000 && dir=='W' && n==4 && off==0x1160);
                     assert(value==0x02838280);
@@ -58,14 +58,15 @@ static void compare_accesses(unsigned reads,unsigned writes,enum trace_kind kind
     }
     assert(result->reads==reads && result->writes==writes);
 }
-static void compare_traces(bool ubuntu) {
+static void compare_traces(enum trace_kind kind) {
     char line[32];
-    if(!ubuntu)compare_accesses(10074,184,DENIALS);
+    if(kind==DENIALS)compare_accesses(10074,184,DENIALS);
     compare_accesses(590,230,CLEAN);
-    if(ubuntu)compare_accesses(590,230,UBUNTU);
+    if(kind!=DENIALS)compare_accesses(590,230,kind);
     assert(fgets(line,sizeof line,stdin) && !strcmp(line,"complete\n"));
     assert(getchar()==EOF && !ferror(stdin));
-    if(ubuntu)puts("PASS Air RAM accessors accepted both 820-request traces, only +1160 store changed");
+    if(kind==PHY)puts("PASS identical 820 requests for legacy 0b01 and Pro cb01 PHY replies");
+    else if(kind==UBUNTU)puts("PASS Air RAM accessors accepted both 820-request traces, only +1160 store changed");
     else puts("PASS Air RAM accessors accepted 10258 original refusals and 820 clean Pro accesses");
 }
 
@@ -79,8 +80,9 @@ int main(int argc,char **argv) {
     result=&receipt;
     window=0x18000000;
     assert(osl_pci_bus(NULL)==3 && !bus->master && !servicing && !result->active);
-    if(argc==2 && !strcmp(argv[1],"--compare")) { compare_traces(false);return 0; }
-    if(argc==2 && !strcmp(argv[1],"--ubuntu-pair")) { compare_traces(true);return 0; }
+    if(argc==2 && !strcmp(argv[1],"--compare")) { compare_traces(DENIALS);return 0; }
+    if(argc==2 && !strcmp(argv[1],"--ubuntu-pair")) { compare_traces(UBUNTU);return 0; }
+    if(argc==2 && !strcmp(argv[1],"--phy-source")) { compare_traces(PHY);return 0; }
     assert(argc==1);
     for(unsigned i=0;i<2;i++) {
         uint32_t *p=aperture+(i?0x58:0x28)/4;
