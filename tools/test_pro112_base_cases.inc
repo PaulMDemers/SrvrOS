@@ -78,7 +78,7 @@ static void descriptor_case(unsigned fail,bool empty_mac) {
         assert(report.detach_started && report.detach_returned && report.reclaimed==1);
         assert(retirement.source==PRO112_PCI_ID && report.rev.boardrev==0x2420);
         assert(report.rev.phy==11 && report.rev.radio==0x42069000);
-        printf("PASS synthetic GET_REVINFO board=%x rev=%x core=%u, %u allocations, peak live %u, all freed, detached, still refused\n",
+        if(!access_test)printf("PASS synthetic GET_REVINFO board=%x rev=%x core=%u, %u allocations, peak live %u, all freed, detached, still refused\n",
                report.rev.board,report.rev.boardrev,report.rev.core,trial.issued,trial.peak_live);
     }
 }
@@ -88,4 +88,53 @@ static void descriptor_cases(void) {
     for(unsigned i=1;i<=10;i++)descriptor_case(i,false);
     descriptor_case(0,false);
     puts("PASS missing MAC and ten allocation failures, no DMA mappings or publication");
+}
+
+enum d4_expectation { ORIGINAL_DENIALS, EQUAL_VALUE, CHANGED_VALUE, UNKNOWN_VALUE, DRIFTED_VALUE };
+static void access_case(unsigned d4,enum d4_expectation expected) {
+    bool known=expected!=UNKNOWN_VALUE,compare=expected==ORIGINAL_DENIALS,equal=expected==EQUAL_VALUE;
+    struct access_trial a={
+        .d4=d4,.current_d4=expected==DRIFTED_VALUE?d4^1u:d4,
+        .known=known,.trace=compare || (equal && !d4),.scripted=!compare
+    };
+    access_test=&a;
+    descriptor_case(0,false);
+    access_test=NULL;
+    assert(a.cfg_reads==34 && a.cfg_writes==131);
+    assert(a.reads88==1 && a.reads_d4==3 && a.requests_d4==1);
+    assert(a.unchanged==equal && a.denied_cfg==!equal);
+    if(!compare)assert(report.reads==590 && report.writes==230);
+    assert(report.refusals==denied_reads+denied_writes+a.denied_cfg);
+    if(compare) {
+        assert(denied_reads==10074 && denied_writes==184 && report.refusals==10259);
+    } else if(!equal) {
+        assert(report.refusals==1 && report.refused==BAD_CFG && report.detail==0xd4);
+    } else {
+        assert(!report.refusals && !report.refused && !report.detail);
+        assert(report.transaction_clean && retirement.observed && retirement.quarantined);
+        assert(!model_revision(&report.rev));
+        fprintf(stderr,"PASS clean hosted attach, GET_REVINFO and detach: d4=%x, %u reads, %u writes, identity unapproved\n",
+                d4,report.reads,report.writes);
+    }
+}
+static void access_cases(void) {
+    probe_baseline();
+    access_case(0,ORIGINAL_DENIALS);
+    access_case(0x2000,CHANGED_VALUE);
+    access_case(0x4000,CHANGED_VALUE);
+    access_case(0x6000,CHANGED_VALUE);
+    access_case(UINT32_MAX,UNKNOWN_VALUE);
+    access_case(0,UNKNOWN_VALUE);
+    access_case(0,DRIFTED_VALUE);
+    access_case(0,EQUAL_VALUE);
+    access_case(1,EQUAL_VALUE);
+    for(unsigned i=0;i<=10;i++) {
+        struct access_trial a={.scripted=true,.known=true};
+        access_test=&a;
+        descriptor_case(i,i==0);
+        access_test=NULL;
+        assert(a.unchanged && !report.refusals && !retirement.observed);
+    }
+    fprintf(stderr,"PASS 10259 original refusals, six PCI negatives, missing MAC and ten allocation failures\n");
+    puts("complete");
 }

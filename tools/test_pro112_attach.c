@@ -143,6 +143,7 @@ struct wrapper_trial {
 };
 static struct wrapper_trial *wrapper;
 static struct phy_trial *exchange;
+#include "test_pro112_policy.inc"
 #include "test_pro112_descriptors.inc"
 #include "test_pro112_base_probe.inc"
 void *osl_malloc(void *os,unsigned n) {
@@ -223,15 +224,15 @@ static void inspect_allocation(void) {
     }
     if(!report.timed_out)assert(report.allocated==(x->block?bytes:0));
 }
-/* Script a read only after its matching denied address request. Do not
- * apply a selector store, enable PHY data writes or follow the next bank. */
+/* Script a read only after its matching address request. Only the
+ * complete policy replay stores the selector in the host array. */
 static bool phy_request(unsigned off,unsigned n,bool write) {
     unsigned i=exchange->step/2;
     assert(i<PHY_PAIRS && n==2 && write==(exchange->step%2==0));
     exchange->step++;
     if(write) {
         assert(off==0x3fc && offered==phy_addresses[i]);
-        return false;
+        return policy_reply(off,n,true,0);
     }
     assert(off==0x3fe);
     if(exchange->deny_mask&(1u<<i))return false;
@@ -270,6 +271,13 @@ static bool reset_request(unsigned off,unsigned n,bool write) {
     unsigned end=t->limit-sizeof finish/sizeof *finish;
     bool store=false;
     unsigned value=0;
+    /* With a scripted IOCTL of 5 the driver checks RESETCTRL before
+     * polling. IOST 0x1008 also removes bit 13 from its clock stores. */
+    if(scripted() && i==3 && !access_test->reset_reads) {
+        assert(off==0x1800 && !write && n==4);
+        access_test->reset_reads++;
+        return policy_reply(off,n,false,0);
+    }
     if(i<sizeof start/sizeof *start) {
         assert(off==start[i]);
         store=i==4 || i==7;
@@ -281,9 +289,12 @@ static bool reset_request(unsigned off,unsigned n,bool write) {
         unsigned j=i-end;
         assert(off==finish[j]);
         store=j==0 || j==2 || j==4;
-        value=j==0?0x2005:j==2?CONTROL:UINT32_MAX;
+        if(j==0)value=0x2005;
+        else if(j==2)value=CONTROL;
+        else value=scripted()?2:UINT32_MAX;
     }
     assert(n==(off==0x3e0?2:4) && write==store);
+    if(scripted() && off==0x1408)value&=~0x2000u;
     if(write)assert(offered==value);
     if(off==0x1804) {
         t->polls++;
@@ -291,11 +302,14 @@ static bool reset_request(unsigned off,unsigned n,bool write) {
         t->run=0;
     }
     t->index++;
-    if(write)return false;
+    if(write)return policy_reply(off,n,true,0);
     if(off==0x15c)value=t->cap;
     else if(off==0x3e0)value=t->phy;
     else if(off==0x1804 && t->clear_at)value=0;
     else if(off==0x1800 && t->reply!=UNREADABLE)value=i==8 && t->reply==ASSERT_THEN_CLEAR;
+    else if(off==0x1500)return policy_reply(off,n,false,0x1008);
+    else if(off==0x1408)return policy_reply(off,n,false,i==5?7:5);
+    else if(off==0x1e0)return policy_reply(off,n,false,i==18?0x20002:0);
     else return false;
     memcpy(regs+off,&value,n);
     return true;
@@ -312,7 +326,7 @@ static bool pattern_request(uintptr_t p,unsigned n,bool write) {
         if(step%3!=2) {
             assert(n==4 && off==0x160 && write==(step%3==0));
             if(write)assert(offered==0x10000);
-            return false;
+            return policy_reply(off,n,write,0x10000);
         }
         unsigned pair=step/6,lane=(step/3)%2;
         assert(n==2 && off==0x164+2*lane && write==(pair%2!=0));
@@ -328,7 +342,7 @@ static bool pattern_request(uintptr_t p,unsigned n,bool write) {
                 if(t->lose_restore&(1u<<lane))return false;
             }
             t->words[lane]=(uint16_t)offered;
-            return false;
+            return policy_reply(off,n,true,0);
         }
         uint16_t value=t->words[lane];
         if(pair && t->fault==pair-1+lane) {
@@ -340,7 +354,7 @@ static bool pattern_request(uintptr_t p,unsigned n,bool write) {
     }
     if(step==36) {
         assert(write && n==4 && off==0x18c && !offered);
-        return false;
+        return policy_reply(off,n,true,0);
     }
     if(step==37) {
         assert(!write && n==4 && off==0x120);
@@ -474,8 +488,19 @@ static void synthetic_shadow(unsigned mask,bool erased,uint16_t signature,bool f
         assert((shadow_crc(2*lengths[i])==0x9f)==!!(mask&(1u<<i)));
 }
 
-static unsigned read_cfg(unsigned off) { return missing ? UINT32_MAX : cfg[off/4]; }
+static unsigned read_cfg(unsigned off) {
+#ifdef PRO112_PRIVATE
+    if(access_test)return policy_read(off);
+#endif
+    return missing ? UINT32_MAX : cfg[off/4];
+}
 static bool write_cfg(unsigned off,unsigned value) {
+#ifdef PRO112_PRIVATE
+    if(access_test) {
+        access_test->cfg_writes++;
+        if(off==0xd4)return policy_d4(value);
+    }
+#endif
     if(missing || cfg[1]!=baseline[1] || (value&4095))return false;
     if(off==0xac || (board_model && off==0x70)) {
         /* STA's legacy secondary window aliases a PCIe capability on Gen2. */
@@ -562,8 +587,8 @@ struct poll_trial {
     unsigned length,index,reads,writes,denials;
 };
 static struct poll_trial *polling;
-/* All stores remain denied. Only the two explicitly scripted radio
- * reads may receive data here. MAC and PHY readbacks stay denied. */
+/* Outside the complete policy replay, deny stores and supply only
+ * the two explicitly scripted radio reads. */
 static const struct { unsigned off,width,value; bool store; } d11_sequence[]={
     {0x3e6,2,0,true},{0x3d8,2,0,true},{0x3da,2,0,false},
     {0x3d8,2,1,true},{0x3da,2,0,false},{0x120,4,0,false},
@@ -605,7 +630,9 @@ static bool d11_request(uintptr_t p,unsigned n,bool write) {
     }
     polling->d11_step++;
     assert(p==(uintptr_t)regs+d11_sequence[i].off && n==d11_sequence[i].width);
-    assert(write==d11_sequence[i].store && (!write || offered==d11_sequence[i].value));
+    /* A zero synthetic PHY read replaces the refused 0xffff at step 15. */
+    unsigned expected=scripted() && i==16?0:d11_sequence[i].value;
+    assert(write==d11_sequence[i].store && (!write || offered==expected));
     if(d11_sequence[i].off==0x3da) {
         assert(i==2 || i==4);
         unsigned address=i==4?1:0;
@@ -614,7 +641,9 @@ static bool d11_request(uintptr_t p,unsigned n,bool write) {
         memcpy(regs+0x3da,&polling->radio.word[address],2);
         return true;
     }
-    return false;
+    if(write)return policy_reply(d11_sequence[i].off,n,true,0);
+    assert(i==5 || i==15);
+    return policy_reply(d11_sequence[i].off,n,false,i==5?CONTROL:0);
 }
 static bool poll_request(uintptr_t p,unsigned n,bool write) {
     struct poll_trial *t=polling;
@@ -635,7 +664,7 @@ static bool poll_request(uintptr_t p,unsigned n,bool write) {
     }
     if(write) {
         assert(offered==e->value);
-        return false;
+        return policy_reply(e->off,n,true,0);
     }
     if(e->action==DENY_READ)return false;
     if(e->off==0x190) {
@@ -662,6 +691,10 @@ static bool model_allowed(uintptr_t p,unsigned n,bool write) {
 #ifdef PRO112_PRIVATE
     if(tracing && cc_writes) {
         assert(cc_writes==1 && shadow_reads==WORDS && !allowed);
+        if(scripted()) {
+            if(access_test->prefix<PREFIX_OPS)return policy_prefix(p,n,write);
+            return pattern_request(p,n,write);
+        }
         if(stage)return staged_request(p,n,write);
         if(trace_request(p,n,write))return true;
     }
@@ -670,6 +703,10 @@ static bool model_allowed(uintptr_t p,unsigned n,bool write) {
 }
 static bool model_register(uintptr_t p,unsigned n,bool write) {
 #ifdef PRO112_PRIVATE
+    if(access_test) {
+        assert(!bus->master && !result->active && !result->map_count && cfg[1]==baseline[1]);
+        if(access_test->trace && scripted())trace_access(p,n,write);
+    }
     if(write && echo_allowed(p,n,offered)) {
         echoes++;
         cc_writes++;
@@ -677,6 +714,9 @@ static bool model_register(uintptr_t p,unsigned n,bool write) {
     }
 #endif
     if(model_allowed(p,n,write))return true;
+#ifdef PRO112_PRIVATE
+    if(access_test && access_test->trace && !scripted())trace_access(p,n,write);
+#endif
     if(ctl_model && !next_bank &&
        !(write && cfg[0x80/4]==CC && p==(uintptr_t)regs+0x28 && n==4)) {
         next_after=cc_writes;
@@ -790,6 +830,10 @@ static bool attach_and_retire(void) {
     unsigned permitted=echoes,expected_rings=0;
 #ifdef PRO112_PRIVATE
     if(stage)permitted+=stage->accepted;
+    if(scripted()) {
+        for(unsigned i=0;i<PREFIX_OPS;i++)permitted+=prefix_ops[i].write;
+        permitted+=access_test->writes;
+    }
     if(probe_script)permitted+=probe_script->writes;
     if(desc) { permitted+=desc->writes;expected_rings=desc->issued; }
     assert(report.writes==verified_stores);
@@ -1126,6 +1170,7 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     pi_word=0x3801;
     ctl_input[0]=0x12340000;
     pmu_input=UINT32_MAX;
+    echo_mode=scripted();
     struct pattern_trial t={.words={1,2},.original={1,2},.control=CONTROL};
     /* With status all ones each poll exhausts 501 reads. Control
      * independently determines how many deassertions are requested. */
@@ -1139,19 +1184,28 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     } else replay_failure();
     reset_test=NULL;
     pattern=NULL;
-    assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
+    if(scripted())assert(access_test->prefix==PREFIX_OPS && echoes==1 && t.attempted==3);
+    else assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
     assert(!memcmp(t.words,t.original,sizeof t.words) && probe.index==probe.limit);
     assert(!probe.run && probe.polls==(2+2*retries)*(clear_at?clear_at:501));
     unsigned extra=(exchange?exchange->step/2:0)+(polling?polling->writes:0);
-    assert(denied_writes==58+retries+extra && !ops.master);
-    assert(report.writes==(probe_script?probe_script->writes:0)+(desc?desc->writes:0));
+    if(scripted()) {
+        assert(!denied_writes && !denied_reads && !ops.master);
+        /* 19 object and 6 reset/clock stores precede PHY and OTP. */
+        assert(access_test->writes==19+6+extra);
+    } else {
+        assert(denied_writes==58+retries+extra && !ops.master);
+        assert(report.writes==(probe_script?probe_script->writes:0)+(desc?desc->writes:0));
+    }
     if(desc) {
-        assert(desc->index==desc->count && report.refused==BAD_REG && report.detail==0x28);
+        assert(desc->index==desc->count);
+        if(!scripted())assert(report.refused==BAD_REG && report.detail==0x28);
         assert(!report.timed_out && !report.packets && !report.pending && !report.active);
         assert(!report.map_count && !report.unmaps && !report.staged && !report.mastered);
         assert(!report.published && !report.up && !report.powered);
         assert(retirement.restored && retirement.scrubbed && retirement.quarantined);
-        assert(!retirement.observed && !report.transaction_clean);
+        bool clean=scripted() && access_test->unchanged && !desc->fail && !desc->empty_mac;
+        assert(retirement.observed==clean && report.transaction_clean==clean);
         return;
     }
     assert(report.refused==BAD_REG && report.detail==0x28 && !report.attached && !report.queried);
@@ -1220,9 +1274,15 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     assert(report.timed_out==(reached && !normal_return));
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
-    assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0)+(probe_script?probe_script->reads:0)
-           +(desc?desc->reads:0));
-    assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0)+(polling?polling->denials:0));
+    unsigned reads=345+(reached?supplied:0)+(polling?polling->reads:0)+(probe_script?probe_script->reads:0)
+                   +(desc?desc->reads:0);
+    if(scripted()) {
+        for(unsigned i=0;i<PREFIX_OPS;i++)reads+=!prefix_ops[i].write;
+        /* Object selectors, reset/clock replies, MAC and PHY. */
+        assert(access_test->reads==12+7+2 && access_test->reset_reads==1);
+        reads+=access_test->reads;
+    } else assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0)+(polling?polling->denials:0));
+    assert(report.reads==reads);
     if(!fit)assert(report.error==17 && !report.allocated);
 }
 static void expect_poll(enum poll_action action,unsigned off,unsigned value,unsigned count) {
@@ -1442,6 +1502,7 @@ int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
+    if(argc==2 && !strcmp(argv[1],"--access-policy")) { access_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--descriptors")) { descriptor_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }
     assert(argc==1);

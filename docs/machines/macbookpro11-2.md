@@ -10,6 +10,56 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Clean simulated BCM4360 transaction · 21 December 2026
+
+**The pinned STA object attached, answered GET_REVINFO and detached
+with zero refusals in two independent RAM fixtures.** The owner recorded
+both clean observations and rejected both identities. Neither result
+authorizes a native attach. The [reset and recovery criteria](macbookpro11-2-bcm4360-reset-trial.md)
+remain open.
+
+From 075dbc1c1 with main ed685b4dd and open PRs reviewed. The
+[access comparison](../../tools/test_pro112_policy.inc) keeps the old
+descriptor replay as a negative control. The hosted counter now records
+all 10,259 refusals while preserving the first reason (ChipCommon +28).
+There were 10,074 register reads, 184 register stores and one PCI request.
+10,020 of those reads polled wrapper +1804. The [Air RAM test](../../tools/test_pro112_air_access.c)
+accepted all 10,258 register operations and all 820 register operations
+in one clean replay. It checks address, direction, width and store value.
+It supplies no replies to STA and does not exercise the Air PCI provider.
+
+The full cases made 34 configuration reads and 131 write requests each.
+PCI +88 (one read) and +d4 (three reads) are outside the captured profile.
+The new fixture explicitly supplies zero at +88. Between the second and
+third +d4 reads the driver requested the input with bits 13 and 14 clear.
+The [Air provider](../../kernel/diagnostics/air_bcm4360.c) accepts equal
+values without issuing a store. The hosted Pro case applies that rule
+only at +d4 with an explicit, stable value. No +d4 store is issued.
+
+| Synthetic +d4 input | Result with scripted register replies |
+| --- | --- |
+| 0 or 1 | Unchanged request, zero refusals |
+| 0x2000, 0x4000 or 0x6000 | Changed request refused |
+| All ones, unknown zero or drift at comparison | Refused |
+
+The [cases](../../tools/test_pro112_base_cases.inc) check all six
+negatives for exactly one BAD_CFG at +d4. Both clean paths require
+590 register reads and 230 verified stores with scripted PMU, clock,
+reset, PHY and OTP responses. The model supplies IOST 0x1008 and checks
+clock requests 7 and 5. Read replies are independent of register stores.
+The earlier synthetic R11, station address and radio inputs still apply.
+All ten descriptor allocations were released, one timer reclaimed,
+selectors restored, arena scrubbed and reentry denied. Missing MAC and
+failure of each allocation still unwind with the expected error.
+
+Run the existing private test-pro112-attach-local recipe with both EROM
+and clock sessions. It now pipes --access-policy into the Air --compare
+test. Public and private regressions and the ASan/UBSan harnesses passed.
+The private object itself is uninstrumented. No device access, bus master
+grant, packet mappings, queue publication or native policy change.
+Next establish independent evidence for +88 and +d4 before relying on
+either value, and keep the synthetic revision separate from approval.
+
 ### Descriptor storage replay · 21 December 2026
 
 Based on 84df96f1e with main ed685b4dd and open PRs reviewed.

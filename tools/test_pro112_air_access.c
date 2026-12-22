@@ -1,14 +1,57 @@
 /* Exercise the unmodified Air STA accessors on arrays. No private code,
  * PCI provider, device pointers, packet service or DMA callbacks. */
+#ifdef NDEBUG
+#error This test requires assertions
+#endif
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include "../kernel/diagnostics/bcm4360_sta.c"
 
 static union { uint32_t dwords[32768/4]; uint16_t halves[32768/2]; } page;
 static uint32_t memory[2097152/4];
 static uint64_t now(void) { return 0; }
 
-int main(void) {
+/* Replay original refusals and one complete clean Pro transaction.
+ * Only addresses, widths, directions and requested stores are compared.
+ * The Air array does not supply read replies to the private driver. */
+static void compare_accesses(unsigned reads,unsigned writes,bool original) {
+    *result=(struct sta_result){.step=2};
+    memset(&page,0,sizeof page);
+    char line[96],dir,tail;
+    unsigned bank,wrap,n,off,value;
+    for(unsigned i=0;i<reads+writes;i++) {
+        assert(fgets(line,sizeof line,stdin));
+        assert(sscanf(line,"%x %x %c%u %x %x%c",&bank,&wrap,&dir,&n,&off,&value,&tail)==7 && tail=='\n');
+        bool paired=bank>=0x18000000 && bank<=0x18003000 && !(bank&4095) && wrap==bank+0x100000;
+        if(original)assert(paired && bank<=0x18001000);
+        else assert(paired || ((bank==0x1810a000 || bank==0x18000000) && wrap==0x18101000 && dir=='R'));
+        assert((n==2 || n==4) && !(off%n) && off<=sizeof page-n);
+        assert((dir=='R' && !value) || (dir=='W' && (n==4 || value<=UINT16_MAX)));
+        window=bank;
+        if(n==4) {
+            uint32_t *p=page.dwords+off/4;
+            if(dir=='W') { osl_writel(value,p);assert(*p==value); }
+            else (void)osl_readl(p);
+        } else {
+            uint16_t *p=page.halves+off/2;
+            if(dir=='W') { osl_writew(value,p);assert(*p==value); }
+            else (void)osl_readw(p);
+        }
+        assert(!result->refused && result->reads+result->writes==i+1);
+    }
+    assert(result->reads==reads && result->writes==writes);
+}
+static void compare_traces(void) {
+    char line[32];
+    compare_accesses(10074,184,true);
+    compare_accesses(590,230,false);
+    assert(fgets(line,sizeof line,stdin) && !strcmp(line,"complete\n"));
+    assert(getchar()==EOF && !ferror(stdin));
+    puts("PASS Air RAM accessors accepted 10258 original refusals and 820 clean Pro accesses");
+}
+
+int main(int argc,char **argv) {
     uint32_t *aperture=page.dwords;
     const struct sta_bus fixture={
         .regs=(void *)aperture,.ram=(void *)memory,.now=now
@@ -18,6 +61,8 @@ int main(void) {
     result=&receipt;
     window=0x18000000;
     assert(osl_pci_bus(NULL)==3 && !bus->master && !servicing && !result->active);
+    if(argc==2 && !strcmp(argv[1],"--compare")) { compare_traces();return 0; }
+    assert(argc==1);
     for(unsigned i=0;i<2;i++) {
         uint32_t *p=aperture+(i?0x58:0x28)/4;
         *p=0x12340000;

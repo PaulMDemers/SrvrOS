@@ -71,10 +71,10 @@ static void descriptor_plan(void) {
     /* Independent replies, including a synthetic high then low. None
      * of these clock, reset or PHY values qualify hardware writes. */
     DR(0x15c,0);DR(0x1500,0x1008);DR(0x1408,0);DR(0x1804,0);
-    DW(0x1408,0x2007);DR(0x1408,0);DR(0x1804,0);DW(0x1800,1);DR(0x1800,1);
+    DW(0x1408,scripted()?7:0x2007);DR(0x1408,0);DR(0x1804,0);DW(0x1800,1);DR(0x1800,1);
     DR(0x1804,0);DW(0x1800,0);DR(0x1804,0);DR(0x1800,0);
-    DW(0x1408,0x2005);DR(0x1408,0);DW(0x120,CONTROL);
-    DR(0x1e0,UINT32_MAX);DW(0x1e0,UINT32_MAX);DR(0x1e0,UINT32_MAX);
+    DW(0x1408,scripted()?5:0x2005);DR(0x1408,0);DW(0x120,CONTROL);
+    DR(0x1e0,scripted()?0:UINT32_MAX);DW(0x1e0,scripted()?2:UINT32_MAX);DR(0x1e0,scripted()?0x20002:UINT32_MAX);
     DR(0x120,CONTROL);DR(0x120,CONTROL);
     const unsigned phy[]={0x1c00173e,0x1739,0x173a,0x1fff1725,0x1729,0xffff1721,0x1728,0x03ff1720};
     for(unsigned i=0;i<sizeof phy/sizeof *phy;i++)DW(0x3fc,phy[i]);

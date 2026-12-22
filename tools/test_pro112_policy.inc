@@ -1,0 +1,113 @@
+/* Private host only. The archived endpoint inventory does not supply
+ * +88 or +d4. Never infer that a missing configuration dword is zero. */
+struct access_trial {
+    unsigned d4,current_d4,reads88,reads_d4,requests_d4,denied_cfg,unchanged;
+    unsigned prefix,reads,writes,reset_reads,cfg_reads,cfg_writes;
+    bool scripted,known,trace;
+};
+static struct access_trial *access_test;
+
+static bool scripted(void) { return access_test && access_test->scripted; }
+
+/* Stream request metadata only. Read values never leave the fixture. */
+static void trace_access(uintptr_t p,unsigned n,bool write) {
+    assert(p>=(uintptr_t)regs && p-(uintptr_t)regs<sizeof regs);
+    unsigned off=p-(uintptr_t)regs;
+    printf("%x %x %c%u %x %x\n",cfg[32],cfg[28],write?'W':'R',n,off,write?offered:0);
+}
+
+static unsigned policy_read(unsigned off) {
+    struct access_trial *a=access_test;
+    assert(!missing && cfg[1]==baseline[1]);
+    a->cfg_reads++;
+    if(off==0x88) {
+        assert(!a->reads88);
+        a->reads88++; /* Explicit synthetic input. */
+        return 0;
+    }
+    if(off==0xd4) {
+        assert(a->reads_d4<3 && a->requests_d4==(a->reads_d4==2));
+        a->reads_d4++;
+        return a->d4;
+    }
+    for(unsigned i=0;i<sizeof pro112_endpoint/sizeof *pro112_endpoint;i++)
+        if(pro112_endpoint[i].offset==off)return cfg[off/4];
+    assert(false);
+}
+
+/* Like the Air equality shortcut, this issues no store. Restrict it to
+ * this one request between the second and third reads of an explicit
+ * fixture value. A missing input or different value is still refused. */
+static bool policy_d4(unsigned value) {
+    struct access_trial *a=access_test;
+    assert(!missing && cfg[1]==baseline[1] && !bus->master && !result->active);
+    assert(a->reads_d4==2 && !a->requests_d4 && value==(a->d4 & ~0x6000u));
+    a->requests_d4++;
+    if(a->scripted && a->known && a->d4!=UINT32_MAX &&
+       a->current_d4==a->d4 && value==a->current_d4) {
+        a->unchanged++;
+        return true;
+    }
+    a->denied_cfg++;
+    return false;
+}
+
+/* Only consume exact requests on the ordinary host array. The reply is
+ * independent of the last store, including the high/low reset sequence.
+ * Do not learn a permission from a previously denied request. */
+struct policy_op { unsigned off,value; bool write; };
+#define PR(o,v) {o,v,false}
+#define PW(o,v) {o,v,true}
+static const struct policy_op prefix_ops[]={
+    PW(0x58,0),PW(0x5c,0),PR(0x600,0),PW(0x600,0x200),PR(0x608,0),PR(0x1e0,0),
+    PR(0x3660,0),PW(0x3660,2),PR(0x3660,0),
+    PR(0x3664,0),PW(0x3664,0xc31),PR(0x3664,0),
+    PR(0x3660,0),PW(0x3660,3),PR(0x3660,0),
+    PR(0x3664,0),PW(0x3664,0x100e),PR(0x3664,0),
+    PR(0x3600,0),PW(0x3600,0x400),PR(0x3600,0),
+    PW(0x620,6),PW(0x628,0x200001),PW(0x660,6),PW(0x664,0x09048562),
+    PW(0x660,14),PW(0x664,0x09048562),
+    PR(0x3600,0),PW(0x3600,0x400),PR(0x3600,0),
+    PR(0x61c,0),PW(0x61c,0x1ff),PW(0x61c,0x1ff),
+    PR(0x21e0,0),PR(0x21e0,0),PW(0x21e0,0x10),PR(0x21e0,0),
+    /* D11 primary and wrapper selected from this point. */
+    PR(0x3088,0),PW(0x3088,0xa005a),PR(0x3088,0),
+    PR(0x3008,0),PR(0x3008,0),PW(0x3008,4),PR(0x3008,0),
+    PR(0x1160,0),PW(0x1160,0x02848180),PR(0x1160,0),
+    PR(0x1164,0),PW(0x1164,3),PR(0x1164,0),
+    PR(0x1408,0),PR(0x1804,0),PW(0x1408,7),PR(0x1408,7),PR(0x1804,0),
+    PW(0x1800,1),PR(0x1800,1),PR(0x1804,0),PW(0x1800,0),PR(0x1804,0),PR(0x1800,0),
+    PW(0x1408,5),PR(0x1408,5),PW(0x120,CONTROL),
+    PR(0x1e0,0),PW(0x1e0,2),PR(0x1e0,0x20002)
+};
+#undef PW
+#undef PR
+enum { PREFIX_OPS=sizeof prefix_ops/sizeof *prefix_ops };
+
+static bool policy_prefix(uintptr_t p,unsigned n,bool write) {
+    unsigned i=access_test->prefix++;
+    assert(i<PREFIX_OPS && n==4);
+    /* The all-ones negative control changes the earlier wrapper request
+     * before the attempted PCI write. No other deviation is expected. */
+    struct policy_op expected=prefix_ops[i];
+    if(access_test->d4==UINT32_MAX && expected.write && expected.off==0x1160)expected.value=0x02838280;
+    unsigned bank=i<37?0:4096; /* first D11 event is the +3088 read */
+    assert(cfg[32]==CC+bank && cfg[28]==WRAP+bank);
+    assert(p==(uintptr_t)regs+expected.off && write==expected.write);
+    if(write)assert(offered==expected.value);
+    else memcpy(regs+expected.off,&expected.value,4);
+    return true;
+}
+
+/* Called only at validated steps in the pattern, reset, PHY and OTP
+ * scripts. Keep the original deny path unchanged for all other cases. */
+static bool policy_reply(unsigned off,unsigned n,bool write,unsigned reply) {
+    if(!scripted())return false;
+    assert(n==2 || n==4);
+    if(write)access_test->writes++;
+    else {
+        memcpy(regs+off,&reply,n);
+        access_test->reads++;
+    }
+    return true;
+}

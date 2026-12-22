@@ -193,6 +193,7 @@ struct sta_result {
     bool attempted,mastered,published,stopped,fenced,received;
     bool attached, queried, activation, up, powered, io_checked;
 #ifdef SRVROS_PRO112_ATTACH_MODEL
+    unsigned refusals;
     bool detach_started, detach_returned, transaction_clean;
 #endif
     struct sta_revision rev;

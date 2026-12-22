@@ -42,6 +42,9 @@ uint32_t g_assert_type;
 enum { PCI=1, GET_REVINFO=98, BAD_CFG=1, BAD_REG, BAD_MAP, NO_SPACE, BAD_FREE,
        BAD_TIMER, UNEXPECTED_IO, BAD_FORMAT, DELAY_FAILED, BAD_PACKET, POLL_TIMEOUT, BAD_QUEUE };
 static void refuse(unsigned code,unsigned detail) {
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+    result->refusals++;
+#endif
     if(!result->refused) { result->refused=code; result->detail=detail; }
 }
 
