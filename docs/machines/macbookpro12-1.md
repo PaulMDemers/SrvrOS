@@ -11682,3 +11682,29 @@ or Wi-Fi enablement.
   replay passed. The preceding VM and native results reproduce
   exactly. Q35 uses only wall-clock brackets and cannot qualify
   a physical pass. Production presentation remains unchanged.
+
+Exact stage `4142dd96bb2c098e` from 3de874481. Staging now checks
+the linked trace functions with nm because the compiler folded the
+short output tags. Kernel SHA-256
+`f8346c2dccea6b4ce2db6fa9fff3b7d0011d7b1ee985ab044392744b1adbe0a6`.
+Used tools/pro121_coop_stage.py --pass with that digest and
+tools/pro121_defer_smoke.py 4142dd96bb2c098e --coop. Q35 refused
+physical probes and completed all 96 fallback uploads, 768 strips,
+5376 chunk pairs, no extra writes and all 16 control checkpoints.
+No native pass credit. The 495693-byte exit snapshot survived save,
+unmount and automatic reset. VM result SHA-256
+`4d38d60e5844333c4e22f905e22e2769c77dcc575a0728a2bb43caf0b913e08e`.
+VM exit SHA-256
+`f4e9aa7f50cb8c02fbbe07282a4250c8a6b1f1b82e874028bae097027ba03ebe`.
+
+Prepared `../hardware-macbookpro12-1/pass-4142dd96bb2c098e/`
+on Ubuntu boot ae7a8df3-abc4-4610-9d8e-1183e4312ae6. Dry run of
+launch.py verified the image, VM evidence, installed Ubuntu loaders,
+current 67797f99737744c2 and recovery f9cbab44a38847a8 on EFI
+8021-69D8, exFAT inspector and USB 8ADF-57E0 contents. Known GRUB
+lookup warnings. Direct next_entry empty and menu unchanged.
+No launch armed. Native trial pending via
+`sudo python3 -I launch.py --run`. On return use
+`python3 -I -B collect.py` in the same directory. Inspect
+scan.passes including other writes, unknown intervals, per-strip
+timings and actual stop coverage. Record the operator's observation.
