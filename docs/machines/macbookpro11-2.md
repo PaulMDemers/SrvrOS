@@ -12,12 +12,16 @@ Dated sections retain the bring-up history.
 
 ### BCM4360 pre-attach PCI comparison · 21 December 2026
 
-Based on f6eb8f468 with main ed685b4dd and open PRs reviewed. Use the
-standalone Pro11,2 WLAN diagnostic to sample 0x88 and 0xd4 twice per
-pass on 02:00.0 before attachment. Compare stable native dwords with
-the Ubuntu capture. Keep the peer and fence profiles unchanged. No
-WLAN writes, BAR access, DMA grant or driver attachment. Native values
-remain unknown until the matching USB session passes verification.
+**Both pre-attach dwords matched Ubuntu on this warm reboot.** Run
+`retina-epltqewt` produced one matching USB session,
+`session-000663309e86aebd-00`. The live and archived snapshots agreed.
+Both passes identified 0000:02:00.0 as 14e4:43a0, Apple 106b:0134.
+The two reads of each field per pass were stable in both systems.
+
+| Offset | SrvrOS before attachment | Ubuntu before reboot | XOR |
+| --- | --- | --- | --- |
+| 0x88 | 0x00000000 | 0x00000000 | 0x00000000 |
+| 0xd4 | 0x00000400 | 0x00000400 | 0x00000000 |
 
 Release `07a8f3766062c575` from 376551a58 passed both exact Retina
 VM cases with the workspace present and missing. The standalone
@@ -26,11 +30,23 @@ ID after the ordinary identity and capability checks on each pass.
 The host WLAN and ECAM checks and 160 Pro Python tests passed. All
 30 earlier complete WLAN baselines replayed without providing the pair.
 
-**Awaiting hardware.** Use the one-time warm trial with recovery
-`b9104e58fb899f42`. Collect the matching session, verify the return and
-run `python3 tools/pro112_wlan.py --pci-pair SESSION` on its boot and
-exit logs. Compare each dword and its XOR with Ubuntu. A stable
-difference is a result. A missing or unstable read is inconclusive.
+After collection, `python3 tools/pro112_wlan.py --pci-pair SESSION`
+verified the boot and exit logs. The native reads in Ubuntu transcript
+order matched the [pinned input](../../tools/fixtures/pro112-ubuntu-pci-pair.txt)
+byte for byte. Replaying them with the earlier EROM inventory and
+scripted responses completed hosted attach, GET_REVINFO and detach
+with zero refusals. The only change from the zero control was request
+377 at +0x1160. The synthetic revision remains unapproved.
+
+The native diagnostic found both BARs unmapped (520 pages). It made
+no WLAN configuration writes, BAR accesses, DMA grants or driver
+attachment. Bus mastering was already enabled. Endpoint AER UE 0x8000
+and CE 0x2000 were unchanged across enumeration. Two USB hub children
+failed enumeration as on the prior boot. All 400 prior files survived
+unchanged. The workspace was clean and unmounted after collection.
+Ubuntu binding, default boot and recovery `b9104e58fb899f42` verified,
+with no one-shot selection pending. This establishes the pair on one
+warm boot. Cold-start values remain unmeasured.
 
 ### Ubuntu PCI pair comparison · 21 December 2026
 
@@ -64,9 +80,8 @@ timer cleanup, selector restoration, arena erasure and blocked reentry.
 Changing OBFF or introducing drift with LTR set still refused +d4.
 The synthetic board and radio revision remains unapproved.
 
-These are Ubuntu observations after driver binding. The native inventory
-did not sample these two fields. An independent capture during the
-SrvrOS pre-attach phase would be needed to establish equivalence.
+These Ubuntu observations followed driver binding. The later warm
+pre-attach capture above independently confirmed both fields.
 No native policy change, BAR access, device writes or DMA grant.
 
 ### Clean simulated BCM4360 transaction · 21 December 2026
