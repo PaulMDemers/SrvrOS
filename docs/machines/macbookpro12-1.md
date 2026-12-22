@@ -9696,3 +9696,31 @@ saved the receipt, and returned to the default entry. Missing handoff
 and missing workspace controls refused. The previous native pair replayed
 under its own profile and failed IRQ profile verification as expected.
 Physical measurements remain pending.
+
+### Native interrupt audit result · 21 December 2026
+
+Release `d3fe91b16454e27c` from `db61bb3de` returned one verified USB
+session `session-000663309fc59494-00`. The four snapshots spanned
+366,498 TSC ticks and agreed on all twelve words. Both reader
+samples matched the Pro profile. All six PSR status reads
+were 0x04000000 with state and entry count zero. All four residency
+reads were zero.
+
+| Path | Observed values | Interpretation |
+| --- | --- | --- |
+| SRD | IMR 0x03030307, IIR 0 | Pre-entry, post-exit and error masked |
+| DE miscellaneous | IMR 0xbbf88000, ISR/IIR/IER 0 | Bit 19 masked, disabled and clear |
+| Master | 0 | Graphics interrupt delivery disabled |
+| PCI | command/status 0x00900007, pin/line 0x0100, MSI header 0xd005 | INTA declared, line 0, MSI disabled |
+
+The inherited route cannot supply PSR notifications as sampled. A clear
+source under this mask cannot exclude transient activity. These results
+cover a short early-boot interval and supply no delivery or ownership
+proof. No event was stimulated, unmasked or acknowledged.
+
+All 4,123 survey and 89 audit windows closed. Mapping fingerprints and
+display mode matched at all three stages. SSD reservations remained
+installed with both AHCI engines running and no active commands in either
+sample. Wi-Fi remained fenced and translation off. The standard desktop
+and recovery releases verified. Ubuntu boot ID changed and next_entry
+was empty. Automatic return awaits operator confirmation.
