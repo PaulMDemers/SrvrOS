@@ -9771,3 +9771,45 @@ USB, SSD or Wi-Fi changes were made.
 make -j2 test-pro121-irq-lease test-pro121-reader-events test-pro121-single-lease
 make -j2 test-pro121-readers test-pro121-flip-ownership test-pro121-original-flip
 ```
+
+### Source-only PSR monitor and mask recovery · 21 December 2026
+
+The Pro single-lease rehearsal now uses a separate, serialized source
+monitor. Its only configuration operation requests a change to the three
+eDP mask bits under the same owner generation. The host adapter requires
+the captured source mask `0x03030307` and unchanged downstream controls.
+It requests `0x03030300` for monitoring and verifies the exact inherited
+word on exit. It has no identity-clear, route-enable or handler operation.
+
+A snapshot checks the mask twice, reads source identity on both sides of
+the status checks, and accumulates observed source, miscellaneous and
+other pending bits. It refuses a nonzero entry counter, unexpected PSR
+state, residency change from the captured zero baseline, unreadable
+registers or lost exclusion. The independent seven-register reader check
+remains in the flip rehearsal. Pending events before admission cause no
+writes. Later events revoke use and remain pending after mask recovery.
+
+A mask request can be queued, dropped or applied despite a lost reply in
+the fault fixture. An ordered mask read drains queued requests in this
+model. Failed verification after a possible change leaves the monitor in
+recovery. A retry first checks ownership and reads back the mask. It can
+verify a completed restore without writing again. It refuses to replace
+a foreign mask. Successful cleanup does not clear revocation or release a
+framebuffer held after a failed flip.
+
+Tests cover 192 single-bit baseline deviations and five injections at
+each of 42 operations in a clean start, poll and stop. Additional cases
+cover repeated failed reads, copied sessions and all seven combinations
+of source bits cleared by a simulated external consumer after detection.
+The integrated lease tests cover 80 retained failures and ownership loss
+at each of 400 checks. All access is to private RAM. No native provider,
+interrupt change, GPU reset or retirement, VT-d activation, USB timing,
+SSD or Wi-Fi change is included.
+
+The posted-write ordering and exclusive provider are model assumptions.
+Neither the start nor the stop check can prevent a competing writer
+between observations. Hardware flips remain blocked.
+
+```sh
+make -j2 test-pro121-psr-source test-pro121-irq-lease test-pro121-single-lease
+```

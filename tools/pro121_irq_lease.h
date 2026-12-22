@@ -5,6 +5,7 @@
  * Configuration and pending evidence are intentionally separate. */
 #include <stdbool.h>
 #include <stdint.h>
+#include "pro121_psr_source.h"
 
 enum { PSR_EVENTS=7, MISC_PSR=1u<<19, IRQ_MASTER=1u<<31 };
 enum irq_word { MISC_ENABLE, MISC_MASK, MASTER_ENABLE, SOURCE_MASK, IRQ_WORDS };
@@ -22,7 +23,8 @@ struct irq_lease {
     unsigned first,depth,writes;
     unsigned observed;
     enum irq_state state;
-    bool routed,revoked,delivered;
+    bool routed,revoked,delivered,lose_reply;
+    struct psr_source source;
 };
 
 static inline struct irq_model inherited_irq(void) {
@@ -62,8 +64,47 @@ static inline bool irq_sample(struct irq_lease *l) {
     return !l->revoked;
 }
 
+/* Source-only adapter. This arm never enables delivery, including when
+ * the synthetic PCI path is available. The routed comparison stays separate. */
+static inline bool source_held(void *ctx,uint64_t ticket) {
+    struct irq_lease *l=ctx;
+    struct irq_model *d=l->device;
+    if(!d->exclusive || ticket!=l->ticket || d->owner!=ticket ||
+       d->generation!=ticket || l->routed)return false;
+    for(unsigned i=0;i<SOURCE_MASK;i++)if(d->config[i]!=l->before[i])return false;
+    return true;
+}
+static inline bool source_read(void *ctx,enum psr_reg reg,uint32_t *v) {
+    struct irq_model *d=((struct irq_lease *)ctx)->device;
+    switch(reg) {
+    case PSR_MASK:*v=d->config[SOURCE_MASK];break;
+    case PSR_IDENTITY:*v=d->source_pending;break;
+    case PSR_MISC_PENDING:*v=d->misc_pending;break;
+    case PSR_OTHER_PENDING:*v=d->other_pending;break;
+    case PSR_STATUS:*v=0x04000000u | ((d->entries&15u)<<16);break;
+    case PSR_RESIDENCY:*v=d->perf;break;
+    default:return false;
+    }
+    return true;
+}
+static inline bool source_mask(void *ctx,uint64_t ticket,bool masked) {
+    struct irq_lease *l=ctx;
+    struct irq_model *d=l->device;
+    if(!source_held(l,ticket) ||
+       d->config[SOURCE_MASK]!=(masked?PSR_OPEN:PSR_INHERITED))return false;
+    d->config[SOURCE_MASK]^=PSR_EVENTS;
+    ++l->writes;
+    return !l->lose_reply;
+}
+static inline bool source_result(struct irq_lease *l,bool ok) {
+    l->revoked|=l->source.revoked;
+    l->observed|=l->source.seen;
+    return ok;
+}
 static inline bool irq_check(struct irq_lease *l) {
-    return l->state==IRQ_LIVE && irq_sample(l);
+    if(l->state!=IRQ_LIVE)return false;
+    if(!l->routed)return source_result(l,psr_poll(&l->source));
+    return irq_sample(l);
 }
 
 /* A delayed callback from an old lease has no authority over a new one.
@@ -85,6 +126,13 @@ static inline bool irq_restore(struct irq_lease *l,unsigned fail_after) {
     if(l->state==IRQ_FREE)return false;
     l->state=IRQ_STOPPING;
     struct irq_model *d=l->device;
+    if(!l->routed) {
+        l->lose_reply=fail_after==1;
+        if(!source_result(l,psr_stop(&l->source)))return false;
+        d->owner=0;
+        l->state=IRQ_FREE;
+        return true;
+    }
     unsigned steps=0;
     for(;;) {
         irq_sample(l);
@@ -113,6 +161,19 @@ static inline bool irq_acquire(struct irq_lease *l,struct irq_model *d,
                           .routed=routed,.first=routed?MISC_ENABLE:SOURCE_MASK};
     d->owner=l->ticket;
     for(unsigned i=0;i<IRQ_WORDS;i++)l->before[i]=l->expected[i]=d->config[i];
+    if(!routed) {
+        struct psr_io io={l,source_held,source_read,source_mask};
+        l->lose_reply=fail_after==1;
+        if(!source_result(l,psr_start(&l->source,io,l->ticket))) {
+            if(l->source.phase==PSR_IDLE) {
+                d->owner=0;
+                l->state=IRQ_FREE;
+            } else irq_restore(l,0);
+            return false;
+        }
+        l->state=IRQ_LIVE;
+        return true;
+    }
     const uint32_t armed[IRQ_WORDS]={
         l->before[MISC_ENABLE]|MISC_PSR, l->before[MISC_MASK]&~MISC_PSR,
         l->before[MASTER_ENABLE]|IRQ_MASTER, l->before[SOURCE_MASK]&~PSR_EVENTS
