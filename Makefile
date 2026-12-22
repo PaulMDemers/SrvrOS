@@ -5961,9 +5961,17 @@ build/tests/pro121-post-exit$(HOST_EXE): tools/test_pro121_post_exit.c tools/pro
 test-core: test-pro121-single-lease
 test-pro121-single-lease: build/tests/pro121-single-lease$(HOST_EXE)
 	$(PYTHON) tools/pro121_single_lease.py $<
-build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c tools/pro121_simulated_readers.h kernel/diagnostics/pro121_readers.h kernel/src/scanout_transfer.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c tools/pro121_irq_lease.h tools/pro121_simulated_readers.h kernel/diagnostics/pro121_readers.h kernel/src/scanout_transfer.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-irq-lease
+test-core: test-pro121-irq-lease
+test-pro121-irq-lease: build/tests/pro121-irq-lease$(HOST_EXE)
+	$<
+build/tests/pro121-irq-lease$(HOST_EXE): tools/test_pro121_irq_lease.c tools/pro121_irq_lease.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror $< -o $@
 
 .PHONY: test-pro121-reader-events
 test-core: test-pro121-reader-events

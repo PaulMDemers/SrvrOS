@@ -3,6 +3,7 @@
  * One process per case: a fault never resets or releases its resources. */
 #include <assert.h>
 #include "pro121_simulated_readers.h"
+#include "pro121_irq_lease.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,9 @@ static struct {
     bool mapped,failed,closed,injected;
 } trial;
 static struct simulated_readers readers;
+static struct irq_model irq;
+static struct irq_lease monitor;
+static bool routed;
 static const char *mode;
 static unsigned revoke_at;
 static bool silent,observed_corruption,observed_reader;
@@ -82,7 +86,13 @@ static bool revalidate(void *ctx,const struct scanout_transfer_manifest *m,
     ++phases[phase];
     if(phase==TRANSFER_RETIRE && fault("retire-tail"))source.spare[PAGES-1]^=4096;
     if(phase==TRANSFER_RETIRE && fault("aux-release"))readers.next=PSR_BUSY;
-    return reader_pair(&readers) && provider() && !memcmp(m->original,source.spare,sizeof source.spare);
+    if(phase==TRANSFER_RETIRE && fault("irq-release"))irq_raise(&irq,4);
+    if(!reader_pair(&readers) || !irq_check(&monitor) || !provider() ||
+       memcmp(m->original,source.spare,sizeof source.spare))return false;
+    if(phase!=TRANSFER_RETIRE)return true;
+    /* Only this final provider callback may disarm before ownership drops. */
+    unsigned cut=fault("irq-unwind")?1:0;
+    return irq_restore(&monitor,cut) && !monitor.revoked;
 }
 static bool software(void) {
     return display_access_pinned(&display) && display.owner==owner &&
@@ -126,6 +136,7 @@ static bool open_lease(void) {
     if(!reader_pair(&readers) || !display_access_acquire(owner,&display))return false;
     gate=scanout_boot_gate_enter(&transfer.interval,ENDPOINT);
     if(!gate)goto unlock;
+    if(!irq_acquire(&monitor,&irq,routed,0))goto leave;
     const struct scanout_transfer_manifest m={
         .mmio=0xc0000000,.aperture=0xb0000000,.aperture_bytes=0x10000000,
         .fence_end=FIRST*4096,.source_epoch=generation,.first=FIRST,.pages=PAGES,
@@ -145,6 +156,7 @@ static bool open_lease(void) {
 close:
     assert(scanout_transfer_close(&transfer,&lease));
 leave:
+    if(monitor.state!=IRQ_FREE)assert(irq_restore(&monitor,0));
     assert(scanout_boot_gate_leave(&transfer.interval,gate));gate=0;
 unlock:
     assert(display_access_release(&display,true));
@@ -170,6 +182,8 @@ static bool copy_image(enum operation op) {
     for(unsigned page=0;page<IMAGE;page+=CHUNK) {
         unsigned count=IMAGE-page<CHUNK?IMAGE-page:CHUNK;
         if(page==CHUNK) {
+            if(op==PAINT && fault("irq-paint"))irq_raise(&irq,1);
+            if(op==RESTORE && fault("irq-restore"))irq_raise(&irq,2);
             if(op==BACKUP && fault("aux-backup"))readers.next=VGA_ACTIVE;
             if(op==PAINT && fault("aux-paint"))readers.next=FBC_ACTIVE;
             if(op==RESTORE && fault("aux-restore"))readers.next=FBC_SEGMENT;
@@ -209,6 +223,7 @@ static bool publish(bool restoring) {
 static bool flip(bool returning) {
     unsigned from=returning?SPARE:0,to=returning?0:SPARE;
     unsigned frame=source.frame;
+    if(fault(returning?"irq-return-arm":"irq-arm"))irq_raise(&irq,1);
     if(fault(returning?"aux-return-arm":"aux-arm"))readers.next=AIR_ROUTE;
     if(fault(returning?"reverse-epoch":"forward-epoch"))source.epoch++;
     if(!check() || trial.mapped || !source.visible || trial.posts!=(unsigned)returning ||
@@ -217,6 +232,10 @@ static bool flip(bool returning) {
     ++trial.posts;
     source.programmed=to;
     source.spare_idle=false;
+    if(fault(returning?"irq-return-post":"irq-post")) {
+        irq_raise(&irq,4);
+        assert(irq_deliver(&monitor,monitor.ticket)==routed);
+    }
     if(fault(returning?"aux-return-post":"aux-post"))readers.next=PSR_ENABLED;
     if(fault(returning?"reverse-uncertain":"forward-uncertain"))return false;
     if(fault(returning?"reverse-firmware":"forward-firmware"))source.rights&=~HANDOFF_FIRMWARE;
@@ -225,12 +244,14 @@ static bool flip(bool returning) {
     ++source.frame;
     source.live[0]=source.live[1]=to;
     source.receipt=trial.posts;
+    if(fault(returning?"irq-return-latch":"irq-latch"))irq_raise(&irq,2);
     if(fault(returning?"aux-return-latch":"aux-latch"))readers.next=PANEL_CHANGED;
     if(fault(returning?"reverse-stale":"forward-stale"))--source.receipt;
     if(fault(returning?"reverse-mixed":"forward-mixed"))source.live[1]=from;
     if(fault(returning?"reverse-timeout":"forward-timeout"))source.now+=100000;
     if(!check() || source.receipt!=trial.posts || source.programmed!=to ||
        source.live[0]!=to || source.live[1]!=to || source.frame==frame)return false;
+    if(fault(returning?"irq-return-drain":"irq-drain"))irq_raise(&irq,3);
     if(fault(returning?"aux-return-drain":"aux-drain"))readers.next=PSR_BUSY;
     if(fault(returning?"reverse-reader":"forward-reader"))source.rights&=~HANDOFF_READERS;
     if(fault(returning?"reverse-drift":"forward-drift"))source.live[0]=from;
@@ -260,6 +281,14 @@ static bool round_trip(void) {
     if(!copy_image(PAINT) || !publish(false))return false;
     if(fault("route"))source.route=false;
     if(!flip(false))return false;
+    if(fault("irq-perf"))++irq.perf;
+    if(fault("irq-entry"))++irq.entries;
+    if(fault("irq-route-loss"))irq.exclusive=false;
+    if(fault("irq-live")) {
+        /* No completed entry or remaining change in the paired samples. */
+        irq_raise(&irq,1);
+        irq_raise(&irq,2);
+    }
     if(fault("while-live"))source.spare[0]^=4096;
     /* Counterexample to polling. Only the independent simulated reader
      * sees this change between provider checks. Both endpoints agree. */
@@ -280,11 +309,18 @@ static bool round_trip(void) {
      * is live. The next pair alone cannot reveal the intervening change. */
     if(fault("live-psr")) {
         assert(source.live[0]==SPARE && source.live[1]==SPARE && provider());
+        /* Counterexample when the exclusive-provider assumption fails.
+         * A competing actor masks entry and restores the same configuration. */
+        uint32_t prior=irq.config[SOURCE_MASK];
+        irq.config[SOURCE_MASK]|=1;
+        irq_raise(&irq,1);
         readers.next=PSR_BUSY;
         struct simulated_readers witness=readers;
         observed_reader=!reader_pair(&witness) && witness.blockers==(PRO121_READER_DRIFT | (1u<<5));
         assert(observed_reader);
         readers.next=READER_NORMAL;
+        irq.config[SOURCE_MASK]=prior;
+        assert(!irq_pending(&irq));
         if(!silent)++source.epoch;
     }
     /* Completed entry leaves a counter even when the live state is idle. */
@@ -318,6 +354,12 @@ static bool run(void) {
     if(trial.failed || trial.closed)return false;
     if(round_trip())return true;
     trial.failed=true;
+    /* Recover route configuration separately. The image stays pinned
+     * even when a retry restores the interrupt masks successfully. */
+    if(monitor.state!=IRQ_FREE) {
+        bool recovered=irq_restore(&monitor,0);
+        assert(recovered==(strcmp(mode,"irq-route-loss")!=0));
+    }
     if(transfer.space.state!=SPACE_CLOSED)assert(scanout_space_quarantine(&transfer.space,&token));
     assert(!scanout_transfer_close(&transfer,&lease));
     assert(transfer.state==TRANSFER_FAULT && transfer.pinned);
@@ -331,6 +373,12 @@ struct scenario { const char *name; unsigned backup,paint,posts,restore; };
 #define END(name) {name,IMAGE,IMAGE,2,IMAGE}
 static const struct scenario cases[]={
     END("clean"),
+    {"irq-paint",IMAGE,CHUNK,0,0},{"irq-arm",IMAGE,IMAGE,0,0},
+    FORWARD("irq-post"),FORWARD("irq-latch"),FORWARD("irq-drain"),
+    FORWARD("irq-live"),FORWARD("irq-perf"),FORWARD("irq-entry"),
+    FORWARD("irq-route-loss"),FORWARD("irq-return-arm"),
+    REVERSE("irq-return-post"),REVERSE("irq-return-latch"),REVERSE("irq-return-drain"),
+    {"irq-restore",IMAGE,IMAGE,2,CHUNK},END("irq-release"),END("irq-unwind"),
     {"aux-backup",CHUNK,0,0,0},{"aux-paint",IMAGE,CHUNK,0,0},{"aux-arm",IMAGE,IMAGE,0,0},
     FORWARD("aux-completed-entry"),FORWARD("aux-post"),FORWARD("aux-latch"),FORWARD("aux-drain"),FORWARD("aux-return-arm"),
     REVERSE("aux-return-post"),REVERSE("aux-return-latch"),REVERSE("aux-return-drain"),
@@ -357,7 +405,11 @@ static const struct scenario cases[]={
 
 int main(int argc,char **argv) {
     silent=argc==3 && !strcmp(argv[2],"--silent-provider");
-    assert(argc==2 || silent);
+    routed=argc==3 && !strcmp(argv[2],"--routed");
+    assert(argc==2 || silent || routed);
+    irq=inherited_irq();
+    irq.exclusive=true;
+    irq.handler=routed;
     mode=argv[1];
     if(silent)assert(!strcmp(mode,"live-firmware") || !strcmp(mode,"live-dma") || !strcmp(mode,"live-psr"));
     if(!strcmp(mode,"--cases")) {
@@ -417,7 +469,24 @@ int main(int argc,char **argv) {
                trial.posts==s->posts && trial.restored==s->restore);
     }
     assert(phases[TRANSFER_ADMIT]==1 && phases[TRANSFER_LIVE]==trial.checks);
-    bool late=!strcmp(mode,"retire-tail") || !strcmp(mode,"aux-release");
+    bool late=!strcmp(mode,"retire-tail") || !strcmp(mode,"aux-release") ||
+              !strcmp(mode,"irq-release") || !strcmp(mode,"irq-unwind");
+    struct irq_model baseline=inherited_irq();
+    if(!strcmp(mode,"irq-route-loss")) {
+        assert(irq.owner && monitor.state==IRQ_STOPPING && monitor.revoked);
+    } else {
+        assert(!irq.owner && monitor.state==IRQ_FREE && irq_matches(&irq,baseline.config));
+        assert(monitor.writes==(routed?8u:2u));
+    }
+    if(!strncmp(mode,"irq-",4)) {
+        assert(monitor.revoked && !ok && transfer.error==TRANSFER_PROVIDER);
+        if(strcmp(mode,"irq-perf") && strcmp(mode,"irq-entry") &&
+           strcmp(mode,"irq-route-loss") && strcmp(mode,"irq-unwind")) {
+            assert(irq.source_pending && monitor.observed==irq.source_pending);
+            assert(irq.misc_pending==(routed?MISC_PSR:0));
+        }
+        assert(monitor.delivered==(routed && strstr(mode,"-post")!=NULL));
+    }
     assert(phases[TRANSFER_RETIRE]==(unsigned)(ok || late));
     assert(readers.checks==1+phases[TRANSFER_ADMIT]+phases[TRANSFER_LIVE]+phases[TRANSFER_RETIRE]);
     if(!strncmp(mode,"aux-",4)) {

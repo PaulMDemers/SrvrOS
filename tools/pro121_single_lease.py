@@ -19,10 +19,17 @@ def exercise(binary):
                          r'fault_cases=(\d+) native=0', report)
     if not match or int(match[1]) < 400 or int(match[2]) != len(cases)-1:
         raise ValueError(f'incomplete round trip: {report}')
+    if run('clean', '--routed') != report:
+        raise ValueError('routed clean trace mismatch')
     print(report, flush=True)
     for case in cases[1:]:
         run(case)
-    print(f'PASS {len(cases)-1} retained faults', flush=True)
+    irq_cases = [case for case in cases if case.startswith('irq-')]
+    if len(irq_cases) < 16:
+        raise ValueError('missing IRQ cases')
+    for case in irq_cases:
+        run(case, '--routed')
+    print(f'PASS {len(cases)-1} retained faults including {len(irq_cases)} IRQ cases in both modes', flush=True)
     for case in ('live-firmware', 'live-dma', 'live-psr'):
         if case not in cases or run(case, '--silent-provider') != (
                 f'undetected {case} checks={match[1]} native=0'):

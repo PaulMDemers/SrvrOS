@@ -9724,3 +9724,50 @@ installed with both AHCI engines running and no active commands in either
 sample. Wi-Fi remained fenced and translation off. The standard desktop
 and recovery releases verified. Ubuntu boot ID changed and next_entry
 was empty. The operator confirmed automatic return to Ubuntu.
+
+### Reversible display interrupt ownership in RAM · 21 December 2026
+
+The host model starts from the four configuration words captured in
+`d3fe91b16454e27c`. It rejects pending source, miscellaneous or unrelated
+interrupts before acquisition. A separate synthetic provider supplies
+exclusive ownership. The model separates configuration from event
+history and never acknowledges an identity bit.
+
+| Mode | Configuration changed in RAM | Observation |
+| --- | --- | --- |
+| Source only | Unmask the three eDP events in SRD_IMR | A pending source vetoes the next operation even without CPU delivery. |
+| Routed | Enable and unmask DE miscellaneous bit 19, enable the master, then unmask eDP | A simulated handler records an event and revokes the lease. A delayed handler still leaves pending evidence for the polling check. |
+
+Routed tests assume exclusive control of the interrupt tree and an
+available private handler and PCI path. They do not configure PCI or
+establish that the laptop provides those conditions. Setup opens the
+source last. Cleanup masks it first and unwinds in reverse order. Each
+step requires the owner generation and expected register values.
+Interrupted cleanup retains the token for retry. A competing configuration
+or lost ownership stops restoration without overwriting the foreign state.
+The original configuration can be restored with new pending bits intact.
+Restoring the interrupt settings never authorizes image reuse.
+
+The single-lease simulation checks interrupt evidence alongside the
+seven-word reader pair at admission, every transfer check and release.
+Both modes completed a forward and reverse flip and restored 4,000 image
+pages. All 16 IRQ faults ran in both modes, including events at arm,
+post, latch, outgoing reader completion, partial restoration and final
+release. The retained-failure suite covered 80 cases and separate
+generation loss at all 400 live checks. The independent tests exercised
+192 pending-bit refusals, ten acquisition and cleanup failure points,
+repeated retry, handler loss and stale callbacks.
+
+**Limit.** A transient source mask change can hide an entry pulse when
+the actor also restores the mask before the next check and fails to
+report the ownership loss. A detected event can stop subsequent work
+but cannot prevent a memory access already in progress. Prefer the
+source-only model for further simulation because it avoids sharing the
+master route. Neither mode proves continuous exclusion. No native
+interrupt access, hardware flip, engine reset or retirement, VT-d,
+USB, SSD or Wi-Fi changes were made.
+
+```sh
+make -j2 test-pro121-irq-lease test-pro121-reader-events test-pro121-single-lease
+make -j2 test-pro121-readers test-pro121-flip-ownership test-pro121-original-flip
+```
