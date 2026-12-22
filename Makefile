@@ -11788,3 +11788,14 @@ $(P121_DEADLINE)/srvros.elf: $(P121_DEADLINE)/test.o $(KERNEL_OBJ) kernel/linker
 .PHONY: vm-pro121-deadline
 vm-pro121-deadline: $(P121_DEADLINE)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_deadline_vm.sh
+
+P121_EARLY := build/pro121-early
+$(P121_EARLY)/test.o: kernel/diagnostics/pro121_deadline_vm.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_DEADLINE_VM -DSRVROS_EARLY_VM -c $< -o $@
+-include $(P121_EARLY)/test.d
+$(P121_EARLY)/srvros.elf: $(P121_EARLY)/test.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=lapic_timer_init --wrap=timer_handle_tick $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-early
+vm-pro121-early: $(P121_EARLY)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_deadline_vm.sh --early

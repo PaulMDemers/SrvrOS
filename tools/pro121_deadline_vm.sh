@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 dir=build/pro121-deadline
+check=tools/pro121_deadline_result.py
+if [[ ${1:-} == --early ]]; then dir=build/pro121-early; check=tools/pro121_early_result.py; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 ovmf=${OVMF_DIR:-/usr/share/OVMF}
@@ -34,6 +36,6 @@ trial() {
     fi
 }
 trial on 3
-python3 tools/pro121_deadline_result.py "$dir/on.result"
+python3 "$check" "$dir/on.result"
 trial off 7
 grep -Fx 'REFUSED absent HPET' "$dir/off.result"

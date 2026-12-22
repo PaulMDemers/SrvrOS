@@ -10714,3 +10714,50 @@ query, so these are optimistic projections. Timing includes guest clock
 reads, emulation and host scheduling. Keep live gating disabled. Compare
 earlier wake targets with a mandatory fresh phase and generation check
 before considering a desktop worker integration.
+
+#### 2026-12-22 · Earlier deadline and mandatory phase revalidation
+
+VM only from `e81524b32`, main `7b5c3f260`, same component pins.
+Reused the 13 sleeping short requests from `68c73db79a93b2ed`. Checked
+origin lines, query widths, worker entry delays and next composition
+times against the native exit log. The already-late request is excluded.
+The guest rotates five leads within each case and reverses their order
+under load. Each timer expiry wakes a kernel waiter. After resumption,
+with interrupts enabled, the guest takes a fresh PM time bracket and
+models the range of possible scanlines from the recorded origin. There
+is no physical panel reading in this test.
+
+Require the entire range inside the next opening, completion by 3500 µs,
+a bracket of at most 50 µs and the same modeled generation on both
+sides. The next recorded composition invalidates the generation.
+Reject a straddled boundary, stale generation, overly wide bracket or
+late return even if the predicted target was eligible. Check the flags
+independently in Python. No display writes or worker integration.
+
+| Wake lead | Idle fits / 52 | Loaded fits / 52 | Loaded phase refusals / 52 |
+|---:|---:|---:|---:|
+| 0 µs | 7 | 1 | 0 |
+| 200 µs | 11 | 10 | 0 |
+| 400 µs | 19 | 26 | 0 |
+| 600 µs | 19 | 23 | 10 |
+| 800 µs | 23 | 15 | 21 |
+
+Four runs delivered 520 timer samples. The 400 µs lead qualified
+24/39 loaded attempts across the first three runs and only 2/13 in
+the separate confirmation run. All 11 remaining loaded attempts in
+that run were late. The result varies with guest latency. Do not
+promote a fixed offset to the desktop. Next compare a bounded second
+observation for early wakes with dropping late or superseded requests.
+Do not spin or commit using a prediction alone.
+
+Tick intervals averaged 9.976–9.996 ms per run. Timeout recovery,
+restoration, missing HPET refusal and the original VM regression
+passed. 22 host tests passed. Production timing, USB, PSR, GPU reset,
+retirement, VT-d, SSD and Wi-Fi paths remain unchanged. No native boot.
+
+```sh
+make -s -j2 vm-pro121-early
+make -s -j2 vm-pro121-deadline
+PYTHONPATH=tools python3 -m unittest test_pro121_early_result test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide
+python3 tools/pro121_early_result.py ../hardware-macbookpro12-1/early-vm-e81524b32/early-*.result
+```

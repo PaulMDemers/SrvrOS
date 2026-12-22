@@ -12,7 +12,7 @@
 #include "../src/arch/x86_64/lapic.h"
 
 enum { GSI=16, VECTOR=43, GLOBAL=0x10, COUNTER=0xf0, CONFIG=0x100,
-       COMPARE=0x108, ENABLE=4, ROUTE=GSI<<9, SAMPLES=74 };
+       COMPARE=0x108, ENABLE=4, ROUTE=GSI<<9 };
 #define BASE 0xffffc000fed00000ull
 #define HPET(off) (*(volatile uint64_t *)(BASE+(off)))
 #define APIC(off) (*(volatile uint32_t *)(0xffffc000fee00000ull+(off)))
@@ -29,6 +29,12 @@ static _Noreturn void finish(const char *s,unsigned code) {
     for(;;)__asm__ volatile("hlt");
 }
 #define REQUIRE(x) do {if(!(x)){print("FAIL ");finish(#x,2);}}while(0)
+
+#ifdef SRVROS_EARLY_VM
+#include "pro121_early.h"
+#else
+enum { SAMPLES=74 };
+#endif
 
 static volatile uint64_t ticks,first_tick,last_tick;
 void __real_timer_handle_tick(void);
@@ -148,15 +154,21 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     REQUIRE(ioapic_mask_gsi(GSI,false));
     print("timeout recovered\n");
     enable();
+#ifndef SRVROS_EARLY_VM
     /* Positive remaining times at worker entry for the 13 sleeping short
      * retries from 68c73db79a93b2ed. The fourteenth was already late. */
     static const unsigned remaining[]={2075,2088,2132,2134,1815,2257,2284,
                                       2289,2325,2358,2382,2407,2434};
+#endif
     for(unsigned i=0;i<SAMPLES;i++) {
         if(i==SAMPLES/2)REQUIRE(scheduler_spawn("deadline-load",load,NULL));
         disable();
+#ifdef SRVROS_EARLY_VM
+        uint64_t delay=early_delay(i);
+#else
         unsigned j=i%(SAMPLES/2);
         uint64_t delay=j<24?1000+500*(j%6):remaining[j-24];
+#endif
         uint64_t requested=timer_monotonic_us();
         uint64_t id=arm(requested+delay);
         slot.requested=requested;
@@ -167,6 +179,11 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
         disable();
         slot.resume=timer_monotonic_us();
         slot.after=timer_ticks();
+#ifdef SRVROS_EARLY_VM
+        enable();
+        revalidate(i,requested,id);
+        disable();
+#endif
         REQUIRE(completed==id && !armed && !queue.waiters && !arm(slot.resume+1000));
         REQUIRE(slot.irq>=slot.due && slot.ready>=slot.irq && slot.resume>=slot.ready);
         samples[i]=slot;
@@ -198,7 +215,12 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     for(unsigned i=0;i<SAMPLES;i++) {
         struct receipt r=samples[i];
         print("sample");field(i);field(r.generation);field(r.requested);field(r.due);field(r.irq);
-        field(r.ready);field(r.resume);field(r.before);field(r.after);print("\n");
+        field(r.ready);field(r.resume);field(r.before);field(r.after);
+#ifdef SRVROS_EARLY_VM
+        struct observation o=results[i];
+        field(lead(i));field(o.begin);field(o.end);field(o.low);field(o.high);field(o.flags);
+#endif
+        print("\n");
     }
     finish("PASS restored",1);
 }
