@@ -225,12 +225,14 @@ static void refused(struct trial t,struct fault fault,unsigned issued) {
 #include "test_pro112_omit.inc"
 #include "test_pro112_reset_timing.inc"
 #include "test_pro112_hold.inc"
+#include "test_pro112_containment.inc"
 
 int main(void) {
     completion_tests();
     omission_tests();
     reset_timing_tests();
     hold_tests();
+    containment_tests();
     d11_guard_tests();
     recovery_tests();
     unsigned cases=0;

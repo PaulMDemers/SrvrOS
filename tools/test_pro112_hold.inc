@@ -7,7 +7,13 @@ struct hold_fault {
     bool drop_assert, drop_clear, glitch;
     unsigned stale_high, stale_low, old_ticket, corrupt, invert;
 };
+enum release_policy { REQUIRE_INDEPENDENT, TRACE_ONLY };
 struct hold_result {
+    uint8_t levels[2+RELEASE_LIMIT/POLL_US+2];
+    unsigned clear_stores, run_stores;
+    uint64_t decision;
+    bool unconfirmed;
+    bool reset_at_decision; /* hidden oracle for equality tests only */
     unsigned stores, reads, polls;
     uint64_t first_high, clear_issue, finish;
     bool delivered, level_held, running_in_reset;
@@ -23,10 +29,13 @@ static bool hold_read(struct d11_guard *g,struct hold_result *out,
     if(n==f->invert)*value^=1;
     if(n==f->corrupt)*value=UINT32_MAX;
     if(*value>1)return d11_stop(g,D11_VALUE);
+    assert(n<=sizeof out->levels);
+    out->levels[n-1]=(uint8_t)*value;
     return true;
 }
 
-static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out) {
+static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out,
+                        enum release_policy policy) {
     struct d11_guard g={.stage=second?D11_IOST:D11_START,.second=second};
     struct d11_sample ram=baseline_sample(1,1);
     if(second) {
@@ -82,6 +91,15 @@ static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out)
             if(!d11_check(&g,CLK_RESET,4,false,value,false))goto stop;
             continue;
         }
+        if(g.stage==D11_RUN && policy!=TRACE_ONLY) {
+            /* No independent completion source exists in this fixture.
+             * Stop before issuing even a local ticket for IOCTL=5. */
+            out->decision=g.now;
+            out->unconfirmed=true;
+            out->reset_at_decision=ram.reset!=0;
+            d11_stop(&g,D11_DENIED);
+            goto stop;
+        }
         /* Reserve time for the two low observations and final settle. */
         unsigned reserve=g.stage==D11_CLEAR?POLL_US+RUN_WAIT:RUN_WAIT;
         if(r.store && g.now>D11_LIMIT_US-reserve) {
@@ -97,10 +115,14 @@ static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out)
             arrival=g.now+f.assertion_lag;
             if(!d11_delay(&g,ASSERT_WAIT))goto stop;
         } else if(r.offset==CLK_RESET) {
+            out->clear_stores++;
             out->clear_issue=g.now;
         } else {
             *cell=value;
-            if(value==5)out->running_in_reset=ram.reset!=0;
+            if(value==5) {
+                out->run_stores++;
+                out->running_in_reset=ram.reset!=0;
+            }
         }
     }
     if(!d11_delay(&g,RUN_WAIT))goto stop;
@@ -116,7 +138,7 @@ stop:
 
 static struct hold_result hold_case(bool phase,struct hold_fault f,bool accepted,unsigned stores) {
     struct hold_result r={0};
-    bool matched=hold_replay(phase,f,&r);
+    bool matched=hold_replay(phase,f,&r,TRACE_ONLY);
     assert(matched==accepted && r.stores==stores && r.polls<=RELEASE_LIMIT/POLL_US+2);
     if(matched) {
         assert(r.error==D11_OK && r.first_high>=ASSERT_WAIT);

@@ -10,12 +10,45 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Offline release evidence and containment scope · 21 December 2026
+### D11 release evidence and containment · 21 December 2026
 
-From 03ec13906 with main ed685b4dd reviewed. Audit saved wrapper
-observations and driver references for independent release evidence. Test
-containment before IOCTL 5 using the host hold and recovery fixtures only.
-No native operations, driver attachment or DMA.
+**No independent release observation qualified before IOCTL 5.** Keep
+native initialization blocked. Four complete passive sessions across
+da65a2ac574c9635, cd0b12ba3e20b20c and 7ccbe2b38c84a70f matched their
+verified receipts. Excluded an earlier failed single-load capture.
+All eight passes had RESETCTRL 1 between RESETSTATUS zeros and IOST
+0x1008. Zero status is compatible with asserted reset. IOCTL was zero
+where sampled. These archives contain no wrapper release.
+
+The saved [BCM4360 core check](https://github.com/xZinio/bcm4360/blob/f7a1af6e4642a527ab228626bc2681789784896b/open/chip/si.c#L462-L471),
+[Linux BCMA](https://github.com/torvalds/linux/blob/v6.12/drivers/bcma/core.c#L31-L40)
+and [brcmfmac](https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c#L264-L278)
+all reuse RESETCTRL and require clock enable without force. IOCTL 7
+fails this predicate even after a genuine release. At IOCTL 5 a stale
+low can pass. No separate release indication is documented in the saved
+IOST or reset ID definitions. Neither a fresh software ticket nor unchanged
+PCI error flags establish delivery. No additional register was probed.
+
+Run `make test-pro112-preserve`. The public host test distinguishes a
+trace-only experiment from containment. With an assumed qualified owner,
+11,960 pairs across two isolated phase fixtures had equal observed reset
+levels and timing despite opposite underlying states. The fault case
+assumes two stale low responses after a lost release. It illustrates a
+limit of those observations without estimating the likelihood on silicon.
+
+Containment stops both cases before issuing IOCTL 5. No second release,
+compensating write or continuation. The simulated owner remains in
+NEED_RESET after exposure, even across request teardown. Clean late
+samples, retries, old epochs and unverified power cycles cannot restore
+eligibility. Only synthetic external full-reset evidence in a new epoch
+and two fresh fenced, drained baseline samples requalified the fixture.
+No actual reset mechanism or guarantee of physical quiescence follows.
+
+Both sanitizers, 145 Python tests and the 12-session PCI replay passed.
+No native changes, physical access, attachment or DMA. Next review the
+actual read path for possible stale-value sources and the guarantees it
+can provide before treating correlated stale lows as a hardware failure
+mode. Keep the explicit refusal while the evidence is incomplete.
 
 ### Post-readback hold results · 21 December 2026
 
