@@ -1,7 +1,7 @@
 # Development setup
 
-For a new Ubuntu machine and its local agent, use the complete
-[Ubuntu device-agent setup](ubuntu-device-agent-setup.md), including the current
+For a new Ubuntu machine, start with the [bringup standard](device-bringup.md)
+and follow [Ubuntu device-agent setup](ubuntu-device-agent-setup.md) for the
 development branch, exFAT drive and recovery workflow. The dated
 [hardware development](hardware-development.md) page retains original Air evidence.
 

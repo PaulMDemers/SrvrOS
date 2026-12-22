@@ -1,13 +1,9 @@
 # Develop and reboot on the MacBook Air
 
-For the current end-to-end procedure, use the
-[Ubuntu device-agent setup guide](ubuntu-device-agent-setup.md) and
-[machine records](machines/README.md). The baseline sections below preserve
-the October 16 bring-up sequence; their then-current limitations are historical.
-
-Additional planned models and inventory requirements are tracked in the
-[Apple hardware expansion plan](apple-hardware-expansion-plan.md). These targets
-are not yet physically validated; this document's baseline refers to Air7,2.
+This is the October 16 Air7,2 journal. Use the [bringup standard](device-bringup.md),
+[Ubuntu setup](ubuntu-device-agent-setup.md) and [machine records](machines/README.md)
+for current procedures and support. The host and limitations below refer to
+that historical baseline.
 
 The current host is a MacBookAir7,2 running Ubuntu through UEFI GRUB. Linux
 can supply the PCI/USB inventory, USB descriptors, HID report descriptors and

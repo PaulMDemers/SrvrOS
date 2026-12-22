@@ -1,5 +1,9 @@
 # Testing srvros
 
+For physical acceptance, follow the [device bringup standard](device-bringup.md).
+Run `make test-device-latency` for the [input and display timing](device-latency.md)
+recorder and replay tests. Host fixtures exercise synthetic observations.
+
 For [self-hosted development](devkit.md), run `make test-native-cc test-devkit-libc`
 through `tools/host-env.sh`. The compiler tests cover archive selection,
 failed links and x86-64 SSE encoding. The library tests cover math, wide

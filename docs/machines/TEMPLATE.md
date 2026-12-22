@@ -1,59 +1,63 @@
-# MODEL — device development record
+# MODEL — UNIT development record
 
-Updated: DATE. State: planned / inventory captured / VM-tested / physical partial
-acceptance / accepted for stated scope / blocked by recorded failure.
+Updated DATE. Summarize the current usable profile, last verified release
+and main limitation in two sentences. Follow the [bringup standard](../device-bringup.md)
+and [coordination guide](../agent-coordination.md).
 
 ## Identity and ownership
 
-- Model identifier, enclosure, year/configuration, local unit label:
-- Device branch and shared base commit:
-- Agent task/subsystem ownership and coordination notes:
-- Ubuntu version/kernel, UEFI/GRUB arrangement, firmware revision:
-- CPU/RAM, GPU(s)/display, storage controller(s), original/replaced disks:
-- PCI/USB/subsystem IDs, audio codecs, topcase report layout:
-- Inventory capture reference and missing/partial reads:
+- Model, unit label, board, year, configuration and firmware
+- Ubuntu kernel, boot arrangement, CPU, memory and display route
+- Storage topology, replacements, PCI/USB IDs, input descriptors and audio codecs
+- Sanitized inventory reference, missing reads and uncertain matches
 
-## Active work and shared dependencies
+## Current experiment
 
-- Bounded objective and explicit scope:
-- Shared subsystems/files being changed; implementation owner for overlaps:
-- Work branch/PR, integration base and required upstream commits/PRs:
-- Latest checkpoint date and next concrete step:
-- Local run/checkpoint reference (no credentials or raw inventory):
-
-Publish this section with the work branch before overlapping implementation;
-follow the [coordination guide](../agent-coordination.md). It is a notice, not
-an exclusive lock. Keep another unit's work and acceptance separate.
+- Branch, integration base, matched pins, PR and shared ownership
+- Stage, one question, changed subsystem and dependencies
+- Working fallback and scope excluded from this trial
+- Expected observation, abort condition, evidence locations and next step
 
 ## Capability ledger
 
-| Capability | State | Evidence/release | Remaining work |
+Split rows when routes or profiles have different results. Distinguish
+untested, host, VM, native partial, accepted for named checks, failed,
+blocked and inapplicable. Link each result to its exact source and release.
+
+| Capability | State | Evidence and configuration | Remaining check |
 | --- | --- | --- | --- |
-| Boot/display | Not tested | — | — |
-| Keyboard/pointer/gestures | Not tested | — | — |
-| USB workspace and filesystem | Not tested | — | — |
-| Sound/routes | Not tested | — | — |
-| Brightness | Not tested / not applicable | — | — |
-| Temperature/fan telemetry | Not tested | — | — |
-| Idle/load behavior | Not tested | — | — |
-| Battery/AC | Not tested / not applicable | — | — |
-| Wired networking | Not tested | — | — |
+| Console and recovery without input | Untested | — | — |
+| Keyboard | Untested | — | — |
+| Pointer, buttons and gestures | Untested | — | — |
+| Workspace and preserved files | Untested | — | — |
+| Desktop, scale and apps | Untested | — | — |
+| Input and display latency | Untested | — | — |
+| Sound and routes | Untested | — | — |
+| Panel and keyboard lighting | Untested | — | — |
+| Temperature, fan and idle/load behavior | Untested | — | — |
+| Battery and AC | Untested | — | — |
+| Wired networking | Untested | — | — |
+| Wireless networking | Untested | — | — |
+| Presentation and restoration | Untested | — | — |
+| Repeated sleep, wake and exit | Untested | — | — |
+| Persistent Home and account separation | Untested | — | — |
+| Combined workload and clean shutdown | Untested | — | — |
 
-## Local boot/test handoff
+## Local handoff
 
-Reference the local run record rather than committing credentials or copying
-another host's UUID. That record must contain workspace UUID, installed/current
-and previous releases, independent accepted backup, staged manifest, source
-commit/dirty state, VM result paths, pre-run session baseline, reboot permission
-and armed state, exact checks, post-return collection and screenshots.
+Keep the [run record](../agent-coordination.md#evidence-and-checkpoints)
+local. Record the boot ID, authorization, workspace, recovery, exact manifest,
+prior sessions, expected changes and collection path there. Keep credentials,
+serials, raw captures and private paths out of Git.
 
-## Latest physical result
+## Dated results
 
-Date, release/source, exact actions, user observations, log attention markers,
-filesystem check, automatic/manual return, accepted scope and failures. Keep
-VM, decoder tests and physical results separate.
+### DATE — question
 
-## Next actions
-
-Prioritized bounded changes, prerequisites, shared-code coordination, required
-hardware checks, and recovery steps if the next boot fails.
+- Source, release, profile and sanitized session reference
+- Host checks and exact-stage VM results, separately
+- Physical actions, operator report, observations and missed checks
+- [Timing](../device-latency.md) when interactive, including workload, sample
+  coverage, queue and presentation intervals, exceptions and comparison
+- Restoration, exit, prior files, filesystem integrity and actual recovery
+- Accepted scope, first failure or missing evidence, fallback and next question

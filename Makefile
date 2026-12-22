@@ -9837,6 +9837,11 @@ build/tests/intel-bdw-tlb$(HOST_EXE): tools/test_intel_bdw_tlb.c kernel/diagnost
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include tools/test_intel_bdw_tlb.c kernel/diagnostics/intel_bdw_tlb.c -o $@
 test-intel-bdw-tlb: build/tests/intel-bdw-tlb$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_bdw_tlb
+.PHONY: test-device-latency
+test-core: test-device-latency
+test-device-latency:
+	HOST_CC="$(HOST_CC)" PYTHONPATH=tools $(PYTHON) -m unittest -v test_device_latency test_pro112_pointer test_pro112_ring test_pro112_daily
+
 .PHONY: test-device-workflow test-fixture-tools test-intel-source-audit-fast
 test-device-workflow:
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_device_workflow
