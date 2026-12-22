@@ -11051,3 +11051,41 @@ has no framebuffer and joins before reporting. No live gating.
 
 No changes to PSR, GPU reset or retirement, VT-d, USB timing,
 SSD handling or Wi-Fi fencing. No boot media or host boot changes.
+
+#### 2026-12-22 · Cooperative observation VM and local trial handoff
+
+Source `c049ee9c5`, release `69f0bebd3243a02c`. Matched submodules
+as above. The kernel SHA-256 is identical to the original timed-sleep
+dispatch trial. The native candidate contains neither VM timer fixture.
+The data path remains observation-only. A new scene, late entry,
+refused probe or elapsed budget can eliminate the observation.
+A skipped read is encoded as line −2 and hardware refusal as −1.
+The yield count is bounded. A single yield may still return late.
+
+```sh
+make -s -j2 vm-pro121-vectors
+make -s -j2 vm-pro121-transit
+make -s -j2 pro121-coop
+python3 tools/pro121_coop_stage.py
+python3 tools/pro121_defer_smoke.py 69f0bebd3243a02c --coop
+PYTHONPATH=tools python3 -m unittest test_pro121_coop test_pro121_vectors_result test_pro121_transit_result test_pro121_frame_stream_result test_pro121_recovery_result test_pro121_second_result test_pro121_early_result test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide test_pro121_burst_trace test_pro121_coherent test_pro121_burst
+```
+
+52 host tests passed. The staged Q35 desktop completed 96 control
+requests with 54 follow-ups and zero fits. Ten became stale and 32
+ran late. The worker joined, USB unmounted and the guest reset.
+Exit SHA-256 `0783407a6e716a90f32c618ff0776ea605f7524b9a3f781cfe43208ce7b78550`.
+Control timing does not predict the panel phase.
+
+Prepared local `../hardware-macbookpro12-1/coop-69f0bebd3243a02c/`
+on Ubuntu boot `012b73ab-1a49-499d-9382-d3459318e911`. Read-only
+validation matched the staged files, desktop VM evidence, Ubuntu
+loaders, current `67797f99737744c2`, recovery `f9cbab44a38847a8`,
+EFI `8021-69D8`, existing menu and workspace `8ADF-57E0`. GRUB
+emitted device lookup warnings with no one-shot pending. No installation,
+menu update or reboot. A physical trial is needed to measure actual
+worker entry, wake latency and fresh eligible lines during Help motion.
+Leave AC and USB connected during any approved run. After a launch,
+verify `launch.json`, changed boot and consumed one-shot, run
+`python3 -I collect.py` in that directory and confirm automatic return.
+Do not rearm an existing attempt.
