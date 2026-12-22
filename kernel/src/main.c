@@ -4482,7 +4482,11 @@ void kmain(void) {
             if(clean && bcm_prepare) {
                 console_write("BCM4360  20  Saving clean attach before radio startup.\n");
                 console_sync();
+#ifdef SRVROS_AIR71_CONNECTED
+                logging=workspace_log_connected_home();
+#else
                 logging=workspace_log_pause();
+#endif
                 if(logging && bcm_ordinary) {
                     if(bcm_power)power_init();
                     bcm_controller_run(NULL,NULL,NULL,true);

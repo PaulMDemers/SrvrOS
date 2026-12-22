@@ -59,6 +59,17 @@ int main(void) {
         STEP(failed?"Net failed":"Net OK");
         STEP(failed?"Net failed":"Net OK");
         assert(!r.pid && !running && started==2);
+        /* The combined Home trial begins with a fresh channel-161 join. */
+        r=(struct wifi_reconnect){.phase=REJOIN_SECOND};
+        started=1;
+        v.generation=1;
+        v.row[0].channel=10;
+        STEP("Need 161");
+        v.row[0].channel=161;
+        STEP("Test 161");
+        STEP(failed?"Net failed":"Net OK");
+        STEP(failed?"Net failed":"Net OK");
+        assert(!running && started==2);
     }
     puts("PASS Home manual disconnect, clean idle, channel gate and HTTP child outcomes");
 }

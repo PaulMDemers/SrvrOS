@@ -269,7 +269,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
             bit=1u<<13;
 #endif
 #ifdef SRVROS_AIR71_WIFI_HOME
-#ifdef SRVROS_AIR71_RECONNECT
+#ifdef SRVROS_AIR71_CONNECTED
+        if (equal(start,n,"srvros.bcm4360=connected")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_RECONNECT)
         if (equal(start,n,"srvros.bcm4360=reconnect")) bit=1u<<12;
 #else
         if (equal(start,n,"srvros.bcm4360=wifi")) bit=1u<<12;
@@ -328,7 +330,9 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
-#ifdef SRVROS_AIR71_WIFI_HOME
+#ifdef SRVROS_AIR71_CONNECTED
+    return seen==(base|(services&~(3u<<6))|(1u<<8)|(1u<<12)|(1u<<13));
+#elif defined(SRVROS_AIR71_WIFI_HOME)
     return seen==(base|(services&~(3u<<6))|(1u<<12)|(1u<<13));
 #elif defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR71_ATTACH)
     return seen==(base|(services&~(1u<<7))|(1u<<12));

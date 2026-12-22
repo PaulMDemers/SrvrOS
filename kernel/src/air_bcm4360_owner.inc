@@ -72,6 +72,10 @@ static void bcm_radio_main(void *arg) {
     bcm_notify(&bcm_job.foreground,BCM_DONE);
 }
 
+#ifdef SRVROS_AIR71_CONNECTED
+#include "air71_connected.inc"
+#endif
+
 /* The caller retains its input storage until the controller returns
  * ownership. No timeout may abandon a live controller or a DMA grant. */
 static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,bool client) {
@@ -91,7 +95,11 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
         bcm_wait_change(&bcm_job.foreground,BCM_STARTING);
         if(bcm_state()==BCM_OPEN_HOME) {
             bcm_job.started=bcm_desktop_start();
+#ifdef SRVROS_AIR71_CONNECTED
+            air71_connected_foreground();
+#else
             bcm_notify(&bcm_job.radio,BCM_RUNNING);
+#endif
 #ifdef SRVROS_AIR61_WIFI
             if(bcm_job.started)air61_wifi_foreground();
 #endif

@@ -173,7 +173,29 @@ bool process_should_exit_current(void) { return false; }
 static bool bcm_desktop_start(void);
 static bool bcm_desktop_stop(void);
 static void bcm_forget(void *p,size_t size) { memset(p,0,size); }
+#ifdef SRVROS_AIR71_CONNECTED
+static bool connected_clean,connected_done,bcm_home_ready;
+static struct { struct { void *address; } *response; } rsdp_request,memmap_request;
+static bool battery_home_display_session_run(void *,void *);
+bool workspace_log_active(void) { return !connected_done; }
+bool process_wait_startup(uint64_t pid,uint64_t ticks) { return pid==123 && ticks==1000; }
+bool process_exit_status(uint64_t pid,uint64_t *status) { assert(pid==123 && !status);return false; }
+#endif
 #include "../kernel/src/air_bcm4360_owner.inc"
+#ifdef SRVROS_AIR71_CONNECTED
+int64_t __real_process_lifetime_spawn(uint64_t token,const char *path,const char *args) {
+    assert(token && !strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-apps --wifi-connected"));
+    assert(bcm_state()==BCM_OPEN_HOME);
+    return 123;
+}
+static bool battery_home_display_session_run(void *root,void *map) {
+    assert(!root && !map && !connected_done);
+    assert(__wrap_process_lifetime_spawn(1,"/fat/bin/deskd","--home-apps")==123);
+    /* Simulated desktop exit is driven by the radio fixture. */
+    bcm_wait_change(&bcm_job.foreground,BCM_RUNNING);
+    return bcm_home_ready;
+}
+#endif
 
 /* Exercise the controller and foreground rendezvous on separate stacks.
  * As on the Air, only the controller can drive the simulated radio. */

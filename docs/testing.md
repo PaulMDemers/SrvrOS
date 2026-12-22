@@ -2665,6 +2665,35 @@ zero saves and autojoins. Confirm Ubuntu wireless recovery and verify
 the workspace and return guard. Keep DHCP renewal, persistence and
 battery coexistence as separate qualifications.
 
+#### Air7,1 connected Home
+
+Build the private Air7,1 target with
+`make -j2 test-air71-connected test-air-http air71-connected`. Use the
+same private driver and local workspace as Wi-Fi Home. Stage with
+`tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-connected`.
+Verify both EFI routes on Q35 and retain the offline recovery image.
+Confirm the operator saved the checklist before arming.
+
+1. Start on AC with the workspace USB attached. Check the AC percentage.
+   In Settings → Wi-Fi select the usual WPA2 network on channel 161.
+   Enter the password only on the guest screen.
+2. During Test 161 move a Text window, try F2/F1 and F6/F5, and check
+   Sensors. With adequate charge, unplug AC for 30 seconds, then reconnect
+   and check the label. Keep USB attached. Avoid other network clients.
+3. After Net OK or Net failed, exit connected with Control + Option +
+   Escape. Expect a direct return to Ubuntu. If 161 is absent or checks
+   stall for four minutes, exit and report the status. Photograph a halt
+   without credentials and restart into Ubuntu.
+
+One manual join starts the five-request series directly. Cycle 2 identifies
+the long series, even on the first lease. Require five example.com lookups
+and HTTP 200 responses separated by 30-second idle intervals on the same
+lease, fresh battery generations throughout, and clean desktop lifetime,
+battery, worker, radio, DMA, audio, display and USB retirement. Check
+the charger changes separately when exercised. Verify both the archived
+session and Ubuntu Wi-Fi recovery. The automatic traffic applies only to
+the explicit trial. No credential persistence or automatic join is enabled.
+
 #### Air7,1 Home reconnect
 
 The attended reconnect profile uses the same private local driver and

@@ -3,6 +3,18 @@
 Updated 2026-12-21. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Connected Home with battery monitoring
+
+[Connected Home](../testing.md#air71-connected-home) is pending a first
+native run. The Air7,1 private image combines the existing battery
+supervisor with one interactive Wi-Fi Home visit, tear-free display,
+gestures, panel and keyboard lighting, sensors, HDA and the USB workspace.
+The radio waits for the supervised desktop's first frame. The monitor
+retains the native mount hold and the session log stays in RAM between
+the attach checkpoint and the final save. Exiting while connected tests
+retirement and returns directly to Ubuntu. Wi-Fi credentials remain
+session-only. The ordinary offline Home image is unchanged.
+
 ## Combined Home reconnect trial
 
 The first [Home reconnect](../testing.md#air71-home-reconnect) run was
