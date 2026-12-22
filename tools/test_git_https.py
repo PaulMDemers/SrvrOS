@@ -27,7 +27,7 @@ def test(root):
 
         def client(*args, status=0):
             result = subprocess.run([git/"git", *args], cwd=cwd, env=env,
-                                    capture_output=True, timeout=30)
+                                    capture_output=True, timeout=120)
             assert remote.password.encode() not in result.stdout + result.stderr
             if result.returncode != status:
                 raise AssertionError((args, result.returncode, result.stderr))
@@ -37,7 +37,14 @@ def test(root):
         client("clone", remote.url.replace("https:", "http:"), "plain-http", status=128)
         assert not remote.requests
         client("clone", remote.url.replace("https://", "https://user@"), "userinfo", status=128)
+        remote.interrupt_packs = 1
         client("clone", remote.url, "anonymous")
+        assert (root/"anonymous/hello.txt").read_text() == "seed from server\n"
+        assert not list((root/"anonymous/.git/objects/pack").glob("tmp_pack_*"))
+        remote.interrupt_packs = 3
+        client("clone", remote.url, "interrupted", status=128)
+        assert remote.interrupt_packs == 0
+        assert not list((root/"interrupted/.git/objects/pack").iterdir())
         remote.private = True
         client("clone", remote.url, "missing", status=128)
         secret = root / "test-credential"
@@ -141,10 +148,15 @@ def test(root):
         client("submodule", "update", "--init", "--directory="+str(other), "demo")
         cwd = other
         assert client("rev-parse", "HEAD") == remote.first
-        # Cross the old 16 MiB request buffer limit with two independent blobs.
+        cwd = root
+        remote.pack_trailer = b"unexpected"
+        client("clone", remote.url, "trailing", status=128)
+        assert not list((root/"trailing/.git/objects/pack").iterdir())
+        remote.pack_trailer = b""
+        # Cross the former 128 MiB pack and 32 MiB per-blob caps.
         # Check the persisted pack using a separate process and upstream Git.
         for name in ("one.bin", "two.bin"):
-            blob = remote.git("hash-object", "-w", "--stdin", data=os.urandom(9 << 20))
+            blob = remote.git("hash-object", "-w", "--stdin", data=os.urandom(65 << 20))
             remote.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
         large = remote.git("commit-tree", remote.git("write-tree"), "-p", parent, "-m", "large pack")
         remote.git("update-ref", "refs/heads/main", large, parent)
@@ -152,7 +164,7 @@ def test(root):
         client("clone", remote.url, "large")
         cwd = root / "large"
         assert client("rev-parse", "HEAD") == large
-        assert any(p.stat().st_size > 16 << 20 for p in (cwd/".git/objects/pack").glob("*.pack"))
+        assert any(p.stat().st_size > 128 << 20 for p in (cwd/".git/objects/pack").glob("*.pack"))
         assert client("hash-object", "two.bin") == blob
         subprocess.run(["git", "fsck", "--strict", "--full"], cwd=cwd, env=env, check=True)
         for file in root.rglob("*"):

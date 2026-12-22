@@ -156,42 +156,46 @@ downloads full Git histories reachable from the following commits.
 
 | Checkout | Revision | Guest directory |
 | --- | --- | --- |
-| SrvrOS | `ed685b4dd9d28e80218e28a98715251a8b56b89a` | `/devkit/os` |
-| SrvrApps | `c831f780` | `/devkit/os/userspace/apps` |
-| SrvrUI | `4c05fc09` | `/devkit/os/userspace/widgets` |
-| SrvrPorts | `d1868d11` | `/out/ports` |
+| SrvrOS | `fa77a437d52878796f74bbd372ad736f9d7cb894` | `/devkit/os` |
+| SrvrApps | `6815962d` | `/devkit/os/userspace/apps` |
+| SrvrUI | `29001462` | `/devkit/os/userspace/widgets` |
+| SrvrPorts | `9ee41627` | `/out/ports` |
 | cJSON, linenoise, zlib | SrvrPorts gitlinks | `/out/ports/upstream/` |
 
-The base matches the local SDK. Each child revision and URL comes from
-its parent commit. Git initializes one fresh path at a time, including
+The base includes the package repository and dependency sources used by
+the current SDK. The guest builds the streaming Git client from the
+local Ports pin before it clones the source tree. Each parent commit
+supplies its child revisions and URLs. Git initializes one fresh path at a time, including
 only the nested dependencies used by the build. For example, in
 `/devkit/os` the SrvrPorts command is
 `git submodule update --init --directory=/out/ports ports`. The two
 volumes keep each working tree within the per-mount entry limit.
 Large checkouts can take many minutes without a new serial message.
 
-The pinned commits predate the self-hosting changes. The host
-script [checkout.py](../tools/selfhost/checkout.py) compares the pinned
-blobs with the matching staged SDK and emits copy ranges and inserted
-bytes for local changes. In the guest, [checkout.c](../tools/selfhost/checkout.c)
-reads the cloned files, applies the edits, checks output sizes and CRCs,
-and replaces the corresponding inputs in volatile `/build/sdk`. The
-checkout stays intact. The onboard seed supplies the remaining inputs,
-including TinyCC, four compiler headers, build recipes, Limine sources
-and the USB installer include. This test continues to use the seed
-and adaptation plan to reproduce the original build.
+The guest uses the streaming HTTPS profile to write incoming packs to
+temporary files. It checks each pack before installing it. The checkout
+streams large blobs through the exFAT append API. The harness checks
+the guest's `git hash-object` results for the GCC, GDB and Python source
+archives against the blobs recorded in SrvrPorts. Older installed Git
+clients need a rebuild to use this path.
 
-Keep the pins above for the guest test. The published toolchain in
-[SrvrPorts #27](https://github.com/PaulMDemers/SrvrPorts/pull/27) adds
-upstream archives. A local full pack of `9b45e884` was 155,213,801 bytes,
-over the guest client's 128 MiB response limit. The GCC, GDB and Python
-source archives also exceed the ordinary 16 MiB checkout write limit.
-Use host Git to prepare the current matched checkout. The guest test
-downloads the earlier pinned histories from GitHub.
+The host [checkout.py](../tools/selfhost/checkout.py) script compares
+the pinned blobs with the staged SDK and emits copy ranges and inserted
+bytes for the SDK's source adaptations. In the guest,
+[checkout.c](../tools/selfhost/checkout.c) reads the cloned files,
+applies the edits and checks sizes and CRCs before writing each file
+under volatile `/build/sdk`. This includes the kernel, applications,
+USB installer code, build recipes and image writers. The cloned trees
+stay intact. Three generated manifests list kernel sources, userspace
+commands and SDK inputs. The harness copies those lists into the guest
+workspace to include files added since the seed was built. The seed
+still provides a running OS, bootstrap compiler and prepared sources
+for tools including TinyCC and Limine.
 
 The guest rebuilds the compiler and libraries, bootloaders, kernel,
 userspace and initramfs, then writes the GPT USB image to
-`/out/srvros.img`. The host extracts the image unmodified and boots it
+`/out/srvros.img`. After shutdown, the host verifies each checked-out file
+against its committed blob, extracts the image unmodified and boots it
 offline in a second UEFI VM with neither source disk attached. See
 `serial.log` and `boot/serial.log` in the evidence directory.
 
@@ -206,12 +210,15 @@ run /fat/bin/sh
 ```
 
 In the shell, use the existing checkouts for another matched build.
-The preparation step requires unchanged inputs. It overwrites volatile
-SDK files and will reject unplanned edits.
+The preparation step expects unchanged inputs and overwrites volatile
+SDK files. It verifies the resulting sizes and CRCs.
 
 ```sh
 source /devkit/sdk/env.sh
 /devkit/apply-sdk /devkit/sdk/checkout.edits
+cp /devkit/sdk/checkout.sources /build/sdk/kernel/sources
+cp /devkit/sdk/checkout.commands /build/sdk/system/commands
+cp /devkit/sdk/checkout.inputs /build/sdk/system/inputs
 /fat/bin/sh /build/sdk/rebuild.sh usb
 ```
 
@@ -222,20 +229,26 @@ Exit the shell and run `sync` at the monitor before closing the VM.
 
 ### Verified workspace
 
-On 2026-12-22 the guest downloaded seven packs and prepared 1,658 SDK
-inputs using 29,054,849 bytes copied from the checkouts. It ran all
-252 kernel and 112 userspace manifest commands. The exported 218,103,808
-byte image matched the boot seed byte for byte. SHA-256 was
-`7ee7f13b7a7c83820f81af3d2b0d936f2f994ae689a4f54ef855200a52b5aa09`.
+The 2026-12-22 validation used SrvrOS `3f191f990` and SrvrUI `4c05fc09`
+before the package repository changes. The guest downloaded seven packs, including the
+155,307,064-byte SrvrPorts pack. All 11,296 checked-out files matched
+their Git blobs. The guest prepared 1,699 SDK inputs using 29,292,748
+bytes copied from the checkouts and ran all 253 kernel and 112 userspace
+manifest commands. The 208 MiB image had SHA-256
+`a13ad0f172bd0986b4274a4e2ace8316ba90e333059f84ed967cf94b7a40470e`.
 An offline QEMU boot compiled and ran a C program and launched Sketch
-with its bundled resource. Both writable source volumes passed the
-guest and host filesystem checks.
+with its bundled resource. Both writable source volumes passed guest
+and host filesystem checks.
 
 A persistent copy on the development machine is available with
 
 ```sh
-tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/sources
+tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/merged-sources
 ```
+
+The earlier `.local/devkit/sources` workspace uses the pre-merge revisions
+and client. Its image has SHA-256
+`7ee7f13b7a7c83820f81af3d2b0d936f2f994ae689a4f54ef855200a52b5aa09`.
 
 ## Repeat the test
 
