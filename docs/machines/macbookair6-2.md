@@ -2951,3 +2951,19 @@ refusal. Both kernel builds and 30 scanout, mapping, flip, motion and
 presentation tests passed, including three leases and a cache mismatch.
 Physical confirmation is pending. Use USB Home only for the next repeat.
 The SSD shutdown refusal remains separately open.
+
+### Reopen return c721c07184c3b462 and client correction
+
+The first Home worked well, with 943 flips, zero late latches and 1580
+transfers served and rearmed. The second acquisition passed firmware,
+cache and parked engine checks and restored all 2712 entries again. Its
+counter stayed at 947. No client began, so the subsequent manual command
+was blocked. USB changes were limited to metadata and two display reports.
+No SSD receipt. Ubuntu returned with recovery f70946c32098ef3f retained.
+
+On bf0b7e2e3 (main ed685b4dd, apps 5f574c7, UI 4c05fc0, ports d1868d1)
+correct Air6,2 client launch and test the real process orchestration with
+one root per lifetime. Keep independent revocation, bounded retirement,
+the sole-root guard and the existing hardware limits. Integrate the
+opt-in qualification profile and diagnostics without claiming physical
+reopen acceptance. Next checkpoint is a three-launch USB Home repeat.
