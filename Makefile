@@ -11821,3 +11821,14 @@ $(P121_RECOVERY)/srvros.elf: $(P121_RECOVERY)/test.o $(KERNEL_OBJ) kernel/linker
 .PHONY: vm-pro121-recovery
 vm-pro121-recovery: $(P121_RECOVERY)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_deadline_vm.sh --recovery
+
+P121_FRAME_STREAM := build/pro121-frame-stream
+$(P121_FRAME_STREAM)/test.o: kernel/diagnostics/pro121_deadline_vm.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_DEADLINE_VM -DSRVROS_EARLY_VM -DSRVROS_FRAME_STREAM_VM -c $< -o $@
+-include $(P121_FRAME_STREAM)/test.d
+$(P121_FRAME_STREAM)/srvros.elf: $(P121_FRAME_STREAM)/test.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=lapic_timer_init --wrap=timer_handle_tick $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-frame-stream
+vm-pro121-frame-stream: $(P121_FRAME_STREAM)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_deadline_vm.sh --frame-stream

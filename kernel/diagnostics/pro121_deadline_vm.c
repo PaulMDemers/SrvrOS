@@ -53,16 +53,24 @@ static struct scheduler_wait_queue queue;
 static volatile struct receipt slot;
 static volatile uint64_t epoch,completed,spurious,period_fs;
 static volatile bool armed;
+#ifdef SRVROS_FRAME_STREAM_VM
+static volatile uint64_t ambiguous,discarded;
+#endif
 
 static void disarm(void) { HPET(CONFIG)=ROUTE; REQUIRE(!(HPET(CONFIG)&ENABLE)); }
 
 enum arm_status { OK, BUSY, LIMIT, PAST, SHORT, FAR, OVERFLOW, DISABLED, MISSED, PM_LATE };
 static enum arm_status status;
 static uint64_t refuse(enum arm_status reason) { status=reason;return 0; }
-#ifdef SRVROS_RECOVERY_VM
+#if defined(SRVROS_RECOVERY_VM) || defined(SRVROS_FRAME_STREAM_VM)
 enum { ENTRY=1, CLOCK, COUNT, PROGRAM, ENABLED, NO_ENABLE, CANCEL_EARLY, CANCEL_PENDING };
 static unsigned fault;
-static bool pending(void);
+/* IF stays clear from the first arm through replacement. Read the actual
+ * local APIC pending bit before allowing either interrupt to run. */
+static bool pending(void) {
+    return APIC(0x200+16*(VECTOR/32)) & (1u<<(VECTOR%32));
+}
+
 static void await_edge(void) {
     REQUIRE(timer_delay_us(2500));
     uint64_t start=timer_monotonic_us();
@@ -85,6 +93,9 @@ static void stall(unsigned stage) {
 static uint64_t arm(uint64_t due) {
     stall(ENTRY);
     uint64_t now=timer_monotonic_us();
+#ifdef SRVROS_FRAME_STREAM_VM
+    if(discarded || ambiguous)return refuse(BUSY);
+#endif
     if(armed || completed)return refuse(BUSY);
     if(epoch==UINT64_MAX)return refuse(LIMIT);
     if(due<=now)return refuse(PAST);
@@ -104,7 +115,7 @@ static uint64_t arm(uint64_t due) {
     if(timer_monotonic_us()>=due)return refuse(PM_LATE);
     armed=true;
     uint64_t config=ROUTE|ENABLE;
-#ifdef SRVROS_RECOVERY_VM
+#if defined(SRVROS_RECOVERY_VM) || defined(SRVROS_FRAME_STREAM_VM)
     if(fault==NO_ENABLE)config=ROUTE;
 #endif
     HPET(CONFIG)=config;
@@ -130,7 +141,13 @@ static bool expired(void *unused) {
     disarm();
     armed=false;
     slot.irq=now;
-    completed=slot.generation;
+#ifdef SRVROS_FRAME_STREAM_VM
+    /* An overdue stale interrupt can release the waiter, but must
+     * never publish a successful completion for the new image. */
+    if(ambiguous==slot.generation)discarded=slot.generation;
+    else
+#endif
+        completed=slot.generation;
     scheduler_wake_all(&queue);
     slot.ready=timer_monotonic_us();
     return true;
@@ -154,6 +171,9 @@ static void load(void *unused) {
     }
     retired=true;
 }
+#ifdef SRVROS_FRAME_STREAM_VM
+#include "pro121_frame_stream.h"
+#endif
 void __real_lapic_timer_init(uint8_t,uint32_t);
 _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     disable();
@@ -206,8 +226,13 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
 #ifdef SRVROS_RECOVERY_VM
     recovery();
 #endif
+#ifndef SRVROS_FRAME_STREAM_VM
     uint64_t prior=spurious;
+#endif
     print("timeout recovered\n");
+#ifdef SRVROS_FRAME_STREAM_VM
+    stream();
+#else
     enable();
 #ifndef SRVROS_EARLY_VM
     /* Positive remaining times at worker entry for the 13 sleeping short
@@ -257,6 +282,7 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
 #endif
         enable();
     }
+#endif
     stop=true;
     for(unsigned j=0;j<10 && !retired;j++)scheduler_yield();
     REQUIRE(retired && slices);
@@ -277,7 +303,12 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     REQUIRE(timer_wait_ticks_bounded(3,100000000));
     disable();
     REQUIRE(APIC(0x380)==initial && APIC(0x320)==(32|(1u<<17)) && APIC(0x3e0)==3);
-    REQUIRE(timer_ticks()==ticks && ticks>=10 && spurious==prior+1);
+    REQUIRE(timer_ticks()==ticks && ticks>=10);
+#ifdef SRVROS_FRAME_STREAM_VM
+    REQUIRE(spurious==frames[SAMPLES-1].ignored);
+#else
+    REQUIRE(spurious==prior+1);
+#endif
 #ifdef SRVROS_RECOVERY_VM
     report_recovery();
 #endif
@@ -292,6 +323,8 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
 #endif
 #ifdef SRVROS_SECOND_VM
         print_second(i);
+#elif defined(SRVROS_FRAME_STREAM_VM)
+        print_frame(i);
 #endif
         print("\n");
     }

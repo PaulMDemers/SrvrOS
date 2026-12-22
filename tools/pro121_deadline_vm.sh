@@ -5,6 +5,7 @@ check=tools/pro121_deadline_result.py
 if [[ ${1:-} == --early ]]; then dir=build/pro121-early; check=tools/pro121_early_result.py; fi
 if [[ ${1:-} == --second ]]; then dir=build/pro121-second; check=tools/pro121_second_result.py; fi
 if [[ ${1:-} == --recovery ]]; then dir=build/pro121-recovery; check=tools/pro121_recovery_result.py; fi
+if [[ ${1:-} == --frame-stream ]]; then dir=build/pro121-frame-stream; check=tools/pro121_frame_stream_result.py; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 ovmf=${OVMF_DIR:-/usr/share/OVMF}

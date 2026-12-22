@@ -1,8 +1,3 @@
-/* IF stays clear from the first arm through replacement. Read the actual
- * local APIC pending bit before allowing either interrupt to run. */
-static bool pending(void) {
-    return APIC(0x200+16*(VECTOR/32)) & (1u<<(VECTOR%32));
-}
 struct recovery_row {
     uint64_t start,stop,issued,reason,pending,id,due,irq,stale;
 };

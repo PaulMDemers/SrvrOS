@@ -10877,3 +10877,61 @@ a stale edge delivered after the replacement deadline. The current
 pending-edge cases require delivery before that deadline. Production
 100 Hz tick and USB timing unchanged. No physical trial, PSR changes,
 GPU reset or retirement, VT-d activation, SSD operations or Wi-Fi access.
+
+#### 2026-12-22 · Dropping missed images and rejecting late old interrupts
+
+Added `vm-pro121-frame-stream` for a disposable one-vCPU Q35 guest.
+Each pass uses 65 synthetic images idle and 65 with the competing
+kernel task. Assign image IDs independently of timer tokens. A late
+arm drops that image. Never extend its budget or retry its pixels.
+Keep unsupported configurations and unexpected state fatal. A fresh
+image still needs the original phase, generation and 3500 µs checks.
+This profile uses one observation per wake. No desktop or upload.
+
+In each half, delay entry, delay after programming, delay after enable
+and cancel with an interrupt pending. For the last two, confirm the
+old vector in the LAPIC and mask the guest HPET route at the IOAPIC.
+Arm the replacement and hold interrupts through at least 50 or 1200 µs
+past its deadline. Only the old interrupt can arrive. A vector already
+pending at replacement entry makes that generation ambiguous. Wake
+the waiter with a separate discard result, never a success. Record
+the hypothetical phase and verify the next image can use a fresh
+token. This tests a visible pending bit. It cannot exclude an edge
+still in transit at the time of that check.
+
+Three final runs passed. Local receipts are `3.result` through
+`5.result` under `../hardware-macbookpro12-1/frame-stream-vm-f4eae2fcc/`.
+Exclude two preliminary passes that only rejected at the image check.
+
+| Across three runs | Idle | Competing task |
+|---|---:|---:|
+| Images | 195 | 195 |
+| Injected misses and cancellations | 12 | 12 |
+| Other arm misses | 2 | 16 |
+| Wakes including discards | 181 | 167 |
+| Old interrupts discarded | 6 | 6 |
+| Eligible images | 50 | 50 |
+| Eligible after the last forced discard | 23 | 18 |
+
+All 12 old interrupts arrived 111–5433 µs after replacement deadlines.
+Two would have passed the phase and timing checks alone. Run 4 had
+16 unforced comparator misses and two expired requests. The stream
+continued with fresh images under load. The final two images missed
+so no subsequent recovery is claimed for them. Mean periodic tick
+intervals were 9.989–10.024 ms. All three guests restored the timer
+and routing and the paired guests refused absent HPET. Thirty host
+tests and the bounded second-check regression passed. The strict
+recovery regression stopped at ordinary sample 55 after a 1 ms arm
+took 1615 µs and failed the PM deadline check.
+Its unchanged repeat passed all eight cases and 74 ordinary deliveries.
+
+```sh
+make -s -j2 vm-pro121-frame-stream
+python3 tools/pro121_frame_stream_result.py build/pro121-frame-stream/on.result
+PYTHONPATH=tools python3 -m unittest test_pro121_frame_stream_result test_pro121_recovery_result test_pro121_second_result test_pro121_early_result test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide
+```
+
+Next test late in-flight edges and overlapping delivery from both
+generations before integrating the desktop worker. Production 100 Hz
+tick and USB timing unchanged. No physical trial, PSR changes, GPU
+reset or retirement, VT-d activation, SSD operations or Wi-Fi access.
