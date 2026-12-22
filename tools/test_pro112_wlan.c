@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <inttypes.h>
+#define SRVROS_PRO112_PCI_PAIR
 #include "../kernel/diagnostics/pro112_wlan.c"
 #include "../kernel/diagnostics/pro112_aer.c"
 static bool testing_aer, root_hidden;
@@ -19,11 +20,12 @@ static uint32_t bridge[64] = {
 };
 static uint32_t endpoint[64] = {
     [0]=0x43a014e4,[1]=0x08100006,[2]=0x02800003,[4]=0xa0600004,[6]=0xa0400004,
-    [11]=0x0134106b,[13]=0x48,[18]=0x5801,[22]=0x6805,[26]=0xac09,[43]=0x10
+    [11]=0x0134106b,[13]=0x48,[18]=0x5801,[22]=0x6805,[26]=0x0044ac09,[43]=0x00020010,[0xd4/4]=0x400
 };
 uint64_t pci_device_count(void) { return count; }
 const struct pci_device *pci_device_at(uint64_t i) { return &devices[i]; }
 static bool emit;
+static unsigned pair_reads, change_at;
 void console_printf(const char *fmt, ...) {
     if (!emit) return;
     va_list args;
@@ -42,6 +44,11 @@ void console_printf(const char *fmt, ...) {
 uint32_t pci_read_config32(const struct pci_device *d, uint8_t off) {
     assert(!(off & 3));
     reads++;
+    if (d->bus && (off == 0x88 || off == 0xd4)) {
+        static const unsigned order[] = {0x88,0xd4,0xd4,0x88};
+        assert(d == devices + 1 && off == order[pair_reads % 4]);
+        if (++pair_reads == change_at) return endpoint[off/4] ^ 1;
+    }
     return (d->bus ? endpoint : bridge)[off/4];
 }
 bool pci_read_extended_config32(const struct pci_device *d, uint16_t off, uint32_t *v) {
@@ -72,7 +79,7 @@ bool vmm_diagnostic_kernel_physical_unmapped(uint64_t root, const struct vmm_phy
 static bool run(void) {
     struct limine_memmap_entry e = {.base=4096,.length=4096,.type=LIMINE_MEMMAP_USABLE}, *p=&e;
     struct limine_memmap_response m = {.entry_count=1,.entries=&p};
-    walks = reads = 0;
+    walks = reads = pair_reads = 0;
     return pro112_wlan_baseline(&m);
 }
 int main(int argc, char **argv) {
@@ -87,7 +94,20 @@ int main(int argc, char **argv) {
         emit = true;
         return run() ? 0 : 1;
     }
-    assert(run() && reads == 70 && walks == 4);
+    assert(run() && reads == 80 && walks == 4 && pair_reads == 8);
+    for (change_at=1; change_at<=8; change_at++) assert(!run() && !pro112_wlan_rp03_device());
+    change_at=0;
+    endpoint[26]=0x0010ac09; assert(!run() && !pair_reads);
+    endpoint[26]=0x0044ac09;
+    endpoint[43]=0x00010010; assert(!run() && !pair_reads);
+    endpoint[43]=0x00020010;
+    endpoint[0x88/4]=UINT32_MAX; assert(!run() && pair_reads==1);
+    endpoint[0x88/4]=1;
+    endpoint[0xd4/4]=UINT32_MAX; assert(!run() && pair_reads==2);
+    endpoint[0xd4/4]=0;
+    assert(run() && pair_reads==8); /* Stable Ubuntu differences are evidence. */
+    endpoint[0x88/4]=0;
+    endpoint[0xd4/4]=0x400;
     for (unsigned i=0;i<2;i++) {
         bridge[18]=0x10000e|(i<<16);
         assert(run() && pro112_wlan_rp03_device()==bridge[18]);

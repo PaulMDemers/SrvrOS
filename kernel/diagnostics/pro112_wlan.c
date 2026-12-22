@@ -32,10 +32,22 @@ static const struct field card[] = {
     {0x2c,~0u,0x0134106b}, {0x10,~0u,0xa0600004}, {0x14,~0u,0},
     {0x18,~0u,0xa0400004}, {0x1c,~0u,0}, {0x3c,0,0},
     {4,0x100000,0x100000}, {0x34,255,0x48}, {0x48,65535,0x5801},
-    {0x4c,0,0}, {0x58,65535,0x6805}, {0x68,65535,0xac09},
-    {0xac,65535,0x10}, {0xb4,0,0}, {0xbc,0,0},
+    {0x4c,0,0}, {0x58,65535,0x6805},
+#ifdef SRVROS_PRO112_PCI_PAIR
+    /* Require the observed vendor length and PCIe v2 endpoint layout. */
+    {0x68,~0u,0x0044ac09}, {0xac,~0u,0x00020010},
+#else
+    {0x68,65535,0xac09}, {0xac,65535,0x10},
+#endif
+    {0xb4,0,0}, {0xbc,0,0},
     {0x100,65535,1}, {0x104,0,0}, {0x110,0,0},
 };
+#ifdef SRVROS_PRO112_PCI_PAIR
+/* Match the Ubuntu read order. Neither measured value is a prerequisite. */
+static const struct field pair[] = {
+    {0x88,0,0}, {0xd4,0,0}, {0xd4,0,0}, {0x88,0,0}, {0,~0u,0x43a014e4}
+};
+#endif
 #define COUNT(a) (sizeof(a)/sizeof((a)[0]))
 
 static bool sample(const struct pci_device *d, const struct field *fields,
@@ -86,10 +98,18 @@ bool pro112_wlan_baseline(const struct limine_memmap_response *map) {
     const struct pci_device *rp = unique(0, 28, 2), *ep = unique(2, 0, 0);
     if (!rp || !ep || !intel_alias_ram_prepare(&ram, map)) return false;
     uint32_t a[COUNT(port)], b[COUNT(card)];
+#ifdef SRVROS_PRO112_PCI_PAIR
+    uint32_t observed[COUNT(pair)];
+#endif
     bool stable = true, absent = true;
     for (unsigned pass = 1; pass <= 2; pass++) {
         if (!sample(rp, port, COUNT(port), a, pass, &stable) ||
             !sample(ep, card, COUNT(card), b, pass, &stable)) return false;
+#ifdef SRVROS_PRO112_PCI_PAIR
+        if (!sample(ep, pair, COUNT(pair), observed, pass, &stable)) return false;
+        /* Pass two compares every position against pass one in sample(). */
+        if (observed[0] != observed[3] || observed[1] != observed[2]) stable = false;
+#endif
         absent &= inspect(0, 0xa0600000, 8);
         absent &= inspect(2, 0xa0400000, 512);
     }

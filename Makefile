@@ -1168,12 +1168,15 @@ PRO112_WLAN_OBJ := build/pro112-wlan/main.o build/pro112-wlan/baseline.o build/p
 build/pro112-wlan/pci.o: kernel/src/arch/x86_64/pci.c
 build/pro112-wlan/aer.o: kernel/diagnostics/pro112_aer.c
 build/pro112-wlan/main.o: kernel/src/main.c
-build/pro112-wlan/baseline.o: kernel/diagnostics/pro112_wlan.c kernel/src/drivers/intel_alias_ram.inc
-$(PRO112_WLAN_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+# Only the standalone inventory samples the extra PCI pair. Peer/fence
+# derivatives continue to link baseline.o with their original read list.
+build/pro112-wlan/observe.o: private WLAN_FLAGS := -DSRVROS_PRO112_PCI_PAIR
+build/pro112-wlan/observe.o build/pro112-wlan/baseline.o: kernel/diagnostics/pro112_wlan.c kernel/src/drivers/intel_alias_ram.inc
+build/pro112-wlan/observe.o $(PRO112_WLAN_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_WLAN -c $(filter %.c,$^) -o $@
--include $(PRO112_WLAN_OBJ:.o=.d)
-build/pro112-wlan/srvros.elf: $(PRO112_WLAN_OBJ) $(filter-out %/main.o %/workspace_log.o %/pci.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o kernel/linker.ld
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_WLAN $(WLAN_FLAGS) -c $(filter %.c,$^) -o $@
+-include build/pro112-wlan/observe.d $(PRO112_WLAN_OBJ:.o=.d)
+build/pro112-wlan/srvros.elf: $(PRO112_WLAN_OBJ:%/baseline.o=%/observe.o) $(filter-out %/main.o %/workspace_log.o %/pci.o,$(PRO112_ECAM_OBJ)) build/pro112-display/fw-core.o $(PRO112_ECAM_BASE) build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Isolate the pre-display RAM census from both earlier Pro images.
