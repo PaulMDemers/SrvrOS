@@ -557,9 +557,9 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         def check_watch(data):
             return verify_wake_receipt(start30, wake30.replace(step, data+step), session)
         radio = b"air72-radio: pages=520 reset=0x3 chip=0x15034360 erom=0x1810a000 layout=1\n"
-        def check_radio(record):
+        def check_radio(record, revision=b"31"):
             def updated(data):
-                return (data.replace(b"revision=27", b"revision=31").replace(step, notice+watch+begin+step)
+                return (data.replace(b"revision=27", b"revision="+revision).replace(step, notice+watch+begin+step)
                         .replace(b"air72-panel:", pwm+link+b"air72-panel:"))
             return verify_kernel_return(updated(start27), updated(wake27), updated(end27).replace(wlan,record), session,
                                         {k: updated(v) for k, v in stages.items()})["desktop"]
@@ -569,6 +569,14 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                        b"air72-radio-stop: gate=root\n"+radio+wlan, radio+wlan.replace(b"master=0",b"master=1")):
             with self.assertRaises(ValueError):
                 check_radio(broken)
+        window = b"air72-radio-window: primary=0x0000000018003000 saved=0x0000000018001000\n"
+        self.assertTrue(check_radio(window+radio+wlan, b"32"))
+        self.assertTrue(check_radio(window.replace(b"3000",b"1000")+radio.replace(b"0x3",b"0x2")+wlan, b"32"))
+        for broken in (radio+wlan, radio+window+wlan, window+window+radio+wlan,
+                       window.replace(b"3000",b"4000")+radio+wlan, window.replace(b"1000",b"2000")+radio+wlan,
+                       window+radio.replace(b"0x3",b"0x2")+wlan):
+            with self.assertRaises(ValueError):
+                check_radio(broken, b"32")
         self.assertEqual(check_watch(notice+watch+begin)["interrupted_sample"], 15)
         self.assertIsNone(check_watch(b"air72-watch: interrupted=0 code=0x0 fresh=25\n"+begin)["ec_notification"])
         for broken in (begin, watch+begin, notice+notice+watch+begin, notice+begin+watch,

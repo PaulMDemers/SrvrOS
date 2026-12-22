@@ -1666,7 +1666,13 @@ static bool resume_stop(const char *gate,unsigned offset,unsigned live,unsigned 
  * Never replay a nonzero change to an unrelated config register. */
 static bool resume_selector(unsigned offset,uint32_t value) {
     if (!value) return true;
-    if (offset==WINDOW) return value==COMMON || value==erom;
+    if (offset==WINDOW) {
+        /* Air7,2 S3 returned this exact primary-window transition.
+         * Only overwrite it with the saved selector. Never access
+         * the BAR through the inherited selection. */
+        return value==COMMON || value==erom ||
+            (original[0]==0x18001000 && value==0x18003000);
+    }
     return offset==0x70 && value>=0x18100000 && value<0x18120000 &&
         !(value&4095) && (wrapper_pages&(1u<<((value-0x18100000)/4096)));
 }
@@ -1692,14 +1698,19 @@ bool air_bcm4360_resume_card(void) {
             return resume_stop("mapping",i,0,1);
 
     /* Admit every change before making the first write. */
-    unsigned reset=0;
+    unsigned reset=0,primary=0;
+    bool admitted=true;
     for (unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
         uint32_t value=cfg_read(windows[i]);
+        if (windows[i]==WINDOW) primary=value;
         if (value==original[i]) continue;
         if (original[i]==UINT32_MAX || !resume_selector(windows[i],value))
-            return resume_stop("selector",windows[i],value,original[i]);
+            admitted=resume_stop("selector",windows[i],value,original[i]);
         reset|=1u<<i;
     }
+    if (!admitted) return false;
+    console_printf("air72-radio-window: primary=%x saved=%x\n",
+        (uint64_t)primary,(uint64_t)original[0]);
     for (unsigned i=0;i<sizeof windows/sizeof *windows;i++)
         if ((reset&(1u<<i)) && !cfg_write(windows[i],original[i]))
             return resume_stop("restore",windows[i],cfg_read(windows[i]),original[i]);

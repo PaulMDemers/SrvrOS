@@ -12,11 +12,11 @@ and desktop services. Keep the Air7,2 lid handler out of those builds.
 Only the Air7,2 S3 Home image reads the trial markers, switches USB to
 workspace-only mode for the trial and calls the Air7,2 AML probe.
 
-Revision 30 restored the visible desktop after physical S3. Home stayed
+Revisions 30 and 31 restored the display after physical S3. Home stayed
 frozen when the BCM4360 check failed. The next
-[attended test](../air72-sleep.md#revision-31-rechecks-the-radio-before-releasing-home)
-checks the radio while DMA is disabled, then requires Home to present
-new frames, publish Wi-Fi and start audio after wake.
+[attended test](../air72-sleep.md#revision-32-restores-the-observed-primary-radio-window)
+restores the observed radio window while DMA is disabled, then requires
+Home to present new frames, publish Wi-Fi and start audio after wake.
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve
 [latency capture](../device-latency.md) for desktop input measurements
@@ -722,6 +722,15 @@ CRCs matched, Home PID 2 retained the front buffer and the operator
 saw the desktop. Keyboard and trackpad reattached. The radio check
 stopped before the compositor could run again. Audio, a new desktop
 frame and network service remain unverified after S3.
+
+Revision 31 (`7ac929937`, release `f0757b22e0247b62`) saved session
+`00066340360f87f1-00`. All ten archive hashes, the installed payload
+and recovery verified. Both panel CRCs matched `0xcddceb97`. The
+keyboard and trackpad reattached. At PCI offset `0x80`, the BCM4360
+returned `0x18003000` instead of `0x18001000`. The driver refused the
+change before writing selectors or starting DMA. The host reproduced
+the refusal and passed the same transition through saved-profile
+startup with the revision 32 change. Physical verification is pending.
 
 ## Unified Home on Air7,2
 

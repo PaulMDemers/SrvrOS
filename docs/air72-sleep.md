@@ -2133,9 +2133,27 @@ attachment and before the Wi-Fi worker resumes. After wake, move a
 window, check Wi-Fi, play a test tone and exit Home. Record association
 and audible sound separately from provider and codec discovery.
 
+### Revision 32 restores the observed primary radio window
+
+Revision 31 completed the 25 wake-source checks without an EC event
+and restored the display, workspace and input devices. It stopped at
+the primary BCM4360 selector. The live value at PCI offset `0x80` was
+`0x18003000`, with `0x18001000` saved before sleep.
+
+Allow this exact pair on the Air7,2. Check all five selectors first
+and report every unexpected change. The first write restores the
+saved primary value and checks its readback before any access through
+the aperture. The inherited value is never used as a mapping target.
+Chip and ROM checks, selector handback and DMA admission still apply.
+
+Check `air72-radio-window` between input attachment and `air72-radio`.
+Bit zero of the reset mask must agree with the two values. A retained
+window can pass without exercising the observed reset case. Check the
+original Home process for new frames and verify Wi-Fi and audio separately.
+
 ## Remaining sleep work
 
-Validate revision 31 on the Air. It targets one transition during startup.
+Validate revision 32 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

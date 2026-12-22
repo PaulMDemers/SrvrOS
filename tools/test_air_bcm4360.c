@@ -60,7 +60,7 @@ static bool rx_mode;
 static unsigned grants;
 static bool user_roots,home_resume;
 static unsigned resume_pages;
-static bool resume_bad_page;
+static bool resume_bad_page,resume_stuck;
 static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
@@ -106,6 +106,10 @@ void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
 }
 void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     assert(p==&dev && (off==WINDOW || off==0x70) && !(cfg[1]&MASTER));
+    if(home_resume && cfg[WINDOW/4]==0x18003000) {
+        assert(off==WINDOW && v==0x18001000);
+        if(resume_stuck)return;
+    }
     if(off==WINDOW) {
         uint32_t *cc=(void *)(bars+(REG-RAM));
         if(v==0x1810a000)memcpy(cc,rom,sizeof rom);
@@ -1199,6 +1203,27 @@ static void resume_radio_model(void) {
     resume_bad_page=true;
     assert(!air_bcm4360_resume_card() && resume_pages==PAGES && writes==before);
     resume_bad_page=false;
+    /* The observed wake value has meaning only for this selector and
+     * this saved window. Check the rest before the first write. */
+    const unsigned refused[]={0x18002000,0x18003001,0x18004000,UINT32_MAX};
+    for(unsigned i=0;i<sizeof refused/sizeof *refused;i++) {
+        cfg[WINDOW/4]=refused[i];
+        resume_pages=0;
+        assert(!air_bcm4360_resume_card() && writes==before);
+    }
+    cfg[WINDOW/4]=0x18003000;
+    original[0]=COMMON;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    original[0]=0x18001000;
+    cfg[0x70/4]=0x18003000;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && writes==before);
+    cfg[0x70/4]=0;
+    resume_stuck=true;
+    resume_pages=0;
+    assert(!air_bcm4360_resume_card() && !grants && writes==before);
+    resume_stuck=false;
     cfg[WINDOW/4]=COMMON;
     cfg[0x70/4]=0x1811f000; /* outside this ROM's wrapper set */
     resume_pages=0;
@@ -1215,8 +1240,8 @@ static void resume_radio_model(void) {
     assert(!air_bcm4360_resume_card() && cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4]);
     rom[20]=0x181020c5;
     assert(wrapper_pages==saved);
-    for(unsigned i=0;i<4;i++) {
-        const uint32_t values[]={COMMON+4096,0,0x1810a000,COMMON};
+    const uint32_t values[]={COMMON+4096,0,0x1810a000,COMMON,0x18003000};
+    for(unsigned i=0;i<sizeof values/sizeof *values;i++) {
         cfg[WINDOW/4]=values[i];
         cfg[0x70/4]=i==3?0x18100000:0;
         resume_pages=0;
@@ -1224,7 +1249,7 @@ static void resume_radio_model(void) {
         assert(resume_pages==PAGES && !dma_owner.passes && !grants);
         assert(cfg[WINDOW/4]==COMMON+4096 && !cfg[0x70/4] && !(cfg[1]&MASTER));
     }
-    puts("PASS Air7,2 S3 radio admission, selector resets, ROM drift and DMA denial");
+    puts("PASS Air7,2 S3 radio admission, 0x18003000 wake, stuck selector, ROM drift and DMA denial");
 }
 static bool bcm_desktop_start(void) {
     assert(!on_controller && bcm_state()==BCM_OPEN_HOME);
