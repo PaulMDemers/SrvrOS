@@ -9915,3 +9915,50 @@ an automatic return from an assisted reboot. The archive and checksums
 are under `hardware-macbookpro12-1/psr-dry-b2b455c25ea517ed` beside
 the checkout. This qualifies the read path only. Masked events between
 reads, exclusive ownership and physical restoration remain unverified.
+
+### PSR mask ownership review after the dry trial
+
+The operator confirmed automatic return for `session-0006633178ac8527-00`.
+The archived checksums verified. The 112 numbered rows from the RAM
+fixture matched the physical boot log byte for byte.
+
+**Decision.** No exclusive source ownership was established. Keep the
+native setter absent. No additional native trial is necessary to show
+the gap. The following tests are counterexamples in RAM, not evidence
+of interference during the physical trial.
+
+* The boot policy rejects the legacy GPU client and the sealed blitter
+  port denies cooperating submitters. The VMM checks the current kernel
+  root, clear IF and absent secondary address spaces. Those checks do
+  not serialize all users of the same observer identity. The boot claim
+  deliberately accepts a repeated matching claim. A second observer
+  with its own trace passed at each of 111 gaps in a serialized replay.
+  The current native entry has a single call site.
+* The same 111 gaps each admitted an interval of unmasking followed by
+  remasking without a visible change. A second model added a source
+  event and an independent acknowledgement during that interval. The
+  route stayed disabled. All traces matched. A changed SMI count was
+  detected at every gap. A lasting mask change after read 102 escaped
+  the final ten reads, which check routing and identity. Moving the
+  final mask read would shift the gap.
+* The VM provider was exercised on the host with its exclusion assumption
+  deliberately violated. A second opener normally fails while the mask
+  is open. After an external restore and reopen with the same ticket,
+  the old owner could close the new session, both in normal cleanup and
+  after a lost reply. Advancing the generation blocked both stale
+  restores, leaving the RAM bank quarantined.
+
+The Broadwell [register reference](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+pages 1468–1469 describe an R/W mask and a write-one-to-clear identity.
+Neither word identifies the writer. No same-boot contract excludes
+firmware, other engines or peers from modifying these registers or
+consuming events. The dry boot nonce is shared across the boot.
+
+A future writer needs a single non-reentrant reservation covering both
+configuration and acknowledgement, a fresh generation per acquisition,
+and exclusion of external actors through verified restoration. A stale
+owner must retain the failure without attempting cleanup against a new
+owner. A software reservation alone covers only participating clients.
+
+Run `make -j2 test-pro121-psr-ownership test-intel-boot-claim test-pro121-psr-source test-pro121-irq-lease`.
+Both new host tests also passed address and undefined behavior sanitizers.

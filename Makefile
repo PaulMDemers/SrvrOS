@@ -5875,6 +5875,18 @@ P121_AUX := build/pro121-$(P121_AUX_MODE)
 .PHONY: vm-pro121-reader-irq
 vm-pro121-reader-irq:
 	$(MAKE) P121_IRQ=1 vm-pro121-readers
+.PHONY: test-pro121-psr-ownership
+test-core: test-pro121-psr-ownership
+test-pro121-psr-ownership: build/tests/pro121-psr-ownership$(HOST_EXE) build/tests/pro121-psr-restore-owner$(HOST_EXE)
+	$< > build/tests/pro121-psr-ownership.log
+	tail -n 2 build/tests/pro121-psr-ownership.log
+	build/tests/pro121-psr-restore-owner$(HOST_EXE)
+build/tests/pro121-psr-restore-owner$(HOST_EXE): tools/test_pro121_psr_restore_owner.c kernel/diagnostics/pro121_psr_vm.c $(wildcard kernel/diagnostics/pro121_*.h)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -DPRO121_IRQ $< -o $@
+build/tests/pro121-psr-ownership$(HOST_EXE): tools/test_pro121_psr_ownership.c kernel/src/intel_boot_claim.c kernel/diagnostics/intel_bdw_bcs_port.c $(wildcard kernel/diagnostics/pro121_*.h) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -DPRO121_IRQ -DPRO121_MAPPING_TRACE -DPRO121_AUX -Ikernel/include $(filter %.c,$^) -o $@
 # Compile and host-test the read-only native adapter. No staging or boot.
 .PHONY: test-pro121-psr-port
 test-pro121-psr-port:
