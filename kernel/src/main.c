@@ -2760,6 +2760,9 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 #endif
 #ifdef SRVROS_AIR_BCM4360
 #include "air_bcm4360_input.inc"
+#ifdef SRVROS_AIR71_SAVED
+#include "air71_battery_tables.inc"
+#endif
 #include "air_bcm4360_home.inc"
 #endif
 
@@ -3058,6 +3061,9 @@ void kmain(void) {
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
     acpi_init(rsdp_request.response != NULL ? rsdp_request.response->address : NULL);
+#ifdef SRVROS_AIR71_SAVED
+    air71_battery_tables("discovery");
+#endif
     load_initramfs();
     test_pmm();
     heap_init();

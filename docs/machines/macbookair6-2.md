@@ -1,6 +1,10 @@
 # MacBookAir6,2 bring-up
 
-2026-12-15. Native console boot, USB persistence, raw trackpad capture desktop pointer event delivery, trial brightness controls and menu exit with automatic reporting verified.
+The USB Home desktop bring-up is complete for the agreed scope. For this
+laptop with Wi-Fi, use [private Home v29](#private-saved-wi-fi-desktop-v29).
+The portable build defaults to offline v27 and requires no private radio
+object. See the [compatibility matrix](../device-compatibility.md#macbookair62)
+for the limits of the native evidence.
 
 ## Regular desktop (2026-12-22)
 
@@ -32,8 +36,7 @@ The preceding sustained build completed three operator-accepted sessions
 with 1,505 flips, no late latches and all 2,712 mappings restored each time.
 The operator waived the extended duration check. The longest recorded
 session was 21.6 seconds. The [regular desktop return](#regular-desktop-return-643916abaae1b9c6)
-confirmed the integrated providers in one synchronized session. Built-in
-Wi-Fi remains unavailable in this profile.
+confirmed the integrated providers in one synchronized session. Use v29 for built-in Wi-Fi on the first desktop launch.
 
 ## Scope and coordination
 
@@ -3225,8 +3228,7 @@ Run `make test-air62-saved test-air62-wifi` for the simulated controller.
 For hardware, save once, check the automatic gateway result, Ping the
 router by IPv4 and use DNS lookup on example.com. Exit connected and
 reboot. Check for automatic connection on the next saved-profile boot
-before entering anything. Physical save, utility and autojoin results
-remain pending.
+before entering anything. The physical result below covers the one-time connection.
 
 ### Saved Wi-Fi desktop return 11b8a6446c8a4dd3
 
@@ -3246,3 +3248,18 @@ Keep the overall result at REVIEW. No profile commit, saved entry,
 storage error or autojoin attempt was recorded. The read-only USB check
 found no profile file. Automatic connection needs a successful explicit
 save first. The receipt does not identify which join button was used.
+
+
+### Desktop profile closeout
+
+The operator confirmed a deliberate one-time join on 11b8a6446c8a4dd3
+and waived a separate save and restart trial. Zero saved entries were
+expected. Retain the original REVIEW flag for the unused save checklist.
+Accept the on-device connection, traffic counters, Ping and radio teardown.
+Save and autojoin passed controller simulations. A live DNS answer was
+not separately recorded. Neither is a prerequisite for this handoff.
+
+The integration baseline is ba5945d0f with SrvrApps 5f574c75f,
+SrvrUI 4c05fc09c and SrvrPorts d1868d112. The physical result belongs to
+219e34a7a. Keep the installed private release and Ubuntu recovery available.
+The one-shot trial launcher is spent. Do not reuse its pre-boot record.
