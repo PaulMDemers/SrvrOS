@@ -11,13 +11,41 @@
 #include <unistd.h>
 
 /* Save origin, pinned root and all three signed documents as one transaction.
- * The optional PEM trust anchor follows the five newline-delimited fields.
+ * HTTPS records end in either the explicit PEM or a system trust marker.
  * Original HTTP-only records end immediately after the targets line. */
+#define SYSTEM_CA_MARKER "system-ca\n"
+#define SYSTEM_CA_MAX (512 * 1024)
 #define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + REPO_CA + 6)
 struct state {
     char saved[CACHE_BYTES], next[CACHE_BYTES], ca[REPO_CA + 1];
+    char *system_ca;
     struct repo_catalog catalog;
 };
+
+static const char *system_ca_path(void) {
+#ifdef SRVPKG_HOST
+    /* Let host interoperability tests isolate their trust store. */
+    const char *path = getenv("SSL_CERT_FILE");
+    if (path && *path) return path;
+#endif
+    return "/etc/ssl/certs/ca-certificates.crt";
+}
+
+static int system_trust(const char *ca) {
+    return ca && !strcmp(ca, SYSTEM_CA_MARKER);
+}
+
+/* Snapshot the bundle once per network command. Never copy it into a profile. */
+static int resolve_trust(struct state *state, struct repo_documents *docs) {
+    if (!system_trust(docs->ca)) return 1;
+    state->system_ca = malloc(SYSTEM_CA_MAX + 1);
+    if (!state->system_ca ||
+        !package_read_record(AT_FDCWD, system_ca_path(), state->system_ca, SYSTEM_CA_MAX + 1) ||
+        !strstr(state->system_ca, "-----BEGIN CERTIFICATE-----") ||
+        strstr(state->system_ca, "PRIVATE KEY")) return 0;
+    docs->ca = state->system_ca;
+    return 1;
+}
 
 static int split(char *record, struct repo_documents *docs) {
     const char **parts[] = {&docs->origin, &docs->root, &docs->timestamp, &docs->snapshot, &docs->targets};
@@ -54,9 +82,15 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
         return "Use https://HOST[:PORT] or http://IPv4:PORT without a path.";
     int secure = !strncmp(origin, "https://", 8);
     if (old->ca && !secure) return "Refusing to downgrade this HTTPS repository to HTTP.";
-    if (argc >= 4 && secure != (argc == 5)) return "Supply a CA certificate file only for HTTPS.";
+    if (argc == 5 && !secure) return "Supply a CA certificate file only for HTTPS.";
     const char *ca = old->ca;
-    if (argc == 5) {
+    if (argc == 4 && secure) {
+        if (old->ca && !system_trust(old->ca))
+            return "Supply a CA certificate file or explicitly switch with --system-ca.";
+        ca = SYSTEM_CA_MARKER;
+    } else if (argc == 5 && !strcmp(argv[4], "--system-ca")) {
+        ca = SYSTEM_CA_MARKER;
+    } else if (argc == 5) {
         if (!package_read_record(AT_FDCWD, argv[4], state->ca, sizeof(state->ca)) ||
             strncmp(state->ca, "-----BEGIN CERTIFICATE-----", 27) || strstr(state->ca, "PRIVATE KEY"))
             return "Expected a public PEM CA certificate up to 8 KiB.";
@@ -74,6 +108,7 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     }
     char *cursor = root + strlen(root) + 1;
     struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
+    if (!resolve_trust(state, &docs)) return "Cannot load system CA bundle.";
     const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
     for (unsigned i = 0; i < 3; ++i) {
         size_t n = repo_get(&docs, paths[i], (unsigned char *)cursor, i == 2 ? REPO_INDEX : REPO_META);
@@ -147,7 +182,7 @@ static const char *command(int dir, struct state *state, const char *home, int a
         const char *error = repo_verify(&old, &state->catalog, !refresh);
         if (error) return error;
     } else if (errno != ENOENT || !refresh || argc < 4) {
-        return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE CA.pem.";
+        return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca].";
     }
     if (refresh) return update(dir, state, &old, argc, argv);
     if (!strcmp(argv[1], "source")) {
@@ -155,7 +190,9 @@ static const char *command(int dir, struct state *state, const char *home, int a
         package_digest((const unsigned char *)old.root, strlen(old.root), hash);
         printf("Origin: %s\nRoot SHA-256: %s\nGeneration: %u\nPackages: %u\n",
                old.origin, hash, state->catalog.version, state->catalog.count);
-        if (old.ca) {
+        if (system_trust(old.ca)) {
+            printf("System CA bundle: %s\n", system_ca_path());
+        } else if (old.ca) {
             package_digest((const unsigned char *)old.ca, strlen(old.ca), hash);
             printf("CA file SHA-256: %s\n", hash);
         }
@@ -170,6 +207,7 @@ static const char *command(int dir, struct state *state, const char *home, int a
             if (contains(id->id, argv[2]) || contains(item->name, argv[2]))
                 printf("%s\t%s-%u\t%s\t%u bytes\n", id->id, id->version, id->revision, item->name, item->length);
         } else if (!strcmp(id->id, argv[download || preview ? 2 : 3])) {
+            if (!resolve_trust(state, &old)) return "Cannot load system CA bundle.";
             if (!download) return repo_install(&old, &state->catalog, item, home, preview);
             struct package *pkg = calloc(1, sizeof(*pkg));
             if (!pkg) return "Cannot allocate package.";
@@ -190,6 +228,7 @@ const char *package_repository(const char *home, int argc, char **argv) {
     if (fd >= 0 && !fcntl(fd, F_SETLKW, &lock)) {
         struct state *state = calloc(1, sizeof(*state));
         error = state ? command(dir, state, home, argc, argv) : "Cannot allocate repository cache.";
+        if (state) free(state->system_ca);
         free(state);
     }
     if (fd >= 0) close(fd);
