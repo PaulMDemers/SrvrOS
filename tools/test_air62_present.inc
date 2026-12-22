@@ -28,9 +28,61 @@ struct scheduler_wait_queue;
 void scheduler_wake_all(struct scheduler_wait_queue *q){(void)q;}
 void process_file_poll_wake(void){}
 
+/* Mirror alloc_process_lifetime: one kernel-launched root per token. */
+static unsigned issued,live_tokens,roots,revoked;
+uint64_t process_lifetime_create(void){
+    assert(!irq_off && issued<16);
+    unsigned token=1u<<issued++;
+    live_tokens|=token;
+    return token;
+}
+static bool reserve_root(uint64_t token){
+    assert(!irq_off && (live_tokens&token) && !(revoked&token));
+    if(roots&token)return false;
+    roots|=token;
+    return true;
+}
+int64_t process_lifetime_spawn(uint64_t token,const char *path,const char *args){
+    assert(sessions.number>1 && !strcmp(path,"/init") && !strcmp(args,"--system"));
+    return reserve_root(token)?42:-1;
+}
+bool process_set_reaper(uint64_t pid){return pid==42;}
+bool process_wait_startup(uint64_t pid,uint64_t timeout){
+    return pid==42 && timeout && !scenario("again-init");
+}
+bool process_lifetime_revoke(uint64_t token){
+    assert(!irq_off && (live_tokens&token) && !(revoked&token));
+    revoked|=token;
+    return true;
+}
+bool process_lifetime_drain(uint64_t token){
+    assert(revoked&token);
+    return !scenario("again-drain") || sessions.number==1;
+}
+bool process_lifetime_status(uint64_t token,struct process_lifetime_status *state){
+    *state=(struct process_lifetime_status){.revoked=true};
+    return (revoked&token)!=0;
+}
+bool process_lifetime_release(uint64_t token){
+    assert(revoked&token);
+    live_tokens&=~token;
+    return true;
+}
+void scheduler_yield(void){assert(false);}
 static bool desk_client(void){
-    assert(irq_off && root_now==1 && display_present_available());
-    client_root=true;root_now=2;irq_off=false;
+    assert(irq_off && root_now==1 && display_present_available() && !live_tokens);
+    irq_off=false;
+    bool ok=desk_launch();
+    assert(!live_tokens || desk.failed);
+    irq_off=true;
+    return ok;
+}
+bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsigned *status){
+    assert(!strcmp(path,"/fat/bin/deskd"));
+    assert(!strcmp(args,sessions.temporary?"--air62-reopen-ram":
+        sessions.number>1?"--air62-reopen":"--air62-present"));
+    if(!reserve_root(token))return false;
+    client_root=true;root_now=2;
     if(scenario("overdue"))ticks+=55000001;
     else ticks+=15000000; /* Longer than the hardware setup budget. */
     bool ok=display_present_begin(7);
@@ -58,7 +110,8 @@ static bool desk_client(void){
         if(ok)ok=display_present_end(7);
     }
     assert(root_now==2&&!irq_off);
-    irq_off=true;root_now=1;client_root=scenario("leak");
+    root_now=1;client_root=scenario("leak");
+    *status=0;
     return ok&&!scenario("client-error");
 }
 

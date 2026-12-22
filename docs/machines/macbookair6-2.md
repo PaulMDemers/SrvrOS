@@ -2967,3 +2967,19 @@ one root per lifetime. Keep independent revocation, bounded retirement,
 the sole-root guard and the existing hardware limits. Integrate the
 opt-in qualification profile and diagnostics without claiming physical
 reopen acceptance. Next checkpoint is a three-launch USB Home repeat.
+
+The allocator reserves one root for each process lifetime. Spawning init
+used that reservation and prevented the next deskd from launching. The
+presentation profile now gives system services and deskd separate tokens,
+revokes both before draining either and requires both releases under one
+two-second deadline. The pre-init session still needs only one token.
+The host harness now runs the actual launch and retirement logic. Modeling
+the single-root rule reproduced the second-launch failure before the fix.
+Three launches, failed service startup and failed draining are covered.
+
+Local checks passed for the process allocator, display and input fixtures,
+483 host cases, documentation and two timed virtio USB Home launches with
+Files, settings save and handback. SrvrApps PR #42 contains the pinned
+diagnostics revision. Use the opt-in v27 image for physical verification.
+The daily profile remains v20 pending repeated launches, sustained display
+qualification and separate read-only SSD retirement confirmation.

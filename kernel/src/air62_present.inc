@@ -1,9 +1,7 @@
 /* Repeatable interactive Air6,2 lease. Only the broker sees CPU staging.
  * The inherited aperture stays excluded until the journal is retired. */
-#ifndef AIR62_MAP_TEST
 #include <srvros/process.h>
 #include <srvros/scheduler.h>
-#endif
 #include "drivers/air62_pointer.h"
 
 static struct {
@@ -147,36 +145,49 @@ static const struct display_present_backend desk_backend={
     .damage=desk_damage,.frame=desk_frame,.end=desk_end,.set_checkpoint=desk_set_checkpoint
 };
 
-#ifdef AIR62_MAP_TEST
-static bool desk_client(void);
-#else
-static bool desk_client(void) {
+/* Each lifetime accepts one kernel-launched root. Keep system services
+ * separate from deskd and retire both under one shared deadline. */
+static bool desk_retire(uint64_t token,uint64_t start) {
+    if(!token)return true;
+    do {
+        struct process_lifetime_status state;
+        if(!process_lifetime_drain(token) || !process_lifetime_status(token,&state) ||
+           !state.revoked)return false;
+        if(!state.members)return process_lifetime_release(token);
+        scheduler_yield();
+    } while(timer_monotonic_us()-start<2000000);
+    return false;
+}
+
+static bool desk_launch(void) {
     unsigned status=1;
-    __asm__ volatile("sti":::"memory");
-    uint64_t token=process_lifetime_create();
-    /* Keep the initial pre-init trial unchanged. On reentry supervise
-     * init and its descendants within the same revocable lifetime. */
-    bool ready=token!=0;
+    uint64_t client=process_lifetime_create(),services=0;
+    bool ready=client!=0;
     if(ready && sessions.number>1) {
-        int64_t pid=process_lifetime_spawn(token,"/init","--system");
+        services=process_lifetime_create();
+        int64_t pid=services?process_lifetime_spawn(services,"/init","--system"):-1;
         ready=pid>0 && process_set_reaper(pid) && process_wait_startup(pid,300);
     }
     const char *args=sessions.temporary?"--air62-reopen-ram":
         sessions.number>1?"--air62-reopen":"--air62-present";
-    bool ok=ready && process_lifetime_run(token,"/fat/bin/deskd",args,&status) && !status;
-    bool retired=false;
-    if(token && process_lifetime_revoke(token)) {
-        uint64_t start=timer_monotonic_us();
-        do {
-            struct process_lifetime_status state;
-            if(!process_lifetime_drain(token) || !process_lifetime_status(token,&state))break;
-            if(!state.members){retired=process_lifetime_release(token);break;}
-            scheduler_yield();
-        } while(timer_monotonic_us()-start<2000000);
-    }
+    bool ok=ready && process_lifetime_run(client,"/fat/bin/deskd",args,&status) && !status;
+    uint64_t start=timer_monotonic_us();
+    bool client_ok=!client || process_lifetime_revoke(client);
+    bool services_ok=!services || process_lifetime_revoke(services);
+    if(client_ok)client_ok=desk_retire(client,start);
+    if(services_ok)services_ok=desk_retire(services,start);
+    if(!client_ok || !services_ok || timer_monotonic_us()-start>=2000000)desk.failed=true;
+    return ok && !desk.failed;
+}
+
+#ifdef AIR62_MAP_TEST
+static bool desk_client(void);
+#else
+static bool desk_client(void) {
+    __asm__ volatile("sti":::"memory");
+    bool ok=desk_launch();
     __asm__ volatile("cli":::"memory");
-    if(token && !retired)desk.failed=true;
-    return ok && retired;
+    return ok;
 }
 #endif
 

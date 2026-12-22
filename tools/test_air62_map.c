@@ -345,8 +345,13 @@ int main(int argc,char **argv){
             bool closed=true;
             bool safe=air62_scanout_reopen("0123456789abcdef",2,session==3,&closed);
             assert(mount_owner==2);
-            if(scenario("again-engine") || scenario("leak")) {
+            if(scenario("again-engine") || scenario("again-drain") || scenario("leak")) {
                 assert(!safe && !closed && !saved && !sessions.ready && !display_access_allowed());
+                return 0;
+            }
+            if(scenario("again-init")) {
+                assert(safe && !closed && saved && !live_tokens && !desk.started && !sessions.ready);
+                assert(display_access_allowed() && !irq_off && !awake && rh_restored==RH_TOTAL);
                 return 0;
             }
             if(!scenario("again")){
