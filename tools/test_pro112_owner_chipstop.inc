@@ -10,7 +10,10 @@ enum chip_fault {
 static enum chip_fault ct_cut;
 static bool chip_returned;
 
+#include "test_pro112_owner_d11pair.inc"
+
 static void chip_select(void *os,unsigned off,unsigned n,unsigned value) {
+    if(d11pair && selectors>=26) { d11_select(os,off,n,value);return; }
     unsigned i=selectors++-22;
     if(i==4) {
         assert(chipreply && chip_returned && loads==95 && halfwords==1 && caps==10);

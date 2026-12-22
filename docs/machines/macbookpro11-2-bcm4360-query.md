@@ -6,8 +6,9 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and refuses D11 selector 27 before applying it. The
-original no-reply control and all six earlier stops remain available.
+zero at read 96, models D11 selectors 27 and 28 and refuses the first
+serial ROM shadow read. The earlier stops remain available, including
+the no-reply control and the refusal of selector 27.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -481,6 +482,39 @@ private storage, rechecked the PCI snapshot and confirmed the simulated
 BARs remained unmapped. No DMA, live I/O, query or detach occurred in
 this test. It stops well before the full simulation's echo at access 331.
 
+## D11 selection and first shadow read
+
+`pro112_d11_pair_once` uses the same inputs as the selector 27 control.
+The two [EROM passes](../../tools/pro112_erom.py) identify core 0x812
+as D11 revision 42. Both selector values match the decoded pages and
+the archived hosted STA trace.
+
+| Request | PCI offset | Captured descriptor (zero-based index) | Selected page |
+| --- | --- | --- | --- |
+| 27, D11 primary | 0x80 | 11 | 0x18001000 |
+| 28, D11 wrapper | 0x70 | 12 | 0x18101000 |
+
+The owner checks the pinned descriptors against fixed targets before
+changing either simulated selector. It requires the completed zero
+reply at read 96 and a clean aperture before request 27. No register
+access is allowed between the two requests. Both final selector values
+also happen to match the initial PCI snapshot. The wrapped STA test
+therefore checks each call and its order independently of the final
+values.
+
+**The next request was a 16-bit read at BAR0 +0x3800.** This is the
+first word of the [serial ROM shadow](../../kernel/diagnostics/pro112_r11.h).
+The owner checks the full pointer, direction, width and selected pair.
+It interrupts before the load. No word was returned and read 97 never
+completed. The [earlier native R11 check](macbookpro11-2.md#bcm4360-full-r11-shadow-diagnostic--21-december-2026)
+retained its validation result without exporting the board contents.
+
+Both RP03 profiles recorded 28 accepted selectors, 24 PCI reads, 96
+completed register reads, 147 callbacks and no timers. The interrupted
+driver held 3,088 bytes from a 7,264-byte peak. The owner scrubbed its
+private storage and checked the unchanged PCI snapshot, +0xac header
+and mapping exclusions. The host simulation used no hardware or DMA.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -546,6 +580,12 @@ this test. It stops well before the full simulation's echo at access 331.
   include missing or incorrectly sized input, all 32 single-bit changes,
   substitution of 0x12340000, a second read, changed storage and an
   incorrect final selector, width or target.
+- The same inputs also run the [D11 pair checks](../../tools/test_pro112_owner_d11pair.inc).
+  Each profile rejected 87 faults and eleven exit-state changes. Faults
+  include altered EROM descriptors, skipped or corrupted ChipControl,
+  each single-bit selector change, early accesses, wrong widths, a store,
+  DMA, an extra selector and a different address with identical low bits.
+  Returning any value from the final halfword accessor fails the test.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -576,8 +616,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next RAM experiment can check D11 requests 27 and 28 against the
-captured EROM, then withhold the next register reply. Preserve the
-selector 27 refusal as a separate control. The
+The next RAM experiment can supply one explicitly synthetic R11 word
+at BAR0 +0x3800 and stop before the following halfword. Preserve the
+first-read refusal as a separate control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

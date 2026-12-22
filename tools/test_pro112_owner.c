@@ -38,7 +38,7 @@ enum fault {
     CASES,EXIT_HEADER
 };
 static enum fault fault;
-static bool common,enumerating,returning,gen2,srom,chipstop,chipreply;
+static bool common,enumerating,returning,gen2,srom,chipstop,chipreply,d11pair;
 static uint16_t pi_sample;
 static uint32_t cc_sample[PRO112_CC_WITH_CHIPCONTROL];
 static uint32_t words[PRO112_ROM_WORDS];
@@ -242,6 +242,7 @@ static void run_case(enum fault f,bool archived) {
     struct limine_memmap_response map={.entry_count=1,.entries=entries};
     assert(!pro112_stop_attach(NULL,NULL));
 #ifdef PRO112_ROM_FAULTS
+    if(d11pair) { d11_faults(&map);return; }
     if(chipstop || chipreply) { chip_faults(&map);return; }
     if(srom) { srom_faults(&map);return; }
     if(gen2) { pi_faults(&map);return; }
@@ -249,7 +250,8 @@ static void run_case(enum fault f,bool archived) {
     if(enumerating) { rom_faults(&map);return; }
 #endif
     const struct pro112_stop_receipt *r;
-    if(chipreply)r=pro112_after_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
+    if(d11pair)r=pro112_d11_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
+    else if(chipreply)r=pro112_after_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
     else if(chipstop)r=pro112_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample);
     else if(srom)r=pro112_srom_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample);
     else if(gen2)r=pro112_pciepi_once(&map,chip,erom,words,76,cc_sample,4,pi_sample);
@@ -265,6 +267,7 @@ static void run_case(enum fault f,bool archived) {
     assert(!pro112_srom_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample));
     assert(!pro112_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_SROM,pi_sample));
     assert(!pro112_after_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
+    assert(!pro112_d11_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
     assert(reads==prior && writes==1);
     assert(!pro112_stop_attach(NULL,NULL));
     if(f==CHIP_MISMATCH || f==EROM_MISMATCH)assert(!walks && !reads && !ecam);
@@ -292,6 +295,9 @@ static void run_case(enum fault f,bool archived) {
                r->scrubbed,r->exit_stable,r->exit_unmapped);
     else if(chipstop && f==WARM)
         printf("ChipControl +%x R%u denied completed_reads=%u\n",r->detail,r->chipcontrol_width,r->completed_reads);
+    if(d11pair && f==WARM)
+        printf("D11 +80=%08x +70=%08x BAR0 +%x R%u denied completed_reads=%u\n",
+               r->simulated_window,r->simulated_wrapper,r->detail,r->shadow_request_width,r->completed_reads);
     assert(r->entered && r->scrubbed && r->allocated && r->peak>=r->allocated && walks==2);
     assert(r->expected_stop==(f==WARM || f==COLD));
     if(f<=EXIT_PAIR || f==EXIT_HEADER) {
@@ -299,7 +305,8 @@ static void run_case(enum fault f,bool archived) {
 #ifdef PRO112_PRIVATE
         assert(r->allocated==(srom?3088u:gen2?2320u:2008u) && !r->timers);
         assert(r->peak==(srom?7264u:gen2?2360u:2024u));
-        assert(r->callbacks==(chipreply?146u:chipstop?144u:srom?141u:gen2?134u:returning?111u:enumerating?105u:common?17u:3u));
+        assert(r->callbacks==(d11pair?147u:chipreply?146u:chipstop?144u:srom?141u:gen2?134u:
+                              returning?111u:enumerating?105u:common?17u:3u));
 #endif
         if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
         if(!enumerating)assert(!r->rom_words && !r->rom_reads);
@@ -311,16 +318,25 @@ static void run_case(enum fault f,bool archived) {
                     assert(!memcmp(r->offsets+14,second,sizeof second));
                     if(srom) {
                         assert(r->chipcontrol_reads==(unsigned)chipreply);
+                        assert(r->shadow_request_width==(d11pair?2u:0u));
                         if(chipreply) {
-                            assert(r->requests==27 && r->core_steps==22 && r->completed_reads==96);
                             assert(r->chipcontrol_width==4 && !r->chipcontrol && r->chipcontrol==cc_sample[5]);
-                            assert(r->refused==1 && r->detail==0x80);
+                            assert(r->completed_reads==96);
+                            if(d11pair) {
+                                assert(r->requests==28 && r->core_steps==24);
+                                assert(r->refused==2 && r->detail==0x3800);
+                                assert(r->simulated_window==(words[11]&0xfffff000u));
+                                assert(r->simulated_wrapper==(words[12]&0xfffff000u));
+                            } else {
+                                assert(r->requests==27 && r->core_steps==22);
+                                assert(r->refused==1 && r->detail==0x80);
+                            }
                         } else if(chipstop) {
                             assert(r->requests==26 && r->core_steps==22 && r->completed_reads==95);
                             assert(r->chipcontrol_width==4 && r->refused==2 && r->detail==0x28);
                         } else assert(r->requests==23 && r->core_steps==18 && !r->chipcontrol_width);
-                        assert(r->simulated_window==0x18000000);
-                        assert(r->simulated_wrapper==0x18100000 && r->srom_reads==1);
+                        assert(r->simulated_window==(d11pair?0x18001000u:0x18000000u));
+                        assert(r->simulated_wrapper==(d11pair?0x18101000u:0x18100000u) && r->srom_reads==1);
                         assert(r->srom_control==cc_sample[4] && r->srom_control==0x23);
                     } else {
                         assert(r->requests==17 && r->simulated_window==0x18003000 && r->core_steps==12);
@@ -337,7 +353,8 @@ static void run_case(enum fault f,bool archived) {
                 assert(r->pci_header==0x20010 && ep[0xac/4]==0x20010);
                 assert(r->cc_reads==4 && !memcmp(r->cc_values,cc_sample,sizeof r->cc_values));
             } else assert(r->requests==3 && r->simulated_window==0x1810a000 && !r->cc_reads && !r->wrapper_offset);
-            if(chipstop)assert(r->offset==0x70 && r->value==0x18100000);
+            if(d11pair)assert(r->offset==0x70 && r->value==0x18101000);
+            else if(chipstop)assert(r->offset==0x70 && r->value==0x18100000);
             else assert(r->offset==0x80 && r->value==(srom?0x18001000u:gen2?0x18004000u:0x18000000u));
             assert(ep[0x80/4]==0x18001000 && ep[0x70/4]==0x18101000);
         } else if(common) {
@@ -385,7 +402,8 @@ int main(int argc,char **argv) {
     setbuf(stdout,NULL);
 #ifdef PRO112_PRIVATE
     chipstop=argc==2 && !strcmp(argv[1],"--chipcontrol-stop");
-    chipreply=argc==2 && !strcmp(argv[1],"--chipcontrol-archive");
+    d11pair=argc==2 && !strcmp(argv[1],"--d11-pair");
+    chipreply=d11pair || (argc==2 && !strcmp(argv[1],"--chipcontrol-archive"));
     srom=chipstop || chipreply || (argc==2 && !strcmp(argv[1],"--srom-archive"));
     gen2=srom || (argc==2 && !strcmp(argv[1],"--pciepi-archive"));
     returning=gen2 || (argc==2 && !strcmp(argv[1],"--return-archive"));
@@ -407,7 +425,8 @@ int main(int argc,char **argv) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             printf("PASS %s exit changes rejected after the intentional stop\n",
-                   chipreply?"eleven post-ChipControl":chipstop?"eleven ChipControl":srom?"eleven serial ROM":gen2?"eleven Gen2":returning?"eleven ChipCommon return":"ten EROM");
+                   d11pair?"eleven D11 pair":chipreply?"eleven post-ChipControl":chipstop?"eleven ChipControl":
+                   srom?"eleven serial ROM":gen2?"eleven Gen2":returning?"eleven ChipCommon return":"ten EROM");
         }
 #endif
         run_case(WARM,true);
