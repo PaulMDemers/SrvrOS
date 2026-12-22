@@ -18,6 +18,15 @@ def stats(values):
                 p95=sorted(values)[(95*len(values)-1)//100], max=max(values))
 
 
+# Compare consecutive brackets allowing one line of quantization
+# and 0.2% nominal period error. Preserve suspect rows in the raw log.
+def consistent(left, right, low, high):
+    step = (right-left) % VTOTAL
+    return any((n-1)*LINE*998 <= high*1000*CLOCK*1000 and
+               (n+1)*LINE*1002 >= low*1000*CLOCK*1000
+               for n in range(step, high*1000*CLOCK//LINE*2+VTOTAL+1, VTOTAL))
+
+
 def score(rows):
     hits = safe = rejected = 0
     phases = []
@@ -31,13 +40,6 @@ def score(rows):
         if min(pre, line, post) < 0 or max(b-a, d-c, f-e) > 50:
             rejected += 1
             continue
-        # Compare consecutive brackets allowing one line of quantization
-        # and 0.2% nominal period error. Preserve suspect rows in the raw log.
-        def consistent(left, right, low, high):
-            step = (right-left) % VTOTAL
-            return any((n-1)*LINE*998 <= high*1000*CLOCK*1000 and
-                       (n+1)*LINE*1002 >= low*1000*CLOCK*1000
-                       for n in range(step, high*1000*CLOCK//LINE*2+VTOTAL+1, VTOTAL))
         if not (consistent(pre, line, c-b-1, d-a+1) and
                 consistent(line, post, e-d-1, f-c+1)):
             rejected += 1

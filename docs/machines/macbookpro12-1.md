@@ -10452,3 +10452,23 @@ spans 1090–1645 and 0–156. This covers 713 lines or 7222.94 µs.
 reuses its calibration data. Test it frozen on independent moving
 content with recomposition and superseding damage before live gating.
 The unchanged image did not test visible tearing or targeted dispatch.
+
+#### 2026-12-22 · Automatic moving Help observation
+
+Operator confirmed automatic Ubuntu return for `ee8dc54485373460`.
+From `85bc5b15a` with unchanged pins, build `make -j2 pro121-glide`
+and test the staged release using `tools/pro121_defer_smoke.py RELEASE --glide`.
+Reuse the same scan kernel. Resize Help to 506×376 logical pixels.
+Move it horizontally in 32-step runs of 4, 16 and 32 physical pixels
+per frame. Recompose the entire 1056×768 envelope, including shadow,
+then copy all eight strips. Skip iterations with unrelated pending
+damage. Record before composition, at launch and after CPU ordering.
+Always draw the move. No timing-based gating, synthetic input, timer
+change, PSR change, reset, retirement, VT-d or USB timing changes.
+Keep SSD undisturbed and Wi-Fi fenced.
+
+Freeze the prior 1090–1645 and 0–156 line ranges. Report composition
+losses and gains, launch hits, deadline overruns, and hypothetical
+supersession at the actual observed cadence. Replacing a pending move
+is safe in the model only because the fixed envelope covers every
+position. No interactive input backlog or panel visibility is measured.

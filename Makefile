@@ -11150,7 +11150,7 @@ build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121
 build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf
 build/pro121-scan/initramfs.tar: build/pro121-scan/deskd.elf
 build/pro121-motion/initramfs.tar: build/pro121-motion/deskd.elf
-build/pro121-controls-auto/initramfs.tar build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar build/pro121-burst/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/pro121-controls-auto/initramfs.tar build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar build/pro121-burst/initramfs.tar build/pro121-glide/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
@@ -11662,6 +11662,16 @@ build/pro121-burst/deskd.elf: build/pro121-burst/deskd.o $(USER_CRT0_OBJ) $(PRO1
 build/pro121-burst/initramfs.tar: build/pro121-burst/deskd.elf
 .PHONY: pro121-burst
 pro121-burst: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-burst/initramfs.tar
+
+build/pro121-glide/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_GLIDE -c $< -o $@
+build/pro121-glide/deskd.elf: build/pro121-glide/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+-include build/pro121-glide/deskd.d
+build/pro121-glide/initramfs.tar: build/pro121-glide/deskd.elf
+.PHONY: pro121-glide
+pro121-glide: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-glide/initramfs.tar
 
 $(PRO121_SCAN_DIR)/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
 	@mkdir -p $(@D)

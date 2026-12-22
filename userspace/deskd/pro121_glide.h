@@ -1,0 +1,78 @@
+/* Automatic test only. Real Help composition over a fixed damage envelope.
+ * The three scanline readings never influence presentation or waiting. */
+enum { GLIDE_COUNT=96 };
+struct glide_point { long begin,line,end; };
+struct glide_row {
+    int old_x,new_x;
+    struct glide_point before,launch,after;
+    long returned,ordered;
+};
+static struct glide_row glide_rows[GLIDE_COUNT];
+static unsigned glide_count,glide_logged;
+static bool glide_resized;
+
+static struct glide_point glide_sample(void) {
+    long begin=srv_monotonic_us();
+    long line=blitrect(0x44534c31,0,0,0,NULL,0);
+    long end=srv_monotonic_us();
+    return (struct glide_point){begin,line,end};
+}
+
+static bool glide_step(struct session *s,uint64_t ready) {
+    if(glide_count==GLIDE_COUNT || s->damage.count)return false;
+    long now=srv_monotonic_us();
+    if(now<=0 || (uint64_t)now<ready+1000000)return false;
+    struct desktop_window *w=desktop_window_at(&s->scene,0);
+    if(!w || !w->pixels || w->application!=DESK_APP_HELP || w->maximized || w->minimized ||
+       !session_client(s,0)->pid || session_client(s,0)->awaiting)return false;
+    if(!glide_resized) {
+        glide_resized=resize_apply(s,0,(struct desk_rect){128,160,506,376});
+        return false;
+    }
+    /* Include the 6 x 8 logical shadow and all possible old positions. */
+    int old=glide_count?glide_rows[glide_count-1].new_x:128;
+    if(w->frame.x!=old || w->frame.y!=160 || w->frame.w!=506 || w->frame.h!=376)return false;
+    int step=glide_count<32?2:glide_count<64?8:16;
+    int phase=((glide_count%32+1)*step)%32;
+    struct glide_row *r=&glide_rows[glide_count];
+    r->old_x=old;
+    w->frame.x=r->new_x=128+(phase>16?32-phase:phase);
+    desk_damage_add(&s->damage,(struct desk_rect){128,160,528,384});
+    return true;
+}
+
+static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
+    struct desk_canvas *c=frame->canvas;
+    if(!c->pixels || c->scale!=2 || c->stride!=2560 || c->width!=1280 || c->height!=800 ||
+       frame->scale!=2 || glide_count>=GLIDE_COUNT)return false;
+    struct glide_row *r=&glide_rows[glide_count];
+    r->before=glide_sample();
+    compose_frame_rect(frame,(struct desk_rect){128,160,528,384});
+    r->launch=glide_sample();
+    for(int y=320;y<1088;y+=96)
+        if(blitrect(256,y,1056,96,c->pixels+y*c->stride+256,c->stride))return false;
+    r->returned=srv_monotonic_us();
+    __asm__ volatile("mfence" ::: "memory");
+    r->ordered=srv_monotonic_us();
+    r->after=glide_sample();
+    *bytes+=1056*768*4;
+    glide_count++;
+    return true;
+}
+
+static void glide_report(void) {
+    if(glide_count!=GLIDE_COUNT || glide_logged>GLIDE_COUNT)return;
+    for(unsigned n=0;n<4;n++) {
+        if(ui_logger && life_state(&ui_logger->logs[ui_logger->log_write].state)!=LIFE_IDLE)return;
+        unsigned i=glide_logged++;
+        if(i==GLIDE_COUNT) {
+            desk_log("pro121-glide-end: count=96 strips=8 bytes=3244032 policy=observe\n");
+            return;
+        }
+        const struct glide_row *p=&glide_rows[i];
+        desk_log("pro121-glide: %u %d %d %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n",
+            i,p->old_x,p->new_x,p->before.begin,p->before.line,p->before.end,
+            p->launch.begin,p->launch.line,p->launch.end,p->returned,p->ordered,
+            p->after.begin,p->after.line,p->after.end);
+    }
+}

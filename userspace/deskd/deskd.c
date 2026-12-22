@@ -165,7 +165,7 @@ static void ui_log(const char *format,...) {
 #ifdef SRVROS_PRO121_MOTION
 #include "pro121_motion.h"
 #endif
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
 #include "pro121_timer.h"
 #endif
 /* Keep both observed durations together in one bounded console record. A saved
@@ -857,6 +857,9 @@ static int resize_apply(struct session *s,int i,struct desk_rect target) {
     if(!configure(s,i,target.w-2,target.h-45))return 0;
     damage_window(s,i);w->frame.x=target.x;w->frame.y=target.y;damage_window(s,i);return 1;
 }
+#ifdef SRVROS_PRO121_GLIDE
+#include "pro121_glide.h"
+#endif
 static void minimize(struct session *s,int i) {
     i=window_root(s,i);if(i<0 || !focus_candidate(s,i,1))return;
     int child=modal_child(s,i);
@@ -3543,7 +3546,7 @@ int main(int argc,char **argv) {
 #endif
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     static struct scan_trial scan_trial;
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
     static struct timer_trial measurement;
 #endif
     while (!quit) {
@@ -4780,6 +4783,15 @@ int main(int argc,char **argv) {
         }
 #endif
 #endif
+#ifdef SRVROS_PRO121_GLIDE
+        bool glide_move=false;
+        if(gpu_cycle && cycle_ready && !s.exiting && !s.parked && !quit && !failed &&
+           !fenced_present && info.width==2560 && info.height==1600 &&
+           session_output_scale(&s)==2 && !buttons && drag<0 && resize<0) {
+            glide_report();
+            glide_move=glide_step(&s,cycle_ready);
+        }
+#endif
         if(s.parked)s.damage.count=0;
         loop_trace_stamp(&loop_trace,LOOP_RENDER);
         struct loop_render_record *render=loop_trace.active?&loop_trace.current.render:NULL;
@@ -4827,12 +4839,17 @@ int main(int argc,char **argv) {
                 s.damage.count=0;
             }
         } else
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
         if(gpu_cycle && !pairs.initial && !fenced_present && s.damage.count) {
             pairs.initial=srv_monotonic_us();
             srv_yield();
             pairs.returned=srv_monotonic_us();
         }
+#endif
+#ifdef SRVROS_PRO121_GLIDE
+        if(glide_move) {
+            if(!glide_present(&frame,&bytes))failed=1;
+        } else
 #endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
@@ -5319,7 +5336,7 @@ int main(int argc,char **argv) {
             wait->end=(uint64_t)srv_monotonic_us();
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
-#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
+#if defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
         if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
            (wait || !timer_probe_pass(&measurement,&canvas,info.width,info.height,
                                       fenced_present,cycle_ready))) {
@@ -5333,7 +5350,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_MOTION
     if(gpu_cycle)motion_report(&movement);
 #endif
-#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST)
+#elif defined(SRVROS_PRO121_AUTO) && !defined(SRVROS_PRO121_CONTROLS) && !defined(SRVROS_PRO121_BURST) && !defined(SRVROS_PRO121_GLIDE)
     if(gpu_cycle && !pairs.retired) {
         if(pairs.opened)desk_file_job_close(&pairs.job);
         failed=1;
