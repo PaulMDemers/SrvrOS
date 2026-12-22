@@ -11123,3 +11123,35 @@ nominal scan model scored 19/19 at 4 µs per yield (196–344 yields),
 5/19 at 2 µs, zero with frozen time and all late at 3000 µs.
 53 host tests passed with the suite above. Neither simulation nor
 successful scheduling demonstrates that tearing has been eliminated.
+
+#### 2026-12-22 · Timed cooperative observation VM and handoff
+
+Source `ab26120bb`, release `683cfd68868b1866`, same pinned components
+and scan kernel as the prior run. Desktop archive SHA-256
+`4d5e46eaaa9c0ca34075ad03f99607696644ef7f356b3ee6d4374e378a4112eb`.
+
+```sh
+make -s -j2 pro121-coop
+python3 tools/pro121_coop_stage.py
+python3 tools/pro121_defer_smoke.py 683cfd68868b1866 --coop
+```
+
+Q35 completed 96 refused-probe controls, four follow-ups, 11 stale,
+37 late and zero fits. No yield was requested beyond the observed
+cutoff. The last check started up to 22296 µs after entry, so the
+cutoff cannot bound time descheduled. Worker joined, log saved,
+virtual USB cleanly unmounted and guest automatically reset.
+VM exit SHA-256
+`f735de6493bd676db31c5475e1d0f6330a446fe98f6e05b525aab92bce26a09b`.
+
+Local handoff `../hardware-macbookpro12-1/timed-683cfd68868b1866/`
+is bound to the Ubuntu boot above. Read-only `python3 -I launch.py`
+passed stage, VM evidence, recovery, desktop and USB checks. GRUB
+reported device lookup warnings, with `next_entry=` independently
+verified empty. No boot files changed or one-shot armed. Keep AC and
+workspace attached. The next hardware trial measures eligibility and
+late returns on the real panel. All draws remain unconditional. No
+change to PSR, GPU reset or retirement, VT-d, SSD handling, Wi-Fi
+fencing, the 100 Hz tick or USB timing. After the trial confirm the
+automatic return and collect once with `python3 -I collect.py` from
+the handoff directory. Do not rearm a prior attempt.
