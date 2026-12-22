@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 13 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 14 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -991,7 +991,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 13 can recover the
+to the display after requesting sleep. Revisions 6 through 14 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1440,10 +1440,43 @@ or display resume follow the comparison.
 
 Only row 4 confirms the root resource comparison. Each pair repeats once.
 
+### Revision 14 root command withdrawal
+
+Revision 13 (b09eb8be56543f69) captured the five expected bus ranges.
+The operator saw 3 then 3 and an automatic restart. The route plan
+passed. Endpoint and bridge differences remained. That signal did
+not distinguish live decode from relocated addresses or a layout
+mismatch.
+
+The terminal path now handles matching BAR types at temporary addresses.
+Use only the assignments checked before sleep. Check alignment, width,
+USB exclusion and the graphics aperture. Refuse new permissions relative
+to the parked command and unknown command bits. Require displaced bus
+routes to have been disabled already. For eligible changed windows and
+BARs, withdraw bus mastering first across the entire plan and then I/O
+and memory decode. Use 16-bit command writes to preserve status. Check
+the root image before and after each write. Leave those devices disabled
+to reset. As in [Linux PCI restoration](https://codebrowser.dev/linux/linux/drivers/pci/pci.c.html#1804),
+restore the address fields before any later driver could enable decode.
+Keep DMA pages pinned. Clearing mastering does not prove a posted write
+drain. No access to downstream devices, USB transfers or display memory
+follows wake.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB PCI target | Root route | USB fence or decode |
+| 2 | USB layout, halt, handoff or reset | Invalid ranges, missing coverage or unsupported bridge BARs | Unsupported command or active bus change | Command withdrawal or readback failed |
+| 3 | Endpoint layout | Bridge layout | Both layouts | Root image, write or readback failed |
+| 4 | Matched without repair | Endpoint BARs restored | Bridge resources restored | Both restored |
+
+Row 3 columns 1 through 3 identify unsupported layouts left unchanged.
+Row 4 confirms root resource readback only. It cannot certify a working
+device or a resumed session.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 13 repeat that option for the second count.
-On revisions 12 and 13 include two further counts if both copies were observed.
+For revisions 4 through 14 repeat that option for the second count.
+On revisions 12 through 14 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot

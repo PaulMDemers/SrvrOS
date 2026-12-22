@@ -330,14 +330,29 @@ class ConnectedPower(unittest.TestCase):
                 once = wake_observation(13, a, b)
                 self.assertFalse(once["repeat_confirmed"])
                 self.assertEqual(wake_observation(13, a, b, a, b), dict(once, repeat_confirmed=True))
-        for bad_pattern in ((13, 2, 3, 2, 4), (13, 2, 3, 2), (13, 4), (12, 4), (12, 1, 2, 1), (12, 1, 2, 2, 1), (11, 4, 4, 4, 4),
+        fenced = bus.replace("revision=13", "revision=14")
+        self.assertEqual(verify_entry_start(fenced), dict(start, revision=14))
+        with self.assertRaises(ValueError):
+            verify_entry_start(fenced.replace(receipts, ""))
+        self.assertEqual(wake_observation(13, 3, 3)["meaning"], "both resource classes remain changed")
+        self.assertEqual(wake_observation(14, 2, 3)["meaning"], "unsupported root command or active bus change")
+        self.assertEqual(wake_observation(14, 2, 4)["meaning"], "root command withdrawal or readback failed")
+        self.assertEqual(wake_observation(14, 3, 3)["meaning"], "unsupported endpoint and bridge layouts")
+        for a in range(1, 5):
+            for b in range(1, 5):
+                once = wake_observation(14, a, b)
+                self.assertEqual(wake_observation(14, a, b, a, b), dict(once, repeat_confirmed=True))
+                if a in (1, 4):
+                    self.assertEqual(once, wake_observation(13, a, b))
+        for bad_pattern in ((14, 2), (14, 2, 3, 2, 4), (14, 2, 3, 2),
+                            (13, 2, 3, 2, 4), (13, 2, 3, 2), (13, 4), (12, 4), (12, 1, 2, 1), (12, 1, 2, 2, 1), (11, 4, 4, 4, 4),
                             (12, 0, 2), (12, 3, 5), (11, 4), (11, 1, 0), (11, 2, 5), (11, 5, 3), (10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
                             (9, 4), (9, 2, 0), (9, 2, 5), (9, 5, 3),
                             (8, 4), (8, 1, 0), (8, 0, 2), (8, 4, 5), (7, 4), (7, 5, 1), (7, 4, 0), (7, 2, 5), (6, 4), (6, 2, 0), (5, 3), (5, 4, 5), (1, 3), (2, 4), (3, 0), (3, 6), (3, 2, 2),
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=14"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=15"),
                     entry+"air72-source-stop: sample=15 reason=clock value=0x0 sleep=0\n",
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",

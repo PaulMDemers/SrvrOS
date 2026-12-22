@@ -32,7 +32,7 @@ static bool air_usb_identity(const struct pci_device *p) {
 }
 
 /* The reference Air's root resource inventory. These are lengths,
- * never addresses to program. No live BAR sizing or peer writes.
+ * never addresses to program. No live BAR sizing or downstream writes.
  * USB has a separate identity and command gate. */
 struct air_root_resource {
     uint8_t devfn;
@@ -259,7 +259,7 @@ static unsigned air_bus_plan(const struct air_routes *s,const struct air_root_im
     for (unsigned n=0;n<AIR_ROOT_BRIDGES;n++) {
         if (saved[n]==live[n]) continue;
         unsigned i=n+AIR_FIRST_BRIDGE;
-        if (!air_bridge_disabled(image[i].command)) return live[n]?AIR_BUS_ACTIVE:AIR_BUS_EMPTY;
+        if (!air_bridge_disabled(image[i].command)) return AIR_ROOT_COMMAND;
         if (image[i].word[0] || image[i].word[1] ||
             pci_device_at(i)->bar[0] || pci_device_at(i)->bar[1]) return AIR_ROOT_BUS;
         *targets|=1u<<i;
@@ -267,26 +267,24 @@ static unsigned air_bus_plan(const struct air_routes *s,const struct air_root_im
     return 0;
 }
 
-/* Restore only lost BAR addresses. The saved values were matched to
- * enumeration before entry. Never size a BAR or move a nonzero address. */
-static bool air_lost_bars(unsigned i,const struct air_root_image *live) {
+/* Restore a previously assigned address even if firmware placed a
+ * temporary address here. Validate both layouts. A cleared graphics
+ * aperture still has its type bits but cannot be used as a live range. */
+static bool air_endpoint_target(unsigned i,const struct air_root_image *live) {
     const struct pci_device *p=pci_device_at(i);
     const struct air_root_resource *r=air_root+i;
-    if (!r->bytes || air_endpoint_window(r,p->bar,1)) return false;
-    for (unsigned k=0;k<6;k++) {
-        if (live->word[k]==p->bar[k]) continue;
-        if (k==0) {
-            if (live->word[k]!=r->flags || p->bar[1]) return false;
-        } else if (k==2 && r->id==0x1626) {
-            if (live->word[k]!=12 || p->bar[3]) return false;
-        } else if (k==4 && (r->id==0x1626 || r->id==0x9ca2)) {
-            if (live->word[k]!=1) return false;
-        } else return false;
+    if (!r->bytes || air_endpoint_window(r,p->bar,1) || p->bar[1] ||
+        !(p->bar[0]&~15u)) return false;
+    uint32_t bar[6];
+    for (unsigned k=0;k<6;k++) bar[k]=live->word[k];
+    if (r->id==0x1626) {
+        if (p->bar[3] || (pci_read_config8(p,0x62)&31)!=1) return false;
+        if (bar[2]==12 && !bar[3]) bar[2]=p->bar[2];
     }
-    return true;
+    return !air_endpoint_window(r,bar,1);
 }
 
-static bool air_closed_bridge(const struct air_routes *s,unsigned i,const struct air_root_image *live) {
+static bool air_bridge_target(const struct air_routes *s,unsigned i,const struct air_root_image *live) {
     const uint32_t *w=s->window[i-AIR_FIRST_BRIDGE];
     if (live->word[0] || live->word[1] || pci_device_at(i)->bar[0] || pci_device_at(i)->bar[1] ||
         !air_bridge_clear(w[2],w[3],w[4],w[5]) || w[1]>0xffff) return false;
@@ -297,6 +295,21 @@ static bool air_closed_bridge(const struct air_routes *s,unsigned i,const struct
         !((live->word[5]^w[3])&0x000f000f);
 }
 
+/* Only withdraw permissions. Stop after any failed readback. Never
+ * reuse a DMA page or treat a cleared master bit as a posted write
+ * drain. The only next owner is the full platform reset. */
+static bool air_root_fence(const struct air_routes *s,struct air_root_image *image,
+                           uint16_t usb_command,unsigned i,uint16_t mask) {
+    uint16_t before=image[i].command;
+    if (!(before&mask)) return true;
+    const struct pci_device *p=pci_device_at(i);
+    if (!p || i==AIR_USB_INDEX || (mask!=4 && mask!=3) || (mask==3 && (before&4)) ||
+        !air_root_image_check(s,image,usb_command,false) || pci_read_config16(p,4)!=before) return false;
+    image[i].command=before&~mask;
+    pci_write_config16(p,4,image[i].command);
+    return air_root_image_check(s,image,usb_command,false);
+}
+
 /* Each transaction has an exact before and after image. Never replay
  * a command register, acknowledge adjacent status or continue on drift. */
 static bool air_root_write(const struct air_routes *s,struct air_root_image *image,
@@ -304,6 +317,7 @@ static bool air_root_write(const struct air_routes *s,struct air_root_image *ima
     if (image[i].word[k]==value) return true;
     const struct pci_device *p=pci_device_at(i);
     if (!p || i==AIR_USB_INDEX || !air_root_image_check(s,image,usb_command,false) ||
+        (air_root[i].id==0x1626 && (pci_read_config8(p,0x62)&31)!=1) ||
         pci_read_config16(p,4)!=image[i].command || (image[i].command&7)) return false;
     if (air_root_bridge(i) && k==3) pci_write_config16(p,0x1c,(uint16_t)value);
     else pci_write_config32(p,0x10+4*k,value);
@@ -330,14 +344,26 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
         for (unsigned k=0;k<(bridge?9u:6u);k++) {
             if (bridge && k==2) continue;
             if (image[i].word[k]==air_saved_word(s,i,k)) continue;
-            bool eligible=bridge ? air_bridge_disabled(image[i].command) && air_closed_bridge(s,i,&image[i])
-                                 : !(image[i].command&~0x400u) && air_lost_bars(i,&image[i]);
+            bool eligible=bridge ? air_bridge_target(s,i,&image[i]) : air_endpoint_target(i,&image[i]);
             if (!eligible) held|=kind;
             else {
+                /* Require a known command and no new permissions over
+                 * the parked snapshot. Bus renumbering still requires
+                 * a bridge that was already disabled at capture. */
+                uint16_t command=image[i].command;
+                if ((command&~0x547u) || (command&7&~s->command[i])) return AIR_ROOT_COMMAND;
                 changed|=kind;
                 targets|=1u<<i;
             }
             break;
+        }
+    }
+    /* Revoke bus mastering across the entire plan before withdrawing
+     * decode. Do not move any resource until both passes read back. */
+    for (unsigned pass=0;pass<2;pass++) {
+        for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+            if ((targets&(1u<<i)) && !air_root_fence(s,image,usb_command,i,pass?3:4))
+                return AIR_ROOT_FENCE;
         }
     }
     for (unsigned i=AIR_FIRST_BRIDGE;i<AIR_FIRST_BRIDGE+AIR_ROOT_BRIDGES;i++) {
