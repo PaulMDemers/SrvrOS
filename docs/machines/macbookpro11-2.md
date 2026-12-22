@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA serial ROM control in RAM · 22 December 2026
+
+**Both RP03 replays followed requests 17–22 through the USB device,
+D11 and ChipCommon cores.** STA read 0x00000023 once at ChipCommon
++0x190 using each profile's own capture. The owner refused request
+23 before switching back to D11. See the
+[serial ROM control results](macbookpro11-2-bcm4360-query.md#serial-rom-control-in-private-ram).
+
+Based on bd8f97b2c with main ba5945d0f and open PRs reviewed. The
+five earlier stops, 77 faults and eleven exit changes per profile,
+sanitizers on the open C code, Pro and Air regressions and 175 Python
+tests passed. The separate full hosted simulation completed attach,
+query and detach. No live access, DMA grant or boot changes. Next
+replay requests 23–26 and stop before answering the ChipControl
++0x28 read. The complete host model uses a synthetic value there.
+
 ### Pro STA Gen2 shadow in RAM · 22 December 2026
 
 **Both RP03 replays completed requests 5–16. STA read 0x3801 once at

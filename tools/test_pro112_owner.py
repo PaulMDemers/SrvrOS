@@ -2,7 +2,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from pro112_owner import chipcommon, erom_image, return_words, pi_image
+from pro112_owner import chipcommon, erom_image, return_words, pi_image, srom_control
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
@@ -38,6 +38,20 @@ class OwnerInputs(unittest.TestCase):
                        dict(passes=1), dict(board_reads=1)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 return_words({**info, **change})
+
+    def test_srom_control(self):
+        info = receipt(clock(), True)["ccinfo"]
+        self.assertEqual(srom_control(info), bytes.fromhex("23 00 00 00"))
+        self.assertEqual(srom_control(receipt("\n".join(clock().splitlines()[:16]), False)["ccinfo"]),
+                         srom_control(info))
+
+    def test_srom_refusals(self):
+        info = receipt(clock(), True)["ccinfo"]
+        for change in (dict(srom="0x22"), dict(srom="0x80000023"), dict(srom=None),
+                       dict(cap="0x18680001"), dict(passes=1), dict(loads=10),
+                       dict(writes=1), dict(board_reads=1), dict(attach=True)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                srom_control({**info, **change})
 
     def test_pi_capture(self):
         pi = dict(page="0x18003000", offset="0x800", word="0x3801", index=3, matches_model=True,

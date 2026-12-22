@@ -11,7 +11,10 @@ enum pi_fault {
 static enum pi_fault pi_cut;
 static unsigned caps,halfwords;
 
+#include "test_pro112_owner_srom.inc"
+
 static void pi_select(void *os,unsigned off,unsigned n,unsigned value) {
+    if(srom && selectors>=16) { srom_select(os,off,n,value);return; }
     unsigned i=selectors++-4;
     assert(i<=12 && n==4 && loads==93 && halfwords==(i==12));
     assert(caps==(i<10?0u:10u));
@@ -59,7 +62,9 @@ uint16_t __wrap_osl_readw(volatile uint16_t *p) {
     case PI_CORRUPT:*p^=1;break;
     default:break;
     }
+    if(srom && sr_cut==SR_SKIP_PI) { __real_osl_pci_write_config(NULL,0x80,4,0x18004000);abort(); }
     uint16_t word=__real_osl_readw(p);
+    if(srom && sr_cut==SR_PI_CHANGED)*p^=1;
     assert(word==pi_sample && word==0x3801);
     if(pi_cut==PI_REPEAT) { (void)__real_osl_readw(p);abort(); }
     if(pi_cut==PI_RETIRED)*p^=1;

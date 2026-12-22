@@ -2,13 +2,13 @@
 #include "bcm4360_sta.h"
 
 struct limine_memmap_response;
-enum { PRO112_ROM_WORDS=76, PRO112_ROM_READS=87, PRO112_CC_READS=4 };
+enum { PRO112_ROM_WORDS=76, PRO112_ROM_READS=87, PRO112_CC_READS=4, PRO112_CC_WITH_SROM=PRO112_CC_READS+1 };
 struct pro112_stop_receipt {
     unsigned port_status, cfg_reads, offsets[24], requests, offset, value;
     unsigned simulated_window, replies, chip, erom, rom_reads, rom_words;
     unsigned wrapper_request, wrapper_offset, simulated_wrapper, pci_header, cc_reads;
     uint32_t cc_values[PRO112_CC_READS];
-    unsigned core_steps, pi_reads, pi_word;
+    unsigned core_steps, pi_reads, pi_word, srom_reads, srom_control;
     unsigned refused, detail, allocated, peak, timers, callbacks;
     bool entered, interrupted, timed_out, unexpected, scrubbed;
     bool exit_unmapped, exit_stable, expected_stop;
@@ -34,6 +34,12 @@ const struct pro112_stop_receipt *pro112_return_once(const struct limine_memmap_
 
 /* One independently captured Gen2 shadow halfword after selector 16. */
 const struct pro112_stop_receipt *pro112_pciepi_once(const struct limine_memmap_response *,
+    uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+    uint16_t pi);
+
+/* Five captured ChipCommon words. The last is serial ROM control,
+ * exposed only after the Gen2 read and requests 17 through 22. */
+const struct pro112_stop_receipt *pro112_srom_once(const struct limine_memmap_response *,
     uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
     uint16_t pi);
 

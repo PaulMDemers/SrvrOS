@@ -32,6 +32,15 @@ def return_words(info):
     return struct.pack("<4I", *(int(info[k], 16) for k in keys))
 
 
+def srom_control(info):
+    # The two-pass fixed slice contains a fifth dword at BAR0 +0x3190.
+    # Require serial ROM support and the exact idle control value.
+    require(info.get("cap") == "0x58680001" and info.get("srom") == "0x23" and
+            info["passes"] == 2 and info["loads"] == 12 and not info["writes"] and
+            not info["board_reads"] and not info["attach"], "unexpected serial ROM control evidence")
+    return struct.pack("<I", int(info["srom"], 16))
+
+
 def profile(folder):
     evidence = pro112_d11clock.verify(folder)
     clock = evidence["d11clock"]
@@ -57,7 +66,8 @@ def profile(folder):
     require(len(ep) == 23 and 0x88 not in ep and 0xd4 not in ep, "unexpected endpoint fields")
     ep[0x88], ep[0xd4] = (int(s, 16) for s in pair.splitlines()[2:4])
     words = [bank.get(off, 0xffffffff) for bank in (rp, ep) for off in range(0, 256, 4)]
-    return struct.pack("<135I", *words, *aer), words_cc, return_words(clock["ccinfo"])
+    info = clock["ccinfo"]
+    return struct.pack("<135I", *words, *aer), words_cc, return_words(info), srom_control(info)
 
 
 def erom_image(folder):
@@ -99,7 +109,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
         parser.error("--cuts and --pciepi require --erom")
-    pci, cc, replies = profile(args.folder)
+    pci, cc, replies, control = profile(args.folder)
     cases = [(args.executable, "--archive", pci), (args.executable, "--chipcommon-archive", pci + cc)]
     if args.erom:
         data = pci + cc + erom_image(args.erom)
@@ -111,7 +121,9 @@ if __name__ == "__main__":
         if args.pciepi:
             shadow = data + replies + pi_image(args.pciepi)
             cases.append((args.executable, "--pciepi-archive", shadow))
+            cases.append((args.executable, "--srom-archive", shadow + control))
             if args.cuts:
                 cases.append((args.cuts, "--pciepi-archive", shadow))
+                cases.append((args.cuts, "--srom-archive", shadow + control))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)
