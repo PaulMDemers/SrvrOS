@@ -5306,6 +5306,7 @@ int main(int argc,char **argv) {
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
         }
 #ifdef SRVROS_PRO121_BURST
+        if(gpu_cycle)burst_report();
         if(gpu_cycle && !burst_end(&canvas,info.width,info.height,fenced_present)) {
             desk_log("pro121-burst: failed\n");
             failed=1;break;

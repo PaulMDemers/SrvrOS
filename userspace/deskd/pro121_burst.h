@@ -8,7 +8,7 @@ struct burst_row {
 };
 static struct burst_row burst_rows[BURST_COUNT];
 static struct srv_sched_trace burst_wait;
-static unsigned burst_index;
+static unsigned burst_index,burst_logged;
 static bool burst_pending;
 
 static struct burst_point burst_point(void) {
@@ -47,15 +47,25 @@ static bool burst_end(const struct desk_canvas *c,uint64_t w,uint64_t h,bool fen
     __asm__ volatile("mfence" ::: "memory");
     r->ordered=srv_monotonic_us();
     r->after=burst_point();
-    if(++burst_index==BURST_COUNT) {
-        for(unsigned i=0;i<BURST_COUNT;i++) {
-            const struct burst_row *p=&burst_rows[i];
-            desk_log("pro121-burst: %u %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %llu %llu\n",
-                i,p->before.begin,p->before.line,p->before.end,p->launch.begin,p->launch.line,
-                p->launch.end,p->returned,p->ordered,p->after.begin,p->after.line,p->after.end,
-                (unsigned long long)p->ready,(unsigned long long)p->dispatches);
-        }
-        desk_log("pro121-burst-end: controls=64 copies=64 strips=8 bytes=3244032 policy=observe\n");
-    }
+    ++burst_index;
     return true;
+}
+
+/* Drain after measurement. Keep the normal 64-slot UI queue bounded
+ * and leave room for unrelated desktop messages. */
+static void burst_report(void) {
+    if(burst_index!=BURST_COUNT || burst_logged>BURST_COUNT)return;
+    for(unsigned n=0;n<4;n++) {
+        if(ui_logger && life_state(&ui_logger->logs[ui_logger->log_write].state)!=LIFE_IDLE)return;
+        unsigned i=burst_logged++;
+        if(i==BURST_COUNT) {
+            desk_log("pro121-burst-end: controls=64 copies=64 strips=8 bytes=3244032 policy=observe\n");
+            return;
+        }
+        const struct burst_row *p=&burst_rows[i];
+        desk_log("pro121-burst: %u %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %llu %llu\n",
+            i,p->before.begin,p->before.line,p->before.end,p->launch.begin,p->launch.line,
+            p->launch.end,p->returned,p->ordered,p->after.begin,p->after.line,p->after.end,
+            (unsigned long long)p->ready,(unsigned long long)p->dispatches);
+    }
 }
