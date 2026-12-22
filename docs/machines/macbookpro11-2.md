@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Measured ChipControl replay · 22 December 2026
+
+**Read 96 returned 0x00000000 once. STA requested D11 at PCI +0x80
+with 0x18001000. The owner refused request 27 before changing either
+window.** Both warm and cold RP03 profiles retained the simulated
+ChipCommon pair 0x18000000 and 0x18100000. See the
+[replay and checks](macbookpro11-2-bcm4360-query.md#measured-chipcontrol-reply-and-refusal-of-selector-27).
+
+Host-only change `45783e08f` builds on the matched integration below.
+Each profile rejected 72 faults and eleven exit-state changes. Normal
+and sanitized runs agreed. The owner verified cleared scratch storage,
+stable PCI state and unmapped BARs. The no-reply control still stops at
+95 reads. All 179 Pro Python tests and the full hosted query regression
+passed. No boot image changed, no hardware ran and no DMA was granted.
+
+**Next RAM-only question.** Do requests 27 and 28 match the D11
+primary and wrapper from the captured EROM? Check both selectors in
+order, forbid reads between them and stop before the next register
+reply. Retain the request 27 refusal and the cleanup checks.
+
 ### Internal Wi-Fi checkpoint · 22 December 2026
 
 [Bringup stage 4](../device-bringup.md#progression) tracks internal WLAN
@@ -32,7 +52,7 @@ The original collector still misses the literal end markers for the
 terminator is present in all four hash-verified snapshots. Keep both
 collector failures with the decoded results.
 
-**Next RAM-only question.** Can the owner return the measured zero at
+**Question at integration.** Can the owner return the measured zero at
 ChipCommon +0x28 on read 96 for both RP03 profiles, then refuse selector
 27 before changing the simulated window? Keep the existing no-reply case.
 Require cleared scratch storage, unchanged PCI state, no hardware access
