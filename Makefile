@@ -6181,7 +6181,8 @@ build/tests/intel-bdw-surface$(HOST_EXE): tools/test_intel_bdw_surface.c kernel/
 test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) test-desktop-drag
 	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^) $(word 3,$^)
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
-	@echo "Broadwell desktop PASS (rotation, damage, recovery and fault retention)"
+	@for mode in 22 23 24 25 26 27 28; do $< $$mode || exit 1; done
+	@echo "Broadwell desktop PASS (rotation, lid park, damage, recovery and fault retention)"
 .PHONY: test-intel-gt-air71-desktop
 test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) test-air71-desktop-admission
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done

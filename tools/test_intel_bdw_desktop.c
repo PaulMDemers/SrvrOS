@@ -12,6 +12,18 @@ uint64_t service_window_test_irq_save(void) { bool old=interrupts; interrupts=fa
 void service_window_test_irq_restore(uint64_t flags) { interrupts=!!(flags&512); }
 #define SRVROS_SERVICE_WINDOW_HOST_TEST
 #include "../kernel/src/display_present.c"
+#ifndef SRVROS_AIR71_SCANOUT
+#define SRVROS_AIR72_DIM
+static bool dark,refuse_light;
+static bool desk_blank(bool blank) {
+    if (!blank && refuse_light) return false;
+    dark=blank;
+    return true;
+}
+static bool desk_dim_end(void) {return !dark;}
+static bool desk_idle_dim(bool dim) {(void)dim;return true;}
+static int desk_brightness(unsigned level) {return (int)level;}
+#endif
 #define NATIVE_DUMMY UINT64_C(0x8c001001)
 #include "../kernel/src/drivers/intel_bdw_desktop.inc"
 
@@ -230,7 +242,7 @@ int main(int argc,char **argv) {
     if (mode==ALREADY_UNMASKED) imr&=~DESK_DONE;
     if (mode==INTERRUPTS_ENABLED) ier|=DESK_DONE;
     uint32_t original_mask=imr,original_iir=iir,original_enable=ier;
-    if (mode>=INHERITED) error=mode;
+    if (mode>=INHERITED && mode<=LATE_LOSS) error=mode;
     if (mode==PARTIAL || mode==INVALIDATE || mode==MASK_STUCK) {
         error=mode;
         assert(!display_present_begin(7) && !arms && !flushes && desk.stores);
@@ -244,6 +256,44 @@ int main(int argc,char **argv) {
         assert(display_present_frame(7) && arms==1);
         assert(desk.requests==2 && desk.exceptions==1 && desk.noops==1);
         assert(desk.trace[0].request==2 && !desk.trace[0].arm && !desk.trace[0].latch && !desk.trace[0].tiles);
+#ifdef SRVROS_AIR72_DIM
+        if (mode>=22) {
+            for(unsigned cycle=0;cycle<3;cycle++) {
+                unsigned front=desk.front;
+                uint64_t requests=desk.requests,invalidations=desk.invalidations;
+                assert(!display_present_blank(8,true) && !dark);
+                assert(display_present_blank(7,true) && dark && !desk.bound && desk.parked);
+                assert(!display_present_blank(7,true) && !live && !programmed && !desk.events);
+                assert(imr==original_mask && desk.active && display_present_owned_staging(7)->address==pixels);
+                for(unsigned b=0;b<2;b++)for(unsigned k=0;k<DESK_PAGES;k++)assert(table[b][k]==NATIVE_DUMMY);
+                unsigned before=arms;
+                if(mode==23)table[1][22]++;
+                if(mode==24)error=READER;
+                if(mode==25)live=desk_gpu[0];
+                if(mode==26)error=INVALIDATE;
+                if(mode==27)error=UNCERTAIN;
+                if(mode>=23 && mode<=27) {
+                    assert(!display_present_blank(7,false) && dark && desk.fault);
+                    assert(arms==before+(mode==27));
+                    assert(!display_present_blank(7,false) && arms==before+(mode==27));
+                    return 0;
+                }
+                refuse_light=mode==28;
+                if(refuse_light)assert(!display_present_blank(7,false) && dark && !desk.parked);
+                refuse_light=false;
+                assert(display_present_blank(7,false) && !dark && desk.front==front && desk.bound);
+                assert(arms==before+1 && desk.sessions==1 && desk.requests==requests);
+                assert(desk.invalidations==invalidations+2 && !desk.parked);
+                check_image(pixels);
+                pixels[0]++;
+                display_present_damage(0,0,1,1);
+                assert(display_present_frame(7));
+                check_image(pixels);
+            }
+            assert(display_present_blank(7,true) && display_present_end(7) && !dark && !live);
+            return 0;
+        }
+#endif
         if (mode && mode<INHERITED) {
             error=mode;
             if (mode==STALE) iir|=DESK_DONE;
