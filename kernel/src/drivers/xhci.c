@@ -5567,6 +5567,38 @@ static bool sleep_same_device(const struct xhci_device *old,const struct xhci_de
         bytes_equal(old->descriptor_buffer,fresh->descriptor_buffer,n);
 }
 
+/* Only asynchronous port notifications can precede the exact completion.
+ * Do not route a single event through the normal USB dispatcher. */
+static bool sleep_fresh_noop(void) {
+    if (!xhci.command_ring || !xhci.event_ring || xhci.command_enqueue || xhci.event_dequeue ||
+        !xhci.command_cycle || !xhci.event_cycle || xhci.command_ring[0].control) return false;
+    xhci.command_ring[0].control=(XHCI_TRB_TYPE_NOOP<<10)|1;
+    xhci.command_enqueue=1;
+    db_write32(0,0);
+    for (unsigned spin=0;spin<XHCI_COMMAND_TIMEOUT && xhci.event_dequeue<XHCI_EVENT_TRB_COUNT-1;spin++) {
+        const volatile struct xhci_trb *e=&xhci.event_ring[xhci.event_dequeue];
+        uint32_t control=e->control;
+        if (!(control&1)) {
+            if (!(spin&1023) && (op_read32(XHCI_OP_USBSTS)&0x1f05u)) return false;
+            __asm__ volatile ("pause");
+            continue;
+        }
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        uint64_t pointer=e->parameter_low|((uint64_t)e->parameter_high<<32);
+        unsigned type=(control>>10)&63;
+        if ((e->status>>24)!=1) return false;
+        if (type==34) {
+            unsigned port=(pointer>>24)&255;
+            if (!port || port>xhci.port_count) return false;
+        } else if (type!=XHCI_TRB_TYPE_COMMAND_COMPLETION || (control>>24) ||
+                   pointer!=xhci.command_ring_phys) return false;
+        xhci.event_dequeue++;
+        rt_write64(XHCI_INTR0+XHCI_INTR_ERDP,(xhci.event_ring_phys+16*xhci.event_dequeue)|8);
+        if (type==XHCI_TRB_TYPE_COMMAND_COMPLETION) return true;
+    }
+    return false;
+}
+
 /* One-shot, workspace-only rehearsal. HCRST invalidates ALL slot IDs.
  * Pin the previous DMA allocations until reboot. No old ring, slot or
  * endpoint doorbell may be used to recover the new controller. */
@@ -5610,8 +5642,11 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
     if(pci_read_config16(xhci.pci,4)!=pci)return "reset-master";
     program_rings();
     if(!sleep_registers(pci,0))return "reset-rings";
-    if(!start_controller() ||
-       !sleep_registers(pci,XHCI_USBCMD_RUN) || !submit_command(XHCI_TRB_TYPE_NOOP,0,NULL))return "reset-start";
+    if(!start_controller() || !sleep_registers(pci,XHCI_USBCMD_RUN))return "reset-start";
+    if(lost) {
+        if(!sleep_fresh_noop())return "reset-noop";
+        console_write("xhci-reset-command: fresh=1 completion=1 dispatch=0\n");
+    } else if(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL))return "reset-start";
     xhci.operational=true;
     /* The pre-halt Air topology requires this exact reader. HCRST
      * invalidated its old slot. Never enumerate it in this generation.
@@ -5731,7 +5766,7 @@ static enum xhci_air72_result air72_caps_compare(const struct air72_caps *a,cons
 /* Match the legacy semaphore to the exact extended capability observed
  * before sleep. Only walk the Air's one verified extended register page. */
 static uint32_t air72_legacy_offset,air72_legacy_id;
-static bool air72_reset_armed,air72_reset_attempted;
+static bool air72_reset_armed,air72_reset_attempted,air72_reset_clean;
 
 static uint32_t air72_legacy_find(void) {
     uint32_t off=(xhci.hcc_params1>>16)*4;
@@ -5859,8 +5894,11 @@ enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
         op_read32(XHCI_OP_PAGESIZE)!=xhci.page_size) return XHCI_AIR_POST_RESET;
     if (!air72_bindings_clear() || !air72_bindings_clear()) return XHCI_AIR_STALE;
     if (!air72_usb_owner(p,false) || !air72_legacy_quiet()) return XHCI_AIR_POST_RESET;
+    air72_reset_clean=true;
     return XHCI_AIR_RESET_OK;
 }
+
+#include "xhci_air72_command.inc"
 
 /* After actual sleep, a stale slot table and missing link state are
  * expected. Only read MMIO after the platform recovered the exact BAR

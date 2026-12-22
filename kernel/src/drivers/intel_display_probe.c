@@ -931,6 +931,11 @@ static bool dma_table_current(void) {
     }
     return true;
 }
+/* Reuse the boot-time DMAR and firmware memory map checks before
+ * creating the Air sleep fixture's separate read-only aperture. */
+bool intel_dma_air_peer_resource(void) {
+    return dma_table_current() && dma_resource_at(INTEL_DMA_AIR_PEER_UNIT);
+}
 static bool dma_guard(void *opaque) {
     struct backing_adapter *a=opaque;struct intel_scanout_clock clock;
     dma_guards++;dma_checked=dma_passed=dma_failed=0;

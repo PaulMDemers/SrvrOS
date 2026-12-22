@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-7]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-8]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -312,13 +312,20 @@ def verify_entry_start(log):
     elif ports:
         raise ValueError("Unexpected Air root ports")
     nhi = [line for line in log.splitlines() if line.startswith("air72-thunderbolt")]
-    if revision == 17:
+    if revision >= 17:
         ready = re.fullmatch(r"air72-thunderbolt: switch=0x0{15}7 command=0x0{15}7 "
                              r"polls=([1-9][0-9]{0,2}) ready=1 sleep=0", nhi[0]) if len(nhi)==1 else None
         if not ready or int(ready[1]) > 251 or not previous < log.index(nhi[0]) < log.index(rows[0]):
             raise ValueError("Missing or invalid Thunderbolt readiness")
     elif nhi:
         raise ValueError("Unexpected Thunderbolt readiness")
+    command = [line for line in log.splitlines() if line.startswith("air72-command")]
+    if revision == 18:
+        if (command != ["air72-command: direct=1 fresh=1 sleep=0"] or
+                not log.index(nhi[0]) < log.index(command[0]) < log.index(rows[0])):
+            raise ValueError("Missing or invalid Air USB command preparation")
+    elif command:
+        raise ValueError("Unexpected Air USB command preparation")
     if any(s in log for s in ("air72-s3:", "air72-step:", "air72-source-stop:", "s3-dispatch:", "s3-vector:",
                               "air72-controller:", "air72-policy: preparation refused",
                               "workspace-log: snapshot=exit.log", "exception:", "deskd: opening")):
@@ -334,9 +341,9 @@ def verify_entry_start(log):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 17 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 18 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 17:
+    if 4 <= revision <= 18:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -416,6 +423,13 @@ def wake_observation(revision, count, second=None, *repeat):
         if revision == 17:
             groups[4] = ("PCI verified, timer prerequisites failed", "PCI verified, interrupt restore failed",
                          "PCI verified, isolated delivery or shutdown failed", "PCI verified, isolated timer delivered")
+        if revision == 18:
+            groups[2] = groups[2][:3] + ("PCI resource repair or readback failed",)
+            groups[3] = ("timer prerequisites failed", "interrupt restore or delivery failed",
+                         "controller halt, DMA withdrawal or final verification failed",
+                         "DMA, USB decode or root prerequisite failed")
+            groups[4] = ("fresh controller bindings failed", "controller start failed",
+                         "command completion or ring check failed", "isolated USB command completed and halted")
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         result = dict(short=(count, second), long_end=True, meaning=groups[count][second-1])
@@ -1362,7 +1376,7 @@ if __name__ == "__main__":
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, pass both groups on revisions 4 through 17 and optionally both copies on 12 through 17")
+                        help="one observed count per long ending, pass both groups on revisions 4 through 18 and optionally both copies on 12 through 18")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")

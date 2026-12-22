@@ -1,0 +1,84 @@
+/* Terminal Air S3 probe. Reserve a disjoint generation before sleep.
+ * Both generations stay pinned, even after timeout or a failed halt.
+ * No slot commands, port writes, transfer events or device callbacks. */
+enum { AIR_SCRATCH = 16, AIR_PAGES = 5 + AIR_SCRATCH };
+static uint64_t air_arena;
+
+bool xhci_air72_reserve(void) {
+    if (air_arena || !air72_reset_armed || air72_reset_attempted ||
+        !air72_usb_owner(xhci.pci,true) || required_scratchpads(xhci.hcs_params2)!=AIR_SCRATCH ||
+        xhci.db_base!=0x3000) return false;
+    air_arena=pmm_alloc_frames_tagged(AIR_PAGES,PMM_FRAME_DMA);
+    if (!air_arena) return false;
+    zero_bytes(pmm_phys_to_virt(air_arena),AIR_PAGES*PMM_FRAME_SIZE);
+    return true;
+}
+
+static void air72_fresh_rings(void) {
+    /* HCRST consumed the old slots. Keep operational false so there
+     * is no path from their software records to the new controller. */
+    zero_bytes(pmm_phys_to_virt(air_arena),AIR_PAGES*PMM_FRAME_SIZE);
+    xhci.dcbaa_phys=air_arena;
+    xhci.command_ring_phys=air_arena+PMM_FRAME_SIZE;
+    xhci.event_ring_phys=air_arena+2*PMM_FRAME_SIZE;
+    xhci.erst_phys=air_arena+3*PMM_FRAME_SIZE;
+    xhci.scratchpad_array_phys=air_arena+4*PMM_FRAME_SIZE;
+    xhci.dcbaa=pmm_phys_to_virt(xhci.dcbaa_phys);
+    xhci.command_ring=pmm_phys_to_virt(xhci.command_ring_phys);
+    xhci.event_ring=pmm_phys_to_virt(xhci.event_ring_phys);
+    xhci.erst=pmm_phys_to_virt(xhci.erst_phys);
+    xhci.dcbaa[0]=xhci.scratchpad_array_phys;
+    uint64_t *array=pmm_phys_to_virt(xhci.scratchpad_array_phys);
+    for (unsigned i=0;i<AIR_SCRATCH;i++) array[i]=air_arena+(5+i)*PMM_FRAME_SIZE;
+    xhci.erst[0]=(struct xhci_erst_entry){xhci.event_ring_phys,XHCI_EVENT_TRB_COUNT,0};
+    write_link_trb(xhci.command_ring,xhci.command_ring_phys,true);
+    xhci.command_enqueue=xhci.event_dequeue=0;
+    xhci.command_cycle=xhci.event_cycle=true;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+
+static bool air72_bound(uint16_t pci,uint32_t run) {
+    uint64_t intr=xhci.rt_base+XHCI_INTR0;
+    return sleep_registers(pci,run) && air72_legacy_quiet() &&
+        !(mmio_read32(intr+XHCI_INTR_IMAN)&2) &&
+        (mmio_read32(intr+XHCI_INTR_ERSTSZ)&0xffff)==1 &&
+        (sleep_read_pair(intr+XHCI_INTR_ERDP)&~15ull)==xhci.event_ring_phys+16*xhci.event_dequeue;
+}
+
+static bool air72_master(const struct pci_device *p,uint16_t command) {
+    return pci_read_config32(p,0)==0x9cb18086 && pci_read_config32(p,16)==0xc1600004 &&
+        !pci_read_config32(p,20) && pci_read_config16(p,4)==command;
+}
+
+enum xhci_air72_command_result xhci_air72_command(const struct pci_device *p,bool (*dma_ready)(void)) {
+    if (!air72_reset_clean) return XHCI_AIR_BIND;
+    air72_reset_clean=false;
+    if (!air_arena || !dma_ready || !air72_reset_attempted || xhci.stopping || xhci.command_pending ||
+        xhci.command_failed || xhci.sync_users || xhci.db_base!=0x3000 ||
+        xhci_air72_wake(p)!=XHCI_AIR_MATCH || !air72_bindings_clear()) return XHCI_AIR_BIND;
+    uint16_t paused=pci_read_config16(p,4), active=paused|4;
+    air72_fresh_rings();
+    if (!dma_ready() || !air72_usb_owner(p,false) || !air72_legacy_quiet() ||
+        !air72_bindings_clear() || !air72_master(p,paused)) return XHCI_AIR_BIND;
+    /* ERSTBA may trigger a fetch before Run. Require DMA first. */
+    enum xhci_air72_command_result result=XHCI_AIR_BIND;
+    pci_write_config16(p,4,active);
+    if (air72_master(p,active)) {
+        program_rings();
+        if (air72_bound(active,0)) {
+            result=XHCI_AIR_RUN;
+            if (start_controller() && air72_bound(active,XHCI_USBCMD_RUN)) {
+                result=XHCI_AIR_COMPLETION;
+                if (sleep_fresh_noop() && air72_bound(active,XHCI_USBCMD_RUN)) result=XHCI_AIR_DONE;
+            }
+        }
+    }
+    /* Attempt revocation even when Run or halt timed out. Never replay
+     * a saved command onto a different function. */
+    if (!air72_master(p,active)) return air72_master(p,paused)?XHCI_AIR_BIND:XHCI_AIR_STOP;
+    bool halted=halt_controller() && !(op_read32(XHCI_OP_USBSTS)&0x1f04u);
+    if (!air72_master(p,active)) return XHCI_AIR_STOP;
+    pci_write_config16(p,4,paused);
+    if (!air72_master(p,paused) || !halted || !dma_ready()) return XHCI_AIR_STOP;
+    return result;
+}

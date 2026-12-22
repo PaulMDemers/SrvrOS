@@ -27,6 +27,44 @@ enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
     if (usb_fault==90) cfg[8][7]^=1;
     return XHCI_AIR_RESET_OK;
 }
+static unsigned command_test,command_calls;
+static bool air_dma_ready(void) { return command_test!=5; }
+static bool scheduler_s3_parked(void) { return command_test!=6; }
+static bool lapic_periodic_timer_paused(void) { return command_test!=7; }
+enum xhci_air72_command_result xhci_air72_command(const struct pci_device *p,bool (*guard)(void)) {
+    assert(p==dev+3 && guard() && probes==1 && !command_calls++ && (cfg[3][1]&7)==2);
+    if (command_test==9) cfg[1][4]^=0x1000000;
+    return command_test<=4 ? (enum xhci_air72_command_result)command_test : XHCI_AIR_DONE;
+}
+#include "../kernel/src/arch/x86_64/air72_command_probe.inc"
+#include "../kernel/src/arch/x86_64/air72_dma.h"
+
+static bool dma_read_test(void *arg,uint32_t offset,uint32_t *value) {
+    unsigned *count=arg;
+    static const uint32_t registers[32]={[0]=16,[2]=0x20660462,[3]=0xd2008c,[4]=0xf010da,[7]=0x41000000};
+    assert(offset<=0x7c && !(offset&3));
+    if (++*count==command_test) return false;
+    *value=registers[offset/4];
+    if (command_test==100 && offset==28) *value|=1u<<31;
+    if (command_test==101 && offset==0x64) *value=1;
+    if (command_test==102 && offset==8) *value^=1;
+    if (command_test==103 && offset==32 && *count>24) *value=4096;
+    if (command_test==104 && offset==28 && *count>24) *value=0;
+    return true;
+}
+static void test_air_dma(void) {
+    unsigned count=0;
+    struct intel_dma_io io={.ctx=&count,.read=dma_read_test};
+    command_test=0;
+    assert(air_dma_untranslated(&io) && count==48);
+    for (command_test=1;command_test<=104;command_test++) {
+        if (command_test>48 && command_test<100) continue;
+        count=0;
+        assert(!air_dma_untranslated(&io));
+    }
+    puts("air72-dma: PASS translation, protected memory, unstable root, identity and 48 read faults");
+}
+
 static void root_write(const struct pci_device *p,uint8_t off,uint32_t value,bool half) {
     unsigned i=p-dev;
     assert(i<AIR_ROOT_COUNT && i!=3 && probes==1 && !(cfg[i][1]&7) && (cfg[3][1]&7)==2);
@@ -491,6 +529,19 @@ static void test_air_wake(void) {
         }
         if (usb_fault==36 || usb_fault==37 || usb_fault==41)
             assert((uint16_t)cfg[3][1]==0x400);
+        if (!usb_fault) {
+            const unsigned signals[]={41,42,43,33,44,34,34,34,34,33};
+            for (command_test=0;command_test<10;command_test++) {
+                usb_commands=command_calls=0;
+                uint32_t saved=cfg[1][4];
+                if (command_test==8) cfg[1][4]^=0x1000000;
+                assert(air_command_probe(&s)==signals[command_test]);
+                assert(command_calls==(command_test<=4 || command_test==9));
+                assert(!(cfg[3][1]&7) && usb_commands==command_calls*2);
+                cfg[1][4]=saved;
+            }
+            puts("air72-command: PASS halted decode loan, timer guards, DMA refusal, root drift and rollback");
+        }
     }
     uint32_t disabled[]={0x10100,0xf0,0xfff0,0x1fff1,UINT32_MAX,0,0};
     assert(!air_window_error(disabled));
@@ -530,6 +581,7 @@ static void test_nhi_ready(void) {
 }
 
 int main(void) {
+    test_air_dma();
     test_nhi_ready();
     test_air_wake();
     test_routes();

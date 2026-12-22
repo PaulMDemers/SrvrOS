@@ -18,6 +18,7 @@
 #include "descriptor_tables.h"
 #include "air72_peers.inc"
 #include "air72_pci_wake.inc"
+#include "air72_dma.h"
 #include "io.h"
 #include "ioapic.h"
 #include "lapic.h"
@@ -655,6 +656,9 @@ static uint64_t air72_resources(const struct pci_device **found) {
 enum { S3_WAKE_FLOOR = 0x10000 };
 static bool air_prepared, air_entry_ready;
 static bool air_entry_resources(const uint8_t *fadt, unsigned size);
+#include "air72_usb_command.inc"
+#include "air72_command_probe.inc"
+
 bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry) {
     if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) return true;
     const struct pci_device *gpu;
@@ -700,8 +704,9 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "If still dark, tap power ONCE and release. Count TWO groups of 1-4 short flashes.\n"
                       "Each group ends with a LONG light. The pair repeats once after a pause.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
-        air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=17 sleep=0\n",
+        air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
+            air_command_reserve() && console_sync() && smc_air72_signal_start();
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=18 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }

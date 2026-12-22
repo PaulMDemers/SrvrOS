@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 17 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 18 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -992,7 +992,7 @@ A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps normal interrupt handlers offline, leaves storage unmounted
 and never draws
-to the display after requesting sleep. Revisions 6 through 17 can recover the
+to the display after requesting sleep. Revisions 6 through 18 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1576,10 +1576,53 @@ Q35 exercises this probe after guest S3 and then verifies normal
 timer delivery. The Air sends its result and resets with USB DMA
 disabled. Leave the lid open and let Ubuntu start after each run.
 
+### Revision 18 isolated USB command
+
+Release 94b96c95c7413ebb returned 4–4 on the Air. Revision 17
+verified timer delivery with the scheduler parked. Thunderbolt
+responded on the first read. The observer saved the startup log.
+The operator supplied the wake result.
+
+Before sleep, check the exact Air DMAR and the memory map. Map the
+include-all unit read-only. Require two stable samples with translation
+and protected memory disabled. Leave the remapper untouched. Reserve
+21 fresh 4 KiB pages for the device table, command ring, event ring,
+event table, scratchpad array and 16 scratchpads. Require one
+air72-command receipt after the Thunderbolt check.
+
+After the revision 17 checks, repeat the root resource comparison
+and DMA checks. Require a clean halted controller with no old ring
+bindings. Keep old allocations pinned. Enable mastering for the
+new tables before programming ERSTBA. Leave interrupts disabled.
+Submit a single No Op using doorbell zero. Accept intervening port
+notifications without dispatching them. Require the exact command
+pointer and a successful completion. No slot is enabled, no port
+is reset and no disk requests are made after wake.
+
+Halt the controller, withdraw mastering, return borrowed memory
+decode and check the root image again. Do not free either generation
+on any path. The Air still signals the result and resets. Q35 uses
+the same polling routine on fresh rings after S3, then enumerates
+its virtual drive and checks the saved sector.
+
+The first row and pairs 2–1 through 2–3 retain their earlier meanings.
+
+| Short flashes | Result |
+| --- | --- |
+| 2–4 | PCI resource repair or readback failed |
+| 3–1 | Timer prerequisites failed |
+| 3–2 | Interrupt restore or isolated delivery failed |
+| 3–3 | Controller halt, DMA withdrawal or final checks failed |
+| 3–4 | DMA, USB decode or root prerequisite failed |
+| 4–1 | Fresh controller bindings failed |
+| 4–2 | Controller start failed |
+| 4–3 | Completion or ring check failed |
+| 4–4 | No Op completed, controller halted and mastering withdrawn |
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 17 repeat that option for the second count.
-On revisions 12 through 17 include two further counts if both copies were observed.
+For revisions 4 through 18 repeat that option for the second count.
+On revisions 12 through 18 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
@@ -1593,7 +1636,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify downstream connectivity and timer interrupts after S3 on the Air,
+Verify the isolated USB command and downstream connectivity after S3 on the Air,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

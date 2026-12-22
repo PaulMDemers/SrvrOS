@@ -282,6 +282,11 @@ enum xhci_air72_reset_result {
     XHCI_AIR_TIMEOUT, XHCI_AIR_POST_RESET, XHCI_AIR_STALE, XHCI_AIR_RESET_OK
 };
 enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *device);
+bool xhci_air72_reserve(void);
+enum xhci_air72_command_result {
+    XHCI_AIR_BIND, XHCI_AIR_RUN, XHCI_AIR_COMPLETION, XHCI_AIR_STOP, XHCI_AIR_DONE
+};
+enum xhci_air72_command_result xhci_air72_command(const struct pci_device *device, bool (*dma_ready)(void));
 bool xhci_sleep_rehearse(struct block_device *parent, void (*while_halted)(void), enum xhci_sleep_mode mode);
 bool xhci_hotplug_start(void);
 bool xhci_hotplug_finish(void);

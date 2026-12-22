@@ -3858,9 +3858,9 @@ test-air72-peers: build/tests/air72-peers-host$(HOST_EXE) build/tests/air72-entr
 build/tests/air72-entry-host$(HOST_EXE): tools/test_air72_entry.c kernel/src/arch/x86_64/air72_wake.h kernel/src/arch/x86_64/air72_entry.inc kernel/src/arch/x86_64/s3_status.h kernel/src/arch/x86_64/s3_vector.h kernel/include/srvros/s3_interrupts.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
-build/tests/air72-peers-host$(HOST_EXE): tools/test_air72_peers.c kernel/src/drivers/intel_ggtt_window.c kernel/include/srvros/intel_ggtt_window.h kernel/src/arch/x86_64/air72_pci_wake.inc kernel/src/arch/x86_64/air72_wake.h kernel/src/arch/x86_64/air72_peers.inc kernel/include/srvros/pci.h kernel/include/srvros/timer.h
+build/tests/air72-peers-host$(HOST_EXE): tools/test_air72_peers.c kernel/src/arch/x86_64/air72_command_probe.inc kernel/src/arch/x86_64/air72_dma.h kernel/src/drivers/intel_dma_observe.c kernel/include/srvros/intel_dma_observe.h kernel/include/srvros/xhci.h kernel/src/drivers/intel_ggtt_window.c kernel/include/srvros/intel_ggtt_window.h kernel/src/arch/x86_64/air72_pci_wake.inc kernel/src/arch/x86_64/air72_wake.h kernel/src/arch/x86_64/air72_peers.inc kernel/include/srvros/pci.h kernel/include/srvros/timer.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_air72_peers.c kernel/src/drivers/intel_ggtt_window.c -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_air72_peers.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_dma_observe.c -o $@
 
 .PHONY: test-air72-events
 test-power: test-air72-events
@@ -7232,6 +7232,7 @@ build/tests/xhci-wpa5-host$(HOST_EXE): tools/test_xhci_wifi_wpa5.c kernel/src/dr
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_MT76_NET5_HOST_TEST -std=gnu11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< $(WIFI_PROVIDER5_SOURCE) $(WPA5_SOURCES) kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_rx.c -o $@
 build/tests/xhci-host$(HOST_EXE): kernel/src/drivers/xhci_wifi_wpa5.inc
+build/tests/xhci-host$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-cal5-mcu-host$(HOST_EXE) build/tests/xhci-fence5-host$(HOST_EXE): kernel/src/drivers/xhci_air72_command.inc
 
 .PHONY: test-wifi-wpa5-log
 test-core: test-wifi-wpa5-log

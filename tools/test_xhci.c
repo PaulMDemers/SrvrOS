@@ -225,8 +225,48 @@ static bool air_reset_wait(uint64_t us) {
 }
 bool timer_delay_us(uint64_t us) { if(air_reset_active)return air_reset_wait(us);if(rtl_test_clock){if(rtl_test_delay)return rtl_test_delay(us);assert(us==100 || us==1000);return true;}if(tune_test_device)return tune_test_delay(us);if(mac_cycle_model)return xhci_test_mac_delay(us);assert(us==(rf_wait_expected_delay?rf_wait_expected_delay:10000)); return recovery_delay_ok; }
 
+static unsigned air_command_fault,air_bells,air_checks;
+static bool air_command_active;
+static bool air_test_translation(void) {
+    assert(pci_command==2);
+    return ++air_checks!=(air_command_fault==1?1:air_command_fault==12?2:3);
+}
+static void air_command_write(uint64_t offset,uint32_t value) {
+    assert(pci_command==6 && !xhci.operational);
+    uint32_t *status=(void *)(registers+xhci.op_base+XHCI_OP_USBSTS);
+    if (offset==xhci.db_base) {
+        assert(!air_bells++ && !value && !*status);
+        assert(xhci.command_ring[0].control==((23u<<10)|1) && !xhci.command_ring[1].control);
+        assert(xhci.dcbaa[0]==air_arena+4*4096);
+        uint64_t *array=pmm_phys_to_virt(xhci.dcbaa[0]);
+        for (unsigned i=0;i<16;i++) assert(array[i]==air_arena+(5+i)*4096);
+        for (unsigned i=1;i<=32;i++) assert(!xhci.dcbaa[i]);
+        assert(!xhci.event_ring[0].control && xhci.erst->ring_segment_base==xhci.event_ring_phys);
+        if (air_command_fault==5) return;
+        struct xhci_trb *e=xhci.event_ring;
+        *e++=(struct xhci_trb){13u<<24,0,1u<<24,(34u<<10)|1};
+        *e=(struct xhci_trb){(uint32_t)xhci.command_ring_phys,xhci.command_ring_phys>>32,1u<<24,(33u<<10)|1};
+        if (air_command_fault==6) e->parameter_low+=16;
+        if (air_command_fault==7) e->status=2u<<24;
+        if (air_command_fault==8) e->control|=1u<<24;
+        if (air_command_fault==9) e->control=(32u<<10)|1;
+        if (air_command_fault==10) e[-1].parameter_low=16u<<24;
+        if (air_command_fault==13) reject_bus_master=true;
+        return;
+    }
+    if (offset==xhci.op_base+XHCI_OP_USBSTS) return;
+    if (offset==xhci.op_base) {
+        assert(value<=1);
+        if (value && air_command_fault!=4) *status=0;
+        if (!value && air_command_fault!=11) *status=XHCI_USBSTS_HCH;
+    }
+    if (offset==xhci.op_base+XHCI_OP_DCBAAP && air_command_fault==3) return;
+    assert(offset<xhci.op_base+XHCI_OP_PORTS || offset>=xhci.rt_base+XHCI_INTR0);
+    *(uint32_t *)(registers+offset)=value;
+}
 static void xhci_test_write32(uint64_t offset, uint32_t value) {
     assert(!air_wake_active);
+    if (air_command_active) {air_command_write(offset,value);return;}
     if (air_reset_active) {
         assert(pci_command==2);
         if (offset==0x8000) {
@@ -10472,6 +10512,42 @@ static uint32_t *air72_fixture(void) {
     return status;
 }
 
+static void test_air72_command(void) {
+    for (unsigned f=0;f<=17;f++) {
+        air72_fixture();
+        air_arena=air_bells=air_checks=0;
+        air72_reset_clean=false;
+        xhci.db_base=0x3000;
+        pci_command=6;
+        xhci.operational=true;
+        if (f==14) fail_after=20;
+        assert(xhci_air72_reserve()==(f!=14));
+        assert(!xhci_air72_reserve());
+        pci_command=2;
+        xhci.operational=false;
+        assert(xhci_air72_command(xhci.pci,air_test_translation)==XHCI_AIR_BIND);
+        air_reset_active=true;
+        air_reset_fault=air_reset_count=air_reset_delay=0;
+        assert(xhci_air72_reset(xhci.pci)==XHCI_AIR_RESET_OK);
+        air_reset_active=false;
+        air_command_active=true;
+        air_command_fault=f;
+        if (f==2) reject_bus_master=true;
+        if (f==15) registers[xhci.op_base+XHCI_OP_DCBAAP]=64;
+        if (f==16) xhci.command_pending=true;
+        if (f==17) xhci.stopping=true;
+        enum xhci_air72_command_result result=xhci_air72_command(xhci.pci,air_test_translation);
+        assert(result==(!f?XHCI_AIR_DONE:f<=3 || f>=14?XHCI_AIR_BIND:f==4?XHCI_AIR_RUN:
+                        f<=10?XHCI_AIR_COMPLETION:XHCI_AIR_STOP));
+        assert(!xhci.operational && !freed && pci_command==(f==13?6:2));
+        assert(xhci_air72_command(xhci.pci,air_test_translation)==XHCI_AIR_BIND);
+        assert(air_bells==(!f || (f>=5 && f<=13)));
+        air_command_active=false;
+    }
+    workspace_only=false;
+    puts("xhci-air-command: PASS fresh rings, exact completion, port events, faults, halt and DMA withdrawal");
+}
+
 static void test_air72_reset(void) {
     static const enum xhci_air72_reset_result expected[]={
         XHCI_AIR_RESET_OK, XHCI_AIR_RESET_OK, XHCI_AIR_LEGACY, XHCI_AIR_BIOS, XHCI_AIR_SMI,
@@ -10629,6 +10705,7 @@ static void test_sleep_identity(void) {
 static void test_sleep_rehearsal(void) {
     test_sleep_decode();
     test_air72_reset();
+    test_air72_command();
     test_sleep_identity();
     test_workspace_port();
     test_controller_image();

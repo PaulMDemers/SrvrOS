@@ -235,6 +235,7 @@ def main():
             b"s3-fixture: resumed=1") < report.index(wake_line) < report.index(
             b"q35-s3-usb: bar_restored=1") < report.index(
             b"q35-s3-usb: decode=1 master_off=1 halted=1 state_lost=1") < report.index(
+            b"xhci-reset-command: fresh=1 completion=1 dispatch=0") < report.index(
             b"xhci-reset: halted=1 cleared=1 fresh=1 devices=1 port=1 speed=4 "
             b"serial=1 descriptors=1 geometry=1 sector=1") < report.index(
             b"xhci-state: restored=0 command_ring=1 resumed=1") < report.index(

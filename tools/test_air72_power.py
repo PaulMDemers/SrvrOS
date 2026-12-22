@@ -395,7 +395,19 @@ class ConnectedPower(unittest.TestCase):
                 result = wake_observation(17, a, b, a, b)
                 self.assertEqual(result["meaning"].startswith("PCI verified"), a == 4)
                 self.assertEqual("timer delivered" in result["meaning"], a == b == 4)
-        for bad_pattern in ((17, 4), (17, 4, 3, 4, 4), (17, 4, 2, 4),
+        reserved = "air72-command: direct=1 fresh=1 sleep=0"
+        usb = clock.replace("revision=17", "revision=18").replace("air72-entry:", reserved+"\nair72-entry:")
+        self.assertEqual(verify_entry_start(usb), dict(start, revision=18))
+        for bad in (usb.replace(reserved, ""), usb+reserved, usb.replace("direct=1", "direct=0"),
+                    usb.replace("fresh=1", "fresh=0"), usb.replace("revision=18", "revision=17"),
+                    usb.replace(ready+"\n"+reserved, reserved+"\n"+ready)):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
+        for a in range(1, 5):
+            for b in range(1, 5):
+                result = wake_observation(18, a, b, a, b)
+                self.assertEqual("completed and halted" in result["meaning"], a == b == 4)
+        for bad_pattern in ((18, 4), (18, 4, 3, 4, 4), (18, 4, 2, 4), (17, 4), (17, 4, 3, 4, 4), (17, 4, 2, 4),
                             (16, 2), (16, 1, 3, 2, 3), (16, 2, 3, 2),
                             (15, 2), (15, 3, 2, 3, 3), (15, 2, 3, 2),
                             (14, 2), (14, 2, 3, 2, 4), (14, 2, 3, 2),

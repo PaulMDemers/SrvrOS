@@ -392,6 +392,19 @@ static unsigned air_restore_windows(const struct air_routes *s,struct air_root_i
     return 0;
 }
 
+static bool air_root_matches_saved(const struct air_routes *s,const struct air_root_image *image) {
+    /* Compare the final image to the pre-sleep assignments independently
+     * of the per-write expectations, excluding only secondary latency. */
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+        if (i==AIR_USB_INDEX) continue;
+        for (unsigned k=0;k<(air_root_bridge(i)?9u:6u);k++) {
+            uint32_t mask=air_root_bridge(i) && k==2 ? AIR_BUS_MASK : UINT32_MAX;
+            if ((image[i].word[k]^air_saved_word(s,i,k))&mask) return false;
+        }
+    }
+    return true;
+}
+
 /* A bridge can route config cycles even with decoding disabled. Remove
  * every displaced route before assigning any saved range. With both sets
  * disjoint and all retained ranges identical, no intermediate overlap is
@@ -459,15 +472,7 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
     }
     if (!air_root_image_check(s,image,usb_command,false)) return AIR_ROOT_POST;
     if (held) return held;
-    /* Compare the final image to the pre-sleep assignments independently
-     * of the per-write expectations, excluding only secondary latency. */
-    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
-        if (i==AIR_USB_INDEX) continue;
-        for (unsigned k=0;k<(air_root_bridge(i)?9u:6u);k++) {
-            uint32_t mask=air_root_bridge(i) && k==2 ? AIR_BUS_MASK : UINT32_MAX;
-            if ((image[i].word[k]^air_saved_word(s,i,k))&mask) return AIR_ROOT_POST;
-        }
-    }
+    if (!air_root_matches_saved(s,image)) return AIR_ROOT_POST;
     if (changed==AIR_BRIDGE) return AIR_BRIDGE_RESTORED;
     if (changed==AIR_ENDPOINT) return AIR_ENDPOINT_RESTORED;
     return changed?AIR_BOTH_RESTORED:AIR_ROOT_SAME;
@@ -487,7 +492,7 @@ static unsigned air_wake_pci(struct air_routes *s) {
     if (!air_usb_selected(p,command,bar)) return AIR_USB_FENCE;
 
     /* Keep INTx disable. Withdraw bus mastering and, before moving
-     * either half, memory decode. Never grant DMA again on this path.
+     * either half, memory decode. No DMA during root repair.
      * Revocation does not drain writes. Buffers stay pinned to reset. */
     bool relocate=bar!=AIR_USB_BAR;
     uint16_t fenced=command & ~(relocate ? 6u : 4u);
