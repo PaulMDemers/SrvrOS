@@ -11512,3 +11512,39 @@ and verified its unchanged contents, recovery and exact staged VM
 evidence again. Preflight logs preserved in `preflight-missing-driver/`.
 The physical allocation check still runs after unmount on the retry.
 No guest payload, safety gate or boot configuration changed.
+
+#### 2026-12-22 · Native scripted stops verified
+
+Release `90939aa338a4380d`, Ubuntu boot
+`76e79e26-557d-4f83-9d61-e8742d0c7a84`, workspace `8ADF-57E0`,
+session `0006634035553d66-00`. Exit SHA-256
+`a1e5910c81f0f1f48888c481df4bf992a91e1e47e7c4c29ae57a3c2a3f5eeaaf`.
+The retry passed the launch checks and reached the desktop. Automatic
+return assumed per operator preference. Changed boot, normal exit,
+cleanup, empty next_entry, installed hashes, GRUB menu, Ubuntu loaders
+and both standard releases verified. GRUB lookup warnings persisted.
+Only expected metadata changed among existing USB files. Calibrated
+100 Hz tick, SSD engines running with no commands active, Wi-Fi
+fenced, translation off, GPU writes, retirement and grant zero.
+The run is complete. Do not rearm.
+
+Collected with `python3 -I -B collect.py` in
+`../hardware-macbookpro12-1/stop-90939aa338a4380d/`.
+The local `stops.csv` compares the expected and logged logical x,
+request, launch and completion scanlines, measured waits and order
+times against the saved log. All 16 stops started outside the window,
+waited 779–8855 µs and launched on lines 1122–1123. Fresh query to
+ordering was 1007–1049 µs within 1545 µs. Request to ordering was
+1812–9913 µs, median 5872.5 µs, within 20000 µs at every stop.
+The final move went from x=144 to x=128 and reached ordering in
+5425 µs. No rejected samples, missed stops or pending final image.
+
+All 96 moves were drawn. Initial eligibility was 36. The 16 stop waits
+and one short wait gained 17 with no losses. A separate RAM replay
+using `pro121_glide_retry.trace`, `deliver` and `image` applied only
+the 53 eligible generations. The full labeled envelope matched at
+each stop including repeated positions. Up to two moves in a row
+would have been dropped, with up to 34242 µs between eligible starts.
+This verifies scripted coordinates and ordered timing. Actual panel
+pixels, interactive drag smoothness and live frame skipping remain
+unverified. No production behavior changed.
