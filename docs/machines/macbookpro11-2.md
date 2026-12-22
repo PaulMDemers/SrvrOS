@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Forced shutdown and card supplies · 22 December 2026
+
+**Both supplies should switch off in the reference board's deep S5 state.
+Power loss during a host stall remains unverified.** The
+[button and supply review](macbookpro11-2-bcm4360-reset-trial.md#do-both-card-supplies-turn-off-during-a-stall)
+traces the SMC wake output that can retain Bluetooth and, on AC, WLAN
+even with the chipset sleep signals low. Bluetooth can leave USB while
+its supply remains on. Ten shutdown logs reached the normal power-off
+target. None shows the required forced transition or rail history.
+
+On 4d317cd4f with main 4ff0f466b reviewed. The offline board and
+firmware checks, paired replays and 160 Pro Python tests passed.
+Keep native STA, reset and DMA blocked. The missing evidence requires
+independent, time-aligned measurement of the controller signals and
+both supplies on the actual board. No shutdown or hardware test performed.
+
 ### HM87 watchdog measured under Ubuntu · 22 December 2026
 
 **The TCO watchdog cannot recover a stalled attachment in the observed

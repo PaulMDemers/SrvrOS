@@ -149,6 +149,75 @@ board revision, component population or card revision electrically.
   inconclusive. The [SMC samples](macbookpro11-2.md#wlan-voltage-and-smc-evidence--21-december-2026)
   already showed zero AirPort current and power with the device in D0.
 
+### Do both card supplies turn off during a stall?
+
+**Unverified on this Pro.** The chipset can enter soft-off without CPU
+progress. Both card supplies should switch off if the SMC completes the
+reference board's deep S5 sequence. The unresolved step is whether the
+SMC drops its wake-source output when the host stops progressing. There
+is no captured voltage history for that transition.
+
+**Button and controller.** On [sheet 39](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=39), J4813 pin 5
+reaches SMC_ONOFF_L through R4810. [U5000](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=41) has a G3H
+supply, a [local crystal Y5110](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=42) and distinct pins for the
+button input, PM_PWRBTN_L output and PM_SLP_S5_L feedback. This permits
+a controller response without host code. It does not establish the
+firmware's response during a stalled transaction. A single power press
+also does not meet the two-input manual SMC reset condition at U5110.
+
+**Why chipset soft-off is insufficient.** In the
+[sheet 66 state table](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=66), dS4 and dS5 show the same four
+sleep signals low on both AC and battery. SMC_PM_G2_EN stays high.
+SMC_S4_WAKESRC_EN is high in S0 and dS4, low in dS5. Gate U8170 ORs
+that signal with PM_SLP_S5_L. When the latter drops, the former alone
+determines S4_PWR_EN. R5190 pulls an undriven signal low but cannot
+guarantee that the SMC releases it. The dS4 comparison shows why the
+sleep pins are ambiguous. It does not imply a forced shutdown enters dS4.
+
+| After S0 with PM_SLP_S5_L low | Bluetooth feed | WLAN feed under sheet 66 design assumptions |
+| --- | --- | --- |
+| SMC wake output low, AC or battery | Switched off | Switched off |
+| Wake output high, AC, WLAN requested | Retained | Retained |
+| Wake output high, AC, WLAN disabled | Retained | Switched off |
+| Wake output high, battery | Retained | Expected off if the SMC enforces the battery policy |
+
+These are ideal switch states. They assume a functioning S5 supply and
+controls. They do not model discharge, backfeed or actual off time.
+
+- [U7501 on sheet 61](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=61) supplies PP3V3_S5 under SMC control.
+  [Q8002 and Q8000](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=65) switch it to PP3V3_S4. The
+  [J3501 circuit](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=34) feeds Bluetooth pin 18 through L3505.
+  PM_SLP_S4_L low selects the wake path at U3510 even if S4 power
+  remains. USB disappearance cannot certify Bluetooth power loss.
+- WLAN pin 1 receives PP3V3_WLAN through L3504 from the switched
+  U3550 path. U3550 takes its input from S5. Its open-drain control
+  PM_WLAN_EN uses a 330 kΩ pull-up R8125 to S4. Sheet 66 states an AC
+  or S0 condition but shows no separate hardware gate for it on that
+  net. Do not assume it survives a stuck controller. The specified
+  [TPS22924C discharge circuit](https://www.ti.com/product/TPS22924C)
+  acts when the switch turns off. It provides no measured off interval.
+- [SLP_WLAN#](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=12) terminates at a test point. The drawing
+  lists [BT_PWRRST_L as unused](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=70). Neither is a demonstrated
+  independent cutoff for this connector.
+
+**Archive limits.** The Pro DSDT's `_PTS` passes the target to ECSS and
+conditionally clears EWLO. [ACPI sleep preparation](https://uefi.org/specs/ACPI/6.5/16_Waking_and_Sleeping.html)
+requires host execution. A stalled CPU may never deliver that message.
+Ten recorded shutdowns in nine trial directories reached Ubuntu's
+`poweroff.target`, including a manual repeat. Eight had verified native
+exit snapshots and two had no matching session. None measured forced
+power loss. The six paired comparisons overlap these records.
+
+**Decisive observation.** With the exact board and module confirmed,
+the discriminating signals are PM_PWRBTN_L, PM_SLP_S5_L and
+SMC_S4_WAKESRC_EN, followed by S4_PWR_EN and PM_WLAN_EN. Correlate
+these with independent records of both connector supplies and
+AP_RESET_CONN_L. Require simultaneous loss for the documented dwell
+through each relevant AC or battery case, including a stalled host.
+No timer, dark screen, USB disconnect or later boot supplies that record.
+The [qualification requirements](#evidence-needed-to-change-the-decision)
+remain in force. No physical test is authorized here.
+
 ### Watchdog and software reset
 
 The saved FADT advertises a byte reset at SystemIO 0xcf9 with value
