@@ -65,7 +65,7 @@ static bool broker_open,broker_callback;
 /* Only a completely retired and durably reported session can admit a
  * successor. The DMA runs and the parked engine belong to this boot. */
 static struct {
-    unsigned number;
+    unsigned number,boot;
     bool ready,temporary,panel;
     uint64_t epoch,base,external,end;
     uint32_t position,count,asls;

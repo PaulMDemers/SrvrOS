@@ -279,10 +279,18 @@ void platform_test_hsw_endpoint_start(void){}
 bool workspace_active(void){return true;}
 bool fs_is_writable(const char *p){return !strcmp(p,"/work");}
 bool fs_statfs(const char *p,struct fs_info *f){(void)p;f->block_size=512;f->blocks_available=100;return true;}
-const struct vfs_node *vfs_lookup(const char *p){(void)p;return NULL;}
+const struct vfs_node *vfs_lookup(const char *p){
+#ifdef SRVROS_AIR62_PRESENT
+    if(scenario("repeat-boot") && !strcmp(p,"/work/srvros-work/air62-scanout-0123456789abcdef.log"))
+        return (const struct vfs_node *)p;
+#endif
+    (void)p;return NULL;
+}
 bool fs_write_file(const char *p,const uint8_t *data,uint64_t size){
 #ifdef SRVROS_AIR62_PRESENT
-    if(sessions.number>1) {
+    if(scenario("repeat-boot")) {
+        assert(!strcmp(p,"/work/srvros-work/air62-scanout-0123456789abcdef-b0002.log"));
+    } else if(sessions.number>1) {
         char name[80];
         snprintf(name,sizeof name,"/work/srvros-work/air62-scanout-0123456789abcdef-%04u.log",sessions.number);
         assert(!strcmp(p,name));
@@ -374,7 +382,7 @@ int main(int argc,char **argv){
         assert(ok && saved && freed && desk.clean && desk.ended && !client_root && !held);
         assert(stores==2*RH_TOTAL && invalidates==2 && motion_draws==4102 && flip_latches==4103);
         assert(desk.partial==4100 && pixel_checks==3 && display_access_allowed());
-    }else if(scenario("ok") || scenario("renew") || scenario("wheel") || scenario("stale") || scenario("client-error") || scenario("late")){
+    }else if(scenario("ok") || scenario("stale-power") || scenario("repeat-boot") || scenario("renew") || scenario("wheel") || scenario("stale") || scenario("client-error") || scenario("late")){
         assert(ok && saved && freed && desk.clean && desk.ended && !client_root && !held);
         assert(stores==2*RH_TOTAL && invalidates==2 && motion_draws==6 && flip_latches==7);
         assert(desk.partial==4 && pixel_checks==3 && display_access_allowed());

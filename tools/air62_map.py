@@ -65,6 +65,7 @@ PRESENT_KEYS = ("plane_writes flips copies draws slowest_us initial final starte
                 "elapsed tiles partial damage checks late worst gap first last return_latch return_last surface")
 
 
+PROVIDER_KEYS = "boot battery ac fan cpu audio keyboard panel"
 SERVICE_KEYS = "usb_wait usb_scan usb_upload usb_blocked usb_served usb_pairs usb_during_wait usb_rearmed usb_max"
 
 
@@ -156,7 +157,8 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     name = "air62-flip-v1" if flip else f"air62-map-v{version}"
     if motion:
         name = "air62-motion-v1"
-    sustained = present and header.startswith(b"air62-present-v5 ")
+    providers = present and header.startswith(b"air62-present-v6 ")
+    sustained = providers or (present and header.startswith(b"air62-present-v5 "))
     repeated = sustained or (present and header.startswith(b"air62-present-v4 "))
     service = repeated or (present and header.startswith(b"air62-present-v3 "))
     if require_service and not service:
@@ -167,7 +169,7 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     if present:
         name = "air62-present-v3" if service else "air62-present-v2" if latency else "air62-present-v1"
     if repeated:
-        name = "air62-present-v5" if sustained else "air62-present-v4"
+        name = "air62-present-v6" if providers else "air62-present-v5" if sustained else "air62-present-v4"
     if flip or pair:
         stages += "|frame"
     suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
@@ -176,6 +178,7 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     if present:
         suffix = fields(PRESENT_KEYS + (" session epoch ram_home park_reuse" if repeated else "")
                         + (" max_progress_us" if sustained else "")
+                        + (" " + PROVIDER_KEYS if providers else "")
                         + (" " + SERVICE_KEYS if service else "")
                         + (" " + LATENCY_KEYS if latency else ""))
     match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
@@ -210,6 +213,9 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
                      or m["park_reuse"] > int(reuse) or (m["stage"] == "restored"
                      and (not m["epoch"] or m["park_reuse"] != int(reuse)))):
         raise ValueError("Invalid desktop session")
+    if providers and (not 1 <= m["boot"] <= 9999 or m["ac"] > m["battery"] or
+                      any(m[k] > 1 for k in PROVIDER_KEYS.split()[1:])):
+        raise ValueError("Invalid provider status")
     if present:
         check_present(m)
         if service:
@@ -263,6 +269,10 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     # The backing subreport correctly refused empty-slot admission.
     # The separate cooperative rehearsal accounts for the alias restore.
     report["review"] = []
+    if providers:
+        missing = [k for k in ("battery", "fan", "cpu", "audio", "keyboard", "panel") if not m[k]]
+        if missing:
+            report["review"].append("unavailable " + ", ".join(missing))
     if service and (not all(m[k] for k in ("usb_wait", "usb_scan", "usb_upload", "usb_during_wait"))
                     or m["usb_rearmed"] != m["usb_served"]):
         report["review"].append("incomplete continuous input service")
@@ -288,7 +298,7 @@ def verify_sessions(reports):
         if (report["release"] != reports[0]["release"] or m.get("session") != index
                 or m["stage"] != "restored" or not m["exited"] or not m["draws"]):
             raise ValueError("Incomplete desktop session")
-        if index > 1 and (m["epoch"] <= prior["epoch"] or m["initial"] != prior["final"]
+        if index > 1 and (m.get("boot") != prior.get("boot") or m["epoch"] <= prior["epoch"] or m["initial"] != prior["final"]
                           or m["engines"][0][12] != prior["engines"][0][12]
                           or any(m[k] != prior[k] for k in ("pin", "ext", "ext_end", "asls", "nvs", "size"))):
             raise ValueError("Discontinuous desktop handback")

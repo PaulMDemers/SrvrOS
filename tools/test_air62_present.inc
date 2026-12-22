@@ -43,12 +43,12 @@ static bool reserve_root(uint64_t token){
     return true;
 }
 int64_t process_lifetime_spawn(uint64_t token,const char *path,const char *args){
-    assert(sessions.number>1 && !strcmp(path,"/init") && !strcmp(args,"--system"));
+    assert(!strcmp(path,"/init") && !strcmp(args,"--system"));
     return reserve_root(token)?42:-1;
 }
 bool process_set_reaper(uint64_t pid){return pid==42;}
 bool process_wait_startup(uint64_t pid,uint64_t timeout){
-    return pid==42 && timeout && !scenario("again-init");
+    return pid==42 && timeout && (sessions.number==1 || !scenario("again-init"));
 }
 bool process_lifetime_revoke(uint64_t token){
     assert(!irq_off && (live_tokens&token) && !(revoked&token));
@@ -89,6 +89,11 @@ bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsig
     if(ok){
         assert(!display_present_can_write(8) && !display_present_frame(8));
         assert(display_present_owned_staging(7)->address==staging);
+        if(scenario("ok")) {
+            assert(display_present_brightness(8,40)==-1);
+            assert(display_present_brightness(7,0)==50);
+            assert(display_present_brightness(7,45)==45);
+        }
         unsigned frames=scenario("sustain")?4102:6;
         for(unsigned n=0;n<frames && ok;n++){
             if(n && n%1000==0)ticks+=40000000;
@@ -139,3 +144,18 @@ struct air62_counts air62_input_end(void) {
     counts.during_wait=counts.served=counts.rearmed=motion_draws;
     return counts;
 }
+
+int backlight_air62_percent(const struct display_access_token *owner,unsigned value){
+    assert(irq_off && broker_callback && root_now==1 && display_access_pinned(owner));
+    return value?(int)value:50;
+}
+int backlight_percent(unsigned value){assert(!value && display_access_allowed());return 50;}
+int smc_air62_slider(int level){assert(level==-1);return -2;}
+void smc_battery_status(struct battery_service_status *b){
+    b->state=BATTERY_SERVICE_ACTIVE;
+    b->flags=BATTERY_CACHE_VALID|BATTERY_CACHE_AC_PRESENT|
+        (scenario("stale-power")?BATTERY_CACHE_STALE:BATTERY_CACHE_FRESH);
+}
+void smc_status(struct srv_smc_status *s){s->state=SRV_SMC_ACTIVE;s->flags=SRV_SMC_FAN_VALID;}
+void thermal_status(struct srv_thermal_status *s){s->state=SRV_THERMAL_ACTIVE;s->flags=SRV_THERMAL_CORE_VALID;}
+void audio_status(struct srv_audio_status *s){s->state=SRV_AUDIO_READY;}

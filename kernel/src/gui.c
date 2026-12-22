@@ -261,6 +261,10 @@ void gui_light_desktop(bool power_trial) {
         light_active=power_trial?SRV_LIGHT_POWER_TRIAL:SRV_LIGHT_DESKTOP;
     else light_active=0;
 }
+void gui_light_air62_present(void) {
+    gui_light_desktop(false);
+    broker_light=light_active!=0;
+}
 void gui_light_sensors(void) {
     gui_light_desktop(true);
     if(light_active) light_active=SRV_LIGHT_SENSOR_TRIAL;

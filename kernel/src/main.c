@@ -4477,13 +4477,15 @@ void kmain(void) {
     boot_set_framebuffer_quiet(false);
     workspace_boot(cmdline);
     panel62=laptop_air62_brightness_start().bound;
+#ifndef SRVROS_AIR62_PRESENT
     if(!air62_scanout_observe(ssd_release,panel62,true,true)) {
         console_write("Air6,2 mapping or USB retirement uncertain. Power cycle required.\n");
         console_sync();
         halt_forever();
     }
 #endif
-    /* Reopened Air6,2 sessions own init through a scoped lifetime. A
+#endif
+    /* Synchronized Air6,2 sessions own init through a scoped lifetime. A
      * permanent user root would prevent the next guarded GGTT bind. */
 #ifdef SRVROS_AIR62_PRESENT
     const bool scoped_init62=map62;
@@ -5477,12 +5479,16 @@ void kmain(void) {
      * Capture sessions own their mappings and finish before reaching here. */
     if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe")) {
         if(!map62)panel62 = laptop_air62_brightness_start().bound;
-        if(panel62) gui_light_desktop(false);
-        if(timer_running && init_ready) {
+        /* These kernel workers persist across scoped userspace lifetimes.
+         * They must start once, before the first synchronized Home. */
+        bool smc62=false;
+        if(timer_running && (init_ready || scoped_init62)) {
             thermal_init();
-            if(smc_air62_range_init(false)) gui_light_desktop(false);
+            smc62=smc_air62_range_init(false);
             audio_init_air62(false);
         }
+        if(scoped_init62 && panel62)gui_light_air62_present();
+        else if(panel62 || smc62)gui_light_desktop(false);
     }
     if (ehci_s3_regular) {
         const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :
@@ -5526,7 +5532,7 @@ void kmain(void) {
             console_sync();
             halt_forever();
         }
-        if (observe62 && !map62 && !air62_scanout_observe(ssd_release, panel62, backing62, ggtt62)) {
+        if (observe62 && (!map62 || scoped_init62) && !air62_scanout_observe(ssd_release, panel62, backing62, ggtt62)) {
             console_write("Display mapping retirement or USB report failed. Restart manually.\n");
             console_sync();
             halt_forever();

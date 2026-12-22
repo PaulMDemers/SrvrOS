@@ -2,6 +2,38 @@
 
 2026-12-15. Native console boot, USB persistence, raw trackpad capture desktop pointer event delivery, trial brightness controls and menu exit with automatic reporting verified.
 
+## Regular desktop (2026-12-22)
+
+Build the Air6,2 presentation kernel and Home image with
+`make -j3 build/air62-present/srvros.elf build/air62-home-image/initramfs.tar`.
+With the hardware boot prerequisites built, stage with
+`python3 tools/hardware_boot.py stage --air62-desktop-volume UUID`, replacing
+UUID with the prepared workspace volume ID. This selects synchronized Home
+(v27). The explicit `--air62-home-volume UUID` retains direct framebuffer
+recovery.
+
+Home starts once with continuous trackpad servicing and no session time
+limit. The progress watchdog remains active. Exit from the top menu to
+Console. Use `desktop` to reopen USB Home, `desktop ram` for a temporary
+session with the prepared workspace attached, or `reboot` to leave.
+Only `desktop ssd` requests internal read-only access. The previous SSD
+shutdown interrupt-status refusal remains under investigation. Keep the
+USB attached on any refusal and follow the console recovery instructions.
+
+Each synchronized session owns a separate system init and desktop process
+tree. Kernel services start before the first launch and survive reopening.
+The v6 report records fresh battery and AC status, CPU, fan, speaker,
+keyboard light and panel availability on exit. An AC flag of zero with
+no fresh battery sample means unknown. A repeat boot of the same release
+uses a new report suffix such as `-b0002`. Additional launches append a
+session number. Preserve the reports for diagnostics.
+
+The preceding sustained build completed three operator-accepted sessions
+with 1,505 flips, no late latches and all 2,712 mappings restored each time.
+The operator waived the extended duration check. The longest recorded
+session was 21.6 seconds. The integrated service startup and battery
+indicator still need physical confirmation on the synchronized profile.
+
 ## Scope and coordination
 
 Branch `device/macbookair6-2/bringup` starts at `ef378a198` on main.

@@ -3579,9 +3579,7 @@ int main(int argc,char **argv) {
             !access("/ssd",R_OK)?"Home on USB. Internal SSD is read-only in Files.":"Home on USB. Keep the drive connected.");
         desk_log("air62-home: location=%s preferences=%s supervised=%u\n",s.home,s.preferences.path,session_child);
         if(air62_present) {
-            strcpy(s.scene.notice,air62_ram?"Temporary RAM Home. Use the top menu to return to Console.":
-                air62_reopen?"Synchronized Home. Use the top menu to return to Console.":
-                "USB Home. Exit to Console to start the second session.");
+            /* Keep the ordinary Home notice, including read-only SSD status. */
             spawn_app(&s,DESK_APP_FILES,"");
         }
         if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");

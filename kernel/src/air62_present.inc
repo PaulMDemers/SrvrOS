@@ -3,6 +3,7 @@
 #include <srvros/process.h>
 #include <srvros/scheduler.h>
 #include "drivers/air62_pointer.h"
+#include <srvros/backlight.h>
 
 static struct {
     struct hsw_wake_result *wake;
@@ -162,7 +163,18 @@ static bool desk_end(void) {
     desk.active=false;desk.ended=true;
     return true;
 }
+static int desk_brightness(unsigned percent) {
+    if(!desk.active || !desk_ready() || !sessions.panel || broker_callback ||
+       flip_arms!=flip_latches || !display_access_pinned(&trial.s->token))return -1;
+    broker_callback=true;
+    int level=-1;
+    if(ownership() && flip_state(desk.wake,desk.io,expected_surface,flip_counts[flip_arms%(FLIP_N+1)]))
+        level=backlight_air62_percent(&trial.s->token,percent);
+    broker_callback=false;
+    return level;
+}
 static const struct display_present_backend desk_backend={
+    .brightness=desk_brightness,
     .prepare=desk_prepare,.available=desk_ready,.active=desk_active,.begin=desk_begin,
     .damage=desk_damage,.frame=desk_frame,.end=desk_end,.set_checkpoint=desk_set_checkpoint
 };
@@ -185,7 +197,7 @@ static bool desk_launch(void) {
     unsigned status=1;
     uint64_t client=process_lifetime_create(),services=0;
     bool ready=client!=0;
-    if(ready && sessions.number>1) {
+    if(ready) {
         services=process_lifetime_create();
         int64_t pid=services?process_lifetime_spawn(services,"/init","--system"):-1;
         ready=pid>0 && process_set_reaper(pid) && process_wait_startup(pid,300);

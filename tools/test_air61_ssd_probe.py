@@ -106,7 +106,7 @@ class Probe(unittest.TestCase):
 
     def test_air62_desktop_profile_selection(self):
         for revision, options in (
-                (20, dict(air62_desktop_volume=VOLUME)),
+                (27, dict(air62_desktop_volume=VOLUME)),
                 (27, dict(air62_desktop_volume=VOLUME, air62_present=True)),
                 (26, dict(air62_desktop_volume=VOLUME, air62_motion=True)),
                 (25, dict(air62_desktop_volume=VOLUME, air62_flip=True)),

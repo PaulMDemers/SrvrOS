@@ -1697,6 +1697,16 @@ static void home62_desktop(const char *mode) {
 
 static bool prepare_power_transition(const char *action) {
     if (ssd_session && !ssd_finish(true)) return false;
+#ifdef SRVROS_AIR62_PRESENT
+    if(home62.cmdline) {
+        bool quiet=audio_home_finish();
+        bool stopped=smc_quiesce();
+        if(!quiet || !stopped) {
+            console_write("Audio or keyboard light shutdown unverified. Keep USB attached.\n");
+            return false;
+        }
+    }
+#endif
     if (home62.hold) {
         if (!workspace_sync() || !workspace_mount_hold_release(home62.hold)) {
             console_write("Home flush or release failed. Keep USB attached.\n");
@@ -1967,7 +1977,16 @@ void monitor_run(void) {
 
     __atomic_store_n(&monitor_running, true, __ATOMIC_RELEASE);
     console_write("\nsrvros monitor ready. Type 'help'.\n");
-    if (home62.cmdline) home62_desktop("");
+    if (home62.cmdline) {
+#ifdef SRVROS_AIR62_PRESENT
+        /* Synchronized Home already ran with the hardware providers. */
+        if(air62_scanout_can_reopen())
+            console_write("Type desktop for Home, desktop ssd for read-only SSD, or reboot.\n");
+        else console_write("Display checks blocked another desktop. Keep USB attached and type reboot.\n");
+#else
+        home62_desktop("");
+#endif
+    }
     else if (ssd_session && ssd_auto) ssd_automatic_run();
     else if (ssd_session && ssd_regular) ssd_command("desktop");
     else if (ssd_session) ssd_checklist();
