@@ -189,6 +189,13 @@ static bool bcm_desktop_stop(void);
 static void bcm_forget(void *p,size_t size) { memset(p,0,size); }
 #ifdef SRVROS_AIR71_CONNECTED
 static bool connected_clean,connected_done,bcm_home_ready;
+#ifdef SRVROS_AIR71_SAVED
+/* The host radio model has no ACPI tables. Check the observation phase
+ * against the real foreground lifetime, including a refused start. */
+static void air71_battery_tables(const char *phase) {
+    assert(!strcmp(phase,connected_done?"retired":"preflight"));
+}
+#endif
 static struct { struct { void *address; } *response; } rsdp_request,memmap_request;
 static bool battery_home_display_session_run(void *,void *);
 bool workspace_log_active(void) { return !connected_done; }
