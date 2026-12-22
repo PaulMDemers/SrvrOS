@@ -5,7 +5,22 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Normal Home with built-in Wi-Fi
 
-[Daily Home](../testing.md#air71-daily-home) is pending native validation.
+[Daily Home](../testing.md#air71-daily-home) passed its first native run
+on release `1b8202fb95336183` at `75278713c`. Battery reports spanned
+557.545 seconds with 556 fresh reads through generation 209 on AC.
+One manual WPA2 join on channel 10 obtained a DHCP lease and remained
+connected at exit with zero reported losses. No automatic join, saved
+profile, HTTP series or device-test receipt appeared. The logs establish
+session duration without an exact connected-time measurement.
+
+Home rendered 3,401 frames. Display handback completed without a fault.
+The network worker stopped, keys and lease were cleared, and all 8,921
+DMA mappings were released. Battery and audio services retired cleanly.
+Archived replay matched one verified exit. Offline USB checks passed and
+all 416 prior files were unchanged. Ubuntu Wi-Fi recovered, the used
+request was cleared and Ubuntu remains the default.
+
+Daily Home behavior follows the supervised session model.
 It starts the ordinary desktop with battery monitoring, gestures, tear-free
 display, HDA, panel and keyboard brightness, sensors, the USB workspace and
 interactive BCM4360 Wi-Fi. The user chooses whether to join. Nothing opens
