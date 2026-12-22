@@ -11201,3 +11201,31 @@ entry range. With the offsets each trace had 1–8 opportunities per
 starting line, median three. This estimates coverage only. Scheduling
 and the actual phase can change. 54 host tests passed, including
 overshoot, frozen and reversing clocks and corrupted receipts.
+
+#### 2026-12-22 · Staggered Help observation VM and handoff
+
+Source `ba0e35a6a`, release `62f6c9c6d689dbc4`. Identical scan kernel.
+Desktop archive SHA-256
+`e332b40207391870509784a1dcf45f73dc6ef4b301285a69ff6a42a81323d30d`.
+
+```sh
+make -s -j2 pro121-coop
+python3 tools/pro121_coop_stage.py
+python3 tools/pro121_defer_smoke.py 62f6c9c6d689dbc4 --coop
+```
+
+Exact-stage Q35 passed with 26 unshifted and 70 shifted moves.
+Pre-compose delay overshoot was 1–422 µs, median 25 µs and no
+attempt cap reached. All 96 refused-probe controls remained ineligible,
+including 10 second checks. 12 stale and 17 late requests. Logs saved,
+virtual USB unmounted and automatic reset confirmed. VM exit SHA-256
+`7112a7aa0779df0d439628f17ad9931676196b5c39ec1771701a65fe66953b94`.
+
+Prepared `../hardware-macbookpro12-1/stagger-62f6c9c6d689dbc4/` on
+the Ubuntu boot above. Unprivileged `python3 -I launch.py` verified
+stage, VM proof, desktop, recovery and USB. GRUB lookup warnings,
+empty next_entry independently checked. No installation, boot changes
+or reboot. Leave AC and workspace attached. After the physical trial,
+confirm automatic return, run `python3 -I collect.py` there, compare
+waited fits, fits beyond 32 yields and second checks separately from
+immediate hits. Do not reuse an existing attempt. Observation only.
