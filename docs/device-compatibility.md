@@ -3,9 +3,10 @@
 Baseline reviewed 19 December 2026 against [main at 300e05a0e](https://github.com/PaulMDemers/SrvrOS/commit/300e05a0e).
 The Air6,1 Wi-Fi results include the two-boot test of release `14a29ac3c1550661`.
 Air6,2 reviewed 22 December 2026 through [the synchronized Home merge](https://github.com/PaulMDemers/SrvrOS/pull/684).
+Air7,1 reviewed 22 December 2026 through [Saved Home release `7d205a635fa64b5c`](machines/macbookair7-1.md#saved-home-trackpad-timing).
 
 Seven Intel Macs have run the native desktop. Six have demonstrated tear-free
-presentation on the internal panel. Three have connected using built-in Wi-Fi.
+presentation on the internal panel. Four have connected using built-in Wi-Fi.
 Two more models are planned. No model has a qualified internal-disk installation.
 
 **How to read the tables** — **Yes** means the function worked on the recorded
@@ -28,8 +29,8 @@ MacBookPro. Match the full model identifier, including the digit after the comma
 | Built-in keyboard | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Trackpad pointer and clicks | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Two-finger scrolling | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Panel brightness | Yes | Yes | Probe | Yes | Yes | Yes | Yes |
-| Keyboard illumination | Yes | Limited | — | Yes | — | — | Limited |
+| Panel brightness | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Keyboard illumination | Yes | Limited | Yes | Yes | — | — | Limited |
 
 Page flips describe presentation of a completed frame. They establish no
 general GPU rendering or 3D acceleration. Screen dimensions are panel pixels.
@@ -39,7 +40,7 @@ Trackpad entries do not cover every gesture, tap threshold or palm rejection.
 
 | Capability | Air6,1 | Air6,2 | Air7,1 | Air7,2 | Pro8,1 | Pro11,2 | Pro12,1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Built-in speakers | Yes | Limited | Probe | Yes | Limited | Yes | Yes |
+| Built-in speakers | Yes | Limited | Limited | Yes | Limited | Yes | Yes |
 | Wired headphone playback | Yes | — | Probe | Yes | — | Yes | — |
 | CPU temperature | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Fan speed readout | 1 fan | 1 fan | 1 fan | 1 fan | 1 fan | 2 fans | 1 fan |
@@ -55,7 +56,7 @@ measurements do not count as a lid suspend and wake cycle.
 
 | Capability | Air6,1 | Air6,2 | Air7,1 | Air7,2 | Pro8,1 | Pro11,2 | Pro12,1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Built-in Wi-Fi | Yes | — | — | Yes | Limited | — | Blocked |
+| Built-in Wi-Fi | Yes | — | Yes | Yes | Limited | — | Blocked |
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -86,8 +87,11 @@ does not qualify a physical device.
 
 ### MacBookAir7,1
 
-- [Standard Home](machines/macbookair7-1.md#standard-home-presentation) demonstrated tear-free startup and reopen. The [battery profile](machines/macbookair7-1.md#normal-home-with-battery-and-tear-free-presentation) ran alongside presentation. [Charger transitions](machines/macbookair7-1.md#native-home-charger-transitions-passed-december-16) were observed separately.
-- [Services results](machines/macbookair7-1.md#services-return-and-gpu-handoff) show temperature and fan samples. Panel initialization and codec responses do not confirm visible adjustment or audible playback. Primary tap behavior still needs confirmation.
+- **Display and input.** [Standard Home](machines/macbookair7-1.md#standard-home-presentation) verified tear-free startup and reopening. The operator confirmed [improved trackpad response in Saved Home](machines/macbookair7-1.md#saved-home-trackpad-timing). All 1,827 reports were valid. Seven of 142 drag intervals exceeded 25 ms. [Primary taps](machines/macbookair7-1.md#services-return-and-gpu-handoff) remain unconfirmed.
+- **Lighting.** [Panel hotkeys](machines/macbookair7-1.md#keyboard-lighting-trial-2026-12-20) produced 21 brightness changes and restored the original setting on exit. [Keyboard lighting](machines/macbookair7-1.md#full-range-native-return-2026-12-20) reached 255, followed the Settings slider and stopped repeating on key release. The keys went dark on both exits.
+- **Audio and sensors.** The [Home services trial](machines/macbookair7-1.md#services-return-and-function-keys) verified an audible speaker tone at 10%, CPU temperature and one fan. The operator also confirmed the audio hotkeys. Stereo playback and wired headphone output remain unconfirmed.
+- **Battery.** Home tracked [charger disconnect and reconnect](machines/macbookair7-1.md#native-home-charger-transitions-passed-december-16). One [firmware table mismatch](machines/macbookair7-1.md#ordinary-home-battery-preflight) prevented monitoring. Later boots passed the same checks. The cause remains open.
+- **Wi-Fi.** [Private Saved Home](machines/macbookair7-1.md#saved-wi-fi-in-home) automatically joined a saved WPA2 network on channel 10 alongside battery monitoring and tear-free presentation. A separate channel 161 startup test passed five DNS and HTTP checks. Recovery after signal loss remains unverified.
 
 ### MacBookAir7,2
 

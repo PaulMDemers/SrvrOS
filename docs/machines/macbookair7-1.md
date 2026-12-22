@@ -82,8 +82,15 @@ released all DMA mappings. The verified exit and replay agree. All 423
 prior workspace files, including the profile store, were unchanged.
 
 Use `air71-saved` for everyday Home with automatic reconnection and
-manual exit. It omits the automatic internet checks. Native evidence
-above covers the savedcheck variant. Explicit rescan after Disconnect
+manual exit. It omits the automatic internet checks.
+
+**Ordinary Saved Home passed.** Release `7d205a635fa64b5c` automatically
+joined a saved WPA2 network on channel 10 while battery monitoring and
+tear-free presentation were active. DHCP configured the connection.
+Home recorded one automatic join, no profile writes and no link losses.
+Exit cleared the lease, disconnected and retired the radio. The
+[trackpad trial](#saved-home-trackpad-timing) records the same session's
+display handback and verified exit. Explicit rescan after Disconnect
 and recovery from actual signal loss remain unverified on hardware.
 
 ## Normal Home with built-in Wi-Fi
@@ -547,14 +554,9 @@ recovery and the filesystem, and the used request was cleared.
 
 ### Remaining desktop checks
 
-The built-in BCM4360 is the main gap against the
-[Air7,2 Home reference](macbookair7-2-current.md). Ubuntu on this unit
-reports 03:00.0, 14e4:43a0 rev 03, subsystem 106b:0117, BAR0 at
-0xc1200000 (32 KiB) and BAR2 at 0xc1000000 (2 MiB). These match the
-reference inventory. This does not qualify the radio for Air7,1.
-Start with board admission and clean attach and retirement, then test
-discovery, connection, lease acquisition, reconnect and desktop exit.
-The keyboard profile leaves the radio alone.
+This keyboard profile leaves the radio alone. The subsequent
+[Saved Wi-Fi trials](#saved-wi-fi-in-home) verified the built-in
+BCM4360 on this unit.
 
 Other follow-up checks include idle dimming and activity restore on
 battery, stereo WAV playback and headphone changes, and hot-plug media
