@@ -19,6 +19,19 @@ the Ubuntu capture. Keep the peer and fence profiles unchanged. No
 WLAN writes, BAR access, DMA grant or driver attachment. Native values
 remain unknown until the matching USB session passes verification.
 
+Release `07a8f3766062c575` from 376551a58 passed both exact Retina
+VM cases with the workspace present and missing. The standalone
+`make pro112-wlan` inventory reads +88, +d4, +d4, +88 and the endpoint
+ID after the ordinary identity and capability checks on each pass.
+The host WLAN and ECAM checks and 160 Pro Python tests passed. All
+30 earlier complete WLAN baselines replayed without providing the pair.
+
+**Awaiting hardware.** Use the one-time warm trial with recovery
+`b9104e58fb899f42`. Collect the matching session, verify the return and
+run `python3 tools/pro112_wlan.py --pci-pair SESSION` on its boot and
+exit logs. Compare each dword and its XOR with Ubuntu. A stable
+difference is a result. A missing or unstable read is inconclusive.
+
 ### Ubuntu PCI pair comparison · 21 December 2026
 
 **Clean hosted attach, GET_REVINFO and detach with the operator's
