@@ -2,7 +2,7 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from pro112_owner import chipcommon, erom_image, return_words, pi_image, srom_control
+from pro112_owner import chipcommon, chipcontrol_image, erom_image, return_words, pi_image, srom_control
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
@@ -69,6 +69,32 @@ class OwnerInputs(unittest.TestCase):
             with self.subTest(change=change), patch("pro112_owner.pro112_pciepi.verify",
                     return_value=dict(pciepi=pi, fence={**fence, **change})), self.assertRaises(ValueError):
                 pi_image(None)
+
+    @patch("pro112_owner.pro112_chipword.verify")
+    def test_chipcontrol_capture(self, verify):
+        word = dict(bar0="0x3028", width=4, value="0x00000000", passes=2, loads=10,
+                    mmio_writes=0, selector_writes=0, attach=False)
+        for port in (0x10000e, 0x11000e):
+            pci = bytes(0x48) + struct.pack("<I", port)
+            evidence = dict(chipword=word, fence=dict(held_until_exit_check=True, attach=False),
+                            boundaries={"00:1c.2": dict(before=dict(device=hex(port)))},
+                            comparison=dict(ubuntu_runtime=dict(match=True)))
+            verify.return_value = evidence
+            self.assertEqual(chipcontrol_image(None, pci), bytes(4))
+            with self.assertRaises(ValueError):
+                chipcontrol_image(None, bytes(0x48) + struct.pack("<I", port ^ 0x10000))
+            for change in (dict(value="0x12340000"), dict(value="0x00000001"), dict(width=2),
+                           dict(bar0="0x28"), dict(passes=1), dict(loads=9), dict(mmio_writes=1),
+                           dict(selector_writes=1), dict(attach=True)):
+                verify.return_value = dict(evidence, chipword={**word, **change})
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    chipcontrol_image(None, pci)
+            for change in (dict(fence=dict(held_until_exit_check=False, attach=False)),
+                           dict(fence=dict(held_until_exit_check=True, attach=True)),
+                           dict(comparison=dict(ubuntu_runtime=dict(match=False)))):
+                verify.return_value = {**evidence, **change}
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    chipcontrol_image(None, pci)
 
     def test_erom_refusals(self):
         evidence = dict(erom=dict(passes=2), winswitch=dict(saved="0x18001000", restored="0x18001000"),

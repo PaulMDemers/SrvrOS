@@ -19,14 +19,15 @@ static struct intel_alias_ram_catalog catalog;
 static struct pro112_stop_receipt receipt;
 static struct sta_result result;
 static bool claimed,armed;
-enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI, STOP_AFTER_SROM, STOP_CHIPCONTROL };
+enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI, STOP_AFTER_SROM,
+                STOP_CHIPCONTROL, STOP_AFTER_CHIPCONTROL };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
 enum { PI_PAGE=0x18003000, PI_WRAPPER=0x18103000, PI_OFFSET=0x800, PI_WORD=0x3801 };
-enum { SROM_OFFSET=0x190, SROM_CONTROL=0x23, CHIPCONTROL_OFFSET=0x28 };
+enum { SROM_OFFSET=0x190, SROM_CONTROL=0x23, CHIPCONTROL_OFFSET=0x28, CHIPCONTROL_WORD=0 };
 /* STA requests 5..26. The first visit to Gen2 uses the legacy selector.
  * The second uses +70 directly. Never derive addresses from ROM data. */
 static const struct pro112_field core_order[]={
@@ -61,7 +62,7 @@ static _Alignas(4096) struct pro112_scratch {
     union { uint32_t regs[32768/4]; uint16_t halves[32768/2]; };
     uint8_t ram[2097152],pool[65536];
     uint32_t rom[PRO112_ROM_WORDS],cc[PRO112_CC_READS],pci[64];
-    uint32_t srom;
+    uint32_t srom,chipcontrol;
     uint16_t pi;
 } scratch;
 
@@ -247,6 +248,9 @@ static bool select_core(unsigned off,unsigned value) {
     } else if(receipt.core_steps==SROM_STEPS) {
         if(scratch.srom!=SROM_CONTROL || !blank(offsetof(struct pro112_scratch,pool)))return false;
         scratch.regs[SROM_OFFSET/4]=scratch.srom;
+    } else if(receipt.core_steps==CORE_STEPS && stop_at==STOP_AFTER_CHIPCONTROL) {
+        if(scratch.chipcontrol!=CHIPCONTROL_WORD || !blank(offsetof(struct pro112_scratch,pool)))return false;
+        scratch.regs[CHIPCONTROL_OFFSET/4]=scratch.chipcontrol;
     }
     return true;
 }
@@ -301,7 +305,8 @@ static const uint8_t rom_order[]={
 _Static_assert(sizeof rom_order==PRO112_ROM_READS,"STA enumeration order");
 
 static unsigned register_reads(void) {
-    return receipt.replies+receipt.rom_reads+receipt.cc_reads+receipt.pi_reads+receipt.srom_reads;
+    return receipt.replies+receipt.rom_reads+receipt.cc_reads+receipt.pi_reads+receipt.srom_reads+
+           receipt.chipcontrol_reads;
 }
 
 /* Check the width and the entire pointer before allowing
@@ -333,12 +338,17 @@ bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width) {
     }
     if(window!=COMMON_PAGE)return false;
     if(receipt.core_steps==CORE_STEPS) {
-        /* The adapter checks writes separately. Refuse even the exact
-         * read before its load, read counter increment or budget tick. */
-        if(stop_at==STOP_CHIPCONTROL && receipt.requests==26 && wrapper_selected() &&
-           receipt.srom_reads==1 && address==(uintptr_t)&scratch.regs[CHIPCONTROL_OFFSET/4])
-            receipt.chipcontrol_width=width;
-        return false;
+        if(receipt.requests!=26 || !wrapper_selected() || receipt.srom_reads!=1 ||
+           result.reads!=95 || receipt.chipcontrol_reads ||
+           address!=(uintptr_t)&scratch.regs[CHIPCONTROL_OFFSET/4])return false;
+        receipt.chipcontrol_width=width;
+        /* The no-reply control still interrupts before the OSL load.
+         * Only the explicitly supplied sixth word can authorize it. */
+        if(stop_at!=STOP_AFTER_CHIPCONTROL || scratch.chipcontrol!=CHIPCONTROL_WORD ||
+           scratch.regs[CHIPCONTROL_OFFSET/4]!=scratch.chipcontrol)return false;
+        receipt.chipcontrol=scratch.regs[CHIPCONTROL_OFFSET/4];
+        receipt.chipcontrol_reads++;
+        return true;
     }
     if(receipt.core_steps==SROM_STEPS) {
         if(stop_at<STOP_AFTER_SROM || receipt.requests!=22 || !wrapper_selected() ||
@@ -384,7 +394,7 @@ bool pro112_owner_take(const struct sta_bus *candidate,struct sta_result *out) {
 
 static bool expected_sequence(void) {
     if(stop_at==STOP_CHIPCONTROL) {
-        if(receipt.chipcontrol_width!=4 || receipt.detail!=CHIPCONTROL_OFFSET ||
+        if(receipt.chipcontrol_width!=4 || receipt.chipcontrol_reads || receipt.detail!=CHIPCONTROL_OFFSET ||
            result.last_reg!=CHIPCONTROL_OFFSET || receipt.completed_reads!=95 ||
            receipt.offset!=GEN2_WRAP || receipt.value!=COMMON_WRAPPER)return false;
     } else if(receipt.detail!=0x80 || receipt.offset!=0x80)return false;
@@ -410,7 +420,12 @@ static bool expected_sequence(void) {
         if(stop_at==STOP_AFTER_SROM)
             return receipt.core_steps==SROM_STEPS && receipt.requests==23 &&
                 receipt.value==0x18001000 && receipt.callbacks==141;
-        return receipt.core_steps==CORE_STEPS && receipt.requests==26 && receipt.callbacks==144;
+        if(receipt.core_steps!=CORE_STEPS)return false;
+        if(stop_at==STOP_CHIPCONTROL)return receipt.requests==26 && receipt.callbacks==144;
+        return stop_at==STOP_AFTER_CHIPCONTROL && receipt.chipcontrol_width==4 &&
+            receipt.chipcontrol_reads==1 && receipt.chipcontrol==CHIPCONTROL_WORD &&
+            receipt.completed_reads==96 && result.last_reg==CHIPCONTROL_OFFSET &&
+            receipt.requests==27 && receipt.value==0x18001000 && receipt.callbacks==146;
     }
     if(receipt.value!=COMMON_PAGE)return false;
     if(stop_at==STOP_RETURN)
@@ -431,9 +446,11 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
     saved_erom=erom;
     if(!blank(sizeof scratch))return &receipt;
     if(boundary>=STOP_AFTER_PI && pi!=PI_WORD)return &receipt;
-    size_t required=boundary>=STOP_AFTER_SROM?PRO112_CC_WITH_SROM:PRO112_CC_READS;
+    size_t required=boundary==STOP_AFTER_CHIPCONTROL?PRO112_CC_WITH_CHIPCONTROL:
+                    boundary>=STOP_AFTER_SROM?PRO112_CC_WITH_SROM:PRO112_CC_READS;
     if(boundary>=STOP_RESELECT && (!cc || ncc!=required))return &receipt;
     if(boundary>=STOP_AFTER_SROM && cc[PRO112_CC_READS]!=SROM_CONTROL)return &receipt;
+    if(boundary==STOP_AFTER_CHIPCONTROL && cc[PRO112_CC_WITH_SROM]!=CHIPCONTROL_WORD)return &receipt;
     if(boundary>=STOP_RETURN) {
         if(!words || count!=PRO112_ROM_WORDS)return &receipt;
         for(unsigned i=0;i<PRO112_ROM_WORDS;i++)scratch.rom[i]=words[i];
@@ -444,6 +461,7 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
         if(!cc_matches()) { scrub();return &receipt; }
     }
     if(boundary>=STOP_AFTER_SROM)scratch.srom=cc[PRO112_CC_READS];
+    if(boundary==STOP_AFTER_CHIPCONTROL)scratch.chipcontrol=cc[PRO112_CC_WITH_SROM];
     scratch.pi=pi;
     root=vmm_kernel_address_space();
     receipt.port_status=pro112_wlan_rp03_device();
@@ -471,6 +489,7 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
         (stop_at>=STOP_RESELECT && !cc_matches()) ||
         (stop_at>=STOP_AFTER_PI && scratch.pi!=PI_WORD) ||
         (stop_at>=STOP_AFTER_SROM && scratch.srom!=SROM_CONTROL) ||
+        (stop_at==STOP_AFTER_CHIPCONTROL && scratch.chipcontrol!=CHIPCONTROL_WORD) ||
         result.reads!=register_reads() ||
         result.writes || result.attached || result.queried ||
         result.ring_count || result.map_count || result.active || result.packets ||
@@ -530,4 +549,10 @@ const struct pro112_stop_receipt *pro112_chipcontrol_once(const struct limine_me
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
     return observe(map,STOP_CHIPCONTROL,chip,erom,words,count,cc,ncc,pi);
+}
+
+const struct pro112_stop_receipt *pro112_after_chipcontrol_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi) {
+    return observe(map,STOP_AFTER_CHIPCONTROL,chip,erom,words,count,cc,ncc,pi);
 }

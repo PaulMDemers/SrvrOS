@@ -5,9 +5,9 @@ with all 59 D11 DMA probes handled in software.** The complete query is a
 host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_owner.c)
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
-ROM control read. The owner accepts selectors 23 through 26 and stops
-at the ChipControl read before giving STA a value.
-All six earlier stops remain available.
+ROM control read. With a matching ChipControl capture the owner returns
+zero at read 96 and refuses D11 selector 27 before applying it. The
+original no-reply control and all six earlier stops remain available.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -457,6 +457,30 @@ query with zero preserved board 106b:0134 revision 0x2420, radio
 comparison still differs only at read 96 and the echo at access 331.
 The pre-attachment probe did not execute the echo.
 
+## Measured ChipControl reply and refusal of selector 27
+
+`pro112_after_chipcontrol_once` takes six ChipCommon dwords. The sixth
+comes from a separate two-pass fixed-page capture at BAR0 +0x3028.
+The archive reader checks the boot and exit receipts, the Ubuntu
+comparison and the clock capture's RP03 profile. Missing evidence
+cannot be replaced with a zero-filled buffer. The owner checks the
+word again and allows one 32-bit load at +0x28 only after both
+ChipCommon windows are selected and the serial ROM reply is retired.
+
+| Host replay | RP03 +0x48 | Completed read 96 | Refused PCI request 27 |
+| --- | --- | --- | --- |
+| Warm capture | 0x0011000e | 0x00000000 | +0x80 = 0x18001000 |
+| Cold capture | 0x0010000e | 0x00000000 | +0x80 = 0x18001000 |
+
+STA issued 27 selector requests. The owner accepted 26. The simulated
+primary and wrapper stayed at 0x18000000 and 0x18100000. The original
+PCI window pair and +0xac header stayed intact. Both profiles recorded
+24 PCI reads, 146 budget callbacks, no timers and 3,088 bytes outstanding
+from a 7,264-byte peak at interruption. The owner cleared and checked its
+private storage, rechecked the PCI snapshot and confirmed the simulated
+BARs remained unmapped. No DMA, live I/O, query or detach occurred in
+this test. It stops well before the full simulation's echo at access 331.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -508,12 +532,20 @@ The pre-attachment probe did not execute the echo.
   selectors, early or repeated reads, wrong addresses and widths, stores,
   DMA, changes after the read and a wrong final request.
 - The [ChipControl tests](../../tools/test_pro112_owner_chipstop.inc)
-  independently check the four selectors and fail if the final accessor
-  returns any value. Each profile rejected 31 faults and eleven changes
+  independently check the four selectors. In the no-reply control the
+  accessor must never return. Each profile rejected 31 faults and eleven changes
   to the simulated exit state. Cases include a skipped or changed serial
   ROM reply, early reads, wrong selectors, a different pointer with the
   same low 32 bits, a halfword read, a store, a PCI request at +0x28,
   DMA, an extra selector and a change to adjacent memory.
+- To exercise the measured reply, also set `PRO112_CHIPWORD_SESSION`
+  to the matching ChipControl session alongside `PRO112_CLOCK_SESSION`,
+  `PRO112_SESSION` and `PRO112_PCIEPI_SESSION`. The wrapped run checks
+  that the actual STA accessor returns zero once before requesting D11.
+  Each profile rejected 72 faults and eleven exit-state changes. These
+  include missing or incorrectly sized input, all 32 single-bit changes,
+  substitution of 0x12340000, a second read, changed storage and an
+  incorrect final selector, width or target.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -544,9 +576,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next software check is to supply the verified zero at read 96
-in the freestanding owner's RAM test. Stop before request 27, the
-D11 primary selector at PCI +0x80. Keep the current refusal as a
-separate test. The
+The next RAM experiment can check D11 requests 27 and 28 against the
+captured EROM, then withhold the next register reply. Preserve the
+selector 27 refusal as a separate control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

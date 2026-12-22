@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 
+import pro112_chipword
 import pro112_d11clock
 import pro112_selector
 import pro112_erom
@@ -99,16 +100,35 @@ def pi_image(folder):
     return struct.pack("<H", int(pi["word"], 16))
 
 
+def chipcontrol_image(folder, pci):
+    # The clock and fixed-page samples are separate boots. Pair them by
+    # the saved RP03 Device Control/Status dword, never by directory name.
+    evidence = pro112_chipword.verify(folder)
+    port = int(evidence["boundaries"]["00:1c.2"]["before"]["device"], 16)
+    sample, fence = evidence["chipword"], evidence["fence"]
+    require(port == struct.unpack_from("<I", pci, 0x48)[0] and
+            sample["bar0"] == "0x3028" and sample["width"] == 4 and
+            sample["passes"] == 2 and sample["loads"] == 10 and
+            not sample["mmio_writes"] and not sample["selector_writes"] and not sample["attach"] and
+            fence["held_until_exit_check"] and not fence["attach"] and
+            sample["value"] == "0x00000000" and evidence["comparison"]["ubuntu_runtime"]["match"],
+            "unexpected ChipControl evidence or mismatched RP03 profile")
+    return struct.pack("<I", int(sample["value"], 16))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--erom", type=Path, help="separate verified EROM session")
     parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
+    parser.add_argument("--chipword", type=Path, help="matching pre-attachment ChipControl session")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
         parser.error("--cuts and --pciepi require --erom")
+    if args.chipword and not args.pciepi:
+        parser.error("--chipword requires --pciepi")
     pci, cc, replies, control = profile(args.folder)
     cases = [(args.executable, "--archive", pci), (args.executable, "--chipcommon-archive", pci + cc)]
     if args.erom:
@@ -128,5 +148,10 @@ if __name__ == "__main__":
                 cases.append((args.cuts, "--pciepi-archive", shadow))
                 cases.append((args.cuts, "--srom-archive", shadow + control))
                 cases.append((args.cuts, "--chipcontrol-stop", shadow + control))
+            if args.chipword:
+                measured = shadow + control + chipcontrol_image(args.chipword, pci)
+                cases.append((args.executable, "--chipcontrol-archive", measured))
+                if args.cuts:
+                    cases.append((args.cuts, "--chipcontrol-archive", measured))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)
