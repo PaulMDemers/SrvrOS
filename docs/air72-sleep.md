@@ -1957,9 +1957,50 @@ The combined event and I/O APIC replay restored the saved route in two
 writes. Tests also cover unmasked and pending entries, dropped writes
 and stale readback. A replay does not prove physical CPU dispatch.
 
+### Revision 27 brings the panel back before starting input
+
+Release `361cd6da7248b29e` woke on the power button. GSI 9 changed
+to `11dd0000:00010fc5` and read back as `00000000:00010000`. Two
+normal timer ticks arrived with the scheduler parked. The Air saved
+a verified USB receipt with PM1 status `0x8100`. The screen remained
+dark and no exit report survived. This establishes CPU and clock
+recovery through the parked write. It does not establish task dispatch,
+the final disk handoff or panel recovery.
+
+Revision 26 attached the keyboard and started a poller before asking
+another task to remount the workspace. Remount failure could end in
+a silent halt. Revision 27 uses the same kernel foreground that called
+S3 to verify the new generation and reopen the same disk. That failure
+now enters trial shutdown. Home stays frozen while PCI resources and
+the display are restored. Only after the original front is visible
+does the kernel pin the mount and attach the top case. The USB driver
+must find the same idle parent and storage binding with both write and
+flush operations available. The unmounted path still requires both
+operations to be absent. The fixture retains its pre-existing worker
+to exercise scheduling, then uses the same pinned input path.
+
+The trial uses the original boot and wake logs, followed by four
+separate checkpoints and the final exit log. Every checkpoint must
+extend the previous bytes from this session. The logger refuses to
+overwrite a checkpoint and verifies each write before flushing it.
+
+| File | Last transition recorded |
+| --- | --- |
+| `return.log` | Foreground identity, generation and remount |
+| `devices.log` | PCI resources and device decode |
+| `panel.log` | eDP recovery and presentation of the saved front |
+| `input.log` | Keyboard and trackpad submission with mount held |
+| `exit.log` | Wi-Fi, audio and progress of the resumed compositor |
+
+A checkpoint can report a refusal. Check each result and require
+the complete ordered chain before accepting a desktop wake. Run
+`tools/air72_power.py` with the same arguments as revision 22. It
+discovers these four files alongside `boot.log`. Omit `--resume-log`
+to inspect partial progress after a forced shutdown.
+
 ## Remaining sleep work
 
-Validate revision 26 on the Air. It targets one transition during startup.
+Validate revision 27 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

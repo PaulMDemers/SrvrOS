@@ -258,8 +258,8 @@ def main():
             b"serial=1 descriptors=1 geometry=1 sector=1") < report.index(
             b"xhci-state: restored=0 command_ring=1 resumed=1") < report.index(
             b"xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1") < report.index(
-            b"q35-s3-input: keyboard ready") < report.index(b"q35-s3-input: delivered=1") < report.index(
             b"s3-workspace: same_task=1 generation=2 mounted=1") < report.index(
+            b"q35-s3-input: keyboard ready") < report.index(b"q35-s3-input: delivered=1") < report.index(
             b"q35-s3-usb: revoked=1 reopened=1")
         (logs / "q35-s3-final.txt").write_bytes(report)
         check_alarm_reset(args.qemu, work / "reset-qmp.sock")

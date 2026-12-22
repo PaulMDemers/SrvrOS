@@ -645,8 +645,16 @@ before CPU restoration. [Revision 26](../air72-sleep.md#revision-26-replaces-the
 checks stability and replaces the route with the original masked pair.
 The shared masked restore helper also serves Air7,1 and Pro8,1. It no
 longer echoes the stale low word. Both the exact register replay and
-Q35 S3 passed. Physical resume to Home, Wi-Fi and audio still need
-confirmation on this Air.
+Q35 S3 passed. Revision 26 restored the masked route on the physical
+Air and delivered two normal timer ticks. The USB wake receipt passed.
+The screen remained dark and there was no exit log.
+
+[Revision 27](../air72-sleep.md#revision-27-brings-the-panel-back-before-starting-input)
+reopens the disk in the original foreground and records the remount,
+PCI, panel and input results separately. It restores the display before
+starting input and the radio survey. Shared work covers xHCI attachment
+with a pinned workspace, the log writer and Q35 fixture. Companion pins
+are unchanged. Physical return to Home, Wi-Fi and audio remains open.
 
 ## Unified Home on Air7,2
 

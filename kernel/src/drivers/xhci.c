@@ -5166,9 +5166,12 @@ static bool bringup_command_path(void) {
 /* xHCI 4.23. Only the boot storage path can establish idle endpoints
  * by construction. All transfers are synchronous, including EP0, and
  * there is no worker to refill a ring during the critical section. */
-static bool sleep_idle_except(struct block_device *parent,const struct xhci_device *retired) {
+static bool sleep_idle_check(struct block_device *parent,const struct xhci_device *retired,
+                             const struct block_device *mounted) {
     if(!workspace_only || !parent || !parent->used || parent->offline || parent->backing ||
-       parent->write || parent->flush || !xhci.present || !xhci.controller_owned || !xhci.pci ||
+       (mounted ? (retired || mounted!=parent || !parent->write || !parent->flush) :
+                  (parent->write || parent->flush)) ||
+       !xhci.present || !xhci.controller_owned || !xhci.pci ||
        !xhci.mmio_virt || !xhci.command_ring || !xhci.event_ring || !xhci.erst || !xhci.dcbaa ||
        xhci.port_count>XHCI_MAX_PORTS || xhci.stopping || xhci.stopped || xhci.reclaiming ||
        xhci.reclaimed || xhci.bus_master_disabled || xhci_poll_worker_started || hotplug_enabled ||
@@ -5199,13 +5202,17 @@ static bool sleep_idle_except(struct block_device *parent,const struct xhci_devi
         slots++;
         if(!d->configured && !d->storage.block)continue;
         struct usb_storage *s=&d->storage;
-        if(!d->configured || s->block!=parent || s->busy || s->failed || s->retiring ||
+        if(!d->configured || s->block!=parent || (mounted && parent->private_data!=s) || s->busy || s->failed || s->retiring ||
            s->retired || s->initializing || s->diagnostic_users)return false;
         disks++;
     }
     /* Address and enable completions are cumulative. */
     return disks==1 && xhci.configured_devices==1 && slots+(retired!=NULL)==xhci.addressed_devices &&
         xhci.addressed_devices==xhci.enable_slot_completions;
+}
+
+static bool sleep_idle_except(struct block_device *parent,const struct xhci_device *retired) {
+    return sleep_idle_check(parent,retired,NULL);
 }
 
 static bool sleep_idle(struct block_device *parent) {

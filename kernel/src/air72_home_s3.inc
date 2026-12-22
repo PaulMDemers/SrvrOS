@@ -18,30 +18,40 @@ static _Noreturn void air72_end_trial(void) {
     halt_forever();
 }
 
-/* Invoked with interrupts off and the panel powered down. Only the
- * pre-existing remount task and kernel workers may run before thaw. */
+/* Keep the known foreground and kernel address space through the
+ * read-only USB handoff and remount. Do not start a poller or wait for
+ * another task while the panel is down. */
+static struct block_device *home_sleep_disk;
+static uint64_t home_sleep_thread;
+
 static bool air72_home_dark(void) {
     if (!s3_air72_hold_display(bcm_home_pid) || !workspace_sleep_parked(home_park_ticket)) return false;
+    home_sleep_disk=block_parent(workspace_parked_device());
+    home_sleep_thread=scheduler_current_thread_id();
+    if (!home_sleep_disk || !home_sleep_thread || home_sleep_thread!=bcm_job.caller) return false;
     s3_air72_progress(1);
-    bool usb=xhci_sleep_rehearse(block_parent(workspace_parked_device()),
-        air72_arm_with_usb_halted,XHCI_SLEEP_RESET);
+    bool usb=xhci_sleep_rehearse(home_sleep_disk,air72_arm_with_usb_halted,XHCI_SLEEP_RESET);
     uint64_t ticket=s3_air72_resume_ticket();
-    __asm__ volatile("sti" ::: "memory");
     if (!usb || !ticket) {
         if (!ticket && usb && workspace_sleep_parked(home_park_ticket))
             (void)workspace_sleep_reopen(home_park_ticket);
         air72_end_trial();
     }
-    xhci_set_trackpad_pointer(true);
-    xhci_set_trackpad_gestures(true);
-    bool input=xhci_resume_input();
-    console_printf("air72-input: keyboard_trackpad=%u\n",(uint64_t)input);
-    if (!finish_workspace_resume(home_park_ticket,ticket)) halt_forever();
+    bool same=home_sleep_thread==scheduler_current_thread_id() && !scheduler_s3_parked() &&
+        !scheduler_io_active() && s3_air72_hold_display(bcm_home_pid);
+    bool mounted=same && ticket>home_park_ticket && workspace_sleep_parked(ticket) &&
+        block_parent(workspace_parked_device())==home_sleep_disk && workspace_sleep_reopen(ticket) &&
+        workspace_active() && workspace_references_disk(home_sleep_disk) && !workspace_sleep_parked(ticket);
+    console_printf("s3-workspace: same_task=%u generation=%u mounted=%u\n",
+        (uint64_t)same,ticket,(uint64_t)mounted);
+    if (!mounted) air72_end_trial();
     console_write("air72-s3: kernel_resumed=1 scheduler=1 workspace=1\n");
-    __asm__ volatile("cli" ::: "memory");
-    bool wlan=input && s3_air72_home_devices() && air_bcm4360_resume_card();
-    console_printf("air72-wlan: silicon=%u master=0\n",(uint64_t)wlan);
-    return wlan;
+    if (!workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN)) air72_end_trial();
+
+    bool devices=s3_air72_home_devices();
+    console_printf("air72-pci-return: ready=%u\n",(uint64_t)devices);
+    if (!workspace_log_s3_checkpoint(S3_WORKSPACE_PCI)) air72_end_trial();
+    return devices;
 }
 
 static void air72_home_suspend(void) {
@@ -57,7 +67,7 @@ static void air72_home_suspend(void) {
         break;
     }
     console_printf("air72-home-park: pid=%u frozen=%u\n",pid,(uint64_t)held);
-    if (!held || !prepare_workspace_resume() || !workspace_log_s3_prepare(false))
+    if (!held || !workspace_log_s3_prepare(false))
         air72_end_trial();
     bool owner=s3_air72_hold_display(pid);
     if (owner) home_park_ticket=workspace_sleep_park();
@@ -79,7 +89,17 @@ static void air72_home_suspend(void) {
     bool live=restored && s3_air72_hold_display(pid) && !process_exit_status(pid,NULL) &&
         display_present_blank(pid,false) && s3_air72_hold_display(pid);
     console_printf("air72-home-wake: pid=%u front=%u\n",pid,(uint64_t)live);
-    if (!live) air72_end_trial();
+    if (!workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL) || !live) air72_end_trial();
+    xhci_set_trackpad_pointer(true);
+    xhci_set_trackpad_gestures(true);
+    bool input=s3_air72_hold_display(pid) && s3_attach_input(home_sleep_disk);
+    console_printf("air72-input: keyboard_trackpad=%u\n",(uint64_t)input);
+    if (!workspace_log_s3_checkpoint(S3_WORKSPACE_INPUT) || !input) air72_end_trial();
+    __asm__ volatile("cli" ::: "memory");
+    bool wlan=s3_air72_hold_display(pid) && air_bcm4360_resume_card();
+    __asm__ volatile("sti" ::: "memory");
+    console_printf("air72-wlan: silicon=%u master=0\n",(uint64_t)wlan);
+    if (!wlan) air72_end_trial();
     bool smc=smc_air72_signal_release();
     home_services_start();
     struct srv_audio_status sound;

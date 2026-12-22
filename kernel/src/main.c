@@ -2835,6 +2835,17 @@ static bool finish_workspace_resume(uint64_t old,uint64_t ticket) {
     return false;
 }
 
+/* The pinned mount and keyboard share a controller. Keep the same
+ * volume generation while attaching the top case on a different port. */
+static bool s3_attach_input(struct block_device *parent) {
+    if (!parent || !workspace_suspend_ready() || !workspace_references_disk(parent)) return false;
+    uint64_t hold=workspace_mount_hold_acquire();
+    if (!hold) return false;
+    bool input=xhci_resume_home_input(parent);
+    bool held=workspace_mount_hold_valid(hold) && workspace_references_disk(parent);
+    return workspace_mount_hold_release(hold) && held && input;
+}
+
 #ifdef SRVROS_AIR72_S3_HOME
 #include "air72_home_s3.inc"
 #endif
@@ -3812,17 +3823,18 @@ void kmain(void) {
                 (uint64_t)checkpoint, (uint64_t)rejected);
             uint64_t ticket = rejected && prepare_workspace_resume() && workspace_log_s3_prepare(true) ? workspace_sleep_park() : 0;
             bool revoked = workspace_sleep_parked(ticket);
-            bool restarted = revoked && xhci_sleep_q35(block_parent(workspace_parked_device()),
+            struct block_device *disk=revoked ? block_parent(workspace_parked_device()) : NULL;
+            bool restarted = disk && xhci_sleep_q35(disk,
                 q35_sleep_while_halted, (struct xhci_sleep_ops){q35_inspect_workspace,q35_record_workspace});
             if(!restarted)halt_forever();
             /* All platform restoration and polling-only I/O are complete.
              * The HID service sleeps on ordinary scheduler ticks. */
             __asm__ volatile ("sti" ::: "memory");
-            bool input = xhci_resume_input();
+            bool reopened = finish_workspace_resume(ticket,q35_receipt_ticket);
+            bool input = reopened && s3_attach_input(disk);
             console_printf("q35-s3-input: delivered=%u\n",(uint64_t)input);
-            bool reopened = input && finish_workspace_resume(ticket,q35_receipt_ticket);
             console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
-            bool saved = reopened && ehci_lid_desktop_report(release, &owned);
+            bool saved = input && ehci_lid_desktop_report(release, &owned);
             bool retired = workspace_unmount() && xhci_stop();
             console_printf("q35-s3-usb: saved=%u retired=%u\n", (uint64_t)saved, (uint64_t)retired);
             if (saved && retired) arch_reboot_unattended();

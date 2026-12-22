@@ -500,6 +500,26 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                        wake26.replace(readback+ticks,ticks+readback)):
             with self.assertRaises(ValueError):
                 verify_wake_receipt(start26,broken,session)
+        from air72_power import HOME_STAGES, verify_home_progress
+        start27 = start26.replace(b"revision=26",b"revision=27")
+        wake27 = wake26.replace(b"revision=26",b"revision=27")
+        hid = b"air72-input: keyboard_trackpad=1\n"
+        wlan = b"air72-wlan: silicon=1 master=0\n"
+        tail = end26[len(wake26):].replace(hid,b"").replace(wlan,b"air72-pci-return: ready=1\n")
+        end27 = wake27 + tail.replace(b"air72-home-resume:",hid+wlan+b"air72-home-resume:")
+        stages = {}
+        for name, prefix in zip(HOME_STAGES,(b"air72-s3: kernel_resumed",b"air72-pci-return:",b"air72-home-wake:",hid)):
+            stages[name] = end27[:end27.index(b"\n",end27.index(prefix))+1]
+            self.assertEqual(len(verify_home_progress(wake27, stages)), len(stages))
+        self.assertTrue(verify_kernel_return(start27,wake27,end27,session,stages)["desktop"])
+        for name in HOME_STAGES:
+            bad = stages.copy()
+            del bad[name]
+            with self.assertRaises(ValueError):
+                verify_kernel_return(start27,wake27,end27,session,bad)
+            bad[name] = stages[name].replace(b"generation=2",b"generation=3")
+            with self.assertRaises(ValueError):
+                verify_kernel_return(start27,wake27,end27,session,bad)
         for broken in (wake24.replace(display, b""), wake24.replace(display, display+display),
                        wake24.replace(b"pid=9 owner=", b"pid=8 owner="), wake24.replace(b"retained=1\n"+first, b"retained=0\n"+first),
                        wake24.replace(display+first, first+b"\n"+display)):

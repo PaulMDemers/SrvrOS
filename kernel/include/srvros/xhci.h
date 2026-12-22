@@ -283,6 +283,8 @@ enum xhci_air72_result {
 /* One fresh keyboard after the verified workspace handoff. Air7,2
  * requires its original combined keyboard and trackpad on port 5. */
 bool xhci_resume_input(void);
+/* The caller pins the recovered Home mount while attaching the top case. */
+bool xhci_resume_home_input(struct block_device *mounted_parent);
 bool xhci_air72_baseline(void);
 enum xhci_air72_result xhci_air72_wake(const struct pci_device *device);
 enum xhci_air72_reset_result {

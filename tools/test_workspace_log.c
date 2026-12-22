@@ -220,6 +220,20 @@ static void test_s3_receipt(void) {
         assert(workspace_log_s3_save(parent)==(fault?0:2));
         assert(!workspace_log_s3_save(parent));
         assert(writes==before+(!fault || fault==6 || fault==8));
+        assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN));
+        receipt_test=false;
+        snapshot_bytes=96;
+        assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_PCI));
+        assert(workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN)==!fault);
+        if(!fault) {
+            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_RETURN));
+            snapshot_bytes=128;
+            assert(workspace_log_s3_checkpoint(S3_WORKSPACE_PCI));
+            find(path)->bytes[1]^=1;
+            snapshot_bytes=144;
+            unsigned old=writes;
+            assert(!workspace_log_s3_checkpoint(S3_WORKSPACE_PANEL) && writes==old);
+        }
     }
     puts("workspace-log: PASS S3 receipt, original boot binding, no overwrite, flush and fresh readback");
 }

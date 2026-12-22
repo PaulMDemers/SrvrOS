@@ -653,7 +653,9 @@ bool workspace_log_window_snapshot(void){
 static struct {
     char source[160],target[160];
     uint64_t startup, saved;
-    bool armed, checked;
+    bool armed, checked, committed;
+    unsigned stage;
+    uint64_t previous;
 } receipt;
 
 static bool receipt_matches(const char *name,uint64_t expected) {
@@ -719,7 +721,42 @@ static bool receipt_verify(void) {
 uint64_t workspace_log_s3_save(struct block_device *parent) {
     if(!receipt.checked || enabled || busy || !scheduler_s3_parked())return 0;
     receipt.checked=false;
-    return workspace_sleep_commit(parent,receipt_write,receipt_verify);
+    uint64_t ticket=workspace_sleep_commit(parent,receipt_write,receipt_verify);
+    receipt.committed=ticket!=0;
+    receipt.previous=receipt.saved;
+    return ticket;
+}
+
+/* The parked receipt is immutable. Save a new prefix before each
+ * potentially blocking device transition, without sampling those devices
+ * or running the ordinary periodic writer. Never replace an older file. */
+bool workspace_log_s3_checkpoint(enum workspace_s3_stage stage) {
+    static const char *const files[]={"return.log","devices.log","panel.log","input.log"};
+    if ((unsigned)stage>=sizeof(files)/sizeof(*files) || (unsigned)stage!=receipt.stage ||
+        !receipt.committed || !receipt.previous || !directory[0] || enabled || busy || !healthy ||
+        !workspace_active() || scheduler_s3_parked() || scheduler_io_active()) return false;
+    uint64_t flags,total=0;
+    if (!begin(&flags)) return false;
+    unsigned at=copy(path,directory);
+    path[at++]='/';
+    copy(path+at,files[stage]);
+    uint64_t count=bootlog_snapshot(snapshot,sizeof(snapshot),&total);
+    bool ok=count==total && count>receipt.previous && !vfs_lookup(path) &&
+        receipt_matches(receipt.source,receipt.startup) && receipt_matches(receipt.target,receipt.saved);
+    if (ok && stage) {
+        copy(path+at,files[stage-1]);
+        ok=receipt_matches(path,receipt.previous);
+        copy(path+at,files[stage]);
+    }
+    ok=ok && fs_write_file(path,(const uint8_t *)snapshot,count) && receipt_matches(path,count);
+    end(flags);
+    if (!ok || !workspace_flush_committed()) {
+        receipt.committed=false;
+        return false;
+    }
+    receipt.previous=count;
+    ++receipt.stage;
+    return true;
 }
 
 static bool save_small_diagnostic(const char *name,const char *data,uint64_t length,uint64_t flags) {

@@ -25,9 +25,9 @@ static unsigned fixture_input_port(unsigned disk) {
     return 0;
 }
 
-static bool resume_keyboard(struct xhci_device **out,bool air) {
+static bool resume_keyboard(struct xhci_device **out,bool air,struct block_device *mounted) {
     struct xhci_device *disk=sleep_input.disk;
-    if(!disk || !disk->present || !disk->storage.block || !sleep_idle(disk->storage.block) ||
+    if(!disk || !disk->present || !disk->storage.block || !sleep_idle_check(disk->storage.block,NULL,mounted) ||
        !xhci.operational || xhci.addressed_devices!=1 || xhci.hid_keyboards ||
        xhci.hid_mice || sleep_private || sleep_input.attempted)return false;
     sleep_input.attempted=true;
@@ -57,13 +57,13 @@ static bool resume_keyboard(struct xhci_device **out,bool air) {
     return true;
 }
 
-bool xhci_resume_input(void) {
+static bool resume_input(struct block_device *mounted) {
     uint64_t flags=event_irq_save();
     bool air=xhci.pci && xhci.pci->vendor_id==0x8086;
     struct xhci_device *input=NULL;
     bool owner=air ? (trackpad_pointer_enabled && air_arena && air72_usb_owner(xhci.pci,true) && sleep_input.length) :
         (xhci.pci && xhci.pci->vendor_id==0x1b36 && xhci.pci->device_id==0xd);
-    bool ok=owner && resume_keyboard(&input,air);
+    bool ok=owner && resume_keyboard(&input,air,mounted);
     if(ok) {
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid",xhci_poll_worker,0,xhci_io_service_ready);
         ok=xhci_poll_worker_started;
@@ -85,4 +85,10 @@ bool xhci_resume_input(void) {
     console_printf("q35-s3-input: timeout ticks=%u reports=%u errors=%u pending=%u\n",
         timer_ticks()-tick,input->hid_reports,input->interrupt_errors,(uint64_t)input->interrupt_pending);
     return false;
+}
+
+bool xhci_resume_input(void) { return resume_input(NULL); }
+
+bool xhci_resume_home_input(struct block_device *mounted_parent) {
+    return mounted_parent && resume_input(mounted_parent);
 }

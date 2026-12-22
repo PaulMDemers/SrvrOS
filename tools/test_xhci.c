@@ -10807,6 +10807,12 @@ static void test_sleep_identity(void) {
     puts("xhci-reset: PASS serial, configuration, descriptor and original port binding");
 }
 
+static bool sleep_never_write(struct block_device *disk,uint64_t off,const void *data,uint64_t n) {
+    (void)disk;(void)off;(void)data;(void)n;assert(false);return false;
+}
+static bool sleep_never_flush(struct block_device *disk) {
+    (void)disk;assert(false);return false;
+}
 static void test_sleep_rehearsal(void) {
     test_sleep_decode();
     test_air72_reset();
@@ -10818,6 +10824,19 @@ static void test_sleep_rehearsal(void) {
     test_controller_image();
     struct block_device *parent=sleep_fixture(),other={0};
     struct xhci_device *d=&xhci.devices[0];
+    assert(sleep_idle(parent) && !sleep_idle_check(parent,NULL,parent));
+    parent->write=sleep_never_write;
+    assert(!sleep_idle(parent) && !sleep_idle_check(parent,NULL,parent));
+    parent->flush=sleep_never_flush;
+    assert(!sleep_idle(parent) && sleep_idle_check(parent,NULL,parent));
+    assert(!sleep_idle_check(parent,NULL,&other) && !sleep_idle_check(parent,d,parent));
+    parent->private_data=NULL;
+    assert(!sleep_idle_check(parent,NULL,parent));
+    parent->private_data=&d->storage;
+    d->storage.busy=true;
+    assert(!sleep_idle_check(parent,NULL,parent));
+    d->storage.busy=false;
+    parent->write=NULL;parent->flush=NULL;
     assert(!xhci_sleep_rehearse(&other,sleep_check,XHCI_SLEEP_LINK) && !xhci.operational);
     bool *busy[]={&parent->offline,&xhci_poll_worker_started,&hotplug_enabled,&test_io_active,&xhci.command_pending,
         &d->storage.busy,&d->control_pending,&d->interrupt_pending,&d->bulk_pending,&d->trackpad.pending,
