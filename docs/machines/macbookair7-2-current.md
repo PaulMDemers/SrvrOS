@@ -9,6 +9,8 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 (#687) with Apps `6815962d0`, UI `4c05fc09c` and Ports `9ee416270`.
 The Air7,1 Wi-Fi profiles share the radio code and use their own battery
 and desktop services. Keep the Air7,2 lid handler out of those builds.
+Only the Air7,2 S3 Home image reads the trial markers, switches USB to
+workspace-only mode for the trial and calls the Air7,2 AML probe.
 
 The next [attended test](../air72-sleep.md#revision-30-handles-a-pending-ec-notification-before-sleep)
 checks whether revision 30 completes the wake-source checks and wakes

@@ -2772,7 +2772,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 #include "air_bcm4360_home.inc"
 #endif
 
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR72_S3_HOME
 static void air72_arm_with_usb_halted(void) {
     s3_air72_progress(2);
     s3_air72_preflight(memmap_request.response,
@@ -4013,7 +4013,7 @@ void kmain(void) {
     if (cmdline_has_token(cmdline, "srvros.usb-camera=probe"))
         (void)xhci_uvc_probe_enable();
     bool storage_only=false;
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR72_S3_HOME
     const struct initramfs_file *usb_link=initramfs_find("/Air72-S3.xhci");
     const struct initramfs_file *state_only=initramfs_find("/Air72-S3.state");
     const struct initramfs_file *connect=initramfs_find("/Air72-S3.connect");
@@ -4637,6 +4637,7 @@ void kmain(void) {
      * proof path. Keep periodic logging paused during both PCI owners. */
     if(bcm_trial) {
         workspace_boot(cmdline);
+#ifdef SRVROS_AIR72_S3_HOME
         const struct initramfs_file *survey=initramfs_find("/Air72-S3.readonly");
         const struct initramfs_file *trial=initramfs_find("/Air72-S3.rehearse");
         const struct initramfs_file *events=initramfs_find("/Air72-S3.events");
@@ -4677,10 +4678,8 @@ void kmain(void) {
                     console_sync();
                     halt_forever();
                 }
-#ifdef SRVROS_AIR72_S3_HOME
                 if (entry_trial && display_profile_is_air72_board())
                     air72_home_trial();
-#endif
                 if (entry_trial && (!prepare_workspace_resume() || !workspace_log_s3_prepare(false))) {
                     console_write("S3 startup log ownership check failed. Keeping USB online.\n");
                     if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();
@@ -4747,6 +4746,7 @@ void kmain(void) {
             console_sync();
             halt_forever();
         }
+#endif
         console_set_framebuffer_muted(false);
         console_clear();
         console_write(bcm_ordinary?"SrvrOS   |   Home\n":"SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
