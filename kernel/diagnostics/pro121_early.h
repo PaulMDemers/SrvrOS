@@ -38,9 +38,8 @@ static unsigned validate(uint64_t begin,uint64_t end,uint64_t low,uint64_t high,
     if(low<1090 || high>1646+156)flags|=PHASE;
     return flags;
 }
-static void revalidate(unsigned i,uint64_t requested,uint64_t generation) {
+static void revalidate(unsigned i,uint64_t requested,uint64_t generation,struct observation *r) {
     const struct origin *o=&origins[i/LEADS%CASES];
-    struct observation *r=&results[i];
     uint64_t start=timer_monotonic_us();
     r->begin=o->entry+start-requested;
     uint64_t first=generation+(r->begin>=o->replace);

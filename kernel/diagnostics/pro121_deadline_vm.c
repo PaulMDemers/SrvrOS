@@ -93,6 +93,9 @@ static bool expired(void *unused) {
 }
 static bool done(void *arg) { return completed==*(uint64_t *)arg; }
 static struct receipt samples[SAMPLES];
+#ifdef SRVROS_SECOND_VM
+#include "pro121_second.h"
+#endif
 static volatile bool stop,retired;
 static volatile unsigned slices;
 static void load(void *unused) {
@@ -172,7 +175,13 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
         uint64_t requested=timer_monotonic_us();
         uint64_t id=arm(requested+delay);
         slot.requested=requested;
-        REQUIRE(id && !cancel(cancelled));
+        if(!id) {
+            uint64_t elapsed=timer_monotonic_us()-requested;
+            print("arm refused: index delay elapsed epoch");field(i);field(delay);
+            field(elapsed);field(epoch);print("\n");
+            finish("FAIL initial arm",2);
+        }
+        REQUIRE(!cancel(cancelled));
         if(i==0)REQUIRE(expired(NULL) && armed && !completed);
         enable();
         REQUIRE(scheduler_wait_timeout(&queue,done,&id,timer_ticks()+4));
@@ -181,13 +190,16 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
         slot.after=timer_ticks();
 #ifdef SRVROS_EARLY_VM
         enable();
-        revalidate(i,requested,id);
+        revalidate(i,requested,id,&results[i]);
         disable();
 #endif
         REQUIRE(completed==id && !armed && !queue.waiters && !arm(slot.resume+1000));
         REQUIRE(slot.irq>=slot.due && slot.ready>=slot.irq && slot.resume>=slot.ready);
         samples[i]=slot;
         completed=0;
+#ifdef SRVROS_SECOND_VM
+        second_check(i,requested,id);
+#endif
         enable();
     }
     stop=true;
@@ -219,6 +231,9 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
 #ifdef SRVROS_EARLY_VM
         struct observation o=results[i];
         field(lead(i));field(o.begin);field(o.end);field(o.low);field(o.high);field(o.flags);
+#endif
+#ifdef SRVROS_SECOND_VM
+        print_second(i);
 #endif
         print("\n");
     }

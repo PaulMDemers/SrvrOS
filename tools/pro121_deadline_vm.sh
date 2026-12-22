@@ -3,6 +3,7 @@ set -euo pipefail
 dir=build/pro121-deadline
 check=tools/pro121_deadline_result.py
 if [[ ${1:-} == --early ]]; then dir=build/pro121-early; check=tools/pro121_early_result.py; fi
+if [[ ${1:-} == --second ]]; then dir=build/pro121-second; check=tools/pro121_second_result.py; fi
 tmp=$(mktemp -d "$dir/trial.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 ovmf=${OVMF_DIR:-/usr/share/OVMF}

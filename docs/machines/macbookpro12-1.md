@@ -10761,3 +10761,63 @@ make -s -j2 vm-pro121-deadline
 PYTHONPATH=tools python3 -m unittest test_pro121_early_result test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide
 python3 tools/pro121_early_result.py ../hardware-macbookpro12-1/early-vm-e81524b32/early-*.result
 ```
+
+#### 2026-12-22 · One bounded follow-up after early wake
+
+From `11c89c186`, main `ba5945d0f`, unchanged component pins. A
+separate Q35 target retains the original 13 short requests per lead
+and workload. Every first and second observation brackets a fresh
+guest PM time and models all possible scanlines from the original
+Pro timing. The guest has no physical scanout access.
+
+A first check failing **only** for an early phase gets at most one
+more observation. Keep the 3500 µs absolute limit, original image
+identity and replacement time. If over 300 µs remain until the
+conservative opening, arm a different HPET generation. Otherwise
+yield once. Never spin. Reject an expired request before rearming.
+After resumption, repeat the phase, bracket, original deadline and
+generation checks, even on a successful timer interrupt. Inject
+replacement before and during a bracket and a late finish. Independently
+verify both records and the timer generation sequence on the host.
+
+Six completed paired runs gave 780 first observations and 120 follow-ups.
+Each cell shows first fits → fits including the second check, out of 78.
+These are the same attempts within each cell. No upload was performed.
+
+| Lead µs | Idle | Competing kernel task |
+|---:|---:|---:|
+| 0 | 8 → 8 | 5 → 5 |
+| 200 | 15 → 15 | 26 → 26 |
+| 400 | 35 → 35 | 54 → 54 |
+| 600 | 45 → 49 | 39 → 63 |
+| 800 | 24 → 38 | 18 → 61 |
+
+Idle recovered 18/44, leaving 26 still early. Under load 67/76
+recovered. Six were late and three remained outside the phase window.
+Only three follow-ups used HPET rearming. The rest yielded. All
+16 stale first observations were rejected. No natural replacement
+occurred during a second observation. The forced replacement checks
+cover that case. At 600 µs under load, individual runs ranged from
+8/13 to 13/13. Keep desktop integration disabled.
+
+The third VM attempt stopped at the initial arm or stale cancellation
+assertion before emitting a complete receipt. Its exact cause remains
+unknown. Preserve `second-3.refused` and exclude it from timing totals.
+Split that assertion and log arm timing on failure. All four subsequent
+runs passed with the same checks. Their loaded 600 µs result was 24 →
+40 out of 52. Mean tick intervals across completed runs were 9.990–
+9.994 ms. Missing HPET refusal, masked-edge timeout, restoration,
+both prior VM profiles and 26 host tests passed.
+
+```sh
+make -s -j2 vm-pro121-second
+make -s -j2 vm-pro121-early
+make -s -j2 vm-pro121-deadline
+PYTHONPATH=tools python3 -m unittest test_pro121_second_result test_pro121_early_result test_pro121_deadline_result test_pro121_deadline test_pro121_dispatch test_pro121_glide_retry test_pro121_glide
+python3 tools/pro121_second_result.py ../hardware-macbookpro12-1/second-vm-11c89c186/second-*.result
+```
+
+Next isolate missed arm and cancellation behavior under injected
+delays before desktop integration. Production tick, USB timing, PSR,
+GPU reset and retirement, VT-d, SSD and Wi-Fi paths are unchanged.
+No native trial or physical device access.
