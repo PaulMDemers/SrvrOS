@@ -206,10 +206,11 @@ power-loss recovery still needs qualification.
 The SrvrAppRepo development mirror publishes immutable archives and signed
 [The Update Framework](https://theupdateframework.github.io/specification/latest/)
 metadata. Use a persistent profile and a working UTC clock. Transfer the
-initial TUF root, publisher public key and TLS CA certificate independently
-of the mirror. Compare the file hashes with the publisher's initialization
-output. These files authorize the catalog, application code and transport
-respectively. Keep all private keys off the guest.
+initial TUF root and publisher public key independently of the mirror.
+They authorize the catalog and application code respectively. For a private
+mirror, also transfer its public CA certificate to authenticate the server.
+Compare the file hashes with the publisher's initialization output. Keep
+all private keys off the guest.
 
 The standard cross-build links the pinned SrvrPorts Mbed TLS client into
 `srvpkg`. The host tests build the same profile. HTTPS needs kernel entropy.
@@ -228,12 +229,22 @@ srvpkg install --repo example.hello
 srvapp run example.hello -- --check
 ```
 
+For a mirror whose certificate chains to the system bundle, omit the last
+argument on a new profile. Replace the example hostname with the mirror's.
+
+```sh
+srvpkg update https://packages.example.org /fat/repo/root.json
+```
+
 The first successful update pins the supplied root and stores the origin,
-public CA and authenticated catalog under `$XDG_CONFIG_HOME/srvros/repository`.
-Use `srvpkg source` to see the configured origin, root and CA file hashes,
-generation and package count. Subsequent `srvpkg update` calls reuse those
-settings. To replace the CA or origin, supply the same pinned root and the
-new HTTPS settings. They take effect only after a successful refresh.
+TLS trust choice and authenticated catalog under `$XDG_CONFIG_HOME/srvros/repository`.
+Use `srvpkg source` to see the configured origin, root hash, system CA path
+or private CA hash, generation and package count. Subsequent `srvpkg update`
+calls reuse those settings. To change mirrors or trust, supply the same
+pinned root and new HTTPS settings. Use `--system-ca` in the CA file
+position to switch from explicit trust to system trust. Omitting a private
+CA by mistake cannot switch trust. Changes require a successful refresh.
+
 The client refuses a downgrade to HTTP after accepting HTTPS. It verifies
 the root, timestamp, snapshot and targets signatures, metadata expiry and
 linked lengths, hashes and versions.
@@ -288,10 +299,9 @@ with custom fields `id`, `name`, `revision` and `version`. The targets file
 has at most 128 unique package IDs and 64 KiB.
 
 Use `https://HOST[:PORT]` with an ASCII DNS name or an IPv4 address. The
-default port is 443. Supply an explicit public PEM CA file of at most 8 KiB.
-The TLS 1.2/1.3 client checks the chain, validity dates and hostname or IP
-before sending the request. There is no system trust bundle, automatic
-fallback, redirect handling or support for origins with path prefixes.
+default port is 443. The TLS 1.2/1.3 client checks the chain, validity dates
+and hostname or IP before sending the request. The client does not follow
+redirects, fall back to another trust store or accept path prefixes.
 Responses need a bounded Content-Length. The standalone self-hosted TinyCC
 system recipe does not link the TLS libraries and refuses HTTPS requests.
 
@@ -303,6 +313,25 @@ and version ranges remain open.
 From a sibling SrvrAppRepo checkout, follow its README to initialize the
 Python environment. Run `make test` there for host interoperability and
 `make vm` for the disposable guest install, upgrade and rollback test.
+Run `make vm-system-ca` for the same flow using a disposable system bundle.
+
+### System CA trust
+
+The standard SrvrOS image supplies a read-only PEM bundle at
+`/etc/ssl/certs/ca-certificates.crt` for all profiles. System-trusted
+repositories read it once per network command, with a 512 KiB limit.
+Installing an updated image changes their trust on the next command.
+The host test client also accepts `SSL_CERT_FILE` for isolated tests.
+The guest always uses the fixed path. An explicit public PEM CA file
+(up to 8 KiB) is cached in the profile and replaces system trust for
+that repository. Offline search does not require the bundle.
+
+The [snapshot notice](../initramfs/etc/ssl/NOTICE) records the Mozilla
+roots' source, package version, reproduction steps and SHA-256. To refresh,
+review additions and removals in the new distribution package, replace
+the PEM and notice together, and rebuild the image. The build checks the
+staged digest and CA count. It never imports local roots from the build
+host. The separate self-hosted Git profile still uses its SDK bundle.
 
 ## System installation
 

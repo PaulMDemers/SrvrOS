@@ -16,7 +16,7 @@ static int usage(int error) {
     fputs("Usage: srvpkg inspect FILE\n"
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
-          "       srvpkg update [https://HOST[:PORT] ROOT-FILE CA.pem]\n"
+          "       srvpkg update [https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca]]\n"
           "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"

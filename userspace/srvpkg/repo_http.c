@@ -1,5 +1,5 @@
 /* Fetch only repository-controlled paths. Plain HTTP is retained for local
- * IPv4 development mirrors. HTTPS requires an explicit, verified CA chain. */
+ * IPv4 development mirrors. HTTPS requires a verified chain to a system or explicit CA. */
 #define _DEFAULT_SOURCE
 #include "repository.h"
 
