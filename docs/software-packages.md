@@ -206,10 +206,11 @@ power-loss recovery still needs qualification.
 The SrvrAppRepo development mirror publishes immutable archives and signed
 [The Update Framework](https://theupdateframework.github.io/specification/latest/)
 metadata. Use a persistent profile and a working UTC clock. Transfer the
-initial TUF root, publisher public key and TLS CA certificate independently
-of the mirror. Compare the file hashes with the publisher's initialization
-output. These files authorize the catalog, application code and transport
-respectively. Keep all private keys off the guest.
+initial TUF root and publisher public key independently of the mirror.
+They authorize the catalog and application code respectively. For a private
+mirror, also transfer its public CA certificate to authenticate the server.
+Compare the file hashes with the publisher's initialization output. Keep
+all private keys off the guest.
 
 The standard cross-build links the pinned SrvrPorts Mbed TLS client into
 `srvpkg`. The host tests build the same profile. HTTPS needs kernel entropy.
@@ -228,12 +229,22 @@ srvpkg install --repo example.hello
 srvapp run example.hello -- --check
 ```
 
+For a mirror whose certificate chains to the system bundle, omit the last
+argument on a new profile. Replace the example hostname with the mirror's.
+
+```sh
+srvpkg update https://packages.example.org /fat/repo/root.json
+```
+
 The first successful update pins the supplied root and stores the origin,
-public CA and authenticated catalog under `$XDG_CONFIG_HOME/srvros/repository`.
-Use `srvpkg source` to see the configured origin, root and CA file hashes,
-generation and package count. Subsequent `srvpkg update` calls reuse those
-settings. To replace the CA or origin, supply the same pinned root and the
-new HTTPS settings. They take effect only after a successful refresh.
+TLS trust choice and authenticated catalog under `$XDG_CONFIG_HOME/srvros/repository`.
+Use `srvpkg source` to see the configured origin, root hash, system CA path
+or private CA hash, generation and package count. Subsequent `srvpkg update`
+calls reuse those settings. To change mirrors or trust, supply the same
+pinned root and new HTTPS settings. Use `--system-ca` in the CA file
+position to switch from explicit trust to system trust. Omitting a private
+CA by mistake cannot switch trust. Changes require a successful refresh.
+
 The client refuses a downgrade to HTTP after accepting HTTPS. It verifies
 the root, timestamp, snapshot and targets signatures, metadata expiry and
 linked lengths, hashes and versions.
@@ -288,10 +299,9 @@ with custom fields `id`, `name`, `revision` and `version`. The targets file
 has at most 128 unique package IDs and 64 KiB.
 
 Use `https://HOST[:PORT]` with an ASCII DNS name or an IPv4 address. The
-default port is 443. Supply an explicit public PEM CA file of at most 8 KiB.
-The TLS 1.2/1.3 client checks the chain, validity dates and hostname or IP
-before sending the request. There is no system trust bundle, automatic
-fallback, redirect handling or support for origins with path prefixes.
+default port is 443. The TLS 1.2/1.3 client checks the chain, validity dates
+and hostname or IP before sending the request. The client does not follow
+redirects, fall back to another trust store or accept path prefixes.
 Responses need a bounded Content-Length. The standalone self-hosted TinyCC
 system recipe does not link the TLS libraries and refuses HTTPS requests.
 
@@ -303,6 +313,98 @@ and version ranges remain open.
 From a sibling SrvrAppRepo checkout, follow its README to initialize the
 Python environment. Run `make test` there for host interoperability and
 `make vm` for the disposable guest install, upgrade and rollback test.
+Run `make vm-system-ca` for the same flow using a disposable system bundle.
+
+### System CA trust
+
+The standard SrvrOS image supplies a read-only PEM bundle at
+`/etc/ssl/certs/ca-certificates.crt` for all profiles. System-trusted
+repositories start with this bundle, with a 512 KiB limit. Images without
+a CA update policy use it directly for each network command.
+The host test client also accepts `SSL_CERT_FILE` for isolated tests.
+The guest always uses the fixed path. An explicit public PEM CA file
+(up to 8 KiB) is cached in the profile and replaces system trust for
+that repository. Offline search does not require the bundle.
+
+The [snapshot notice](../initramfs/etc/ssl/NOTICE) records the Mozilla
+roots' source, package version, reproduction steps and SHA-256. To refresh,
+review additions and removals in the new distribution package, replace
+the PEM and notice together, and rebuild the image. The build checks the
+staged digest and CA count. It never imports local roots from the build
+host. The separate self-hosted Git profile still uses its SDK bundle.
+
+### Automatic CA updates for srvpkg
+
+The default image has no update service configured. An image maintainer
+can provision `initramfs/etc/ssl/ca-update.conf` before building. Use the
+public file generated by SrvrAppRepo's `ca-config` command and verify its
+SHA-256 independently. The three fields are the HTTPS origin, a minimum
+positive generation and the compact public version-one TUF root, separated
+by LF with no final newline. Use separate keys for the CA and application
+repositories. The initial HTTPS certificate must chain to the image bundle.
+
+With this policy, each system-trusted `srvpkg update` checks the image's
+CA origin first. The client verifies the signed timestamp, snapshot and
+targets under `trust/metadata/` and accepts exactly one
+`pool/<sha256>.pem` target under `trust/`. It checks expiry, generation,
+length, SHA-256 and CA certificates. A changed bundle must also authenticate
+the update server and return the same timestamp before activation. Plan a
+CA rollover with overlapping roots. Renew the one-day timestamp before it
+expires, even if the PEM is unchanged.
+
+The writer locks `/fat/var/srvpkg-ca` and replaces `active` with one record
+containing the three signed documents and the PEM. All system-trusted
+profiles share this state. The client verifies it again on each network
+command. Failed CA checks stop the refresh and leave the previous record
+in place. A successful CA update remains active even if the application
+catalog fails later. Explicit CA profiles and offline searches skip this
+channel. The boot bundle and other programs' trust files remain unchanged.
+
+Expired metadata can establish the last generation during refresh.
+Package downloads require
+a current record. Loss or restoration of the writable volume can lose the
+local rollback history. The minimum in the image remains in force. A
+damaged record or expired signing root requires administrator recovery.
+Provision a fresh image with a current policy and minimum generation before
+reinitializing damaged state. This path has no hardware rollback counter or
+online TUF root rotation.
+
+Run `make vm-auto-ca` in the paired SrvrAppRepo checkout to exercise two
+generations with disposable policy and signing keys.
+
+### Background trust refresh
+
+On a fresh standard system disk, the build enables `ca-refresh` when
+`initramfs/etc/ssl/ca-update.conf` is present. Otherwise the service starts
+disabled. Existing disks retain their service configuration. After provisioning
+the image policy, use the following Terminal commands to inspect or change it.
+
+```sh
+service ca-refresh check-config
+service enable ca-refresh
+service ca-refresh status
+service ca-refresh tail 20
+service disable ca-refresh
+```
+
+The boot supervisor `svscan` runs `/fat/bin/ca-refresh` independently of
+login. The worker checks for an initialized interface, an IPv4 address
+and no known link outage every 15 seconds while offline. It can use
+outbound-only links. Once online it checks the pinned CA origin immediately.
+After success it sleeps for six hours. Failures, including contention for
+the shared writer lock, retry after 15 seconds, doubling to a one-hour
+maximum. A successful check resets the delay. Restarting the service
+or rebooting starts a new schedule. The supervisor rotates
+`/fat/var/log/ca-refresh.log` at 16 KiB.
+
+The worker only refreshes the shared CA record. It has no profile or app
+catalog to update. Disabling it leaves foreground `srvpkg update` checks
+in place. The scheduler cannot renew expired publisher metadata. The
+publisher must continue issuing signed snapshots on time.
+
+Run `make test-srvpkg` to simulate link changes, interrupted sleep and
+retry timing. Run `make vm-background-ca` in SrvrAppRepo for the boot,
+temporary outage, recovery and disable flow.
 
 ## System installation
 

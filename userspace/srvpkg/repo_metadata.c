@@ -170,15 +170,16 @@ static int targets(const char *p, const char *now, const struct key *key, struct
     return take(&p, "}") && finish(p, &sig, key, &catalog->version);
 }
 
-const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
+static const char *verify_links(const struct repo_documents *docs, int fresh, struct key *key,
+                                char now[21], uint32_t *version) {
     struct key keys[ROLES];
-    char now[21] = "";
+    now[0] = 0;
     /* Expired cached metadata is useful only as a rollback floor on update. */
     if (fresh) {
         time_t seconds = time(NULL);
         struct tm utc;
         if (seconds <= 0 || !gmtime_r(&seconds, &utc) ||
-            snprintf(now, sizeof(now), "%04d-%02d-%02dT%02d:%02d:%02dZ", utc.tm_year + 1900,
+            snprintf(now, 21, "%04d-%02d-%02dT%02d:%02d:%02dZ", utc.tm_year + 1900,
                      utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec) != 20)
             return "A working UTC clock is required.";
     }
@@ -188,7 +189,37 @@ const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *
         return "Invalid or expired timestamp or snapshot mismatch.";
     if (!link_metadata(docs->snapshot, now, SNAPSHOT, &keys[SNAPSHOT], docs->targets, &snapshot) ||
         snapshot != timestamp) return "Invalid or expired snapshot or targets mismatch.";
-    if (!targets(docs->targets, now, &keys[TARGETS], catalog) || catalog->version != snapshot)
+    *key = keys[TARGETS];
+    *version = snapshot;
+    return NULL;
+}
+
+/* CA metadata has a separate root and exactly one content-addressed PEM.
+ * Never interpret application targets as changes to system trust. */
+const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release *release, int fresh) {
+    struct key key;
+    uint32_t version;
+    char now[21], hash[65];
+    const char *error = verify_links(docs, fresh, &key, now, &version);
+    if (error) return error;
+    struct signature sig;
+    const char *p = docs->targets;
+    if (!start(&p, &sig, "targets") || !expires(&p, now) ||
+        !take(&p, SPEC ",\"targets\":{\"pool/") || !hex(&p, release->hash, 64) ||
+        !take(&p, ".pem\":{" HASH) || !hex(&p, hash, 64) || strcmp(hash, release->hash) ||
+        !take(&p, LENGTH) || !positive(&p, &release->length) || release->length > SYSTEM_CA_MAX ||
+        !take(&p, "}}") || !finish(p, &sig, &key, &release->version) || release->version != version)
+        return "Invalid or expired CA target.";
+    return NULL;
+}
+
+const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh) {
+    struct key key;
+    uint32_t version;
+    char now[21];
+    const char *error = verify_links(docs, fresh, &key, now, &version);
+    if (error) return error;
+    if (!targets(docs->targets, now, &key, catalog) || catalog->version != version)
         return "Invalid or expired targets.";
     return NULL;
 }

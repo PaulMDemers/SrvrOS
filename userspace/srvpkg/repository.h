@@ -2,13 +2,20 @@
 #define SRVPKG_REPOSITORY_H
 
 #include "package.h"
+#include <sys/types.h>
 
 #define REPO_ORIGIN 272
 #define REPO_CA 8192
+#define SYSTEM_CA_MAX (512 * 1024)
 #define REPO_ROOT 4096
 #define REPO_META 2048
 #define REPO_INDEX 65536
 #define REPO_ITEMS 128
+
+struct ca_release {
+    char hash[65];
+    uint32_t version, length;
+};
 
 struct repo_target {
     struct srv_package_identity package;
@@ -27,6 +34,12 @@ struct repo_documents {
     const char *origin, *root, *timestamp, *snapshot, *targets, *ca;
 };
 
+int repo_save(int dir, const char *data, size_t length, mode_t mode);
+enum ca_action { CA_READ, CA_UPDATE, CA_BACKGROUND };
+const char *repo_load_ca(char **bundle, enum ca_action action);
+const char *repo_system_ca(char *pem, enum ca_action action);
+int repo_ca_valid(const char *pem);
+const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release *release, int fresh);
 const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,
                        struct package *pkg, const char *out);
 const char *repo_install(const struct repo_documents *source, const struct repo_catalog *catalog,

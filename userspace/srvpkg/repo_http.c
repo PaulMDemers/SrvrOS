@@ -1,5 +1,5 @@
 /* Fetch only repository-controlled paths. Plain HTTP is retained for local
- * IPv4 development mirrors. HTTPS requires an explicit, verified CA chain. */
+ * IPv4 development mirrors. HTTPS requires a verified chain to a system or explicit CA. */
 #define _DEFAULT_SOURCE
 #include "repository.h"
 
@@ -126,6 +126,32 @@ static void release_tls(struct connection *c) {
     mbedtls_psa_crypto_free();
 }
 #endif
+
+int repo_ca_valid(const char *pem) {
+#ifdef SRVPKG_TLS
+    mbedtls_x509_crt chain;
+    mbedtls_x509_crt_init(&chain);
+    int ok = !psa_crypto_init() &&
+        !mbedtls_x509_crt_parse(&chain, (const unsigned char *)pem, strlen(pem) + 1);
+    const char *p = pem;
+    for (const mbedtls_x509_crt *cert = &chain; ok && cert; cert = cert->next) {
+        const char *end = strstr(p, "-----END CERTIFICATE-----\n");
+        if (!end || strncmp(p, "-----BEGIN CERTIFICATE-----\n", 28) ||
+            !mbedtls_x509_crt_get_ca_istrue(cert) ||
+            mbedtls_x509_crt_check_key_usage(cert, MBEDTLS_X509_KU_KEY_CERT_SIGN)) {
+            ok = 0;
+            break;
+        }
+        p = end + strlen("-----END CERTIFICATE-----\n");
+    }
+    mbedtls_x509_crt_free(&chain);
+    mbedtls_psa_crypto_free();
+    return ok && !*p;
+#else
+    (void)pem;
+    return 0;
+#endif
+}
 
 static int receive(struct connection *c, void *data, size_t length) {
     if (length > 16384) length = 16384;
