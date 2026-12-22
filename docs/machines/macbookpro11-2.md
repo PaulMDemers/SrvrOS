@@ -10,6 +10,22 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Warm pre-attachment ChipControl result · 22 December 2026
+
+**Both SrvrOS reads returned 0x00000000 before attachment**, matching
+Ubuntu and differing from the hosted baseline 0x12340000. Release
+3a669cbde85ee8a2 from d5c78a9cb ran after a warm reboot. The four logs
+in session-0006633eb9080654-00 passed collection and archive replay.
+The PCI fence held through exit. No MMIO stores, selector writes, DMA
+grant or STA attachment occurred. See the
+[measurement and limits](macbookpro11-2-bcm4360-query.md#warm-pre-attachment-chipcontrol).
+
+Ubuntu recovered the bridge and expected PCI state. All 404 previous
+workspace files were unchanged. One USB hub child failed enumeration.
+The workspace itself saved all four logs. Reuse the same installed
+image and recovery b9104e58fb899f42 for a separate shutdown and power-on
+check. Keep the freestanding stop before read 96.
+
 ### Pro pre-attachment ChipControl diagnostic · 22 December 2026
 
 Based on 64766e246 with main ba5945d0f and open PRs reviewed. Use

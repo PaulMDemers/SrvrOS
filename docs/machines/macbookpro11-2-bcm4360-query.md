@@ -383,6 +383,26 @@ ten rings freed out of ten and zero packet mappings. The hosted test
 checks read 96 and the matching echo at 331 on every complete query.
 The hardware effects of writing this word remain untested.
 
+## Warm pre-attachment ChipControl
+
+Release 3a669cbde85ee8a2 from d5c78a9cb ran the standalone
+[fixed-page reader](../../kernel/diagnostics/pro112_barmap.c) after a
+warm reboot on 22 December 2026. Session-0006633eb9080654-00 recorded
+**0x00000000 on both passes** at BAR0 +0x3028. This agrees with the
+Ubuntu runtime observation and differs from the hosted baseline by
+XOR 0x12340000. The [verifier](../../tools/pro112_chipword.py) checked
+the same two samples in the boot and exit logs. These are two copies
+of one transaction.
+
+Each pass read the chip ID, EROM pointer, ChipControl, EROM pointer and
+chip ID in order. The guards remained 0x15034360 and 0x1810a000.
+The selectors stayed at 0x18001000 and 0x18101000. The only WLAN
+write was the PCI command fence from 0x0006 to 0x0402, held through
+the exit check. Both temporary BAR mappings were removed and all
+three page-table frames freed. No DMA grant or attachment occurred.
+VT-d translation was off at the samples and engine idle remains
+unproven. The live effects of the later ChipControl echo are unknown.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -470,9 +490,9 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next independent check is a read-only sample at fixed BAR0 +0x3028
-under the existing SrvrOS pre-attachment fence. Compare warm and cold
-starts with Ubuntu before choosing an input for the freestanding owner.
-Keep the stop before read 96 until then. The
+Repeat the fixed BAR0 +0x3028 sample after shutdown and power-on using
+the same image. Require a distinct session and a verified power-off
+transition before comparing with the warm reboot and Ubuntu. Keep the
+freestanding stop before read 96. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.
