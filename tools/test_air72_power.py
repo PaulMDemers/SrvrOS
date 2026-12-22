@@ -529,6 +529,25 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                         pwm.replace(b"complete=1", b"complete=0"), pwm.replace(b"retained=0", b"retained=1")):
             with self.assertRaises(ValueError):
                 check_pwm(bad_row)
+        start29 = start27.replace(b"revision=27", b"revision=29")
+        wake29 = wake27.replace(b"revision=27", b"revision=29")
+        link = (b"air72-panel-reset: vga=0x80002900 clock=0xe0000000 buffer=0x81 transport=0x0 mask=0xffffffff "
+                b"table=0 index=0 expected=0x0 observed=0x0\n"
+                b"air72-ddi: saved=0x80000011 lanes=0x10 reset=1 trained=0x80000011 panel=6 stage=9 aux=0x0 "
+                b"address=0x202 attempts=16 status=0x80000000 crc0=0x123 crc1=0x123 reference=0x123\n")
+        def check_link(row):
+            def updated(data):
+                return data.replace(b"revision=27", b"revision=29").replace(b"air72-panel:", pwm+row+b"air72-panel:")
+            return verify_kernel_return(start29, wake29, updated(end27), session,
+                                        {k: updated(v) for k, v in stages.items()})["desktop"]
+        self.assertTrue(check_link(link))
+        self.assertTrue(check_link(link.replace(b"0x80000011", b"0x80010011").replace(b"lanes=0x10", b"lanes=0x10010")))
+        self.assertTrue(check_link(link.replace(b"reset=1", b"reset=0").replace(b"buffer=0x81", b"buffer=0x91")))
+        for bad_row in (b"", link+link, link.replace(b"lanes=0x10", b"lanes=0x0"), link.replace(b"stage=9", b"stage=5"),
+                        link.replace(b"trained=0x80000011", b"trained=0x80000001"), link.replace(b"reset=1", b"reset=0"),
+                        link.replace(b"0x81 ", b"0x91 "), link.replace(b"crc1=0x123", b"crc1=0x124")):
+            with self.assertRaises(ValueError):
+                check_link(bad_row)
         for name in HOME_STAGES:
             bad = stages.copy()
             del bad[name]

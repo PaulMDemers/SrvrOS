@@ -2033,9 +2033,43 @@ interrupt mask before mapping repair. A rejected mapping reports
 table 1 for the boot surface, 2 or 3 for private ranges and 4 for
 fences. An index of zero can be a real failure, so check the table.
 
+### Revision 29 restores DDI A routing at link training
+
+Revision 28 (`69cec0139`, release `f183c9b7423c6dfb`) saved session
+`0006633ea20184c6-00`. The Air woke on the power button. The original
+task reopened workspace generation 2, recovered PCI access and verified
+all five PWM writes. SOUTH_CHICKEN2 returned from `0x04` to `0x24`.
+The reset image had VGA disabled, port clock `0xe0000000`, DDI A
+`0x81`, transport zero and pipe mask `0xffffffff`. The mapping check
+and PCI command handback completed. Source restore expected the saved
+lane bits to survive reset and stopped at register `0x64000` before
+training. The operator saw darkness and an automatic reboot.
+
+The [Linux i915 DDI driver](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_ddi.c)
+retains the port reversal and A/E lane allocation, then constructs the
+DP buffer setting from those fields and the link width. The Air panel
+uses one lane. Allocation of the shared pins is a separate setting.
+
+Only the Air S3 callback can report this buffer reset. Require a live
+pre-sleep lane configuration, the observed reset state above, the same
+display owner, and the verified backing and mask. Check that DDI A
+still reads exactly `0x81` and that E is disabled if A owns the shared
+lanes. Check again before routing the clock and immediately before
+enabling A. Use the saved settings in the first training-pattern enable
+write and verify them on readback and after the idle bit clears. The
+ordinary reset and inherited-display paths still require retained lane
+bits. No live lane layout is inferred from another machine.
+
+The `air72-ddi` line in `panel.log` records the saved and first enabled
+buffer, panel and link stages, AUX state, both CRC samples and the
+pre-sleep reference. In a successful wake, the settings agree with
+the saved one-lane configuration, both CRCs match the reference, and
+the original desktop presents new frames. Input, Wi-Fi and audio still
+require their own evidence after the panel checkpoint.
+
 ## Remaining sleep work
 
-Validate revision 28 on the Air. It targets one transition during startup.
+Validate revision 29 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

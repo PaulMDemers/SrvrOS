@@ -669,7 +669,17 @@ Revision 28 targets the Air7,2 S3 panel adapter and shared Broadwell
 PWM helper, their tests and the power log verifier. Preserve the captured
 PWM clock selection through S3 and verify the existing desktop, then
 exercise input, Wi-Fi and audio. Companion pins stay unchanged.
-Physical validation is pending.
+Revision 28 (`69cec0139`, release `f183c9b7423c6dfb`) saved
+`0006633ea20184c6-00` with all nine hashes verified. The power button
+woke the Air. Five PWM stores restored `0x04` to `0x24` and the driver
+verified the framebuffer mappings. DDI A read `0x81` at step 8. The
+source rejected that reset word before training. The screen stayed dark
+and the trial rebooted automatically.
+
+Revision 29 targets the Air S3 handoff, Broadwell eDP source, display
+fixtures and power log verifier. Restore the captured DDI lane settings
+at the first training pattern under the same display owner. Companion
+pins stay unchanged. Physical return to Home remains open.
 
 ## Unified Home on Air7,2
 

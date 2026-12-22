@@ -15,9 +15,12 @@
 #define PORT_CLOCK_LCPLL_1350 0x20000000u
 
 #define DDI_BUF_A 0x64000u
+#define DDI_BUF_E 0x64400u
+#define DDI_A_DETECTED 1u
+#define DDI_A_FOUR_LANES (1u << 4)
 #define DDI_BUF_ENABLE (1u << 31)
 #define DDI_BUF_IDLE (1u << 7)
-#define DDI_LANE_CONFIG ((1u << 16) | (1u << 4))
+#define DDI_LANE_CONFIG ((1u << 16) | DDI_A_FOUR_LANES)
 #define DDI_BUF_SELECT (0xfu << 24)
 #define DDI_BUF_WIDTH (7u << 1)
 #define DDI_PHY_A 0x64e00u
@@ -82,7 +85,7 @@ struct source_attempt {
     enum bdw_edp_stage stage;
     uint64_t last, phase_start;
     uint32_t budget, cdclk_khz;
-    bool require_panel, check_panel_resources;
+    bool require_panel, check_panel_resources, s3_buffer_reset;
     uint32_t gamma;
 };
 
@@ -279,13 +282,28 @@ static bool panel_resources_ready(struct source_attempt *a)
            expect(a, BDW_EDP_PWM_DATA, UINT32_MAX, pwm, BDW_EDP_SOURCE_PANEL);
 }
 
+static bool buffer_ready(struct source_attempt *a)
+{
+    if (!a->s3_buffer_reset)
+        return expect(a, DDI_BUF_A, DDI_BUF_ENABLE | DDI_BUF_IDLE | DDI_LANE_CONFIG,
+                      DDI_BUF_IDLE | a->image.ddi_lane_bits, BDW_EDP_SOURCE_RESET_STATE);
+
+    /* The Air loses the A/E lane assignment on S3. The saved bits
+     * were checked against the live pre-sleep reference. Never claim
+     * shared lanes from E or accept a partially programmed A. */
+    if ((a->image.ddi_lane_bits & DDI_A_FOUR_LANES) &&
+        !expect(a, DDI_BUF_E, DDI_BUF_ENABLE, 0, BDW_EDP_SOURCE_RESET_STATE))
+        return false;
+    return expect(a, DDI_BUF_A, UINT32_MAX, DDI_BUF_IDLE | DDI_A_DETECTED,
+                  BDW_EDP_SOURCE_RESET_STATE);
+}
+
 static bool reset_state(struct source_attempt *a)
 {
-    const uint32_t disabled = DDI_BUF_ENABLE | DDI_BUF_IDLE | DDI_LANE_CONFIG;
     return clock_ready(a) && underrun_clear(a) &&
            expect(a, PORT_CLOCK_A, UINT32_MAX, PORT_CLOCK_NONE, BDW_EDP_SOURCE_RESET_STATE) &&
-           expect(a, DDI_BUF_A, disabled, DDI_BUF_IDLE | a->image.ddi_lane_bits, BDW_EDP_SOURCE_RESET_STATE) &&
-           expect(a, DP_TP_A, DP_TP_ENABLE, 0, BDW_EDP_SOURCE_RESET_STATE) &&
+           buffer_ready(a) &&
+           expect(a, DP_TP_A, a->s3_buffer_reset ? UINT32_MAX : DP_TP_ENABLE, 0, BDW_EDP_SOURCE_RESET_STATE) &&
            expect(a, EDP_DDI, TRANS_ENABLE, 0, BDW_EDP_SOURCE_RESET_STATE) &&
            expect(a, EDP_CONF, TRANS_ENABLE | TRANS_ACTIVE, 0, BDW_EDP_SOURCE_RESET_STATE) &&
            expect(a, PRI_A_CTL, TRANS_ENABLE, 0, BDW_EDP_SOURCE_RESET_STATE);
@@ -313,11 +331,17 @@ static bool training(struct source_attempt *a, enum bdw_edp_stage stage,
         return false;
     uint32_t buffer = DDI_BUF_ENABLE | a->image.ddi_lane_bits | (index << 24);
     const uint32_t config = DDI_BUF_ENABLE | DDI_BUF_SELECT | DDI_LANE_CONFIG | DDI_BUF_WIDTH;
-    if (!store(a, DDI_BUF_A, buffer, config))
+    /* Program lane routing together with buffer enable, after TPS1.
+     * The one-lane link width is independent of the A/E allocation. */
+    bool first = a->stage == BDW_EDP_PREPARE_SOURCE;
+    if (first && a->s3_buffer_reset && !buffer_ready(a))
         return false;
-    if (a->stage == BDW_EDP_PREPARE_SOURCE && !wait(a, 520))
+    if (!store(a, DDI_BUF_A, buffer, config) || (first && !wait(a, 520)) ||
+        !expect(a, DDI_BUF_A, config | DDI_BUF_IDLE, buffer, BDW_EDP_SOURCE_REGISTER))
         return false;
-    return expect(a, DDI_BUF_A, config | DDI_BUF_IDLE, buffer, BDW_EDP_SOURCE_REGISTER);
+    if (first)
+        a->report->trained_buffer = a->report->word;
+    return true;
 }
 
 static bool configure_pipe(struct source_attempt *a)
@@ -476,7 +500,8 @@ static enum bdw_edp_result restore(const struct bdw_edp_source_io *io,
                                                 const struct bdw_edp_source_image *image,
                                                 const struct bdw_edp_baseline_report *reference,
                                                 struct bdw_edp_source_report *report,
-                                                bool cycle, bool reset, uint32_t gamma, uint32_t cdclk_khz)
+                                                bool cycle, enum bdw_edp_dark_result state,
+                                                uint32_t gamma, uint32_t cdclk_khz)
 {
     if (!report)
         return BDW_EDP_INVALID;
@@ -489,7 +514,8 @@ static enum bdw_edp_result restore(const struct bdw_edp_source_io *io,
 
     struct source_attempt a = {
         .io = *io, .image = *image, .report = report, .gamma = gamma, .cdclk_khz = cdclk_khz,
-        .check_panel_resources = reset,
+        .check_panel_resources = state != BDW_EDP_DARK_UNCHANGED,
+        .s3_buffer_reset = state == BDW_EDP_DARK_S3_BUFFER_RESET,
     };
     if (!valid_image(&a.image) || !reference_matches(&a.image, reference)) {
         report->source_error = BDW_EDP_SOURCE_IMAGE;
@@ -519,7 +545,7 @@ enum bdw_edp_result intel_bdw_edp_source_restore(const struct bdw_edp_source_io 
                                                 const struct bdw_edp_baseline_report *reference,
                                                 struct bdw_edp_source_report *report)
 {
-    return restore(io, image, reference, report, false, false, 0, image ? image->cdclk_khz : 0);
+    return restore(io, image, reference, report, false, BDW_EDP_DARK_UNCHANGED, 0, image ? image->cdclk_khz : 0);
 }
 
 static bool backing_preserved(struct source_attempt *a)
@@ -718,11 +744,12 @@ bool intel_bdw_edp_source_cycle(const struct bdw_edp_source_io *io,
         enum bdw_edp_dark_result state = handoff ?
             handoff(handoff_context, image) : BDW_EDP_DARK_UNCHANGED;
         r->dark_result = state;
-        if (state != BDW_EDP_DARK_UNCHANGED && state != BDW_EDP_DARK_RESET_RECOVERED) {
+        if (state != BDW_EDP_DARK_UNCHANGED && state != BDW_EDP_DARK_RESET_RECOVERED &&
+            state != BDW_EDP_DARK_S3_BUFFER_RESET) {
             r->retained = true;
             return false;
         }
-        bool reset = state == BDW_EDP_DARK_RESET_RECOVERED;
+        bool reset = state != BDW_EDP_DARK_UNCHANGED;
         r->stage = BDW_EDP_CYCLE_RESTORE;
         a.report = &r->restore;
         if (reset) {
@@ -735,7 +762,7 @@ bool intel_bdw_edp_source_cycle(const struct bdw_edp_source_io *io,
                 return false;
             }
         }
-        restored = restore(io, image, reference, &r->restore, true, reset, a.gamma, a.cdclk_khz) == BDW_EDP_OK &&
+        restored = restore(io, image, reference, &r->restore, true, state, a.gamma, a.cdclk_khz) == BDW_EDP_OK &&
                    start_phase(&a, SOURCE_STAGE_US) && scanout_matches(&a) && backing_preserved(&a) &&
                    expect(&a, PP_CONTROL, UINT32_MAX, 7, BDW_EDP_SOURCE_PANEL);
     }

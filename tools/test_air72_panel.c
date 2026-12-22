@@ -78,6 +78,11 @@ static bool dark(void) {
             *desk_reg(21,BDW_EDP_PWM_DATA)=0;
         }
     }
+    if (fault==0 || fault==11 || fault==12) {
+        *desk_reg(24,0x46100)=fault==11 ? 0x20000000 : 0xe0000000;
+        *desk_reg(25,0x64000)=0x81;
+        *desk_reg(25,0x64040)=fault==12 ? 0x80040000 : 0;
+    }
     if (fault==2) desk_table(1)[DESK_PAGES-1]=0xdead001;
     if (fault==3) table[8*512+31]=1;
     if (fault==4) *desk_reg(2,0x180)=0x80000000;
@@ -85,7 +90,7 @@ static bool dark(void) {
 }
 
 int main(void) {
-    for (unsigned i=0;i<=10;i++) {
+    for (unsigned i=0;i<=12;i++) {
         memset(&panel_s3,0,sizeof panel_s3);
         memset(table,0,sizeof table);
         fault=0;
@@ -110,13 +115,14 @@ int main(void) {
         *desk_reg(29,BDW_EDP_PPS_DIVISOR)=BDW_EDP_PPS_DIV_AIR72;
         *desk_reg(10,DESK_IMR)=i==1?0x7fffffff:UINT32_MAX;
         panel_s3.image.epoch=1;
+        panel_s3.image.ddi_lane_bits=0x10;
         panel_s3.image.backing=&desk;
         panel_s3.cycle.mask_live=0x7fffffff;
         assert(panel_backing(false,&panel_s3.image.backing_hash));
         fault=i;
         enum bdw_edp_dark_result result=panel_suspend(&panel_s3,&panel_s3.image);
         if (i<2) {
-            assert(result==(i?BDW_EDP_DARK_UNCHANGED:BDW_EDP_DARK_RESET_RECOVERED));
+            assert(result==(i?BDW_EDP_DARK_UNCHANGED:BDW_EDP_DARK_S3_BUFFER_RESET));
             assert(panel_s3.reset.sampled && panel_s3.reset.vga==0x80000000);
             assert(panel_s3.light.complete && panel_s3.light.writes==(i?0u:5u));
             assert(*desk_reg(28,BDW_EDP_SOUTH_CHICKEN2)==0x24);
@@ -129,7 +135,8 @@ int main(void) {
             if (i==2) assert(panel_s3.reset.table==3 && panel_s3.reset.index==DESK_PAGES-1 &&
                              panel_s3.reset.observed==0xdead001);
             if (i==3) assert(panel_s3.reset.table==4 && panel_s3.reset.index==31);
-            if (i>=9) assert(panel_s3.step==6 && !panel_s3.light.writes &&
+            if (i==11 || i==12) assert(panel_s3.reset.sampled && panel_s3.reset.buffer==0x81);
+            if (i==9 || i==10) assert(panel_s3.step==6 && !panel_s3.light.writes &&
                              *desk_reg(28,BDW_EDP_SOUTH_CHICKEN2)==(i==9?4u:5u));
             if (i!=6) assert(command==2);
             if (i!=6 && i!=8) assert(!table[11*512]);

@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-8]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-9]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -348,7 +348,7 @@ def verify_wake_receipt(startup, report, session):
     """The parked receipt alone cannot prove normal task dispatch."""
     header = startup.decode(errors="replace")
     revision = verify_entry_start(header)["revision"]
-    if revision not in (21, 22, 23, 24, 25, 26, 27, 28) or not report.startswith(startup):
+    if revision not in (21, 22, 23, 24, 25, 26, 27, 28, 29) or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -454,7 +454,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if revision not in (22, 23, 24, 25, 26, 27, 28) or not final.startswith(receipt):
+    if revision not in (22, 23, 24, 25, 26, 27, 28, 29) or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -519,6 +519,22 @@ def verify_home_return(before, rows, revision):
                          control in (0, 0x40000000) and data in (0, 0x0ad90000))
             if not valid or not devices < at < display:
                 raise ValueError("Invalid Air backlight clock recovery")
+            if revision >= 29:
+                regs, sampled = once(rows, "air72-panel-reset: ", r"vga=0x[0-9a-f]+ clock=0x0*e0000000 "
+                                     r"buffer=0x([0-9a-f]+) transport=0x([0-9a-f]+) mask=0x([0-9a-f]+) "
+                                     r"table=0 index=0 expected=0x0+ observed=0x0+")
+                ddi, trained = once(rows, "air72-ddi: ", r"saved=0x([0-9a-f]+) lanes=0x([0-9a-f]+) "
+                                    r"reset=([01]) trained=0x([0-9a-f]+) panel=6 stage=9 aux=0x[0-9a-f]+ "
+                                    r"address=0x[0-9a-f]+ attempts=[1-9][0-9]* status=0x[0-9a-f]+ "
+                                    r"crc0=0x([0-9a-f]+) crc1=0x([0-9a-f]+) reference=0x([0-9a-f]+)")
+                idle, transport, mask = (int(v, 16) for v in regs.groups())
+                saved, lanes, reset, enabled, first, second, reference = (int(v, 16) for v in ddi.groups())
+                if (not at < sampled < trained < display or lanes != saved & 0x10010 or
+                        any(v & 0x8001009e != 0x80000000 | lanes for v in (saved, enabled)) or
+                        not 0 < reference < 0xffffffff or first != reference or second != reference or
+                        (reset and (not lanes or idle != 0x81 or transport or mask != 0xffffffff)) or
+                        (not reset and idle & 0x80010090 != 0x80 | lanes)):
+                    raise ValueError("Invalid Air lane or frame recovery")
     else:
         order = pci < wifi < display < front < ready
     if not (rows.index("air72-s3: kernel_resumed=1 scheduler=1 workspace=1") < pci and order and
@@ -531,9 +547,9 @@ def verify_home_return(before, rows, revision):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 28 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 29 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 28:
+    if 4 <= revision <= 29:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

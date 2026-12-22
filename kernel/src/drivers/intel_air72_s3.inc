@@ -198,6 +198,11 @@ static enum bdw_edp_dark_result panel_suspend(void *ctx,const struct bdw_edp_sou
         !panel_read(ctx,0x64040,&panel_s3.reset.transport) ||
         !panel_read(ctx,DESK_IMR,&panel_s3.reset.mask)) return BDW_EDP_DARK_REFUSED;
     panel_s3.reset.sampled=true;
+    /* Only the reset signature observed after S3. The source
+     * rechecks the buffer and lane owner before enabling it. */
+    bool lost=panel_s3.reset.buffer==0x81 && image->ddi_lane_bits;
+    if (lost && (panel_s3.reset.clock!=0xe0000000 || panel_s3.reset.transport ||
+                 panel_s3.reset.mask!=UINT32_MAX)) return BDW_EDP_DARK_REFUSED;
     /* No active consumer may overlap the translations. */
     uint32_t value;
     const uint32_t stopped[]={0x70180,0x71180,0x72180,0x70280,0x71280,0x72280,0x64000,0x7f008,0x6f400,0x43208,0x6f800};
@@ -214,12 +219,12 @@ static enum bdw_edp_dark_result panel_suspend(void *ctx,const struct bdw_edp_sou
     pci_write_config16(air_display.adapter.common.gpu,4,7);
     panel_s3.command=7;
     if (!panel_owned(ctx) || !panel_read(ctx,DESK_IMR,&value)) return BDW_EDP_DARK_REFUSED;
-    if (value==panel_s3.cycle.mask_live) return BDW_EDP_DARK_UNCHANGED;
+    if (!lost && value==panel_s3.cycle.mask_live) return BDW_EDP_DARK_UNCHANGED;
     if (value!=UINT32_MAX) return BDW_EDP_DARK_REFUSED;
     /* The reset replay bypasses the lost gamma LUT. A matching pipe
      * CRC is still mandatory before the presenter can use this mode. */
     desk.reset_plane=true;
-    return BDW_EDP_DARK_RESET_RECOVERED;
+    return lost?BDW_EDP_DARK_S3_BUFFER_RESET:BDW_EDP_DARK_RESET_RECOVERED;
 }
 
 bool intel_air72_s3_cycle(bool (*sleep)(void)) {
@@ -262,6 +267,13 @@ void intel_air72_s3_report(void) {
             (uint64_t)panel_s3.reset.transport,(uint64_t)panel_s3.reset.mask,
             (uint64_t)panel_s3.reset.table,(uint64_t)panel_s3.reset.index,
             panel_s3.reset.expected,panel_s3.reset.observed);
+    const struct bdw_edp_report *link=&c->restore.panel;
+    console_printf("air72-ddi: saved=%x lanes=%x reset=%u trained=%x panel=%u stage=%u aux=%x address=%x attempts=%u status=%x crc0=%x crc1=%x reference=%x\n",
+        (uint64_t)panel_s3.baseline.sample.buffer,(uint64_t)panel_s3.image.ddi_lane_bits,
+        (uint64_t)(c->dark_result==BDW_EDP_DARK_S3_BUFFER_RESET),(uint64_t)c->restore.trained_buffer,
+        (uint64_t)link->panel_stage,(uint64_t)link->stage,(uint64_t)link->aux_status,
+        (uint64_t)link->aux_address,(uint64_t)link->aux_attempts,(uint64_t)link->panel_status,
+        (uint64_t)c->restore.captured_crc[0],(uint64_t)c->restore.captured_crc[1],(uint64_t)panel_s3.image.reference_crc);
     console_printf("air72-panel: step=%u baseline=%u stage=%u well=%u offset=%x value=%x shutdown=%u source=%u register=%x word=%x link=%u frames=%u crc=%u retained=%u\n",
         (uint64_t)panel_s3.step,(uint64_t)panel_s3.baseline.status,(uint64_t)c->stage,
         (uint64_t)panel_s3.reopen.phase,(uint64_t)panel_s3.offset,(uint64_t)panel_s3.value,
