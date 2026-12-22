@@ -621,6 +621,12 @@ static bool map_page_in_space(uint64_t root, uint64_t va, uint64_t pa,
             if (r->generation != generation || r->root != root || r->draining ||
                 r->table_count > VMM_MAX_TRACKED_TABLES - needed) goto done;
         }
+#ifdef SRVROS_PRO121_COMBINED_VM
+        /* The interrupted worker must reclaim its unpublished branch
+         * before its stack can be discarded. No allocation failure needed. */
+        extern bool window_loan_cancelled(void);
+        if (window_loan_cancelled()) goto done;
+#endif
         /* Admission remains held, but a failed guard audit can latch a fault. */
         if (!mapping_guard_valid(root, va, pa)) goto done;
         if (allocated != needed || !mapping_walk(root, index, &current) ||

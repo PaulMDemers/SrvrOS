@@ -102,7 +102,8 @@ trial() {
         grep -Fxq 'PASS CPU1 local quantum, independent queues, CPU0 tick and identity preserved' "$tmp/result"
         [[ $(grep -Fxc 'PASS 16 competing claims during pending process teardown' "$tmp/result") == 2 ]]
         [[ $(grep -Fxc 'PASS guarded CPU1 refusal with two waiters, 5 remote flushes before process frame reuse' "$tmp/result") == 2 ]]
-        grep -Fxq 'PASS 10 process removals overlapped private table construction, 63 CPU1 IPIs' "$tmp/result"
+        grep -Fxq 'PASS 10 borrowed-root preemptions, 6 commits, 4 cancellations and replacement flushes' "$tmp/result"
+        grep -Fxq 'PASS 10 process removals overlapped private table construction, 67 CPU1 IPIs' "$tmp/result"
         grep -Fxq 'PASS CPU1 flushed detached APIC branch before table reuse' "$tmp/result"
         grep -Fxq 'PASS CPU1 switched back, worker stack released, frame baseline restored' "$tmp/result"
     fi

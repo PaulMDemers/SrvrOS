@@ -59,6 +59,9 @@ struct scope_owner {
 };
 
 struct thread {
+#ifdef SRVROS_PRO121_COMBINED_VM
+    bool loan_cancel;
+#endif
     struct scope_owner temporary;
     enum thread_state state;
     const char *name;

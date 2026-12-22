@@ -19,8 +19,14 @@ static bool empty_slot(unsigned expected_writers){
 bool window_select(uint64_t id,uint64_t dest) {
     uint64_t current=read_cr3();
 #ifdef SRVROS_PRO121_COMBINED_VM
-    if(guest_cpu())return (id>>63) && current==kernel_cr3 && dest==kernel_cr3 &&
-        !reserved_guard.owner && !(reserved_guard_flags()&512);
+    if(guest_cpu()){
+        if(!(id>>63) || reserved_guard.owner || (reserved_guard_flags()&512))return false;
+        if(current==kernel_cr3 && dest==kernel_cr3)return true;
+        struct address_space_record *r=find_address_space_record(peer_root);
+        return r && r->remote==2 && r->pins==1 &&
+            ((current==peer_root && dest==kernel_cr3 && id==((1ull<<63)|1)) ||
+             (current==kernel_cr3 && dest==peer_root && id!=((1ull<<63)|1)));
+    }
 #endif
     if(!id || !worker || permit || !empty_slot(0) || !twin() || (reserved_guard_flags()&512) ||
        (reserved_guard.owner && (reserved_guard.state!=VMM_GUARD_ACTIVE || !reserved_guard_identity(&guard))) ||

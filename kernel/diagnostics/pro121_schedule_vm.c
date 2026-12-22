@@ -106,3 +106,40 @@ bool window_reap_sibling(uint64_t id){
     *t=(struct thread){0};
     return true;
 }
+
+#ifdef SRVROS_PRO121_COMBINED_VM
+/* The remote membership and the scheduler binding are separate references.
+ * A suspended allocator owns private frames. Cancellation must unwind it
+ * before the scheduler discards the stack. */
+bool window_bind_loan(uint64_t id,uint64_t root,uint64_t generation) {
+    struct thread *t=thread_at(current_thread);
+    if (!guest_cpu() || current_thread!=1 || switching || t->identity!=id ||
+        t->state!=THREAD_RUNNING || t->root_generation || t->user_context ||
+        t->address_space!=vmm_kernel_address_space() || vmm_current_address_space()!=root ||
+        !vmm_root_pin(root,generation)) return false;
+    t->address_space=root;
+    t->root_generation=generation;
+    return true;
+}
+bool window_release_loan(uint64_t id,uint64_t root,uint64_t generation) {
+    struct thread *t=thread_at(current_thread);
+    if (!guest_cpu() || current_thread!=1 || switching || t->identity!=id ||
+        t->state!=THREAD_RUNNING || t->address_space!=root || t->root_generation!=generation ||
+        vmm_current_address_space()!=vmm_kernel_address_space() || t->temporary.top) return false;
+    release_thread_root(t);
+    t->address_space=vmm_kernel_address_space();
+    return true;
+}
+bool window_cancel_loan(uint64_t id,uint64_t root,uint64_t generation) {
+    struct thread *t=thread_at(1);
+    if (!guest_cpu() || current_thread || switching || t->state!=THREAD_READY ||
+        t->identity!=id || t->address_space!=root || t->resume_address_space!=root ||
+        t->root_generation!=generation || t->resume_generation!=generation ||
+        t->loan_cancel || !vmm_root_pinned(root,generation)) return false;
+    t->loan_cancel=true;
+    return true;
+}
+bool window_loan_cancelled(void) {
+    return guest_cpu() && current_thread==1 && thread_at(1)->loan_cancel;
+}
+#endif

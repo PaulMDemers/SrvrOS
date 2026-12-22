@@ -9367,3 +9367,78 @@ hooks. The single-CPU scheduler VM and the host scheduler, interrupt,
 FPU, syscall cancellation and process mapping storage regressions passed.
 The separate vm-pro121-active suite also passed its writer preemption,
 allocation rollback, remote flush and missing acknowledgement controls.
+
+### Preemption during a CPU1 address-space loan · 21 December 2026
+
+Based on 11a580ff6. The combined guest now binds the kernel worker to
+the borrowed root generation. A scheduler pin covers saved continuations
+and a separate CPU membership covers cached translations. The worker
+can return a normal loan or exit after a cooperative cancellation.
+Only the combined VM enables these scheduler and VMM hooks.
+
+For each of ten removals CPU1 takes two local timer interrupts before
+allocating the second of three page tables. The second tick suspends the
+worker on its interrupt stack, returning CPU1 to its bootstrap thread in
+kernel CR3. Stale binding and resume generations cannot select the saved
+continuation. CPU0 observes the protected process and the pending private
+branch, starts teardown, and checks that the frame stays allocated.
+The CPU1 bootstrap rejects cancellation requests with the wrong worker
+identity, wrong generation or a duplicate request.
+
+Six operations resume and publish. In four cases the scheduler
+records a cancellation while the worker is suspended. All three frame
+allocations must succeed. The VMM refuses publication at the final writer
+check and unwinds all three frames before the worker exits. The scheduler
+switches away and drops the binding pin. CPU membership cannot depart
+with a pending flush. A replacement with a new identity handles the IPI
+in kernel CR3 before CPU0 can release the process frame. The guest checks
+32 CPU1 switches, 11 quanta including startup, 67 IPIs, two ordinary
+loan returns and the original heap and frame baselines.
+
+This covers cooperative unwind at a known publication boundary. It does
+not qualify arbitrary stack abandonment or migration. The production
+scheduler remains on CPU0. No GPU reset, GPU retirement, VT-d activation,
+native boot, SSD commands, Wi-Fi change or USB timing changes were made.
+
+```sh
+make -j2 -f Makefile -f tools/pro121_combined.mk vm-pro121-combined
+make -j2 build/kernel/srvros.elf test-io-scheduler test-vmm-prepare test-process-mapping-storage
+make -j2 vm-pro121-schedule
+```
+
+### Graphics reassessment after the CPU1 loan tests · 21 December 2026
+
+Compared the integrated Air drivers at origin/main ed685b4dd against
+the common base 2b3ce19ba. The upstream brightness, handback and engine
+observation changes leave the native flip and bootstrap ownership
+requirements intact. The tests below ran on the Pro branch.
+
+Both 0x1626 Air paths keep the original surface for recovery and rotate
+private images at 0x10200000 and 0x10800000. Air7,1 uses 1,184 pages per
+image and Air7,2 uses 1,484. At the Pro's 10,240-byte stride each padded
+image takes 4,160 pages. Reusing those bases would overlap by 10.25 MiB.
+The bootstrap requires a GPU reset and the native owner checks require
+active peer DMA protection. CPU translation invalidation alone supplies
+neither guarantee.
+
+The existing-mapping trial also fixes its geometry at 1,536 pages and
+6,144-byte stride. On the Pro, [8704,12864) fits one image within the
+7,407-page run ending at 16111. That leaves a deficit of 913 pages for
+two images. Reserve the blitter's [16111,16127) in both queue states.
+A trip to one spare and back could preserve the original, but continuous
+rotation would need another owned image. Before any write, require
+continuous firmware, engine, peer DMA and CPU alias exclusion, a fresh
+mapping baseline under protection, cache visibility and plane ownership.
+Before reuse, establish outgoing reader retirement separately from latch.
+
+The Pro fence veto (reason 6, aux 4) rejects the entire nonzero PSR
+status word at 0x6f840. The recorded 0x04000000 has zero in the Air
+state field (bits 31–29). This alone proves neither active PSR nor safe
+reuse. Keep the veto. Next compare Pro VGA, FBC and eDP reader evidence
+with the full Air register set in a host fixture, including missing and
+contradictory samples. No native flip is enabled.
+
+```sh
+make -j2 test-pro121-flip-ownership test-pro121-original-flip test-pro121-private-desktop
+make -j2 test-intel-gt-air71-desktop test-intel-gt-desktop
+```
