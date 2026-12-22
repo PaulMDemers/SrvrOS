@@ -9999,3 +9999,102 @@ default boot marker. Missing-record and absent-USB controls passed.
 
 Run `make -j2 test-pro121-psr-ownership`, then
 `make -j2 test-pro121-psr-port`, then `make -j2 vm-pro121-psr-source`.
+
+### PSR source register exclusion · 22 December 2026
+
+**Keep the native setter absent.** The reservation excludes participating
+SrvrOS callers. No reviewed interface gives SrvrOS an exclusive lease
+over both source words, including all access paths and event consumers.
+This is an unresolved ownership question. No interference was observed
+on this laptop. Another quiet sample cannot settle it.
+
+#### Two CPU access paths
+
+* The dry kernel checks GTTMMADR at PCI 00:02.0 offset 0x10 and
+  requires 0xc0000004 with zero high word. The two DWORDs are
+  SRD_IMR at 0xc0064834 and SRD_IIR at 0xc0064838, within the same
+  4 KiB page. The first is a shared R/W mask. The second latches
+  unmasked events and has write-one-to-clear semantics. Neither exposes
+  an owner, generation or transactional restore. A write to the first
+  can change another user's mask. A consumer of the second can erase
+  the history needed by the monitor. See the [Broadwell register
+  reference](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+  pages 1468–1469 and the Device 2 IOBAR definition.
+* Intel's [fifth generation processor datasheet, volume 2](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=31)
+  documents indexed I/O access to graphics MMIO. Ubuntu capture
+  20261214-195441 reports a 64-byte BAR4 allocation at 0x3000.
+  The documented index/data pair occupies the first eight bytes.
+  The previous native PCI command had I/O decode enabled. Its
+  fingerprint omits PCI offset 0x20, so the Ubuntu port base cannot
+  be attributed to that SrvrOS boot. The checker treats the pair as
+  a candidate path and never accesses the ports. A read-only CPU PTE
+  cannot mediate port I/O or independent firmware mappings.
+
+#### Firmware inventory
+
+The offline checker validates the Pro model, Ubuntu resources, DSDT
+hash, nine ACPI headers and checksums, and the archived native receipt.
+It disassembles the DSDT with SSDT4 and SSDT6 as external definitions,
+then each SSDT with the DSDT. This avoids duplicate CPU definitions and
+resolves the Thunderbolt GNVS fields. HDOS and HNOT remain guessed
+externals in the DSDT. No AML is run.
+
+| Address space | Literal ranges disjoint | Literal overlaps | Unresolved expressions |
+| --- | ---: | ---: | ---: |
+| SystemMemory against both source words | 7 | 0 | 21 |
+| SystemIO against Ubuntu's index/data pair | 7 | 0 | 4 |
+
+No explicit hexadecimal source offset or absolute DWORD address appeared
+in these listings. This conservative count leaves named bases unresolved
+even where an initializer exists. GFXH declares a PCI region spanning
+the BARs but its displayed fields only cover vendor and device IDs.
+IGDP starts at 0x40. IGDM uses ASLB. CCDC uses a computed HDAU address
+and the shown VSTR path reads CDEC. SSDT8 contains three Load sites.
+Static declarations cannot rule out computed targets, additional AML,
+SMM or runtime firmware. The early diagnostic does not dispatch AML
+during sampling. It supplies no binding promise from SMM covering
+either CPU access path through restoration.
+
+#### Other possible writers
+
+* **GPU engines.** [Broadwell command stream programming](https://cdrdv2-public.intel.com/690866/intel-gfx-prm-osrc-bdw-vol-06-command_stream_programming.pdf#page=29)
+  distinguishes privileged and non-privileged operations. FORCE_TO_NONPRIV
+  can extend register access (register reference p. 491). It supplies no
+  universal write veto. A sealed software blitter port cannot establish
+  the privilege, reachability or lifetime of inherited work. No specific
+  command stream was shown to write these two words.
+* **Peripheral requests.** The processor datasheet §§2.13–2.14 restricts
+  upstream I/O and configuration cycles and describes aborted DMI memory
+  writes above TOLUD and below 4 GiB outside PCIe and GMADR decode.
+  The captured graphics aperture ends at 0xc0000000 exclusive, before
+  the PSR page. This is a candidate exclusion for traffic governed by
+  those rules. Applying it requires the actual Broadwell-U OPI routing,
+  same-boot TOLUD, decode windows and requester paths. Do not infer
+  reachability from bus mastering alone or extend DMI rules to internal
+  agents. See also [PCI peer routing limits](https://docs.kernel.org/driver-api/pci/p2pdma.html).
+
+The archived Ubuntu bridge inventory has five PCH root ports at
+00:1c.{0,1,2,4,5}. Of 15 downstream windows, eight are disabled and
+seven are disjoint from the corresponding target. These are downstream
+resource assignments. They do not prove upstream isolation. The audit
+produced identical reports from the build and preserved capture copies.
+
+**Next useful evidence.** Audit the same-boot host bridge and root port decode
+windows, TOLUD and GPU BAR4 from PCI configuration only. Keep indexed
+I/O untouched. This can narrow peripheral uncertainty. It cannot grant
+firmware ownership. Require a documented platform exclusion or explicit
+cooperative handoff that also protects acknowledgements before any
+physical mask change. Without one, retain the read-only path.
+
+Run `make test-pro121-psr-ownership`. To reproduce the local report
+from the checkout with iASL installed, use
+
+```sh
+python3 tools/pro121_psr_exclusion.py build/hardware/20261214-195441 \
+  ../hardware-macbookpro12-1/psr-dry-b2b455c25ea517ed/evidence/session-0006633178ac8527-00 \
+  b2b455c25ea517ed
+```
+
+The report describes two separate captures. Every result keeps grants
+at zero. The 112 native rows revalidated, with no new boot or hardware
+changes.

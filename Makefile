@@ -5878,6 +5878,7 @@ vm-pro121-reader-irq:
 .PHONY: test-pro121-psr-ownership
 test-core: test-pro121-psr-ownership
 test-pro121-psr-ownership: build/tests/pro121-psr-ownership$(HOST_EXE) build/tests/pro121-psr-restore-owner$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_psr_exclusion.py
 	$< > build/tests/pro121-psr-ownership.log
 	tail -n 2 build/tests/pro121-psr-ownership.log
 	build/tests/pro121-psr-restore-owner$(HOST_EXE)
