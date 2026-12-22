@@ -8738,3 +8738,173 @@ runs passed for `vm-pro121-ipi`, `vm-pro121-smp`, `vm-pro121-window`,
 `test-irq-completion`, `test-fpu-user-trap` and `test-syscall-cancel`.
 The ordinary kernel and four regression guests built without the
 allocation wrapper.
+
+### Kernel synchronization readiness · 21 December 2026
+
+**Decision at d107754cb.** Start with checked ownership and retirement
+interfaces in the single-CPU kernel. Keep the two-CPU machinery in the
+diagnostic guest. The current results do not justify enabling concurrent
+production writers, general SMP scheduling or native display writes.
+
+**Integration baseline.** The tested branch pins ports d1868d112, apps
+0f24b0aac and widgets 4c05fc09c. Fetched main ed685b4dd pins apps c831f780e
+and the same ports and widgets. The merge base is 2b3ce19ba. At assessment
+the branch had 92 unique commits and main had 387. A merge-tree check for
+[PR 672](https://github.com/PaulMDemers/SrvrOS/pull/672) reported content
+conflicts in `tools/hardware_boot.py` and `userspace/deskd/deskd.c`.
+Neither was merged here. Before shared changes, reconcile on the current
+integration base and retest its pins, including main's Pro11,2 display
+reservations in the PMM and the changed process lifetime and mmap paths.
+Results below apply to the device branch only.
+
+#### What the VM establishes
+
+The two CPUs overlap mapping requests on separate, registered staging
+roots. A guest wrapper serializes bitmap access. A single writer publishes
+a prepared branch into an empty private PML4 slot. The guest exercises
+injected failures, an interrupted third allocation, rollback of tracking
+reservations, delayed and missing acknowledgements and retained ownership
+under cancellation. This is useful regression coverage for a future
+kernel implementation. The following differences determine its scope.
+
+* [Guest sequencing](../../kernel/diagnostics/pro121_window_vm.c) closes
+  the aperture guard **before** the competing private-root trials. The
+  single-CPU scheduled guest and two-CPU active guest are separate images.
+  No run proves concurrent production guard admission, process exit and
+  publication on the same live, protected address space.
+* [Allocation](../../kernel/diagnostics/pro121_allocation_trial.inc) uses
+  fixed test slots and explicit barriers. CPU0 creates and destroys roots.
+  Both failed candidates are discarded by destroying their staging roots.
+  There is no automatic undo of an arbitrary live mapping operation, no
+  test of merging an existing subtree and no general rollback after a
+  failed final compare-and-exchange. That check stops the guest.
+* [Remote invalidation](../../kernel/diagnostics/pro121_smp_trial.inc)
+  has a fixed peer, a single outstanding sequence and known interrupt
+  windows. CPU1 also performs local invalidation or a CR3 reload at
+  barriers. The active worker uses the real switch assembly with a
+  private dispatcher. Failure boots stop with resources retained. A
+  production kernel needs a durable owner for those retained resources.
+
+#### Blocking findings in the ordinary kernel
+
+1. **A refused unmap can still release a frame.** In
+   [process.c](../../kernel/src/process.c) `process_unmap_mapping_at`
+   invalidates futex state first, falls back to freeing the tracked frame
+   on false and drops the record. The boolean unmap result can mean a
+   policy refusal while the PTE remains live. Cleanup can also clear
+   `process->address_space` after a void destroy call. These are source
+   findings about refusal handling. No native failure was observed.
+   The checked private retirement path and the diagnostic deferred reaper
+   do not cover all ordinary callers.
+2. **Switch and destruction have no success result.** In
+   [vmm.c](../../kernel/src/memory/vmm.c) a refused foreign switch traps,
+   a refused kernel switch can return without switching, and destruction
+   can return without reclaiming. The destructor checks only local CR3
+   and can reach the root free without a matching registry record.
+   [Scheduler selection](../../kernel/src/scheduler.c) updates running
+   state before switching. The early selection check is guest-only.
+   Saved continuations and temporary switches in syscalls, display and
+   drivers also need pins. Physical CR3 equality cannot identify a reused
+   generation.
+3. **Local IRQ exclusion does not serialize peers.** The
+   [PMM](../../kernel/src/memory/pmm.c) shares bitmap, tags, counters,
+   hints and boot reservations. The wrapper covers only selected allocation
+   calls. Free, poison, reuse and observation must follow the same
+   synchronization rules. The VMM mutation counter counts entrants.
+   It does not exclude a second writer. The
+   [guard](../../kernel/src/memory/vmm_reserved_guard.inc) checks for zero
+   mutations separately from publishing its owner. Concurrent admission
+   needs one atomic exclusion protocol across both operations.
+4. **Publication and reclamation are local.** `ensure_next_table` links
+   each parent immediately. A later allocation failure can leave empty
+   tracked tables until root teardown. Shared kernel mapping propagation
+   can fail after updating a subset of roots. Unmap and protect use local
+   INVLPG for the current root. Shared upper-level tables can be visible
+   through other roots. No general remote acknowledgement precedes reuse.
+5. **CPU execution state is shared.** The ordinary scheduler's current
+   thread and switching state, the [TSS](../../kernel/src/arch/x86_64/gdt.c)
+   and [FPU ownership](../../kernel/src/arch/x86_64/fpu.c) are global.
+   A dedicated kernel worker interrupted in an assembly probe does not
+   establish arbitrary kernel or ring-3 interrupt safety.
+
+#### Focused refusal experiment
+
+An isolated host harness included
+[the private lifecycle fixture](../../tools/test_process_private_lifecycle.c)
+with its original main renamed, which compiles the actual process code.
+After reset with three tracked pages, it marked an active futex wait on
+the last page and called `mmap_rollback_pages(&p, 2)` without the process
+VM override. Only the unmap stub's failure flag differed between runs.
+
+| Simulated unmap | Unmap calls | Frame free calls | Records left | Futex invalidated |
+| --- | ---: | ---: | ---: | --- |
+| Success | 1 | 1 | 2 | Yes |
+| Refusal | 1 | 1 | 2 | Yes |
+
+The refusal should retain all three records, issue no free and leave
+the waiter valid. This is the ordinary rollback path. The existing
+private-lifecycle regression separately expects private retirement to
+retain the mapping and fail-stop. An isolated extraction of
+`cleanup_process_address_space` with an empty mapping list and a no-op
+destroy stub also cleared a nonzero root handle. Neither probe establishes
+how often a refusal can occur in a normal desktop boot.
+
+#### Recommended order and acceptance tests
+
+1. **First patch, no AP startup.** Introduce checked unmap of an expected
+   frame and checked root retirement. Return distinct outcomes for
+   completed, busy and inconsistent ownership. On refusal preserve the
+   mapping record, frame, futex waiters, root handle and retry owner.
+   On mismatch quarantine the record. Do not spin through a cleanup
+   loop without progress. Test real exit, exec rollback, cancellation
+   and address reuse through ordinary callers without guest cleanup
+   substitutions. Require exactly one release after retry.
+2. **Root lifetime and switch admission.** Bind references to a registry
+   slot and generation. Pin active, saved and temporary roots before
+   publishing a switch. Block new references during drain. Admit a
+   switch before committing scheduler state. Exercise refused kernel
+   and user switches, stale handles, repeated destruction, and saved
+   interrupt frames. Retain the original CR3 and thread on refusal.
+3. **Allocator and writer exclusion.** Cover all PMM allocation, free,
+   reservation and observation paths. Define IRQ-safe lock order and
+   measure worst hold time during scans and poisoning. Keep allocation
+   outside the publication lock. Pin the root, prepare privately,
+   revalidate generation, permissions, guard and expected parent under
+   exclusion, then commit. Test duplicate claims, full tracking capacity,
+   parent replacement, partial propagation and retry with no leaks.
+4. **Remote reuse barrier.** Track all CPUs that can cache the mapping,
+   including shared kernel aliases. Order CPU entry against invalidation,
+   acknowledge only after the required flush and keep retired frames
+   unavailable until all relevant CPUs acknowledge. Release locks needed
+   by responders before waiting. Test lost, late and duplicate messages,
+   CPU departure, re-entry, root reuse and recovery without stopping the VM.
+5. **Combined validation before enablement.** Use per-CPU execution state
+   and production interrupt routing. Exercise an active guard, concurrent
+   allocation, userspace exit, futex waiters and preempted recovery in one
+   guest. Require protected aliases to remain inaccessible, ordinary
+   mappings to proceed, no stale translations, and exact frame and root
+   accounting. Keep single-CPU regression coverage and make SMP opt-in
+   until the combined tests pass.
+
+CPU-side exclusion alone cannot establish continuous firmware or DMA
+exclusion for scanout. This review grants no GPU, VT-d or device authority.
+
+#### Review validation
+
+All nine `vm-pro121-active` boot cases passed their expected outcomes on
+the recorded device branch. The ordinary kernel built without the guest
+entry, IPI handler, active worker or allocator wrapper. Fifteen host
+targets passed, including the compiled weakening controls and sanitizers
+in the physical-unmapped and reserved-guard suites. Reproduce serially
+with the matched pins above.
+
+```sh
+make -j1 test-pmm test-vmm-prepare test-vmm-user-range test-vmm-user-frame-copy \
+  test-vmm-diagnostic-range test-vmm-kernel-alias test-vmm-physical-unmapped \
+  test-vmm-reserved-guard test-vmm-alias-inventory test-process-private-lifecycle \
+  test-process-mapping-storage test-irq-completion test-fpu-user-trap \
+  test-syscall-cancel test-pro121-post-exit build/kernel/srvros.elf vm-pro121-active
+```
+
+The temporary refusal experiment above is separate from these passing
+targets. Add it as a permanent regression with the checked cleanup patch.
