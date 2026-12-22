@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Captured R11 product replay · 22 December 2026
+
+**Read 99 returned 0x0112 once at BAR0 +0x3804.** STA requested
+the vendor at +0x3806 next. The owner interrupted before that load.
+The [identity and full-ROM evidence](macbookpro11-2-bcm4360-query.md#captured-r11-product-at-word-2)
+agree on the R11 product. PCI remains 0x0134. Words 0 and 1 are still
+synthetic (0x0001 and 0x0000).
+
+Host-only change `0117125f6` follows `121f72203` on the same pins. Main
+`fa77a437d` and the open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all three earlier shadow stops. Each
+rejected 226 faults and eleven exit-state changes. Normal and sanitized
+receipts agreed. All 180 Pro Python tests and the hosted query regression
+passed. Scratch, PCI stability and mapping checks passed. No hardware
+access, DMA grant, boot image or recovery change.
+
+**Next RAM-only question.** Does the word 3 vendor in both identity
+passes agree with the R11 validator? Verify it before supplying it to
+STA and stop before +0x3808. Keep the current vendor refusal as a control.
+
 ### Synthetic serial ROM word 1 · 22 December 2026
 
 **Read 98 returned synthetic 0x0000 at BAR0 +0x3802.** STA received
@@ -26,7 +46,7 @@ All 179 Pro Python tests and the hosted query regression passed.
 Scratch was cleared and the PCI and mapping checks passed. No hardware
 access, DMA grant, boot image or recovery change.
 
-**Next RAM-only question.** Can the saved R11 identity independently
+**Question after word 1.** Can the saved R11 identity independently
 verify product word 2 at +0x3804 before returning it to STA? Keep
 the two synthetic words explicit and stop before +0x3806.
 
