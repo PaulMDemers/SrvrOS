@@ -10,6 +10,34 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Internal Wi-Fi checkpoint · 22 December 2026
+
+[Bringup stage 4](../device-bringup.md#progression) tracks internal WLAN
+separately from [offline Home](#standard-offline-unified-home) and
+[USB Wi-Fi](#usb-wi-fi-release-check). Branch
+`device/macbookpro11-2/bcm4360-inventory` (draft #681) merged main
+`3f191f990` at `e3318a1c5` with UI `4c05fc09c`, Apps `6815962d0`
+and Ports `9ee416270`. The Makefile retains the Pro diagnostics
+alongside the new Air, USB and self-hosting targets.
+
+| Check | Evidence | Limit |
+| --- | --- | --- |
+| Host | Pro owner, STA, shared Air, workflow and timing checks passed. The hosted attach, GET_REVINFO and detach freed all ten rings with zero packet mappings. | The [separate owner](macbookpro11-2-bcm4360-query.md#stop-before-the-chipcontrol-read) still stops after 95 reads. |
+| VM | Release `a5928dc20c1e4467` passed with the workspace present and missing. The staged kernel matched the Pro ChipControl build. | VM only. The manifest records an unrelated local documentation edit. Native WLAN probes stayed inactive. |
+| Earlier native and recovery | [Warm, refused cold and successful cold results](macbookpro11-2-bcm4360-query.md#cold-pre-attachment-chipcontrol) replayed unchanged. Ubuntu remains the default with recovery `b9104e58fb899f42`. | No new hardware run. The command fence alone cannot establish engine idle or safe native DMA. |
+| Earlier desktop timing | [Profile-specific decoders](../device-latency.md#choose-the-decoder) retained the prior pointer, ring and daily measurements. | The ring trace filled. The mixed run missed its fixed-profile goal. The fixed Home sample lasted 57 seconds. Neither daily run establishes ten minutes at a fixed profile. |
+
+The original collector still misses the literal end markers for the
+[historical pointer and mixed daily captures](#december-18-cursor-latency-investigation). Each
+terminator is present in all four hash-verified snapshots. Keep both
+collector failures with the decoded results.
+
+**Next RAM-only question.** Can the owner return the measured zero at
+ChipCommon +0x28 on read 96 for both RP03 profiles, then refuse selector
+27 before changing the simulated window? Keep the existing no-reply case.
+Require cleared scratch storage, unchanged PCI state, no hardware access
+and no DMA grant. Stop on any unexpected access or cleanup failure.
+
 ### Cold pre-attachment ChipControl result · 22 December 2026
 
 **ChipCommon +0x28 returned 0x00000000 twice on cold power-on.**
