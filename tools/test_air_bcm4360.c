@@ -3043,6 +3043,23 @@ int main(int argc,char **argv) {
     route_counts_test();
 #endif
     assert(argc==2);scenario=argv[1];
+#ifdef SRVROS_AIR62_SAVED
+    if(IS("totals")) {
+        lease.frames_tx=4;lease.frames_rx=5;
+        reset_generation();
+        lease.frames_rx=1;
+        struct air62_wifi_status w=air62_wifi_status();
+        assert(!w.tx && w.rx==1 && w.total_tx==4 && w.total_rx==6);
+        struct air62_ping_status p={0};
+        air62_ping_record(&p,0x5101,25,false,true);
+        air62_ping_record(&p,1,100,true,false);
+        air62_ping_record(&p,2,100,true,true);
+        air62_ping_record(&p,1,25,false,true);
+        assert(p.gateway_tries==1 && p.gateway_ok==1 && p.manual_tries==2 && p.manual_ok==1);
+        puts("PASS Air6,2 lease reset and ping accounting");
+        return 0;
+    }
+#endif
     if(IS("dualband")) {
         networks.count=4;
         for(unsigned i=0;i<4;i++) {
@@ -3500,6 +3517,10 @@ int main(int argc,char **argv) {
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
             if(retry_focus)assert(startup_filters==2);
+#ifdef SRVROS_AIR62_SAVED
+            if(cold_join)assert(air62_session.auto_attempts==1 && air62_session.auto_connected==1 && air62_session.saved && !air62_session.saves && air62_session.leases==1);
+            if(IS("homeprofiles"))assert(air62_session.saves && air62_session.leases==2);
+#endif
             if(miss_twice) {
                 assert(!passed && retired && !binding.ready && !home.owner && !radio_result.tx_maps);
                 assert(!maps && !(cfg[1]&MASTER) && !provider_live && pool_blank());
@@ -3528,7 +3549,12 @@ int main(int argc,char **argv) {
             if(manual_case) {
 #ifdef TEST_AIR62_WIFI
                 struct air62_wifi_status wifi=air62_wifi_status();
-                assert(session_only && !profile_written && wifi.attached && wifi.started && wifi.published &&
+#ifdef SRVROS_AIR62_SAVED
+                assert(!session_only && wifi.total_tx>=wifi.tx && wifi.total_rx>=wifi.rx && wifi.leases);
+#else
+                assert(session_only);
+#endif
+                assert(!profile_written && wifi.attached && wifi.started && wifi.published &&
                        wifi.rows && wifi.connected && wifi.configured && wifi.removed && wifi.retired && wifi.closed);
 #endif
                 assert(home.rejections==1 && home.closed && home.exited && home.removed && home.exit_connected!=manual_disconnect);

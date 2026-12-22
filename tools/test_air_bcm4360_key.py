@@ -34,6 +34,8 @@ def main(binary):
         f = next(private.iterdir())
         local = key.profile_key(private, air71=True)
         assert local != first and local == key.profile_key(private, air71=True)
+        air62 = key.profile_key(private, air62=True)
+        assert air62 not in (first, local) and air62 == key.profile_key(private, air62=True)
         f.chmod(0o644)
         reject(key.profile_key, private)
         f.chmod(0o600)

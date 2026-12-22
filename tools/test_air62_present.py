@@ -29,6 +29,19 @@ class Present(unittest.TestCase):
             return self.data.replace(b"present-v6", b"present-v7").replace(
                 b" usb_wait=", fields.encode() + b" usb_wait=")
         self.assertFalse(parse(receipt(), ID, present=True)["review"])
+        from air62_map import SAVED_KEYS
+        def saved(**changes):
+            values = dict(wifi_total_tx=4, wifi_total_rx=6, wifi_leases=2,
+                          wifi_gateway_tries=3, wifi_gateway_ok=3)
+            values.update(changes)
+            fields = "".join(f" {k}={values.get(k, 0):016x}" for k in SAVED_KEYS.split())
+            return receipt(wifi_tx=0).replace(b"present-v7", b"present-v8").replace(
+                b" usb_wait=", fields.encode() + b" usb_wait=")
+        self.assertFalse(parse(saved(), ID, present=True)["review"])
+        self.assertTrue(parse(saved(wifi_total_tx=0), ID, present=True)["review"])
+        for key in ("wifi_manual_ok", "wifi_auto_connected", "wifi_gateway_ok"):
+            with self.assertRaises(ValueError):
+                parse(saved(**{key: 7}), ID, present=True)
         for key in ("wifi_rx", "wifi_tx", "wifi_closed", "wifi_retired", "wifi_removed"):
             self.assertTrue(parse(receipt(**{key: 0}), ID, present=True)["review"])
         for key, value in (("wifi_dhcp", 0), ("wifi_rows", 25), ("wifi_start", 2)):

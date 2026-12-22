@@ -3,7 +3,7 @@
 #include <srvros/wpa2_keywrap.h>
 /* Keep every existing Air7,1 session-only build free of profile I/O
  * and wrapping keys, including the daily and diagnostic kernels. */
-#if defined(SRVROS_AIR62_WIFI) || (defined(SRVROS_AIR71_WIFI_HOME) && !defined(SRVROS_AIR71_SAVED))
+#if (defined(SRVROS_AIR62_WIFI) && !defined(SRVROS_AIR62_SAVED)) || (defined(SRVROS_AIR71_WIFI_HOME) && !defined(SRVROS_AIR71_SAVED))
 static const bool session_only=true;
 #else
 static const bool session_only=false;
@@ -40,8 +40,13 @@ static bool profile_disk_write(void);
 #include <srvros/workspace.h>
 #include <srvros/scheduler.h>
 extern const uint8_t bcm_home_wrap[16];
+#ifdef SRVROS_AIR62_SAVED
+static const char profile_path[]="/work/srvros-work/air62-networks-v1.bin";
+static const char profile_temp[]="/work/srvros-work/air62-networks-v1.tmp";
+#else
 static const char profile_path[]="/work/srvros-work/air-networks-v1.bin";
 static const char profile_temp[]="/work/srvros-work/air-networks-v1.tmp";
+#endif
 
 static int profile_read_locked(uint8_t *out) {
     const struct vfs_node *node=vfs_lookup(profile_path);
@@ -172,7 +177,7 @@ static void profile_rows(void) {
             profiles.offline|=1u<<i;
         }
         profiles.saved|=1u<<i;
-#ifdef SRVROS_AIR71_SAVED
+#if defined(SRVROS_AIR71_SAVED) || defined(SRVROS_AIR62_SAVED)
         /* Discovery keeps separate rows for channel 161 and the other
          * band. The saved network identity covers both advertisements. */
         for(unsigned j=i+1;j<personal.count;j++)

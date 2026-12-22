@@ -3194,3 +3194,36 @@ generations. The first trial will exercise Save & join, the short gateway
 check, manual Ping and DNS lookup. A subsequent cold start is needed to
 confirm automatic connection on this unit. Keep the firmware recovery
 entry, read-only SSD policy, synchronized Home and radio retirement checks.
+
+### Private saved Wi-Fi desktop (v29)
+
+Build with `make -j3 air62-saved`, then use
+`python3 tools/hardware_boot.py stage --air62-desktop-volume UUID --air62-saved`.
+The offline default and v28 remain separate. The first desktop owns the
+radio. Console relaunches and the optional read-only SSD desktop do not
+claim it again. Keep Home attached through shutdown.
+
+In Settings → Wi-Fi, **Save & join** remembers a WPA2-Personal network
+after connection. Enter alone joins once. **Forget** removes a saved
+entry. At startup the controller tries visible saved networks, preferring
+the saved channel. Up to eight entries fit in the sealed 544-byte
+`/work/srvros-work/air62-networks-v1.bin` on USB Home. The private kernel
+contains the wrapping key from `~/.local/share/srvros/private/air62-wifi-v1.key`.
+Protect that file, the image, EFI copies and the USB. Anyone with the
+image and profile could recover reusable network credentials. Do not
+publish them or include the profile in diagnostic archives.
+
+The v8 presentation report keeps the final lease's post-DHCP frame counts
+and adds totals across resets, completed leases, save and automatic join
+results, and separate gateway and manual Ping attempts and replies.
+Transmit counts cover frames accepted for transmission, including queued
+frames. They do not establish delivery. A simulated reset reproduced
+zero final transmissions and one receive after earlier traffic. The v7
+report cannot establish whether the physical connection reset.
+
+Run `make test-air62-saved test-air62-wifi` for the simulated controller.
+For hardware, save once, check the automatic gateway result, Ping the
+router by IPv4 and use DNS lookup on example.com. Exit connected and
+reboot. Check for automatic connection on the next saved-profile boot
+before entering anything. Physical save, utility and autojoin results
+remain pending.

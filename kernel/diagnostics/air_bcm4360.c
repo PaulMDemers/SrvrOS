@@ -54,6 +54,8 @@ static bool preparing, probe_passed, probed, receiving, exposed;
 static const char *phase="not-run";
 static unsigned chip, erom, command, cap_pm, cap_pcie, power, config_refused, refused_value;
 #ifdef SRVROS_AIR62_WIFI
+#include "../src/air62_wifi.h"
+static struct air62_wifi_status air62_session;
 static unsigned air62_rows;
 #endif
 static bool matched, retired=true, passed;
@@ -952,6 +954,9 @@ static bool finish_generation(uint64_t root) {
         decode_surveys();
     validate_transfer(true);
     if(!passed)return false;
+#ifdef SRVROS_AIR62_WIFI
+    ++air62_session.leases;
+#endif
     if(!rejoin.first) {
         rejoin.first=true;
         rejoin.worker=lease.service;
@@ -1008,6 +1013,10 @@ static void reset_generation(void) {
     erase_private(&link_result,sizeof link_result);
     erase_private(&radio_result,sizeof radio_result);
     erase_private(&series,sizeof series);
+#ifdef SRVROS_AIR62_WIFI
+    air62_session.total_tx+=lease.frames_tx;
+    air62_session.total_rx+=lease.frames_rx;
+#endif
     erase_private(&lease,sizeof lease);
 }
 
@@ -1366,6 +1375,13 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         if(!personal.automatic)console_printf("air-bcm4360: profiles=%u saves=%u forgets=%u scans=%u auto=%u losses=%u error=%u\n",
             (uint64_t)profiles.list.count,(uint64_t)profiles.commits,(uint64_t)profiles.forgets,
             (uint64_t)profiles.rescans,(uint64_t)profiles.autojoin,(uint64_t)profiles.losses,(uint64_t)profiles.error);
+#ifdef SRVROS_AIR62_WIFI
+        air62_session.auto_attempts=profiles.autojoin;
+        air62_session.saved=profiles.list.count;
+        air62_session.saves=profiles.commits;
+        air62_session.forgets=profiles.forgets;
+        air62_session.profile_error=profiles.error;
+#endif
         erase_private(&profiles,sizeof profiles);
 #ifdef SRVROS_AIR62_WIFI
         air62_rows=personal.count;
@@ -1640,7 +1656,6 @@ void air_bcm4360_result(void) {
 }
 
 #ifdef SRVROS_AIR62_WIFI
-#include "../src/air62_wifi.h"
 /* Only non-identifying counters leave the private radio controller. */
 struct air62_wifi_status air62_wifi_status(void) {
     return (struct air62_wifi_status){
@@ -1649,7 +1664,16 @@ struct air62_wifi_status air62_wifi_status(void) {
         .retired=retired && !provider_live && (!lease.worker || lease.stopped) &&
                  (!lease.admitted || lease.cleared),.rows=air62_rows,
         .closed=rejoin.complete && passed && home.closed && home.exited && lease.stopped && lease.cleared && lease.retired,
-        .tx=lease.frames_tx,.rx=lease.frames_rx
+        .tx=lease.frames_tx,.rx=lease.frames_rx,
+        .total_tx=air62_session.total_tx+lease.frames_tx,
+        .total_rx=air62_session.total_rx+lease.frames_rx,
+        .leases=air62_session.leases,
+        .auto_connected=air62_session.auto_connected,
+        .auto_attempts=air62_session.auto_attempts,
+        .saves=air62_session.saves,
+        .saved=air62_session.saved,
+        .forgets=air62_session.forgets,
+        .profile_error=air62_session.profile_error
     };
 }
 #endif

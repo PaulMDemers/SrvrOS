@@ -3690,12 +3690,19 @@ static int64_t syscall_net_arp_list(uint64_t index, struct srv_arp_info *info) {
     return copy_net_struct_to_user(info, &copy, sizeof(copy)) ? next : -1;
 }
 
+#ifdef SRVROS_AIR62_SAVED
+#include "../../air62_wifi.h"
+struct air62_ping_status air62_pings;
+#endif
 static int64_t syscall_net_ping(uint32_t remote_ip,
     uint16_t sequence,
     uint64_t timeout_ticks,
     uint64_t *elapsed_ticks_out) {
     uint64_t elapsed_ticks = 0;
     int64_t result = net_ping(remote_ip, sequence, timeout_ticks, &elapsed_ticks);
+#ifdef SRVROS_AIR62_SAVED
+    air62_ping_record(&air62_pings,sequence,timeout_ticks,elapsed_ticks_out!=NULL,result>=0);
+#endif
     if (result < 0) {
         return -1;
     }

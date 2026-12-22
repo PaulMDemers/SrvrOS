@@ -1206,7 +1206,9 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         (!*p || (scratch_take(&p, " srvros.ssd-health=read") &&
          (!*p || ((scratch_take(&p, " srvros.air62-home=trial") || scratch_take(&p, " srvros.air62-home=daily") ||
                    scratch_take(&p, " srvros.air62-home=scanout") || scratch_take(&p, " srvros.air62-home=backing") ||
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_AIR62_SAVED
+                   scratch_take(&p, " srvros.air62-home=saved") ||
+#elif defined(SRVROS_AIR62_WIFI)
                    scratch_take(&p, " srvros.air62-home=wifi") ||
 #elif defined(SRVROS_AIR62_PRESENT)
                    scratch_take(&p, " srvros.air62-home=present") ||
@@ -3281,7 +3283,9 @@ void kmain(void) {
     bool standard_desktop = ssd_session && !ssd_browse;
     bool home_trial = cmdline_has_token(cmdline,"srvros.air62-home=trial");
 #ifdef SRVROS_AIR62_REHEARSE
-#ifdef SRVROS_AIR62_WIFI
+#ifdef SRVROS_AIR62_SAVED
+    bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=saved");
+#elif defined(SRVROS_AIR62_WIFI)
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=wifi");
 #elif defined(SRVROS_AIR62_PRESENT)
     bool map62 = cmdline_has_token(cmdline,"srvros.air62-home=present");
