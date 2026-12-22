@@ -9597,3 +9597,70 @@ All five host targets passed. The single lease completed 400 live checks,
 two posts and 4,000 restored pages. Separate runs retained ownership in
 63 fault cases and on generation loss at each of the 400 checks. Clean
 rotation restored both images after 0, 1, 32 and 33 frames.
+
+### Broadwell reader protection and notification · 21 December 2026
+
+**Decision.** Keep native flips blocked. The documented PSR history can
+veto an operation. I found no single Broadwell control that freezes all
+seven reader words or reports every change before an access. The actual
+Pro interrupt masks, routing and ownership have yet to be measured.
+
+**Correction to the transient example.** The simulated `live-psr` pulse
+models a non-idle state without reaching sleep. A completed entry leaves
+history even after exit. In [Intel's Broadwell register manual](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+(printed pp. 1468–1474), eDP `SRD_STATUS` at 0x6f840 contains a rolling
+four-bit sleep-entry count in bits 19–16. Both archived Pro samples
+had count zero. Their exact-word check rejects even one completed entry
+from that baseline. An unchanged count cannot rule out a wrap, reset or
+an aborted transition. No tested timing bound excludes those cases.
+The 24-bit `SRD_PERF_CNT` at 0x6f844 measures sleeping milliseconds
+with the display clock running. It is writable and cannot be treated as
+an immutable event sequence.
+
+| Candidate | Useful evidence | Remaining gap |
+| --- | --- | --- |
+| SRD_IMR 0x64834 and SRD_IIR 0x64838 | eDP bits 0, 1, 2 cover pre-entry, post-exit and error. Unmasked events persist until acknowledged by writing ones. | The documented reset mask 0x03030307 masks all three. Masked events leave no source bit. Repeated events can share a bit. A second consumer can clear it. |
+| DE miscellaneous bit 19 and master interrupt | The source feeds DE miscellaneous. Inspect ISR/IMR/IIR/IER at 0x44460–0x4446c and master 0x44200 bits 22 and 31. | Delivery also requires downstream routing and service. A pending handler cannot prevent a store that already passed its check. |
+| Primary flip done | Pipe interrupt bit 4 indicates completion of a primary flip. | No proof that other readers have stopped, that the outgoing image can be reused, or that its mappings remained unchanged. |
+| FBC, VGA and eDP controls | Current state, compression segments and route remain useful refusal inputs. | No documented equivalent of a complete change history across these controls was identified. Even disabling VGA display does not lock the VGA aperture. |
+
+See the same manual pp. 355, 361–362, 450, 953–954, 1255, 1522–1527
+and 1768. The [Broadwell display sequence, p. 149](https://www.x.org/docs/intel/BDW/intel-gfx-prm-osrc-bdw-vol11-display_0.pdf)
+requires waiting for idle after PSR disable. A control sample alone cannot
+replace the wait. Linux v6.12 [defines the eDP source bits](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr_regs.h#L61-L80),
+[selects the entry/exit events under debug control](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr.c#L364-L379)
+and [services the Gen8 source](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_display_irq.c#L871-L893).
+Ubuntu's handling does not establish the state inherited by SrvrOS.
+
+**Protection boundary.** Keep the display token, read-only CPU windows,
+pinned translations and boot gate. These constrain cooperating software.
+They provide no independent guarantee against SMM, commands from an
+inherited queue or peer writes. For a future writer require a protected
+baseline, exclusion of competing writers throughout the lease, and
+a hardware or cooperative protocol that blocks conflicting reader
+activation until the current access finishes. Latch any loss of authority
+before acknowledging it, retain the buffers and refuse further writes.
+Even perfect eventual notification alone cannot close the interval
+between validation and the memory access.
+
+**Host evidence.** The event model assumes an otherwise quiet interrupt
+tree. It covers 448 combinations of source, mask and downstream gates.
+The extra veto checks pending source bits before and after a modeled copy.
+A pending bit prevents the next copy even with delayed delivery. Injection
+after admission leaves one modeled store completed before the veto.
+Counter wrap tests are arithmetic cases, not measured transition rates.
+The single lease now includes a completed entry while the spare is live
+and refuses the reverse post even with the PSR state back at idle.
+All 64 retained failures and all 400 generation changes passed.
+
+**Next read-only measurement.** Bracket both existing guarded samples
+with the SRD mask, source, counters and downstream registers listed above.
+Record power, SMI, time and route stability. Preserve pending bits, never
+acknowledge, unmask, install a handler or induce sleep. Report masked,
+pending and unknown separately. A quiet run cannot qualify delivery or
+unlock a flip. No native trial or kernel changes in this investigation.
+
+```sh
+make -j2 test-pro121-reader-events test-pro121-readers test-pro121-flip-ownership
+make -j2 test-pro121-single-lease test-pro121-original-flip
+```

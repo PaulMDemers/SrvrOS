@@ -10,7 +10,7 @@ enum reader_change {
 };
 struct simulated_readers {
     uint64_t last;
-    unsigned checks,blockers;
+    unsigned checks,blockers,entries;
     enum reader_change next;
 };
 
@@ -24,6 +24,8 @@ static bool reader_pair(struct simulated_readers *r) {
     };
     for(unsigned n=0;n<2;n++)
         for(unsigned i=0;i<7;i++)a.raw[n][i]=profile[i];
+    /* BDW SRD_STATUS[19:16] survives a completed sleep and exit. */
+    for(unsigned n=0;n<2;n++)a.raw[n][5]|=(r->entries&15u)<<16;
     switch(r->next) {
     case READER_NORMAL:break;
     case VGA_ACTIVE:a.raw[0][0]=a.raw[1][0]=0;break;

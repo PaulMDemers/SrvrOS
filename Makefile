@@ -5957,6 +5957,14 @@ build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c too
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
 
+.PHONY: test-pro121-reader-events
+test-core: test-pro121-reader-events
+test-pro121-reader-events: build/tests/pro121-reader-events$(HOST_EXE)
+	$<
+build/tests/pro121-reader-events$(HOST_EXE): tools/test_pro121_reader_events.c tools/pro121_simulated_readers.h kernel/diagnostics/pro121_readers.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
 .PHONY: test-pro121-readers
 test-core: test-pro121-readers
 test-pro121-readers: build/tests/pro121-readers$(HOST_EXE)

@@ -276,7 +276,7 @@ static bool round_trip(void) {
         assert(observed_corruption && provider());
         if(!silent)++source.epoch;
     }
-    /* A separate witness samples a transient PSR state while the spare
+    /* A separate witness samples a pre-entry state (no completed sleep) while the spare
      * is live. The next pair alone cannot reveal the intervening change. */
     if(fault("live-psr")) {
         assert(source.live[0]==SPARE && source.live[1]==SPARE && provider());
@@ -287,6 +287,8 @@ static bool round_trip(void) {
         readers.next=READER_NORMAL;
         if(!silent)++source.epoch;
     }
+    /* Completed entry leaves a counter even when the live state is idle. */
+    if(fault("aux-completed-entry"))++readers.entries;
     if(!flip(true))return false;
     if(fault("aux-before-restore"))readers.next=PAIR_STALE;
     if(fault("late-backup"))saved[0]^=1;
@@ -330,7 +332,7 @@ struct scenario { const char *name; unsigned backup,paint,posts,restore; };
 static const struct scenario cases[]={
     END("clean"),
     {"aux-backup",CHUNK,0,0,0},{"aux-paint",IMAGE,CHUNK,0,0},{"aux-arm",IMAGE,IMAGE,0,0},
-    FORWARD("aux-post"),FORWARD("aux-latch"),FORWARD("aux-drain"),FORWARD("aux-return-arm"),
+    FORWARD("aux-completed-entry"),FORWARD("aux-post"),FORWARD("aux-latch"),FORWARD("aux-drain"),FORWARD("aux-return-arm"),
     REVERSE("aux-return-post"),REVERSE("aux-return-latch"),REVERSE("aux-return-drain"),
     REVERSE("aux-before-restore"),{"aux-restore",IMAGE,IMAGE,2,CHUNK},
     END("aux-last-copy"),END("aux-close"),END("aux-release"),
@@ -420,6 +422,7 @@ int main(int argc,char **argv) {
     assert(readers.checks==1+phases[TRANSFER_ADMIT]+phases[TRANSFER_LIVE]+phases[TRANSFER_RETIRE]);
     if(!strncmp(mode,"aux-",4)) {
         assert(readers.blockers && transfer.error==TRANSFER_PROVIDER);
+        if(!strcmp(mode,"aux-completed-entry"))assert(readers.blockers==(1u<<5));
         unsigned checks=readers.checks;
         assert(!reader_pair(&readers) && readers.checks==checks);
     } else assert(!readers.blockers);
