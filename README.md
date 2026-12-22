@@ -58,7 +58,7 @@ see the [full compatibility matrix](docs/device-compatibility.md) for all
 | Model | Desktop | Tear-free display | Internal Wi-Fi | Battery level | Lid sleep and wake |
 | --- | --- | --- | --- | --- | --- |
 | [MacBookAir6,1](docs/machines/macbookair6-1.md) | Yes | Yes | Yes | Yes | — |
-| [MacBookAir6,2](docs/machines/macbookair6-2.md) | Yes | — | — | Yes | — |
+| [MacBookAir6,2](docs/machines/macbookair6-2.md) | Yes | Yes | — | Yes | — |
 | [MacBookAir7,1](docs/machines/macbookair7-1.md) | Yes | Yes | — | Yes | — |
 | [MacBookAir7,2](docs/machines/macbookair7-2-current.md) | Yes | Yes | Yes | Yes | — |
 | [MacBookPro8,1](docs/machines/macbookpro8-1.md) | Yes | Yes | Limited | Yes | Yes |

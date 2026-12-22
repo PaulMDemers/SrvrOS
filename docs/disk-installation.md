@@ -2,9 +2,14 @@
 
 ## MacBookAir6,2 read-only desktop
 
-The [standard Air6,2 desktop](machines/macbookair6-2.md#standard-desktop-with-read-only-smart-and-live-read-statistics-v18)
-runs from RAM and mounts the matched Ubuntu partition at `/ssd` for
-public file access. It uses a verified USB workspace for reports.
+The [regular Air6,2 desktop](machines/macbookair6-2.md#regular-desktop-2026-12-22)
+runs from RAM with persistent Home and reports on USB. The internal SSD
+stays detached by default. From Console, `desktop ssd` requests read-only
+access to the matched Ubuntu partition at `/ssd`.
+A [shutdown refusal](machines/macbookair6-2.md#reopen-return-ce3edc07339ccf6d-and-corrective-scope)
+remains under investigation. If shutdown stops, keep the USB attached and
+follow the console recovery instructions.
+
 The `ssd health` console command shows a boot-time SMART snapshot and
 live transfer counters. Shutdown requires the existing unmount and
 controller retirement checks. No internal writes or journal replay

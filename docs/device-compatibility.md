@@ -1,8 +1,10 @@
 # SrvrOS device compatibility
 
-Reviewed 19 December 2026 against [main at 300e05a0e](https://github.com/PaulMDemers/SrvrOS/commit/300e05a0e).
+Baseline reviewed 19 December 2026 against [main at 300e05a0e](https://github.com/PaulMDemers/SrvrOS/commit/300e05a0e).
 The Air6,1 Wi-Fi results include the two-boot test of release `14a29ac3c1550661`.
-Seven Intel Macs have run the native desktop. Five have demonstrated tear-free
+Air6,2 reviewed 22 December 2026 through [the synchronized Home merge](https://github.com/PaulMDemers/SrvrOS/pull/684).
+
+Seven Intel Macs have run the native desktop. Six have demonstrated tear-free
 presentation on the internal panel. Three have connected using built-in Wi-Fi.
 Two more models are planned. No model has a qualified internal-disk installation.
 
@@ -22,7 +24,7 @@ MacBookPro. Match the full model identifier, including the digit after the comma
 | Native desktop | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Internal panel | 1366×768 | 1440×900 | 1366×768 | 1440×900 | 1280×800 | 2880×1800 | 2560×1600 |
 | Desktop scale | 1× | 1× | 1× | 1× | 1× | 2× | 2× |
-| Tear-free page flips | Yes | — | Yes | Yes | Yes | Yes | Blocked |
+| Tear-free page flips | Yes | Yes | Yes | Yes | Yes | Yes | Blocked |
 | Built-in keyboard | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Trackpad pointer and clicks | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | Two-finger scrolling | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -76,8 +78,11 @@ does not qualify a physical device.
 
 ### MacBookAir6,2
 
-- [Standard desktop and SSD health](machines/macbookair6-2.md#health-return-and-integration-scope-2026-12-19) verified read-only ext4 access in Files and Console plus SMART on the matched AHCI layout. This is the only reviewed native desktop with internal SSD file browsing.
-- [Keyboard brightness](machines/macbookair6-2.md#keyboard-illumination-range-and-settings) reached 255, with the full-range exit check incomplete. The [speaker test](machines/macbookair6-2.md#first-audio-return) confirmed a tone. Headphones were deferred. The shared BCM4360 PCI ID does not qualify the Air6,1 Wi-Fi profile here.
+- **Display and input.** [Three USB Home launches](machines/macbookair6-2.md#physical-home-return-f485a6abd9575e4c) recorded 1,505 synchronized flips, zero late latches and full display mapping restoration after each exit. Continuous input servicing worked across launches. The extended duration check was waived. [Two-finger scrolling](machines/macbookair6-2.md#physical-vertical-reversal-return-2026-12-15) passed in both vertical directions. Horizontal scrolling remains untested.
+- **Power and sensors.** Earlier runs verified the [menu percentage, AC disconnect and reconnect, and panel brightness](machines/macbookair6-2.md#battery-and-brightness-return-2026-12-15) and [CPU temperature and one fan](machines/macbookair6-2.md#sensor-trial-return-2026-12-15-local). The synchronized build skipped service startup. The [regular profile](machines/macbookair6-2.md#regular-desktop-2026-12-22) now starts these services before Home. The combined profile still needs physical confirmation.
+- **Storage.** [USB Home](machines/macbookair6-2.md#daily-home-result-and-desktop-diagnostics-scope) restored files and settings. Use `desktop ssd` to opt into [read-only ext4 browsing and SMART](machines/macbookair6-2.md#health-return-and-integration-scope-2026-12-19) on the matched AHCI layout. A [later SSD shutdown](machines/macbookair6-2.md#reopen-return-ce3edc07339ccf6d-and-corrective-scope) stopped at the interrupt-status check. The three-launch USB test did not exercise the SSD.
+- **Lighting and audio.** [Keyboard brightness](machines/macbookair6-2.md#keyboard-illumination-range-and-settings) reached 255, but the manual return to zero was unconfirmed. The [speaker test](machines/macbookair6-2.md#first-audio-return) confirmed one tone. Volume, mute and headphones remain unverified.
+- **Wi-Fi.** The shared BCM4360 PCI ID does not qualify the Air6,1 Wi-Fi profile here.
 
 ### MacBookAir7,1
 
