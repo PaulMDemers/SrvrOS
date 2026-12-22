@@ -24,7 +24,8 @@ enum {
     PM_STATUS = 0x1800, PM_ENABLE = 0x1802, PM_CONTROL = 0x1804, POWER_BUTTON = 1u << 8,
     GPE_STATUS = 0x1880, GPE_ENABLE = 0x1890, LID_BYTE = 14, EC_BYTE = 9,
     EC_DATA = 0x62, EC_COMMAND_PORT = 0x66, EC_SLEEP = 0x10, EC_LID = 0x60, EC_WAKE = 0x68,
-    EC_BUSY = 0x53 /* SMI_EVT, BURST, IBF, OBF. Never consume SCI_EVT. */
+    EC_SCI = 0x20,
+    EC_BUSY = 0x53 /* SMI_EVT, BURST, IBF, OBF. */
 };
 
 /* Static AML set audited with the Air DSDT. It defines a private EC,
@@ -296,9 +297,10 @@ static bool source_failure(struct source_stop *stop, const char *reason, uint32_
     return false;
 }
 
-/* Save the first failing observation before cleanup changes the live
- * registers. Do not issue extra reads, acknowledge events or retry. */
-static bool check_sources(const struct snapshot *active, uint32_t status, struct source_stop *stop) {
+/* Only the isolated desktop observation window may separate a lone
+ * notification from a busy EC. All commit checks require both clear. */
+static bool check_sources(const struct snapshot *active, uint32_t status, struct source_stop *stop,
+                          bool *notice) {
     struct snapshot now={0};
     if (!snapshot(&now)) return source_failure(stop,"snapshot",0);
     if (!same_routes(active,&now)) return source_failure(stop,"route",now.low);
@@ -309,7 +311,9 @@ static bool check_sources(const struct snapshot *active, uint32_t status, struct
     uint32_t pm=s3_read_status(S3_STATUS_AIR72);
     if (pm!=status) return source_failure(stop,"status",pm);
     uint8_t ec=inb(EC_COMMAND_PORT);
-    if (ec&(EC_BUSY|0x20)) return source_failure(stop,"ec-status",ec);
+    if (ec & EC_BUSY || ((ec & EC_SCI) && (!notice || ec != EC_SCI)))
+        return source_failure(stop,"ec-status",ec);
+    if (notice) *notice = ec == EC_SCI;
     for (unsigned i=0;i<16;i++) {
         uint8_t pending=inb(GPE_STATUS+i)&now.gpe[i];
         if (pending) return source_failure(stop,"pending",(i<<8)|pending);
@@ -318,15 +322,87 @@ static bool check_sources(const struct snapshot *active, uint32_t status, struct
 }
 
 static bool sources_idle(const struct snapshot *active, uint32_t status) {
-    return check_sources(active,status,NULL);
+    return check_sources(active,status,NULL,NULL);
 }
 
-static bool sample_source(const struct snapshot *isolated, struct ec_transport *ec, struct source_stop *stop) {
-    if (!timer_delay_us(10000)) return source_failure(stop,"clock",0);
-    if (!check_sources(isolated,1,stop)) return false;
-    uint8_t lid=0;
-    if (!read_field(ec,EC_LID,&lid)) return source_failure(stop,"ec-read",ec->error);
-    if ((lid&3)!=3) return source_failure(stop,"lid-ac",lid&3);
+/* QR_EC has no address or data write. Only this temporary binding can
+ * submit it, once, with the EC GPE masked and the vector unpublished. */
+struct notice_io {
+    struct ec_transport *ec;
+    bool sent;
+};
+
+static void query_command(void *ctx, uint8_t value) {
+    struct notice_io *io = ctx;
+    struct ec_transport *ec = io->ec;
+    if (!io->sent && ec->query && ec->phase == EC_COMMAND && ec->last_status == EC_SCI &&
+        value == 0x84 && masked() && inw(PM_CONTROL) == 1 && !inb(GPE_ENABLE+EC_BYTE)) {
+        outb(EC_COMMAND_PORT, value);
+        io->sent = true;
+    }
+}
+
+static bool query_notice(struct ec_transport *ec, uint8_t *code) {
+    if (!ec_transport_begin_query(ec, timer_monotonic_us(), 20000)) return false;
+    struct ec_io saved = ec->io;
+    struct notice_io io = {.ec=ec};
+    ec->io.context = &io;
+    ec->io.write_command = query_command;
+    int rc;
+    while (!(rc = ec_transport_poll(ec, timer_monotonic_us()))) {
+        if ((ec->phase == EC_READ_RESULT && !io.sent) || !timer_delay_us(10)) {
+            ec_transport_cancel(ec);
+            break;
+        }
+    }
+    ec->io = saved;
+    if (rc <= 0) return false;
+    *code = ec->result;
+    return true;
+}
+
+/* Pinned Air DSDT, Darwin branch. SMB0 and ALS0 have no running
+ * subscribers while Home is parked. Battery service samples afresh
+ * on resume. _QCE and _QD0 are empty. Never qualify a lid, power,
+ * sleep-button, performance or unknown notification as quiescent. */
+static bool passive_notice(uint8_t code) {
+    return !code || code == 0x10 || code == 0x40 || code == 0xce || code == 0xd0;
+}
+
+static bool watch_sources(const struct snapshot *isolated, struct ec_transport *ec,
+                          uint8_t armed, struct wake_sample *sample, bool desktop) {
+    struct source_stop *stop = &sample->stop;
+    unsigned interrupted = 0;
+    uint8_t code = 0;
+    while (sample->samples < 25) {
+        if (!timer_delay_us(10000)) return source_failure(stop,"clock",0);
+        bool notice = false;
+        if (!check_sources(isolated,1,stop,desktop && !interrupted ? &notice : NULL)) return false;
+        uint8_t lid = 0;
+        if (notice) {
+            interrupted = sample->samples + 1;
+            if (pack(isolated->gpe) || pack(isolated->gpe+8) != 0x0001000000000000ull ||
+                !query_notice(ec,&code)) return source_failure(stop,"ec-query",ec->error);
+            console_printf("air72-notice: sample=%u code=%x\n",(uint64_t)interrupted,(uint64_t)code);
+            if (!passive_notice(code)) return source_failure(stop,"ec-notice",code);
+            /* Allow status to settle after the query response. An
+             * asserted SCI after this interval still vetoes entry. */
+            if (!timer_delay_us(1000)) return source_failure(stop,"clock",0);
+            uint8_t sleep = 255, wake = 0;
+            if (!check_sources(isolated,1,stop,NULL)) return false;
+            if (!read_field(ec,EC_SLEEP,&sleep) || sleep || !read_field(ec,EC_WAKE,&wake) || wake!=armed)
+                return source_failure(stop,"ec-state",ec->error);
+        }
+        if (!read_field(ec,EC_LID,&lid)) return source_failure(stop,"ec-read",ec->error);
+        if ((lid&3)!=3) return source_failure(stop,"lid-ac",lid&3);
+        if (notice) {
+            if (!check_sources(isolated,1,stop,NULL)) return false;
+            sample->samples = 0;
+        } else ++sample->samples;
+    }
+    if (desktop)
+        console_printf("air72-watch: interrupted=%u code=%x fresh=%u\n",
+            (uint64_t)interrupted,(uint64_t)code,(uint64_t)sample->samples);
     return true;
 }
 
@@ -548,10 +624,10 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
     if(enable)outb(GPE_ENABLE+LID_BYTE,1);
     sample->paired=enable && sources_idle(&isolated,1) &&
         read_field(ec,EC_WAKE,&live) && live==armed;
-    if(sample->paired) {
-        while(sample->samples<25 && sample_source(&isolated,ec,&sample->stop))sample->samples++;
-    }
-    bool held=sample->samples==25 && read_field(ec,EC_WAKE,&live) && live==armed &&
+    bool desktop=checkpoint && checkpoint->controller && checkpoint->controller->desktop &&
+        !checkpoint->controller->unsafe && !checkpoint->controller->resumed;
+    bool held=sample->paired && watch_sources(&isolated,ec,armed,sample,desktop) &&
+        read_field(ec,EC_WAKE,&live) && live==armed &&
         read_field(ec,EC_SLEEP,&sleep) && !sleep && sources_idle(&isolated,1);
 
     if (held && checkpoint) {

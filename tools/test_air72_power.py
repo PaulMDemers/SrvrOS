@@ -548,6 +548,21 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                         link.replace(b"0x81 ", b"0x91 "), link.replace(b"crc1=0x123", b"crc1=0x124")):
             with self.assertRaises(ValueError):
                 check_link(bad_row)
+        start30 = start29.replace(b"revision=29", b"revision=30")
+        wake30 = wake29.replace(b"revision=29", b"revision=30")
+        notice = b"air72-notice: sample=15 code=0x0000000000000040\n"
+        watch = b"air72-watch: interrupted=15 code=0x0000000000000040 fresh=25\n"
+        begin = b"air72-controller: begin=1 gn28=0 gn46=0 ecss=0 sleep=0\n"
+        step = b"air72-step: 4 "
+        def check_watch(data):
+            return verify_wake_receipt(start30, wake30.replace(step, data+step), session)
+        self.assertEqual(check_watch(notice+watch+begin)["interrupted_sample"], 15)
+        self.assertIsNone(check_watch(b"air72-watch: interrupted=0 code=0x0 fresh=25\n"+begin)["ec_notification"])
+        for broken in (begin, watch+begin, notice+notice+watch+begin, notice+begin+watch,
+                       (notice+watch+begin).replace(b"0040", b"0020"), notice+watch.replace(b"15", b"14")+begin,
+                       notice+watch.replace(b"25", b"24")+begin, notice+watch+watch+begin):
+            with self.assertRaises(ValueError):
+                check_watch(broken)
         for name in HOME_STAGES:
             bad = stages.copy()
             del bad[name]

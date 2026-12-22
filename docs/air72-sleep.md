@@ -2067,9 +2067,49 @@ the saved one-lane configuration, both CRCs match the reference, and
 the original desktop presents new frames. Input, Wi-Fi and audio still
 require their own evidence after the panel checkpoint.
 
+### Revision 30 handles a pending EC notification before sleep
+
+Revision 29 (`1102ee18e`, release `f8c44f3908d61a70`) saved session
+`0006633eff1b02fb-00`. The fifteenth sample read `0x20` at the EC
+command port with PM1 still at `0x0001`. The trial restored EWLO, the
+GPE enables and the masked interrupt route, checked USB identity and
+rebooted before requesting sleep. There is no revision 29 hardware
+result for DDI training. The status byte alone does not identify the
+event. In particular, SCI_EVT and the lid query code both use bit
+pattern `0x20` in different registers.
+
+The [ACPI EC protocol, section 12.3.5](https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html)
+defines QR_EC and the zero response. Only the parked desktop trial can
+issue this command, during the initial 25-sample observation window.
+The EC query GPE and SCI delivery stay masked. No GPE status is cleared.
+Require only SCI_EVT set, stable routes, the isolated enable image, no
+pending enabled source and unchanged PM1. Use the existing serialized
+transport with a temporary query binding, a 20 ms deadline and at most
+one query. The awake diagnostic profiles retain their strict refusal.
+
+The pinned Darwin DSDT identifies `0x10` as an SMB0 status notification
+and `0x40` as an ambient-light notification. No subscriber runs during
+this interval. Battery service takes fresh samples on resume. Handlers
+`0xce` and `0xd0` are empty. Only these four codes or a spurious zero
+can proceed. A lid, AC, sleep-button, performance or unknown code stops
+entry. A poisoned exchange prevents subsequent EC commands.
+
+After a handled notification, require clear SCI_EVT, idle ECSS, the
+same armed EWLO, open lid, AC power and unchanged wake sources. Discard
+all earlier samples and require 25 new consecutive checks. Any further
+notification refuses the attempt. The later GPIO, ECSS and wake-vector
+checks always require a quiet EC.
+
+Look for `air72-notice` with the interrupted sample and response code.
+`air72-watch` records the completed window before controller preparation.
+A zero interrupted sample means the window ran uninterrupted. A valid
+receipt must have the matching pair or one uninterrupted watch record.
+For a refusal before S3, read the exit snapshot and the first
+`air72-source-stop` reason. No button press is needed during rollback.
+
 ## Remaining sleep work
 
-Validate revision 29 on the Air. It targets one transition during startup.
+Validate revision 30 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

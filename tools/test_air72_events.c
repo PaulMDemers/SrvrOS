@@ -51,6 +51,9 @@ static struct {
     uint8_t pad28, pad46;
     bool controller, returning;
     unsigned transient, control_writes, stopped;
+    unsigned notice_at, queries, watch, total, notified;
+    uint8_t query_code;
+    bool query_answer, repeat, timeout, no_ac, button, stale;
     const char *reason;
     uint64_t observed;
 } m;
@@ -60,6 +63,17 @@ static unsigned count;
 uint64_t acpi_table_count(void) { return count; }
 const struct acpi_table_info *acpi_table_at(uint64_t i) { assert(i<count); return &tables[i]; }
 void console_printf(const char *fmt, ...) {
+    if (strstr(fmt,"air72-notice:") || strstr(fmt,"air72-watch:")) {
+        va_list ap;
+        va_start(ap,fmt);
+        assert(va_arg(ap,uint64_t)==m.notice_at);
+        assert(va_arg(ap,uint64_t)==m.query_code);
+        if (strstr(fmt,"air72-watch:")) {
+            assert(!m.watch++ && va_arg(ap,uint64_t)==25);
+        } else assert(!m.notified++);
+        va_end(ap);
+        return;
+    }
     if (!strstr(fmt,"air72-source-stop:")) return;
     assert(!m.stopped && m.sources);
     va_list ap;
@@ -108,7 +122,7 @@ bool ioapic_restore_masked_gsi(uint32_t gsi,uint32_t low,uint32_t high) {
 uint64_t timer_monotonic_us(void) { return m.time; }
 bool timer_delay_us(uint64_t delay) {
     m.time += delay;
-    assert(m.time <= (m.prompt ? 80000000 : m.sources ? 500000 : 200000));
+    assert(m.time <= (m.prompt ? 80000000 : m.notice_at ? 700000 : m.sources ? 500000 : 200000));
     if (delay==100000 && m.controller) {
         assert(m.pad46==4 && !m.ecss && m.intervals==25);
         if (m.fault==CT_DELAY) return false;
@@ -117,6 +131,7 @@ bool timer_delay_us(uint64_t delay) {
     }
     if(m.sources && delay==10000) {
         assert((m.wake&1) && m.fixed==POWER_BUTTON && m.enables[14]==1 && !m.enables[12]);
+        ++m.total;
         if(++m.intervals==12) {
             if(m.fault==WAKE_AGAIN)m.pm1|=0x8000;
             if(m.fault==WAKE_BUTTON)m.pm1|=0x100;
@@ -150,6 +165,8 @@ static uint8_t inb(uint16_t port) {
     if (port==EC_COMMAND_PORT && m.fault==CT_TIMEOUT && m.prepare) return 2;
     if (port==EC_COMMAND_PORT) {
         if (m.transient) { --m.transient; return 2; }
+        if (m.notice_at && m.intervals==m.notice_at && (!m.queries || m.repeat) && m.enables[14]==1)
+            return EC_SCI | m.available | m.stale;
         if ((m.fault==ARM_TIMEOUT && m.writes) || (m.fault==CONNECT_TIMEOUT && m.ecss_writes)) return 2;
         if (m.fault==SAMPLE_SCI && m.intervals==15 && (m.enables[14]&1))return 0x20|m.available;
         if(m.fault==WAKE_SCI && m.intervals>=12)return 0x20|m.available;
@@ -159,7 +176,13 @@ static uint8_t inb(uint16_t port) {
     if (port==EC_DATA) {
         assert(m.available && m.control==1);
         m.available=false;
+        if (m.query_answer) {
+            m.query_answer=false;
+            if (m.button) m.pm1|=POWER_BUTTON;
+            return m.query_code;
+        }
         ++m.reads;
+        if (m.queries && m.no_ac && m.ec_address==EC_LID) return 1;
         if (m.ec_address==EC_SLEEP) {
             ++m.ecss_reads;
             if (m.fault==CONNECT_DRIFT && m.ecss_reads==2) return 0;
@@ -218,6 +241,16 @@ static void outb(uint16_t port, uint8_t value) {
         return;
     }
     if (port==EC_COMMAND_PORT) {
+        if (value==0x84) {
+            assert(m.notice_at && m.intervals==m.notice_at && m.controller && !m.queries++);
+            assert(!m.available && !m.address_expected && !m.need_value && !m.pad46 && !m.ecss);
+            assert(m.wake==0xa5 && m.fixed==POWER_BUTTON && !m.enables[9] &&
+                   !m.enables[12] && m.enables[14]==1 && m.pm1==1);
+            m.query_answer=true;
+            m.available=!m.timeout;
+            m.intervals=0;
+            return;
+        }
         assert((value==0x80 || value==0x81) && !m.available && !m.address_expected && !m.need_value);
         m.writing=value==0x81;
         ++m.commands;
@@ -711,6 +744,37 @@ static bool firmware_wake_visit(void *ctx, const struct air72_sources *sources) 
     return air72_wake_restore(sources)==AIR72_CLEAN && air72_resume_sources(sources);
 }
 
+static void notice_tests(void) {
+    for (unsigned i=0; i<256+6; ++i) {
+        arm_reset(NORMAL);
+        m.sources=m.controller=true;
+        m.pm1=1;
+        m.ecss=5;
+        m.notice_at=i==261?25:15;
+        m.query_code=i<256?i:0x40;
+        m.repeat=i==256;
+        m.no_ac=i==257;
+        m.button=i==258;
+        m.stale=i==259;
+        m.timeout=i==260;
+        bool accept=i==0 || i==0x10 || i==0x40 || i==0xce || i==0xd0 || i==261;
+        struct air72_controller owner={.decoded=decoded,.desktop=true};
+        const struct air72_checkpoint check={firmware_wake_visit,&m,&owner};
+        assert(run_events(m.facs,AIR72_WAKE,&check)==accept);
+        assert(m.queries==!m.stale && m.notified==(!m.stale && !m.timeout));
+        assert(m.watch==accept && m.visits==accept && m.prepare==accept);
+        if (accept) {
+            assert(m.total==m.notice_at+25 && m.intervals==25 && owner.resumed && !owner.unsafe);
+        } else {
+            assert(!m.pad_writes && !m.control && !m.fixed && m.exits==1 && !owner.resumed);
+            assert(owner.unsafe==m.timeout && m.enables[12]==0x40 && m.enables[14]==4);
+            if (!m.timeout) assert(m.wake==0xa4);
+            if (m.button) assert(m.pm1&POWER_BUTTON);
+        }
+    }
+    puts("air72-notice: PASS 256 query codes, fresh window, late and repeated SCI, AC, button, stale output and timeout");
+}
+
 static void controller_tests(void) {
     arm_reset(NORMAL);
     m.sources=m.controller=true;
@@ -846,6 +910,7 @@ int main(int argc, char **argv) {
     puts("air72-route: PASS inherited 0x8001, independent EC, absent, delayed, bounce and drift");
     armed_tests();
     controller_tests();
+    notice_tests();
     if (argc==2) capture(argv[1]);
     puts("air72-events: PASS masked mode, read-only EC, lid enable rollback and fault injection");
 }

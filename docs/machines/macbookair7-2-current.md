@@ -681,6 +681,20 @@ fixtures and power log verifier. Restore the captured DDI lane settings
 at the first training pattern under the same display owner. Companion
 pins stay unchanged. Physical return to Home remains open.
 
+### S3 notification during the wake-source check
+
+Revision 29 (`1102ee18e`, release `f8c44f3908d61a70`) saved
+`0006633eff1b02fb-00` with all five hashes verified. Sample 15 saw
+SCI_EVT alone (`0x20`). The EC event code is unknown. The Air restored
+the enables and EWLO, rebuilt USB, matched the disk and rebooted
+before the operator pressed power. There was no sleep or wake receipt.
+The DDI change still needs a hardware result.
+
+Revision 30 targets the Air event owner and host evidence checks. Use
+the existing EC transport only during the desktop trial's isolated
+observation window. Handle a bounded notification before requesting
+sleep. The display, device and companion pins remain unchanged.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
