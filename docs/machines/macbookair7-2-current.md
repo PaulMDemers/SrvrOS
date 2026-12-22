@@ -466,6 +466,23 @@ devices and ordinary Home untouched. Main remains at `ed685b4dd`.
 The separate PCI survey in #681 and USB work in #590 do not change
 this hardware checkpoint.
 
+**Bus validation passed with both resource classes outstanding.**
+Revision 13 b09eb8be56543f69 from 73b34fe79 recorded
+session-0006632e63eba59b-00 on port 13. Verified all four hashes, the
+installed image, recovery and startup with no exit snapshot. The five
+ports had command 7 and ranges 1, 2, 3, 5 through 155 and 4. The operator
+reported 3 then 3 and automatic restart. USB reset, bus planning and
+readback of any attempted repairs passed. Both endpoint BAR and bridge
+window differences remained. No evidence identifies the live commands
+or the specific functions involved.
+
+Next scope on the same matched pins covers revoking decode and mastering
+on eligible changed root resources, validating relocated BARs, testing
+interrupted command writes and reporting remaining layout failures.
+Keep the SSD itself, downstream configuration, Home and sibling machine
+paths untouched. The shared integration point remains ed685b4dd with
+the Air6,1 integration pending. PRs #681 and #590 remain independent.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
