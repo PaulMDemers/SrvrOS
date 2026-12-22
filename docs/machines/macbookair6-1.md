@@ -14,6 +14,11 @@ compiled and ran C and opened Sketch with its welcome resource. See
 the digest and launch command. Evidence is in
 `.local/devkit/validated-0b5f15296`. Physical USB boot remains unverified.
 
+After the CA refresh changes landed, the checkout pin advanced to
+`0a912b864` so the SDK can read `userspace/srvpkg/repo_ca.c`. Host checks
+reconstructed all 1,705 checkout inputs and linked `srvpkg` with the
+TinyCC port. The offline boot above covers the earlier revision.
+
 ### Git streaming integration
 
 The December 22 Q35 KVM run used merged SrvrOS `3f191f990`, SrvrApps
