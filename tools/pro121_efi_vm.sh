@@ -9,6 +9,13 @@ out=build/pro121-efi
 if [[ ${1:-} == --mapping ]]; then out=build/pro121-map; fi
 if [[ ${1:-} == --first ]]; then out=build/pro121-first; fi
 readers=no
+psr=no
+if [[ ${1:-} == --psr-source ]]; then
+    psr=yes
+    readers=reader-irq
+    out=build/pro121-psr-source
+    set -- --mapping
+fi
 if [[ ${1:-} == --readers || ${1:-} == --reader-irq ]]; then
     readers=${1#--}
     out=build/pro121-$readers
@@ -179,6 +186,9 @@ run_guest 33
     if [[ $kernel == yes ]]; then
         printf 'SrvrOS importer\nrecord matched\n'
         if [[ ${1:-} == --first ]]; then printf 'prewake table rejects=10 hardware=0\n'; fi
+        if [[ $psr == yes ]]; then
+            printf 'PSR inherited refused=4 writes=0\nPSR RAM clean=1 events=21 faults=6 grants=0\n'
+        fi
         if [[ $linear == yes ]]; then printf 'linear accepted=1 unchanged=1 grouped=0 rejects=5 hardware=0\n'; fi
         if [[ $compare == yes ]]; then printf 'classifiers accepted=2 unchanged=1 rejects=7 hardware=0\n'; fi
         if [[ $stream == yes ]]; then printf 'stream walks=6 points=5 enabled-empty=1 released=1 private_frames=0 hardware=0\n'; fi

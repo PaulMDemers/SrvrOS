@@ -5,7 +5,7 @@
  * Configuration and pending evidence are intentionally separate. */
 #include <stdbool.h>
 #include <stdint.h>
-#include "pro121_psr_source.h"
+#include "../kernel/diagnostics/pro121_psr_source.h"
 
 enum { PSR_EVENTS=7, MISC_PSR=1u<<19, IRQ_MASTER=1u<<31 };
 enum irq_word { MISC_ENABLE, MISC_MASK, MASTER_ENABLE, SOURCE_MASK, IRQ_WORDS };

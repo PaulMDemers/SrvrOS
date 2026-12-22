@@ -1,6 +1,6 @@
 #ifndef PRO121_PSR_SOURCE_H
 #define PRO121_PSR_SOURCE_H
-/* Host-only, serialized protocol. No MMIO adapter. The provider must
+/* Serialized protocol. No MMIO adapter. The provider must
  * exclude other configuration writers and interrupt consumers throughout
  * the operation. Source identity is read-only, even on failure. */
 #include <stdint.h>

@@ -2,7 +2,7 @@
  * Reads of the mask drain a queued request. No identity clear exists. */
 #include <assert.h>
 #include <stdio.h>
-#include "pro121_psr_source.h"
+#include "../kernel/diagnostics/pro121_psr_source.h"
 
 enum fault { NONE, FAIL, DROP, FLOATING, PULSE, LOSE_OWNER, REENTER };
 struct model {

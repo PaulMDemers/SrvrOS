@@ -5871,6 +5871,21 @@ P121_AUX := build/pro121-$(P121_AUX_MODE)
 .PHONY: vm-pro121-reader-irq
 vm-pro121-reader-irq:
 	$(MAKE) P121_IRQ=1 vm-pro121-readers
+# Separate VM entry and RAM provider. Reuse the unmodified IRQ survey.
+.PHONY: vm-pro121-psr-source
+vm-pro121-psr-source:
+	$(MAKE) P121_IRQ=1 run-pro121-psr-source
+ifeq ($(P121_IRQ),1)
+P121_PSR := build/pro121-psr-source
+$(P121_PSR)/%.o: kernel/diagnostics/pro121_%.c $(wildcard kernel/diagnostics/pro121_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_AUX_FLAGS) -DPRO121_PSR_SOURCE_VM -Wframe-larger-than=2048 -c $< -o $@
+$(P121_PSR)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_AUX)/snapshot.o $(P121_PSR)/efi_vm.o $(P121_PSR)/psr_vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+.PHONY: run-pro121-psr-source
+run-pro121-psr-source: $(P121_PSR)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --psr-source
+endif
 $(P121_AUX)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_aux.h kernel/diagnostics/pro121_readers.h $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(P121_AUX_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
@@ -5961,7 +5976,7 @@ build/tests/pro121-post-exit$(HOST_EXE): tools/test_pro121_post_exit.c tools/pro
 test-core: test-pro121-single-lease
 test-pro121-single-lease: build/tests/pro121-single-lease$(HOST_EXE)
 	$(PYTHON) tools/pro121_single_lease.py $<
-build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c tools/pro121_irq_lease.h tools/pro121_psr_source.h tools/pro121_simulated_readers.h kernel/diagnostics/pro121_readers.h kernel/src/scanout_transfer.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c tools/pro121_irq_lease.h kernel/diagnostics/pro121_psr_source.h tools/pro121_simulated_readers.h kernel/diagnostics/pro121_readers.h kernel/src/scanout_transfer.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
 
@@ -5969,7 +5984,7 @@ build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c too
 test-core: test-pro121-psr-source
 test-pro121-psr-source: build/tests/pro121-psr-source$(HOST_EXE)
 	$<
-build/tests/pro121-psr-source$(HOST_EXE): tools/test_pro121_psr_source.c tools/pro121_psr_source.h
+build/tests/pro121-psr-source$(HOST_EXE): tools/test_pro121_psr_source.c kernel/diagnostics/pro121_psr_source.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror $< -o $@
 
@@ -5977,7 +5992,7 @@ build/tests/pro121-psr-source$(HOST_EXE): tools/test_pro121_psr_source.c tools/p
 test-core: test-pro121-irq-lease
 test-pro121-irq-lease: build/tests/pro121-irq-lease$(HOST_EXE)
 	$<
-build/tests/pro121-irq-lease$(HOST_EXE): tools/test_pro121_irq_lease.c tools/pro121_irq_lease.h tools/pro121_psr_source.h
+build/tests/pro121-irq-lease$(HOST_EXE): tools/test_pro121_irq_lease.c tools/pro121_irq_lease.h kernel/diagnostics/pro121_psr_source.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror $< -o $@
 

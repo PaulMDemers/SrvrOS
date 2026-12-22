@@ -9813,3 +9813,35 @@ between observations. Hardware flips remain blocked.
 ```sh
 make -j2 test-pro121-psr-source test-pro121-irq-lease test-pro121-single-lease
 ```
+
+### Source-only PSR monitor in the diagnostic kernel
+
+Run `make -j2 vm-pro121-psr-source` for the isolated OVMF profile.
+The VM entry and host tests share the serialized monitor in
+`kernel/diagnostics/pro121_psr_source.h`. Only the VM profile links
+`pro121_psr_vm.c`. It starts after a consistent synthetic EFI import and
+a matching seven-register reader pair. Each of the four inherited IRQ
+samples has a foreign route and pending events. The provider refuses
+ownership before a mask request. The evidence remains intact.
+
+A separate RAM bank models the Pro's quiet route. The clean case requires
+two posted requests, two mask readback drains and verified handback.
+All seven nonempty event combinations are injected before admission,
+while active and immediately before the restore drains. Each case checks
+the original bits and sticky evidence. Six further cases cover lost
+replies on both requests, entry and residency drift, downstream pending
+bits and a stale generation. The stale owner cannot restore the mask.
+That private bank stays quarantined for the rest of its test.
+
+The exercise assumes serialization and modeled posting semantics. It
+cannot establish continuous exclusion, physical event latching or safe
+scanout reuse. No native register provider or new hardware permission
+is included.
+
+QEMU/KVM passed the four refusals, one clean cycle, 21 event cases and
+six faults. Session `session-00066330dd1aa287-00` retained the four
+IRQ brackets on the disposable USB image. The guest returned to the
+default boot marker. The same ELF skipped monitoring when the EFI record
+was absent and refused to save without the virtual USB device. The
+harness checks the monitor verdicts on the debug port separately from
+the unchanged reader receipt.

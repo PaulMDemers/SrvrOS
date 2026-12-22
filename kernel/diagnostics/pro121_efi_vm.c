@@ -120,6 +120,11 @@ _Noreturn void pro121_efi_vm_start(void) {
     if (!pro121_aux_collect(&model,&expected,&aux) || aux.samples!=2 || aux.guards!=3)
         finish("reader sampling refused\n");
     pro121_aux_log(&expected,&aux,0,0,true);
+#ifdef PRO121_PSR_SOURCE_VM
+    bool pro121_psr_vm(const struct pro121_aux *,void (*)(const char *));
+    if (!expected.synthetic || pro121_reader_blockers(&aux,expected.observed,0,0,true,true) ||
+        !pro121_psr_vm(&aux,trace)) finish("PSR simulation failed\n");
+#endif
 #endif
     struct pro121_efi_expected x=expected;
 #define REJECT(field,reason) do { x=expected; x.field^=1; \
