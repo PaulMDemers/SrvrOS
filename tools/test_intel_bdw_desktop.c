@@ -14,6 +14,11 @@ void service_window_test_irq_restore(uint64_t flags) { interrupts=!!(flags&512);
 #include "../kernel/src/display_present.c"
 #ifndef SRVROS_AIR71_SCANOUT
 #define SRVROS_AIR72_DIM
+static bool home_frozen,home_muted;
+bool scheduler_home_held(void) { return home_frozen; }
+bool gui_server_is_owner(uint64_t pid) { return pid==7; }
+bool console_framebuffer_muted_by(uint64_t pid) { return home_muted && pid==7; }
+#include "../kernel/src/arch/x86_64/air72_home_display.inc"
 static bool dark,refuse_light;
 static bool desk_blank(bool blank) {
     if (!blank && refuse_light) return false;
@@ -258,11 +263,26 @@ int main(int argc,char **argv) {
         assert(desk.trace[0].request==2 && !desk.trace[0].arm && !desk.trace[0].latch && !desk.trace[0].tiles);
 #ifdef SRVROS_AIR72_DIM
         if (mode>=22) {
+            assert(!s3_air72_hold_display(7));
+            home_frozen=true;
+            assert(!s3_air72_hold_display(7) && !air_display_pid);
+            home_muted=true;
+            assert(!s3_air72_hold_display(8) && s3_air72_hold_display(7));
+            assert(air_display_pixels==pixels);
             for(unsigned cycle=0;cycle<3;cycle++) {
                 unsigned front=desk.front;
                 uint64_t requests=desk.requests,invalidations=desk.invalidations;
                 assert(!display_present_blank(8,true) && !dark);
                 assert(display_present_blank(7,true) && dark && !desk.bound && desk.parked);
+                assert(s3_air72_hold_display(7));
+                home_muted=false;
+                assert(!s3_air72_hold_display(7));
+                home_muted=true;
+                struct limine_framebuffer *stage=display_present_owned_staging(7);
+                stage->address=&original;
+                assert(!s3_air72_hold_display(7));
+                stage->address=pixels;
+                assert(s3_air72_hold_display(7));
                 assert(!display_present_blank(7,true) && !live && !programmed && !desk.events);
                 assert(imr==original_mask && desk.active && display_present_owned_staging(7)->address==pixels);
                 for(unsigned b=0;b<2;b++)for(unsigned k=0;k<DESK_PAGES;k++)assert(table[b][k]==NATIVE_DUMMY);
@@ -282,6 +302,7 @@ int main(int argc,char **argv) {
                 if(refuse_light)assert(!display_present_blank(7,false) && dark && !desk.parked);
                 refuse_light=false;
                 assert(display_present_blank(7,false) && !dark && desk.front==front && desk.bound);
+                assert(s3_air72_hold_display(7) && air_display_pixels==pixels);
                 assert(arms==before+1 && desk.sessions==1 && desk.requests==requests);
                 assert(desk.invalidations==invalidations+2 && !desk.parked);
                 check_image(pixels);

@@ -6193,7 +6193,7 @@ test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) 
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
 	@echo "Air7,1 desktop PASS (rotation, damage, recovery and fault retention)"
 build/tests/intel-gt-air71-desktop-host$(HOST_EXE): private DESK_FLAGS := -DSRVROS_AIR71_SCANOUT -DSRVROS_AIR71_INPUT
-build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/src/arch/x86_64/air72_home_display.inc kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p build/tests
 	$(HOST_CC) $(DESK_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c -o $@
 

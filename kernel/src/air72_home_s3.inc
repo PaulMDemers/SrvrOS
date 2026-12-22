@@ -21,7 +21,7 @@ static _Noreturn void air72_end_trial(void) {
 /* Invoked with interrupts off and the panel powered down. Only the
  * pre-existing remount task and kernel workers may run before thaw. */
 static bool air72_home_dark(void) {
-    if (!scheduler_home_held() || !workspace_sleep_parked(home_park_ticket)) return false;
+    if (!s3_air72_hold_display(bcm_home_pid) || !workspace_sleep_parked(home_park_ticket)) return false;
     s3_air72_progress(1);
     bool usb=xhci_sleep_rehearse(block_parent(workspace_parked_device()),
         air72_arm_with_usb_halted,XHCI_SLEEP_RESET);
@@ -59,9 +59,14 @@ static void air72_home_suspend(void) {
     console_printf("air72-home-park: pid=%u frozen=%u\n",pid,(uint64_t)held);
     if (!held || !prepare_workspace_resume() || !workspace_log_s3_prepare(false))
         air72_end_trial();
-    console_set_framebuffer_muted(true);
-    home_park_ticket=workspace_sleep_park();
-    if (!workspace_sleep_parked(home_park_ticket) || !display_present_blank(pid,true)) {
+    bool owner=s3_air72_hold_display(pid);
+    if (owner) home_park_ticket=workspace_sleep_park();
+    bool parked=owner && workspace_sleep_parked(home_park_ticket);
+    bool blank=parked && display_present_blank(pid,true);
+    bool retained=blank && s3_air72_hold_display(pid);
+    console_printf("air72-display-park: pid=%u owner=%u disk=%u blank=%u retained=%u\n",
+        pid,(uint64_t)owner,(uint64_t)parked,(uint64_t)blank,(uint64_t)retained);
+    if (!retained) {
         if (workspace_sleep_parked(home_park_ticket)) (void)workspace_sleep_reopen(home_park_ticket);
         air72_end_trial();
     }
@@ -71,8 +76,8 @@ static void air72_home_suspend(void) {
     intel_air72_s3_report();
     if (!s3_air72_resume_ticket() && workspace_sleep_parked(home_park_ticket))
         (void)workspace_sleep_reopen(home_park_ticket);
-    bool live=restored && scheduler_home_held() && gui_server_is_owner(pid) &&
-        !process_exit_status(pid,NULL) && display_present_blank(pid,false);
+    bool live=restored && s3_air72_hold_display(pid) && !process_exit_status(pid,NULL) &&
+        display_present_blank(pid,false) && s3_air72_hold_display(pid);
     console_printf("air72-home-wake: pid=%u front=%u\n",pid,(uint64_t)live);
     if (!live) air72_end_trial();
     bool smc=smc_air72_signal_release();

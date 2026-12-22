@@ -30,16 +30,22 @@ uint64_t s3_air72_resume_ticket(void) {
 /* Keep diagnostics away from the suspended display and serial device. */
 static bool air_inspect_workspace(struct block_device *parent) {
     if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !air_dma_ready()) return false;
+    if (air_display_pid) {
+        if (!s3_air72_hold_display(air_display_pid)) return false;
+    } else {
+        /* The standalone storage diagnostic has no presenter. */
+        if (scheduler_home_held() || !display_present_handoff_idle()) return false;
+        console_set_framebuffer_muted(true);
+    }
     console_set_serial_output(false);
-    console_set_framebuffer_muted(true);
     return console_framebuffer_muted() && workspace_log_s3_check(parent) &&
         scheduler_s3_parked() && lapic_periodic_timer_paused() && air_dma_ready();
 }
 
 static bool air_record_workspace(struct block_device *parent) {
     if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !console_framebuffer_muted() ||
-        !air_dma_ready()) return false;
-    console_printf("air72-wake: revision=23 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
+        !air_dma_ready() || (air_display_pid && !s3_air72_hold_display(air_display_pid))) return false;
+    console_printf("air72-wake: revision=24 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
         (uint64_t)s3_resume_pm1_status,(uint64_t)s3_resume_lid_status);
     if (air_saved_ticket) return false;
     air_saved_ticket=workspace_log_s3_save(parent);

@@ -462,6 +462,17 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         proof = verify_kernel_return(start23, wake23, end23, session)
         self.assertTrue(proof["desktop"] and proof["wifi_connected"])
         self.assertEqual((proof["audio_tests"], proof["frames_after_wake"]), (1, 8))
+        start24 = start23.replace(b"revision=23", b"revision=24")
+        display = b"air72-display-park: pid=9 owner=1 disk=1 blank=1 retained=1\n"
+        first = b"air72-step: 1 Stopping USB"
+        wake24 = wake23.replace(b"revision=23", b"revision=24").replace(first, display+first)
+        end24 = wake24 + end23[len(wake23):]
+        self.assertTrue(verify_kernel_return(start24, wake24, end24, session)["desktop"])
+        for broken in (wake24.replace(display, b""), wake24.replace(display, display+display),
+                       wake24.replace(b"pid=9 owner=", b"pid=8 owner="), wake24.replace(b"retained=1\n"+first, b"retained=0\n"+first),
+                       wake24.replace(display+first, first+b"\n"+display)):
+            with self.assertRaises(ValueError):
+                verify_wake_receipt(start24, broken, session)
         for original_field, mutation in ((home, b""), (home, home+home), (b"pid=9 front", b"pid=10 front"),
                          (b"after=15", b"after=7"), (b"crc=2", b"crc=1"), (b"wlan=1", b"wlan=0"),
                          (b"completed=1", b"completed=0"), (b"silicon=1", b"silicon=0"),

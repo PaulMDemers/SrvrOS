@@ -629,6 +629,11 @@ changed PCI assignments, a parked radio and interrupted recovery. Q35
 verified guest suspend, HID and remount. Physical Home resume remains
 unverified. The last Air result is revision 20.
 
+The first revision 23 boot returned before S3 because a repeated
+console mute released the presenter. [Revision 24](../air72-sleep.md#revision-24-preserves-the-home-display-lease)
+keeps Home's display lease through the workspace handoff. Physical
+resume to Home, Wi-Fi and audio still need confirmation on this Air.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**

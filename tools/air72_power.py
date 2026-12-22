@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-3]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-4]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -348,7 +348,7 @@ def verify_wake_receipt(startup, report, session):
     """The parked receipt alone cannot prove normal task dispatch."""
     header = startup.decode(errors="replace")
     revision = verify_entry_start(header)["revision"]
-    if revision not in (21, 22, 23) or not report.startswith(startup):
+    if revision not in (21, 22, 23, 24) or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -375,6 +375,13 @@ def verify_wake_receipt(startup, report, session):
     if ([row for row in rows if row.startswith("air72-step:")] != steps or
             [row for row in rows if row in order] != order):
         raise ValueError("Invalid park, wake or workspace ordering")
+    if revision >= 24:
+        owners = [r for r in rows if r.startswith("air72-home-park:")]
+        claim = re.fullmatch(r"air72-home-park: pid=([1-9]\d*) frozen=1", owners[0]) if len(owners)==1 else None
+        display = [r for r in rows if r.startswith("air72-display-park:")]
+        if (not claim or display != [f"air72-display-park: pid={claim[1]} owner=1 disk=1 blank=1 retained=1"]
+                or not rows.index(owners[0]) < rows.index(order[0]) < rows.index(display[0]) < rows.index(steps[0])):
+            raise ValueError("Missing or inconsistent Home display lease before USB halt")
     return dict(session=session, pm1=hex(pm1), lid=hex(lid), wake_verified=True,
                 workspace_reopened=True, receipt_bytes=len(report))
 
@@ -383,7 +390,7 @@ def verify_kernel_return(startup, receipt, final, session):
     """Bind normal execution to the exact parked image from this boot."""
     verify_wake_receipt(startup, receipt, session)
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if revision not in (22, 23) or not final.startswith(receipt):
+    if revision not in (22, 23, 24) or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -394,10 +401,10 @@ def verify_kernel_return(startup, receipt, final, session):
     if (len(ticks) != 1 or not re.fullmatch(r"s3-interrupts: timer_delivered=1 ticks=(?:[2-9]|[1-9][0-9]+)", ticks[0])
             or [r for r in rows if r in required or r.startswith(("s3-workspace:", "air72-s3:", "air72-input:", "s3-interrupts: timer_delivered="))] != ticks + required
             or not rows[-1].startswith("workspace-log: snapshot=exit.log ") or not tail.endswith("\n")
-            or any(s in tail for s in ("air72-wake:", "s3-receipt:", "air72-step:", "exception:", "xhci-sleep: failed="))):
+            or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-wake:", "s3-receipt:", "air72-step:", "exception:", "xhci-sleep: failed="))):
         raise ValueError("Missing or conflicting Air kernel continuation")
     result = dict(session=session, timer=True, scheduler=True, workspace=True, keyboard_trackpad_queued=True, desktop=False)
-    if revision == 23:
+    if revision >= 23:
         result.update(verify_home_return(receipt[len(startup):].decode(errors="replace"), rows))
     return result
 
@@ -439,9 +446,9 @@ def verify_home_return(before, rows):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 23 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 24 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 23:
+    if 4 <= revision <= 24:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

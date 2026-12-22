@@ -4,6 +4,8 @@
 #include <srvros/arch.h>
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
+#include <srvros/display_present.h>
+#include <srvros/gui.h>
 #include <srvros/fpu.h>
 #include <srvros/laptop_probe.h>
 #include <srvros/pci.h>
@@ -667,6 +669,7 @@ static uint64_t air72_resources(const struct pci_device **found) {
 enum { S3_WAKE_FLOOR = 0x10000 };
 static bool air_prepared, air_entry_ready;
 static bool air_entry_resources(const uint8_t *fadt, unsigned size);
+#include "air72_home_display.inc"
 #include "air72_usb_command.inc"
 #include "air72_command_probe.inc"
 #include "air72_devices.inc"
@@ -719,7 +722,7 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=23 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=24 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -756,7 +759,7 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         }
     }
     bool cpu = s3_cpu_has_pat() && !(cr4 & ((1u << 12) | (1u << 17)));
-    bool desktop = entry && scheduler_home_held() && console_framebuffer_muted();
+    bool desktop = entry && s3_air72_hold_display(air_display_pid);
     bool sole = desktop ? vmm_kernel_root_current(root) : s3_root_admitted(root, false);
     /* LID0._PRW returns GPE 0x70 under both OS branches. GPE0 has
      * 16 status and 16 enable bytes. EC query delivery uses 0x4e. */
@@ -1058,7 +1061,7 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
     if (interval && (vector_port != 0x1804 || facs != interval->facs || candidate != interval->low)) return false;
     uint64_t cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
-    bool desktop = scheduler_home_held() && console_framebuffer_muted() &&
+    bool desktop = s3_air72_hold_display(air_display_pid) &&
         ((!interval && !vector_port) || (interval && interval->entry && scheduler_s3_parked()));
     uint64_t root=vmm_kernel_address_space();
     if (!(desktop ? vmm_kernel_root_current(root) : s3_root_admitted(root, false)) || !s3_cpu_has_pat() ||

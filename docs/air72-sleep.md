@@ -1874,9 +1874,31 @@ A wake receipt can survive a later device recovery failure. Inspect
 `air72-devices`, `air72-wlan`, `air72-panel` and `air72-home-wake` in
 the exit log in that case.
 
+### Revision 24 preserves the Home display lease
+
+The revision 23 boot of `df93d224f42c62d6` froze Home (PID 2),
+unmounted the workspace and immediately reopened it. There was no
+first USB stop, panel report or wake receipt. The foreground repeated
+the global console mute after Home had already muted it. That path
+released the presenter, so the blank request failed and the trial
+returned to Ubuntu before S3. The same operation during workspace
+inspection could have lost the presenter after wake.
+
+Revision 24 keeps the existing scoped mute. Before parking the disk,
+the foreground records the compositor PID and staging address under
+the scheduler freeze. It checks both with the GUI and display owners
+after blanking, during sleep preparation and workspace recovery, and
+around the return to the private front. Repeating a console mute leaves
+the current lease alone. Explicit release still hands the console back.
+
+Expect `air72-display-park` with the frozen PID and `owner=1 disk=1
+blank=1 retained=1` before the first USB step. A zero identifies where
+preparation stopped. The three-file verifier requires this row for
+revision 24. A successful park alone does not establish S3 or recovery.
+
 ## Remaining sleep work
 
-Validate on the Air. Revision 23 targets one transition during startup.
+Validate revision 24 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

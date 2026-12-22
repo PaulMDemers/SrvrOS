@@ -23,6 +23,7 @@ void s3_air72_progress(unsigned stage);
 void s3_air72_complete(void);
 uint64_t s3_air72_resume_ticket(void);
 bool s3_air72_home_devices(void);
+bool s3_air72_hold_display(uint64_t pid);
 _Noreturn void s3_air72_finish_session(void);
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check);
 bool s3_pro81_preflight(const struct limine_memmap_response *map);
