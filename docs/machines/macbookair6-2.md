@@ -2828,3 +2828,23 @@ as did 481 Python tests and byte-identical v1 and v2 receipt replay.
 QEMU covered the timed desktop and supervised reopen on VirtIO, a separate
 unfenced motion/save/exit run, USB Home persistence and RAM fallback.
 The physical USB path and perceived latency remain to be verified.
+
+### Continuous input return and endpoint correction scope
+
+Release cf8e623668e1ef8d on fcd1b94c0 returned to Ubuntu. Keep REVIEW.
+The operator found the second session slightly faster with perceptible
+delay remaining. First Home confirmed 1185 next-refresh latches including
+restoration, 2712 entries restored and three reference comparisons.
+Latest enqueue through latch averaged 16.35 ms free and 17.68 ms held.
+The 21844 wait probes, 2755 scans and 18716 uploads served zero reports.
+The second exit photo shows 7100 scans, 26770 uploads, zero served,
+status 43 (Console), supervisor status 0 and a flushed workspace. Neither
+session reported controller ownership conflicts. Home contents unchanged.
+No SSD receipt. Ubuntu default and recovery verified.
+
+The private Air6,2 predicate expected DCI 3 on the keyboard. Ten earlier
+native keyboard rows on port 5 show DCI 5. The 84-byte 0291 configuration
+matches live sysfs exactly. Interface 0 is generic HID, interface 1 is
+keyboard and interface 2 is the trackpad. Scope the retry to correcting
+the private match and replaying real configuration parsing in the ring
+fixture, keeping the integration pins and all other gates unchanged.
