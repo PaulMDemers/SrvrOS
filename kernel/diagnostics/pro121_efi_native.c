@@ -3,6 +3,9 @@
 #endif
 /* Dedicated Pro EFI observer. Never enter normal driver or console startup. */
 #include "pro121_efi_snapshot.h"
+#ifdef PRO121_AUX
+#include "pro121_aux.h"
+#endif
 #ifdef PRO121_FIRST
 #include "pro121_first.h"
 #include "../src/drivers/pro121_display.h"
@@ -89,6 +92,9 @@ static bool allowed(unsigned offset,unsigned count) {
     if (offset>=0x800000 && offset<0x1000000) return !(offset&4095) && count==1024;
     if (offset==0x100000) return count==64;
     if (count!=1) return false;
+#ifdef PRO121_AUX
+    if (pro121_aux_offset(offset)) return true;
+#endif
     switch (offset) {
     case 0x6001c:case 0x70180:case 0x70188:case 0x7019c:
     case 0x701a4:case 0x701ac:case 0x71180:case 0x72180:return true;
@@ -127,7 +133,9 @@ static const struct pro121_reader hardware={cpu,config,words,false};
 
 static bool recipe(uint64_t release) {
     const struct limine_executable_cmdline_response *r=executable_cmdline_request.response;
-#ifdef PRO121_FIRST
+#ifdef PRO121_AUX
+    static const char required[]=PRO121_AUX_PREFIX;
+#elif defined(PRO121_FIRST)
     static const char required[]=PRO121_FIRST_PREFIX;
 #elif defined(PRO121_ALL)
     static const char required[]="srvros.storage=ram srvros.pro121-efi=observe srvros.pro121-park=once srvros.pro121-cpu-wake=all4 srvros.workspace-volume=8adf57e0 srvros.pro121-return=once srvros.desktop-release=";
@@ -270,12 +278,24 @@ _Noreturn void pro121_efi_native_start(void) {
 #ifdef PRO121_FIRST
     if (result==PRO121_EFI_CONSISTENT && surveyed) first_sample(&x);
 #endif
+    const unsigned survey_maps=opened,survey_unmaps=closed;
+#ifdef PRO121_AUX
+    if (result==PRO121_EFI_CONSISTENT && surveyed) {
+        struct pro121_aux a={0};
+        bool complete=x.loader.base==0xb0000000 && x.loader.width==2560 &&
+            x.loader.height==1600 && x.loader.pitch==10240 && platform_safe(false) &&
+            pro121_aux_collect(&hardware,&x,&a) && opened-survey_maps==PRO121_AUX_MAPS &&
+            closed==opened && platform_safe(false) &&
+            pro121_efi_import(&x,pro121_ticks())==PRO121_EFI_CONSISTENT;
+        pro121_aux_log(&a,opened-survey_maps,closed-survey_unmaps,complete);
+    }
+#endif
     pro121_efi_report.maps=opened;
     pro121_efi_report.unmaps=closed;
     pro121_efi_report.uncertain=retained;
     pro121_efi_report.status=result+1;
     const struct pro121_receipt receipt={
-        .result=result,.expected=&x,.release=release,.opened=opened,.closed=closed,
+        .result=result,.expected=&x,.release=release,.opened=survey_maps,.closed=survey_unmaps,
         .uncertain=retained,.surveyed=surveyed
     };
 #ifdef PRO121_CPU_PARK

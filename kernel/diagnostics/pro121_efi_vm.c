@@ -14,6 +14,9 @@
 #include <srvros/arch.h>
 #include <srvros/pmm.h>
 #include "pro121_efi_fixture.h"
+#ifdef PRO121_AUX
+#include "pro121_aux.h"
+#endif
 #include <srvros/vmm.h>
 
 extern volatile struct limine_rsdp_request rsdp_request;
@@ -111,6 +114,12 @@ _Noreturn void pro121_efi_vm_start(void) {
 #endif
     trace("stream walks=6 points=5 enabled-empty=1 released=1 private_frames=0 hardware=0\n");
 #endif
+#endif
+#ifdef PRO121_AUX
+    struct pro121_aux aux;
+    if (!pro121_aux_collect(&model,&expected,&aux) || aux.samples!=2 || aux.guards!=3)
+        finish("reader sampling refused\n");
+    pro121_aux_log(&aux,0,0,true);
 #endif
     struct pro121_efi_expected x=expected;
 #define REJECT(field,reason) do { x=expected; x.field^=1; \

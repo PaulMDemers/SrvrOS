@@ -5861,6 +5861,23 @@ $(P121_FIRST)/init-native.o $(P121_FIRST)/init-probe.o $(P121_FIRST)/vm.o $(P121
 -include $(P121_FIRST)/vm.d $(P121_FIRST)/probe.d $(P121_FIRST)/native.d $(P121_FIRST)/snapshot.d
 .PHONY: vm-pro121-map
 P121_TRACE := build/pro121-map
+P121_AUX := build/pro121-readers
+P121_AUX_FLAGS := -DPRO121_MAPPING_TRACE -DPRO121_AUX
+$(P121_AUX)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_aux.h $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(P121_AUX_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+$(P121_AUX)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_AUX)/snapshot.o $(P121_AUX)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_AUX)/srvros.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_AUX)/snapshot.o $(P121_AUX)/vm.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+$(P121_AUX)/reader-test$(HOST_EXE): tools/test_pro121_efi_snapshot.c kernel/diagnostics/pro121_efi_snapshot.c kernel/src/sha256.c kernel/diagnostics/pro121_efi_native.c $(wildcard kernel/diagnostics/pro121_*.h) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(P121_AUX_FLAGS) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(wordlist 1,3,$^) -o $@
+.PHONY: vm-pro121-readers
+vm-pro121-readers: $(P121_AUX)/native.elf $(P121_AUX)/srvros.elf $(P121_AUX)/reader-test$(HOST_EXE) $(LIMINE_DIR)/BOOTX64.EFI
+	$(PYTHON) tools/test_pro121_reader_report.py
+	$(P121_AUX)/reader-test$(HOST_EXE)
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --readers
 $(P121_TRACE)/%.o: kernel/diagnostics/pro121_efi_%.c $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DPRO121_MAPPING_TRACE -Wframe-larger-than=2048 -c $< -o $@

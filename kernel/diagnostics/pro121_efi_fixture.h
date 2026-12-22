@@ -29,6 +29,15 @@ static bool model_words(unsigned off,unsigned n,uint32_t *out) {
         }
     } else if (n==1) {
         switch (off) {
+#ifdef PRO121_AUX
+        case 0x45400:case 0x45404:case 0x45408:case 0x4540c:*out=0xc0000000;break;
+        case 0x41000:*out=0x80002900;break;
+        case 0x43208:case 0x43214:*out=0;break;
+        case 0x6f400:*out=0x82010006;break;
+        case 0x6f800:*out=0x00100001;break;
+        case 0x6f840:*out=0x04000000;break;
+        case 0x7f008:*out=0xc0000000;break;
+#endif
         case 0x6001c:*out=0x09ff063f;break;
         case 0x70180:*out=0x98000400;break;
         case 0x70188:*out=10240;break;

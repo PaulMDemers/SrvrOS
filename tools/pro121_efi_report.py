@@ -8,7 +8,7 @@ STATUS = ('system', 'exit', 'table', 'record', 'range', 'copy', 'binding',
           'live', 'changed', 'missing', 'consistent')
 
 
-def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False, wake=False, first=False):
+def verify(session, snapshots, release, *, synthetic=False, park=False, residency=False, peer=False, wake=False, first=False, readers=False):
     if not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session):
         raise ValueError('invalid session name')
     if not re.fullmatch('[0-9a-f]{16}', release) or not int(release, 16):
@@ -35,6 +35,10 @@ def verify(session, snapshots, release, *, synthetic=False, park=False, residenc
 
     mode = 'synthetic' if synthetic else 'observe'
     option = 'srvros.pro121-park=once ' if park else ''
+    if readers:
+        if synthetic or park or residency or peer or wake or first:
+            raise ValueError('invalid reader profile')
+        option = 'srvros.pro121-readers=pair '
     if first:
         if synthetic or park or residency or peer or wake:
             raise ValueError('invalid first BCS profile')

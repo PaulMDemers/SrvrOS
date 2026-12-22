@@ -99,3 +99,62 @@ bool pro121_collect(const struct pro121_reader *r,struct pro121_efi_expected *x)
     x->live=live;
     return true;
 }
+
+#ifdef PRO121_AUX
+#include "pro121_aux.h"
+#include <srvros/console.h>
+static const unsigned aux_regs[]={0x41000,0x43208,0x43214,0x6f400,0x6f800,0x6f840,0x7f008};
+bool pro121_aux_offset(unsigned off) {
+    for (unsigned i=0;i<7;i++) if (off==aux_regs[i]) return true;
+    return off>=0x45400 && off<=0x4540c && !(off&3);
+}
+
+/* The handoff fingerprints are immutable. Recheck the identical plane,
+ * stolen base and fence vector around both samples without forcing wake. */
+static bool aux_guard(const struct pro121_reader *r,const struct pro121_efi_expected *x,
+                      struct pro121_aux *a) {
+    uint32_t state[94];
+    uint8_t digest[32];
+    if (!cpu_matches(r,x)) return false;
+    for (unsigned i=0;i<4;i++) {
+        uint32_t v;
+        if (!r->words(0x45400+4*i,1,&v) || v==UINT32_MAX || !(v&(1u<<30)) ||
+            (a->guards && v!=a->wells[i])) return false;
+        a->wells[i]=v;
+    }
+    if (!guards(r,x->live.stolen,state)) return false;
+    sha256_digest((const uint8_t *)state,sizeof(state),digest);
+    for (unsigned i=0;i<32;i++) if (digest[i]!=x->live.registers[i]) return false;
+    if (!cpu_matches(r,x)) return false;
+    a->guards++;
+    return true;
+}
+
+bool pro121_aux_collect(const struct pro121_reader *r,const struct pro121_efi_expected *x,
+                        struct pro121_aux *a) {
+    *a=(struct pro121_aux){0};
+    if (r->synthetic!=x->synthetic || !aux_guard(r,x,a)) return false;
+    for (unsigned n=0;n<2;n++) {
+        a->begin[n]=pro121_ticks();
+        if (a->begin[n]<=(n?a->end[0]:x->observed)) return false;
+        for (unsigned i=0;i<7;i++)
+            if (!r->words(aux_regs[i],1,&a->raw[n][i]) || a->raw[n][i]==UINT32_MAX) return false;
+        a->end[n]=pro121_ticks();
+        if (a->end[n]<=a->begin[n]) return false;
+        a->samples++;
+        if (!aux_guard(r,x,a)) return false;
+    }
+    return true;
+}
+
+void pro121_aux_log(const struct pro121_aux *a,unsigned maps,unsigned unmaps,bool complete) {
+    console_printf("pro121-readers: v=1 samples=%u guards=%u maps=%u unmaps=%u complete=%u grants=0\n",
+        (uint64_t)a->samples,(uint64_t)a->guards,(uint64_t)maps,(uint64_t)unmaps,(uint64_t)complete);
+    for (unsigned n=0;n<a->samples;n++) {
+        const uint32_t *w=a->raw[n];
+        console_printf("pro121-readers: n=%u begin=%u end=%u vga=%u fbc=%u status2=%u ddi=%u psr=%u status=%u trans=%u\n",
+            (uint64_t)n,a->begin[n],a->end[n],(uint64_t)w[0],(uint64_t)w[1],(uint64_t)w[2],
+            (uint64_t)w[3],(uint64_t)w[4],(uint64_t)w[5],(uint64_t)w[6]);
+    }
+}
+#endif

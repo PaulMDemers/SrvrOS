@@ -67,6 +67,10 @@ bool vmm_map_page_in_space(uint64_t r,uint64_t va,uint64_t pa,uint64_t flags) {
         if (off==0xfff000 && ((fault==FIRST_DRIFT && pass==1) ||
                               (fault==DRIFT && pass==2))) simulated[1022]^=2;
     } else {
+#ifdef PRO121_AUX
+        for (unsigned i=0;i<4096;i+=4) if (pro121_aux_offset(off+i))
+            assert(model.words(off+i,1,&simulated[i/4]));
+#endif
         const unsigned regs[]={0x6001c,0x70180,0x70188,0x7019c,0x701a4,0x701ac,0x71180,0x72180};
         for (unsigned i=0;i<8;i++) if ((regs[i]&~4095u)==off)
             assert(model.words(regs[i],1,&simulated[(regs[i]&4095)/4]));
@@ -84,7 +88,9 @@ bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
     return tag==PMM_FRAME_DMA && pa>=4096 && pa+count*4096<=4096*769;
 }
 static void return_inputs(void) {
-#ifdef PRO121_FIRST
+#ifdef PRO121_AUX
+    char line[]=PRO121_AUX_PREFIX "0123456789abcdef";
+#elif defined(PRO121_FIRST)
     char line[]=PRO121_FIRST_PREFIX "0123456789abcdef";
 #else
     char line[]="srvros.storage=ram srvros.pro121-efi=observe srvros.workspace-volume=8adf57e0 "
@@ -174,6 +180,36 @@ static void prewake_coverage(const struct pro121_reader *reader) {
 }
 #endif
 
+#ifdef PRO121_AUX
+static unsigned injection,reads,mode;
+static bool inject(unsigned off,unsigned n,uint32_t *out) {
+    if (!words(off,n,out)) return false;
+    if (++reads==injection) {
+        if (!mode) return false;
+        *out=mode==1 ? UINT32_MAX : *out^1;
+    }
+    return true;
+}
+static void aux_cases(struct pro121_reader reader,struct pro121_efi_expected *x) {
+    struct pro121_aux a;
+    assert(!allowed(0x43210,1) && !allowed(0x43214,2) && !allowed(0x45401,1));
+    assert(pro121_aux_collect(&reader,x,&a) && a.guards==3 && a.samples==2);
+    assert(opened==4123+53 && closed==opened && !memcmp(a.raw[0],a.raw[1],sizeof(a.raw[0])));
+    reader.words=inject;
+    for (mode=0;mode<3;mode++) for (injection=1;injection<=53;injection++) {
+        reads=0;
+        bool ok=pro121_aux_collect(&reader,x,&a);
+        bool data=(injection>=14 && injection<=20) || (injection>=34 && injection<=40);
+        assert(ok==(mode==2 && data));
+        if (ok) assert(memcmp(a.raw[0],a.raw[1],sizeof(a.raw[0])));
+        assert(!retained && !physical && opened==closed);
+    }
+    x->smi++;
+    assert(!pro121_aux_collect(&reader,x,&a) && !a.samples);
+    x->smi--;
+    puts("Pro display readers PASS guarded=53 injections=159 hardware=0");
+}
+#endif
 int main(void) {
     return_inputs();
     root=4096;
@@ -194,6 +230,9 @@ int main(void) {
         else assert(!memcmp(&x.live,&empty,sizeof(empty)));
 #ifdef PRO121_FIRST
         if (valid) prewake_coverage(&reader);
+#endif
+#ifdef PRO121_AUX
+        if (valid) aux_cases(reader,&x);
 #endif
         assert(retained==(fault==UNMAP || fault==WRONG || fault==LEAK));
         if (retained) assert(opened==1 && !closed && !admitted());

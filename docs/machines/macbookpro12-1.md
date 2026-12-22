@@ -9483,3 +9483,26 @@ make test-pro121-readers
 make -j2 test-intel-gt-aux test-intel-bdw-edp-baseline test-intel-display-backing \
   test-intel-gt-air71-desktop test-intel-gt-desktop
 ```
+
+### Dedicated paired display observation · 21 December 2026
+
+`make -j2 vm-pro121-readers` builds a separate EFI mapping observer with
+`srvros.pro121-readers=pair`. It retains both full kernel translation
+walks and the 4,123-window receipt. After a consistent handoff on the
+Retina mode it accounts for 53 additional read-only windows separately.
+Three guards each check four powered, stable wells and the existing
+plane and fence digest, with CPU and SMI checks. Between guards it
+records two ordered sets of VGA control, FBC control and status 2, DDI,
+PSR control and status, and eDP configuration. TSC bounds describe each
+sequential set. Samples are neither atomic nor proof of continuous
+ownership. No forcewake, reset, retirement, translation activation,
+display writes or changes to the ordinary USB path are requested.
+
+The RAM window test passed 159 fault injections. OVMF exercised a
+synthetic pair, a verified disposable workspace receipt, one-shot
+return, missing handoff and missing workspace. The native kernel requires
+the exact release and options. After return use the recorded collector
+with `pro121_reader_report.replay` to check all three snapshots, DMA
+guards, mapping history, sample order, changes and the separate window
+counts. Missing data is a refusal. A complete observation can still show
+an active reader or a changed route. Physical results remain pending.

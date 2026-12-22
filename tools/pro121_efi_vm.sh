@@ -8,6 +8,12 @@ src=boot/pro121-handoff
 out=build/pro121-efi
 if [[ ${1:-} == --mapping ]]; then out=build/pro121-map; fi
 if [[ ${1:-} == --first ]]; then out=build/pro121-first; fi
+readers=no
+if [[ ${1:-} == --readers ]]; then
+    out=build/pro121-readers
+    readers=yes
+    set -- --mapping
+fi
 stream=no
 compare=no
 linear=no
@@ -195,6 +201,7 @@ if [[ $kernel == yes ]]; then
     python3 tools/pro121_efi_disk.py verify "$tmp"
     if [[ ${1:-} == --mapping || ${1:-} == --first ]]; then
         cp "$tmp"/{boot,session-a,exit}.log "$tmp/first" "$out/"
+        if [[ $readers == yes ]]; then python3 tools/pro121_reader_report.py "$out"; fi
         python3 tools/pro121_mapping_report.py "$out" --fixture
         PRO121_VM_DIRECTORY="$out" python3 tools/test_pro121_mapping_report.py
     fi

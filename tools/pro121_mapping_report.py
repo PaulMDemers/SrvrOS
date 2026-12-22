@@ -13,9 +13,9 @@ def fixture_digest(start, end):
                                    for i in range(start, end))).hexdigest()
 
 
-def replay(session, logs, release, fixture=False, *, first=False):
-    status = verify(session, logs, release, synthetic=fixture, first=first)
-    if status not in ('consistent', 'live') or ((fixture or first) and status != 'consistent'):
+def replay(session, logs, release, fixture=False, *, first=False, readers=False):
+    status = verify(session, logs, release, synthetic=fixture, first=first, readers=readers)
+    if status not in ('consistent', 'live') or ((fixture or first or readers) and status != 'consistent'):
         raise ValueError('no comparable kernel survey')
 
     def rows(name):
