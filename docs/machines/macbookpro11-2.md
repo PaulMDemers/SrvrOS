@@ -10,6 +10,20 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### HM87 watchdog measured under Ubuntu · 22 December 2026
+
+**The TCO watchdog cannot recover a stalled attachment in the observed
+configuration.** The [two samples](macbookpro11-2-bcm4360-reset-trial.md#hm87-watchdog-measurement)
+confirmed the 0x460 base, timer halted, TCO SMI locked off and
+NO_REBOOT set. All readings matched 1,300 ms apart. The source of
+the reboot inhibit and the SrvrOS entry state remain unknown.
+
+Based on c918e176f with main 4ff0f466b reviewed. No configuration
+changes or reset test. Keep STA, reset and DMA blocked. The next
+evidence needed is independent verification of the power-button path
+and card supply loss through a stall. The offline decoder, host fence,
+preservation and attach checks and 160 Pro Python tests passed.
+
 ### BCM4360 recovery during a host stall · 22 December 2026
 
 **No verified independent card reset or supply loss.** The

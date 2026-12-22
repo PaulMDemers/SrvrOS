@@ -160,7 +160,8 @@ IRQ0 delivery and a saved instruction pointer inside the guarded code.
 Its self-test interrupts a spin loop.
 Neither can guarantee recovery from a load that never retires.
 
-An Intel TCO watchdog started before exposure is a second candidate.
+The [Ubuntu inspection](#hm87-watchdog-measurement) rules out the Intel
+TCO watchdog as a recovery mechanism in the measured configuration.
 [Second timeout](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=456) can cause a reset if reboot is enabled.
 [Intel section 5.14.12 and table 5-39](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=177) distinguish a
 host reset from escalation to a global reset with power cycling after
@@ -173,8 +174,8 @@ The two saved boot inventories and 18 static tables show no WDAT or WDRT.
 Ubuntu 7.0.0-48-generic registered an iTCO_wdt platform child under
 00:1f.0. At inspection it had no bound driver and the watchdog class
 was empty. Neither observation determines whether the timer is running.
-There is no verified timer owner, expiry bound, reboot policy or evidence
-that an automatic restart would keep DMA contained through firmware.
+The subsequent read below resolves the Ubuntu timer state and reboot
+policy. No evidence shows that a restart would contain DMA through firmware.
 
 The FADT places PM1a events at 0x400 and the PM timer at 0x408. Ubuntu
 records the same timer and reserves 0x400–0x47f. The
@@ -184,6 +185,43 @@ the unprivileged resource listing. The DSDT's TCOI region at 0x1860
 only exposes SCIS, assigned in two graphics interrupt paths. Its offset
 and bit match the [DMI SCI status layout](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=456). Do not use
 the AML name as an address or as evidence of a working watchdog.
+
+### HM87 watchdog measurement
+
+**22 December 2026 — timer halted and watchdog reboot inhibited.**
+Two read-only Ubuntu samples 1,300 ms apart matched in every register.
+The LPC identity was 8086:8c4b rev 05 at 0000:00:1f.0. PMBASE 0x401
+and ACPI control 0x80 confirmed the enabled base at 0x400. Linux assigned
+0x430–0x433 and 0x460–0x47f to the watchdog child, confirming 0x460.
+RCBA 0xfed1c001 located GCS at 0xfed1f410. The driver binding and
+address decode matched before and after sampling.
+
+| Register | Both readings | Interpretation |
+| --- | --- | --- |
+| TCO1_CNT | 0x1800 | Bit 11 halts counting. Bit 12 locks the TCO SMI enable setting. |
+| TCO_TMR and TCO_RLD | 0x0004 each | Four initial ticks and four remaining. No active countdown. |
+| TCO1_STS and TCO2_STS | 0x0200 and 0x0000 | DMI SCI status set. First timeout, second timeout and boot status clear at both samples. |
+| SMI_EN | 0x00000033 | Global SMI enabled, TCO SMI disabled and locked. |
+| GCS | 0x00000c21 | Bit 5 NO_REBOOT set. Even a second timeout would not request reboot. |
+| RST_CNT | 0x00 | FULL_RST clear. No forced sleep-line power cycle selected for the normal TCO reset path. |
+
+[Intel's TCO control definitions](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=456) distinguish the SMI
+lock from the timer halt and reboot policy. The four ticks represent
+about 2.4 seconds per [nominal countdown](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=458).
+They establish no expiry or reboot deadline. Clear status bits describe
+the sampling instants only. The live RST_CNT and the FADT reset value
+0x06 both have [FULL_RST](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=427) clear.
+
+The [reference drawing, sheet 11](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=11) shows a 4.7 kΩ pull-up
+through R1177 from PCH_SPKR to PP3V3_S0. Intel samples this
+[strap at PWROK](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=83). A high strap forces NO_REBOOT.
+[GCS bit 5](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=358) can also be set by software when the strap
+was low. The matching prediction cannot identify the installed resistor,
+the sampled pin level or whether this setting can be changed.
+
+This measurement covers Ubuntu only. No watchdog driver load, reload,
+status clear, reset, writability test or SrvrOS access occurred. Keep
+the independent power and recovery requirements below.
 
 ### Evidence needed to change the decision
 
