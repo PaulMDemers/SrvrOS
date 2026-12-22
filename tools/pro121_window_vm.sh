@@ -94,6 +94,7 @@ trial() {
             return
         fi
         grep -Fxq 'PASS CPU1 flushed detached branch before reclamation' "$tmp/result"
+        grep -Fxq 'PASS private and shared TLB invalidation, delayed reuse, duplicate and stale delivery refused' "$tmp/result"
         grep -Fxq 'PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery' "$tmp/result"
     fi
     if [[ $dir == build/pro121-schedule && $cpus == 1 ]]; then

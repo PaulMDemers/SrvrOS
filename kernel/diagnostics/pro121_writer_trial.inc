@@ -10,6 +10,10 @@ static struct {
 } race;
 static bool retire_root(uint64_t root);
 
+static bool guest_writer_owns(uint64_t root,uint64_t va){
+    unsigned cpu=read_cr3()==kernel_cr3 ? 0 : 1;
+    return root==race.root && va==RACE_VA && (acquire(&race.state)&OWNER_MASK)==cpu+1;
+}
 static bool transition(uint64_t from,uint64_t to){
     return __atomic_compare_exchange_n(&race.state,&from,to,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
 }

@@ -63,6 +63,10 @@ static uint64_t allocate(uint64_t n,uint64_t min,enum pmm_frame_tag tag) {
 #define vmm_test_irq_save pmm_test_irq_save
 #define vmm_test_irq_restore pmm_test_irq_restore
 #define pmm_alloc_frames_above_tagged allocate
+static unsigned test_cpu;
+static uint64_t flushed_va[5];
+#define SRVROS_VMM_TEST_INVLPG(addr) (flushed_va[test_cpu]=(addr))
+#define SRVROS_VMM_REUSE_TEST
 #define SRVROS_VMM_HOST_TEST
 #include "../kernel/src/memory/vmm.c"
 #undef pmm_alloc_frames_above_tagged
@@ -159,6 +163,92 @@ static void propagation(void) {
     vmm_destroy_address_space(b);
     assert(pmm_free_frames()+1==baseline && !address_space_count);
 }
+/* Model distinct CR3s and APIC IDs. Exercise more simultaneous holders
+ * than the two-CPU guest, including a CPU running a different root. */
+static uint64_t roots[5];
+static void select_cpu(unsigned cpu) {
+    roots[test_cpu]=cr3;
+    test_cpu=cpu;
+    cr3=roots[cpu] ? roots[cpu] : kernel_cr3;
+}
+static void reuse_barrier(void) {
+    uint64_t baseline=pmm_free_frames(), previous=0, old_generation=0, stale=0;
+    const uint64_t shared_va=0xffff800000001000ull;
+    struct vmm_invalidation ticket;
+    for (unsigned round=0;round<2;round++) {
+        uint64_t a,b,gen,other;
+        assert(vmm_create_process_space(&a,&gen) && vmm_create_process_space(&b,&other));
+        assert(!previous || (previous==a && gen!=old_generation));
+        uint64_t user=pmm_alloc_frame_tagged(PMM_FRAME_USER);
+        uint64_t shared=pmm_alloc_frame_tagged(PMM_FRAME_GENERAL);
+        assert(user && shared && vmm_map_page_in_space(a,va,user,VMM_PAGE_USER));
+        assert(vmm_map_page(shared_va,shared,VMM_PAGE_WRITABLE));
+        for (unsigned cpu=1;cpu<=3;cpu++) {
+            select_cpu(cpu);
+            assert(vmm_tlb_online() && !vmm_tlb_online());
+            assert(!vmm_tlb_enter(a,old_generation));
+            assert(cpu==3 ? vmm_tlb_enter(b,other) : vmm_tlb_enter(a,gen));
+        }
+        select_cpu(0);
+        assert(!vmm_unmap_page_in_space(a,va,NULL) && !vmm_unmap_page(shared_va,NULL));
+        assert(vmm_try_unmap_user_page(a,va,user)==VMM_RETIRE_BUSY);
+        assert(vmm_tlb_pending(&ticket) && ticket.waiting==6 && ticket.generation==gen);
+        assert(vmm_try_unmap_shared_page(shared_va,shared)==VMM_RETIRE_BUSY);
+        assert(vmm_root_drain(a,gen)==VMM_RETIRE_BUSY && vmm_finish_drain(a,gen)==VMM_RETIRE_BUSY);
+        select_cpu(4);
+        assert(!vmm_tlb_online());
+        select_cpu(3);
+        assert(!vmm_tlb_flush(ticket.sequence));
+        select_cpu(1);
+        assert(!vmm_tlb_flush(stale) && vmm_tlb_flush(ticket.sequence));
+        assert(!vmm_tlb_flush(ticket.sequence) && flushed_va[1]==va);
+        write_cr3(kernel_cr3);
+        assert(vmm_tlb_depart(a,gen) && !vmm_tlb_enter(b,other));
+        select_cpu(2);
+        write_cr3(kernel_cr3);
+        assert(!vmm_tlb_depart(a,gen) && !vmm_tlb_offline());
+        select_cpu(0);
+        assert(vmm_tlb_pending(&ticket) && ticket.waiting==4);
+        assert(vmm_try_unmap_user_page(a,va,user)==VMM_RETIRE_BUSY);
+        assert(pmm_frame_has_tag(user,PMM_FRAME_USER));
+        uint64_t probe=pmm_alloc_frame_tagged(PMM_FRAME_USER);
+        assert(probe && probe!=user);
+        pmm_free_frame(probe);
+        select_cpu(2);
+        assert(vmm_tlb_flush(ticket.sequence) && vmm_tlb_depart(a,gen));
+        select_cpu(0);
+        assert(vmm_finish_drain(a,gen)==VMM_RETIRE_BUSY);
+        assert(vmm_try_unmap_user_page(a,va,user)==VMM_RETIRED);
+        assert(vmm_try_unmap_user_page(a,va,user)==VMM_RETIRE_MISMATCH);
+        pmm_free_frame(user);
+        assert(pmm_alloc_frame_tagged(PMM_FRAME_USER)==user);
+        pmm_free_frame(user);
+        assert(vmm_finish_drain(a,gen)==VMM_RETIRED);
+        previous=a;
+        old_generation=gen;
+        stale=ticket.sequence;
+        assert(vmm_try_unmap_shared_page(shared_va,shared)==VMM_RETIRE_BUSY);
+        assert(vmm_tlb_pending(&ticket) && ticket.waiting==14 && ticket.sequence>stale);
+        for (unsigned cpu=3;cpu;cpu--) {
+            select_cpu(cpu);
+            assert(!vmm_tlb_offline() && !vmm_tlb_flush(stale));
+            assert(vmm_tlb_flush(ticket.sequence) && flushed_va[cpu]==shared_va);
+            if (cpu==3) {
+                write_cr3(kernel_cr3);
+                assert(vmm_tlb_depart(b,other));
+            }
+            assert(vmm_tlb_offline() && !vmm_tlb_online());
+            select_cpu(0);
+            if (cpu>1) assert(vmm_try_unmap_shared_page(shared_va,shared)==VMM_RETIRE_BUSY);
+        }
+        assert(vmm_try_unmap_shared_page(shared_va,shared)==VMM_RETIRED);
+        assert(!vmm_tlb_pending(&ticket) && !online_cpus && !private_cpus && !reserved_mutations);
+        pmm_free_frame(shared);
+        assert(vmm_root_drain(b,other)==VMM_RETIRED && vmm_finish_drain(b,other)==VMM_RETIRED);
+        assert(pmm_free_frames()==baseline);
+    }
+    puts("PASS multiple holders, shared aliases, late flush, offline, re-entry, generation and frame reuse");
+}
 int main(void) {
     bitmap=bits;
     frame_tags=tags;
@@ -202,6 +292,7 @@ int main(void) {
     compete();
     invalidate();
     propagation();
+    reuse_barrier();
     assert(pmm_tagged_frames(PMM_FRAME_PAGE_TABLE)==4 && !reserved_mutations);
     free((void *)hhdm);
     puts("PASS allocator contention, duplicate writers, drain, capacity, parent, generation, propagation");

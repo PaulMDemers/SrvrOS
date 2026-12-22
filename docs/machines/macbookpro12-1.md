@@ -9193,3 +9193,90 @@ build/tests/vmm-reserved-guard
 make -j2 vm-pro121-active
 make -j2 vm-pro121-schedule
 ```
+
+### Cross-CPU invalidation and deferred reuse · 21 December 2026
+
+Based on e30884106 with ports d1868d112, apps 0f24b0aac and widgets
+4c05fc09c. The [VMM protocol](../../kernel/src/memory/vmm_reuse.inc)
+is linked into the kernel. Only synthetic guests enroll remote CPUs and
+supply the interrupt transport. Production scheduling stays on CPU0.
+No native boot, GPU reset, GPU retirement, VT-d activation, USB timing
+change, SSD operation or change to Wi-Fi fencing was involved.
+
+#### Ownership contract
+
+The initiator is CPU0. Remote CPUs enroll in the shared set before using
+the managed mappings. Each private root has its own CPU mask. Enrollment,
+generation-checked CR3 entry, membership removal, mapping publication
+and taking an invalidation snapshot share the writer lock. Switching back
+to kernel CR3 alone does not release a private root. The departing CPU
+must finish its interrupted continuation, discharge outstanding flushes
+and explicitly drop membership. A CPU in kernel CR3 remains responsible
+for shared translations until it quiesces and goes offline.
+
+For an exclusively owned 4 KiB leaf the checked removal paths validate
+the expected physical frame and tag. Private pages target the root's
+remote mask. A shared kernel page targets every enrolled peer, even a
+CPU running a different process. The VMM clears the leaf and handles
+the local translation. A nonempty remote set produces one pending
+request and a busy result. Admission remains held against guard acquisition.
+Legacy boolean unmap and protect refuse remote edits. The active guest's
+older writer test retains its explicit rendezvous for its single leased
+scratch VA only.
+
+The [caller](../../kernel/src/memory/vmm_reuse.h) keeps the frame allocated
+and retains its bookkeeping. It can read the pending mask, send interrupts
+and retry without holding the writer lock. Each peer identifies itself,
+checks the sequence and executes INVLPG before clearing its own bit.
+No elapsed timeout grants release authority. The same address and frame
+are blocked from republication during the wait. Once all peers finish,
+the owner retries the exact removal. Only a successful retry permits
+futex cleanup and returning the frame to the allocator. The VMM also
+blocks destruction while the root has remote holders or a pending private
+removal. There is no general PMM interception of erroneous direct frees.
+
+#### Scope and evidence
+
+The Linux fixture models three remote CPUs across two roots. It checks
+two private holders and three shared holders, masks changing after each
+completion, an unrelated responder, departure before acknowledgement,
+blocked re-entry, an old generation at a recycled root, allocation while
+a frame is held and exact first-fit reuse after completion. Its CPU state
+is simulated. Q35 supplies the hardware translation and fault checks.
+
+The scheduled two-CPU guest read both mappings before revocation, observed
+faults for both addresses after invalidation and recovered the baseline
+after two root lifetimes. Suppressing the first interrupt until retry
+tested recovery within one boot. Separate lost-interrupt and missing
+departure runs deliberately stopped with ownership retained. Stale and
+duplicate sequence calls were rejected inside the guest. The VM also
+checked the interval after switching CR3 and before accepting departure.
+
+The protocol supports a single outstanding removal, non-global leaves,
+untagged CR3 and physical xAPIC IDs below 64. Callers must exclude other
+aliases and DMA. Whole-branch detachment in the VM still has a separate
+flush handshake. Before production SMP, integrate per-CPU scheduler and
+interrupt state, an interrupt transport with retry ownership through
+cancellation, reader lifetime and all remaining mapping paths. Exercise
+these with live process cleanup and futex waiters in a combined guest.
+
+The normal kernel linked. The allocator, root lifetime, user range and
+21,676 reserved guard cases passed. The memory writer fixture passed
+optimized, with AddressSanitizer plus UndefinedBehaviorSanitizer, and
+separately with ThreadSanitizer. The polling, interrupt, scheduled
+two-CPU and single-CPU scheduler suites passed their positive and
+refusal controls. The single-CPU scheduler guest covered process exit,
+cancellation and blocked futex waiters separately from remote invalidation.
+
+```sh
+make -j2 test-pmm test-vmm-prepare test-vmm-user-range build/tests/vmm-reserved-guard build/kernel/srvros.elf
+build/tests/vmm-reserved-guard
+cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -I shared/include \
+  -I kernel/include -I build/limine-protocol/include tools/test_memory_writers.c \
+  -o build/tests/memory-writers
+timeout 30 build/tests/memory-writers
+make -j2 vm-pro121-smp
+make -j2 vm-pro121-ipi
+make -j2 vm-pro121-active
+make -j2 vm-pro121-schedule
+```

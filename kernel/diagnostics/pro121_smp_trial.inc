@@ -10,7 +10,7 @@ enum operation { SAMPLE, REVOKE, ENTER_ROOT, DROP_LEAF, LEAVE_ROOT, PARK };
 #define PRIVATE_VA 0x40000000ull
 static struct {
     uint64_t sent,ack,held,resume;
-    uint64_t root,observed;
+    uint64_t root,observed,generation,sequence;
     uint32_t expected;
     enum operation op;
     bool delay;
@@ -53,14 +53,19 @@ static void service(uint64_t seq){
         CHECK(pro121_window_read(SLOT)==1);
         break;
     case ENTER_ROOT:
-        write_cr3(channel.root);
+        if(!channel.sequence)CHECK(vmm_tlb_online());
+        CHECK(vmm_tlb_enter(channel.root,channel.generation));
+        CHECK(*(volatile uint64_t *)OTHER==73);
         CHECK(read_cr3()==channel.root && *(volatile uint64_t *)PRIVATE_VA==42);
         break;
     case DROP_LEAF:
-        invlpg(PRIVATE_VA);
+        CHECK(!vmm_tlb_flush(channel.sequence-1) && vmm_tlb_flush(channel.sequence));
+        CHECK(!vmm_tlb_flush(channel.sequence));
         CHECK(pro121_window_read(PRIVATE_VA)==1);
         break;
     case LEAVE_ROOT:
+        CHECK(!vmm_tlb_flush(channel.sequence-1) && vmm_tlb_flush(channel.sequence));
+        CHECK(!vmm_tlb_flush(channel.sequence) && pro121_window_read(OTHER)==1);
         write_cr3(kernel_cr3);
         CHECK(read_cr3()==kernel_cr3);
         break;
@@ -98,6 +103,8 @@ static void secondary(struct limine_mp_info *info){
         service(seq);
 #endif
         enum operation op=channel.op;
+        if(op==LEAVE_ROOT)CHECK(vmm_tlb_depart(channel.root,channel.generation));
+        if(op==PARK)CHECK(vmm_tlb_offline());
         publish(&channel.ack,seq);
         if(op==PARK){
 #ifdef SRVROS_PRO121_IPI_VM
@@ -145,6 +152,15 @@ static uint64_t submit(enum operation op,bool delay){
 #ifdef SRVROS_PRO121_ACTIVE_VM
     await_seq(&pro121_work_ready,n);
 #endif
+    if(op==DROP_LEAF){
+        /* Suppress the initial kick. Resubmit the unchanged request and
+         * ensure the delayed delivery cannot authorize early reuse. */
+        struct vmm_invalidation retry;
+        CHECK(!reached(&channel.held,n,1000000) && vmm_tlb_pending(&retry));
+        CHECK(retry.sequence==channel.sequence && retry.waiting==2);
+        CHECK(vmm_try_unmap_user_page(retry.root,retry.address,retry.frame)==VMM_RETIRE_BUSY);
+        CHECK(pmm_frame_has_tag(retry.frame,PMM_FRAME_USER));
+    }
     if(n==3){
         CHECK(op==REVOKE && delay && !reached(&channel.held,n,1000000));
         CHECK(acquire(&channel.ack)==n-1 && !vmm_reserved_guard_close(&guard,&inventory,&detail));
@@ -173,8 +189,7 @@ static void remote_revoke(void){
         await_seq(&channel.ack,n);
     }
 }
-/* Never call the production destructor with a remote reference. Its
- * current-root check is local. The fixture supplies the missing pin. */
+/* The guest also requires worker and channel quiescence before teardown. */
 static bool retire_root(uint64_t root){
 #ifdef SRVROS_PRO121_ACTIVE_VM
     if(!writers_drained(root))return false;
@@ -218,9 +233,18 @@ static void peer_teardown(void){
     trace("PASS CPU1 4099 reads and 4099 invalidation faults, delayed guard close refused\n");
     uint64_t free=pmm_free_frames();
     for(unsigned i=0;i<2;i++){
-        uint64_t root,old;
+        uint64_t root;
+        struct vmm_invalidation request;
+        uint64_t user=pmm_alloc_frame_tagged(PMM_FRAME_USER);
+        uint64_t shared=pmm_alloc_frame_tagged(PMM_FRAME_GENERAL);
+        CHECK(user && shared);
+        *(uint64_t *)pmm_phys_to_virt(user)=42;
+        *(uint64_t *)pmm_phys_to_virt(shared)=73;
         CHECK(vmm_create_address_space(&root));
-        CHECK(vmm_map_page_in_space(root,PRIVATE_VA,frames[3],VMM_PAGE_NO_EXECUTE));
+        CHECK(vmm_map_page_in_space(root,PRIVATE_VA,user,VMM_PAGE_NO_EXECUTE));
+        CHECK(vmm_map_page(OTHER,shared,RW));
+        channel.generation=vmm_root_generation(root);
+        CHECK(channel.generation);
         channel.root=root;
 #ifdef SRVROS_PRO121_ACTIVE_VM
         open_writers(root,i+1,lose);
@@ -233,7 +257,15 @@ static void peer_teardown(void){
         await_seq(&pro121_work_ready,acquire(&channel.sent)+1);
 #endif
         CHECK(channel.observed==root && !retire_root(root));
-        CHECK(vmm_unmap_page_in_space(root,PRIVATE_VA,&old) && old==frames[3]);
+        CHECK(vmm_try_destroy_address_space(root)==VMM_RETIRE_BUSY);
+        CHECK(!vmm_unmap_page_in_space(root,PRIVATE_VA,NULL) && !vmm_protect_page_in_space(root,PRIVATE_VA,RW));
+        CHECK(!vmm_unmap_page(OTHER,NULL));
+        CHECK(vmm_try_unmap_user_page(root,PRIVATE_VA,user)==VMM_RETIRE_BUSY);
+        CHECK(vmm_tlb_pending(&request) && request.waiting==2 && request.root==root &&
+              request.generation==channel.generation && request.frame==user);
+        channel.sequence=request.sequence;
+        CHECK(!vmm_map_page_in_space(root,PRIVATE_VA,frames[3],RW));
+        CHECK(!vmm_map_page_in_space(root,PRIVATE_VA+4096,user,RW));
         uint64_t held=pmm_free_frames();
 #ifdef SRVROS_PRO121_IPI_VM
         if(drop){
@@ -247,7 +279,17 @@ static void peer_teardown(void){
         }
 #endif
         for(enum operation op=DROP_LEAF;op<=LEAVE_ROOT;op++){
+            if(op==LEAVE_ROOT){
+                CHECK(vmm_try_unmap_shared_page(OTHER,shared)==VMM_RETIRE_BUSY);
+                CHECK(vmm_tlb_pending(&request) && request.waiting==2 &&
+                      request.sequence>channel.sequence && request.root==kernel_cr3 &&
+                      request.frame==shared && !vmm_map_page(OTHER,frames[3],RW));
+                channel.sequence=request.sequence;
+            }
             uint64_t n=submit(op,true);
+            CHECK(vmm_tlb_pending(&request) && request.waiting==2 &&
+                  !vmm_tlb_flush(channel.sequence) && vmm_try_destroy_address_space(root)==VMM_RETIRE_BUSY);
+            CHECK(pmm_frame_has_tag(user,PMM_FRAME_USER) && pmm_frame_has_tag(shared,PMM_FRAME_GENERAL));
             CHECK(acquire(&channel.ack)==n-1 && !retire_root(root));
             CHECK(find_address_space_record(root) && pmm_frame_has_tag(root,PMM_FRAME_PAGE_TABLE) &&
                   pmm_free_frames()==held);
@@ -264,12 +306,21 @@ static void peer_teardown(void){
                 await_seq(&returned_seq,n);
                 CHECK(channel.observed==kernel_cr3 && acquire(&channel.ack)==n-1 &&
                       !retire_root(root) && find_address_space_record(root) && pmm_free_frames()==held);
+                CHECK(vmm_try_destroy_address_space(root)==VMM_RETIRE_BUSY);
                 publish(&allow_ack,n);
             }
 #endif
             await_seq(&channel.ack,n);
-            if(op==DROP_LEAF)CHECK(channel.observed==root && !retire_root(root));
+            CHECK(vmm_tlb_pending(&request) && !request.waiting && request.sequence==channel.sequence);
+            if(op==DROP_LEAF){
+                CHECK(channel.observed==root && !retire_root(root));
+                CHECK(vmm_try_unmap_user_page(root,PRIVATE_VA,shared)==VMM_RETIRE_MISMATCH);
+                CHECK(vmm_try_unmap_user_page(root,PRIVATE_VA,user)==VMM_RETIRED);
+            }else CHECK(vmm_try_unmap_shared_page(OTHER,shared)==VMM_RETIRED);
+            CHECK(!vmm_tlb_pending(&request) && !reserved_mutations);
         }
+        pmm_free_frame(user);
+        pmm_free_frame(shared);
         CHECK(retire_root(root) && !retire_root(root) && pmm_free_frames()==free);
     }
 #ifdef SRVROS_PRO121_IPI_VM
@@ -284,6 +335,7 @@ static void peer_teardown(void){
     trace("PASS 8205 IPIs, EOI and interrupt returns before acknowledgement\n");
 #endif
 #endif
+    trace("PASS private and shared TLB invalidation, delayed reuse, duplicate and stale delivery refused\n");
     trace("PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery\n");
 }
 

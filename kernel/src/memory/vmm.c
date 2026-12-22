@@ -3,6 +3,7 @@
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
 #include "../root_lifetime.h"
+#include "vmm_reuse.h"
 
 #define ENTRIES_PER_TABLE 512
 #define PAGE_MASK 0x000ffffffffff000ull
@@ -28,10 +29,13 @@ struct address_space_record {
     uint64_t root;
     uint64_t tables[VMM_MAX_TRACKED_TABLES];
     uint64_t table_count;
-    uint64_t generation, pins;
+    uint64_t generation, pins, remote;
     bool draining, process_owned, reclaiming;
 };
 static uint64_t last_root_generation;
+/* Protected by publication_lock. CPU0 is the implicit local initiator. */
+static uint64_t online_cpus, private_cpus, last_sequence;
+static struct vmm_invalidation pending;
 
 static uint64_t *kernel_pml4;
 static uint64_t kernel_cr3;
@@ -565,7 +569,9 @@ static bool shared_parents_match(uint16_t index, uint64_t expected) {
     return true;
 }
 
-static bool mapping_guard_valid(void) {
+static bool mapping_guard_valid(uint64_t root, uint64_t va, uint64_t pa) {
+    if (pending.sequence && (pa == pending.frame ||
+        (va == pending.address && (root == pending.root || pending.root == kernel_cr3)))) return false;
     return !reserved_guard.owner || (reserved_guard.state == VMM_GUARD_ACTIVE &&
         reserved_guard.owner->object == reserved_guard.owner &&
         reserved_guard.owner->epoch == reserved_guard.epoch);
@@ -585,7 +591,7 @@ static bool map_page_in_space(uint64_t root, uint64_t va, uint64_t pa,
     uint64_t irq = writer_enter();
     struct address_space_record *r = root == kernel_cr3 ? NULL : find_address_space_record(root);
     if (root != kernel_cr3 && (!r || r->draining || r->pins == UINT64_MAX)) goto done;
-    if (!mapping_guard_valid()) goto done;
+    if (!mapping_guard_valid(root, va, pa)) goto done;
     if (!mapping_walk(root, index, &before)) goto done;
     unsigned needed = 3 - before.depth;
     if (needed) {
@@ -616,7 +622,7 @@ static bool map_page_in_space(uint64_t root, uint64_t va, uint64_t pa,
                 r->table_count > VMM_MAX_TRACKED_TABLES - needed) goto done;
         }
         /* Admission remains held, but a failed guard audit can latch a fault. */
-        if (!mapping_guard_valid()) goto done;
+        if (!mapping_guard_valid(root, va, pa)) goto done;
         if (allocated != needed || !mapping_walk(root, index, &current) ||
             current.depth != before.depth || current.slot != before.slot) goto done;
         for (unsigned i = 0; i <= before.depth; i++)
@@ -758,12 +764,30 @@ static bool vmm_unmap_page_in_space_impl(uint64_t address_space,
     }
     return true;
 }
+/* A boolean unmap cannot return a deferred release obligation. Refuse
+ * legacy removal and protection when another CPU may cache the leaf. */
+#ifdef SRVROS_PRO121_ACTIVE_VM
+static bool guest_writer_owns(uint64_t root,uint64_t va);
+#endif
+static bool local_edit(uint64_t root,uint64_t va) {
+    if (!online_cpus) return true;
+    if (!root || root==kernel_cr3 || is_kernel_virtual(va)) return false;
+    struct address_space_record *r=find_address_space_record(root);
+    if (!r) return false;
+#ifdef SRVROS_PRO121_ACTIVE_VM
+    /* The older guest writer experiment runs its own paired rendezvous. */
+    if (guest_writer_owns(root,va)) return true;
+#endif
+    return !r->remote;
+}
+
 bool vmm_unmap_page_in_space(uint64_t address_space,
     uint64_t virtual_address,
     uint64_t *physical_address) {
  if(!reserved_mutation_enter(RESERVED_REMOVE,address_space,virtual_address,0,0))return false;
  uint64_t irq=writer_enter();
- bool ok=vmm_unmap_page_in_space_impl(address_space,virtual_address,physical_address);
+ bool ok=local_edit(address_space,virtual_address) &&
+     vmm_unmap_page_in_space_impl(address_space,virtual_address,physical_address);
  writer_leave(irq);
  reserved_mutation_leave();return ok;
 }
@@ -830,7 +854,8 @@ bool vmm_protect_page_in_space(uint64_t address_space,
     uint64_t flags) {
  if(!reserved_mutation_enter(RESERVED_PROTECT,address_space,virtual_address,0,flags))return false;
  uint64_t irq=writer_enter();
- bool ok=vmm_protect_page_in_space_impl(address_space,virtual_address,flags);
+ bool ok=local_edit(address_space,virtual_address) &&
+     vmm_protect_page_in_space_impl(address_space,virtual_address,flags);
  writer_leave(irq);
  reserved_mutation_leave();return ok;
 }
@@ -1311,30 +1336,13 @@ enum vmm_retirement vmm_root_drain(uint64_t root,uint64_t generation) {
     enum vmm_retirement result=VMM_RETIRE_MISMATCH;
     if (r) {
         r->draining=true;
-        result=r->pins || (read_cr3()&PAGE_MASK)==root ? VMM_RETIRE_BUSY : VMM_RETIRED;
+        result=r->remote || r->pins || (read_cr3()&PAGE_MASK)==root ? VMM_RETIRE_BUSY : VMM_RETIRED;
     }
     writer_leave(irq);
     return result;
 }
 
-/* The process caller keeps IF clear through futex invalidation, release
- * and tracking removal. A PROT_NONE leaf can have its user bit clear. */
-enum vmm_retirement vmm_try_unmap_user_page(uint64_t root,uint64_t va,uint64_t expected) {
-    if (!retirement_masked()) return VMM_RETIRE_BUSY;
-    if (!root || root==kernel_cr3 ||
-        va >= (1ull<<47) || (va & (PAGE_SIZE-1)) || !expected || (expected & ~PAGE_MASK))
-        return VMM_RETIRE_MISMATCH;
-    if (!reserved_mutation_enter(RESERVED_REMOVE,root,va,0,0)) return VMM_RETIRE_BUSY;
-    uint64_t entry,size;
-    enum vmm_retirement result=VMM_RETIRE_MISMATCH;
-    uint64_t irq=writer_enter();
-    if (find_address_space_record(root) && vmm_entry_for_address(root,va,&entry,&size) && size==PAGE_SIZE &&
-        (entry&PAGE_MASK)==expected && pmm_frame_has_tag(expected,PMM_FRAME_USER) &&
-        vmm_unmap_page_in_space_impl(root,va,NULL)) result=VMM_RETIRED;
-    writer_leave(irq);
-    reserved_mutation_leave();
-    return result;
-}
+#include "vmm_reuse.inc"
 
 static enum vmm_retirement retire_root_impl(uint64_t root,bool switch_away,uint64_t generation) {
     if (!root || root==kernel_cr3 || !kernel_cr3) return VMM_RETIRE_MISMATCH;
@@ -1346,7 +1354,8 @@ static enum vmm_retirement retire_root_impl(uint64_t root,bool switch_away,uint6
     if (!record || record->table_count>VMM_MAX_TRACKED_TABLES) goto out;
     if (generation && (!record->draining || record->generation!=generation)) goto out;
     result=VMM_RETIRE_BUSY;
-    if (record->pins || (!generation && (record->process_owned || record->draining))) goto out;
+    if (record->remote || pending.root==root || record->pins ||
+        (!generation && (record->process_owned || record->draining))) goto out;
     if ((read_cr3()&PAGE_MASK)==root) {
         if (switch_away) vmm_switch_address_space(kernel_cr3);
         if ((read_cr3()&PAGE_MASK)==root) goto out;
