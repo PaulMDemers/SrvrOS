@@ -2,16 +2,20 @@
 #include "package.h"
 
 #include <srvros/profile_session.h>
+/* A manual catalog check remains metadata-only. App updates require a
+ * successful online catalog check and a second per-installation opt-in. */
+static const char *check_updates(const char *home) {
+    char *refresh[] = {"srvpkg", "auto-refresh", "check", NULL};
+    char *upgrade[] = {"srvpkg", "auto-update", "check", NULL};
+    const char *error = package_repository(home, 3, refresh);
+    return error ? error : package_repository(home, 3, upgrade);
+}
+
 #ifdef SRVPKG_HOST
 #include <dirent.h>
 #include <unistd.h>
 #else
 #include "refresh_schedule.h"
-
-static const char *check_catalog(const char *home) {
-    char *args[] = {"srvpkg", "auto-refresh", "check", NULL};
-    return package_repository(home, 3, args);
-}
 #endif
 
 #include <stdio.h>
@@ -24,6 +28,8 @@ static int usage(int error) {
           "       srvpkg update [https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca]]\n"
           "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
           "       srvpkg auto-refresh enable|disable|status|check\n"
+          "       srvpkg auto-update enable|disable|status PACKAGE-ID\n"
+          "       srvpkg auto-update check\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
@@ -90,7 +96,7 @@ int main(int argc, char **argv) {
 #ifndef SRVPKG_HOST
     if (argc == 2 && !strcmp(argv[1], "--catalog-worker")) {
         if (!home) return fail("An active persistent profile is required.");
-        return refresh_loop("srvpkg", "catalog verified.", check_catalog, home);
+        return refresh_loop("srvpkg", "catalog verified.", check_updates, home);
     }
     if (argc > 0 && !strcmp(srv_bundle_entry_name(argv[0]), "packages"))
         return package_review(argc > 1 ? argv[1] : NULL, home);
@@ -100,12 +106,16 @@ int main(int argc, char **argv) {
         (argc == 3 && !strcmp(argv[1], "auto-refresh") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") ||
           !strcmp(argv[2], "status") || !strcmp(argv[2], "check"))) ||
+        (argc == 4 && !strcmp(argv[1], "auto-update") &&
+         (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status"))) ||
+        (argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check")) ||
         (argc == 2 && !strcmp(argv[1], "source")) ||
         (argc == 3 && (!strcmp(argv[1], "search") || !strcmp(argv[1], "plan"))) ||
         (argc == 4 && (!strcmp(argv[1], "download") ||
                        (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo"))))) {
         if (!home) return fail("An active persistent profile is required.");
-        const char *error = package_repository(home, argc, argv);
+        const char *error = argc == 3 && !strcmp(argv[1], "auto-update") ?
+            check_updates(home) : package_repository(home, argc, argv);
         return error ? fail(error) : 0;
     }
     int inspect = argc == 3 && !strcmp(argv[1], "inspect");

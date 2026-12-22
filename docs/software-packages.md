@@ -284,12 +284,50 @@ choice. Run `enable` again to authorize a different mirror or CA choice.
 of an in-flight result. Manual `srvpkg update` remains available.
 
 The worker reads the current CA store for system-trusted sources. It
-fetches only signed metadata and applies the same verification and
+refreshes signed metadata and applies the same verification and
 rollback checks as a manual update. Searches can use the previous
 unexpired catalog during downloads. If the cache changes during the
 check, the worker discards its result. A failed check leaves the existing
-catalog intact. App downloads, installations and upgrades require a
-separate command.
+catalog intact. `srvpkg auto-refresh check` always stops after metadata
+verification. The desktop worker also checks for app upgrades if you
+have enabled them separately.
+
+### Automatic app updates
+
+Start with an installed package and an HTTPS source with automatic
+catalog refresh enabled. Each package defaults to manual upgrades.
+
+```sh
+srvpkg auto-update enable example.hello
+srvpkg auto-update status example.hello
+srvpkg auto-update check
+srvpkg list
+```
+
+The desktop checks enrolled packages after each successful scheduled
+refresh. The optional `auto-update check` runs the same sequence immediately
+for all enrolled packages in the current profile. It requires a successful
+online refresh. Use `srvpkg auto-update disable example.hello` to opt out
+of that package. Disabling automatic catalog refresh pauses all automatic
+app updates for that source.
+
+Each opt-in covers the current HTTPS source and trust settings, package,
+application ID, signing key and installed generation. The client downloads
+only newer releases. It verifies the archive against the signed catalog
+and requires the installed publisher's key to remain trusted. It checks
+consent and catalog freshness again after download. The store rechecks
+the activation and exact dependencies under its writer lock. Missing
+dependencies and changes that would break another app require manual
+resolution. For example, Postcard pins Hello at revision 1.
+
+Each upgrade commits separately and keeps the previous release available
+for `srvpkg rollback`. A failed upgrade leaves that app's active release
+in place. A manual replacement, removal or rollback during download takes
+precedence. Check `auto-update status` and explicitly enable updates again
+after a rollback. The worker never starts an upgraded app.
+
+Run `make vm-app-updates` in SrvrAppRepo to exercise desktop activation,
+launch and rollback on a disposable guest disk.
 
 ### Plan a repository install
 
