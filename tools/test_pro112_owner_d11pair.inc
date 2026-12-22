@@ -1,5 +1,5 @@
 /* Compare STA's requests to the captured D11 address descriptors before
- * injecting a fault. Shadow words 0, 1 and 4 through 7 are synthetic. */
+ * injecting a fault. Shadow words 0, 1 and 4 through 8 are synthetic. */
 extern uint8_t osl_readb(volatile uint8_t *);
 enum d11_fault {
     DP_ROM, DP_SKIP_CHIP, DP_STALE_CHIP,
@@ -160,11 +160,10 @@ static void d11_faults(const struct limine_memmap_response *map) {
             cases++;
         }
     }
-    printf("PASS %u D11 pair faults and %s\n",cases-1,
-           shadow_words==8?"synthetic word 7 before word 8 refusal":
-           shadow_words==7?"synthetic word 6 before word 7 refusal":
-           shadow_words==6?"synthetic word 5 before word 6 refusal":
-           shadow_words==5?"synthetic word 4 before word 5 refusal":
+    if(shadow_words>=5)
+        printf("PASS %u D11 pair faults and synthetic word %u before word %u refusal\n",
+               cases-1,shadow_words-1,shadow_words);
+    else printf("PASS %u D11 pair faults and %s\n",cases-1,
            shadow_words==4?"captured vendor before word 4 refusal":
            shadow_words==3?"captured product before vendor read refusal":
            shadow_words==2?"two synthetic shadow replies before third read refusal":shadow_words?
