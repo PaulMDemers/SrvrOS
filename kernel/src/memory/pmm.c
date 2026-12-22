@@ -32,6 +32,10 @@ static unsigned next_search_hint,next_run_hint;
 static uint64_t search_steps,hint_steps;
 #endif
 
+/* Boot initialization is single-owner. All subsequent mutable allocator
+ * state, including poisoning and hint repair, shares this leaf lock. */
+static unsigned char allocator_lock;
+
 static uint64_t irq_save(void) {
 #ifdef SRVROS_PMM_HOST_TEST
     uint64_t flags = pmm_test_irq_save();
@@ -39,12 +43,15 @@ static uint64_t irq_save(void) {
     uint64_t flags;
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
 #endif
+    while (__atomic_test_and_set(&allocator_lock, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
     latency_enter(LATENCY_PMM);
     return flags;
 }
 
 static void irq_restore(uint64_t flags) {
     latency_leave(LATENCY_PMM);
+    __atomic_clear(&allocator_lock, __ATOMIC_RELEASE);
 #ifdef SRVROS_PMM_HOST_TEST
     pmm_test_irq_restore(flags);
 #else
@@ -423,27 +430,33 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
 
     uint64_t flags = irq_save();
     if (boot_dma_intersects(frame, count)) {
+        irq_restore(flags);
         console_write("pmm: free intersects inherited DMA reservation\n");
         halt_forever();
     }
     for (uint64_t i = 0; i < count; i++) {
         if (!bitmap_get(frame + i)) {
+            irq_restore(flags);
             console_printf("pmm: double free frame=%u\n", frame + i);
             halt_forever();
         }
         enum pmm_frame_tag tag = (enum pmm_frame_tag)frame_tags[frame + i];
         if (tag == PMM_FRAME_RESERVED) {
+            irq_restore(flags);
             console_printf("pmm: free reserved frame=%u phys=%x\n",
                 frame + i,
                 (frame + i) * PMM_FRAME_SIZE);
             halt_forever();
         }
         if (tag == PMM_FRAME_HEAP) {
+            irq_restore(flags);
             console_printf("pmm: free heap frame=%u phys=%x\n",
                 frame + i,
                 (frame + i) * PMM_FRAME_SIZE);
             halt_forever();
         }
+    }
+    for (uint64_t i = 0; i < count; i++) {
         uint8_t *bytes = pmm_phys_to_virt((frame + i) * PMM_FRAME_SIZE);
         for (uint64_t j = 0; j < PMM_FRAME_SIZE; j++) {
             bytes[j] = PMM_POISON_FREE;
@@ -451,7 +464,7 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
         bitmap_set(frame + i, false);
         set_frame_tag(frame + i, PMM_FRAME_FREE);
     }
-    /* No allocation can observe the range before IRQ restoration. Rewind
+    /* No allocation can observe the range before lock release. Rewind
      * hints once from the earliest eligible freed frame, including prefixes. */
     for(unsigned hint=0;hint<PMM_SEARCH_HINTS;hint++) {
 #ifdef SRVROS_PMM_HOST_TEST
@@ -479,15 +492,21 @@ uint64_t pmm_total_frames(void) {
 }
 
 uint64_t pmm_free_frames(void) {
-    return free_count;
+    uint64_t flags = irq_save();
+    uint64_t count = free_count;
+    irq_restore(flags);
+    return count;
 }
 
 uint64_t pmm_used_frames(void) {
-    return frame_count - free_count;
+    return frame_count - pmm_free_frames();
 }
 
 uint64_t pmm_tagged_frames(enum pmm_frame_tag tag) {
-    return tag_valid(tag) ? tag_counts[tag] : 0;
+    uint64_t flags = irq_save();
+    uint64_t count = tag_valid(tag) ? tag_counts[tag] : 0;
+    irq_restore(flags);
+    return count;
 }
 
 bool pmm_frames_have_tag(uint64_t pa, uint64_t count, enum pmm_frame_tag tag) {
@@ -534,14 +553,19 @@ const char *pmm_tag_name(enum pmm_frame_tag tag) {
 }
 
 void pmm_print_status(void) {
+    uint64_t counts[PMM_TAG_COUNT];
+    uint64_t flags = irq_save();
+    uint64_t available = free_count;
+    for (unsigned i = 0; i < PMM_TAG_COUNT; i++) counts[i] = tag_counts[i];
+    irq_restore(flags);
     console_printf("pmm: total=%u free=%u used=%u frames\n",
         pmm_total_frames(),
-        pmm_free_frames(),
-        pmm_used_frames());
+        available,
+        frame_count - available);
     for (uint64_t i = 0; i < PMM_TAG_COUNT; i++) {
         console_printf("pmm: %s=%u\n",
             pmm_tag_name((enum pmm_frame_tag)i),
-            tag_counts[i]);
+            counts[i]);
     }
 }
 

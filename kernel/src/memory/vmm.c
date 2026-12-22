@@ -29,7 +29,7 @@ struct address_space_record {
     uint64_t tables[VMM_MAX_TRACKED_TABLES];
     uint64_t table_count;
     uint64_t generation, pins;
-    bool draining, process_owned;
+    bool draining, process_owned, reclaiming;
 };
 static uint64_t last_root_generation;
 
@@ -137,39 +137,28 @@ static bool track_page_table(uint64_t address_space, uint64_t physical) {
     return true;
 }
 
-static uint64_t *ensure_next_table(uint64_t address_space,
-    uint64_t *table,
-    uint16_t index,
-    uint64_t flags) {
-    if (!is_canonical((uint64_t)table)) {
-        return NULL;
-    }
-    if ((table[index] & VMM_PAGE_PRESENT) != 0) {
-        if ((table[index] & PAGE_LARGE) != 0) {
-            return NULL;
-        }
-        uint64_t *next = entry_table(table[index]);
-        if (is_canonical((uint64_t)next)) {
-            return next;
-        }
-    }
+/* Mask local interrupts before contending. Avoid allocation, frame release,
+ * console output and scheduler calls inside the publication critical section.
+ * Checked unmap may take the PMM leaf lock for a tag lookup only. */
+static unsigned char publication_lock;
 
-    uint64_t physical = pmm_alloc_frames_above_tagged(1,
-        VMM_PAGE_TABLE_MIN_PHYSICAL,
-        PMM_FRAME_PAGE_TABLE);
-    if (physical == 0) {
-        return NULL;
-    }
+static uint64_t writer_enter(void) {
+    uint64_t flags = 0;
+#ifndef SRVROS_VMM_HOST_TEST
+    __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+#endif
+    while (__atomic_test_and_set(&publication_lock, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+    return flags;
+}
 
-    uint64_t *next = pmm_phys_to_virt(physical);
-    zero_page(next);
-    if (!track_page_table(address_space, physical)) {
-        pmm_free_frame(physical);
-        return NULL;
-    }
-
-    table[index] = physical | flags | VMM_PAGE_PRESENT | VMM_PAGE_WRITABLE;
-    return next;
+static void writer_leave(uint64_t flags) {
+    __atomic_clear(&publication_lock, __ATOMIC_RELEASE);
+#ifndef SRVROS_VMM_HOST_TEST
+    if (flags & 512) __asm__ volatile("sti" : : : "memory");
+#else
+    (void)flags;
+#endif
 }
 
 static uint64_t active_address_space(void) {
@@ -196,7 +185,7 @@ static bool register_address_space(uint64_t address_space) {
     }
     struct address_space_record *record = NULL;
     for (uint64_t i = 0; i < VMM_MAX_ADDRESS_SPACES; i++) {
-        if (!address_space_slot_used(i)) {
+        if (!address_space_slot_used(i) && !address_space_records[i].reclaiming) {
             record = &address_space_records[i];
             break;
         }
@@ -543,65 +532,131 @@ static void reserved_mutation_leave(void) {
 #endif
 
 
-static bool map_page_in_space(uint64_t address_space,
-    uint64_t virtual_address,
-    uint64_t physical_address,
-    uint64_t flags,
-    bool allow_existing) {
-    if (!is_canonical(virtual_address) ||
-        (virtual_address % PAGE_SIZE) != 0 || (physical_address % PAGE_SIZE) != 0) {
-        return false;
-    }
-    if (address_space == 0) {
-        address_space = kernel_cr3;
-    }
+/* The caller holds reserved_mutations across both walks, so a new guard
+ * cannot take ownership during preparation. Only CPU0 may run live roots.
+ * A remote TLB protocol is still required before lifting that restriction. */
+struct mapping_path {
+    uint64_t entry[4];
+    uint64_t *slot;
+    unsigned depth;
+};
 
-    uint64_t table_flags = flags & VMM_PAGE_USER;
-    uint64_t *pml4 = pmm_phys_to_virt(address_space);
-    uint64_t *pdpt = ensure_next_table(address_space, pml4, pml4_index(virtual_address), table_flags);
-    if (pdpt == NULL) {
-        return false;
+static bool mapping_walk(uint64_t root, const uint16_t index[4], struct mapping_path *path) {
+    uint64_t *table = pmm_phys_to_virt(root);
+    for (unsigned i = 0; i < 4; i++) {
+        if (!table || !is_canonical((uint64_t)table)) return false;
+        path->slot = &table[index[i]];
+        path->depth = i;
+        uint64_t entry = path->entry[i] = *path->slot;
+        if (i == 3 || !(entry & VMM_PAGE_PRESENT)) return true;
+        if (entry & PAGE_LARGE) return false;
+        table = entry_table(entry);
     }
+    return false;
+}
 
-    uint64_t *pd = ensure_next_table(address_space, pdpt, pdpt_index(virtual_address), table_flags);
-    if (pd == NULL) {
-        return false;
-    }
-
-    uint64_t *pt = ensure_next_table(address_space, pd, pd_index(virtual_address), table_flags);
-    if (pt == NULL) {
-        return false;
-    }
-
-    uint16_t index = pt_index(virtual_address);
-    if ((pt[index] & VMM_PAGE_PRESENT) != 0) {
-        return allow_existing && (pt[index] & PAGE_MASK) == physical_address;
-    }
-
-    pt[index] = physical_address | flags | VMM_PAGE_PRESENT;
-    if ((read_cr3() & PAGE_MASK) == address_space) {
-        invlpg(virtual_address);
+/* Registered roots inherit the kernel's upper half. Refuse a divergent
+ * branch before publishing anything, even in the last registered root. */
+static bool shared_parents_match(uint16_t index, uint64_t expected) {
+    for (unsigned i = 0; i < address_space_count; i++) {
+        uint64_t *table = pmm_phys_to_virt(address_spaces[i]);
+        if ((table[index] ^ expected) & ~(1ull << 5)) return false;
     }
     return true;
 }
 
-static bool vmm_map_page_impl(uint64_t virtual_address, uint64_t physical_address, uint64_t flags) {
-    if (!is_kernel_virtual(virtual_address)) {
-        return map_page_in_space(active_address_space(), virtual_address, physical_address, flags, false);
-    }
+static bool mapping_guard_valid(void) {
+    return !reserved_guard.owner || (reserved_guard.state == VMM_GUARD_ACTIVE &&
+        reserved_guard.owner->object == reserved_guard.owner &&
+        reserved_guard.owner->epoch == reserved_guard.epoch);
+}
 
-    if (!map_page_in_space(kernel_cr3, virtual_address, physical_address, flags, true)) {
-        return false;
-    }
-    register_kernel_mapping(virtual_address, physical_address, flags);
+static bool map_page_in_space(uint64_t root, uint64_t va, uint64_t pa,
+    uint64_t flags, bool allow_existing, bool propagate) {
+    if (!is_canonical(va) || (va & (PAGE_SIZE-1)) || (pa & ~PAGE_MASK) ||
+        (flags & PAGE_MASK)) return false;
+    if (!root) root = kernel_cr3;
+    if (!root) return false;
+    const uint16_t index[] = {pml4_index(va), pdpt_index(va), pd_index(va), pt_index(va)};
+    uint64_t frames[3];
+    unsigned allocated = 0;
+    bool ok = false;
+    struct mapping_path before, current;
+    uint64_t irq = writer_enter();
+    struct address_space_record *r = root == kernel_cr3 ? NULL : find_address_space_record(root);
+    if (root != kernel_cr3 && (!r || r->draining || r->pins == UINT64_MAX)) goto done;
+    if (!mapping_guard_valid()) goto done;
+    if (!mapping_walk(root, index, &before)) goto done;
+    unsigned needed = 3 - before.depth;
+    if (needed) {
+        if (r && r->table_count > VMM_MAX_TRACKED_TABLES - needed) goto done;
+        uint64_t generation = r ? r->generation : 0;
+        if (r) r->pins++;
+        writer_leave(irq);
 
-    for (uint64_t i = 0; i < address_space_count; i++) {
-        if (!map_page_in_space(address_spaces[i], virtual_address, physical_address, flags, true)) {
-            return false;
+        uint64_t branch = pa | flags | VMM_PAGE_PRESENT;
+        for (; allocated < needed; allocated++) {
+            uint64_t frame = pmm_alloc_frames_above_tagged(1,
+                VMM_PAGE_TABLE_MIN_PHYSICAL, PMM_FRAME_PAGE_TABLE);
+            if (!frame) break;
+            frames[allocated] = frame;
+            zero_page(pmm_phys_to_virt(frame));
+        }
+        /* Link from leaf to parent, retaining parent-first tracking order. */
+        for (unsigned i = allocated; i > 0; i--) {
+            uint64_t *table = pmm_phys_to_virt(frames[i-1]);
+            table[index[before.depth+i]] = branch;
+            branch = frames[i-1] | (flags & VMM_PAGE_USER) | VMM_PAGE_PRESENT | VMM_PAGE_WRITABLE;
+        }
+
+        irq = writer_enter();
+        if (r) {
+            r->pins--;
+            if (r->generation != generation || r->root != root || r->draining ||
+                r->table_count > VMM_MAX_TRACKED_TABLES - needed) goto done;
+        }
+        /* Admission remains held, but a failed guard audit can latch a fault. */
+        if (!mapping_guard_valid()) goto done;
+        if (allocated != needed || !mapping_walk(root, index, &current) ||
+            current.depth != before.depth || current.slot != before.slot) goto done;
+        for (unsigned i = 0; i <= before.depth; i++)
+            if (before.entry[i] != current.entry[i]) goto done;
+        if (propagate && !shared_parents_match(index[0], current.entry[0])) goto done;
+        for (unsigned i = 0; i < needed; i++)
+            if (!track_page_table(root, frames[i])) __builtin_trap();
+        __atomic_store_n(current.slot, branch, __ATOMIC_RELEASE);
+        allocated = 0;
+        if (propagate && !current.depth) {
+            for (unsigned i = 0; i < address_space_count; i++) {
+                uint64_t *table = pmm_phys_to_virt(address_spaces[i]);
+                __atomic_store_n(&table[index[0]], branch, __ATOMIC_RELEASE);
+            }
+        }
+    } else {
+        if (propagate && !shared_parents_match(index[0], before.entry[0])) goto done;
+        if (before.entry[3] & VMM_PAGE_PRESENT) {
+            const uint64_t attrs = VMM_PAGE_USER | VMM_PAGE_WRITABLE | VMM_PAGE_NO_EXECUTE |
+                VMM_PAGE_WRITE_THROUGH | VMM_PAGE_CACHE_DISABLE | (1ull << 7);
+            if (!allow_existing || (before.entry[3] & PAGE_MASK) != pa ||
+                ((before.entry[3] ^ flags) & attrs)) goto done;
+        } else {
+            __atomic_store_n(before.slot, pa | flags | VMM_PAGE_PRESENT, __ATOMIC_RELEASE);
         }
     }
+    if (propagate) register_kernel_mapping(va, pa, flags);
+    if (!(before.entry[before.depth] & VMM_PAGE_PRESENT) &&
+        (propagate || (read_cr3() & PAGE_MASK) == root)) invlpg(va);
+    ok = true;
+done:
+    writer_leave(irq);
+    while (allocated) pmm_free_frame(frames[--allocated]);
+    return ok;
+}
 
-    return true;
+static bool vmm_map_page_impl(uint64_t va, uint64_t pa, uint64_t flags) {
+    bool shared = is_kernel_virtual(va);
+    return map_page_in_space(shared ? kernel_cr3 : active_address_space(), va, pa,
+        flags, shared, shared);
 }
 bool vmm_map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags) {
  if(!reserved_mutation_enter(RESERVED_MAP,0,virtual_address,physical_address,flags))return false;
@@ -613,7 +668,7 @@ static bool vmm_map_page_in_space_impl(uint64_t address_space,
     uint64_t virtual_address,
     uint64_t physical_address,
     uint64_t flags) {
-    return map_page_in_space(address_space, virtual_address, physical_address, flags, false);
+    return map_page_in_space(address_space, virtual_address, physical_address, flags, false, false);
 }
 bool vmm_map_page_in_space(uint64_t address_space,
     uint64_t virtual_address,
@@ -628,7 +683,7 @@ static bool vmm_ensure_page_in_space_impl(uint64_t address_space,
     uint64_t virtual_address,
     uint64_t physical_address,
     uint64_t flags) {
-    return map_page_in_space(address_space, virtual_address, physical_address, flags, true);
+    return map_page_in_space(address_space, virtual_address, physical_address, flags, true, false);
 }
 bool vmm_ensure_page_in_space(uint64_t address_space,
     uint64_t virtual_address,
@@ -658,9 +713,11 @@ static bool vmm_unmap_page_in_space_impl(uint64_t address_space,
         address_space = kernel_cr3;
     }
 
+    if (!address_space || (address_space != kernel_cr3 &&
+        !find_address_space_record(address_space))) return false;
     uint64_t *pml4 = pmm_phys_to_virt(address_space);
     entry = pml4[pml4_index(virtual_address)];
-    if ((entry & VMM_PAGE_PRESENT) == 0) {
+    if ((entry & VMM_PAGE_PRESENT) == 0 || (entry & PAGE_LARGE)) {
         return false;
     }
     pdpt = entry_table(entry);
@@ -669,7 +726,7 @@ static bool vmm_unmap_page_in_space_impl(uint64_t address_space,
     }
 
     entry = pdpt[pdpt_index(virtual_address)];
-    if ((entry & VMM_PAGE_PRESENT) == 0) {
+    if ((entry & VMM_PAGE_PRESENT) == 0 || (entry & PAGE_LARGE)) {
         return false;
     }
     pd = entry_table(entry);
@@ -705,7 +762,9 @@ bool vmm_unmap_page_in_space(uint64_t address_space,
     uint64_t virtual_address,
     uint64_t *physical_address) {
  if(!reserved_mutation_enter(RESERVED_REMOVE,address_space,virtual_address,0,0))return false;
+ uint64_t irq=writer_enter();
  bool ok=vmm_unmap_page_in_space_impl(address_space,virtual_address,physical_address);
+ writer_leave(irq);
  reserved_mutation_leave();return ok;
 }
 
@@ -724,9 +783,11 @@ static bool vmm_protect_page_in_space_impl(uint64_t address_space,
         address_space = kernel_cr3;
     }
 
+    if (!address_space || (address_space != kernel_cr3 &&
+        !find_address_space_record(address_space))) return false;
     uint64_t *pml4 = pmm_phys_to_virt(address_space);
     entry = pml4[pml4_index(virtual_address)];
-    if ((entry & VMM_PAGE_PRESENT) == 0) {
+    if ((entry & VMM_PAGE_PRESENT) == 0 || (entry & PAGE_LARGE)) {
         return false;
     }
     pdpt = entry_table(entry);
@@ -735,7 +796,7 @@ static bool vmm_protect_page_in_space_impl(uint64_t address_space,
     }
 
     entry = pdpt[pdpt_index(virtual_address)];
-    if ((entry & VMM_PAGE_PRESENT) == 0) {
+    if ((entry & VMM_PAGE_PRESENT) == 0 || (entry & PAGE_LARGE)) {
         return false;
     }
     pd = entry_table(entry);
@@ -768,7 +829,9 @@ bool vmm_protect_page_in_space(uint64_t address_space,
     uint64_t virtual_address,
     uint64_t flags) {
  if(!reserved_mutation_enter(RESERVED_PROTECT,address_space,virtual_address,0,flags))return false;
+ uint64_t irq=writer_enter();
  bool ok=vmm_protect_page_in_space_impl(address_space,virtual_address,flags);
+ writer_leave(irq);
  reserved_mutation_leave();return ok;
 }
 
@@ -987,7 +1050,10 @@ static bool vmm_prepare_user_kernel_mappings_impl(uint64_t target_root) {
 }
 bool vmm_prepare_user_kernel_mappings(uint64_t target_root) {
  if(!reserved_mutation_enter(RESERVED_ROOT,target_root,0,0,0))return false;
- bool ok=vmm_prepare_user_kernel_mappings_impl(target_root);
+ uint64_t irq=writer_enter();
+ /* The caller must already have masked interrupts before writer_enter. */
+ bool ok=!(irq & 512) && vmm_prepare_user_kernel_mappings_impl(target_root);
+ writer_leave(irq);
  reserved_mutation_leave();return ok;
 }
 
@@ -1116,8 +1182,9 @@ static bool vmm_create_address_space_impl(uint64_t *address_space_out,uint64_t *
 #else
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
 #endif
+    uint64_t irq=writer_enter();
     bool registered=register_address_space(physical);
-    bool prepared=registered && vmm_prepare_user_kernel_mappings(physical);
+    bool prepared=registered && vmm_prepare_user_kernel_mappings_impl(physical);
     if (prepared) {
         if (generation) {
             struct address_space_record *r=find_address_space_record(physical);
@@ -1126,6 +1193,7 @@ static bool vmm_create_address_space_impl(uint64_t *address_space_out,uint64_t *
         }
         *address_space_out=physical;
     } else if (registered) unregister_address_space(physical);
+    writer_leave(irq);
 #ifdef SRVROS_VMM_HOST_TEST
     vmm_test_irq_restore(flags);
 #else
@@ -1156,17 +1224,14 @@ static void vmm_refresh_kernel_mappings_impl(uint64_t address_space) {
         return;
     }
 
-    uint64_t *pml4 = pmm_phys_to_virt(address_space);
-    for (uint64_t i = ENTRIES_PER_TABLE / 2; i < ENTRIES_PER_TABLE; i++) {
-        pml4[i] = kernel_pml4[i];
+    /* Every tracked kernel mapping is already in the shared upper half. */
+    uint64_t irq = writer_enter();
+    if (find_address_space_record(address_space)) {
+        uint64_t *pml4 = pmm_phys_to_virt(address_space);
+        for (uint64_t i = ENTRIES_PER_TABLE / 2; i < ENTRIES_PER_TABLE; i++)
+            pml4[i] = kernel_pml4[i];
     }
-    for (uint64_t i = 0; i < kernel_mapping_count; i++) {
-        (void)map_page_in_space(address_space,
-            kernel_mappings[i].virtual_address,
-            kernel_mappings[i].physical_address,
-            kernel_mappings[i].flags,
-            true);
-    }
+    writer_leave(irq);
 }
 void vmm_refresh_kernel_mappings(uint64_t address_space) {
  if(!reserved_mutation_enter(RESERVED_ROOT,address_space,0,0,0))return ;
@@ -1186,8 +1251,11 @@ static bool retirement_masked(void) {
 
 uint64_t vmm_root_generation(uint64_t root) {
     if (!retirement_masked() || !root || root==kernel_cr3) return 0;
+    uint64_t irq=writer_enter();
     struct address_space_record *r=find_address_space_record(root);
-    return r ? r->generation : 0;
+    uint64_t generation=r ? r->generation : 0;
+    writer_leave(irq);
+    return generation;
 }
 
 static struct address_space_record *matching_root(uint64_t root,uint64_t generation) {
@@ -1197,22 +1265,32 @@ static struct address_space_record *matching_root(uint64_t root,uint64_t generat
 }
 
 bool vmm_root_pin(uint64_t root,uint64_t generation) {
+    if (!retirement_masked()) return false;
+    uint64_t irq=writer_enter();
     struct address_space_record *r=matching_root(root,generation);
-    if (!r || r->draining || r->pins==UINT64_MAX) return false;
-    r->pins++;
-    return true;
+    bool ok=r && !r->draining && r->pins!=UINT64_MAX;
+    if (ok) r->pins++;
+    writer_leave(irq);
+    return ok;
 }
 
 bool vmm_root_unpin(uint64_t root,uint64_t generation) {
+    if (!retirement_masked()) return false;
+    uint64_t irq=writer_enter();
     struct address_space_record *r=matching_root(root,generation);
-    if (!r || !r->pins) return false;
-    r->pins--;
-    return true;
+    bool ok=r && r->pins;
+    if (ok) r->pins--;
+    writer_leave(irq);
+    return ok;
 }
 
 bool vmm_root_pinned(uint64_t root,uint64_t generation) {
+    if (!retirement_masked()) return false;
+    uint64_t irq=writer_enter();
     struct address_space_record *r=matching_root(root,generation);
-    return r && r->pins;
+    bool ok=r && r->pins;
+    writer_leave(irq);
+    return ok;
 }
 
 bool vmm_switch_pinned(uint64_t root,uint64_t generation) {
@@ -1228,50 +1306,68 @@ bool vmm_switch_pinned(uint64_t root,uint64_t generation) {
  * continuation has detached and the active CR3 has moved away. */
 enum vmm_retirement vmm_root_drain(uint64_t root,uint64_t generation) {
     if (!retirement_masked()) return VMM_RETIRE_BUSY;
+    uint64_t irq=writer_enter();
     struct address_space_record *r=matching_root(root,generation);
-    if (!r) return VMM_RETIRE_MISMATCH;
-    r->draining=true;
-    return r->pins || (read_cr3()&PAGE_MASK)==root ? VMM_RETIRE_BUSY : VMM_RETIRED;
+    enum vmm_retirement result=VMM_RETIRE_MISMATCH;
+    if (r) {
+        r->draining=true;
+        result=r->pins || (read_cr3()&PAGE_MASK)==root ? VMM_RETIRE_BUSY : VMM_RETIRED;
+    }
+    writer_leave(irq);
+    return result;
 }
 
 /* The process caller keeps IF clear through futex invalidation, release
  * and tracking removal. A PROT_NONE leaf can have its user bit clear. */
 enum vmm_retirement vmm_try_unmap_user_page(uint64_t root,uint64_t va,uint64_t expected) {
     if (!retirement_masked()) return VMM_RETIRE_BUSY;
-    if (!root || root==kernel_cr3 || !find_address_space_record(root) ||
+    if (!root || root==kernel_cr3 ||
         va >= (1ull<<47) || (va & (PAGE_SIZE-1)) || !expected || (expected & ~PAGE_MASK))
         return VMM_RETIRE_MISMATCH;
     if (!reserved_mutation_enter(RESERVED_REMOVE,root,va,0,0)) return VMM_RETIRE_BUSY;
     uint64_t entry,size;
     enum vmm_retirement result=VMM_RETIRE_MISMATCH;
-    if (vmm_entry_for_address(root,va,&entry,&size) && size==PAGE_SIZE &&
+    uint64_t irq=writer_enter();
+    if (find_address_space_record(root) && vmm_entry_for_address(root,va,&entry,&size) && size==PAGE_SIZE &&
         (entry&PAGE_MASK)==expected && pmm_frame_has_tag(expected,PMM_FRAME_USER) &&
         vmm_unmap_page_in_space_impl(root,va,NULL)) result=VMM_RETIRED;
+    writer_leave(irq);
     reserved_mutation_leave();
     return result;
 }
 
 static enum vmm_retirement retire_root_impl(uint64_t root,bool switch_away,uint64_t generation) {
     if (!root || root==kernel_cr3 || !kernel_cr3) return VMM_RETIRE_MISMATCH;
-    struct address_space_record *record=find_address_space_record(root);
-    if (!record || record->table_count>VMM_MAX_TRACKED_TABLES) return VMM_RETIRE_MISMATCH;
-    if (generation && (!record->draining || record->generation!=generation))
-        return VMM_RETIRE_MISMATCH;
-    if (record->pins || (!generation && (record->process_owned || record->draining)))
-        return VMM_RETIRE_BUSY;
     if (!reserved_mutation_enter(RESERVED_ROOT,root,0,0,0)) return VMM_RETIRE_BUSY;
+    uint64_t count=0;
+    enum vmm_retirement result=VMM_RETIRE_MISMATCH;
+    uint64_t irq=writer_enter();
+    struct address_space_record *record=find_address_space_record(root);
+    if (!record || record->table_count>VMM_MAX_TRACKED_TABLES) goto out;
+    if (generation && (!record->draining || record->generation!=generation)) goto out;
+    result=VMM_RETIRE_BUSY;
+    if (record->pins || (!generation && (record->process_owned || record->draining))) goto out;
     if ((read_cr3()&PAGE_MASK)==root) {
         if (switch_away) vmm_switch_address_space(kernel_cr3);
-        if ((read_cr3()&PAGE_MASK)==root) {
-            reserved_mutation_leave();
-            return VMM_RETIRE_BUSY;
-        }
+        if ((read_cr3()&PAGE_MASK)==root) goto out;
     }
-    for (uint64_t i=record->table_count;i>0;--i) pmm_free_frame(record->tables[i-1]);
+    count=record->table_count;
+    /* Quarantine the detached tracking array until poisoning completes.
+     * No stack-sized copy and no PMM free under the publication lock. */
+    record->reclaiming=true;
     unregister_address_space(root);
-    pmm_free_frame(root);
+    result=VMM_RETIRED;
+out:
+    writer_leave(irq);
+    if (result==VMM_RETIRED) {
+        while (count) pmm_free_frame(record->tables[--count]);
+        irq=writer_enter();
+        record->reclaiming=false;
+        writer_leave(irq);
+        pmm_free_frame(root);
+    }
     reserved_mutation_leave();
-    return VMM_RETIRED;
+    return result;
 }
 
 enum vmm_retirement vmm_try_destroy_address_space(uint64_t root) {

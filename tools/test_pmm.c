@@ -236,7 +236,7 @@ int main(void) {
         abort();
     }
     expect_halt=false;
-    irq_restore(1);
+    assert(irq_enabled && !latency_depth && !allocator_lock);
     assert(free_count==before && pmm_boot_dma_held(a,b));
     for (unsigned i=0;i<4*4096;i++) assert(low_memory[0x100000+i]==0x59);
     free(high_page); free(low_memory);

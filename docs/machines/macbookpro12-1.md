@@ -9115,3 +9115,81 @@ build/tests/sdhci-card
 build/tests/pro81-motion
 build/tests/pro81-desktop
 ```
+
+### Physical allocator and page-table writers · 21 December 2026
+
+Based on a59a4f035 with ports d1868d112, apps 0f24b0aac and widgets
+4c05fc09c. Production mapping operations remain on CPU0. This change
+covers the shared PMM and ordinary VMM writers. It adds no AP startup,
+device access or changes to USB timing, Wi-Fi fencing, SSD operations,
+GPU reset, GPU retirement or VT-d activation.
+
+After single-owner boot setup the allocator masks interrupts and acquires
+a lock over the bitmap, frame tags, allocation hints, mutable counters and
+inherited reservations. Free validates the entire range before poisoning
+it. Status output uses a snapshot. Both locks release before restoring
+the original interrupt state. The only nested order is VMM publication
+then PMM for a checked tag lookup. Allocation, poisoning and freeing
+happen outside the publication lock.
+
+An admitted mapper keeps the guard's in-flight count across preparation.
+A missing branch pins the registered root while the caller builds private
+tables. Under writer exclusion the mapper checks the generation, drain,
+remaining tracking capacity, guard state and every parent entry including
+permissions. Even a hardware accessed-bit change during preparation can
+cause a conservative refusal. A failed attempt drops its pin and frees
+all unpublished frames. A successful one tracks the frames before one
+release store links the branch. A shared upper-half update checks every
+registered parent before changing the first one. The writer lock serializes
+these stores with other writers. It cannot make several root stores appear
+simultaneous to hardware walkers. Retirement detaches the record under
+the lock and reserves its tracking array until all detached tables are freed.
+
+#### Validation and limits
+
+The Linux fixture uses the actual allocator and VMM with synthetic RAM.
+Four threads performed 20,000 allocation and release cycles. Two writers
+contended for the same empty branch 64 times. Each race produced exactly
+one winner and recovered the frame baseline after destruction. Pausing
+allocation allowed drain, tracking exhaustion, parent replacement and
+generation changes before commit. A divergent final kernel parent caused
+no partial propagation. Retry succeeded after the conflict cleared.
+
+The fixture also rejected a same-frame ensure with different permissions.
+The optimized host run recorded maxima of 1,128,032 ns for a fragmented
+scan of a 16,384-frame store and 1,909,843 ns for poisoning and releasing
+256 frames over 32 samples each. An earlier run measured 61,056 ns and
+347,128 ns respectively. The clock runs inside the allocator lock around
+the protected work. Host scheduling can inflate these intervals. The
+measurements exclude lock acquisition and cannot bound native IRQ latency.
+Measure large contiguous releases and contention in a guest before using
+these results to size a kernel service budget.
+
+The two-CPU synthetic VM no longer supplies an allocator lock. The third
+allocation can be interrupted while the two earlier frames remain private.
+The guest checks for a held pin, an empty root slot, zero attached tables
+and exact frame counts. The guest still uses its own protocol for CPU
+membership, invalidation and publishing to a live remote root.
+
+The normal kernel linked. Both Q35 suites passed, including the missing
+invalidation and departure acknowledgements, stale generations, scheduler
+preemption and deferred reap controls. The reserved guard fixture passed
+21,676 cases. The memory writer fixture passed with AddressSanitizer and
+UndefinedBehaviorSanitizer together and ThreadSanitizer separately.
+
+Before concurrent production mapping, integrate remote invalidation and
+deferred frame reuse for all possible translation holders, including
+shared kernel mappings. Also cover reader lifetime, guard transitions,
+cancellation of a suspended mapper and specialized split paths before
+admitting a second live kernel writer. No native trial was run.
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Werror -pthread -I shared/include \
+  -I kernel/include -I build/limine-protocol/include tools/test_memory_writers.c \
+  -o build/tests/memory-writers
+timeout 30 build/tests/memory-writers
+make -j2 test-pmm test-vmm-prepare test-vmm-user-range build/tests/vmm-reserved-guard build/kernel/srvros.elf
+build/tests/vmm-reserved-guard
+make -j2 vm-pro121-active
+make -j2 vm-pro121-schedule
+```

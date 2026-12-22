@@ -3,7 +3,7 @@
  * CPU0 alone changes the root registry and frees detached tables. */
 #define BRANCH_VA ((1ull<<39)+0x40201000ull)
 static struct {
-    uint64_t root[2],lock,free,tags,base,arrivals,pause_ticket;
+    uint64_t root[2],free,tags,base,arrivals,pause_ticket;
     unsigned fail[2],calls[2];
     bool armed,ok[2];
 } batch;
@@ -26,24 +26,17 @@ uint64_t __wrap_pmm_alloc_frames_above_tagged(uint64_t n,uint64_t low,enum pmm_f
         if(cpu && attempt==3 && batch.pause_ticket)publication_pause(batch.pause_ticket,0);
         return 0;
     }
-    /* The PMM's local IRQ exclusion cannot serialize two bitmap users. */
-    for(unsigned i=0;i<100000000;i++){
-        if(!__atomic_exchange_n(&batch.lock,1,__ATOMIC_ACQUIRE)){
-            uint64_t frame=__real_pmm_alloc_frames_above_tagged(n,low,tag);
-            publish(&batch.lock,0);
-            CHECK(frame);
-            return frame;
-        }
-        __asm__ volatile("pause");
-    }
-    stop(17,"FAIL allocation lock timeout\n");
+    /* Exercise the kernel allocator directly, including simultaneous rollback. */
+    uint64_t frame=__real_pmm_alloc_frames_above_tagged(n,low,tag);
+    CHECK(frame);
+    return frame;
 }
 static uint64_t *branch_slot(uint64_t root){
     return (uint64_t *)pmm_phys_to_virt(root)+pml4_index(BRANCH_VA);
 }
 static void start_batch(unsigned round,uint64_t ticket){
     struct address_space_record *target=find_address_space_record(race.root);
-    CHECK(target && !*branch_slot(race.root) && !batch.armed && !acquire(&batch.lock));
+    CHECK(target && !*branch_slot(race.root) && !batch.armed);
     batch.arrivals=0;
     batch.pause_ticket=round==2?ticket:0;
     batch.base=target->table_count;
@@ -58,13 +51,13 @@ static void start_batch(unsigned round,uint64_t ticket){
     batch.armed=true;
 }
 static void check_candidates(void){
-    CHECK(!acquire(&batch.lock) && acquire(&batch.arrivals)==2 && !reserved_mutations);
+    CHECK(acquire(&batch.arrivals)==2 && !reserved_mutations);
     batch.armed=false;
     uint64_t count=2;
     for(unsigned i=0;i<2;i++){
         struct address_space_record *r=find_address_space_record(batch.root[i]);
         CHECK(r && batch.ok[i]==!batch.fail[i] && batch.calls[i]==(batch.fail[i]?batch.fail[i]:3));
-        CHECK(r->table_count==(batch.fail[i]?batch.fail[i]-1:3));
+        CHECK(r->table_count==(batch.fail[i]?0:3));
         count+=r->table_count;
         for(unsigned j=0;j<r->table_count;j++){
             CHECK(pmm_frame_has_tag(r->tables[j],PMM_FRAME_PAGE_TABLE));
@@ -81,11 +74,9 @@ static void observe_partial_failure(uint64_t ticket){
     notify_peer();
     await_seq(&recovery.suspended,ticket);
     struct address_space_record *r=find_address_space_record(batch.root[1]);
-    CHECK(r && r->table_count==2 && acquire(&race.state)==(ticket|2));
-    CHECK(!acquire(&batch.lock) && __atomic_load_n(&reserved_mutations,__ATOMIC_ACQUIRE)==1);
-    CHECK((*branch_slot(r->root)&PAGE_MASK)==r->tables[0]);
-    uint64_t *pdpt=pmm_phys_to_virt(r->tables[0]),*pd=pmm_phys_to_virt(r->tables[1]);
-    CHECK((pdpt[pdpt_index(BRANCH_VA)]&PAGE_MASK)==r->tables[1] && !pd[pd_index(BRANCH_VA)]);
+    CHECK(r && !r->table_count && r->pins==1 && acquire(&race.state)==(ticket|2));
+    CHECK(__atomic_load_n(&reserved_mutations,__ATOMIC_ACQUIRE)==1);
+    CHECK(!*branch_slot(r->root) && pmm_free_frames()+4==batch.free);
     CHECK(!*branch_slot(race.root) && !begin_write(0,ticket) && !retire_root(race.root));
     publish(&recovery.resume,ticket);
 }
