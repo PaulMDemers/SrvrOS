@@ -11281,3 +11281,34 @@ passed including malformed generations, timing, late copies and
 inconsistent scanlines. No production scheduling, 100 Hz tick or USB
 timing changes. Keep PSR unchanged, GPU reset, retirement and VT-d
 blocked, SSD undisturbed and Wi-Fi fenced.
+
+#### 2026-12-22 · Pre-copy handoff VM and local trial handoff
+
+Source `f8344c0ac`, release `2e9cb377ccf041ac`, unchanged kernel and
+pins. Desktop archive SHA-256
+`6c1e8aa177f72a2a9c36bc70e4eeb62f06a23ab3b662504b93500a0fe1c6f71d`.
+
+```sh
+make -s -j2 pro121-coop
+python3 tools/pro121_coop_stage.py
+python3 tools/pro121_defer_smoke.py 2e9cb377ccf041ac --coop
+```
+
+Exact-stage Q35 saved all 96 handoff records. The UI observed 31
+same-generation replies before querying again. All probes refused,
+with zero worker hits or confirmed copies. One stale and 49 late
+worker observations. Fixed pre-copy delays overshot by 14–509 µs.
+The virtual USB unmounted cleanly and the guest reset automatically.
+VM exit SHA-256
+`2e16f4559274ac5205f6c21edc70ee4fdd0e760dcf7ffc00b8490c2da1557b04`.
+
+Prepared `../hardware-macbookpro12-1/handoff-2e9cb377ccf041ac/`
+on the Ubuntu boot above. Replayed the VM log and verified all stage
+and evidence hashes. Unprivileged `python3 -I launch.py` passed.
+GRUB reported device lookup warnings. Direct verification found
+`next_entry=` empty. No installation, menu change or one-shot armed.
+Leave AC and workspace attached. After the hardware trial confirm
+automatic return and run `python3 -I collect.py` in the new directory.
+Compare worker fits, same-generation replies available to the desktop
+and fresh confirmations. Do not rearm the old trial or infer visible
+tear removal from timing alone.
