@@ -1,5 +1,5 @@
 /* Automatic test only. Real Help composition over a fixed damage envelope.
- * The cooperative profile may delay a short miss. Every copy runs. */
+ * The cooperative profile tests short misses and scripted stops. Every copy runs. */
 enum { GLIDE_COUNT=96 };
 struct glide_point { long begin,line,end; };
 struct glide_row {
@@ -67,7 +67,7 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
        frame->scale!=2 || glide_count>=GLIDE_COUNT)return false;
     struct glide_row *r=&glide_rows[glide_count];
 #ifdef SRVROS_PRO121_COOP
-    if(!coop_wait_from(&glide_stagger[glide_count],coop_phase_delay(glide_count),srv_monotonic_us()))return false;
+    if(!coop_wait_from(&glide_stagger[glide_count],coop_phase_delay(glide_count),srv_monotonic_us(),768))return false;
 #endif
     r->before=glide_sample();
     compose_frame_rect(frame,(struct desk_rect){128,160,528,384});
@@ -84,7 +84,7 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
     long start=srv_monotonic_us();
     long target=dispatch_offset(r->request.line);
     long gap=coop_copy_delay(glide_count,&r->request,target,start);
-    if(!coop_wait_from(&glide_gap[glide_count],gap,start))return false;
+    if(!coop_wait_from(&glide_gap[glide_count],gap,start,coop_gap_cap(glide_count)))return false;
     r->observed=life_state(&dispatch_observed);
     r->launch=glide_sample();
 #endif
@@ -118,7 +118,7 @@ static void glide_report(void) {
         if(i==GLIDE_COUNT) {
 #ifdef SRVROS_PRO121_DISPATCH
 #ifdef SRVROS_PRO121_COOP
-            desk_log("pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 handoff=1 lead_us=80 policy=selective-wait\n");
+            desk_log("pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 handoff=1 lead_us=80 stop_every=6 policy=stop-wait\n");
 #else
             desk_log("pro121-dispatch-end: joined=1 policy=observe\n");
 #endif

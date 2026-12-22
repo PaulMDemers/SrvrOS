@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from pro121_coop import END, TIMED_END, STAGGER_END, HANDOFF_END, SELECT_END, measure, offset, stagger_delay, selective_delay
+from pro121_coop import END, TIMED_END, STAGGER_END, HANDOFF_END, SELECT_END, STOP_END, measure, offset, stagger_delay, selective_delay
 from test_pro121_glide import motion
 
 
@@ -115,7 +115,7 @@ class Coop(unittest.TestCase):
         self.assertEqual(selective_delay(1,1089,51,60),0)
         self.assertEqual(selective_delay(1,1089,10,9),0)
 
-    def handoff_fixture(self,selective=False):
+    def handoff_fixture(self,selective=False,stops=False):
         lines = fixture().replace(END,HANDOFF_END).splitlines()
         records = []
         seen = 0
@@ -126,11 +126,15 @@ class Coop(unittest.TestCase):
                 continue
             fields = list(map(int,line.split()[1:]))
             i,t,q,pos = fields[0],fields[3],fields[6],fields[7]
+            if stops and i%12==5:
+                # Longest missed window. No short worker request.
+                pos = 157
+                fields[4] = pos-99
             shift = stagger_delay(i)
             records.append(f'pro121-stagger: {i} {t-shift} {t-4 if shift else 0} {t} {shift//4}')
             delay = min(1600,3200-shift) if i>=16 else 0
             if selective:
-                delay = selective_delay(i,pos,1,1)
+                delay = selective_delay(i,pos,1,1,stop=stops and i%6==5)
             if i%4 == 3 and delay:
                 seen = i+1
             a = q+1
@@ -143,7 +147,7 @@ class Coop(unittest.TestCase):
             lines[n] = 'pro121-glide: '+' '.join(map(str,fields))
         text = '\n'.join(lines).replace(HANDOFF_END, '\n'.join(records+[HANDOFF_END]))
         if selective:
-            text = text.replace(HANDOFF_END,SELECT_END)
+            text = text.replace(HANDOFF_END,STOP_END if stops else SELECT_END)
         return text,lines,records
 
     def test_selective(self):
@@ -163,6 +167,38 @@ class Coop(unittest.TestCase):
             measure(fixed.replace(HANDOFF_END,SELECT_END))
         self.assertEqual(replay(fixed)['gained'],24)
         self.assertEqual(replay(fixed,3500)['late'],24)
+
+    def test_stop_waits(self):
+        from pro121_stop_replay import replay
+        active,_,_ = self.handoff_fixture(True)
+        self.assertEqual(replay(active)['waits'],48)
+        self.assertEqual(replay(active,refused=True)['fits'],0)
+        self.assertEqual(replay(active,jitter=20000)['over_20ms'],48)
+        text,lines,records = self.handoff_fixture(True,True)
+        stops = measure(text)['handoff']['stops']
+        self.assertEqual((stops['count'],stops['fits'],stops['delayed']),(16,16,16))
+        self.assertEqual((stops['rows'][-1]['index'],stops['rows'][-1]['x']),(95,128))
+        self.assertGreater(stops['order_us']['max'],10000)
+        with self.assertRaises(ValueError):
+            measure(text.replace(STOP_END,SELECT_END))
+        with self.assertRaises(ValueError):
+            replay(text)
+        row = records[11]
+        fields = row.split()
+        fields[8]='3073'
+        with self.assertRaises(ValueError):
+            measure(text.replace(row,' '.join(fields)))
+        row = next(s for s in lines if s.startswith('pro121-glide: 95 '))
+        fields = row.split()
+        fields[8]='-1'
+        invalid = measure(text.replace(row,' '.join(fields)))['handoff']['stops']
+        self.assertEqual((invalid['fits'],invalid['rows'][-1]['outcome']),(15,'invalid'))
+        fields = row.split()
+        for k in (11,12,14):
+            fields[k]=str(int(fields[k])+600)
+        fields[13]=str((int(fields[13])+59)%1646)
+        over = measure(text.replace(row,' '.join(fields)))['handoff']['stops']
+        self.assertEqual((over['fits'],over['rows'][-1]['outcome']),(15,'overrun'))
 
     def test_handoff(self):
         text,lines,records = self.handoff_fixture()

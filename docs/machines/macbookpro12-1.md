@@ -11387,3 +11387,57 @@ USB connected. After the trial confirm automatic return and run
 `python3 -I collect.py` in that directory. Compare same-boot gains,
 losses, rejected samples, waits and ordered copy times before any
 decision about production use. Do not reuse an earlier launch.
+
+#### 2026-12-22 · Selective wait return and final-position replay
+
+Operator preference for this machine from now on is to assume automatic
+Ubuntu return unless an intervention is reported. Still verify boot ID,
+one-shot consumption, matching release, recovery and exit evidence.
+Record discrepancies. Do not ask for routine return confirmation.
+
+Collected `8b068f389fe95d17` after Ubuntu boot
+`af37cff1-d19a-438f-b501-eb42e54b088a`, workspace `8ADF-57E0` session
+`0006633f6a7013b7-00`, exit SHA-256
+`bedee6c638494e3ec1d6aaf8598670723e3719696af2fc5575babf65608fbf5d`.
+Automatic return assumed per operator, consistent with clean desktop
+exit and changed boot. EFI, menu, recovery and Ubuntu loaders matched.
+GRUB emitted lookup warnings with empty next_entry. Only expected
+metadata changed among existing workspace files. Calibrated 100 Hz
+tick, SSD engines held without active commands, Wi-Fi fenced, translation
+off, GPU writes, retirement and grant zero.
+
+96 moves, 40 initially eligible. Seven pre-copy waits gained seven
+without losing any. Requested 3925 µs total and measured 3936 µs.
+The worker had 16 hits out of 20 short requests. Only seven arrived
+before copying, all seven confirmed by the fresh reading 65–72 µs
+after worker completion. No invalid samples, deadline misses or over-
+budget copies. Maximum fresh query to ordering 1041 µs. This leaves
+49 copies outside the modeled window. The final move to x=128 launched
+at line 971. It was drawn unconditionally. Dropping misses would have
+left x=144. Visibility and absence of tearing are unverified.
+
+From `8d602d068`, main `3f191f990`, unchanged pins. Simulate each move
+as an independent stop. Hold query overhead fixed and charge 1545 µs
+for the copy. Replace the full envelope in RAM including an older
+generation at the same x. The final move projects a 1539 µs wait and
+3104 µs to ordering. All 96 stops fit at nominal timing and with 500 µs
+added scheduling delay. Worst modeled ordering took 11319 and 11819 µs
+respectively. With 8000 µs extra, all 56 delayed samples missed. With
+20000 µs extra they also overran the deadline. Refused probes skipped
+all waits and credited zero fits. All 192 nominal and refused RAM
+images matched. 58 host tests passed.
+
+```sh
+python3 tools/pro121_stop_replay.py ../hardware-macbookpro12-1/select-8b068f389fe95d17/session-*/exit.log
+```
+
+The next diagnostic designates every sixth move as a scripted release,
+including move 96. For these 16 moves only, allow one wait toward the
+next opening within 10000 µs from the post-compose read or 3072 yields.
+Always refresh the scanline and draw the full envelope. A yield can
+overrun. Score release separately using consistent readings, fresh
+eligibility, 1545 µs copy allowance and 20000 µs overall limit. No
+worker reply is needed to finish. Other moves retain the previous
+short limits. No production scheduler, 100 Hz tick, USB timing or
+kernel changes. Keep PSR unchanged, GPU reset, retirement and VT-d
+blocked, SSD undisturbed and Wi-Fi fenced.

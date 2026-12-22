@@ -50,21 +50,24 @@ int main(int argc,char **argv) {
         struct coop_stagger s={0};
         long delay=i<16?0:delays[i%8];
         assert(coop_phase_delay(i)==delay);
-        assert(coop_wait_from(&s,coop_phase_delay(i),now));
+        assert(coop_wait_from(&s,coop_phase_delay(i),now,768));
         struct coop_stagger gap={0};
         struct glide_point sample={now-20,1089,now-10};
         long expect=coop_copy_delay(i,&sample,261,now);
         assert(expect==321);
-        assert(coop_wait_from(&gap,expect,now) && gap.end-gap.begin==324);
+        assert(coop_wait_from(&gap,expect,now,coop_gap_cap(i)) && gap.end-gap.begin==324);
         for(long pos=-1;pos<=1646;pos++) {
             sample.line=pos;
             long target=((1090-pos)*5440+536)/537+250;
             long wait=coop_copy_delay(i,&sample,target,sample.begin+20);
-            bool use=pos>=157 && pos<1090 && target<=1600 && delay+target<=3200;
+            bool release=i%6==5;
+            assert(coop_gap_cap(i)==(release?3072:768));
+            bool use=pos>=157 && pos<1090 && (release || (target<=1600 && delay+target<=3200));
             assert((wait>0)==use);
             if(use) {
                 assert(wait+20>=target && wait+20<=target+80);
-                assert(wait+20<=1600 && wait+20+delay<=3200);
+                if(release)assert(wait+20<=10000 && wait+20==target+80);
+                else assert(wait+20<=1600 && wait+20+delay<=3200);
                 assert(!coop_copy_delay(i,&sample,target,sample.begin+target));
                 sample.end=sample.begin+51;
                 assert(!coop_copy_delay(i,&sample,target,sample.end));
@@ -76,11 +79,18 @@ int main(int argc,char **argv) {
     }
     struct coop_stagger frozen={0},late={0},bad={0};
     cost=0;
-    assert(coop_wait_from(&frozen,2800,now) && frozen.yields==768);
+    assert(coop_wait_from(&frozen,2800,now,768) && frozen.yields==768);
+    struct coop_stagger frozen_stop={0},stop_gap={0},overshoot={0};
+    assert(coop_wait_from(&frozen_stop,9782,now,coop_gap_cap(95)) && frozen_stop.yields==3072);
+    cost=4;
+    assert(coop_wait_from(&stop_gap,9782,now,coop_gap_cap(95)));
+    assert(stop_gap.end-stop_gap.begin==9784 && stop_gap.yields==2446);
+    cost=21000;
+    assert(coop_wait_from(&overshoot,9782,now,coop_gap_cap(95)) && overshoot.yields==1);
     cost=4000;
-    assert(coop_wait_from(&late,2800,now) && late.yields==1);
+    assert(coop_wait_from(&late,2800,now,768) && late.yields==1);
     cost=-1;
-    assert(!coop_wait_from(&bad,2800,now));
+    assert(!coop_wait_from(&bad,2800,now,768));
     struct dispatch_row r=run(2000,100,0);
     assert(calls==2 && r.look[0].yields==14 && r.look[1].yields==1);
     assert(r.look[1].last_start==3400 && now==3500);
