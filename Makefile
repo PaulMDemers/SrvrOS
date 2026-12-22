@@ -5883,7 +5883,7 @@ test-pro121-psr-ownership: build/tests/pro121-psr-ownership$(HOST_EXE) build/tes
 	build/tests/pro121-psr-restore-owner$(HOST_EXE)
 build/tests/pro121-psr-restore-owner$(HOST_EXE): tools/test_pro121_psr_restore_owner.c kernel/diagnostics/pro121_psr_vm.c $(wildcard kernel/diagnostics/pro121_*.h)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -DPRO121_IRQ $< -o $@
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -DPRO121_IRQ -pthread $< -o $@
 build/tests/pro121-psr-ownership$(HOST_EXE): tools/test_pro121_psr_ownership.c kernel/src/intel_boot_claim.c kernel/diagnostics/intel_bdw_bcs_port.c $(wildcard kernel/diagnostics/pro121_*.h) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -DPRO121_IRQ -DPRO121_MAPPING_TRACE -DPRO121_AUX -Ikernel/include $(filter %.c,$^) -o $@

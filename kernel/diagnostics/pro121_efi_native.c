@@ -211,6 +211,7 @@ static bool platform_safe(bool usb) {
 
 #ifdef PRO121_PSR_DRY
 #include "pro121_psr_observer.h"
+struct psr_reservation pro121_psr_slot;
 static bool psr_safe(void) {
     return opened==closed && admitted() && bcm43602_engine_fenced();
 }

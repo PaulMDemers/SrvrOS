@@ -4,6 +4,8 @@
 #error Read-only IRQ observer required
 #endif
 #include "pro121_psr_port.h"
+#include "pro121_psr_reservation.h"
+extern struct psr_reservation pro121_psr_slot;
 #include "pro121_aux.h"
 
 enum { PSR_OBSERVATIONS=112 };
@@ -19,18 +21,26 @@ struct psr_observer {
     struct psr_trace *trace;
 };
 
+struct psr_observation {
+    struct psr_observer *observer;
+    uint64_t nonce;
+};
+
 static bool observer_bound(void *ctx,uint64_t ticket) {
-    const struct psr_observer *o=ctx;
+    const struct psr_observation *binding=ctx;
+    const struct psr_observer *o=binding->observer;
     const struct pro121_reader *r=o->reader;
     const struct pro121_efi_expected *x=o->boot;
     uint32_t cpu,smi;
-    return !r->synthetic && !x->synthetic && x->nonce==ticket && o->safe() &&
+    return psr_inside(&pro121_psr_slot,ticket) && !r->synthetic && !x->synthetic &&
+           binding->nonce && x->nonce==binding->nonce && o->safe() &&
            r->cpu(&cpu,&smi) && cpu==x->cpu && smi==x->smi &&
            r->config(4)==0x00900007 && (r->config(0x34)&255)==0x90 &&
            r->config(0x3c)==0x100 && r->config(0x90)==0xd005;
 }
 static bool observer_load(void *ctx,unsigned off,uint32_t *v) {
-    const struct psr_observer *o=ctx;
+    const struct psr_observation *binding=ctx;
+    const struct psr_observer *o=binding->observer;
     struct psr_trace *t=o->trace;
     if (!t || t->count>=PSR_OBSERVATIONS || !o->reader->words(off,1,v)) return false;
     t->row[t->count].offset=off;
@@ -64,14 +74,17 @@ static bool psr_baseline(const struct pro121_aux *a,uint64_t observed,
 }
 
 static bool psr_observe(struct psr_observer *o) {
-    struct psr_port p={.self=&p,.ctx=o,.ticket=o->boot->nonce,
+    uint64_t ticket=psr_reserve(&pro121_psr_slot);
+    if (!ticket) return false;
+    struct psr_observation binding={o,o->boot->nonce};
+    struct psr_port p={.self=&p,.ctx=&binding,.ticket=ticket,
                        .bound=observer_bound,.load=observer_load};
     struct psr_source s={.identity=&s,.ticket=p.ticket,.io=port_io(&p)};
     uint32_t mask;
-    if (!o->trace) return false;
-    o->trace->count=0;
-    return !s.io.set_masked && psr_snapshot(&s,&mask) && mask==PSR_INHERITED &&
+    if (o->trace) o->trace->count=0;
+    bool ok=o->trace && !s.io.set_masked && psr_snapshot(&s,&mask) && mask==PSR_INHERITED &&
            !s.revoked && psr_snapshot(&s,&mask) && mask==PSR_INHERITED && !s.revoked &&
            o->trace->count==PSR_OBSERVATIONS;
+    return psr_leave(&pro121_psr_slot,ticket,true) && ok;
 }
 #endif

@@ -254,13 +254,18 @@ static void port_cases(struct pro121_reader reader,struct pro121_efi_expected *x
     assert(trace.count==112);
     for (unsigned i=0;i<trace.count;i++)
         printf("pro121-psr-read: n=%u offset=%u value=%u\n",i,trace.row[i].offset,trace.row[i].value);
-    struct psr_port p={.self=&p,.ctx=&observer,.ticket=x->nonce,
+    trace.count=0; /* Independent manual port check after the full trace. */
+    uint64_t ticket=psr_reserve(&pro121_psr_slot);
+    struct psr_observation binding={&observer,x->nonce};
+    struct psr_port p={.self=&p,.ctx=&binding,.ticket=ticket,
                        .bound=observer_bound,.load=observer_load};
     struct psr_source s={0};
-    assert(!port_io(&p).set_masked && !psr_start(&s,port_io(&p),x->nonce));
+    assert(ticket && port_held(&p,ticket) && !psr_observe(&observer));
+    assert(!port_io(&p).set_masked && !psr_start(&s,port_io(&p),ticket));
     x->nonce++;
     assert(!port_held(&p,p.ticket));
     x->nonce--;
+    assert(psr_leave(&pro121_psr_slot,ticket,true) && !port_held(&p,ticket));
     x->synthetic=true;
     assert(!psr_observe(&observer));
     x->synthetic=false;

@@ -6,6 +6,7 @@
 #include <srvros/intel_boot_claim.h>
 #include <srvros/intel_bdw_bcs_port.h>
 
+struct psr_reservation pro121_psr_slot;
 static const struct pci_device gpu={
     .device=2,.vendor_id=0x8086,.device_id=0x162b,.class_code=3,
     .revision=9,.bar={0xc0000004,0,0xb000000c}
@@ -59,7 +60,7 @@ static void intervene(void) {
         /* A second observer has the same policy and nonce, but a distinct
          * struct, trace and port. No actual native reentry is asserted. */
         assert(intel_boot_claim(INTEL_BOOT_OBSERVER,&gpu));
-        assert(psr_observe(&second) && nested.count==112);
+        assert(!psr_observe(&second) && !nested.count);
         break;
     case MASK_PULSE: case CONSUMED:
         /* External actor in the model only. The observer has no setter. */
@@ -135,6 +136,6 @@ int main(void) {
         assert(!run(SMI,i,&actual));
         assert(run(PERSISTENT,i,&actual)==(i>=last_mask));
     }
-    puts("PASS 111 gaps: same-client reentry and two silent changes reproduced; SMI drift refused");
+    puts("PASS 111 gaps: same-client reentry blocked, two external changes still invisible; SMI drift refused");
     puts("PASS last mask read=102/112, persistent changes missed=10, exclusive ownership unproved");
 }

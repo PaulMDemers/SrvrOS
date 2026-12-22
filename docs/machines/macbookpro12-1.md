@@ -9962,3 +9962,40 @@ owner. A software reservation alone covers only participating clients.
 
 Run `make -j2 test-pro121-psr-ownership test-intel-boot-claim test-pro121-psr-source test-pro121-irq-lease`.
 Both new host tests also passed address and undefined behavior sanitizers.
+
+### Non-reentrant PSR reservation
+
+The dry observer uses one atomic slot for the Pro source. Its boot
+nonce remains a binding check. Each successful reservation instead
+receives a fresh 64-bit ticket for the lifetime of that slot. Two low
+bits encode free, reserved between calls and in use. Admission does
+one compare-and-exchange and never waits on an interrupted owner.
+An exhausted slot stays closed. Tickets must travel with callbacks,
+including cleanup, even if a session address is reused.
+
+The read-only path acquires before resetting the trace and releases
+on return. Existing native mapping failure guards still apply. The
+VM models one slot per RAM device and retains the reservation across
+polls, lost replies and incomplete restoration. A competing start
+cannot use an externally restored mask to take the source. Stale
+callbacks fail before reading mutable session fields. Recovery verifies
+the drain and inherited mask before release. Loss of the independent
+provider epoch leaves the reservation quarantined.
+
+The host test denied same-client reentry at all 111 gaps and retained
+the 112 exact reads from the archived dry trial. External changes can
+still escape the same trace. The reservation covers participating
+software only. No physical mask setter, acknowledgment or hardware
+permission was added. Native qualification of the previous read trace
+does not qualify this revised binary.
+
+Four host threads completed 512 rounds with one reservation winner,
+one successful start and one successful stop per round. Both ownership
+tests passed address and undefined behavior sanitizers. QEMU/KVM session
+`session-00066331a24769d9-00` blocked competing owners during active
+use and recovery, denied stale callbacks after reuse, passed 21 event
+and 11 fault cases, preserved the pending IRQ evidence and reached the
+default boot marker. Missing-record and absent-USB controls passed.
+
+Run `make -j2 test-pro121-psr-ownership`, then
+`make -j2 test-pro121-psr-port`, then `make -j2 vm-pro121-psr-source`.
