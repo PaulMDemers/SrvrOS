@@ -14,7 +14,6 @@
  * HTTPS records end in either the explicit PEM or a system trust marker.
  * Original HTTP-only records end immediately after the targets line. */
 #define SYSTEM_CA_MARKER "system-ca\n"
-#define SYSTEM_CA_MAX (512 * 1024)
 #define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + REPO_CA + 6)
 struct state {
     char saved[CACHE_BYTES], next[CACHE_BYTES], ca[REPO_CA + 1];
@@ -36,15 +35,15 @@ static int system_trust(const char *ca) {
 }
 
 /* Snapshot the bundle once per network command. Never copy it into a profile. */
-static int resolve_trust(struct state *state, struct repo_documents *docs) {
-    if (!system_trust(docs->ca)) return 1;
+static const char *resolve_trust(struct state *state, struct repo_documents *docs, int refresh) {
+    if (!system_trust(docs->ca)) return NULL;
     state->system_ca = malloc(SYSTEM_CA_MAX + 1);
     if (!state->system_ca ||
         !package_read_record(AT_FDCWD, system_ca_path(), state->system_ca, SYSTEM_CA_MAX + 1) ||
         !strstr(state->system_ca, "-----BEGIN CERTIFICATE-----") ||
-        strstr(state->system_ca, "PRIVATE KEY")) return 0;
+        strstr(state->system_ca, "PRIVATE KEY")) return "Cannot load system CA bundle.";
     docs->ca = state->system_ca;
-    return 1;
+    return repo_system_ca(state->system_ca, refresh);
 }
 
 static int split(char *record, struct repo_documents *docs) {
@@ -63,10 +62,10 @@ static int split(char *record, struct repo_documents *docs) {
         strlen(docs->targets) <= REPO_INDEX;
 }
 
-static int save(int dir, const char *data, size_t length) {
-    /* Writers share the repository lock. Discard any interrupted staging file. */
+int repo_save(int dir, const char *data, size_t length, mode_t mode) {
+    /* The caller holds the directory writer lock. Discard any interrupted staging file. */
     unlinkat(dir, "pending", 0);
-    int fd = openat(dir, "pending", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    int fd = openat(dir, "pending", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
     if (fd < 0) return 0;
     int ok = package_write_all(fd, data, length);
     if (close(fd)) ok = 0;
@@ -108,7 +107,8 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     }
     char *cursor = root + strlen(root) + 1;
     struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
-    if (!resolve_trust(state, &docs)) return "Cannot load system CA bundle.";
+    const char *trust = resolve_trust(state, &docs, 1);
+    if (trust) return trust;
     const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
     for (unsigned i = 0; i < 3; ++i) {
         size_t n = repo_get(&docs, paths[i], (unsigned char *)cursor, i == 2 ? REPO_INDEX : REPO_META);
@@ -129,7 +129,7 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
         memcpy(cursor, ca, size);
         cursor += size;
     }
-    if (!save(dir, next, (size_t)(cursor - next))) return "Cannot save repository state.";
+    if (!repo_save(dir, next, (size_t)(cursor - next), 0600)) return "Cannot save repository state.";
     printf("Repository generation %u: %u package(s).\n", version, state->catalog.count);
     return NULL;
 }
@@ -207,7 +207,8 @@ static const char *command(int dir, struct state *state, const char *home, int a
             if (contains(id->id, argv[2]) || contains(item->name, argv[2]))
                 printf("%s\t%s-%u\t%s\t%u bytes\n", id->id, id->version, id->revision, item->name, item->length);
         } else if (!strcmp(id->id, argv[download || preview ? 2 : 3])) {
-            if (!resolve_trust(state, &old)) return "Cannot load system CA bundle.";
+            const char *trust = resolve_trust(state, &old, 0);
+            if (trust) return trust;
             if (!download) return repo_install(&old, &state->catalog, item, home, preview);
             struct package *pkg = calloc(1, sizeof(*pkg));
             if (!pkg) return "Cannot allocate package.";
