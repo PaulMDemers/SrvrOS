@@ -21,20 +21,23 @@ static struct sta_result result;
 static bool claimed,armed;
 enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI, STOP_AFTER_SROM,
                 STOP_CHIPCONTROL, STOP_AFTER_CHIPCONTROL, STOP_R11, STOP_AFTER_SYNTHETIC_WORD,
-                STOP_AFTER_SYNTHETIC_PAIR, STOP_AFTER_SHADOW_PRODUCT, STOP_AFTER_SHADOW_VENDOR };
+                STOP_AFTER_SYNTHETIC_PAIR, STOP_AFTER_SHADOW_PRODUCT, STOP_AFTER_SHADOW_VENDOR,
+                STOP_AFTER_SYNTHETIC_WORD4 };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
 enum { D11_PAGE=0x18001000, D11_WRAPPER=0x18101000 };
-/* The first two halfwords come from the synthetic fixture. The two IDs
+/* Words 0, 1 and 4 come from the synthetic fixture. The two IDs
  * must come from the R11 identity capture, independently of PCI config. */
 enum { PRODUCT_INDEX=2, VENDOR_INDEX=3, R11_PRODUCT=0x0112, R11_VENDOR=0x106b };
-static const uint16_t shadow_expected[]={0x0001,0x0000,R11_PRODUCT,R11_VENDOR};
+enum { SYNTHETIC_WORD4=0x0000 };
+static const uint16_t shadow_expected[]={0x0001,0x0000,R11_PRODUCT,R11_VENDOR,SYNTHETIC_WORD4};
 _Static_assert(sizeof shadow_expected==sizeof receipt.shadow_words,"shadow receipt size");
 
 static unsigned shadow_limit(void) {
+    if(stop_at==STOP_AFTER_SYNTHETIC_WORD4)return 5;
     if(stop_at==STOP_AFTER_SHADOW_VENDOR)return 4;
     if(stop_at==STOP_AFTER_SHADOW_PRODUCT)return 3;
     if(stop_at==STOP_AFTER_SYNTHETIC_PAIR)return 2;
@@ -521,7 +524,7 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
     if(!blank(sizeof scratch))return &receipt;
     if(boundary>=STOP_AFTER_PI && pi!=PI_WORD)return &receipt;
     if(boundary>=STOP_AFTER_SHADOW_PRODUCT && product!=R11_PRODUCT)return &receipt;
-    if(boundary==STOP_AFTER_SHADOW_VENDOR && vendor!=R11_VENDOR)return &receipt;
+    if(boundary>=STOP_AFTER_SHADOW_VENDOR && vendor!=R11_VENDOR)return &receipt;
     size_t required=boundary>=STOP_AFTER_CHIPCONTROL?PRO112_CC_WITH_CHIPCONTROL:
                     boundary>=STOP_AFTER_SROM?PRO112_CC_WITH_SROM:PRO112_CC_READS;
     if(boundary>=STOP_RESELECT && (!cc || ncc!=required))return &receipt;
@@ -569,7 +572,7 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
         (stop_at>=STOP_AFTER_SROM && scratch.srom!=SROM_CONTROL) ||
         (stop_at>=STOP_AFTER_CHIPCONTROL && scratch.chipcontrol!=CHIPCONTROL_WORD) ||
         (stop_at>=STOP_AFTER_SHADOW_PRODUCT && scratch.product!=R11_PRODUCT) ||
-        (stop_at==STOP_AFTER_SHADOW_VENDOR && scratch.vendor!=R11_VENDOR) ||
+        (stop_at>=STOP_AFTER_SHADOW_VENDOR && scratch.vendor!=R11_VENDOR) ||
         result.reads!=register_reads() ||
         result.writes || result.attached || result.queried ||
         result.ring_count || result.map_count || result.active || result.packets ||
@@ -665,4 +668,10 @@ const struct pro112_stop_receipt *pro112_shadow_vendor_once(const struct limine_
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi,uint16_t product,uint16_t vendor) {
     return observe(map,STOP_AFTER_SHADOW_VENDOR,chip,erom,words,count,cc,ncc,pi,product,vendor);
+}
+
+const struct pro112_stop_receipt *pro112_synthetic_word4_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi,uint16_t product,uint16_t vendor) {
+    return observe(map,STOP_AFTER_SYNTHETIC_WORD4,chip,erom,words,count,cc,ncc,pi,product,vendor);
 }

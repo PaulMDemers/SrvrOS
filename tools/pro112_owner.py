@@ -151,7 +151,7 @@ if __name__ == "__main__":
     parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
     parser.add_argument("--chipword", type=Path, help="matching pre-attachment ChipControl session")
     parser.add_argument("--shadow-product", type=Path, nargs=2, metavar=("SHADOWID", "FULLROM"),
-                        help="replay product and vendor stops using the identity and R11 validation sessions")
+                        help="replay product, vendor and synthetic word 4 stops using the two R11 sessions")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
@@ -189,6 +189,8 @@ if __name__ == "__main__":
                             cases.append((binary, mode, measured))
                         if identity is not None:
                             cases.append((binary, "--shadow-product", measured + identity[:2]))
-                            cases.append((binary, "--shadow-vendor", measured + identity))
+                            # Word 4 is a host fixture. Both stops take exactly the two captured IDs.
+                            for mode in ("--shadow-vendor", "--synthetic-word4"):
+                                cases.append((binary, mode, measured + identity))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)

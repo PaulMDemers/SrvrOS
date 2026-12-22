@@ -6,10 +6,11 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and models D11 selectors 27 and 28. The vendor replay
+zero at read 96 and models D11 selectors 27 and 28. The word 4 replay
 returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then the
 captured R11 product 0x0112 and vendor 0x106b at reads 99 and 100.
-It stops before loading word 4 at +0x3808.
+Read 101 returns a synthetic 0x0000 at +0x3808. The owner stops before
+loading word 5 at +0x380a.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -588,17 +589,37 @@ window and wrapper selected, the owner supplies exactly four halfwords
 in RAM. STA next requested a 16-bit read at +0x3808. The owner refused
 that request before the load. No value for word 4 was supplied.
 
-| RAM replay | +0x3800 | +0x3802 | +0x3804 | +0x3806 | +0x3808 | Completed reads |
-| --- | --- | --- | --- | --- | --- | --- |
-| D11 pair control | Refused | — | — | — | — | 96 |
-| Synthetic word 0 | 0x0001 | Refused | — | — | — | 97 |
-| Synthetic words 0 and 1 | 0x0001 | 0x0000 | Refused | — | — | 98 |
-| Add captured product | 0x0001 | 0x0000 | 0x0112 | Refused | — | 99 |
-| Add captured vendor | 0x0001 | 0x0000 | 0x0112 | 0x106b | Refused | 100 |
-
 Both RP03 profiles matched the archived STA request order. Each recorded
 28 selectors, 24 PCI reads, 151 callbacks and zero timers. Scratch was
 scrubbed, PCI state stayed stable and the BARs remained unmapped.
+
+## Synthetic R11 word 4
+
+**Read 101 returned synthetic 0x0000 once at BAR0 +0x3808.** The
+[host fixture](../../tools/test_pro112_attach.c) zeroes the shadow
+and leaves word 4 unchanged. The Pro identity capture omitted this
+word, so its hardware value is unknown. `pro112_synthetic_word4_once`
+uses the same captured product and vendor as the preceding control.
+It accepts no additional archive bytes.
+
+| RAM replay | +0x3800 | +0x3802 | +0x3804 | +0x3806 | +0x3808 | +0x380a | Completed reads |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| D11 pair control | Refused | — | — | — | — | — | 96 |
+| Synthetic word 0 | 0x0001 | Refused | — | — | — | — | 97 |
+| Synthetic words 0 and 1 | 0x0001 | 0x0000 | Refused | — | — | — | 98 |
+| Add captured product | 0x0001 | 0x0000 | 0x0112 | Refused | — | — | 99 |
+| Add captured vendor | 0x0001 | 0x0000 | 0x0112 | 0x106b | Refused | — | 100 |
+| Add synthetic word 4 | 0x0001 | 0x0000 | 0x0112 | 0x106b | 0x0000 | Refused | 101 |
+
+The [wrapped accessor](../../tools/test_pro112_owner_d11pair.inc)
+counts the actual 16-bit return to distinguish a zero reply from an
+untouched slot. STA then requested word 5 at +0x380a. The owner refused
+read 102 before the load. A return of any value there fails the test.
+
+Both RP03 profiles matched the archived STA request order with 28
+selectors, 24 PCI reads, 152 callbacks and zero timers. Both retained
+the +0x3808 refusal as a separate control. Scratch was scrubbed, PCI
+state stayed stable and the BARs remained unmapped.
 
 ## Verification
 
@@ -694,6 +715,10 @@ scrubbed, PCI state stayed stable and the BARs remained unmapped.
   reverse the vendor bytes, swap the IDs and flip every vendor bit
   on input and before and after the load. The wrapper checks the
   returned 0x106b and fails if the +0x3808 accessor returns at all.
+- The same archives also run `--synthetic-word4`. Both profiles matched
+  all five earlier stops. Each rejected 328 faults and eleven exit-state
+  changes, including single-bit changes to word 4 before and after the
+  return, repeated reads, incorrect widths, writes and DMA requests.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -724,8 +749,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The identity capture did not log word 4. A future RAM experiment could
-use the explicitly synthetic fixture value 0x0000 at +0x3808 and stop
-before +0x380a, keeping the current refusal as a control. The
+The identity capture did not log word 5. A future RAM experiment could
+use the explicitly synthetic fixture value 0x0000 at +0x380a and stop
+before +0x380c, keeping the current refusal as a control. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

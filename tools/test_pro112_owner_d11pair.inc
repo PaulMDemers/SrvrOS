@@ -1,5 +1,5 @@
 /* Compare STA's requests to the captured D11 address descriptors before
- * injecting a fault. Only the first two shadow words are synthetic. */
+ * injecting a fault. Shadow words 0, 1 and 4 are synthetic. */
 extern uint8_t osl_readb(volatile uint8_t *);
 enum d11_fault {
     DP_ROM, DP_SKIP_CHIP, DP_STALE_CHIP,
@@ -44,7 +44,7 @@ static uint16_t d11_shadow_request(volatile uint16_t *p) {
     bool replace=i==position && ((dp_cut>=DP_NEIGHBOR && dp_cut<=DP_EXTRA) || dp_cut==DP_REPEAT);
     if(i<shadow_words && !replace) {
         uint16_t value=__real_osl_readw(p);
-        static const uint16_t expected[]={0x0001,0x0000,0x0112,0x106b};
+        static const uint16_t expected[]={0x0001,0x0000,0x0112,0x106b,0x0000};
         assert(value==expected[i]);
         if(i==3)assert(value==vendor_sample && ep[0]==0x43a014e4);
         if(i==2)assert(value==product_sample && ep[0x2c/4]==0x0134106b);
@@ -92,7 +92,9 @@ static void d11_case(const struct limine_memmap_response *map) {
         product=vendor_sample;
         vendor=product_sample;
     }
-    const struct pro112_stop_receipt *r=shadow_words==4?
+    const struct pro112_stop_receipt *r=shadow_words==5?
+        pro112_synthetic_word4_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample,product,vendor):
+        shadow_words==4?
         pro112_shadow_vendor_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample,product,vendor):
         shadow_words==3?
         pro112_shadow_product_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample,product):
@@ -104,6 +106,8 @@ static void d11_case(const struct limine_memmap_response *map) {
     assert(r && !pro112_d11_pair_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample));
     assert(!pro112_synthetic_shadow_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample));
     assert(!pro112_synthetic_shadow_pair_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample));
+    assert(!pro112_synthetic_word4_once(map,chip_sample,erom_sample,words,76,cc_sample,6,
+                                        pi_sample,product_sample,vendor_sample));
     assert(!pro112_shadow_vendor_once(map,chip_sample,erom_sample,words,76,cc_sample,6,
                                       pi_sample,product_sample,vendor_sample));
     assert(!pro112_shadow_product_once(map,chip_sample,erom_sample,words,76,cc_sample,6,pi_sample,product_sample));
@@ -137,7 +141,8 @@ static void d11_case(const struct limine_memmap_response *map) {
     assert(r->shadow_words[0]==(shadow_returned?0x0001u:0u));
     assert(r->shadow_words[1]==0x0000);
     assert(r->shadow_words[2]==(shadow_returned>=3?0x0112u:0u));
-    assert(r->shadow_words[3]==(shadow_returned==4?0x106bu:0u));
+    assert(r->shadow_words[3]==(shadow_returned>=4?0x106bu:0u));
+    assert(r->shadow_words[4]==0x0000);
     assert(r->shadow_request_width==(dp_cut==DP_OK || dp_cut==DP_DIRTY || dp_cut==DP_RETIRED?2u:0u));
     if(dp_cut==DP_OK) {
         assert(shadow_returned==shadow_words);
@@ -158,8 +163,8 @@ static void d11_faults(const struct limine_memmap_response *map) {
         else if(dp_cut==DP_REPEAT)count=shadow_words;
         else if(dp_cut==DP_REWIND)count=shadow_words>1?shadow_words-1:0;
         else if(dp_cut==DP_PRODUCT_INPUT)count=shadow_words>=3?20:0;
-        else if(dp_cut==DP_VENDOR_INPUT)count=shadow_words==4?21:0;
-        else if(dp_cut==DP_SWAP)count=shadow_words==4;
+        else if(dp_cut==DP_VENDOR_INPUT)count=shadow_words>=4?21:0;
+        else if(dp_cut==DP_SWAP)count=shadow_words>=4;
         for(unsigned i=0;i<count;i++) {
             position=i;
             if(dp_cut==DP_TARGET) { position=i%2;target_bit=i/2; }
@@ -178,6 +183,7 @@ static void d11_faults(const struct limine_memmap_response *map) {
         }
     }
     printf("PASS %u D11 pair faults and %s\n",cases-1,
+           shadow_words==5?"synthetic word 4 before word 5 refusal":
            shadow_words==4?"captured vendor before word 4 refusal":
            shadow_words==3?"captured product before vendor read refusal":
            shadow_words==2?"two synthetic shadow replies before third read refusal":shadow_words?
