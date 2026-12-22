@@ -547,6 +547,21 @@ device callbacks and display offline until reset. Shared scope is
 the xHCI driver, S3 fixture and receipts. No pin or Home changes.
 Main ed685b4dd, #681 and #590 remain independent.
 
+**First isolated USB command verified after S3.** Release
+a0bfe5cfc40bc332 from d0fdff2f2 saved session-000663307ba609f5-00.
+Four hashes, startup, installation and recovery verified. Thunderbolt
+was ready at the first check and the USB reservation passed. The
+reported 4 then 4 confirms command completion on fresh rings, halt,
+withdrawal of mastering and final checks. Neither a repeat nor the
+reset method was reported. No media transfer was attempted on wake.
+
+Next scope covers a private read on the same physical workspace
+port after reset. Match descriptors, serial, geometry and sector zero.
+Keep the old transport offline and writes revoked. No publication to
+Home. Shared scope is xHCI, USB storage, the S3 fixture and reports.
+No pin changes. Main 86cca508e adds the independent Air6,2 input
+include. PRs #681 and #590 remain separate.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
