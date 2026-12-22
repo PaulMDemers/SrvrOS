@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from pro121_coop import END, TIMED_END, measure, offset
+from pro121_coop import END, TIMED_END, STAGGER_END, measure, offset, stagger_delay
 from test_pro121_glide import motion
 
 
@@ -76,6 +76,31 @@ class Coop(unittest.TestCase):
             fields[col] = str(int(fields[col])+delta)
             with self.subTest(col=col, delta=delta), self.assertRaises(ValueError):
                 measure('\n'.join(lines[:n]+[' '.join(fields)]+lines[n+1:]), vm=True)
+
+    def test_stagger(self):
+        lines = fixture().replace(END, STAGGER_END).splitlines()
+        for n, line in enumerate(lines):
+            if line.startswith('pro121-coop: '):
+                # In this fixture only the second check yields, once.
+                lines[n] += ' 0 '+line.split()[8]
+        shifts = []
+        for i in range(96):
+            end = 1+i*30000
+            delay = stagger_delay(i)
+            shifts.append(f'pro121-stagger: {i} {end-delay} {end-4 if delay else 0} {end} {delay//4}')
+        text = '\n'.join(lines).replace(STAGGER_END, '\n'.join(shifts+[STAGGER_END]))
+        result = measure(text)
+        self.assertEqual((result['waited'],result['waited_fits'],result['beyond_32']), (24,24,0))
+        self.assertEqual((result['stagger']['shifted'],result['stagger']['capped']), (70,0))
+        for bad in (text.replace(shifts[1], ''), text.replace(shifts[1], shifts[0]),
+                    text.replace(STAGGER_END, TIMED_END), text.replace(shifts[0], shifts[0]+'1')):
+            with self.assertRaises(ValueError):
+                measure(bad)
+        for col,delta in ((2,-30000),(3,4),(4,1),(4,-1),(5,400)):
+            fields=shifts[17].split()
+            fields[col]=str(int(fields[col])+delta)
+            with self.subTest(col=col), self.assertRaises(ValueError):
+                measure(text.replace(shifts[17],' '.join(fields)))
 
     def test_worker(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -20,6 +20,9 @@ static struct glide_point glide_sample(void) {
 
 #ifdef SRVROS_PRO121_DISPATCH
 #include "pro121_dispatch.h"
+#ifdef SRVROS_PRO121_COOP
+static struct coop_stagger glide_stagger[GLIDE_COUNT];
+#endif
 #endif
 
 static bool glide_step(struct session *s,uint64_t ready) {
@@ -59,6 +62,9 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
     if(!c->pixels || c->scale!=2 || c->stride!=2560 || c->width!=1280 || c->height!=800 ||
        frame->scale!=2 || glide_count>=GLIDE_COUNT)return false;
     struct glide_row *r=&glide_rows[glide_count];
+#ifdef SRVROS_PRO121_COOP
+    if(!coop_stagger_move(&glide_stagger[glide_count],glide_count))return false;
+#endif
     r->before=glide_sample();
     compose_frame_rect(frame,(struct desk_rect){128,160,528,384});
     r->launch=glide_sample();
@@ -84,6 +90,9 @@ static void glide_report(void) {
 #endif
     for(unsigned n=0;n<4;n++) {
 #ifdef SRVROS_PRO121_DISPATCH
+#ifdef SRVROS_PRO121_COOP
+        if(ui_logger && life_state(&ui_logger->logs[(ui_logger->log_write+2)%LIFE_LOG_SLOTS].state)!=LIFE_IDLE)return;
+#endif
         if(ui_logger && life_state(&ui_logger->logs[(ui_logger->log_write+1)%LIFE_LOG_SLOTS].state)!=LIFE_IDLE)return;
 #endif
         if(ui_logger && life_state(&ui_logger->logs[ui_logger->log_write].state)!=LIFE_IDLE)return;
@@ -91,7 +100,7 @@ static void glide_report(void) {
         if(i==GLIDE_COUNT) {
 #ifdef SRVROS_PRO121_DISPATCH
 #ifdef SRVROS_PRO121_COOP
-            desk_log("pro121-coop-end: joined=1 yields=384 wait_us=1500 policy=observe\n");
+            desk_log("pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 policy=observe\n");
 #else
             desk_log("pro121-dispatch-end: joined=1 policy=observe\n");
 #endif
@@ -100,6 +109,10 @@ static void glide_report(void) {
             return;
         }
 #ifdef SRVROS_PRO121_DISPATCH
+#ifdef SRVROS_PRO121_COOP
+        const struct coop_stagger *t=&glide_stagger[i];
+        desk_log("pro121-stagger: %u %ld %ld %ld %u\n",i,t->begin,t->last_start,t->end,t->yields);
+#endif
         dispatch_log(i);
 #endif
         const struct glide_row *p=&glide_rows[i];

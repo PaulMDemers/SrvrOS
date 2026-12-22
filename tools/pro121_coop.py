@@ -11,15 +11,53 @@ from pro121_glide import eligible, measure as motion
 END = 'pro121-coop-end: joined=1 policy=observe'
 TIMED_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 policy=observe'
 
+STAGGER_END = 'pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 policy=observe'
+
+
+def stagger_delay(i):
+    return 0 if i < 16 else (0,1600,800,2400,400,2000,1200,2800)[i%8]
+
+
+def check_stagger(text, body, marker, launches):
+    count = text.count('pro121-stagger:')
+    if marker != STAGGER_END:
+        if count:
+            raise ValueError('unexpected stagger records')
+        return None
+    records = [s for s in body.split(marker)[0].splitlines() if s.startswith('pro121-stagger:')]
+    if count != 96 or len(records) != count:
+        raise ValueError('incomplete stagger evidence')
+    last = capped = 0
+    errors = []
+    for src, record in zip(launches, records, strict=True):
+        if not re.fullmatch(r'pro121-stagger:(?: [0-9]{1,12}){5}', record):
+            raise ValueError('malformed stagger record')
+        i, begin, issued, end, n = map(int, record.split()[1:])
+        if i != src[0] or not 0 < begin <= end <= src[3] or begin < last:
+            raise ValueError('stagger outside move boundary')
+        last = src[-1]
+        delay = stagger_delay(i)
+        if not delay:
+            if n or issued or begin != end:
+                raise ValueError('altered control move')
+            continue
+        if (not 1 <= n <= 768 or not begin <= issued <= end or issued >= begin+delay
+                or (n == 1 and issued != begin) or (n < 768 and end < begin+delay)):
+            raise ValueError('invalid stagger yield')
+        capped += n == 768
+        errors.append(end-begin-delay)
+    return dict(shifted=len(errors), capped=capped, error_us=stats(errors))
+
 
 def measure(text, vm=False):
     baseline = motion(text, vm=vm)
     body = text.split('pro121-cycle: Help rendered')[1].split('pro121-cycle: requesting normal exit')[0]
-    timed = TIMED_END in body.splitlines()
-    marker = TIMED_END if timed else END
+    marker = next((m for m in (STAGGER_END, TIMED_END) if m in body.splitlines()), END)
+    timed = marker != END
     cap = 384 if timed else 32
     raw = [s for s in body.split(marker)[0].splitlines() if s.startswith('pro121-coop:')]
     launches = [list(map(int, s.split()[1:])) for s in text.splitlines() if s.startswith('pro121-glide:')]
+    stagger = check_stagger(text, body, marker, launches)
     expected = [r for r in launches if 0 < offset(r[7]) <= 3500]
     if (not expected or len(raw) != len(expected) or text.count('pro121-coop:') != len(raw)
             or text.count('pro121-coop-end:') != 1 or marker not in body.splitlines() or 'pro121-dispatch:' in text):
@@ -76,7 +114,12 @@ def measure(text, vm=False):
         rows.append(dict(index=i, control=control, entry_us=entered-query, yields=cap-budget,
                          looks=looks, fit=any(o['fit'] for o in looks)))
         last_end = now
-    return dict(motion=baseline, yield_cap=cap, wait_limit_us=1500 if timed else None,
+    waited = [r for r in rows if r['yields'] and not r['control']]
+    return dict(motion=baseline, stagger=stagger, waited=len(waited),
+                waited_fits=sum(r['fit'] for r in waited),
+                beyond_32=sum(r['yields']>32 for r in waited),
+                beyond_32_fits=sum(r['fit'] and r['yields']>32 for r in waited),
+                yield_cap=cap, wait_limit_us=1500 if timed else None,
                 exhausted=sum(r['yields']==cap for r in rows),
                 elapsed_us=stats([r['looks'][-1]['elapsed_us'] for r in rows]),
                 final_error_us=stats([r['looks'][-1]['error_us'] for r in rows]), requests=len(rows), controls=sum(r['control'] for r in rows),

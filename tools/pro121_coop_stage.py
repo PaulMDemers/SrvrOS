@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 import hardware_boot as boot
-from pro121_coop import TIMED_END
+from pro121_coop import STAGGER_END
 
 VERSION = 'ram-usb-v1-pro121-auto-desktop-8adf57e0'
 # Match the kernel of dispatch release 68c73db79a93b2ed exactly.
@@ -30,7 +30,7 @@ def stage():
         for name, src in sources.items():
             shutil.copyfile(boot.ROOT/'build'/src, target/name)
         hashes = {name:boot.digest(target/name) for name in sources}
-        if hashes['srvros.elf'] != KERNEL or TIMED_END.encode() not in (target/'initramfs.tar').read_bytes():
+        if hashes['srvros.elf'] != KERNEL or STAGGER_END.encode() not in (target/'initramfs.tar').read_bytes():
             raise ValueError('wrong scan kernel or desktop')
         release = boot.release_id(hashes, VERSION)
         for name in ('limine.conf', 'loader/limine.conf'):

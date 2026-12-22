@@ -2,6 +2,27 @@
  * authority. The control clock starts on worker entry only for an absent
  * line probe. A valid launch always retains its original time budget. */
 enum { COOP_YIELDS=384, COOP_WAIT=1500, COOP_LEAD=600, COOP_LIMIT=3500 };
+/* Vary the diagnostic workload before composition, independently of all
+ * panel observations. Leave the first 16 moves at the original cadence. */
+struct coop_stagger {
+    long begin,last_start,end;
+    unsigned yields;
+};
+static bool coop_stagger_move(struct coop_stagger *s,unsigned i) {
+    static const unsigned order[]={0,4,2,6,1,5,3,7};
+    long delay=i<16?0:400*order[i%8];
+    s->begin=s->end=srv_monotonic_us();
+    if(s->begin<=0)return false;
+    while(s->end-s->begin<delay && s->yields<768) {
+        s->last_start=s->end;
+        srv_yield();
+        s->yields++;
+        s->end=srv_monotonic_us();
+        if(s->end<s->last_start)return false;
+    }
+    return true;
+}
+
 struct coop_look {
     unsigned yields,first,last;
     long last_start;

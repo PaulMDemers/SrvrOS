@@ -11155,3 +11155,49 @@ change to PSR, GPU reset or retirement, VT-d, SSD handling, Wi-Fi
 fencing, the 100 Hz tick or USB timing. After the trial confirm the
 automatic return and collect once with `python3 -I collect.py` from
 the handoff directory. Do not rearm a prior attempt.
+
+#### 2026-12-22 · Timed cooperative return and phase coverage
+
+Automatic return confirmed for `683cfd68868b1866`, boot
+`8f2c92d6-bccf-4f1a-948c-247ebac65b3c`. Collected workspace
+`8ADF-57E0` session `0006633efa14d687-00`, exit SHA-256
+`37b67980b8cec437330fb2fd7fac4ccca48ce03160f556555c24a19b895bc1bd`.
+Only metadata changed among previous files. Recovery, EFI and Ubuntu
+loaders verified. GRUB device lookup warnings persisted, with an empty
+one-shot. Normal automatic exit and cleanup, 100 Hz tick, SSD engines
+held with no active commands, Wi-Fi fenced, no GPU writes, retirement,
+ownership grant or translation activation.
+
+All 96 moves completed. 39 immediate modeled fits, 13 per speed, no
+rejected triples, late or over-budget copies. Maximum query to order
+1061 µs. The 19 short retry requests all matched on the first read,
+lines 1114–1177. Worker entry took 1038–1056 µs from query. The sample
+started 2–3 µs later, from 8 µs early to 633 µs after target. All were
+current and within deadline. Zero yields or follow-ups. The launch lines
+were 1011–1073 and the unconditional original copy was already complete.
+This does not validate waiting on an early entry or visible tear removal.
+
+From `bc8f4086a`, main `3f191f990`, unchanged pins. Change only the
+cooperative diagnostic and evidence tooling. Preserve the first 16 moves
+and vary workload start before composition for the remaining 80. Eight
+fixed offsets from 0 to 2800 µs are independent of line readings. Stop
+requesting extra yields at each offset or 768 attempts. Retain actual
+times and counts separately from the 384-yield worker. Keep all original
+copies, eligibility, generation and deadline checks. No production or
+kernel changes. Keep PSR unchanged, GPU reset, retirement and VT-d
+blocked, USB timing unchanged, SSD undisturbed and Wi-Fi fenced.
+
+```sh
+for dir in ../hardware-macbookpro12-1/{coop-69f0bebd3243a02c,timed-683cfd68868b1866}
+do
+    python3 tools/pro121_stagger_replay.py "$dir"/session-*/exit.log
+done
+```
+
+Replay rotated each native trace through 1646 starting lines. Holding
+other timings fixed, 1062 and 1059 starting lines respectively had no
+opportunity with 789–1382 µs remaining across the measured worker
+entry range. With the offsets each trace had 1–8 opportunities per
+starting line, median three. This estimates coverage only. Scheduling
+and the actual phase can change. 54 host tests passed, including
+overshoot, frozen and reversing clocks and corrupted receipts.
