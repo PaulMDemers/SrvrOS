@@ -10125,3 +10125,32 @@ binding failures and 28 identity/header/command faults. Replay tests
 cover missing rows, swapped profile, BAR drift, disabled and wide
 windows and address overlap. Native evidence requires a separate
 one-shot boot and replay with `irq=True, routing=True`.
+
+### Native routing result · 22 December 2026
+
+Release `6224165b7a2c4cc1` from `0098e82f5` returned one verified
+session, `session-00066332ca18ab44-00`. Both 81-word samples matched
+exactly. The three USB snapshots agree. All four IRQ brackets were
+quiet and the reader pair had zero blockers. Configuration writes
+and grants were zero.
+
+* Host 8086:1604 reported DEVEN 0x31 (PEG function bits clear),
+  PCIEXBAR 0xe0000001, GGC 0x2c1 and locked TOLUD 0x90000000.
+  TSEG, GTT stolen and data stolen bases were 0x8b000000, 0x8b800000
+  and 0x8c000000 respectively.
+* The MMIO base was 0xc0000000. The PSR DWORDs were above TOLUD and
+  outside the graphics aperture. BAR4 confirmed the index/data pair
+  at 0x3000 and 0x3004 with I/O decode enabled. Neither port was used.
+* All 15 downstream windows matched the archived Ubuntu assignments
+  in both samples. Eight were disabled. The other seven missed both
+  targets in their respective spaces. VGA forwarding was clear on
+  all five ports.
+
+This resolves the native BAR4 and window placement questions. Upstream
+OPI forwarding, processor firmware and internal GPU access remain
+unverified. Keep physical mask changes disabled. Wi-Fi remained fenced,
+translation was off and both samples showed running AHCI command and
+receive engines with no active command. The current and recovery
+payloads verified. Ubuntu boot ID changed and GRUB next_entry was empty.
+The archive is in `hardware-macbookpro12-1/routing-6224165b7a2c4cc1`
+beside the checkout.
