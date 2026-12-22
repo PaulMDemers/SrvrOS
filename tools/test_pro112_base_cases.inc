@@ -23,7 +23,7 @@ static void base_case(unsigned rx,unsigned tx,unsigned pointer,unsigned align,
     }
     probe_cases++;
 }
-static void base_cases(void) {
+static void probe_baseline(void) {
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     pi_model=ctl_model=tracing=true;
@@ -31,6 +31,9 @@ static void base_cases(void) {
     ctl_input[0]=0x12340000;
     pmu_input=UINT32_MAX;
     assert(!run(0x200) && report.error==14 && cursor==REQUESTS && poll_runs==20);
+}
+static void base_cases(void) {
+    probe_baseline();
     const unsigned full=CLIENT_PEAK+2*VECTOR_SPACE;
     for(unsigned i=0;i<32;i++) {
         unsigned bit=1u<<i;
@@ -48,4 +51,41 @@ static void base_cases(void) {
     assert(probe_cases==160 && probe_cuts==76 && probe_denials==68);
     printf("PASS RX/TX mask probes: %u cases, %u interrupted, %u DMA allocation requests refused, no mappings\n",
            probe_cases,probe_cuts,probe_denials);
+}
+
+static void descriptor_case(unsigned fail,bool empty_mac) {
+    struct descriptor_trial trial={.fail=fail,.empty_mac=empty_mac};
+    struct base_probe t={.cut=UINT32_MAX};
+    probe_plan(&t,16,16,0,0xff0);
+    desc=&trial;
+    probe_script=&t;
+    descriptor_plan();
+    wrapper_case(0x1008,0x1008,3,sizeof pool);
+    desc=NULL;
+    probe_script=NULL;
+    assert(t.index==t.count && t.writes==5 && !t.denied);
+    assert(trial.requests==(fail?fail:empty_mac?9:10));
+    assert(trial.issued==trial.requests-(fail!=0));
+    for(unsigned i=0;i<trial.issued;i++)assert(!trial.live[i].length);
+    assert(report.ring_count==trial.issued && report.ring_frees==trial.issued);
+    assert(!report.allocated && !report.timers && !run(0x200));
+    if(fail || empty_mac) {
+        assert(!report.attached && !report.queried && !report.detach_started);
+        assert(report.error==(empty_mac?22:fail==10?103:19));
+    } else {
+        assert(trial.peak_live==6 && trial.count==124);
+        assert(report.attached && report.queried && !report.error);
+        assert(report.detach_started && report.detach_returned && report.reclaimed==1);
+        assert(retirement.source==PRO112_PCI_ID && report.rev.boardrev==0x2420);
+        assert(report.rev.phy==11 && report.rev.radio==0x42069000);
+        printf("PASS synthetic GET_REVINFO board=%x rev=%x core=%u, %u allocations, peak live %u, all freed, detached, still refused\n",
+               report.rev.board,report.rev.boardrev,report.rev.core,trial.issued,trial.peak_live);
+    }
+}
+static void descriptor_cases(void) {
+    probe_baseline();
+    descriptor_case(0,true);
+    for(unsigned i=1;i<=10;i++)descriptor_case(i,false);
+    descriptor_case(0,false);
+    puts("PASS missing MAC and ten allocation failures, no DMA mappings or publication");
 }

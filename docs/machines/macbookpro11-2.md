@@ -10,6 +10,48 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Descriptor storage replay · 21 December 2026
+
+Based on 84df96f1e with main ed685b4dd and open PRs reviewed.
+**The pinned private STA object returned a core, answered GET_REVINFO
+and completed wlc_detach in RAM.** The Pro owner still rejected the
+session. The first refused access remains ChipCommon +28 and the
+identity inputs are synthetic. No native permission follows.
+
+The new [descriptor model](../../tools/test_pro112_descriptors.inc)
+runs inside test-pro112-attach-local as --descriptors. It reuses
+the Air arena allocator with a fixed synthetic base of 0x01000000 and
+a separate 4 MiB host array. The returned numbers are offsets plus
+that base, never device addresses. Each allocation must be aligned,
+zeroed, nonoverlapping and in bounds. Each free must match a live
+identifier, byte count and host pointer. No packet mapping, queue
+publication, master callback, radio up or hardware access.
+
+With the initial ff0 alignment reply and three later zero replies,
+STA made nine 16 KiB requests including four retries with 14-bit
+alignment. A separate 64 KiB request followed. Six buffers were live
+at peak. The 124 additional accesses in the complete script check
+offset, bank, width, direction and every requested store value. All
+replies after the passive inventory are modeled. Clock and reset
+samples are independent of the stores. The script exercises control
+flow without establishing hardware sequencing.
+
+| Hosted case | Outcome |
+| --- | --- |
+| Fail each of the first nine requests | Error 19 with earlier allocations freed |
+| Deny the tenth request | Error 103 with all nine prior allocations freed |
+| All-zero synthetic station address | Error 22 after the first nine allocations, all freed |
+| Locally invented station address in R11 words 72–74 with updated CRC | Driver error 0, queried and detached once, no pending callbacks, one timer reclaimed, all ten allocations freed |
+
+The [cases](../../tools/test_pro112_base_cases.inc) require zero
+remaining allocations and timers, selector restoration, arena erasure,
+quarantine and blocked reentry. The synthetic reply combined PCI board
+0134 and shadow revision 2420 with core 42, PHY 11 and radio 42069000.
+Do not treat the combination as a measured Pro board tuple. The old
+allocation refusal and pre-queue stop cases still run independently.
+Next compare a complete replay against the Air access policy, accounting
+for each refused operation before considering any native change.
+
 ### RX base register probe · 21 December 2026
 
 From 2f02c33b6, main ed685b4dd and open PRs reviewed. **The initial

@@ -1,5 +1,5 @@
 /* Private host replay only. The inputs are independent replies, never
- * values from a device. No ring address or descriptor is returned. */
+ * values from a device. Only the descriptor fixture may return synthetic addresses. */
 enum { VECTOR_BYTES=8192, VECTOR_SPACE=VECTOR_BYTES+16 };
 struct base_probe {
     struct { unsigned off,value; bool write; } op[20];
@@ -68,6 +68,7 @@ static void *probe_vector(void *os,unsigned n) {
 void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
     struct base_probe *t=probe_script;
     assert(t && t->index==t->count && t->acquired==2 && !t->denied);
+    if(desc)return descriptor_alloc(os,n,bits,total,pa);
     assert(n==16384 && bits==t->alignment && !bus->master);
     t->denied++;
     return NULL;

@@ -1,4 +1,4 @@
-/* Host-only PCI owner. No PCI device, persistent state or DMA callback.
+/* Host-only PCI owner. No PCI device, persistent state or device DMA.
  * Optional local STA runs use only the recorded ROM and fabricated MMIO. */
 #ifdef NDEBUG
 #error This test requires assertions
@@ -8,9 +8,10 @@
 #include <string.h>
 #define SRVROS_PRO112_ATTACH_MODEL
 /* Host-only hooks. MMIO requests pass through adapter validation.
- * Private DMA entry points fail immediately if reached. */
+ * Descriptor storage is host-only. Packet mapping always aborts. */
 #ifdef PRO112_PRIVATE
-#define osl_dma_alloc_consistent unused_dma_alloc
+#define osl_dma_alloc_consistent host_ring_alloc
+#define osl_dma_free_consistent host_ring_free
 #define osl_dma_map unused_dma_map
 #define osl_malloc checked_malloc
 #define osl_mfree checked_mfree
@@ -27,6 +28,7 @@
 #include "test_pro112_restore.inc"
 #undef osl_writel
 #undef osl_dma_alloc_consistent
+#undef osl_dma_free_consistent
 #undef osl_dma_map
 #undef osl_malloc
 #undef osl_mfree
@@ -127,7 +129,7 @@ struct phy_trial {
     unsigned bytes,requests,frees,step,deny_mask,required;
     uint16_t data[PHY_PAIRS];
 };
-/* No DMA allocation or mapping service is available to the private replay. */
+/* No packet mapping service is available to the private replay. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     assert(false);
 }
@@ -141,8 +143,10 @@ struct wrapper_trial {
 };
 static struct wrapper_trial *wrapper;
 static struct phy_trial *exchange;
+#include "test_pro112_descriptors.inc"
 #include "test_pro112_base_probe.inc"
 void *osl_malloc(void *os,unsigned n) {
+    if(desc && desc->requests)return checked_malloc(os,n);
     if(probe_script && wrapper->samples==2)return probe_vector(os,n);
     if(wrapper && wrapper->samples) {
         assert(wrapper->samples==1 && !wrapper->requests && n==CLIENT_BYTES);
@@ -196,8 +200,11 @@ static void inspect_allocation(void) {
         if(probe_script && !report.timed_out) {
             assert(x->frees==1 && probe_script->client_frees==1);
             assert(probe_script->freed==probe_script->acquired);
-            assert(!report.allocated && !report.timers && report.error==19);
-            assert(report.peak==CLIENT_PEAK+VECTOR_SPACE*probe_script->acquired);
+            assert(!report.allocated && !report.timers);
+            if(!desc) {
+                assert(report.error==19);
+                assert(report.peak==CLIENT_PEAK+VECTOR_SPACE*probe_script->acquired);
+            }
         } else if(wrapper->block) {
             assert(!x->frees && report.peak==CLIENT_PEAK);
             assert(((uint32_t *)x->block)[-1]==bytes);
@@ -450,6 +457,10 @@ static void synthetic_shadow(unsigned mask,bool erased,uint16_t signature,bool f
     data[1]=erased?0xff:0;
     data[128]=(uint8_t)signature;
     data[129]=(uint8_t)(signature>>8);
+#ifdef PRO112_PRIVATE
+    /* Local synthetic address, R11 words 72..74, before computing CRC. */
+    if(desc && !desc->empty_mac) { data[145]=2;data[148]=1; }
+#endif
     /* Shortest first. A deliberately damaged prefix is still covered
      * by the enclosing checksum. No nested footers in the plain R11 case. */
     const unsigned lengths[]={64,220,WORDS},revision[]={3,9,11};
@@ -638,6 +649,7 @@ static unsigned next_bank,next_offset,next_width,next_after;
 static bool next_write;
 static bool model_allowed(uintptr_t p,unsigned n,bool write) {
 #ifdef PRO112_PRIVATE
+    if(desc && probe_script->index==probe_script->count)return descriptor_register(p,n,write);
     if(exchange && exchange->step==2*PHY_PAIRS) {
         if(polling)return poll_request(p,n,write);
         assert(!write && n==4 && p==(uintptr_t)regs+0x190);
@@ -775,14 +787,16 @@ static bool attach_and_retire(void) {
     retirement.outstanding=report.allocated;
     retirement.timers=report.timers;
     retirement.packets=report.packets;
-    unsigned permitted=echoes;
+    unsigned permitted=echoes,expected_rings=0;
 #ifdef PRO112_PRIVATE
     if(stage)permitted+=stage->accepted;
     if(probe_script)permitted+=probe_script->writes;
+    if(desc) { permitted+=desc->writes;expected_rings=desc->issued; }
     assert(report.writes==verified_stores);
 #endif
     retirement.restored=restored && pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
-        !report.ring_count && !report.map_count && !report.rx_maps && !report.tx_maps && !report.active &&
+        report.ring_count==expected_rings && report.ring_frees==expected_rings &&
+        !report.map_count && !report.rx_maps && !report.tx_maps && !report.active &&
         !report.up && !report.powered && report.writes==permitted;
     memset(pool,0,sizeof pool);
     memset(regs,0,sizeof regs);
@@ -1120,7 +1134,9 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
                               .limit=16+4*retries};
     pattern=&t;
     reset_test=&probe;
-    replay_failure();
+    if(desc) {
+        assert(!run(0x200) && retirement.claimed);
+    } else replay_failure();
     reset_test=NULL;
     pattern=NULL;
     assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
@@ -1128,7 +1144,16 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     assert(!probe.run && probe.polls==(2+2*retries)*(clear_at?clear_at:501));
     unsigned extra=(exchange?exchange->step/2:0)+(polling?polling->writes:0);
     assert(denied_writes==58+retries+extra && !ops.master);
-    assert(report.writes==(probe_script?probe_script->writes:0));
+    assert(report.writes==(probe_script?probe_script->writes:0)+(desc?desc->writes:0));
+    if(desc) {
+        assert(desc->index==desc->count && report.refused==BAD_REG && report.detail==0x28);
+        assert(!report.timed_out && !report.packets && !report.pending && !report.active);
+        assert(!report.map_count && !report.unmaps && !report.staged && !report.mastered);
+        assert(!report.published && !report.up && !report.powered);
+        assert(retirement.restored && retirement.scrubbed && retirement.quarantined);
+        assert(!retirement.observed && !report.transaction_clean);
+        return;
+    }
     assert(report.refused==BAD_REG && report.detail==0x28 && !report.attached && !report.queried);
     assert(!report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
     assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
@@ -1195,7 +1220,8 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     assert(report.timed_out==(reached && !normal_return));
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
-    assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0)+(probe_script?probe_script->reads:0));
+    assert(report.reads==345+(reached?supplied:0)+(polling?polling->reads:0)+(probe_script?probe_script->reads:0)
+           +(desc?desc->reads:0));
     assert(denied_reads==10072+(reached?PHY_PAIRS-supplied:0)+(polling?polling->denials:0));
     if(!fit)assert(report.error==17 && !report.allocated);
 }
@@ -1416,6 +1442,7 @@ int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
+    if(argc==2 && !strcmp(argv[1],"--descriptors")) { descriptor_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }
     assert(argc==1);
     /* Sweep the index with synthetic low bits and with the actual low
