@@ -532,6 +532,21 @@ Keep the normal scheduler parked to reset on the Air. Shared scope is
 clock, interrupt gates and the S3 fixture. No pin change or ordinary
 Home change. Main ed685b4dd, #681 and #590 remain independent.
 
+**Isolated timer delivery verified on the Air.** Release
+94b96c95c7413ebb from 448edbf21 saved session-000663300b5aac8b-00.
+All four hashes, startup, installed payload and recovery verified.
+Thunderbolt was ready on the first sample. The reported 4 then 4
+requires the PCI comparison, three timer deliveries with CPU0 parked
+and the original interrupt table restored. No repeated pair or reset
+method was reported. The disk stayed offline through wake.
+
+Next scope covers the Air-only xHCI command path after timer recovery.
+Check DMA translation and protection, bind fresh rings with no active
+slots, request one No Op, halt and clear mastering. Keep storage,
+device callbacks and display offline until reset. Shared scope is
+the xHCI driver, S3 fixture and receipts. No pin or Home changes.
+Main ed685b4dd, #681 and #590 remain independent.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
