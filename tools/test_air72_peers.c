@@ -32,7 +32,15 @@ static void root_write(const struct pci_device *p,uint8_t off,uint32_t value,boo
     assert(half==(air_root_bridge(i) && off==0x1c));
     assert(air_root_bridge(i) ? (off>=0x18 && off<=0x24) : (off==16 || off==24 || off==32));
     assert(!(off&3));
+    if (off==0x18 && air_root_bridge(i)) {
+        assert(!((cfg[i][6]^value)&0xff000000u));
+        uint32_t live[AIR_ROOT_BRIDGES];
+        for (unsigned n=0;n<AIR_ROOT_BRIDGES;n++) live[n]=cfg[AIR_FIRST_BRIDGE+n][6];
+        live[i-AIR_FIRST_BRIDGE]=value;
+        assert(air_bus_ranges(live,false));
+    }
     ++root_writes;
+    if (usb_fault>=119 && usb_fault<=122 && root_writes==usb_fault-118) return;
     if (usb_fault==94 || (usb_fault==105 && root_writes==2)) return;
     if (half) value|=cfg[i][off/4]&0xffff0000;
     cfg[i][off/4]=value;
@@ -223,10 +231,12 @@ static void test_air_wake(void) {
         12, 41, 14, 14, 14, 14, 13, 14, 14, 12,
         12, 12, 41, 41, 13, 41, 31, 31, 31, 31,
         13, 13, 13, 13, 32, 13, 13, 13, 13, 13,
-        13, 13, 32, 31, 13, 31, 13, 13, 21, 22,
-        22, 22, 22, 22, 22, 41, 41, 33, 34, 23,
-        32, 42, 43, 44, 24, 24, 23, 23, 31, 32,
-        24, 42, 31, 23, 34, 24, 24, 43,
+        13, 13, 32, 31, 13, 31, 13, 13, 21, 21,
+        21, 21, 21, 21, 21, 41, 41, 33, 34, 22,
+        32, 42, 43, 44, 34, 34, 22, 22, 31, 32,
+        34, 42, 31, 32, 34, 34, 34, 43, 41, 43,
+        43, 43, 23, 24, 22, 22, 22, 41, 43, 34,
+        34, 34, 34, 24, 43, 22, 22, 43, 43,
     };
     for (usb_fault=0;usb_fault<sizeof expected/sizeof *expected;usb_fault++) {
         setup();
@@ -328,11 +338,35 @@ static void test_air_wake(void) {
         case 103: cfg[8][1]=0; cfg[8][6]=0; cfg[8][9]=0; break;
         case 104: cfg[2][1]=0; cfg[2][4]=UINT32_MAX; break;
         case 107: cfg[12][1]=0; cfg[12][6]=0; break;
+        case 108: cfg[8][6]|=0x80000000u; break; /* latency only */
+        case 109: cfg[8][1]=0x540; cfg[8][6]=0x66000000; break;
+        case 110: case 119: case 120: case 121: case 122:
+            cfg[8][1]=0; cfg[9][1]=0x400;
+            cfg[8][6]=0x11020200; cfg[9][6]=0x22010100; break;
+        case 111: cfg[11][1]=0; cfg[11][6]=0x70000u|(5u<<8); break;
+        case 112: cfg[8][6]=0xa0a000; break;
+        case 113: cfg[8][6]=0; break;
+        case 114: cfg[8][1]=0; cfg[8][6]=0x10000; break;
+        case 115: cfg[8][1]=0; cfg[8][6]=0x10101; break;
+        case 116: cfg[9][6]=s.window[1][0]=0; break; /* loses bus 2 */
+        case 117: cfg[8][6]=s.window[0][0]=0; break; /* unused port */
+        case 118: cfg[8][1]=0; cfg[8][6]=0x10100; s.window[0][0]=0; break;
+        case 123: cfg[8][1]=0x80; cfg[8][6]=0; break;
+        case 124: cfg[8][1]=0; cfg[8][6]=0; s.window[0][0]|=0x44000000; break;
+        case 125: cfg[8][1]=0; cfg[8][4]=4; cfg[8][6]=0; break;
+        case 126: cfg[8][1]=0; cfg[8][6]=0; cfg[9][6]=0x40200; break;
+        case 127: cfg[8][1]=0; cfg[8][6]=0x12a0a000; break;
+        case 128: cfg[8][1]=0; cfg[8][6]=0x12a0a000; cfg[8][8]=0; break;
         }
         unsigned signal=air_wake_pci(&s);
         if (signal!=expected[usb_fault]) fprintf(stderr,"case %u got %u expected %u\n",usb_fault,signal,expected[usb_fault]);
         assert(signal==expected[usb_fault]);
-        static const unsigned write_count[]={1,4,5,1,1,0,0,0,0,1,3,0,0,0,2,1,1};
+        static const unsigned write_count[]={1,4,5,1,1,0,0,0,0,1,3,0,1,0,2,1,1,
+            0,1,4,2,0,0,0,0,0,0,1,1,2,3,4,0,1,0,0,2,3};
+        _Static_assert(sizeof write_count/sizeof *write_count+91==sizeof expected/sizeof *expected,"missing count");
+        if (usb_fault==110) assert(cfg[8][6]==0x11010100 && cfg[9][6]==0x22020200);
+        if (usb_fault==109) assert(cfg[8][6]==0x66010100 && cfg[8][1]==0x540);
+        if (usb_fault==103) assert(cfg[8][6]==0x10100 && !cfg[8][9]);
         assert(root_writes==(usb_fault<91?0:write_count[usb_fault-91]));
         if (usb_fault==92 || usb_fault==93) {
             assert(!cfg[8][1] && cfg[8][6]==0x10100 && cfg[8][7]==0xdead00f0);
@@ -360,6 +394,7 @@ static void test_air_wake(void) {
         if (usb_fault==36 || usb_fault==37 || usb_fault==41)
             assert((uint16_t)cfg[3][1]==0x400);
     }
+    puts("air72-bus: PASS latency, empty port, two-phase swap, active refusal and dropped route writes");
     puts("air72-root: PASS reset BARs, windows, bus collisions, halfword I/O, dropped writes and late drift");
     puts("air72-pci-wake: PASS integrated xHCI master withdrawal, 64-bit BAR recovery, active root conflicts, dropped writes and isolated downstream drift");
 }

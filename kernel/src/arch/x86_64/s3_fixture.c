@@ -536,9 +536,39 @@ static bool air72_armed_vector(void *context, const struct air72_sources *source
     return interval->retired && interval->live && interval->peers->checked == 4;
 }
 
+/* The workspace log is sealed before USB parks. Keep the five actual
+ * firmware route words in that receipt and bind them to the later
+ * capture made under the peer hold. */
+static uint32_t air_boot_bus[AIR_ROOT_BRIDGES];
+
+static bool air_bus_baseline(void) {
+    if (pci_device_count()!=AIR_FUNCTIONS) return false;
+    for (unsigned n=0;n<AIR_ROOT_BRIDGES;n++) {
+        unsigned i=AIR_FIRST_BRIDGE+n;
+        const struct pci_device *p=pci_device_at(i);
+        if (!p || p->bus || p->device!=28 || p->function!=(air_root[i].devfn&7) ||
+            p->device_id!=air_root[i].id || (p->header_type&127)!=1) return false;
+        uint32_t route=pci_read_config32(p,0x18);
+        if (route!=pci_read_config32(p,0x18)) return false;
+        air_boot_bus[n]=route;
+        console_printf("air72-root-bus: fn=%u route=%x command=%x io=%x mem=%x pref=%x\n",
+            (uint64_t)p->function,(uint64_t)route,(uint64_t)pci_read_config16(p,4),
+            (uint64_t)pci_read_config16(p,0x1c),(uint64_t)pci_read_config32(p,0x20),
+            (uint64_t)pci_read_config32(p,0x24));
+    }
+    return air_bus_ranges(air_boot_bus,true);
+}
+
+static bool air_bus_unchanged(const struct air_routes *routes) {
+    for (unsigned i=0;i<AIR_ROOT_BRIDGES;i++)
+        if (air_boot_bus[i]!=routes->window[i][0]) return false;
+    return true;
+}
+
 static void air72_run_interval(struct air72_interval *interval, bool controller) {
     s3_air72_progress(3);
-    if (interval->execute && !air_routes_check(&interval->routes, true)) {
+    if (interval->execute && (!air_routes_check(&interval->routes, true) ||
+        (interval->entry && !air_bus_unchanged(&interval->routes)))) {
         interval->route_fault = true;
         console_write("air72-resources: refused=capture sleep=0\n");
         return;
@@ -641,8 +671,8 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "If still dark, tap power ONCE and release. Count TWO groups of 1-4 short flashes.\n"
                       "Each group ends with a LONG light. The pair repeats once after a pause.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
-        air_entry_ready = reset && xhci_air72_baseline() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=12 sleep=0\n",
+        air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && console_sync() && smc_air72_signal_start();
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=13 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }

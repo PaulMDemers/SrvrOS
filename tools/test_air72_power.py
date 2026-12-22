@@ -309,14 +309,35 @@ class ConnectedPower(unittest.TestCase):
                 self.assertEqual(wake_observation(12, a, b, a, b), dict(once, repeat_confirmed=True))
                 with self.assertRaises(ValueError):
                     wake_observation(12, a, b, a, b % 4 + 1)
-        for bad_pattern in ((12, 4), (12, 1, 2, 1), (12, 1, 2, 2, 1), (11, 4, 4, 4, 4),
+        buses = [(0, 0), (1, 0x12020200), (2, 0x30300), (4, 0x9b0500), (5, 0x40400)]
+        receipts = "\n".join(
+            f"air72-root-bus: fn={fn} route=0x{route:016x} command=0x{7:016x} io=0x{0xf0:016x} "
+            f"mem=0x{0xfff0:016x} pref=0x{0x1fff1:016x}" for fn, route in buses)
+        bus = root.replace("revision=12", "revision=13").replace("air72-entry:", receipts+"\nair72-entry:")
+        self.assertEqual(verify_entry_start(bus), dict(start, revision=13))
+        for bad in (bus.replace(receipts, ""), bus+receipts, bus.replace("fn=4", "fn=5"),
+                    bus.replace("12020200", "12030200"), bus.replace("12020200", "12020201"),
+                    bus.replace("12020200", "12010200"), bus.replace("12020200", "12000000"),
+                    bus.replace("12020200", "112020200"), bus.replace("revision=13", "revision=12"),
+                    bus.replace(receipts, "")+receipts):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
+        self.assertEqual(wake_observation(12, 2, 3)["meaning"], "unsafe root bus route")
+        self.assertEqual(wake_observation(13, 2, 3, 2, 3)["meaning"], "changed nonempty route with unsupported command")
+        self.assertEqual(wake_observation(13, 2, 4)["meaning"], "empty route with unsupported command")
+        for a in range(1, 5):
+            for b in range(1, 5):
+                once = wake_observation(13, a, b)
+                self.assertFalse(once["repeat_confirmed"])
+                self.assertEqual(wake_observation(13, a, b, a, b), dict(once, repeat_confirmed=True))
+        for bad_pattern in ((13, 2, 3, 2, 4), (13, 2, 3, 2), (13, 4), (12, 4), (12, 1, 2, 1), (12, 1, 2, 2, 1), (11, 4, 4, 4, 4),
                             (12, 0, 2), (12, 3, 5), (11, 4), (11, 1, 0), (11, 2, 5), (11, 5, 3), (10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
                             (9, 4), (9, 2, 0), (9, 2, 5), (9, 5, 3),
                             (8, 4), (8, 1, 0), (8, 0, 2), (8, 4, 5), (7, 4), (7, 5, 1), (7, 4, 0), (7, 2, 5), (6, 4), (6, 2, 0), (5, 3), (5, 4, 5), (1, 3), (2, 4), (3, 0), (3, 6), (3, 2, 2),
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=13"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=14"),
                     entry+"air72-source-stop: sample=15 reason=clock value=0x0 sleep=0\n",
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",

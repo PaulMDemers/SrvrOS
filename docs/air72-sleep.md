@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 12 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 13 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -991,7 +991,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 12 can recover the
+to the display after requesting sleep. Revisions 6 through 13 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1405,10 +1405,45 @@ no evidence of downstream connectivity, USB traffic or desktop resume.
 The pair repeats once after an extra two seconds of darkness. This
 repeats the light signal only. Let both copies finish before restart.
 
+### Revision 13 root bus recovery
+
+The Air recorded two starts of revision 12 (19fcd7fdff752013). The
+operator consistently saw 2 then 3. The USB reset passed and the
+bus guard refused the plan before any root resource repair. The
+signal did not identify which check failed.
+
+Save five air72-root-bus rows before unmounting the workspace. Check
+the routes again under the peer hold before entry. Compare the three
+bus numbers separately from the secondary latency timer. Keep the
+live latency byte on every write. See the [PCI bridge register
+layout](https://codebrowser.dev/linux/linux/include/uapi/linux/pci_regs.h.html#131)
+and [Linux bridge enumeration](https://codebrowser.dev/linux/linux/drivers/pci/probe.c.html#1472).
+
+Require disjoint ranges within each of the saved and live sets. Allow
+an unused port to be empty. The saved ranges must cover all cached
+downstream devices. A changed route requires zero bridge BARs, all
+decode and mastering off and only optional parity, SERR and INTx
+disable bits. Never alter these command bits. Withdraw every displaced
+route first. Restore eligible windows and endpoint BARs, then install
+the saved routes. A disabled bridge with an unsupported window can
+recover its bus numbers while still reporting outstanding resource
+changes. Check all 16 root functions and USB exclusion around each
+write. Stop on drift. No downstream configuration cycles, USB transfers
+or display resume follow the comparison.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB PCI target | Root route | USB fence or decode |
+| 2 | USB layout, halt, handoff or reset | Invalid ranges, missing coverage or unsupported bridge BARs | Changed nonempty route with unsupported command | Empty route with unsupported command |
+| 3 | Endpoint changes remain | Bridge changes remain | Both remain | Root image, write or readback failed |
+| 4 | Matched without repair | Endpoint BARs restored | Bridge resources restored | Both restored |
+
+Only row 4 confirms the root resource comparison. Each pair repeats once.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 12 repeat that option for the second count.
-On revision 12 include two further counts if both copies were observed.
+For revisions 4 through 13 repeat that option for the second count.
+On revisions 12 and 13 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
