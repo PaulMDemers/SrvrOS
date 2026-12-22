@@ -86,11 +86,10 @@ static int contains(const char *value, const char *query) {
     return 0;
 }
 
-static const char *fetch(const char *origin, const struct repo_target *target, const char *home, const char *out) {
+const char *repo_fetch(const char *origin, const struct repo_target *target, const char *home,
+                       struct package *pkg, const char *out) {
     char path[96], digest[65];
     snprintf(path, sizeof(path), "pool/%s.srvpkg", target->hash);
-    struct package *pkg = calloc(1, sizeof(*pkg));
-    if (!pkg) return "Cannot allocate package.";
     size_t length = target->length;
     unsigned char *data = package_archive_buffer(length);
     const char *error = "Incomplete package download.";
@@ -112,11 +111,10 @@ static const char *fetch(const char *origin, const struct repo_target *target, c
                     error = "Cannot save package.";
                 }
             }
-        } else if (!error) error = package_install(pkg, home);
-        if (!error) printf("%s %s %s-%u\n", out ? "Downloaded" : "Installed", id->id, id->version, id->revision);
+            if (!error) printf("Downloaded %s %s-%u\n", id->id, id->version, id->revision);
+        }
     }
     if (data) munmap(data, length);
-    package_release(pkg);
     return error;
 }
 
@@ -133,15 +131,28 @@ static const char *command(int dir, struct state *state, const char *home, int a
         return "Initialize with srvpkg update http://IPv4:PORT ROOT-FILE.";
     }
     if (refresh) return update(dir, state, &old, argc, argv);
+    if (!strcmp(argv[1], "source")) {
+        char hash[65];
+        package_digest((const unsigned char *)old.root, strlen(old.root), hash);
+        printf("Origin: %s\nRoot SHA-256: %s\nGeneration: %u\nPackages: %u\n",
+               old.origin, hash, state->catalog.version, state->catalog.count);
+        return NULL;
+    }
     int search = !strcmp(argv[1], "search"), download = !strcmp(argv[1], "download");
+    int preview = !strcmp(argv[1], "plan");
     for (unsigned i = 0; i < state->catalog.count; i++) {
         const struct repo_target *item = state->catalog.items + i;
         const struct srv_package_identity *id = &item->package;
         if (search) {
             if (contains(id->id, argv[2]) || contains(item->name, argv[2]))
                 printf("%s\t%s-%u\t%s\t%u bytes\n", id->id, id->version, id->revision, item->name, item->length);
-        } else if (!strcmp(id->id, argv[download ? 2 : 3])) {
-            return fetch(old.origin, item, home, download ? argv[3] : NULL);
+        } else if (!strcmp(id->id, argv[download || preview ? 2 : 3])) {
+            if (!download) return repo_install(old.origin, &state->catalog, item, home, preview);
+            struct package *pkg = calloc(1, sizeof(*pkg));
+            if (!pkg) return "Cannot allocate package.";
+            const char *error = repo_fetch(old.origin, item, home, pkg, argv[3]);
+            package_release(pkg);
+            return error;
         }
     }
     return search ? NULL : "Package ID not in repository.";

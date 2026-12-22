@@ -1878,7 +1878,7 @@ build/examples/hello-bundle/hello.elf: $(ZIG) $(USER_CRT0_OBJ) build/examples/he
 -include build/examples/hello-bundle/hello.c.d
 
 .PHONY: test-srvpkg
-SRVPKG_CORE := userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
+SRVPKG_CORE := userspace/srvpkg/repo_plan.c userspace/srvpkg/repository.c userspace/srvpkg/repo_http.c userspace/srvpkg/repo_metadata.c \
 	userspace/srvpkg/main.c userspace/srvpkg/archive.c userspace/srvpkg/manifest.c \
 	userspace/srvpkg/vendor/monocypher-ed25519.c
 SRVPKG_CRYPTO := kernel/src/sha256.c userspace/localauth/vendor/monocypher.c
