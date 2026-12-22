@@ -4,11 +4,13 @@
 #include <stdio.h>
 #include "../kernel/diagnostics/bcm4360_sta.c"
 
-static uint32_t aperture[32768/4],memory[2097152/4];
+static union { uint32_t dwords[32768/4]; uint16_t halves[32768/2]; } page;
+static uint32_t memory[2097152/4];
 static uint64_t now(void) { return 0; }
 
 int main(void) {
-    static const struct sta_bus fixture={
+    uint32_t *aperture=page.dwords;
+    const struct sta_bus fixture={
         .regs=(void *)aperture,.ram=(void *)memory,.now=now
     };
     struct sta_result receipt={.step=2};
@@ -24,13 +26,25 @@ int main(void) {
         osl_writel(0x12340001,p);
         assert(*p==0x12340001 && result->writes==2*i+2);
     }
-    assert(!result->refused);
+    /* Same PMU and object widths as the private Pro comparison. */
+    const unsigned offsets[]={0x5c,0x600,0x66c,0x620,0x628,0x660,0x664};
+    for(unsigned i=0;i<sizeof offsets/sizeof *offsets;i++) {
+        osl_writel(0x12340200,aperture+offsets[i]/4);
+        assert(aperture[offsets[i]/4]==0x12340200);
+    }
+    window=0x18001000;
+    osl_writel(0x10000,aperture+0x160/4);
+    volatile uint16_t *words=page.halves+0x164/2;
+    osl_writew(0x55aa,words);
+    osl_writew(0xaa55,words+1);
+    assert(osl_readw(words)==0x55aa && osl_readw(words+1)==0xaa55);
+    assert(!result->refused && result->writes==14);
     osl_writel(0,(void *)((uint8_t *)aperture+0x29));
-    assert(result->refused==BAD_REG && result->writes==4);
+    assert(result->refused==BAD_REG && result->writes==14);
     result->refused=0;
     uint32_t outside=1;
     osl_writel(0,&outside);
     assert(outside==1);
-    assert(result->refused==BAD_REG && result->writes==4);
-    puts("PASS Air attach accessors in RAM: +28 and +58 accept equal and changed values, reject misalignment and bounds");
+    assert(result->refused==BAD_REG && result->writes==14);
+    puts("PASS Air attach accessors in RAM: +28 and +58 accept equal and changed values, PMU and D11 widths pass, reject misalignment and bounds");
 }

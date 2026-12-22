@@ -10,12 +10,54 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### BCM4360 staged comparison scope · 21 December 2026
+### BCM4360 GPIO, PMU and D11 failure comparison · 21 December 2026
 
-From ce86fdd62 with main ed685b4dd reviewed. Extend the hosted
-Pro attach comparison through +0x58, PMU and the D11 pattern path.
-Inject failures and check cleanup with the pinned private replay in
-RAM. No native access, driver installation or DMA.
+From ce86fdd62 with main ed685b4dd reviewed. Hosted arrays only.
+The [staged replay](../../tools/test_pro112_stages.inc) compares five
+cumulative store policies. Start with all stores rejected, then allow
+the matching ChipControl echo, add the two GPIO zeros at +058/+05c,
+add nine PMU requests and finally add 19 checked D11 pattern stores.
+Each allowed store is read back immediately from its array. Wrapper,
+clock, reset and queue stores remain denied. DMA callbacks are absent
+or fatal in the private harness.
+
+The [cases](../../tools/test_pro112_stage_cases.inc) use the same
+scripted read responses for all five policies. These include the
+two-halfword object model even when the adapter denies the register
+store. Each of 20 poll groups clears on its first sample. This isolates
+adapter policy from device side effects. No claim of hardware PMU,
+clock or reset completion follows.
+
+| Experiment | Result across five policies |
+| --- | --- |
+| 126 cuts around 87 pre-pattern and 38 pattern requests | All interruptions contained, ending before +15c |
+| 64 single-set and single-clear PMU inputs | +600 request equals input OR 0200 and both original halfwords restored |
+| Four corrupted and four denied pattern reads | Error 14 on all 40 runs, no driver restore before return |
+
+In 990 runs the adapter verified 7,012 array stores. Matched cases
+agreed on request order, callback and read counts, allocator peak,
+outstanding bytes, timers and scratch contents. Every run restored
+PCI selectors, verified the arena blank and rejected immediate retry.
+The injected stops use the timeout exit path and do not measure time.
+
+**The PCI cleanup result does not prove object restoration.** At 27
+of 126 cuts the simulated object differed from its original value.
+Six cuts left only one half changed. The interval starts at the first
+pattern store and ends with the second restoring store. The host
+records both words before erasing scratch. An interrupted physical
+operation in this interval would need independent recovery evidence.
+
+Run `make test-pro112-attach-local` with the existing external pin and
+verified sessions. It runs the new comparison separately from the
+existing private suite. The public Air accessor case runs under
+`make test-pro112-attach`. Both targets, the Air attach case, ROM and
+preservation checks and 148 Pro Python tests passed. ASan/UBSan passed
+for the current and ea36ed2a8 Air accessors, Pro public tests and staged
+host harness. The vendor object itself is uninstrumented.
+
+Next model lost restore stores and false
+readback matches in the isolated object model. Keep native attachment
+and DMA disabled.
 
 ### ChipControl comparison and failure cleanup · 21 December 2026
 

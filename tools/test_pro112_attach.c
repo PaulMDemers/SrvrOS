@@ -79,13 +79,19 @@ static struct request reference[REQUESTS];
 static bool tracing,inject_pmu;
 static unsigned cursor,poll_runs,poll_length,clear_at;
 static uint32_t pmu_input,offered;
+static unsigned verified_stores;
 void osl_writew(uint16_t value,volatile uint16_t *p) {
     offered=value;
+    unsigned before=result->writes;
     checked_writew(value,p);
+    if(result->writes!=before) {
+        assert(result->writes==before+1 && *p==value);
+        verified_stores++;
+    }
 }
 /* Separate from the trace-only baseline. Mirror only the two halfwords
- * at object selector 0x10000 in private scratch. A store always returns
- * false to model_register, so the normal refusal is still recorded. */
+ * at object selector 0x10000 in private scratch. The baseline refuses
+ * register stores. The staged comparison separately checks array writes. */
 enum { PATTERN_START=87, CONTROL=0x04000400 };
 struct pattern_trial {
     uint16_t words[2],original[2];
@@ -363,10 +369,12 @@ static bool trace_request(uintptr_t p,unsigned n,bool write) {
     }
     return false;
 }
+#include "test_pro112_stages.inc"
 #endif
 void osl_writel(uint32_t value,volatile uint32_t *p) {
 #ifdef PRO112_PRIVATE
     offered=value;
+    unsigned before=result->writes;
 #endif
     if(pi_model && pi_word==0x3801 && cfg[0x80/4]==CC && (uintptr_t)p==(uintptr_t)regs+0x28) {
         unsigned reads=ctl_model?ctl_reads:denied_reads;
@@ -376,6 +384,12 @@ void osl_writel(uint32_t value,volatile uint32_t *p) {
         ctl_matches++;
     }
     checked_writel(value,p);
+#ifdef PRO112_PRIVATE
+    if(result->writes!=before) {
+        assert(result->writes==before+1 && *p==value);
+        verified_stores++;
+    }
+#endif
 }
 static const unsigned fields[]={4,0x2c,0xac,0x604,0x190};
 /* Two fixed-window passes on Pro11,2 release 21bf9ac3928b0a4e. */
@@ -614,6 +628,7 @@ static bool model_allowed(uintptr_t p,unsigned n,bool write) {
 #ifdef PRO112_PRIVATE
     if(tracing && cc_writes) {
         assert(cc_writes==1 && shadow_reads==WORDS && !allowed);
+        if(stage)return staged_request(p,n,write);
         if(trace_request(p,n,write))return true;
     }
 #endif
@@ -674,6 +689,7 @@ static void reset_fixture(void) {
     inventory=observed;
     initial_status=inventory.port_device;
 #ifdef PRO112_PRIVATE
+    verified_stores=0;
     tracing=inject_pmu=false;
     cursor=poll_runs=poll_length=clear_at=0;
 #endif
@@ -726,9 +742,14 @@ static bool attach_and_retire(void) {
     retirement.outstanding=report.allocated;
     retirement.timers=report.timers;
     retirement.packets=report.packets;
+    unsigned permitted=echoes;
+#ifdef PRO112_PRIVATE
+    if(stage)permitted+=stage->accepted;
+    assert(report.writes==verified_stores);
+#endif
     retirement.restored=pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
         !report.ring_count && !report.map_count && !report.rx_maps && !report.tx_maps && !report.active &&
-        !report.up && !report.powered && report.writes==echoes;
+        !report.up && !report.powered && report.writes==permitted;
     memset(pool,0,sizeof pool);
     memset(regs,0,sizeof regs);
     memset(ram,0,sizeof ram);
@@ -1312,9 +1333,12 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
     assert(!report.packets && !report.pending && !memcmp(cfg,baseline,sizeof cfg));
     memset(&t,0,sizeof t);
 }
-int main(void) {
+#include "test_pro112_stage_cases.inc"
+int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
+    if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
+    assert(argc==1);
     /* Sweep the index with synthetic low bits and with the actual low
      * bits from Pro11,2 release 82a48d83d0514a33 (two reads of 0x3801). */
     const uint16_t low[]={0x456,0x801};
