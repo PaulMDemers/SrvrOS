@@ -10233,3 +10233,74 @@ The offline report checks the archive, replays both native samples,
 and keeps ownership grants at zero. Synthetic evidence, drift, a
 conflicting window, enabled PEG, an unexpected ECAM base or a failed
 low-memory boundary check prevent a positive address match.
+
+#### 2026-12-22 · Presentation without PSR writes
+
+Host investigation from `0b589a8cb`. No kernel, dependency, scheduling,
+device or mask changes. Keep GPU reset, retirement, translation changes
+and VT-d blocked, USB timing unchanged, SSD undisturbed and Wi-Fi fenced.
+
+[Synchronized flips](https://docs.kernel.org/gpu/drm-kms.html#page-flipping)
+remain the preferred way to switch complete images at vertical blank.
+Leaving PSR untouched does nothing to acquire a second surface, exclude
+other writers or prove when the outgoing surface can be reused. An
+asynchronous flip permits tearing. A RAM back buffer freezes composition
+but still needs a visible upload. Blank alone lasts about 466 µs against
+roughly 2 ms for the measured move and 4.73 ms for the full image.
+
+Test one alternative on the inherited surface. Freeze all damage from
+the last presented position to the newest composition. Sample once just
+before launch. Require every affected row already past the previous
+scan plus two lines, even if all stores start immediately. Copy the
+existing strips in order with no planned waits. Require completion before
+the same target scan reaches each strip, charging eight prefetch lines,
+one uncertain sample line, 20 µs visibility allowance and one cumulative
+stall allowance. Shared completion charges the whole burst against the
+first deadline. Individual completion assumes each ordered prefix can
+become visible independently. Neither visibility assumption is verified.
+
+Reuse the two unchanged-image band passes from `6bfd42390cbe7382`,
+taking the larger ordered cost plus 1 µs per strip. These are separated
+measurements of a fixed 1024×768 move by (32,32) and a full redraw.
+They do not measure consecutive writes or arbitrary interactive damage.
+
+| Stall allowance | Move shared / individual starts | Full shared / individual starts |
+|---:|---:|---:|
+| 0 µs | 639 / 813 | 0 / 3 |
+| 500 µs | 589 / 764 | 0 / 0 |
+| 2000 µs | 441 / 616 | 0 / 0 |
+| 5000 µs | 145 / 319 | 0 / 0 |
+| 10000 µs | 0 / 0 | 0 / 0 |
+
+Of 1646 nominal line phases, the shared 500 µs move admits lines
+1122–1645 and 0–64 across wrap. The ideal wait to the next opening is
+at most 10.708 ms. Aiming at its center instead allows roughly ±2.98 ms
+of phase error. Always resample before writing. These figures exclude
+composition and assume nominal timing. They are separate from time to
+panel display.
+
+Use 4741 service stamps from the independent `b2915091e835a22f` boot
+as hypothetical polling opportunities. For each complete six-poll
+sequence, rotate the launch interval by each elapsed time and check
+coverage of the entire phase circle. With zero extra stall the worst
+wait from first poll is 42.046 ms every tick or 82.499 ms every other
+tick. With 500 µs reserved, 4 of 4736 and 4 of 4731 sequences respectively
+leave some initial phases uncovered. This is a coverage test, not an
+observed miss rate. No tick or timer changes follow from it.
+
+Next measure consecutive copies of unchanged content and cumulative
+interrupt delays under load. In RAM, test coalescing from the last
+presented image, rechecking actual geometry and rejecting unsafe starts
+without an immediate upload. Keep full redraws separate. A late stall
+after the first store can still expose mixed images. No atomicity or
+tear-free guarantee follows, and indefinite skipping risks starvation.
+
+```sh
+python3 tools/pro121_burst.py \
+  ../hardware-macbookpro12-1/band121-6bfd42390cbe7382/native-return/collection-0p3kazeo/session-000662de0c59b718-00 \
+  ../hardware-macbookpro12-1/phase-b2915091e835a22f/session-0006630acfa7bf12-00/exit.log
+PYTHONPATH=tools python3 -m unittest test_pro121_burst test_pro121_presenter test_pro121_band_trace test_pro121_phase
+```
+
+All 15 host tests passed, including direct comparison across every
+phase, strict deadline equality, wrap, coverage gaps and invalid inputs.
