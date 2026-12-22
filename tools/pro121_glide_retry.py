@@ -34,6 +34,8 @@ class Result:
 
 def trace(text):
     report = measure(text)
+    if report['coalescing']:
+        raise ValueError('replay requires an original copy for every move')
     if any(g['rejected'] for g in report['groups']):
         raise ValueError('replay requires qualified scanline triples')
     moves = []

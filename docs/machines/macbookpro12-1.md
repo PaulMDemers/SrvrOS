@@ -11548,3 +11548,32 @@ would have been dropped, with up to 34242 µs between eligible starts.
 This verifies scripted coordinates and ordered timing. Actual panel
 pixels, interactive drag smoothness and live frame skipping remain
 unverified. No production behavior changed.
+
+### 2026-12-22 — bounded coalescing in the automatic Help trial
+
+Scope on device/macbookpro12-1/scanout-transfer from 6e3360858,
+origin/main inspected at f4ca74fe2, matched SrvrUI 4c05fc09c,
+SrvrApps 0f24b0aac, SrvrPorts d1868d112. Only the Pro cooperative
+diagnostic desktop changes its upload behavior. Keep the frozen scan
+kernel, 100 Hz tick, scheduler, USB timing, inherited display and PSR.
+No GPU reset, retirement, remapping, page flip or VT-d activation.
+Leave SSD running and Wi-Fi fenced.
+
+Recompose all 1056 × 768 pixels including shadow at every move. After
+the existing selective wait, skip an intermediate upload only on a
+consistent, timely miss. Allow two consecutive holds. Every sixth move,
+the depth limit and invalid observations force delivery if needed.
+An ordinary frame interrupts the sequence with full envelope damage.
+Retry one failed upload from the first strip. Abort on repeated failure.
+Verify decision, strip count, generation and depth independently in
+tools/pro121_coop.py. Record interrupted holds and repaired uploads
+separately. Timing qualification requires an unrepaired eligible stop.
+
+62 host tests passed. Running tools/test_pro121_coalesce.py on the
+90939aa338a4380d exit log replayed the original timestamps through
+the diagnostic C path with labeled RAM pixels. 53 uploads, 43 holds,
+peak two, all 16 stops including generation 96 at x=128, 171933696
+scripted bytes. Checked all eight single-strip failure positions and
+persistent failure. Address and undefined behavior sanitizer run clean.
+The prior VM trace forced 96 fallback copies. Replaying frozen timings
+cannot predict the next scanline after a skipped copy or prove visibility.

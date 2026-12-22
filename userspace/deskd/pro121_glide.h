@@ -1,5 +1,5 @@
 /* Automatic test only. Real Help composition over a fixed damage envelope.
- * The cooperative profile tests short misses and scripted stops. Every copy runs. */
+ * Only the cooperative profile can coalesce intermediate frames. */
 enum { GLIDE_COUNT=96 };
 struct glide_point { long begin,line,end; };
 struct glide_row {
@@ -25,6 +25,9 @@ static struct glide_point glide_sample(void) {
 #ifdef SRVROS_PRO121_DISPATCH
 #include "pro121_dispatch.h"
 #ifdef SRVROS_PRO121_COOP
+#include "pro121_coalesce.h"
+static struct merge_state glide_merge;
+static struct merge_record glide_delivery[GLIDE_COUNT];
 static struct coop_stagger glide_stagger[GLIDE_COUNT],glide_gap[GLIDE_COUNT];
 #endif
 #endif
@@ -89,13 +92,24 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
     r->launch=glide_sample();
 #endif
 #endif
+#ifdef SRVROS_PRO121_COOP
+    struct merge_record *out=&glide_delivery[glide_count];
+    out->action=merge_decide(glide_count,glide_merge.pending,r->before,r->request,r->launch);
+    if(!merge_submit(&glide_merge,out,glide_count,c->pixels,c->stride,bytes))return false;
+    if(out->action!=MERGE_HOLD) {
+        r->returned=srv_monotonic_us();
+        __asm__ volatile("mfence" ::: "memory");
+        r->ordered=srv_monotonic_us();
+    }
+#else
     for(int y=320;y<1088;y+=96)
         if(blitrect(256,y,1056,96,c->pixels+y*c->stride+256,c->stride))return false;
     r->returned=srv_monotonic_us();
     __asm__ volatile("mfence" ::: "memory");
     r->ordered=srv_monotonic_us();
-    r->after=glide_sample();
     *bytes+=1056*768*4;
+#endif
+    r->after=glide_sample();
     glide_count++;
     return true;
 }
@@ -108,6 +122,7 @@ static void glide_report(void) {
     for(unsigned n=0;n<4;n++) {
 #ifdef SRVROS_PRO121_DISPATCH
 #ifdef SRVROS_PRO121_COOP
+        if(ui_logger && life_state(&ui_logger->logs[(ui_logger->log_write+4)%LIFE_LOG_SLOTS].state)!=LIFE_IDLE)return;
         if(ui_logger && life_state(&ui_logger->logs[(ui_logger->log_write+3)%LIFE_LOG_SLOTS].state)!=LIFE_IDLE)return;
         if(ui_logger && life_state(&ui_logger->logs[(ui_logger->log_write+2)%LIFE_LOG_SLOTS].state)!=LIFE_IDLE)return;
 #endif
@@ -118,16 +133,23 @@ static void glide_report(void) {
         if(i==GLIDE_COUNT) {
 #ifdef SRVROS_PRO121_DISPATCH
 #ifdef SRVROS_PRO121_COOP
-            desk_log("pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 handoff=1 lead_us=80 stop_every=6 policy=stop-wait\n");
+            desk_log("pro121-coop-end: joined=1 yields=384 wait_us=1500 stagger=8 handoff=1 lead_us=80 stop_every=6 policy=coalesce\n");
 #else
             desk_log("pro121-dispatch-end: joined=1 policy=observe\n");
 #endif
 #endif
+#ifdef SRVROS_PRO121_COOP
+            desk_log("pro121-glide-end: count=96 max_hold=2 policy=coalesce\n");
+#else
             desk_log("pro121-glide-end: count=96 strips=8 bytes=3244032 policy=observe\n");
+#endif
             return;
         }
 #ifdef SRVROS_PRO121_DISPATCH
 #ifdef SRVROS_PRO121_COOP
+        const struct merge_record *out=&glide_delivery[i];
+        desk_log("pro121-merge: %u %u %u %u %u %u %u\n",i,out->action,out->strips,
+                 out->pending,out->shown,out->repaired,out->interrupted);
         const struct coop_stagger *g=&glide_gap[i],*t=&glide_stagger[i];
         const struct glide_row *r=&glide_rows[i];
         desk_log("pro121-handoff: %u %ld %ld %ld %ld %ld %ld %u %u\n",i,

@@ -4791,6 +4791,14 @@ int main(int argc,char **argv) {
             glide_report();
             glide_move=glide_step(&s,cycle_ready);
         }
+#ifdef SRVROS_PRO121_COOP
+        /* A non-scripted frame cannot inherit a missing Help rectangle. */
+        if(!glide_move && glide_merge.pending && !s.parked && !s.exiting && !quit && !failed) {
+            desk_damage_add(&s.damage,(struct desk_rect){128,160,528,384});
+            glide_delivery[glide_count-1].interrupted=1;
+            glide_merge.pending=0;
+        }
+#endif
 #endif
         if(s.parked)s.damage.count=0;
         loop_trace_stamp(&loop_trace,LOOP_RENDER);
@@ -4849,6 +4857,9 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_PRO121_GLIDE
         if(glide_move) {
             if(!glide_present(&frame,&bytes))failed=1;
+#ifdef SRVROS_PRO121_COOP
+            else if(glide_merge.pending)s.damage.count=0;
+#endif
         } else
 #endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
@@ -5281,6 +5292,10 @@ int main(int argc,char **argv) {
         int track_gap=drags.extended && drags.last_move;
         int sleep=!apps || coexist || control_capture || battery_guided || hardware_trial || ehci_trial ||
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
+#ifdef SRVROS_PRO121_COOP
+        /* Keep the normal scripted cadence without reporting a held frame as painted. */
+        if(glide_move)sleep=1;
+#endif
         /* A successful synchronous present already waited for the panel.
          * Poll input immediately after it. Idle iterations still sleep. */
         if(paced && painted && fenced_present && !quit) sleep=0;

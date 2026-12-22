@@ -10,6 +10,8 @@ from pro121_scanline import LINE, CLOCK, VTOTAL
 
 END = 'pro121-glide-end: count=96 strips=8 bytes=3244032 policy=observe'
 
+MERGE_END = 'pro121-glide-end: count=96 max_hold=2 policy=coalesce'
+
 
 def eligible(line):
     return 1090 <= line < VTOTAL or 0 <= line <= 156
@@ -19,9 +21,11 @@ def measure(text, vm=False):
     verify_exit(text)
     body = text.split('pro121-cycle: Help rendered')[1].split('pro121-cycle: requesting normal exit')[0]
     rows = [line for line in body.splitlines() if line.startswith('pro121-glide:')]
+    live = MERGE_END in body.splitlines()
+    marker = MERGE_END if live else END
     if (len(rows) != 96 or text.count('pro121-glide:') != 96 or
-            text.count('pro121-glide-end:') != 1 or END not in body or
-            'pro121-glide:' in body.split(END)[1]):
+            text.count('pro121-glide-end:') != 1 or marker not in body.splitlines() or
+            'pro121-glide:' in body.split(marker)[1]):
         raise ValueError('incomplete motion receipt')
     groups = []
     launches, margins = [], []
@@ -33,8 +37,11 @@ def measure(text, vm=False):
         n, old, new, a, pre, b, c, line, d, returned, fence, e, post, f = map(int,record.split()[1:])
         step = (2,8,16)[i//32]
         phase = ((i+1)*step) % 32
+        held = live and returned == fence == 0
         if (n != i or old != x or new != 128+min(phase,32-phase) or
-                not last <= a <= b <= c <= d < returned <= fence <= e <= f or
+                not last <= a <= b <= c <= d <= e <= f or
+                (not held and not d < returned <= fence <= e) or
+                (held and (vm or not 157 <= line < 1090 or i%6 == 5)) or
                 a <= 0 or f-a > 15000000 or any(not -1 <= v < VTOTAL or
                 (vm and v != -1) for v in (pre,line,post))):
             raise ValueError('wrong trajectory, clock or probe')
@@ -45,9 +52,10 @@ def measure(text, vm=False):
                      launch_hits=0, late=0, over_budget=0, repeated_x=0)
             groups.append(g)
         g['compose_us'].append(c-b)
-        g['ordered_us'].append(fence-d)
-        g['query_to_order_us'].append(fence-c+1)
-        g['over_budget'] += fence-c+1 > 1545
+        if not held:
+            g['ordered_us'].append(fence-d)
+            g['query_to_order_us'].append(fence-c+1)
+            g['over_budget'] += fence-c+1 > 1545
         if pending:
             superseded += 1
         pending = True
@@ -74,7 +82,7 @@ def measure(text, vm=False):
             raise ValueError('no usable motion samples at this speed')
         for k in ('compose_us','ordered_us','query_to_order_us'):
             g[k] = stats(g[k])
-    return dict(groups=groups, superseded=None if vm else superseded,
+    return dict(coalescing=live, groups=groups, superseded=None if vm else superseded,
                 launch_gap_us=stats([b-a for a,b in zip(launches,launches[1:])]),
                 modeled_margin_us=stats(margins),
                 last_selected_x=None if vm else selected_x, final_x=x,
