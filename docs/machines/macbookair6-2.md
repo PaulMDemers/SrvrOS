@@ -3046,3 +3046,26 @@ seconds, preserved one deliberately late early latch through history
 rollover and restored 2712 entries. A separate mid-session stall was
 refused. VirtIO passed 60 seconds, explicit exit, preference saving and
 reopen. Physical sustained operation is pending.
+
+### Physical Home return f485a6abd9575e4c
+
+The operator accepted the three launches and waived the two-minute
+physical duration check. Preserve the collector's REVIEW result for that
+duration. The sessions lasted 21.6, 11.9 and 7.0 seconds with 788, 426
+and 291 flips. Each had zero late latches, matching service and rearm
+counts and all 2712 entries restored. Both automatic and manual reopens
+worked. The USB changes were metadata and three display reports. Ubuntu
+and recovery verified. There was no SSD test. The operator suspected
+missing battery indication. The synchronized path bypassed initialization
+of SMC, CPU temperature and speaker audio.
+
+### Regular synchronized Home integration
+
+On 5ea957e72, main 86cca508e, same companion pins. Promote the verified
+presenter to regular desktop staging. Start the Air6,2 hardware services
+before Home, scope init on every launch, route panel controls through the
+owned presenter, return directly to Console on exit and preserve prior
+display reports on later boots. Keep USB Home, read-only opt-in SSD,
+legacy profiles and the display and shutdown refusal paths. Record
+provider readiness in session evidence. Physical provider confirmation
+is distinct from the waived duration check.
