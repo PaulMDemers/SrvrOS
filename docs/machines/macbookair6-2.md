@@ -2983,3 +2983,30 @@ Files, settings save and handback. SrvrApps PR #42 contains the pinned
 diagnostics revision. Use the opt-in v27 image for physical verification.
 The daily profile remains v20 pending repeated launches, sustained display
 qualification and separate read-only SSD retirement confirmation.
+### USB Home reopen return 55f0c1e8d49bc306
+
+The operator reported success. The initial desktop and automatic reopen
+both completed on merged main 86cca508e. The second session resumed the
+switch counter at 832 and finished at 1694 with the same parked engine
+and a fresh display epoch. The two sessions recorded 828 and 862 flips
+with no late latches. Each restored 2712 entries. All 2798 serviced input
+transfers were rearmed, with zero blocked. Mean newest motion enqueue to
+latch was approximately 20 ms in both free movement and dragging.
+These measurements do not include physical touch or panel response.
+
+Only workspace metadata and two display reports changed. Ubuntu and
+recovery f70946c32098ef3f verified. No new SSD receipt. The automatic
+reopen fix passes physical verification. The series remains REVIEW because
+a third manual launch has no receipt. Sustained operation and the prior
+SSD retirement refusal remain separate qualification items.
+
+### Sustained synchronized USB Home scope
+
+From main 86cca508e with Apps 5f574c7, UI 4c05fc0 and Ports d1868d1,
+replace the v27 client timer with explicit Console exit and a renewable
+55-second progress check. Only a verified frame can renew it. Keep setup,
+retirement, wake, root, latch and hardware counter checks. Bound the
+history storage and accumulate full-session diagnostics. Scope is the
+Air6,2 presenter, gated Haswell code, deskd, verifier and host/VM tests.
+Keep the daily image, SSD policy and recovery release unchanged. Next
+checkpoint is a sustained physical USB Home launch and manual reopen.
