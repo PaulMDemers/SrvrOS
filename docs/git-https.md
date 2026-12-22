@@ -156,14 +156,14 @@ downloads full Git histories reachable from the following commits.
 
 | Checkout | Revision | Guest directory |
 | --- | --- | --- |
-| SrvrOS | `0a912b86420bbd89e946ae9f1651bf606b877867` | `/devkit/os` |
+| SrvrOS | `56bd10431763d2869a9aae98ffadddc930e4461c` | `/devkit/os` |
 | SrvrApps | `6815962d` | `/devkit/os/userspace/apps` |
 | SrvrUI | `29001462` | `/devkit/os/userspace/widgets` |
 | SrvrPorts | `88f7a4c4` | `/out/ports` |
 | cJSON, linenoise, zlib | SrvrPorts gitlinks | `/out/ports/upstream/` |
 
-The SrvrOS pin includes the `srvpkg` CA refresh sources required by the
-current SDK. The guest first builds the streaming Git client from a source kit
+The SrvrOS pin includes the CA and catalog refresh sources required by
+the current SDK. The guest first builds the streaming Git client from a source kit
 staged from the same SrvrPorts revision that SrvrOS pins. It then
 clones SrvrOS from GitHub. Each parent commit supplies its child
 revisions and URLs. Git initializes one fresh path at a time, including
