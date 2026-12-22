@@ -3,6 +3,28 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Saved Home trackpad timing
+
+Release `18fa2a5ff5669a6e` passed battery preflight and recorded 1,169
+trackpad reports without errors or malformed packets. Contact dispatch
+gaps averaged 11.607 ms and peaked at 38.681 ms. The oldest queued
+input waited up to 50.561 ms. Cursor consumption to final blit averaged
+16.346 ms with a 77.305 ms maximum. These software intervals overlap
+and exclude physical arrival and panel scanout. There were no drag
+frames in this baseline.
+
+The saved Home build now uses the Air6,2 bounded FIFO service with
+the Air7,1 product ID (05ac:0290, revision 0171, port 5). It checks
+during mouse scans, uploads and up to 16 times per ordinary Broadwell
+flip. It skips initial presentation and firmware handback. Pointer
+gain, gestures and presentation policy are unchanged.
+
+Native comparison pending. Circle continuously for 15 seconds, drag
+Text for another 15, scroll, click and release. Compare `air71-input`
+service and rearm counts with `trackpad-capture`, `input-timing`,
+`cursor-timing` and `desktop-motion`. Check the display was released
+without a fault and record perceived lag separately from log timings.
+
 ## Ordinary Home battery preflight
 
 Release `8cbb61c8dc5fc04d` at `4ff0f466b` returned with zero battery
