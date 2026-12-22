@@ -35,7 +35,9 @@ struct repo_documents {
 };
 
 int repo_save(int dir, const char *data, size_t length, mode_t mode);
-const char *repo_system_ca(char *pem, int refresh);
+enum ca_action { CA_READ, CA_UPDATE, CA_BACKGROUND };
+const char *repo_load_ca(char **bundle, enum ca_action action);
+const char *repo_system_ca(char *pem, enum ca_action action);
 int repo_ca_valid(const char *pem);
 const char *repo_verify_ca(const struct repo_documents *docs, struct ca_release *release, int fresh);
 const char *repo_fetch(const struct repo_documents *source, const struct repo_target *target, const char *home,

@@ -35,15 +35,20 @@ static int system_trust(const char *ca) {
 }
 
 /* Snapshot the bundle once per network command. Never copy it into a profile. */
-static const char *resolve_trust(struct state *state, struct repo_documents *docs, int refresh) {
+const char *repo_load_ca(char **bundle, enum ca_action action) {
+    char *pem = malloc(SYSTEM_CA_MAX + 1);
+    *bundle = pem;
+    if (!pem || !package_read_record(AT_FDCWD, system_ca_path(), pem, SYSTEM_CA_MAX + 1) ||
+        !strstr(pem, "-----BEGIN CERTIFICATE-----") || strstr(pem, "PRIVATE KEY"))
+        return "Cannot load system CA bundle.";
+    return repo_system_ca(pem, action);
+}
+
+static const char *resolve_trust(struct state *state, struct repo_documents *docs, enum ca_action action) {
     if (!system_trust(docs->ca)) return NULL;
-    state->system_ca = malloc(SYSTEM_CA_MAX + 1);
-    if (!state->system_ca ||
-        !package_read_record(AT_FDCWD, system_ca_path(), state->system_ca, SYSTEM_CA_MAX + 1) ||
-        !strstr(state->system_ca, "-----BEGIN CERTIFICATE-----") ||
-        strstr(state->system_ca, "PRIVATE KEY")) return "Cannot load system CA bundle.";
+    const char *error = repo_load_ca(&state->system_ca, action);
     docs->ca = state->system_ca;
-    return repo_system_ca(state->system_ca, refresh);
+    return error;
 }
 
 static int split(char *record, struct repo_documents *docs) {
@@ -107,7 +112,7 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
     }
     char *cursor = root + strlen(root) + 1;
     struct repo_documents docs = {.origin = next, .root = root, .timestamp = cursor, .ca = ca};
-    const char *trust = resolve_trust(state, &docs, 1);
+    const char *trust = resolve_trust(state, &docs, CA_UPDATE);
     if (trust) return trust;
     const char *paths[] = {"metadata/timestamp.json", "metadata/snapshot.json", "metadata/targets.json"};
     for (unsigned i = 0; i < 3; ++i) {
@@ -207,7 +212,7 @@ static const char *command(int dir, struct state *state, const char *home, int a
             if (contains(id->id, argv[2]) || contains(item->name, argv[2]))
                 printf("%s\t%s-%u\t%s\t%u bytes\n", id->id, id->version, id->revision, item->name, item->length);
         } else if (!strcmp(id->id, argv[download || preview ? 2 : 3])) {
-            const char *trust = resolve_trust(state, &old, 0);
+            const char *trust = resolve_trust(state, &old, CA_READ);
             if (trust) return trust;
             if (!download) return repo_install(&old, &state->catalog, item, home, preview);
             struct package *pkg = calloc(1, sizeof(*pkg));

@@ -127,18 +127,19 @@ static const char *refresh_store(int dir, struct ca_state *s, char *pem) {
     return NULL;
 }
 
-const char *repo_system_ca(char *pem, int refresh) {
+const char *repo_system_ca(char *pem, enum ca_action action) {
+    int refresh = action != CA_READ;
     const char *policy = "/etc/ssl/ca-update.conf", *store = "/fat/var/srvpkg-ca";
 #ifdef SRVPKG_HOST
     /* Host tests must never modify the machine's trust store. */
     policy = getenv("SRVPKG_TEST_CA_POLICY");
     store = getenv("SRVPKG_TEST_CA_STORE");
-    if (!policy) return NULL;
+    if (!policy) return action == CA_BACKGROUND ? "No CA update policy." : NULL;
     if (!store) return "Missing host CA test store.";
 #else
     struct stat st;
     if (fstatat(AT_FDCWD, policy, &st, AT_SYMLINK_NOFOLLOW))
-        return errno == ENOENT ? NULL : "Cannot inspect CA update policy.";
+        return errno == ENOENT && action != CA_BACKGROUND ? NULL : "Cannot inspect CA update policy.";
 #endif
     struct ca_state *s = calloc(1, sizeof(*s));
     const char *error = "Invalid CA update policy.";
@@ -155,7 +156,10 @@ const char *repo_system_ca(char *pem, int refresh) {
     if (refresh) {
         lock = openat(dir, "lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0600);
         struct flock writer = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
-        if (lock < 0 || fcntl(lock, F_SETLKW, &writer)) goto done;
+        if (lock < 0) goto done;
+        /* A scheduled refresh can yield to a foreground update. */
+        error = "Cannot lock CA update store.";
+        if (fcntl(lock, action == CA_BACKGROUND ? F_SETLK : F_SETLKW, &writer)) goto done;
     }
     error = load(dir, s, pem, refresh);
     if (!error && !refresh && !s->active.version) error = "Run srvpkg update to initialize system CA trust.";
