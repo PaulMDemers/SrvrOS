@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Wi-Fi power evidence scope · 21 December 2026
+
+From 7529bb178 with main ed685b4dd reviewed. Check saved and loaded
+firmware tables, Linux metadata and archived boot records for an
+independent power or reset witness. Read-only investigation and host
+tests only. No driver changes, hardware writes or DMA experiments.
+
 ### D11 lost restores and stale observations · 21 December 2026
 
 From 334be3444 with main ed685b4dd reviewed. Hosted evidence only.
