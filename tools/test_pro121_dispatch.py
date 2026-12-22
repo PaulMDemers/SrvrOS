@@ -25,6 +25,8 @@ class Dispatch(unittest.TestCase):
         r = measure(fixture())
         for key in ('active','longer'):
             self.assertEqual(r[key]['usable'],24)
+            self.assertEqual(r[key]['worker_entry_us']['max'],10)
+            self.assertEqual(r[key]['remaining_at_entry_us'],r[key]['entry_to_resample_us'])
         self.assertFalse(r['live_allowed'])
         self.assertEqual(measure(fixture(lag=4000))['active']['usable'],0)
         self.assertEqual(measure(fixture(lag=-5))['active']['usable'],0)

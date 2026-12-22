@@ -25,6 +25,9 @@ def summarize(rows):
                 early=sum(r['error'] < 0 for r in rows),
                 phase_hits=sum(r['hit'] for r in rows),
                 usable=sum(r['usable'] for r in rows),
+                worker_entry_us=stats([r['entry'] for r in rows]),
+                remaining_at_entry_us=stats([r['remaining'] for r in rows if r['slept']]),
+                entry_to_resample_us=stats([r['resume'] for r in rows if r['slept']]),
                 latency_us=stats([r['latency'] for r in rows]),
                 target_error_us=stats([r['error'] for r in rows]))
 
@@ -63,6 +66,7 @@ def measure(text, vm=False):
         # during capture, so even these must report actual supersession.
         limit = ACTIVE if wait<=ACTIVE else STOP
         rows.append(dict(index=i, active=wait<=ACTIVE, latency=start-query,
+                         entry=entered-query, remaining=due-entered, resume=start-entered,
                          error=start-due, entered_late=entered>due, slept=bool(sleeps),
                          stale=stale, valid=valid, hit=hit,
                          usable=hit and not stale and start>=due and end-query<=limit))

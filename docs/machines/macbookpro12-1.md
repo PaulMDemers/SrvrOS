@@ -10616,3 +10616,45 @@ Keep AC and USB connected, no interaction during automatic Help motion.
 After return check launch.json, changed boot and one-shot consumption,
 then `python3 -I collect.py` in the run directory. Confirm automatic
 return separately. Do not rearm. Native dispatch accuracy pending.
+
+#### 2026-12-22 · Native targeted dispatch return
+
+Release `68c73db79a93b2ed`, session `0006633dddf1d190-00`, Ubuntu boot
+`012b73ab-1a49-499d-9382-d3459318e911`. Exit SHA-256
+`5209eef4865f8f08d1fa8ccdbc5535b55984061659eadbbb520d1948aa476200`.
+Verified EFI, standard releases, menu, Ubuntu loaders and USB archive.
+Only workspace metadata changed among existing files. GRUB emitted
+device lookup warnings with next_entry empty. Worker joined, no dropped
+records, desktop status zero. Both SSD engines remained running and
+the reservation held. Wi-Fi fenced, translation off, no GPU grants,
+reset, retirement, mapping writes, PSR or USB timing changes.
+
+All 96 moves were drawn. 56 qualified immediately under the frozen
+window with no modeled overruns. No line samples were rejected. The
+changed timing distribution precludes attributing the difference from
+the prior 38 hits to retries. All 40 callbacks were observation-only.
+
+| Target | Requests | Entered late | Stale | Line hits | Usable | Median target error |
+|---|---:|---:|---:|---:|---:|---:|
+| Within 3500 µs | 14 | 1 | 13 | 1 | 0 | +11976 µs |
+| Longer under motion | 26 | 0 | 26 | 2 | 0 | +8678.5 µs |
+
+For the 13 short requests that slept, median time remaining on worker
+entry was 2284 µs. Median entry to resample took 14265 µs, including
+sleep setup and scheduling. Every sleeping callback was stale. The
+one current callback (move index 24) entered at 5607 µs and sampled
+at 5609 µs, beyond the 3500 µs limit. No release drain was tested.
+
+[SrvrOS clock_nanosleep](../../userspace/lib/src/posix_time.c#L196)
+converts an absolute deadline into a relative interval. For a positive
+interval under 10 ms, [nanosleep](../../userspace/lib/src/posix_time.c#L105)
+rounds up to one tick and adds another for the partial tick. This
+explains the scale of the miss. The trace cannot separate timer expiry
+from subsequent scheduling latency. Keep live gating disabled. Prefer
+testing a separate high-resolution deadline in a VM while retaining
+the 100 Hz tick and existing POSIX semantics. Include expiration,
+ready and actual dispatch timestamps.
+
+Replay using `python3 tools/pro121_dispatch.py ../hardware-macbookpro12-1/dispatch-68c73db79a93b2ed/session-0006633dddf1d190-00/exit.log`.
+The report now separates worker entry from time to resample. All
+34 host tests passed.
