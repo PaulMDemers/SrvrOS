@@ -2780,3 +2780,14 @@ passive xHCI completion observation, dispatch and rearm with both desktop
 loops, following the bounded observation in pro112_ring.inc. Preserve the
 Air's own endpoint identity, FIFO order and all display and storage gates.
 Do not import the Pro device match or introduce an in-flight scheduler yield.
+
+### Continuous input service scope
+
+On bdcb94989 with the same pins and the recorded return, adapt bounded
+FIFO trackpad service in the dedicated presentation build. Touch the
+private xHCI ring helper, display wait and checks, motion scan, direct
+Home upload checkpoints, monitor launch, desktop pacing and trial tests.
+Use the observed 05ac:0291 revision 0171 on root port 5, Type 3 DCI 7,
+and 0a5c:4500 three-port hub on root port 3. Both match Ubuntu sysfs.
+Preserve the original renderer after handback, the normal USB worker,
+all ownership guards, acceleration, Home and internal disk policy.
