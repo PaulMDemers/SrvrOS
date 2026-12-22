@@ -16,12 +16,14 @@ when the agent does not discover repository-local skills.
 
 ## Native device work
 
-Native device agents work locally on separate Ubuntu Macs. ARM64 macOS build
-hosts use `docs/macos-development.md`; these run emulated x86_64 guests, not native
-SrvrOS. Read `docs/machines/README.md` and the applicable host/unit record.
-For physical work, start with `docs/ubuntu-device-agent-setup.md`. MacBookAir7,2
-is the reference; Air6,1 and Pro11,2 have independent partial acceptance.
-Air7,1, Pro11,3 and Mini7,1 remain planned targets, not accepted siblings.
+Use the [device bringup skill](.agents/skills/srvros-device-bringup/SKILL.md)
+and [bringup standard](docs/device-bringup.md) for new units and new native
+capabilities. Read [machine records](docs/machines/README.md) and the applicable
+unit record. Each Ubuntu Mac has independent recovery and acceptance.
+Use [Ubuntu setup](docs/ubuntu-device-agent-setup.md) for physical work.
+Apple Silicon build hosts use [macOS development](docs/macos-development.md)
+for emulated x86_64 guests.
+
 Read `docs/agent-coordination.md` before shared work. Fetch and inspect the actual
 integration baseline, relevant PRs and other machines' active scope; publish your
 bounded objective, touched subsystems and dependencies in your own unit record.

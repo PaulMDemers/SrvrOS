@@ -1,0 +1,4 @@
+interface:
+  display_name: "SrvrOS Device Bringup"
+  short_description: "Plan and qualify native SrvrOS device trials"
+  default_prompt: "Use $srvros-device-bringup to identify the next unverified capability on this machine and plan a recoverable test."

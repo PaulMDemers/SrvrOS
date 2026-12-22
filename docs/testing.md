@@ -1,5 +1,9 @@
 # Testing srvros
 
+For physical acceptance, follow the [device bringup standard](device-bringup.md).
+Run `make test-device-latency` for the [input and display timing](device-latency.md)
+recorder and replay tests. Host fixtures exercise synthetic observations.
+
 See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
 
 For ARM64 macOS image builds and interactive QEMU, use the

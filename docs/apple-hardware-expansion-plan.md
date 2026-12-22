@@ -1,13 +1,9 @@
 # Apple hardware expansion plan
 
-Planning checkpoint: 2026-10-18. The primary development machine remains
-MacBookAir7,2 (A1466). Add these four model identifiers as planned targets,
-not as machines already supported. Enclosure numbers below are the user's
-target descriptions; driver selection must use observed devices and firmware.
-
-MacBookAir6,1 joined local bring-up on 2026-10-22. Its
-[unit record](machines/macbookair6-1.md) owns captured configuration and
-validation; the original four-target plan below remains historical planning.
+This October 2026 plan preserves the original hardware expectations.
+For today's status use the [compatibility matrix](device-compatibility.md)
+and [unit records](machines/README.md). Follow the [bringup standard](device-bringup.md)
+on a new unit. Match drivers to observed devices and firmware.
 
 ## Target matrix
 
