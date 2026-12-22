@@ -120,6 +120,43 @@ static void removal_tests(void) {
     assert(!tables[3][1] && vmm_try_unmap_user_page(root(),4096,0x2000)==VMM_RETIRE_MISMATCH);
     assert(!reserved_mutations && test_cr3==kernel_cr3 && test_flags==0x46);
 }
+static void generation_tests(void) {
+    reset_mapping();unregister_address_space(root());
+    create_mode=true;create_frame=root();
+    unsigned before=frees;
+    assert(register_address_space(root()));
+    uint64_t first=vmm_root_generation(root());
+    assert(first && vmm_root_pin(root(),first) && vmm_root_pin(root(),first));
+    assert(vmm_switch_pinned(root(),first) && test_cr3==root());
+    assert(vmm_root_drain(root(),first)==VMM_RETIRE_BUSY && !vmm_root_pin(root(),first));
+    assert(vmm_switch_pinned(kernel_cr3,0) && vmm_root_unpin(root(),first));
+    assert(vmm_finish_drain(root(),first)==VMM_RETIRE_BUSY && frees==before);
+    assert(vmm_switch_pinned(root(),first) && vmm_switch_pinned(kernel_cr3,0));
+    assert(vmm_root_unpin(root(),first) && !vmm_root_unpin(root(),first));
+    assert(vmm_root_drain(root(),first)==VMM_RETIRED);
+    assert(vmm_try_destroy_address_space(root())==VMM_RETIRE_BUSY);
+    assert(vmm_finish_drain(root(),first)==VMM_RETIRED && frees==before+1);
+    assert(register_address_space(root()));
+    uint64_t second=vmm_root_generation(root());
+    assert(second>first && vmm_root_pin(root(),second));
+    assert(!vmm_root_pin(root(),first) && !vmm_root_unpin(root(),first));
+    assert(!vmm_switch_pinned(root(),first) && test_cr3==kernel_cr3);
+    assert(vmm_root_drain(root(),first)==VMM_RETIRE_MISMATCH);
+    assert(vmm_finish_drain(root(),first)==VMM_RETIRE_MISMATCH && frees==before+1);
+    assert(vmm_root_pinned(root(),second));
+    test_flags|=512;
+    assert(!vmm_root_pin(root(),second) && !vmm_switch_pinned(root(),second));
+    test_flags&=~512ull;
+    assert(vmm_root_unpin(root(),second));
+    assert(vmm_root_drain(root(),second)==VMM_RETIRED);
+    assert(vmm_finish_drain(root(),second)==VMM_RETIRED && frees==before+2);
+    uint64_t last=last_root_generation;
+    last_root_generation=UINT64_MAX;
+    assert(!register_address_space(root()) && !address_space_count && !address_space_occupancy);
+    last_root_generation=last;create_mode=false;
+    puts("root-lifetime: PASS drain, multiple pins, same-frame reuse, stale references and overflow");
+}
+
 static void create_tests(void)
 {
     uint64_t kernel_snapshot[4][512];
@@ -132,7 +169,12 @@ static void create_tests(void)
         create_expected_output=create_frame;
         for(unsigned i=0;i<4;i++)memcpy(kernel_snapshot[i],tables[i],4096);
         unsigned a=allocs,f=frees,s=irq_saves,r=irq_restores,sw=switches;
-        assert(vmm_create_address_space(&out) && out==create_frame);
+        uint64_t gen=0;
+        if (!initial_if) {
+            assert(vmm_create_process_space(&out,&gen) && out==create_frame);
+            assert(gen && vmm_root_generation(out)==gen);
+            assert(vmm_try_destroy_address_space(out)==VMM_RETIRE_BUSY);
+        } else assert(vmm_create_address_space(&out) && out==create_frame);
         assert(allocs==a+1 && frees==f && irq_saves==s+1 && irq_restores==r+1);
         assert(test_flags==create_initial_flags && switches==sw && test_cr3==kernel_cr3);
         assert(address_space_count==1 && address_spaces[0]==create_frame && find_address_space_record(create_frame));
@@ -248,7 +290,7 @@ int main(void)
     }
     assert(!address_space_count && !address_space_occupancy && vmm_diagnostic_sole_kernel_root(kernel_cr3));
     reset_mapping();check(root(),true); /* Inactive differing target copies. */
-    removal_tests();create_tests();reset_mapping();check(root(),true);
+    generation_tests();removal_tests();create_tests();reset_mapping();check(root(),true);
     test_cr3=root()|5;
     /* The active identical root is mapped read-only: even idempotent stores
      * must fault, establishing that success performs no target writes. */

@@ -125,7 +125,16 @@ uint64_t timer_monotonic_us(void) { clock_calls++; return clock_us; }
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t vmm_current_address_space(void) { return actual_space; }
 uint64_t vmm_kernel_address_space(void) { return kernel_space; }
-void vmm_switch_address_space(uint64_t space) { actual_space=space; }
+static bool deny_switch;
+static uint64_t fixture_generation;
+uint64_t vmm_root_generation(uint64_t root) { return root==kernel_space ? 0 : fixture_generation; }
+bool vmm_root_pinned(uint64_t root,uint64_t gen) { return root && gen==vmm_root_generation(root); }
+bool vmm_root_pin(uint64_t root,uint64_t gen) { return vmm_root_pinned(root,gen); }
+bool vmm_root_unpin(uint64_t root,uint64_t gen) { return vmm_root_pinned(root,gen); }
+bool vmm_switch_pinned(uint64_t space,uint64_t gen) {
+    if (deny_switch || !vmm_root_pinned(space,gen)) return false;
+    actual_space=space;return true;
+}
 uint64_t gdt_default_kernel_stack_top(void) { return 0x1000; }
 void gdt_set_kernel_stack(uint64_t stack) { fixture_tss=stack;tss_set_calls++; }
 void fpu_switch_kernel_state(struct fpu_state *old,struct fpu_state *next,struct fpu_state *user) {
@@ -334,7 +343,7 @@ static void test_ready_gate_admission(void) {
     current_thread=6;threads[6].state=THREAD_RUNNING;threads[3].state=THREAD_READY;
     kernel_space=0x1000;
     scheduler_clear_user_context();
-    kernel_space=1;
+    actual_space=kernel_space=1;
     current_thread=3;threads[3].state=THREAD_RUNNING;threads[6].state=THREAD_READY;
     assert(scheduler_io_begin() && !io_thread_allowed(6));
     assert(threads[6].io_gate_waiting && !threads[6].user_context);
@@ -532,14 +541,35 @@ static void test_resume_address_space(void) {
     threads[0].kernel_fpu.active_user_trap=(void *)0x123;
     threads[1].kernel_fpu.active_user_trap=(void *)0x456;
     address_space_test=true;expected_space=2;return_space=1;
+    fixture_generation=91;
+    threads[0].root_generation=threads[1].root_generation=fixture_generation;
+    unsigned before=context_switches;
+    struct thread snapshot[2];
+    for (unsigned k=0;k<4;k++) {
+        deny_switch=k<2;
+        threads[1].root_generation=k==2?90:91;
+        threads[1].resume_address_space=k==1?1:2;
+        threads[1].resume_generation=k==1?0:k==3?90:91;
+        memcpy(snapshot,threads,sizeof(snapshot));
+        scheduler_yield();
+        assert(current_thread==0 && actual_space==1 && context_switches==before &&
+               !switching && !memcmp(snapshot,threads,sizeof(snapshot)));
+    }
+    threads[1].resume_address_space=threads[1].resume_generation=0;
+    deny_switch=true;
+    struct scheduler_wait_queue q={0};
+    completion_ready=false;
+    assert(!scheduler_wait(&q,completion_condition,&completion_ready) && !q.waiters);
+    assert(!threads[0].blocked_queue && threads[0].state==THREAD_RUNNING && !switching);
+    deny_switch=false;
     scheduler_yield();assert(threads[0].resume_address_space==1 && actual_space==1);
     /* Resume the sibling's temporary kernel continuation, even though its
      * process identity still names address space two. */
     actual_space=2;threads[1].resume_address_space=1;expected_space=1;return_space=2;
     scheduler_yield();assert(threads[0].resume_address_space==2 && actual_space==2);
     assert(threads[0].kernel_fpu.active_user_trap==(void *)0x123 && threads[1].kernel_fpu.active_user_trap==(void *)0x456);
-    address_space_test=false;memset(threads,0,sizeof(threads));initialized=false;actual_space=1;
-    puts("scheduler-address-space: PASS same-process switch and temporary kernel CR3 preservation");
+    fixture_generation=0;address_space_test=false;memset(threads,0,sizeof(threads));initialized=false;actual_space=1;
+    puts("scheduler-address-space: PASS stale binding/resume, refused user/kernel switch, wait rollback and temporary kernel CR3");
 }
 static void test_growth(void) {
     memset(threads,0,sizeof(threads));thread_chunks[0]=threads;thread_capacity=SCHEDULER_INITIAL_THREADS;
@@ -847,7 +877,7 @@ static void test_prepared_process_publication(void) {
     pmm_free_frame_range(t->stack_physical,SCHEDULER_STACK_SIZE/PMM_FRAME_SIZE);
     thread_storage_bytes=bytes;frees=saved_frees;growing_allocations=false;memset(threads,0,sizeof(threads));
     current_thread=0;io_depth=io_gate_pending=0;initialized=io_services_enabled=false;
-    kernel_space=1;
+    actual_space=kernel_space=1;
     puts("prepared-process: PASS fresh complete main identity/root/FPU/stack before READY, foreign eligibility, aliases/refusal/OOM unchanged ownership");
 }
 
@@ -2020,6 +2050,7 @@ int main(void) {
     scheduler_io_end(); assert(io_depth == 0);
     switching = true; assert(!scheduler_io_begin());
     switching=false;memset(threads,0,sizeof(threads));
+    actual_space=kernel_space; /* New synthetic kernel-only contexts. */
     current_thread=3;threads[3].state=THREAD_RUNNING;
     assert(scheduler_io_begin());
     threads[3].state=THREAD_READY;threads[4].state=THREAD_RUNNING;current_thread=4;

@@ -8978,3 +8978,76 @@ build/tests/process-pipe-handoff-host
 The separate pipe handoff executable passed all six groups. The broader
 `test-http-child` target failed to link the unrelated Wi-Fi HTTP mock
 because `srv_getaddrinfo_trace` was unresolved. That fixture remains unchanged.
+
+### CPU0 address-space generations and scheduler admission · 21 December 2026
+
+The device branch starts this change at ddc0314f9. Each occupied VMM
+record receives a boot-monotonic generation. Exhaustion refuses a new
+registration. A process receives its physical root and generation in the
+same IRQ-masked publication. This identity follows the image through exec,
+and follows outstanding cleanup into the retirement queue. The process
+image generation continues to identify the userspace binding separately.
+The permanent kernel root uses generation zero.
+
+A scheduler binding holds one pin across running, ready and blocked
+states. Workers and prepared children take their pins before publication.
+A foreground child rebinds the same stack, so its parent takes an extra
+pin until the parent binding is restored. A suspended thread can resume
+in the kernel while retaining its user pin. The scheduler captures the
+actual outgoing CR3 and verifies both the binding and resume generation
+before committing the selected thread, switch counts, FPU, FS or TSS.
+A refused yield retains the original thread and CR3. A refused wait
+withdraws the blocked queue entry. The existing mandatory bind and clear
+interfaces still halt on an invalid binding or refused switch.
+
+A killed noncurrent worker releases its pin under IRQ exclusion. A dying
+current worker retains it until a successful switch away. Terminal drain
+blocks new pins while allowing existing continuations to resume. The
+process must wait for zero pins and an inactive CR3 before removing any
+remaining page. The address-only destructor cannot free a process-owned
+root. A stale queued generation fails closed even when the same physical
+frame has been registered again.
+
+Scope is the single-CPU scheduler and process lifecycle. The pin count
+relies on balanced kernel callers. It does not establish cross-CPU
+exclusion. Temporary kernel CR3 excursions keep the thread's binding pin.
+Direct driver and syscall switch sites retain their legacy interfaces.
+A saved foreign user CR3 outside the current binding is refused. The
+scheduler does not search for a different candidate on failed admission.
+The prior opportunistic retry and quarantine limits still apply. No
+production SMP, GPU reset or retirement, VT-d, USB timing, SSD or Wi-Fi
+changes are included. Physical boot and integration with main remain
+outside this validation.
+
+#### Reproduction and evidence
+
+The normal kernel linked. The host VMM reused the identical physical
+address, rejected the old generation for pin, unpin, switch, drain and
+destruction, and refused generation wrap. The scheduler tests rejected
+both user and kernel destinations, stale saved and binding generations,
+and checked wait withdrawal. The real VMM guard executable passed 21,676
+cases. The reserved append host replay passed the sequential and overlap
+controls and both failure cases using disposable exFAT images.
+
+The Q35 single-CPU guest uses the production registry pin count for
+destruction. Its independent thread scan remains an observation. A live
+mapped page survived process slot release and a denied retry, then the
+guest recovered the exact heap and PMM baselines after the last pin
+dropped. Corrupting each of the two saved generations separately left
+CR3, thread identity, states and switch count intact. Two temporary
+kernel CR3 resumptions, ring 3 exit and cancellation, blocked futex
+waiters and interrupted exit passed. The guest observed two pins with
+both user threads present and zero after switch-out. The wrong CPU count
+and changed final PTE digest were rejected as required.
+
+```sh
+make -j2 build/kernel/srvros.elf test-vmm-prepare test-io-scheduler \
+  test-vmm-user-range build/tests/vmm-reserved-guard
+build/tests/vmm-reserved-guard
+make -j2 vm-pro121-schedule
+make -j2 test-process-image-lifecycle test-process-service \
+  test-process-private-lifecycle test-process-private-spawn test-process-output \
+  test-process-spawn-failure test-process-loader test-process-mapping-storage \
+  test-process-lifetime test-syscall-cancel test-futex-contracts
+make -j2 test-reserved-append
+```

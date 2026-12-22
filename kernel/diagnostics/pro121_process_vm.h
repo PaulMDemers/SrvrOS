@@ -6,6 +6,8 @@
 enum { PRIVATE_PAGES=5, PRIVATE_LIMIT=PRIVATE_PAGES+1 };
 struct private_page {uint64_t va,pa,flags;};
 bool image_heap_start(void);
+bool image_drain_test(void);
+bool window_stale_resume(uint64_t root);
 bool image_create(uint64_t root);
 bool image_records(uint64_t root,struct private_page *out,unsigned *count);
 bool image_touch(unsigned turn);

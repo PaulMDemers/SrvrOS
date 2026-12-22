@@ -36,9 +36,33 @@ bool image_heap_start(void){
     heap_baseline=heap_used_bytes();
     return !heap_baseline;
 }
+/* Terminal cleanup with a real, still-mapped leaf. The foreground
+ * parent hold uses the same VMM lifetime as scheduled continuations. */
+bool image_drain_test(void) {
+    uint64_t free=pmm_free_frames(),actual=0;
+    struct process *p=alloc_process("vm-drain",true);
+    if (!p || !create_process_root(p) || !map_process_page(p,pages[0],VMM_PAGE_USER) ||
+        !hold_parent_root(p)) return false;
+    uint64_t root=p->address_space,gen=p->root_generation,pa=p->mappings[0].physical_address;
+    p->active=false;
+    cleanup_process_address_space(p);
+    if (p->address_space || p->mappings || p->root_generation || vmm_root_pin(root,gen)) return false;
+    release_process(p);
+    retry_retired_images();
+    if (!vmm_virt_to_phys_in_space(root,pages[0],&actual) || actual!=pa ||
+        !pmm_frame_has_tag(pa,PMM_FRAME_USER) || !vmm_root_unpin(root,gen)) return false;
+    retry_retired_images();
+    retry_retired_images();
+    return !vmm_root_generation(root) && pmm_frame_has_tag(pa,PMM_FRAME_FREE) &&
+        pmm_frame_has_tag(root,PMM_FRAME_FREE) && heap_used_bytes()==heap_baseline &&
+        pmm_free_frames()==free;
+}
+
 bool image_create(uint64_t root){
     if(image || !root || !(image=alloc_process("vm-private",true)))return false;
     image->address_space=root;
+    image->root_generation=vmm_root_generation(root);
+    if (!image->root_generation) return false;
     if(process_prepare_image(image) || image->pid<=pid || image->image_generation<=generation)return false;
     pid=image->pid;
     generation=image->image_generation;

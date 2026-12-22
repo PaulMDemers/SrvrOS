@@ -18,10 +18,32 @@ uint64_t window_spawn(scheduler_thread_fn fn,uint64_t root) {
     if(current_thread || !scheduler_spawn("window peer",fn,NULL))return 0;
     struct thread *peer=thread_at(1);
     if(peer->state!=THREAD_READY || !peer->stack_physical || peer->entry!=fn)return 0;
+    if (root!=vmm_kernel_address_space()) {
+        peer->root_generation=vmm_root_generation(root);
+        if (!vmm_root_pin(root,peer->root_generation)) return 0;
+    }
     peer->address_space=root;
     return peer->identity;
 }
 uint64_t window_switches(void){return context_switches;}
+bool window_stale_resume(uint64_t root) {
+    struct thread *peer=thread_at(1);
+    uint64_t gen=vmm_root_generation(root),before=context_switches;
+    if (current_thread || !gen || peer->state!=THREAD_READY || peer->address_space!=root ||
+        peer->resume_address_space!=root || peer->root_generation!=gen ||
+        peer->resume_generation!=gen) return false;
+    for (unsigned i=0;i<2;i++) {
+        uint64_t *field=i ? &peer->root_generation : &peer->resume_generation;
+        *field=gen-1;
+        scheduler_yield();
+        *field=gen;
+        if (current_thread || switching || context_switches!=before ||
+            thread_at(0)->state!=THREAD_RUNNING || peer->state!=THREAD_READY ||
+            vmm_current_address_space()!=vmm_kernel_address_space() ||
+            !vmm_root_pinned(root,gen)) return false;
+    }
+    return true;
+}
 void window_quantum(void) {
     for(unsigned i=0;i<SCHEDULER_PREEMPT_QUANTUM_TICKS;i++){
         ++timer_irq_ticks;

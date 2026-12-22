@@ -115,6 +115,8 @@ static void schedule_start(void) {
     scheduler_init();
     owner=scheduler_current_thread_id();
     private_root_test();
+    CHECK(image_drain_test() && vmm_diagnostic_sole_kernel_root(kernel_cr3));
+    trace("PASS pinned leaf retained through process release, drain blocked new pins and recovered frames\n");
     CHECK(owner && vmm_create_address_space(&peer_root) && twin());
     CHECK(image_create(peer_root));
     CHECK(twin());
@@ -168,6 +170,8 @@ static void retire(void) {
 static void schedule_finish(void) {
     CHECK(turns==8 && denials==2 && scheduler_preemptions()==4 && window_switches()==16);
     /* Even after close, a continuation still pins the root. */
+    CHECK(window_stale_resume(peer_root) && twin());
+    trace("PASS stale binding and resume generations refused before scheduler commit\n");
     exiting=true;
     CHECK(window_pinned(peer_root) && !image_step());
     CHECK(vmm_try_destroy_address_space(peer_root)==VMM_RETIRE_BUSY);
@@ -288,7 +292,7 @@ static void user_lifetime(bool cancel){
     uint64_t switches=window_switches(),preemptions=scheduler_preemptions();
     deliveries=0;
     irq_resumed=false;
-    CHECK(sibling>worker);
+    CHECK(sibling>worker && find_address_space_record(peer_root)->pins==2);
     scheduler_yield();
     CHECK(deliveries==2 && !irq_resumed && window_switches()==switches+2 &&
           scheduler_preemptions()==preemptions+1 && image_user_progress(3));
@@ -304,6 +308,7 @@ static void user_lifetime(bool cancel){
     CHECK(twin() && image_user_progress(5));
     scheduler_yield();
     CHECK(!exit_irq && irq_resumed && image_user_progress(5) && twin() && !window_pinned(peer_root));
+    CHECK(!find_address_space_record(peer_root)->pins);
     CHECK(window_reap_sibling(sibling));
     sibling=0;
     CHECK(!image_step() && !image_finish() && image_user_progress(5) && twin());

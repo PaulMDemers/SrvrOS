@@ -102,6 +102,8 @@ trial() {
         for action in exit cancellation; do
             grep -Fxq "PASS ring3 $action, blocked futex, rollback and deferred reap" "$tmp/result"
         done
+        grep -Fxq "PASS pinned leaf retained through process release, drain blocked new pins and recovered frames" "$tmp/result"
+        grep -Fxq "PASS stale binding and resume generations refused before scheduler commit" "$tmp/result"
         grep -Fxq "PASS 2 process lifetimes, 10 pages, guarded retry, futex and heap cleanup" "$tmp/result"
         grep -Fxq "PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused" "$tmp/result"
     fi

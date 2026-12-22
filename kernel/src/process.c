@@ -30,6 +30,20 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#ifndef SRVROS_PROCESS_HOST_TEST
+#include "root_lifetime.h"
+#else
+/* Legacy process doubles supply synthetic roots without a VMM registry. */
+static inline uint64_t vmm_root_generation(uint64_t root) { (void)root;return 0; }
+static inline bool vmm_root_pin(uint64_t root,uint64_t gen) { (void)root;return !gen; }
+static inline bool vmm_root_unpin(uint64_t root,uint64_t gen) { (void)root;return !gen; }
+static inline enum vmm_retirement vmm_root_drain(uint64_t root,uint64_t gen) {
+    (void)root;return gen ? VMM_RETIRE_MISMATCH : VMM_RETIRED;
+}
+static inline enum vmm_retirement vmm_finish_drain(uint64_t root,uint64_t gen) {
+    return gen ? VMM_RETIRE_MISMATCH : vmm_try_destroy_address_space(root);
+}
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -274,7 +288,7 @@ struct process {
     uint64_t argc;
     uint64_t argv;
     uint64_t envp;
-    uint64_t address_space;
+    uint64_t address_space, root_generation;
     uint64_t image_generation;
     uint64_t heap_base;
     uint64_t program_break;
@@ -521,7 +535,7 @@ bool process_resolve_user_binding(void *candidate, void *worker,
     }
     if (!process || process_slots_busy[slot] || !process->allocated || !process->active ||
         process->reapable || process->image_generation != generation ||
-        process->address_space != root) return false;
+        process->address_space != root || process->root_generation!=vmm_root_generation(root)) return false;
     struct process_user_thread *thread=NULL;
     unsigned tls_slot=0;
     if (worker) {
@@ -2194,30 +2208,39 @@ static enum vmm_retirement cleanup_process_mappings(struct process *process) {
  * loads). Each registered root can own at most one slot. No allocation
  * is needed on the failure path. No process or futex pointers escape. */
 struct retired_image {
-    uint64_t root, count;
+    uint64_t root, generation, count;
     struct process_mapping *mappings;
     bool claimed, quarantined;
 };
 static struct retired_image retired_images[VMM_MAX_ADDRESS_SPACES];
 
 static void retire_process_storage(struct process *process) {
-    enum vmm_retirement result=cleanup_process_mappings(process);
     uint64_t irq=process_irq_save();
-    if (result==VMM_RETIRED && process->address_space)
-        result=vmm_try_destroy_address_space(process->address_space);
+    enum vmm_retirement result=process->address_space ?
+        vmm_root_drain(process->address_space,process->root_generation) : VMM_RETIRED;
+    if (process->retirement_mismatch) result=VMM_RETIRE_MISMATCH;
+    if (result==VMM_RETIRED) {
+        process_irq_restore(irq);
+        result=cleanup_process_mappings(process);
+        irq=process_irq_save();
+        if (result==VMM_RETIRED && process->address_space)
+            result=vmm_finish_drain(process->address_space,process->root_generation);
+    }
     if (result!=VMM_RETIRED) {
         /* Losing an owner here would allow stale aliases or duplicate frees. */
         if (!process->address_space) __builtin_trap();
         struct retired_image *slot=NULL;
         for (unsigned i=0;i<VMM_MAX_ADDRESS_SPACES;i++) {
-            if (retired_images[i].root==process->address_space) __builtin_trap();
+            if (retired_images[i].root==process->address_space &&
+                retired_images[i].generation==process->root_generation) __builtin_trap();
             if (!slot && !retired_images[i].root) slot=&retired_images[i];
         }
         if (!slot) __builtin_trap();
-        *slot=(struct retired_image){.root=process->address_space,.count=process->mapping_count,
+        *slot=(struct retired_image){.root=process->address_space,.generation=process->root_generation,
+            .count=process->mapping_count,
             .mappings=process->mappings,.quarantined=result==VMM_RETIRE_MISMATCH};
     }
-    process->address_space=0;
+    process->address_space=process->root_generation=0;
     process->mapping_count=0;
     process->mappings=NULL;
     process->retirement_mismatch=false;
@@ -2238,9 +2261,9 @@ static void retry_retired_images(void) {
             continue;
         }
         slot->claimed=true;
-        enum vmm_retirement result=VMM_RETIRED;
+        enum vmm_retirement result=vmm_root_drain(slot->root,slot->generation);
         unsigned batch=0;
-        while (slot->count) {
+        while (result==VMM_RETIRED && slot->count) {
             struct process_mapping *m=&slot->mappings[slot->count-1];
             result=vmm_try_unmap_user_page(slot->root,m->virtual_address,m->physical_address);
             if (result!=VMM_RETIRED) break;
@@ -2250,7 +2273,7 @@ static void retry_retired_images(void) {
             if (!(++batch&31)) process_service_checkpoint();
             irq=process_irq_save();
         }
-        if (result==VMM_RETIRED) result=vmm_try_destroy_address_space(slot->root);
+        if (result==VMM_RETIRED) result=vmm_finish_drain(slot->root,slot->generation);
         struct process_mapping *released=NULL;
         if (result==VMM_RETIRED) {
             released=slot->mappings;
@@ -2517,13 +2540,22 @@ static void process_release_thread_tls(struct process_user_thread *thread) {
     thread->tls_base=0;thread->tls_thread_pointer=0;
 }
 
+static bool create_process_root(struct process *p) {
+#ifdef SRVROS_PROCESS_HOST_TEST
+    p->root_generation=0;
+    return vmm_create_address_space(&p->address_space);
+#else
+    return vmm_create_process_space(&p->address_space,&p->root_generation);
+#endif
+}
+
 struct process_exec_view { const struct vfs_node *node;const uint8_t *data;uint64_t size; };
 static int64_t load_elf_image_source(const char *path, struct process *process, uint64_t stack_top, uint64_t *entry_out,const struct process_exec_view *view) {
     if (process == NULL || process->address_space != 0) {
         return SRV_ERR_NOMEM;
     }
     retry_retired_images();
-    if (!vmm_create_address_space(&process->address_space)) {
+    if (!create_process_root(process)) {
         if(!view)console_write("run: failed to create address space\n");
         return SRV_ERR_NOMEM;
     }
@@ -2815,6 +2847,21 @@ bool process_run_elf_args_status(const char *path, const char *args, unsigned *s
     return ok;
 }
 
+/* Foreground children replace the scheduler binding on the same stack.
+ * Hold a separate reference until the parent has rebound on return. */
+static bool hold_parent_root(struct process *parent) {
+    uint64_t irq=process_irq_save();
+    bool ok=parent && vmm_root_pin(parent->address_space,parent->root_generation);
+    process_irq_restore(irq);
+    return ok;
+}
+static void resume_parent(struct process *parent) {
+    uint64_t irq=process_irq_save();
+    scheduler_set_user_context(parent,parent->address_space,parent->kernel_stack_top,parent->image_generation);
+    if (!vmm_root_unpin(parent->address_space,parent->root_generation)) __builtin_trap();
+    process_irq_restore(irq);
+}
+
 int64_t process_spawn_elf(const char *path) {
     return process_spawn_elf_args(path, "");
 }
@@ -2845,6 +2892,12 @@ int64_t process_spawn_elf_args(const char *path, const char *args) {
         return -1;
     }
 
+    if (!hold_parent_root(parent)) {
+        cleanup_process_address_space(child);
+        (void)cleanup_process_files(child);
+        release_process(child);
+        return SRV_ERR_AGAIN;
+    }
     uint64_t restored = process_context_save(&child->context);
     if (restored == 0) {
         scheduler_set_user_context(child, child->address_space, child->kernel_stack_top, child->image_generation);
@@ -2863,7 +2916,7 @@ int64_t process_spawn_elf_args(const char *path, const char *args) {
 
     int64_t status = (int64_t)child->exit_status;
     process_account_child(parent,child);
-    scheduler_set_user_context(parent, parent->address_space, parent->kernel_stack_top, parent->image_generation);
+    resume_parent(parent);
     PROCESS_ARCH_STI();
     release_process(child);
     return status;
@@ -2900,6 +2953,12 @@ int64_t process_spawn_elf_args_redirect(const char *path,
         return -1;
     }
 
+    if (!hold_parent_root(parent)) {
+        cleanup_process_address_space(child);
+        (void)cleanup_process_files(child);
+        release_process(child);
+        return SRV_ERR_AGAIN;
+    }
     uint64_t restored = process_context_save(&child->context);
     if (restored == 0) {
         scheduler_set_user_context(child, child->address_space, child->kernel_stack_top, child->image_generation);
@@ -2918,7 +2977,7 @@ int64_t process_spawn_elf_args_redirect(const char *path,
 
     int64_t status = (int64_t)child->exit_status;
     process_account_child(parent,child);
-    scheduler_set_user_context(parent, parent->address_space, parent->kernel_stack_top, parent->image_generation);
+    resume_parent(parent);
     PROCESS_ARCH_STI();
     release_process(child);
     return status;
@@ -3037,6 +3096,12 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
         return (int64_t)pid;
     }
 
+    if (!hold_parent_root(parent)) {
+        cleanup_process_address_space(child);
+        (void)cleanup_process_files(child);
+        release_process(child);
+        return SRV_ERR_AGAIN;
+    }
     uint64_t restored = process_context_save(&child->context);
     if (restored == 0) {
         scheduler_set_user_context(child, child->address_space, child->kernel_stack_top, child->image_generation);
@@ -3055,7 +3120,7 @@ static int64_t process_spawn_exec_source(uint64_t scope_token,const char *path,
 
     int64_t status = (int64_t)child->exit_status;
     process_account_child(parent,child);
-    scheduler_set_user_context(parent, parent->address_space, parent->kernel_stack_top, parent->image_generation);
+    resume_parent(parent);
     PROCESS_ARCH_STI();
     release_process(child);
     return status;
@@ -3094,6 +3159,7 @@ static void move_process_image(struct process *destination, struct process *sour
     destination->argv = load_process_u64(&source->argv);
     destination->envp = load_process_u64(&source->envp);
     destination->address_space = load_process_u64(&source->address_space);
+    destination->root_generation = load_process_u64(&source->root_generation);
     destination->image_generation = load_process_u64(&source->image_generation);
     source->image_generation = 0;
     destination->heap_base = load_process_u64(&source->heap_base);
@@ -3114,7 +3180,7 @@ static void move_process_image(struct process *destination, struct process *sour
     destination->mappings=source->mappings;
     source->mappings=NULL;
 
-    source->address_space = 0;
+    source->address_space = source->root_generation = 0;
     source->mapping_count = 0;
     process_irq_restore(irq);
 }
@@ -3250,7 +3316,7 @@ static void background_process_thread(void *arg) {
 static bool process_clone_address_space_impl(struct process *child,const struct process *parent) {
     if (parent->rollback_end || parent->retirement_mismatch) return false;
     retry_retired_images();
-    if(!vmm_create_address_space(&child->address_space)) return false;
+    if(!create_process_root(child)) return false;
     for(uint64_t i=0;i<parent->mapping_count;i++) {
         const struct process_mapping *source=&parent->mappings[i];
         if(!map_process_page(child,source->virtual_address,source->flags)) return false;

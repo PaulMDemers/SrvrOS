@@ -2,6 +2,7 @@
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
+#include "../root_lifetime.h"
 
 #define ENTRIES_PER_TABLE 512
 #define PAGE_MASK 0x000ffffffffff000ull
@@ -27,7 +28,10 @@ struct address_space_record {
     uint64_t root;
     uint64_t tables[VMM_MAX_TRACKED_TABLES];
     uint64_t table_count;
+    uint64_t generation, pins;
+    bool draining, process_owned;
 };
+static uint64_t last_root_generation;
 
 static uint64_t *kernel_pml4;
 static uint64_t kernel_cr3;
@@ -197,10 +201,10 @@ static bool register_address_space(uint64_t address_space) {
             break;
         }
     }
-    if (record == NULL) {
-        return false;
-    }
-
+    if (record == NULL || last_root_generation == UINT64_MAX) return false;
+    record->generation=++last_root_generation;
+    record->pins=0;
+    record->draining=record->process_owned=false;
     address_spaces[address_space_count++] = address_space;
     address_space_set_occupied((unsigned)(record-address_space_records),true);
     record->root = address_space;
@@ -219,6 +223,8 @@ static void unregister_address_space(uint64_t address_space) {
     struct address_space_record *record = find_address_space_record(address_space);
     if (record != NULL) {
         address_space_set_occupied((unsigned)(record-address_space_records),false);
+        record->generation=0;
+        record->draining=record->process_owned=false;
         record->root = 0;
         record->table_count = 0;
     }
@@ -1091,7 +1097,7 @@ void vmm_switch_address_space(uint64_t address_space) {
     reserved_mutation_leave();
 }
 
-static bool vmm_create_address_space_impl(uint64_t *address_space_out) {
+static bool vmm_create_address_space_impl(uint64_t *address_space_out,uint64_t *generation) {
     if (address_space_out == NULL) return false;
     *address_space_out = 0;
     if (kernel_pml4 == NULL) return false;
@@ -1112,8 +1118,14 @@ static bool vmm_create_address_space_impl(uint64_t *address_space_out) {
 #endif
     bool registered=register_address_space(physical);
     bool prepared=registered && vmm_prepare_user_kernel_mappings(physical);
-    if (prepared) *address_space_out=physical;
-    else if (registered) unregister_address_space(physical);
+    if (prepared) {
+        if (generation) {
+            struct address_space_record *r=find_address_space_record(physical);
+            r->process_owned=true;
+            *generation=r->generation;
+        }
+        *address_space_out=physical;
+    } else if (registered) unregister_address_space(physical);
 #ifdef SRVROS_VMM_HOST_TEST
     vmm_test_irq_restore(flags);
 #else
@@ -1122,11 +1134,21 @@ static bool vmm_create_address_space_impl(uint64_t *address_space_out) {
     if (!prepared) pmm_free_frame(physical);
     return prepared;
 }
-bool vmm_create_address_space(uint64_t *address_space_out) {
+static bool create_space(uint64_t *address_space_out,uint64_t *generation) {
  if(address_space_out)*address_space_out=0;
  if(!reserved_mutation_enter(RESERVED_ROOT,0,0,0,0))return false;
- bool ok=vmm_create_address_space_impl(address_space_out);
+ bool ok=vmm_create_address_space_impl(address_space_out,generation);
  reserved_mutation_leave();return ok;
+}
+
+bool vmm_create_address_space(uint64_t *root) {
+    return create_space(root,NULL);
+}
+
+bool vmm_create_process_space(uint64_t *root,uint64_t *generation) {
+    if (!generation || root==generation) return false;
+    *generation=0;
+    return create_space(root,generation);
 }
 
 static void vmm_refresh_kernel_mappings_impl(uint64_t address_space) {
@@ -1162,6 +1184,56 @@ static bool retirement_masked(void) {
 #endif
 }
 
+uint64_t vmm_root_generation(uint64_t root) {
+    if (!retirement_masked() || !root || root==kernel_cr3) return 0;
+    struct address_space_record *r=find_address_space_record(root);
+    return r ? r->generation : 0;
+}
+
+static struct address_space_record *matching_root(uint64_t root,uint64_t generation) {
+    if (!retirement_masked() || !generation || !root || root==kernel_cr3) return NULL;
+    struct address_space_record *r=find_address_space_record(root);
+    return r && r->generation==generation ? r : NULL;
+}
+
+bool vmm_root_pin(uint64_t root,uint64_t generation) {
+    struct address_space_record *r=matching_root(root,generation);
+    if (!r || r->draining || r->pins==UINT64_MAX) return false;
+    r->pins++;
+    return true;
+}
+
+bool vmm_root_unpin(uint64_t root,uint64_t generation) {
+    struct address_space_record *r=matching_root(root,generation);
+    if (!r || !r->pins) return false;
+    r->pins--;
+    return true;
+}
+
+bool vmm_root_pinned(uint64_t root,uint64_t generation) {
+    struct address_space_record *r=matching_root(root,generation);
+    return r && r->pins;
+}
+
+bool vmm_switch_pinned(uint64_t root,uint64_t generation) {
+    if (!retirement_masked() || !root || !kernel_cr3 ||
+        (root==kernel_cr3 ? generation!=0 : !vmm_root_pinned(root,generation))) return false;
+    if (!reserved_mutation_enter(RESERVED_SWITCH,root,0,0,0)) return false;
+    vmm_switch_address_space_impl(root);
+    reserved_mutation_leave();
+    return (read_cr3()&PAGE_MASK)==root;
+}
+
+/* The process owns the drain. No PTE cleanup until every suspended
+ * continuation has detached and the active CR3 has moved away. */
+enum vmm_retirement vmm_root_drain(uint64_t root,uint64_t generation) {
+    if (!retirement_masked()) return VMM_RETIRE_BUSY;
+    struct address_space_record *r=matching_root(root,generation);
+    if (!r) return VMM_RETIRE_MISMATCH;
+    r->draining=true;
+    return r->pins || (read_cr3()&PAGE_MASK)==root ? VMM_RETIRE_BUSY : VMM_RETIRED;
+}
+
 /* The process caller keeps IF clear through futex invalidation, release
  * and tracking removal. A PROT_NONE leaf can have its user bit clear. */
 enum vmm_retirement vmm_try_unmap_user_page(uint64_t root,uint64_t va,uint64_t expected) {
@@ -1179,13 +1251,14 @@ enum vmm_retirement vmm_try_unmap_user_page(uint64_t root,uint64_t va,uint64_t e
     return result;
 }
 
-static enum vmm_retirement retire_root_impl(uint64_t root,bool switch_away) {
+static enum vmm_retirement retire_root_impl(uint64_t root,bool switch_away,uint64_t generation) {
     if (!root || root==kernel_cr3 || !kernel_cr3) return VMM_RETIRE_MISMATCH;
     struct address_space_record *record=find_address_space_record(root);
     if (!record || record->table_count>VMM_MAX_TRACKED_TABLES) return VMM_RETIRE_MISMATCH;
-#ifdef SRVROS_PRO121_SCHEDULE_VM
-    if (window_pinned(root)) return VMM_RETIRE_BUSY;
-#endif
+    if (generation && (!record->draining || record->generation!=generation))
+        return VMM_RETIRE_MISMATCH;
+    if (record->pins || (!generation && (record->process_owned || record->draining)))
+        return VMM_RETIRE_BUSY;
     if (!reserved_mutation_enter(RESERVED_ROOT,root,0,0,0)) return VMM_RETIRE_BUSY;
     if ((read_cr3()&PAGE_MASK)==root) {
         if (switch_away) vmm_switch_address_space(kernel_cr3);
@@ -1203,7 +1276,13 @@ static enum vmm_retirement retire_root_impl(uint64_t root,bool switch_away) {
 
 enum vmm_retirement vmm_try_destroy_address_space(uint64_t root) {
     if (!retirement_masked()) return VMM_RETIRE_BUSY;
-    return retire_root_impl(root,false);
+    return retire_root_impl(root,false,0);
+}
+
+enum vmm_retirement vmm_finish_drain(uint64_t root,uint64_t generation) {
+    if (!retirement_masked()) return VMM_RETIRE_BUSY;
+    if (!generation) return VMM_RETIRE_MISMATCH;
+    return retire_root_impl(root,false,generation);
 }
 
 /* Preserve the legacy switch-away contract for non-process callers. */
@@ -1214,7 +1293,7 @@ void vmm_destroy_address_space(uint64_t root) {
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
 #endif
-    (void)retire_root_impl(root,true);
+    (void)retire_root_impl(root,true,0);
 #ifdef SRVROS_VMM_HOST_TEST
     vmm_test_irq_restore(flags);
 #else

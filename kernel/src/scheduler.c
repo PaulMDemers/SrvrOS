@@ -21,6 +21,7 @@ struct tick_observation air71_tick;
 #include <srvros/scheduler_abi.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
+#include "root_lifetime.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -81,6 +82,9 @@ struct thread {
     uint64_t address_space;
     uint64_t image_generation;
     uint64_t resume_address_space;
+    /* One binding pin spans READY, RUNNING and BLOCKED, including
+     * temporary kernel CR3 continuations. A saved CR3 never owns it. */
+    uint64_t root_generation, resume_generation;
     uint64_t kernel_stack_top;
     uint8_t *stack;
     uint64_t stack_physical;
@@ -571,6 +575,36 @@ static uint64_t thread_address_space(const struct thread *thread) {
         return thread->address_space;
     }
     return vmm_kernel_address_space();
+}
+
+static bool thread_root_valid(const struct thread *t) {
+    if (!t->address_space || t->address_space==vmm_kernel_address_space())
+        return !t->root_generation;
+    return vmm_root_pinned(t->address_space,t->root_generation);
+}
+
+static void release_thread_root(struct thread *t) {
+    if (t->root_generation && !vmm_root_unpin(t->address_space,t->root_generation))
+        __builtin_trap();
+    t->root_generation=t->resume_generation=0;
+    t->address_space=t->resume_address_space=0;
+}
+
+/* IF stays clear until the context switch. Only the permanent kernel
+ * root or this thread's pinned user root can be saved and restored. */
+static bool admit_switch(struct thread *old,struct thread *next,uint64_t current) {
+    uint64_t kernel=vmm_kernel_address_space();
+    uint64_t dest=next->resume_address_space ? next->resume_address_space : thread_address_space(next);
+    uint64_t generation=next->resume_address_space ? next->resume_generation : next->root_generation;
+    if (!thread_root_valid(old) || !thread_root_valid(next) ||
+        (current!=kernel && current!=old->address_space) ||
+        (dest!=kernel && (dest!=next->address_space || generation!=next->root_generation)))
+        return false;
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    extern bool window_select(uint64_t,uint64_t);
+    if (!window_select(next->identity,dest)) return false;
+#endif
+    return vmm_switch_pinned(dest,generation);
 }
 
 static uint64_t read_fs_base(void) {
@@ -1211,11 +1245,21 @@ static bool spawn_thread(const char *name, scheduler_thread_fn entry, void *arg,
         pmm_free_frame_range(physical,SCHEDULER_STACK_SIZE/PMM_FRAME_SIZE);
         irq_restore(flags);return false;
     }
+    uint64_t root=user ? parent->address_space : prepared;
+    uint64_t root_generation=0;
+    if (root) {
+        root_generation=user ? parent->root_generation : vmm_root_generation(root);
+        if (!vmm_root_pin(root,root_generation)) {
+            pmm_free_frame_range(physical,SCHEDULER_STACK_SIZE/PMM_FRAME_SIZE);
+            irq_restore(flags);return false;
+        }
+    }
     struct thread *chunk=NULL;
     if(grow) {
         uint64_t record_physical=pmm_alloc_frames_above_tagged(SCHEDULER_CHUNK_FRAMES,
             SCHEDULER_STACK_MIN_PHYSICAL,PMM_FRAME_GENERAL);
         if(!record_physical) {
+            if (root && !vmm_root_unpin(root,root_generation)) __builtin_trap();
             pmm_free_frame_range(physical,SCHEDULER_STACK_SIZE/PMM_FRAME_SIZE);
             irq_restore(flags);return false;
         }
@@ -1223,7 +1267,7 @@ static bool spawn_thread(const char *name, scheduler_thread_fn entry, void *arg,
         for(unsigned n=0;n<SCHEDULER_INITIAL_THREADS;n++)chunk[n]=(struct thread){0};
         slot=&chunk[0];
     }
-    *slot=(struct thread){.state=THREAD_READY,.name=name,.identity=next_identity++,
+    *slot=(struct thread){.state=THREAD_READY,.root_generation=root_generation,.name=name,.identity=next_identity++,
         .entry=entry,.io_eligible=io_eligible,.arg=arg,.stack=stack,.stack_physical=physical,
         .context={.rsp=initial_thread_stack((uint64_t)stack+SCHEDULER_STACK_SIZE),
                   .rip=(uint64_t)scheduler_trampoline}};
@@ -1350,16 +1394,14 @@ static void yield_to(uint64_t preferred) {
         thread_at(preferred)->state==THREAD_READY && io_thread_allowed(preferred)
         ? preferred : next_ready_thread(old_index);
 
-#ifdef SRVROS_PRO121_SCHEDULE_VM
-    /* The guest cannot commit a switch that its VMM will refuse. */
-    extern bool window_select(uint64_t,uint64_t);
-    struct thread *candidate=thread_at(next_index);
-    if(next_index!=old_index && !window_select(candidate->identity,
-        candidate->resume_address_space ? candidate->resume_address_space : thread_address_space(candidate))) {
-        irq_restore(flags);
-        return;
+    uint64_t suspended=0;
+    if (next_index!=old_index) {
+        suspended=vmm_current_address_space();
+        if (!admit_switch(thread_at(old_index),thread_at(next_index),suspended)) {
+            irq_restore(flags);
+            return;
+        }
     }
-#endif
     /* A request is satisfied by a turn with no owner, including ordinary
      * scheduling. An allowed service turn during owned I/O does not consume it.
      * If preempted and excluded again, eligibility records a fresh request. */
@@ -1389,7 +1431,11 @@ static void yield_to(uint64_t preferred) {
     switching = true;
     struct thread *old = thread_at(old_index);
     struct thread *next = thread_at(next_index);
-    old->resume_address_space=vmm_current_address_space();
+    if (old->state==THREAD_DEAD) release_thread_root(old);
+    else {
+        old->resume_address_space=suspended;
+        old->resume_generation=suspended==vmm_kernel_address_space() ? 0 : old->root_generation;
+    }
     if (old->user_context != NULL) {
         old->user_fs_base = read_fs_base();
     }
@@ -1413,12 +1459,6 @@ static void yield_to(uint64_t preferred) {
 #endif
     current_thread = next_index;
 
-    /* A kernel continuation can temporarily use the kernel CR3 while still
-     * belonging to a userspace process. Preserve the actual suspended CR3;
-     * comparing only process identity can return a sibling into unmapped code. */
-    uint64_t next_address_space=next->resume_address_space
-        ? next->resume_address_space : thread_address_space(next);
-    if(next_address_space) vmm_switch_address_space(next_address_space);
     uint64_t old_stack_top = thread_kernel_stack_top(old);
     uint64_t next_stack_top = thread_kernel_stack_top(next);
     if (old_stack_top != next_stack_top) {
@@ -1484,9 +1524,9 @@ void scheduler_kill_user_threads(void *process, void *except_user_thread_context
         thread->user_thread_context = NULL;
         thread->user_fpu = NULL;
         thread->user_fs_base = 0;
-        thread->address_space = 0;
+        /* The running stack still needs its pin until switch-out. */
+        if (i!=current_thread) release_thread_root(thread);
         thread->image_generation = 0;
-        thread->resume_address_space=0;
         thread->kernel_stack_top = 0;
         thread->state = THREAD_DEAD;
     }
@@ -1532,7 +1572,18 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
     irq_restore(flags);
 
     scheduler_yield();
-    return true;
+    /* A refused selection can return immediately on the blocked stack. */
+    flags=irq_save();
+    bool resumed=thread->state!=THREAD_BLOCKED;
+    if (!resumed) {
+        detach_wait(thread);
+        thread->memory_park_queue=NULL;
+        thread->state=THREAD_RUNNING;
+        capture_gate_state(thread,0);
+        if (thread->trace.active) trace_run(thread,timer_monotonic_us());
+    }
+    irq_restore(flags);
+    return resumed;
 }
 
 bool scheduler_wait(struct scheduler_wait_queue *queue,
@@ -1688,7 +1739,15 @@ static void bind_user_context(void *process,uint64_t address_space,uint64_t kern
        !process_resolve_user_binding(process,NULL,generation,address_space,&binding) ||
        !binding.user_fpu || (require_fpu && (!explicit_fpu || explicit_fpu!=binding.user_fpu)) ||
        !kernel_stack_top || binding.kernel_stack_top!=kernel_stack_top ||
-       !vmm_prepare_user_kernel_mappings(address_space)) invalid_user_binding();
+       !vmm_prepare_user_kernel_mappings(address_space) || !thread_root_valid(thread)) invalid_user_binding();
+    uint64_t pin=vmm_root_generation(address_space);
+    if (!vmm_root_pin(address_space,pin)) invalid_user_binding();
+    if (!vmm_switch_pinned(address_space,pin)) {
+        if (!vmm_root_unpin(address_space,pin)) __builtin_trap();
+        invalid_user_binding();
+    }
+    release_thread_root(thread);
+    thread->root_generation=thread->resume_generation=pin;
     fpu_invalidate_user_trap(&thread->kernel_fpu);
     account_current_at(timer_monotonic_us());
     thread->account_user=false;
@@ -1705,7 +1764,6 @@ static void bind_user_context(void *process,uint64_t address_space,uint64_t kern
     fpu_set_current_user_state(binding.user_fpu);
     write_fs_base(thread->user_fs_base);
 
-    vmm_switch_address_space(address_space);
     gdt_set_kernel_stack(thread_kernel_stack_top(thread));
     irq_restore(flags);
 }
@@ -1748,7 +1806,9 @@ static void clear_user_context(bool atomic) {
 #endif
     if(thread->state!=THREAD_RUNNING || !thread->identity || !kernel_address_space ||
        (kernel_address_space & ~0x000ffffffffff000ull) || !default_stack || (default_stack&15) ||
-       (default_view >> 47)!=0x1ffff || (default_view&15)) invalid_user_binding();
+       (default_view >> 47)!=0x1ffff || (default_view&15) || !thread_root_valid(thread) ||
+       !vmm_switch_pinned(kernel_address_space,0)) invalid_user_binding();
+    release_thread_root(thread);
     fpu_invalidate_user_trap(&thread->kernel_fpu);
     account_current_at(timer_monotonic_us());
     thread->account_user=false;
@@ -1765,7 +1825,6 @@ static void clear_user_context(bool atomic) {
     fpu_set_current_user_state(NULL);
     write_fs_base(0);
 
-    vmm_switch_address_space(kernel_address_space);
     gdt_set_kernel_stack(default_stack);
     irq_restore(flags);
 }
