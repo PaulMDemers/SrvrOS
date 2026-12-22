@@ -1971,7 +1971,7 @@ build/air62-ssd-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(add
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 # Persistent USB Home also needs the screenshot and wallpaper services.
-AIR62_HOME_APPS := $(PRO81_RAM_APPS) shotworker imageworker
+AIR62_HOME_APPS := $(PRO81_RAM_APPS) shotworker imageworker ping host
 build/air62-home-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR62_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py tools/air62-home.txt $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png)
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init

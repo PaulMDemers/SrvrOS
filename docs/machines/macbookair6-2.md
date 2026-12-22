@@ -3158,4 +3158,29 @@ The v7 display report includes radio attachment, network list availability,
 connection and DHCP flags, data frame counters, provider removal and shutdown
 status without recording SSIDs or credentials. The host model covers board,
 scope, subsystem and BAR refusal, manual join, disconnect and reconnect.
-Physical Wi-Fi acceptance is pending.
+See the [first physical Wi-Fi result](#first-private-wi-fi-return-d7d5a1646bbaa35b) for the current limits.
+
+### First private Wi-Fi return d7d5a1646bbaa35b
+
+The operator connected and saw Ping OK, but manual Ping in Network Utility
+failed. Release `d7d5a1646bbaa35b` from `ac5c8bedc` reported 12 rows,
+a connected station, DHCP, clean disconnection, provider removal and radio
+retirement. Preserve the REVIEW result. The final lease recorded zero
+transmitted and one received data frame. The report cannot establish a
+gateway round trip or internet reachability.
+
+The 69.5-second session completed 1,860 flips with no late latches, restored
+all 2,712 mappings and rearmed all 3,462 serviced transfers. Ubuntu EFI,
+the installed payload and recovery were verified. Only the display report
+and USB metadata changed. No SSD trial ran.
+
+The verified RAM image lacks both programs used by Network Utility,
+`/fat/bin/ping` and `/fat/bin/host`. The automatic check uses `/init`.
+Include both utilities in the Air6,2 Home image and exercise their exact
+paths on a disposable guest network.
+
+After adding both commands, `tools/host-env.sh python3 -B tools/air62_home_smoke.py --network`
+booted the rebuilt Home archive on an isolated Q35 network. The packaged
+Ping command received four replies from the virtual gateway. The DNS helper
+printed its usage and exited successfully. Live DNS and the corrected
+Network Utility on the physical laptop remain unverified.

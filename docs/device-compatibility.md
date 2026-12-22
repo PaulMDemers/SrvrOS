@@ -5,7 +5,7 @@ The Air6,1 Wi-Fi results include the two-boot test of release `14a29ac3c1550661`
 Air6,2 reviewed 22 December 2026 through [the synchronized Home merge](https://github.com/PaulMDemers/SrvrOS/pull/684).
 
 Seven Intel Macs have run the native desktop. Six have demonstrated tear-free
-presentation on the internal panel. Three have connected using built-in Wi-Fi.
+presentation on the internal panel. Four have connected using built-in Wi-Fi.
 Two more models are planned. No model has a qualified internal-disk installation.
 
 **How to read the tables** — **Yes** means the function worked on the recorded
@@ -55,7 +55,7 @@ measurements do not count as a lid suspend and wake cycle.
 
 | Capability | Air6,1 | Air6,2 | Air7,1 | Air7,2 | Pro8,1 | Pro11,2 | Pro12,1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Built-in Wi-Fi | Yes | — | — | Yes | Limited | — | Blocked |
+| Built-in Wi-Fi | Yes | Limited | — | Yes | Limited | — | Blocked |
 | USB Wi-Fi | — | — | — | Yes | — | Yes | — |
 | Wired Ethernet | — | — | — | USB ECM | BCM57765 | USB ECM | — |
 | Persistent USB workspace | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -82,7 +82,7 @@ does not qualify a physical device.
 - **Power and sensors.** Earlier runs verified the [menu percentage, AC disconnect and reconnect, and panel brightness](machines/macbookair6-2.md#battery-and-brightness-return-2026-12-15) and [CPU temperature and one fan](machines/macbookair6-2.md#sensor-trial-return-2026-12-15-local). The [regular synchronized desktop](machines/macbookair6-2.md#regular-desktop-return-643916abaae1b9c6) confirmed fresh battery data on AC and both sensor services in one session.
 - **Storage.** [USB Home](machines/macbookair6-2.md#daily-home-result-and-desktop-diagnostics-scope) restored files and settings. Use `desktop ssd` to opt into [read-only ext4 browsing and SMART](machines/macbookair6-2.md#health-return-and-integration-scope-2026-12-19) on the matched AHCI layout. A [later SSD shutdown](machines/macbookair6-2.md#reopen-return-ce3edc07339ccf6d-and-corrective-scope) stopped at the interrupt-status check. The three-launch USB test did not exercise the SSD.
 - **Lighting and audio.** [Keyboard brightness](machines/macbookair6-2.md#keyboard-illumination-range-and-settings) reached 255, but the manual return to zero was unconfirmed. The [speaker test](machines/macbookair6-2.md#first-audio-return) confirmed one tone. Volume, mute and headphones remain unverified.
-- **Wi-Fi.** The tested Air6,2 kernel lacked the BCM4360 driver. The shared PCI ID alone does not qualify the Air6,1 profile here.
+- **Wi-Fi.** The [private BCM4360 build](machines/macbookair6-2.md#first-private-wi-fi-return-d7d5a1646bbaa35b) connected, obtained a DHCP lease and shut down cleanly. The menu reported Ping OK, but the final traffic counters did not confirm it. The tested image lacked the manual Ping and DNS commands. Connections last one session.
 
 ### MacBookAir7,1
 

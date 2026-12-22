@@ -24,9 +24,10 @@ def require(ok, message):
 
 def run(tmp, evidence, phase, disk, iso):
     port = choose_port(38001, 42000)
+    nic = "user,model=e1000,restrict=on" if phase == "network" else "none"
     qmp_path = tmp / f"qmp-{phase}"
     args = ["qemu-system-x86_64", "-M", "q35", "-m", "768", "-cdrom", iso, "-boot", "d",
-            "-display", "none", "-monitor", "none", "-nic", "none", "-no-reboot",
+            "-display", "none", "-monitor", "none", "-nic", nic, "-no-reboot",
             "-qmp", f"unix:{qmp_path},server=on,wait=off",
             "-serial", f"tcp:127.0.0.1:{port},server=on,wait=on",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd,bus=xhci.0",
@@ -70,6 +71,19 @@ def run(tmp, evidence, phase, disk, iso):
 
                 wait(b"workspace: ready at /work/srvros-work")
                 wait(b"srv> ")
+                if phase == "network":
+                    # Network Utility runs external programs. The automatic
+                    # /init gateway check cannot detect a missing executable.
+                    for command, marker in (
+                        (b"/fat/bin/host --help", b"usage: host [name]"),
+                        (b"/fat/bin/ping 10.0.2.2", b"ping: sent=4 received=4 lost=0"),
+                    ):
+                        serial.sendall(b"run " + command + b"\n")
+                        wait(marker, 20)
+                        require(b"exited status=0" in wait(b"srv> "), "Network tool failed")
+                    serial.sendall(b"reboot\n")
+                    require(vm.wait(timeout=30) == 0, "Reboot failed")
+                    return
                 option = "--air62-home-trial" if phase == "restore" else "--air62-home"
                 if phase == "present":
                     option = "--air62-present"
@@ -202,6 +216,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--present", action="store_true", help="exercise sustained compositor handback on VirtIO")
     mode.add_argument("--input", action="store_true", help="exercise the unfenced input loop")
+    mode.add_argument("--network", action="store_true", help="exercise the packaged Ping and DNS helpers")
     mode.add_argument("--diagnostics", action="store_true")
     mode.add_argument("--air61", action="store_true",
                         help="exercise the shared USB Home path with the Air6,1 RAM archive")
@@ -233,6 +248,12 @@ def main():
                         kernel_path=build / "kernel/srvros.elf",
                         initramfs_path=build / ("air61-home/initramfs.tar" if air61 else "air62-home-image/initramfs.tar"),
                         cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}{extra}")
+        if args.network:
+            run(tmp, evidence, "network", disk, iso)
+            volume.write_bytes(disk.read_bytes()[2048*512:])
+            check_clean_image(volume)
+            print("Air6,2 Home network tools passed")
+            return
         if args.input:
             run(tmp, evidence, "input", disk, iso)
             volume.write_bytes(disk.read_bytes()[2048*512:])
