@@ -1,6 +1,6 @@
 # MacBookAir7,1 / A1465
 
-Updated 2026-12-21. Linux inventory complete. Console and diagnostic VM
+Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
 ## Saved Wi-Fi in Home
@@ -15,13 +15,25 @@ retired cleanly with no recorded loss. The USB gained one 544-byte store
 and one session with a verified exit. Prior files were unchanged and Ubuntu
 is the default with no outstanding request.
 
-**Partial result.** Net failed appeared before DNS. The HTTP client exited
+**First attempt.** Net failed appeared before DNS. The HTTP client exited
 with status 2 because its exact flags check excluded profile support.
 The client now accepts profile mode only on a saved row and still rejects
 storage errors and pending refresh. The run recorded zero rescans and
-zero automatic joins. On a corrected savedcheck boot, leave Settings
-alone to verify cold autojoin and five DNS and HTTP checks. Then disconnect,
-rescan, verify no automatic join and rejoin the saved row before exiting.
+zero automatic joins.
+
+**Cold autojoin passed.** Release `9ee8b84e641a7f03` at `22cd1ea8d`
+joined the saved network on channel 161 once without a new save or
+rescan. All five DNS lookups and HTTP requests to example.com succeeded
+on the same connection in 125.731 seconds. No link or lease loss was
+reported. Battery monitoring advanced through 53 generations. Home
+exited connected, cleared its lease and keys, stopped the worker and
+released all DMA mappings. The verified exit and replay agree. All 423
+prior workspace files, including the profile store, were unchanged.
+
+Use `air71-saved` for everyday Home with automatic reconnection and
+manual exit. It omits the automatic internet checks. Native evidence
+above covers the savedcheck variant. Explicit rescan after Disconnect
+and recovery from actual signal loss remain unverified on hardware.
 
 ## Normal Home with built-in Wi-Fi
 
