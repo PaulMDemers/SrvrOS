@@ -1,9 +1,10 @@
 /* Observation only. No timer programming, frame pointers or presentation
  * authority. The control clock starts on worker entry only for an absent
  * line probe. A valid launch always retains its original time budget. */
-enum { COOP_YIELDS=32, COOP_LEAD=600, COOP_LIMIT=3500 };
+enum { COOP_YIELDS=384, COOP_WAIT=1500, COOP_LEAD=600, COOP_LIMIT=3500 };
 struct coop_look {
     unsigned yields,first,last;
+    long last_start;
     struct glide_point point;
 };
 struct dispatch_row {
@@ -23,8 +24,11 @@ static bool coop_measure(struct dispatch_row *r,const struct glide_point *p,long
     for(unsigned j=0;j<2;j++) {
         struct coop_look *o=&r->look[j];
         long target=r->due-(j?0:COOP_LEAD);
-        while(now<target && remaining && life_state(generation)==image) {
+        /* Limit further dispatches. One yield may itself run past either
+         * limit, so always recheck the absolute deadline before sampling. */
+        while(now<target && now-r->entered<COOP_WAIT && remaining && life_state(generation)==image) {
             if(life_state(stop))return false;
+            o->last_start=now;
             srv_yield();
             o->yields++;
             remaining--;
@@ -42,7 +46,7 @@ static bool coop_measure(struct dispatch_row *r,const struct glide_point *p,long
         o->last=life_state(generation);
         if(o->point.begin<now || o->point.end<o->point.begin)return false;
         now=o->point.end;
-        if(o->last!=image || now>=r->due || !remaining || o->point.line==-2)break;
+        if(o->last!=image || now>=r->due || now-r->entered>=COOP_WAIT || !remaining || o->point.line==-2)break;
         if(!control && (o->point.line<157 || o->point.line>=1090 ||
                        o->point.end-o->point.begin>50 || p->end-p->begin>50))break;
     }
@@ -51,7 +55,8 @@ static bool coop_measure(struct dispatch_row *r,const struct glide_point *p,long
 
 static void coop_log(unsigned i,const struct dispatch_row *r) {
     const struct coop_look *a=r->look,*b=a+1;
-    desk_log("pro121-coop: %u %ld %ld %u %u %ld %ld %ld %u %u %u %ld %ld %ld %u\n",
+    desk_log("pro121-coop: %u %ld %ld %u %u %ld %ld %ld %u %u %u %ld %ld %ld %u %ld %ld\n",
         i,r->due,r->entered,a->yields,a->first,a->point.begin,a->point.line,a->point.end,a->last,
-        b->yields,b->first,b->point.begin,b->point.line,b->point.end,b->last);
+        b->yields,b->first,b->point.begin,b->point.line,b->point.end,b->last,
+        a->last_start,b->last_start);
 }

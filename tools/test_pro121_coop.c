@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-static long now,cost,line;
+static long now,cost,line,query,width;
 static unsigned calls,change,gen,stop;
 struct glide_point { long begin,line,end; };
 static long srv_monotonic_us(void) { return now; }
@@ -11,6 +11,11 @@ static unsigned life_state(const unsigned *s) {return *s;}
 static struct glide_point glide_sample(void) {
     calls++;
     if(change==2)gen++;
+    if(query) {
+        long start=now;
+        now+=width;
+        return (struct glide_point){start,(line+(start-query)*537/5440)%1646,now};
+    }
     return (struct glide_point){now,line,now};
 }
 #define desk_log(...) ((void)printf(__VA_ARGS__))
@@ -23,12 +28,33 @@ static struct dispatch_row run(long start,long step,unsigned inject) {
     assert(coop_measure(&r,&p,3000,1,&gen,&stop));
     return r;
 }
-int main(void) {
+static int replay(void) {
+    unsigned i;
+    long end,delay;
+    while(scanf("%u %ld %ld %ld %ld %ld %ld %ld",&i,&query,&end,&line,&delay,&now,&width,&cost)==8) {
+        struct dispatch_row r={0};
+        struct glide_point p={query,line,end};
+        gen=i+1;
+        assert(coop_measure(&r,&p,delay,i+1,&gen,&stop));
+        coop_log(i,&r);
+    }
+    return !feof(stdin);
+}
+int main(int argc,char **argv) {
+    (void)argv;
+    if(argc==2)return replay();
     struct dispatch_row r=run(2000,100,0);
-    assert(calls==2 && r.look[0].yields==14 && r.look[1].yields==6);
+    assert(calls==2 && r.look[0].yields==14 && r.look[1].yields==1);
+    assert(r.look[1].last_start==3400 && now==3500);
+    r=run(2700,4,0);
+    assert(calls==2 && r.look[0].yields==175 && r.look[1].yields==150 && now==4000);
+    r=run(2000,125,0);
+    assert(calls==1 && now==3500 && r.look[0].last_start==3375);
+    r=run(2000,1600,0);
+    assert(calls==1 && r.look[0].yields==1 && !r.look[1].first);
     coop_log(0,&r);
     r=run(2000,0,0);
-    assert(calls==1 && r.look[0].yields==32);
+    assert(calls==1 && r.look[0].yields==384);
     r=run(2000,1,1);
     assert(!calls && r.look[0].point.line==-2 && r.look[0].first==2);
     r=run(2000,100,2);

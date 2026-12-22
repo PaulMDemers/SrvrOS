@@ -91,7 +91,7 @@ static void glide_report(void) {
         if(i==GLIDE_COUNT) {
 #ifdef SRVROS_PRO121_DISPATCH
 #ifdef SRVROS_PRO121_COOP
-            desk_log("pro121-coop-end: joined=1 policy=observe\n");
+            desk_log("pro121-coop-end: joined=1 yields=384 wait_us=1500 policy=observe\n");
 #else
             desk_log("pro121-dispatch-end: joined=1 policy=observe\n");
 #endif

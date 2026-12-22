@@ -11089,3 +11089,37 @@ Leave AC and USB connected during any approved run. After a launch,
 verify `launch.json`, changed boot and consumed one-shot, run
 `python3 -I collect.py` in that directory and confirm automatic return.
 Do not rearm an existing attempt.
+
+#### 2026-12-22 · Cooperative worker return and bounded wait replay
+
+The operator confirmed automatic Ubuntu return from `69f0bebd3243a02c`.
+Boot `6cdb716d-27c1-4a97-9213-9d7f31f97d81`, one-shot consumed,
+menu, loaders and recovery intact. Collection from workspace `8ADF-57E0`
+matched existing data except the expected metadata change. Session
+`0006633ec7d59cf5-00` exit SHA-256
+`3d90331a7fa18611e3dc8efde57cc63b63277303ff7f2ce5878111ba395608c1`.
+Normal desktop exit, 100 Hz tick, SSD engines held with no active
+command, Wi-Fi fenced, translation off and no GPU writes or retirement.
+
+96 original Help updates completed, 38 modeled immediate fits, maximum
+query to ordering 1061 µs. All 19 short retries were current and valid.
+Workers entered 1036–1053 µs after launch with 789–1382 µs to target.
+All spent 32 yields in 129–132 µs and sampled 659–1251 µs early on
+lines 991–1049. None reached line 1090 or had a follow-up left.
+This measures the observation schedule only.
+
+Keep the same kernel and original draws. Stop requesting yields after
+1500 µs from worker entry or 384 yields total across both checks.
+Record the last pre-yield timestamp at each check. A yield can return
+late. Reject stale observations and retain the absolute 3500 µs limit.
+Keep the original parser for previous evidence.
+
+```sh
+python3 tools/pro121_coop_replay.py ../hardware-macbookpro12-1/coop-69f0bebd3243a02c/session-*/exit.log
+```
+
+Holding worker entry and query durations fixed, the C worker with a
+nominal scan model scored 19/19 at 4 µs per yield (196–344 yields),
+5/19 at 2 µs, zero with frozen time and all late at 3000 µs.
+53 host tests passed with the suite above. Neither simulation nor
+successful scheduling demonstrates that tearing has been eliminated.

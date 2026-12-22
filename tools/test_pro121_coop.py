@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
-from pro121_coop import END, measure, offset
+from pro121_coop import END, TIMED_END, measure, offset
 from test_pro121_glide import motion
 
 
@@ -57,6 +57,25 @@ class Coop(unittest.TestCase):
         parts[-1] = '4'
         parts[12] = parts[14] = str(int(parts[2])+4000)
         self.assertEqual(measure(text.replace(row,' '.join(parts)))['fits'],23)
+
+    def test_timed_limits(self):
+        lines = fixture(vm=True).replace(END, TIMED_END).splitlines()
+        for i, line in enumerate(lines):
+            if not line.startswith('pro121-coop: '):
+                continue
+            fields = line.split()
+            entry = int(fields[3])
+            fields[12] = str(entry+1500)
+            fields[14] = str(entry+1502)
+            lines[i] = ' '.join(fields+[str(entry), str(entry+1402)])
+        result = measure('\n'.join(lines), vm=True)
+        self.assertEqual((result['yield_cap'], result['followups'], result['fits']), (384,96,0))
+        n = next(i for i,line in enumerate(lines) if line.startswith('pro121-coop: '))
+        for col, delta in ((16,1400), (17,98), (10,383), (17,-1)):
+            fields = lines[n].split()
+            fields[col] = str(int(fields[col])+delta)
+            with self.subTest(col=col, delta=delta), self.assertRaises(ValueError):
+                measure('\n'.join(lines[:n]+[' '.join(fields)]+lines[n+1:]), vm=True)
 
     def test_worker(self):
         with tempfile.TemporaryDirectory() as tmp:
