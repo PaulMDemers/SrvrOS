@@ -2672,25 +2672,29 @@ Build the private Air7,1 target with
 same private driver and local workspace as Wi-Fi Home. Stage with
 `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-connected`.
 Verify both EFI routes on Q35 and retain the offline recovery image.
-Confirm the operator saved the checklist before arming.
+Home opens Wi-Fi Settings with instructions on screen.
+Keep AC and the USB workspace connected. Select the usual WPA2 network on
+channel 161 and enter the password only on the Mac. Leave Settings open
+and allow the desktop to run without input. No unplug or manual exit is
+required.
 
-1. Start on AC with the workspace USB attached. Check the AC percentage.
-   In Settings → Wi-Fi select the usual WPA2 network on channel 161.
-   Enter the password only on the guest screen.
-2. During Test 161 move a Text window, try F2/F1 and F6/F5, and check
-   Sensors. With adequate charge, unplug AC for 30 seconds, then reconnect
-   and check the label. Keep USB attached. Avoid other network clients.
-3. After Net OK or Net failed, exit connected with Control + Option +
-   Escape. Expect a direct return to Ubuntu. If 161 is absent or checks
-   stall for four minutes, exit and report the status. Photograph a halt
-   without credentials and restart into Ubuntu.
+After the join the compositor moves Settings out and back in 120 steps.
+It checks for new battery, thermal and fan readings and queries audio
+without playback. It exercises a reversible panel step and the keyboard
+off, raise and dim path. The regular shutdown checks still apply.
+The guest displays the result for five seconds before requesting normal
+Home exit. Sign-in and network testing each have a four-minute deadline.
+A timeout requests the same exit and records an incomplete trial.
+Control + Option + Escape remains available for early exit. Photograph
+a halt without showing credentials and restart into Ubuntu.
 
 One manual join starts the five-request series directly. Cycle 2 identifies
 the long series, even on the first lease. Require five example.com lookups
 and HTTP 200 responses separated by 30-second idle intervals on the same
 lease, fresh battery generations throughout, and clean desktop lifetime,
 battery, worker, radio, DMA, audio, display and USB retirement. Check
-the charger changes separately when exercised. Verify both the archived
+`air71-auto`, the lighting handback and the final network and display
+records together. Verify both the archived
 session and Ubuntu Wi-Fi recovery. The automatic traffic applies only to
 the explicit trial. No credential persistence or automatic join is enabled.
 

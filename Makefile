@@ -11906,8 +11906,13 @@ build/tests/wifi-reconnect$(HOST_EXE): tools/test_wifi_reconnect.c userspace/des
 build/tests/air71-lifetime$(HOST_EXE): tools/test_air71_connected.c kernel/src/air71_connected.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $< -o $@
+build/tests/connected-check$(HOST_EXE): tools/test_connected_check.c userspace/deskd/connected_check.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -idirafter userspace/lib/include $< -o $@
+
 .PHONY: test-air71-connected
-test-air71-connected: build/tests/air71-connected$(HOST_EXE) build/tests/air71-connected-boot$(HOST_EXE) build/tests/air71-connected-capture$(HOST_EXE) build/tests/wifi-reconnect$(HOST_EXE) build/tests/air71-lifetime$(HOST_EXE)
+test-air71-connected: build/tests/air71-connected$(HOST_EXE) build/tests/air71-connected-boot$(HOST_EXE) build/tests/air71-connected-capture$(HOST_EXE) build/tests/wifi-reconnect$(HOST_EXE) build/tests/air71-lifetime$(HOST_EXE) build/tests/connected-check$(HOST_EXE)
+	$(word 6,$^)
 	$(word 5,$^)
 	$(word 4,$^)
 	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) connected $(word 3,$^)

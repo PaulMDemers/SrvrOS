@@ -3178,6 +3178,7 @@ static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
         status?0u:cycle==1?7u:1u,(unsigned long long)elapsed);
 }
 #include "wifi_check.h"
+#include "connected_check.h"
 
 static bool usb_documents_ready(void) {
     const char *path=DESK_WORKSPACE_HOME "/Documents";
@@ -3593,6 +3594,10 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
     else if(wifi_discovery_failed)
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
+    else if(connected_trial) {
+        spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
+        connected_notice(&s,"Connect to Wi-Fi on channel 161. Keep AC and USB attached. Automatic exit.");
+    }
     else if(home_wifi) {
         s.wifi_input_budget=32;
         if(home_check)s.scene.automatic_test=1;
@@ -3768,6 +3773,8 @@ int main(int argc,char **argv) {
         unsigned samples,late,updates,slow;
     } progress[3]={0};
     struct home_wifi_check wifi_check={.directory=home_check?argv[2]:NULL};
+    static struct connected_check combined;
+    if(connected_trial)combined.deadline=(uint64_t)srv_monotonic_us()+240000000;
     uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+180000000:0;
     bool settings_ready=false;
     bool wifi_lid_link_ready=false;
@@ -4282,6 +4289,7 @@ int main(int argc,char **argv) {
             }
         }
         if(apps || coexist || control_capture)battery_update(&s,0);
+        if(connected_trial)connected_tick(&combined,&s,loop_now,frames,buttons || drag>=0);
         if(apps) {
             uint64_t now=srv_ticks();
             bool loading=s.preferences.loading;

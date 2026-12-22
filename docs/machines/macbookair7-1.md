@@ -5,6 +5,13 @@ rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboar
 
 ## Connected Home with battery monitoring
 
+The first combined image was superseded before boot. The automated
+replacement opens Wi-Fi Settings and asks for one channel 161 join.
+It checks internet access, battery and sensor updates, sound readiness,
+both light controls and window motion, then requests a normal exit.
+Physical key delivery, visual quality, audible output and AC transitions
+remain separate observations. This run stays on AC.
+
 [Connected Home](../testing.md#air71-connected-home) is pending a first
 native run. The Air7,1 private image combines the existing battery
 supervisor with one interactive Wi-Fi Home visit, tear-free display,
