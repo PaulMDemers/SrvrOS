@@ -12,11 +12,54 @@ Dated sections retain the bring-up history.
 
 ### BCM4360 board selection study · 21 December 2026
 
-At 1b95f27a1, main 86cca508e and open PRs reviewed. Trace the private
-hosted STA object's PCI subsystem and R11 identity inputs through
-GET_REVINFO. Compare independent synthetic changes with the measured
-PCI pair and the recorded EROM. Keep the Pro inventory, two-pass shadow
-checks and rejection of every private revision unchanged. Host RAM only.
+**The pinned STA object reports 106b:0134 revision 2420 in RAM.**
+The PCI and R11 values can coexist. For this Apple board, the product
+comes from PCI and the revision comes from R11 word 65. This predicts
+the reply for the tested inputs. A native query is still outstanding.
+
+Based on 1b95f27a1, with main 86cca508e and open PRs reviewed.
+The [hosted board test](../../tools/test_pro112_board.inc) recorded
+all 234 shadow words, then one subsystem read at PCI +2c (configuration
+read 25 during attach). In the pinned 6.30.223.271 amd64 object, the
+PCI path at .text +0x2313c reads the subsystem dword. With no device
+path overrides, the low half supplies the vendor. A nonzero boardtype
+normally supplies the product, falling back to the high PCI half if
+absent. For vendor 106b the test at +0x231e6 uses the product minus
+0x111 as a bit index into 0x1801000003, bounded to 0..36. A set bit
+selects the high PCI half. The five exceptions are 0111, 0112, 0129,
+0134 and 0135. The separate boardrev lookup follows at +0x232b1.
+
+| Change to the synthetic replies | GET_REVINFO vendor, product and revision |
+| --- | --- |
+| Reference PCI 106b:0134 and R11 106b:0112 rev 2420 | 106b:0134 rev 2420 |
+| PCI product 0132 | 106b:0132 rev 2420 |
+| PCI vendor 106a | 106a:0112 rev 2420 |
+| R11 product 0113 | 106b:0113 rev 2420 |
+| R11 vendor 106a | 106b:0134 rev 2420 |
+| R11 word 65 changed to 2421 | 106b:0134 rev 2421 |
+| R11 product zero | 106b:0134 rev 2420 |
+| Swap PCI and R11 products | 106b:0112 rev 2420 |
+
+Run `make test-pro112-attach-local` with the existing EROM and clock
+sessions. The new `--board-source` case uses the pinned +88 and +d4
+pair. The owner still validates the original profile. Only the STA
+read callbacks provide experimental values, including a recomputed
+shadow checksum. The sweep pairs each R11 product from 0110 through
+0136 with two PCI products and two vendors. Changing the PCI product
+disambiguates equal product numbers. Classification records a numeric
+match and cannot independently establish its source.
+
+All eight controls and 156 sweep cases completed attach, GET_REVINFO
+and detach without refusals. All identities remained quarantined.
+Separately, substituting **PCI** product 0135 in exploration requested
+a four-byte store at +2128 instead of the expected read at +3008.
+The script stopped before that store. No new access was allowed.
+
+The R11 payload, station address, PHY and radio responses still use
+synthetic data. The hardware R11 verifier retained the identity and
+checksum verdict while wiping the image. Next trace the PHY and radio
+fields independently before treating them as Pro observations. Native
+attachment, DMA and reset recovery requirements remain unchanged.
 
 ### BCM4360 pre-attach PCI comparison · 21 December 2026
 

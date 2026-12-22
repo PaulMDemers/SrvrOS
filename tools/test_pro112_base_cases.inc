@@ -76,7 +76,7 @@ static void descriptor_case(unsigned fail,bool empty_mac) {
         assert(trial.peak_live==6 && trial.count==124);
         assert(report.attached && report.queried && !report.error);
         assert(report.detach_started && report.detach_returned && report.reclaimed==1);
-        assert(retirement.source==PRO112_PCI_ID && report.rev.boardrev==0x2420);
+        if(!board_test)assert(retirement.source==PRO112_PCI_ID && report.rev.boardrev==0x2420);
         assert(report.rev.phy==11 && report.rev.radio==0x42069000);
         if(!access_test)printf("PASS synthetic GET_REVINFO board=%x rev=%x core=%u, %u allocations, peak live %u, all freed, detached, still refused\n",
                report.rev.board,report.rev.boardrev,report.rev.core,trial.issued,trial.peak_live);
@@ -113,7 +113,7 @@ static void access_pair(unsigned sprom,unsigned d4,enum d4_expectation expected,
         assert(!report.refusals && !report.refused && !report.detail);
         assert(report.transaction_clean && retirement.observed && retirement.quarantined);
         assert(!model_revision(&report.rev));
-        fprintf(stderr,"PASS clean hosted attach, GET_REVINFO and detach: d4=%x, %u reads, %u writes, identity unapproved\n",
+        if(!board_test)fprintf(stderr,"PASS clean hosted attach, GET_REVINFO and detach: d4=%x, %u reads, %u writes, identity unapproved\n",
                 d4,report.reads,report.writes);
     }
 }
@@ -123,7 +123,7 @@ static void access_case(unsigned d4,enum d4_expectation expected) {
 
 /* Two operator-supplied Ubuntu passes. Keep the exact endpoint, subsystem
  * and measured pair pinned. Never feed an arbitrary transcript to STA. */
-static void ubuntu_pair(const char *path) {
+static void read_ubuntu_pair(const char *path,unsigned *sprom,unsigned *d4) {
     FILE *f=fopen(path,"rb");
     assert(f);
     unsigned pass[2][7];
@@ -140,8 +140,13 @@ static void ubuntu_pair(const char *path) {
     assert(fgetc(f)==EOF && !ferror(f));
     fclose(f);
     assert(!memcmp(pass[0],pass[1],sizeof pass[0]));
-    unsigned sprom=pass[0][2],d4=pass[0][3];
-    assert(sprom==0 && d4==0x400);
+    *sprom=pass[0][2];
+    *d4=pass[0][3];
+    assert(*sprom==0 && *d4==0x400);
+}
+static void ubuntu_pair(const char *path) {
+    unsigned sprom,d4;
+    read_ubuntu_pair(path,&sprom,&d4);
     access_pair(0,0,EQUAL_VALUE,true);
     access_pair(sprom,d4,EQUAL_VALUE,true);
     /* Keep LTR set in both controls. A real change or drift still fails. */

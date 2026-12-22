@@ -1,11 +1,21 @@
-/* Private host only. The native inventory does not supply +88 or +d4.
- * Ubuntu samples belong to a different boot phase. */
+/* Private host only. The standalone inventory confirms +88 and +d4
+ * on both boot paths. Keep these explicit inputs out of native policy. */
 struct access_trial {
     unsigned sprom,d4,current_d4,reads88,reads_d4,requests_d4,denied_cfg,unchanged;
     unsigned prefix,reads,writes,reset_reads,cfg_reads,cfg_writes;
     bool scripted,known,trace;
 };
 static struct access_trial *access_test;
+
+/* Only the driver-facing replies change. Admission still checks the
+ * original PCI and R11 fixtures, never these experimental values. */
+struct board_trial {
+    uint32_t subsystem;
+    uint16_t product,vendor,revision;
+    uint16_t image[WORDS];
+    unsigned words,pci_reads;
+};
+static struct board_trial *board_test;
 
 static bool scripted(void) { return access_test && access_test->scripted; }
 
@@ -20,6 +30,13 @@ static unsigned policy_read(unsigned off) {
     struct access_trial *a=access_test;
     assert(!missing && cfg[1]==baseline[1]);
     a->cfg_reads++;
+    if(board_test && off==0x2c) {
+        assert(a->scripted && result->step==2 && a->cfg_reads==25);
+        assert(board_test->words==WORDS && shadow_reads==WORDS && !board_test->pci_reads);
+        assert(cfg[off/4]==baseline[off/4]);
+        board_test->pci_reads++;
+        return board_test->subsystem;
+    }
     if(off==0x88) {
         assert(!a->reads88);
         a->reads88++;

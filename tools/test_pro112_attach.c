@@ -16,6 +16,7 @@
 #define osl_malloc checked_malloc
 #define osl_mfree checked_mfree
 #define osl_writew checked_writew
+#define osl_readw checked_readw
 #endif
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
@@ -33,6 +34,7 @@
 #undef osl_malloc
 #undef osl_mfree
 #undef osl_writew
+#undef osl_readw
 
 enum { CC=0x18000000, WRAP=0x18100000, ROM=0x1810a000, ID=0x15034360 };
 static const unsigned baseline[64]={
@@ -453,11 +455,11 @@ static void fixture_board(void) {
 }
 /* Same byte update as bcm4331_probe.c. Only the host shadow is populated.
  * The synthetic payload has no usable calibration or station identity. */
-static uint8_t shadow_crc(unsigned bytes) {
+static uint8_t shadow_crc(const uint8_t *data,unsigned bytes) {
     assert(bytes<=2*WORDS);
     uint8_t crc=0xff;
     for(unsigned i=0;i<bytes;i++) {
-        crc^=regs[SHADOW+i];
+        crc^=data[i];
         for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xab:0);
     }
     return crc;
@@ -481,11 +483,11 @@ static void synthetic_shadow(unsigned mask,bool erased,uint16_t signature,bool f
     for(unsigned i=full_only?2:0;i<3;i++) {
         unsigned last=2*lengths[i]-1;
         data[last-1]=revision[i];
-        data[last]=shadow_crc(last)^0xff;
+        data[last]=shadow_crc(data,last)^0xff;
         if(!(mask&(1u<<i)))data[last]^=1;
     }
     for(unsigned i=0;i<3;i++)
-        assert((shadow_crc(2*lengths[i])==0x9f)==!!(mask&(1u<<i)));
+        assert((shadow_crc(data,2*lengths[i])==0x9f)==!!(mask&(1u<<i)));
 }
 
 static unsigned read_cfg(unsigned off) {
@@ -1498,12 +1500,14 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
 }
 #include "test_pro112_stage_cases.inc"
 #include "test_pro112_base_cases.inc"
+#include "test_pro112_board.inc"
 int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--access-policy")) { access_cases();return 0; }
     if(argc==3 && !strcmp(argv[1],"--ubuntu-pair")) { ubuntu_pair(argv[2]);return 0; }
+    if(argc==3 && !strcmp(argv[1],"--board-source")) { board_cases(argv[2]);return 0; }
     if(argc==2 && !strcmp(argv[1],"--descriptors")) { descriptor_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }
     assert(argc==1);

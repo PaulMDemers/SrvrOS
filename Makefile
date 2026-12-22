@@ -12414,7 +12414,7 @@ build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_
 # Hosted attach only. The local variant streams a verified session into the
 # model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
 .PHONY: test-pro112-attach test-pro112-attach-local
-PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_policy.inc tools/test_pro112_base_probe.inc tools/test_pro112_base_cases.inc tools/test_pro112_descriptors.inc tools/test_pro112_restore.inc tools/test_pro112_stages.inc tools/test_pro112_stage_cases.inc tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
+PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_policy.inc tools/test_pro112_base_probe.inc tools/test_pro112_base_cases.inc tools/test_pro112_board.inc tools/test_pro112_descriptors.inc tools/test_pro112_restore.inc tools/test_pro112_stages.inc tools/test_pro112_stage_cases.inc tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
 PRO112_ATTACH_CC := $(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffunction-sections -Wl,--gc-sections
 test-pro112-attach: build/tests/pro112-attach$(HOST_EXE) build/tests/pro112-air-access$(HOST_EXE)
 	$<
@@ -12437,6 +12437,7 @@ endif
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --descriptors
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --access-policy | build/tests/pro112-air-access$(HOST_EXE) --compare
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --ubuntu-pair tools/fixtures/pro112-ubuntu-pci-pair.txt | build/tests/pro112-air-access$(HOST_EXE) --ubuntu-pair
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --board-source tools/fixtures/pro112-ubuntu-pci-pair.txt
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112"
 
 # Synthetic, host-only shadow checks. No firmware, device or STA dependency.
