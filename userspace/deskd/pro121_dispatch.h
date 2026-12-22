@@ -2,11 +2,15 @@
  * A release-published prefix supplies immutable launch samples. Only the
  * worker writes results. The UI consumes them after pthread_join. */
 #include <time.h>
+#ifdef SRVROS_PRO121_COOP
+#include "pro121_coop.h"
+#else
 struct dispatch_row {
     long due,entered;
     unsigned sleeps,first,last;
     struct glide_point sample;
 };
+#endif
 static struct dispatch_row dispatch_rows[GLIDE_COUNT];
 static unsigned dispatch_event,dispatch_count,dispatch_generation,dispatch_stop,dispatch_done;
 static pthread_t dispatch_thread;
@@ -32,6 +36,10 @@ static void *dispatch_worker(void *unused) {
         if(!delay)continue;
         if(p->begin<=0 || p->begin>INT64_MAX-delay)goto done;
         struct dispatch_row *r=&dispatch_rows[i];
+#ifdef SRVROS_PRO121_COOP
+        if(delay>3500)continue;
+        if(!coop_measure(r,p,delay,i+1,&dispatch_generation,&dispatch_stop))goto done;
+#else
         r->due=p->begin+delay;
         r->entered=srv_monotonic_us();
         if(r->entered<p->end)goto done;
@@ -46,6 +54,7 @@ static void *dispatch_worker(void *unused) {
         r->first=life_state(&dispatch_generation);
         r->sample=glide_sample();
         r->last=life_state(&dispatch_generation);
+#endif
     }
     dispatch_valid=true;
 done:
@@ -64,6 +73,10 @@ static bool dispatch_join(void) {
 
 static void dispatch_log(unsigned i) {
     const struct dispatch_row *r=&dispatch_rows[i];
+#ifdef SRVROS_PRO121_COOP
+    if(r->due)coop_log(i,r);
+#else
     if(r->due)desk_log("pro121-dispatch: %u %ld %ld %u %u %ld %ld %ld %u\n",
         i,r->due,r->entered,r->sleeps,r->first,r->sample.begin,r->sample.line,r->sample.end,r->last);
+#endif
 }

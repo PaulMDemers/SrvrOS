@@ -11005,3 +11005,49 @@ with delayed old edges and bounded refusal when no clean vector remains.
 No changes to the production 100 Hz tick, scheduling or USB timing.
 No native trial or device passthrough. PSR unchanged, GPU reset and
 retirement and VT-d activation blocked, SSD undisturbed and Wi-Fi fenced.
+
+#### 2026-12-22 · Distinct timer vectors and desktop observation candidate
+
+From `7f57362da`, main `ba5945d0f`, unchanged SrvrUI `4c05fc09c`,
+SrvrApps `0f24b0aac` and SrvrPorts `d1868d112`. No production changes.
+The Q35 vectors profile repeats the six transit cases idle and loaded
+using vector 43 for the old source and 42 for its replacement.
+Bind each arm to the selected route, retire that vector on cancellation
+and check the mask before issuing another generation. Only the matching
+handler may complete B. The controlled test resets after the expected
+edges and EOIs. It provides no native vector reuse guarantee.
+
+See `../hardware-macbookpro12-1/vectors-vm-7f57362da/`. The initial
+probe and runs 1–3 missed the intended arm or ordering window. Prepare
+the replacement route while masked before starting the delayed pulse.
+Run 4 passed, 5–6 missed the in-service arm. Separate that target from
+route programming with an 8 ms total in-service bound and verify the
+selected route before programming. Runs 7 and 9 passed, 8 refused a
+late arm. Shared-vector regression attempts missed an arm and failed
+to start the competing worker after a single yield. Allow up to ten
+startup yields and still require measured load. Both final paired
+profiles passed including missing HPET refusal and restoration.
+
+Final vectors run `vectors-1` recorded 34 callbacks and EOIs. Both
+pending vectors remained distinct in either input order. Ten of ten
+unmasked replacements completed. Both masked replacements timed out
+despite the old callbacks. With both vectors retired, six further arms
+refused without changing comparator or epoch. All 12 clean controls
+completed. Mean tick interval 9992.42 µs.
+
+The previous physical timer audit in
+`timer121-1760ac0a1e8aad7f/timer-audit/` records Ubuntu disabling HPET
+for PC10, missing ACPI resources and a single CPU0 local timer already
+used for the 100 Hz tick. Keep the HPET and routing work VM-only.
+The next native question is whether a short retry can be observed
+under real composition using ordinary scheduler yields. The separate
+`pro121-coop` desktop retains every original upload, the real Help
+trajectory, 3500 µs active deadline and the previous scan kernel.
+Observe only misses targeting that interval. Aim 600 µs early, allow
+one follow-up toward the original target, cap the combined work at
+32 yields and check generation around each observation. A refused
+launch uses a worker-relative 2 ms control, never a grant. The worker
+has no framebuffer and joins before reporting. No live gating.
+
+No changes to PSR, GPU reset or retirement, VT-d, USB timing,
+SSD handling or Wi-Fi fencing. No boot media or host boot changes.

@@ -1,0 +1,66 @@
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from pro121_coop import END, measure, offset
+from test_pro121_glide import motion
+
+
+def fixture(vm=False):
+    text = motion(vm=vm)
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith('pro121-glide:'):
+            continue
+        i, _, _, _, _, _, query, origin, *_ = map(int, line.split()[1:])
+        delay = offset(origin)
+        if not 0 < delay <= 3500:
+            continue
+        due = query+delay+(10 if vm else 0)
+        # The fixture's short miss is line 1089, already inside the lead.
+        a = due-600 if vm else query+11
+        first = -1 if vm else 1089
+        second = -1 if vm else (origin+round(delay*537/5440)) % 1646
+        fields = [i, due, query+10, int(vm), i+1, a, first, a+2, i+1,
+                  1, i+1, due, second, due+2, i+1]
+        rows.append('pro121-coop: '+' '.join(map(str, fields)))
+    return text.replace('pro121-glide-end:', '\n'.join(rows+[END,'pro121-glide-end:']))
+
+
+class Coop(unittest.TestCase):
+    def test_measure(self):
+        native = measure(fixture())
+        self.assertEqual((native['requests'], native['recovered']), (24,24))
+        self.assertFalse(native['live_allowed'])
+        vm = measure(fixture(True), vm=True)
+        self.assertEqual((vm['controls'], vm['fits']), (96,0))
+
+    def test_invalid(self):
+        text = fixture()
+        row = next(s for s in text.splitlines() if s.startswith('pro121-coop:'))
+        for bad in (text.replace(row,''), text.replace(END,''), text.replace(row,row+'\n'+row)):
+            with self.assertRaises(ValueError):
+                measure(bad)
+        for col, bad in ((1,2),(2,1),(4,1),(5,1),(7,-2),(10,33),(11,0),(13,1646)):
+            parts = row.split()
+            parts[col] = str(bad)
+            with self.subTest(col=col), self.assertRaises(ValueError):
+                measure(text.replace(row,' '.join(parts)))
+
+    def test_late_and_stale(self):
+        text = fixture()
+        row = next(s for s in text.splitlines() if s.startswith('pro121-coop:'))
+        parts = row.split()
+        parts[-1] = '5'
+        self.assertEqual(measure(text.replace(row,' '.join(parts)))['fits'],23)
+        parts[-1] = '4'
+        parts[12] = parts[14] = str(int(parts[2])+4000)
+        self.assertEqual(measure(text.replace(row,' '.join(parts)))['fits'],23)
+
+    def test_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp)/'coop'
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',
+                            Path(__file__).with_suffix('.c'),'-o',exe],check=True)
+            subprocess.run([exe],check=True,timeout=5)

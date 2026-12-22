@@ -11150,7 +11150,7 @@ build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121
 build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf
 build/pro121-scan/initramfs.tar: build/pro121-scan/deskd.elf
 build/pro121-motion/initramfs.tar: build/pro121-motion/deskd.elf
-build/pro121-controls-auto/initramfs.tar build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar build/pro121-burst/initramfs.tar build/pro121-glide/initramfs.tar build/pro121-dispatch/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/pro121-controls-auto/initramfs.tar build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar build/pro121-burst/initramfs.tar build/pro121-glide/initramfs.tar build/pro121-dispatch/initramfs.tar build/pro121-coop/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
@@ -11683,6 +11683,16 @@ build/pro121-dispatch/initramfs.tar: build/pro121-dispatch/deskd.elf
 .PHONY: pro121-dispatch
 pro121-dispatch: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-dispatch/initramfs.tar
 
+build/pro121-coop/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_GLIDE -DSRVROS_PRO121_DISPATCH -DSRVROS_PRO121_COOP -c $< -o $@
+build/pro121-coop/deskd.elf: build/pro121-coop/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+-include build/pro121-coop/deskd.d
+build/pro121-coop/initramfs.tar: build/pro121-coop/deskd.elf
+.PHONY: pro121-coop
+pro121-coop: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-coop/initramfs.tar
+
 $(PRO121_SCAN_DIR)/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_SCAN_PRESENT -c $< -o $@
@@ -11843,3 +11853,14 @@ $(P121_TRANSIT)/srvros.elf: $(P121_TRANSIT)/test.o $(KERNEL_OBJ) kernel/linker.l
 .PHONY: vm-pro121-transit
 vm-pro121-transit: $(P121_TRANSIT)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
 	bash tools/pro121_deadline_vm.sh --transit
+
+P121_VECTORS := build/pro121-vectors
+$(P121_VECTORS)/test.o: kernel/diagnostics/pro121_deadline_vm.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_DEADLINE_VM -DSRVROS_TRANSIT_VM -DSRVROS_VECTORS_VM -c $< -o $@
+-include $(P121_VECTORS)/test.d
+$(P121_VECTORS)/srvros.elf: $(P121_VECTORS)/test.o $(KERNEL_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=lapic_timer_init --wrap=timer_handle_tick $(filter %.o,$^) -o $@
+.PHONY: vm-pro121-vectors
+vm-pro121-vectors: $(P121_VECTORS)/srvros.elf $(LIMINE_DIR)/BOOTX64.EFI
+	bash tools/pro121_deadline_vm.sh --vectors

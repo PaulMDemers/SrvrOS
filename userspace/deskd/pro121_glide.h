@@ -90,7 +90,11 @@ static void glide_report(void) {
         unsigned i=glide_logged++;
         if(i==GLIDE_COUNT) {
 #ifdef SRVROS_PRO121_DISPATCH
+#ifdef SRVROS_PRO121_COOP
+            desk_log("pro121-coop-end: joined=1 policy=observe\n");
+#else
             desk_log("pro121-dispatch-end: joined=1 policy=observe\n");
+#endif
 #endif
             desk_log("pro121-glide-end: count=96 strips=8 bytes=3244032 policy=observe\n");
             return;

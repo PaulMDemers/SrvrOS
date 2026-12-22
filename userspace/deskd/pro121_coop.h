@@ -1,0 +1,57 @@
+/* Observation only. No timer programming, frame pointers or presentation
+ * authority. The control clock starts on worker entry only for an absent
+ * line probe. A valid launch always retains its original time budget. */
+enum { COOP_YIELDS=32, COOP_LEAD=600, COOP_LIMIT=3500 };
+struct coop_look {
+    unsigned yields,first,last;
+    struct glide_point point;
+};
+struct dispatch_row {
+    long due,entered;
+    struct coop_look look[2];
+};
+
+static bool coop_measure(struct dispatch_row *r,const struct glide_point *p,long delay,
+                         unsigned image,const unsigned *generation,const unsigned *stop) {
+    long now=r->entered=srv_monotonic_us();
+    bool control=p->line==-1;
+    long base=control?now:p->begin;
+    if(now<p->end || base<=0 || base>INT64_MAX-COOP_LIMIT || p->end<p->begin ||
+       delay<=0 || delay>COOP_LIMIT)return false;
+    r->due=base+delay;
+    unsigned remaining=COOP_YIELDS;
+    for(unsigned j=0;j<2;j++) {
+        struct coop_look *o=&r->look[j];
+        long target=r->due-(j?0:COOP_LEAD);
+        while(now<target && remaining && life_state(generation)==image) {
+            if(life_state(stop))return false;
+            srv_yield();
+            o->yields++;
+            remaining--;
+            long next=srv_monotonic_us();
+            if(next<now)return false;
+            now=next;
+        }
+        if(life_state(stop))return false;
+        o->first=life_state(generation);
+        if(o->first!=image || now>base+COOP_LIMIT) {
+            o->point=(struct glide_point){now,-2,now};
+        } else {
+            o->point=glide_sample();
+        }
+        o->last=life_state(generation);
+        if(o->point.begin<now || o->point.end<o->point.begin)return false;
+        now=o->point.end;
+        if(o->last!=image || now>=r->due || !remaining || o->point.line==-2)break;
+        if(!control && (o->point.line<157 || o->point.line>=1090 ||
+                       o->point.end-o->point.begin>50 || p->end-p->begin>50))break;
+    }
+    return true;
+}
+
+static void coop_log(unsigned i,const struct dispatch_row *r) {
+    const struct coop_look *a=r->look,*b=a+1;
+    desk_log("pro121-coop: %u %ld %ld %u %u %ld %ld %ld %u %u %u %ld %ld %ld %u\n",
+        i,r->due,r->entered,a->yields,a->first,a->point.begin,a->point.line,a->point.end,a->last,
+        b->yields,b->first,b->point.begin,b->point.line,b->point.end,b->last);
+}

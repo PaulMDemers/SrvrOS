@@ -8,9 +8,10 @@ if [[ ${1:-} == --recovery ]]; then dir=build/pro121-recovery; check=tools/pro12
 if [[ ${1:-} == --frame-stream ]]; then dir=build/pro121-frame-stream; check=tools/pro121_frame_stream_result.py; fi
 machine=q35
 trace=()
-if [[ ${1:-} == --transit ]]; then
+if [[ ${1:-} == --transit || ${1:-} == --vectors ]]; then
     dir=build/pro121-transit
     check=tools/pro121_transit_result.py
+    if [[ $1 == --vectors ]]; then dir=build/pro121-vectors; check=tools/pro121_vectors_result.py; fi
     machine=q35,kernel-irqchip=split
     trace=(-trace enable=ioapic_set_irq -trace enable=hpet_ram_write -trace file="$dir/on.trace")
 fi

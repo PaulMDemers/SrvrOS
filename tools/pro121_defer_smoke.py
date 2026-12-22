@@ -13,7 +13,8 @@ if not __debug__: raise RuntimeError('Assertions required')
 r=sys.argv[1]
 fixture=sys.argv[2:]==['--ram-owner']
 controls=sys.argv[2:]==['--controls']
-dispatch=sys.argv[2:]==['--dispatch']
+coop=sys.argv[2:]==['--coop']
+dispatch=coop or sys.argv[2:]==['--dispatch']
 glide=dispatch or sys.argv[2:]==['--glide']
 burst=glide or sys.argv[2:]==['--burst']
 assert fixture or controls or burst or len(sys.argv)==2
@@ -192,7 +193,10 @@ with tempfile.TemporaryDirectory() as tmp:
     proof=dict(status='PASS',release=r,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),
                exit_sha256=b.digest(end),serial_sha256=b.digest(serial),pro121_refused=True,
                saved=True,unmounted=True,automatic_reset=True)
-    if dispatch:
+    if coop:
+     from pro121_coop import measure
+     proof['coop']=measure(end.read_text(errors='replace'),vm=True)
+    elif dispatch:
      from pro121_dispatch import measure
      proof['dispatch']=measure(end.read_text(errors='replace'),vm=True)
     elif glide:

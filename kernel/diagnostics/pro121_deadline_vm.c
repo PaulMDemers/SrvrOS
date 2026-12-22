@@ -61,6 +61,11 @@ static volatile uint64_t ambiguous,discarded;
 /* Cancellation alone makes subsequent same-vector deliveries ambiguous.
  * Never clear this latch just because the LAPIC appears idle. */
 static volatile bool tracking,quarantine;
+#ifdef SRVROS_VECTORS_VM
+/* CPU0, IF masked. Never wrap to a cancelled vector, even with IRR clear. */
+static volatile unsigned retired_mask,owner_bit;
+enum { SECOND_VECTOR=42 };
+#endif
 #endif
 static void disarm(void) { HPET(CONFIG)=ROUTE; REQUIRE(!(HPET(CONFIG)&ENABLE)); }
 
@@ -102,6 +107,18 @@ static uint64_t arm(uint64_t due) {
     if(discarded || ambiguous)return refuse(BUSY);
 #endif
     if(armed || completed)return refuse(BUSY);
+#ifdef SRVROS_VECTORS_VM
+    if(retired_mask==3)return refuse(LIMIT);
+    if(tracking) {
+        uint32_t lo,hi;
+        REQUIRE(ioapic_read_gsi(GSI,&lo,&hi) && !hi);
+        unsigned route=lo&255u;
+        REQUIRE(route==VECTOR || route==SECOND_VECTOR);
+        unsigned candidate=route==VECTOR?1:2;
+        if(retired_mask&candidate)return refuse(LIMIT);
+        owner_bit=candidate;
+    }
+#endif
     if(epoch==UINT64_MAX)return refuse(LIMIT);
     if(due<=now)return refuse(PAST);
     if(due-now<100)return refuse(SHORT);
@@ -133,14 +150,21 @@ static uint64_t arm(uint64_t due) {
         disarm();armed=false;return 0;
     }
 #ifdef SRVROS_TRANSIT_VM
+#ifndef SRVROS_VECTORS_VM
     if(quarantine)ambiguous=epoch;
+#endif
 #endif
     return epoch;
 }
 static bool cancel(uint64_t generation) {
     if(!armed || slot.generation!=generation)return false;
 #ifdef SRVROS_TRANSIT_VM
-    if(tracking)quarantine=true;
+    if(tracking) {
+        quarantine=true;
+#ifdef SRVROS_VECTORS_VM
+        retired_mask|=owner_bit;
+#endif
+    }
 #endif
     disarm();armed=false;return true;
 }
@@ -327,6 +351,8 @@ _Noreturn void __wrap_lapic_timer_init(uint8_t vector,uint32_t count) {
     REQUIRE(timer_ticks()==ticks && ticks>=10);
 #ifdef SRVROS_FRAME_STREAM_VM
     REQUIRE(spurious==frames[SAMPLES-1].ignored);
+#elif defined(SRVROS_VECTORS_VM)
+    REQUIRE(!spurious);
 #elif defined(SRVROS_TRANSIT_VM)
     REQUIRE(spurious==6);
 #else
