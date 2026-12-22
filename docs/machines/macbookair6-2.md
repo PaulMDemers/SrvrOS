@@ -2923,3 +2923,21 @@ changed guards, counters, engine state, ownership and leaked roots.
 QEMU verified two timed Home launches with Files and saved preferences
 on virtio, plus standard Home persistence and damaged settings recovery.
 Physical repeat acquisition and pointer feel remain unverified.
+
+### Reopen return ce3edc07339ccf6d and corrective scope
+
+The operator reported good operation except that `desktop` did not reopen
+Home. Session 1 restored 2712 entries, with 1059 flips, no late latches
+and 1797 transfers served and rearmed. The automatic second acquisition
+stopped at firmware with zero firmware samples, wake requests, mappings
+bound or plane writes. The firmware and external addresses matched. The
+subsequent bare command is valid but the prior refusal blocks reentry.
+This is a failed repeat trial. The later SSD attempt had zero desktop
+reads, zero ATA writes, no internal mount left and a failed shutdown gate
+(interrupt-status, TFD 0x80, PxIS 0x400000). Ubuntu returned, the recovery
+release is retained and the inventory changed only in metadata and reports.
+Preserve both failures in the release archive.
+
+On bfd776035 with unchanged pins, correct the Air6,2 retained DMA alias
+inspection context, test the IRQ requirement and prevent launching optional
+SSD Home when another lease is already barred. No change to AHCI policy.
