@@ -10304,3 +10304,69 @@ PYTHONPATH=tools python3 -m unittest test_pro121_burst test_pro121_presenter tes
 
 All 15 host tests passed, including direct comparison across every
 phase, strict deadline equality, wrap, coverage gaps and invalid inputs.
+
+#### 2026-12-22 · Consecutive offscreen writes and coherent horizontal motion
+
+Host tools only from `2aea3056e`. On the Pro's i5-5257U in Ubuntu,
+allocate a private linear write-combined i915 object through the render
+node. Use the direct RGB volatile store loop and 64 KiB staging limit
+from the SrvrOS blit. Finish each burst with one MFENCE. No per-strip
+wait, syscall or log. Warm each case and check every pixel, including
+unchanged background. Rotate order across 64 samples per case per
+condition. A second thread continuously copies 64 KiB blocks between
+two 16 MiB arrays during the loaded pass. Its progress counter advanced
+during every loaded measurement bracket. Baseline includes ordinary
+Ubuntu activity. No display access, GPU command submission, PSR change,
+reset, retirement, VT-d activation, USB timing, SSD or Wi-Fi changes.
+
+| Consecutive writes | Baseline median ms | Loaded median ms | Loaded p95 ms | Loaded max ms |
+|---|---:|---:|---:|---:|
+| Both 1024×768 rectangles | 4.413 | 6.033 | 12.485 | 13.497 |
+| One 1056×768 union | 2.580 | 3.186 | 6.505 | 7.591 |
+| Full 2560×1600 | 12.423 | 13.801 | 30.471 | 37.169 |
+
+For a 32 px horizontal move, each of eight 96-row bands copies
+either both overlapping spans or the union once. The full case uses
+sixteen strips. The union reduces bytes from 6,291,456 to 3,244,032.
+This differs from the previous diagonal case. The linear object omits
+tiled scanout, kernel validation, yields and display traffic on that
+object. CPU elapsed time through ordering cannot establish panel
+visibility or a native time bound.
+
+Replay a single opaque window over a fixed background. A 100 Hz
+triangle wave moves its left edge between 256 and 288 at y=320 for
+3.2 s. Freeze the newest composed image on admission. Hold further
+input separately until completion. Always cover the entire envelope,
+including the last visible and any partially copied position. A failed
+prefix keeps repair pending. Reject movement outside this footprint.
+Compare completed pixels with the expected generation. Large jumps,
+unrelated damage, occlusion and actual input latency remain untested.
+
+Cycle the measured loaded union samples in order, using nominal scan
+timing and the previous shared guards including 500 µs extra margin.
+Start the synthetic clock at line zero. With nearest-rank p95 cost,
+174 launch lines qualify and ordinary 10 ms polls complete 42 updates
+with the last input pending. Using the maximum leaves only lines
+1090–1156 (about 679 µs). All 320 polls miss for this starting phase.
+An ideal poll on line 1090 once per turn completes 192 updates with
+either budget, no modeled deadline misses and the last position visible
+in RAM. The ideal poll assumes composition is ready, with no dispatch
+delay. It provides a comparison point, not a measured frame rate.
+A missed deadline can still tear even with correct final pixels.
+
+Prefer testing measured dispatch against that narrow interval before
+any live policy. Verify the same consecutive union writes through
+SrvrOS on unchanged content before applying the Ubuntu estimates.
+No live scheduling, visible copy, hardware trial or reboot here.
+
+Archive `../hardware-macbookpro12-1/burst-abc242a8606c/burst-host.txt`
+has SHA-256 `abc242a8606c6f42265f016a785ba1612ff0b76d123887cc5a74cf050af3b448`.
+All 20 host tests passed including every interrupted prefix, newer
+input during a copy, late completion, phase wrap and load validation.
+
+```sh
+cc -O2 -Wall -Wextra -Werror -pthread tools/pro121_burst_host.c -o build/pro121-burst-host
+timeout 25 build/pro121-burst-host > build/burst-host.txt
+python3 tools/pro121_coherent.py build/burst-host.txt
+PYTHONPATH=tools python3 -m unittest test_pro121_coherent test_pro121_burst test_pro121_presenter test_pro121_band_trace test_pro121_phase
+```
