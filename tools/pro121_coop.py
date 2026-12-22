@@ -195,6 +195,10 @@ def measure(text, vm=False):
     if merge is not None:
         baseline['pending'] = False  # The final stop must have a complete upload.
         baseline['superseded'] = len(merge['held'])-len(merge['interrupted'])
+    passes = None
+    if any(tag in text for tag in ('pro121-pass','pro121-write:','pro121-stop:')):
+        from pro121_pass import inspect
+        passes = inspect(text,launches,merge,vm)
     expected = [r for r in requests if 0 < offset(r[7]) <= 3500]
     if (not expected or len(raw) != len(expected) or text.count('pro121-coop:') != len(raw)
             or text.count('pro121-coop-end:') != 1 or marker not in body.splitlines() or 'pro121-dispatch:' in text):
@@ -254,7 +258,7 @@ def measure(text, vm=False):
     waited = [r for r in rows if r['yields'] and not r['control']]
     handoff = score_handoff(requests, launches, observed, rows,
                             stops=marker in (STOP_END, COALESCE_END), merge=merge)
-    return dict(motion=baseline, stagger=stagger, handoff=handoff, merge=merge,
+    result = dict(motion=baseline, stagger=stagger, handoff=handoff, merge=merge,
                 selective=marker in (SELECT_END, STOP_END, COALESCE_END), waited=len(waited),
                 waited_fits=sum(r['fit'] for r in waited),
                 beyond_32=sum(r['yields']>32 for r in waited),
@@ -270,6 +274,9 @@ def measure(text, vm=False):
                 late=sum(r['looks'][-1]['late'] for r in rows),
                 first_error_us=stats([r['looks'][0]['error_us'] for r in rows]),
                 callbacks=rows, live_allowed=False, visibility_verified=False)
+    if passes is not None:
+        result['passes'] = passes
+    return result
 
 
 if __name__ == '__main__':

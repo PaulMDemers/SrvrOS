@@ -5060,7 +5060,11 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.pro121-wait=events");
 #ifdef SRVROS_PRO121_AUTO
             /* Keep the complete diagnostic prefix even after the timing dump. */
+#ifdef SRVROS_PRO121_PASS
+            if(event_trial || !workspace_log_start_extended_capture()) {
+#else
             if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start_capture())) {
+#endif
 #else
             if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start())) {
 #endif
@@ -5074,6 +5078,9 @@ void kmain(void) {
                 unsigned cycle_status=1;
 #ifdef SRVROS_PRO121_UPLOAD
                 if(cycle_pro && bcm43602_exit_fenced())pro121_upload_open();
+#ifdef SRVROS_PRO121_PASS
+                if(!cycle_pro)pro121_pass_control();
+#endif
 #endif
 #if !defined(SRVROS_PRO121_SCAN_PRESENT) && !defined(SRVROS_PRO121_CONTROLS)
                 pro121_tick_open();
@@ -5092,6 +5099,9 @@ void kmain(void) {
                 bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced();
 #ifdef SRVROS_PRO121_UPLOAD
                 if(cycle_pro && !pro121_upload_close())cycle_safe=false;
+#ifdef SRVROS_PRO121_PASS
+                pro121_pass_report();
+#endif
 #endif
                 console_printf("pro121-cycle: desktop_returned=%u status=%u safe=%u\n",
                     (uint64_t)exited,(uint64_t)cycle_status,(uint64_t)cycle_safe);

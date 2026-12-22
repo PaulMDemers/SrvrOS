@@ -70,6 +70,9 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
        frame->scale!=2 || glide_count>=GLIDE_COUNT)return false;
     struct glide_row *r=&glide_rows[glide_count];
 #ifdef SRVROS_PRO121_COOP
+#ifdef SRVROS_PRO121_PASS
+    if(!glide_count && blitrect(0x44534c32,0,0,0,NULL,0))return false;
+#endif
     if(!coop_wait_from(&glide_stagger[glide_count],coop_phase_delay(glide_count),srv_monotonic_us(),768))return false;
 #endif
     r->before=glide_sample();
@@ -110,6 +113,20 @@ static bool glide_present(struct present_frame *frame,uint64_t *bytes) {
     *bytes+=1056*768*4;
 #endif
     r->after=glide_sample();
+#ifdef SRVROS_PRO121_PASS
+    /* Do not return the canvas to the event loop until the last strip
+     * has been ordered and the entire stop has had a scanout opportunity. */
+    if(coop_stop_move(glide_count)) {
+        long start=srv_monotonic_us();
+        for(unsigned poll=0;;poll++) {
+            int state=blitrect(0x44534c33,0,0,0,NULL,0);
+            if(!state)break;
+            if(state!=1 || poll>=8191 || srv_monotonic_us()-start>45000)return false;
+            srv_yield();
+        }
+        if(glide_count+1==GLIDE_COUNT && blitrect(0x44534c34,0,0,0,NULL,0))return false;
+    }
+#endif
     glide_count++;
     return true;
 }
@@ -139,6 +156,9 @@ static void glide_report(void) {
 #endif
 #endif
 #ifdef SRVROS_PRO121_COOP
+#ifdef SRVROS_PRO121_PASS
+            desk_log("pro121-pass-desktop: count=16 complete=1\n");
+#endif
             desk_log("pro121-glide-end: count=96 max_hold=2 policy=coalesce\n");
 #else
             desk_log("pro121-glide-end: count=96 strips=8 bytes=3244032 policy=observe\n");

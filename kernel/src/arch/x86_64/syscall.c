@@ -3003,6 +3003,18 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
 #ifdef SRVROS_PRO121_SCAN_PRESENT
     /* The paired diagnostic alone recognizes this otherwise invalid empty
      * request. Return only a line number, never an address or mapping. */
+#ifdef SRVROS_PRO121_PASS
+    if(request.x>=0x44534c32 && request.x<=0x44534c34 && !request.y && !request.width &&
+       !request.height && !request.pixels && !request.stride) {
+        uint64_t pid;
+        struct root_scope scope={0};
+        if(!gfx_writer_pid(&pid) || !gui_server_is_owner(pid) ||
+           !console_framebuffer_muted_by(pid) || !root_scope_begin(&scope))return -1;
+        int result=pro121_pass_command(pid,request.x-0x44534c30);
+        root_scope_end(&scope);
+        return result;
+    }
+#endif
     if(request.x==0x44534c31 && !request.y && !request.width && !request.height &&
        !request.pixels && !request.stride) {
         uint64_t pid;

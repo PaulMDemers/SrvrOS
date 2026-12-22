@@ -1,6 +1,7 @@
 """Assemble the Pro coalescing build locally without changing latest or boot state."""
 import json
 import shutil
+import sys
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,7 +14,7 @@ VERSION = 'ram-usb-v1-pro121-auto-desktop-8adf57e0'
 KERNEL = 'c46ba585ceebf8d2bf0ed680ea86d6ed4bc031fefb4be57244054382ed8fb87a'
 
 
-def stage():
+def stage(pass_kernel=None):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=boot.ROOT, text=True).strip()
 
@@ -23,6 +24,8 @@ def stage():
     sources = {'loader/BOOTX64.EFI': 'limine-binary/BOOTX64.EFI',
                'srvros.elf': 'pro121-scan/srvros.elf',
                'initramfs.tar': 'pro121-coop/initramfs.tar'}
+    if pass_kernel:
+        sources.update({'srvros.elf':'pro121-pass/srvros.elf','initramfs.tar':'pro121-pass/initramfs.tar'})
     boot.STAGE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=boot.STAGE) as tmp:
         target = Path(tmp)/'image'
@@ -30,8 +33,13 @@ def stage():
         for name, src in sources.items():
             shutil.copyfile(boot.ROOT/'build'/src, target/name)
         hashes = {name:boot.digest(target/name) for name in sources}
-        if hashes['srvros.elf'] != KERNEL or COALESCE_END.encode() not in (target/'initramfs.tar').read_bytes():
+        if hashes['srvros.elf'] != (pass_kernel or KERNEL) or COALESCE_END.encode() not in (target/'initramfs.tar').read_bytes():
             raise ValueError('wrong scan kernel or desktop')
+        if pass_kernel:
+            from pro121_pass import DESKTOP
+            if (DESKTOP.encode() not in (target/'initramfs.tar').read_bytes() or
+                    b'pro121-write:' not in (target/'srvros.elf').read_bytes()):
+                raise ValueError('wrong pass kernel or desktop')
         release = boot.release_id(hashes, VERSION)
         for name in ('limine.conf', 'loader/limine.conf'):
             (target/name).write_text(boot.limine_config(release, VERSION))
@@ -49,4 +57,9 @@ def stage():
 
 
 if __name__ == '__main__':
-    print(stage())
+    if len(sys.argv)==1:
+        print(stage())
+    elif len(sys.argv)==3 and sys.argv[1]=='--pass' and len(sys.argv[2])==64:
+        print(stage(sys.argv[2]))
+    else:
+        raise SystemExit('expected no arguments or --pass KERNEL_SHA256')

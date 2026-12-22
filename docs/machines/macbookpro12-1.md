@@ -11641,3 +11641,44 @@ the affected rows, using frame and line together. Trace all writes
 overlapping the window, including ordinary desktop damage, and
 correlate individual strip boundaries with scanout. Keep the existing
 hardware restrictions and avoid production scheduling changes.
+
+### 2026-12-22 — guarded stop and framebuffer write trace
+
+Branch device/macbookpro12-1/scanout-transfer from 4640933cc,
+origin/main inspected at 0a912b864. Matched SrvrUI 4c05fc09c,
+SrvrApps 0f24b0aac, SrvrPorts d1868d112. Dedicated
+`make -j2 pro121-pass` image only. Reuse the automatic Help
+trajectory, cooperative worker and existing read-only Pipe A mapping
+with an owner-only diagnostic request. Keep the inherited display,
+PSR, USB timing, production scheduling and 100 Hz tick unchanged.
+No GPU reset, retirement, remapping, VT-d activation, SSD operations
+or Wi-Fi enablement.
+
+* After ordering every sixth move, including the last, hold the
+  desktop loop until the frame counter has advanced and consistent
+  time and scanline samples cover at least 1654 lines plus any
+  additional distance needed to traverse rows 320–1087 in full.
+  Require eight lines of trailing margin. The frame edge need not
+  coincide with line zero. Yield outside the kernel mapping scope,
+  limiting each stop to 8192 polls and a 45 ms sampling interval.
+  Missing evidence, console unmute, trace overflow or competing
+  writes during the hold invalidate the run.
+* From before the first move through the final hold, record each
+  intersecting SrvrOS graphics operation at the console writer,
+  including pixels, fills, ordinary damage and scaled blits. Store
+  the clipped rectangle, writer, type and frame/line/time brackets
+  for each physical chunk in RAM. Emit after desktop exit into the
+  extended 1 MiB saved log. Collect no pixel data. Each scripted
+  strip covers 1056 × 96 pixels in seven chunks. Independently
+  correlate them with the handoff, ordering and stop records in
+  tools/pro121_pass.py. Preserve ambiguous samples and other writes
+  separately. This cannot observe external writers, panel pixels,
+  internal prefetch or the instant a CPU store reaches scanout.
+* 67 host tests passed including all 1646 anchor phases, 32-bit
+  counter wrap, wrong owner, timeout, interrupted and malformed
+  evidence, trace saturation, bounds and concurrent writes.
+  The actual C guard rejected all four same-gap launches from the
+  preceding physical run. Address and undefined behavior sanitizer
+  replay passed. The preceding VM and native results reproduce
+  exactly. Q35 uses only wall-clock brackets and cannot qualify
+  a physical pass. Production presentation remains unchanged.

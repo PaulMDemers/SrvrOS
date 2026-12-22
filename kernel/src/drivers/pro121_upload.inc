@@ -136,6 +136,9 @@ int pro121_current_line(void) {
     return s.frame==s.after && s.end-s.begin<=5 ? (int)s.line : -1;
 }
 #endif
+#ifdef SRVROS_PRO121_PASS
+#include "pro121_pass.inc"
+#endif
 unsigned pro121_upload_begin(uint64_t x,uint64_t y,uint64_t w,uint64_t h,uint64_t scale) {
     if(!upload.active || upload.failed || scale!=1)return 0;
     if(upload.count==UP_LIMIT) {upload.dropped++;return 0;}

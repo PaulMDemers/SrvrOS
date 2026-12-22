@@ -11150,7 +11150,7 @@ build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121
 build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf
 build/pro121-scan/initramfs.tar: build/pro121-scan/deskd.elf
 build/pro121-motion/initramfs.tar: build/pro121-motion/deskd.elf
-build/pro121-controls-auto/initramfs.tar build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar build/pro121-burst/initramfs.tar build/pro121-glide/initramfs.tar build/pro121-dispatch/initramfs.tar build/pro121-coop/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/pro121-controls-auto/initramfs.tar build/pro121-auto/initramfs.tar build/pro121-scan/initramfs.tar build/pro121-motion/initramfs.tar build/pro121-phase/initramfs.tar build/pro121-sweep/initramfs.tar build/pro121-burst/initramfs.tar build/pro121-glide/initramfs.tar build/pro121-dispatch/initramfs.tar build/pro121-coop/initramfs.tar build/pro121-pass/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
@@ -11692,6 +11692,33 @@ build/pro121-coop/deskd.elf: build/pro121-coop/deskd.o $(USER_CRT0_OBJ) $(PRO121
 build/pro121-coop/initramfs.tar: build/pro121-coop/deskd.elf
 .PHONY: pro121-coop
 pro121-coop: $(PRO121_SCAN_DIR)/srvros.elf build/pro121-coop/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
+
+# Separate tracing kernel and desktop. Leave prior diagnostic profiles intact.
+PRO121_PASS_DIR := build/pro121-pass
+PRO121_PASS_FLAGS := -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_UPLOAD -DSRVROS_PRO121_SCAN_PRESENT -DSRVROS_PRO121_PASS
+$(PRO121_PASS_DIR)/main.o: kernel/src/main.c
+$(PRO121_PASS_DIR)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(PRO121_PASS_DIR)/probe.o: private PRO121_PASS_FLAGS += -DSRVROS_PRO121_WAKE
+$(PRO121_PASS_DIR)/syscall.o: kernel/src/arch/x86_64/syscall.c
+$(PRO121_PASS_DIR)/console.o: kernel/src/console.c
+$(PRO121_PASS_DIR)/console.o: private PRO121_PASS_FLAGS += -mno-sse -mno-sse2
+PRO121_PASS_OBJS := $(addprefix $(PRO121_PASS_DIR)/,main.o probe.o syscall.o console.o)
+$(PRO121_PASS_OBJS): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO121_PASS_FLAGS) -c $(filter %.c,$^) -o $@
+$(PRO121_PASS_DIR)/srvros.elf: $(PRO121_PASS_OBJS) build/pro121-auto/bcs-port.o build/pro121-auto/capture.o $(filter-out build/kernel/src/console.c.o build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro121-pass/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -DSRVROS_PRO121_GLIDE -DSRVROS_PRO121_DISPATCH -DSRVROS_PRO121_COOP -DSRVROS_PRO121_PASS -c $< -o $@
+build/pro121-pass/deskd.elf: build/pro121-pass/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+-include build/pro121-pass/deskd.d
+build/pro121-pass/initramfs.tar: build/pro121-pass/deskd.elf
+.PHONY: pro121-pass
+pro121-pass: $(PRO121_PASS_DIR)/srvros.elf build/pro121-pass/initramfs.tar build/tests/exfat-driver$(HOST_EXE)
+
+-include $(PRO121_PASS_OBJS:.o=.d)
 
 $(PRO121_SCAN_DIR)/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
 	@mkdir -p $(@D)

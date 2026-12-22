@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_PASS
+#include "drivers/pro121_upload.h"
+#endif
 #include <srvros/ram_copy.h>
 #include <srvros/latency.h>
 #include <srvros/console.h>
@@ -509,6 +512,9 @@ void console_clear(void) {
 void console_set_framebuffer_muted(bool muted) {
     display_present_release(framebuffer_console_mute_owner);
     if (!display_present_can_write(0)) return;
+#ifdef SRVROS_PRO121_PASS
+    if(!muted)pro121_pass_unmute();
+#endif
     framebuffer_console_muted = muted;
     framebuffer_console_mute_owner = 0;
     framebuffer_console_scoped = false;
@@ -527,6 +533,9 @@ void console_set_framebuffer_muted_owner(uint64_t owner_pid, bool muted) {
         framebuffer_console_mute_owner == owner_pid) {
         display_present_release(framebuffer_console_mute_owner);
         if (!display_present_can_mute(0)) return;
+#ifdef SRVROS_PRO121_PASS
+        pro121_pass_unmute();
+#endif
         framebuffer_console_muted = false;
         framebuffer_console_mute_owner = 0;
     }
@@ -546,6 +555,9 @@ void console_release_framebuffer_mute_owner(uint64_t owner_pid) {
     if (owner_pid != 0 && framebuffer_console_mute_owner == owner_pid) {
         display_present_release(framebuffer_console_mute_owner);
         if (!display_present_can_mute(0)) return;
+#ifdef SRVROS_PRO121_PASS
+        pro121_pass_unmute();
+#endif
         framebuffer_console_muted = false;
         framebuffer_console_mute_owner = 0;
         if (framebuffer_console_scoped) {
@@ -955,16 +967,41 @@ static void graphics_write_end(struct graphics_write write) {
     else console_irq_restore(write.flags);
 }
 
+#ifdef SRVROS_PRO121_PASS
+static int pass_begin(struct graphics_write write,uint64_t pid,unsigned kind,uint64_t x,uint64_t y,
+                      uint64_t w,uint64_t h,uint64_t scale) {
+    if(!write.target || x>=write.target->width || y>=write.target->height ||
+       (scale!=1 && scale!=2) || w>UINT64_MAX/scale || h>UINT64_MAX/scale)return 0;
+    w*=scale;h*=scale;
+    if(w>write.target->width-x)w=write.target->width-x;
+    if(h>write.target->height-y)h=write.target->height-y;
+    return pro121_pass_write(pid,write.target==fb && write.common_gate ? kind : 0,x,y,w,h);
+}
+#endif
 bool console_put_pixel_for(uint64_t pid, uint64_t x, uint64_t y, uint32_t rgb) {
     struct graphics_write write = graphics_write_begin(pid);
+#ifdef SRVROS_PRO121_PASS
+    int token=pass_begin(write,pid,1,x,y,1,1,1);
+    if(token<0){graphics_write_end(write);return false;}
+#endif
     bool ok = write.target && console_put_pixel_inner(write.target,x,y,rgb);
+#ifdef SRVROS_PRO121_PASS
+    ok=pro121_pass_done(token,ok);
+#endif
     graphics_write_end(write);
     return ok;
 }
 
 bool console_fill_rectangle_for(uint64_t pid, uint64_t x, uint64_t y, uint64_t width, uint64_t height, uint32_t rgb) {
     struct graphics_write write = graphics_write_begin(pid);
+#ifdef SRVROS_PRO121_PASS
+    int token=pass_begin(write,pid,2,x,y,width,height,1);
+    if(token<0){graphics_write_end(write);return false;}
+#endif
     bool ok = write.target && console_fill_rectangle_inner(write.target,x,y,width,height,rgb);
+#ifdef SRVROS_PRO121_PASS
+    ok=pro121_pass_done(token,ok);
+#endif
     graphics_write_end(write);
     return ok;
 }
@@ -972,7 +1009,14 @@ bool console_fill_rectangle_for(uint64_t pid, uint64_t x, uint64_t y, uint64_t w
 bool console_blit_rgb_scaled_for(uint64_t pid, uint64_t x, uint64_t y, uint64_t width, uint64_t height,
     const uint32_t *rgb_pixels, uint64_t stride, uint64_t scale) {
     struct graphics_write write = graphics_write_begin(pid);
+#ifdef SRVROS_PRO121_PASS
+    int token=pass_begin(write,pid,scale==1?3:4,x,y,width,height,scale);
+    if(token<0){graphics_write_end(write);return false;}
+#endif
     bool ok = write.target && console_blit_rgb_scaled_inner(write.target,!write.common_gate,x,y,width,height,rgb_pixels,stride,scale);
+#ifdef SRVROS_PRO121_PASS
+    ok=pro121_pass_done(token,ok);
+#endif
     graphics_write_end(write);
     return ok;
 }
@@ -987,7 +1031,14 @@ bool console_fill_rectangle(uint64_t x, uint64_t y, uint64_t width, uint64_t hei
 
 bool console_blit_rgb(uint64_t x, uint64_t y, uint64_t width, uint64_t height, const uint32_t *rgb_pixels, uint64_t stride) {
     struct graphics_write write = graphics_write_begin(0);
+#ifdef SRVROS_PRO121_PASS
+    int token=pass_begin(write,0,5,x,y,width,height,1);
+    if(token<0){graphics_write_end(write);return false;}
+#endif
     bool ok = write.target && console_blit_rgb_inner(write.target,!write.common_gate,x,y,width,height,rgb_pixels,stride);
+#ifdef SRVROS_PRO121_PASS
+    ok=pro121_pass_done(token,ok);
+#endif
     graphics_write_end(write);
     return ok;
 }
