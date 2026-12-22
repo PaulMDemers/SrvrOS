@@ -128,10 +128,37 @@ void gdt_set_kernel_stack(uint64_t stack_top);
 #define SCHEDULER_CHUNKS ((SCHEDULER_STORAGE_BUDGET / SCHEDULER_STACK_SIZE + SCHEDULER_INITIAL_THREADS - 1) / SCHEDULER_INITIAL_THREADS)
 #define SCHEDULER_MAX_THREADS (SCHEDULER_CHUNKS * SCHEDULER_INITIAL_THREADS)
 #define SCHEDULER_CHUNK_FRAMES ((sizeof(struct thread) * SCHEDULER_INITIAL_THREADS + PMM_FRAME_SIZE - 1) / PMM_FRAME_SIZE)
+#ifdef SRVROS_PRO121_COMBINED_VM
+#include "arch/x86_64/pro121_cpu.h"
+/* Fixed affinity. No remote access to another CPU's queue or saved stacks. */
+static struct thread bootstrap_threads[2][SCHEDULER_INITIAL_THREADS];
+static struct cpu_scheduler {
+    struct thread *chunks[SCHEDULER_CHUNKS];
+    uint64_t capacity, bytes, current, next, quantum, preemptions, samples, switches, idle;
+    bool ready, in_switch;
+} cpu_queues[2] = {
+    {.chunks={bootstrap_threads[0]},.capacity=SCHEDULER_INITIAL_THREADS,.idle=UINT64_MAX},
+    {.chunks={bootstrap_threads[1]},.capacity=SCHEDULER_INITIAL_THREADS,.idle=UINT64_MAX}
+};
+#define LOCAL_QUEUE (cpu_queues[guest_cpu()])
+#define thread_chunks LOCAL_QUEUE.chunks
+#define thread_capacity LOCAL_QUEUE.capacity
+#define thread_storage_bytes LOCAL_QUEUE.bytes
+#define current_thread LOCAL_QUEUE.current
+#define next_identity LOCAL_QUEUE.next
+#define initialized LOCAL_QUEUE.ready
+#define switching LOCAL_QUEUE.in_switch
+#define preempt_tick_accumulator LOCAL_QUEUE.quantum
+#define preemption_count LOCAL_QUEUE.preemptions
+#define scheduler_samples LOCAL_QUEUE.samples
+#define context_switches LOCAL_QUEUE.switches
+#define idle_thread LOCAL_QUEUE.idle
+#else
 static struct thread threads[SCHEDULER_INITIAL_THREADS];
 static struct thread *thread_chunks[SCHEDULER_CHUNKS] = { threads };
 static uint64_t thread_capacity=SCHEDULER_INITIAL_THREADS;
 static uint64_t thread_storage_bytes;
+#endif
 static uint64_t thread_storage_budget=SCHEDULER_STORAGE_BUDGET;
 static struct thread *thread_at(uint64_t index) {
     return &thread_chunks[index/SCHEDULER_INITIAL_THREADS][index%SCHEDULER_INITIAL_THREADS];
@@ -142,10 +169,12 @@ static void detach_wait(struct thread *thread) {
     thread->blocked_queue=NULL;
     thread->blocked_deadline_ticks=0;
 }
+#ifndef SRVROS_PRO121_COMBINED_VM
 static uint64_t current_thread;
 static uint64_t next_identity=2;
 static bool initialized;
 static bool switching;
+#endif
 static bool io_services_enabled;
 static uint64_t io_owner, io_depth, io_service_at, io_scope_started;
 static void *io_private_image;
@@ -302,11 +331,14 @@ static void io_ready_request(struct thread *thread) {
        (thread->user_context ? !thread->io_user_safe : !thread->io_eligible))
         io_gate_request(thread);
 }
+#ifndef SRVROS_PRO121_COMBINED_VM
 static uint64_t preempt_tick_accumulator;
 static uint64_t preemption_count;
 static uint64_t sampled_ticks;
+#define scheduler_samples sampled_ticks
 static uint64_t context_switches;
 static uint64_t idle_thread=UINT64_MAX;
+#endif
 static bool s3_parked;
 
 static uint64_t irq_save(void) {
@@ -1167,13 +1199,24 @@ void scheduler_init(void) {
         thread_at(i)->state = THREAD_UNUSED;
         thread_at(i)->io_gate_waiting=false;
     }
-    io_gate_pending=io_gate_cursor=0;io_private_image=NULL;
+#ifdef SRVROS_PRO121_COMBINED_VM
+    /* I/O services stay on the bootstrap processor. */
+    if (!guest_cpu())
+#endif
+    {
+        io_gate_pending=io_gate_cursor=0;
+        io_private_image=NULL;
+    }
 
     current_thread = 0;
     thread_at(0)->state = THREAD_RUNNING;
     thread_at(0)->name = "bootstrap";
-    thread_at(0)->identity = 1;
-    next_identity = 2;
+    uint64_t first = 1;
+#ifdef SRVROS_PRO121_COMBINED_VM
+    first |= (uint64_t)guest_cpu()<<63;
+#endif
+    thread_at(0)->identity = first;
+    next_identity = first+1;
     fpu_init_state(&thread_at(0)->kernel_fpu);
     fpu_set_current_kernel_state(&thread_at(0)->kernel_fpu);
     initialized = true;
@@ -1702,7 +1745,7 @@ static void preempt_tick(bool user_return) {
         return;
     }
 
-    sampled_ticks++;
+    scheduler_samples++;
     thread_at(current_thread)->sampled_ticks++;
 
     wake_expired_waits();
@@ -1909,7 +1952,7 @@ void scheduler_print_status(void) {
     struct sample { char name[32]; unsigned state; uint64_t ticks, switches; };
     static struct sample sample[SCHEDULER_MAX_THREADS];
     static bool busy; /* Diagnostic scratch is never placed on a 16 KiB entry stack. */
-    uint64_t flags=irq_save(),total=sampled_ticks,preemptions=preemption_count,capacity=thread_capacity;
+    uint64_t flags=irq_save(),total=scheduler_samples,preemptions=preemption_count,capacity=thread_capacity;
     if(busy) { irq_restore(flags);return; }busy=true;
     uint64_t storage=thread_storage_bytes,budget=thread_storage_budget;
     for(unsigned i=0;i<capacity;i++) {
@@ -1978,7 +2021,7 @@ void scheduler_print_activity(void) {
 void scheduler_snapshot(struct scheduler_stats *out) {
     if(!out) return;
     uint64_t flags=irq_save();
-    *out=(struct scheduler_stats){sampled_ticks,
+    *out=(struct scheduler_stats){scheduler_samples,
         idle_thread<thread_capacity?thread_at(idle_thread)->sampled_ticks:0,
         context_switches,preemption_count};
     irq_restore(flags);

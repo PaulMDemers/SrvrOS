@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 dir=build/pro121-window
+if [[ ${1:-} == --combined ]]; then dir=build/pro121-combined; fi
 if [[ ${1:-} == --schedule ]]; then dir=build/pro121-schedule; fi
 if [[ ${1:-} == --smp ]]; then dir=build/pro121-smp; fi
 if [[ ${1:-} == --ipi ]]; then dir=build/pro121-ipi; fi
@@ -97,7 +98,15 @@ trial() {
         grep -Fxq 'PASS private and shared TLB invalidation, delayed reuse, duplicate and stale delivery refused' "$tmp/result"
         grep -Fxq 'PASS 2 remote roots, delayed invalidation and departure, teardown and frame recovery' "$tmp/result"
     fi
-    if [[ $dir == build/pro121-schedule && $cpus == 1 ]]; then
+    if [[ $dir == build/pro121-combined && $cpus == 2 ]]; then
+        grep -Fxq 'PASS CPU1 local quantum, independent queues, CPU0 tick and identity preserved' "$tmp/result"
+        [[ $(grep -Fxc 'PASS 16 competing claims during pending process teardown' "$tmp/result") == 2 ]]
+        [[ $(grep -Fxc 'PASS guarded CPU1 refusal with two waiters, 5 remote flushes before process frame reuse' "$tmp/result") == 2 ]]
+        grep -Fxq 'PASS 10 process removals overlapped private table construction, 63 CPU1 IPIs' "$tmp/result"
+        grep -Fxq 'PASS CPU1 flushed detached APIC branch before table reuse' "$tmp/result"
+        grep -Fxq 'PASS CPU1 switched back, worker stack released, frame baseline restored' "$tmp/result"
+    fi
+    if [[ ( $dir == build/pro121-schedule && $cpus == 1 ) || ( $dir == build/pro121-combined && $cpus == 2 ) ]]; then
         [[ $(grep -Fxc "PASS syscall_dispatch, 2 queued waiters, 4 LAPIC interrupts, user and exit preempted" "$tmp/result") == 2 ]]
         [[ $(grep -Fxc "PASS SYS_THREAD_CREATE, IDT and IRQ dispatch, 4 tick and EOI checks" "$tmp/result") == 2 ]]
         for action in exit cancellation; do
@@ -112,7 +121,7 @@ trial() {
 }
 cpus=1
 refuse=2
-if [[ $multi == 1 ]]; then cpus=2; refuse=1; fi
+if [[ $multi == 1 || $dir == build/pro121-combined ]]; then cpus=2; refuse=1; fi
 trial "$cpus" 33 'PASS 2x2048 pages, 4099 revocations, cleanup, grants=0'
 trial "$refuse" 37 'REFUSED cpu count'
 # Valid address and alias count, different flags in the very last PTE.

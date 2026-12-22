@@ -260,7 +260,17 @@ _Noreturn void window_defer_exit(uint64_t status){
 }
 extern void __real_isr_dispatch(struct isr_frame *);
 extern void window_timer_return(bool);
+#ifdef SRVROS_PRO121_COMBINED_VM
+#include "../src/arch/x86_64/pro121_cpu.h"
+#endif
 void __wrap_isr_dispatch(struct isr_frame *frame){
+#ifdef SRVROS_PRO121_COMBINED_VM
+    if (guest_cpu()) {
+        REQUIRE((frame->vector==32 || frame->vector==46) && frame->cs==8 && (frame->rflags&512));
+        __real_isr_dispatch(frame);
+        return;
+    }
+#endif
     bool second=scheduler_current_thread_id()!=trial_thread && trial_thread;
     if(frame->vector==32 && frame->cs==8){
         REQUIRE(!second && phase==5 && (frame->rflags&512) && image==process_current() &&

@@ -103,7 +103,19 @@ void irq_send_eoi(uint8_t irq) {
     lapic_send_eoi();
 }
 
+#ifdef SRVROS_PRO121_COMBINED_VM
+#include "pro121_cpu.h"
+extern void combined_local_irq(uint64_t vector);
+#endif
 void irq_dispatch(uint64_t vector) {
+#ifdef SRVROS_PRO121_COMBINED_VM
+    /* No legacy PIC or system tick on the secondary processor. */
+    if (guest_cpu()) {
+        combined_local_irq(vector);
+        lapic_send_eoi();
+        return;
+    }
+#endif
     if(vector<IRQ_VECTOR_BASE || vector>=IRQ_VECTOR_BASE+IRQ_COUNT)return;
     uint8_t irq = (uint8_t)(vector - IRQ_VECTOR_BASE);
 

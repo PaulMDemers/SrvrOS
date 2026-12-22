@@ -145,6 +145,9 @@ static void prepare(void) {
 #ifdef SRVROS_PRO121_SMP_VM
 static void flush_detached_branch(void);
 #endif
+#ifdef SRVROS_PRO121_COMBINED_VM
+static void combined_detached(void);
+#endif
 static void release(void) {
     branch(0);
 #ifdef SRVROS_PRO121_IPI_VM
@@ -157,6 +160,9 @@ static void release(void) {
     invlpg(OTHER);
 #ifdef SRVROS_PRO121_SMP_VM
     flush_detached_branch();
+#endif
+#ifdef SRVROS_PRO121_COMBINED_VM
+    combined_detached();
 #endif
     for(unsigned i=0;i<4;i++)pmm_free_frame(frames[i]);
     CHECK(!*top && vmm_diagnostic_sole_kernel_root(kernel_cr3));
@@ -290,7 +296,7 @@ _Noreturn void pro121_window_vm_start(void) {
     uint32_t a,b,c,d;
     alias_inventory_cpuid(1,&a,&b,&c,&d);
     CHECK((c>>31) && fw(0,4)==0x554d4551);
-#ifdef SRVROS_PRO121_SMP_VM
+#if defined(SRVROS_PRO121_SMP_VM) || defined(SRVROS_PRO121_COMBINED_VM)
     if(fw(5,2)!=2 || b>>24)stop(18,"REFUSED cpu count\n");
 #else
     if(fw(5,2)!=1)stop(18,"REFUSED cpu count\n");
@@ -303,7 +309,7 @@ _Noreturn void pro121_window_vm_start(void) {
     alias_inventory_cpuid(0x80000008,&a,&b,&c,&d);
     bits=a&255;
     CHECK(bits>=36 && bits<=52 && bar<=(1ull<<bits)-0x800000);
-#ifdef SRVROS_PRO121_SMP_VM
+#if defined(SRVROS_PRO121_SMP_VM) || defined(SRVROS_PRO121_COMBINED_VM)
     trace("QEMU two CPUs, synthetic BAR found\n");
 #else
     trace("QEMU single CPU, synthetic BAR found\n");
@@ -353,8 +359,14 @@ _Noreturn void pro121_window_vm_start(void) {
 #ifdef SRVROS_PRO121_SCHEDULE_VM
     schedule_finish();
     timer_map();
+#ifdef SRVROS_PRO121_COMBINED_VM
+    combined_start();
+#endif
     user_lifetime(false);
     user_lifetime(true);
+#ifdef SRVROS_PRO121_COMBINED_VM
+    combined_finish();
+#endif
     timer_unmap();
 #endif
 #ifdef SRVROS_PRO121_SMP_VM

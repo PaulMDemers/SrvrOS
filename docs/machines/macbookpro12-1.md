@@ -9280,3 +9280,90 @@ make -j2 vm-pro121-ipi
 make -j2 vm-pro121-active
 make -j2 vm-pro121-schedule
 ```
+
+### Per-CPU scheduling and process teardown in Q35 · 21 December 2026
+
+Starting at bc4131fc4 with ports d1868d112, apps 0f24b0aac and widgets
+4c05fc09c. The [combined guest](../../kernel/diagnostics/pro121_schedule_combined.inc)
+uses a [separate build](../../tools/pro121_combined.mk) with
+`SRVROS_PRO121_COMBINED_VM`. Only this guest requests a second CPU for
+the schedule test. The normal kernel retains its CPU0 scheduler, interrupt
+routing and device policy. No native boot, GPU reset, GPU retirement,
+VT-d activation, changes to USB timing, SSD commands or Wi-Fi changes.
+
+#### Execution and interrupts
+
+The guest requires two QEMU xAPIC processors with IDs 0 and 1. The kernel
+scheduler uses a separate thread table, current index, switch state,
+stack accounting, quantum and counters per CPU. CPU1 uses the high bit
+of thread identities. The BSP initializes the FXSAVE template before
+starting CPU1. CPU-local FPU ownership, descriptor tables, TSS and entry
+stacks keep the AP's kernel switches separate from CPU0 user returns.
+CPU1 runs an ordinary kernel worker pinned to its own queue. User threads,
+I/O services and process bookkeeping stay on CPU0.
+
+Both CPUs use the kernel IDT, common interrupt entry and return, and
+IRQ dispatcher. Two CPU1 timer interrupts preempt its worker through
+the scheduler. The bootstrap thread resumes and reschedules the worker
+with the original interrupt frame. CPU0's tick, thread ID, switch count
+and preemption count must stay unchanged during that quantum. The guest
+uses vector 46 for fixed IPIs to CPU1 with the legacy PIC masked. The
+secondary path acknowledges its local APIC without running system timer,
+network or PIC services. The harness checks the in-service bit before and
+after completion. This vector assignment is specific to the isolated VM.
+
+#### Process and mapping checks
+
+Each normal exit and cancellation uses ring 3, SYS_THREAD_CREATE, the
+syscall dispatcher, two blocked futex waiters and timer preemption in
+user code and during exit. CPU1 is refused enrollment and a protected
+mapping while both waiters are blocked. CPU0 verifies the waiters and
+guard again before wake or cancellation.
+
+Across the two lifetimes, 32 pairs of competing writers each claim one
+empty leaf in a temporary root. Every pair must produce a single winner.
+CPU1 then loads each process root and reads the remaining user pages.
+For each of ten removals, the allocator wrapper pauses CPU1 before the
+second page-table allocation in a different root. CPU0 observes a pinned
+root with zero published tables and starts checked process removal. The
+image keeps its mapping record and user frame. CPU1 completes publication
+and CPU0 destroys the temporary root with the process flush still pending.
+Only after CPU1 invalidates the translation and returns from its interrupt
+does CPU0 retry the removal and check the allocator and futex state.
+A fresh guard interrupts each lifetime after the first page. CPU1 leaves
+the root before guard admission and reenters afterward.
+
+The guest checks 63 CPU1 IPIs including the final park request, reaps the
+secondary worker stack and reconciles heap, frame and root counts. The
+AP stops accessing its local APIC, waits for CPU0 to detach the shared
+branch, reloads CR3 and invalidates the APIC VA before the table frames
+can be reclaimed. CPU-count and corrupted-digest controls must refuse.
+
+This qualifies a fixed-affinity guest. The AP borrows the process root
+only in a bounded kernel worker with scheduling disabled during the loan.
+Migration, arbitrary preemption inside the loan, production AP startup,
+shared I/O scheduling and native interrupt routing remain unqualified.
+
+```sh
+make -j2 -f Makefile -f tools/pro121_combined.mk vm-pro121-combined
+make -j2 vm-pro121-schedule
+make -j2 build/kernel/srvros.elf test-io-scheduler test-irq-handlers \
+  test-irq-completion test-fpu test-fpu-user-trap test-syscall-cancel \
+  test-process-mapping-storage test-scheduler-trace test-scheduler-status
+```
+
+One development run stopped at a joint assertion on the command sequence
+and CPU1 worker ID after HLT. The assertion did not identify which value
+differed. The worker now checks its identity separately, publishes and
+loads the handled sequence with release/acquire ordering, and rechecks
+the expected sequence with interrupts masked before sleeping. It refuses
+skipped commands and bounds unexpected wakes. Four consecutive final
+suites passed, each including the normal boot, wrong CPU count and digest
+control. No unexpected wake was logged in those runs. The original cause
+remains unconfirmed.
+
+The normal kernel linked without the guest CPU queues and interrupt
+hooks. The single-CPU scheduler VM and the host scheduler, interrupt,
+FPU, syscall cancellation and process mapping storage regressions passed.
+The separate vm-pro121-active suite also passed its writer preemption,
+allocation rollback, remote flush and missing acknowledgement controls.

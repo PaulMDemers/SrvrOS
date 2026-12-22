@@ -20,9 +20,21 @@ static bool available;
 static uint32_t sampled_mxcsr_mask;
 static bool sampled_mxcsr_mask_valid;
 static uint8_t initial_fxsave_area[FPU_FXSAVE_AREA_SIZE] __attribute__((aligned(16)));
+#ifdef SRVROS_PRO121_COMBINED_VM
+#include "pro121_cpu.h"
+/* The BSP initializes the immutable FXSAVE template before AP launch. */
+static struct {
+    struct fpu_state *kernel, *user;
+    bool loaded;
+} cpu_fx[2];
+#define current_kernel_state (cpu_fx[guest_cpu()].kernel)
+#define current_user_state (cpu_fx[guest_cpu()].user)
+#define user_state_loaded (cpu_fx[guest_cpu()].loaded)
+#else
 static struct fpu_state *current_kernel_state;
 static struct fpu_state *current_user_state;
 static bool user_state_loaded;
+#endif
 
 static void cpuid(uint32_t leaf, uint32_t *eax, uint32_t *ebx, uint32_t *ecx, uint32_t *edx) {
     __asm__ volatile (

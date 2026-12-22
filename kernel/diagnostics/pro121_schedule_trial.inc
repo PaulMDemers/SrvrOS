@@ -4,6 +4,12 @@
 extern uint64_t window_spawn(scheduler_thread_fn,uint64_t),window_switches(void);
 extern bool window_reap(uint64_t);
 extern void window_quantum(void);
+#ifdef SRVROS_PRO121_COMBINED_VM
+#include "../src/arch/x86_64/pro121_cpu.h"
+static bool combined_retire;
+static void combined_race(void);
+static void remote_steps(unsigned);
+#endif
 static uint64_t worker,owner,turns,denials,permit,sibling;
 static bool exiting;
 static bool window_owner(void){return owner && scheduler_current_thread_id()==owner;}
@@ -12,6 +18,10 @@ static bool empty_slot(unsigned expected_writers){
 }
 bool window_select(uint64_t id,uint64_t dest) {
     uint64_t current=read_cr3();
+#ifdef SRVROS_PRO121_COMBINED_VM
+    if(guest_cpu())return (id>>63) && current==kernel_cr3 && dest==kernel_cr3 &&
+        !reserved_guard.owner && !(reserved_guard_flags()&512);
+#endif
     if(!id || !worker || permit || !empty_slot(0) || !twin() || (reserved_guard_flags()&512) ||
        (reserved_guard.owner && (reserved_guard.state!=VMM_GUARD_ACTIVE || !reserved_guard_identity(&guard))) ||
        (current!=kernel_cr3 && current!=peer_root) ||
@@ -177,12 +187,22 @@ bool window_release_ready(uint64_t root){
 static void retire(void) {
     CHECK(!window_pinned(peer_root) && window_reap(worker));
     uint64_t old=peer_root;
+#ifdef SRVROS_PRO121_COMBINED_VM
+    if(combined_retire) {
+        combined_race();
+        remote_steps(1);
+    } else
+#endif
     CHECK(twin() && image_step() && twin());
     /* A fresh guard interrupts retirement after one page. No runnable
      * context pins the root here, so this refusal must come from VMM. */
     struct vmm_reserved_guard retry={0};
     CHECK(admit(&retry) && image_denied() && !image_step() && twin());
     CHECK(vmm_reserved_guard_close(&retry,&inventory,&detail));
+#ifdef SRVROS_PRO121_COMBINED_VM
+    if(combined_retire)remote_steps(PRIVATE_PAGES-1);
+    else
+#endif
     for(unsigned i=1;i<PRIVATE_PAGES;i++)CHECK(image_step() && twin());
     struct vmm_reserved_guard late={0};
     CHECK(admit(&late) && !image_finish() && twin());
@@ -219,8 +239,7 @@ static void schedule_finish(void) {
     trace("PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused\n");
 }
 
-/* The VM has exactly one virtual xAPIC. Only enter with the QEMU
- * signature and one CPU already verified. Never expose this page to CPL3. */
+/* QEMU only, with topology checked. Never expose the local APIC to CPL3. */
 #include "../src/arch/x86_64/lapic.h"
 #include "../src/arch/x86_64/irq.h"
 #define TIMER_VA (SLOT-4096)
@@ -264,6 +283,9 @@ static void arm(void){
     apic[0x320/4]=32;
     apic[0x380/4]=625000;
 }
+#ifdef SRVROS_PRO121_COMBINED_VM
+#include "pro121_schedule_combined.inc"
+#endif
 void window_arm_timer(void){
     CHECK(scheduler_current_thread_id()==sibling && !deliveries && !irq_resumed);
     arm();
@@ -283,6 +305,14 @@ void window_preempt_exit(void){
 /* Observe the real IRQ handler before preemption. EOI and tick
  * advancement must have completed when it hands control back to IDT. */
 void __wrap_irq_dispatch(uint64_t vector){
+#ifdef SRVROS_PRO121_COMBINED_VM
+    if(guest_cpu()){
+        CHECK(vector==32 || vector==46);
+        __real_irq_dispatch(vector);
+        CHECK(!(apic[0x110/4]&(1u<<(vector-32))));
+        return;
+    }
+#endif
     CHECK(vector==32 && scheduler_current_thread_id()==(exit_irq?worker:sibling) &&
           read_cr3()==peer_root && !(reserved_guard_flags()&512) &&
           (apic[0x110/4]&1) && deliveries<2);
@@ -325,6 +355,10 @@ static void user_lifetime(bool cancel){
     CHECK(image_resume_peer() && !image_step());
     scheduler_yield();
     CHECK(irq_resumed && image_two_blocked() && image_denied() && image_two_blocked() && !image_step());
+#ifdef SRVROS_PRO121_COMBINED_VM
+    command(CHECK_GUARD);
+    CHECK(image_two_blocked() && twin() && vmm_reserved_guard_check(&guard,&inventory,&detail));
+#endif
     CHECK(image_user_wake() && !image_step());
     scheduler_yield();
     CHECK(exit_irq && deliveries==2 && !irq_resumed && scheduler_preemptions()==preemptions+2);
@@ -339,7 +373,14 @@ static void user_lifetime(bool cancel){
     sibling=0;
     CHECK(!image_step() && !image_finish() && image_user_progress(5) && twin());
     CHECK(vmm_reserved_guard_close(&guard,&inventory,&detail));
+#ifdef SRVROS_PRO121_COMBINED_VM
+    combined_retire=true;
+#endif
     retire();
+#ifdef SRVROS_PRO121_COMBINED_VM
+    combined_retire=false;
+    trace("PASS guarded CPU1 refusal with two waiters, 5 remote flushes before process frame reuse\n");
+#endif
     CHECK(image_user_done() && window_switches()==before+18 && pmm_free_frames()==free);
     trace("PASS SYS_THREAD_CREATE, IDT and IRQ dispatch, 4 tick and EOI checks\n");
     trace("PASS syscall_dispatch, 2 queued waiters, 4 LAPIC interrupts, user and exit preempted\n");

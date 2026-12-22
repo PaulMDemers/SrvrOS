@@ -23,7 +23,7 @@ struct tss {
     uint16_t iomap_base;
 } __attribute__((packed));
 
-static uint64_t gdt[7] = {
+static uint64_t boot_gdt[7] = {
     0x0000000000000000,
     0x00af9a000000ffff,
     0x00af92000000ffff,
@@ -33,8 +33,20 @@ static uint64_t gdt[7] = {
     0,
 };
 
+#ifdef SRVROS_PRO121_COMBINED_VM
+#include "pro121_cpu.h"
+static struct tss task_states[2];
+static uint8_t ring0_stacks[2][16384] __attribute__((aligned(16)));
+static uint64_t ap_gdt[7];
+#define kernel_tss (task_states[guest_cpu()])
+#define kernel_ring0_stack (ring0_stacks[guest_cpu()])
+#define gdt (guest_cpu() ? ap_gdt : boot_gdt)
+#else
+#define gdt boot_gdt
 static struct tss kernel_tss;
 static uint8_t kernel_ring0_stack[16384] __attribute__((aligned(16)));
+
+#endif
 
 static void gdt_set_tss(uint16_t index, uint64_t base, uint32_t limit) {
     gdt[index] =
@@ -47,12 +59,16 @@ static void gdt_set_tss(uint16_t index, uint64_t base, uint32_t limit) {
 }
 
 void gdt_init(void) {
+#ifdef SRVROS_PRO121_COMBINED_VM
+    if (guest_cpu())
+        for (unsigned i=0;i<5;i++) ap_gdt[i]=boot_gdt[i];
+#endif
     kernel_tss.rsp0 = (uint64_t)kernel_ring0_stack + sizeof(kernel_ring0_stack);
     kernel_tss.iomap_base = sizeof(kernel_tss);
     gdt_set_tss(5, (uint64_t)&kernel_tss, sizeof(kernel_tss) - 1);
 
     struct descriptor_pointer gdtr = {
-        .limit = sizeof(gdt) - 1,
+        .limit = sizeof(boot_gdt) - 1,
         .base = (uint64_t)gdt,
     };
 
