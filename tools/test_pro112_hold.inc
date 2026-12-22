@@ -6,6 +6,8 @@ struct hold_fault {
     unsigned assertion_lag, release_lag, oversleep;
     bool drop_assert, drop_clear, glitch;
     unsigned stale_high, stale_low, old_ticket, corrupt, invert;
+    unsigned repeat_last_reset;
+    bool rebound_after_low;
 };
 enum release_policy { REQUIRE_INDEPENDENT, TRACE_ONLY };
 struct hold_result {
@@ -78,7 +80,16 @@ static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out,
             for(;;) {
                 uint64_t elapsed=g.now-out->clear_issue;
                 if(!f.drop_clear && elapsed>=f.release_lag)ram.reset=0;
-                value=++out->polls<=f.stale_low?0:ram.reset;
+                out->polls++;
+                if(f.rebound_after_low && lows)ram.reset=1;
+                value=out->polls<=f.stale_low?0:ram.reset;
+                /* Replay the previous RESETCTRL observation specifically.
+                 * The intervening RESETSTATUS read is a different address. */
+                if(f.repeat_last_reset && out->polls>f.stale_low && (!f.rebound_after_low || lows)) {
+                    assert(out->reads>=2);
+                    value=out->levels[out->reads-1];
+                    f.repeat_last_reset--;
+                }
                 if(!hold_read(&g,out,&f,&value))goto stop;
                 if(value && lows)goto stop;
                 if(!value && ++lows==2)break;
@@ -215,4 +226,34 @@ static void hold_tests(void) {
     }
     printf("PASS %u hold timing cases, deadline boundaries and single release store\n",cases);
     puts("PASS counterexamples: lost assertion, inter-sample glitch and repeated stale levels");
+}
+
+/* Distinguish immediate same-address repetition from an arbitrary old
+ * value or an alias. Count only synthetic cases, never hardware rates. */
+static void last_reset_tests(void) {
+    unsigned cases=0;
+    for(unsigned phase=0;phase<2;phase++) {
+        for(unsigned repeats=1;repeats<=RELEASE_LIMIT/POLL_US+1;repeats++) {
+            struct hold_fault f={.repeat_last_reset=repeats,.drop_clear=true};
+            struct hold_result stuck=hold_case(phase,f,false,3);
+            assert(stuck.error==D11_STUCK && stuck.levels[1]==1);
+            for(unsigned i=2;i<stuck.reads;i++)assert(stuck.levels[i]==1);
+            f.drop_clear=false;
+            bool fits=repeats<=RELEASE_LIMIT/POLL_US;
+            struct hold_result clear=hold_case(phase,f,fits,fits?4:3);
+            if(fits)assert(!clear.running_in_reset && clear.polls==repeats+2);
+            else assert(clear.error==D11_STUCK);
+            cases+=2;
+        }
+        /* One false low followed by a repeat is enough. A real low
+         * followed by reset reassertion can also be hidden by one repeat. */
+        struct hold_fault old={.drop_clear=true,.stale_low=1,.repeat_last_reset=1};
+        assert(hold_case(phase,old,true,4).running_in_reset);
+        struct hold_fault bounce={.rebound_after_low=true};
+        hold_case(phase,bounce,false,3);
+        /* Inject a repeat only after the first truthful low. */
+        bounce.repeat_last_reset=1;
+        assert(hold_case(phase,bounce,true,4).running_in_reset);
+    }
+    printf("PASS %u last-value release cases and false-low/rebound counterexamples\n",cases);
 }

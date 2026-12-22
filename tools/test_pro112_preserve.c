@@ -232,6 +232,7 @@ int main(void) {
     omission_tests();
     reset_timing_tests();
     hold_tests();
+    last_reset_tests();
     containment_tests();
     d11_guard_tests();
     recovery_tests();

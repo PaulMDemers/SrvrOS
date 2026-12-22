@@ -10,11 +10,51 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Offline BCM4360 read-path audit scope · 21 December 2026
+### BCM4360 MMIO freshness audit · 21 December 2026
 
-From fddecc853 with main ed685b4dd reviewed. Check the native passive
-wrapper mapping and instructions against archived receipts. Compare the
-host model and assess stale reads without hardware, attachment or DMA.
+**No ordinary compiler or CPU cache replay mechanism identified.**
+Repeated false lows remain a fault injection assumption. The passive
+captures cannot measure their probability. Keep native reset blocked.
+
+Reproduced on the exact 7ccbe2b38c84a70f kernel (313e3ea72) from the
+warm and cold qualifications. Run `python3 -B tools/pro112_mmio.py ELF
+RECEIPT_JSON REBOOT_DIRECTORY POWEROFF_DIRECTORY` with GNU objdump. The
+auditor pins the image digest and checks selected instruction patterns,
+offset data and archived receipts. It does not execute the ELF or trace
+PCIe traffic. The checks are specific to this build.
+
+- At that revision, kernel/diagnostics/pro112_barmap.c excludes existing
+  kernel BAR aliases, verifies the sole root and exact leaves, invalidates
+  translations and requires PAT index 3 and effective type UC via
+  x86_cache_range. Read-only NX leaves use PCD and PWT. BAR0 low dword
+  0xa0600004 has prefetch clear. A pre-set Accessed bit is no read receipt.
+- pro112_d11state.inc uses the secondary 4 KiB slice. The guard rechecks
+  mapping, cache, fence and WIN2 (+0x70 = 0x18101000). RESETCTRL is BAR0
+  +0x1800, physical 0xa0601800, wrapper 0x18101800. RESETSTATUS is a
+  different dword at +0x1804. Sampled selectors cannot exclude a concurrent
+  transient change. Endpoint Device Control 0x3c10 enables relaxed ordering
+  and no-snoop capabilities. These bits do not identify transaction
+  attributes on the host read or override the checked CPU mapping.
+- Each fixed_read uses a compiler memory clobber, LFENCE and a volatile
+  aligned 32-bit load. The ELF has five direct sites followed by an indexed
+  five-iteration pass with the same offsets. The first result is used for
+  comparison. A fresh load does not establish wrapper state propagation.
+  LFENCE is not a posted-write acknowledgement. The private STA adapter
+  and its host fixture are separate paths and were not exercised.
+- The passive clock probe requires RESETCTRL 1 on both passes. Both zero
+  and drift fail this profile. Stable high readings are consistent with
+  the initial state. Neither boot has a post-write or post-release sample.
+
+In 2,004 host cases across both phases, repeating the last RESETCTRL high
+for 1–501 polls delayed confirmation or timed out. A continuously stuck
+high never passed. A false low followed by one repeat, or a genuine low
+followed by reassertion hidden by one repeat, can fool the trace-only
+policy. No such event was observed on this Mac. Preserve independent
+containment. Next address wrapper propagation and reassertion assumptions
+separately from CPU caching, including the interval after the final sample.
+
+Host D11 and preservation targets, 148 Python tests, ASan and UBSan passed.
+No physical device access, driver attachment or DMA.
 
 ### D11 release evidence and containment · 21 December 2026
 
