@@ -2,7 +2,8 @@ import struct
 import unittest
 from unittest.mock import patch
 
-from pro112_owner import chipcommon, chipcontrol_image, erom_image, return_words, pi_image, srom_control
+from pro112_owner import (chipcommon, chipcontrol_image, erom_image, return_words, pi_image,
+                          shadow_product_image, srom_control)
 from pro112_d11clock import receipt
 from test_pro112_d11clock import clock
 
@@ -95,6 +96,40 @@ class OwnerInputs(unittest.TestCase):
                 verify.return_value = {**evidence, **change}
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     chipcontrol_image(None, pci)
+
+    @patch("pro112_owner.pro112_fullrom.verify")
+    @patch("pro112_owner.pro112_shadowid.verify")
+    def test_shadow_product(self, identity, fullrom):
+        fence = dict(held_until_exit_check=True, attach=False)
+        common = dict(shadow_subsystem="106b:0112", revision="0x2420", passes=2,
+                      attach=False, mmio_writes=0)
+        sample = dict(common, format=11, signature="0x0634", pci_subsystem="106b:0134",
+                      matches_pci=False, ids_populated=True, shadow_loads=10, controller_guards=4)
+        board = dict(common, words_per_pass=234, identical=True, crc_verified=True, wiped=True)
+        identity.return_value = dict(shadowid=sample, fence=fence)
+        fullrom.return_value = dict(fullrom=board, fence=fence)
+        self.assertEqual(shadow_product_image("identity", "full"), bytes.fromhex("12 01"))
+        identity.assert_called_once_with("identity")
+        fullrom.assert_called_once_with("full")
+        shared = [dict(shadow_subsystem="106b:0134"), dict(shadow_subsystem="106b:1201"),
+                  dict(shadow_subsystem="14e4:0112"), dict(revision="0x2421"), dict(passes=1),
+                  dict(attach=True), dict(mmio_writes=1)]
+        for source, key, changes in (
+                (identity, "shadowid", [dict(format=10), dict(signature="0x0635"),
+                  dict(pci_subsystem="106b:0112"), dict(matches_pci=True), dict(ids_populated=False),
+                  dict(shadow_loads=9), dict(controller_guards=3)]),
+                (fullrom, "fullrom", [dict(words_per_pass=233), dict(identical=False),
+                  dict(crc_verified=False), dict(wiped=False)])):
+            original = source.return_value
+            for change in shared + changes:
+                source.return_value = {**original, key: {**original[key], **change}}
+                with self.subTest(source=key, change=change), self.assertRaises(ValueError):
+                    shadow_product_image("identity", "full")
+            for change in (dict(held_until_exit_check=False), dict(attach=True)):
+                source.return_value = dict(original, fence={**fence, **change})
+                with self.subTest(source=key, fence=change), self.assertRaises(ValueError):
+                    shadow_product_image("identity", "full")
+            source.return_value = original
 
     def test_erom_refusals(self):
         evidence = dict(erom=dict(passes=2), winswitch=dict(saved="0x18001000", restored="0x18001000"),

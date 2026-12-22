@@ -21,19 +21,21 @@ static struct sta_result result;
 static bool claimed,armed;
 enum boundary { STOP_FIRST, STOP_EROM, STOP_RETURN, STOP_RESELECT, STOP_AFTER_PI, STOP_AFTER_SROM,
                 STOP_CHIPCONTROL, STOP_AFTER_CHIPCONTROL, STOP_R11, STOP_AFTER_SYNTHETIC_WORD,
-                STOP_AFTER_SYNTHETIC_PAIR };
+                STOP_AFTER_SYNTHETIC_PAIR, STOP_AFTER_SHADOW_PRODUCT };
 static enum boundary stop_at;
 static uint64_t root;
 static uint32_t config[64];
 enum { COMMON_PAGE=0x18000000, CHIP_ID=0x15034360, EROM_PAGE=0x1810a000 };
 enum { COMMON_WRAPPER=0x18100000, LEGACY_WRAP=0xac, GEN2_WRAP=0x70 };
 enum { D11_PAGE=0x18001000, D11_WRAPPER=0x18101000 };
-/* First two halfwords of synthetic_shadow(..., false, ...) in the host
- * attach test. The Pro's raw R11 words were never archived. */
-static const uint16_t synthetic_r11[]={0x0001,0x0000};
-_Static_assert(sizeof synthetic_r11==sizeof receipt.synthetic_shadow_words,"shadow receipt size");
+/* The first two halfwords come from the synthetic fixture. The third
+ * pins the separate identity capture, never the PCI product 0x0134. */
+enum { PRODUCT_INDEX=2, R11_PRODUCT=0x0112 };
+static const uint16_t shadow_expected[]={0x0001,0x0000,R11_PRODUCT};
+_Static_assert(sizeof shadow_expected==sizeof receipt.shadow_words,"shadow receipt size");
 
 static unsigned shadow_limit(void) {
+    if(stop_at==STOP_AFTER_SHADOW_PRODUCT)return 3;
     if(stop_at==STOP_AFTER_SYNTHETIC_PAIR)return 2;
     if(stop_at==STOP_AFTER_SYNTHETIC_WORD)return 1;
     return 0;
@@ -79,7 +81,7 @@ static _Alignas(4096) struct pro112_scratch {
     uint8_t ram[2097152],pool[65536];
     uint32_t rom[PRO112_ROM_WORDS],cc[PRO112_CC_READS],pci[64];
     uint32_t srom,chipcontrol;
-    uint16_t pi;
+    uint16_t pi,product;
 } scratch;
 
 static bool blank(size_t length) {
@@ -193,7 +195,7 @@ static bool retire_aperture(void) {
     if(receipt.core_steps) {
         if(receipt.core_steps==CORE_STEPS) {
             for(unsigned i=0;i<shadow_limit();i++) {
-                if(scratch.halves[R11_BASE/2+i]!=synthetic_r11[i])return false;
+                if(scratch.halves[R11_BASE/2+i]!=shadow_expected[i])return false;
                 scratch.halves[R11_BASE/2+i]=0;
             }
         } else if(receipt.core_steps==SROM_STEPS) {
@@ -281,7 +283,9 @@ static bool select_core(unsigned off,unsigned value) {
         scratch.regs[CHIPCONTROL_OFFSET/4]=scratch.chipcontrol;
     } else if(receipt.core_steps==CORE_STEPS && shadow_limit()) {
         if(!blank(offsetof(struct pro112_scratch,pool)))return false;
-        for(unsigned i=0;i<shadow_limit();i++)scratch.halves[R11_BASE/2+i]=synthetic_r11[i];
+        if(stop_at==STOP_AFTER_SHADOW_PRODUCT && scratch.product!=R11_PRODUCT)return false;
+        for(unsigned i=0;i<shadow_limit();i++)
+            scratch.halves[R11_BASE/2+i]=i==PRODUCT_INDEX?scratch.product:shadow_expected[i];
     }
     return true;
 }
@@ -337,7 +341,7 @@ _Static_assert(sizeof rom_order==PRO112_ROM_READS,"STA enumeration order");
 
 static unsigned register_reads(void) {
     return receipt.replies+receipt.rom_reads+receipt.cc_reads+receipt.pi_reads+receipt.srom_reads+
-           receipt.chipcontrol_reads+receipt.synthetic_shadow_reads;
+           receipt.chipcontrol_reads+receipt.shadow_reads;
 }
 
 /* Check the width and the entire pointer before allowing
@@ -348,16 +352,16 @@ bool pro112_owner_read(uintptr_t address,unsigned window,unsigned width) {
        result.step!=2 || result.refused || register_reads()!=result.reads)
         return false;
     if(window==D11_PAGE) {
-        unsigned done=receipt.synthetic_shadow_reads,limit=shadow_limit();
+        unsigned done=receipt.shadow_reads,limit=shadow_limit();
         if(stop_at<STOP_R11 || receipt.requests!=28 || receipt.core_steps!=CORE_STEPS ||
            !wrapper_selected() || receipt.chipcontrol_reads!=1 || done>limit ||
            result.reads!=96+done || width!=2 ||
            address!=(uintptr_t)&scratch.halves[R11_BASE/2+done])return false;
         if(done<limit) {
             uint16_t value=scratch.halves[R11_BASE/2+done];
-            if(value!=synthetic_r11[done])return false;
-            receipt.synthetic_shadow_words[done]=value;
-            receipt.synthetic_shadow_reads++;
+            if(value!=shadow_expected[done] || (done==PRODUCT_INDEX && value!=scratch.product))return false;
+            receipt.shadow_words[done]=value;
+            receipt.shadow_reads++;
             return true;
         }
         /* Match the next pointer without loading the refused halfword. */
@@ -445,8 +449,8 @@ static bool expected_sequence(void) {
         unsigned supplied=shadow_limit();
         unsigned offset=R11_BASE+2*supplied;
         for(unsigned i=0;i<supplied;i++)
-            if(receipt.synthetic_shadow_words[i]!=synthetic_r11[i])return false;
-        if(receipt.synthetic_shadow_reads!=supplied ||
+            if(receipt.shadow_words[i]!=shadow_expected[i])return false;
+        if(receipt.shadow_reads!=supplied ||
            receipt.shadow_request_width!=2 || receipt.detail!=offset || result.last_reg!=offset ||
            receipt.offset!=GEN2_WRAP || receipt.value!=D11_WRAPPER)return false;
     } else if(stop_at==STOP_CHIPCONTROL) {
@@ -474,10 +478,10 @@ static bool expected_sequence(void) {
         if(receipt.srom_reads!=1 || receipt.srom_control!=SROM_CONTROL)return false;
         if(stop_at>=STOP_AFTER_CHIPCONTROL && (receipt.chipcontrol_width!=4 ||
            receipt.chipcontrol_reads!=1 || receipt.chipcontrol!=CHIPCONTROL_WORD ||
-           receipt.completed_reads!=96+receipt.synthetic_shadow_reads))return false;
+           receipt.completed_reads!=96+receipt.shadow_reads))return false;
         if(stop_at>=STOP_R11)
             return receipt.core_steps==CORE_STEPS && receipt.requests==28 &&
-                receipt.callbacks==147+receipt.synthetic_shadow_reads &&
+                receipt.callbacks==147+receipt.shadow_reads &&
                 receipt.simulated_window==D11_PAGE && receipt.simulated_wrapper==D11_WRAPPER;
         if(receipt.simulated_window!=COMMON_PAGE || receipt.simulated_wrapper!=COMMON_WRAPPER)return false;
         if(stop_at==STOP_AFTER_SROM)
@@ -498,7 +502,7 @@ static bool expected_sequence(void) {
 
 static const struct pro112_stop_receipt *observe(const struct limine_memmap_response *map,
         enum boundary boundary,uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,
-        const uint32_t *cc,size_t ncc,uint16_t pi) {
+        const uint32_t *cc,size_t ncc,uint16_t pi,uint16_t product) {
     if(claimed)return NULL;
     claimed=true;
     stop_at=boundary;
@@ -507,6 +511,7 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
     saved_erom=erom;
     if(!blank(sizeof scratch))return &receipt;
     if(boundary>=STOP_AFTER_PI && pi!=PI_WORD)return &receipt;
+    if(boundary==STOP_AFTER_SHADOW_PRODUCT && product!=R11_PRODUCT)return &receipt;
     size_t required=boundary>=STOP_AFTER_CHIPCONTROL?PRO112_CC_WITH_CHIPCONTROL:
                     boundary>=STOP_AFTER_SROM?PRO112_CC_WITH_SROM:PRO112_CC_READS;
     if(boundary>=STOP_RESELECT && (!cc || ncc!=required))return &receipt;
@@ -524,6 +529,7 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
     if(boundary>=STOP_AFTER_SROM)scratch.srom=cc[PRO112_CC_READS];
     if(boundary>=STOP_AFTER_CHIPCONTROL)scratch.chipcontrol=cc[PRO112_CC_WITH_SROM];
     scratch.pi=pi;
+    scratch.product=product;
     root=vmm_kernel_address_space();
     receipt.port_status=pro112_wlan_rp03_device();
     if((receipt.port_status!=0x10000e && receipt.port_status!=0x11000e) ||
@@ -551,6 +557,7 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
         (stop_at>=STOP_AFTER_PI && scratch.pi!=PI_WORD) ||
         (stop_at>=STOP_AFTER_SROM && scratch.srom!=SROM_CONTROL) ||
         (stop_at>=STOP_AFTER_CHIPCONTROL && scratch.chipcontrol!=CHIPCONTROL_WORD) ||
+        (stop_at==STOP_AFTER_SHADOW_PRODUCT && scratch.product!=R11_PRODUCT) ||
         result.reads!=register_reads() ||
         result.writes || result.attached || result.queried ||
         result.ring_count || result.map_count || result.active || result.packets ||
@@ -576,62 +583,68 @@ static const struct pro112_stop_receipt *observe(const struct limine_memmap_resp
 }
 
 const struct pro112_stop_receipt *pro112_owner_once(const struct limine_memmap_response *map) {
-    return observe(map,STOP_FIRST,0,0,NULL,0,NULL,0,0);
+    return observe(map,STOP_FIRST,0,0,NULL,0,NULL,0,0,0);
 }
 
 const struct pro112_stop_receipt *pro112_chipcommon_once(const struct limine_memmap_response *map,
                                                         uint32_t chip,uint32_t erom) {
-    return observe(map,STOP_EROM,chip,erom,NULL,0,NULL,0,0);
+    return observe(map,STOP_EROM,chip,erom,NULL,0,NULL,0,0,0);
 }
 
 const struct pro112_stop_receipt *pro112_erom_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count) {
-    return observe(map,STOP_RETURN,chip,erom,words,count,NULL,0,0);
+    return observe(map,STOP_RETURN,chip,erom,words,count,NULL,0,0,0);
 }
 
 const struct pro112_stop_receipt *pro112_return_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc) {
-    return observe(map,STOP_RESELECT,chip,erom,words,count,cc,ncc,0);
+    return observe(map,STOP_RESELECT,chip,erom,words,count,cc,ncc,0,0);
 }
 
 const struct pro112_stop_receipt *pro112_pciepi_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
-    return observe(map,STOP_AFTER_PI,chip,erom,words,count,cc,ncc,pi);
+    return observe(map,STOP_AFTER_PI,chip,erom,words,count,cc,ncc,pi,0);
 }
 
 const struct pro112_stop_receipt *pro112_srom_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
-    return observe(map,STOP_AFTER_SROM,chip,erom,words,count,cc,ncc,pi);
+    return observe(map,STOP_AFTER_SROM,chip,erom,words,count,cc,ncc,pi,0);
 }
 
 const struct pro112_stop_receipt *pro112_chipcontrol_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
-    return observe(map,STOP_CHIPCONTROL,chip,erom,words,count,cc,ncc,pi);
+    return observe(map,STOP_CHIPCONTROL,chip,erom,words,count,cc,ncc,pi,0);
 }
 
 const struct pro112_stop_receipt *pro112_after_chipcontrol_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
-    return observe(map,STOP_AFTER_CHIPCONTROL,chip,erom,words,count,cc,ncc,pi);
+    return observe(map,STOP_AFTER_CHIPCONTROL,chip,erom,words,count,cc,ncc,pi,0);
 }
 
 const struct pro112_stop_receipt *pro112_d11_pair_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
-    return observe(map,STOP_R11,chip,erom,words,count,cc,ncc,pi);
+    return observe(map,STOP_R11,chip,erom,words,count,cc,ncc,pi,0);
 }
 
 const struct pro112_stop_receipt *pro112_synthetic_shadow_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
-    return observe(map,STOP_AFTER_SYNTHETIC_WORD,chip,erom,words,count,cc,ncc,pi);
+    return observe(map,STOP_AFTER_SYNTHETIC_WORD,chip,erom,words,count,cc,ncc,pi,0);
 }
 
 const struct pro112_stop_receipt *pro112_synthetic_shadow_pair_once(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
         uint16_t pi) {
-    return observe(map,STOP_AFTER_SYNTHETIC_PAIR,chip,erom,words,count,cc,ncc,pi);
+    return observe(map,STOP_AFTER_SYNTHETIC_PAIR,chip,erom,words,count,cc,ncc,pi,0);
+}
+
+const struct pro112_stop_receipt *pro112_shadow_product_once(const struct limine_memmap_response *map,
+        uint32_t chip,uint32_t erom,const uint32_t *words,size_t count,const uint32_t *cc,size_t ncc,
+        uint16_t pi,uint16_t product) {
+    return observe(map,STOP_AFTER_SHADOW_PRODUCT,chip,erom,words,count,cc,ncc,pi,product);
 }

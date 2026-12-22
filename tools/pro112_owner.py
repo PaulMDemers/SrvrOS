@@ -9,7 +9,9 @@ import pro112_chipword
 import pro112_d11clock
 import pro112_selector
 import pro112_erom
+import pro112_fullrom
 import pro112_pciepi
+import pro112_shadowid
 import pro112_inherited as history
 from pro112_binding import require
 
@@ -116,6 +118,26 @@ def chipcontrol_image(folder, pci):
     return struct.pack("<I", int(sample["value"], 16))
 
 
+def shadow_product_image(identity_folder, fullrom_folder):
+    # The identity run actually logged word 2. The full R11 run logged
+    # a validation verdict and wiped its image. Use it as a cross-check.
+    identity = pro112_shadowid.verify(identity_folder)
+    validation = pro112_fullrom.verify(fullrom_folder)
+    sample, board = identity["shadowid"], validation["fullrom"]
+    for evidence, report in ((identity, sample), (validation, board)):
+        require(evidence["fence"]["held_until_exit_check"] and not evidence["fence"]["attach"] and
+                report["passes"] == 2 and not report["attach"] and not report["mmio_writes"] and
+                report["shadow_subsystem"] == "106b:0112" and report["revision"] == "0x2420",
+                "unexpected R11 product or capture state")
+    require(sample["format"] == 11 and sample["signature"] == "0x0634" and
+            sample["pci_subsystem"] == "106b:0134" and not sample["matches_pci"] and
+            sample["ids_populated"] and sample["shadow_loads"] == 10 and sample["controller_guards"] == 4,
+            "unexpected shadow identity evidence")
+    require(board["words_per_pass"] == 234 and board["crc_verified"] and
+            board["identical"] and board["wiped"], "incomplete R11 validation")
+    return struct.pack("<H", int(sample["shadow_subsystem"].split(":")[1], 16))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -123,12 +145,16 @@ if __name__ == "__main__":
     parser.add_argument("--erom", type=Path, help="separate verified EROM session")
     parser.add_argument("--pciepi", type=Path, help="separate verified PCIe Gen2 shadow session")
     parser.add_argument("--chipword", type=Path, help="matching pre-attachment ChipControl session")
+    parser.add_argument("--shadow-product", type=Path, nargs=2, metavar=("SHADOWID", "FULLROM"),
+                        help="word 2 identity capture and separate R11 validation session")
     parser.add_argument("--cuts", type=Path, help="private read-interruption test executable")
     args = parser.parse_args()
     if (args.cuts or args.pciepi) and not args.erom:
         parser.error("--cuts and --pciepi require --erom")
     if args.chipword and not args.pciepi:
         parser.error("--chipword requires --pciepi")
+    if args.shadow_product and not args.chipword:
+        parser.error("--shadow-product requires --chipword")
     pci, cc, replies, control = profile(args.folder)
     cases = [(args.executable, "--archive", pci), (args.executable, "--chipcommon-archive", pci + cc)]
     if args.erom:
@@ -150,12 +176,14 @@ if __name__ == "__main__":
                 cases.append((args.cuts, "--chipcontrol-stop", shadow + control))
             if args.chipword:
                 measured = shadow + control + chipcontrol_image(args.chipword, pci)
-                # Identical captured inputs. The last two modes supply
-                # one or two synthetic halfwords entirely inside RAM.
+                product = shadow_product_image(*args.shadow_product) if args.shadow_product else None
+                # Only the product mode receives an extra halfword.
                 for binary in (args.executable, args.cuts):
                     if binary:
                         for mode in ("--chipcontrol-archive", "--d11-pair", "--synthetic-shadow",
                                      "--synthetic-shadow-pair"):
                             cases.append((binary, mode, measured))
+                        if product is not None:
+                            cases.append((binary, "--shadow-product", measured + product))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)

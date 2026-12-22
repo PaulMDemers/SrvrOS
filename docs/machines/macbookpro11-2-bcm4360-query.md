@@ -6,9 +6,9 @@ host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_ow
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
 ROM control read. With a matching ChipControl capture the owner returns
-zero at read 96 and models D11 selectors 27 and 28. The two-word RAM
-replay returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then
-refuses the third serial ROM shadow read. Both earlier stops remain controls.
+zero at read 96 and models D11 selectors 27 and 28. The product replay
+returns synthetic 0x0001 and 0x0000 at reads 97 and 98, then the
+captured R11 product 0x0112 at read 99. It refuses the vendor read.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -538,12 +538,6 @@ load. Bytes 2 and 3 in the same fixture
 are both zero. The first two words are explicitly synthetic. The native
 R11 validation retained neither value.
 
-| RAM replay | BAR0 +0x3800 | BAR0 +0x3802 | BAR0 +0x3804 | Completed reads |
-| --- | --- | --- | --- | --- |
-| D11 pair control | Refused | — | — | 96 |
-| One word | 0x0001 | Refused | — | 97 |
-| Two words | 0x0001 | 0x0000 | Refused | 98 |
-
 The reply count distinguishes a returned zero from an untouched slot.
 The wrapped test checks the actual return value at each address and
 requires the next STA request to be a halfword at BAR0 +0x3804.
@@ -554,6 +548,36 @@ Both RP03 profiles matched the archived order and retained the D11
 pair. Each recorded 28 selectors, 24 PCI reads, 149 callbacks and no
 timers. The simulated PCI and mapping checks passed. No driver write,
 hardware access, DMA grant or query occurred in the two-word replay.
+
+## Captured R11 product at word 2
+
+**Word 2 is 0x0112 at BAR0 +0x3804.** The
+[identity reader](../../kernel/diagnostics/pro112_boardid.inc) computes
+the offset as 0x3800 + 2 × 2. Both passes of release `06d536d5505f3b15`
+logged product 0x0112, vendor 0x106b and revision 0x2420. The PCI
+subsystem remained 106b:0134.
+
+Release `3a9fddd469b4de30` separately validated two identical 234-word
+images. Its [R11 check](../../kernel/diagnostics/pro112_r11.h) required
+word 2 to equal 0x0112 and the CRC to pass. The image was wiped. The
+replay takes bytes 12 01 from the logged identity and uses the full-ROM
+verdict as a cross-check. Both sets of four archived snapshots matched
+their original hashes.
+
+| RAM replay | +0x3800 | +0x3802 | +0x3804 | +0x3806 | Completed reads |
+| --- | --- | --- | --- | --- | --- |
+| D11 pair control | Refused | — | — | — | 96 |
+| Synthetic word 0 | 0x0001 | Refused | — | — | 97 |
+| Synthetic words 0 and 1 | 0x0001 | 0x0000 | Refused | — | 98 |
+| Same prefix and captured product | 0x0001 | 0x0000 | 0x0112 | Refused | 99 |
+
+`pro112_shadow_product_once` accepts the product as a separate 16-bit
+input. Both RP03 profiles matched the archived STA order and stopped
+before loading the vendor halfword. Each recorded 28 selectors, 24 PCI
+reads, 150 callbacks and zero timers. The owner verified the three
+supplied words, scrubbed scratch storage and rechecked PCI stability and
+BAR mapping exclusions. No hardware access, DMA grant or query occurred
+in this replay.
 
 ## Verification
 
@@ -636,6 +660,13 @@ hardware access, DMA grant or query occurred in the two-word replay.
   changes before and after both loads, skipped and repeated addresses,
   a return to word 0 after word 1, and incorrect access widths, writes
   and DMA requests at all three positions.
+- To add the product stop, also set `PRO112_SHADOWID_SESSION` and
+  `PRO112_FULLROM_SESSION` for `test-pro112-owner-local`. The archive
+  reader takes the same two folders in order with `--shadow-product`.
+  Each profile rejected 226 faults and eleven exit-state changes.
+  These include substituting the PCI product, swapping the bytes,
+  changing each input bit and revisiting earlier halfwords. All three
+  earlier stops matched their prior receipts.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
   Preprocessed Air and complete hosted model code matched 15fdcb589.
@@ -666,9 +697,8 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next RAM experiment can verify word 2 against the
+The next RAM experiment can check the vendor at word 3 against the
 [saved shadow identity](macbookpro11-2.md#bcm4360-shadow-observation--20-december-2026)
-before supplying it at +0x3804 and stopping before +0x3806. Keep the
-R11 product 0x0112 separate from the PCI product 0x0134. The
+before supplying it at +0x3806 and stopping before +0x3808. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

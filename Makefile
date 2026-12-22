@@ -13037,6 +13037,10 @@ test-pro112-owner: $(PRO112_OWNER_TEST)
 	ulimit -c 0; timeout 30 build/pro112-owner/test
 
 test-pro112-owner-local: $(PRO112_OWNER_TEST) $(BCM4360_DIR)/sta.o
+ifneq ($(strip $(PRO112_SHADOWID_SESSION) $(PRO112_FULLROM_SESSION)),)
+	@test -n "$(strip $(PRO112_SHADOWID_SESSION))" && test -n "$(strip $(PRO112_FULLROM_SESSION))" && test -n "$(strip $(PRO112_CHIPWORD_SESSION))" || \
+		{ echo "R11 product replay requires the shadow identity, full ROM and ChipControl sessions" >&2; exit 1; }
+endif
 ifneq ($(strip $(PRO112_CHIPWORD_SESSION)),)
 	@test -n "$(strip $(PRO112_CLOCK_SESSION))" && test -n "$(strip $(PRO112_SESSION))" && test -n "$(strip $(PRO112_PCIEPI_SESSION))" || \
 		{ echo "ChipControl replay requires the clock, EROM and PCIe Gen2 sessions" >&2; exit 1; }
@@ -13049,7 +13053,9 @@ ifneq ($(strip $(PRO112_SESSION)),)
 	$(PRO112_OWNER_CC) -DPRO112_PRIVATE -DPRO112_ROM_FAULTS -Wl,--wrap=osl_readl,--wrap=osl_readw,--wrap=osl_pci_write_config,--wrap=osl_pci_read_config $< $(PRO112_OWNER_OBJ) "$(BCM4360_DIR)/sta.o" -o "$(BCM4360_DIR)/test-owner-cuts"
 	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-owner" "$(PRO112_CLOCK_SESSION)" --erom "$(PRO112_SESSION)" \
 		$(if $(strip $(PRO112_PCIEPI_SESSION)),--pciepi "$(PRO112_PCIEPI_SESSION)") \
-		$(if $(strip $(PRO112_CHIPWORD_SESSION)),--chipword "$(PRO112_CHIPWORD_SESSION)") --cuts "$(BCM4360_DIR)/test-owner-cuts"
+		$(if $(strip $(PRO112_CHIPWORD_SESSION)),--chipword "$(PRO112_CHIPWORD_SESSION)") \
+		$(if $(strip $(PRO112_SHADOWID_SESSION)),--shadow-product "$(PRO112_SHADOWID_SESSION)" "$(PRO112_FULLROM_SESSION)") \
+		--cuts "$(BCM4360_DIR)/test-owner-cuts"
 else
 	ulimit -c 0; $(PYTHON) -B tools/pro112_owner.py "$(BCM4360_DIR)/test-owner" "$(PRO112_CLOCK_SESSION)"
 endif

@@ -40,7 +40,7 @@ enum fault {
 static enum fault fault;
 static bool common,enumerating,returning,gen2,srom,chipstop,chipreply,d11pair;
 static unsigned shadow_words;
-static uint16_t pi_sample;
+static uint16_t pi_sample,product_sample;
 static uint32_t cc_sample[PRO112_CC_WITH_CHIPCONTROL];
 static uint32_t words[PRO112_ROM_WORDS];
 static uint32_t chip_sample,erom_sample;
@@ -251,7 +251,8 @@ static void run_case(enum fault f,bool archived) {
     if(enumerating) { rom_faults(&map);return; }
 #endif
     const struct pro112_stop_receipt *r;
-    if(shadow_words==2)r=pro112_synthetic_shadow_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
+    if(shadow_words==3)r=pro112_shadow_product_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample);
+    else if(shadow_words==2)r=pro112_synthetic_shadow_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
     else if(shadow_words==1)r=pro112_synthetic_shadow_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
     else if(d11pair)r=pro112_d11_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
     else if(chipreply)r=pro112_after_chipcontrol_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample);
@@ -273,6 +274,7 @@ static void run_case(enum fault f,bool archived) {
     assert(!pro112_d11_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
     assert(!pro112_synthetic_shadow_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
     assert(!pro112_synthetic_shadow_pair_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample));
+    assert(!pro112_shadow_product_once(&map,chip,erom,words,76,cc_sample,PRO112_CC_WITH_CHIPCONTROL,pi_sample,product_sample));
     assert(reads==prior && writes==1);
     assert(!pro112_stop_attach(NULL,NULL));
     if(f==CHIP_MISMATCH || f==EROM_MISMATCH)assert(!walks && !reads && !ecam);
@@ -301,9 +303,10 @@ static void run_case(enum fault f,bool archived) {
     else if(chipstop && f==WARM)
         printf("ChipControl +%x R%u denied completed_reads=%u\n",r->detail,r->chipcontrol_width,r->completed_reads);
     if(f==WARM && shadow_words) {
-        assert(r->synthetic_shadow_reads==shadow_words);
-        for(unsigned i=0;i<r->synthetic_shadow_reads;i++)
-            printf("Synthetic R11 BAR0 +%x R2=%04x reads=%u\n",0x3800+2*i,r->synthetic_shadow_words[i],i+1);
+        assert(r->shadow_reads==shadow_words);
+        for(unsigned i=0;i<r->shadow_reads;i++)
+            printf("%s R11 BAR0 +%x R2=%04x reads=%u\n",i==2?"Captured":"Synthetic",
+                   0x3800+2*i,r->shadow_words[i],i+1);
     }
     if(d11pair && f==WARM)
         printf("D11 +80=%08x +70=%08x BAR0 +%x R%u denied completed_reads=%u\n",
@@ -318,9 +321,11 @@ static void run_case(enum fault f,bool archived) {
         assert(r->callbacks==(d11pair?147u+shadow_words:chipreply?146u:chipstop?144u:srom?141u:gen2?134u:
                               returning?111u:enumerating?105u:common?17u:3u));
 #endif
-        assert(r->synthetic_shadow_reads==shadow_words);
-        assert(r->synthetic_shadow_words[0]==(shadow_words?0x0001u:0u));
-        assert(r->synthetic_shadow_words[1]==0x0000);
+        assert(r->shadow_reads==shadow_words);
+        assert(r->shadow_words[0]==(shadow_words?0x0001u:0u));
+        assert(r->shadow_words[1]==0x0000);
+        assert(r->shadow_words[2]==(shadow_words==3?0x0112u:0u));
+        if(shadow_words==3)assert(r->shadow_words[2]==product_sample && ep[0x2c/4]==0x0134106b);
         if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
         if(!enumerating)assert(!r->rom_words && !r->rom_reads);
         if(enumerating) {
@@ -417,6 +422,7 @@ int main(int argc,char **argv) {
     chipstop=argc==2 && !strcmp(argv[1],"--chipcontrol-stop");
     if(argc==2 && !strcmp(argv[1],"--synthetic-shadow"))shadow_words=1;
     if(argc==2 && !strcmp(argv[1],"--synthetic-shadow-pair"))shadow_words=2;
+    if(argc==2 && !strcmp(argv[1],"--shadow-product"))shadow_words=3;
     d11pair=shadow_words || (argc==2 && !strcmp(argv[1],"--d11-pair"));
     chipreply=d11pair || (argc==2 && !strcmp(argv[1],"--chipcontrol-archive"));
     srom=chipstop || chipreply || (argc==2 && !strcmp(argv[1],"--srom-archive"));
@@ -434,19 +440,22 @@ int main(int argc,char **argv) {
         if(gen2)assert(fread(&pi_sample,sizeof pi_sample,1,stdin)==1);
         if(srom)assert(fread(cc_sample+PRO112_CC_READS,sizeof *cc_sample,1,stdin)==1);
         if(chipreply)assert(fread(cc_sample+PRO112_CC_WITH_SROM,sizeof *cc_sample,1,stdin)==1);
+        if(shadow_words==3)assert(fread(&product_sample,sizeof product_sample,1,stdin)==1);
         assert(getchar()==EOF && !ferror(stdin));
 #ifndef PRO112_ROM_FAULTS
         if(enumerating) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             printf("PASS %s exit changes rejected after the intentional stop\n",
-                   shadow_words==2?"eleven synthetic pair":shadow_words?"eleven synthetic shadow":d11pair?"eleven D11 pair":
+                   shadow_words==3?"eleven shadow product":shadow_words==2?"eleven synthetic pair":
+                   shadow_words?"eleven synthetic shadow":d11pair?"eleven D11 pair":
                    chipreply?"eleven post-ChipControl":chipstop?"eleven ChipControl":
                    srom?"eleven serial ROM":gen2?"eleven Gen2":returning?"eleven ChipCommon return":"ten EROM");
         }
 #endif
         run_case(WARM,true);
-        puts(shadow_words==2?"PASS Pro owner stop with synthetic R11 words 0 and 1":
+        puts(shadow_words==3?"PASS Pro owner stop with captured R11 product and separate PCI product":
+             shadow_words==2?"PASS Pro owner stop with synthetic R11 words 0 and 1":
              shadow_words?"PASS Pro owner stop with synthetic R11 word 0":
              "PASS archived Pro owner stop with separate Ubuntu PCI pair");
         return 0;
