@@ -9559,3 +9559,41 @@ partial fence survey veto because it lacks the complete paired evidence.
 make -j2 test-pro121-readers vm-pro121-readers
 make -j2 test-intel-display-backing test-pro121-flip-ownership test-pro121-original-flip
 ```
+
+### Paired readers during simulated ownership · 21 December 2026
+
+Both host models now feed synthetic seven-word pairs through the Pro
+validator. Each pair begins after the preceding pair ends on a separate
+model clock. These checks do not estimate MMIO cost or flip deadlines.
+
+* The single-lease test uses the real software display gate and transfer
+  callbacks. It checks the pair before acquiring the display, at admission,
+  on each live check and at final release. Only the spare has image
+  storage. With a reader failure after admission the transfer stays
+  pinned, the gate remains held and no further copy or post is allowed.
+  The spare's 160 non-image pages and the firmware ring stay protected.
+* The rotation test replaces the assumed auxiliary idle flag with fresh
+  validation at acquisition, drawing, cancellation, posting, observation,
+  handback and release. An observed latch still requires a separate
+  outgoing-reader completion. Losing the pair during either step holds
+  both buffers. Restoration checks each 64-page chunk and the final
+  result. Injecting PSR activity after the first chunk leaves its prefix
+  restored, the entire remaining tiled image unchanged and backups held.
+  Both destinations are simulated in private RAM only.
+
+The single-lease test also injects a transient PSR change while the spare
+is live. An independent observer sees it. Advancing the provider generation
+blocks return. Without that notification the next normal pair misses the
+change, just as polling misses transient firmware and DMA writes. Native
+ownership still needs continuous exclusion or reliable change reporting.
+No kernel paths or device settings changed.
+
+```sh
+make -j2 test-pro121-readers test-pro121-flip-ownership test-pro121-post-exit
+make -j2 test-pro121-single-lease test-pro121-original-flip
+```
+
+All five host targets passed. The single lease completed 400 live checks,
+two posts and 4,000 restored pages. Separate runs retained ownership in
+63 fault cases and on generation loss at each of the 400 checks. Clean
+rotation restored both images after 0, 1, 32 and 33 frames.

@@ -2,6 +2,7 @@
  * private arrays and the real software gates. No device or kernel entry.
  * One process per case: a fault never resets or releases its resources. */
 #include <assert.h>
+#include "pro121_simulated_readers.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,9 +41,10 @@ static struct {
     uint64_t previous_time;
     bool mapped,failed,closed,injected;
 } trial;
+static struct simulated_readers readers;
 static const char *mode;
 static unsigned revoke_at;
-static bool silent,observed_corruption;
+static bool silent,observed_corruption,observed_reader;
 static unsigned revoked_backed,revoked_painted,revoked_posts,revoked_restored;
 static bool fault(const char *name) {
     if(strcmp(mode,name))return false;
@@ -79,7 +81,8 @@ static bool revalidate(void *ctx,const struct scanout_transfer_manifest *m,
     assert(scanout_interval_held(&firmware,ENDPOINT,ring) && intel_bdw_bcs_port_sealed());
     ++phases[phase];
     if(phase==TRANSFER_RETIRE && fault("retire-tail"))source.spare[PAGES-1]^=4096;
-    return provider() && !memcmp(m->original,source.spare,sizeof source.spare);
+    if(phase==TRANSFER_RETIRE && fault("aux-release"))readers.next=PSR_BUSY;
+    return reader_pair(&readers) && provider() && !memcmp(m->original,source.spare,sizeof source.spare);
 }
 static bool software(void) {
     return display_access_pinned(&display) && display.owner==owner &&
@@ -120,7 +123,7 @@ static bool original_live(void) {
 }
 static bool open_lease(void) {
     if(trial.failed || trial.closed || gate || !provider() || !original_live())return false;
-    if(!display_access_acquire(owner,&display))return false;
+    if(!reader_pair(&readers) || !display_access_acquire(owner,&display))return false;
     gate=scanout_boot_gate_enter(&transfer.interval,ENDPOINT);
     if(!gate)goto unlock;
     const struct scanout_transfer_manifest m={
@@ -167,6 +170,9 @@ static bool copy_image(enum operation op) {
     for(unsigned page=0;page<IMAGE;page+=CHUNK) {
         unsigned count=IMAGE-page<CHUNK?IMAGE-page:CHUNK;
         if(page==CHUNK) {
+            if(op==BACKUP && fault("aux-backup"))readers.next=VGA_ACTIVE;
+            if(op==PAINT && fault("aux-paint"))readers.next=FBC_ACTIVE;
+            if(op==RESTORE && fault("aux-restore"))readers.next=FBC_SEGMENT;
             if(op==BACKUP && fault("backup-alias"))source.alias_count++;
             if(op==PAINT && fault("paint-peer"))source.rights&=~HANDOFF_DMA;
             if(op==RESTORE && fault("restore-reader"))source.spare_idle=false;
@@ -184,6 +190,7 @@ static bool copy_image(enum operation op) {
             memcpy(image+pos,saved+pos,bytes);
             trial.restored+=count;
         }
+        if(op==RESTORE && trial.restored==IMAGE && fault("aux-last-copy"))readers.next=PSR_ENABLED;
         if(!pixels_ok())return false;
     }
     return true;
@@ -202,6 +209,7 @@ static bool publish(bool restoring) {
 static bool flip(bool returning) {
     unsigned from=returning?SPARE:0,to=returning?0:SPARE;
     unsigned frame=source.frame;
+    if(fault(returning?"aux-return-arm":"aux-arm"))readers.next=AIR_ROUTE;
     if(fault(returning?"reverse-epoch":"forward-epoch"))source.epoch++;
     if(!check() || trial.mapped || !source.visible || trial.posts!=(unsigned)returning ||
        source.programmed!=from || source.live[0]!=from || source.live[1]!=from ||
@@ -209,6 +217,7 @@ static bool flip(bool returning) {
     ++trial.posts;
     source.programmed=to;
     source.spare_idle=false;
+    if(fault(returning?"aux-return-post":"aux-post"))readers.next=PSR_ENABLED;
     if(fault(returning?"reverse-uncertain":"forward-uncertain"))return false;
     if(fault(returning?"reverse-firmware":"forward-firmware"))source.rights&=~HANDOFF_FIRMWARE;
     if(!check())return false;
@@ -216,11 +225,13 @@ static bool flip(bool returning) {
     ++source.frame;
     source.live[0]=source.live[1]=to;
     source.receipt=trial.posts;
+    if(fault(returning?"aux-return-latch":"aux-latch"))readers.next=PANEL_CHANGED;
     if(fault(returning?"reverse-stale":"forward-stale"))--source.receipt;
     if(fault(returning?"reverse-mixed":"forward-mixed"))source.live[1]=from;
     if(fault(returning?"reverse-timeout":"forward-timeout"))source.now+=100000;
     if(!check() || source.receipt!=trial.posts || source.programmed!=to ||
        source.live[0]!=to || source.live[1]!=to || source.frame==frame)return false;
+    if(fault(returning?"aux-return-drain":"aux-drain"))readers.next=PSR_BUSY;
     if(fault(returning?"reverse-reader":"forward-reader"))source.rights&=~HANDOFF_READERS;
     if(fault(returning?"reverse-drift":"forward-drift"))source.live[0]=from;
     if(!check() || source.live[0]!=to || source.live[1]!=to)return false;
@@ -265,12 +276,25 @@ static bool round_trip(void) {
         assert(observed_corruption && provider());
         if(!silent)++source.epoch;
     }
+    /* A separate witness samples a transient PSR state while the spare
+     * is live. The next pair alone cannot reveal the intervening change. */
+    if(fault("live-psr")) {
+        assert(source.live[0]==SPARE && source.live[1]==SPARE && provider());
+        readers.next=PSR_BUSY;
+        struct simulated_readers witness=readers;
+        observed_reader=!reader_pair(&witness) && witness.blockers==(PRO121_READER_DRIFT | (1u<<5));
+        assert(observed_reader);
+        readers.next=READER_NORMAL;
+        if(!silent)++source.epoch;
+    }
     if(!flip(true))return false;
+    if(fault("aux-before-restore"))readers.next=PAIR_STALE;
     if(fault("late-backup"))saved[0]^=1;
     if(fault("late-translation"))source.spare[PAGES-1]^=4096;
     if(!alias(true) || !copy_image(RESTORE))return false;
     if(fault("verify"))image[IMAGE*WORDS-1]^=1;
     if(!publish(true))return false;
+    if(fault("aux-close"))readers.next=PAIR_MISSING;
     if(fault("close-cache"))source.rights&=~HANDOFF_CACHE;
     if(fault("close-alias"))++source.alias_count;
     if(fault("close-reader"))source.spare_idle=false;
@@ -305,6 +329,11 @@ struct scenario { const char *name; unsigned backup,paint,posts,restore; };
 #define END(name) {name,IMAGE,IMAGE,2,IMAGE}
 static const struct scenario cases[]={
     END("clean"),
+    {"aux-backup",CHUNK,0,0,0},{"aux-paint",IMAGE,CHUNK,0,0},{"aux-arm",IMAGE,IMAGE,0,0},
+    FORWARD("aux-post"),FORWARD("aux-latch"),FORWARD("aux-drain"),FORWARD("aux-return-arm"),
+    REVERSE("aux-return-post"),REVERSE("aux-return-latch"),REVERSE("aux-return-drain"),
+    REVERSE("aux-before-restore"),{"aux-restore",IMAGE,IMAGE,2,CHUNK},
+    END("aux-last-copy"),END("aux-close"),END("aux-release"),
     {"old-write",0,0,0,0},{"competing-writer",0,0,0,0},{"unretired",0,0,0,0},
     {"backup-alias",CHUNK,0,0,0},BEFORE("backup-corrupt"),BEFORE("engine"),
     BEFORE("image-entry"),BEFORE("entry-4096"),BEFORE("fetch-end"),
@@ -315,7 +344,7 @@ static const struct scenario cases[]={
     FORWARD("forward-uncertain"),FORWARD("forward-firmware"),FORWARD("forward-stale"),
     FORWARD("forward-mixed"),FORWARD("forward-timeout"),FORWARD("forward-reader"),
     FORWARD("forward-drift"),FORWARD("while-live"),
-    FORWARD("live-firmware"),FORWARD("live-dma"),FORWARD("reverse-epoch"),
+    FORWARD("live-firmware"),FORWARD("live-dma"),FORWARD("live-psr"),FORWARD("reverse-epoch"),
     REVERSE("reverse-uncertain"),REVERSE("reverse-firmware"),REVERSE("reverse-stale"),
     REVERSE("reverse-mixed"),REVERSE("reverse-timeout"),REVERSE("reverse-reader"),
     REVERSE("reverse-drift"),REVERSE("late-backup"),REVERSE("late-translation"),
@@ -328,7 +357,7 @@ int main(int argc,char **argv) {
     silent=argc==3 && !strcmp(argv[2],"--silent-provider");
     assert(argc==2 || silent);
     mode=argv[1];
-    if(silent)assert(!strcmp(mode,"live-firmware") || !strcmp(mode,"live-dma"));
+    if(silent)assert(!strcmp(mode,"live-firmware") || !strcmp(mode,"live-dma") || !strcmp(mode,"live-psr"));
     if(!strcmp(mode,"--cases")) {
         for(unsigned i=0;i<COUNT;i++)puts(cases[i].name);
         return 0;
@@ -355,6 +384,13 @@ int main(int argc,char **argv) {
         assert(!open_lease() && !gate && display_access_allowed());
     }
     source.rights=HANDOFF_ALL;
+    /* Pre-admission failures must leave the software gates free. Each
+     * attempt uses a fresh independent simulated source. */
+    for(unsigned i=VGA_ACTIVE;i<=PAIR_MISSING;i++) {
+        readers=(struct simulated_readers){.next=i};
+        assert(!open_lease() && readers.blockers && !gate && display_access_allowed());
+    }
+    readers=(struct simulated_readers){0};
     assert(open_lease() && software() && !open_lease());
     assert(!display_access_enter() && !display_access_release(&display,true));
     assert(!scanout_space_release(&transfer.space,&token));
@@ -366,7 +402,7 @@ int main(int argc,char **argv) {
     bool ok=run();
     assert(ok==(k==0 || silent) && trial.injected==(k!=0));
     if(silent) {
-        assert(observed_corruption && source.epoch==generation);
+        assert((observed_corruption || observed_reader) && source.epoch==generation);
         k=0; /* Expect the same copy and post counts as the clean trace. */
     }
     if(revoke_at) {
@@ -379,7 +415,14 @@ int main(int argc,char **argv) {
                trial.posts==s->posts && trial.restored==s->restore);
     }
     assert(phases[TRANSFER_ADMIT]==1 && phases[TRANSFER_LIVE]==trial.checks);
-    assert(phases[TRANSFER_RETIRE]==(unsigned)(ok || !strcmp(mode,"retire-tail")));
+    bool late=!strcmp(mode,"retire-tail") || !strcmp(mode,"aux-release");
+    assert(phases[TRANSFER_RETIRE]==(unsigned)(ok || late));
+    assert(readers.checks==1+phases[TRANSFER_ADMIT]+phases[TRANSFER_LIVE]+phases[TRANSFER_RETIRE]);
+    if(!strncmp(mode,"aux-",4)) {
+        assert(readers.blockers && transfer.error==TRANSFER_PROVIDER);
+        unsigned checks=readers.checks;
+        assert(!reader_pair(&readers) && readers.checks==checks);
+    } else assert(!readers.blockers);
     if(ok) {
         assert(trial.closed && !trial.mapped && original_live() && originals());
         assert(display_access_allowed() && !scanout_boot_gate_held(&transfer.interval,gate));
@@ -390,7 +433,7 @@ int main(int argc,char **argv) {
                PAGES,trial.checks,trial.posts,trial.restored,COUNT-1);
     } else {
         assert(trial.failed);
-        assert(transfer.space.state==(!strcmp(mode,"retire-tail")?SPACE_CLOSED:SPACE_FAULT));
+        assert(transfer.space.state==(late?SPACE_CLOSED:SPACE_FAULT));
         assert(!scanout_space_release(&transfer.space,&token));
         assert(!display_access_enter() && display_access_pinned(&display));
         assert(scanout_boot_gate_held(&transfer.interval,gate) && scanout_interval_held(&transfer.interval,ENDPOINT,spare));

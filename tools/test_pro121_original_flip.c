@@ -2,6 +2,7 @@
  * model, or native owner. The plane, reader proofs and visibility are inputs.
  * RAM contents and Broadwell X-tile updates are real. */
 #include <assert.h>
+#include "pro121_simulated_readers.h"
 #include <stdio.h>
 #include <string.h>
 #include <srvros/intel_bdw_surface.h>
@@ -12,7 +13,7 @@ enum { W=2560, H=1600, IMAGE=4000, COMMON=IMAGE+BDW_FETCH_TAIL, SLOT=4160,
 _Static_assert(W*H==IMAGE*WORDS && COMMON==4128 && SLOT==4160,"Pro layout");
 enum phase { READY, PREPARED, PENDING, DRAIN, HELD, CLOSED };
 enum proof { OWNER=1, MAPPINGS=2, EXCLUSIVE_WRITERS=4, PEERS=8, ROUTE=16,
-             AUX_IDLE=32, CACHE=64, ALL=127 };
+             CACHE=32, ALL=63 };
 struct observation {
     uint64_t ticket,now;
     uint32_t frame,programmed,live[2];
@@ -23,6 +24,8 @@ struct observation {
 static uint32_t ram[2][SLOT*WORDS],backup[2][IMAGE*WORDS],pixels[W*H];
 static struct {
     enum phase phase;
+    struct simulated_readers aux;
+    unsigned fail_row,fail_restore,restored;
     unsigned proof,front,target,readers,spare,arms,polls,checks,deny_row;
     bool saved,modified[2],visible,closing,seen_target;
     uint32_t frame,origin;
@@ -39,7 +42,8 @@ static bool writable(unsigned slot) {
            slot!=m.front && m.readers==(1u<<m.front);
 }
 static bool held(void) {
-    return writable(m.target) && ++m.checks!=m.deny_row;
+    if(++m.checks==m.fail_row)m.aux.next=FBC_SEGMENT;
+    return writable(m.target) && m.checks!=m.deny_row && reader_pair(&m.aux);
 }
 static void flush(uint32_t *tile) {
     assert(writable(m.target));
@@ -62,7 +66,10 @@ static uint64_t checksum(const uint32_t *p) {
 }
 static bool begin(unsigned page,unsigned proof) {
     if(m.phase!=CLOSED || !candidate(page) || proof!=ALL)return false;
+    if(!reader_pair(&m.aux))return false;
+    struct simulated_readers admitted=m.aux;
     memset(&m,0,sizeof(m));
+    m.aux=admitted;
     m.spare=page;m.proof=proof;m.readers=1;m.phase=READY;
     for(unsigned b=0;b<2;b++) {
         memcpy(backup[b],ram[b],sizeof(backup[b]));
@@ -76,7 +83,7 @@ static bool begin(unsigned page,unsigned proof) {
 static bool draw(void) {
     if(m.phase!=READY || m.closing)return false;
     unsigned b=m.target=m.front^1;
-    if(!writable(b))return hold();
+    if(!writable(b) || !reader_pair(&m.aux))return hold();
     struct bdw_band bands[BDW_MAX_BANDS];
     unsigned off=0;
     for(unsigned i=0;i<BDW_MAX_BANDS;i++) {
@@ -87,14 +94,14 @@ static bool draw(void) {
     assert(off==SLOT);
     m.modified[b]=true;m.visible=false;
     if(!bdw_surface_update(BDW_PANEL_PRO121,&m.damage,b,bands,BDW_MAX_BANDS,
-          pixels,sizeof(pixels),held,flush,&m.tiles) || !writable(b))return hold();
+          pixels,sizeof(pixels),held,flush,&m.tiles) || !writable(b) || !reader_pair(&m.aux))return hold();
     m.phase=PREPARED;
     return true;
 }
 static bool arm(uint64_t now,bool visible,bool certain) {
     if(m.phase!=PREPARED)return false;
     if(!visible || now<=m.last || m.proof!=ALL || m.front==m.target ||
-       m.readers!=(1u<<m.front) || serial==UINT64_MAX)return hold();
+       m.readers!=(1u<<m.front) || serial==UINT64_MAX || !reader_pair(&m.aux))return hold();
     m.visible=true;m.seen_target=false;m.ticket=++serial;m.start=m.last=now;m.polls=0;
     m.origin=m.frame;m.readers=3;m.arms++;m.phase=PENDING;
     return certain || hold();
@@ -106,7 +113,7 @@ static bool observe(struct observation o) {
     if(m.proof!=ALL || !m.visible || o.ticket!=m.ticket || o.now<=m.last ||
        o.now-m.start>BDW_FLIP_US || ++m.polls>BDW_FLIP_POLLS ||
        o.frame-m.origin>8u || o.frame-m.frame>8u ||
-       o.programmed!=base(m.target))return hold();
+       o.programmed!=base(m.target) || !reader_pair(&m.aux))return hold();
     m.last=o.now;m.frame=o.frame;
     for(unsigned i=0;i<2;i++)
         if(o.live[i]!=base(m.front) && o.live[i]!=base(m.target))return hold();
@@ -130,7 +137,16 @@ static bool observe(struct observation o) {
 static bool restore(unsigned b,bool visible) {
     if(!writable(b))return hold();
     if(m.modified[b]) {
-        memcpy(ram[b],backup[b],sizeof(backup[b]));
+        /* Recheck before each bounded copy and after the last one. */
+        m.restored=0;
+        for(unsigned page=0;page<IMAGE;page+=ALIGN) {
+            if(page && page==m.fail_restore)m.aux.next=PSR_BUSY;
+            if(!reader_pair(&m.aux))return hold();
+            unsigned count=IMAGE-page<ALIGN?IMAGE-page:ALIGN;
+            memcpy(ram[b]+page*WORDS,backup[b]+page*WORDS,count*4096u);
+            m.restored+=count;
+        }
+        if(!reader_pair(&m.aux))return hold();
         if(!visible || memcmp(ram[b],backup[b],sizeof(backup[b])))return hold();
         m.modified[b]=false;
     }
@@ -141,14 +157,14 @@ static bool restore(unsigned b,bool visible) {
 static bool cancel_prepared(void) {
     if(m.phase!=PREPARED || m.closing)return false;
     m.phase=READY;
-    if(!writable(m.target))return hold();
+    if(!writable(m.target) || !reader_pair(&m.aux))return hold();
     return bdw_damage_add(&m.damage,BDW_PANEL_PRO121,0,0,W,H);
 }
 /* One handback step. A caller must explicitly complete each queued flip.
  * When the original is live and dirty, pivot via a fresh spare first. */
 static bool handback(uint64_t now,bool visible) {
     if(m.phase!=READY)return false;
-    if(m.proof!=ALL || !m.saved || m.readers!=(1u<<m.front))return hold();
+    if(m.proof!=ALL || !m.saved || m.readers!=(1u<<m.front) || !reader_pair(&m.aux))return hold();
     /* Check both recovery copies and any untouched/restored image before
      * modifying the other slot, including the last spare restore. */
     for(unsigned i=0;i<2;i++)
@@ -168,6 +184,7 @@ static bool handback(uint64_t now,bool visible) {
     if(!restore(SPARE,visible))return false;
     for(unsigned i=0;i<2;i++)
         if(memcmp(ram[i],backup[i],sizeof(backup[i])))return hold();
+    if(!reader_pair(&m.aux))return hold();
     m.saved=false;m.phase=CLOSED;
     return true;
 }
@@ -358,6 +375,66 @@ static void fault(enum fault f) {
     blocked();
     check_guards();
 }
+static void reader_faults(void) {
+    /* Never grant admission based on the other proofs alone. */
+    m.aux.next=AIR_ROUTE;
+    assert(!begin(FENCE_END,ALL) && m.phase==CLOSED && !m.saved);
+    start(FENCE_END);
+    m.fail_row=72;
+    assert(!draw() && m.tiles==1420 && !m.arms && m.aux.blockers);
+    blocked();
+    start(FENCE_END);
+    assert(draw());
+    m.aux.next=PAIR_STALE;
+    assert(!cancel_prepared() && m.phase==HELD && !m.arms);
+    blocked();
+    start(FENCE_END);
+    assert(draw());
+    m.aux.next=FBC_ACTIVE;
+    assert(!arm(1,true,true) && m.phase==HELD && !m.arms);
+    blocked();
+    for(unsigned returning=0;returning<2;returning++) {
+        for(unsigned drain=0;drain<2;drain++) {
+            start(FENCE_END);
+            if(returning) {
+                present();
+                assert(handback(m.last+1,true));
+            } else assert(draw() && arm(1,true,true));
+            assert(m.phase==PENDING && m.readers==3);
+            if(drain)assert(observe(sample(m.target,1,false)) && m.phase==DRAIN);
+            m.aux.next=drain?PSR_ENABLED:PANEL_CHANGED;
+            assert(!observe(sample(m.target,1,true)) && m.phase==HELD);
+            assert(m.readers==3 && m.front==returning && m.arms==returning+1);
+            blocked();
+        }
+    }
+    /* Both restore destinations in the rotation-only RAM model. */
+    for(unsigned b=ORIGINAL;b<=SPARE;b++) {
+        start(FENCE_END);
+        present();
+        if(b==ORIGINAL)present();
+        assert(handback(m.last+1,true));
+        complete();
+        assert(m.front!=b && m.modified[b]);
+        m.fail_restore=ALIGN;
+        unsigned arms=m.arms;
+        /* The unmodified suffix must still match the tiled desktop. */
+        check_pixels(b);
+        assert(!handback(m.last+1,true) && m.phase==HELD && m.modified[b]);
+        assert(m.restored==ALIGN && arms==m.arms && m.aux.blockers);
+        assert(!memcmp(ram[b],backup[b],ALIGN*4096u));
+        for(unsigned i=ALIGN*WORDS;i<IMAGE*WORDS;i++) {
+            unsigned tile=i/WORDS;
+            unsigned y=(tile/(W/128))*8+(i%WORDS)/128;
+            unsigned x=(tile%(W/128))*128+i%128;
+            assert(ram[b][i]==pixels[y*W+x]);
+        }
+        blocked();
+        check_guards();
+    }
+    puts("PASS paired reader admission, partial draw, cancel, arm, both latches and drains, both partial restores");
+}
+
 int main(void) {
     m.phase=CLOSED;
     unsigned count=0;
@@ -367,6 +444,7 @@ int main(void) {
            !begin(11904+ALIGN,ALL));
     for(unsigned bit=1;bit<=ALL;bit<<=1)assert(!begin(FENCE_END,ALL^bit));
     for(unsigned i=0;i<W*H;i++)pixels[i]=i*17u;
+    reader_faults();
     rotation(0);rotation(1);rotation(32);rotation(33);
     last_poll();cancellation();
     for(unsigned i=0;i<FAULT_COUNT;i++)fault((enum fault)i);
