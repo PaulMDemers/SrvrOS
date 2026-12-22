@@ -483,6 +483,21 @@ Keep the SSD itself, downstream configuration, Home and sibling machine
 paths untouched. The shared integration point remains ed685b4dd with
 the Air6,1 integration pending. PRs #681 and #590 remain independent.
 
+**Endpoint comparison passed with a bridge window outstanding.**
+Revision 14 85fdf5319bdaf973 from 9748a7d71 recorded
+session-0006632eda97ebac-00 on port 13. All four hashes, the installed
+payload, recovery and the five route receipts verified. No exit snapshot.
+The operator saw 3 then 2 with automatic restart. USB reset and the
+endpoint resource comparison passed. At least one root bridge failed
+layout validation. The code does not locate the port or field.
+
+Next scope covers the upper address registers, Intel prefetch restore
+sequence and readback on disabled root bridges. Bind the startup receipt
+to the parked window snapshot and test failures at each write. Keep the
+existing peer hold, no downstream access on wake and no DMA restart.
+The matched pins, integration point ed685b4dd and separate scope of
+PRs #681 and #590 are unchanged.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
