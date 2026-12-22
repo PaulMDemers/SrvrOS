@@ -3,6 +3,18 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Ordinary Home battery preflight
+
+Release `8cbb61c8dc5fc04d` at `4ff0f466b` returned with zero battery
+reads. Native preflight rejected SSDT fingerprint `27434baee218e6f7`
+before taking ownership. The desktop lifetime drained and the exit
+snapshot verified. All 426 prior workspace files were unchanged.
+The subsequent Ubuntu DSDT and eight SSDTs match the working baseline
+byte for byte. The failed boot has no table identity or checksum in its
+log. Keep the original admission rules. Compare read-only SSDT metadata
+at discovery, before the Home battery session and on return to isolate
+boot-specific variation from a change during startup.
+
 ## Saved Wi-Fi in Home
 
 [Saved Home](../testing.md#air71-saved-home) extends daily Home with

@@ -4724,6 +4724,7 @@ test-core: test-air71-battery-profile
 .PHONY: test-air71-battery-profile
 test-air71-battery-profile: build/tests/air71-battery-profile$(HOST_EXE)
 	$<
+build/tests/air71-battery-profile$(HOST_EXE): kernel/src/air71_battery_tables.inc
 build/tests/air71-battery-profile$(HOST_EXE): private AIR_BATTERY_FLAGS := -DSRVROS_BATTERY_AIR71
 build/tests/air71-battery-profile$(HOST_EXE) build/tests/air61-battery-profile$(HOST_EXE): tools/test_air61_battery_profile.c ports/srvros/uacpi/runtime/battery_native_platform.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
