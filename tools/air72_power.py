@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """The terminal pilot never writes a post-S3 log. Read-only media checks use the signal."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|20))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -321,7 +321,9 @@ def verify_entry_start(log):
         raise ValueError("Unexpected Thunderbolt readiness")
     command = [line for line in log.splitlines() if line.startswith("air72-command")]
     if revision >= 18:
-        mode = " read_only=1" if revision == 19 else ""
+        mode = " read_only=1" if revision >= 19 else ""
+        if revision == 20:
+            mode += " workspace=1"
         if (command != [f"air72-command: direct=1 fresh=1{mode} sleep=0"] or
                 not log.index(nhi[0]) < log.index(command[0]) < log.index(rows[0])):
             raise ValueError("Missing or invalid Air USB command preparation")
@@ -342,9 +344,9 @@ def verify_entry_start(log):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 19 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 20 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 19:
+    if 4 <= revision <= 20:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -431,7 +433,7 @@ def wake_observation(revision, count, second=None, *repeat):
                          "DMA, USB decode or root prerequisite failed")
             groups[4] = ("fresh controller bindings failed", "controller start failed",
                          "command completion or ring check failed", "isolated USB command completed and halted")
-        if revision == 19:
+        if revision >= 19:
             groups[2] = ("controller reset or root repair failed", "timer check failed",
                          "DMA or root prerequisite failed", "halt, DMA withdrawal or final checks failed")
             groups[3] = ("controller bindings or start failed", "command completion or DMA check failed",
@@ -439,6 +441,10 @@ def wake_observation(revision, count, second=None, *repeat):
             groups[4] = ("descriptor, serial or link mismatch", "bulk endpoint setup failed",
                          "read, geometry, sector or final device checks failed",
                          "workspace sector matched, controller halted")
+        if revision == 20:
+            groups[4] = ("descriptor, serial or link mismatch", "endpoint setup or sector check failed",
+                         "read-only workspace inspection or retirement failed",
+                         "workspace marker matched, unmounted and USB halted")
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         result = dict(short=(count, second), long_end=True, meaning=groups[count][second-1])
@@ -1385,7 +1391,7 @@ if __name__ == "__main__":
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, pass both groups on revisions 4 through 19 and optionally both copies on 12 through 19")
+                        help="one observed count per long ending, pass both groups on revisions 4 through 20 and optionally both copies on 12 through 20")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")

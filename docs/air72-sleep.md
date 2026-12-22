@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 19 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 20 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -992,7 +992,7 @@ A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps normal interrupt handlers offline, leaves storage unmounted
 and never draws
-to the display after requesting sleep. Revisions 6 through 19 can recover the
+to the display after requesting sleep. Revisions 6 through 20 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1669,10 +1669,51 @@ to this revision.
 | 4–3 | Media read, geometry, sector or final device check failed |
 | 4–4 | The original sector matched and the controller shut down |
 
+### Revision 20 read-only workspace inspection
+
+Release 0f10c679f85843ab saved a revision 19 startup receipt on port
+13 at SuperSpeed. The reported 4–4 confirms the private sector read,
+comparison and controller shutdown. That test ended at the disk's
+first sector, before the exFAT partition.
+
+Revision 20 keeps the same physical device checks. After sector zero
+matches, rebind the existing read-only block object to the replacement
+transport. Keep the old slot retired, normal dispatch disabled, the
+scheduler parked and the display and serial console silent. Parked
+filesystem I/O cannot enter a service window that unmasks interrupts.
+
+Purge cached blocks for the disk and its aliases. Require a single
+matching volume on the same disk and the original parked partition and
+generation. Mount it temporarily at `/work` with clean exFAT admission,
+no metadata replay and no write or flush authority. During inspection
+the transport accepts only bounded READ(10) operations. Verify the
+exact `/work/srvros-work/.workspace` contents, unmount and check for
+retained claims. Purge cached blocks again. Require fresh device I/O.
+The Air retires the replacement, halts USB and withdraws mastering
+before signaling. No post-wake receipt is written to the Air.
+
+The Q35 fixture repeats this read-only check with the CPU parked and
+802 files on disposable media. Only the VM keeps the checked transport
+for a subsequent ordinary reopen, report write and clean shutdown.
+Run `python3 tools/s3_fixture_smoke.py` with the rebuilt kernel. Check
+the saved report for `parked_inspection=1` before `workspace=1` and
+`reopened=1`. A successful VM check does not confirm Air wake.
+
+Groups 1–3 retain the revision 19 meanings. Revision 20 also reports
+2–4 on final device state failure. The last group now distinguishes
+workspace inspection from raw disk matching.
+
+| Short flashes | Result |
+| --- | --- |
+| 4–1 | Descriptor, serial or link mismatch |
+| 4–2 | Endpoint setup, media geometry or sector comparison failed |
+| 4–3 | Workspace inspection, unmount or transport retirement failed |
+| 4–4 | Marker matched, workspace unmounted, transport retired and USB halted |
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 19 repeat that option for the second count.
-On revisions 12 through 19 include two further counts if both copies were observed.
+For revisions 4 through 20 repeat that option for the second count.
+On revisions 12 through 20 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
@@ -1686,7 +1727,7 @@ Both exact EFI boots must refuse the Air-specific request on Q35.
 
 ## Remaining sleep work
 
-Verify the private workspace read and downstream connectivity after S3 on the Air,
+Verify read-only workspace inspection and downstream connectivity after S3 on the Air,
 USB transfers in ordinary Home, recovery after controller power loss,
 and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary

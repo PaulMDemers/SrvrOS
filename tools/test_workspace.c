@@ -67,6 +67,11 @@ bool fs_mount_block(const struct fs_driver *driver,const char *p,struct block_de
 
     assert(!strcmp(p,"/work") && d==disks && !mounted);mounted=true;return true;
 }
+bool exfat_mount_inspection(const char *p,struct block_device *d) {
+    assert(!d->write && !d->flush && !mounted && !strcmp(p,"/work"));
+    if(dirty)return false;
+    mounted=true;return true;
+}
 bool fs_unmount(const char *p) { assert(!strcmp(p,"/work") && mounted);mounted=false;return true; }
 bool fs_is_writable(const char *p) { assert(!strcmp(p,"/work"));return mounted && !dirty && disks[0].write; }
 const struct vfs_node *vfs_lookup(const char *p) {
@@ -105,9 +110,17 @@ static void sleep_roundtrip(void) {
     assert(ticket && workspace_sleep_parked(ticket) && !mounted && !active);
     assert(flushes==1 && file_syncs==1 && disables==1 && !disks[0].write && !disks[0].flush);
     assert(!workspace_mount("37d8c5d0") && !workspace_sleep_reopen(ticket+1));
+    assert(!workspace_sleep_inspect(NULL) && !workspace_sleep_inspect(disks+1));
+    dirty=true;assert(!workspace_sleep_inspect(disks));dirty=false;
+    bad_marker=true;assert(!workspace_sleep_inspect(disks) && !mounted);bad_marker=false;
+    missing=true;assert(!workspace_sleep_inspect(disks) && !mounted);missing=false;
+    count=2;assert(!workspace_sleep_inspect(disks) && !mounted);count=1;
+    assert(workspace_sleep_inspect(disks) && !mounted && workspace_sleep_parked(ticket));
+    assert(invalidations==10 && enables==1 && !raw_writes && !disks[0].write && !disks[0].flush);
+    puts("workspace-host: PASS read-only inspection, cache purge and marker rejection");
     count=2;assert(!workspace_sleep_reopen(ticket) && enables==1);count=1;
     bad_marker=true;assert(!workspace_sleep_reopen(ticket) && !mounted && enables==1);bad_marker=false;
-    assert(workspace_sleep_reopen(ticket) && invalidations==3 && enables==2);
+    assert(workspace_sleep_reopen(ticket) && invalidations==13 && enables==2);
     assert(!workspace_sleep_reopen(ticket) && !workspace_sleep_parked(ticket));
     uint64_t next=workspace_sleep_park();
     assert(next>ticket && !workspace_sleep_reopen(ticket));

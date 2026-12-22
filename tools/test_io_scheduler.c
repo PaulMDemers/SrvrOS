@@ -1977,6 +1977,9 @@ int main(void) {
     threads[6].io_eligible = ready;
     threads[6].arg = (void *)1;
     threads[6].user_context = (void *)1; /* Never treat userspace as a service. */
+    s3_parked=true;
+    assert(!scheduler_io_begin() && !scheduler_io_active());
+    s3_parked=false;
     assert(scheduler_io_begin() && scheduler_io_active());
     threads[3].address_space=2;
     assert(!scheduler_io_yield()); /* A temporary CR3 cannot cross a context switch. */

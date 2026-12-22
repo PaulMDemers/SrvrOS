@@ -5703,7 +5703,7 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
         if(count!=1 || xhci.pci->vendor_id!=0x1b36)return "reset-private-owner";
         struct xhci_device *fresh=NULL;
         enum xhci_air72_command_result result=sleep_recover_disk(&sleep_source,0,&fresh);
-        console_printf("xhci-reset-read: result=%u matched=%u\n",(uint64_t)result,(uint64_t)(result==XHCI_AIR_DONE));
+        console_printf("xhci-reset-read: result=%u workspace=%u\n",(uint64_t)result,(uint64_t)(result==XHCI_AIR_DONE));
         if(result!=XHCI_AIR_DONE)return "reset-private-read";
         (*disk)->present=false;
         *disk=fresh;
@@ -6126,8 +6126,10 @@ bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void),
     return sleep_cycle(parent,while_halted,mode,NULL);
 }
 
-bool xhci_sleep_q35(struct block_device *parent,bool (*suspend)(void)) {
-    return suspend && sleep_cycle(parent,NULL,XHCI_SLEEP_RESET,suspend);
+bool xhci_sleep_q35(struct block_device *parent,bool (*suspend)(void),xhci_sleep_inspector inspect) {
+    if(!suspend || !inspect || sleep_source.inspect)return false;
+    sleep_source.inspect=inspect;
+    return sleep_cycle(parent,NULL,XHCI_SLEEP_RESET,suspend);
 }
 
 void xhci_init_workspace_only(void) {

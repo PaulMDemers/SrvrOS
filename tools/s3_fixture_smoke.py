@@ -91,7 +91,7 @@ def main():
         }))
         disk = work / "esp.img"
         make_disk(disk, loader, payload, release, {"limine.conf": config.encode()})
-        stick, volume = desktop_workspace_image(work, "53525733")
+        stick, volume = desktop_workspace_image(work, "53525733", sample_files=798)
         qmp = work / "qmp.sock"
         command = [args.qemu, "-machine", "q35,accel=tcg", "-global", "ICH9-LPC.disable_s3=0",
                    "-smp", "1", "-m", "2G", "-nic", "none", "-display", "none", "-no-reboot",
@@ -203,6 +203,7 @@ def main():
                     vm.wait()
         image = read_workspace(stick, volume)
         assert image.read("srvros-work/anchor.txt") == b"workspace anchor\n"
+        assert image.read("srvros-work/sample-0797.txt") == b"sample\n"
         report = image.read("srvros-work/ehci-lidstate-0000000000000033.txt")
         assert b"q35-s3-usb: checkpoint=1 unowned_replace_refused=1" in report
         assert b"s3-fixture: resumed=1" in report and b"q35-s3-usb: bar_restored=1" in report
@@ -225,6 +226,11 @@ def main():
         assert report.count(base_line) == report.count(wake_line) == 1
         assert report.count(b"xhci-media: port=1 speed=4 packet=1024/1024") == 1
         assert b"q35-s3-usb: mounted=1" in report
+        inspection = report.split(b"xhci-reset-command: fresh=1 completion=1 dispatch=0", 1)[1].split(
+            b"q35-s3-usb: parked_inspection=1", 1)[0]
+        assert inspection.count(b"exfat: mounted /work ") == inspection.count(b"exfat: unmounted /work ") == 1
+        assert inspection.index(b"files=802 ") < inspection.index(b"exfat: unmounted /work ")
+        assert b"workspace: ready" not in inspection
         assert report.count(b"xhci-reset:") == 1 and b"Q35SleepDisk001" not in report
         assert report.count(b"xhci-state:") == 2 and b"xhci-reader:" not in report
         assert report.index(b"xhci-state: ports=1 stopped=3 saved=1") < report.index(
@@ -236,7 +242,8 @@ def main():
             b"q35-s3-usb: bar_restored=1") < report.index(
             b"q35-s3-usb: decode=1 master_off=1 halted=1 state_lost=1") < report.index(
             b"xhci-reset-command: fresh=1 completion=1 dispatch=0") < report.index(
-            b"xhci-reset-read: result=4 matched=1") < report.index(
+            b"q35-s3-usb: parked_inspection=1") < report.index(
+            b"xhci-reset-read: result=4 workspace=1") < report.index(
             b"xhci-reset: halted=1 cleared=1 fresh=1 devices=1 port=1 speed=4 "
             b"serial=1 descriptors=1 geometry=1 sector=1") < report.index(
             b"xhci-state: restored=0 command_ring=1 resumed=1") < report.index(
@@ -258,6 +265,7 @@ def main():
                "interrupt_delivery_verified": True,
                "pm1_before_sleep": baseline[0][1], "fresh_wake_status": True,
                "early_pm1_status": status[0], "workspace_parked_before_sleep": True, "usb_state_lost": True,
+               "parked_workspace_inspected": True, "inspection_files": 802,
                "disk_identity_revalidated": True, "controller_rebuilt": True,
                "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")

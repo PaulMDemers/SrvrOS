@@ -732,7 +732,9 @@ bool scheduler_io_process_retired(void *process) {
 }
 
 bool scheduler_io_begin(void) {
-    if (!initialized || !io_services_enabled || switching) return false;
+    /* Service checkpoints can enable interrupts even without a context
+     * switch. The parked CPU may use synchronous polled I/O only. */
+    if (s3_parked || !initialized || !io_services_enabled || switching) return false;
     if (io_depth != 0 && io_owner != current_thread) return false;
     if (io_depth++ == 0) {
         io_owner = current_thread;io_private_image=NULL;

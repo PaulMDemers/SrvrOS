@@ -265,9 +265,11 @@ void xhci_init(void);
 struct block_device;
 void xhci_init_workspace_only(void);
 enum xhci_sleep_mode { XHCI_SLEEP_LINK, XHCI_SLEEP_AIR72, XHCI_SLEEP_Q35, XHCI_SLEEP_RESET };
+/* Synchronous read-only inspection while the hot-plug worker is offline. */
+typedef bool (*xhci_sleep_inspector)(struct block_device *);
 /* Disposable Q35 guest. The callback must complete a vector wake and
  * recover the PCI BAR with memory decoding and bus mastering still off. */
-bool xhci_sleep_q35(struct block_device *parent, bool (*suspend)(void));
+bool xhci_sleep_q35(struct block_device *parent, bool (*suspend)(void), xhci_sleep_inspector inspect);
 struct pci_device;
 /* Air S3 terminal pilot. Only MATCH admits a legacy handoff and
  * halted reset. No outcome authorizes transfers or restoring DMA. */
@@ -282,11 +284,11 @@ enum xhci_air72_reset_result {
     XHCI_AIR_TIMEOUT, XHCI_AIR_POST_RESET, XHCI_AIR_STALE, XHCI_AIR_RESET_OK
 };
 enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *device);
-bool xhci_air72_reserve(void);
+bool xhci_air72_reserve(xhci_sleep_inspector inspect);
 enum xhci_air72_command_result {
     XHCI_AIR_BIND, XHCI_AIR_RUN, XHCI_AIR_COMPLETION, XHCI_AIR_STOP, XHCI_AIR_DONE,
     XHCI_AIR_LINK, XHCI_AIR_DESCRIPTOR, XHCI_AIR_SERIAL, XHCI_AIR_ENDPOINTS,
-    XHCI_AIR_MEDIA, XHCI_AIR_FINAL
+    XHCI_AIR_MEDIA, XHCI_AIR_FINAL, XHCI_AIR_WORKSPACE
 };
 enum xhci_air72_command_result xhci_air72_command(const struct pci_device *device, bool (*dma_ready)(void));
 bool xhci_sleep_rehearse(struct block_device *parent, void (*while_halted)(void), enum xhci_sleep_mode mode);

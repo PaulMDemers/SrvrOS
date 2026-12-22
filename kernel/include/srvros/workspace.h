@@ -2,6 +2,7 @@
 #define SRVROS_WORKSPACE_H
 #include <stdbool.h>
 #include <stdint.h>
+struct block_device;
 bool workspace_mount(const char *uuid);
 bool workspace_sync(void);
 /* Kernel direct writer only: flush already-completed exFAT writes to this
@@ -18,6 +19,8 @@ bool workspace_suspend_ready(void);
  * A replacement device cannot satisfy reopen, even with the same UUID. */
 uint64_t workspace_sleep_park(void);
 bool workspace_sleep_parked(uint64_t generation);
+/* Temporary read-only mount. Retains the original sleep ticket. */
+bool workspace_sleep_inspect(struct block_device *parent);
 bool workspace_sleep_reopen(uint64_t generation);
 /* CPU0 mounted-lifetime pin, not an I/O lock or permission to access raw blocks.
  * One owner; acquisition requires a healthy mount and no active I/O scope.
@@ -31,7 +34,6 @@ bool workspace_mount_hold_release(uint64_t token);
 bool workspace_mount_held(void);
 /* Last successfully validated/unmounted device, only while all writes remain
  * revoked. CPU0 diagnostic caller must retain this state throughout use. */
-struct block_device;
 bool workspace_references_disk(struct block_device *root);
 struct block_device *workspace_parked_device(void);
 /* Diagnostic-only single-file capability. Prepare allocates a unique file,

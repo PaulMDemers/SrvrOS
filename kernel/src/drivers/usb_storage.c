@@ -293,9 +293,16 @@ static void record_error(struct usb_storage *s, uint8_t opcode, uint8_t phase,
 static int command(struct usb_storage *s, const uint8_t *cdb, uint8_t cdb_len,
     bool in, void *data, uint32_t length) {
     if (s->failed || cdb_len==0 || cdb_len>16 || length>sizeof(s->data)) return -1;
-    /* A terminal verification can only issue the fixed discovery
-     * sequence and one READ(10) of logical block zero. */
-    if(s->probe_only) {
+    /* Discovery is limited to sector zero. During the subsequent
+     * filesystem inspection allow only bounded READ(10) commands. */
+    if(s->probe_only && s->block) {
+        uint32_t count=(uint32_t)length/512;
+        if(!s->busy || s->retired || s->retiring || s->failed || s->initializing ||
+           s->block->private_data!=s || s->block->write || s->block->flush ||
+           !in || cdb_len!=10 || cdb[0]!=0x28 || data!=s->data || !count ||
+           length>sizeof(s->data) || length!=count*512 || s->sector_size!=512 ||
+           ((uint32_t)cdb[7]<<8|cdb[8])!=count || (uint64_t)be32(cdb+2)+count>s->sectors)return -1;
+    } else if(s->probe_only) {
         if(!s->initializing || s->retired || (length && !in))return -1;
         switch(cdb[0]) {
         case 0: if(cdb_len!=6 || length)return -1;break;
@@ -500,7 +507,7 @@ bool usb_storage_enable_volume_writes(struct block_device *device) {
     if(!usb_storage_is_device(device)) {restore_irq(flags);return false;}
     struct block_device *parent = block_parent(device);
     struct usb_storage *storage = parent->private_data;
-    if(!storage || storage->failed || storage->busy || !block_device_online(device) || !block_claim_available(parent,device)) {restore_irq(flags);return false;}
+    if(!storage || storage->probe_only || storage->failed || storage->busy || !block_device_online(device) || !block_claim_available(parent,device)) {restore_irq(flags);return false;}
     parent->write = write_blocks;
     parent->flush = flush;
     bool ok=block_enable_partition_writes(device);restore_irq(flags);return ok;
@@ -577,7 +584,7 @@ static bool recover_media(struct usb_storage *old,struct usb_storage *fresh,
     if(!sector || !context || !fresh || fresh==old || !resume_source(old,p) || old->bulk!=bulk ||
        fresh->initializing || fresh->retiring || fresh->retired || fresh->diagnostic_users ||
        fresh->context || fresh->block || fresh->failed || fresh->busy || scheduler_io_active())goto out;
-    fresh->probe_only=!publish;
+    fresh->probe_only=true;
     fresh->initializing=true;
     ok=probe_storage(fresh,context,bulk) && fresh->sectors==old->sectors &&
         fresh->sector_size==old->sector_size && sectors(fresh,0,1,false);
@@ -591,6 +598,7 @@ static bool recover_media(struct usb_storage *old,struct usb_storage *fresh,
         fresh->failed=!ok;
     } else if(ok) {
         for(unsigned i=0;i<sizeof(fresh->name);i++)fresh->name[i]=old->name[i];
+        fresh->probe_only=false;
         fresh->block=p;
         old->block=NULL;
         old->retired=old->failed=true;
@@ -604,6 +612,21 @@ out:
 bool usb_storage_resume_readonly(struct usb_storage *old,struct usb_storage *fresh,
     void *context,usb_bulk_fn bulk,const uint8_t sector[512]) {
     return recover_media(old,fresh,context,bulk,sector,true);
+}
+
+bool usb_storage_inspect_readonly(struct usb_storage *s,bool (*check)(struct block_device *),bool keep) {
+    uint64_t flags=save_irq();
+    struct block_device *p=s?s->block:NULL;
+    bool ok=false;
+    if(check && !scheduler_io_active() && resume_source(s,p) && !s->probe_only) {
+        uint64_t commands=s->commands;
+        s->probe_only=true;
+        ok=check(p) && s->commands>commands && !scheduler_io_active() && resume_source(s,p);
+        if(ok && keep)s->probe_only=false;
+        else if(!usb_storage_retire(s))ok=false;
+    }
+    restore_irq(flags);
+    return ok;
 }
 
 bool usb_storage_verify_readonly(struct usb_storage *old,struct usb_storage *fresh,

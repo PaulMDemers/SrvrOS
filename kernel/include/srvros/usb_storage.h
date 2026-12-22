@@ -121,6 +121,9 @@ bool usb_storage_disable_volume_writes(struct block_device *device);
  * the original device descriptors, serial number and physical port. */
 bool usb_storage_resume_readonly(struct usb_storage *old, struct usb_storage *fresh,
     void *context, usb_bulk_fn bulk, const uint8_t sector[512]);
+/* Exclusive CPU0 inspection of the replacement. Retire it on failure
+ * or when the caller is going straight to platform reset. */
+bool usb_storage_inspect_readonly(struct usb_storage *s, bool (*check)(struct block_device *), bool keep);
 /* Same media checks without publishing a transport or changing aliases. */
 bool usb_storage_verify_readonly(struct usb_storage *old, struct usb_storage *fresh,
     void *context, usb_bulk_fn bulk, const uint8_t sector[512]);

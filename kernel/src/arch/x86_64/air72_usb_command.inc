@@ -19,6 +19,15 @@ static bool air_dma_ready(void) {
     return air_dma_untranslated(&io);
 }
 
+/* Terminal wake path. Keep filesystem diagnostics in RAM only. */
+static bool air_inspect_workspace(struct block_device *parent) {
+    if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !air_dma_ready()) return false;
+    console_set_serial_output(false);
+    console_set_framebuffer_muted(true);
+    return console_framebuffer_muted() && workspace_sleep_inspect(parent) &&
+        scheduler_s3_parked() && lapic_periodic_timer_paused() && air_dma_ready();
+}
+
 static bool air_command_reserve(void) {
     uint64_t flags;
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
@@ -29,8 +38,8 @@ static bool air_command_reserve(void) {
                                VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE);
     if (mapped) air_unit_root=root;
     bool direct=mapped && air_dma_ready();
-    bool fresh=direct && xhci_air72_reserve();
+    bool fresh=direct && xhci_air72_reserve(air_inspect_workspace);
     if (flags&(1u<<9)) __asm__ volatile ("sti" : : : "memory");
-    console_printf("air72-command: direct=%u fresh=%u read_only=1 sleep=0\n",(uint64_t)direct,(uint64_t)fresh);
+    console_printf("air72-command: direct=%u fresh=%u read_only=1 workspace=1 sleep=0\n",(uint64_t)direct,(uint64_t)fresh);
     return fresh;
 }

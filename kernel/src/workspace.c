@@ -68,11 +68,12 @@ static bool parse_uuid(const char *text, char compact[9], uint32_t *serial) {
     compact[n] = 0;
     return n == 8;
 }
-static struct block_device *find_volume(uint32_t serial) {
+static struct block_device *find_volume(uint32_t serial, struct block_device *only_disk) {
     struct block_device *found = NULL;
     for (uint64_t i = 0; i < BLOCK_MAX_DEVICES; i++) {
         struct block_device *device = block_device_at(i);
         if (!device || !usb_storage_is_device(device)) continue;
+        if (only_disk && block_parent(device) != only_disk) return NULL;
         uint8_t b[512];
         if (!block_read(device, 0, b, sizeof(b))) continue;
         static const char magic[] = "EXFAT   ";
@@ -197,6 +198,28 @@ uint64_t workspace_sleep_park(void) {
     return workspace_sleep_parked(generation) ? generation : 0;
 }
 
+/* CPU0, before exposing a replacement transport. Only the parked
+ * partition is eligible. Discard cached data on both sides of the test. */
+bool workspace_sleep_inspect(struct block_device *parent) {
+    uint64_t ticket = sleep_park.generation;
+    struct block_device *volume = sleep_park.volume;
+    char compact[9];
+    uint32_t serial;
+    if (!parent || parent != sleep_park.parent || !workspace_sleep_parked(ticket) ||
+        volume->flush || scheduler_io_active() || !parse_uuid(active_uuid, compact, &serial) ||
+        !block_claim_available(parent, NULL) || vfs_lookup("/work")) return false;
+    block_forget(parent);
+    bool ok = false;
+    if (find_volume(serial, parent) == volume && workspace_sleep_parked(ticket) &&
+        exfat_mount_inspection("/work", volume)) {
+        bool valid = !fs_is_writable("/work") && marker_valid(compact);
+        ok = fs_unmount("/work") && valid && !vfs_lookup("/work") &&
+            block_claim_available(parent, NULL) && workspace_sleep_parked(ticket);
+    }
+    block_forget(parent);
+    return ok;
+}
+
 static bool mount_checked(const char *uuid, uint64_t generation) {
     char compact[9]; uint32_t serial;
     if (!parse_uuid(uuid, compact, &serial)) { console_write("workspace: invalid UUID\n"); return false; }
@@ -210,7 +233,7 @@ static bool mount_checked(const char *uuid, uint64_t generation) {
         /* Bypass stale cached boot sectors and exFAT metadata on resume. */
         block_forget(sleep_park.parent);
     }
-    struct block_device *device = find_volume(serial);
+    struct block_device *device = find_volume(serial, NULL);
     struct block_device *parent = block_parent(device);
     if (!device || !parent || parent->write) {
         console_write("workspace: USB volume absent, ambiguous or already writable\n"); goto out;

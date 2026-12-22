@@ -2788,6 +2788,14 @@ static void air72_arm_with_usb_halted(void) {
 }
 #endif
 
+static bool q35_inspect_workspace(struct block_device *parent) {
+    if (!scheduler_s3_park()) return false;
+    bool ok = workspace_sleep_inspect(parent) && scheduler_s3_parked() && !scheduler_io_active();
+    scheduler_s3_unpark();
+    console_printf("q35-s3-usb: parked_inspection=%u\n", (uint64_t)ok);
+    return ok;
+}
+
 static bool q35_sleep_while_halted(void) {
     s3_interrupts_rehearse();
     return s3_q35_fixture(rsdp_request.response ? rsdp_request.response->address : NULL,
@@ -3744,7 +3752,8 @@ void kmain(void) {
                 (uint64_t)checkpoint, (uint64_t)rejected);
             uint64_t ticket = rejected ? workspace_sleep_park() : 0;
             bool revoked = workspace_sleep_parked(ticket);
-            bool restarted = revoked && xhci_sleep_q35(block_parent(workspace_parked_device()), q35_sleep_while_halted);
+            bool restarted = revoked && xhci_sleep_q35(block_parent(workspace_parked_device()),
+                q35_sleep_while_halted, q35_inspect_workspace);
             if(!restarted)halt_forever();
             bool reopened = workspace_sleep_reopen(ticket);
             console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);

@@ -31,6 +31,8 @@ struct exfat_check_result {
 
 bool exfat_mount_image(const char *mountpoint, const uint8_t *image, uint64_t image_size);
 /* Read-only block-backed boot image. New VFS nodes get boot-local IDs. */
+/* Clean read-only inspection. No metadata replay or mutation. */
+bool exfat_mount_inspection(const char *path, struct block_device *device);
 bool exfat_mount_boot_image(const char *mountpoint, struct block_device *device);
 bool exfat_mount_block_device(const char *mountpoint, struct block_device *device);
 /* Installed-root admission: no writes or flushes during mount; reject media

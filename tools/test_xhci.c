@@ -604,6 +604,10 @@ void net_handle_ethernet_frame(const uint8_t *frame,uint16_t length) {
     (void)frame;(void)length;abort();
 #endif
 }
+bool usb_storage_inspect_readonly(struct usb_storage *s,bool (*check)(struct block_device *),bool keep) {
+    (void)s;(void)check;(void)keep;abort();
+}
+static bool inspect_stub(struct block_device *p) {(void)p;abort();}
 bool usb_storage_verify_readonly(struct usb_storage *old,struct usb_storage *fresh,void *ctx,
         usb_bulk_fn bulk,const uint8_t sector[512]) {
     (void)old;(void)fresh;(void)ctx;(void)bulk;(void)sector;abort();
@@ -10538,6 +10542,7 @@ static void test_sleep_disk_private(void) {
     config[2]=sector[0]=serial.data[2]=0;
     assert(sleep_source.config[2]==9 && sleep_source.sector[0]==1 && sleep_source.serial.data[2]==65);
     xhci.operational=false;
+    sleep_source.inspect=inspect_stub;
     sleep_source.port=12;
     assert(sleep_recover_disk(&sleep_source,(uintptr_t)pool,NULL)==XHCI_AIR_LINK);
     assert(!old->slot_disabled && parent->private_data==&old->storage);
@@ -10583,8 +10588,9 @@ static void test_air72_command(void) {
         pci_command=6;
         xhci.operational=true;
         if (f==14) fail_after=20;
-        assert(xhci_air72_reserve()==(f!=14));
-        assert(!xhci_air72_reserve());
+        assert(!xhci_air72_reserve(NULL));
+        assert(xhci_air72_reserve(inspect_stub)==(f!=14));
+        assert(!xhci_air72_reserve(inspect_stub));
         pci_command=2;
         xhci.operational=false;
         assert(xhci_air72_command(xhci.pci,air_test_translation)==XHCI_AIR_BIND);

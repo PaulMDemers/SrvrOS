@@ -531,7 +531,8 @@ static void test_air_wake(void) {
         if (usb_fault==36 || usb_fault==37 || usb_fault==41)
             assert((uint16_t)cfg[3][1]==0x400);
         if (!usb_fault) {
-            const unsigned signals[]={31,31,32,24,44,23,23,23,23,24,33,34,41,42,43,43};
+            const unsigned signals[]={31,31,32,24,44,23,23,23,23,24,33,34,41,42,42,24,43};
+            _Static_assert(sizeof signals/sizeof *signals==XHCI_AIR_WORKSPACE+6,"cover all command outcomes");
             for (command_test=0;command_test<sizeof signals/sizeof *signals;command_test++) {
                 usb_commands=command_calls=0;
                 uint32_t saved=cfg[1][4];
