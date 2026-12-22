@@ -11577,3 +11577,23 @@ scripted bytes. Checked all eight single-strip failure positions and
 persistent failure. Address and undefined behavior sanitizer run clean.
 The prior VM trace forced 96 fallback copies. Replaying frozen timings
 cannot predict the next scanline after a skipped copy or prove visibility.
+
+Exact stage c54d3ec35f4ddf7f from 2b1f1c9e5 passed
+`python3 -B tools/pro121_defer_smoke.py c54d3ec35f4ddf7f --coop`.
+Q35 refused the physical probe, sent all 96 fallback copies with
+zero holds and zero repairs, including all 16 stops. No scanline
+timing credit. Log saved, USB unmounted and reset automatic.
+VM result SHA-256
+`5ee002dacb0ea193f87338fd042fa2ac67978bad601e291155622ffc69e53fcf`.
+VM exit SHA-256
+`e5164947b1a25d2d753937678363453d81c52cb8c1a01fa853d2222994256887`.
+
+Prepared `../hardware-macbookpro12-1/merge-c54d3ec35f4ddf7f/`
+on Ubuntu boot 76e79e26-557d-4f83-9d61-e8742d0c7a84. Dry run
+`python3 -I -B launch.py` verified payload, VM evidence, exFAT
+inspector, USB 8ADF-57E0 contents, EFI 8021-69D8, Ubuntu loaders,
+current 67797f99737744c2 and recovery f9cbab44a38847a8. Known GRUB
+device lookup warnings. Direct check of next_entry empty and menu
+unchanged. Native trial pending. Operator command in this directory
+is `sudo python3 -I launch.py --run`. On return collect once with
+`python3 -I -B collect.py` and inspect merge and handoff.stops.
