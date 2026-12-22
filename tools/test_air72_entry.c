@@ -1,4 +1,4 @@
-/* Run the actual terminal entry with only the chipset I/O and CPU
+/* Run the actual entry with only the chipset I/O and CPU
  * transition replaced. Nothing in this binary can issue physical S3. */
 #include <assert.h>
 #include <setjmp.h>
@@ -103,7 +103,13 @@ enum s3_probe_result s3_interrupts_probe(const struct s3_interrupt_state *saved_
 }
 static unsigned air_command_probe(unsigned *routes) {
     assert(*routes==1 && samples==1 && !writes && (fault<34 || fault>=41));
-    return fault>=41 ? fault : 44;
+    return fault>=41 && fault<44 ? fault : 0;
+}
+struct suspended_cpu { bool saved; };
+static void suspend_cpu(struct suspended_cpu *cpu) { cpu->saved=true; }
+static bool air_resume_dispatch(struct air72_interval *i,struct suspended_cpu *cpu) {
+    assert(cpu->saved && i->routes==1 && disarmed && retired && samples && !flashes && !writes);
+    return fault!=44 && fault!=26;
 }
 static void outb(uint16_t port,uint8_t v) {
     assert(commits==1 && port==0xcf9 && writes==waits && writes<2);
@@ -128,7 +134,11 @@ static void run(void) {
     air_trace.planned=true;air_trace.stage=5;air_trace.failed=fault==4;
     switch(setjmp(reset)) {
     case 0:
-        air_terminal_entry(&i,&page,&v);
+        if (air_sleep_entry(&i,&page,&v)) {
+            assert((!fault || fault==21 || fault==32) && commits==1 && !v.published &&
+                   !writes && !flashes && retired && disarmed && samples);
+            break;
+        }
         assert(((fault>=1 && fault<=13) || fault==23 || fault==24 || fault==25) && !commits && !disarmed && !flashes);
         assert(typed==(fault>=11 && fault!=25) && !writes);
         if (fault==13 || fault>=23) assert(control==1);
@@ -141,8 +151,8 @@ static void run(void) {
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
                          fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 21 :
-                         fault>=41 ? fault : fault>=34 ? 22 : 44));
-        assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37));
+                         fault>=41 && fault<44 ? fault : 22));
+        assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37 || fault==44 || fault==26));
         assert(retired==(disarmed || fault==28));
     }
 }
@@ -158,5 +168,5 @@ int main(void) {
     }
     for(fault=0;fault<=44;fault++)run();
     assert(air_wake_code(true,false,0x8101,0)==1 && air_wake_code(true,true,0xffff,0)==1);
-    puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, cleanup levels, low page refusal and full reset");
+    puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, cleanup levels, live return, low page refusal and failure reset");
 }

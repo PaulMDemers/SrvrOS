@@ -1,4 +1,4 @@
-/* Terminal Air S3 probe. Reserve a disjoint generation before sleep.
+/* Air S3 transport recovery. Reserve a disjoint generation before sleep.
  * Both generations stay pinned, even after timeout or a failed halt.
  * Only the captured workspace port may acquire a fresh slot. */
 enum { AIR_SCRATCH = 16, AIR_RINGS = 5 + AIR_SCRATCH, AIR_PAGES = AIR_RINGS + SLEEP_DISK_PAGES };
@@ -71,8 +71,13 @@ enum xhci_air72_command_result xhci_air72_command(const struct pci_device *p,boo
             if (start_controller() && air72_bound(active,XHCI_USBCMD_RUN)) {
                 result=XHCI_AIR_COMPLETION;
                 if (sleep_fresh_noop() && air72_bound(active,XHCI_USBCMD_RUN) && dma_ready()) {
-                    result=sleep_recover_disk(&sleep_source,air_arena+AIR_RINGS*PMM_FRAME_SIZE,NULL);
-                    if (result==XHCI_AIR_DONE && !air72_bound(active,XHCI_USBCMD_RUN))result=XHCI_AIR_FINAL;
+                    struct xhci_device *fresh=NULL;
+                    result=sleep_recover_disk(&sleep_source,air_arena+AIR_RINGS*PMM_FRAME_SIZE,&fresh);
+                    if (result==XHCI_AIR_DONE) {
+                        if (dma_ready() && air72_master(p,active) && air72_bound(active,XHCI_USBCMD_RUN) &&
+                            sleep_adopt_disk(fresh))return XHCI_AIR_DONE;
+                        result=XHCI_AIR_FINAL;
+                    }
                 }
             }
         }

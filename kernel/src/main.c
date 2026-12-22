@@ -2788,6 +2788,53 @@ static void air72_arm_with_usb_halted(void) {
 }
 #endif
 
+/* The task opening the recovered volume starts before the disk is
+ * parked. Never expose a mount to the boot caller until the same task
+ * has consumed the new ticket and finished all filesystem activity. */
+static struct {
+    struct scheduler_wait_queue gate;
+    uint64_t ticket, worker;
+    bool done, mounted;
+} resume_work;
+
+static bool resume_requested(void *arg) {
+    (void)arg;
+    return resume_work.ticket!=0;
+}
+
+static void resume_workspace(void *arg) {
+    (void)arg;
+    uint64_t id=scheduler_current_thread_id();
+    resume_work.worker=id;
+    while (!resume_requested(NULL))
+        if (!scheduler_wait(&resume_work.gate,resume_requested,NULL)) return;
+    uint64_t ticket=resume_work.ticket;
+    bool same=id && id==scheduler_current_thread_id() && !scheduler_s3_parked() && !scheduler_io_active();
+    resume_work.mounted=same && workspace_sleep_parked(ticket) && workspace_sleep_reopen(ticket) &&
+        workspace_active() && !workspace_sleep_parked(ticket);
+    console_printf("s3-workspace: same_task=%u generation=%u mounted=%u\n",
+        (uint64_t)same,ticket,(uint64_t)resume_work.mounted);
+    __atomic_store_n(&resume_work.done,true,__ATOMIC_RELEASE);
+}
+
+static bool prepare_workspace_resume(void) {
+    if (resume_work.worker || !scheduler_spawn("resume-workspace",resume_workspace,NULL)) return false;
+    for (unsigned i=0;i<128 && !resume_work.gate.waiters;i++) scheduler_yield();
+    return resume_work.worker && resume_work.gate.waiters==1 && !resume_work.ticket;
+}
+
+static bool finish_workspace_resume(uint64_t old,uint64_t ticket) {
+    if (!old || ticket<=old || !workspace_sleep_parked(ticket) || scheduler_s3_parked() ||
+        resume_work.ticket || resume_work.gate.waiters!=1) return false;
+    resume_work.ticket=ticket;
+    if (scheduler_wake_count(&resume_work.gate,1)!=1) return false;
+    for (unsigned i=0;i<100000;i++) {
+        if (__atomic_load_n(&resume_work.done,__ATOMIC_ACQUIRE)) return resume_work.mounted;
+        scheduler_yield();
+    }
+    return false;
+}
+
 static uint64_t q35_receipt_ticket;
 static bool q35_inspect_workspace(struct block_device *parent) {
     if (!scheduler_s3_park()) return false;
@@ -3760,15 +3807,20 @@ void kmain(void) {
             bool rejected = checkpoint && !ehci_lid_desktop_report(release, &unowned) && !unowned;
             console_printf("q35-s3-usb: checkpoint=%u unowned_replace_refused=%u\n",
                 (uint64_t)checkpoint, (uint64_t)rejected);
-            uint64_t ticket = rejected && workspace_log_s3_prepare(true) ? workspace_sleep_park() : 0;
+            uint64_t ticket = rejected && prepare_workspace_resume() && workspace_log_s3_prepare(true) ? workspace_sleep_park() : 0;
             bool revoked = workspace_sleep_parked(ticket);
             bool restarted = revoked && xhci_sleep_q35(block_parent(workspace_parked_device()),
                 q35_sleep_while_halted, (struct xhci_sleep_ops){q35_inspect_workspace,q35_record_workspace});
             if(!restarted)halt_forever();
-            bool reopened = q35_receipt_ticket > ticket && workspace_sleep_reopen(q35_receipt_ticket);
+            /* All platform restoration and polling-only I/O are complete.
+             * The HID service sleeps on ordinary scheduler ticks. */
+            __asm__ volatile ("sti" ::: "memory");
+            bool input = xhci_resume_input();
+            console_printf("q35-s3-input: delivered=%u\n",(uint64_t)input);
+            bool reopened = input && finish_workspace_resume(ticket,q35_receipt_ticket);
             console_printf("q35-s3-usb: revoked=%u reopened=%u\n", (uint64_t)revoked, (uint64_t)reopened);
             bool saved = reopened && ehci_lid_desktop_report(release, &owned);
-            bool retired = ehci_desktop_workspace_stop() && xhci_stop();
+            bool retired = workspace_unmount() && xhci_stop();
             console_printf("q35-s3-usb: saved=%u retired=%u\n", (uint64_t)saved, (uint64_t)retired);
             if (saved && retired) arch_reboot_unattended();
         }
@@ -4590,7 +4642,7 @@ void kmain(void) {
             const struct initramfs_file *marker=survey ? survey : trial ? trial : events ? events : arm ? arm : usb_sleep;
             if(logging && (!!survey + !!trial + !!events + !!arm + usb_markers)==1 && marker->size==1 && marker->data[0]=='1') {
                 console_write(lid_trial ? "Checking lid wake. Wait for the close prompt. Keep AC and USB attached.\n" :
-                    entry_trial && display_profile_is_air72_board() ? "S3 trial. Keep lid open. After screen goes dark wait 15 seconds, tap power once and count keyboard flashes.\n" :
+                    entry_trial && display_profile_is_air72_board() ? "S3 trial. Keep lid open. After screen goes dark wait 15 seconds, then tap power once. Logs are automatic.\n" :
                     return_trial ? "Testing CPU wake return. Keep lid open, AC and USB attached. No system sleep.\n" :
                     controller_trial ? "Testing controller sleep preparation. Keep lid open, AC and USB attached. No system sleep.\n" :
                     peer_trial ? "Testing PCI devices and wake sources. Keep lid open, AC and USB attached. No buttons or sleep request.\n" :
@@ -4610,7 +4662,7 @@ void kmain(void) {
                     console_sync();
                     halt_forever();
                 }
-                if (entry_trial && !workspace_log_s3_prepare(false)) {
+                if (entry_trial && (!prepare_workspace_resume() || !workspace_log_s3_prepare(false))) {
                     console_write("S3 startup log ownership check failed. Keeping USB online.\n");
                     if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();
                     halt_forever();
@@ -4633,6 +4685,21 @@ void kmain(void) {
                 } else if(!arm || revoked)
                     s3_air72_preflight(memmap_request.response,
                         arm ? AIR72_ARM : events ? AIR72_EVENTS : trial ? AIR72_REHEARSE : AIR72_INVENTORY);
+                if (entry_trial && s3_air72_resume_ticket()) {
+                    /* The sleeping call has returned. Keep the panel dark
+                     * until its own resume driver owns the display. */
+                    __asm__ volatile("sti" ::: "memory");
+                    xhci_set_trackpad_pointer(true);
+                    xhci_set_trackpad_gestures(true);
+                    bool input=xhci_resume_input();
+                    console_printf("air72-input: keyboard_trackpad=%u\n",(uint64_t)input);
+                    if (!input && workspace_sleep_parked(s3_air72_resume_ticket())) s3_air72_finish_session();
+                    if (!input || !finish_workspace_resume(ticket,s3_air72_resume_ticket())) halt_forever();
+                    console_write("air72-s3: kernel_resumed=1 scheduler=1 workspace=1\n");
+                    (void)workspace_log_stop();
+                    if (!workspace_unmount()) halt_forever();
+                    s3_air72_finish_session();
+                }
                 if (peer_trial) {
                     s3_air72_progress(9);
                     s3_air72_complete();

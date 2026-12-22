@@ -303,6 +303,11 @@ static void outw(uint16_t port, uint16_t value) {
         if(m.fault!=WAKE_STUCK)m.pm1&=~value;
         return;
     }
+    if (m.returning && port==PM_ENABLE && !value) {
+        assert(m.control==1 && m.fixed==POWER_BUTTON && !pack(m.enables) && !pack(m.enables+8));
+        if (m.fault!=REPAIR_FAILED) m.fixed=0;
+        return;
+    }
     if (m.returning) {
         assert(port==PM_ENABLE && value==POWER_BUTTON && !m.fixed && !(m.pm1&0x8100));
         assert(!pack(m.enables) && !pack(m.enables+8) && !m.repairs++);
@@ -346,6 +351,23 @@ static void wake_cleanup_tests(void) {
     struct snapshot runtime={.fixed=POWER_BUTTON,.gpe={[12]=0x40,[14]=4}};
     struct snapshot isolated={.fixed=POWER_BUTTON,.gpe={[14]=1}};
     const struct air72_sources sources={&isolated,&runtime,&owner};
+    for (unsigned fault=0; fault<7; ++fault) {
+        wake_reset(NORMAL);
+        owner.unsafe=true;
+        owner.resumed=false;
+        runtime.pic=0xffff;
+        runtime.low=1u<<16;
+        assert(air72_wake_restore(&sources)==AIR72_CLEAN);
+        if(fault==1)m.fault=APIC_OPEN;
+        if(fault==2)m.fault=REPAIR_FAILED;
+        if(fault==3)m.enables[12]=0x40;
+        if(fault==4)m.fixed|=1;
+        if(fault==5)m.pad46=4;
+        if(fault==6)m.control=0;
+        assert(air72_resume_sources(&sources)==!fault && owner.resumed==!fault && owner.unsafe==!!fault);
+        if(!fault)assert(!m.fixed && m.control==1 && !air72_resume_sources(&sources));
+    }
+    owner=(struct air72_controller){.decoded=decoded};
     for (unsigned bits=0; bits<128; bits++) {
         wake_reset(NORMAL);
         if (bits&1) m.ecss=0;
@@ -631,7 +653,24 @@ static bool controller_visit(void *ctx, const struct air72_sources *sources) {
     return m.fault!=CT_REJECT;
 }
 
+static bool firmware_wake_visit(void *ctx, const struct air72_sources *sources) {
+    assert(controller_visit(ctx,sources));
+    m.returning=true;
+    m.pm1=0x8101;
+    m.ecss_writes=0;
+    return air72_wake_restore(sources)==AIR72_CLEAN && air72_resume_sources(sources);
+}
+
 static void controller_tests(void) {
+    arm_reset(NORMAL);
+    m.sources=m.controller=true;
+    m.pm1=1;
+    m.ecss=5;
+    struct air72_controller live={.decoded=decoded};
+    const struct air72_checkpoint handoff={firmware_wake_visit,&m,&live};
+    assert(run_events(m.facs,AIR72_WAKE,&handoff));
+    assert(live.resumed && !live.unsafe && !m.exits && m.control==1 && !m.fixed && !m.pad46 &&
+           !m.ecss && m.wake==0xa4 && m.visits==1 && !pack(m.enables) && !pack(m.enables+8));
     for (unsigned i=0; i<=CT_TIMEOUT-CT_DECODE+1; ++i) {
         enum fault f=i ? CT_DECODE+i-1 : NORMAL;
         arm_reset(f);

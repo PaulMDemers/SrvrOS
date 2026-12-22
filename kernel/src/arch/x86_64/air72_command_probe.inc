@@ -4,8 +4,8 @@ static bool air_usb_recheck(const struct air_routes *s,uint16_t command) {
         air_root_image_check(s,image,command,false);
 }
 
-/* CPU0 is parked again. Borrow only the reset controller's memory
- * decode. The driver withdraws mastering before we return decode. */
+/* A successful transfer keeps the new generation live. On failure
+ * return decode only after the driver has withdrawn bus mastering. */
 static unsigned air_command_probe(const struct air_routes *s) {
     const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
     if (!air_usb_identity(p) || !air_dma_ready() || !scheduler_s3_parked() ||
@@ -26,7 +26,9 @@ static unsigned air_command_probe(const struct air_routes *s) {
         case XHCI_AIR_WORKSPACE: signal=43; break;
         case XHCI_AIR_RECEIPT: signal=34; break;
         case XHCI_AIR_FINAL: signal=24; break;
-        case XHCI_AIR_DONE: signal=44; break;
+        case XHCI_AIR_DONE:
+            return air_usb_recheck(s,command|6) && air_dma_ready() && scheduler_s3_parked() &&
+                lapic_periodic_timer_paused() ? 0 : 24;
         }
     }
     if (!air_usb_selected(p,command|2,AIR_USB_BAR)) return 24;

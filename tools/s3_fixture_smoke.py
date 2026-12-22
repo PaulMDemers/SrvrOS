@@ -137,6 +137,10 @@ def main():
                     print("s3-fixture: QMP observed suspended; triggering wake", flush=True)
                     (logs / "pci-suspended.json").write_text(json.dumps(monitor.call("query-pci"), indent=2) + "\n")
                     monitor.call("system_wakeup")
+                    wait_for(serial, lambda s: "q35-s3-input: attach keyboard" in s, vm, 30)
+                    monitor.call("device_add", {"driver": "usb-kbd", "bus": "xhci.0", "id": "wake-keys"})
+                    wait_for(serial, lambda s: "q35-s3-input: keyboard ready" in s, vm, 10)
+                    monitor.call("send-key", {"keys": [{"type": "qcode", "data": "a"}], "hold-time": 100})
                     final = wait_for(serial, lambda log: "q35-s3-usb: saved=" in log or
                                      "q35-s3-usb: bar_restored=0" in log, vm, 30)
                     pat = re.search(r"^s3-fixture: pat_saved=(0x[0-9a-f]+) pat_firmware=(0x[0-9a-f]+) "
@@ -253,6 +257,8 @@ def main():
             b"serial=1 descriptors=1 geometry=1 sector=1") < report.index(
             b"xhci-state: restored=0 command_ring=1 resumed=1") < report.index(
             b"xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1") < report.index(
+            b"q35-s3-input: keyboard ready") < report.index(b"q35-s3-input: delivered=1") < report.index(
+            b"s3-workspace: same_task=1 generation=2 mounted=1") < report.index(
             b"q35-s3-usb: revoked=1 reopened=1")
         (logs / "q35-s3-final.txt").write_bytes(report)
         check_alarm_reset(args.qemu, work / "reset-qmp.sock")
@@ -272,7 +278,8 @@ def main():
                "early_pm1_status": status[0], "workspace_parked_before_sleep": True, "usb_state_lost": True,
                "receipt_readback": True, "parked_workspace_inspected": True, "inspection_files": 802,
                "disk_identity_revalidated": True, "controller_rebuilt": True,
-               "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True}
+               "post_wake_usb_report": "q35-s3-final.txt", "wake_checkpoint_replaced": True,
+               "keyboard_after_wake": True, "same_workspace_task": True}
     (logs / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"s3-fixture: PASS, {logs / 'result.json'}")
 

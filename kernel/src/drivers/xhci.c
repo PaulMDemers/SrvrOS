@@ -4835,6 +4835,53 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
     return true;
 }
 
+static bool configure_hid_device(struct xhci_device *device,uint16_t total_length,uint8_t configuration) {
+    if (device->hid_keyboard) parse_trackpad_config(device,total_length);
+    device->stage = "set-config";
+    if (!set_configuration(device, configuration)) {
+        return false;
+    }
+    device->configuration_counted=device->configured=true;
+    xhci.configured_devices++;
+    if (device->hid_boot_keyboard || device->hid_boot_mouse) {
+        device->stage = "hid-protocol";
+        if (!select_hid_protocol(device, total_length)) {
+            console_printf("xhci: slot=%u HID protocol rejected\n", (uint64_t)device->slot_id);
+            return false;
+        }
+    }
+
+    device->stage = "interrupt-endpoint";
+    if (!configure_interrupt_endpoint(device)) {
+        console_printf("xhci: slot=%u interrupt endpoint config failed\n", (uint64_t)device->slot_id);
+        return false;
+    }
+    device->interrupt_ready = true;
+    if (device->trackpad.candidate) {
+        bool ready=enable_trackpad_mode(device) && configure_trackpad_endpoint(device);
+        console_printf("xhci: trackpad slot=%u dci=%u ready=%s request=%u pointer=%s\n",
+            (uint64_t)device->slot_id,(uint64_t)device->trackpad.dci,ready?"yes":"no",(uint64_t)apple_trackpad_request_bytes(device->trackpad.report_type),trackpad_pointer_enabled?"yes":"no");
+    }
+    device->stage = "ready";
+    device->hid_counted=true;
+    if (device->hid_keyboard) {
+        xhci.hid_keyboards++;
+    } else if (device->hid_mouse) {
+        xhci.hid_mice++;
+    }
+    console_printf("xhci: hid %s slot=%u port=%u parent=%u hub_port=%u route=%x dci=%u packet=%u interval=%u\n",
+        device->hid_mouse ? (device->hid_absolute_pointer ? "tablet" : "mouse") : "keyboard",
+        (uint64_t)device->slot_id,
+        (uint64_t)device->port_id,
+        (uint64_t)device->parent_slot_id,
+        (uint64_t)device->hub_port_id,
+        (uint64_t)device->route_string,
+        (uint64_t)device->interrupt_dci,
+        (uint64_t)device->interrupt_max_packet,
+        (uint64_t)device->interrupt_interval);
+    return true;
+}
+
 static bool enumerate_device(struct xhci_device *device) {
     uint16_t total_length=0;
     device->hotplug_managed=true;
@@ -4881,50 +4928,7 @@ static bool enumerate_device(struct xhci_device *device) {
             hub_like ? " hub" : "");
         return true;
     }
-    if (device->hid_keyboard) parse_trackpad_config(device,total_length);
-    device->stage = "set-config";
-    if (!set_configuration(device, configuration)) {
-        return false;
-    }
-    device->configuration_counted=device->configured=true;
-    xhci.configured_devices++;
-    if (device->hid_boot_keyboard || device->hid_boot_mouse) {
-        device->stage = "hid-protocol";
-        if (!select_hid_protocol(device, total_length)) {
-            console_printf("xhci: slot=%u HID protocol rejected\n", (uint64_t)device->slot_id);
-            return false;
-        }
-    }
-
-    device->stage = "interrupt-endpoint";
-    if (!configure_interrupt_endpoint(device)) {
-        console_printf("xhci: slot=%u interrupt endpoint config failed\n", (uint64_t)device->slot_id);
-        return false;
-    }
-    device->interrupt_ready = true;
-    if (device->trackpad.candidate) {
-        bool ready=enable_trackpad_mode(device) && configure_trackpad_endpoint(device);
-        console_printf("xhci: trackpad slot=%u dci=%u ready=%s request=%u pointer=%s\n",
-            (uint64_t)device->slot_id,(uint64_t)device->trackpad.dci,ready?"yes":"no",(uint64_t)apple_trackpad_request_bytes(device->trackpad.report_type),trackpad_pointer_enabled?"yes":"no");
-    }
-    device->stage = "ready";
-    device->hid_counted=true;
-    if (device->hid_keyboard) {
-        xhci.hid_keyboards++;
-    } else if (device->hid_mouse) {
-        xhci.hid_mice++;
-    }
-    console_printf("xhci: hid %s slot=%u port=%u parent=%u hub_port=%u route=%x dci=%u packet=%u interval=%u\n",
-        device->hid_mouse ? (device->hid_absolute_pointer ? "tablet" : "mouse") : "keyboard",
-        (uint64_t)device->slot_id,
-        (uint64_t)device->port_id,
-        (uint64_t)device->parent_slot_id,
-        (uint64_t)device->hub_port_id,
-        (uint64_t)device->route_string,
-        (uint64_t)device->interrupt_dci,
-        (uint64_t)device->interrupt_max_packet,
-        (uint64_t)device->interrupt_interval);
-    return true;
+    return configure_hid_device(device,total_length,configuration);
 }
 
 static bool enumerate_port(uint64_t port_index) {
@@ -5705,10 +5709,8 @@ static __attribute__((noinline)) const char *sleep_cold_resume(struct xhci_devic
         enum xhci_air72_command_result result=sleep_recover_disk(&sleep_source,0,&fresh);
         console_printf("xhci-reset-read: result=%u workspace=%u\n",(uint64_t)result,(uint64_t)(result==XHCI_AIR_DONE));
         if(result!=XHCI_AIR_DONE)return "reset-private-read";
-        (*disk)->present=false;
+        if(!sleep_adopt_disk(fresh))return "reset-adopt";
         *disk=fresh;
-        xhci.operational=true;
-        fresh->stage="storage-ready";
         console_printf("xhci-reset: halted=1 cleared=1 fresh=1 devices=%u port=%u speed=%u serial=1 descriptors=1 geometry=1 sector=1\n",
             xhci.addressed_devices,(uint64_t)fresh->port_id,(uint64_t)fresh->speed);
         return NULL;
@@ -5965,6 +5967,7 @@ enum xhci_air72_reset_result xhci_air72_reset(const struct pci_device *p) {
 }
 
 #include "xhci_air72_command.inc"
+#include "xhci_resume_input.inc"
 
 /* After actual sleep, a stale slot table and missing link state are
  * expected. Only read MMIO after the platform recovered the exact BAR
@@ -6022,7 +6025,7 @@ static bool sleep_cycle(struct block_device *parent,void (*while_halted)(void),e
     if(cold && (!sleep_read_serial(disk,&serial) || !sleep_idle(parent)))goto done;
     if(suspend || air_arena) {
         stage="disk-identity";
-        if(!cold || !sleep_capture_disk(disk,&serial,before))goto done;
+        if(!cold || !sleep_capture_disk(disk,&serial,before) || (air_arena && !sleep_capture_input()))goto done;
     }
     stage="stop-endpoints";
     if(!sleep_stop_endpoint(disk,out) || !sleep_stop_endpoint(disk,in) ||
@@ -6061,6 +6064,26 @@ static bool sleep_cycle(struct block_device *parent,void (*while_halted)(void),e
         console_write("q35-s3-usb: decode=1 master_off=1 halted=1 state_lost=1\n");
     } else {
         if(while_halted)while_halted();
+        if(xhci.operational) {
+            /* A physical wake has already reset the controller. Never
+             * replay CSS or touch endpoints from the old generation. */
+            stage="wake-handoff";
+            struct usb_storage *storage=parent->private_data;
+            if(!cold || mode!=XHCI_SLEEP_AIR72 || !air_arena || !storage ||
+               !disk->slot_disabled || disk->present || !sleep_idle(parent))goto done;
+            disk=NULL;
+            for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
+                if(xhci.devices[i].present && &xhci.devices[i].storage==storage)disk=&xhci.devices[i];
+            if(!disk || !sleep_air_disk(disk) || !air72_usb_owner(xhci.pci,true))goto done;
+            offset=0;
+            uint8_t sector[512];
+            stage="wake-io";
+            if(!parent->read(parent,0,sector,sizeof sector) || !bytes_equal(sector,before,sizeof sector) ||
+               !sleep_idle(parent) || !air72_usb_owner(xhci.pci,true) ||
+               !air72_bound(pci_read_config16(xhci.pci,4),XHCI_USBCMD_RUN))goto done;
+            ok=true;
+            goto done;
+        }
         stage="held";
         if(!sleep_registers(paused,halt) || !sleep_idle(parent) || !sleep_topology(disk,mode,XHCI_PORTSC_U3))goto done;
     }

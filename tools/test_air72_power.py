@@ -1,6 +1,6 @@
 import unittest
 
-from air72_power import verify_wake_receipt, wake_observation, verify_entry_start, AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
+from air72_power import verify_kernel_return, verify_wake_receipt, wake_observation, verify_entry_start, AIR_STEPS, verify_air_plan, compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
@@ -439,6 +439,19 @@ class ConnectedPower(unittest.TestCase):
             "workspace: ready at /work/srvros-work",
             f"s3-receipt: startup_bytes={len(boot)} parked=1 inspected=1 reopened=1", ""]).encode()
         self.assertTrue(verify_wake_receipt(boot, wake_bytes, session)["wake_verified"])
+        start22 = boot.replace(b"revision=21", b"revision=22")
+        wake22 = wake_bytes.replace(b"revision=21", b"revision=22")
+        final = wake22 + (b"s3-interrupts: timer_delivered=1 ticks=3\nair72-input: keyboard_trackpad=1\nworkspace: ready at /work/srvros-work\n"
+                          b"s3-workspace: same_task=1 generation=2 mounted=1\n"
+                          b"air72-s3: kernel_resumed=1 scheduler=1 workspace=1\n"
+                          b"workspace-log: snapshot=exit.log monotonic_us=3450\n")
+        self.assertTrue(verify_kernel_return(start22, wake22, final, session)["scheduler"])
+        for broken in (wake22, final[1:], final[:-1], final.replace(b"same_task=1", b"same_task=0"),
+                       final.replace(b"generation=2", b"generation=1"), final.replace(b"ticks=3", b"ticks=1")):
+            with self.assertRaises(ValueError):
+                verify_kernel_return(start22, wake22, broken, session)
+        with self.assertRaises(ValueError):
+            wake_observation(22, 4, 4)
         with self.assertRaises(ValueError):
             verify_wake_receipt(boot, wake_bytes, session[:-1]+"1")
         for bad in (wake_bytes[1:],wake_bytes[:-1],wake_bytes+wake_bytes,wake_bytes.replace(b"8101 lid", b"8001 lid"),

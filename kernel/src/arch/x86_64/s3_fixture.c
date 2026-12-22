@@ -4,6 +4,7 @@
 #include <srvros/arch.h>
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
+#include <srvros/fpu.h>
 #include <srvros/laptop_probe.h>
 #include <srvros/pci.h>
 #include <srvros/xhci.h>
@@ -503,7 +504,7 @@ struct air72_interval {
     const struct air72_sources *sources;
     struct s3_timer_window timer;
     struct air_routes routes;
-    bool entry, execute, route_fault, visited, before, live, retired, passed;
+    bool entry, execute, route_fault, visited, before, live, retired, passed, resumed;
 };
 
 static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t port, struct air72_interval *interval);
@@ -532,6 +533,7 @@ static bool air72_armed_vector(void *context, const struct air72_sources *source
     interval->sources = sources;
     interval->retired = rehearse_vector(interval->facs, interval->low, 0x1804, interval);
     interval->sources = NULL;
+    if (interval->resumed) return interval->retired;
     s3_air72_progress(6);
     console_printf("air72-interval: before=%u live=%u checks=%u vector_ok=%u sleep=0\n",
         (uint64_t)interval->before, (uint64_t)interval->live, (uint64_t)interval->peers->checked,
@@ -597,6 +599,8 @@ static bool air_bus_unchanged(const struct air_routes *routes) {
     return true;
 }
 
+static __attribute__((noreturn)) void air_entry_halt(void);
+
 static void air72_run_interval(struct air72_interval *interval, bool controller) {
     s3_air72_progress(3);
     if (interval->execute && (!air_routes_check(&interval->routes, true) ||
@@ -608,6 +612,10 @@ static void air72_run_interval(struct air72_interval *interval, bool controller)
     struct air72_controller owner = {.decoded=air72_gpio_decoded};
     const struct air72_checkpoint checkpoint = {air72_armed_vector, interval, controller ? &owner : NULL};
     interval->passed = air72_event_checkpoint(pmm_phys_to_virt(interval->facs), &checkpoint);
+    if (interval->resumed) {
+        if (!owner.resumed || owner.unsafe || !interval->passed) air_entry_halt();
+        return;
+    }
     /* A failed observation can still leave a clean handback. Do not
      * enable interrupts with ACPI mode or a wake source left armed. */
     s3_air72_progress(7);
@@ -702,14 +710,14 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
         const struct acpi_table_info *fadt = air72_single_table(0x50434146);
         bool reset = fadt && air_entry_resources(pmm_phys_to_virt(fadt->physical_address), fadt->length);
         console_write("\nPHYSICAL S3 TEST   |   Keep AC and workspace USB attached. Leave the lid open.\n"
-                      "After wake, SrvrOS will save a new wake.log to this session.\n"
+                      "After wake, SrvrOS resumes the kernel and saves wake.log and exit.log.\n"
                       "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
-                      "If still dark, tap power ONCE and release. Count TWO groups of 1-4 short flashes.\n"
-                      "Each group ends with a LONG light. The pair repeats once after a pause.\n"
+                      "If still dark, tap power ONCE and release. The panel stays off during recovery.\n"
+                      "The diagnostic session exits automatically. Flashes indicate an error.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=21 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=22 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -783,6 +791,12 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         if (peers && acquired) {
             air72_sleep_fields(map, gpu);
             air72_run_interval(&interval, controller);
+            /* Old peer controls belong to the lost hardware generation.
+             * Keep downstream DMA fenced until its own driver resumes. */
+            if (interval.resumed) {
+                air_online=true;
+                return;
+            }
         } else if (!peers && air72_event_check(data, check) && timer_check && s3_root_admitted(root, false)) {
             air72_sleep_fields(map, gpu);
             /* A freshly observed lid event may still be latched. Its
@@ -970,7 +984,66 @@ static __attribute__((noreturn)) void air_cpu_reset(void) {
     air_entry_halt();
 }
 
+/* Resume the CPU that parked the scheduler. Keep IF clear except for
+ * the bounded delivery check, which cannot dispatch another task. */
+struct suspended_cpu {
+    struct fpu_state fpu;
+    uint64_t fs, gs, time;
+};
+
+static uint64_t segment_base(uint32_t index) {
+    uint32_t lo,hi;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(index));
+    return ((uint64_t)hi<<32)|lo;
+}
+
+static void suspend_cpu(struct suspended_cpu *cpu) {
+    cpu->fs=segment_base(0xc0000100u);
+    cpu->gs=segment_base(0xc0000101u);
+    fpu_save(&cpu->fpu);
+    cpu->time=timer_monotonic_us();
+}
+
+static bool resume_cpu(struct suspended_cpu *cpu,const struct s3_interrupt_state *irq) {
+    if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !cpu->fpu.initialized)
+        return false;
+    for (unsigned i=0;i<2;i++) {
+        uint64_t base=i ? cpu->gs : cpu->fs;
+        uint32_t index=0xc0000100u+i;
+        __asm__ volatile ("wrmsr" : : "a"((uint32_t)base), "d"((uint32_t)(base>>32)), "c"(index) : "memory");
+        if (segment_base(index)!=base) return false;
+    }
+    fpu_restore(&cpu->fpu);
+    uint64_t now=timer_monotonic_us();
+    return now>=cpu->time && timer_reference_resume(now) && timer_monotonic_us()>=now &&
+        s3_interrupts_restore(irq) && s3_interrupts_check_timer() && scheduler_s3_parked();
+}
+
+static bool air_resume_dispatch(struct air72_interval *interval,struct suspended_cpu *cpu) {
+    if (!air_dma_ready() || !workspace_sleep_parked(air_saved_ticket) ||
+        !air72_resume_sources(interval->sources) || !resume_cpu(cpu,&interval->timer.saved) ||
+        !air_dma_ready() || !workspace_sleep_parked(air_saved_ticket)) return false;
+    scheduler_s3_unpark();
+    return !scheduler_s3_parked();
+}
+
 #include "air72_entry.inc"
+
+/* The diagnostic session ends here, separately from the sleep return.
+ * Require the same controller and a successful halt before fencing its
+ * new generation. Both DMA arenas remain pinned through platform reset. */
+_Noreturn void s3_air72_finish_session(void) {
+    __asm__ volatile ("cli" ::: "memory");
+    const struct pci_device *p=pci_device_at(AIR_USB_INDEX);
+    if (!air_online || workspace_active() || !air_dma_ready() || !air_usb_identity(p))
+        air_entry_halt();
+    uint16_t live=pci_read_config16(p,4);
+    if ((live&~0x400u)!=6 || !air_usb_selected(p,live,AIR_USB_BAR) ||
+        !xhci_stop() || !air_usb_selected(p,live,AIR_USB_BAR)) air_entry_halt();
+    pci_write_config16(p,4,live&~4u);
+    if (!air_usb_selected(p,live&~4u,AIR_USB_BAR)) air_entry_halt();
+    air_full_reset();
+}
 
 static bool s3_rehearse(uint64_t facs, uint64_t candidate, uint16_t vector_port) {
     return rehearse_vector(facs, candidate, vector_port, NULL);
@@ -1014,7 +1087,7 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
         if (interval) interval->before = control == 1 && air72_interval_ready(interval);
         bool allowed = interval ? interval->before : !(control & ~1u) && (vector_port != 0x1804 || !control);
         published = allowed && s3_vector_publish(&v);
-        /* No console or interrupts. Only the terminal pilot may request sleep. */
+        /* No console or interrupts. Only the physical entry owner may request sleep. */
         checked = published && s3_vector_matches(&v) && wake_page_readback(&w) &&
             inw(vector_port)==control && s3_vector_matches(&v);
         if (interval) {
@@ -1030,7 +1103,10 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
                  air72_routes_intact(interval)));
         }
         if (checked && interval && interval->entry) {
-            air_terminal_entry(interval, &w, &v);
+            if (air_sleep_entry(interval, &w, &v)) {
+                interval->resumed=true;
+                return true; /* vector, low memory and interrupt state already retired */
+            }
             checked = false; /* Refused before the sleep-enable write. */
         }
         withdrawn = published && s3_vector_withdraw(&v);
@@ -1249,6 +1325,8 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     bool clean = ready && baseline == (initial & ~0x8000u);
     console_printf("q35-s3-baseline: initial=%x clean=%x ready=%u\n",
         (uint64_t)initial, (uint64_t)baseline, (uint64_t)clean);
+    struct suspended_cpu cpu={0};
+    suspend_cpu(&cpu);
     bool woke = clean && s3_wake_context(map, facs, 0x604, 1, false, rtc.base, &transition);
     console_printf("q35-s3-status: pm1=%x lid=%u\n", (uint64_t)s3_resume_pm1_status, (uint64_t)s3_resume_lid_status);
     bool retained = woke && s3_resume_pm1_status!=UINT16_MAX && (s3_resume_pm1_status & 0x8000) &&
@@ -1261,9 +1339,7 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     console_printf("s3-isolated: anchored=%u result=%u parked=%u paused=%u\n",
         (uint64_t)anchored, (uint64_t)sample, (uint64_t)scheduler_s3_parked(),
         (uint64_t)lapic_periodic_timer_paused());
-    bool clock = sample == S3_PROBE_OK && timer_reference_resume(before_sleep) &&
-        timer_monotonic_us() >= before_sleep && s3_interrupts_restore(&interrupts) &&
-        s3_interrupts_check_timer();
+    bool clock = sample == S3_PROBE_OK && resume_cpu(&cpu,&interrupts);
     if (parked) scheduler_s3_unpark();
     vmm_destroy_address_space(retained_root);
     pmm_free_frame(frame);

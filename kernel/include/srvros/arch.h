@@ -2,6 +2,7 @@
 #define SRVROS_ARCH_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 struct limine_memmap_response;
 
@@ -20,6 +21,8 @@ enum air72_s3_check { AIR72_INVENTORY, AIR72_REHEARSE, AIR72_EVENTS, AIR72_ARM, 
 bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry);
 void s3_air72_progress(unsigned stage);
 void s3_air72_complete(void);
+uint64_t s3_air72_resume_ticket(void);
+_Noreturn void s3_air72_finish_session(void);
 void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check);
 bool s3_pro81_preflight(const struct limine_memmap_response *map);
 bool s3_pro81_mode_roundtrip(void);

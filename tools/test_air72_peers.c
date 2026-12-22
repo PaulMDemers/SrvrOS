@@ -34,6 +34,7 @@ static bool lapic_periodic_timer_paused(void) { return command_test!=7; }
 enum xhci_air72_command_result xhci_air72_command(const struct pci_device *p,bool (*guard)(void)) {
     assert(p==dev+3 && guard() && probes==1 && !command_calls++ && (cfg[3][1]&7)==2);
     if (command_test==9) cfg[1][4]^=0x1000000;
+    if (command_test==4 || command_test==9) cfg[3][1]|=4;
     if (command_test>=10) return (enum xhci_air72_command_result)(command_test-5);
     return command_test<=4 ? (enum xhci_air72_command_result)command_test : XHCI_AIR_DONE;
 }
@@ -531,7 +532,7 @@ static void test_air_wake(void) {
         if (usb_fault==36 || usb_fault==37 || usb_fault==41)
             assert((uint16_t)cfg[3][1]==0x400);
         if (!usb_fault) {
-            const unsigned signals[]={31,31,32,24,44,23,23,23,23,24,33,33,41,42,42,24,43,34};
+            const unsigned signals[]={31,31,32,24,0,23,23,23,23,24,33,33,41,42,42,24,43,34};
             _Static_assert(sizeof signals/sizeof *signals==XHCI_AIR_RECEIPT+6,"cover all command outcomes");
             for (command_test=0;command_test<sizeof signals/sizeof *signals;command_test++) {
                 usb_commands=command_calls=0;
@@ -539,7 +540,10 @@ static void test_air_wake(void) {
                 if (command_test==8) cfg[1][4]^=0x1000000;
                 assert(air_command_probe(&s)==signals[command_test]);
                 assert(command_calls==(command_test<=4 || command_test>=9));
-                assert(!(cfg[3][1]&7) && usb_commands==command_calls*2);
+                if (command_test==4 || command_test==9) {
+                    assert((cfg[3][1]&7)==6 && usb_commands==1);
+                    cfg[3][1]&=~6u;
+                } else assert(!(cfg[3][1]&7) && usb_commands==command_calls*2);
                 cfg[1][4]=saved;
             }
             puts("air72-command: PASS halted decode loan, timer guards, DMA refusal, root drift and rollback");

@@ -585,12 +585,31 @@ This confirms a fresh read-only exFAT mount, marker comparison,
 unmount, transport retirement and USB halt. No post-wake disk write
 was enabled. Only one copy of the signal was reported.
 
-Next scope covers a single new wake receipt on the same workspace
-after checking the original session, then fresh readback and retirement.
-Exercise this path before ordinary Q35 reopening. Keep Home, the SSD
-and other devices offline through reset. Shared scope includes storage,
-workspace logs, xHCI, S3 and automated collection. No pin changes.
-Main 86cca508e, #681 and #590 remain independent.
+### Batch 9 kernel continuation and display parking
+
+Revisions 17 through 20 all signaled 4–4 on success. The checks covered
+the isolated timer, a command on new USB rings, sector zero and a
+read-only mount respectively. Skip the standalone revision 21 boot.
+
+[Revision 22](../air72-sleep.md#revision-22-kernel-continuation) returns
+through the kernel stack after physical wake. It keeps the new xHCI
+generation, restores ordinary timer delivery, queues keyboard and
+trackpad input and wakes the same task to reopen the workspace. The
+dedicated session still ends after saving its report. Its physical
+return remains unverified. The Q35 guest delivered a keypress and
+release, resumed the same workspace task and saved the report with
+one kernel start. The guest used a keyboard added after wake.
+
+Home continues to use connected idle. The Air7,2 presenter now withdraws
+both private mappings while blanked and restores the saved front on a
+validated original pipe. Host tests exercised three cycles, a changed
+reader, table drift, an invalidation failure, an uncertain flip and a
+backlight retry. Hardware validation of this change is pending.
+
+Shared scope includes x86 S3, xHCI, the Broadwell presenter, workspace
+logging and the Q35 fixture. Reviewed against main 86cca508e with the
+same companion pins. Air6,1, Air6,2 and Pro11,2 work remains separate.
+No post-S3 Home desktop, lid wake or downstream PCI recovery is claimed.
 
 ## Unified Home on Air7,2
 

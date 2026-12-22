@@ -19,7 +19,15 @@ static bool air_dma_ready(void) {
     return air_dma_untranslated(&io);
 }
 
-/* Terminal wake path. Keep filesystem diagnostics in RAM only. */
+/* Only the fully resumed owner may consume the new parking generation. */
+static uint64_t air_saved_ticket;
+static bool air_online;
+
+uint64_t s3_air72_resume_ticket(void) {
+    return air_online ? air_saved_ticket : 0;
+}
+
+/* Keep diagnostics away from the suspended display and serial device. */
 static bool air_inspect_workspace(struct block_device *parent) {
     if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !air_dma_ready()) return false;
     console_set_serial_output(false);
@@ -31,9 +39,11 @@ static bool air_inspect_workspace(struct block_device *parent) {
 static bool air_record_workspace(struct block_device *parent) {
     if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !console_framebuffer_muted() ||
         !air_dma_ready()) return false;
-    console_printf("air72-wake: revision=21 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
+    console_printf("air72-wake: revision=22 pm1=%x lid=%x context=1 vector_retired=1 timer=1 usb=1 workspace=1\n",
         (uint64_t)s3_resume_pm1_status,(uint64_t)s3_resume_lid_status);
-    return workspace_log_s3_save(parent) && scheduler_s3_parked() &&
+    if (air_saved_ticket) return false;
+    air_saved_ticket=workspace_log_s3_save(parent);
+    return workspace_sleep_parked(air_saved_ticket) && scheduler_s3_parked() &&
         lapic_periodic_timer_paused() && air_dma_ready();
 }
 

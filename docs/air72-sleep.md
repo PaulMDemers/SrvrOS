@@ -1767,10 +1767,68 @@ to check the mocked transition, light, controller and evidence gates.
 The generic Q35 fixture still exercises a separate real VM transition.
 Both exact EFI boots must refuse the Air-specific request on Q35.
 
+### Revision 22 kernel continuation
+
+The last accepted physical result is revision 20. The repeated 4–4 code
+only meant success for the particular image running. Revisions 17 through
+20 proved isolated timer delivery, a fresh controller command, sector
+comparison and a read-only mount in that order. Each ended in a deliberate
+platform reset. Skip the standalone revision 21 boot.
+
+The physical entry owner can now return to the original kernel stack.
+Only a refusal before the sleep request runs the old rollback. A successful
+wake consumes the low vector once, restores the TSS and the interrupted
+CPU's segment bases, FPU, time reference and ordinary interrupt delivery,
+and leaves the SCI and unused GPE sources masked. The original EC transaction
+is complete. No pre-sleep device command or PCI master bit gets replayed
+by the returning call chain.
+
+The xHCI driver retains the new rings and matched drive after checking
+the wake receipt. It rejects stale slots, rereads sector zero through
+ordinary block I/O and addresses only the internal keyboard and trackpad
+on port 5. It compares both descriptors with the pre-sleep copy before
+configuring the HID interfaces. Both endpoints must have queued reads
+before the sleeping workspace task is woken. The task reopens the same
+volume with the new parking generation. The dedicated entry session then
+writes its exit report, unmounts, stops the controller, disables mastering
+and restarts. It has no display owner after S3. This boot path still needs
+the power button with the lid open.
+
+Use the three files in a single session to verify normal execution.
+
+```sh
+python3 tools/air72_power.py --s3-entry SESSION/boot.log \
+  --wake-log SESSION/wake.log --resume-log SESSION/exit.log
+```
+
+A wake receipt alone only establishes the parked write. An exit report
+must extend those exact bytes with ordinary timer delivery, queued input,
+the original scheduled task, the second workspace mount and the final
+snapshot. No success flash count is used. Endpoint submission does not
+prove that a physical key or gesture was delivered.
+
+In the Q35 automation, the existing task sleeps before entry and mounts
+the volume after a real guest S3 transition. QMP adds a keyboard after
+controller state loss and sends a key. The ordinary polling service must
+process press and release before remount. The host checks the saved report
+on the exFAT image and rejects another kernel startup.
+
+Ordinary Air7,2 Home now parks the presenter during connected idle. It
+turns the backlight off, retires the current flip onto the original plane,
+returns the event mask and withdraws both private GPU mappings. The
+compositor keeps its staging buffer, images and damage. When the original
+plane and translation table pass validation again, Home rebinds the two
+surfaces and retires the saved front before lighting the panel. A failed
+mapping or uncertain flip keeps the pages pinned. This path assumes an
+operational display engine. S3 can lose the original pipe, clocks, panel
+link, GGTT and fences.
+
 ## Remaining sleep work
 
-Verify the new wake receipt and downstream connectivity after S3 on the Air,
-USB transfers in ordinary Home, recovery after controller power loss,
-and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
+Recover the powered-down Broadwell display and reestablish the original
+scanout before returning the presenter to Home. Integrate live Home
+storage, input, audio and BCM4360 quiescence, PCI recovery, the SMC
+worker and lid wake. Verify real input and the saved reports together on
+this Air. Keep this
 independent of the Pro8,1 firmware implementation and the ordinary
 connected idle path.

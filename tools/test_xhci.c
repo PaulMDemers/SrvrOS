@@ -10520,6 +10520,40 @@ static uint32_t *air72_fixture(void) {
     return status;
 }
 
+static void test_sleep_input_identity(void) {
+    sleep_air_fixture();
+    struct xhci_device *input=&xhci.devices[2];
+    uint8_t config[9]={9,2,9,0,1,1,0,0x80,20};
+    input->workspace_descriptor[0]=18;
+    input->descriptor_buffer=config;
+    input->workspace_config_length=sizeof config;
+    assert(sleep_capture_input() && sleep_input_identity(input,sizeof config,true));
+    for(unsigned i=0;i<sizeof config;i++) {
+        config[i]^=1;
+        assert(!sleep_input_identity(input,sizeof config,true));
+        config[i]^=1;
+    }
+    for(unsigned i=0;i<18;i++) {
+        input->workspace_descriptor[i]^=1;
+        assert(!sleep_input_identity(input,sizeof config,true));
+        input->workspace_descriptor[i]^=1;
+    }
+    input->port_id=3;
+    assert(!sleep_capture_input() && !sleep_input_identity(input,sizeof config,true));
+    input->port_id=5;
+    input->parent_slot_id=1;
+    assert(!sleep_capture_input() && !sleep_input_identity(input,sizeof config,true));
+    input->parent_slot_id=0;
+    input->slot_disabled=true;
+    assert(!sleep_input_identity(input,sizeof config,true));
+    input->slot_disabled=false;
+    input->product_id++;
+    assert(!sleep_capture_input() && !sleep_input_identity(input,sizeof config,true));
+    memset(&sleep_input,0,sizeof sleep_input);
+    workspace_only=sleep_air=sleep_model=false;
+    puts("xhci-resume-input: PASS Air port, device, configuration, topology and disabled slot checks");
+}
+
 static void test_sleep_disk_private(void) {
     for(unsigned f=0;f<4;f++) {
         setup_port_model(0);
@@ -10777,6 +10811,7 @@ static void test_sleep_rehearsal(void) {
     test_sleep_decode();
     test_air72_reset();
     test_air72_command();
+    test_sleep_input_identity();
     test_sleep_disk_private();
     test_sleep_identity();
     test_workspace_port();

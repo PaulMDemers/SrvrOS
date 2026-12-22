@@ -387,7 +387,7 @@ static enum air72_cleanup wake_events(const struct air72_sources *s) {
 }
 
 /* The sole caller observed fresh WAK_STS and PWRBTN_STS on the private
- * return, with the lid clear. IF remains clear through terminal reset.
+ * return, with the lid clear. IF is clear.
  * Do not call snapshot() here: the interrupt fabric is not restored. */
 enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
     if (!s || !s->controller || !s->isolated || !s->runtime ||
@@ -416,6 +416,28 @@ enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
     if (!pads_match(s->controller,0)) return AIR72_PADS;
 
     return wake_events(s);
+}
+
+/* Take over the quiescent SCI instead of reverting to firmware SMI mode.
+ * Never replay legacy GPE enables until their handlers are available.
+ * The completion flag transfers the entire nested EC transaction to the
+ * new owner. The old EC transport and pre-sleep snapshots are now stale. */
+bool air72_resume_sources(const struct air72_sources *s) {
+    struct snapshot now={0};
+    if (!s || !s->runtime || !s->controller || !s->controller->unsafe || s->controller->resumed ||
+        !snapshot(&now) || !same_routes(s->runtime,&now) || now.fixed!=POWER_BUTTON ||
+        !wake_gpes_quiet(s,false) || !pads_match(s->controller,0) || inw(PM_ENABLE)!=POWER_BUTTON)
+        return false;
+    outw(PM_ENABLE,0);
+    if (!snapshot(&now) || !same_routes(s->runtime,&now) || now.fixed ||
+        !wake_gpes_quiet(s,false) || !pads_match(s->controller,0)) return false;
+    s->controller->unsafe=false;
+    s->controller->resumed=true;
+    return true;
+}
+
+static bool resumed(const struct air72_checkpoint *c) {
+    return c && c->controller && c->controller->resumed;
 }
 
 bool air72_sources_ready(const struct air72_sources *sources) {
@@ -451,6 +473,7 @@ static bool controller_window(const struct air72_checkpoint *checkpoint,
     bool submitted = ready && ec->write && ec->phase == EC_DONE;
     bool verified = wrote && read_field(ec, EC_SLEEP, &before) && before==3 && air72_sources_ready(sources);
     bool visited = verified && checkpoint->visit(checkpoint->context, sources);
+    if (owner->resumed) return visited;
     bool held = visited && air72_sources_ready(sources);
 
     /* No EC transaction while the vector is live. A failed visit still
@@ -512,6 +535,7 @@ static bool wake_window(const struct snapshot *active,struct ec_transport *ec,ui
         const struct air72_sources sources = {&isolated, active, checkpoint->controller};
         bool visited = checkpoint->controller ? controller_window(checkpoint, &sources, ec, armed) :
             air72_sources_ready(&sources) && checkpoint->visit(checkpoint->context, &sources);
+        if (resumed(checkpoint)) return visited;
         held = visited && sources_idle(&isolated,1) && read_field(ec, EC_WAKE, &live) && live == armed &&
             read_field(ec, EC_SLEEP, &sleep) && !sleep && read_field(ec, EC_LID, &lid) && (lid & 3) == 3;
     }
@@ -540,6 +564,7 @@ static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, ui
     bool checked = wrote && read_field(ec, EC_WAKE, &armed) && armed == (original | 1);
     struct wake_sample sample={0};
     bool paired = checked && (isolate ? wake_window(active,ec,armed,&sample,checkpoint) : lid_roundtrip(active, ec, armed));
+    if (resumed(checkpoint)) return paired;
     /* Cleanup is independent of the GPE and readback verdicts. If the
      * transport desynchronized, no further command can safely be issued. */
     bool sampled = submitted && !ec->poisoned && read_field(ec, EC_WAKE, &live);
@@ -737,6 +762,7 @@ static bool run_events(const volatile uint8_t *facs, enum air72_s3_check check,
         toggled = profile && arm_cycle(&active, &ec, wake, 1, false, NULL) &&
             arm_cycle(&active, &ec, wake, 2, check == AIR72_WAKE, checkpoint);
     }
+    if (resumed(checkpoint)) return toggled;
     bool stable = toggled && read_field(&ec, EC_WAKE, &wake2) && read_field(&ec, EC_LID, &lid2) &&
         wake == wake2 && (lid2 & 3) == 3;
     if (check_sleep) {
@@ -780,6 +806,7 @@ static bool check_events(const volatile uint8_t *facs, enum air72_s3_check check
                          const struct air72_checkpoint *checkpoint) {
     bool tables = air72_event_tables();
     bool pass = tables && (checkpoint ? run_events(facs, check, checkpoint) : roundtrip(facs, check));
+    if (resumed(checkpoint)) return pass;
     console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
     return pass;
 }

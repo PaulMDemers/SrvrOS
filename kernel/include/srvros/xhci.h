@@ -280,6 +280,9 @@ enum xhci_air72_result {
     XHCI_AIR_OWNER, XHCI_AIR_ABSENT, XHCI_AIR_HEADER, XHCI_AIR_NOT_READY,
     XHCI_AIR_COMMAND, XHCI_AIR_STATUS, XHCI_AIR_LATENCY, XHCI_AIR_CHANGED, XHCI_AIR_MATCH
 };
+/* One fresh keyboard after the verified workspace handoff. Air7,2
+ * requires its original combined keyboard and trackpad on port 5. */
+bool xhci_resume_input(void);
 bool xhci_air72_baseline(void);
 enum xhci_air72_result xhci_air72_wake(const struct pci_device *device);
 enum xhci_air72_reset_result {
