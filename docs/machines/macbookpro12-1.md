@@ -9442,3 +9442,44 @@ contradictory samples. No native flip is enabled.
 make -j2 test-pro121-flip-ownership test-pro121-original-flip test-pro121-private-desktop
 make -j2 test-intel-gt-air71-desktop test-intel-gt-desktop
 ```
+
+### Display reader comparison in RAM · 21 December 2026
+
+Scope is a host fixture and its test target only. The fixture includes
+the shared Air GT sampler with a RAM alias adapter, the eDP census with
+both Air primary controls, and the Pro route and layout predicates. It
+uses the Air wire11 example from the bootstrap fixture and the Pro PSR
+and route values above. The added Pro VGA and FBC words are synthetic.
+The fixture skips the span search and never grants a surface.
+
+| Input | Air GT blocker | Air eDP blocker | Pro layout auxiliary bit |
+| --- | --- | --- | --- |
+| VGA disable bit clear | 1 | 2 | Unchecked |
+| FBC enabled | 2 | 4 | 1 |
+| FBC status 2 low 12 bits nonzero | 4 | 4 | Unchecked |
+| PSR enabled | 8 | 8 | 2 |
+| PSR state bits 31–29 nonzero | 16 | 8 | 4 |
+| PSR status 0x04000000 alone | 0 | 0 | 4 |
+| Pro DDI 0x82010006 with config 0xc0000000 | 32 | 16 | Separate Pro route matches |
+
+Both Air panels expect DDI 0x82200000. Copying their route check would
+reject the Pro. Conversely, clearing only the Pro PSR veto would leave
+VGA and FBC status untested. With a zero PSR word and one FBC segment
+set, the fixture finds zero Pro auxiliary bits and both Air checks flag
+FBC. This is a synthetic counterexample, not evidence of active FBC on
+the laptop.
+
+The host comparison requires two complete, identical seven-word samples,
+the exact Pro route, the recorded PSR pair and no Air blocker except the
+expected route mismatch. It exercises 224 stable bit mutations, 224
+second-sample drifts, missing and floating reads at all 14 positions,
+and simultaneous blockers. Keep the native veto. The remaining evidence
+gap is repeated VGA and FBC status alongside the other five words under
+the same guard, with the Pro route independently cross-checked. Even a
+matching observation cannot establish continuous exclusion or retirement.
+
+```sh
+make test-pro121-readers
+make -j2 test-intel-gt-aux test-intel-bdw-edp-baseline test-intel-display-backing \
+  test-intel-gt-air71-desktop test-intel-gt-desktop
+```

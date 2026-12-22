@@ -5940,6 +5940,14 @@ build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c ker
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
 
+.PHONY: test-pro121-readers
+test-core: test-pro121-readers
+test-pro121-readers: build/tests/pro121-readers$(HOST_EXE)
+	$<
+build/tests/pro121-readers$(HOST_EXE): tools/test_pro121_readers.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/intel_gt_aux_trial.inc $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
 .PHONY: test-pro121-flip-ownership
 test-core: test-pro121-flip-ownership
 test-pro121-flip-ownership: build/tests/pro121-flip-ownership$(HOST_EXE)
