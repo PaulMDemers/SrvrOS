@@ -26,6 +26,116 @@ static bool changed(const char *path,const struct vfs_metadata *m) {
     assert(!vfs_view_snapshot_ready());
     assert(!strcmp(path,"/test") && m->mtime<=1792326900);notifications++;return !fail_notification;
 }
+
+/* Compare every chain with the independent enumeration and backing slots. */
+static void check_path_index(void) {
+    bool seen[VFS_MAX_NODES] = {false};
+    uint64_t count = 0;
+    for (unsigned b = 0; b < VFS_PATH_BUCKETS; b++) {
+        for (uint16_t id = path_heads[b]; id; id = path_next[id-1]) {
+            unsigned slot = id-1;
+            assert(slot < node_capacity && !seen[slot]);
+            seen[slot] = true;
+            const struct vfs_node *n = node_slot(slot);
+            assert(n->used && vfs_path_bucket(n->path) == b);
+            assert(mutable_lookup(n->path) == n);
+            count++;
+        }
+    }
+    assert(count == vfs_count());
+    for (uint64_t i = 0; i < node_capacity; i++) assert(node_slot(i)->used == seen[i]);
+    for (uint64_t i = 0; i < count; i++) {
+        assert(seen[live_slots[i]] && vfs_node_at(i) == node_slot(live_slots[i]));
+        if (i) assert(live_slots[i-1] < live_slots[i]);
+    }
+}
+
+static const struct vfs_node *retiring;
+static void retiring_path(const char *path, bool prefix) {
+    assert(!vfs_view_snapshot_ready());
+    assert(vfs_lookup(prefix ? "/new/file" : path) == retiring);
+    check_path_index();
+    retiring = NULL;
+}
+static bool populate_once(const char *path, bool children) {
+    assert(!children && !strcmp(path, "/lazy"));
+    assert(vfs_lookup("/init"));
+    return vfs_register_file("/lazy", 3, NULL, read_test);
+}
+static const char *stored_name(const char *path) {
+    return !strcmp(path, "/LAZY") ? "/lazy" : NULL;
+}
+static const char *resolve_link(const char *path, bool final) {
+    if (!strcmp(path, "/link") && final) {
+        const struct vfs_node *link = vfs_link_node(path);
+        assert(link);
+        return link->private_data;
+    }
+    return path;
+}
+static void test_path_index(void) {
+    vfs_init();
+    assert(vfs_count() == 7 && !vfs_lookup("/scale/5999"));
+    check_path_index();
+
+    /* Build a genuine collision chain. Remove its middle, reuse the slot,
+     * then replace its head with another element of the same chain. */
+    char names[3][32] = {{"/collision/0"}};
+    unsigned found = 1;
+    for (unsigned i = 1; found < 3 && i < 1000000; i++) {
+        snprintf(names[found], sizeof(names[found]), "/collision/%u", i);
+        if (vfs_path_bucket(names[found]) == vfs_path_bucket(names[0])) found++;
+    }
+    assert(found == 3);
+    for (unsigned i = 0; i < 3; i++) assert(vfs_register_file(names[i], i, NULL, read_test));
+    const struct vfs_node *first = vfs_lookup(names[0]), *middle = vfs_lookup(names[1]);
+    const struct vfs_node *last = vfs_lookup(names[2]);
+    assert(first && middle && last && first != middle && last != middle && first != last);
+    assert(vfs_unregister_path(names[1]) && !vfs_lookup(names[1]));
+    assert(vfs_lookup(names[0]) == first && vfs_lookup(names[2]) == last);
+    assert(vfs_register_file(names[1], 4, NULL, read_test));
+    assert(vfs_lookup(names[1]) == middle && middle->size == 4);
+    vfs_set_retire_callback(retiring_path);
+    retiring = middle;
+    assert(vfs_replace_file_path(names[0], names[1], names[0], sizeof(names[0])));
+    assert(!retiring && !middle->used && vfs_lookup(names[1]) == first);
+    assert(!vfs_lookup("/collision/0") && vfs_lookup(names[2]) == last);
+    check_path_index();
+
+    /* Match FAT/ext2's borrowed subtree rewrite under the view lock. */
+    char root[32] = "/old", leaf[32] = "/old/file";
+    assert(vfs_register_directory(root) && vfs_register_file(leaf, 1, NULL, read_test));
+    assert(vfs_register_directory("/newer"));
+    const struct vfs_node *original = vfs_lookup(leaf);
+    uint64_t flags = vfs_view_write_begin();
+    strcpy(root, "/new");
+    strcpy(leaf, "/new/file");
+    vfs_reindex_borrowed_paths();
+    vfs_view_write_end(flags);
+    assert(!vfs_lookup("/old") && !vfs_lookup("/old/file") && vfs_lookup(leaf) == original);
+    retiring = original;
+    assert(vfs_unregister_prefix("/new") == 2 && !retiring);
+    assert(!vfs_lookup(leaf) && vfs_lookup("/newer"));
+    vfs_set_retire_callback(NULL);
+
+    vfs_set_populator(populate_once);
+    const struct vfs_node *lazy = vfs_lookup("/lazy");
+    assert(lazy && vfs_lookup("/lazy") == lazy);
+    vfs_set_populator(NULL);
+    vfs_set_spelling_resolver(stored_name);
+    assert(vfs_lookup("/LAZY") == lazy);
+    assert(vfs_register_directory("/LAZY") && vfs_lookup("/LAZY") != lazy);
+    assert(vfs_register_readonly_symlink("/link", "/lazy", 5));
+    vfs_set_link_resolver(resolve_link);
+    assert(vfs_lookup("/link") == lazy && vfs_link_node("/link") != lazy);
+    check_path_index();
+    uint64_t old = vfs_count();
+    assert(vfs_unregister_prefix("/") == old && !vfs_count());
+    check_path_index();
+    vfs_init();
+    check_path_index();
+}
+
 int main(void) {
     assert(vfs_view_snapshot_ready());
     uint64_t outer=vfs_view_write_begin(),inner=vfs_view_write_begin();
@@ -115,16 +225,22 @@ int main(void) {
         assert(vfs_register_file(names[i],3,NULL,read_test));
     }
     assert(vfs_lookup("/test")==retained && vfs_count()==old_count+6000);
+    check_path_index();
     for(uint64_t i=0;i<vfs_count();i++) assert(vfs_node_at(i) && vfs_node_at(i)->used);
     assert(!vfs_node_at(vfs_count()));
     for(unsigned i=0;i<6000;i+=2) assert(vfs_unregister_path(names[i]));
+    check_path_index();
     for(unsigned i=0;i<6000;i+=2) assert(vfs_register_file(names[i],3,NULL,read_test));
     assert(vfs_lookup("/test")==retained);
     fail_alloc=true;assert(!vfs_reserve_nodes(vfs_free_nodes()));
+    check_path_index();
     assert(vfs_lookup("/test")==retained && vfs_count()==old_count+6000);
     fail_alloc=false;assert(!vfs_reserve_nodes(UINT64_MAX));
     assert(vfs_unregister_prefix("/scale")==6000 && vfs_count()==old_count);
+    check_path_index();
     assert(vfs_lookup("/test")==retained);
     assert(vfs_view_snapshot_ready());
+    test_path_index();
+    puts("vfs-path-index: PASS collisions, slot reuse, replacement, subtree moves, prefix retirement, callbacks, lookup fallbacks and reset");
     puts("vfs-time: PASS boot root/parent directories, conflicting paths, UTC create/read/write/change timestamps, explicit utime, imported metadata and unavailable-clock sentinel");
 }

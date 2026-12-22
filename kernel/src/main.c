@@ -4048,6 +4048,24 @@ void kmain(void) {
         mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
             ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse);
     }
+#ifdef SRVROS_SELFHOST
+    if (cmdline_has_token(cmdline,"srvros.storage=ram") &&
+        cmdline_has_token(cmdline,"srvros.build=ram")) {
+        const struct vfs_node *sources = vfs_lookup("/build.exfat.prefix");
+        const uint8_t *prefix;
+        uint64_t length;
+        struct block_device *work = NULL;
+        if (sources && vfs_read_all(sources,&prefix,&length))
+            work = block_register_build_ram(prefix,length);
+        if (work && fs_mount_block(fs_driver_named("exfat"),"/build",work,FS_CLEAN))
+            console_write("selfhost: volatile build workspace ready at /build\n");
+        else
+            console_write("selfhost: build workspace unavailable\n");
+        /* An optional VirtIO volume may be mounted manually for export.
+         * It never supplies the live system or the source workspace. */
+        if (virtio_baseline) virtio_block_init();
+    }
+#endif
     persist_bootlog();
     console_write(vfs_namespace_system_activate()?
         "namespace: /bin /usr /var /home active; /fat /work retained\n":

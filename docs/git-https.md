@@ -1,0 +1,320 @@
+# Git over HTTPS on SrvrOS
+
+The network-enabled developer workspace uses the same read-only UEFI
+image as the [offline developer disk](devkit.md) and a separate copy of
+the consolidated 1 GiB disk. The copy includes Mbed TLS 3.6.8, libcurl
+8.24.0 and a Smart HTTP v0 client integrated into Git 2.56.1. Changes
+on the offline and online disks are independent.
+
+Use a trusted, nonempty SHA-1 repository. The network profile
+supports anonymous HTTPS and repository-specific credentials. It fetches
+one complete branch history at a time. New builds keep indexed packs and
+support pinned submodule clones. The existing combined
+disk has room for fewer than 1,000 additional files, including directories,
+Git objects, refs and checked-out files. A fresh HTTPS build volume has
+more file slots. For full source trees use the
+[source build workspace](#building-srvros-from-github). SSH, LFS,
+redirects, proxies and arbitrary refspecs are
+outside this profile.
+
+## Private GitHub repositories
+
+Use a trusted, single-user guest. Create a short-lived
+[fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+limited to the selected repository with Contents read and write. Branch
+rules and organization approvals still apply. GitHub uses the token as
+the HTTPS password. Keep it out of chat, the shell, repository URLs and
+Git config.
+
+Run the following on Linux from the SrvrOS checkout. Replace OWNER,
+REPOSITORY and USERNAME. This launcher defaults to the new combined disk
+at `.local/devkit/github.exfat`. Use `--volume PATH` to select another
+Git 2.56.1 disk. It prompts with echo disabled and supplies the credential
+through a temporary, read-only RAM volume. Only the project and toolchain
+disk persists. The launcher does not use a saved GitHub CLI login.
+
+```sh
+python3 tools/run_git_private.py OWNER/REPOSITORY USERNAME --kvm
+```
+
+At the SrvrOS monitor, check that the first mount is writable and the
+second is read-only.
+
+```text
+mount exfat virtio0 /devkit
+mount exfat virtio1 /auth
+run /fat/bin/deskd
+```
+
+In Terminal, set the credential path and clone using the exact HTTPS URL.
+The example below fast-forwards the current branch and pushes any local
+commits to its tracking branch. Configure `user.name` and `user.email`
+and commit any desired changes before pushing.
+
+```sh
+source /devkit/sdk/env.sh
+dhcp
+export SRVR_GIT_CREDENTIAL_FILE=/auth/sdk/remote
+mkdir -p /devkit/projects
+cd /devkit/projects
+git clone https://github.com/OWNER/REPOSITORY.git
+cd REPOSITORY
+git fetch
+git pull --ff-only
+git push
+```
+
+On later boots, reuse the checkout and omit the clone. The file contains
+the exact URL, login and token. Other programs in this guest can read that
+file. The URL check prevents accidental forwarding by this Git client but
+doesn't restrict a token's actual account permissions. Avoid running
+untrusted code in the session. Leave the desktop, run `fsck /devkit`
+and `sync`, and shut the VM down when finished. This closes the RAM
+volume. As with other process memory, a host may swap its contents.
+
+## Anonymous HTTPS
+
+Run from the SrvrOS checkout on Linux with KVM.
+
+```sh
+tools/host-env.sh make run-devkit-https SELFHOST_KVM=1 HTTPS_VOLUME=.local/devkit/github.exfat
+```
+
+At the monitor, verify the mount reports `mode=rw` and start the desktop.
+
+```text
+mount exfat virtio0 /devkit
+run /fat/bin/deskd
+```
+
+In Terminal run the following commands. Replace the example URL with
+your own trusted server. The remote must allow the requested operation.
+A clone requires a new directory. The example assumes the server
+advertises main as its default branch.
+
+```sh
+source /devkit/sdk/env.sh
+dhcp
+mkdir -p /devkit/projects
+cd /devkit/projects
+git clone https://git.example.org/project.git
+cd project
+git fetch
+git pull
+git log --oneline -5
+```
+
+Configure your name and email in the new repository before committing.
+After committing and reviewing your changes, `git push` publishes the
+current tracking branch. The explicit forms are `git fetch origin`,
+`git pull --ff-only origin main` and `git push origin main`. Pull only
+fast-forwards and push refuses to replace newer remote history. See the
+[Git profile](../ports/srvros/git/PORT.md#optional-smart-https-client)
+for limits on object counts, pack sizes and branches. On shutdown leave
+the desktop, check `fsck /devkit` and run `sync`.
+
+### Transport and trust
+
+The network target adds QEMU user networking with a virtio-net
+adapter plus virtio RNG. It enables outbound IPv4 connections and
+provides no inbound port forwarding. Use `make run-devkit-all` for
+the original offline workspace. Both launchers use the local UEFI image
+at `.local/devkit/srvros.img`. The existing network target defaults to the earlier
+`.local/devkit/https.exfat`. Set `HTTPS_VOLUME` as above for Git 2.56.1.
+
+The default trust store is a snapshot of the build host's public CA
+bundle at staging time. For a private CA, copy its public PEM file to a
+trusted path on the disk and set `GIT_SSL_CAINFO` to that path in the
+shell. Do not copy signing keys. The time and CA trust store need to
+be current. The diagnostic `httpsget URL /devkit/sdk/certs.pem` uses
+the same libcurl and Mbed TLS stack. This is a small GET/POST probe.
+The full curl command-line interface is outside this profile.
+
+Headers, static archives, notices and a C example are installed in
+`/devkit/sdk/curl` and `/devkit/sdk/mbedtls`. See the
+[libcurl](../ports/srvros/curl/PORT.md) and
+[Mbed TLS](../ports/srvros/mbedtls/PORT.md) build instructions.
+Use the developer compiler from the sourced environment.
+
+## Building SrvrOS from GitHub
+
+The opt-in build uses anonymous HTTPS and a fresh pair of persistent
+exFAT disks. It requires the matched self-hosting USB seed, its SDK,
+and the local Git objects for the pinned releases, including the
+submodules below. Use a new evidence directory and allow several GiB
+of free space. From the matched SrvrOS checkout on Linux, run
+
+```sh
+tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1 SELFHOST_USB_IMG=.local/devkit/srvros.img
+```
+
+The default output is `build/review/git-selfhost`. Set
+`GIT_SELFHOST_DIR` to select another directory. The host stages the
+source kit for the HTTPS client, public trust roots, and a source
+adaptation plan. Inside SrvrOS the first VM builds the client and
+downloads full Git histories reachable from the following commits.
+
+| Checkout | Revision | Guest directory |
+| --- | --- | --- |
+| SrvrOS | `ed685b4dd9d28e80218e28a98715251a8b56b89a` | `/devkit/os` |
+| SrvrApps | `c831f780` | `/devkit/os/userspace/apps` |
+| SrvrUI | `4c05fc09` | `/devkit/os/userspace/widgets` |
+| SrvrPorts | `d1868d11` | `/out/ports` |
+| cJSON, linenoise, zlib | SrvrPorts gitlinks | `/out/ports/upstream/` |
+
+The base matches the local SDK. Each child revision and URL comes from
+its parent commit. Git initializes one fresh path at a time, including
+only the nested dependencies used by the build. For example, in
+`/devkit/os` the SrvrPorts command is
+`git submodule update --init --directory=/out/ports ports`. The two
+volumes keep each working tree within the per-mount entry limit.
+Large checkouts can take many minutes without a new serial message.
+
+The pinned commits predate the self-hosting changes. The host
+script [checkout.py](../tools/selfhost/checkout.py) compares the pinned
+blobs with the matching staged SDK and emits copy ranges and inserted
+bytes for local changes. In the guest, [checkout.c](../tools/selfhost/checkout.c)
+reads the cloned files, applies the edits, checks output sizes and CRCs,
+and replaces the corresponding inputs in volatile `/build/sdk`. The
+checkout stays intact. The onboard seed supplies the remaining inputs,
+including TinyCC, four compiler headers, build recipes, Limine sources
+and the USB installer include. This test continues to use the seed
+and adaptation plan to reproduce the original build.
+
+Keep the pins above for the guest test. The published toolchain in
+[SrvrPorts #27](https://github.com/PaulMDemers/SrvrPorts/pull/27) adds
+upstream archives. A local full pack of `9b45e884` was 155,213,801 bytes,
+over the guest client's 128 MiB response limit. The GCC, GDB and Python
+source archives also exceed the ordinary 16 MiB checkout write limit.
+Use host Git to prepare the current matched checkout. The guest test
+downloads the earlier pinned histories from GitHub.
+
+The guest rebuilds the compiler and libraries, bootloaders, kernel,
+userspace and initramfs, then writes the GPT USB image to
+`/out/srvros.img`. The host extracts the image unmodified and boots it
+offline in a second UEFI VM with neither source disk attached. See
+`serial.log` and `boot/serial.log` in the evidence directory.
+
+To return to the source workspace, run
+`tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1` with the
+same `GIT_SELFHOST_DIR`. From the monitor, run
+
+```sh
+mount exfat virtio0 /devkit
+mount exfat virtio1 /out
+run /fat/bin/sh
+```
+
+In the shell, use the existing checkouts for another matched build.
+The preparation step requires unchanged inputs. It overwrites volatile
+SDK files and will reject unplanned edits.
+
+```sh
+source /devkit/sdk/env.sh
+/devkit/apply-sdk /devkit/sdk/checkout.edits
+/fat/bin/sh /build/sdk/rebuild.sh usb
+```
+
+The result is `/build/sdk/system/srvros.img`. The export command
+`/build/sdk/system/mkiso export-usb` needs a free destination name.
+Preserve or rename the previous `/out/srvros.img` before exporting again.
+Exit the shell and run `sync` at the monitor before closing the VM.
+
+### Verified workspace
+
+On 2026-12-22 the guest downloaded seven packs and prepared 1,658 SDK
+inputs using 29,054,849 bytes copied from the checkouts. It ran all
+252 kernel and 112 userspace manifest commands. The exported 218,103,808
+byte image matched the boot seed byte for byte. SHA-256 was
+`7ee7f13b7a7c83820f81af3d2b0d936f2f994ae689a4f54ef855200a52b5aa09`.
+An offline QEMU boot compiled and ran a C program and launched Sketch
+with its bundled resource. Both writable source volumes passed the
+guest and host filesystem checks.
+
+A persistent copy on the development machine is available with
+
+```sh
+tools/host-env.sh make run-devkit-sources SELFHOST_KVM=1 GIT_SELFHOST_DIR=.local/devkit/sources
+```
+
+## Repeat the test
+
+Use fresh output directories. Linux host prerequisites include Python 3,
+OpenSSL CLI, Git with http-backend, exfatprogs and the normal SrvrOS QEMU
+tooling. The host Git command creates an isolated bare repository, commits
+test data and serves Smart HTTP on 127.0.0.1 through a temporary TLS
+server. The public test CA goes into volatile guest storage. A temporary
+read-only volume supplies a random test credential. The private keys and the test server disappear at shutdown.
+
+```sh
+tools/host-env.sh make smoke-git-https SELFHOST_KVM=1 \
+  SELFHOST_USB_IMG=.local/devkit/srvros.img \
+  HTTPS_EVIDENCE=build/review/git-https
+```
+
+The guest builds its developer compiler, TLS libraries, libcurl, probe
+and Git. It checks certificate and name rejection, anonymous denial,
+credential URL matching, authenticated clone, fetch tracking without
+changing HEAD, fast-forward pull, push and stale push refusal. The server
+checks the new commit, its parent and contents with system Git and runs
+`git fsck --strict --full`. The guest reopens the checkout after reboot.
+The checkout's remote URL is temporary and will no longer work.
+The local test used a default Debian-style CA bundle. For other systems
+override `HTTPS_CA` with a public PEM bundle.
+
+To repeat just the portable Git checks with a host C compiler and Linux
+libcurl.so.4 run `python3 tools/test_git_https.py`. To create a source
+disk for manual builds after `make selfhost-sources`, run
+`python3 tools/devkit/https.py build/https-src.exfat`. Attach it with
+`HTTPS_VOLUME=build/https-src.exfat`, mount it at `/devkit` and run
+`run /fat/bin/sh /devkit/sdk/build.sh` at the monitor.
+
+### Install on the consolidated disk
+
+Use a previous successful 24-package smoke image and the matching
+native HTTPS build. The installer copies the offline image, attaches
+a temporary package volume and performs the installation inside
+SrvrOS. It verifies the SDK, installed files and filesystem. The second
+test uses a private copy of just the new disk. Keep the working copy
+outside `build/` so that `make distclean` preserves it.
+
+```sh
+python3 tools/install_devkit_https.py .local/devkit/srvros.img \
+  build/review/devkit-all/work.exfat build/review/git-https/work.exfat \
+  build/review/git-combined --kvm
+python3 tools/git_https_smoke.py .local/devkit/srvros.img \
+  build/review/git-combined-check --kvm \
+  --installed build/review/git-combined/work.exfat
+```
+
+Copy `build/review/git-combined/work.exfat` to a **new** working file
+and launch with `HTTPS_VOLUME` set to that file. The local-only Git is
+retained as `/devkit/sdk/bin/git-local`. The original Git build recipe
+on the combined disk still targets the offline profile. Rebuilding
+that recipe replaces the network client. Use the dedicated HTTPS
+source disk for a fresh network build.
+
+## Opt-in private GitHub check
+
+`tools/git_github_smoke.py` is a separate live test for an **owned,
+disposable private repository** named `OWNER/srvros-https-test-XXXXXXXXXX`
+with ten lowercase hex digits, initialized on main. Running it writes
+two commits to that repository. It uses the active GitHub CLI credential,
+which can have broader permissions than a single repository. Only run
+it with an explicitly authorized login and trusted boot image, disk and
+host. Use a fresh evidence directory for each run.
+
+```sh
+python3 tools/git_github_smoke.py .local/devkit/srvros.img \
+  .local/devkit/github.exfat build/review/private-check --kvm \
+  --write-private-test-repo OWNER/srvros-https-test-XXXXXXXXXX
+```
+
+The test copies the disk, uses a private Unix serial socket without a
+transcript and boots the UEFI image. SrvrOS must first receive an
+anonymous denial, then clone over verified TLS. The host adds a test
+file through the GitHub API so the guest can fetch without moving HEAD,
+fast-forward and verify the file. SrvrOS commits a second file and pushes.
+The host checks the resulting GitHub commit ID, parent and file contents.
+The credential volume closes on VM exit. The copied disk retains the test
+checkout, so treat the evidence directory as private.

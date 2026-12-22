@@ -4,6 +4,38 @@ For physical acceptance, follow the [device bringup standard](device-bringup.md)
 Run `make test-device-latency` for the [input and display timing](device-latency.md)
 recorder and replay tests. Host fixtures exercise synthetic observations.
 
+For [self-hosted development](devkit.md), run `make test-native-cc test-devkit-libc`
+through `tools/host-env.sh`. The compiler tests cover archive selection,
+failed links and x86-64 SSE encoding. The library tests cover math, wide
+characters, tokenization, memory reuse, locking and file handling.
+They also exercise the initial workspace metadata. Run `make test-vfs-time`
+for the pathname index and timestamp checks. `make smoke-selfhost-usb` exercises the onboard
+SDK, image rebuilds and offline boot. `make smoke-devkit` then needs that
+archive-capable USB image. Set `DEVKIT_TOOLS` and a new `DEVKIT_EVIDENCE`
+directory for each suite. Require successful builds and tests, writable
+exFAT checks and a successful reboot with the installed tools.
+
+For the combined disk, select `DEVKIT_TOOLS=all`. After reboot the
+test sources `/devkit/sdk/env.sh`, uses the installed commands by name
+and passes a freshly compiled GCC object to GDB. The source build and
+the reboot each use one writable virtio drive. The test runs offline.
+Use `python3 tools/test_devkit_metadata.py --full` to check the FAT,
+bitmap and inode layout with a temporary 1 GiB disk.
+
+For the [Git HTTPS client](git-https.md), run `python3 tools/test_git_https.py`
+on Linux and `tools/host-env.sh make smoke-git-https SELFHOST_KVM=1` with
+the correct `SELFHOST_USB_IMG`. Use a new `HTTPS_EVIDENCE` directory.
+The test creates a disposable loopback server with a generated credential.
+Check both certificate failures, anonymous denial, URL matching,
+the pushed commit on the server, stale push refusal,
+reboot and both guest and host filesystem checks.
+
+The [live GitHub source build](git-https.md#building-srvros-from-github)
+is opt-in. Run `tools/host-env.sh make smoke-git-selfhost SELFHOST_KVM=1`
+with the matched `SELFHOST_USB_IMG` and a fresh `GIT_SELFHOST_DIR`.
+It checks the seven pinned revisions, the adapted SDK inputs, full USB
+rebuild, both source filesystems and an independent offline UEFI boot.
+
 See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
 
 For ARM64 macOS image builds and interactive QEMU, use the
@@ -3727,6 +3759,16 @@ buffers, safe saved callbacks, retained claim release, healthy cache preservatio
 and continued global flush refusal for a retired writable disk. Removing the
 write tombstone is an explicit failing control. `test-usb-storage` also checks
 initializer/request/diagnostic ownership and closed diagnostic admission.
+
+`make test-usb-install` uses a simulated USB disk and file stream to check
+admission, late detection of nonzero bytes, write ordering, disconnects,
+short reads, failed writes, both flush barriers, mismatched readback and
+close failure. No raw device is opened. The [two-drive self-hosting test](selfhost.md#write-a-second-usb-drive-directly-in-srvros)
+uses `make smoke-selfhost-usb-write` to exercise the guest's actual xHCI,
+USB storage and filesystem code. Check `build/review/selfhost-usb-write/`
+for the two destination images and serial logs. Each write must reach
+`usbwrite: verified`. The negative controls deliberately try an invalid
+sector count, a partitioned boot drive, a missing image and a repeat write.
 
 `test-xhci` allocates 513 scratchpads plus two metadata pages and endpoint/controller
 backing for reclamation. Every free is poisoned and checked against halt/PCI/

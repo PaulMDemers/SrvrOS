@@ -54,6 +54,9 @@ void vfs_set_retire_callback(vfs_retire_fn callback);
  * these do not acquire/release storage ownership or authorize callbacks. */
 uint64_t vfs_view_write_begin(void);
 void vfs_view_write_end(uint64_t flags);
+/* Filesystem backends rewriting borrowed names in place must refresh the
+ * exact-path index before any lookup or releasing the VFS write view. */
+void vfs_reindex_borrowed_paths(void);
 bool vfs_view_snapshot_ready(void);
 void vfs_init(void);
 bool vfs_register_file(const char *path, uint64_t size, const void *private_data, vfs_read_all_fn read_all);

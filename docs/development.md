@@ -89,6 +89,30 @@ QEMU and a host C compiler). Run the same Make targets. Windows uses the Zig
 Windows archive and Limine's supplied `limine.exe`. Set `PYTHON=python` if the
 installation does not expose `python3`.
 
+## Developing applications in SrvrOS
+
+Use the [native C developer disk](native-cc.md) to compile and link a desktop
+application, assemble its bundle and launch it from Terminal in QEMU.
+The developer disk also includes sources to rebuild TinyCC and the C
+libraries inside the guest. The [kernel developer disk](native-kernel.md)
+adds a freestanding kernel build and a two-boot Q35 check.
+The [system developer disk](native-system.md) extends that build to userspace,
+all 14 desktop bundles, a fresh initramfs and a diskless live CD.
+The [self-hosting live system](selfhost.md) reproduces either a UEFI USB
+disk or a dual-boot CD from its onboard sources, including NASM and the BIOS
+and x86-64 UEFI builds of Limine. The rebuild needs no hard disk or network.
+A self-hosting guest can [write and verify a second USB drive](selfhost.md#write-a-second-usb-drive-directly-in-srvros)
+using the monitor's `usbwrite` command.
+
+For ongoing development, attach a [persistent developer volume](devkit.md)
+to an archive-capable self-hosting USB image. The volume contains source
+for local Git, Nano, CPython, build generators and compilers. Installed
+programs and projects survive the next boot. Select `DEVKIT_TOOLS=all`
+for a single 1 GiB disk including GCC, G++, GDB and the build tools.
+The optional [HTTPS workspace](git-https.md) adds static Mbed TLS,
+libcurl and Git 2.56.1 Smart HTTP with repository-specific credentials
+for small trusted repositories.
+
 ## Verification
 
 `make check-host` checks prerequisite programs, UEFI firmware, and submodule

@@ -1,5 +1,525 @@
 # MacBookAir6,1 — local bring-up
 
+## Self-hosted developer tools
+
+### December 22 Git HTTPS validation
+
+The [HTTPS developer workspace](../git-https.md) passed in a Q35 KVM
+guest using the December 22 UEFI image below. OS
+`ed685b4dd9d28e80218e28a98715251a8b56b89a` and Ports
+`d1868d11259b5c72c0c93de617ab3ff37a00906a` included local changes.
+The guest built Mbed TLS 3.6.8, libcurl 8.24.0 and the Git 1.8.2.3
+Smart HTTPS profile on a source-only disk. An offline guest installation
+then added the programs, archives, headers, notices and CA bundle to a
+copy of the consolidated developer disk. It rebuilt the HTTPS diagnostic
+from the installed files. The new 1 GiB image had 7,213 files and SHA-256
+`b4a19f49b3a6aee41f6d0c5857620b0ce402b2e5e5e150616bbae0e1b4661de5`.
+
+Both runs used e1000, DHCP and virtio entropy. The test server ran Git
+http-backend on the host loopback interface with a temporary CA. The
+probe and Git each refused an untrusted chain and an incorrect identity.
+With the correct trust anchor the guest cloned a real bare repository,
+fetched while leaving HEAD unchanged, fast-forwarded, committed and
+pushed. System Git checked the new commit, its parent and file contents,
+then passed strict fsck. The guest rejected a stale push after a further
+server commit. The checkout reopened cleanly after reboot. On the
+consolidated disk the guest pushed
+`9ad553c265343dbd6b270c29a9296ac20a28ba58`. That test used one
+writable disk. Guest and host filesystem checks passed.
+
+An independent boot of a copy of the network-enabled workspace passed all
+25 commands in the original combined toolchain regression, including the
+existing local Git merge. See `build/https/{final,combined,verify,all-check}` for logs and
+`build/https/SHA256SUMS` for checksums. The working copy is
+`.local/devkit/https.exfat`. This tests anonymous access on a disposable
+remote. No external repository or physical USB drive was changed.
+
+### December 22 combined developer disk
+
+On `device/macbookair6-1/native-cc`, the combined [developer volume](../devkit.md)
+used the same OS and Ports baselines below with local changes. The
+read-only UEFI image had SHA-256
+`7ee7f13b7a7c83820f81af3d2b0d936f2f994ae689a4f54ef855200a52b5aa09`.
+A single Q35 KVM boot with networking disabled built and checked all
+24 packages from `devkit-sources/all.exfat` on one writable 1 GiB virtio
+drive. A second boot mounted it read-write, reopened Git history, ran
+Python, GCC, G++, GDB, Ninja and CMake and left 7,093 files occupying
+35,987 of 65,519 clusters. The installed image had SHA-256
+`b8605e6eb3945422af8001f95465d5a14ff47b84b2ef781b92780be161538453`.
+
+On another boot a private copy passed all 25 shell commands including
+environment setup, Nano editing via PTY, scanner and parser generation,
+both build executors, and GDB disassembly of a new GCC object. The
+guest filesystem checks and host `fsck.exfat -n` were clean. See
+`build/review/devkit-all` and `build/review/devkit-all-verify`. The
+launcher uses an independent working copy under `.local/devkit`.
+The desktop check on a further copy opened Terminal, sourced the same
+environment, ran Git, Python and Ninja by name, and built an optimized
+C program in `/devkit/projects`. It printed `GCC_NATIVE_42`. The
+screenshot is `build/review/devkit-desktop/tools.png`. The VM exited
+after a clean filesystem check and sync. No physical drives were used.
+
+### December 22 VM validation
+
+The Q35 KVM run in `build/review/phase-stable` used the unmodified
+native-system CD as its seed. After a compiler change, the first attempt
+had left older startup objects in 88 userspace commands. The revised
+[bootstrap](../selfhost.md) recompiles them with a temporary compiler
+built against the staged SDK. Both builds logged `SELFHOST_REBOOTSTRAP`,
+252 kernel commands and 112 userspace commands. The first image passed
+the GPT, FAT32, guest-built EFI application and 2,204 source input checks.
+It booted read-only, regenerated the image in RAM and passed the archive,
+ELF and GNU Make tests before exporting the result.
+
+`first.img` and `srvros.img` were byte-identical at 218,103,808 bytes.
+SHA-256 was `7ee7f13b7a7c83820f81af3d2b0d936f2f994ae689a4f54ef855200a52b5aa09`.
+The successor booted with only the read-only USB image and no network.
+Its third build in RAM matched POSIX checksum 1157603497 and the byte
+count. Terminal launched Sketch, which loaded its bundled welcome
+resource and exited successfully. All three guest filesystem checks
+reported zero leaks and errors. The serial log and screenshots are in
+`build/review/phase-stable/boot`. The [developer disk guide](../devkit.md)
+includes the checksum verification and launch commands.
+
+On the same image, a fresh [developer volume](../devkit.md) built all
+19 default packages from sources and reopened the Git merge and Python
+3.10.19 on a writable mount after reboot. GDB built on a separate disk
+and repeated the disassembly and expression checks after reboot. Logs
+are in `build/review/stable-default` and `build/review/stable-gdb`.
+
+The GCC 4.2.4, G++, uClibc++, Ninja and CMake disk was built and
+rebooted on the earlier `phase-final/first.img`. That image and the
+successor have identical kernels, all 208 SDK files, TinyCC, ar and
+GNU Make. The guest built both GCC front ends, rebuilt the SrvrOS
+archive and ELF tools with GCC, and built Ninja and CMake from source.
+Both generated test projects ran. On `phase-stable/srvros.img`, a copy
+of the installed disk compiled and ran new optimized C and C++ examples,
+printed the Ninja version and ran the CMake script test. See
+`build/review/devkit-toolchain` and `build/review/verify-stable-toolchain`.
+All three developer disks passed guest and host read-only filesystem
+checks. The trials used disposable QEMU storage. Physical USB boot
+remains unverified.
+
+### December 21 VM validation
+
+On December 21 the archive SDK and GNU Make profile passed a Q35 KVM
+trial from the previous native-system CD. The first two 218,103,808-byte
+UEFI USB images were identical. Both had SHA-256
+`d53b307924c4c7359f626719bfffe761319ce5c8da49d7caf94ef7cf86e2759b`.
+The self-built loader booted the successor with no network or work disk.
+It rebuilt the media again, verified POSIX checksum 1598559885 and size,
+ran Terminal and opened the Sketch resource. Guest filesystem checks
+reported no leaks or errors. See `build/review/phase1b` for local logs.
+
+This trial covered 2,204 onboard inputs, 252 kernel compilation commands
+and 112 userspace build commands. The installed SDK linked and ran the
+same example twice, including a stripped binary. The later [developer
+volume](../devkit.md) trials pair this read-only image with disposable
+virtio storage for additional tool sources and programs. They share the
+OS and Ports baselines below. Physical USB acceptance remains pending.
+
+## Guest C development tools
+
+Local VM work on `device/macbookair6-1/native-cc` starts at OS `ed685b4dd`
+and Ports `d1868d11`. Scope covers a TinyCC static compiler, an optional
+SDK image and a guest build and launch check for an application bundle.
+No device installation or physical acceptance is planned.
+
+On December 21, the [guest compiler](../native-cc.md) passed the host link,
+app bundle and disposable Q35 tests with local OS and Ports changes over
+`ed685b4dd9d28e80218e28a98715251a8b56b89a` and
+`d1868d11259b5c72c0c93de617ab3ff37a00906a`. Apps remained at
+`c831f780e5b7ab95441fa23307cf8a639cee5985` and UI at
+`4c05fc09ce101ee503b26c2b84580a0916a1bded`. Guest make built Hello
+twice with different greeting resources. The second build launched on
+the desktop. Guest fsck reported zero leaks and errors. The tested developer
+disk SHA-256 was `3db46344094ba4bcad8bd8bff0a6dd9265966d548d23f5f4899bcaa83056bea0`.
+
+The December 21 Sketch follow-up used the same base revisions with the
+local SrvrApps guest recipe on `codex/native-sketch` and developer disk
+SHA-256 `a21e47c3f64eeff8a05641f8f8f9575c624eabfcb6051e9a3e48e449f5fa069b`.
+`make test-sketch-app`, `make test-native-cc` and `make smoke-native-sketch`
+passed. In Q35, Terminal built the unmodified Sketch source and opened
+`/fat/sdk/desksketch/Sketch.app`. The guest entry SHA-256 was
+`d20e8112ce1fe168740fdae2075c78ca8a05e3b4bca09744787b7d50f3dc16fb`.
+The welcome resource loaded, the saved BMP matched every expected pixel
+after undo and redo, and guest fsck reported zero leaks and errors. These
+results are for the developer VM only.
+
+The December 21 compiler bootstrap used the same local branches and bases
+with developer disk SHA-256
+`24f99fd254bafe29a58aadb9507276ed148d013f96eaab3522b094858539490b`.
+`make smoke-native-bootstrap` passed on disposable Q35 with 512 MiB.
+The first pass ran without the seed runtime. The second also ran without
+the seed compiler. The two guest compilers were byte-identical (SHA-256
+`ce6dfab40863d87bea79ce53bb3ba9d583e7b65daae18f176c00df85d70c3cb4`),
+as were both runtimes (SHA-256
+`04aa67f2ec5a4bc789baba588649dcd9b1428f488c4ddf8edffcc500c66e6d61`).
+Terminal used the second compiler for both Sketch build steps. The bundle
+entry SHA-256 was
+`3b2dab0d92111386116ad46d7d5677e8ca12818387c99dcb3adfd0586b756862`.
+Bundle validation, launch, resource loading, draw, undo, redo, pixel-exact
+save and clean exit passed. The installed app was unchanged. Guest fsck
+reported 679 files, 22886 clusters and zero leaks, FAT mismatches or errors.
+Host native compiler, Sketch and application bundle checks passed.
+The seed Hello and Sketch Q35 regressions also passed. A separate guest
+probe compiled by the second generation checked distinct thread-local
+errno addresses and independent pthread key values on a parent and child.
+No physical device was tested.
+
+## Q35 kernel built in SrvrOS
+
+The December 21 [kernel developer disk](../native-kernel.md) trial used
+the same OS, Ports, Apps and UI revisions recorded above with local source
+changes. Scope was QEMU only, one x86-64 CPU and 512 MiB. No device media,
+Ubuntu boot settings or hardware acceptance changed.
+
+`make test-native-cc` and `make smoke-native-kernel` passed. The first VM
+rebuilt TinyCC and its runtime with the seed runtime moved aside. With the
+seed compiler also moved aside, the new compiler built the kernel linker
+and compiled all 252 source entries. The guest linked a 5,480,152-byte
+ELF. The host verified byte identity after extracting it from the ISO.
+The second VM printed the native TinyCC marker, reached the monitor and
+ran `uname -a` successfully. A separate boot of the same ISO opened the
+desktop and Terminal, ran `uname -a` and listed `/fat/sdk/kernel`. All
+three filesystem checks reported 1985 files, 28598 clusters, zero leaks,
+zero FAT mismatches and zero errors.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Kernel developer disk before the test | `df5aa99dfb9536660a22684a87c6a733f13bdcae7418800b984163175f80960c` |
+| Guest-built kernel | `c2fe4e942d58e266a74e77607445498d4bc5b1d0f30b7fe4e84807f9cf60873c` |
+| Booted ISO | `a34220e9f1664e182667c772ed5ed7d0d2089261deaadff3d33f211347c3f93d` |
+
+The interactive `make run-native-kernel` target also reached the monitor
+with headless QEMU and preserved the backing disk byte for byte. After
+the TinyCC section storage change, `make smoke-native-bootstrap` passed
+both generation comparisons and the complete Sketch desktop and save test.
+
+The ordinary host kernel build remains separate. This VM profile skips
+firmware S3 and the unused Broadwell experiments. The host supplies the
+initial seed, source staging, bootloader, initramfs and ISO packaging.
+
+## Q35 live CD built in SrvrOS
+
+The December 21 [native system trial](../native-system.md) used the same
+local source bases as the kernel trial. Both VMs used QEMU 10.2.1, Q35,
+one x86-64 CPU and 1 GiB. The build used KVM and a temporary VirtIO disk
+in host RAM. The seed OS provided a running shell, make, initial compiler,
+headers, staged sources and existing Limine BIOS assets.
+
+In one boot, SrvrOS rebuilt the runtime and TinyCC, linked the 252-object
+kernel and ran 112 userspace compilation and link commands. It assembled
+14 application bundles and wrote the 112 MiB exFAT system volume, ustar
+initramfs and 125,437,952-byte bootable CD image. Guest fsck reported
+2,412 files and 21,035 clusters with zero leaks, FAT mismatches or errors.
+
+The host copied the CD unchanged and verified the kernel, boot assets,
+archive members and all 387 installed files. Independent exfatprogs
+1.3.2 read-only verification found 66 directories and 387 files, clean.
+With software CPU emulation and only this CD attached, the new kernel
+and init reached the monitor. The startup script returned zero and ps
+listed svscan. The installed compiler built a new C program that printed
+its source path and returned zero. Terminal ran uname and ls. Sketch
+opened its bundled resource and exited cleanly. Live fsck reported 394
+files and 24,576 clusters with zero leaks, FAT mismatches or errors.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| System developer disk before the test | `94501b3603363cf1b05508b325a3350fe9b22e8ade0377809cf46d7b7282f5f9` |
+| Guest-built TinyCC | `8f45cf08cc0684a3e653d2ce39a5fbf24200d8a3cdf24a7ea7c4c89491994f0c` |
+| Guest-built kernel | `c2fe4e942d58e266a74e77607445498d4bc5b1d0f30b7fe4e84807f9cf60873c` |
+| Guest-built init | `39046936759d7f5255f9046fff5f38f8d511dc570a9ef47be5778ecd460227bd` |
+| Guest-built initramfs | `2f4c9c3746237aab7d43e371c0d9605aa7ada9cc1d975ca66f45bbb12def425e` |
+| Guest-built CD | `459fa898570d573768b950cbffc9b1a7c51f3eb7eaf501b15cb2b38ce393288f` |
+
+A second clean run of `make smoke-native-system` passed with KVM in
+both VMs. A byte comparison of the two guest-built CDs matched.
+The ordinary ISO reader extracted the CD without permission overrides.
+
+This is a volatile Q35 BIOS system. Physical media, firmware boot settings
+and device qualification remain unchanged.
+
+## Reproducing the Q35 CD inside SrvrOS
+
+The December 21 [self-hosting trial](../selfhost.md) used the same local
+checkout and recorded OS, Ports, Apps and UI bases as the native system
+trial. Scope was QEMU 10.2.1 with KVM, Q35, BIOS, one CPU and 1536 MiB.
+No physical device media or firmware settings changed.
+
+The transition booted the previous 125,437,952-byte guest CD. A temporary
+Limine command-line edit selected VirtIO. The first drive was an exact
+copy of that CD's system filesystem. The second supplied a project tree
+with 1,719 inputs and no old ELF products. The live shell, make and
+compiler rebuilt the toolchain, kernel, userspace and image writer.
+The new CD contained all 387 installed files plus a 512 MiB build
+workspace with only its allocated prefix stored in the initramfs.
+The bootloader inputs remained the pinned Limine BIOS files.
+
+The next session ran the onboard rebuild script from that CD. Both
+`/fat` and `/build` were RAM volumes. The kernel linked from 252 objects,
+userspace completed 112 compilation and link commands, and the guest
+published its next ISO in RAM. The guest mounted the separate export
+volume after the build. Its exported image matched the parent CD byte
+for byte. Checks of the live, build and export volumes reported zero
+leaks, FAT mismatches and errors.
+
+The exported CD then passed `make smoke-selfhost-offline SELFHOST_KVM=1`
+with no hard disk and no network device. The single monitor command
+`run /fat/bin/sh /build/sdk/rebuild.sh` reproduced the system from
+onboard sources. Guest cksum reported `1506194873 180410368`, matching
+the boot CD. The build volume passed fsck with 2,124 files and 19,713
+clusters. The live shell compiled and ran a new C program. Terminal ran
+uname and ls, and Sketch opened its welcome resource and exited cleanly.
+The final live fsck reported 394 files, 24,577 clusters and zero leaks,
+FAT mismatches or errors.
+
+Independent exfatprogs 1.3.2 checks found both the original live volume
+and the expanded source volume clean. The host build and
+`test-posix-capture`, `test-initramfs` and `test-native-cc` passed.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Transition CD | `459fa898570d573768b950cbffc9b1a7c51f3eb7eaf501b15cb2b38ce393288f` |
+| Self-hosting kernel | `b099e4fa95610e1ede51a9e1ee2ca1f159080d814e8bb5f5eb9d9f3cf67fff6d` |
+| Rebuild input manifest | `81c0da976e47719dcf0d43fecf303a895b873532d9f26a7b791d85134605aaab` |
+| Self-hosting initramfs | `256cb0618086e888b3110def36b4a092312113cb3a9b5c655f78b152d44f25bb` |
+| Parent and exported 180,410,368-byte CDs | `7a975ca5576b8360bc545243a00f4f012247cc2249107aca133ac7120446b69a` |
+
+### Guest-built Limine BIOS CD
+
+The December 21 follow-up uses the same local OS, Ports, Apps and UI
+bases as above. The [BIOS source port](../../ports/srvros/limine/PORT.md)
+uses Limine tag v11.4.1 at `1276c44024e708f25a5aa13e3c7dc58a5c205a64`,
+NASM 2.10.09 and TinyCC 0.9.27. Scope is the single-CPU Q35 BIOS VM
+with KVM and 1536 MiB. No hardware, UEFI or installer changes.
+
+The existing native-system CD booted the initial session. The transition
+disk supplied 1,944 inputs without either Limine binary. The running guest
+built the native toolchain, i386 compiler, NASM, ld32 and limlzpack. It
+linked 56 objects into a 225,962-byte loader and compressed its 61,364-byte
+stage 2. NASM produced a 30,720-byte CD boot image. The guest then rebuilt
+the 252 kernel objects and ran all 112 userspace commands. Verification
+compared the boot files against the guest products and checked the El Torito
+information table. Independent read-only exfatprogs 1.3.2 checks found
+the live volume (388 files) and expanded workspace (1,944 files) clean.
+The CD contained the assembled decompressor and compressed stage 2 with
+a CRC matching the linked prefix.
+
+The next VM booted through this Limine and rebuilt in RAM, then mounted
+the export volume. The exported CD was byte-identical to the first.
+A third VM booted the export with no disk or network device and ran
+`run /fat/bin/sh /build/sdk/rebuild.sh`. Guest cksum matched the boot CD
+at `3858207912 186529792`. The guest compiled and ran a C program, opened
+Terminal and loaded the Sketch welcome resource. Both applications exited
+successfully. The build, live and export filesystem checks reported zero
+leaks, FAT mismatches or errors. Evidence is in `build/review/selfhost/`
+under `transition`, `rebuild` and `boot`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Limine CD boot image with ISO boot table | `f9650fddf29a66c8a47dbe1d2b9ce47b78145266934a64ea4569a8e186b185fb` |
+| limine-bios.sys | `81d34a31d6dfcb86b34623349f254402d0321eedbb4646fb42833a6235086185` |
+| Rebuild input manifest | `af5a11cf032b962ae00cf2b706cbd7826735f7efa95d1e26389acfa405ee5069` |
+| Initramfs | `1c48036f3802e726ec379c71310c9b188dd657240b55eed943e82c62c2f42de3` |
+| 186,529,792-byte CD | `4a689e3b96c74060f28806e83b97dbf53b868c3cf6c3273a2ad9c28fbd6dd309` |
+
+### Guest-built Limine UEFI CD
+
+The December 21 x86-64 UEFI follow-up uses the local changes over OS
+`ed685b4dd9d28e80218e28a98715251a8b56b89a`, Ports
+`d1868d11259b5c72c0c93de617ab3ff37a00906a`, Apps
+`c831f780e5b7ab95441fa23307cf8a639cee5985` and UI
+`4c05fc09ce101ee503b26c2b84580a0916a1bded`. The [Limine port](../../ports/srvros/limine/PORT.md)
+adds the headers from PicoEFI `f8a9b101530051eee98c4a6457ccbd91dfb5caa9`
+to the same upstream pins used by the BIOS CD.
+
+The initial native-system CD booted once with the source-only workspace.
+The guest built both Limine loaders. Its PE linker processed 51 ELF64
+objects and recorded 586 DIR64 relocation sites. SrvrOS created the FAT16
+image in memory with the new EFI application under `EFI/BOOT`. The El Torito
+catalog lists BIOS at LBA 25 and UEFI at LBA 40. Read-only fsck.fat 4.2
+passed, mtools recovered the exact guest executable and objdump identified
+the PE32+ EFI application. Independent exfatprogs 1.3.2 checks found both
+the 389-file live system and 2,121-file workspace clean. The kernel and
+BIOS system file retained their earlier SHA-256 values.
+
+OVMF started the guest-built loader on a single-CPU Q35 KVM VM with
+1536 MiB and Secure Boot disabled. The kernel reached the monitor with
+a 1280×800 framebuffer, RAM system volume and RAM source workspace.
+The OVMF code and temporary variable store provide VM firmware only.
+No device firmware, boot settings or physical disks changed.
+
+That UEFI session rebuilt both loaders, 252 kernel objects and all 112
+userspace commands before exporting its complete CD. It matched the
+parent byte for byte. The exported ISO then booted through UEFI with
+no disk or network device and ran the same guest build. Guest cksum
+matched at `554157071 194492416`. The build volume had 2,662 files and
+21,944 clusters. Terminal ran its checks and Sketch read its bundled
+welcome resource. Both exited successfully. A separate BIOS boot of
+the exported CD reached the monitor and verified the fresh workspace.
+All guest filesystem checks reported zero leaks, FAT mismatches or
+errors. Logs and desktop captures are under `build/review/selfhost-uefi/`.
+See the [rebuild guide](../selfhost.md) for the guest command and
+the OVMF launch targets.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| BOOTX64.EFI, 303,104 bytes | `f4246dd8e6ecf1f1a4079826945a2f60b623d2cbea4b1aa514913a37cf050a47` |
+| FAT16 image, 4 MiB | `216481ff7972a4efcc4cfbb238343b884dce0ebfa6191116eeb2bab96a86788b` |
+| Source manifest | `805dfe2ac18f29eb0cfa9c57ac804e11ca869c7ba04c81733fa3f6b8374d3f0d` |
+| Initramfs | `3d8d747a0632f0f6d57bda73c288ef95796a7eb74c1b2fdc6ff653c3d881b05c` |
+| Dual-boot CD, 194,492,416 bytes | `2f9943329a7d25683c233359da65f321e522da44cbdca4a62243dbfcf1196a5c` |
+
+### Guest-built UEFI USB disk
+
+The December 21 USB test used the same local checkouts as the UEFI CD
+above. The [guest build](../selfhost.md) now creates a complete 208 MiB
+raw disk with a protective MBR, primary and backup GPTs and a 206 MiB
+FAT32 EFI system partition at LBA 2048. The fallback loader and kernel
+matched the UEFI CD's guest-built binaries. Independent `sgdisk -v` and
+`fsck.fat -n` checks passed. mtools read the EFI application, configuration,
+kernel and initramfs. Read-only exFAT checks found the 389-file system and
+2,122-file source tree clean.
+
+OVMF booted the image through QEMU xHCI removable USB storage on a Q35
+KVM VM with one CPU, 1536 MiB RAM and Secure Boot disabled. SrvrOS found
+`usb0` read-only with 425,984 sectors of 512 bytes. Both the live system
+and the build workspace mounted from RAM. This test covers the VM only.
+No physical media or firmware settings changed.
+
+The USB-booted guest rebuilt the compiler, libraries, NASM, both Limine
+loaders, kernel, userspace, bundles and boot disk. After the build, the
+guest mounted a separate VirtIO volume at `/out` and exported the image.
+It matched `first.img` byte for byte. OVMF then booted that export as the
+only storage device with networking disabled.
+
+The isolated rebuild produced guest `cksum` output `2231461300 218103808`,
+matching the boot disk. The first desktop check missed Sketch's success
+line when its output interleaved with the desktop log. The check now
+matches the desktop's exit status for the launched PID. Running
+`make smoke-selfhost-usb-offline SELFHOST_KVM=1` on the unchanged export
+passed another complete rebuild, checksum comparison, C compile and run,
+Terminal, Sketch and filesystem checks. Evidence is in
+`build/review/selfhost-usb/`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Source manifest | `65b9eaffc9177ae9c59e1c0d65d81ad83201d6423a41195c88fb0c16ad192ac3` |
+| Initramfs | `9661af4790678c11bec41d8035c28f5d62ae9989ae1750d42e881dda3984b931` |
+| FAT32 partition | `c1a0ac93eb26811bf808ad3bc8ae50e0468793eecfe8446925c8880589f38370` |
+| USB disk, 218,103,808 bytes | `96c10e7faeef087007c6f7f1369fa606a0982b7069682ca443fd3a8bce53da8c` |
+
+### Direct USB writes from a self-hosting session
+
+The December 21 Q35 trial uses the same source revisions as the USB
+disk test above. The [self-hosting monitor](../selfhost.md#write-a-second-usb-drive-directly-in-srvros)
+can claim a blank removable USB disk for an installation. The command
+uses the storage driver directly while holding exclusive ownership.
+Ordinary disk and partition callbacks stay read-only. The guest validates
+the image and destination, flushes the payload before writing GPT metadata,
+flushes again and reads back the written ranges. Host tests
+`test-usb-install` and `test-usb-storage` passed.
+
+The one-time guest build produced a 208 MiB seed with 2,123 source files.
+OVMF booted that disk with a new empty 256 MiB USB disk on the same xHCI
+controller. No CD, VirtIO storage, shared filesystem or network device was
+present. SrvrOS refused an incorrect sector count, a write to the
+partitioned boot drive and a write before building the source image.
+No physical disks or firmware settings were changed.
+
+The seed rebuilt the complete disk in RAM and wrote the 256 MiB device
+through `usb1`. Guest readback passed. A second write stopped at the
+first nonzero byte, offset 1,048,576. The failure after the verification
+line in the serial log is this expected negative test. Independent
+`sgdisk -v`, `fsck.fat -n` and `fsck.exfat -n` checks passed. The EFI
+partition matched the source exactly and the backup GPT moved to the
+end of the target. OVMF booted the larger drive as `usb0` with the seed
+removed and another blank 208 MiB drive attached.
+
+The 256 MiB drive rebuilt and wrote its 208 MiB successor. Readback
+passed and `cmp` found the final drive identical to the seed. Both writes
+used the guest's USB driver with no host partitioning, formatting or
+image transfer. With only the final USB disk attached, the VM compiled
+and ran a C program, launched Terminal and Sketch and passed the
+filesystem checks. The test used Q35/KVM, 1536 MiB RAM, OVMF with
+Secure Boot disabled and QEMU removable USB drives. Evidence is in
+`build/review/selfhost-usb-write/` under `larger/`, `srvros/` and `boot/`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Source manifest | `658b46f3883d74a756e9d0ee001e887783b3f877e1a2a566d74460477e9a6634` |
+| Kernel | `6930577628c80f3912db9764eb914c4f008cb36bc7d6dd4de72484ff752e3b88` |
+| Initramfs | `a5ebe465d39a6929e9b6ba6ecc2bc599def0a9ce460173fdfaaee45e155831e8` |
+| FAT32 partition on all three drives | `3c9b06a1bfabb1855f3ed354f343807e007654d37b6c1edfe98fdbbd4e5f45d5` |
+| 256 MiB drive | `74211993937d40b3fb404a68a93d6f07fa027fef68e866684c20d12511e077c1` |
+| 208 MiB seed and final drive | `be4cf397fa7d5269177516ab80450e106c05cef0c58b6fa8799590f492c1ad47` |
+
+### Physical self-hosting USB preparation
+
+The December 21 Air6,1 follow-up covers one seed disk. The device branch
+is `device/macbookair6-1/native-cc` at `ed685b4dd` with the same local
+changes and companion revisions as the direct USB write tests. Scope is
+capacity-specific image staging, boot rehearsal and first-drive provisioning.
+The mounted workspace was backed up and compared before staging. Ubuntu
+remains the recovery default. Installed SrvrOS releases `b82ac23536a5cb9b`
+and `8d4bdf35e84b8260` and both recovery copies passed their manifest checks.
+No change to the internal ESP or firmware boot order is planned. A physical
+boot and a second physical USB drive are outside this preparation run.
+
+The [capacity rehearsal](../selfhost.md#rehearse-a-usb-drives-exact-capacity)
+passed on a 121,145,344-sector virtual disk. The guest wrote the large
+disk, verified it and booted it alone under OVMF. The staged ESP SHA-256
+matched the preceding two-drive test. Ubuntu provisioned the authorized
+57.8 GiB USB disk with the guest-built payload and both GPTs. Direct
+readback matched all written ranges. A separate read-only mount verified
+the EFI loader, configuration, kernel and initramfs against the stage.
+The drive was unmounted. The private backup of the previous workspace
+passed a restore check of all 244 files. The old exFAT workspace is no
+longer attached. The boot order and Ubuntu boot ID were unchanged.
+Physical boot, input, rebuild and second-drive acceptance remain pending.
+
+### Offline two-drive preparation
+
+The December 21 follow-up on the same local checkout covers a separate,
+approved second USB disk and the [attended offline test](../selfhost.md#attended-offline-usb-test-on-the-prepared-air61).
+Both disks report the same model, 121,145,344 sectors and 512-byte logical
+blocks. The seed was disconnected during preparation. The old Xubuntu
+partition layout on the second disk was removed. All 218,103,808 bytes
+that the installer checks, including the backup GPT region, read back as
+zero with direct I/O. Ubuntu reported no partitions or filesystem after a
+rescan. The unused gap was not sanitized. The private launcher checks serial
+numbers in Ubuntu. In SrvrOS the seed must have the sole EFI partition
+and the destination must be blank. The launcher does not arm BootNext.
+The physical build, write and successor boot require an attended return.
+
+The two-drive Q35/OVMF keyboard rehearsal used two 121,145,344-sector
+virtual drives. The guest rebuilt from the seed, wrote the blank drive and
+reported successful readback. The initial harness expected a filesystem
+check before requesting one. The resulting drive independently matched
+the verified disk ranges and booted by itself. Both `fsck /build` and
+`fsck /fat` passed on that boot. The offline launcher also passed simulated
+reversed drive order, missing seed, cancellation, nonzero backup region
+and return comparison checks. Evidence is under
+`build/review/selfhost-usb-pair/`. These checks do not establish native boot.
+
+### Physical USB return and development baseline
+
+The operator reported a failed boot on December 21. The last confirmed
+stage was the attended launcher’s preflight with the seed and blank target.
+Ubuntu returned with a new boot ID and both installed recovery payloads
+matched their manifests. The attached target showed no partition. The
+failure stage and cause remain unknown. Native testing is paused pending
+the USB hubs.
+
+For continued development, the 62,026,416,128-byte virtual seed and
+SrvrOS-written successor compared equal across the boot data, unused gap
+and backup GPT. Each booted separately under Q35/KVM and OVMF with one
+read-only USB disk and no NIC. Both passed the compiler, Terminal, Sketch
+and filesystem checks. These are the virtual images from the keyboard
+rehearsal. The physical attempt produced no confirmed successor.
+Evidence is in `build/review/selfhost-usb-pair/qemu-acceptance/`.
+
 ## Unified Home controls and battery idle dimming
 
 Branch `device/macbookair6-1/unified-home` starts at `db4e238eb` with

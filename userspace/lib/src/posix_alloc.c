@@ -15,6 +15,7 @@
 
 #define ALIGNMENT 16
 #define HEAP_CHUNK_SIZE (64 * 1024)
+#ifndef SRVROS_DEVKIT_HEAP
 #define HEAP_MAX_BLOCKS 8192
 
 struct block_header {
@@ -27,6 +28,7 @@ struct block_header {
 
 static struct block_header *heap_head;
 static struct block_header *heap_tail;
+#endif
 static int heap_lock_word;
 
 struct aligned_allocation {
@@ -40,6 +42,7 @@ static size_t align_size(size_t size) {
     return (size + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
 }
 
+#ifndef SRVROS_DEVKIT_HEAP
 static void recompute_tail(void) {
     heap_tail = heap_head;
     for (size_t guard = 0; heap_tail != 0 && heap_tail->next != 0 && guard < HEAP_MAX_BLOCKS; guard++) {
@@ -47,6 +50,13 @@ static void recompute_tail(void) {
     }
 }
 
+#endif
+
+#ifdef SRVROS_DEVKIT_HEAP
+#include "devkit_lock.h"
+static void heap_lock(void) { devkit_lock(&heap_lock_word); }
+static void heap_unlock(void) { devkit_unlock(&heap_lock_word); }
+#else
 static void heap_lock(void) {
     int expected = 0;
     while (!__atomic_compare_exchange_n(&heap_lock_word,
@@ -65,6 +75,11 @@ static void heap_unlock(void) {
     (void)srv_futex_wake((uint32_t *)&heap_lock_word, UINT64_MAX);
 }
 
+#endif
+
+#ifdef SRVROS_DEVKIT_HEAP
+#include "devkit_heap.inc"
+#else
 static void split_block(struct block_header *block, size_t size) {
     if (block->size < size + sizeof(struct block_header) + ALIGNMENT) {
         return;
@@ -192,6 +207,13 @@ static struct block_header *find_heap_block(void *ptr) {
     return 0;
 }
 
+static void release_block(struct block_header *block) {
+    block->free = 1;
+    coalesce();
+    recompute_tail();
+}
+#endif
+
 void free(void *ptr) {
     if (ptr == 0) {
         return;
@@ -210,9 +232,7 @@ void free(void *ptr) {
         heap_unlock();
         return;
     }
-    block->free = 1;
-    coalesce();
-    recompute_tail();
+    release_block(block);
     heap_unlock();
 }
 

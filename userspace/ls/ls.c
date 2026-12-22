@@ -1,12 +1,17 @@
 #include <srvros/cli.h>
 #include <srvros/sys.h>
 
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 
-#define CHILD_MAX 64
-#define NAME_MAX 64
+#define LS_CHILD_MAX 64
+#define LS_NAME_MAX 64
 
-static int seen(char names[CHILD_MAX][NAME_MAX], size_t count, const char *name) {
+static int seen(char names[LS_CHILD_MAX][LS_NAME_MAX], size_t count, const char *name) {
     for (size_t i = 0; i < count; i++) {
         if (cli_streq(names[i], name)) {
             return 1;
@@ -15,11 +20,11 @@ static int seen(char names[CHILD_MAX][NAME_MAX], size_t count, const char *name)
     return 0;
 }
 
-static void remember(char names[CHILD_MAX][NAME_MAX], size_t *count, const char *name) {
-    if (*count >= CHILD_MAX || seen(names, *count, name)) {
+static void remember(char names[LS_CHILD_MAX][LS_NAME_MAX], size_t *count, const char *name) {
+    if (*count >= LS_CHILD_MAX || seen(names, *count, name)) {
         return;
     }
-    cli_copy(names[*count], NAME_MAX, name);
+    cli_copy(names[*count], LS_NAME_MAX, name);
     (*count)++;
 }
 
@@ -64,7 +69,7 @@ static int list_target(const char *target_arg, int long_format, int all, int dir
     char target[CLI_PATH_MAX];
     char prefix[CLI_PATH_MAX];
     char path[CLI_PATH_MAX];
-    char names[CHILD_MAX][NAME_MAX];
+    char names[LS_CHILD_MAX][LS_NAME_MAX];
     size_t name_count = 0;
     uint64_t size = 0;
     int found = 0;
@@ -109,7 +114,7 @@ static int list_target(const char *target_arg, int long_format, int all, int dir
         }
 
         const char *rest = path + cli_strlen(prefix);
-        char child[NAME_MAX];
+        char child[LS_NAME_MAX];
         size_t child_len = 0;
         int dir = 0;
         while (rest[child_len] != '\0' && rest[child_len] != '/' && child_len + 1 < sizeof(child)) {
@@ -146,16 +151,169 @@ static int list_target(const char *target_arg, int long_format, int all, int dir
     return 0;
 }
 
+/* Read each timestamp once before sorting. Keep the original spelling
+ * of file operands and reserve headings for directory contents. */
+struct listed_entry {
+    char *name;
+    struct timespec modified;
+    uint64_t inode;
+    uint64_t size;
+    int directory;
+};
+
+struct entry_list {
+    struct listed_entry *items;
+    size_t count;
+    size_t capacity;
+};
+
+static int compare_time(const void *left, const void *right) {
+    const struct listed_entry *a = left;
+    const struct listed_entry *b = right;
+    if (a->modified.tv_sec != b->modified.tv_sec) {
+        return a->modified.tv_sec > b->modified.tv_sec ? -1 : 1;
+    }
+    if (a->modified.tv_nsec != b->modified.tv_nsec) {
+        return a->modified.tv_nsec > b->modified.tv_nsec ? -1 : 1;
+    }
+    return strcmp(a->name, b->name);
+}
+
+static void free_list(struct entry_list *list) {
+    for (size_t i = 0; i < list->count; ++i) {
+        free(list->items[i].name);
+    }
+    free(list->items);
+}
+
+static int add_entry(struct entry_list *list, const char *path, const char *name, int follow) {
+    struct stat info;
+    if ((follow ? stat(path, &info) : lstat(path, &info)) < 0) {
+        perror(path);
+        return 1;
+    }
+    if (list->count == list->capacity) {
+        if (list->capacity > SIZE_MAX / 2 / sizeof(*list->items)) {
+            return 1;
+        }
+        size_t capacity = list->capacity ? list->capacity * 2 : 16;
+        struct listed_entry *items = realloc(list->items, capacity * sizeof(*items));
+        if (!items) {
+            perror("ls");
+            return 1;
+        }
+        list->items = items;
+        list->capacity = capacity;
+    }
+    struct listed_entry *entry = &list->items[list->count];
+    entry->name = strdup(name);
+    if (!entry->name) {
+        perror("ls");
+        return 1;
+    }
+    entry->size = info.st_size;
+    entry->inode = info.st_ino;
+    entry->modified = info.st_mtim;
+    entry->directory = S_ISDIR(info.st_mode);
+    ++list->count;
+    return 0;
+}
+
+static void print_listing(const struct listed_entry *entry, int long_format, int show_inode) {
+    if (show_inode) {
+        cli_putn(entry->inode);
+        cli_puts(" ");
+    }
+    print_entry(entry->name, entry->size, entry->directory, long_format);
+}
+
+static int list_directory(const char *target, int all, int follow, int long_format,
+                          int by_time, int show_inode) {
+    DIR *directory = opendir(target);
+    if (!directory) {
+        perror(target);
+        return 1;
+    }
+    struct entry_list list = {0};
+    int status = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *item = readdir(directory);
+        if (!item) {
+            if (errno) {
+                perror(target);
+                status = 1;
+            }
+            break;
+        }
+        if (!all && hidden_name(item->d_name)) {
+            continue;
+        }
+        char path[CLI_PATH_MAX];
+        if (!cli_join_path(path, sizeof(path), target, item->d_name)) {
+            cli_puts("ls: path too long\n");
+            status = 1;
+            continue;
+        }
+        status |= add_entry(&list, path, item->d_name, follow);
+    }
+    closedir(directory);
+    if (by_time && list.count > 1) {
+        qsort(list.items, list.count, sizeof(*list.items), compare_time);
+    }
+    for (size_t i = 0; i < list.count; ++i) {
+        struct listed_entry *entry = &list.items[i];
+        print_listing(entry, long_format, show_inode);
+    }
+    free_list(&list);
+    return status;
+}
+
+static int list_operands(const char **targets, int count, int all, int follow,
+                         int long_format, int directory_only, int by_time, int show_inode) {
+    struct entry_list list = {0};
+    int status = 0;
+    for (int i = 0; i < count; ++i) {
+        status |= add_entry(&list, targets[i], targets[i], follow);
+    }
+    if (by_time && list.count > 1) {
+        qsort(list.items, list.count, sizeof(*list.items), compare_time);
+    }
+    for (size_t i = 0; i < list.count; ++i) {
+        struct listed_entry *entry = &list.items[i];
+        if (directory_only || !entry->directory) {
+            print_listing(entry, long_format, show_inode);
+        }
+    }
+    for (size_t i = 0; !directory_only && i < list.count; ++i) {
+        struct listed_entry *entry = &list.items[i];
+        if (!entry->directory) {
+            continue;
+        }
+        if (count > 1) {
+            cli_puts(entry->name);
+            cli_puts(":\n");
+        }
+        status |= list_directory(entry->name, all, follow, long_format, by_time, show_inode);
+    }
+    free_list(&list);
+    return status;
+}
+
 int main(int argc, char **argv) {
     const char *targets[16];
     int target_count = 0;
     int long_format = 0;
     int all = 0;
     int directory_only = 0;
+    int by_time = 0;
+    int show_inode = 0;
+    int follow = 0;
     int status = 0;
 
     if (argc > 1 && cli_is_help_arg(argv[1])) {
         cli_puts("usage: ls [-1adl] [path ...]\n");
+        cli_puts("       ls [-1adilLt] [path ...]  -i inode, -t newest first, -L follow links\n");
         return 0;
     }
     int options_done = 0;
@@ -169,6 +327,10 @@ int main(int argc, char **argv) {
             }
             if (cli_streq(argv[i], "--directory")) {
                 directory_only = 1;
+                continue;
+            }
+            if (cli_streq(argv[i], "--inode")) {
+                show_inode = 1;
                 continue;
             }
             if (cli_streq(argv[i], "--long")) {
@@ -185,6 +347,12 @@ int main(int argc, char **argv) {
                     all = 1;
                 } else if (argv[i][j] == 'd') {
                     directory_only = 1;
+                } else if (argv[i][j] == 'i') {
+                    show_inode = 1;
+                } else if (argv[i][j] == 't') {
+                    by_time = 1;
+                } else if (argv[i][j] == 'L') {
+                    follow = 1;
                 } else if (argv[i][j] == '1') {
                     continue;
                 } else {
@@ -200,7 +368,11 @@ int main(int argc, char **argv) {
         }
     }
     if (target_count == 0) {
-        targets[target_count++] = "/";
+        targets[target_count++] = (by_time || follow || show_inode) ? "." : "/";
+    }
+    if (by_time || follow || show_inode) {
+        return list_operands(targets, target_count, all, follow, long_format, directory_only,
+                             by_time, show_inode);
     }
     for (int i = 0; i < target_count; i++) {
         if (i > 0) {

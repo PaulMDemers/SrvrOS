@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "example.hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "entry": "bin/hello",
+  "platform": "x86_64-srvros",
+  "sdk": 1
+}

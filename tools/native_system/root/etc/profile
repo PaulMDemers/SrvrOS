@@ -1,0 +1,5 @@
+export PATH=/fat/bin:/:/fat
+export TMPDIR=/fat/tmp
+export HOME=/fat/home
+export PS1='\w $ '
+alias ll='ls /fat/bin'

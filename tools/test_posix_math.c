@@ -11,6 +11,11 @@ static void close_to(double actual, double expected) {
 }
 
 int main(void) {
+    assert(copysign(-3.5, 0.0) == 3.5 && signbit(copysign(0.0, -0.0)));
+    assert(hypot(-3.0, 4.0) == 5.0 && !signbit(hypot(-0.0, 0.0)));
+    assert(isinf(hypot(NAN, -INFINITY)) && isnan(hypot(NAN, 2.0)));
+    close_to(hypot(3e250, 4e250), 5e250);
+    close_to(hypot(3e-250, 4e-250), 5e-250);
     close_to(sqrt(1e100), 1e50);
     close_to(sqrt(1e-300), 1e-150);
     close_to(sqrt(DBL_TRUE_MIN), 0x1p-537);
