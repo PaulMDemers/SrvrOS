@@ -11441,3 +11441,27 @@ worker reply is needed to finish. Other moves retain the previous
 short limits. No production scheduler, 100 Hz tick, USB timing or
 kernel changes. Keep PSR unchanged, GPU reset, retirement and VT-d
 blocked, SSD undisturbed and Wi-Fi fenced.
+
+#### 2026-12-22 · Scripted stop VM
+
+Source `c6317ed00`, release `90939aa338a4380d`. Same scan kernel
+and component pins. Desktop archive SHA-256
+`46716add64fed6dba8b826a43733e547a96d541ab6d7fab223b1ecb36daad8cc`.
+
+```sh
+make -s -j2 pro121-coop
+python3 tools/pro121_coop_stage.py
+python3 tools/pro121_defer_smoke.py 90939aa338a4380d --coop
+```
+
+Exact-stage Q35 saved all 96 records, including all 16 scripted stops.
+Refusal caused zero pre-copy waits, zero eligible hits and zero stop
+fits. The 16 unconditional stop copies reached ordering in 4726–13708 µs.
+Worker controls recorded 15 stale and 22 late. Virtual USB unmounted
+and guest reset automatically. VM exit SHA-256
+`c45e261c2bf0dda00b28c99197b59551fbbdaa3784f23a5470c30aa9ac4fa208`.
+
+Initial local handoff preflight correctly refused installation.
+The EFI volume had 73.1 MiB free before the approximately 55 MiB
+payload and 32 MiB reserve. Keep the reserve intact. The VM result
+does not qualify physical stop timing.
