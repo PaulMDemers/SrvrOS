@@ -2835,6 +2835,9 @@ static bool finish_workspace_resume(uint64_t old,uint64_t ticket) {
     return false;
 }
 
+#ifdef SRVROS_AIR72_S3_HOME
+#include "air72_home_s3.inc"
+#endif
 static uint64_t q35_receipt_ticket;
 static bool q35_inspect_workspace(struct block_device *parent) {
     if (!scheduler_s3_park()) return false;
@@ -4662,6 +4665,10 @@ void kmain(void) {
                     console_sync();
                     halt_forever();
                 }
+#ifdef SRVROS_AIR72_S3_HOME
+                if (entry_trial && display_profile_is_air72_board())
+                    air72_home_trial();
+#endif
                 if (entry_trial && (!prepare_workspace_resume() || !workspace_log_s3_prepare(false))) {
                     console_write("S3 startup log ownership check failed. Keeping USB online.\n");
                     if (workspace_log_stop() && workspace_unmount()) arch_reboot_unattended();

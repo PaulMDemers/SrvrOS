@@ -446,6 +446,28 @@ class ConnectedPower(unittest.TestCase):
                           b"air72-s3: kernel_resumed=1 scheduler=1 workspace=1\n"
                           b"workspace-log: snapshot=exit.log monotonic_us=3450\n")
         self.assertTrue(verify_kernel_return(start22, wake22, final, session)["scheduler"])
+        start23 = start22.replace(b"revision=22", b"revision=23")
+        wake23 = (start23 + b"air72-home-park: pid=9 frozen=1\n" +
+                  wake22[len(start22):].replace(b"revision=22", b"revision=23"))
+        home = b"""air72-devices: routes=1 graphics=1 wlan=1 hda=1
+air72-wlan: silicon=1 master=0
+air72-panel: step=8 baseline=1 stage=8 well=4 offset=0x1000 value=0x0 shutdown=0 source=0 register=0x0 word=0x0 link=0 frames=4 crc=2 retained=0
+air72-home-wake: pid=9 front=1
+air72-home-resume: pid=9 smc=1 audio=2 codec=0x0000000010134208 subsystem=0x00000000106b7e00 radio_waiting=1
+air72-home-shutdown: media_closed=1 audio_quiet=1 state=2 codec=0x10134208 subsystem=0x106b7e00 caps=11 tests=1 completed=1 error=0
+air-bcm4360: home_started=1 published=1 connect=1 connected=1 disconnect=1 closed=1 exited=1 removed=1
+air72-home-exit: pid=9 before=7 after=15 clean=1
+"""
+        end23 = wake23 + final[len(wake22):].replace(b"workspace-log:", home+b"workspace-log:")
+        proof = verify_kernel_return(start23, wake23, end23, session)
+        self.assertTrue(proof["desktop"] and proof["wifi_connected"])
+        self.assertEqual((proof["audio_tests"], proof["frames_after_wake"]), (1, 8))
+        for original_field, mutation in ((home, b""), (home, home+home), (b"pid=9 front", b"pid=10 front"),
+                         (b"after=15", b"after=7"), (b"crc=2", b"crc=1"), (b"wlan=1", b"wlan=0"),
+                         (b"completed=1", b"completed=0"), (b"silicon=1", b"silicon=0"),
+                         (b"published=1", b"published=0"), (b"audio=2", b"audio=1")):
+            with self.assertRaises(ValueError):
+                verify_kernel_return(start23, wake23, end23.replace(original_field, mutation), session)
         for broken in (wake22, final[1:], final[:-1], final.replace(b"same_task=1", b"same_task=0"),
                        final.replace(b"generation=2", b"generation=1"), final.replace(b"ticks=3", b"ticks=1")):
             with self.assertRaises(ValueError):

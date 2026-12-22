@@ -18,6 +18,7 @@ struct air_peer_hold {
     uint8_t express[AIR_PEER_COUNT];
     uint16_t status[AIR_PEER_COUNT];
     unsigned attempted, verified, checked, failed_bus;
+    bool wlan_parked;
 };
 
 /* Type 0 headers only. Bound the conventional list and reject cycles,
@@ -109,7 +110,9 @@ static bool air_peers_check(struct air_peer_hold *hold, bool capture) {
     for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
         const struct air_peer_spec *s = &air_peers[i];
         const struct pci_device *p = air_peer_match(hold, i, capture);
-        if (!air_peer_idle(hold, i, p, capture ? s->original : s->held, false)) {
+        uint16_t expected=hold->wlan_parked && s->bus==3 ? 0x402 :
+            capture ? s->original : s->held;
+        if (!air_peer_idle(hold, i, p, expected, false)) {
             hold->failed_bus = s->bus;
             return false;
         }
@@ -122,7 +125,9 @@ static bool air_peers_begin(struct air_peer_hold *hold) {
     if (hold->checked || hold->attempted || !air_peers_check(hold, true)) return false;
     for (unsigned i = 0; i < AIR_PEER_COUNT; i++) {
         const struct air_peer_spec *s = &air_peers[i];
-        if (s->original == s->held) continue;
+        /* Before STA starts, its controller holds MMIO with INTx masked
+         * and no bus mastering. Never give this device inherited DMA. */
+        if (s->original == s->held || (s->bus==3 && hold->wlan_parked)) continue;
         hold->failed_bus = s->bus;
         const struct pci_device *p = air_peer_match(hold, i, false);
         if ((s->original ^ s->held) != 4 || (s->held & 4) ||

@@ -36,6 +36,9 @@ static const uint32_t desk_pages[]={
     0x130000,0x138000
 #elif defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
     0x48000,0xc8000
+#ifdef SRVROS_AIR72_S3_HOME
+    ,0x42000,0x45000,0x46000,0x64000,0x65000,0x68000,0xc2000,0xc7000,0x130000
+#endif
 #endif
 };
 enum { DESK_INVALIDATE=9, DESK_IRQ=10, DESK_BOOT=11, DESK_GTT=14,
@@ -49,8 +52,20 @@ static struct {
     bool ready,registered;
 } air_display;
 
+#ifdef SRVROS_AIR72_S3_HOME
+#include <srvros/initramfs.h>
+static bool desk_s3;
+static unsigned desk_map_count(void) { return desk_s3 ? DESK_MAPS : DESK_GTT+8; }
+#else
+static unsigned desk_map_count(void) { return DESK_MAPS; }
+#endif
+
 static uint64_t desk_va(unsigned index) { return DESK_BASE+4096ull*index; }
 static bool desk_writable(unsigned i) {
+#ifdef SRVROS_AIR72_S3_HOME
+    if (desk_s3 && (i==3 || i==6 || i==7 || i==8 || (i>=DESK_BOOT && i<DESK_GTT) ||
+        (i>DESK_GTT+8 && i<DESK_MAPS-1))) return true;
+#endif
 #if defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
     if (i==DESK_GTT+7) return true;
 #endif
@@ -104,7 +119,7 @@ static bool desk_guard(void)
 {
     if (desk.fault || !air_display.ready || !wake_irq_off() || !context_wp() ||
         vmm_current_address_space()!=desk.root || !display_access_pinned(&desk.token) ||
-        air_display.maps!=DESK_MAPS || air_display.claims!=2 || trial_mapping_fault ||
+        air_display.maps!=desk_map_count() || air_display.claims!=2 || trial_mapping_fault ||
         !intel_boot_check(INTEL_BOOT_OBSERVER,air_display.adapter.common.gpu)) return false;
     for (unsigned i=0;i<2;i++) {
         const struct scanout_interval *r=&air_display.range[i];
@@ -131,6 +146,11 @@ static bool desk_readers(void)
     if (gt_aux_blockers(aux)) return false;
     for (unsigned pipe=0;pipe<3;pipe++) for (unsigned i=0;i<13;i++) {
         if (!pipe && (i==1 || i==2)) continue;
+#ifdef SRVROS_AIR72_S3_HOME
+        if (!pipe && !i && desk.reset_plane) {
+            if (*desk_reg(0,0x180)!=desk_control()) return false;
+        } else
+#endif
         if (*desk_reg(pipe,gt_pipe_reader_regs[i])!=gt_primary.input.sample[1].reader[pipe][i])
             return false;
     }
@@ -164,7 +184,7 @@ static volatile uint64_t *desk_table(unsigned slot)
 static bool desk_vector(bool bound)
 {
     if (!desk_guard()) return false;
-    for (unsigned i=0;i<DESK_MAPS;i++) if (!desk_alias(i)) return false;
+    for (unsigned i=0;i<desk_map_count();i++) if (!desk_alias(i)) return false;
     if (!desk_readers() || *desk_reg(DESK_INVALIDATE,8)) return false;
     volatile const uint64_t *original=(volatile const uint64_t *)desk_va(DESK_BOOT);
     volatile const uint64_t *fences=(volatile const uint64_t *)desk_va(8);
@@ -251,7 +271,11 @@ static bool desk_reserve(void)
     }
     desk_fence();
     air_display.step=5;
-    for (unsigned i=0;i<DESK_MAPS;i++) if (!desk_map(i)) return false;
+#ifdef SRVROS_AIR72_S3_HOME
+    const struct initramfs_file *entry=initramfs_find("/Air72-S3.entry");
+    desk_s3=entry && entry->size==1 && entry->data[0]=='1';
+#endif
+    for (unsigned i=0;i<desk_map_count();i++) if (!desk_map(i)) return false;
     air_display.ready=true;
     air_display.step=6;
     return true;
@@ -404,3 +428,7 @@ void intel_air_desktop_report(void)
         (uint64_t)desk.front,(uint64_t)desk.bound,(uint64_t)desk.active,(uint64_t)desk.fault,
         (uint64_t)(air_display.step==9));
 }
+
+#ifdef SRVROS_AIR72_S3_HOME
+#include "intel_air72_s3.inc"
+#endif

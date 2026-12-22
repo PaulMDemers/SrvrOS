@@ -460,7 +460,7 @@ static bool controller_window(const struct air72_checkpoint *checkpoint,
         !read_field(ec, EC_WAKE, &live) || live!=armed || !pads_match(owner, 0)) return false;
 
     console_printf("air72-controller: begin=1 gn28=0 gn46=0 ecss=0 sleep=0\n");
-    if (!console_sync() || !sources_idle(sources->isolated,1) || !pads_match(owner,0)) return false;
+    if ((!owner->desktop && !console_sync()) || !sources_idle(sources->isolated,1) || !pads_match(owner,0)) return false;
     owner->unsafe = true;
     outb(PAD46, SENSE_OFF);
     uint64_t start = timer_monotonic_us();

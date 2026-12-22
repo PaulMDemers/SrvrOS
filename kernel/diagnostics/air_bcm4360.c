@@ -1655,6 +1655,29 @@ void air_bcm4360_result(void) {
         U(matched),phase,U(retired),U(passed && retired));
 }
 
+/* Called only at the initial Home rendezvous, before the first
+ * sta_prepare. Neither an inherited association nor any DMA ring is
+ * reused. Revalidate the endpoint and its BCMA selector after S3. */
+bool air_bcm4360_resume_card(void) {
+    if (layout!=&air72 || !probe_passed || !preparing || !home.attempted || home.started ||
+        !rejoin.surveying || epoch!=1 || !card || !identity(card) ||
+        pci_read_config16(card,4)!=(INTX_OFF|MEM) || (pci_read_config16(card,cap_pm+4)&3) ||
+        cfg_read(cap_pcie)!=cap_header || !drained() || !vmm_kernel_root_current(dma_owner.root))
+        return false;
+    for (unsigned i=0;i<PAGES;i++)
+        if (!vmm_kernel_mmio_pat3_matches(dma_owner.root,aperture+i*4096,layout->ram+i*4096,39,true))
+            return false;
+    for (unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
+        uint32_t value=cfg_read(windows[i]);
+        if (value==original[i]) continue;
+        if (value || !cfg_write(windows[i],original[i])) return false;
+    }
+    if (!cfg_write(WINDOW,COMMON)) return false;
+    volatile uint32_t *cc=(void *)(aperture+layout->regs-layout->ram);
+    bool match=cc[0]==0x15034360 && cc[0xfc/4]==0x1810a000;
+    return restore_windows() && match && identity(card) && drained() &&
+        pci_read_config16(card,4)==(INTX_OFF|MEM);
+}
 #ifdef SRVROS_AIR62_WIFI
 /* Only non-identifying counters leave the private radio controller. */
 struct air62_wifi_status air62_wifi_status(void) {

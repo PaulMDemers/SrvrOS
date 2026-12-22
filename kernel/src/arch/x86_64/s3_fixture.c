@@ -609,7 +609,8 @@ static void air72_run_interval(struct air72_interval *interval, bool controller)
         console_write("air72-resources: refused=capture sleep=0\n");
         return;
     }
-    struct air72_controller owner = {.decoded=air72_gpio_decoded};
+    struct air72_controller owner = {.decoded=air72_gpio_decoded,
+        .desktop=interval->entry && scheduler_home_held()};
     const struct air72_checkpoint checkpoint = {air72_armed_vector, interval, controller ? &owner : NULL};
     interval->passed = air72_event_checkpoint(pmm_phys_to_virt(interval->facs), &checkpoint);
     if (interval->resumed) {
@@ -668,6 +669,7 @@ static bool air_prepared, air_entry_ready;
 static bool air_entry_resources(const uint8_t *fadt, unsigned size);
 #include "air72_usb_command.inc"
 #include "air72_command_probe.inc"
+#include "air72_devices.inc"
 
 bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry) {
     if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) return true;
@@ -710,14 +712,14 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
         const struct acpi_table_info *fadt = air72_single_table(0x50434146);
         bool reset = fadt && air_entry_resources(pmm_phys_to_virt(fadt->physical_address), fadt->length);
         console_write("\nPHYSICAL S3 TEST   |   Keep AC and workspace USB attached. Leave the lid open.\n"
-                      "After wake, SrvrOS resumes the kernel and saves wake.log and exit.log.\n"
+                      "Home will appear before sleep. It will pause for you automatically.\n"
                       "One long keyboard light now. After the SCREEN goes dark, wait 15 seconds.\n"
                       "If still dark, tap power ONCE and release. The panel stays off during recovery.\n"
-                      "The diagnostic session exits automatically. Flashes indicate an error.\n"
+                      "Home pauses automatically. After wake use Settings, then exit Home.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=22 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=23 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -754,7 +756,8 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
         }
     }
     bool cpu = s3_cpu_has_pat() && !(cr4 & ((1u << 12) | (1u << 17)));
-    bool sole = s3_root_admitted(root, false);
+    bool desktop = entry && scheduler_home_held() && console_framebuffer_muted();
+    bool sole = desktop ? vmm_kernel_root_current(root) : s3_root_admitted(root, false);
     /* LID0._PRW returns GPE 0x70 under both OS branches. GPE0 has
      * 16 status and 16 enable bytes. EC query delivery uses 0x4e. */
     uint16_t pm1 = inw(0x1804);
@@ -775,13 +778,14 @@ void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_
     bool timer_check = check == AIR72_IRQ || check == AIR72_CONNECT || check == AIR72_LID || check == AIR72_ROUTE || check == AIR72_WAKE;
     if (check == AIR72_EVENTS || check == AIR72_ARM || timer_check) {
         if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
-            !s3_root_admitted(root, false) || !timer_reference_ready()) {
+            !(desktop ? scheduler_home_held() && vmm_kernel_root_current(root) :
+              s3_root_admitted(root, false)) || !timer_reference_ready()) {
             console_write("air72-events: refused=initial sleep=0\n");
             return;
         }
         struct air_pci_sample samples[PCI_MAX_DEVICES]={0};
         if(check==AIR72_WAKE)air72_pci_sample(samples,false);
-        struct air_peer_hold hold = {0};
+        struct air_peer_hold hold = {.wlan_parked=desktop};
         bool acquired = !peers || air_peers_begin(&hold);
         if (peers)
             console_printf("air72-peers: acquired=%u checked=%u attempted=%x verified=%x bus=%u\n",
@@ -1023,6 +1027,7 @@ static bool air_resume_dispatch(struct air72_interval *interval,struct suspended
     if (!air_dma_ready() || !workspace_sleep_parked(air_saved_ticket) ||
         !air72_resume_sources(interval->sources) || !resume_cpu(cpu,&interval->timer.saved) ||
         !air_dma_ready() || !workspace_sleep_parked(air_saved_ticket)) return false;
+    if (interval->peers->wlan_parked) air_home_routes=interval->routes;
     scheduler_s3_unpark();
     return !scheduler_s3_parked();
 }
@@ -1053,7 +1058,10 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
     if (interval && (vector_port != 0x1804 || facs != interval->facs || candidate != interval->low)) return false;
     uint64_t cr0, cr4, flags;
     __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
-    if (!s3_root_admitted(vmm_kernel_address_space(), false) || !s3_cpu_has_pat() ||
+    bool desktop = scheduler_home_held() && console_framebuffer_muted() &&
+        ((!interval && !vector_port) || (interval && interval->entry && scheduler_s3_parked()));
+    uint64_t root=vmm_kernel_address_space();
+    if (!(desktop ? vmm_kernel_root_current(root) : s3_root_admitted(root, false)) || !s3_cpu_has_pat() ||
         (cr4 & ((1u << 12) | (1u << 17))) || (flags & (1u << 9))) return false;
     const volatile uint8_t *data = pmm_phys_to_virt(facs);
     uint8_t before[64];
@@ -1067,8 +1075,10 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
         __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
         struct vmm_alias_observation alias;
         uint64_t frame = facs & ~4095ull;
-        if ((facs & 63) || !vmm_diagnostic_kernel_alias(vmm_kernel_address_space(),
-            (uintptr_t)pmm_phys_to_virt(frame), frame, 1, eax & 255, &alias, NULL) ||
+        uint64_t va=(uintptr_t)pmm_phys_to_virt(frame);
+        bool mapped=desktop ? vmm_kernel_dma_alias(root,va,frame,1,eax&255,&alias) :
+            vmm_diagnostic_kernel_alias(root,va,frame,1,eax&255,&alias,NULL);
+        if ((facs & 63) || !mapped ||
             !alias.writable || alias.user) {
             console_write("s3-vector: refused=mapping sleep=0\n");
             return false;
@@ -1120,7 +1130,8 @@ static bool rehearse_vector(uint64_t facs, uint64_t candidate, uint16_t vector_p
         console_printf("s3-dispatch: private=%x observed=%x kernel=%x pm1=%x lid=%x returned=%u sleep=0\n",
             w.root, s3_resume_wake_cr3, w.kernel, (uint64_t)s3_resume_pm1_status,
             (uint64_t)s3_resume_lid_status, (uint64_t)dispatched);
-    bool retired = wake_page_release(&w) && s3_root_admitted(w.kernel, false);
+    bool retired = wake_page_release(&w) && (desktop ? scheduler_home_held() &&
+        vmm_kernel_root_current(w.kernel) : s3_root_admitted(w.kernel, false));
     bool same = true;
     for (unsigned i = 0; i < sizeof before; ++i) if (before[i] != data[i]) same = false;
     if (vector_port) {

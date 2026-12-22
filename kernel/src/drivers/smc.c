@@ -608,6 +608,15 @@ static bool signal_wake_repeat(unsigned code) {
     return signal_wake_code(code);
 }
 
+/* No worker was created for the single-threaded S3 annunciator.
+ * Hand the transport to Home only after a fresh post-wake response. */
+bool smc_air72_signal_release(void) {
+    if (!signal_owner || working || !initialized || !signal_info()) return false;
+    signal_owner=false;
+    initialized=false;
+    return true;
+}
+
 bool smc_air72_signal_finish(unsigned code) {
     if (!signal_owner || working) return false;
     signal_owner = false;

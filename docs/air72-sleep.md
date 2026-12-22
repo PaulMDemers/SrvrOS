@@ -1823,12 +1823,60 @@ mapping or uncertain flip keeps the pages pinned. This path assumes an
 operational display engine. S3 can lose the original pipe, clocks, panel
 link, GGTT and fences.
 
+### Revision 23 first Home transition
+
+Use the private Air7,2 desktop image with `--air72-s3-entry`. The last
+physical result is revision 20. Revisions 21 and 22 are intermediate
+implementations. Skip separate boots of those revisions.
+
+On the 2017 Air leave the lid open, the charger attached, the SD slot
+empty and only the direct workspace drive connected. Home appears for
+a few seconds without input. Wait for the screen to go dark. After 15
+seconds, if it is still dark and the machine has not begun restarting,
+tap and release power once. If the desktop returns, move a window, check
+the saved Wi-Fi connection and play a test tone in Settings. Exit Home
+to save the report and restart. A refusal may restart the machine
+automatically. If the Air remains dark 60 seconds after the tap, it may
+need a manual restart. Keep the drive attached throughout.
+
+The controller waits for Home after allocating its private pool and
+mapping both BARs. At this point INTx is masked and WLAN bus mastering
+is off. The foreground holds user dispatch after the compositor owns
+the screen and workspace files have closed. It leaves the radio worker
+waiting and defers the first STA survey, audio setup, SMC worker and
+input polling. The cold xHCI handoff only admits the direct drive and
+the built-in top case for use after resume. External hot-plug stays off.
+
+The display owner parks the private planes and samples the original
+plane CRC, link, PHY and backing before disabling eDP. The dark callback
+enters the existing USB and S3 sequence. After the original task
+remounts the workspace, the foreground rechecks the root assignments,
+restores the bus 3 bridge and the two BCM4360 BARs with WLAN DMA fenced,
+and verifies the chip and enumeration ROM. HDA receives memory decode
+before normal controller reset and Cirrus discovery.
+
+The Broadwell owner rechecks stolen memory, the display well, clock,
+panel power delays and PWM. Only the original boot translations,
+withdrawn desktop slots and exact tiling fence can be repaired, and
+only from cleared entries with readers stopped. It retrains eDP,
+checks two CRC captures, rebinds the private slots, presents the saved
+front and restores brightness. A rejected transition keeps user
+dispatch frozen and the framebuffer console muted. Once Home owns
+the screen again the foreground starts the laptop services, thaws user
+dispatch and releases the waiting controller to start a fresh scan and
+normal saved-network handling.
+
+Use the same three-file verifier as revision 22. It checks the original
+PID, both CRC checks, new desktop frames, radio publication, codec
+identity, completed audio tests and clean shutdown. The connection flag
+and audio test count distinguish real use from device availability.
+A wake receipt can survive a later device recovery failure. Inspect
+`air72-devices`, `air72-wlan`, `air72-panel` and `air72-home-wake` in
+the exit log in that case.
+
 ## Remaining sleep work
 
-Recover the powered-down Broadwell display and reestablish the original
-scanout before returning the presenter to Home. Integrate live Home
-storage, input, audio and BCM4360 quiescence, PCI recovery, the SMC
-worker and lid wake. Verify real input and the saved reports together on
-this Air. Keep this
-independent of the Pro8,1 firmware implementation and the ordinary
-connected idle path.
+Validate on the Air. Revision 23 targets one transition during startup.
+Ordinary lid closure still uses connected idle. Suspending a busy session
+requires quiescing active input, removable devices, audio, SMC sampling
+and the associated radio, then supporting repeated cycles and lid wake.

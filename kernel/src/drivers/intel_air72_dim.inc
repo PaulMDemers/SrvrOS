@@ -1,7 +1,11 @@
 /* Broadwell Air PCH override. Only the owner of the active primary plane can
  * change duty. Never touch PWM enable, period, CPU duty or panel power. */
 enum { DESK_PWM_CPU=DESK_GTT+6, DESK_PWM_PCH=DESK_PWM_CPU+1 };
+#ifdef SRVROS_AIR72_S3_HOME
+_Static_assert(DESK_PWM_PCH+10==DESK_MAPS,"Air S3 panel layout");
+#else
 _Static_assert(DESK_PWM_PCH+1==DESK_MAPS,"Broadwell Air PWM layout");
+#endif
 static struct {
     uint32_t saved,lower;
     unsigned dims,restores,refused,handback;

@@ -616,6 +616,24 @@ bool scheduler_desktop_freeze(void) {
     irq_restore(flags);
     return ok;
 }
+/* The kernel foreground can also hold every user while services (in
+ * particular the workspace continuation) remain schedulable. Require a
+ * free namespace gate and keep the freeze owned by this exact caller. */
+bool scheduler_home_held(void) {
+    return initialized && !switching && current_thread<thread_capacity &&
+        desktop_freezer==current_thread && !thread_at(current_thread)->user_context &&
+        thread_at(current_thread)->state==THREAD_RUNNING;
+}
+bool scheduler_home_hold(void) {
+    uint64_t flags=irq_save();
+    bool ok=initialized && !switching && !s3_parked && !io_depth &&
+        current_thread<thread_capacity && !thread_at(current_thread)->user_context &&
+        thread_at(current_thread)->state==THREAD_RUNNING && desktop_freezer==UINT64_MAX &&
+        idle_thread<thread_capacity && thread_at(idle_thread)->state==THREAD_READY;
+    if(ok)desktop_freezer=current_thread;
+    irq_restore(flags);
+    return ok;
+}
 void scheduler_desktop_thaw(void) {
     uint64_t flags=irq_save();
     if(desktop_freezer==current_thread)desktop_freezer=UINT64_MAX;

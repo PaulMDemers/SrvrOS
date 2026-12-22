@@ -611,6 +611,24 @@ logging and the Q35 fixture. Reviewed against main 86cca508e with the
 same companion pins. Air6,1, Air6,2 and Pro11,2 work remains separate.
 No post-S3 Home desktop, lid wake or downstream PCI recovery is claimed.
 
+### Attended Home resume on Air7,2
+
+[Revision 23](../air72-sleep.md#revision-23-first-home-transition)
+moves the single power-button transition into the first running Home
+session. The compositor keeps its process and private front. The driver
+recovers the original pipe and verifies CRCs before the front becomes
+visible again. BCM4360 waits at the initial survey rendezvous through
+sleep. HDA and SMC start after wake. Normal lid closure remains connected
+idle. A busy network or playback session, external USB and repeated
+sleep are outside this transition.
+
+Shared changes touch kernel scheduling, x86 S3, SMC, Broadwell and the
+BCM4360 controller. The extra panel register access requires the private
+Air7,2 S3 marker. Host tests cover cleared translations and fences,
+changed PCI assignments, a parked radio and interrupted recovery. Q35
+verified guest suspend, HID and remount. Physical Home resume remains
+unverified. The last Air result is revision 20.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**

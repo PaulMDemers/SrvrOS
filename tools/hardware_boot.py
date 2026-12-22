@@ -4271,7 +4271,7 @@ def main():
                            help="Observe an attended lid opening with the Air7,2 awake, then rebuild USB")
     bcm_group.add_argument(bcm4360_option("s3-entry"), dest="air_bcm4360",
                            action="store_const", const="s3-entry",
-                           help="attended physical Air7,2 S3 and power-button wake, followed by reset")
+                           help="attended Air7,2 S3 from Home, power-button wake and return to Home")
     bcm_group.add_argument(bcm4360_option("s3-return"), dest="air_bcm4360",
                            action="store_const", const="s3-return",
                            help="test the Air wake page CPU return and PCI mappings while awake")

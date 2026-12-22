@@ -10,7 +10,7 @@
 static struct pci_device dev[26];
 static uint32_t cfg[26][64];
 static unsigned count, writes, log_bus[8], drop, pending, delay, bad_read;
-static bool clock_failed;
+static bool clock_failed,home_test;
 static unsigned switch_ready_at;
 static unsigned root_reads,root_writes,root_fences,decode_writes;
 static unsigned usb_fault, usb_commands, assignments, probes, revocations, upper_writes;
@@ -39,6 +39,13 @@ enum xhci_air72_command_result xhci_air72_command(const struct pci_device *p,boo
     return command_test<=4 ? (enum xhci_air72_command_result)command_test : XHCI_AIR_DONE;
 }
 #include "../kernel/src/arch/x86_64/air72_command_probe.inc"
+static bool air_online=true;
+static bool scheduler_home_held(void) { return home_test; }
+static bool console_framebuffer_muted(void) { return home_test; }
+static bool workspace_active(void) { return home_test; }
+#define console_printf(...) ((void)0)
+#include "../kernel/src/arch/x86_64/air72_devices.inc"
+#undef console_printf
 #include "../kernel/src/arch/x86_64/air72_dma.h"
 
 static bool dma_read_test(void *arg,uint32_t offset,uint32_t *value) {
@@ -102,6 +109,11 @@ static void root_write(const struct pci_device *p,uint8_t off,uint32_t value,boo
     if (usb_fault==106) cfg[1][4]^=0x1000000;
 }
 void pci_write_config32(const struct pci_device *p, uint8_t off, uint32_t value) {
+    if (home_test) {
+        assert(p==dev+17 && (off==16 || off==24) && cfg[17][1]==0x100400);
+        cfg[17][off/4]=value;
+        return;
+    }
     if (p!=dev+3) { root_write(p,off,value,false); return; }
     assert(p==dev+3 && !(cfg[3][1]&7) && !probes && !usb_commands);
     if (off==20) {
@@ -141,6 +153,12 @@ uint16_t pci_read_config16(const struct pci_device *p, uint8_t off) {
     return pci_read_config32(p, off & ~3) >> (8 * (off % 4));
 }
 void pci_write_config16(const struct pci_device *p, uint8_t off, uint16_t value) {
+    if (home_test) {
+        assert(off==4 && (p==dev+1 || p==dev+7 || p==dev+10 || p==dev+17));
+        assert(p==dev+10 || !(value&4));
+        cfg[p-dev][1]=(cfg[p-dev][1]&0xffff0000u)|value;
+        return;
+    }
     if (p!=dev+3 && off!=4) { root_write(p,off,value,true); return; }
     if (p==dev+3) {
         uint16_t before=cfg[3][1];
@@ -294,6 +312,76 @@ static void setup_root(void) {
     cfg[2][4]=dev[2].bar[0]=0xc1610004;
 }
 
+static void setup_air_root(void) {
+    setup();
+    root_fences=decode_writes=0;
+    root_writes=usb_commands=assignments=probes=revocations=upper_writes=0;
+    cfg[3][1]=0x100002; cfg[3][2]=0x0c033003; cfg[3][4]=dev[3].bar[0]=AIR_USB_BAR;
+    setup_root();
+    cfg[3][11]=0x72708086; cfg[3][13]=0x70; cfg[3][0x70/4]=0x30001;
+    for (unsigned i=0;i<AIR_FUNCTIONS;i++) {
+        if (!cfg[i][0]) cfg[i][0]=((i+1)<<16)|0x8086;
+        dev[i].vendor_id=cfg[i][0];
+        dev[i].device_id=cfg[i][0]>>16;
+        if (i>=16 && !dev[i].bus) dev[i].bus=6;
+        if ((i>=8 && i<=12) || (i>=19 && i<=24)) {
+            dev[i].class_code=6; dev[i].subclass=4; dev[i].header_type=1;
+            cfg[i][3]=1<<16; cfg[i][1]=7;
+        }
+    }
+}
+
+static void test_home_devices(void) {
+    struct air_peer_hold h=setup();
+    h.wlan_parked=true;
+    assert(!air_peers_begin(&h) && !writes);
+    cfg[17][1]=0x100402;
+    assert(air_peers_begin(&h) && writes==2 && h.attempted==9);
+    assert(air_peers_restore(&h) && cfg[17][1]==0x100402);
+    home_test=true;
+    for (unsigned fault=0;fault<12;fault++) {
+        usb_fault=0;
+        command_test=0;
+        setup_air_root();
+        cfg[1][1]=7;
+        cfg[7][1]=6;
+        cfg[7][11]=0x72708086;
+        cfg[7][4]=dev[7].bar[0]=0xc1614004;
+        cfg[10][8]=0xc120c100;
+        cfg[17][1]=0x100402;
+        cfg[17][4]=dev[17].bar[0]=0xc1200004;
+        cfg[17][6]=dev[17].bar[2]=0xc1000004;
+        cfg[17][0x40/4]=0x39001;
+        air_home_routes=(struct air_routes){0};
+        assert(air_routes_check(&air_home_routes,true));
+        cfg[3][1]=0x100006;
+        cfg[10][1]=cfg[1][1]=cfg[7][1]=0;
+        cfg[17][1]=0x100000;
+        if (!fault) cfg[17][4]=cfg[17][6]=4;
+        if (fault==2) cfg[17][6]^=4096;
+        if (fault==3) cfg[17][11]^=1;
+        if (fault==4) cfg[7][11]^=1;
+        if (fault==5) cfg[1][4]^=1<<24;
+        if (fault==6) cfg[10][8]^=1<<20;
+        if (fault==7) cfg[17][0x44/4]=3;
+        if (fault==8) cfg[17][0x98/4]=0x200000;
+        if (fault==9) command_test=5;
+        if (fault==10) cfg[3][1]^=4;
+        if (fault==11) cfg[17][0]=~0u;
+        bool ok=s3_air72_home_devices();
+        assert(ok==(fault<2));
+        assert(!(cfg[17][1]&4) && !(cfg[7][1]&4) && !(cfg[1][1]&4));
+        if (ok) {
+            assert(cfg[17][1]==0x100402 && cfg[7][1]==0x402 && cfg[1][1]==2);
+            assert(cfg[17][4]==0xc1200004 && cfg[17][6]==0xc1000004 && cfg[10][1]==7);
+            assert(!s3_air72_home_devices());
+        }
+    }
+    home_test=false;
+    command_test=0;
+    puts("air72-devices: PASS parked radio, lost BARs, admission, identity, DMA and single use");
+}
+
 static void test_air_wake(void) {
     static const unsigned expected[]={
         41, 12, 12, 12, 41, 41, 41, 14, 13, 13,
@@ -315,22 +403,7 @@ static void test_air_wake(void) {
         43, 41, 43, 34, 34, 34, 34, 33, 33, 43,
     };
     for (usb_fault=0;usb_fault<sizeof expected/sizeof *expected;usb_fault++) {
-        setup();
-        root_fences=decode_writes=0;
-        root_writes=usb_commands=assignments=probes=revocations=upper_writes=0;
-        cfg[3][1]=0x100002; cfg[3][2]=0x0c033003; cfg[3][4]=dev[3].bar[0]=AIR_USB_BAR;
-        setup_root();
-        cfg[3][11]=0x72708086; cfg[3][13]=0x70; cfg[3][0x70/4]=0x30001;
-        for (unsigned i=0;i<AIR_FUNCTIONS;i++) {
-            if (!cfg[i][0]) cfg[i][0]=((i+1)<<16)|0x8086;
-            dev[i].vendor_id=cfg[i][0];
-            dev[i].device_id=cfg[i][0]>>16;
-            if (i>=16 && !dev[i].bus) dev[i].bus=6;
-            if ((i>=8 && i<=12) || (i>=19 && i<=24)) {
-                dev[i].class_code=6; dev[i].subclass=4; dev[i].header_type=1;
-                cfg[i][3]=1<<16; cfg[i][1]=7;
-            }
-        }
+        setup_air_root();
         struct air_routes s={0};
         assert(air_routes_check(&s,true));
         cfg[3][1]=0x100000;
@@ -588,6 +661,7 @@ static void test_nhi_ready(void) {
 
 int main(void) {
     test_air_dma();
+    test_home_devices();
     test_nhi_ready();
     test_air_wake();
     test_routes();

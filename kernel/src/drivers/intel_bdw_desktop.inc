@@ -53,7 +53,7 @@ static struct {
     unsigned front,target;
 #ifdef SRVROS_AIR72_DIM
     unsigned saved_front;
-    bool parked;
+    bool parked,reset_plane;
 #endif
     bool prepared,active,bound,fault,changed;
     void (*checkpoint)(void *);
@@ -63,6 +63,12 @@ static struct {
 } desk;
 
 /* Platform operations run in the kernel address space on the display CPU. */
+static uint32_t desk_control(void) {
+#ifdef SRVROS_AIR72_S3_HOME
+    if (desk.reset_plane) return DESK_CONTROL & ~(1u<<30);
+#endif
+    return DESK_CONTROL;
+}
 static bool desk_guard(void);
 static bool desk_readers(void);
 static bool desk_vector(bool bound);
@@ -133,7 +139,7 @@ static bool desk_fail(void)
 static bool desk_live(unsigned slot)
 {
     return slot<=DESK_ORIGINAL && !desk.fault && desk_guard() && desk_readers() &&
-        desk_load(0x70180)==DESK_CONTROL && desk_load(0x70188)==DESK_STRIDE &&
+        desk_load(0x70180)==desk_control() && desk_load(0x70188)==DESK_STRIDE &&
         desk_load(0x6001c)==DESK_SOURCE && !desk_load(0x701a4) &&
         (desk_load(0x7019c)&~8u)==desk_gpu[slot] &&
         desk_load(0x701ac)==desk_gpu[slot];
@@ -343,7 +349,7 @@ static bool desk_switch(unsigned target)
         .root=desk.root,.epoch=desk.token.epoch,.sequence=++desk.sequence,
         .admitted_at=desk_clock(),.ggtt_address_bytes=0x100000000ull,
         .from_gpu=desk_gpu[desk.front],.to_gpu=desk_gpu[target],.mapped_bytes=DESK_BYTES,
-        .vendor=0x8086,.device=0x1626,.source_size=DESK_SOURCE,.control=DESK_CONTROL,.stride=DESK_STRIDE}};
+        .vendor=0x8086,.device=0x1626,.source_size=DESK_SOURCE,.control=desk_control(),.stride=DESK_STRIDE}};
     struct bdw_flip_io io={&desk,desk_proof,desk_read,desk_write,desk_now};
     if (!intel_bdw_primary_flip_begin(&desk.flip,&desk.source,io)) return false;
     for (unsigned i=0;i<BDW_FLIP_POLLS;i++) {

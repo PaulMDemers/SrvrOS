@@ -14,7 +14,7 @@ struct air72_sources;
  * keep interrupts masked if a modified device cannot be handed back. */
 struct air72_controller {
     bool (*decoded)(void);
-    bool unsafe, resumed;
+    bool unsafe, resumed, desktop;
 };
 struct air72_checkpoint {
     bool (*visit)(void *context, const struct air72_sources *sources);

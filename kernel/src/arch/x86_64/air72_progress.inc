@@ -25,7 +25,7 @@ void s3_air72_progress(unsigned stage) {
     if (stage <= air_trace.stage || stage >= sizeof steps / sizeof steps[0]) return;
     air_trace.stage = stage;
     console_printf("air72-step: %u %s\n", (uint64_t)stage, steps[stage]);
-    if (!console_sync()) air_trace.failed = true;
+    if (!scheduler_home_held() && !console_sync()) air_trace.failed = true;
 }
 
 void s3_air72_complete(void) {

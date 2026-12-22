@@ -17,6 +17,10 @@ static bool home_services;
 #ifndef SRVROS_AIR71_WIFI_HOME
 static bool bcm_battery_started,home_hotplug;
 #endif
+#ifdef SRVROS_AIR72_S3_HOME
+static bool home_sleep_requested;
+static void air72_home_suspend(void);
+#endif
 
 /* The early radio path bypasses the general monitor's service startup.
  * Keep optional devices independent and leave all timed profiles alone.
@@ -35,7 +39,12 @@ static void home_services_start(void) {
     bcm_battery_started=smc_air72_home_init(true);
     gui_light_air72();
     audio_init_air72();
-    home_hotplug=xhci_hotplug_start();
+    /* The S3 image reconstructed just the direct drive and top case.
+     * Keep the deferred reader and hub out of normal enumeration. */
+#ifdef SRVROS_AIR72_S3_HOME
+    if(!home_sleep_requested)
+#endif
+        home_hotplug=xhci_hotplug_start();
     console_printf("air72-home: services=1 hotplug=%u smc=%u\n",
         (uint64_t)home_hotplug,(uint64_t)bcm_battery_started);
 #endif
@@ -114,6 +123,9 @@ static bool bcm_desktop_start(void) {
         if(framebuffer)console_printf("air-bcm4360: boot_framebuffer=%u\n",(uint64_t)bcm_home_opened);
         if(bcm_home_opened && (home_attached || framebuffer)) {
             if(bcm_discharge)discharge.started=smc_air72_battery_init();
+#ifdef SRVROS_AIR72_S3_HOME
+            else if(home_sleep_requested)console_write("air72-home: deferring device workers until resume\n");
+#endif
             else home_services_start();
 #ifdef SRVROS_AIR71_CONNECTED
             return home_attached && home_services && workspace_log_active();
@@ -145,6 +157,9 @@ static bool bcm_desktop_start(void) {
 #ifdef SRVROS_AIR71_CONNECTED
     return false;
 #else
+#ifdef SRVROS_AIR72_S3_HOME
+    if(home_sleep_requested)air72_home_suspend();
+#endif
     return bcm_home_ready && !process_exit_status(bcm_home_pid,NULL);
 #endif
 }
