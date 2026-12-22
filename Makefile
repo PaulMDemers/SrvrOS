@@ -5863,7 +5863,7 @@ $(P121_FIRST)/init-native.o $(P121_FIRST)/init-probe.o $(P121_FIRST)/vm.o $(P121
 P121_TRACE := build/pro121-map
 P121_AUX := build/pro121-readers
 P121_AUX_FLAGS := -DPRO121_MAPPING_TRACE -DPRO121_AUX
-$(P121_AUX)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_aux.h $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+$(P121_AUX)/%.o: kernel/diagnostics/pro121_efi_%.c kernel/diagnostics/pro121_aux.h kernel/diagnostics/pro121_readers.h $(wildcard kernel/diagnostics/pro121_efi_*.h) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(P121_AUX_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
 $(P121_AUX)/native.elf: $(P121_TRACE)/import.o $(P121_TRACE)/return.o $(P121_AUX)/snapshot.o $(P121_AUX)/native.o $(P121_EFI)/port.o $(KERNEL_OBJ) kernel/linker.ld
@@ -5961,7 +5961,7 @@ build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c ker
 test-core: test-pro121-readers
 test-pro121-readers: build/tests/pro121-readers$(HOST_EXE)
 	$<
-build/tests/pro121-readers$(HOST_EXE): tools/test_pro121_readers.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/intel_gt_aux_trial.inc $(KERNEL_HEADERS)
+build/tests/pro121-readers$(HOST_EXE): tools/test_pro121_readers.c kernel/diagnostics/pro121_readers.h kernel/src/drivers/intel_display_backing.c kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/intel_gt_aux_trial.inc $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $< -o $@
 

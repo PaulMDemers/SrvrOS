@@ -287,7 +287,7 @@ _Noreturn void pro121_efi_native_start(void) {
             pro121_aux_collect(&hardware,&x,&a) && opened-survey_maps==PRO121_AUX_MAPS &&
             closed==opened && platform_safe(false) &&
             pro121_efi_import(&x,pro121_ticks())==PRO121_EFI_CONSISTENT;
-        pro121_aux_log(&a,opened-survey_maps,closed-survey_unmaps,complete);
+        pro121_aux_log(&x,&a,opened-survey_maps,closed-survey_unmaps,complete);
     }
 #endif
     pro121_efi_report.maps=opened;

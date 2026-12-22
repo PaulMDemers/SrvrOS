@@ -1,5 +1,6 @@
 /* RAM-only differential replay. Include the actual Pro layout and shared Air
  * predicates. Only the Air alias reader and its surrounding guard are fake. */
+#include "../kernel/diagnostics/pro121_readers.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -48,8 +49,7 @@ static bool stable(uint32_t ddi)
     return gt_aux_sample(0) && gt_aux_sample(1) && gt_aux_stable();
 }
 
-/* Hypothetical Pro evidence completeness only. Keep its link-only status
- * distinct from both the Air mask and the shipping Pro whole-word veto. */
+/* Check the Pro route independently of the shared Air predicates. */
 static bool retina_route(void)
 {
     struct intel_capture_result c = {
@@ -71,13 +71,57 @@ static bool retina_route(void)
     return pro121_route(&c);
 }
 
+static struct pro121_aux guarded_pair(void)
+{
+    struct pro121_aux a = {
+        .begin = {10, 12}, .end = {11, 13}, .samples = 2, .guards = 3,
+        .wells = {0xc0000000, 0xc0000000, 0xc0000000, 0xc0000000}
+    };
+    for (unsigned n = 0; n < 2; ++n)
+        memcpy(a.raw[n], pair_data[n].words, sizeof(a.raw[n]));
+    return a;
+}
+
+static unsigned verdict(const struct pro121_aux *a)
+{
+    return pro121_reader_blockers(a, 9, 53, 53, true, false);
+}
+
 static bool pro_evidence(void)
 {
     if (!stable(PRO_DDI)) return false;
-    const uint32_t *w = gt_aux.raw[0];
-    return gt_aux.blockers[0] == 32 && gt_aux.blockers[1] == 32 &&
-           retina_route() &&
-           w[AUX_PSR_CONTROL] == 0x00100001 && w[AUX_PSR_STATUS] == 0x04000000;
+    struct pro121_aux a = guarded_pair();
+    return !verdict(&a) && retina_route();
+}
+
+static void check_guards(void)
+{
+    struct pro121_aux good = guarded_pair();
+    assert(!verdict(&good) && verdict(NULL) == PRO121_READER_INVALID);
+    assert(!pro121_reader_blockers(&good, 9, 0, 0, true, true));
+    assert(pro121_reader_blockers(&good, 9, 0, 0, true, false));
+    assert(pro121_reader_blockers(&good, 9, 53, 53, true, true));
+    assert(pro121_reader_blockers(&good, 9, 53, 52, true, false));
+    assert(pro121_reader_blockers(&good, 9, 52, 52, true, false));
+    assert(pro121_reader_blockers(&good, 9, 53, 53, false, false));
+    assert(pro121_reader_blockers(&good, 0, 53, 53, true, false));
+    assert(pro121_reader_blockers(&good, 10, 53, 53, true, false));
+#define INVALID(field,value) do { struct pro121_aux a = good; a.field = (value); \
+    assert(verdict(&a) == PRO121_READER_INVALID); } while (0)
+    INVALID(samples, 1);
+    INVALID(samples, 3);
+    INVALID(guards, 2);
+    INVALID(guards, 4);
+    INVALID(end[0], 10);
+    INVALID(begin[1], 11);
+    INVALID(end[1], 12);
+    for (unsigned i = 0; i < 4; ++i) {
+        INVALID(wells[i], 0);
+        INVALID(wells[i], UINT32_MAX);
+    }
+    for (unsigned n = 0; n < 2; ++n)
+        for (unsigned i = 0; i < 7; ++i) INVALID(raw[n][i], UINT32_MAX);
+#undef INVALID
 }
 
 static struct pro121_layout pro_layout(const uint32_t *w, unsigned changed_reader)
@@ -134,8 +178,7 @@ int main(void)
     assert(!memcmp(expected, gt_aux_registers, sizeof(expected)));
     assert(extra[1] == expected[AUX_FBC_CONTROL] && extra[2] == expected[AUX_PSR_CONTROL] &&
            extra[3] == expected[AUX_PSR_STATUS]);
-    /* Air wire11 19e263fec39500ce. Only the PSR words and route have
-     * corresponding exact values here for the Pro. VGA/FBC are synthetic. */
+    /* Air 19e263fec39500ce and Pro 707adea4bb41f7e1 differ here only in DDI. */
     const struct packet air = {{0x80002900,0,0,AIR_DDI,0x00100001,0x04000000,PANEL},0};
     compare(air, 0, 0, 4);
     assert(!retina_route() && !pro_evidence());
@@ -150,6 +193,7 @@ int main(void)
     struct packet retina = air;
     retina.words[AUX_EDP_DDI] = PRO_DDI;
     compare(retina, 32, 16, 4);
+    check_guards();
     assert(pro_evidence());
     pair_data[0].missing = pair_data[1].missing =
         (1u << AUX_VGA_CONTROL) | (1u << AUX_FBC_STATUS2);
@@ -188,9 +232,15 @@ int main(void)
             pair_data[0] = pair_data[1] = retina;
             pair_data[1].words[i] ^= mask;
             assert(!pro_evidence() && gt_aux.samples == 2 && !gt_aux_stable());
+            struct pro121_aux a = guarded_pair();
+            unsigned drift = (1u << i) | PRO121_READER_DRIFT;
+            assert(verdict(&a) == drift);
+            a.raw[0][i] ^= mask;
+            assert(verdict(&a) == (1u << i));
+            a.raw[1][i] ^= mask;
+            assert(verdict(&a) == drift);
             pair_data[0] = pair_data[1];
-            bool reject = gt || i == AUX_PSR_CONTROL || i == AUX_PSR_STATUS;
-            assert(pro_evidence() == !reject);
+            assert(!pro_evidence());
         }
     }
     /* Simultaneous blockers must accumulate even if the route is wrong. */
@@ -200,6 +250,8 @@ int main(void)
     bad.words[AUX_FBC_STATUS2] = 0xfff;
     bad.words[AUX_PSR_STATUS] = 7u << 29;
     compare(bad, 63, 30, 7);
+    struct pro121_aux blocked = guarded_pair();
+    assert(verdict(&blocked) == 0x37);
     assert(!pro_evidence());
-    puts("PASS Air7,1/Air7,2 and Pro12,1 readers, 224 bit changes, 224 drifts, 28 missing/floating reads");
+    puts("PASS Air7,1/Air7,2 and Pro12,1 readers, 224 stable bit changes, 448 one-sided changes, 28 missing/floating reads");
 }

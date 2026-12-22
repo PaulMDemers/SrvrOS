@@ -147,10 +147,12 @@ bool pro121_aux_collect(const struct pro121_reader *r,const struct pro121_efi_ex
     return true;
 }
 
-void pro121_aux_log(const struct pro121_aux *a,unsigned maps,unsigned unmaps,bool complete) {
-    console_printf("pro121-readers: v=1 samples=%u guards=%u maps=%u unmaps=%u complete=%u grants=0\n",
-        (uint64_t)a->samples,(uint64_t)a->guards,(uint64_t)maps,(uint64_t)unmaps,(uint64_t)complete);
-    for (unsigned n=0;n<a->samples;n++) {
+void pro121_aux_log(const struct pro121_efi_expected *x,const struct pro121_aux *a,
+                     unsigned maps,unsigned unmaps,bool complete) {
+    unsigned blockers=pro121_reader_blockers(a,x->observed,maps,unmaps,complete,x->synthetic);
+    console_printf("pro121-readers: v=2 samples=%u guards=%u maps=%u unmaps=%u complete=%u blockers=%u grants=0\n",
+        (uint64_t)a->samples,(uint64_t)a->guards,(uint64_t)maps,(uint64_t)unmaps,(uint64_t)complete,(uint64_t)blockers);
+    for (unsigned n=0;n<a->samples && n<2;n++) {
         const uint32_t *w=a->raw[n];
         console_printf("pro121-readers: n=%u begin=%u end=%u vga=%u fbc=%u status2=%u ddi=%u psr=%u status=%u trans=%u\n",
             (uint64_t)n,a->begin[n],a->end[n],(uint64_t)w[0],(uint64_t)w[1],(uint64_t)w[2],

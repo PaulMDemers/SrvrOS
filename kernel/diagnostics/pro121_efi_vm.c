@@ -119,7 +119,7 @@ _Noreturn void pro121_efi_vm_start(void) {
     struct pro121_aux aux;
     if (!pro121_aux_collect(&model,&expected,&aux) || aux.samples!=2 || aux.guards!=3)
         finish("reader sampling refused\n");
-    pro121_aux_log(&aux,0,0,true);
+    pro121_aux_log(&expected,&aux,0,0,true);
 #endif
     struct pro121_efi_expected x=expected;
 #define REJECT(field,reason) do { x=expected; x.field^=1; \

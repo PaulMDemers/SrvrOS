@@ -22,6 +22,24 @@ class Readers(unittest.TestCase):
         self.assertEqual(result['samples'][1]['psr_state'], 1)
         self.assertEqual(result['samples'][1]['fbc_segments'], 17)
 
+    def test_verdict(self):
+        self.assertTrue(decode(self.rows, 9, False)['profile_match'])
+        self.rows[0] = self.rows[0].replace('v=1', 'v=2')
+        with self.assertRaises(ValueError):
+            decode(self.rows, 9, False)
+        self.rows[0] = self.rows[0].replace('grants=', 'blockers=0 grants=')
+        self.assertTrue(decode(self.rows, 9, False)['profile_match'])
+        self.rows[1] = self.rows[1].replace('status2=0', 'status2=1')
+        with self.assertRaises(ValueError):
+            decode(self.rows, 9, False)
+        self.rows[0] = self.rows[0].replace('blockers=0', 'blockers=132')
+        result = decode(self.rows, 9, False)
+        self.assertEqual(result['mismatches'], ['status2'])
+        self.assertFalse(result['profile_match'])
+        self.rows[2] = self.rows[2].replace('status2=0', 'status2=1')
+        self.rows[0] = self.rows[0].replace('blockers=132', 'blockers=4')
+        self.assertEqual(decode(self.rows, 9, False)['blockers'], 4)
+
     def test_reject(self):
         for old, new in [('n=1 ', 'n=0 '), ('unmaps=53', 'unmaps=52'), ('complete=1', 'complete=0'),
                          ('begin=12', 'begin=11'), ('vga=2147494144', 'vga=4294967295'),

@@ -8,11 +8,19 @@ from pro121_mapping_report import FILES, replay as mapping
 KEYS = ('vga', 'fbc', 'status2', 'ddi', 'psr', 'status', 'trans')
 
 
+# Exact native pair from 707adea4bb41f7e1, in wire order.
+PROFILE = dict(zip(KEYS, (0x80002900, 0, 0, 0x82010006, 0x100001, 0x04000000, 0xc0000000)))
+
+
 def decode(rows, observed, fixture):
     count = 0 if fixture else 53
-    if len(rows) != 3 or rows[0] != (
-            f'pro121-readers: v=1 samples=2 guards=3 maps={count} unmaps={count} complete=1 grants=0'):
+    if len(rows) != 3 or not observed or observed < 0:
         raise ValueError('incomplete reader observation')
+    summary = re.fullmatch(
+        rf'pro121-readers: v=([12]) samples=2 guards=3 maps={count} unmaps={count} '
+        r'complete=1(?: blockers=(\d+))? grants=0', rows[0])
+    if not summary or (summary[1] == '2') != (summary[2] is not None):
+        raise ValueError('invalid reader summary')
     samples = []
     last = observed
     for n, line in enumerate(rows[1:]):
@@ -31,7 +39,12 @@ def decode(rows, observed, fixture):
                             psr_state=status >> 29, pro_route=(ddi, trans) == (0x82010006, 0xc0000000),
                             recorded_psr=(psr, status) == (0x100001, 0x04000000)))
     changed = [k for k in KEYS if samples[0]['raw'][k] != samples[1]['raw'][k]]
-    return dict(samples=samples, changed=changed, grants=0)
+    mismatches = [k for k in KEYS if any(s['raw'][k] != PROFILE[k] for s in samples)]
+    blockers = sum(1 << KEYS.index(k) for k in mismatches) | (128 if changed else 0)
+    if summary[2] is not None and int(summary[2]) != blockers:
+        raise ValueError('kernel reader verdict disagrees with raw evidence')
+    return dict(samples=samples, changed=changed, mismatches=mismatches, blockers=blockers,
+                profile_match=not blockers, version=int(summary[1]), grants=0)
 
 
 def replay(session, logs, release, fixture=False):
@@ -64,7 +77,6 @@ if __name__ == '__main__':
     root = Path(sys.argv[1])
     logs = {n: (root/n).read_bytes() for n in FILES}
     result = replay((root/'first').read_text(), logs, '0000000000000001', True)
-    expected = [0x80002900, 0, 0, 0x82010006, 0x100001, 0x04000000, 0xc0000000]
-    if result['changed'] or list(result['samples'][0]['raw'].values()) != expected:
-        raise ValueError('wrong simulated reader values')
+    if result['version'] != 2 or not result['profile_match']:
+        raise ValueError('wrong simulated reader verdict')
     print('PASS paired reader receipt, 14 synthetic words, grants=0')

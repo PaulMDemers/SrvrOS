@@ -9530,3 +9530,32 @@ Ubuntu boot ID changed and the one-shot entry was empty. The current
 and recovery releases verified. Automatic return awaits operator
 confirmation. Keep flips blocked pending continuous protection and
 proof that prior readers have finished.
+
+### Pro display reader validator · 21 December 2026
+
+The operator confirmed automatic Ubuntu return for `707adea4bb41f7e1`.
+Replaying its three archived snapshots against the exact seven-word
+profile above produced zero mismatches and zero changes. This validates
+the recorded samples. The new kernel validator ran in the VM only.
+
+The paired observer now emits a version 2 summary. Blocker bits 0–6
+identify deviations from the table in column order, bit 7 marks
+disagreement between samples, and bit 8 marks invalid evidence. Require
+both samples, three guards, powered wells, ordered timestamps and closure
+of all 53 native windows (zero for the RAM fixture). Preserve unexpected
+stable bits as mismatches even when the Air activity masks are clear.
+The log reader independently recomputes the verdict and checks it against
+version 2. Original version 1 logs have no kernel verdict.
+
+Host and sanitizer runs covered 224 stable and 448 one-sided bit changes,
+invalid capture state, floating values and the two Air profiles. The
+same 672 mutations on copies of the native rows produced the expected
+log verdicts. The VM verified persistence, default return and refusal
+paths. The backing, single-flip ownership and original-plus-one tests
+passed. The paired validator has no write authority. Keep the older
+partial fence survey veto because it lacks the complete paired evidence.
+
+```sh
+make -j2 test-pro121-readers vm-pro121-readers
+make -j2 test-intel-display-backing test-pro121-flip-ownership test-pro121-original-flip
+```
