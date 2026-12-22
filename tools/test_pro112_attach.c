@@ -581,7 +581,7 @@ struct radio_trial {
     unsigned supplied;
 };
 static bool radio_matches(struct radio_trial radio) {
-    return (radio.supplied&2) && radio.word[1]==SYNTHETIC_RADIO_ID;
+    return (radio.supplied&2) && radio.word[1]==PRO_RADIO_ID;
 }
 struct poll_trial {
     struct radio_trial radio;
@@ -645,7 +645,7 @@ static bool d11_request(uintptr_t p,unsigned n,bool write) {
         if(!(polling->radio.supplied&(1u<<address)))return false;
         if(phy_test) {
             assert(result->reads+result->writes==657+2*address);
-            assert(polling->radio.word[address]==(address?SYNTHETIC_RADIO_ID:phy_test->radio_revision));
+            assert(polling->radio.word[address]==(address?PRO_RADIO_ID:phy_test->radio_revision));
         }
         memcpy(regs+0x3da,&polling->radio.word[address],2);
         return true;
@@ -749,7 +749,7 @@ static bool model_revision(const struct sta_revision *r) {
     return false;
 #else
     /* Only a test fixture supplies a revision. PCI subsystem is a candidate,
-     * never proof of STA board identity. Only the PHY has Pro b43 evidence. */
+     * never proof of STA board identity. PHY and radio match one Ubuntu sample. */
     return pro112_classify_revision(r)==PRO112_PCI_ID && expected_revision &&
         r->boardrev==expected_revision && r->phy==11 && r->phyrev==1 && r->radio==0x42069000;
 #endif
@@ -1465,8 +1465,8 @@ static void radio_case(unsigned layout,uint16_t zero,uint16_t one,unsigned suppl
 static unsigned stopped_reads,stopped_writes,allocation_failures;
 static void wrapper_case(unsigned first,unsigned second,unsigned supplied,unsigned capacity) {
     struct wrapper_trial trial={.status={first,second},.capacity=capacity,.supplied=supplied};
-    unsigned rev=phy_test?phy_test->radio_revision:SYNTHETIC_RADIO_REV;
-    const struct extension_trial x={.radio={.word={rev,SYNTHETIC_RADIO_ID},.supplied=3}};
+    unsigned rev=phy_test?phy_test->radio_revision:PRO_RADIO_REV;
+    const struct extension_trial x={.radio={.word={rev,PRO_RADIO_ID},.supplied=3}};
     wrapper=&trial;
     otp_replay(256,0,0,OTP_OK,0,0,&x);
     wrapper=NULL;
@@ -1516,7 +1516,11 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--access-policy")) { access_cases();return 0; }
     if(argc==3 && !strcmp(argv[1],"--ubuntu-pair")) { ubuntu_pair(argv[2]);return 0; }
-    if(argc==3 && !strcmp(argv[1],"--phy-source")) { phy_cases(argv[2]);return 0; }
+    if((argc==3 || argc==4) && !strcmp(argv[1],"--phy-source")) {
+        if(argc==4)check_ubuntu_radio(argv[3]);
+        phy_cases(argv[2]);
+        return 0;
+    }
     if(argc==3 && !strcmp(argv[1],"--board-source")) { board_cases(argv[2]);return 0; }
     if(argc==2 && !strcmp(argv[1],"--descriptors")) { descriptor_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }

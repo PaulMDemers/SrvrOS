@@ -192,13 +192,32 @@ static void phy_case(unsigned sprom,unsigned d4,uint16_t version,uint16_t rev,bo
     assert(report.rev.radio==(((uint32_t)(rev&15)<<28)|0x02069000u));
 }
 
+/* Require the complete captured line before running the pinned inputs.
+ * The packed GET_REVINFO field alone cannot distinguish 4 from 0x14. */
+static void check_ubuntu_radio(const char *path) {
+    char expected[192],line[sizeof expected];
+    int n=snprintf(expected,sizeof expected,
+        "pro112radio v1 ok pci=0000:02:00.0 sub=106b:0134 chip=4360r3 d11=42 "
+        "phy=%04x writes=2 word0=%04x word1=%04x "
+        "ioctl=00000045 iost=0000100c clk=030b0342 mac=00000400\n",
+        (unsigned)PRO_PHY_VERSION,(unsigned)PRO_RADIO_REV,(unsigned)PRO_RADIO_ID);
+    assert(n>0 && (size_t)n<sizeof expected);
+    FILE *f=fopen(path,"rb");
+    assert(f && fread(line,1,sizeof line,f)==(size_t)n && feof(f) && !ferror(f));
+    assert(!memcmp(line,expected,(size_t)n));
+    fclose(f);
+    assert((((uint32_t)(PRO_RADIO_REV&15)<<28)|((uint32_t)PRO_RADIO_ID<<12))==0x42069000);
+    fprintf(stderr,"PASS Ubuntu PHY %04x, raw revision %04x and radio ID %04x match hosted inputs\n",
+            (unsigned)PRO_PHY_VERSION,(unsigned)PRO_RADIO_REV,(unsigned)PRO_RADIO_ID);
+}
+
 static void phy_cases(const char *path) {
     unsigned sprom,d4;
     read_ubuntu_pair(path,&sprom,&d4);
     assert(PRO_PHY_VERSION==((12u<<12)|(11u<<8)|1u));
     /* Emit just the paired traces. All other controls stay in RAM. */
     phy_case(sprom,d4,0x0b01,4,true);
-    phy_case(sprom,d4,PRO_PHY_VERSION,4,true);
+    phy_case(sprom,d4,PRO_PHY_VERSION,PRO_RADIO_REV,true);
     assert(report.rev.phy==11 && report.rev.phyrev==1 && report.rev.radio==0x42069000);
     for(unsigned i=0;i<16;i++) {
         if(i!=0 && i!=12)phy_case(sprom,d4,(i<<12)|0xb01,4,false);
@@ -206,6 +225,6 @@ static void phy_cases(const char *path) {
         if(i>=4)phy_case(sprom,d4,PRO_PHY_VERSION,4^(1u<<i),false);
     }
     for(unsigned i=0;i<=4;i++)if(i!=1)phy_case(sprom,d4,0xcb00|i,4,false);
-    fprintf(stderr,"PASS hosted PHY: 16 analog inputs, revisions 0..4, anarev zero, synthetic radio 2069 with 16 revision nibbles and 12 upper-bit controls\n");
+    fprintf(stderr,"PASS hosted PHY: 16 analog inputs, revisions 0..4, anarev zero, radio 2069 with 16 revision nibbles and 12 upper-bit controls\n");
     puts("complete");
 }

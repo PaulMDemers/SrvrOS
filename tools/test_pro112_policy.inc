@@ -1,8 +1,8 @@
 /* Private host only. The standalone inventory confirms +88 and +d4
  * on both boot paths. Keep these explicit inputs out of native policy. */
-/* Pro b43 reported Analog 12, Type 11, Revision 1. Both radio replies
- * remain synthetic. Keep the legacy PHY reply as a separate control. */
-enum { PRO_PHY_VERSION=0xcb01, SYNTHETIC_RADIO_REV=4, SYNTHETIC_RADIO_ID=0x2069 };
+/* One Ubuntu D11 sample confirmed the PHY and both radio words.
+ * Keep this host replay separate from native revision approval. */
+enum { PRO_PHY_VERSION=0xcb01, PRO_RADIO_REV=4, PRO_RADIO_ID=0x2069 };
 struct phy_input { uint16_t version,radio_revision; };
 static const struct phy_input *phy_test;
 struct access_trial {

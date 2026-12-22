@@ -1,0 +1,1 @@
+pro112radio v1 ok pci=0000:02:00.0 sub=106b:0134 chip=4360r3 d11=42 phy=cb01 writes=2 word0=0004 word1=2069 ioctl=00000045 iost=0000100c clk=030b0342 mac=00000400

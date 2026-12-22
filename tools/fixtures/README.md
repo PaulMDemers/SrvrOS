@@ -79,3 +79,12 @@ The first and last dwords bracket the endpoint ID. The second identifies
 the Apple subsystem. The middle four give both fields in reverse order
 on the second read. This supplies only the two additional inputs to the
 hosted BCM4360 comparison. It establishes no firmware or SrvrOS boot value.
+
+`pro112-ubuntu-radio.txt` records one Ubuntu measurement on the
+MacBookPro11,2 internal BCM4360 on 2026-12-21. The local diagnostic
+reported the raw PHY word and D11 selector replies in the same order
+as [Linux b43 for core 42](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4546-L4556).
+Word 0 is the full radio revision and word 1 is the radio ID.
+The host test checks the whole line because the STA query preserves
+only four revision bits. See the [unit record](../../docs/machines/macbookpro11-2.md#current-handoff)
+for capture conditions. No native permissions follow from this fixture.

@@ -10,6 +10,47 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 radio measured under Ubuntu · 21 December 2026
+
+**The Pro returned radio ID 0x2069 and full revision 0x0004.**
+Both 16-bit words match the earlier synthetic inputs independently.
+The hosted STA formula `((revision & 15) << 28) | (id << 12)` yields
+**0x42069000**. This is a derived field. The radio supplied two words.
+
+Based on b95dbb14b with main 86cca508e and open PRs reviewed. One
+operator-approved Ubuntu 7.0.0-48-generic diagnostic ran on the Ubuntu
+return from `retina-99812atk`. It used the existing bcma-pci-bridge
+mapping for 0000:02:00.0, 14e4:43a0 rev 3, Apple 106b:0134, BCM4360
+rev 3 and D11 rev 42. PCI Command was 0006. Forward and reverse
+reads gave +80 = 18001000 and +70 = 18101000. The D11 child was
+unbound. The helper held the PCI parent and all three registered
+BCMA child locks, excluded user PCI config access and checked both
+windows, AER, reset, clocks, MAC and PHY before, between and after
+the two samples. The raw PHY word at +0x3e0 was 0xcb01.
+
+| 16-bit selector at D11 +0x3d8 | 16-bit reply at +0x3da | Meaning |
+| --- | --- | --- |
+| 0 | 0x0004 | Radio revision |
+| 1 | 0x2069 | Radio ID |
+
+The [Linux core 42 sequence](https://github.com/torvalds/linux/blob/v7.0/drivers/net/wireless/broadcom/b43/main.c#L4537-L4556)
+defines the order. Stock b43 had stopped at the unsupported PHY.
+The temporary helper used only the two selector stores, leaving 1
+selected. It did not supply either expected radio word. Its
+[recorded result](../../tools/fixtures/pro112-ubuntu-radio.txt)
+agreed with the same-boot kernel journal. The module unloaded.
+The PCI binding was unchanged, D11 stayed unbound and endpoint AER
+counters stayed zero. The [unsigned external module flags](https://docs.kernel.org/admin-guide/tainted-kernels.html)
+remain on that kernel until reboot (12288). No reset, window switch,
+firmware load, radio activation or DMA configuration change.
+
+The private `make test-pro112-attach-local` target checks the full
+record before the PHY sweep. The measured inputs reproduce 0x42069000
+and the prior 820 hosted requests with clean attach, GET_REVINFO and
+detach. Distinguish this one Ubuntu sample from an SrvrOS query on
+hardware. The actual STA board reply remains unconfirmed. Native
+identity, reset and DMA policy remain unchanged.
+
 ### BCM4360 PHY and radio identity study · 21 December 2026
 
 **The Pro confirms AC PHY type 11 and revision 1. Its analog field
