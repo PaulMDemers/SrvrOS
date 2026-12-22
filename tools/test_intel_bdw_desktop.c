@@ -15,6 +15,24 @@ void service_window_test_irq_restore(uint64_t flags) { interrupts=!!(flags&512);
 #define NATIVE_DUMMY UINT64_C(0x8c001001)
 #include "../kernel/src/drivers/intel_bdw_desktop.inc"
 
+#ifdef SRVROS_AIR71_INPUT
+static bool input_running;
+static unsigned input_waits;
+void air62_input_begin(void) {
+    assert(!input_running && desk.active && desk.bound);
+    input_running=true;
+}
+void air62_input_poll(enum air62_site site) {
+    assert(input_running && site==AIR62_WAIT && desk_pending());
+    assert(desk.front!=DESK_ORIGINAL && desk.target!=DESK_ORIGINAL);
+    ++input_waits;
+}
+struct air62_counts air62_input_end(void) {
+    input_running=false;
+    return (struct air62_counts){.waits=input_waits};
+}
+#endif
+
 #ifdef SRVROS_AIR71_SCANOUT
 _Static_assert(DESK_SOURCE==0x055502ff && DESK_CONTROL==0x98000400 && DESK_STRIDE==5632 &&
                DESK_TILES==1056 && DESK_PAGES==1184,"Air7,1 panel");
@@ -301,6 +319,10 @@ int main(int argc,char **argv) {
         assert(!display_present_begin(7) && !display_present_frame(7) && !display_present_end(7));
         assert(!display_present_unprepare_owned(&desk.token) && f==flushes && a==arms);
     }
+#ifdef SRVROS_AIR71_INPUT
+    assert(!input_running);
+    if (mode==NORMAL) assert(input_waits && input_waits<=16*desk.frames && desk_input.waits==input_waits);
+#endif
     assert(root==0x2000 && interrupts && !held && checkpoints);
     return 0;
 }

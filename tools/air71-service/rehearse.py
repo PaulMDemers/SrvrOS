@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory(dir=base) as td:
     (g/'grub.cfg').write_text(menu)
     (g/'x86_64-efi').mkdir()
     shutil.copy('/boot/grub/x86_64-efi/exfat.mod', g/'x86_64-efi')
-    names = [f'session-{i:016x}-00' for i in range(36)]
+    names = [f'session-{i:016x}-00' for i in range(once.MAX_SESSIONS)]
     once.arm(release, menu, names)
     workspace(names)
     for bs in (4096, 512):

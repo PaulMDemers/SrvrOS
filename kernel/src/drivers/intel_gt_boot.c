@@ -261,11 +261,56 @@ static bool desktop_recipe(const char *p, bool home_idle) {
             if (equal(start,n,names[i])) bit=1u<<i;
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
-#ifdef SRVROS_AIR71_HOME
+#ifdef SRVROS_AIR71_WIFI_HOME
+        if (bit==(1u<<9) && !equal(start,n,"srvros.workspace-volume=6ada85bb"))return false;
+        if (equal(start,n,"srvros.smc=air71-range")) bit=1u<<13;
+#elif defined(SRVROS_AIR71_HOME)
         if (equal(start,n,"srvros.smc=air71-keys") || equal(start,n,"srvros.smc=air71-range"))
             bit=1u<<13;
 #endif
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR71_WIFI_HOME
+#ifdef SRVROS_AIR71_SAVEDCHECK
+        if (equal(start,n,"srvros.bcm4360=savedcheck")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_SAVED)
+        if (equal(start,n,"srvros.bcm4360=saved")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_DAILY)
+        if (equal(start,n,"srvros.bcm4360=daily")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_CONNECTED)
+        if (equal(start,n,"srvros.bcm4360=connected")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_RECONNECT)
+        if (equal(start,n,"srvros.bcm4360=reconnect")) bit=1u<<12;
+#else
+        if (equal(start,n,"srvros.bcm4360=wifi")) bit=1u<<12;
+#endif
+#elif defined(SRVROS_AIR71_GATEWAY)
+        if (equal(start,n,"srvros.bcm4360=gateway")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_ENDURANCE)
+        if (equal(start,n,"srvros.bcm4360=endurance")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_WORKER)
+        if (equal(start,n,"srvros.bcm4360=worker")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_HTTP)
+        if (equal(start,n,"srvros.bcm4360=http")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_DHCP)
+        if (equal(start,n,"srvros.bcm4360=dhcp")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_WPA)
+        if (equal(start,n,"srvros.bcm4360=wpa-proof")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_ASSOC)
+        if (equal(start,n,"srvros.bcm4360=associate")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_PROBE)
+        if (equal(start,n,"srvros.bcm4360=probe-once")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_HOLD)
+        if (equal(start,n,"srvros.bcm4360=tx-hold")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_DISCOVER)
+        if (equal(start,n,"srvros.bcm4360=discover")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_SUSTAIN)
+        if (equal(start,n,"srvros.bcm4360=sustain")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_RECEIVE)
+        if (equal(start,n,"srvros.bcm4360=receive")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_PREPARE)
+        if (equal(start,n,"srvros.bcm4360=prepare")) bit=1u<<12;
+#elif defined(SRVROS_AIR71_ATTACH)
+        if (equal(start,n,"srvros.bcm4360=attach")) bit=1u<<12;
+#elif defined(SRVROS_AIR_BCM4360)
 #ifdef SRVROS_AIR72_RC6
         if (equal(start,n,"srvros.bcm4360=rc6")) bit=1u<<12;
 #elif defined(SRVROS_AIR72_IDLE)
@@ -291,7 +336,11 @@ static bool desktop_recipe(const char *p, bool home_idle) {
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR71_CONNECTED
+    return seen==(base|(services&~(3u<<6))|(1u<<8)|(1u<<12)|(1u<<13));
+#elif defined(SRVROS_AIR71_WIFI_HOME)
+    return seen==(base|(services&~(3u<<6))|(1u<<12)|(1u<<13));
+#elif defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR71_ATTACH)
     return seen==(base|(services&~(1u<<7))|(1u<<12));
 #else
 #ifdef SRVROS_AIR71_HOME

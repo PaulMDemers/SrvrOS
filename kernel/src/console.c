@@ -1,6 +1,7 @@
 #include <srvros/ram_copy.h>
 #include <srvros/latency.h>
 #include <srvros/console.h>
+#include "console_local.h"
 #include <srvros/display_access.h>
 #include <srvros/display_present.h>
 #include <srvros/bootlog.h>
@@ -672,6 +673,18 @@ size_t console_write_n_checked(const char *s,size_t length,bool (*eligible)(void
 }
 
 void console_write_n(const char *s,size_t length) { (void)console_write_n_checked(s,length,NULL,NULL); }
+
+bool console_local_label(const char *text, size_t size) {
+    if (!text || !size || size > 32) return false;
+    for (size_t i = 0; i < size; i++)
+        if (text[i] < 32 || text[i] > 126) return false;
+    uint64_t flags = console_irq_save();
+    bool visible = framebuffer_console_ready && !framebuffer_console_muted && display_access_allowed();
+    if (visible) for (size_t i = 0; i < size; i++) framebuffer_putc_raw(text[i]);
+    console_irq_restore(flags);
+    if (visible) console_request_present();
+    return visible;
+}
 
 void console_putc(char c) { console_write_n(&c, 1); }
 

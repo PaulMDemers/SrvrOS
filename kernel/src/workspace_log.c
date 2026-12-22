@@ -33,7 +33,7 @@
 static char directory[128],path[160],snapshot[BOOTLOG_CAL5_CAPTURE_CAPACITY];
 static uint64_t snapshot_limit=BOOTLOG_DEFAULT_CAPACITY;
 static uint64_t wifi_replug_saved_prefix;
-static bool enabled,started,busy,healthy;
+static bool enabled,started,busy,healthy,buffer_only;
 static unsigned checkpoint;
 static bool log_pro121_idle,pro121_capture_owned;
 static bool retain_checkpoints,wifi_capture_parked,allow_extended_wrap;
@@ -424,8 +424,8 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
     return ok;
 }
 static bool save(const char *name) { return save_snapshot(name,0,NULL,snapshot_limit); }
-static bool ready(void *arg) { (void)arg;return enabled && timer_ticks()>=due; }
-static bool activated(void *arg) { (void)arg;return enabled; }
+static bool ready(void *arg) { (void)arg;return enabled && !buffer_only && timer_ticks()>=due; }
+static bool activated(void *arg) { (void)arg;return enabled && !buffer_only; }
 static bool idle(void *arg) { (void)arg;return !busy; }
 static bool periodic_save(void) {
     char name[24];
@@ -479,7 +479,7 @@ static void periodic_attempt(void) {
 static void worker(void *arg) {
     (void)arg;
     for(;;) {
-        if(!enabled) { scheduler_wait(&wake,activated,NULL);continue; }
+        if(!enabled || buffer_only) { scheduler_wait(&wake,activated,NULL);continue; }
         if(!ready(NULL)) { scheduler_wait_timeout(&wake,ready,NULL,due);continue; }
         periodic_attempt();
     }
@@ -519,6 +519,7 @@ static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_f
     if(!ok || !created) { console_write("workspace-log: cannot create session directory\n");return false; }
     console_printf("workspace-log: directory=%s periodic_seconds=10\n",directory);
     uint64_t capture_start=timer_ticks();
+    buffer_only=false;
     retain_checkpoints=retain;checkpoint=0;ecam_saved=window_saved=false;stolen_progress_saves=0;
     sidecar_pcm.owner=sidecar_pcm.handle=sidecar_pcm.first.at=sidecar_pcm.last.at=0;
     healthy=save("boot.log");
@@ -618,6 +619,16 @@ static bool pause_with_checkpoint(uint64_t *saved_end) {
     while(busy) scheduler_wait(&wake,idle,NULL);
     if(!directory[0] || !workspace_active())return false;
     return save_snapshot("session-a.log",0,saved_end,snapshot_limit) && healthy;
+}
+/* Home still owns the capture while the radio runs. Commit the attach
+ * checkpoint first, then keep the final tail in RAM until all owners retire. */
+bool workspace_log_connected_home(void) {
+    if(enabled || busy || !started || !healthy || retain_checkpoints ||
+       snapshot_limit!=BOOTLOG_CAL5_CAPTURE_CAPACITY || wifi_capture_parked ||
+       !pause_with_checkpoint(NULL))return false;
+    buffer_only=true;
+    enabled=true;
+    return true;
 }
 bool workspace_log_pause(void) { return pause_with_checkpoint(NULL); }
 bool workspace_log_wifi_replug_checkpoint(void) {

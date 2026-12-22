@@ -97,8 +97,17 @@ static bool profile_publish(uint64_t generation,uint64_t serial) {
     if(!home.owner || !wifi_service_profiles(home.owner,&home,generation,serial-1,
         profiles.saved,profiles.offline,profiles.error))return false;
     if(!profiles.paused && profiles.list.count) {
-        for(unsigned n=0;n<profiles.list.count;n++)for(unsigned i=0;i<personal.count;i++) {
+#ifdef SRVROS_AIR62_SAVED
+        const bool prefer_channel=true;
+#else
+        const bool prefer_channel=air71_home;
+#endif
+        for(unsigned n=0;n<profiles.list.count;n++)
+        for(unsigned pass=0;pass<(prefer_channel?2u:1u);pass++)
+        for(unsigned i=0;i<personal.count;i++) {
             if((profiles.offline&(1u<<i)) || profile_find(i)!=&profiles.list.peer[n])continue;
+            /* Try the saved channel before a same-name alternate. */
+            if(prefer_channel && (personal.row[i].channel!=profiles.list.peer[n].channel)!=pass)continue;
             const struct srv_wifi_select select={.version=SRV_WIFI_VERSION,.size=sizeof select,
                 .owner=home.owner,.generation=generation,.index=i};
             if(wifi_service_request(SRV_WIFI_CONNECT,&select)!=SRV_WIFI_OK)return false;
@@ -122,6 +131,13 @@ static bool home_publish_peer(void) {
     if(personal.enabled) {
         rank_catalog();
         personal_catalog();
+        /* Session-only Air7,1 Home accepts only an explicit, session-local join.
+         * Never read saved keys or advertise Save and autojoin. */
+        if(session_only) {
+            if(personal.automatic || !personal.count)return false;
+            home.owner=wifi_service_publish_personal(&home_provider,personal.row,personal.count);
+            return home.owner!=0;
+        }
         if(!personal.automatic) {
             profile_load();
             return profile_publish(1,1);
@@ -229,15 +245,28 @@ static bool home_prepare_peer(void) {
 
 static void home_connected(void) {
     if(profiles.remember) {
-        if(profile_commit(&profiles.candidate,false))profiles.saved|=1u<<personal.index;
+        if(profile_commit(&profiles.candidate,false)) {
+            profiles.saved|=1u<<personal.index;
+#if defined(SRVROS_AIR71_SAVED) || defined(SRVROS_AIR62_SAVED)
+            for(unsigned i=0;i<personal.count;i++)
+                if(profile_equal(&profiles.candidate,personal.row[i].ssid,personal.row[i].size))
+                    profiles.saved|=1u<<i;
+#endif
+        }
         else profiles.error=true;
         erase_private(&profiles.candidate,sizeof profiles.candidate);
         profiles.remember=false;
         wifi_service_profile_result(home.owner,&home,profiles.saved,profiles.error);
     }
+#ifdef SRVROS_AIR62_SAVED
+    bool automatic=profiles.automatic;
+#endif
     profiles.delay=0;
     profiles.automatic=false;
     home.connected=home.connect && wifi_service_finish(home.owner,&home,&home.command,true);
+#ifdef SRVROS_AIR62_SAVED
+    if(home.connected && automatic)++air62_session.auto_connected;
+#endif
     if(home.connected && rejoin.surveyed)connection_clock.connected=timer_monotonic_us();
 }
 

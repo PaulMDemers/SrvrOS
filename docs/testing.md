@@ -1643,6 +1643,21 @@ when no device has yet been successfully addressed.
 
 ### Air BCM4360 attach
 
+On MacBookAir7,1 use the private attach-only image. Run
+`make -j2 test-air71-attach test-display-profile test-air72-bcm4360-local air71-attach`
+then use the stage and Q35 commands below with the local workspace UUID.
+The Air7,1 attach image accepts only the attach recipe. Check the two
+`air71-wifi:` lines in the saved session against the Ubuntu inventory
+and require `master=0 interrupts_masked=1 exposed=0 retired=1` in
+addition to the common checks below. Verify that Ubuntu reclaimed
+03:00.0 with `wl`. After accepting native attach and retirement, build
+the separate Air7,1 image with `make -j2 test-air71-prepare air71-prepare`.
+Use the radio preparation instructions below. Require a nonzero band
+and channel count, successful power policy (`mpc_error=0`), and both
+Air7,1 PCI handbacks. If stage 20 cannot save the checkpoint, startup
+must stop before the second claim. After verifying native radio preparation and Ubuntu driver recovery,
+follow the Air7,1 receive instructions below.
+
 On MacBookAir6,1 build `make build/air61-home/initramfs.tar` as well.
 Staging selects the compact image on the exact board. Use the local
 workspace UUID. Run attach first and accept the native receipts below
@@ -1734,6 +1749,59 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
+On Air7,1 build `make -j2 test-air71-receive air71-receive` and stage
+with `--air-bcm4360-receive` and the local desktop volume. Rehearse the
+exact release through both Q35 paths. This unit uses one fixed-channel
+batch. Require channel 161 readback, the queue and PCI checks below,
+and a saved attach checkpoint before enabling bus mastering. The polling
+loop stops at eight or more completions, 8,000 polls or one second.
+There is no scan, deferred service, refill, transmit or connection.
+The state machine must stop RX, disable bus mastering and restore the
+filter before inspecting the frames. Require at least one valid beacon
+FCS, zero TX mappings, 256 RX mappings and matching unmaps, zero live
+resources, a reserved DMA pool and `phase=received retired=1 ready=1`.
+Check both PCI handbacks for 0x0402 and verify Ubuntu Wi-Fi recovery.
+A quiet window or bad checksum alone cannot establish reception. On an
+uncertain stop, photograph the last screen and restart into Ubuntu.
+After accepting single-batch reception and Ubuntu recovery on Air7,1,
+build `make -j2 test-air71-sustain air71-sustain`. Stage the separate
+`--air-bcm4360-sustain` image with the same desktop volume and repeat
+both Q35 boots. Keep the workspace and AC attached. The receive window
+on channel 161 may run for 45 seconds. This uses the fixed-channel
+queue service below. No scan, transmission or credentials are enabled.
+Allow a minute at the listening message before photographing a stall.
+
+Require `phase=sustained retired=1 ready=1`, a valid beacon FCS in the
+initial sample, repeated service, verified buffer reuse and at least
+`ring_slots + 16` replacements. Validate the final producer and timer
+readbacks below. The initial 256 mappings plus refills must equal
+both RX mappings and unmaps. Check zero TX mappings, no remaining
+driver resources, restored MAC control, stopped RX, a fenced device,
+reserved pool and both PCI handbacks. A short run with clean shutdown
+is incomplete. Record its counters and verify Ubuntu recovery.
+
+For Air7,1 passive discovery after a clean sustained run, build
+`make -j2 test-air71-discover air71-discover`. Stage the separate
+`--air-bcm4360-discover` image on the same desktop volume. Repeat the
+EFI checks on both paths. Leave AC and the workspace USB connected.
+Expect a saved attach checkpoint, a wildcard passive scan with a 15 s
+receive budget, automatic teardown and reboot. Photograph a stall
+after one minute. No credentials, probes, join or policy writes.
+
+Check passive readback, two or more distinct allowed channel visits,
+partial events, return to the home channel and balanced empty TX queues.
+Compare allowed and sampled channel counts by band. Polling can miss
+dwells. Reconcile version 109 records with accepted observations and
+stale, unlisted or invalid entries. Compare anonymous `air71-ap` rows
+with the verified paged snapshot by channel, visibility, conflict,
+privacy, RSN, WPA and PSK/CCMP candidate counts. Negate nonzero
+`dbm_magnitude` values for dBm. Zero means unavailable. Require a
+measured signal, no overflow and successful catalog removal. Retain
+only anonymous receipts. Advertisements do not establish connectivity.
+Require the same RX mapping balance, timer checks, filter restoration,
+PCI handbacks and clean shutdown as above, with no ring wrap requirement.
+Verify `phase=discovered retired=1 ready=1` and Ubuntu recovery.
+
 For Air6,1 DMA trials inspect `pcie_entry`, `isolated`, `ack`,
 `baseline` and `detached` in the attach checkpoint. Only identical
 0x12 or 0x13 entry and isolated values allow ack=2. Verify exact
@@ -1746,7 +1814,7 @@ mastering. Select `--air-bcm4360-receive` for passive discovery.
 Stage each separately and verify both paths on the exact release. Q35
 must refuse before opening the receive window. The Air repeats the
 attach and radio checks above, initially holding the receive producer.
-The current receive build requests a passive network scan, with no
+The Air6,1 and Air7,2 receive builds request a passive network scan, with no
 transmit mappings, credentials or association. Earlier fixed-channel
 builds tried channel 161 when listed by the board. Their wrap and
 beacon checks remain in the host model.
@@ -1975,6 +2043,15 @@ This profile returns automatically without launching Home.
 #### Air BCM4360 held transmit request
 
 Use `--air-bcm4360-tx-hold` alone with the private desktop volume.
+On Air7,1 first verify successful passive discovery and check that
+Ubuntu's current network matches the configured Home name and channel
+161 without recording the name or address. Use
+`make -j2 test-air71-tx-hold air71-tx-hold` and the Air7,1 workspace
+`6ADA-85BB`. Keep AC and USB connected for the automatic trial.
+Require the saved attach checkpoint, two passive scans, restored receive
+filter, both PCI handbacks, balanced mappings, catalog removal and Ubuntu
+Wi-Fi recovery. If the configured peer is missing, record the incomplete
+attempt. Never substitute another network.
 On Air6,1 require a successful passive trial with a live peer matching
 the configured Home network on this unit. Preserve that release for
 recovery.
@@ -2003,6 +2080,14 @@ A held request proves neither transmission nor association.
 #### Air BCM4360 single directed probe
 
 Stage `--air-bcm4360-probe-once` with the private desktop volume.
+On Air7,1 require the successful held request on the same adapter and
+the active Ubuntu Home network on channel 161. Build
+`make -j2 test-air71-probe-once air71-probe-once`. Use the Air7,1
+workspace `6ADA-85BB`. Check the adapter and network again before
+arming a single boot. Require live channel 161 with either no scan
+channel or a scan on 161. After teardown, require the original
+startup channel, which may differ from the probe channel. Let Ubuntu
+return automatically. Do not repeat the boot to obtain a reply.
 On Air6,1 require the successful held trial and confirm the active Ubuntu
 network and channel still match the Home configuration before launch.
 Verify the single-probe banner, missing-board refusal and saved return
@@ -2041,6 +2126,16 @@ the expected peer and station. Only aggregate evidence is logged.
 #### Air BCM4360 association and disconnect
 
 Stage the private desktop volume with `--air-bcm4360-associate`.
+On Air7,1 require a verified channel 161 probe reply and clean shutdown.
+Build `make -j2 test-air71-associate air71-associate` and stage on
+`6ADA-85BB`. Confirm the onboard adapter is connected to the configured
+network on channel 161 in Ubuntu before arming. Keep AC and the workspace
+USB connected. Expect a saved attach checkpoint, a bounded management
+exchange and automatic return to Ubuntu. Verify the original channel,
+station policy, filter, PCI command and Ubuntu link after the run.
+Check both response status fields individually and match all TX mappings
+against the completed frame count. Record any blocked stage separately
+from the disconnect result.
 For Air6,1 require a successful single probe and the same configured
 network and channel. Preserve that release as recovery.
 Require the association banner and missing-board refusal on both VM
@@ -2135,6 +2230,17 @@ Record the last check and verify that PCI mastering was disabled before
 any new trial.
 
 #### Air BCM4360 WPA2 peer verification
+
+On Air7,1 run `make -j2 test-air71-wpa-proof air71-wpa-proof` and use
+the verified workspace 6ADA-85BB. Confirm the network on the built-in
+display. Enter the password only at the hidden US-layout prompt.
+An empty Return or two minutes without submission skips the check.
+Keep the prompt out of photos. Check the saved attach checkpoint,
+channel 161, both outgoing handshake completions, verified M3 and
+key installation. Report encrypted reception only when a protected
+frame passes CCMP verification. A quiet window leaves this unconfirmed.
+Verify key removal and erasure, disconnect, policy and filter restoration,
+zero outstanding mappings, driver detach and Ubuntu reconnection.
 
 Use the association procedure with `--air-bcm4360-wpa-proof` as the sole
 trial profile. Both Q35 paths must show `WPA2 trial` and retire the
@@ -2304,6 +2410,17 @@ Do not collect packet dumps. Network access requires separate testing.
 
 #### Air BCM4360 encrypted DHCP
 
+For Air7,1 run `make -j2 test-air71-dhcp air71-dhcp` and stage only
+`--desktop-volume 6ADA-85BB --air-bcm4360-dhcp`. Check both VM boot
+paths for refusal before the password prompt. Follow the local input
+instructions above. The hardware test uses channel 161 and permits only
+DHCP data over the encrypted link. Check for no DNS queries, no ARP
+requests and no network worker. Count any block acknowledgement control
+frames separately when reconciling TX completions. Confirm reason 8
+disassociation or reason 3 deauthentication, key removal, zero active
+mappings and both PCI handbacks. The client clears its local address
+without sending a DHCP Release.
+
 Builds reporting `dhcp_registered` extend the same opt-in WPA2 recipe.
 The DHCP-only build requests a lease, clears its IP configuration and
 returns to Ubuntu. The stack must defer its first device selection until the radio
@@ -2409,6 +2526,17 @@ trial still requires the full DNS, disconnect and retirement evidence.
 
 #### Air BCM4360 HTTP
 
+For Air7,1 run `make -j2 test-air71-http air71-http`. Stage with
+`--desktop-volume 6ADA-85BB --air-bcm4360-http` and verify both EFI
+paths reject other hardware before the local prompt. Use the same
+hidden input and automatic return procedure as the DHCP test.
+The radio owner handles this single request synchronously. Require
+`net_worker=0` and `http_series=1`. Check `route_arp=1 resolved=1`.
+If `gateway=1`, DNS already used the router mapping and HTTP must
+report `arp=0 resolved=1`. Otherwise require a second ARP exchange
+for the router and `arp=1 resolved=1` on the HTTP line. A failed
+final transmission must prevent acceptance even if the status arrived.
+
 The isolated WPA2 image with `http_status` extends the DNS trial. After
 the first accepted answer for `example.com`, use the existing bounded HTTP
 client before any worker starts. Reuse the verified gateway mapping or
@@ -2434,6 +2562,265 @@ A reply from another endpoint, bad CCMP tag, partial response timeout,
 503 status or missing final TX release must fail. The host model covers
 these cases and checks the encrypted handshake, GET, split response
 acknowledgments and reset against independent AESCCM fixtures.
+
+#### Air7,1 worker reconnect
+
+Run `make -j2 test-air71-worker air71-worker` and stage only
+`--desktop-volume 6ADA-85BB --air-bcm4360-worker`. Check both EFI paths
+for board refusal before local input. Leave AC and the workspace drive
+connected. Confirm the network and enter the password once at the hidden
+prompt. The trial uses two distinct station challenges and disconnects
+between two sets of three GETs to `example.com`. It returns to Ubuntu
+automatically. Photograph only the final diagnostic line if it stalls
+for a minute after input.
+
+Check DHCP, gateway and DNS on each connection. Each series has one
+14-second budget starting before DHCP. Require three 2xx or 3xx results
+and at least two seconds between flows, with worker polls in each gap.
+During a pause the worker can finish control replies and buffered RX.
+Require an idle observation within 250 ms of each busy period and before
+the next flow. The original deadline and 500-turn limit still apply.
+Check the busy tick counts and require `drain_timeout=0`. A timeout,
+worker fault or lost ownership must stop the series without a reconnect.
+Check one distinct network thread, a maximum of 44 protected transmissions
+per association, completed TCP resets and an empty connection table.
+After the first three replies the worker injects one local carrier-down
+event on an idle poll. Keep the router on. Require the network status API
+to report the transition from known up to known down within 25 waits
+and under 250 ms, with the worker still running and no open TCP slots.
+Require `injected=1 observed=1 lost_stop=1`. A missing event or an
+unrelated driver failure must prevent the replacement connection.
+The first summary requires a stopped worker, cleared address, retired
+keys, restored PCI state and a scrubbed DMA reservation. The provider
+remains registered and idle. Only then may a new association reuse the
+verified blank reservation. Refuse a changed station, stale key exchange
+or different worker identity.
+
+Require `epoch=2 complete=1 same_worker=1 scrubs=2 reuses=1` and
+`phase=worker-complete retired=1 ready=1`. Confirm final provider
+retirement, zero outstanding mappings, one PCI handback for the initial
+attach and one per connection. Verify `loss_armed=0 carrier_down=0` on
+the replacement link and normal worker shutdown. This tests recovery
+from a simulated device notification with real encrypted traffic.
+Home and recovery from an unexpected radio outage remain separate tests.
+
+#### Air7,1 BCM4360 endurance
+
+Run `make -j2 test-air71-endurance air71-endurance`. Stage with
+`--desktop-volume 6ADA-85BB --air-bcm4360-endurance`. Verify both EFI paths
+refuse the wrong board before input. Keep AC, the workspace drive and the
+router connected. Enter the password once in the hidden local prompt.
+Allow four minutes after input before photographing a stuck diagnostic
+and returning to Ubuntu. Do not include credentials in a photo.
+
+Apply the [worker reconnect checks](#air71-worker-reconnect) with these
+timing changes. Require two separate one-minute series with three GETs
+to `example.com` per connection, separated by a simulated local link
+loss and a fresh WPA2 handshake. Each series must span at least 60 s
+with two 30 s gaps. Only the private endurance kernel permits the extra
+56 s for resident HTTP. DHCP and DNS keep the 14 s bootstrap deadline.
+Refuse further HTTP at the lease renewal point. The radio limit is
+71 s per pass including both surveys. Each pair of pauses allows at most
+6,500 scheduler waits. Require observed poll progress within 250 ms
+throughout each gap and retain the independent 250 ms queue drain bound.
+
+Check both `air71-endurance` records against their series spans and the
+second against the final radio time. Require all six successful exchanges,
+the worker and address cleared on both passes, final provider retirement,
+balanced mappings, key removal, two DMA scrubs, clean PCI handback and
+verified exit logs. Verify Ubuntu Wi-Fi after return. This test does
+not establish lease renewal, physical outage recovery or Home operation.
+
+For the Air7,1 endurance image, compare the `air71-route` and
+`air71-filter` rows by epoch and window. Windows 0, 2 and 4 cover TCP
+flows. Windows 1 and 3 cover the preceding idle periods for flows two
+and three. An incomplete run reports only the windows reached.
+`sealed_syn` counts locally encrypted openers using the pinned next hop.
+Use the TX release and mapping totals to check local completion. Neither
+counter proves over-the-air delivery.
+
+`ask_local` counts well-formed requests for the leased address addressed
+to this station or broadcast, with matching Ethernet and ARP sources.
+`router_ask` also requires the known gateway IP and MAC. `broadcast_ask`
+is the broadcast subset of that count. `changed` records a conflicting
+gateway MAC on an otherwise matching request or reply. These counters
+do not update the cache or trigger replies. Compare TCP frames admitted
+to the stack with the mutually exclusive rejection reasons. An admitted
+SYN-ACK still needs transport validation. Check CCMP open failures and
+short or unsupported SNAP frames separately. Report only aggregate counts.
+
+#### Air7,1 gateway replies
+
+Use `make -j2 test-air71-gateway air71-gateway` with the private
+`--desktop-volume 6ADA-85BB --air-bcm4360-gateway` release. Repeat the
+[worker endurance checks](#air71-bcm4360-endurance) including the
+four-minute operator wait and both shutdown proofs. The passive
+endurance image retains its original receive policy.
+
+Only the resident worker can answer an authenticated ARP request from
+the pinned router for the current DHCP address. Check both sender MAC
+fields, the cached mapping, the association epoch and the lease clock.
+Accept station or broadcast Ethernet destinations and an empty or local
+target hardware address. No cache learning, unsolicited announcements
+or renewal. The reply is a fixed 42-byte Ethernet frame sent as CCMP
+unicast. Space replies by at least one second, at most eight per
+association within the original 44 protected transmits.
+
+For each epoch compare `air71-gateway` replies and limited requests
+with the matching router requests across all windows. Include replies
+in the data TX and mapping totals and require all releases. A run with
+no replies cannot establish that the reply path works. Record whether
+each post-idle SYN now receives a SYN-ACK. Keep the previous timeout
+and the new measurements separate.
+
+#### Air7,1 Wi-Fi Home
+
+Build the local STA image with `make -j2 test-air71-wifi air71-wifi`.
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-wifi`
+and rehearse both exact release paths with `tools/test_intel_gt_early_q35.py --release RELEASE`.
+Q35 must refuse the missing Air hardware, save and unmount. The host model
+covers channel and PCI checks, manual selection, bad password recovery,
+explicit Disconnect and exit while connected.
+
+Keep the private image and logs local. Save the checklist before reboot.
+Keep AC and USB connected. In Settings → Wi-Fi, wait for scanning to finish,
+select the known WPA2 network on channel 161 and choose Connect. Type the
+password only in the guest and choose Connect again. Check Connected for
+one minute while moving a window. Choose Disconnect and verify the list
+is selectable again. Exit with Control + Option + Escape and allow the
+automatic return to Ubuntu. Record any halt without exposing credentials.
+
+Check the matched exit log for manual selection, WPA2 verification, DHCP,
+worker stop, cleared address, disconnected link, erased keys, pool scrubs,
+provider removal, PCI fence, quiet audio and display handback. Require
+zero saves and autojoins. Confirm Ubuntu wireless recovery and verify
+the workspace and return guard. Keep DHCP renewal, persistence and
+battery coexistence as separate qualifications.
+
+#### Air7,1 saved Home
+
+Use the private driver build and run
+`make -j2 test-air71-saved test-air71-savedcheck air71-saved air71-savedcheck`.
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB` and
+either `--air-bcm4360-saved` for ordinary use or `--air-bcm4360-savedcheck`
+for the channel 161 reliability check. Verify both EFI paths for the exact
+release, recovery and the saved checklist before arming a single boot.
+
+Both images use the local wrapping key in
+`~/.local/share/srvros/private/air71-wifi-v1.key`. Keep this file,
+objects, private images and recovery copies private. The image and USB
+together allow recovery of saved network keys. Profiles are shared by
+all Home users. The controller wraps up to eight names, channels and
+derived WPA2 keys using AES key wrap in `srvros-work/air-networks-v1.bin`.
+Never include the store, temporary file or private images in shared logs.
+Keep the USB mounted during use. Forget removes the selected profile
+from the active list and does not securely erase flash or backups.
+
+In Settings → Wi-Fi, Enter joins once. Choose Save & join explicitly to
+save after a successful connection. Check for Saved. Disconnect pauses
+autojoin even across Rescan. Select the saved row to reconnect without
+typing. Startup prefers the recorded channel among matching rows.
+After link loss, check for clean retirement before another survey.
+
+Keep AC and USB attached. In savedcheck save a channel 161 connection,
+use Home until Net OK or Net failed, disconnect, rescan and rejoin
+without input. Exit connected with Control + Option + Escape. Expect five
+DNS and HTTP checks to example.com at least 30 seconds apart, two clean
+leases, a single committed 544-byte store, no temporary file and clean
+battery, radio and DMA retirement. Check cold autojoin separately on
+a later boot without touching Settings. Ordinary saved Home runs no
+automatic internet checks. Both wait for manual exit.
+
+#### Air7,1 daily Home
+
+Use the Air7,1 private driver build. Run
+`make -j2 test-air71-daily test-air71-connected air71-daily`, then stage
+`tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-daily`.
+Rehearse the exact release on both EFI paths. The kernel must request
+`--home-apps --wifi-daily`. Keep the connected automation and reconnect
+modes confined to their separate images. Verify the installed recovery
+and confirm the operator saved the checklist before arming.
+
+Keep AC and the workspace USB attached. Check ordinary Home and the
+battery percentage. Open Settings → Wi-Fi manually, select a network
+and enter the password only in SrvrOS. Leave Settings or use Home normally
+for at least five minutes after joining, past the automated trial deadline.
+Exit while connected with Control + Option + Escape. Allow the save and
+return to Ubuntu. Photograph any halt without credentials.
+
+Check for a single supervised lifetime, advancing battery generations,
+a user-directed join, a clean lease and radio shutdown, display handback
+and a complete exit snapshot. Reject automatic client, HTTP series or
+device-test receipts. No saved credentials, automatic join or application
+traffic are required. The one-shot service retains the entire sorted USB
+baseline up to 256 sessions. After guard changes, exercise
+`tools/air71-service/rehearse.py` using the local GRUB snapshot and
+scratch images, including a changed workspace with the same session count.
+
+#### Air7,1 connected Home
+
+Build the private Air7,1 target with
+`make -j2 test-air71-connected test-air-http air71-connected`. Use the
+same private driver and local workspace as Wi-Fi Home. Stage with
+`tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-connected`.
+Verify both EFI routes on Q35 and retain the offline recovery image.
+Home opens Wi-Fi Settings with instructions on screen.
+Keep AC and the USB workspace connected. Select the usual WPA2 network on
+channel 161 and enter the password only on the Mac. Leave Settings open
+and allow the desktop to run without input. No unplug or manual exit is
+required.
+
+After the join the compositor moves Settings out and back in 120 steps.
+It checks for new battery, thermal and fan readings and queries audio
+without playback. It exercises a reversible panel step and the keyboard
+off, raise and dim path. The regular shutdown checks still apply.
+The guest displays the result for five seconds before requesting normal
+Home exit. Sign-in and network testing each have a four-minute deadline.
+A timeout requests the same exit and records an incomplete trial.
+Control + Option + Escape remains available for early exit. Photograph
+a halt without showing credentials and restart into Ubuntu.
+
+One manual join starts the five-request series directly. Cycle 2 identifies
+the long series, even on the first lease. Require five example.com lookups
+and HTTP 200 responses separated by 30-second idle intervals on the same
+lease, fresh battery generations throughout, and clean desktop lifetime,
+battery, worker, radio, DMA, audio, display and USB retirement. Check
+`air71-auto`, the lighting handback and the final network and display
+records together. Verify both the archived
+session and Ubuntu Wi-Fi recovery. The automatic traffic applies only to
+the explicit trial. No credential persistence or automatic join is enabled.
+
+#### Air7,1 Home reconnect
+
+The attended reconnect profile uses the same private local driver and
+workspace as Wi-Fi Home. Run `make -j2 test-air71-reconnect test-air-http air71-reconnect`
+and stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --air-bcm4360-reconnect`.
+Check the exact release on Q35 through AIRBOOT and direct Limine. Confirm
+both refusals, the installed recovery and the saved checklist.
+
+1. Keep AC and the USB attached. In Settings → Wi-Fi, select the usual
+   WPA2 network, preferably on channel 10. Choose Connect and enter the
+   password only in SrvrOS. The top bar shows Testing for one example.com
+   lookup and HTTP GET.
+2. At Disconnect or First failed, click Disconnect in Settings. Wait for
+   Join 161. A new selection is ready once the worker, address and TCP
+   state have cleared.
+3. Select the usual network on channel 161 and connect again. Need 161
+   means the wrong channel was selected. Disconnect and choose 161.
+   During Test 161, move a window and leave Home idle. Avoid other network
+   clients. Five lookups and GETs run with 30 seconds between checks.
+4. At Net OK or Net failed, exit while connected with Control + Option +
+   Escape. Allow the automatic Ubuntu return. If 161 is absent or progress
+   stalls for four minutes, note the status and exit. Record any halt
+   without exposing passwords.
+
+Require two distinct manual joins, the first explicit disconnect, clean
+intermediate network state, six successful HTTP 200 responses with body
+and EOF, and the second series spanning at least 120 seconds. Net OK
+reports the second series only. For each series compare the client and
+driver generations, channel and counts. Verify both radio retirements,
+key removal, DMA accounting, display teardown, USB evidence and Ubuntu
+wireless recovery. This trial does not enable credential storage.
 
 #### Air BCM4360 scheduled TCP
 

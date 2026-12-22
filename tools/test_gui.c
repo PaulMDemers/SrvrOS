@@ -213,7 +213,7 @@ bool display_profile_is_pro112_board(void) { return pro112_board; }
 bool display_profile_is_air72_board(void) { return air72_board; }
 static int panel=14;
 int display_present_brightness(uint64_t pid,unsigned percent) {
-    assert(pid==1 && (air72_board || pro112_board));
+    assert(pid==1 && (air62_board || air72_board || pro112_board));
     if(percent) panel=(int)percent;
     return panel;
 }
@@ -259,7 +259,7 @@ static void protocol_tests(void) {
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_AIR61_KEYS);
     assert(gui_brightness(SRV_LIGHT_DIM)==9 && gui_brightness(SRV_LIGHT_RAISE)==19);
     assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && !gui_brightness(SRV_LIGHT_KBD_DIM));
-    assert(gui_brightness(SRV_LIGHT_KBD_SET+32)==-1 && gui_brightness(SRV_LIGHT_KBD_QUERY)==-1);
+    assert(gui_brightness(SRV_LIGHT_KBD_SET+32)==32 && gui_brightness(SRV_LIGHT_KBD_QUERY)==85);
     air61_board=false;gui_light_stop();brightness_calls=2;
     gui_light_air71(false,false);
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_AIR71_KEYS);
@@ -298,6 +298,11 @@ static void protocol_tests(void) {
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_DESKTOP);
     assert(gui_brightness(SRV_LIGHT_RAISE)==55);test_light=55;
     assert(gui_brightness(SRV_LIGHT_DIM)==50);
+    panel=14;
+    gui_light_air62_present();
+    assert(gui_brightness(SRV_LIGHT_RAISE)==19 && panel==19);
+    assert(gui_brightness(SRV_LIGHT_DIM)==14 && panel==14);
+    gui_light_stop();
     gui_light_desktop(true);
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_POWER_TRIAL);
     assert(gui_brightness(SRV_LIGHT_KBD_DIM)==-1);

@@ -25,7 +25,7 @@ static struct srv_audio_status status={.version=SRV_AUDIO_VERSION,.volume=25};
 static struct scheduler_wait_queue wake;
 static bool initialized, worker_started;
 static uint64_t pcm_phys, bdl_phys, started_us, next_jack_tick;
-static bool air62_trial, air62_speakers, air72_home, pro112_home;
+static bool air62_trial, air62_speakers, air71_home, air72_home, pro112_home;
 static bool speakers_only(void) { return air62_speakers || pro112_home; }
 static bool home_closing,home_stopped;
 static struct audio_trial_stats trial;
@@ -353,6 +353,7 @@ void audio_init_pro112_home(void) {
 void audio_init_air71(void) {
     if(initialized)return;
     status.volume=10;
+    air71_home=true;
     audio_init_profile(HDA_AIR7_1);
 }
 void audio_init_air72(void) {
@@ -366,7 +367,7 @@ void audio_init_air72(void) {
  * current command and perform a final synchronous mute and stream stop. */
 bool audio_home_finish(void) {
     uint64_t f=lock();
-    if((!air72_home && !pro112_home) || !worker_started) {unlock(f);return !controller.playing;}
+    if((!air71_home && !air72_home && !pro112_home && !air62_speakers) || !worker_started) {unlock(f);return !controller.playing;}
     if(!home_closing) {
         home_closing=true;
         pending_op=SRV_AUDIO_STOP;

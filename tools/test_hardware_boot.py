@@ -763,6 +763,470 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.bcm4360=attach", (trial / "limine.conf").read_text())
         self.assertEqual((trial / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
 
+    def test_air71_attach(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-attach/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="attach")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_ATTACH+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=attach", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-attach/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_ATTACH.replace("attach",bad)+"v22-desktop-6ada85bb")
+
+    def test_air71_prepare(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-prepare/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="prepare")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_PREPARE+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=prepare", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-prepare/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_PREPARE.replace("prepare",bad)+"v22-desktop-6ada85bb")
+
+    def test_air71_receive(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-receive/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="receive")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_RECEIVE+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=receive", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-receive/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_RECEIVE.replace("receive",bad)+"v22-desktop-6ada85bb")
+
+    def test_air71_sustain(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-sustain/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="sustain")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_SUSTAIN+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=sustain", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-sustain/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_SUSTAIN.replace("sustain",bad)+"v22-desktop-6ada85bb")
+
+        for host in (None, boot.AIR_HOME):
+            self.air_host.return_value = host
+            with self.assertRaisesRegex(ValueError, "MacBookAir7,1"):
+                boot.stage(desktop_volume="6ada85bb", air_bcm4360="sustain")
+
+    def test_air71_discover(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-discover/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="discover")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_DISCOVER+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=discover", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-discover/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_DISCOVER.replace("discover",bad)+"v22-desktop-6ada85bb")
+
+        for host in (None, boot.AIR_HOME):
+            self.air_host.return_value = host
+            with self.assertRaisesRegex(ValueError, "MacBookAir7,1"):
+                boot.stage(desktop_volume="6ada85bb", air_bcm4360="discover")
+
+    def test_air71_hold(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-tx-hold/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="tx-hold")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_HOLD+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=tx-hold", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-tx-hold/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_HOLD.replace("tx-hold",bad)+"v22-desktop-6ada85bb")
+
+    def test_air71_probe(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-probe-once/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="probe-once")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_PROBE+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=probe-once", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-probe-once/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_PROBE.replace("probe-once",bad)+"v22-desktop-6ada85bb")
+
+    def test_air71_associate(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-associate/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="associate")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_ASSOC+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=associate", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-associate/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_ASSOC.replace("associate",bad)+"v22-desktop-6ada85bb")
+
+    def test_air71_wpa(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-wpa-proof/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="wpa-proof")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_WPA+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=wpa-proof", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-wpa-proof/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_WPA.replace("wpa-proof",bad)+"v22-desktop-6ada85bb")
+
+    def test_air71_saved(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-saved/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="saved")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_SAVED+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=saved srvros.battery=on", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-saved/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        self.assertIn("srvros.smc=air71-range", (stage/"limine.conf").read_text())
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_SAVED.replace("saved",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_SAVED+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="saved")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="saved")
+
+    def test_air71_savedcheck(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-savedcheck/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="savedcheck")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_SAVEDCHECK+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=savedcheck srvros.battery=on", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-savedcheck/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        self.assertIn("srvros.smc=air71-range", (stage/"limine.conf").read_text())
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_SAVEDCHECK.replace("savedcheck",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_SAVEDCHECK+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="savedcheck")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="savedcheck")
+
+    def test_air71_daily(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-daily/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="daily")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_DAILY+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=daily srvros.battery=on", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-daily/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        self.assertIn("srvros.smc=air71-range", (stage/"limine.conf").read_text())
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_DAILY.replace("daily",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_DAILY+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="daily")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="daily")
+
+    def test_air71_connected(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-connected/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="connected")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_CONNECTED+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=connected srvros.battery=on", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-connected/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        self.assertIn("srvros.smc=air71-range", (stage/"limine.conf").read_text())
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_CONNECTED.replace("connected",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_CONNECTED+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="connected")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="connected")
+
+    def test_air71_reconnect(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-reconnect/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="reconnect")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_RECONNECT+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=reconnect", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-reconnect/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        self.assertIn("srvros.smc=air71-range", (stage/"limine.conf").read_text())
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_RECONNECT.replace("reconnect",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_RECONNECT+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="reconnect")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="reconnect")
+
+    def test_air71_wifi(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-wifi/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="wifi")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_WIFI+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=wifi", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-wifi/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        self.assertIn("srvros.smc=air71-range", (stage/"limine.conf").read_text())
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_WIFI.replace("wifi",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_WIFI+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="wifi")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="wifi")
+
+    def test_air71_gateway(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-gateway/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="gateway")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_GATEWAY+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=gateway", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-gateway/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_GATEWAY.replace("gateway",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_GATEWAY+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="gateway")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="gateway")
+
+    def test_air71_endurance(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-endurance/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="endurance")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_ENDURANCE+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=endurance", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-endurance/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_ENDURANCE.replace("endurance",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_ENDURANCE+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="endurance")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="endurance")
+
+    def test_air71_worker(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-worker/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="worker")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_WORKER+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=worker", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-worker/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_WORKER.replace("worker",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_WORKER+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="worker")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="worker")
+
+    def test_air71_http(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-http/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="http")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_HTTP+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=http", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-http/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_HTTP.replace("http",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_HTTP+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="http")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="http")
+
+    def test_air71_dhcp(self):
+        self.air_host.return_value = boot.AIR71_HOME
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "air71-dhcp/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            stage = self.stage / boot.stage(desktop_volume="6ada85bb", air_bcm4360="dhcp")
+        self.assertEqual(boot.verify(stage)["config_version"], boot.AIR71_DHCP+"v22-desktop-6ada85bb")
+        self.assertIn("srvros.bcm4360=dhcp", (stage/"limine.conf").read_text())
+        self.assertEqual((stage/"srvros.elf").read_text(), "air71-dhcp/srvros.elf")
+        self.assertEqual((stage/boot.AIR_HANDOFF).read_text(), "intel-gt-air71/AIRBOOT.EFI")
+        for bad in ("tx", "probe", "assoc", "check", "wpa", "desktop", "home"):
+            with self.assertRaises(ValueError):
+                boot.limine_config(stage.name, boot.AIR71_DHCP.replace("dhcp",bad)+"v22-desktop-6ada85bb")
+
+        with self.assertRaises(ValueError):
+            boot.limine_config(stage.name, boot.AIR71_DHCP+"v22-desktop-37d8c5d0")
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="37d8c5d0", air_bcm4360="dhcp")
+        self.air_host.return_value = boot.AIR_HOME
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume="6ada85bb", air_bcm4360="dhcp")
+
     def test_air_bcm4360(self):
         opts = dict(desktop_volume="37d8c5d0", air_bcm4360=True)
         for other in (dict(air_edimax_package=self.root), dict(air_edimax_auto=True),
@@ -784,8 +1248,9 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
-            with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
-                boot.stage(**opts)
+            for mode in set(boot.AIR_BCM4360_MODES) - {"attach", "prepare", "receive"}:
+                with self.assertRaises(ValueError):
+                    boot.stage(desktop_volume="37d8c5d0", air_bcm4360=mode)
             self.air_host.return_value = boot.AIR_HOME
             trial = self.stage / boot.stage(**opts)
             interactive = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="home")

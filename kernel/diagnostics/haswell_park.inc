@@ -53,11 +53,26 @@ static bool hsw_park_check(struct hsw_wake_result *r,const struct hsw_wake_io *i
         io->read(0x22030)==pos && io->read(0x22034)==pos && io->read(0x22074)==pos &&
         io->read(0x2203c)==(disabled?0xf000u:0xf001u) && hsw_wake_held(r,io);
 }
-#ifdef SRVROS_AIR61_REHEARSE
+#if defined(SRVROS_AIR61_REHEARSE) || defined(SRVROS_AIR62_REHEARSE)
 #include "haswell_rehearse.inc"
 #endif
 static bool hsw_park(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  park_gate="geometry";
+#ifdef SRVROS_AIR62_PRESENT
+ /* BCS was disabled once. Require the original position and exact parked
+  * register image on every subsequent acquisition. Never disable again. */
+ if(sessions.number>1) {
+  if(park_attempts!=1 || park_verified || r->words[0][15]!=0xf000 ||
+     r->words[0][12]!=sessions.position)return false;
+  uint32_t initial[HSW_WORDS];
+  for(unsigned i=0;i<HSW_WORDS;i++)initial[i]=r->words[0][i];
+  initial[15]=0xf001;
+  if(!hsw_park_expected(initial))return false;
+  park_control=r->words[0][15];
+  for(;park_verified<2;park_verified++)if(!hsw_park_check(r,io,true))return false;
+  return rh_run(r,io);
+ }
+#endif
  if(park_attempts || !hsw_park_expected(r->words[0]) || !hsw_park_check(r,io,false))return false;
  park_attempts=1;
  hsw_disable_bcs();
@@ -65,7 +80,7 @@ static bool hsw_park(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  park_control=io->read(0x2203c);
  if(park_control!=0xf000)return false;
  for(;park_verified<2;park_verified++)if(!hsw_park_check(r,io,true))return false;
-#ifdef SRVROS_AIR61_REHEARSE
+#if defined(SRVROS_AIR61_REHEARSE) || defined(SRVROS_AIR62_REHEARSE)
  return rh_run(r,io);
 #else
  return true;

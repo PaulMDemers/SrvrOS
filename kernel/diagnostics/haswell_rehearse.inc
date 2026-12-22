@@ -1,9 +1,15 @@
-/* Air6,1 cooperative boot. Plane stores only in visible trials. The original
+/* Air6 cooperative boot. Plane stores only in visible trials. The original
  * table is the journal. Never retry or unpin after possible publication. */
+#ifdef SRVROS_AIR62_REHEARSE
+enum { RH_FIRST=0x14000000/4096, RH_PAGES=1356, RH_PTE_MAP=8, RH_FLUSH_MAP=10 };
+_Static_assert(RH_PAGES*4096==6144*904 && RH_PAGES*4<=8192 &&
+               HSW_SLOT0==0x200000+RH_FIRST*4,"Air6,2 padded geometry");
+#else
 enum { RH_FIRST=0x14000000/4096, RH_PAGES=1056, RH_PTE_MAP=8, RH_FLUSH_MAP=10 };
 _Static_assert(HSW_SLOT0==0x200000+RH_FIRST*4 && RH_PAGES*4<=8192 &&
                RH_PAGES*1024==AIR_PADDED,"Air slot geometry");
-#ifdef SRVROS_AIR61_MOTION
+#endif
+#if defined(SRVROS_AIR61_MOTION) || defined(SRVROS_AIR62_MOTION)
 enum { RH_SLOTS=2, RH_RETAINED=3 };
 _Static_assert(HSW_SLOT1==HSW_SLOT0+8192 && HSW_WAKE_MAPS==16,"second private slot");
 #else
@@ -38,12 +44,15 @@ static bool rh_invalidate(void) {
 #endif
 
 static bool rh_pin_ok(void) {
+#ifdef SRVROS_AIR62_MOTION
+ if(!motion_pinned())return false;
+#endif
  return rh_pa>=0x10000000 && rh_pa<=0x80000000-HSW_COPY_BYTES && !(rh_pa&0x7fffff) &&
         pmm_frames_have_tag(rh_pa,HSW_SLOT_PAGES,PMM_FRAME_DMA);
 }
 static bool rh_ready(void) {
  if(!rh_pin_ok() || !hsw_park_pages())return false;
-#ifdef SRVROS_AIR61_MOTION
+#if defined(SRVROS_AIR61_MOTION) || defined(SRVROS_AIR62_MOTION)
  if(!motion_guards() || hsw_wake_pages[14]!=HSW_SLOT1 || hsw_wake_pages[15]!=HSW_SLOT1+4096)return false;
 #endif
  for(unsigned slot=0;slot<RH_SLOTS;slot++)
@@ -62,11 +71,15 @@ static bool rh_guard(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  extern void platform_test_hsw_endpoint_start(void);
  platform_test_hsw_endpoint_start();
 #endif
+#ifdef SRVROS_AIR62_REHEARSE
+ if(!rh_pin_ok() || !hsw_wake_route())return false;
+#else
  for(unsigned i=0;i<9;i++)
   if(resource_read(backing_offsets[i])!=hsw_result.sample[0].endpoint.v[HW_CONTROL+i])return false;
+#endif
  return hsw_wake_held(r,io);
 }
-#ifdef SRVROS_AIR61_FLIP_ONCE
+#if defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_AIR62_FLIP)
 #include "haswell_flip.inc"
 #else
 _Static_assert(HSW_WAKE_MAPS==11,"rehearsal mappings");
@@ -77,7 +90,7 @@ static bool rh_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     hsw_wake_pages[RH_FLUSH_MAP]!=0x101000 || !rh_guard(r,io))return false;
  for(unsigned i=0;i<RH_TOTAL;i++)if(rh_read(rh_slot_index(i))!=hsw_snapshot[RH_FIRST+rh_slot_index(i)])return false;
  for(unsigned pass=0;pass<2;pass++) {
-#ifdef SRVROS_AIR61_FLIP_ONCE
+#if defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_AIR62_FLIP)
   if(pass && !flip_pair(r,io))return false;
 #endif
   for(unsigned j=0;j<RH_TOTAL;j++) {

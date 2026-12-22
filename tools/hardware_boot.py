@@ -83,10 +83,30 @@ AIR_BCM4360_MODES = {
     "tx-hold": (AIR_BCM4360_HOLD, "Begin a Home join with the transmit producer held"),
     "probe-once": (AIR_BCM4360_PROBE, "Check a single directed Home probe and response"),
     "associate": (AIR_BCM4360_ASSOC, "Associate with the configured peer and disconnect"),
-    "wpa-proof": (AIR_BCM4360_PROOF, "Check WPA2 (Air6,1 local prompt only, Air7,2 includes DHCP, traffic and reconnect)"),
+    "wpa-proof": (AIR_BCM4360_PROOF, "Check WPA2 (Air6,1 and Air7,1 local prompt only, Air7,2 includes DHCP, traffic and reconnect)"),
     "home": (AIR_BCM4360_HOME, "Open interactive Air Home with the private BCM4360 provider"),
 }
 AIR71_HOME = "ram-usb-air71-"
+AIR71_SAVED = AIR71_HOME + "bcm4360-saved-"
+AIR71_SAVEDCHECK = AIR71_HOME + "bcm4360-savedcheck-"
+AIR71_DAILY = AIR71_HOME + "bcm4360-daily-"
+AIR71_CONNECTED = AIR71_HOME + "bcm4360-connected-"
+AIR71_RECONNECT = AIR71_HOME + "bcm4360-reconnect-"
+AIR71_WIFI = AIR71_HOME + "bcm4360-wifi-"
+AIR71_GATEWAY = AIR71_HOME + "bcm4360-gateway-"
+AIR71_ENDURANCE = AIR71_HOME + "bcm4360-endurance-"
+AIR71_WORKER = AIR71_HOME + "bcm4360-worker-"
+AIR71_HTTP = AIR71_HOME + "bcm4360-http-"
+AIR71_DHCP = AIR71_HOME + "bcm4360-dhcp-"
+AIR71_WPA = AIR71_HOME + "bcm4360-wpa-proof-"
+AIR71_ASSOC = AIR71_HOME + "bcm4360-associate-"
+AIR71_PROBE = AIR71_HOME + "bcm4360-probe-once-"
+AIR71_HOLD = AIR71_HOME + "bcm4360-tx-hold-"
+AIR71_DISCOVER = AIR71_HOME + "bcm4360-discover-"
+AIR71_SUSTAIN = AIR71_HOME + "bcm4360-sustain-"
+AIR71_RECEIVE = AIR71_HOME + "bcm4360-receive-"
+AIR71_PREPARE = AIR71_HOME + "bcm4360-prepare-"
+AIR71_ATTACH = AIR71_HOME + "bcm4360-attach-"
 AIR61_BCM4360 = "ram-usb-air61-bcm4360-attach-"
 AIR61_BCM4360_PREPARE = "ram-usb-air61-bcm4360-prepare-"
 AIR61_BCM4360_RECEIVE = "ram-usb-air61-bcm4360-receive-"
@@ -609,7 +629,7 @@ AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})
 # Numbered v14 runs change the release and receipt name only. Keep
 # group 1 as the volume for the boot recipe and the VM refusal check.
 AIR62_SSD_RE = re.compile(
-    r"ram-usb-(?:v(?:[1-9]|1[0-9]|20)-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
+    r"ram-usb-(?:v(?:[1-9]|1[0-9]|2[0-9])-air62-ssd|v1[46]-air62-ssd-run-(?:[2-9]|[1-9][0-9]))-([0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -1010,6 +1030,82 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         return config.replace("srvros.wifi-scan-batch=1","srvros.wifi-scan-batch=1 srvros.wifi-desktop-trial=1")
     if legacy_wifi_calibration and not version.startswith(("ram-usb-v43-","ram-usb-v44-")):
         raise ValueError("Legacy calibration applies only to collided v43/v44")
+    if version.startswith(AIR71_SAVED):
+        if version != AIR71_SAVED + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Home with saved networks requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_SAVED, AIR71_WIFI, 1))
+        return base.replace("srvros.bcm4360=wifi", "srvros.bcm4360=saved srvros.battery=on")
+    if version.startswith(AIR71_SAVEDCHECK):
+        if version != AIR71_SAVEDCHECK + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Home saved profile check requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_SAVEDCHECK, AIR71_WIFI, 1))
+        return base.replace("srvros.bcm4360=wifi", "srvros.bcm4360=savedcheck srvros.battery=on")
+    if version.startswith(AIR71_DAILY):
+        if version != AIR71_DAILY + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Home daily requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_DAILY, AIR71_WIFI, 1))
+        return base.replace("srvros.bcm4360=wifi", "srvros.bcm4360=daily srvros.battery=on")
+    if version.startswith(AIR71_CONNECTED):
+        if version != AIR71_CONNECTED + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Home connected requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_CONNECTED, AIR71_WIFI, 1))
+        return base.replace("srvros.bcm4360=wifi", "srvros.bcm4360=connected srvros.battery=on")
+    if version.startswith(AIR71_RECONNECT):
+        if version != AIR71_RECONNECT + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Home reconnect requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_RECONNECT, AIR71_WIFI, 1))
+        return base.replace("srvros.bcm4360=wifi", "srvros.bcm4360=reconnect")
+    if version.startswith(AIR71_WIFI):
+        if version != AIR71_WIFI + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 Wi-Fi Home requires the verified workspace")
+        base = limine_config(release, version.replace(AIR71_WIFI, AIR71_WPA, 1))
+        return base.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=wifi").replace(
+            "srvros.smc=read-only", "srvros.smc=air71-range")
+    if version.startswith(AIR71_GATEWAY):
+        if version != AIR71_GATEWAY + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 GATEWAY requires the verified workspace and desktop profile")
+        base = limine_config(release, version.replace(AIR71_GATEWAY, AIR71_WPA, 1))
+        return base.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=gateway")
+    if version.startswith(AIR71_ENDURANCE):
+        if version != AIR71_ENDURANCE + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 ENDURANCE requires the verified workspace and desktop profile")
+        base = limine_config(release, version.replace(AIR71_ENDURANCE, AIR71_WPA, 1))
+        return base.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=endurance")
+    if version.startswith(AIR71_WORKER):
+        if version != AIR71_WORKER + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 WORKER requires the verified workspace and desktop profile")
+        base = limine_config(release, version.replace(AIR71_WORKER, AIR71_WPA, 1))
+        return base.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=worker")
+    if version.startswith(AIR71_HTTP):
+        if version != AIR71_HTTP + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 HTTP requires the verified workspace and desktop profile")
+        base = limine_config(release, version.replace(AIR71_HTTP, AIR71_WPA, 1))
+        return base.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=http")
+    if version.startswith(AIR71_DHCP):
+        if version != AIR71_DHCP + "v22-desktop-6ada85bb":
+            raise ValueError("Air7,1 DHCP requires the verified workspace and desktop profile")
+        base = limine_config(release, version.replace(AIR71_DHCP, AIR71_WPA, 1))
+        return base.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=dhcp")
+    if version.startswith(AIR71_WPA):
+        return limine_config(release, version.replace(AIR71_WPA, AIR_BCM4360_PROOF, 1))
+    if version.startswith(AIR71_ASSOC):
+        return limine_config(release, version.replace(AIR71_ASSOC, AIR_BCM4360_ASSOC, 1))
+    if version.startswith(AIR71_PROBE):
+        return limine_config(release, version.replace(AIR71_PROBE, AIR_BCM4360_PROBE, 1))
+    if version.startswith(AIR71_HOLD):
+        return limine_config(release, version.replace(AIR71_HOLD, AIR_BCM4360_HOLD, 1))
+    if version.startswith(AIR71_DISCOVER):
+        config = limine_config(release, version.replace(AIR71_DISCOVER, AIR_BCM4360_RECEIVE, 1))
+        return config.replace("srvros.bcm4360=receive", "srvros.bcm4360=discover")
+    if version.startswith(AIR71_SUSTAIN):
+        config = limine_config(release, version.replace(AIR71_SUSTAIN, AIR_BCM4360_RECEIVE, 1))
+        return config.replace("srvros.bcm4360=receive", "srvros.bcm4360=sustain")
+    if version.startswith(AIR71_RECEIVE):
+        return limine_config(release, version.replace(AIR71_RECEIVE, AIR_BCM4360_RECEIVE, 1))
+    if version.startswith(AIR71_PREPARE):
+        return limine_config(release, version.replace(AIR71_PREPARE, AIR_BCM4360_PREPARE, 1))
+    if version.startswith(AIR71_ATTACH):
+        return limine_config(release, version.replace(AIR71_ATTACH, AIR_BCM4360, 1))
     for mode, prefix in AIR61_RADIO.items():
         if version.startswith(prefix):
             return limine_config(release, version.replace(prefix, AIR_BCM4360_MODES[mode][0], 1))
@@ -1312,17 +1408,17 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                    f"srvros.workspace-volume={air61_work[1]} srvros.ssd-fixture={air61_work[2]}")
     elif air62_ssd := AIR62_SSD_RE.fullmatch(version):
         revision = int(version.split("-")[2][1:])
-        mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18, 19, 20)
+        mode = ("srvros.desktop=session srvros.ssd=read-only" if revision in (15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29)
                 else "srvros.capture=air62-ssd-read-only")
         cmdline = (f"srvros.storage=ram {mode} "
                    f"srvros.workspace-volume={air62_ssd[1]} srvros.ssd-release={release}")
-        if revision in (17, 18, 19, 20):
+        if revision in (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29):
             # The regular Air6,2 session has no capture or trial selector.
             cmdline = cmdline.replace("srvros.ssd-release=", "srvros.desktop-release=")
             if revision >= 18:
                 cmdline += " srvros.ssd-health=read"
             if revision >= 19:
-                cmdline += " srvros.air62-home=" + ("trial" if revision == 19 else "daily")
+                cmdline += " srvros.air62-home=" + {19: "trial", 20: "daily", 21: "scanout", 22: "backing", 23: "ggtt", 24: "map", 25: "flip", 26: "motion", 27: "present", 28: "wifi", 29: "saved"}[revision]
         elif revision in (13, 14, 15, 16):
             cmdline += " srvros.ssd-browse=files" if revision in (14, 16) else " srvros.ssd-browse=desktop"
         elif revision in (11, 12):
@@ -2290,11 +2386,20 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
           pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False, pro121_wake=False, pro121_auto=False,
           air71_keylight=False, air71_keylight_range=False, air71_cpu_wake=False,
           air62_ssd_run=None, air62_ssd_session=False, air62_desktop_volume=None,
-          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False):
+          air62_home_volume=None, air62_home_trial=False, air62_ssd_first=False, air62_scanout=False, air62_backing=False, air62_ggtt=False, air62_map=False, air62_flip=False, air62_motion=False, air62_present=False, air62_wifi=False, air62_saved=False):
+    if sum((air62_scanout, air62_backing, air62_ggtt, air62_map, air62_flip, air62_motion, air62_present, air62_wifi, air62_saved)) > 1:
+        raise ValueError("Choose one Air6,2 display observation")
+    if (air62_scanout or air62_backing or air62_ggtt or air62_map or air62_flip or air62_motion or air62_present or air62_wifi or air62_saved) and (air62_desktop_volume is None or air62_ssd_first or air62_home_trial):
+        raise ValueError("Air6,2 scanout requires the USB Home desktop")
     if air62_ssd_first and air62_desktop_volume is None:
         raise ValueError("SSD-first requires the Air6,2 desktop volume")
     if air62_home_trial and air62_home_volume is None:
         raise ValueError("Air6,2 Home trial requires a workspace")
+    # Regular Air6,2 desktop uses the synchronized kernel. Keep the
+    # explicit Home-only selector for direct-framebuffer recovery.
+    if air62_desktop_volume is not None and not any((air62_saved, air62_wifi, air62_ssd_first, air62_scanout, air62_backing,
+                                                     air62_ggtt, air62_map, air62_flip, air62_motion)):
+        air62_present = True
     if air62_home_volume is not None:
         if air62_desktop_volume is not None:
             raise ValueError("Choose one Air6,2 profile")
@@ -2321,7 +2426,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             raise ValueError("Pro12,1 trial requires its own desktop volume")
     if air_bcm4360 is True:
         air_bcm4360 = "attach"
-    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide") and air_bcm4360 not in AIR_BCM4360_MODES:
+    if air_bcm4360 and air_bcm4360 not in ("desktop-guide", "desktop-profiles", "desktop-profiles-guide", "sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and air_bcm4360 not in AIR_BCM4360_MODES:
         raise ValueError("Invalid BCM4360 mode")
     if air_bcm4360 and (not desktop_volume or repeat != 1 or desktop_scale != 1 or
             any(v for k, v in locals().copy().items()
@@ -3224,7 +3329,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                     5 if air62_ssd_ext4_walk else 4 if air62_ssd_ext4_super else
                     3 if air62_ssd_efi_fat32 else 2 if air62_ssd_partition_read else 1)
         if air62_desktop_volume is not None:
-            revision = 18 if air62_ssd_first else 19 if air62_home_trial else 20
+            revision = (29 if air62_saved else 28 if air62_wifi else 27 if air62_present else 26 if air62_motion else 25 if air62_flip else 24 if air62_map else 23 if air62_ggtt else 22 if air62_backing else 21 if air62_scanout else
+                        18 if air62_ssd_first else 19 if air62_home_trial else 20)
         elif air62_ssd_session:
             revision = 16 if air62_ssd_auto else 15
         version62 = air62_ssd_version(revision, air62_ssd_probe_volume, air62_ssd_run)
@@ -3343,6 +3449,18 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["initramfs.tar"] = ROOT / "build/air61-desktop/initramfs.tar"
     elif haswell_slots:
         sources["initramfs.tar"] = ROOT / "build/air61-slots/initramfs.tar"
+    if air62_saved:
+        sources["srvros.elf"] = ROOT / "build/air62-saved/srvros.elf"
+    elif air62_wifi:
+        sources["srvros.elf"] = ROOT / "build/air62-wifi/srvros.elf"
+    elif air62_present:
+        sources["srvros.elf"] = ROOT / "build/air62-present/srvros.elf"
+    elif air62_motion:
+        sources["srvros.elf"] = ROOT / "build/air62-motion/srvros.elf"
+    elif air62_flip:
+        sources["srvros.elf"] = ROOT / "build/air62-flip/srvros.elf"
+    elif air62_map:
+        sources["srvros.elf"] = ROOT / "build/air62-rehearse/srvros.elf"
     if air62_desktop_volume is not None and not air62_ssd_first:
         sources["initramfs.tar"] = ROOT / "build/air62-home-image/initramfs.tar"
     elif air62_ssd_browse:
@@ -3366,7 +3484,17 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     air61_wifi = air_bcm4360 in ("desktop", "desktop-profiles") and not home and air61_desktop_host()
     if air_bcm4360 == "desktop-profiles" and (not air61_wifi or version != f"ram-usb-v22-desktop-{desktop_volume}"):
         raise ValueError("Saved Wi-Fi profile staging requires MacBookAir6,1 Home")
-    if air_bcm4360 and home != AIR_HOME and not air61_wifi:
+    if air_bcm4360 in ("sustain", "discover", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and home != AIR71_HOME:
+        raise ValueError("This BCM4360 mode requires MacBookAir7,1")
+    if air_bcm4360 and home == AIR71_HOME:
+        if air_bcm4360 in ("tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") and desktop_volume != "6ada85bb":
+            raise ValueError("Air7,1 transmit testing requires the verified workspace")
+        if air_bcm4360 not in ("attach", "prepare", "receive", "sustain", "discover", "tx-hold", "probe-once", "associate", "wpa-proof", "dhcp", "http", "worker", "endurance", "gateway", "wifi", "reconnect", "connected", "daily", "saved", "savedcheck") or version != f"ram-usb-v22-desktop-{desktop_volume}":
+            raise ValueError("MacBookAir7,1 permits only BCM4360 attach, prepare, receive, sustain, discover, tx-hold, probe-once, associate, wpa-proof, dhcp, http, worker, endurance, gateway, wifi or reconnect")
+        home = {"attach": AIR71_ATTACH, "prepare": AIR71_PREPARE, "receive": AIR71_RECEIVE,
+                "sustain": AIR71_SUSTAIN, "discover": AIR71_DISCOVER, "tx-hold": AIR71_HOLD,
+                "probe-once": AIR71_PROBE, "associate": AIR71_ASSOC, "wpa-proof": AIR71_WPA, "dhcp": AIR71_DHCP, "http": AIR71_HTTP, "worker": AIR71_WORKER, "endurance": AIR71_ENDURANCE, "gateway": AIR71_GATEWAY, "wifi": AIR71_WIFI, "reconnect": AIR71_RECONNECT, "connected": AIR71_CONNECTED, "daily": AIR71_DAILY, "saved": AIR71_SAVED, "savedcheck": AIR71_SAVEDCHECK}[air_bcm4360]
+    elif air_bcm4360 and home != AIR_HOME and not air61_wifi:
         if (home or air_bcm4360 not in AIR61_RADIO or not air61_desktop_host()
                 or version != f"ram-usb-v22-desktop-{desktop_volume}"):
             raise ValueError("BCM4360 requires MacBookAir7,2 or MacBookAir6,1 attach/prepare/receive/tx-hold/probe-once/associate/wpa-proof/check/home")
@@ -3383,6 +3511,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"ram-usb-v{4 if air61_idle_trial == 'adaptive' else 3}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+    elif home in (AIR71_ATTACH, AIR71_PREPARE, AIR71_RECEIVE, AIR71_SUSTAIN, AIR71_DISCOVER, AIR71_HOLD, AIR71_PROBE, AIR71_ASSOC, AIR71_WPA, AIR71_DHCP, AIR71_HTTP, AIR71_WORKER, AIR71_ENDURANCE, AIR71_GATEWAY, AIR71_WIFI, AIR71_RECONNECT, AIR71_CONNECTED, AIR71_DAILY, AIR71_SAVED, AIR71_SAVEDCHECK):
+        version = version.replace("ram-usb-", home, 1)
+        sources["srvros.elf"] = ROOT / f"build/air71-{air_bcm4360}/srvros.elf"
+        sources[AIR_HANDOFF] = ROOT / "build/intel-gt-air71/AIRBOOT.EFI"
     elif home in AIR61_RADIO.values():
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
         version = version.replace("ram-usb-", home, 1)
@@ -3867,7 +3999,25 @@ def main():
                         help="Air6,2 persistent USB Home with optional read-only SSD")
     parser.add_argument("--air62-home-trial", action="store_true", help="open the Home acceptance checklist")
     parser.add_argument("--air62-desktop-volume", type=compact_volume_uuid, metavar="UUID",
-                        help="stage the regular Air6,2 desktop with persistent USB Home and optional read-only SSD")
+                        help="stage synchronized Air6,2 USB Home with laptop services and optional read-only SSD")
+    parser.add_argument("--air62-saved", action="store_true",
+                        help="Air6,2 private desktop with saved Wi-Fi and automatic connection")
+    parser.add_argument("--air62-wifi", action="store_true",
+                        help="private Air6,2 synchronized Home with session-only BCM4360 Wi-Fi")
+    parser.add_argument("--air62-present", action="store_true",
+                        help="explicitly select the standard synchronized Air6,2 Home compositor")
+    parser.add_argument("--air62-motion", action="store_true",
+                        help="Air6,2 dedicated 180-frame double-buffer trial before Home")
+    parser.add_argument("--air62-flip", action="store_true",
+                        help="Air6,2 dedicated identical-frame round trip before Home")
+    parser.add_argument("--air62-map", action="store_true",
+                        help="dedicated Air6,2 off-screen GGTT bind and restore, no plane writes")
+    parser.add_argument("--air62-ggtt", action="store_true",
+                        help="classify the read-only Air6,2 GGTT snapshot before USB Home")
+    parser.add_argument("--air62-backing", action="store_true",
+                        help="inspect Air6,2 display backing and free RAM read-only before USB Home")
+    parser.add_argument("--air62-scanout", action="store_true",
+                        help="observe the Air6,2 inherited display read-only before USB Home")
     parser.add_argument("--air62-ssd-first", action="store_true",
                         help="use the earlier v18 read-only SSD-first desktop with --air62-desktop-volume")
     parser.add_argument("--air62-ssd-run", type=int, metavar="N",
@@ -4046,6 +4196,32 @@ def main():
     bcm_group.add_argument(bcm4360_option("desktop-profiles-guide"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles-guide",
                            help="Open the attended checklist in private Air6,1 Home")
+    bcm_group.add_argument(bcm4360_option("saved"), dest="air_bcm4360", action="store_const",
+                           const="saved", help="Air7,1 private Home with saved Wi-Fi profiles")
+    bcm_group.add_argument(bcm4360_option("savedcheck"), dest="air_bcm4360", action="store_const",
+                           const="savedcheck", help="Air7,1 saved Wi-Fi Home with bounded example.com checks")
+    bcm_group.add_argument(bcm4360_option("daily"), dest="air_bcm4360", action="store_const",
+                           const="daily", help="Air7,1 Home with interactive Wi-Fi and battery monitoring")
+    bcm_group.add_argument(bcm4360_option("connected"), dest="air_bcm4360", action="store_const",
+                           const="connected", help="Air7,1 Home with battery monitoring and bounded example.com checks")
+    bcm_group.add_argument(bcm4360_option("reconnect"), dest="air_bcm4360", action="store_const",
+                           const="reconnect", help="Air7,1 Home reconnect and bounded example.com checks")
+    bcm_group.add_argument(bcm4360_option("wifi"), dest="air_bcm4360", action="store_const",
+                           const="wifi", help="Air7,1 interactive Wi-Fi Home with local network selection")
+    bcm_group.add_argument(bcm4360_option("gateway"), dest="air_bcm4360", action="store_const",
+                           const="gateway", help="Air7,1 endurance with bounded encrypted gateway ARP replies")
+    bcm_group.add_argument(bcm4360_option("endurance"), dest="air_bcm4360", action="store_const",
+                           const="endurance", help="Air7,1 two one-minute WPA2 series with three example.com GETs each")
+    bcm_group.add_argument(bcm4360_option("worker"), dest="air_bcm4360", action="store_const",
+                           const="worker", help="Air7,1 two WPA2 connections with three example.com GETs each")
+    bcm_group.add_argument(bcm4360_option("http"), dest="air_bcm4360", action="store_const",
+                           const="http", help="Air7,1 local WPA2 prompt, DHCP, DNS and one example.com GET")
+    bcm_group.add_argument(bcm4360_option("dhcp"), dest="air_bcm4360", action="store_const",
+                           const="dhcp", help="Air7,1 local WPA2 prompt and one bounded DHCP exchange")
+    bcm_group.add_argument(bcm4360_option("discover"), dest="air_bcm4360", action="store_const",
+                           const="discover", help="Passive BCM4360 network discovery on Air7,1")
+    bcm_group.add_argument(bcm4360_option("sustain"), dest="air_bcm4360", action="store_const",
+                           const="sustain", help="Check repeated receive and ring wrap on Air7,1")
     bcm_group.add_argument(bcm4360_option("desktop-profiles"), dest="air_bcm4360",
                            action="store_const", const="desktop-profiles",
                            help="Use Settings and saved BCM4360 networks in private Air6,1 Home")
@@ -4508,13 +4684,24 @@ def main():
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"hardware-boot: {error}\n")
         return
-    if args.air62_desktop_volume is not None or args.air62_ssd_first:
+    if args.air62_desktop_volume is not None or args.air62_ssd_first or args.air62_scanout or args.air62_backing or args.air62_ggtt or args.air62_map or args.air62_flip or args.air62_motion or args.air62_present or args.air62_wifi or args.air62_saved:
         if not args.air62_desktop_volume or args != parser.parse_args(
                 ["stage", "--air62-desktop-volume", args.air62_desktop_volume] +
-                (["--air62-ssd-first"] if args.air62_ssd_first else [])):
+                (["--air62-ssd-first"] if args.air62_ssd_first else []) +
+                (["--air62-scanout"] if args.air62_scanout else []) +
+                (["--air62-backing"] if args.air62_backing else []) +
+                (["--air62-ggtt"] if args.air62_ggtt else []) +
+                (["--air62-saved"] if args.air62_saved else []) +
+                (["--air62-wifi"] if args.air62_wifi else []) +
+                (["--air62-present"] if args.air62_present else []) +
+                (["--air62-motion"] if args.air62_motion else []) +
+                (["--air62-flip"] if args.air62_flip else []) +
+                (["--air62-map"] if args.air62_map else [])):
             parser.error("--air62-desktop-volume requires a standalone stage")
         try:
-            stage(air62_desktop_volume=args.air62_desktop_volume, air62_ssd_first=args.air62_ssd_first)
+            stage(air62_desktop_volume=args.air62_desktop_volume, air62_ssd_first=args.air62_ssd_first,
+                  air62_scanout=args.air62_scanout, air62_backing=args.air62_backing, air62_ggtt=args.air62_ggtt,
+                  air62_map=args.air62_map, air62_flip=args.air62_flip, air62_motion=args.air62_motion, air62_present=args.air62_present, air62_wifi=args.air62_wifi, air62_saved=args.air62_saved)
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"hardware-boot: {error}\n")
         return
