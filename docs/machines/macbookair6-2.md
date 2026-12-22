@@ -2855,3 +2855,28 @@ from apple-05ac-0291-config.bin and explicitly refuses DCI 3. Air6,2 and
 Pro11,2 ring checks and all six presentation tests passed. Retry the
 same movement sequence and capture the second console counters. Native
 service and subjective responsiveness still require confirmation.
+
+### Corrected endpoint physical return
+
+Release 3ef0537b99aabdd8 (847c151af) passed the bounded synchronized Home
+trial. The operator described the first session as basically perfect.
+All 913 switches including handback latched on the next refresh after
+arm. The 912 desktop frames included 910 partial updates. All 2712 entries
+were restored and three reference comparisons passed. The fast path
+served and rearmed 1509 transfers, 1278 during display waits, with 933
+hub pairs and a 16 us maximum. Newest enqueue to latch averaged 19.99 ms
+free and 19.96 ms held. Earlier USB processing moves the start of that
+measurement, so it cannot quantify a change in touch-to-panel delay.
+
+The reopened direct desktop still lagged during free movement and felt
+more responsive while dragging. The exit photo shows 8307 scans, 38905
+uploads, 467 served and rearmed, 412 pairs, zero blocked and 16 us maximum.
+Console exit, supervisor status 0 and workspace flush were visible. The
+archived USB inventory changed only in metadata and the scanout report.
+Ubuntu and recovery verified. No SSD receipt or new SSD qualification.
+
+Keep the second session open for latency work. It lacks the flip wait
+that serviced most first-session transfers. Larger drag uploads provide
+more opportunities to service input. The aggregate console counts cannot
+prove this explains the difference. Next qualify synchronized presentation
+on reopen with fresh ownership checks and complete restoration per session.
