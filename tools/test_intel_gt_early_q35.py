@@ -94,6 +94,9 @@ def verify_saved(root, expected, desktop, battery=False):
         assert expected.encode() in final and b"deskd: exited" not in final
         if expected == BCM:
             assert b"Saving the startup log before checking the card" in start
+            if b"Air7,1 Wi-Fi attach only" in start:
+                assert b"air71-wifi: ordinary network worker deferred" in start
+                assert b"air71-wifi: attach-only 03:00.0" not in final
             assert b"air-bcm4360-checkpoint:" not in start
             assert b"Opening one receive window" not in final
             assert b"Listening for beacons and servicing" not in final
@@ -336,6 +339,15 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         symbols = subprocess.check_output(["nm", (stage or BUILD / KERNEL) / "srvros.elf"], text=True)
         if home:
             mp = any("srvros.bcm4360="+name in recipe.split() for name in ("park","idle","rc6"))
+            attach71 = stage and boot.verify(stage, RELEASE)["config_version"].startswith(boot.AIR71_ATTACH)
+            if attach71:
+                assert bcm and recipe.split().count("srvros.bcm4360=attach") == 1
+                for name in ("air_bcm4360_probe", "sta_attach", "display_profile_is_air71_board",
+                             "air_bcm4360_retired", "air_bcm4360_result"):
+                    assert " T " + name + "\n" in symbols, name
+                for name in ("air_bcm4360_prepare", "sta_prepare", "air_bcm4360_prove",
+                             "bcm_trial_wrap", "bcm_home_wrap", "air_bcm4360_home_start"):
+                    assert " " + name + "\n" not in symbols, name
             if bcm and not mp and b"air72-battery: started=" in ((stage or BUILD / KERNEL) / "srvros.elf").read_bytes():
                 assert " T smc_air72_battery_init" in symbols
                 if " T smc_air72_home_init" in symbols:

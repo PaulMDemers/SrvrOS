@@ -1,4 +1,4 @@
-#if defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR61_WIFI)
+#if defined(SRVROS_AIR_BCM4360) || defined(SRVROS_AIR61_WIFI) || defined(SRVROS_AIR71_ATTACH)
 #include "../diagnostics/bcm4360_sta.h"
 #endif
 #include <srvros/filesystem.h>
@@ -3132,7 +3132,15 @@ void kmain(void) {
     boot_set_framebuffer_quiet(!boot_verbose);
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR71_ATTACH
+    if(!intel_gt_boot_gt_bootstrap_recipe(cmdline))halt_forever();
+    bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
+    console_set_framebuffer_muted(false);
+    console_clear();
+    console_write("SrvrOS   |   Air7,1 Wi-Fi attach only. Leave AC and USB connected.\n");
+    console_flush();
+    console_set_framebuffer_muted(true);
+#elif defined(SRVROS_AIR_BCM4360)
 #ifdef SRVROS_AIR72_RC6
     bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=rc6");
     if(!bcm_power)halt_forever();
@@ -4048,7 +4056,10 @@ void kmain(void) {
         bool started = bcm57765_wired_start(BCM57765_WIRED_LID);
         console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
     }
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR71_ATTACH
+    else if(cmdline_has_token(cmdline,"srvros.bcm4360=attach"))
+        console_write("air71-wifi: ordinary network worker deferred for private attach\n");
+#elif defined(SRVROS_AIR_BCM4360)
     else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
 #endif
     else if(air61_wifi)console_write("air61-wifi: network deferred to Home\n");
@@ -4277,7 +4288,36 @@ void kmain(void) {
         }
     }
 #endif
-#ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR71_ATTACH
+    /* No Home or credential path. Keep the sole kernel root through detach. */
+    workspace_boot(cmdline);
+    console_set_framebuffer_muted(false);
+    console_clear();
+    console_write("BCM4360  0  Saving the startup log before checking the card.\n");
+    console_sync();
+    bool attach_log=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
+        workspace_log_quiesce(5000);
+    if(attach_log) {
+        __asm__ volatile("cli" ::: "memory");
+        bool clean=air_bcm4360_probe(AIR_BCM_ATTACH);
+        __asm__ volatile("sti" ::: "memory");
+        air_bcm4360_result();
+        console_write(clean?"BCM4360  Driver detached. Saving results.\n":
+                            "BCM4360  Check incomplete. Inspect the saved results.\n");
+    }
+    bool attach_saved=attach_log && air_bcm4360_retired() && workspace_log_stop();
+    bool attach_unmounted=attach_saved && workspace_unmount();
+    console_printf("air-bcm4360: saved=%u unmounted=%u\n",(uint64_t)attach_saved,(uint64_t)attach_unmounted);
+    if(attach_unmounted) {
+        console_write("Returning to Ubuntu.\n");
+        console_sync();
+        arch_reboot_unattended();
+    }
+    console_write("Wi-Fi test stopped. Photograph this screen and restart manually.\n");
+    console_sync();
+    __asm__ volatile("cli"::: "memory");
+    halt_forever();
+#elif defined(SRVROS_AIR_BCM4360)
     /* Dedicated image. Save boot.log before any STA calls, then persist
      * the complete attach before starting the radio. Start Home only inside the
      * proof path. Keep periodic logging paused during both PCI owners. */
