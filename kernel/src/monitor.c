@@ -1,3 +1,6 @@
+#ifdef SRVROS_AIR62_PRESENT
+#include "air62_scanout.h"
+#endif
 #include <srvros/filesystem.h>
 #include <srvros/ahci.h>
 #include <srvros/air62_ext4.h>
@@ -47,6 +50,9 @@
 #include <srvros/workspace.h>
 #include <srvros/xhci.h>
 #include <srvros/usb_media.h>
+#ifdef SRVROS_SELFHOST
+#include <srvros/usb_storage.h>
+#endif
 #include <srvros/virtio_input.h>
 #include <srvros/virtio_rng.h>
 #include <srvros/virtio_block.h>
@@ -65,6 +71,15 @@ static char monitor_history[MONITOR_HISTORY_MAX][LINE_MAX];
 static uint64_t monitor_history_count;
 static bool poweroff_pending;
 static bool monitor_running;
+/* Only the exact board-gated profile can pin the boot workspace. Never
+ * acquire a replacement volume after a failed or missing boot mount. */
+static struct {
+    const char *cmdline;
+    char release[16];
+    uint64_t hold;
+    bool trial, attempted;
+} home62;
+
 static bool ssd_session, ssd_auto, ssd_general, ssd_regular, ssd_integrated;
 static uint64_t ssd_doc_entries;
 static uint64_t ssd_desktop_us, ssd_listing_files;
@@ -601,6 +616,9 @@ static void render_stress(void) {
 }
 
 static void print_help(void) {
+#ifdef SRVROS_SELFHOST
+    console_write("usbwrite <usbN> <512-byte sector count> ERASE  (blank removable drive only, see block)\n");
+#endif
     console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block filesystems mount unmount df sync usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
     console_write("storage: mount [[type|auto] device /path] | mount -w type device /path | unmount /path | df [path] | fsck [/path] | sync\n");
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
@@ -1200,6 +1218,18 @@ static void command_mount(char *args) {
 static void storage_command(const char *command,char *args) {
     struct monitor_fs_scope scope=monitor_fs_begin();
     if(!scope.held) console_write("filesystem: storage admission failed\n");
+#ifdef SRVROS_SELFHOST
+    else if(streq(command,"usbwrite")) {
+        char *name=next_token(&args);
+        const char *size=next_token(&args);
+        char *confirm=next_token(&args);
+        unsigned sectors;
+        if(!name || !size || !read_number(&size,UINT32_MAX,&sectors) || *size ||
+           !confirm || !streq(confirm,"ERASE") || next_token(&args))
+            console_write("usage: usbwrite <usbN> <512-byte sector count> ERASE\n");
+        else usb_storage_install(block_find(name),sectors);
+    }
+#endif
     else if(streq(command,"mount")) command_mount(args);
     else {
         char *path=next_token(&args);
@@ -1387,6 +1417,11 @@ static const char *ssd_output = ssd_receipt;
 
 /* A regular desktop may be reopened on another boot of the same
  * release. Automated trials always require the exact unused receipt. */
+static void ssd_set_release(const char release[16]) {
+    char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
+    for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
+}
+
 static bool ssd_select_output(bool attended) {
     static char next[sizeof(ssd_receipt) + 3];
     ssd_output = ssd_receipt;
@@ -1478,8 +1513,7 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
     bool integrated = mode != AIR62_CAPTURE;
     if ((mode == AIR62_STANDARD || mode == AIR62_HEALTH) && automatic) return false;
     if (integrated && (!desktop || !general)) return false;
-    char *digits = ssd_receipt + sizeof(ssd_receipt) - sizeof("0000000000000000.log");
-    for (unsigned i = 0; i < 16; ++i) digits[i] = release[i];
+    ssd_set_release(release);
     if (!workspace_active() || !fs_is_writable("/work") || !ssd_select_output(integrated && !automatic)) return false;
     uint64_t start = bootlog_total();
     console_printf("air62-ssd: profile %s\n", cmdline);
@@ -1509,7 +1543,10 @@ bool monitor_air62_ssd(const char *cmdline, const char release[16], bool automat
         if (verified) console_write("air62-ssd-volume: desktop=session path=/ssd mode=ro places=yes\n");
     }
     if (!ssd_append(start) || !verified) {
-        if (ssd_finish(false)) workspace_unmount();
+        if (ssd_finish(false)) {
+            if (home62.hold && workspace_mount_hold_release(home62.hold)) home62.hold=0;
+            workspace_unmount();
+        }
         return false;
     }
     ssd_auto = automatic;
@@ -1550,17 +1587,37 @@ static void ssd_checklist(void) {
         "Type ssd to repeat this list. Photograph any error.\n");
 }
 
+#ifdef SRVROS_AIR62_PRESENT
+static bool home62_present(bool temporary) {
+    bool closed=false;
+    if(!air62_scanout_reopen(home62.release,home62.hold,temporary,&closed)) {
+        console_write("Air6,2 display or USB retirement uncertain. Photograph and power off fully.\n");
+        console_sync();
+        for(;;)__asm__ volatile("cli; hlt");
+    }
+    if(!closed)console_write("Air6,2 presentation refused. Keep USB attached and use reboot.\n");
+    return closed;
+}
+#endif
+
 static bool ssd_open_desktop(bool automatic) {
     if (!ssd_session || ssd_retired || !ahci_air62_browsing() ||
         !workspace_active() || !vfs_lookup("/ssd") || fs_is_writable("/ssd")) return false;
     const char *args = ssd_regular ? "--apps" : "--apps-trace";
-    if (automatic)
+    if (home62.cmdline) {
+        if (automatic || !workspace_mount_hold_valid(home62.hold)) return false;
+        args = "--air62-home";
+    } else if (automatic)
         args = ssd_integrated ? "--ssd-places" : ssd_regular ? "--ssd-files" :
                ssd_general ? "--ssd-explore" : "--ssd-auto";
     uint64_t before = ext4_selected_bytes("/ssd");
     uint64_t start = timer_monotonic_us();
     unsigned status = 1;
-    bool ok = process_run_elf_args_status("/fat/bin/deskd", args, &status) && !status;
+    bool ok =
+#ifdef SRVROS_AIR62_PRESENT
+        home62.cmdline ? home62_present(false) :
+#endif
+        process_run_elf_args_status("/fat/bin/deskd", args, &status) && !status;
     ssd_desktop_us += timer_monotonic_us() - start;
     uint64_t after = ext4_selected_bytes("/ssd");
     if (after > before) ssd_desktop_bytes += after - before;
@@ -1582,8 +1639,99 @@ static void ssd_command(const char *args) {
     ssd_checklist();
 }
 
+void monitor_air62_home(const char *cmdline, const char release[16], bool trial) {
+    home62.cmdline = cmdline;
+    home62.trial = trial;
+    for (unsigned i=0; i<16; i++) home62.release[i]=release[i];
+    home62.hold = workspace_mount_hold_acquire();
+}
+
+static void home62_desktop(const char *mode) {
+    bool temporary = streq(mode, "ram");
+    bool attach = streq(mode, "ssd");
+    if (*mode && !temporary && !attach) {
+        console_write("Usage: desktop | desktop ram | desktop ssd\n");
+        return;
+    }
+    if (temporary && home62.attempted) {
+        console_write("SSD session owns storage. Reboot before temporary recovery.\n");
+        return;
+    }
+    if (!temporary && (!home62.hold || !workspace_mount_hold_valid(home62.hold) ||
+                       !fs_is_writable("/work"))) {
+#ifdef SRVROS_AIR62_PRESENT
+        console_write("Synchronized sessions require the prepared USB. Keep it attached and use reboot.\n");
+#else
+        console_write("Persistent Home unavailable. Type desktop ram for a temporary session or reboot.\n");
+#endif
+        return;
+    }
+#ifdef SRVROS_AIR62_PRESENT
+    if (!air62_scanout_can_reopen()) {
+        console_write("Display checks blocked another desktop. Keep USB attached and type reboot.\n");
+        return;
+    }
+#endif
+    if (attach && !home62.attempted) {
+        /* No AHCI access until the operator opts in and the receipt has
+         * a destination. Refuse retries once controller ownership changes. */
+        struct fs_info space;
+        ssd_set_release(home62.release);
+        if (!ssd_select_output(true) || !workspace_sync() || vfs_lookup("/ssd") ||
+            !fs_statfs("/work",&space) || !space.block_size ||
+            space.blocks_available <= sizeof(ssd_report)/space.block_size) {
+            console_write("SSD unavailable. Check USB space, reports and mounts. Controller untouched.\n");
+            return;
+        }
+        home62.attempted = true;
+        if (!monitor_air62_ssd(home62.cmdline, home62.release, false, true, true, AIR62_HEALTH)) {
+            console_write("SSD startup refused. Photograph screen and restart manually.\n");
+            console_sync();
+            for (;;) __asm__ volatile("cli; hlt");
+        }
+    }
+    if (ssd_session) {
+        ssd_command("desktop");
+    } else {
+        uint64_t start=timer_monotonic_us();
+#ifdef SRVROS_AIR62_PRESENT
+        bool ok=home62_present(temporary);
+#else
+        unsigned status=1;
+        const char *args = temporary ? "--air62-ram" :
+            home62.trial ? "--air62-home-trial" : "--air62-home";
+        bool ok=process_run_elf_args_status("/fat/bin/deskd",args,&status) && !status;
+#endif
+        console_printf("air62-home: desktop=%s storage=%s elapsed_us=%u\n",
+            ok?"closed":"FAILED",temporary?"temporary":"workspace",timer_monotonic_us()-start);
+        if (ok && !temporary) home62.trial=false;
+    }
+    if (!temporary && !workspace_sync()) console_write("Home sync failed. Keep USB attached.\n");
+#ifdef SRVROS_AIR62_PRESENT
+    if (!air62_scanout_can_reopen()) return;
+#endif
+    console_write("desktop to reopen Home, desktop ssd for read-only Internal SSD, reboot to return to Ubuntu.\n");
+}
+
 static bool prepare_power_transition(const char *action) {
     if (ssd_session && !ssd_finish(true)) return false;
+#ifdef SRVROS_AIR62_PRESENT
+    if(home62.cmdline) {
+        bool quiet=audio_home_finish();
+        bool stopped=smc_quiesce();
+        if(!quiet || !stopped) {
+            console_write("Audio or keyboard light shutdown unverified. Keep USB attached.\n");
+            return false;
+        }
+    }
+#endif
+    if (home62.hold) {
+        if (!workspace_sync() || !workspace_mount_hold_release(home62.hold)) {
+            console_write("Home flush or release failed. Keep USB attached.\n");
+            return false;
+        }
+        home62.hold=0;
+    }
     if (workspace_active() && !workspace_unmount()) {
         console_printf("%s: workspace could not be unmounted\n", action);
         return false;
@@ -1660,7 +1808,9 @@ static void run_command(char *line) {
         args = trim(args);
     }
 
-    if (ssd_session && streq(command, "ssd")) {
+    if (home62.cmdline && ssd_session && streq(command,"ssd") && streq(args,"desktop")) {
+        home62_desktop("");
+    } else if (ssd_session && streq(command, "ssd")) {
         ssd_command(args);
     } else if (streq(command, "help")) {
         print_help();
@@ -1724,6 +1874,10 @@ static void run_command(char *line) {
             sdhci_qemu_read(lba);
     } else if (streq(command, "camera")) {
         command_camera(args);
+#ifdef SRVROS_SELFHOST
+    } else if (streq(command,"usbwrite")) {
+        storage_command(command,args);
+#endif
     } else if (streq(command,"usbmedia")) {
         usb_media_print();
     } else if (streq(command,"eject")) {
@@ -1734,7 +1888,8 @@ static void run_command(char *line) {
     } else if (streq(command, "workspace")) {
         command_workspace(args);
     } else if (streq(command, "desktop")) {
-        if (ssd_session && ssd_integrated && (!args || !*args)) ssd_command("desktop");
+        if (home62.cmdline) home62_desktop(args);
+        else if (ssd_session && ssd_integrated && (!args || !*args)) ssd_command("desktop");
         else if(args && streq(args,"battery"))desktop_battery_session_run();
         else if(args && streq(args,"home"))desktop_home_session_run();
         else console_write("usage: desktop home | desktop battery (requires mounted Home and battery runtime kernel)\n");
@@ -1844,7 +1999,17 @@ void monitor_run(void) {
 
     __atomic_store_n(&monitor_running, true, __ATOMIC_RELEASE);
     console_write("\nsrvros monitor ready. Type 'help'.\n");
-    if (ssd_session && ssd_auto) ssd_automatic_run();
+    if (home62.cmdline) {
+#ifdef SRVROS_AIR62_PRESENT
+        /* Synchronized Home already ran with the hardware providers. */
+        if(air62_scanout_can_reopen())
+            console_write("Type desktop for Home, desktop ssd for read-only SSD, or reboot.\n");
+        else console_write("Display checks blocked another desktop. Keep USB attached and type reboot.\n");
+#else
+        home62_desktop("");
+#endif
+    }
+    else if (ssd_session && ssd_auto) ssd_automatic_run();
     else if (ssd_session && ssd_regular) ssd_command("desktop");
     else if (ssd_session) ssd_checklist();
     for (;;) {

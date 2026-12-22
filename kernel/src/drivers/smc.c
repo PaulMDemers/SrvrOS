@@ -18,7 +18,10 @@ static struct smc_transport transport;
 static struct scheduler_wait_queue wake;
 static uint64_t due;
 static unsigned stage,expected_fans;
-static bool air61_target,air61_keys;
+static bool air61_target,air61_keys,air71_target,air71_keys,light_closing;
+static bool fan_keys(void) {
+    return (air61_keys && air61_target) || (air71_keys && air71_target);
+}
 static uint32_t pending_fan0;
 static bool initialized,working,stopping,battery_mode,pro81,pro121,combined;
 enum battery_key { AC_BEGIN, PRESENT, CURRENT, VOLTAGE, REMAINING, FULL, SOC, AC_END };
@@ -156,9 +159,17 @@ static bool air_battery_target(void) {
     return false;
 }
 static bool target(void) {
+    bool air71_gpu=false,air71_pch=false;
+    air71_target=false;
     uint16_t gpu=0,pch=0;
     for(uint64_t i=0;i<pci_device_count();i++) {
         const struct pci_device *d=pci_device_at(i);
+        if(air71_keys && d->vendor_id==0x8086 && !d->bus && !d->function) {
+            if(d->device==2 && d->class_code==3 && d->device_id==0x1626)
+                air71_gpu=pci_read_config32(d,0x2c)==0x011a106b;
+            if(d->device==31 && d->class_code==6 && d->subclass==1 && d->device_id==0x9cc3)
+                air71_pch=true;
+        }
         if(d->vendor_id==0x8086 && d->class_code==3)gpu=d->device_id;
         if(d->vendor_id==0x8086 && d->class_code==6 &&
            (d->device_id==0x9cc3 || d->device_id==0x8c4b || d->device_id==0x9c43 || d->device_id==0x1c49))pch=d->device_id;
@@ -171,7 +182,10 @@ static bool target(void) {
         const struct acpi_table_info *t=acpi_table_at(i);
         if(t->signature[0]!='D' || t->signature[1]!='S' || t->signature[2]!='D' || t->signature[3]!='T')continue;
         const uint8_t *data=pmm_phys_to_virt(t->physical_address);
-        if(gpu==0x1626 && pch==0x9cc3 && laptop_firmware_match(data,t->length))expected_fans=1;
+        if(gpu==0x1626 && pch==0x9cc3 && laptop_firmware_match(data,t->length)) {
+            expected_fans=1;
+            air71_target=air71_gpu && air71_pch;
+        }
         else if(laptop_pro121_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro121=true; }
         else if(laptop_air61_display_match(gpu,pch,data,t->length)) {expected_fans=1;air61_target=true;}
         else if(laptop_pro_display_match(gpu,pch,data,t->length)) {
@@ -517,7 +531,7 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
 static int request_light(int absolute,bool raise) {
     uint64_t f=lock();
     int result=-1;
-    if(!light_ready() || (absolute>=0 && (!full_range || absolute>255))) {
+    if(light_closing || !light_ready() || (absolute>=0 && (!full_range || absolute>255))) {
         power_trace.light_unready++;goto refused;
     }
     bool first=!power_trace.light_baseline;
@@ -555,7 +569,9 @@ int smc_air62_slider(int level) {
     if(level>=0) return request_light(level,false);
     uint64_t f=lock();
     int value=-1;
-    if(full_range && light_ready())
+    if(full_range && light_ready() && !light_closing && air71_keys && !power_trace.light_baseline)
+        value=-2;
+    else if(full_range && light_ready() && !light_closing)
         value=light_pending || light_busy?(int)light_target:
             power_trace.light_baseline?(int)power_trace.light_level:-2;
     unlock(f);
@@ -564,7 +580,7 @@ int smc_air62_slider(int level) {
 
 static void air_light_step(void) {
     uint64_t f=lock();
-    bool restore=stopping;
+    bool restore=stopping || light_closing;
     unsigned target=restore?0:light_target;
     light_pending=false;light_busy=true;
     unlock(f);
@@ -763,7 +779,7 @@ static void service_transaction(void) {
         probe_step();
         if(probe.state!=SMC_PROBE_PENDING) {
             probe_inflight=false;
-            if(air61_keys && air61_target && light_enabled && probe.kind==SMC_PROBE_KEYBOARD) {
+            if(fan_keys() && light_enabled && probe.kind==SMC_PROBE_KEYBOARD) {
                 uint64_t f=lock();
                 power_trace.keyboard_checked=1;
                 power_trace.keyboard_attributes=probe.metadata[5];
@@ -901,10 +917,10 @@ static void service_transaction(void) {
 #endif
         /* One metadata-only request after the first valid fan transaction.
          * LKSB is write-only. Require an explicit off command before raising. */
-        if(air61_keys && air61_target && light_enabled && snapshot.samples==1 &&
+        if(fan_keys() && light_enabled && snapshot.samples==1 &&
            smc_probe_request(SMC_PROBE_KEYBOARD,0))return;
         if(combined || desktop_shared)battery_mode=true;
-        else due=timer_ticks()+100;
+        else due=timer_ticks()+(air71_keys && light_pending?1:100);
     }
 }
 static void step(void) {
@@ -996,8 +1012,10 @@ static void smc_start(bool read_battery,bool with_power) {
         if(!admitted) { smc_print_status();return; }
         snapshot.state=SRV_SMC_STARTING;
     }
-    if(air61_keys && air61_target && !battery_mode && !combined && expected_fans==1)
+    if(fan_keys() && !battery_mode && !combined && expected_fans==1) {
         light_enabled=require_off=true;
+        full_range=air61_keys && air61_target;
+    }
 #ifdef SRVROS_PRO112_BATTERY_DESKTOP
     if(monitor112())battery_cache_begin(&trial_power,1);
 #endif
@@ -1014,6 +1032,41 @@ static void smc_start(bool read_battery,bool with_power) {
     if(!battery_mode)smc_print_status();
 }
 void smc_init(void) { smc_start(false,false); }
+void smc_air71_keys_init(bool range) {
+    if(initialized)return;
+    air71_keys=true;
+    smc_init();
+    if(air71_target && light_enabled && working)full_range=range;
+}
+/* The GUI is detached. Discard queued changes and let the sole worker
+ * finish any in-flight command, then return to dark at a transaction
+ * boundary. Leave fan sampling alive for the next Home session. */
+bool smc_air71_light_finish(void) {
+    if(!air71_keys || !light_enabled)return true;
+    uint64_t start=timer_monotonic_us(),f=lock();
+    light_closing=true;
+    if(light_pending) { light_pending=false;power_trace.light_refused++; }
+    for(;;) {
+        if(!light_busy && !light_pending) {
+            if(power_trace.light_errors)break;
+            if(!power_trace.light_level) {
+                power_trace.light_baseline=0;
+                light_closing=false;
+                unlock(f);
+                return true;
+            }
+            if(!light_ready())break;
+            light_target=0;light_pending=true;due=timer_ticks();
+            scheduler_wake_all(&wake);
+        }
+        if(!working || timer_monotonic_us()-start>=600000)break;
+        unlock(f);
+        scheduler_yield();
+        f=lock();
+    }
+    unlock(f);
+    return false;
+}
 void smc_air61_keys_init(void) {
     if(initialized)return;
     air61_keys=true;

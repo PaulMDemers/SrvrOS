@@ -30,8 +30,9 @@ record earlier decisions and may describe superseded behavior.
 
 ## Work on a physical machine
 
+- [Device bringup standard](device-bringup.md) — first console through persistent Home, recovery and acceptance.
+- [Input and display latency](device-latency.md) — bounded capture, replay and comparison.
 - [Agent coordination](agent-coordination.md) — ownership, shared changes, integration and checkpoints.
-
 - [Ubuntu device setup](ubuntu-device-agent-setup.md) — complete build, exFAT,
   recovery, one-shot boot and evidence workflow.
 - [Device compatibility matrix](device-compatibility.md) — compare native hardware results by model and feature.

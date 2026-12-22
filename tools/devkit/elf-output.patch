@@ -1,0 +1,99 @@
+--- a/tccelf.c
++++ b/tccelf.c
+@@ -1883,7 +1883,8 @@
+ 
+ /* Create an ELF file on disk.
+    This function handle ELF specific layout requirements */
+-static void tcc_output_elf(TCCState *s1, FILE *f, int phnum, ElfW(Phdr) *phdr,
++#include "elf-output.h"
++static void tcc_output_elf(TCCState *s1, struct elf_output *out, int phnum, ElfW(Phdr) *phdr,
+                            int file_offset, int *sec_order)
+ {
+     int i, shnum, offset, size, file_type;
+@@ -1953,8 +1954,8 @@
+     ehdr.e_shnum = shnum;
+     ehdr.e_shstrndx = shnum - 1;
+ 
+-    fwrite(&ehdr, 1, sizeof(ElfW(Ehdr)), f);
+-    fwrite(phdr, 1, phnum * sizeof(ElfW(Phdr)), f);
++    elf_bytes(out, &ehdr, sizeof(ElfW(Ehdr)));
++    elf_bytes(out, phdr, phnum * sizeof(ElfW(Phdr)));
+     offset = sizeof(ElfW(Ehdr)) + phnum * sizeof(ElfW(Phdr));
+ 
+     sort_syms(s1, symtab_section);
+@@ -1962,19 +1963,19 @@
+         s = s1->sections[sec_order[i]];
+         if (s->sh_type != SHT_NOBITS) {
+             while (offset < s->sh_offset) {
+-                fputc(0, f);
++                elf_bytes(out, "", 1);
+                 offset++;
+             }
+             size = s->sh_size;
+             if (size)
+-                fwrite(s->data, 1, size, f);
++                elf_bytes(out, s->data, size);
+             offset += size;
+         }
+     }
+ 
+     /* output section headers */
+     while (offset < ehdr.e_shoff) {
+-        fputc(0, f);
++        elf_bytes(out, "", 1);
+         offset++;
+     }
+ 
+@@ -1995,7 +1996,7 @@
+             sh->sh_offset = s->sh_offset;
+             sh->sh_size = s->sh_size;
+         }
+-        fwrite(sh, 1, sizeof(ElfW(Shdr)), f);
++        elf_bytes(out, sh, sizeof(ElfW(Shdr)));
+     }
+ }
+ 
+@@ -2011,6 +2012,22 @@
+         mode = 0666;
+     else
+         mode = 0777;
++    struct elf_output out = {0};
++    if (s1->output_format == TCC_OUTPUT_FORMAT_ELF && file_offset >= 15 * 1024 * 1024) {
++        char path[SRV_PATH_MAX];
++        /* Only replace the driver's private mkstemp file. The public
++           destination remains untouched until the driver renames it. */
++        if (!realpath(filename, path) || unlink(path)) return -1;
++        out.stream = elf_stream_op(&out, SRV_FILE_STREAM_CREATE_APPEND, path);
++        if (out.failed) return -1;
++        out.buffer = tcc_malloc(SRV_FILE_STREAM_CHUNK);
++        tcc_output_elf(s1, &out, phnum, phdr, file_offset, sec_order);
++        elf_flush_chunk(&out);
++        if (!out.failed) elf_stream_op(&out, SRV_FILE_STREAM_SYNC, NULL);
++        elf_stream_op(&out, SRV_FILE_STREAM_CLOSE, NULL);
++        tcc_free(out.buffer);
++        return out.failed ? -1 : 0;
++    }
+     /* The driver owns a fresh temporary file. */
+     fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, mode);
+     if (fd < 0) {
+@@ -2019,6 +2036,7 @@
+     }
+     f = fdopen(fd, "wb");
+     if (!f) { close(fd); return -1; }
++    out.file = f;
+     if (s1->verbose)
+         printf("<- %s\n", filename);
+ 
+@@ -2028,10 +2046,10 @@
+     else
+ #endif
+     if (s1->output_format == TCC_OUTPUT_FORMAT_ELF)
+-        tcc_output_elf(s1, f, phnum, phdr, file_offset, sec_order);
++        tcc_output_elf(s1, &out, phnum, phdr, file_offset, sec_order);
+     else
+         tcc_output_binary(s1, f, sec_order);
+-    int failed = ferror(f);
++    int failed = out.failed || ferror(f);
+     return fclose(f) || failed ? -1 : 0;
+ }
+ 

@@ -216,6 +216,10 @@ static void display_tick(struct session *s) {
         /* Keep records both dimensions, even at the inherited resolution.
          * Zero dimensions with the factory 1x value mean no display choice. */
         unsigned pw=p->display_width?p->display_width:d->info->width,ph=p->display_height?p->display_height:d->info->height;
+        if(s->usb_home && (pw!=d->info->width || ph!=d->info->height)) {
+            desk_log("air62-home: ignoring display dimensions from another panel\n");
+            return;
+        }
         int inherit_scale=!p->display_width && p->display_scale==1;
         unsigned scale=d->explicit_scale || inherit_scale ? session_output_scale(s) : p->display_scale;
         if(pw!=d->info->width || ph!=d->info->height || scale!=session_output_scale(s)) {

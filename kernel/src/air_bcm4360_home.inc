@@ -1,20 +1,34 @@
 /* The dedicated image owns the boot log. Start user address spaces only
  * after the diagnostic has checked the sole root and mapped both BARs.
  * No bus mastering or STA callback may overlap desktop startup/teardown. */
+#ifdef SRVROS_AIR71_CONNECTED
+static bool connected_done,connected_clean;
+extern bool battery_home_display_session_run(void *,struct limine_memmap_response *);
+#else
 static int64_t bcm_home_pid;
+#endif
 static bool bcm_interactive,bcm_ordinary,bcm_power;
 #include "air72_connected_power.inc"
 #include "air72_discharge.inc"
 
 bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_framebuffer,bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
-static bool bcm_battery_started;
-static bool home_services,home_hotplug;
+static bool home_services;
+#ifndef SRVROS_AIR71_WIFI_HOME
+static bool bcm_battery_started,home_hotplug;
+#endif
 
 /* The early radio path bypasses the general monitor's service startup.
  * Keep optional devices independent and leave all timed profiles alone.
  * The workspace and controller already belong to the boot session. */
 static void home_services_start(void) {
+#ifdef SRVROS_AIR71_WIFI_HOME
+    if(!bcm_ordinary || bcm_power || !display_profile_is_air71_board())return;
+    home_services=true;
+    thermal_init();
+    smc_air71_keys_init(true);
+    audio_init_air71();
+#else
     if(!bcm_ordinary || bcm_power || !display_profile_is_air72_board())return;
     home_services=true;
     thermal_init();
@@ -24,10 +38,17 @@ static void home_services_start(void) {
     home_hotplug=xhci_hotplug_start();
     console_printf("air72-home: services=1 hotplug=%u smc=%u\n",
         (uint64_t)home_hotplug,(uint64_t)bcm_battery_started);
+#endif
 }
 
 static bool home_services_finish(void) {
     if(!home_services)return true;
+#ifdef SRVROS_AIR71_WIFI_HOME
+    /* home_close owns the keyboard and the panel. */
+    bool quiet=audio_home_finish();
+    console_printf("air71-home: audio_quiet=%u\n",(uint64_t)quiet);
+    return quiet;
+#else
     struct gui_light_stats keys=gui_light_stop();
     bool audio_ok=audio_home_finish();
     bool media_ok=!home_hotplug || xhci_hotplug_finish();
@@ -45,11 +66,15 @@ static bool home_services_finish(void) {
         (uint64_t)thermal.state,(uint64_t)thermal.samples,(uint64_t)fan.state,(uint64_t)fan.samples,
         (uint64_t)fan.fan_count,(uint64_t)keys.dim,(uint64_t)keys.raise,(uint64_t)keys.kbd_dim,(uint64_t)keys.kbd_raise);
     return media_ok && audio_ok;
+#endif
 }
 
 /* The controller brackets the only desktop session in this image. A
  * refused optional sensor must still allow offline or connected Home. */
 static bool bcm_battery_finish(void) {
+#ifdef SRVROS_AIR71_WIFI_HOME
+    return !home_services || smc_quiesce();
+#else
     bool stopped=!bcm_battery_started || smc_quiesce();
     struct smc_power_trace trace;
     struct battery_service_status state;
@@ -64,6 +89,7 @@ static bool bcm_battery_finish(void) {
         (uint64_t)trace.battery_samples,(uint64_t)trace.phase,state.attempts,state.rejected,
         (uint64_t)state.error,(uint64_t)trace.fault_code);
     return stopped;
+#endif
 }
 
 static bool bcm_desktop_start(void) {
@@ -89,11 +115,18 @@ static bool bcm_desktop_start(void) {
         if(bcm_home_opened && (home_attached || framebuffer)) {
             if(bcm_discharge)discharge.started=smc_air72_battery_init();
             else home_services_start();
+#ifdef SRVROS_AIR71_CONNECTED
+            return home_attached && home_services && workspace_log_active();
+#else
             const char *dir=workspace_log_directory();
             if(bcm_ordinary)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",
+#ifdef SRVROS_AIR71_RECONNECT
+                    "--home-apps --wifi-reconnect");
+#else
                     bcm_discharge?"--home-apps --wifi-discharge":
                     bcm_power?"--home-apps --wifi-power":"--home-apps --wifi-ready");
+#endif
             else if(bcm_interactive)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi --internal");
             else if(dir && *dir) {
@@ -106,9 +139,14 @@ static bool bcm_desktop_start(void) {
                 if(!*dir)bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",args);
             }
             bcm_home_ready=bcm_home_pid>0 && process_wait_startup(bcm_home_pid,1000);
+#endif
         }
     }
+#ifdef SRVROS_AIR71_CONNECTED
+    return false;
+#else
     return bcm_home_ready && !process_exit_status(bcm_home_pid,NULL);
+#endif
 }
 
 static bool bcm_home_due(void *arg) {
@@ -119,18 +157,29 @@ static bool bcm_desktop_wait(unsigned ticks) {
     static struct scheduler_wait_queue wait;
     uint64_t tick=timer_ticks()+ticks;
     if(!scheduler_wait_timeout(&wait,bcm_home_due,&tick,tick))scheduler_yield();
+#ifdef SRVROS_AIR71_CONNECTED
+    return !__atomic_load_n(&connected_done,__ATOMIC_ACQUIRE);
+#else
     return bcm_home_pid>0 && !process_exit_status(bcm_home_pid,NULL);
+#endif
 }
 
 static bool bcm_desktop_turn(void) { return bcm_desktop_wait(1); }
 
 static bool bcm_desktop_stop(void) {
+#ifdef SRVROS_AIR71_CONNECTED
+    /* The battery supervisor reaps the entire process lifetime. */
+    bool exited=__atomic_load_n(&connected_done,__ATOMIC_ACQUIRE) && connected_clean;
+    bool clients_closed=!bcm_home_ready || exited;
+    uint64_t status=exited?0:UINT64_MAX;
+#else
     uint64_t deadline=timer_monotonic_us()+40000000,status=UINT64_MAX;
     while(bcm_home_pid>0 && !process_exit_status(bcm_home_pid,NULL) &&
           ((bcm_interactive && bcm_home_ready) || timer_monotonic_us()<deadline))bcm_desktop_turn();
     bool exited=bcm_home_pid>0 && process_exit_status(bcm_home_pid,NULL) &&
         process_wait(bcm_home_pid,&status,false)==bcm_home_pid;
     bool clients_closed=bcm_home_pid<=0 || exited;
+#endif
     bool services_closed=clients_closed && home_services_finish();
     bool display_closed=clients_closed;
     if(display_closed && bcm_home_framebuffer) {
@@ -164,7 +213,12 @@ bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,u
 
 /* A failed scheduling turn or a crashed desktop is not a clean exit. */
 bool air_bcm4360_home_exited(void) {
+#ifdef SRVROS_AIR71_CONNECTED
+    return bcm_is_owner() && bcm_state()==BCM_RUNNING &&
+        __atomic_load_n(&connected_done,__ATOMIC_ACQUIRE) && connected_clean;
+#else
     uint64_t status=UINT64_MAX;
     return bcm_is_owner() && bcm_state()==BCM_RUNNING && bcm_home_pid>0 &&
         process_exit_status(bcm_home_pid,&status) && !status;
+#endif
 }

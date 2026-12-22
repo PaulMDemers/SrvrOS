@@ -1,6 +1,6 @@
 # MacBookPro8,1 bring-up record
 
-Updated December 16, 2026. **Earlier native trials verified console output,
+Physical results through December 16, 2026. **Earlier native trials verified console output,
 EHCI enumeration of the built-in topcase and workspace flash drive, and
 return to Ubuntu. Both controllers completed their scans and released DMA in the
 enumeration trial. The operator verified built-in keyboard input, command
@@ -46,6 +46,17 @@ All 1,133 flips latched.**
   tool check, baseline build and QEMU xHCI UEFI USB smoke passed on `61111819`.
 
 ## Active scope
+
+### December 22 shared bringup standard
+
+Branch `device/macbookpro8-1/bringup-standard` started at `ba5945d0f`
+and was rebased onto `833cdd652`. The [standard](../device-bringup.md) isolates the next native check
+using the Air7,2 and Air6,1 Home results and the Pro11,2 timing work as references. Scope covers the
+agent entry points, machine template, shared guides and an opt-in diagnostic
+[recorder](../device-latency.md). Existing device profiles and trial collectors
+are unchanged. Host replay covers the new synthetic trace and Pro11,2
+fixtures. The workflow, return and documentation checks passed. No new
+physical result is claimed.
 
 ### December 15 unified desktop hardware profile
 

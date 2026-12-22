@@ -278,6 +278,10 @@ bool net_bounded_connection_stop_worker(struct net_bounded_probe *probe);
 bool net_bounded_connection_lost(struct net_bounded_probe *probe);
 /* Called by the resident provider's serialized poll, never from an IRQ.
  * False requests retirement before any further use of the old address. */
+#ifdef SRVROS_AIR71_GATEWAY
+bool net_gateway_lease_current(const struct net_bounded_probe *,uint64_t epoch,
+                               uint32_t address,uint32_t router,const uint8_t mac[6]);
+#endif
 bool net_dhcp_lease_service(const struct net_bounded_probe *probe,bool tx_idle);
 bool net_bounded_probe_current(struct net_bounded_probe *probe);
 bool net_bounded_probe_poll(struct net_bounded_probe *probe);

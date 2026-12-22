@@ -179,25 +179,88 @@ static bool air_probe_destination(uint32_t ip) {
     return !srv_net_status_info(&net) && ip!=net.local_ip && ip!=net.router_ip;
 }
 
+/* The desktop starts one bounded child per manual association. Check the
+ * provider and lease again after each blocking operation and idle gap. */
+struct home_link {
+    uint64_t owner,generation;
+    unsigned index,channel;
+    uint32_t local,router;
+    bool profiles;
+};
+
+static bool home_link_current(struct home_link *link) {
+    struct srv_wifi_snapshot v;
+    struct srv_net_status_info net;
+    const unsigned connected=SRV_WIFI_READY|SRV_WIFI_CONTROL|SRV_WIFI_PERSONAL|SRV_WIFI_CONNECTED;
+    if(srv_wifi_snapshot(link->owner,&v)!=SRV_WIFI_OK || !v.owner || !v.generation ||
+       v.adapter_count!=1 || strcmp(v.adapter,"Broadcom BCM4360") ||
+       v.selected>=v.count || v.count>SRV_WIFI_ROWS ||
+       (v.flags!=connected && (v.flags!=(connected|SRV_WIFI_PROFILES) ||
+                               !(v.row[v.selected].flags&SRV_WIFI_ROW_SAVED))) ||
+       srv_net_status_info(&net) || !net.worker_started || !net.dhcp_configured ||
+       !(net.link_flags&SRV_NET_LINK_UP) || !net.local_ip || !net.router_ip)return false;
+    if(!link->owner)
+        *link=(struct home_link){v.owner,v.generation,v.selected,v.row[v.selected].channel,
+                                 net.local_ip,net.router_ip,(v.flags&SRV_WIFI_PROFILES)!=0};
+    return link->profiles==((v.flags&SRV_WIFI_PROFILES)!=0) &&
+        link->owner==v.owner && link->generation==v.generation &&
+        link->index==v.selected && link->channel==v.row[v.selected].channel &&
+        link->local==net.local_ip && link->router==net.router_ip;
+}
+
+int air_reconnect_main(unsigned cycle) {
+    struct home_link link={0};
+    if((cycle!=1 && cycle!=2) || !home_link_current(&link) ||
+       (cycle==2 && link.channel!=161))return 2;
+    unsigned count=cycle==1?1:5;
+    long start=srv_monotonic_us();
+    if(start<0 || start>INT64_MAX-240000000)return 3;
+    for(unsigned i=1;i<=count;i++) {
+        if(i>1) {
+            long due=deadline_after(30000000);
+            if(due<0 || due>start+210000000)return 3;
+            long now;
+            while((now=srv_monotonic_us())>=0 && now<due)
+                if(srv_sleep_ticks(1))return 3;
+            if(now<0)return 3;
+        }
+        if(!home_link_current(&link))return 4;
+        uint32_t ip=0;
+        bool dns=!srv_net_dns("example.com",&ip) && air_probe_destination(ip);
+        unsigned status=dns && home_link_current(&link)?trial_http_get(ip,NULL,NULL):0;
+        bool idle=wait_tcp_retired();
+        bool same=home_link_current(&link);
+        long end=srv_monotonic_us();
+        printf("air71-http: cycle=%u generation=%llu channel=%u index=%u dns=%u status=%u idle=%u same=%u span_us=%llu\n",
+               cycle,(unsigned long long)link.generation,link.channel,i,(unsigned)dns,status,
+               (unsigned)idle,(unsigned)same,(unsigned long long)(end>=start?end-start:0));
+        fflush(stdout);
+        if(!idle || !same || status!=200 || end<start || end-start>240000000)return 5;
+    }
+    return 0;
+}
+
 /* Exercise the local link between the sixth and seventh requests.
  * One small echo at a time, never catch up with a burst after a delay.
  * Only use this lease's private gateway. Stop on a silent gateway. */
-static bool air_gateway_run(bool timed) {
-    enum { TARGET=1040, LIMIT=1060, GAP_US=50000, WINDOW_US=80000000 };
+static bool air_gateway_run(bool timed, bool quick) {
+    enum { GAP_US=50000 };
+    const unsigned target=quick?3:1040, limit=quick?6:1060;
+    const long window=quick?5000000:80000000;
     struct srv_net_status_info net;
     if (srv_net_status_info(&net) || !net.worker_started || !net.dhcp_configured ||
         !net.local_ip || net.local_ip==net.router_ip) return false;
     uint32_t router=net.router_ip, local=net.local_ip;
     if (router>>24!=10 && router>>20!=0xac1 && router>>16!=0xc0a8) return false;
     long start=srv_monotonic_us(),due=start;
-    if (start<0 || start>INT64_MAX-WINDOW_US-GAP_US) return false;
+    if (start<0 || start>INT64_MAX-window-GAP_US) return false;
     unsigned attempts=0,replies=0,misses=0;
     long previous=start,peak=0;
-    while (attempts<LIMIT && replies<TARGET && misses<4) {
+    while (attempts<limit && replies<target && misses<4) {
         long now;
         while ((now=srv_monotonic_us())>=0 && now<due)
             if (srv_sleep_ticks(1)) return false;
-        if (now<start || now-start>=WINDOW_US || srv_net_status_info(&net) ||
+        if (now<start || now-start>=window || srv_net_status_info(&net) ||
             !net.worker_started || !net.dhcp_configured || net.router_ip!=router ||
             net.local_ip!=local) break;
         if (now-previous>peak) peak=now-previous;
@@ -216,12 +279,16 @@ static bool air_gateway_run(bool timed) {
     printf("air-gateway: attempts=%u replies=%u span_us=%llu\n",
            attempts,replies,(unsigned long long)(end-start));
     fflush(stdout);
-    return replies==TARGET && end-start>=GAP_US*(TARGET-1) && end-start<=WINDOW_US;
+    return replies==target && end-start>=GAP_US*(target-1) && end-start<=window;
 }
 
 /* Standalone background client for a manually requested drag comparison. */
+int air_gateway_quick_main(void) {
+    return air_gateway_run(false,true)?0:1;
+}
+
 int air_gateway_trial_main(void) {
-    return air_gateway_run(true)?0:1;
+    return air_gateway_run(true,false)?0:1;
 }
 
 static bool air_http_series(const char *directory, unsigned cycle, bool internal) {
@@ -231,7 +298,7 @@ static bool air_http_series(const char *directory, unsigned cycle, bool internal
     if (start<0 || start>INT64_MAX-AIR_REQUESTS*AIR_INTERVAL_US) return false;
     unsigned count = cycle==1 ? AIR_REQUESTS : 1;
     for (unsigned i=0; i<count; i++) {
-        if (internal && i==AIR_REQUESTS-1 && !air_gateway_run(false)) return false;
+        if (internal && i==AIR_REQUESTS-1 && !air_gateway_run(false,false)) return false;
         long due = start + (long)i*AIR_INTERVAL_US;
         long now;
         while ((now=srv_monotonic_us())>=0 && now<due)

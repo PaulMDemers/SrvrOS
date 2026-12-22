@@ -16,3 +16,4 @@ regs[R_EAX]=*
 /.local/installation/
 /.local/installation-evidence/
 /.local/cli-port-evidence/
+/.local/devkit/

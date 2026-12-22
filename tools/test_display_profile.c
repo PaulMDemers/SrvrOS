@@ -117,6 +117,15 @@ int main(void) {
     firmware[TABLE + board + sizeof record + sizeof strings - 3] ^= 1;
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_pro81() && !display_profile_is_pro81_board());
+    board = write_table("Apple Inc.", "MacBookAir7,1");
+    memcpy(firmware + TABLE + board, record, sizeof record);
+    memcpy(firmware + TABLE + board + sizeof record, "Apple Inc.\0Mac-9F18E312C5C2BF0B\0", sizeof strings);
+    entry32(board + sizeof record + sizeof strings);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air71_board() && !display_profile_is_air72_board());
+    firmware[TABLE + board + sizeof record + sizeof strings - 3] ^= 1;
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air71_board());
     entry32(write_table("Apple Inc.", "MacBookAir7,2"));
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_scale(2880, 1800) == 1);
@@ -197,6 +206,7 @@ int main(void) {
     entry32(air_length);
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_air62_board() && !display_profile_is_pro81_board());
+    assert(display_profile_is_air62_wifi_board() && !display_profile_is_air61_wifi_board());
     firmware[TABLE + air_length - 3] ^= 1;
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_air62() && !display_profile_is_air62_board());
@@ -204,7 +214,7 @@ int main(void) {
     entry64(air_length);
     smbios.entry_32 = NULL; smbios.entry_64 = firmware + ENTRY;
     display_profile_init(&smbios, &map, hhdm);
-    assert(display_profile_is_air62_board());
+    assert(display_profile_is_air62_board() && display_profile_is_air62_wifi_board());
     /* Keep a second valid table, but advertise Air6,1 through SMBIOS 2. */
     memcpy(firmware + 128, firmware + ENTRY, 24);
     smbios.entry_64 = firmware + 128;
@@ -215,6 +225,7 @@ int main(void) {
     firmware[TABLE + board - 3] = '1'; /* Last product character. */
     entry32(board);
     display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air62_wifi_board());
     assert(!display_profile_is_air61_board() && !display_profile_is_air61() && !display_profile_is_air62() && !display_profile_is_air62_board());
     smbios.entry_64 = NULL;
     display_profile_init(&smbios, &map, hhdm);

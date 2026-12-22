@@ -249,6 +249,7 @@ static int read_snapshot(uint64_t id,unsigned offset,bool catalog,struct srv_wif
         if(p->catalog_count){
             const struct wifi_observation *a=&p->catalog[r->index];
             r->channel=a->channel;r->observations=a->observations;
+            r->scan_dbm=a->scan_dbm<0 && a->scan_dbm>=-127?a->scan_dbm:0;
             ssid=a->ssid;size=a->size;hidden=a->hidden;conflict=a->conflict;
             privacy=a->privacy;rsn=a->rsn;wpa=a->wpa;
         }else{

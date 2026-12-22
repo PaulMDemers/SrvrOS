@@ -1,7 +1,7 @@
-/* Air7,2 PCH override. Only the owner of the active primary plane can
+/* Broadwell Air PCH override. Only the owner of the active primary plane can
  * change duty. Never touch PWM enable, period, CPU duty or panel power. */
 enum { DESK_PWM_CPU=DESK_GTT+6, DESK_PWM_PCH=DESK_PWM_CPU+1 };
-_Static_assert(DESK_PWM_PCH+1==DESK_MAPS,"Air7,2 PWM layout");
+_Static_assert(DESK_PWM_PCH+1==DESK_MAPS,"Broadwell Air PWM layout");
 static struct {
     uint32_t saved,lower;
     unsigned dims,restores,refused,handback;
@@ -19,6 +19,9 @@ static bool desk_pwm_sample(uint32_t *value)
         !desk_writable(DESK_PWM_PCH) || !desk_alias(DESK_PWM_CPU) ||
         !desk_alias(DESK_PWM_PCH)) return false;
     const struct pci_device *gpu=air_display.adapter.common.gpu;
+#ifdef SRVROS_AIR71_SERVICES
+    if (pci_read_config32(gpu,0x2c)!=0x011a106b) return false;
+#endif
     if (pci_read_config16(gpu,4)!=7 || (pci_read_config32(gpu,0x10)&~15u)!=result.mmio_base ||
         pci_read_config32(gpu,0x14) || *desk_reg(DESK_PWM_CPU,0x48250) ||
         *desk_reg(DESK_PWM_PCH,0xc8250)!=0xc0000000u) return false;

@@ -1958,9 +1958,9 @@ ifeq ($(HOST_EXE),)
 endif
 	touch $@
 
-$(EXFAT_IMAGE): $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
+$(EXFAT_IMAGE) build/srvros-dev.exfat build/srvros-kernel.exfat build/srvros-system.exfat: $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_SRVAPP) $(USER_SRVPKG) $(DESKTOP_BUNDLE_STAMPS) $(USER_LOCAL_SIGNIN) $(USER_LOCAL_ENROLL) $(USER_LOCAL_SESSION) $(USER_SCOPEPROBE) $(USER_DESKPROFILES) $(USER_PROFILE) $(USER_LIFETIMEPROBE) userspace/examples/tap-diagnostics.sh userspace/examples/tap-checks.sh userspace/examples/trackpad-checks.sh userspace/examples/device-checks.sh userspace/examples/network-trial.sh tools/audio_fixture.py $(USER_DESKFIND) $(USER_FINDFSWORKER) $(USER_DESKNET) $(USER_DESKSKETCH) $(USER_SHOTWORKER) $(USER_DESKCLOCK) $(USER_DESKHELP) $(USER_DESKVIEW) $(USER_IMAGEWORKER) tools/pack_runtime_elf.py $(USER_CLOCKPROBE) $(USER_DESKTERM) $(USER_PTYPROBE) $(USER_DESKTOOLS) $(USER_DESKFS) $(USER_DESKIO) $(USER_DESKD) $(USER_DESKCLIENT) $(USER_DESKSTUDY) tools/mk_exfat_image.py $(USER_HELLO) $(USER_CAT) $(USER_MORE) $(USER_SH) $(USER_LS) $(USER_ECHO) $(USER_WRITE) $(USER_WC) $(USER_CLEAR) $(USER_PS) $(USER_KILL) $(USER_WHICH) $(USER_ENV) $(USER_PWD) $(USER_TRUE) $(USER_FALSE) $(USER_SLEEP) $(USER_DATE) $(USER_TOUCH) $(USER_MKTEMP) $(USER_BASENAME) $(USER_DIRNAME) $(USER_GREP) $(USER_GGREP) $(USER_SHA256SUM) $(USER_FILE_MAGIC) $(USER_GSORT) $(USER_GSED) $(USER_HEAD) $(USER_TAIL) $(USER_TEE) $(USER_UNAME) $(USER_HOSTNAME) $(USER_UPTIME) $(USER_FIND) $(USER_DU) $(USER_DF) $(USER_SORT) $(USER_UNIQ) $(USER_CUT) $(USER_XARGS) $(USER_SEQ) $(USER_REALPATH) $(USER_ID) $(USER_WHOAMI) $(USER_READLINK) $(USER_CMP) $(USER_YES) $(USER_INSTALL) $(USER_DIFF) $(USER_TAR) $(USER_GZIP) $(USER_MINIZIP) $(USER_MINIUNZ) $(USER_PATCH) $(USER_MAKE) $(USER_BYACC) $(USER_SED) $(USER_EXPR) $(USER_PRINTF) $(USER_TR) $(USER_DD) $(USER_ED) $(USER_POSIXUTILS) $(USER_STAT) $(USER_CHMOD) $(USER_CP) $(USER_RM) $(USER_MKDIR) $(USER_MV) $(USER_TAP) $(USER_SVSCAN) $(USER_WEBD) $(USER_HTTPGET) $(USER_UDPDNS) $(USER_UDPECHO) $(USER_NETSTAT) $(USER_IFCONFIG) $(USER_ROUTE) $(USER_ARP) $(USER_PING) $(USER_HOST) $(USER_NETCHECK) $(USER_NETABI) $(USER_TCPSTRESS) $(USER_TCPPROBE) $(USER_SYSABI) $(USER_SPIN) $(USER_FPDEMO) $(USER_UI) $(USER_DESKTOP) $(USER_DISPLAYD) $(USER_GUI) $(USER_SURFACEDEMO) $(USER_GUI2DEMO) $(USER_GUIFAIL) $(USER_CALC) $(USER_NOTES) $(USER_TEXTEDIT) $(USER_PAINT) $(USER_FILEMAN) $(USER_POSIXDEMO) $(USER_THREADSTRESS) $(USER_EXECDEMO) $(USER_FDPROBE) $(USER_LOCKPROBE) $(USER_TTYDEMO) $(USER_JSONDEMO) $(USER_INIDEMO) $(USER_LINEDEMO) $(USER_SQLITEDEMO) $(USER_SQLITE3) $(USER_JQ) $(USER_BC) $(USER_LESS) $(USER_XZ) $(USER_ZLIBDEMO) $(USER_LUA) $(USER_AWK) $(USER_UVDEMO) $(USER_LIBUVDEMO) $(USER_NODEPROBE) $(USER_LIBCPROBE) $(USER_TLSPROBE) $(USER_CXXPROBE) $(USER_CXXSTLPROBE) $(USER_PLAYWAV)
 	mkdir -p $(dir $@)
-	$(PYTHON) tools/mk_exfat_image.py $@ --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
+	$(PYTHON) tools/mk_exfat_image.py $@ $(DEV_ARGS) --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
 
 # The pointer study uses the compositor and one client, without app bundles.
 build/trackpad-capture/initramfs.tar: TRACKPAD_IMAGE_ARGS := --compact-desktop
@@ -1993,6 +1993,15 @@ build/air62-ssd-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(add
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
 	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop --air62-ssd-checklist $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+# Persistent USB Home also needs the screenshot and wallpaper services.
+AIR62_HOME_APPS := $(PRO81_RAM_APPS) shotworker imageworker ping host
+build/air62-home-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR62_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py tools/air62-home.txt $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png)
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --air62-home --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(AIR62_HOME_APPS),$(app)=build/userspace/$(app).elf)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 $(SECOND_EXFAT_IMAGE): $(EXFAT_IMAGE)
@@ -2260,10 +2269,13 @@ build/tests/pro112-gain$(HOST_EXE): tools/pro112_gain.c kernel/src/drivers/track
 .PHONY: test-pro112-ring
 test-pro112-ring: build/tests/pro112-ring$(HOST_EXE)
 	$<
+build/tests/air71-ring$(HOST_EXE): private RING_FLAGS := -DSRVROS_AIR71_INPUT
+build/tests/air71-ring$(HOST_EXE) build/tests/air62-ring$(HOST_EXE): tools/test_air62_ring.c kernel/diagnostics/air62_input.inc kernel/src/drivers/air62_input.h
+build/tests/air71-ring$(HOST_EXE) build/tests/air62-ring$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE): kernel/diagnostics/pointer_hub.inc
 build/tests/pro112-ring$(HOST_EXE): tools/test_pro112_ring.c kernel/diagnostics/pro112_ring.inc kernel/diagnostics/pro112_pointer.h
-build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
+build/tests/air71-ring$(HOST_EXE) build/tests/air62-ring$(HOST_EXE) build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(if $(findstring pro112-ring,$@),tools/test_pro112_ring.c,$<) kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(RING_FLAGS) $(if $(or $(findstring air62-ring,$@),$(findstring air71-ring,$@)),tools/test_air62_ring.c,$(if $(findstring pro112-ring,$@),tools/test_pro112_ring.c,$<)) kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
 
 # Same actual xHCI translation unit with an explicit modeled RF-parent fixture.
 .PHONY: test-xhci-cal5-mcu
@@ -2385,7 +2397,13 @@ build/tests/console-host$(HOST_EXE): tools/test_console.c kernel/src/console.c s
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections kernel/src/display_access.c -o $@
 
-.PHONY: test-keyboard test-clock
+.PHONY: test-keyboard test-clock test-volume-keys
+test-volume-keys: build/tests/volume-keys-host$(HOST_EXE)
+	$<
+build/tests/volume-keys-host$(HOST_EXE): tools/test_volume_keys.c userspace/deskd/volume_keys.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
 test-keyboard: build/tests/keyboard-host$(HOST_EXE)
 	$<
 test-clock: build/tests/clock-host$(HOST_EXE)
@@ -2433,7 +2451,7 @@ test-air61-ssd-probe:
 	$(PYTHON) -m unittest discover -s tools -p 'test_air61_ssd_*.py'
 
 .PHONY: test-core
-test-core: test-console test-keyboard test-clock test-storage test-xhci
+test-core: test-console test-keyboard test-volume-keys test-clock test-storage test-xhci
 
 .PHONY: test-latency test-workqueue test-serial
 test-latency: build/tests/latency-host$(HOST_EXE)
@@ -3462,6 +3480,26 @@ build/tests/tabs-host$(HOST_EXE): tools/test_tabs.c $(HOST_DESK_WIDGETS_A) $(DES
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include -I $(DESK_WIDGETS_INCLUDE) tools/test_tabs.c $(HOST_DESK_WIDGETS_A) userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c -o $@
 
+.PHONY: test-devkit-libc
+test-devkit-libc: test-posix-math
+	$(PYTHON) tools/test_devkit_metadata.py
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_devkit_heap.c -o build/tests/devkit-heap
+	build/tests/devkit-heap
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -Ishared/include -idirafter userspace/lib/include tools/test_devkit_elf.c -o build/tests/devkit-elf
+	@echo "Testing ELF short writes. Expect one rejected short append."
+	build/tests/devkit-elf
+ifeq ($(shell uname -s),Linux)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -pthread tools/test_devkit_lock.c -o build/tests/devkit-lock
+	build/tests/devkit-lock
+	$(PYTHON) tools/test_devkit_null.py
+	$(PYTHON) tools/test_configure_commands.py
+endif
+	$(HOST_CC) -std=c11 -ffreestanding -Wall -Wextra -Werror -Iuserspace/lib/include -Ishared/include userspace/lib/src/posix_wchar.c tools/test_wchar_strings.c -o build/tests/wchar-strings
+	build/tests/wchar-strings
+	$(HOST_CC) -std=c11 -ffreestanding -Wall -Wextra -Werror -Iuserspace/lib/include -Ishared/include userspace/lib/src/posix_string.c tools/test_string_tokens.c -o build/tests/string-tokens
+	build/tests/string-tokens
+
 .PHONY: test-posix-math
 test-core: test-posix-math
 test-posix-math: build/tests/posix-math-host$(HOST_EXE)
@@ -4284,6 +4322,12 @@ build/tests/air72-connected-power$(HOST_EXE) build/tests/air72-park-power$(HOST_
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 test-power: test-air72-power-report build/tests/air72-idle-host$(HOST_EXE) build/tests/air72-dim-host$(HOST_EXE)
+.PHONY: test-air71-brightness
+test-air71-brightness: build/tests/air71-brightness-host$(HOST_EXE)
+	$<
+build/tests/air71-brightness-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_SERVICES -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
 build/tests/air72-dim-host$(HOST_EXE): tools/test_air72_dim.c kernel/src/drivers/intel_air72_dim.inc userspace/deskd/battery_dim.h shared/include/srvros/battery_abi.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@
@@ -4457,7 +4501,7 @@ build/tests/mt76-prepare-host$(HOST_EXE): tools/test_mt76_prepare.c kernel/src/d
 test-core: test-battery-view
 test-battery-view: build/tests/battery-view$(HOST_EXE)
 	$<
-build/tests/battery-view$(HOST_EXE): tools/test_battery_view.c kernel/src/drivers/battery_cache.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h kernel/include/srvros/battery_snapshot.h shared/include/srvros/battery_abi.h shared/include/srvros/battery_control_abi.h
+build/tests/battery-view$(HOST_EXE): tools/test_battery_view.c userspace/deskd/battery_runtime.h kernel/src/drivers/battery_cache.c userspace/widgets/src/battery.c userspace/widgets/include/srvros/desk_battery.h kernel/include/srvros/battery_snapshot.h shared/include/srvros/battery_abi.h shared/include/srvros/battery_control_abi.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I userspace/widgets/include tools/test_battery_view.c kernel/src/drivers/battery_cache.c userspace/widgets/src/battery.c -o $@
 
@@ -4726,6 +4770,7 @@ test-core: test-air71-battery-profile
 .PHONY: test-air71-battery-profile
 test-air71-battery-profile: build/tests/air71-battery-profile$(HOST_EXE)
 	$<
+build/tests/air71-battery-profile$(HOST_EXE): kernel/src/air71_battery_tables.inc
 build/tests/air71-battery-profile$(HOST_EXE): private AIR_BATTERY_FLAGS := -DSRVROS_BATTERY_AIR71
 build/tests/air71-battery-profile$(HOST_EXE) build/tests/air61-battery-profile$(HOST_EXE): tools/test_air61_battery_profile.c ports/srvros/uacpi/runtime/battery_native_platform.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
@@ -6118,10 +6163,12 @@ test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/
 test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) test-air71-desktop-admission
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
 	@echo "Air7,1 desktop PASS (rotation, damage, recovery and fault retention)"
-build/tests/intel-gt-air71-desktop-host$(HOST_EXE): private DESK_FLAGS := -DSRVROS_AIR71_SCANOUT
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE): private DESK_FLAGS := -DSRVROS_AIR71_SCANOUT -DSRVROS_AIR71_INPUT
 build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p build/tests
 	$(HOST_CC) $(DESK_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c -o $@
+
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE): kernel/src/drivers/air62_input.h
 
 test-display-present: build/tests/display-present-host$(HOST_EXE)
 	$<
@@ -6249,9 +6296,15 @@ test-intel-display-capture: build/tests/intel-display-capture$(HOST_EXE) build/t
 .PHONY: test-air71-home
 test-air71-home: build/tests/air71-home-capture$(HOST_EXE) build/tests/air71-desktop-capture$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air71_home.py $^
-build/tests/air71-home-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air71-saved-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED
+build/tests/air71-savedcheck-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED -DSRVROS_AIR71_SAVEDCHECK
+build/tests/air71-daily-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY
+build/tests/air71-connected-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED
+build/tests/air71-reconnect-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_RECONNECT
+build/tests/air71-wifi-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR_BCM4360
+build/tests/air71-savedcheck-capture$(HOST_EXE) build/tests/air71-saved-capture$(HOST_EXE) build/tests/air71-daily-capture$(HOST_EXE) build/tests/air71-connected-capture$(HOST_EXE) build/tests/air71-reconnect-capture$(HOST_EXE) build/tests/air71-wifi-capture$(HOST_EXE) build/tests/air71-home-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) $(INTEL_AIR71_HOME_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+	$(HOST_CC) $(INTEL_AIR71_HOME_FLAGS) $(CAPTURE_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 .PHONY: test-air71-desktop-admission
 test-air71-desktop-admission: build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air71_desktop_admission.py $^
@@ -9940,6 +9993,11 @@ build/tests/intel-bdw-tlb$(HOST_EXE): tools/test_intel_bdw_tlb.c kernel/diagnost
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include tools/test_intel_bdw_tlb.c kernel/diagnostics/intel_bdw_tlb.c -o $@
 test-intel-bdw-tlb: build/tests/intel-bdw-tlb$(HOST_EXE)
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_intel_bdw_tlb
+.PHONY: test-device-latency
+test-core: test-device-latency
+test-device-latency:
+	HOST_CC="$(HOST_CC)" PYTHONPATH=tools $(PYTHON) -m unittest -v test_device_latency test_pro112_pointer test_pro112_ring test_pro112_daily
+
 .PHONY: test-device-workflow test-fixture-tools test-intel-source-audit-fast
 test-device-workflow:
 	PYTHONPATH=tools $(PYTHON) -m unittest -v test_device_workflow
@@ -10701,7 +10759,27 @@ build/tests/air72-bcm4360-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DE
 build/tests/air72-park-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK
 build/tests/air72-idle-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_PARK -DSRVROS_AIR72_IDLE
 build/tests/air72-rc6-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -DSRVROS_AIR72_RC6
-build/tests/air72-rc6-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air71-wpa-proof-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA
+build/tests/air71-gateway-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE -DSRVROS_AIR71_GATEWAY
+build/tests/air71-endurance-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE
+build/tests/air71-worker-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER
+build/tests/air71-http-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP
+build/tests/air71-dhcp-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP
+build/tests/air71-associate-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_ASSOC
+build/tests/air71-probe-once-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_PROBE
+build/tests/air71-tx-hold-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_HOLD
+build/tests/air71-discover-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_DISCOVER
+build/tests/air71-sustain-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_SUSTAIN
+build/tests/air71-receive-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE
+build/tests/air71-prepare-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE
+build/tests/air71-attach-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR71_ATTACH
+build/tests/air71-saved-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED
+build/tests/air71-savedcheck-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED -DSRVROS_AIR71_SAVEDCHECK
+build/tests/air71-daily-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY
+build/tests/air71-connected-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED
+build/tests/air71-reconnect-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT
+build/tests/air71-wifi-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME -DSRVROS_AIR_BCM4360 -DSRVROS_AIR71_WIFI_HOME
+build/tests/air71-savedcheck-boot$(HOST_EXE) build/tests/air71-saved-boot$(HOST_EXE) build/tests/air71-daily-boot$(HOST_EXE) build/tests/air71-connected-boot$(HOST_EXE) build/tests/air71-reconnect-boot$(HOST_EXE) build/tests/air71-wifi-boot$(HOST_EXE) build/tests/air71-gateway-boot$(HOST_EXE) build/tests/air71-endurance-boot$(HOST_EXE) build/tests/air71-worker-boot$(HOST_EXE) build/tests/air71-http-boot$(HOST_EXE) build/tests/air71-dhcp-boot$(HOST_EXE) build/tests/air71-wpa-proof-boot$(HOST_EXE) build/tests/air71-associate-boot$(HOST_EXE) build/tests/air71-probe-once-boot$(HOST_EXE) build/tests/air71-tx-hold-boot$(HOST_EXE) build/tests/air71-discover-boot$(HOST_EXE) build/tests/air71-sustain-boot$(HOST_EXE) build/tests/air71-receive-boot$(HOST_EXE) build/tests/air71-prepare-boot$(HOST_EXE) build/tests/air71-attach-boot$(HOST_EXE) build/tests/air72-rc6-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP $(HOME_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/air72-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP
@@ -10893,6 +10971,333 @@ build/air71-desktop/capture.o build/intel-gt-air71-desktop/capture.o: kernel/src
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -c $< -o $@
 INTEL_AIR71_DESKTOP_DEPS := build/intel-gt-air71-desktop/capture.o $(foreach obj,$(filter-out build/kernel/src/drivers/intel_display_capture.c.o,$(INTEL_GT_AIR71_QUALIFIED)),$(if $(filter main.o access.o probe.o boot.o,$(notdir $(obj))),$(subst intel-gt-air71-scanout/,intel-gt-air71-desktop/,$(obj)),$(obj)))
 AIR71_HOME_OBJ := $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-air71-desktop/,air71-desktop/,$(INTEL_AIR71_DESKTOP_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ)
+# Private Air7,1 attach-only kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_ATTACH := build/air71-attach
+.PHONY: air71-attach
+air71-attach: $(AIR71_ATTACH)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_ATTACH)/main.o: kernel/src/main.c
+$(AIR71_ATTACH)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_ATTACH)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_ATTACH)/main.o $(AIR71_ATTACH)/boot.o $(AIR71_ATTACH)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_ATTACH)/,main.d boot.d air_bcm4360.d)
+$(AIR71_ATTACH)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_ATTACH)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 radio preparation kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_PREPARE := build/air71-prepare
+.PHONY: air71-prepare
+air71-prepare: $(AIR71_PREPARE)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_PREPARE)/main.o: kernel/src/main.c
+$(AIR71_PREPARE)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_PREPARE)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_PREPARE)/main.o $(AIR71_PREPARE)/boot.o $(AIR71_PREPARE)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_PREPARE)/,main.d boot.d air_bcm4360.d)
+$(AIR71_PREPARE)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_PREPARE)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 bounded receive kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_RECEIVE := build/air71-receive
+.PHONY: air71-receive
+air71-receive: $(AIR71_RECEIVE)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_RECEIVE)/main.o: kernel/src/main.c
+$(AIR71_RECEIVE)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_RECEIVE)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_RECEIVE)/main.o $(AIR71_RECEIVE)/boot.o $(AIR71_RECEIVE)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_RECEIVE)/,main.d boot.d air_bcm4360.d)
+$(AIR71_RECEIVE)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_RECEIVE)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 sustained receive kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_SUSTAIN := build/air71-sustain
+.PHONY: air71-sustain
+air71-sustain: $(AIR71_SUSTAIN)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_SUSTAIN)/main.o: kernel/src/main.c
+$(AIR71_SUSTAIN)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_SUSTAIN)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_SUSTAIN)/main.o $(AIR71_SUSTAIN)/boot.o $(AIR71_SUSTAIN)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_SUSTAIN -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_SUSTAIN)/,main.d boot.d air_bcm4360.d)
+$(AIR71_SUSTAIN)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_SUSTAIN)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 passive discovery kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_DISCOVER := build/air71-discover
+.PHONY: air71-discover
+air71-discover: $(AIR71_DISCOVER)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_DISCOVER)/main.o: kernel/src/main.c
+$(AIR71_DISCOVER)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_DISCOVER)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_DISCOVER)/main.o $(AIR71_DISCOVER)/boot.o $(AIR71_DISCOVER)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_DISCOVER -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_DISCOVER)/,main.d boot.d air_bcm4360.d)
+$(AIR71_DISCOVER)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_DISCOVER)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 held transmit kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_HOLD := build/air71-tx-hold
+.PHONY: air71-tx-hold
+air71-tx-hold: $(AIR71_HOLD)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_HOLD)/main.o: kernel/src/main.c
+$(AIR71_HOLD)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_HOLD)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_HOLD)/main.o $(AIR71_HOLD)/boot.o $(AIR71_HOLD)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_HOLD -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_HOLD)/,main.d boot.d air_bcm4360.d)
+$(AIR71_HOLD)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_HOLD)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 single probe kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_PROBE := build/air71-probe-once
+.PHONY: air71-probe-once
+air71-probe-once: $(AIR71_PROBE)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_PROBE)/main.o: kernel/src/main.c
+$(AIR71_PROBE)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_PROBE)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_PROBE)/main.o $(AIR71_PROBE)/boot.o $(AIR71_PROBE)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_PROBE -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_PROBE)/,main.d boot.d air_bcm4360.d)
+$(AIR71_PROBE)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_PROBE)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 association and disconnect kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_ASSOC := build/air71-associate
+.PHONY: air71-associate
+air71-associate: $(AIR71_ASSOC)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_ASSOC)/main.o: kernel/src/main.c
+$(AIR71_ASSOC)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_ASSOC)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_ASSOC)/main.o $(AIR71_ASSOC)/boot.o $(AIR71_ASSOC)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_ASSOC -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_ASSOC)/,main.d boot.d air_bcm4360.d)
+$(AIR71_ASSOC)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_ASSOC)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Private Air7,1 local WPA2 kernel. Use the Air7,1 EFI helper, display
+# objects and exact command parser. No profile key or network package.
+AIR71_WPA := build/air71-wpa-proof
+.PHONY: air71-wpa-proof
+air71-wpa-proof: $(AIR71_WPA)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_WPA)/main.o: kernel/src/main.c
+$(AIR71_WPA)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_WPA)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_WPA)/main.o $(AIR71_WPA)/boot.o $(AIR71_WPA)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_WPA)/,main.d boot.d air_bcm4360.d)
+$(AIR71_WPA)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_WPA)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_GATEWAY := build/air71-gateway
+.PHONY: air71-gateway
+air71-gateway: $(AIR71_GATEWAY)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_GATEWAY)/net.o: kernel/src/net.c
+$(AIR71_GATEWAY)/main.o: kernel/src/main.c
+$(AIR71_GATEWAY)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_GATEWAY)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_GATEWAY)/net.o $(AIR71_GATEWAY)/main.o $(AIR71_GATEWAY)/boot.o $(AIR71_GATEWAY)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE -DSRVROS_AIR71_GATEWAY -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_GATEWAY)/,net.d main.d boot.d air_bcm4360.d)
+$(AIR71_GATEWAY)/srvros.elf: $(filter-out build/kernel/src/net.c.o build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_GATEWAY)/,net.o main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_ENDURANCE := build/air71-endurance
+.PHONY: air71-endurance
+air71-endurance: $(AIR71_ENDURANCE)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_ENDURANCE)/net.o: kernel/src/net.c
+$(AIR71_ENDURANCE)/main.o: kernel/src/main.c
+$(AIR71_ENDURANCE)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_ENDURANCE)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_ENDURANCE)/net.o $(AIR71_ENDURANCE)/main.o $(AIR71_ENDURANCE)/boot.o $(AIR71_ENDURANCE)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_ENDURANCE)/,net.d main.d boot.d air_bcm4360.d)
+$(AIR71_ENDURANCE)/srvros.elf: $(filter-out build/kernel/src/net.c.o build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_ENDURANCE)/,net.o main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_WORKER := build/air71-worker
+.PHONY: air71-worker
+air71-worker: $(AIR71_WORKER)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_WORKER)/main.o: kernel/src/main.c
+$(AIR71_WORKER)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_WORKER)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_WORKER)/main.o $(AIR71_WORKER)/boot.o $(AIR71_WORKER)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_WORKER)/,main.d boot.d air_bcm4360.d)
+$(AIR71_WORKER)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_WORKER)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_HTTP := build/air71-http
+.PHONY: air71-http
+air71-http: $(AIR71_HTTP)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_HTTP)/main.o: kernel/src/main.c
+$(AIR71_HTTP)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_HTTP)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_HTTP)/main.o $(AIR71_HTTP)/boot.o $(AIR71_HTTP)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_HTTP)/,main.d boot.d air_bcm4360.d)
+$(AIR71_HTTP)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_HTTP)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_DHCP := build/air71-dhcp
+.PHONY: air71-dhcp
+air71-dhcp: $(AIR71_DHCP)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_DHCP)/main.o: kernel/src/main.c
+$(AIR71_DHCP)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_DHCP)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_DHCP)/main.o $(AIR71_DHCP)/boot.o $(AIR71_DHCP)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_DHCP)/,main.d boot.d air_bcm4360.d)
+$(AIR71_DHCP)/srvros.elf: $(filter-out build/air71-desktop/main.o build/air71-desktop/boot.o,$(AIR71_HOME_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_DHCP)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+# Only v55 maps the two PWM pages under the native presenter.
+.PHONY: air71-services
+air71-services: build/air71-services/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+AIR71_SERVICES_OBJ := $(filter-out build/air71-desktop/main.o build/air71-desktop/probe.o,$(AIR71_HOME_OBJ)) build/air71-services/main.o build/air71-services/probe.o
+build/air71-services/main.o: kernel/src/main.c kernel/src/air_home_wifi.inc kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc
+build/air71-services/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc)
+build/air71-services/main.o build/air71-services/probe.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_SERVICES -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include build/air71-services/main.d build/air71-services/probe.d
+build/air71-services/vm.elf: $(AIR71_SERVICES_OBJ) build/acpi-air71-battery/battery_vm_platform.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/air71-services/srvros.elf: $(AIR71_SERVICES_OBJ) build/acpi-air71-battery/battery_native_platform.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
+AIR71_WIFI := build/air71-wifi
+.PHONY: air71-wifi
+air71-wifi: $(AIR71_WIFI)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_WIFI)/main.o: kernel/src/main.c
+$(AIR71_WIFI)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_WIFI)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_WIFI)/main.o $(AIR71_WIFI)/boot.o $(AIR71_WIFI)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_SERVICES -DSRVROS_AIR_BCM4360 -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_WIFI)/,main.d boot.d air_bcm4360.d)
+$(AIR71_WIFI)/srvros.elf: $(filter-out build/air71-services/main.o build/air71-desktop/boot.o,$(AIR71_SERVICES_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_WIFI)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_SAVED := build/air71-saved
+.PHONY: air71-saved
+air71-saved: $(AIR71_SAVED)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_SAVED)/main.o: kernel/src/main.c
+$(AIR71_SAVED)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_SAVED)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_SAVED)/main.o $(AIR71_SAVED)/boot.o $(AIR71_SAVED)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED -DSRVROS_AIR71_SERVICES -DSRVROS_AIR_BCM4360 -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_SAVED)/,main.d boot.d air_bcm4360.d)
+$(AIR71_SAVED)/home-key.o: tools/air_bcm4360_key.py $(ZIG)
+	@mkdir -p $(@D)
+	@umask 077; $(PYTHON) -B $< --air71-compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $@
+# Limit the extra input service to ordinary saved Home on this board.
+AIR71_INPUT_OBJ := $(addprefix $(AIR71_SAVED)/,xhci.o syscall.o probe.o)
+$(AIR71_SAVED)/xhci.o: kernel/src/drivers/xhci.c
+$(AIR71_SAVED)/syscall.o: kernel/src/arch/x86_64/syscall.c
+$(AIR71_SAVED)/probe.o: kernel/src/drivers/intel_display_probe.c
+$(AIR71_SAVED)/probe.o: private INPUT_FLAGS := $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_SERVICES -Wframe-larger-than=2048
+$(AIR71_INPUT_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INPUT_FLAGS) -DSRVROS_AIR71_INPUT -c $(filter %.c,$^) -o $@
+-include $(AIR71_INPUT_OBJ:.o=.d)
+$(AIR71_SAVED)/srvros.elf: $(AIR71_SAVED)/home-key.o $(AIR71_INPUT_OBJ) $(filter-out build/air71-services/main.o build/air71-desktop/boot.o build/air71-services/probe.o build/kernel/src/drivers/xhci.c.o build/kernel/src/arch/x86_64/syscall.c.o,$(AIR71_SERVICES_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_SAVED)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch --wrap=process_lifetime_spawn $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_SAVEDCHECK := build/air71-savedcheck
+.PHONY: air71-savedcheck
+air71-savedcheck: $(AIR71_SAVEDCHECK)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_SAVEDCHECK)/main.o: kernel/src/main.c
+$(AIR71_SAVEDCHECK)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_SAVEDCHECK)/main.o $(AIR71_SAVEDCHECK)/boot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED -DSRVROS_AIR71_SAVEDCHECK -DSRVROS_AIR71_SERVICES -DSRVROS_AIR_BCM4360 -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_SAVEDCHECK)/,main.d boot.d)
+$(AIR71_SAVEDCHECK)/srvros.elf: $(AIR71_SAVED)/home-key.o $(filter-out build/air71-services/main.o build/air71-desktop/boot.o,$(AIR71_SERVICES_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_SAVEDCHECK)/,main.o boot.o) $(AIR71_SAVED)/air_bcm4360.o $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch --wrap=process_lifetime_spawn $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_DAILY := build/air71-daily
+.PHONY: air71-daily
+air71-daily: $(AIR71_DAILY)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_DAILY)/main.o: kernel/src/main.c
+$(AIR71_DAILY)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_DAILY)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_DAILY)/main.o $(AIR71_DAILY)/boot.o $(AIR71_DAILY)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SERVICES -DSRVROS_AIR_BCM4360 -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_DAILY)/,main.d boot.d air_bcm4360.d)
+$(AIR71_DAILY)/srvros.elf: $(filter-out build/air71-services/main.o build/air71-desktop/boot.o,$(AIR71_SERVICES_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_DAILY)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch --wrap=process_lifetime_spawn $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_CONNECTED := build/air71-connected
+.PHONY: air71-connected
+air71-connected: $(AIR71_CONNECTED)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_CONNECTED)/main.o: kernel/src/main.c
+$(AIR71_CONNECTED)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_CONNECTED)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_CONNECTED)/main.o $(AIR71_CONNECTED)/boot.o $(AIR71_CONNECTED)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_SERVICES -DSRVROS_AIR_BCM4360 -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_CONNECTED)/,main.d boot.d air_bcm4360.d)
+$(AIR71_CONNECTED)/srvros.elf: $(filter-out build/air71-services/main.o build/air71-desktop/boot.o,$(AIR71_SERVICES_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_CONNECTED)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch --wrap=process_lifetime_spawn $(filter %.o,$^) -o $@ && chmod 600 $@
+
+AIR71_RECONNECT := build/air71-reconnect
+.PHONY: air71-reconnect
+air71-reconnect: $(AIR71_RECONNECT)/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(AIR71_RECONNECT)/main.o: kernel/src/main.c
+$(AIR71_RECONNECT)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(AIR71_RECONNECT)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR71_RECONNECT)/main.o $(AIR71_RECONNECT)/boot.o $(AIR71_RECONNECT)/air_bcm4360.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS) kernel/diagnostics/bcm4360_sta.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_AIR71_HOME_FLAGS) -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_SERVICES -DSRVROS_AIR_BCM4360 -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+-include $(addprefix $(AIR71_RECONNECT)/,main.d boot.d air_bcm4360.d)
+$(AIR71_RECONNECT)/srvros.elf: $(filter-out build/air71-services/main.o build/air71-desktop/boot.o,$(AIR71_SERVICES_OBJ)) build/acpi-air71-battery/battery_native_platform.o \
+        $(addprefix $(AIR71_RECONNECT)/,main.o boot.o air_bcm4360.o) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
 build/air71-desktop/vm.elf: $(AIR71_HOME_OBJ) build/acpi-air71-battery/battery_vm_platform.o
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/air71-desktop/srvros.elf: $(AIR71_HOME_OBJ) build/acpi-air71-battery/battery_native_platform.o
@@ -11631,7 +12036,7 @@ test-air72-rehearsal: test-air72-recovery
 test-air72-bcm4360: build/tests/air72-bcm4360$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/air72-bcm4360-prompt$(HOST_EXE) build/tests/air72-park-boot$(HOST_EXE) build/tests/air72-idle-boot$(HOST_EXE) build/tests/air72-rc6-boot$(HOST_EXE)
 	$(word 4,$^)
 	$(PYTHON) tools/test_air_bcm4360_boot.py $(word 2,$^) $(word 3,$^) $(word 5,$^) $(word 6,$^) $(word 7,$^)
-	@set -e; for t in air61-focus-retry air61-focus-absent air61attach air61prepare air61tx air61-rxscan air61-rxscantx air61-rxscan-stale air61-rxscan-sticky air61-rxscan-fatal air61-rxscan-late air61-rxscan-startup air61-rxscanfocustx air61-rxscanfocustxwrong air61-rxscanfocustxcancel air61-rxscanfocustxprobe air61-rxscanfocustxprobeaddr air61-rxscanfocustxprobestall air61-rxscanfocustxprobelink air61-rxscanfocustxprobelinkvendorwide air61-rxscanfocustxprobelinkreject air61-rxscanfocustxprobelinkleave air61-rxscanfocustxprobelinkvendorwideparkproof air61-rxscanfocustxprobelinkvendorwideparkproofpairbar air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientcrash air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientstart air61both air61wrong air61live air61sub ok profile board homecatalog homepassword profilestore homeprofiles homebeaconloss homeexpiry homeendurance homeempty homeabsent cycle busy partial silicon failure master overflow leak wrong pending restore legacy truncated oldcore stale unlisted unaligned capability attach blocked upfail downpending duplicate length address repeat outside high mismatch changed delay deadline poll noirq spin batch split forged eot extension drift corrupt moved partialptr otherqueue txqueue missing stalequeue airbase rxok rxreader rxbusy rxforeign rxringdirect rxringretry rxringalias rxringreceive rxringshort rxringdirty rxringfreed rxother rxactive rxpartial rxholes rxholewrite rxholeshort rxholeextra rxholedrift rxholepci rxcorrupt rxdenied rxquiet rxmacoff rxpromisc rxmacdrift rxstale rxrewind rxlength rxlatebad rxpad rxburst rxwrap rxwrapcross rxwraplarge rxwrapstall rxwrapqueue rxwraplow rxwraphigh rxwrapadvance rxwrapstale rxwraphalf rxwrapsecond rxwrapdrift rxwrapdesc rxwrapmac rxwrapfilter rxwrapmixed rxwrapinherited rxwrapnoend rxwrapwrong rxwrapearly rxwrapalias rxwraprewind rxscan joinwire rxscanfocus rxscanfocusecho rxscanfocusconflict rxscanfocusmac rxscanfocusname rxscanfocusstale rxscanfocuschannel rxscanfocusopen rxscanfocuszero rxscanfocussame rxscanfocusauth rxscanfocusunsupported rxscanfocusbad rxscanfocusempty rxscanfocusabort rxscanfocusdirty rxscanfocustx rxscanfocustxlate rxscanfocustxfail rxscanfocustxwrong rxscanfocustxlength rxscanfocustxaddr rxscanfocustxflags rxscanfocustxrepeat rxscanfocustxdenied rxscanfocustxdrop rxscanfocustxpeer rxscanfocustxwatch rxscanfocustxcancel rxscanfocustxaway rxscanfocustxreturn rxscanfocustxprobe rxscanfocustxprobepad rxscanfocustxprobesilent rxscanfocustxprobefcs rxscanfocustxprobeaddr rxscanfocustxprobersn rxscanfocustxprobessid rxscanfocustxprobeie rxscanfocustxprobebad rxscanfocustxprobechannel rxscanfocustxprobechanged rxscanfocustxprobestall rxscanfocustxprobefault rxscanfocustxprobejump rxscanfocustxprobelink rxscanfocustxprobelinkleave rxscanfocustxprobelinkvendorwideparkleave rxscanfocustxprobelinkvendorwideparkproof rxscanfocustxprobelinkvendorwideparkproofshared rxscanfocustxprobelinkvendorwideparkproofplain rxscanfocustxprobelinkvendorwideparkproofmic rxscanfocustxprobelinkvendorwideparkproofbadkey rxscanfocustxprobelinkvendorwideparkproofreplay rxscanfocustxprobelinkvendorwideparkproofwrongpeer rxscanfocustxprobelinkvendorwideparkprooftimeout rxscanfocustxprobelinkvendorwideparkproofpeer rxscanfocustxprobelinkvendorwideparkproofdata rxscanfocustxprobelinkvendorwideparkproofqos rxscanfocustxprobelinkvendorwideparkproofpayload rxscanfocustxprobelinkvendorwideparkproofds rxscanfocustxprobelinkvendorwideparkproofchannel rxscanfocustxprobelinkvendorwideparkproofpair rxscanfocustxprobelinkvendorwideparkproofpairshared rxscanfocustxprobelinkvendorwideparkproofpairreverse rxscanfocustxprobelinkvendorwideparkproofpairlate rxscanfocustxprobelinkvendorwideparkproofpairalone rxscanfocustxprobelinkvendorwideparkproofpairaction rxscanfocustxprobelinkvendorwideparkproofpairtoken rxscanfocustxprobelinkvendorwideparkproofpairpeer rxscanfocustxprobelinkvendorwideparkproofpairfragment rxscanfocustxprobelinkvendorwideparkproofpairpolicy rxscanfocustxprobelinkvendorwideparkproofpairwindow rxscanfocustxprobelinkvendorwideparkproofpairtid rxscanfocustxprobelinkvendorwideparkproofpairpayload rxscanfocustxprobelinkvendorwideparkproofpairchannel rxscanfocustxprobelinkvendorwideparkproofpairbachannel rxscanfocustxprobelinkvendorwideparkproofpairrevise rxscanfocustxprobelinkvendorwideparkproofpairdescriptor rxscanfocustxprobelinkvendorwideparkproofpairthird rxscanfocustxprobelinkvendorwideparkproofpairbar rxscanfocustxprobelinkvendorwideparkproofpairbarsame rxscanfocustxprobelinkvendorwideparkproofpairbarwrap rxscanfocustxprobelinkvendorwideparkproofpairbartoken rxscanfocustxprobelinkvendorwideparkproofpairbarstatus rxscanfocustxprobelinkvendorwideparkproofpairbarpolicy rxscanfocustxprobelinkvendorwideparkproofpairbartid rxscanfocustxprobelinkvendorwideparkproofpairbarwindow rxscanfocustxprobelinkvendorwideparkproofpairbarother rxscanfocustxprobelinkvendorwideparkproofpairbarcrc rxscanfocustxprobelinkvendorwideparkproofpairbarframe rxscanfocustxprobelinkvendorwideparkproofpairbarpeer rxscanfocustxprobelinkvendorwideparkproofpairbaraddr rxscanfocustxprobelinkvendorwideparkproofpairbarcontrol rxscanfocustxprobelinkvendorwideparkproofpairbartraffic rxscanfocustxprobelinkvendorwideparkproofpairbarfragment rxscanfocustxprobelinkvendorwideparkproofpairbaradvance rxscanfocustxprobelinkvendorwideparkproofpairbarchannel rxscanfocustxprobelinkvendorwideparkproofpairbarchange rxscanfocustxprobelinkvendorwideparkproofpairbarrepeat rxscanfocustxprobelinkvendorwideparkproofpairbarrsne rxscanfocustxprobelinkvendorwideparkproofpairbarrsneshort rxscanfocustxprobelinkvendorwideparkproofpairbarrsnelong rxscanfocustxprobelinkvendorwideparkproofpairbarwire rxscanfocustxprobelinkvendorwideparkproofpairbarwireplain rxscanfocustxprobelinkvendorwideparkproofpairbarwireboth rxscanfocustxprobelinkvendorwideparkproofpairbarwirepeer rxscanfocustxprobelinkvendorwideparkproofpairbarwireds rxscanfocustxprobelinkvendorwideparkproofpairbarwirefragment rxscanfocustxprobelinkvendorwideparkproofpairbarwireamsdu rxscanfocustxprobelinkvendorwideparkproofpairbarwirecrc rxscanfocustxprobelinkvendorwideparkproofpairbarwiremic rxscanfocustxprobelinkvendorwideparkproofpairbarwireconflict rxscanfocustxprobelinkvendorwideparkproofpairbarwireexit rxscanfocustxprobelinkvendorwideparkproofpairbarlease rxscanfocustxprobelinkvendorwideparkproofpairbarleasegateway rxscanfocustxprobelinkvendorwideparkproofpairbarleasemax rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpmic rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttppeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpstall rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpbad rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttprelease rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerspawn rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkersame rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerstarve rxscanfocustxprobelinkvendorwideparkproofpairbarleasehomeexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesexpired rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesport rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclient rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnonce rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientparkexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientparkpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnooffer rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnoack rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientlate rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientretry rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientreject rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientlost rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientchanged rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientcrash rxscanfocustxprobelinkvendorwideparkproofpairbarleaseownerspawn rxscanfocustxprobelinkvendorwideparkproofpairbarleaseownerid rxscanfocustxprobelinkvendorwideparkproofpairbarleaseowneropen rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientsyncbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientchainbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientempty rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientdns rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientstart rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoin rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejointag rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinalias rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinmic rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinup rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinsamenonce rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesstall rxscanfocustxprobelinkvendorwideparkproofpairbarleasescanexit rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaearly rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaroot rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmatag rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmapat rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmapool rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaram rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaregs rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefill rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilllow rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillworker rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilladvance rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillstale rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillhigh rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillmixed rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilldesc rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillreader rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaaction rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaearly rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaburst rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba1 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba4 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba7 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaqueue rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbatoken rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbatid rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbapeer rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbastatus rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbawindow rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbachannel rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbadrift rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaforeign rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbadelayed rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbacrc rxscanfocustxprobelinkvendorwideparkproofpairbarleasearp rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsretry rxscanfocustxprobelinkvendorwideparkproofpairbarleasednspeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsmic rxscanfocustxprobelinkvendorwideparkproofpairbarleasegroup rxscanfocustxprobelinkvendorwideparkproofpairbarleasewrong rxscanfocustxprobelinkvendorwideparkproofpairbarleaseretry rxscanfocustxprobelinkvendorwideparkproofpairbarleasemic rxscanfocustxprobelinkvendorwideparkproofpairbarleasecrc rxscanfocustxprobelinkvendorwideparkproofpairbarleasereplay rxscanfocustxprobelinkvendorwideparkproofpairbarleasetimeout rxscanfocustxprobelinkvendorwideparkproofpairbarleasestall rxscanfocustxprobelinkvendorwideparkproofpairbarleasequeue rxscanfocustxprobelinkvendorwideparkproofpairbarleasepeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasesdu rxscanfocustxprobelinkvendorwideparkproofpairbarleasetid rxscanfocustxprobelinkvendorwideparkproofpairbarleasechannel rxscanfocustxprobelinkvendorwideparkproofpairbarfourquiet rxscanfocustxprobelinkvendorwideparkproofpairbarfourgroup rxscanfocustxprobelinkvendorwideparkproofpairbarfourforeign rxscanfocustxprobelinkvendorwideparkproofpairbarfourcrc rxscanfocustxprobelinkvendorwideparkproofpairbarfourmic rxscanfocustxprobelinkvendorwideparkproofpairbarfourrepeat rxscanfocustxprobelinkvendorwideparkproofpairbarfourbytes rxscanfocustxprobelinkvendorwideparkproofpairbarfourpeer rxscanfocustxprobelinkvendorwideparkproofpairbarfourqueue rxscanfocustxprobelinkvendorwideparkproofpairbarfourtid rxscanfocustxprobelinkvendorwideparkproofpairbarfourchannel rxscanfocustxprobelinkvendorwideparkproofpairbarfournone rxscanfocustxprobelinkvendorwideparkproofpairbarfourtimeout rxscanfocustxprobelinkvendorwideparkproofpairbarfourexit rxscanfocustxprobelinkleavedeauth rxscanfocustxprobelinkleavelate rxscanfocustxprobelinkleavemalformed rxscanfocustxprobelinkleavereason rxscanfocustxprobelinkleavedeauthbad rxscanfocustxprobelinkleavehigh rxscanfocustxprobelinkleavepeer rxscanfocustxprobelinkleavebssid rxscanfocustxprobelinkleaveaway rxscanfocustxprobelinkleavetimeout rxscanfocustxprobelinkwrong rxscanfocustxprobelinkdata rxscanfocustxprobelinkpeer rxscanfocustxprobelinkcrc rxscanfocustxprobelinkdenied rxscanfocustxprobelinkreject rxscanfocustxprobelinkrsn rxscanfocustxprobelinksilent rxscanfocustxprobelinkread rxscanfocustxprobelinkstall rxscanfocustxprobelinkswap rxscanfocustxprobelinkaway rxscanfocustxprobelinksplit authwire rxscanfocustxprobelinkvendor rxscanfocustxprobelinkvendoroui rxscanfocustxprobelinkvendorversion rxscanfocustxprobelinkvendorsize rxscanfocustxprobelinkvendorseq rxscanfocustxprobelinkvendoralg homewidth rxscanfocustxprobelinkvendorwide rxscanfocustxprobelinkvendorwidesix rxscanfocustxprobelinkvendorwidepark rxscanfocustxprobelinkvendorwideparkraw rxscanfocustxprobelinkvendorwideparkswitch rxscanfocustxprobelinkvendorwideparkstart rxscanfocustxprobelinkvendorwideparkerror rxscanfocustxprobelinkvendorwideparkother rxscanfocustxprobelinkvendorwideparktx rxscanfocustxprobelinkvendorwideparkshort rxscanfocustxprobelinkvendorwideparkampdu rxscanfocustxprobelinkvendorwideparkbytes rxscanfocustxprobelinkvendorwideparkprobe rxscanfocustxprobelinkvendorwideparkchange rxscanfocustxprobelinkvendorwideparknoreply rxscanfocustxprobelinkvendorwideparknosurvey rxscanfocustxprobelinkvendorwidestaletx rxscanfocustxprobelinkvendorwideforty rxscanfocustxprobelinkvendorwidelow rxscanfocustxprobelinkvendorwidemid rxscanfocustxprobelinkvendorwidehigh rxscanfocustxprobelinkvendorwideband rxscanfocustxprobelinkvendorwidecenter rxscanfocustxprobelinkvendorwideconflict rxscanfocustxprobelinkvendorwidesurvey rxscanfocustxprobelinkvendorwideretune rxscanfocustxprobelinkvendorwidescan rxscanfocustxprobelinkvendorwideunsupported rxscanfocustxprobelinkvendorwidenoreply rank rxscandense rxscanlinked rxscanrelink rxscanpolicydeny rxscancipherdeny rxscanreadback rxscannoauth rxscanrestore rxscanpolicytx rxscanpartial rxscanparttwice rxscanpartgap rxscanpartdone rxscanpartretry rxscanpartgrow rxscanpartaway rxscanpartfail rxscanpartlate rxscanpartbad rxscanshort rxscanneverready rxscannosupp rxscanquerytx rxscansparse rxscanfilter rxscanwake rxscanmuteentry rxscanmutedpc rxscanmuteheld rxscanmuteread rxscanmutebusy rxscanmutealias rxscanmuteptr rxscanmuteerror rxscanmutewidth rxscanmuteflush rxscanmutedisable rxscanmuteforeign rxscanmutepublish rxwrapmute rxscanband rxscanabort rxscanheld rxscanaway rxscanone rxscannohome rxscanread rxscanmac rxwrapwake rxscanswap rxscannoevent rxscanskip rxscandenied rxscanactive rxscanbusy rxscanwatch rxscantx rxscantimeout rxscanerror rxscanbadch rxscanlength rxscanoffset rxscanoverflow rxscanversion rxscancache rxscanmismatch rxscaninvalid rxscancount rxlive rxlivemore rxliveendless rxlivetimeout rxlivewatch rxlivealias rxlivemissing rxlivewrong rxliveforeign rxlivetx rxlivecfg rxlivectl rxlist rxchannel rxconflict rxhidden rxunclaimed rxfcs rxtruncated rxempty rxbadindex rxerror rxstuck; do $< $$t; done
+	@set -e; for t in air61-homeautojoin air61-homeprofiles air61-homepassword air61-homebeaconloss air61-homeexpiry air61-homeabsent air61-homeempty air61-homeendurance air61-focus-retry air61-focus-absent air61attach air61prepare air61tx air61-rxscan air61-rxscantx air61-rxscan-stale air61-rxscan-sticky air61-rxscan-fatal air61-rxscan-late air61-rxscan-startup air61-rxscanfocustx air61-rxscanfocustxwrong air61-rxscanfocustxcancel air61-rxscanfocustxprobe air61-rxscanfocustxprobeaddr air61-rxscanfocustxprobestall air61-rxscanfocustxprobelink air61-rxscanfocustxprobelinkvendorwide air61-rxscanfocustxprobelinkreject air61-rxscanfocustxprobelinkleave air61-rxscanfocustxprobelinkvendorwideparkproof air61-rxscanfocustxprobelinkvendorwideparkproofpairbar air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientcrash air61-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientstart air61both air61wrong air61live air61sub ok profile board homecatalog homepassword profilestore homeprofiles homebeaconloss homeexpiry homeendurance homeempty homeabsent cycle busy partial silicon failure master overflow leak wrong pending restore legacy truncated oldcore stale unlisted unaligned capability attach blocked upfail downpending duplicate length address repeat outside high mismatch changed delay deadline poll noirq spin batch split forged eot extension drift corrupt moved partialptr otherqueue txqueue missing stalequeue airbase rxok rxreader rxbusy rxforeign rxringdirect rxringretry rxringalias rxringreceive rxringshort rxringdirty rxringfreed rxother rxactive rxpartial rxholes rxholewrite rxholeshort rxholeextra rxholedrift rxholepci rxcorrupt rxdenied rxquiet rxmacoff rxpromisc rxmacdrift rxstale rxrewind rxlength rxlatebad rxpad rxburst rxwrap rxwrapcross rxwraplarge rxwrapstall rxwrapqueue rxwraplow rxwraphigh rxwrapadvance rxwrapstale rxwraphalf rxwrapsecond rxwrapdrift rxwrapdesc rxwrapmac rxwrapfilter rxwrapmixed rxwrapinherited rxwrapnoend rxwrapwrong rxwrapearly rxwrapalias rxwraprewind rxscan joinwire rxscanfocus rxscanfocusecho rxscanfocusconflict rxscanfocusmac rxscanfocusname rxscanfocusstale rxscanfocuschannel rxscanfocusopen rxscanfocuszero rxscanfocussame rxscanfocusauth rxscanfocusunsupported rxscanfocusbad rxscanfocusempty rxscanfocusabort rxscanfocusdirty rxscanfocustx rxscanfocustxlate rxscanfocustxfail rxscanfocustxwrong rxscanfocustxlength rxscanfocustxaddr rxscanfocustxflags rxscanfocustxrepeat rxscanfocustxdenied rxscanfocustxdrop rxscanfocustxpeer rxscanfocustxwatch rxscanfocustxcancel rxscanfocustxaway rxscanfocustxreturn rxscanfocustxprobe rxscanfocustxprobepad rxscanfocustxprobesilent rxscanfocustxprobefcs rxscanfocustxprobeaddr rxscanfocustxprobersn rxscanfocustxprobessid rxscanfocustxprobeie rxscanfocustxprobebad rxscanfocustxprobechannel rxscanfocustxprobechanged rxscanfocustxprobestall rxscanfocustxprobefault rxscanfocustxprobejump rxscanfocustxprobelink rxscanfocustxprobelinkleave rxscanfocustxprobelinkvendorwideparkleave rxscanfocustxprobelinkvendorwideparkproof rxscanfocustxprobelinkvendorwideparkproofshared rxscanfocustxprobelinkvendorwideparkproofplain rxscanfocustxprobelinkvendorwideparkproofmic rxscanfocustxprobelinkvendorwideparkproofbadkey rxscanfocustxprobelinkvendorwideparkproofreplay rxscanfocustxprobelinkvendorwideparkproofwrongpeer rxscanfocustxprobelinkvendorwideparkprooftimeout rxscanfocustxprobelinkvendorwideparkproofpeer rxscanfocustxprobelinkvendorwideparkproofdata rxscanfocustxprobelinkvendorwideparkproofqos rxscanfocustxprobelinkvendorwideparkproofpayload rxscanfocustxprobelinkvendorwideparkproofds rxscanfocustxprobelinkvendorwideparkproofchannel rxscanfocustxprobelinkvendorwideparkproofpair rxscanfocustxprobelinkvendorwideparkproofpairshared rxscanfocustxprobelinkvendorwideparkproofpairreverse rxscanfocustxprobelinkvendorwideparkproofpairlate rxscanfocustxprobelinkvendorwideparkproofpairalone rxscanfocustxprobelinkvendorwideparkproofpairaction rxscanfocustxprobelinkvendorwideparkproofpairtoken rxscanfocustxprobelinkvendorwideparkproofpairpeer rxscanfocustxprobelinkvendorwideparkproofpairfragment rxscanfocustxprobelinkvendorwideparkproofpairpolicy rxscanfocustxprobelinkvendorwideparkproofpairwindow rxscanfocustxprobelinkvendorwideparkproofpairtid rxscanfocustxprobelinkvendorwideparkproofpairpayload rxscanfocustxprobelinkvendorwideparkproofpairchannel rxscanfocustxprobelinkvendorwideparkproofpairbachannel rxscanfocustxprobelinkvendorwideparkproofpairrevise rxscanfocustxprobelinkvendorwideparkproofpairdescriptor rxscanfocustxprobelinkvendorwideparkproofpairthird rxscanfocustxprobelinkvendorwideparkproofpairbar rxscanfocustxprobelinkvendorwideparkproofpairbarsame rxscanfocustxprobelinkvendorwideparkproofpairbarwrap rxscanfocustxprobelinkvendorwideparkproofpairbartoken rxscanfocustxprobelinkvendorwideparkproofpairbarstatus rxscanfocustxprobelinkvendorwideparkproofpairbarpolicy rxscanfocustxprobelinkvendorwideparkproofpairbartid rxscanfocustxprobelinkvendorwideparkproofpairbarwindow rxscanfocustxprobelinkvendorwideparkproofpairbarother rxscanfocustxprobelinkvendorwideparkproofpairbarcrc rxscanfocustxprobelinkvendorwideparkproofpairbarframe rxscanfocustxprobelinkvendorwideparkproofpairbarpeer rxscanfocustxprobelinkvendorwideparkproofpairbaraddr rxscanfocustxprobelinkvendorwideparkproofpairbarcontrol rxscanfocustxprobelinkvendorwideparkproofpairbartraffic rxscanfocustxprobelinkvendorwideparkproofpairbarfragment rxscanfocustxprobelinkvendorwideparkproofpairbaradvance rxscanfocustxprobelinkvendorwideparkproofpairbarchannel rxscanfocustxprobelinkvendorwideparkproofpairbarchange rxscanfocustxprobelinkvendorwideparkproofpairbarrepeat rxscanfocustxprobelinkvendorwideparkproofpairbarrsne rxscanfocustxprobelinkvendorwideparkproofpairbarrsneshort rxscanfocustxprobelinkvendorwideparkproofpairbarrsnelong rxscanfocustxprobelinkvendorwideparkproofpairbarwire rxscanfocustxprobelinkvendorwideparkproofpairbarwireplain rxscanfocustxprobelinkvendorwideparkproofpairbarwireboth rxscanfocustxprobelinkvendorwideparkproofpairbarwirepeer rxscanfocustxprobelinkvendorwideparkproofpairbarwireds rxscanfocustxprobelinkvendorwideparkproofpairbarwirefragment rxscanfocustxprobelinkvendorwideparkproofpairbarwireamsdu rxscanfocustxprobelinkvendorwideparkproofpairbarwirecrc rxscanfocustxprobelinkvendorwideparkproofpairbarwiremic rxscanfocustxprobelinkvendorwideparkproofpairbarwireconflict rxscanfocustxprobelinkvendorwideparkproofpairbarwireexit rxscanfocustxprobelinkvendorwideparkproofpairbarlease rxscanfocustxprobelinkvendorwideparkproofpairbarleasegateway rxscanfocustxprobelinkvendorwideparkproofpairbarleasemax rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpmic rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttppeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpstall rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpbad rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttprelease rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerspawn rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkersame rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerstarve rxscanfocustxprobelinkvendorwideparkproofpairbarleasehomeexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesexpired rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesport rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclient rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnonce rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientparkexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientparkpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnooffer rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientnoack rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientlate rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientretry rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientreject rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientlost rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientchanged rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientcrash rxscanfocustxprobelinkvendorwideparkproofpairbarleaseownerspawn rxscanfocustxprobelinkvendorwideparkproofpairbarleaseownerid rxscanfocustxprobelinkvendorwideparkproofpairbarleaseowneropen rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientsyncbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientchainbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientempty rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientdns rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientstart rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoin rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinpool rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejointag rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinalias rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinmic rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinup rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinsamenonce rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinexit rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesbad rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesstall rxscanfocustxprobelinkvendorwideparkproofpairbarleasescanexit rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaearly rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaroot rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmatag rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmapat rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmapool rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaram rxscanfocustxprobelinkvendorwideparkproofpairbarleasedmaregs rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefill rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilllow rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillworker rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilladvance rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillstale rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillhigh rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillmixed rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefilldesc rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefillreader rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaaction rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaearly rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaburst rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba1 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba4 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba7 rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaqueue rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbatoken rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbatid rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbapeer rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbastatus rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbawindow rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbachannel rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbadrift rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbaforeign rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbadelayed rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxbacrc rxscanfocustxprobelinkvendorwideparkproofpairbarleasearp rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsretry rxscanfocustxprobelinkvendorwideparkproofpairbarleasednspeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsmic rxscanfocustxprobelinkvendorwideparkproofpairbarleasegroup rxscanfocustxprobelinkvendorwideparkproofpairbarleasewrong rxscanfocustxprobelinkvendorwideparkproofpairbarleaseretry rxscanfocustxprobelinkvendorwideparkproofpairbarleasemic rxscanfocustxprobelinkvendorwideparkproofpairbarleasecrc rxscanfocustxprobelinkvendorwideparkproofpairbarleasereplay rxscanfocustxprobelinkvendorwideparkproofpairbarleasetimeout rxscanfocustxprobelinkvendorwideparkproofpairbarleasestall rxscanfocustxprobelinkvendorwideparkproofpairbarleasequeue rxscanfocustxprobelinkvendorwideparkproofpairbarleasepeer rxscanfocustxprobelinkvendorwideparkproofpairbarleasesdu rxscanfocustxprobelinkvendorwideparkproofpairbarleasetid rxscanfocustxprobelinkvendorwideparkproofpairbarleasechannel rxscanfocustxprobelinkvendorwideparkproofpairbarfourquiet rxscanfocustxprobelinkvendorwideparkproofpairbarfourgroup rxscanfocustxprobelinkvendorwideparkproofpairbarfourforeign rxscanfocustxprobelinkvendorwideparkproofpairbarfourcrc rxscanfocustxprobelinkvendorwideparkproofpairbarfourmic rxscanfocustxprobelinkvendorwideparkproofpairbarfourrepeat rxscanfocustxprobelinkvendorwideparkproofpairbarfourbytes rxscanfocustxprobelinkvendorwideparkproofpairbarfourpeer rxscanfocustxprobelinkvendorwideparkproofpairbarfourqueue rxscanfocustxprobelinkvendorwideparkproofpairbarfourtid rxscanfocustxprobelinkvendorwideparkproofpairbarfourchannel rxscanfocustxprobelinkvendorwideparkproofpairbarfournone rxscanfocustxprobelinkvendorwideparkproofpairbarfourtimeout rxscanfocustxprobelinkvendorwideparkproofpairbarfourexit rxscanfocustxprobelinkleavedeauth rxscanfocustxprobelinkleavelate rxscanfocustxprobelinkleavemalformed rxscanfocustxprobelinkleavereason rxscanfocustxprobelinkleavedeauthbad rxscanfocustxprobelinkleavehigh rxscanfocustxprobelinkleavepeer rxscanfocustxprobelinkleavebssid rxscanfocustxprobelinkleaveaway rxscanfocustxprobelinkleavetimeout rxscanfocustxprobelinkwrong rxscanfocustxprobelinkdata rxscanfocustxprobelinkpeer rxscanfocustxprobelinkcrc rxscanfocustxprobelinkdenied rxscanfocustxprobelinkreject rxscanfocustxprobelinkrsn rxscanfocustxprobelinksilent rxscanfocustxprobelinkread rxscanfocustxprobelinkstall rxscanfocustxprobelinkswap rxscanfocustxprobelinkaway rxscanfocustxprobelinksplit authwire rxscanfocustxprobelinkvendor rxscanfocustxprobelinkvendoroui rxscanfocustxprobelinkvendorversion rxscanfocustxprobelinkvendorsize rxscanfocustxprobelinkvendorseq rxscanfocustxprobelinkvendoralg homewidth rxscanfocustxprobelinkvendorwide rxscanfocustxprobelinkvendorwidesix rxscanfocustxprobelinkvendorwidepark rxscanfocustxprobelinkvendorwideparkraw rxscanfocustxprobelinkvendorwideparkswitch rxscanfocustxprobelinkvendorwideparkstart rxscanfocustxprobelinkvendorwideparkerror rxscanfocustxprobelinkvendorwideparkother rxscanfocustxprobelinkvendorwideparktx rxscanfocustxprobelinkvendorwideparkshort rxscanfocustxprobelinkvendorwideparkampdu rxscanfocustxprobelinkvendorwideparkbytes rxscanfocustxprobelinkvendorwideparkprobe rxscanfocustxprobelinkvendorwideparkchange rxscanfocustxprobelinkvendorwideparknoreply rxscanfocustxprobelinkvendorwideparknosurvey rxscanfocustxprobelinkvendorwidestaletx rxscanfocustxprobelinkvendorwideforty rxscanfocustxprobelinkvendorwidelow rxscanfocustxprobelinkvendorwidemid rxscanfocustxprobelinkvendorwidehigh rxscanfocustxprobelinkvendorwideband rxscanfocustxprobelinkvendorwidecenter rxscanfocustxprobelinkvendorwideconflict rxscanfocustxprobelinkvendorwidesurvey rxscanfocustxprobelinkvendorwideretune rxscanfocustxprobelinkvendorwidescan rxscanfocustxprobelinkvendorwideunsupported rxscanfocustxprobelinkvendorwidenoreply rank rxscandense rxscanlinked rxscanrelink rxscanpolicydeny rxscancipherdeny rxscanreadback rxscannoauth rxscanrestore rxscanpolicytx rxscanpartial rxscanparttwice rxscanpartgap rxscanpartdone rxscanpartretry rxscanpartgrow rxscanpartaway rxscanpartfail rxscanpartlate rxscanpartbad rxscanshort rxscanneverready rxscannosupp rxscanquerytx rxscansparse rxscanfilter rxscanwake rxscanmuteentry rxscanmutedpc rxscanmuteheld rxscanmuteread rxscanmutebusy rxscanmutealias rxscanmuteptr rxscanmuteerror rxscanmutewidth rxscanmuteflush rxscanmutedisable rxscanmuteforeign rxscanmutepublish rxwrapmute rxscanband rxscanabort rxscanheld rxscanaway rxscanone rxscannohome rxscanread rxscanmac rxwrapwake rxscanswap rxscannoevent rxscanskip rxscandenied rxscanactive rxscanbusy rxscanwatch rxscantx rxscantimeout rxscanerror rxscanbadch rxscanlength rxscanoffset rxscanoverflow rxscanversion rxscancache rxscanmismatch rxscaninvalid rxscancount rxlive rxlivemore rxliveendless rxlivetimeout rxlivewatch rxlivealias rxlivemissing rxlivewrong rxliveforeign rxlivetx rxlivecfg rxlivectl rxlist rxchannel rxconflict rxhidden rxunclaimed rxfcs rxtruncated rxempty rxbadindex rxerror rxstuck; do $< $$t; done
 .PHONY: test-air72-bcm4360-input
 test-air72-bcm4360-input: build/tests/air72-bcm4360-input$(HOST_EXE)
 	$(PYTHON) -B tools/test_air_bcm4360_key.py $<
@@ -11645,9 +12050,172 @@ build/tests/air72-bcm4360-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c ker
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
 
 BCM4360_TEST_WIFI := kernel/src/net.c kernel/src/net_device.c kernel/src/wpa2_ccmp.c kernel/src/wpa2_handshake.c kernel/src/wpa2_keywrap.c kernel/src/wpa2_aes128.c kernel/src/wpa2_crypto.c kernel/src/wifi_service.c kernel/src/drivers/mt76_selection.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_rsn.c
-build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+.PHONY: test-air71-attach
+test-air71-attach: build/tests/air71-attach$(HOST_EXE) build/tests/air71-attach-boot$(HOST_EXE)
+	@set -e; for t in air71attach air71both air71sub air71bar air71prepare air61attach attach profile; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^)
+.PHONY: test-air71-prepare
+test-air71-prepare: build/tests/air71-prepare$(HOST_EXE) build/tests/air71-prepare-boot$(HOST_EXE)
+	@set -e; for t in air71attach air71both air71sub air71bar air71prepare air71changed air71lost air71blocked air71nochannels air71checkpoint air61attach attach profile; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) prepare
+.PHONY: test-air71-receive
+test-air71-receive: build/tests/air71-receive$(HOST_EXE) build/tests/air71-receive-boot$(HOST_EXE)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxok air71-rxpad air71-rxburst air71-rxquiet air71-rxfcs air71-rxtruncated air71-rxempty air71-rxbadindex air71-rxerror air71-rxdenied air71-rxstuck air71-rxmacdrift air71-rxholes air71-rxholepci air71-rxringdirty air71-rxwrongchannel; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) receive
+.PHONY: test-air71-sustain
+test-air71-sustain: build/tests/air71-sustain$(HOST_EXE) build/tests/air71-sustain-boot$(HOST_EXE)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxok air71-rxpad air71-rxburst air71-rxquiet air71-rxfcs air71-rxtruncated air71-rxempty air71-rxbadindex air71-rxerror air71-rxdenied air71-rxstuck air71-rxmacdrift air71-rxholes air71-rxholepci air71-rxringdirty air71-rxwrongchannel air71-rxlive air71-rxlivemore air71-rxliveendless air71-rxlivetx air71-rxliveforeign air71-rxwrap air71-rxwraplow air71-rxwraplarge air71-rxwrapcross air71-rxwrapfilter air71-rxwrapmixed air71-rxwrapstale air71-rxwrapalias air71-rxwrapwrong air71-rxwrapnoend air71-rxwraprewind air71-rxwrapdesc air71-rxwrapdrift air71-rxwrapstall; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) sustain
+.PHONY: test-air71-discover
+test-air71-discover: build/tests/air71-discover$(HOST_EXE) build/tests/air71-discover-boot$(HOST_EXE)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscan air71-rxscandense air71-rxscanskip air71-rxscanfilter air71-rxscanpartial air71-rxscanpartgrow air71-rxscannoevent air71-rxscannosupp air71-rxscanwake air71-rxscanband air71-rxscanmutedpc air71-rxscansparse air71-rxscandenied air71-rxscanactive air71-rxscancache air71-rxscanlength air71-rxscanversion air71-rxscaninvalid air71-rxscanoverflow air71-rxscanmismatch air71-rxscanoffset air71-rxscanaway air71-rxscanmuteheld air71-rxscanmac air71-rxscanopen air71-rxscannosignal air71-rxscanmixed; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) discover
+.PHONY: test-air71-tx-hold
+test-air71-tx-hold: build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-tx-hold-boot$(HOST_EXE)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustx air71-rxscanfocustxlate air71-rxscanfocustxfail air71-rxscanfocustxwrong air71-rxscanfocustxlength air71-rxscanfocustxaddr air71-rxscanfocustxflags air71-rxscanfocustxrepeat air71-rxscanfocustxdenied air71-rxscanfocustxdrop air71-rxscanfocustxpeer air71-rxscanfocustxwatch air71-rxscanfocustxcancel air71-rxscanfocustxaway air71-rxscanfocustxreturn; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) tx-hold
+.PHONY: test-air71-probe-once
+test-air71-probe-once: build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-probe-once-boot$(HOST_EXE)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobe air71-rxscanfocustxprobeaddr air71-rxscanfocustxprobebad air71-rxscanfocustxprobechanged air71-rxscanfocustxprobechannel air71-rxscanfocustxprobeexcursion air71-rxscanfocustxprobefault air71-rxscanfocustxprobefcs air71-rxscanfocustxprobeie air71-rxscanfocustxprobejump air71-rxscanfocustxprobepad air71-rxscanfocustxprobersn air71-rxscanfocustxprobesilent air71-rxscanfocustxprobessid air71-rxscanfocustxprobestall; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) probe-once
+.PHONY: test-air71-associate
+test-air71-associate: build/tests/air71-associate$(HOST_EXE) build/tests/air71-associate-boot$(HOST_EXE)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelink air71-rxscanfocustxprobelinkaway air71-rxscanfocustxprobelinkcrc air71-rxscanfocustxprobelinkdata air71-rxscanfocustxprobelinkdenied air71-rxscanfocustxprobelinkleave air71-rxscanfocustxprobelinkleaveaway air71-rxscanfocustxprobelinkleavebssid air71-rxscanfocustxprobelinkleavedeauth air71-rxscanfocustxprobelinkleavedeauthbad air71-rxscanfocustxprobelinkleavehigh air71-rxscanfocustxprobelinkleavelate air71-rxscanfocustxprobelinkleavemalformed air71-rxscanfocustxprobelinkleavepeer air71-rxscanfocustxprobelinkleavereason air71-rxscanfocustxprobelinkleavetimeout air71-rxscanfocustxprobelinkpeer air71-rxscanfocustxprobelinkread air71-rxscanfocustxprobelinkreject air71-rxscanfocustxprobelinkrsn air71-rxscanfocustxprobelinksilent air71-rxscanfocustxprobelinksplit air71-rxscanfocustxprobelinkstall air71-rxscanfocustxprobelinkswap air71-rxscanfocustxprobelinkvendor air71-rxscanfocustxprobelinkvendoralg air71-rxscanfocustxprobelinkvendoroui air71-rxscanfocustxprobelinkvendorseq air71-rxscanfocustxprobelinkvendorsize air71-rxscanfocustxprobelinkvendorversion air71-rxscanfocustxprobelinkvendorwide air71-rxscanfocustxprobelinkvendorwideband air71-rxscanfocustxprobelinkvendorwidecenter air71-rxscanfocustxprobelinkvendorwideconflict air71-rxscanfocustxprobelinkvendorwideforty air71-rxscanfocustxprobelinkvendorwidehigh air71-rxscanfocustxprobelinkvendorwidelow air71-rxscanfocustxprobelinkvendorwidemid air71-rxscanfocustxprobelinkvendorwidenoreply air71-rxscanfocustxprobelinkvendorwidepark air71-rxscanfocustxprobelinkvendorwideparkampdu air71-rxscanfocustxprobelinkvendorwideparkbytes air71-rxscanfocustxprobelinkvendorwideparkchange air71-rxscanfocustxprobelinkvendorwideparkerror air71-rxscanfocustxprobelinkvendorwideparkleave air71-rxscanfocustxprobelinkvendorwideparknoreply air71-rxscanfocustxprobelinkvendorwideparknosurvey air71-rxscanfocustxprobelinkvendorwideparkother air71-rxscanfocustxprobelinkvendorwideparkprobe air71-rxscanfocustxprobelinkvendorwideparkraw air71-rxscanfocustxprobelinkvendorwideparkshort air71-rxscanfocustxprobelinkvendorwideparkstart air71-rxscanfocustxprobelinkvendorwideparkswitch air71-rxscanfocustxprobelinkvendorwideparktx air71-rxscanfocustxprobelinkvendorwideretune air71-rxscanfocustxprobelinkvendorwidescan air71-rxscanfocustxprobelinkvendorwidesix air71-rxscanfocustxprobelinkvendorwidestaletx air71-rxscanfocustxprobelinkvendorwidesurvey air71-rxscanfocustxprobelinkvendorwideunsupported air71-rxscanfocustxprobelinkwrong; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) associate
+.PHONY: test-air71-gateway
+test-air71-gateway: build/tests/air71-gateway$(HOST_EXE) build/tests/air71-gateway-boot$(HOST_EXE) build/tests/air71-gateway-prompt$(HOST_EXE)
+	$(word 3,$^)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoin air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinsamenonce air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinmic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejointag air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinalias air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinup air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerspawn air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkersame air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerstarve air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapdelay air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapstuck air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasearpreply air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseidlesyn air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapexpired air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapstarve air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaselosssilent air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaselossfault air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesbad air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesstall air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpbad; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) gateway
+build/tests/air71-gateway-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/air_bcm4360_prompt.inc kernel/src/console_local.h
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -pthread -DSRVROS_NET_DEVICE_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -idirafter userspace/lib/include $< userspace/init/http_trial.c $(BCM4360_TEST_WIFI) -o $@
+	$(HOST_CC) -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE -DSRVROS_AIR71_GATEWAY -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+.PHONY: test-air71-endurance
+test-air71-endurance: build/tests/air71-endurance$(HOST_EXE) build/tests/air71-endurance-boot$(HOST_EXE) build/tests/air71-endurance-prompt$(HOST_EXE)
+	$(word 3,$^)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoin air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinsamenonce air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinmic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejointag air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinalias air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinup air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerspawn air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkersame air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerstarve air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapdelay air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapstuck air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseidlesyn air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapexpired air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapstarve air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaselosssilent air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaselossfault air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesbad air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesstall air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpbad; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) endurance
+build/tests/air71-endurance-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/air_bcm4360_prompt.inc kernel/src/console_local.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+.PHONY: test-air71-worker
+test-air71-worker: build/tests/air71-worker$(HOST_EXE) build/tests/air71-worker-boot$(HOST_EXE) build/tests/air71-worker-prompt$(HOST_EXE)
+	$(word 3,$^)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoin air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinsamenonce air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinmic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejointag air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinalias air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaserejoinup air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerspawn air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkersame air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseworkerstarve air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapdelay air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegapstuck air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaselosssilent air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaselossfault air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesbad air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseseriesstall air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpbad; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) worker
+build/tests/air71-worker-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/air_bcm4360_prompt.inc kernel/src/console_local.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+.PHONY: test-air71-http
+test-air71-http: build/tests/air71-http$(HOST_EXE) build/tests/air71-http-boot$(HOST_EXE) build/tests/air71-http-prompt$(HOST_EXE)
+	$(word 3,$^)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelinkvendorwideparkproofpairbarlease air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegateway air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasemax air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsretry air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasearp air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasednsmic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasednspeer air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttppeer air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpmic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpbad air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttpstall air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasehttprelease; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) http
+build/tests/air71-http-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/air_bcm4360_prompt.inc kernel/src/console_local.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+.PHONY: test-air71-dhcp
+test-air71-dhcp: build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-dhcp-boot$(HOST_EXE) build/tests/air71-dhcp-prompt$(HOST_EXE)
+	$(word 3,$^)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelinkvendorwideparkproofpairbarlease air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasegroup air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasewrong air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasemic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasecrc air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleaseretry air71-rxscanfocustxprobelinkvendorwideparkproofpairbarleasereplay; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) dhcp
+build/tests/air71-dhcp-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/air_bcm4360_prompt.inc kernel/src/console_local.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+.PHONY: test-air71-wpa-proof
+test-air71-wpa-proof: build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-wpa-proof-boot$(HOST_EXE) build/tests/air71-prompt$(HOST_EXE)
+	$(word 3,$^)
+	@set -e; for t in air71both air71sub air71bar air71attach air71prepare air61attach attach profile air71-rxscanfocustxprobelinkvendorwideparkproof air71-rxscanfocustxprobelinkvendorwideparkproofbadkey air71-rxscanfocustxprobelinkvendorwideparkproofchannel air71-rxscanfocustxprobelinkvendorwideparkproofdata air71-rxscanfocustxprobelinkvendorwideparkproofds air71-rxscanfocustxprobelinkvendorwideparkproofmic air71-rxscanfocustxprobelinkvendorwideparkproofpair air71-rxscanfocustxprobelinkvendorwideparkproofpairaction air71-rxscanfocustxprobelinkvendorwideparkproofpairalone air71-rxscanfocustxprobelinkvendorwideparkproofpairbachannel air71-rxscanfocustxprobelinkvendorwideparkproofpairbar air71-rxscanfocustxprobelinkvendorwideparkproofpairbaraddr air71-rxscanfocustxprobelinkvendorwideparkproofpairbaradvance air71-rxscanfocustxprobelinkvendorwideparkproofpairbarchange air71-rxscanfocustxprobelinkvendorwideparkproofpairbarchannel air71-rxscanfocustxprobelinkvendorwideparkproofpairbarcontrol air71-rxscanfocustxprobelinkvendorwideparkproofpairbarcrc air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourbytes air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourchannel air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourcrc air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourexit air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourforeign air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourgroup air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourmic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfournone air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourpeer air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourqueue air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourquiet air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourrepeat air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourtid air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfourtimeout air71-rxscanfocustxprobelinkvendorwideparkproofpairbarfragment air71-rxscanfocustxprobelinkvendorwideparkproofpairbarframe air71-rxscanfocustxprobelinkvendorwideparkproofpairbarother air71-rxscanfocustxprobelinkvendorwideparkproofpairbarpeer air71-rxscanfocustxprobelinkvendorwideparkproofpairbarpolicy air71-rxscanfocustxprobelinkvendorwideparkproofpairbarrepeat air71-rxscanfocustxprobelinkvendorwideparkproofpairbarrsne air71-rxscanfocustxprobelinkvendorwideparkproofpairbarrsnelong air71-rxscanfocustxprobelinkvendorwideparkproofpairbarrsneshort air71-rxscanfocustxprobelinkvendorwideparkproofpairbarsame air71-rxscanfocustxprobelinkvendorwideparkproofpairbarstatus air71-rxscanfocustxprobelinkvendorwideparkproofpairbartid air71-rxscanfocustxprobelinkvendorwideparkproofpairbartoken air71-rxscanfocustxprobelinkvendorwideparkproofpairbartraffic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwindow air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwire air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwireamsdu air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwireboth air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwireconflict air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwirecrc air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwireds air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwireexit air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwirefragment air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwiremic air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwirepeer air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwireplain air71-rxscanfocustxprobelinkvendorwideparkproofpairbarwrap air71-rxscanfocustxprobelinkvendorwideparkproofpairchannel air71-rxscanfocustxprobelinkvendorwideparkproofpairdescriptor air71-rxscanfocustxprobelinkvendorwideparkproofpairfragment air71-rxscanfocustxprobelinkvendorwideparkproofpairlate air71-rxscanfocustxprobelinkvendorwideparkproofpairpayload air71-rxscanfocustxprobelinkvendorwideparkproofpairpeer air71-rxscanfocustxprobelinkvendorwideparkproofpairpolicy air71-rxscanfocustxprobelinkvendorwideparkproofpairreverse air71-rxscanfocustxprobelinkvendorwideparkproofpairrevise air71-rxscanfocustxprobelinkvendorwideparkproofpairshared air71-rxscanfocustxprobelinkvendorwideparkproofpairthird air71-rxscanfocustxprobelinkvendorwideparkproofpairtid air71-rxscanfocustxprobelinkvendorwideparkproofpairtoken air71-rxscanfocustxprobelinkvendorwideparkproofpairwindow air71-rxscanfocustxprobelinkvendorwideparkproofpayload air71-rxscanfocustxprobelinkvendorwideparkproofpeer air71-rxscanfocustxprobelinkvendorwideparkproofplain air71-rxscanfocustxprobelinkvendorwideparkproofqos air71-rxscanfocustxprobelinkvendorwideparkproofreplay air71-rxscanfocustxprobelinkvendorwideparkproofshared air71-rxscanfocustxprobelinkvendorwideparkprooftimeout air71-rxscanfocustxprobelinkvendorwideparkproofwrongpeer; do $< $$t; done
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) wpa-proof
+build/tests/air71-prompt$(HOST_EXE): tools/test_air_bcm4360_prompt.c kernel/src/air_bcm4360_prompt.inc kernel/src/console_local.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_WPA -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+build/tests/air71-wpa-proof$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA
+build/tests/air71-gateway$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE -DSRVROS_AIR71_GATEWAY
+build/tests/air71-endurance$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER -DSRVROS_AIR71_ENDURANCE
+build/tests/air71-worker$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP -DSRVROS_AIR71_WORKER
+build/tests/air71-http$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP -DSRVROS_AIR71_HTTP
+build/tests/air71-dhcp$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_WPA -DSRVROS_AIR71_DHCP
+build/tests/air71-associate$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_ASSOC
+build/tests/air71-probe-once$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_PROBE
+build/tests/air71-tx-hold$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_HOLD
+build/tests/air71-discover$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_DISCOVER
+build/tests/air71-sustain$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE -DSRVROS_AIR71_SUSTAIN
+build/tests/air71-receive$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE -DSRVROS_AIR71_RECEIVE
+build/tests/air71-prepare$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH -DSRVROS_AIR71_PREPARE
+build/tests/air71-attach$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_ATTACH
+build/tests/wifi-reconnect$(HOST_EXE): tools/test_wifi_reconnect.c userspace/deskd/wifi_reconnect.h shared/include/srvros/wifi_abi.h userspace/lib/include/srvros/sys.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -idirafter userspace/lib/include $< -o $@
+
+build/tests/air71-lifetime$(HOST_EXE): tools/test_air71_connected.c kernel/src/air71_connected.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $< -o $@
+build/tests/connected-check$(HOST_EXE): tools/test_connected_check.c userspace/deskd/connected_check.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -idirafter userspace/lib/include $< -o $@
+
+build/tests/air71-saved-lifetime$(HOST_EXE): tools/test_air71_connected.c kernel/src/air71_connected.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED -std=c11 -Wall -Wextra -Werror $< -o $@
+
+.PHONY: test-air71-saved
+.PHONY: test-air71-ring
+test-air71-ring: build/tests/air71-ring$(HOST_EXE)
+	$<
+test-air71-saved: build/tests/air71-saved$(HOST_EXE) build/tests/air71-saved-boot$(HOST_EXE) build/tests/air71-saved-capture$(HOST_EXE) build/tests/air71-saved-lifetime$(HOST_EXE) test-air71-ring
+	$(word 4,$^)
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) saved $(word 3,$^)
+	@for mode in dualband profilestore homeprofiles homeautojoin homebeaconloss homeexpiry homeendurance homeempty homepassword homedisconnect homereconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
+
+build/tests/air71-savedcheck-lifetime$(HOST_EXE): tools/test_air71_connected.c kernel/src/air71_connected.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED -DSRVROS_AIR71_SAVEDCHECK -std=c11 -Wall -Wextra -Werror $< -o $@
+
+.PHONY: test-air71-savedcheck
+test-air71-savedcheck: build/tests/air71-savedcheck$(HOST_EXE) build/tests/air71-savedcheck-boot$(HOST_EXE) build/tests/air71-savedcheck-capture$(HOST_EXE) build/tests/air71-savedcheck-lifetime$(HOST_EXE)
+	$(word 4,$^)
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) savedcheck $(word 3,$^)
+	@for mode in dualband profilestore homeprofiles homeautojoin homebeaconloss homeexpiry homeendurance homeempty homepassword homedisconnect homereconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
+
+build/tests/air71-daily-lifetime$(HOST_EXE): tools/test_air71_connected.c kernel/src/air71_connected.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR71_DAILY -std=c11 -Wall -Wextra -Werror $< -o $@
+
+.PHONY: test-air71-daily
+test-air71-daily: build/tests/air71-daily$(HOST_EXE) build/tests/air71-daily-boot$(HOST_EXE) build/tests/air71-daily-capture$(HOST_EXE) build/tests/air71-daily-lifetime$(HOST_EXE)
+	$(word 4,$^)
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) daily $(word 3,$^)
+	@for mode in dualband homepassword homedisconnect homereconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
+
+.PHONY: test-air71-connected
+test-air71-connected: build/tests/air71-connected$(HOST_EXE) build/tests/air71-connected-boot$(HOST_EXE) build/tests/air71-connected-capture$(HOST_EXE) build/tests/wifi-reconnect$(HOST_EXE) build/tests/air71-lifetime$(HOST_EXE) build/tests/connected-check$(HOST_EXE)
+	$(word 6,$^)
+	$(word 5,$^)
+	$(word 4,$^)
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) connected $(word 3,$^)
+	@for mode in dualband homepassword homedisconnect homereconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
+
+build/tests/air71-saved$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED
+build/tests/air71-savedcheck$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY -DSRVROS_AIR71_SAVED -DSRVROS_AIR71_SAVEDCHECK
+build/tests/air71-daily$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED -DSRVROS_AIR71_DAILY
+build/tests/air71-connected$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT -DSRVROS_AIR71_CONNECTED
+.PHONY: test-air71-reconnect
+test-air71-reconnect: build/tests/air71-reconnect$(HOST_EXE) build/tests/air71-reconnect-boot$(HOST_EXE) build/tests/air71-reconnect-capture$(HOST_EXE) build/tests/wifi-reconnect$(HOST_EXE)
+	$(word 4,$^)
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) reconnect $(word 3,$^)
+	@for mode in dualband homepassword homedisconnect homereconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
+
+build/tests/air71-reconnect$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME -DSRVROS_AIR71_RECONNECT
+.PHONY: test-air71-wifi
+test-air71-wifi: build/tests/air71-wifi$(HOST_EXE) build/tests/air71-wifi-boot$(HOST_EXE) build/tests/air71-wifi-capture$(HOST_EXE)
+	$(PYTHON) tools/test_air71_attach.py $(word 2,$^) wifi $(word 3,$^)
+	@for mode in dualband homepassword homedisconnect homeabsent air71both air71sub air71bar profile air71attach; do $< $$mode || exit 1; done
+
+build/tests/air71-wifi$(HOST_EXE): private RADIO_FLAGS := -DSRVROS_AIR71_WIFI_HOME
+build/tests/air71-savedcheck$(HOST_EXE) build/tests/air71-saved$(HOST_EXE) build/tests/air71-daily$(HOST_EXE) build/tests/air71-connected$(HOST_EXE) build/tests/air71-reconnect$(HOST_EXE) build/tests/air71-wifi$(HOST_EXE) build/tests/air71-gateway$(HOST_EXE) build/tests/air71-endurance$(HOST_EXE) build/tests/air71-worker$(HOST_EXE) build/tests/air71-http$(HOST_EXE) build/tests/air71-dhcp$(HOST_EXE) build/tests/air71-wpa-proof$(HOST_EXE) build/tests/air71-associate$(HOST_EXE) build/tests/air71-probe-once$(HOST_EXE) build/tests/air71-tx-hold$(HOST_EXE) build/tests/air71-discover$(HOST_EXE) build/tests/air71-sustain$(HOST_EXE) build/tests/air71-receive$(HOST_EXE) build/tests/air71-prepare$(HOST_EXE) build/tests/air71-attach$(HOST_EXE) build/tests/air72-bcm4360$(HOST_EXE) build/tests/air62-wifi$(HOST_EXE) build/tests/air62-saved$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/bcm4360_profiles.inc kernel/src/air_bcm4360_owner.inc userspace/init/http_trial.c userspace/init/http_trial.h userspace/deskd/wifi_check.h kernel/diagnostics/bcm4360_home.inc tools/fixtures/air-bcm4360-dhcp.h tools/fixtures/wpa2-ccmp-synthetic.h tools/fixtures/wpa2-handshake-synthetic.h $(BCM4360_TEST_WIFI) kernel/diagnostics/bcm4360_data.inc kernel/diagnostics/bcm4360_dhcp.inc kernel/diagnostics/bcm4360_discovery.inc kernel/diagnostics/bcm4360_scan.inc kernel/diagnostics/bcm4360_probe.inc kernel/diagnostics/bcm4360_link.inc kernel/diagnostics/bcm4360_proof.inc kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(RADIO_FLAGS) -std=c11 -pthread -DSRVROS_NET_DEVICE_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include -idirafter userspace/lib/include $< userspace/init/http_trial.c $(BCM4360_TEST_WIFI) -o $@
 
 .PHONY: test-air72-bcm4360-local
 test-air72-bcm4360-local: $(BCM4360_DIR)/sta.o tools/test_air_bcm4360_local.c kernel/diagnostics/bcm4360_sta.c
@@ -11930,7 +12498,7 @@ build/air61-desktop/initramfs.tar: Makefile $(USER_INIT) $(addprefix build/users
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 # Home uses the normal app bundles and service tree in a disposable RAM image.
-AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS) playwav)
+AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS) playwav shotworker imageworker)
 .PHONY: air61-home-probe
 air61-home-probe: build/air61-desktop/srvros.elf build/air61-home/initramfs.tar
 build/air61-services/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -11948,6 +12516,12 @@ build/air61-wifi/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixtu
 	$(CC) $(CFLAGS) -DSRVROS_AIR61_HOME_DEFAULT -DSRVROS_AIR61_HOME_IDLE -DSRVROS_AIR61_SERVICES -DSRVROS_AIR61_WIFI -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
 -include build/air61-wifi/main.d
 AIR61_WIFI_OBJ := $(filter-out build/air61-services/main.o,$(AIR61_SERVICES_OBJ)) build/air61-wifi/main.o $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o)
+.PHONY: air61-home-wifi air61-home-offline
+air61-home-wifi: air61-wifi
+	@touch build/air61-wifi/home.enabled
+air61-home-offline: air61-services
+	@rm -f build/air61-wifi/home.enabled
+
 .PHONY: air61-wifi test-air61-wifi
 test-air61-wifi: build/tests/air61-wifi$(HOST_EXE)
 	$<
@@ -11976,10 +12550,10 @@ build/tests/air61-idle-adapter$(HOST_EXE): kernel/src/display_present.c kernel/s
 	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -DSRVROS_AIR61_HOME_IDLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -DSRVROS_SERVICE_WINDOW_HOST_TEST kernel/src/display_present.c kernel/src/display_access.c -Wl,--gc-sections -o $@
 test-air61-idle: build/tests/air61-idle-adapter$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_air61_home_idle.py
-build/air61-home/initramfs.tar: Makefile $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+build/air61-home/initramfs.tar: Makefile $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.png) $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
-	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(AIR61_HOME_APPS),$(app)=build/userspace/$(app).elf)
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --air61-home --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(AIR61_HOME_APPS),$(app)=build/userspace/$(app).elf)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 .PHONY: test-volume-append
@@ -12505,3 +13079,325 @@ test-pro112-r11: build/tests/pro112-r11$(HOST_EXE)
 build/tests/pro112-r11$(HOST_EXE): tools/test_pro112_r11.c kernel/diagnostics/pro112_r11.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+.PHONY: test-air62-scanout
+test-air62-scanout: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_scanout.c kernel/src/display_access.c -o build/tests/air62-scanout$(HOST_EXE)
+	python3 -B tools/test_air62_scanout.py
+
+build/kernel/src/air62_scanout.c.o: kernel/src/air62_backing.inc kernel/src/air62_ggtt.inc kernel/src/air62_scanout.h
+build/kernel/src/main.c.o: kernel/src/air62_scanout.h
+
+# The Air6,2 off-screen write path is absent from the regular kernel.
+AIR62_REHEARSE_OBJ := build/air62-rehearse/main.c.o build/air62-rehearse/air62_scanout.c.o
+build/air62-rehearse/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -c $< -o $@
+-include $(AIR62_REHEARSE_OBJ:.o=.d)
+build/air62-rehearse/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_REHEARSE_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-map
+test-air62-map: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-map$(HOST_EXE)
+	python3 -B tools/test_air62_map.py
+
+AIR62_FLIP_OBJ := build/air62-flip/main.c.o build/air62-flip/air62_scanout.c.o
+build/air62-flip/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -c $< -o $@
+-include $(AIR62_FLIP_OBJ:.o=.d)
+build/air62-flip/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_FLIP_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-flip
+test-air62-flip: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-flip$(HOST_EXE)
+	python3 -B tools/test_air62_flip.py
+
+AIR62_MOTION_OBJ := build/air62-motion/main.c.o build/air62-motion/air62_scanout.c.o
+build/air62-motion/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -c $< -o $@
+-include $(AIR62_MOTION_OBJ:.o=.d)
+build/air62-motion/srvros.elf: $(filter-out build/kernel/src/main.c.o build/kernel/src/air62_scanout.c.o,$(KERNEL_OBJ)) $(AIR62_MOTION_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-motion
+test-air62-motion: $(LIMINE_PROTOCOL_DIR)/.ready
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include tools/test_air62_map.c kernel/src/display_access.c -o build/tests/air62-motion$(HOST_EXE)
+	python3 -B tools/test_air62_motion.py
+
+AIR62_PRESENT_SRC := drivers/xhci drivers/mouse_input arch/x86_64/syscall monitor main air62_scanout
+AIR62_PRESENT_OBJ := $(addprefix build/air62-present/,$(addsuffix .c.o,$(AIR62_PRESENT_SRC)))
+build/air62-present/%.c.o: kernel/src/%.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -c $< -o $@
+-include $(AIR62_PRESENT_OBJ:.o=.d)
+build/air62-present/srvros.elf: $(filter-out $(AIR62_PRESENT_OBJ:build/air62-present/%=build/kernel/src/%),$(KERNEL_OBJ)) $(AIR62_PRESENT_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-air62-present
+test-air62-present: $(LIMINE_PROTOCOL_DIR)/.ready build/tests/air62-ring$(HOST_EXE)
+	build/tests/air62-ring$(HOST_EXE)
+	mkdir -p build/tests
+	$(HOST_CC) -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT -std=c11 -Wall -Wextra -Werror -O2 -Ikernel/include -Ishared/include -I$(LIMINE_PROTOCOL_DIR)/include -DSRVROS_SERVICE_WINDOW_HOST_TEST -ffunction-sections -Wl,--gc-sections tools/test_air62_map.c kernel/src/display_access.c kernel/src/display_present.c -DSRVROS_MOUSE_TEST_HOST kernel/src/drivers/mouse_input.c -o build/tests/air62-present$(HOST_EXE)
+	python3 -B tools/test_air62_present.py
+
+# Air6,2 private STA link. The public synchronized image stays independent
+# of Broadcom's local object and never accepts the Wi-Fi boot recipe.
+AIR62_WIFI_DIR := build/air62-wifi
+AIR62_WIFI_FLAGS := -DSRVROS_AIR62_WIFI -DSRVROS_AIR62_REHEARSE -DSRVROS_AIR62_FLIP -DSRVROS_AIR62_MOTION -DSRVROS_AIR62_PRESENT
+AIR62_WIFI_OBJ := $(addprefix $(AIR62_WIFI_DIR)/,main.o air62_scanout.o air62_wifi.o air_bcm4360.o)
+$(AIR62_WIFI_DIR)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR62_WIFI_DIR)/main.o: kernel/src/main.c
+$(AIR62_WIFI_DIR)/air62_scanout.o: kernel/src/air62_scanout.c
+$(AIR62_WIFI_DIR)/air62_wifi.o: kernel/diagnostics/air62_wifi.c
+$(AIR62_WIFI_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(AIR62_WIFI_FLAGS) -c $(firstword $(filter %.c,$^)) -o $@
+-include $(AIR62_WIFI_OBJ:.o=.d)
+.PHONY: air62-wifi
+air62-wifi: $(AIR62_WIFI_DIR)/srvros.elf build/air62-home-image/initramfs.tar
+$(AIR62_WIFI_DIR)/srvros.elf: $(AIR62_WIFI_OBJ) $(filter-out build/air62-present/main.c.o build/air62-present/air62_scanout.c.o,$(AIR62_PRESENT_OBJ)) $(filter-out $(AIR62_PRESENT_OBJ:build/air62-present/%=build/kernel/src/%),$(KERNEL_OBJ)) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+build/tests/air62-wifi$(HOST_EXE): RADIO_FLAGS := -DTEST_AIR62_WIFI
+build/tests/air62-wifi$(HOST_EXE): kernel/src/air62_wifi.h
+.PHONY: test-air62-wifi
+test-air62-wifi: build/tests/air62-wifi$(HOST_EXE)
+	@set -e; for t in air61wrong air61both board bar scope air62-homepassword air62-homedisconnect air62-homereconnect; do $< $$t; done
+
+AIR62_SAVED_DIR := build/air62-saved
+AIR62_SAVED_OBJ := $(addprefix $(AIR62_SAVED_DIR)/,main.o air62_scanout.o air62_wifi.o air_bcm4360.o syscall.o)
+$(AIR62_SAVED_DIR)/syscall.o: kernel/src/arch/x86_64/syscall.c
+$(AIR62_SAVED_DIR)/air_bcm4360.o: kernel/diagnostics/air_bcm4360.c
+$(AIR62_SAVED_DIR)/main.o: kernel/src/main.c
+$(AIR62_SAVED_DIR)/air62_scanout.o: kernel/src/air62_scanout.c
+$(AIR62_SAVED_DIR)/air62_wifi.o: kernel/diagnostics/air62_wifi.c
+$(AIR62_SAVED_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(AIR62_WIFI_FLAGS) -DSRVROS_AIR62_SAVED -c $(firstword $(filter %.c,$^)) -o $@
+-include $(AIR62_SAVED_OBJ:.o=.d)
+.PHONY: air62-saved
+air62-saved: $(AIR62_SAVED_DIR)/srvros.elf build/air62-home-image/initramfs.tar
+$(AIR62_SAVED_DIR)/srvros.elf: $(AIR62_SAVED_OBJ) $(filter-out build/air62-present/arch/x86_64/syscall.c.o build/air62-present/main.c.o build/air62-present/air62_scanout.c.o,$(AIR62_PRESENT_OBJ)) $(filter-out $(AIR62_PRESENT_OBJ:build/air62-present/%=build/kernel/src/%),$(KERNEL_OBJ)) $(addprefix $(BCM4360_DIR)/,bcm4360_sta.o bcm4360_watch.o sta.o) $(AIR62_SAVED_DIR)/profile-key.o kernel/linker.ld
+	@umask 077; $(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=isr_dispatch $(filter %.o,$^) -o $@ && chmod 600 $@
+
+.PHONY: air62-key-check test-air62-saved
+$(AIR62_SAVED_DIR)/profile-key.o: tools/air_bcm4360_key.py $(ZIG) air62-key-check
+	@mkdir -p $(@D)
+	@set -e; umask 077; $(PYTHON) -B $< --air62-compiler-input | $(CC) -target x86_64-freestanding-none -x c -c - -o $@.tmp; \
+	 nm $@.tmp | grep -q ' bcm_home_wrap$$'; \
+	 if cmp -s $@.tmp $@; then rm $@.tmp; else mv $@.tmp $@; fi
+
+build/tests/air62-saved$(HOST_EXE): RADIO_FLAGS := -DTEST_AIR62_WIFI -DSRVROS_AIR62_SAVED
+build/tests/air62-saved$(HOST_EXE): kernel/src/air62_wifi.h
+test-air62-saved: build/tests/air62-saved$(HOST_EXE)
+	@set -e; for t in totals air61wrong air61both board bar scope air62-homepassword air62-homedisconnect air62-homereconnect air62-homeprofiles air62-homeautojoin air62-homeexpiry air62-homebeaconloss; do $< $$t; done
+
+include ports/srvros/tinycc/build.mk
+
+# Ship a source-only project next to the developer SDK's Hello example.
+SKETCH_PROJECT := userspace/apps/desksketch
+SKETCH_INPUTS := $(addprefix $(SKETCH_PROJECT)/,Makefile desksketch.c bundle/manifest.json bundle/welcome.txt)
+$(TCC_BUILD)/.sketch-source: $(TCC_BUILD)/.sdk $(SKETCH_INPUTS)
+	mkdir -p $(TCC_SDK)/desksketch/bundle
+	cp $(SKETCH_PROJECT)/Makefile $(SKETCH_PROJECT)/desksketch.c $(TCC_SDK)/desksketch/
+	cp $(SKETCH_PROJECT)/bundle/manifest.json $(SKETCH_PROJECT)/bundle/welcome.txt $(TCC_SDK)/desksketch/bundle/
+	touch $@
+build/srvros-dev.exfat: $(TCC_BUILD)/.sketch-source
+
+.PHONY: run-dev smoke-native-cc
+run-dev: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/qemu_run.py --qemu "$(QEMU)" --display-device std -- -M q35 -m 512M -boot d -serial stdio \
+		-drive if=none,id=devdisk,file=build/srvros-dev.exfat,format=raw,snapshot=on \
+		-device ich9-ahci,id=ahci -device ide-hd,drive=devdisk,bus=ahci.0 -no-reboot
+
+smoke-native-cc: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/native_cc_smoke.py
+
+.PHONY: smoke-native-sketch
+smoke-native-sketch: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/native_sketch_smoke.py
+
+.PHONY: smoke-native-bootstrap
+smoke-native-bootstrap: $(IMAGE) build/srvros-dev.exfat
+	$(PYTHON) tools/native_sketch_smoke.py --bootstrap
+
+# Isolate the additional kernel sources and build products from the app SDK.
+NATIVE_KERNEL_DIR := build/native-kernel
+NATIVE_KERNEL_SOURCES := $(KERNEL_C) $(KERNEL_S) $(UACPI_KERNEL_SRC)
+NATIVE_KERNEL_INPUTS := $(shell find kernel shared/include ports/upstream/uacpi/include ports/srvros/uacpi -type f \( -name '*.h' -o -name '*.inc' \))
+$(NATIVE_KERNEL_DIR)/.ready: $(TCC_BUILD)/.bootstrap-source $(TCC_BUILD)/.sketch-source $(LIMINE_PROTOCOL_DIR)/.ready \
+    $(NATIVE_KERNEL_SOURCES) $(NATIVE_KERNEL_INPUTS) ports/upstream/uacpi/LICENSE $(wildcard tools/native_kernel/*) Makefile
+	$(PYTHON) tools/native_kernel/stage.py $(NATIVE_KERNEL_SOURCES)
+	touch $@
+
+.PHONY: kernel-dev-image smoke-native-kernel
+kernel-dev-image: build/srvros-kernel.exfat
+build/srvros-kernel.exfat: $(TCC_ELF) $(NATIVE_KERNEL_DIR)/.ready
+build/srvros-kernel.exfat: private DEV_ARGS := --sdk=$(TCC_SDK) --kernel-src=$(NATIVE_KERNEL_DIR)/src cc=$(TCC_ELF)
+smoke-native-kernel: $(IMAGE) build/srvros-kernel.exfat
+	$(PYTHON) tools/native_kernel_smoke.py --qemu "$(QEMU)"
+
+NATIVE_KERNEL_DISK ?= build/review/native-kernel/guest.exfat
+.PHONY: run-native-kernel
+run-native-kernel: $(IMAGE)
+	$(PYTHON) tools/native_kernel_smoke.py --qemu "$(QEMU)" --run "$(NATIVE_KERNEL_DISK)"
+
+# Fresh source staging keeps previous guest products out of the developer disk.
+.PHONY: system-dev-image native-system-sources smoke-native-system run-native-system
+native-system-sources: $(NATIVE_KERNEL_DIR)/.ready $(LIMINE_DIR)/.ready
+	$(PYTHON) tools/native_system/stage.py
+
+system-dev-image: build/srvros-system.exfat
+build/srvros-system.exfat: $(TCC_ELF) native-system-sources
+build/srvros-system.exfat: private DEV_ARGS := --sdk=$(TCC_SDK) --kernel-src=$(NATIVE_KERNEL_DIR)/src --system-src=build/native-system/src cc=$(TCC_ELF)
+smoke-native-system: $(IMAGE) build/srvros-system.exfat
+	$(PYTHON) tools/native_system_smoke.py --qemu "$(QEMU)"
+
+NATIVE_SYSTEM_ISO ?= build/review/native-system/srvros.iso
+run-native-system:
+	$(QEMU) -M q35 -smp 1 -m 1024M -cdrom "$(NATIVE_SYSTEM_ISO)" -boot d -serial stdio -no-reboot -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+
+# Transition from the previous live CD using the source-only build workspace.
+.PHONY: selfhost-sources
+selfhost-sources: $(NATIVE_KERNEL_DIR)/.ready
+	$(PYTHON) tools/native_system/stage.py --source-boot
+	$(PYTHON) tools/selfhost/stage.py
+
+SELFHOST_ISO ?= build/review/selfhost/srvros.iso
+.PHONY: smoke-selfhost smoke-selfhost-offline run-selfhost
+smoke-selfhost: selfhost-sources
+	$(PYTHON) tools/selfhost_smoke.py --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-offline:
+	$(PYTHON) tools/selfhost_smoke.py --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --diskless "$(SELFHOST_ISO)"
+
+run-selfhost:
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_ISO)" -boot d -serial stdio -no-reboot -nic none -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+
+# UEFI switches only the firmware for the resulting dual-boot live CD.
+SELFHOST_UEFI_ISO ?= build/review/selfhost-uefi/srvros.iso
+OVMF_CODE ?= /usr/share/OVMF/OVMF_CODE_4M.fd
+OVMF_VARS ?= /usr/share/OVMF/OVMF_VARS_4M.fd
+.PHONY: smoke-selfhost-uefi smoke-selfhost-uefi-offline run-selfhost-uefi
+smoke-selfhost-uefi: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --uefi --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-uefi-offline:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --uefi --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --diskless "$(SELFHOST_UEFI_ISO)"
+
+run-selfhost-uefi:
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -cdrom "$(SELFHOST_UEFI_ISO)" -boot d -serial stdio -no-reboot -nic none \
+	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
+	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0
+
+# The USB image is a whole GPT disk. Expose it through xHCI as removable media.
+SELFHOST_USB_IMG ?= build/review/selfhost-usb/srvros.img
+SELFHOST_USB_EXPORT ?=
+DEVKIT_VOLUME ?= build/devkit.exfat
+DEVKIT_EVIDENCE ?= build/review/devkit
+DEVKIT_TOOLS ?=
+.PHONY: devkit-sources run-devkit run-devkit-all smoke-devkit
+devkit-sources: selfhost-sources
+	$(PYTHON) tools/devkit/stage.py "$(DEVKIT_VOLUME)" $(if $(DEVKIT_TOOLS),--tools $(DEVKIT_TOOLS))
+
+run-devkit: SELFHOST_USB_EXPORT = $(DEVKIT_VOLUME)
+run-devkit: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(DEVKIT_VOLUME)" -device virtio-blk-pci,drive=kit,disable-legacy=on $(HTTPS_AUTH_DEVICE)
+run-devkit: run-selfhost-usb
+
+# The working copy lives outside build/ so distclean leaves projects intact.
+# Never regenerate or reseed the volume on launch.
+run-devkit-all: SELFHOST_USB_IMG = .local/devkit/srvros.img
+run-devkit-all: DEVKIT_VOLUME = .local/devkit/work.exfat
+run-devkit-all: run-devkit
+
+# Explicitly opt into QEMU user networking. Keep all offline targets unchanged.
+HTTPS_VOLUME ?= .local/devkit/https.exfat
+HTTPS_CA ?= /etc/ssl/certs/ca-certificates.crt
+HTTPS_EVIDENCE ?= build/review/git-https
+.PHONY: run-devkit-https smoke-git-https
+run-devkit-https: SELFHOST_USB_IMG = .local/devkit/srvros.img
+run-devkit-https: DEVKIT_VOLUME = $(HTTPS_VOLUME)
+run-devkit-https run-devkit-sources: SELFHOST_NETWORK = -netdev user,id=net0 -device virtio-net-pci,netdev=net0,disable-legacy=on \
+    -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0,disable-legacy=on
+run-devkit-https: run-devkit
+
+smoke-git-https: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_https_smoke.py "$(SELFHOST_USB_IMG)" "$(HTTPS_EVIDENCE)" --qemu "$(QEMU)" --ca "$(HTTPS_CA)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+# Opt-in public GitHub build. Reopen the resulting persistent checkouts
+# with the new USB image, without reseeding either source volume.
+GIT_SELFHOST_DIR ?= build/review/git-selfhost
+.PHONY: smoke-git-selfhost run-devkit-sources
+smoke-git-selfhost: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/git_selfhost_smoke.py "$(SELFHOST_USB_IMG)" "$(GIT_SELFHOST_DIR)" --qemu "$(QEMU)" --ca "$(HTTPS_CA)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+run-devkit-sources: SELFHOST_USB_IMG = $(GIT_SELFHOST_DIR)/srvros.img
+run-devkit-sources: SELFHOST_MEMORY = 3072M
+run-devkit-sources: SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=kit,format=raw,file=$(GIT_SELFHOST_DIR)/work.exfat" -device virtio-blk-pci,drive=kit,disable-legacy=on \
+    -drive "if=none,id=ports,format=raw,file=$(GIT_SELFHOST_DIR)/ports.exfat" -device virtio-blk-pci,drive=ports,disable-legacy=on
+run-devkit-sources: run-selfhost-usb
+
+smoke-devkit: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/devkit_smoke.py "$(SELFHOST_USB_IMG)" "$(DEVKIT_EVIDENCE)" --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) $(if $(DEVKIT_TOOLS),--tools $(DEVKIT_TOOLS))
+
+.PHONY: smoke-selfhost-usb smoke-selfhost-usb-offline run-selfhost-usb
+smoke-selfhost-usb: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-usb-offline:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --offline "$(SELFHOST_USB_IMG)"
+
+SELFHOST_NETWORK = -nic none
+SELFHOST_MEMORY ?= 1536M
+run-selfhost-usb:
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m $(SELFHOST_MEMORY) -serial stdio -no-reboot $(SELFHOST_NETWORK) \
+	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
+	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
+	    -drive "if=none,id=stick,format=raw,readonly=on,file=$(SELFHOST_USB_IMG)" \
+	    -device usb-storage,drive=stick,bus=xhci.0,removable=on,bootindex=1 \
+	    $(SELFHOST_USB_OUTPUT_DEVICE)
+
+ifneq ($(strip $(SELFHOST_USB_EXPORT)),)
+SELFHOST_USB_OUTPUT_DEVICE = -drive "if=none,id=out,format=raw,file=$(SELFHOST_USB_EXPORT)" -device virtio-blk-pci,drive=out,disable-legacy=on
+endif
+
+# Two independent removable disks, no CD, network, VirtIO or shared filesystem.
+SELFHOST_USB_WRITE_IMG ?= build/review/selfhost-usb-write/srvros.img
+SELFHOST_USB_BLANK ?= build/review/selfhost-usb-write/next.img
+.PHONY: smoke-selfhost-usb-write smoke-selfhost-usb-write-offline run-selfhost-usb-write
+smoke-selfhost-usb-write: selfhost-sources
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --write-usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm)
+
+smoke-selfhost-usb-write-offline:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --write-usb --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --offline "build/review/selfhost-usb-write/first.img"
+
+run-selfhost-usb-write:
+	$(PYTHON) tools/selfhost_usb.py "$(SELFHOST_USB_WRITE_IMG)" "$(SELFHOST_USB_BLANK)"
+	$(QEMU) $(if $(filter 1,$(SELFHOST_KVM)),-accel kvm) -M q35 -smp 1 -m 1536M -serial stdio -no-reboot -nic none \
+	    -drive "if=pflash,format=raw,readonly=on,file=$(OVMF_CODE)" -drive "if=pflash,format=raw,snapshot=on,file=$(OVMF_VARS)" \
+	    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
+	    -drive "if=none,id=stick,format=raw,readonly=on,file=$(SELFHOST_USB_WRITE_IMG)" \
+	    -device usb-storage,drive=stick,bus=xhci.0,removable=on,bootindex=1 \
+	    -drive "if=none,id=dest,format=raw,file=$(SELFHOST_USB_BLANK)" \
+	    -device usb-storage,drive=dest,bus=xhci.0,removable=on
+
+.PHONY: test-usb-install
+test-usb-install: build/tests/usb-install-host$(HOST_EXE)
+	$<
+build/tests/usb-install-host$(HOST_EXE): tools/test_usb_install.c kernel/src/drivers/usb_install.inc $(KERNEL_HEADERS)
+	mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include $< -o $@
+test-core: test-usb-install
+
+# Size rehearsal only. The guest sees a newly allocated sparse file as USB.
+.PHONY: smoke-selfhost-usb-size
+smoke-selfhost-usb-size:
+	OVMF_CODE="$(OVMF_CODE)" OVMF_VARS="$(OVMF_VARS)" $(PYTHON) tools/selfhost_smoke.py --qemu "$(QEMU)" $(if $(filter 1,$(SELFHOST_KVM)),--kvm) --offline "$(SELFHOST_USB_WRITE_IMG)" --usb-sectors "$(SELFHOST_USB_SECTORS)"

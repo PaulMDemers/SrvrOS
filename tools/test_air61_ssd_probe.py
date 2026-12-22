@@ -80,6 +80,55 @@ class Probe(unittest.TestCase):
             boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_run=2)
 
 
+    def test_air62_home(self):
+        for revision, mode in ((19, "trial"), (20, "daily"), (21, "scanout"), (22, "backing"), (23, "ggtt"), (24, "map"), (25, "flip"), (26, "motion"), (27, "present"), (28, "wifi"), (29, "saved")):
+            version = boot.air62_ssd_version(revision, VOLUME)
+            cfg = boot.limine_config(RELEASE, version)
+            self.assertIn(f"srvros.storage=ram srvros.desktop=session srvros.ssd=read-only "
+                          f"srvros.workspace-volume={VOLUME} srvros.desktop-release={RELEASE} "
+                          f"srvros.ssd-health=read srvros.air62-home={mode}\n", cfg)
+        for bad in (dict(air62_home_trial=True),
+                    dict(air62_scanout=True), dict(air62_backing=True), dict(air62_ggtt=True), dict(air62_map=True),
+                    dict(air62_saved=True), dict(air62_saved=True, air62_desktop_volume=VOLUME, air62_wifi=True),
+                    dict(air62_wifi=True), dict(air62_wifi=True, air62_desktop_volume=VOLUME, air62_motion=True),
+                    dict(air62_wifi=True, air62_desktop_volume=VOLUME, air62_ssd_first=True),
+                    dict(air62_present=True), dict(air62_present=True, air62_motion=True, air62_desktop_volume=VOLUME),
+                    dict(air62_motion=True), dict(air62_motion=True, air62_flip=True, air62_desktop_volume=VOLUME),
+                    dict(air62_flip=True), dict(air62_flip=True, air62_map=True, air62_desktop_volume=VOLUME),
+                    dict(air62_ggtt=True, air62_map=True, air62_desktop_volume=VOLUME),
+                    dict(air62_ggtt=True, air62_backing=True, air62_desktop_volume=VOLUME),
+                    dict(air62_scanout=True, air62_backing=True, air62_desktop_volume=VOLUME),
+                    dict(air62_scanout=True, air62_desktop_volume=VOLUME, air62_ssd_first=True),
+                    dict(air62_ssd_first=True),
+                    dict(air62_home_volume=VOLUME, air62_ssd_first=True),
+                    dict(air62_desktop_volume=VOLUME, air62_home_trial=True),
+                    dict(air62_home_volume=VOLUME, air62_desktop_volume=VOLUME),
+                    dict(air62_home_volume=VOLUME, air62_ssd_auto=True)):
+            with self.assertRaises(ValueError):
+                boot.stage(**bad)
+
+    def test_air62_desktop_profile_selection(self):
+        for revision, options in (
+                (29, dict(air62_desktop_volume=VOLUME, air62_saved=True)),
+                (28, dict(air62_desktop_volume=VOLUME, air62_wifi=True)),
+                (27, dict(air62_desktop_volume=VOLUME)),
+                (27, dict(air62_desktop_volume=VOLUME, air62_present=True)),
+                (26, dict(air62_desktop_volume=VOLUME, air62_motion=True)),
+                (25, dict(air62_desktop_volume=VOLUME, air62_flip=True)),
+                (24, dict(air62_desktop_volume=VOLUME, air62_map=True)),
+                (23, dict(air62_desktop_volume=VOLUME, air62_ggtt=True)),
+                (22, dict(air62_desktop_volume=VOLUME, air62_backing=True)),
+                (21, dict(air62_desktop_volume=VOLUME, air62_scanout=True)),
+                (20, dict(air62_home_volume=VOLUME)),
+                (19, dict(air62_home_volume=VOLUME, air62_home_trial=True)),
+                (18, dict(air62_desktop_volume=VOLUME, air62_ssd_first=True))):
+            # Stop before staging files on the host.
+            with self.subTest(options=options), patch.object(
+                    boot, "air62_ssd_version", side_effect=StopIteration) as select:
+                with self.assertRaises(StopIteration):
+                    boot.stage(**options)
+                select.assert_called_once_with(revision, VOLUME, None)
+
     def test_air62_standard_desktop(self):
         cfg = boot.limine_config(RELEASE, boot.air62_ssd_version(17, VOLUME))
         cmd = next(line.split("cmdline: ")[1] for line in cfg.splitlines() if "cmdline: " in line)
@@ -476,10 +525,17 @@ class Probe(unittest.TestCase):
         lazy = lazy.replace("files=6 writable=no","lazy=yes writable=no").replace(visits,smart+visits)
         lazy = lazy.replace("2100 latest=2100","1781 latest=1781").replace("desktop-release="+RELEASE,
                         "desktop-release="+RELEASE+" srvros.ssd-health=read")
-        def verify_lazy(data):
+        def verify_lazy(data, home=None):
             return air62.compare_receipt(data, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True,
-                                         general=True, desktop_trial=True, standard=True, health=True)
+                                         general=True, desktop_trial=True, standard=True, health=True, home=home)
         self.assertEqual(verify_lazy(lazy)["smart"]["temperature_c"], 32)
+        for mode in ("trial", "daily", "scanout", "backing", "ggtt", "map", "flip", "motion", "present"):
+            record = lazy.replace("srvros.ssd-health=read", "srvros.ssd-health=read srvros.air62-home="+mode)
+            self.assertEqual(verify_lazy(record, mode)["exits"], 2)
+            with self.assertRaises(ValueError):
+                verify_lazy(record)
+            with self.assertRaises(ValueError):
+                verify_lazy(record.replace("ata_writes=0", "ata_writes=1"), mode)
         warning = lazy.replace("status=ok", "status=threshold-exceeded")
         self.assertEqual(verify_lazy(warning)["smart"]["status"], "threshold-exceeded")
         disabled = lazy.replace(smart, "air62-ssd-smart: snapshot=boot status=disabled attributes=0\n" +

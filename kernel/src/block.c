@@ -401,6 +401,32 @@ bool block_gpt_verify_pair512(const uint8_t primary[34 * 512],
     return true;
 }
 
+#ifdef SRVROS_SELFHOST
+static void gpt_set32(uint8_t *p, uint32_t v) {
+    for (unsigned i=0; i<4; i++) p[i]=(uint8_t)(v>>(8*i));
+}
+
+bool block_gpt_fit512(uint8_t *primary, uint8_t *backup, uint32_t original,
+    uint32_t sectors, const struct block_gpt_expected *partition) {
+    if (sectors < original || !block_gpt_verify_pair512(primary,backup,original,partition,1))
+        return false;
+    if (sectors == original) return true;
+    /* The image writer puts the protective entry in slot zero. The validated
+     * original LBAs and all new LBAs fit in 32 bits, leaving high words zero. */
+    if (primary[450] != 0xee) return false;
+    gpt_set32(primary+458,sectors-1);
+    for (unsigned i=0; i<2; i++) {
+        uint8_t *header = i ? backup+32*512 : primary+512;
+        gpt_set32(header+(i ? 24 : 32),sectors-1);
+        gpt_set32(header+48,sectors-34);
+        if (i) gpt_set32(header+72,sectors-33);
+        gpt_set32(header+16,0);
+        gpt_set32(header+16,~gpt_crc32(UINT32_MAX,header,read_le32(header+12)));
+    }
+    return block_gpt_verify_pair512(primary,backup,sectors,partition,1);
+}
+#endif
+
 /* Validate the complete primary map before exposing any writable aliases.
  * Bounded to a 64 KiB table and 32 used entries. No backup repair or disk writes. */
 static uint64_t gpt_scan(struct block_device *device, struct block_gpt_map *map, bool *valid) {

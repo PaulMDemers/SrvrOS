@@ -33,7 +33,7 @@
 static char directory[128],path[160],snapshot[BOOTLOG_CAL5_CAPTURE_CAPACITY];
 static uint64_t snapshot_limit=BOOTLOG_DEFAULT_CAPACITY;
 static uint64_t wifi_replug_saved_prefix;
-static bool enabled,started,busy,healthy;
+static bool enabled,started,busy,healthy,buffer_only;
 static unsigned checkpoint;
 static bool log_pro121_idle,pro121_capture_owned;
 static bool retain_checkpoints,wifi_capture_parked,allow_extended_wrap;
@@ -357,7 +357,7 @@ static void report_save(void) {
     report_transfers("logger",previous_save.start,&previous_save.usb);
     previous_save.pending=false;
 }
-static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved_end) {
+static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved_end,uint64_t limit) {
     /* Save latency is a clock measurement, independent of optional MSR power
      * telemetry. Ordinary desktop stress needs these intervals too. */
     bool measured=timer_reference_ready();
@@ -369,8 +369,8 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
     if(name[0]=='e' && name[1]=='x' && name[2]=='i' && name[3]=='t' && name[4]=='.')scheduler_print_launch_trace();
     if(name[0]=='e' && name[1]=='x' && name[2]=='i' && name[3]=='t' && name[4]=='.')sidecar_history_print();
     uint64_t snapshot_us=timer_monotonic_us();
-    console_printf("workspace-log: snapshot=%s monotonic_us=%u total_before=%u tail_limit=%u\n",name,snapshot_us,bootlog_total(),snapshot_limit);
-    uint64_t total,count=snapshot_limit==SRVROS_BOOTLOG_CAPACITY ? bootlog_snapshot_lines(snapshot,snapshot_limit,&total) : bootlog_snapshot(snapshot,snapshot_limit,&total),flags;
+    console_printf("workspace-log: snapshot=%s monotonic_us=%u total_before=%u tail_limit=%u\n",name,snapshot_us,bootlog_total(),limit);
+    uint64_t total,count=limit==SRVROS_BOOTLOG_CAPACITY ? bootlog_snapshot_lines(snapshot,limit,&total) : bootlog_snapshot(snapshot,limit,&total),flags;
     const uint8_t *bytes=(const uint8_t *)snapshot;
     if(saved_prefix) {
         /* The first file owns [0,saved_prefix). Continue only when the ring
@@ -381,7 +381,7 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
         }
         bytes+=saved_prefix-(total-count);
         count=total-saved_prefix;
-    } else if(snapshot_limit>SRVROS_BOOTLOG_CAPACITY && !allow_extended_wrap && total!=count) {
+    } else if(limit>SRVROS_BOOTLOG_CAPACITY && !allow_extended_wrap && total!=count) {
         console_write("workspace-log: SAVE FAILED extended capture prefix lost\n");
         return false;
     }
@@ -423,9 +423,9 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
     else console_printf("workspace-log: SAVE FAILED path=%s; previous checkpoint retained\n",path);
     return ok;
 }
-static bool save(const char *name) { return save_snapshot(name,0,NULL); }
-static bool ready(void *arg) { (void)arg;return enabled && timer_ticks()>=due; }
-static bool activated(void *arg) { (void)arg;return enabled; }
+static bool save(const char *name) { return save_snapshot(name,0,NULL,snapshot_limit); }
+static bool ready(void *arg) { (void)arg;return enabled && !buffer_only && timer_ticks()>=due; }
+static bool activated(void *arg) { (void)arg;return enabled && !buffer_only; }
 static bool idle(void *arg) { (void)arg;return !busy; }
 static bool periodic_save(void) {
     char name[24];
@@ -433,7 +433,12 @@ static bool periodic_save(void) {
         if(checkpoint>=32) { console_write("workspace-log: capture checkpoint limit reached\n");return false; }
         copy(name,"checkpoint-00.log");hex(name+11,checkpoint,2);copy(name+13,".log");
     } else copy(name,checkpoint&1?"session-b.log":"session-a.log");
-    checkpoint++;return save(name);
+    checkpoint++;
+    /* Preserve a longer tail in RAM for Home exit without doubling USB
+     * traffic during the session. Timed and strict captures stay unchanged. */
+    if(allow_extended_wrap && defer_snapshot && snapshot_limit==BOOTLOG_FULL_CAPTURE_CAPACITY)
+        return save_snapshot(name,0,NULL,BOOTLOG_LARGE_CAPTURE_CAPACITY);
+    return save(name);
 }
 /* Preserve the declared ten-second capture period instead of adding the
  * preceding storage latency to every interval. Overruns skip missed periods;
@@ -474,7 +479,7 @@ static void periodic_attempt(void) {
 static void worker(void *arg) {
     (void)arg;
     for(;;) {
-        if(!enabled) { scheduler_wait(&wake,activated,NULL);continue; }
+        if(!enabled || buffer_only) { scheduler_wait(&wake,activated,NULL);continue; }
         if(!ready(NULL)) { scheduler_wait_timeout(&wake,ready,NULL,due);continue; }
         periodic_attempt();
     }
@@ -514,6 +519,7 @@ static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_f
     if(!ok || !created) { console_write("workspace-log: cannot create session directory\n");return false; }
     console_printf("workspace-log: directory=%s periodic_seconds=10\n",directory);
     uint64_t capture_start=timer_ticks();
+    buffer_only=false;
     retain_checkpoints=retain;checkpoint=0;ecam_saved=window_saved=false;stolen_progress_saves=0;
     sidecar_pcm.owner=sidecar_pcm.handle=sidecar_pcm.first.at=sidecar_pcm.last.at=0;
     healthy=save("boot.log");
@@ -571,7 +577,7 @@ bool workspace_log_start_present_capture(bool (*recent_frame)(void)) {
     return recent_frame && start_policy(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,recent_frame,true,false);
 }
 bool workspace_log_start_present_home(bool (*recent_frame)(void)) {
-    return recent_frame && start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,true,recent_frame);
+    return recent_frame && start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,true,recent_frame);
 }
 bool workspace_log_start_full_capture(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,false,NULL); }
 /* Sound is untimed. Once the initial snapshot is durable, retain a tail
@@ -602,7 +608,7 @@ bool workspace_log_stop(void) {
     if (defer_snapshot)
         console_printf("workspace-home: deferred_checks=%u periodic_attempts=%u\n",
             deferred_checks,(uint64_t)checkpoint);
-    bool ok=save_snapshot("exit.log",wifi_replug_saved_prefix,NULL);
+    bool ok=save_snapshot("exit.log",wifi_replug_saved_prefix,NULL,snapshot_limit);
     wifi_replug_saved_prefix=0;
     console_printf("workspace-log: final=%s directory=%s\n",ok?"saved":"FAILED",directory);
     wifi_capture_parked=false;
@@ -612,7 +618,17 @@ static bool pause_with_checkpoint(uint64_t *saved_end) {
     enabled=false;scheduler_wake_all(&wake);
     while(busy) scheduler_wait(&wake,idle,NULL);
     if(!directory[0] || !workspace_active())return false;
-    return save_snapshot("session-a.log",0,saved_end) && healthy;
+    return save_snapshot("session-a.log",0,saved_end,snapshot_limit) && healthy;
+}
+/* Home still owns the capture while the radio runs. Commit the attach
+ * checkpoint first, then keep the final tail in RAM until all owners retire. */
+bool workspace_log_connected_home(void) {
+    if(enabled || busy || !started || !healthy || retain_checkpoints ||
+       snapshot_limit!=BOOTLOG_CAL5_CAPTURE_CAPACITY || wifi_capture_parked ||
+       !pause_with_checkpoint(NULL))return false;
+    buffer_only=true;
+    enabled=true;
+    return true;
 }
 bool workspace_log_pause(void) { return pause_with_checkpoint(NULL); }
 bool workspace_log_wifi_replug_checkpoint(void) {

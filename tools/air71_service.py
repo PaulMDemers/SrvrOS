@@ -72,7 +72,30 @@ SAMPLE_PROFILE = 'ram-usb-v1-air71-battery-laptop-probe-6ada85bb-auto-return'
 POWER_PROFILE = 'ram-usb-v1-air71-power-laptop-probe-6ada85bb-auto-return'
 EFI_HOME_PROFILE = boot.AIR71_HOME + 'v22-desktop-6ada85bb'
 EFI_BATTERY_HOME_PROFILE = boot.AIR71_HOME + 'v54-desktop-6ada85bb'
-EFI_PROFILES = (EFI_PROFILE, EFI_SCANOUT_PROFILE, EFI_DESKTOP_PROFILE, EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, *EFI_CENSUS)
+EFI_SERVICES_HOME_PROFILE = boot.AIR71_HOME + 'v55-desktop-6ada85bb'
+EFI_KEYS_HOME_PROFILE = boot.AIR71_HOME + 'v55-keys-desktop-6ada85bb'
+EFI_RANGE_HOME_PROFILE = boot.AIR71_HOME + 'v55-range-desktop-6ada85bb'
+EFI_ATTACH_PROFILE = boot.AIR71_ATTACH + 'v22-desktop-6ada85bb'
+EFI_PREPARE_PROFILE = boot.AIR71_PREPARE + 'v22-desktop-6ada85bb'
+EFI_RECEIVE_PROFILE = boot.AIR71_RECEIVE + 'v22-desktop-6ada85bb'
+EFI_SUSTAIN_PROFILE = boot.AIR71_SUSTAIN + 'v22-desktop-6ada85bb'
+EFI_DISCOVER_PROFILE = boot.AIR71_DISCOVER + 'v22-desktop-6ada85bb'
+EFI_HOLD_PROFILE = boot.AIR71_HOLD + 'v22-desktop-6ada85bb'
+EFI_PROBE_PROFILE = boot.AIR71_PROBE + 'v22-desktop-6ada85bb'
+EFI_ASSOC_PROFILE = boot.AIR71_ASSOC + 'v22-desktop-6ada85bb'
+EFI_WPA_PROFILE = boot.AIR71_WPA + 'v22-desktop-6ada85bb'
+EFI_DHCP_PROFILE = boot.AIR71_DHCP + 'v22-desktop-6ada85bb'
+EFI_HTTP_PROFILE = boot.AIR71_HTTP + 'v22-desktop-6ada85bb'
+EFI_SAVED_PROFILE = boot.AIR71_SAVED + 'v22-desktop-6ada85bb'
+EFI_SAVEDCHECK_PROFILE = boot.AIR71_SAVEDCHECK + 'v22-desktop-6ada85bb'
+EFI_DAILY_PROFILE = boot.AIR71_DAILY + 'v22-desktop-6ada85bb'
+EFI_CONNECTED_PROFILE = boot.AIR71_CONNECTED + 'v22-desktop-6ada85bb'
+EFI_RECONNECT_PROFILE = boot.AIR71_RECONNECT + 'v22-desktop-6ada85bb'
+EFI_WIFI_PROFILE = boot.AIR71_WIFI + 'v22-desktop-6ada85bb'
+EFI_GATEWAY_PROFILE = boot.AIR71_GATEWAY + 'v22-desktop-6ada85bb'
+EFI_ENDURANCE_PROFILE = boot.AIR71_ENDURANCE + 'v22-desktop-6ada85bb'
+EFI_WORKER_PROFILE = boot.AIR71_WORKER + 'v22-desktop-6ada85bb'
+EFI_PROFILES = (EFI_SAVED_PROFILE, EFI_SAVEDCHECK_PROFILE, EFI_DAILY_PROFILE, EFI_CONNECTED_PROFILE, EFI_RECONNECT_PROFILE, EFI_WIFI_PROFILE, EFI_GATEWAY_PROFILE, EFI_ENDURANCE_PROFILE, EFI_WORKER_PROFILE, EFI_HTTP_PROFILE, EFI_DHCP_PROFILE, EFI_WPA_PROFILE, EFI_ASSOC_PROFILE, EFI_PROBE_PROFILE, EFI_HOLD_PROFILE, EFI_DISCOVER_PROFILE, EFI_SUSTAIN_PROFILE, EFI_RECEIVE_PROFILE, EFI_PREPARE_PROFILE, EFI_ATTACH_PROFILE, EFI_RANGE_HOME_PROFILE, EFI_KEYS_HOME_PROFILE, EFI_SERVICES_HOME_PROFILE, EFI_PROFILE, EFI_SCANOUT_PROFILE, EFI_DESKTOP_PROFILE, EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, *EFI_CENSUS)
 EFI_HASH = '56ea1c33d529b127aa71c9061469152a79536b875c64fb3156bcaa42720eb2bc'
 PROFILE = re.compile(r'ram-usb-v1-intel-[a-z0-9-]{1,64}-laptop-probe-6ada85bb-auto-return')
 # Wire order is fixed. No caller-controlled file names, archives or shell fragments.
@@ -157,7 +180,7 @@ def verify_trial(folder, release):
                 re.fullmatch('[0-9a-f]{40}', manifest.get('git_head', '')), 'missing diagnostic source binding')
     require(set(manifest) == fields
             and manifest['release'] == release
-            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, CPU_PROFILE, MWAIT_PROFILE, AP_ALLIDLE_PROFILE, AP_CYCLES_PROFILE, AP_SINGLE_PROFILE, AP_TIMER_PROFILE, AP_OWNER_PROFILE, AP_C3_PROFILE, AP_PACKAGE_PROFILE, AP_PLATFORM_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
+            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, EFI_SERVICES_HOME_PROFILE, EFI_KEYS_HOME_PROFILE, EFI_RANGE_HOME_PROFILE, EFI_ATTACH_PROFILE, EFI_PREPARE_PROFILE, EFI_RECEIVE_PROFILE, EFI_SUSTAIN_PROFILE, EFI_DISCOVER_PROFILE, EFI_HOLD_PROFILE, EFI_PROBE_PROFILE, EFI_ASSOC_PROFILE, EFI_WPA_PROFILE, EFI_DHCP_PROFILE, EFI_HTTP_PROFILE, EFI_WORKER_PROFILE, EFI_ENDURANCE_PROFILE, EFI_SAVED_PROFILE, EFI_SAVEDCHECK_PROFILE, EFI_DAILY_PROFILE, EFI_CONNECTED_PROFILE, EFI_RECONNECT_PROFILE, EFI_WIFI_PROFILE, EFI_GATEWAY_PROFILE, CPU_PROFILE, MWAIT_PROFILE, AP_ALLIDLE_PROFILE, AP_CYCLES_PROFILE, AP_SINGLE_PROFILE, AP_TIMER_PROFILE, AP_OWNER_PROFILE, AP_C3_PROFILE, AP_PACKAGE_PROFILE, AP_PLATFORM_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
             and set(manifest['sha256']) == set(payload_limits(manifest)) - {'manifest.json'}
             and manifest['sha256']['loader/BOOTX64.EFI'] == LOADER_HASH,
             'only pinned-loader diagnostics and standard Home for this workspace are allowed')
@@ -236,7 +259,7 @@ def handle(stream):
         once.cancel()
         return dict(selection='none', checks='')
     if len(fields) == 3 and fields[0] == 'arm-usb':
-        line = stream.readline(4096)
+        line = stream.readline(once.BASELINE_BYTES)
         require(line.endswith(b'\n') and not stream.read(1), 'invalid USB baseline')
         names = once.validate_sessions(line[:-1].decode('ascii').split(' '))
         _, release, seal = fields

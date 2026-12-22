@@ -3,6 +3,8 @@
 static struct backlight_io device;
 static bool available,air61;
 static struct display_access_token air61_owner;
+static struct air61_pwm_result panel;
+static bool dimmed;
 static uint32_t period;
 static bool cpu_pwm,pro112,pro121,air62_pwm;
 static bool (*session_owns_pwm)(void);
@@ -32,7 +34,7 @@ static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_p
     pro112=profile==BACKLIGHT_PRO11_2;
     available=false;air62_pwm=cpu_pwm=false;
     air61=profile==BACKLIGHT_AIR6_1;
-    backlight_air61_close();
+    air61_owner=(struct display_access_token){0};
     trial=(struct backlight_trial){0};
     if(!io.read || !io.write_duty) return false;
     switch(profile) {
@@ -101,6 +103,10 @@ struct backlight_trial backlight_pro81_finish(void) {
     return cpu_pwm?finish():(struct backlight_trial){0};
 }
 
+int backlight_air62_percent(const struct display_access_token *owner,unsigned value) {
+    if(!air62_pwm || !owner || owner->owner!=0x4169723632ull || !display_access_pinned(owner))return -1;
+    return backlight_percent_inner(value);
+}
 int backlight_pro112_percent(const struct display_access_token *owner,unsigned value) {
     if(!pro112 || !owner || owner->owner!=0x112 || !display_access_pinned(owner)) return -1;
     return backlight_percent_inner(value);
@@ -128,18 +134,72 @@ bool backlight_air61_open(const struct display_access_token *owner) {
        !display_access_pinned(owner))return false;
     uint32_t raw;
     if(!sample(&raw))return false;
+    panel=(struct air61_pwm_result){.initial=raw,.selected=raw};
+    dimmed=false;
     air61_owner=*owner;
     return true;
 }
-void backlight_air61_close(void) {
+
+/* Under the presenter's pinned exclusion, only change a duty we still
+ * own. A failed readback must never lead to a blind restore. */
+static bool air61_set(uint32_t expected,uint32_t next) {
+    uint32_t raw;
+    if(!air61_owner.epoch || !display_access_pinned(&air61_owner) ||
+       !sample(&raw) || raw!=expected) return false;
+    if(raw==next) return true;
+    device.write_duty(device.context,next);
+    return sample(&raw) && raw==next;
+}
+
+bool backlight_air61_idle(bool dim) {
+    if(!air61_owner.epoch || !display_access_pinned(&air61_owner))return false;
+    if(dim==dimmed)return true;
+    if(dim) {
+        unsigned duty=panel.selected&65535;
+        if(panel.errors || duty<=139)return false;
+        unsigned lower=duty/2;
+        panel.lower=(panel.selected&0xffff0000u)|(lower<139?139:lower);
+        if(!air61_set(panel.selected,panel.lower)) {
+            panel.errors++;
+            return false;
+        }
+        panel.dims++;
+    } else {
+        if(!air61_set(panel.lower,panel.selected)) {
+            panel.errors++;
+            return false;
+        }
+        panel.restores++;
+    }
+    dimmed=dim;
+    return true;
+}
+
+static int air61_percent(unsigned value) {
+    if(value && (value<5 || value>100))return -1;
+    if(value && (!backlight_air61_idle(false) || panel.errors))return -1;
+    uint32_t raw=dimmed?panel.lower:panel.selected;
+    uint32_t next=value?(raw&0xffff0000u)|((period*value+50)/100):raw;
+    if(!air61_set(raw,next)) {
+        if(value)panel.errors++;
+        return -1;
+    }
+    if(value)panel.selected=next;
+    return (int)(((panel.selected&65535)*100+period/2)/period);
+}
+
+struct air61_pwm_result backlight_air61_close(void) {
+    if(!air61_owner.epoch)return (struct air61_pwm_result){0};
+    panel.restored=backlight_air61_idle(false) && air61_set(panel.selected,panel.initial);
     air61_owner=(struct display_access_token){0};
+    return panel;
 }
 
 int backlight_percent(unsigned value) {
     /* GUI calls are IRQ-serialized. Only the validated PWM duty register
      * participates in the lease. Never reopen general display access. */
     if(air61_owner.epoch)
-        return display_access_pinned(&air61_owner)?backlight_percent_inner(value):-1;
+        return air61_percent(value);
     if (session_owns_pwm && session_owns_pwm()) return backlight_percent_inner(value);
     if (!display_access_enter()) return -1;
     int result=backlight_percent_inner(value);

@@ -465,7 +465,8 @@ def read_health(rows):
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
                     require_readiness=False, require_snapshot=False, require_completion=False, require_baseline=False,
-                    session=False, standard=False, health=False):
+                    session=False, standard=False, health=False, home=None):
+    require(home is None or (home in ("trial","daily","scanout","backing","ggtt","map","flip","motion","present","wifi","saved") and health), "Home requires health evidence")
     require(not health or standard, "Health evidence requires a standard desktop")
     require(not standard or not automatic, "Standard desktop cannot use automatic evidence")
     session = session or standard
@@ -495,6 +496,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         profile = profile.replace("srvros.ssd-release=", "srvros.desktop-release=")
         if health:
             profile += " srvros.ssd-health=read"
+            if home:
+                profile += f" srvros.air62-home={home}"
     elif browse:
         mode = ("explore" if automatic else "general") if general else ("auto" if automatic else "1")
         if desktop_trial:
@@ -763,6 +766,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
+    check.add_argument("--home", choices=("trial","daily","scanout","backing","ggtt","map","flip","motion","present","wifi","saved"), help="verify the Air6,2 Home profile")
     check.add_argument("--standard", action="store_true", help="require the attended Air6,2 desktop, exits and full shutdown proof")
     check.add_argument("--session", action="store_true", help="require integrated read-only desktop and full shutdown proof")
     check.add_argument("--require-baseline", action="store_true", help="require pre-command link and busy history")
@@ -829,7 +833,7 @@ def main():
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
                                  desktop_trial=args.desktop, require_readiness=args.require_readiness,
                                  require_snapshot=args.require_snapshot, require_completion=args.require_completion,
-                                 require_baseline=args.require_baseline, session=args.session, standard=args.standard, health=args.health)
+                                 require_baseline=args.require_baseline, session=args.session, standard=args.standard, health=args.health, home=args.home)
     print(json.dumps(result, indent=2))
 
 

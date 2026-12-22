@@ -134,10 +134,12 @@ int main(void){
     rows[1].size=1;
     assert(!wifi_service_publish_observations(&passive,rows,2));
     rows[1].size=0;
+    rows[0].scan_dbm=-54;rows[1].scan_dbm=-128;
     uint64_t survey=wifi_service_publish_observations(&passive,rows,2);
     assert(survey && !wifi_service_publish_observations(&passive,rows,2));
     memset(rows,0,sizeof rows);
     assert(wifi_service_snapshot(survey,&out)==SRV_WIFI_OK && out.flags==SRV_WIFI_READY && out.count==2);
+    assert(out.row[0].scan_dbm==-54 && !out.row[1].scan_dbm);
     assert(out.row[0].channel==161 && out.row[0].observations==4 && !strcmp(out.row[0].name,"a\\x00b"));
     assert(out.row[0].flags==(SRV_WIFI_ROW_PRIVACY|SRV_WIFI_ROW_RSN));
     assert(out.row[1].flags==(SRV_WIFI_ROW_HIDDEN|SRV_WIFI_ROW_CONFLICT) && !out.row[1].name[0]);

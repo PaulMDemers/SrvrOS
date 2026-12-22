@@ -43,6 +43,20 @@ int main(void) {
     reply(DESK_FILE_IO);assert(desktop_preferences_finish(&s,101)==-1 && s.status==DESK_PREF_SESSION_ONLY);
     assert(desktop_preferences_finish(&s,102)==-1 && writes==1); /* uncertain write never retried or reported saved */
 
+    assert(!desktop_preferences_retry(&s));
+    desktop_preferences_finish_cancel(&s);
+    assert(desktop_preferences_retry(&s));
+    assert(desktop_preferences_finish(&s,103)==0 && writes==2 && !active->request.flags);
+    reply(DESK_FILE_EXISTS);
+    assert(desktop_preferences_finish(&s,104)==-1 && s.status==DESK_PREF_CONFLICT);
+    desktop_preferences_finish_cancel(&s);
+    assert(!desktop_preferences_retry(&s) && writes==2);
+    desktop_preferences_init_path(&s,expected_path);
+    reply(DESK_FILE_IO);
+    assert(desktop_preferences_finish(&s,105)==-1);
+    desktop_preferences_finish_cancel(&s);
+    assert(!desktop_preferences_retry(&s));
+
     writes=retire_calls=0;retire_result=0;loaded(&s,"/machine","/portable");
     p=s.value;p.pointer_speed=5;p.wallpaper=2;
     assert(desktop_preferences_set(&s,&p,DESK_PREF_POINTER_SPEED|DESK_PREF_WALLPAPER,3)==1);

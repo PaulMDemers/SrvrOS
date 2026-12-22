@@ -2,6 +2,7 @@
 #define SRVROS_POSIX_FLOAT_H
 
 #define FLT_RADIX 2
+#define FLT_ROUNDS 1
 #define DECIMAL_DIG 17
 
 #define FLT_MANT_DIG 24

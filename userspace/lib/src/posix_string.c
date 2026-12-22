@@ -273,6 +273,28 @@ size_t strcspn(const char *text, const char *reject) {
     return count;
 }
 
+char *strtok_r(char *__restrict text, const char *__restrict delimiters,
+               char **__restrict cursor) {
+    if (!text) {
+        text = *cursor;
+    }
+    if (!text) {
+        return 0;
+    }
+    text += strspn(text, delimiters);
+    char *end = strpbrk(text, delimiters);
+    if (end) {
+        *end++ = '\0';
+    }
+    *cursor = end;
+    return *text ? text : 0;
+}
+
+char *strtok(char *__restrict text, const char *__restrict delimiters) {
+    static char *cursor;
+    return strtok_r(text, delimiters, &cursor);
+}
+
 char *strerror(int error) {
     switch (error) {
     case 0:

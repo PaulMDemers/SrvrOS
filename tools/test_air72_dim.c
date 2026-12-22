@@ -13,8 +13,13 @@ static struct {
     struct {struct {struct pci_device *gpu;} common;} adapter;
 } air_display={true,{{&pci}}};
 static struct {uint32_t mmio_base;} result={0xc0000000};
+#ifdef SRVROS_AIR71_SERVICES
+static uint32_t subsystem=0x011a106b;
+static bool desk_dim_allowed(void) {return false;}
+#else
 static bool battery=true;
 static bool desk_dim_allowed(void) {return battery;}
+#endif
 static bool live=true,alias=true,writable=true;
 static unsigned samples,drift;
 static uint32_t cpu,ctl=0xc0000000,raw=0x0ad90185;
@@ -25,6 +30,9 @@ static uint16_t pci_read_config16(const struct pci_device *p,unsigned r) {
     assert(p==&pci && r==4);return 7;
 }
 static uint32_t pci_read_config32(const struct pci_device *p,unsigned r) {
+#ifdef SRVROS_AIR71_SERVICES
+    if(r==0x2c) {assert(p==&pci);return subsystem;}
+#endif
     assert(p==&pci && (r==0x10 || r==0x14));return r==0x10?pci.base:0;
 }
 static volatile uint32_t *desk_reg(unsigned page,unsigned offset) {
@@ -38,6 +46,32 @@ static volatile uint32_t *desk_reg(unsigned page,unsigned offset) {
 }
 #include "../kernel/src/drivers/intel_air72_dim.inc"
 
+#ifdef SRVROS_AIR71_SERVICES
+int main(void) {
+    uint32_t original=raw;
+    assert(!desk_idle_dim(true) && !desk_pwm.pending);
+    subsystem=0x011b106b;
+    assert(desk_brightness(20)<0 && samples==0);
+    subsystem=0x011a106b;
+    live=false;assert(desk_brightness(20)<0);live=true;
+    desk.bound=false;assert(desk_brightness(20)<0);desk.bound=true;
+    alias=false;assert(desk_brightness(20)<0);alias=true;
+    writable=false;assert(desk_brightness(20)<0);writable=true;
+    pci.base+=4096;assert(desk_brightness(20)<0);pci.base-=4096;
+    ctl=0x80000000;assert(desk_brightness(20)<0);ctl=0xc0000000;
+    assert(desk_brightness(4)<0 && desk_brightness(101)<0 && raw==original);
+    for(unsigned i=1;i<=2;i++) {
+        assert(desk_brightness(0)==14 && desk_brightness(20)==20);
+        assert(raw==0x0ad9022b && desk_pwm.changes==i);
+        raw++;assert(!desk_dim_end() && raw==0x0ad9022c);raw--;
+        assert(desk_dim_end() && raw==original && desk_pwm.returned);
+    }
+    drift=samples+2;
+    assert(desk_brightness(25)<0 && desk_pwm.errors==1 && raw==0x0ad90101);
+    assert(!desk_dim_end() && raw==0x0ad90101);
+    puts("Air7,1 manual brightness PASS identity, ownership, two handbacks and drift");
+}
+#else
 static void verify_pwm(void) {
     uint32_t saved=raw;
     battery=false;assert(!desk_idle_dim(true));battery=true;
@@ -151,3 +185,4 @@ int main(void) {
     assert(desk_idle_dim(true) && desk_dim_end() && raw==original && desk_pwm.returned);
     puts("air72-dim: PASS battery idle, activity, AC, stale data, exit, ownership, drift and exact duty restoration");
 }
+#endif
