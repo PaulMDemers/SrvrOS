@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### D11 restore evidence scope · 21 December 2026
+
+From 334be3444 with main ed685b4dd reviewed. Inject lost D11 scratch
+restores in the private hosted replay, compare stale and independent
+observations in public RAM tests, and exercise the reset gate. No
+hardware operations, native attachment or DMA.
+
 ### BCM4360 GPIO, PMU and D11 failure comparison · 21 December 2026
 
 From ce86fdd62 with main ed685b4dd reviewed. Hosted arrays only.
