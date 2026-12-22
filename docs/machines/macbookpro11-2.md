@@ -10,12 +10,70 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Wi-Fi power evidence scope · 21 December 2026
+### Wi-Fi power and reset witnesses · 21 December 2026
 
-From 7529bb178 with main ed685b4dd reviewed. Check saved and loaded
-firmware tables, Linux metadata and archived boot records for an
-independent power or reset witness. Read-only investigation and host
-tests only. No driver changes, hardware writes or DMA experiments.
+From 7529bb178 with main ed685b4dd reviewed. **No independent endpoint
+power-loss or full-reset witness found in the inspected interfaces.**
+The [existing gate](macbookpro11-2-bcm4360-reset-trial.md) stays closed.
+No SrvrOS attach, physical command, EC access, bus reset or DMA trial.
+Ubuntu's existing bcma-pci-bridge binding and DMA settings were left alone.
+
+The two-pass Ubuntu snapshot contains DSDT, ECDT and twelve SSDTs.
+The three dynamically loaded tables identify as Cpu0Cst, ApIst and
+ApCst. None of the twelve SSDTs references RP03, ARPT or APWC.
+The DSDT matches the earlier capture. No _RST, _PRR, _PR3 or _PSC
+was found for this path. ARPT._STA returns 0f unconditionally.
+The OS honored Darwin identification this boot. TAPD starts at zero
+and the reviewed AML contains only the PDEN definition, no direct
+caller. An external caller remains possible.
+
+RP03._PS3 and _PS0 conditionally dispatch APPD and APPU. ECOR byte
+03 bit 3 (APWC) is both requested and sampled by this logic. Its
+semantics as independent power-good feedback are unverified. WAPS
+can reconfigure the endpoint even without an enable request. It also
+programs vendor registers including the PCI subsystem value, making
+identity reappearance inadequate evidence of a reset.
+
+The [offline audit](../../tools/pro112_power.py) checks the exact
+local table set and uses iasl and acpiexec on extracted methods in
+a RAM namespace. It substitutes fields, models a single link sample
+per bounded wait and counts WAPS calls without executing its stores.
+The 256 input combinations are branch coverage, not measured rates.
+
+| Synthetic path | Observation |
+| --- | --- |
+| Power down | 112 of 128 skip APWC. Eight request off despite a still-active link at timeout. |
+| Power up | 124 of 128 skip enable. 28 call WAPS without enabling. |
+| Failed link or absent vendor | Three exhaust five enable requests and leave the enable bit set without WAPS. |
+
+Ubuntu reported both devices active in D0 with d3cold_allowed=1.
+[Linux reset_method](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-bus-pci)
+listed bus on 02:00.0 and pm on its parent. These are available
+methods. [PCI power management](https://www.kernel.org/doc/html/latest/power/pci.html)
+distinguishes D3cold supply loss from software power commands.
+The six archived reboot/poweroff pairs reproduce the RP03 status
+difference and unchanged endpoint error flags. Neither supplies a
+rail trace or reset completion. Do not infer reset failure from sticky
+flags or reset success from successful re-enumeration.
+
+**Candidate for independent evidence.** [iFixit lists 820-3662-A for
+this model](https://www.ifixit.com/products/macbook-pro-15-retina-mid-2014-integrated-graphics-2-2-ghz-logic-board).
+The [820-3662-03 reference drawing, page 34](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=34)
+shows PM_WLAN_EN, PP3V3_WLAN_F, P3V3WLAN_VMON, AP_RESET_CONN_L and a
+separate Bluetooth supply. The physical revision and monitor routing on
+this unit remain unverified. No matching voltage channel was identified
+in exposed Ubuntu hwmon metadata. A monitor label does not establish a
+readable or latched SMC key. Verify board and card revision, supply paths,
+power-on reset thresholds and dwell requirements before relying on an
+independent time history of card-side voltage and reset across shutdown.
+A reset line alone needs documented full-device scope. Power evidence
+would still leave separate drain, ownership and error gates.
+
+Run `python3 -B tools/pro112_power.py LOADED_JSON` with the original
+local capture. CPU pointer relocation can change the table-set digest.
+Review any changed snapshot before reuse. All 56 altered snapshots
+failed verification. The 153 Pro Python tests and attach and preservation
+host regressions passed.
 
 ### D11 lost restores and stale observations · 21 December 2026
 
