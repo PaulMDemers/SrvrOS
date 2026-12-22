@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Wrapper propagation and native trial scope · 21 December 2026
+
+From 091256d45 with main ed685b4dd reviewed. Separate visible reset
+state from core transitions in the offline hold fixture, sweep reassertion
+timing and document native trial entry, stop and recovery criteria.
+No hardware operations, driver attachment or DMA.
+
 ### BCM4360 MMIO freshness audit · 21 December 2026
 
 **No ordinary compiler or CPU cache replay mechanism identified.**
