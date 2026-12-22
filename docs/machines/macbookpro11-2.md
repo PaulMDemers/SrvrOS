@@ -10,12 +10,44 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Offline initial D11 assertion scope · 21 December 2026
+### Initial D11 assertion decision · 21 December 2026
 
-From 37d0d1e07 with main ed685b4dd reviewed. Compare retaining and omitting
-the first RESET=1 under competing device semantics in public host tests.
-Use the existing wrapper fixture and archived evidence. Keep the production
-sequence and shared guard unchanged. No physical writes, attachment or DMA.
+**Retain the first RESET=1 in the reference sequence.** No native write
+is qualified. The two wrapper sessions show reset asserted with IOCTL 0.
+They contain no observations after IOCTL 7. Local Linux bcma_regs.h
+identifies CLK, FGC and RESET but does not specify the effects of rewriting
+RESET while clocks are forced. The recorded driver request sequence in
+test_pro112_d11_replay.inc asserts after forcing clocks in both phases.
+
+`make test-pro112-preserve` compares keeping, dropping, omitting and replacing
+the first assertion with an extra read. Literal omission retains the normal
+RESET read and STATUS poll. The second phase always asserts. Hidden delivery
+history is assessed separately from the values visible to the guard.
+For the synthetic case where forcing clocks leaves reset asserted, the
+following outcomes describe the first phase only.
+
+| Assumed requirement | Delivered assertion | Dropped or omitted | Extra read instead |
+| --- | --- | --- | --- |
+| Reset high before release | Pass | Pass | Pass |
+| Assertion write received under forced clocks | Pass | Fail | Fail |
+| New rising edge under forced clocks | Fail | Fail | Fail |
+
+The aligned values agree across these cases. If forcing clocks instead
+releases reset, a delivered assertion restores it and both omission paths
+stop on a truthful reset read. One stale high value defeats literal omission.
+An extra read detects a single stale value but two stale highs defeat it.
+These are counterexamples in RAM, not measured device behavior.
+
+Both RP03 fixtures passed 175,104 alternative profile fault cases, 220
+invalid or late requests and 28 dropped remaining stores in aggregate.
+All 12 archived receipts reproduced the previous comparison. ASan, UBSan
+and 145 Pro11,2 Python tests passed. No change to the shared guard, driver
+or kernel. No device access or DMA.
+
+Next seek revision-specific reset semantics for the D11 rev 42 wrapper,
+especially whether forcing clocks preserves reset and whether a write or
+edge is required. Do not infer either from another matching static sample.
+Keep containment, independent completion and ownership prerequisites.
 
 ### BCM4360 transaction completion limits · 21 December 2026
 

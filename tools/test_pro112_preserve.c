@@ -48,18 +48,27 @@ struct observation {
     struct request pending;
     unsigned ctl, reset;
 };
+/* Hidden model history. The observer and the guard cannot consult this. */
+struct reset_history {
+    unsigned assertions, edges, releases;
+    bool level_at_release;
+};
+enum assertion_plan { KEEP, OMIT, REPLACE_WITH_READ };
 struct trial {
     struct image live;
     struct d11_owner owner;
     unsigned checks, issued, stores;
     struct observation seen;
     bool cross_check, require_transition;
+    enum assertion_plan plan;
+    struct reset_history history[2];
 };
 struct fault {
     unsigned checkpoint, field;
     uint32_t bits;
     unsigned late, bad;
-    bool sticky;
+    bool sticky, release_on_force;
+    unsigned stale_asserted_reads;
     unsigned target;
     enum outcome outcome;
 };
@@ -102,6 +111,32 @@ static bool observe(struct observation *s,unsigned index,struct request r,unsign
     return true;
 }
 
+static void deliver(struct d11_sample *ram,struct request posted,
+                    struct reset_history *history,bool release_on_force) {
+    if(posted.offset==CLK_CTL && posted.value==7 && release_on_force)ram->reset=0;
+    if(posted.offset==CLK_RESET && ram->ctl==7) {
+        if(posted.value==1) {
+            history->assertions++;
+            if(!ram->reset)history->edges++;
+        } else {
+            history->releases++;
+            history->level_at_release=ram->reset==1;
+        }
+    }
+    *slot(ram,posted.offset)=posted.value;
+}
+
+/* Counterfactual host-only branch. Require one or two fresh reads
+ * before the idle poll. No store receipt is fabricated. The shared guard
+ * still rejects omission. */
+static bool alternate_read(struct d11_guard *g,unsigned value,enum assertion_plan plan) {
+    if(g->second || g->error || g->stage!=D11_ASSERT || !g->pending || value!=1)
+        return d11_stop(g,D11_VALUE);
+    if(plan!=OMIT && plan!=REPLACE_WITH_READ)return d11_stop(g,D11_ORDER);
+    g->stage=plan==OMIT?D11_PRE_CLEAR:D11_ASSERTED;
+    return true;
+}
+
 static bool replay(struct trial *t,struct fault fault) {
     if(t->checks)return false; /* one attempt, including after a refusal */
     const struct image base=fixture(t->live.word[RP_DEVICE]==0x11000e);
@@ -118,6 +153,12 @@ static bool replay(struct trial *t,struct fault fault) {
         for(unsigned i=phase?0:1;i<LENGTH;i++) {
             if(!phase && i==2)continue; /* reset still asserted at first entry */
             struct request r=script[i];
+            bool alternate=t->plan!=KEEP && !phase && g.stage==D11_ASSERT;
+            if(alternate && r.store && r.offset==CLK_RESET && r.value==1) {
+                if(t->plan==OMIT)continue;
+                r=(struct request)GET(RESET);
+            }
+            if(alternate && (r.store || r.offset!=CLK_RESET))goto stop;
             unsigned *cell=slot(&ram,r.offset);
             if(!cell || !stable(t,&base,fault))goto stop;
             uint64_t ticket=d11_issue(&g,now);
@@ -127,10 +168,18 @@ static bool replay(struct trial *t,struct fault fault) {
             /* Model delivery by the next ordered read, even if that read
              * targets STATUS. Never use the issue ticket as delivery proof. */
             if(!r.store && posted.store) {
-                if(effect!=DROP && effect!=ECHO)*slot(&ram,posted.offset)=posted.value;
+                if(effect!=DROP && effect!=ECHO)
+                    deliver(&ram,posted,&t->history[phase],!phase && fault.release_on_force);
                 posted=(struct request){0};
             }
             unsigned value=r.store?r.value:*cell;
+            /* Valid local ticket, but the model returns the old reset
+             * level on one or both pre-release observations. */
+            if(!phase && !r.store && r.offset==CLK_RESET && fault.stale_asserted_reads &&
+               (g.stage==D11_ASSERT || g.stage==D11_ASSERTED)) {
+                fault.stale_asserted_reads--;
+                value=1;
+            }
             bool readback=!r.store && t->seen.pending.store && r.offset==t->seen.pending.offset;
             if(readback) {
                 if(effect==ECHO)value=t->seen.pending.value;
@@ -139,7 +188,9 @@ static bool replay(struct trial *t,struct fault fault) {
                 if(effect==LATE_READ)now+=D11_LIMIT_US+1;
             }
             if(t->issued==fault.bad)value^=0x80000000u;
-            if(!d11_check(&g,r.offset,4,r.store,value,false))goto stop;
+            if(alternate) {
+                if(!alternate_read(&g,value,t->plan))goto stop;
+            } else if(!d11_check(&g,r.offset,4,r.store,value,false))goto stop;
             if(r.store) {
                 unsigned known=r.offset==CLK_CTL?t->seen.ctl:t->seen.reset;
                 if(t->require_transition && known==value)goto stop;
@@ -171,9 +222,11 @@ static void refused(struct trial t,struct fault fault,unsigned issued) {
 }
 
 #include "test_pro112_completion.inc"
+#include "test_pro112_omit.inc"
 
 int main(void) {
     completion_tests();
+    omission_tests();
     d11_guard_tests();
     recovery_tests();
     unsigned cases=0;
