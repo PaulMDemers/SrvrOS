@@ -192,6 +192,9 @@ struct sta_result {
     unsigned tx_idle,other_rx,tx_fault,tx_index,tx_status;
     bool attempted,mastered,published,stopped,fenced,received;
     bool attached, queried, activation, up, powered, io_checked;
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+    bool detach_started, detach_returned, transaction_clean;
+#endif
     struct sta_revision rev;
 };
 struct sta_timer_call { void (*fn)(void *); void *arg; };

@@ -10,6 +10,60 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Air attach-only lifecycle adaptation · 21 December 2026
+
+Based on e628a0ad1 with main ed685b4dd and open PRs reviewed. The
+[hosted Pro owner](../../tools/test_pro112_attach.c) exercises the
+[same STA session](../../kernel/diagnostics/bcm4360_sta.c) as the Airs.
+The Pro changes are confined to the hosted model. No native entry,
+driver activation, PCI access, DMA grant or Air profile change.
+
+**Scope the restrictions to the operation.** The [Air6,1 result](macbookair6-1.md#internal-bcm4360-attach)
+supports a one-shot attach, GET_REVINFO and detach. Keep exact Pro
+platform, PCI, EROM and validated shadow admission. Do not import
+Air bus 3, board 0117, BAR addresses, radio tuple or PCI error clearing.
+The two measured RP03 starting values are acceptable for offline replay
+if unchanged within the attempt. Preserve inherited endpoint errors.
+
+- A prior GET_REVINFO match is unnecessary to **record** a first query.
+  Keep the raw reply separate from approval. Even a clean candidate
+  matching PCI 0134 or shadow 0112 cannot authorize radio preparation.
+  No private reply is currently approved. The public success fixture
+  alone has a deliberately invented approved revision.
+- With a returned core, request its interface, query if available and
+  detach once even on failure or mismatch. With no returned core there
+  is nothing to detach. On timeout abandon the interrupted call and do
+  not call back into the driver. A zero pending count before detach
+  returns does not mean success. Record entry and return separately.
+- Reclaim unowned timers on normal return. Preserve outstanding counts
+  on interruption. Check selectors, PCI state, resource accounting and
+  arena erasure separately. Consume one attempt even on clean success.
+  No preparation, bus master grant, packet queues or network service.
+- Neither a standalone D11 reset experiment nor an electrical trace
+  is required to run this RAM model. A clean driver transaction does
+  not require proving that the card lost power. An interrupted hardware
+  transaction is different. The Air host return does not prove reset.
+  Keep the [independent recovery requirement](macbookpro11-2-bcm4360-reset-trial.md)
+  for uncertain exposure. A qualified full reset could substitute for
+  voltage evidence. No such path was established in this review.
+
+Both Air attach regressions passed. Public Pro tests include 35 mock
+scenarios, six candidate observations and timeout injection during
+attach, query and detach. Restoring the original fixture no longer
+allows a second claim even after mock success. ASan/UBSan passed on
+the public harness.
+
+The pinned private object ran 990 staged cases and 1,917 qualified
+negative replays plus 210 isolated invalid fixtures. Reusing passive
+IOST 1008 twice after a synthetic PHY exchange led to a 32-bit
+ffffffff store request at D11 +228, the RX base low register in the
+Air adapter. The harness cut it off before the queue handler. This
+does not establish the live post-reset status or actual write effects.
+The interrupted receipt retained 28,713 bytes and two timers. No core
+returned, so the private replay did not demonstrate clean detach.
+Next distinguish register probing from queue activation in isolated
+memory. Preserve the stop before DMA or live register access.
+
 ### WLAN voltage and SMC evidence · 21 December 2026
 
 From 17e3a1675 with main ed685b4dd reviewed. **No validated SMC

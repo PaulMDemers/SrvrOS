@@ -39,7 +39,10 @@ static const unsigned baseline[64]={
     [0x58/4]=0x806805,[0x68/4]=0x44ac09,[0x70/4]=WRAP+4096,[0x80/4]=CC+4096,
     [0xac/4]=0x20010,[0xb4/4]=0x00123c10,[0xbc/4]=0x10110143
 };
-static unsigned cfg[64],rom[76],expected_revision;
+static unsigned cfg[64],rom[76];
+#ifndef PRO112_PRIVATE
+static unsigned expected_revision;
+#endif
 static _Alignas(4096) uint8_t regs[32768],ram[2097152],pool[4194304];
 static struct sta_result report;
 static unsigned switches,restores,denied_reads,denied_writes,first_bank;
@@ -670,10 +673,15 @@ static bool model_register(uintptr_t p,unsigned n,bool write) {
     return false;
 }
 static bool model_revision(const struct sta_revision *r) {
+#ifdef PRO112_PRIVATE
+    /* No accepted Pro revision. Never approve a first observation. */
+    return false;
+#else
     /* Only a test fixture supplies a revision. PCI subsystem is a candidate,
      * never proof of STA board identity. PHY and radio are Air hypotheses. */
     return pro112_classify_revision(r)==PRO112_PCI_ID && expected_revision &&
         r->boardrev==expected_revision && r->phy==11 && r->phyrev==1 && r->radio==0x42069000;
+#endif
 }
 static uint64_t clock_us(void) { static uint64_t t;return t+=50; }
 static bool delay_us(uint64_t us) {
@@ -690,7 +698,9 @@ static struct sta_bus ops={
 #include "test_pro112_admission.inc"
 static struct {
     unsigned outstanding,timers,packets;
-    bool restored,scrubbed,quarantined;
+    bool claimed,restored,scrubbed,quarantined;
+    enum pro112_rev_source source;
+    bool observed;
 } retirement;
 static void reset_fixture(void) {
     /* Start an independent synthetic device lifetime. */
@@ -723,20 +733,24 @@ static void reset_fixture(void) {
     memset(visited,0,sizeof visited);
     memset(seen,0,sizeof seen);
     missing=stall=fail_restore=false;
+#ifndef PRO112_PRIVATE
     expected_revision=0;
+#endif
     memset(&report,0,sizeof report);
 }
 static bool attach_and_retire(void) {
+    if(retirement.claimed)return false;
+    retirement.claimed=true;
     authorized=true;
-    bool ok=sta_attach(&ops,&report);
+    bool approved=sta_attach(&ops,&report), restored=true;
     assert(!authorized);
     assert(!bus && !result && !session_os && !timers && !controller && !held_buffer);
     if(cfg[0x70/4]!=baseline[0x70/4]) {
-        if(!fail_restore && !write_cfg(0xac,baseline[0x70/4]))ok=false;
+        if(fail_restore || !write_cfg(0xac,baseline[0x70/4]))restored=false;
         restores++;
     }
     if(cfg[0x80/4]!=baseline[0x80/4]) {
-        if(!write_cfg(0x80,baseline[0x80/4]))ok=false;
+        if(!write_cfg(0x80,baseline[0x80/4]))restored=false;
         restores++;
     }
 #ifdef PRO112_PRIVATE
@@ -756,7 +770,7 @@ static bool attach_and_retire(void) {
     if(stage)permitted+=stage->accepted;
     assert(report.writes==verified_stores);
 #endif
-    retirement.restored=pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
+    retirement.restored=restored && pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
         !report.ring_count && !report.map_count && !report.rx_maps && !report.tx_maps && !report.active &&
         !report.up && !report.powered && report.writes==permitted;
     memset(pool,0,sizeof pool);
@@ -764,19 +778,25 @@ static bool attach_and_retire(void) {
     memset(ram,0,sizeof ram);
     static const uint8_t blank[sizeof pool];
     retirement.scrubbed=!memcmp(pool,blank,sizeof pool);
-    retirement.quarantined=!ok || !retirement.restored || !retirement.scrubbed;
+    /* Never use the queried board as its own approval. A completed
+     * observation can be reviewed even when policy rejects the identity. */
+    retirement.source=report.queried ? pro112_classify_revision(&report.rev) : PRO112_UNKNOWN;
+    retirement.observed=report.transaction_clean && retirement.restored && retirement.scrubbed &&
+        !report.attempted && !report.mastered && !report.published && !report.activation &&
+        !report.received && !report.init_calls && !report.reset_calls;
+    retirement.quarantined=!retirement.observed || !approved;
     assert(retirement.scrubbed);
     return !retirement.quarantined;
 }
 static bool run(unsigned bdf) {
-    if(retirement.quarantined || bdf!=inventory.endpoint_bdf || !pci_profile() || memcmp(cfg,baseline,sizeof cfg) ||
+    if(retirement.claimed || bdf!=inventory.endpoint_bdf || !pci_profile() || memcmp(cfg,baseline,sizeof cfg) ||
        !board_admitted())return false;
     return attach_and_retire();
 }
 
 #ifndef PRO112_PRIVATE
 enum scenario { GOOD, AIR_BOARD, WRONG_BOARD, WRONG_VENDOR, WRONG_REV, WRONG_CORE, WRONG_PHY, WRONG_RADIO, SHADOW_ID, PCI_ID, PORT_DRIFT, AER_DRIFT,
-    QUERY_FAIL, NO_IFACE, ATTACH_FAIL, PENDING, LEAK, STALL, BAD_PRIMARY, BAD_WRAP,
+    QUERY_FAIL, NO_IFACE, ATTACH_FAIL, PENDING, LEAK, STALL, QUERY_STALL, DETACH_STALL, BAD_PRIMARY, BAD_WRAP,
     BAD_ALIGN, BAD_CAP, MASTER_WRITE, OTHER_WINDOW, BAD_SIZE, BAD_MAP_END, BAD_RAM_END,
     MISALIGNED, ROM_END, ROM_WRITE, RAM_READ, UNLISTED, RESTORE_FAIL };
 static enum scenario scenario;
@@ -832,6 +852,7 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned unit,bool pio,voi
 }
 void *wlc_wlcif_get_by_index(void *core,unsigned i) { return scenario==NO_IFACE?NULL:core; }
 int wlc_ioctl(void *core,int cmd,void *buf,int n,void *iface) {
+    if(scenario==QUERY_STALL)timeout(POLL_TIMEOUT,result->step);
     assert(cmd==GET_REVINFO && n==sizeof(struct sta_revision) && iface==core);
     struct sta_revision r={.vendor=0x14e4,.device=0x43a0,.chip=0x4360,.bus=PCI,
         .chiprev=3,.core=42,.phy=11,.phyrev=1,.radio=0x42069000,
@@ -854,6 +875,7 @@ unsigned wlc_detach(void *core) {
     if(scenario==PORT_DRIFT)inventory.port_device=0x10000e;
     if(scenario==AER_DRIFT)inventory.aer[1]^=1;
     detaches++;
+    if(scenario==DETACH_STALL)timeout(POLL_TIMEOUT,result->step);
     return scenario==PENDING;
 }
 static bool never_master(bool enable) { assert(false);return false; }
@@ -972,6 +994,23 @@ int main(int argc,char **argv) {
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     assert(!run(0x200) && report.queried && detaches==1);
+    /* First-contact observations are never approvals. Exercise both port
+     * baselines, both candidate boards and the known Air tuple. */
+    const enum scenario first[]={PCI_ID,SHADOW_ID,AIR_BOARD};
+    for(unsigned n=0;n<6;n++) {
+        reset_fixture();
+        initial_status=inventory.port_device=n<3?0x10000e:0x11000e;
+        synthetic_shadow(FULL_OK,false,0x0634,true);
+        scenario=first[n%3];
+        detaches=0;
+        assert(!run(0x200) && retirement.observed && retirement.quarantined);
+        assert(report.detach_started && report.detach_returned && detaches==1);
+        assert(retirement.source==(scenario==PCI_ID?PRO112_PCI_ID:
+               scenario==SHADOW_ID?PRO112_SHADOW_ID:PRO112_UNKNOWN));
+        assert(report.rev.boardrev==(scenario==AIR_BOARD?0x2205:0x2420));
+        assert(!report.writes && !report.map_count && !report.mastered);
+    }
+    puts("PASS six first-contact observations, clean detach without identity approval");
     for(scenario=GOOD;scenario<=RESTORE_FAIL;scenario++) {
         reset_fixture();
         synthetic_shadow(FULL_OK,false,0x0634,true);
@@ -982,7 +1021,7 @@ int main(int argc,char **argv) {
         assert(retirement.quarantined==(scenario!=GOOD));
         assert(retirement.outstanding==report.allocated && retirement.timers==report.timers &&
                retirement.packets==report.packets && retirement.scrubbed);
-        if(scenario!=GOOD) {
+        {
             unsigned callbacks=report.callbacks;
             /* Rebuild even the identity bytes erased on retirement. */
             memcpy(regs+0x3000,&observed.chip_id,4);
@@ -991,14 +1030,24 @@ int main(int argc,char **argv) {
             if(retirement.restored)assert(pci_profile() && board_admitted());
             assert(!run(0x200) && callbacks==report.callbacks);
         }
-        assert(detaches==(scenario!=STALL && scenario!=ATTACH_FAIL));
+        bool interrupted=scenario==STALL || scenario==QUERY_STALL || scenario==DETACH_STALL;
+        assert(detaches==(scenario!=STALL && scenario!=ATTACH_FAIL && scenario!=QUERY_STALL));
+        assert(report.detach_started==(detaches==1));
+        assert(report.detach_returned==(detaches==1 && scenario!=DETACH_STALL));
+        if(interrupted)assert(!report.transaction_clean && !retirement.observed);
+        if(scenario==PORT_DRIFT || scenario==AER_DRIFT || scenario==RESTORE_FAIL)
+            assert(report.transaction_clean && !retirement.observed);
+        if(scenario==PENDING || scenario==LEAK || scenario==QUERY_FAIL || scenario==NO_IFACE)
+            assert(!report.transaction_clean && !retirement.observed);
+        if(scenario==DETACH_STALL)assert(report.queried && !report.pending && report.step==13);
+        if(scenario==QUERY_STALL)assert(report.attached && !report.queried && report.step==3);
         assert(restores==2 && !report.writes && report.reads==80);
         assert((memcmp(cfg,baseline,sizeof cfg)!=0)==fail_restore);
-        assert(report.timed_out==(scenario==STALL));
+        assert(report.timed_out==interrupted);
         assert(report.pending==(scenario==PENDING));
         assert(report.packets==(scenario==LEAK));
-        if(scenario!=STALL)assert(report.reclaimed==1 && !report.timers);
-        if(scenario!=STALL && scenario!=LEAK)assert(!report.allocated);
+        if(!interrupted)assert(report.reclaimed==1 && !report.timers);
+        if(!interrupted && scenario!=LEAK)assert(!report.allocated);
         if(scenario>=BAD_PRIMARY && scenario<=BAD_SIZE)assert(report.refused==BAD_CFG);
         if(scenario==BAD_MAP_END || scenario==BAD_RAM_END)assert(report.refused==BAD_MAP);
         if(scenario>=MISALIGNED && scenario<=UNLISTED)assert(report.refused==BAD_REG);
@@ -1637,6 +1686,13 @@ int main(int argc,char **argv) {
     assert(stopped_reads==142 && stopped_writes==154 && allocation_failures==16);
     printf("PASS wrapper: %u reads and %u writes stopped, %u allocation failures and clean retry\n",
            stopped_reads,stopped_writes,allocation_failures);
+    /* Replay the passive Pro IO status as a hypothesis after the synthetic
+     * PHY exchange. Intercept the request before any queue handler. */
+    wrapper_case(0x1008,0x1008,3,sizeof pool);
+    assert(report.last_reg==0x228 && offered==UINT32_MAX && report.timed_out && !report.detach_started);
+    assert(!report.transaction_clean && !retirement.observed && retirement.quarantined);
+    assert(retirement.restored && retirement.scrubbed && !report.map_count && !report.mastered);
+    printf("PASS Pro IOST 1008: intercepted +228 value=%08x before access\n",offered);
     assert(qualified_failures && invalid_fixtures);
     printf("PASS private negative scripts: %u qualified failures, %u isolated invalid fixtures\n",
            qualified_failures,invalid_fixtures);

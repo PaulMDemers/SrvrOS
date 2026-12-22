@@ -1807,7 +1807,13 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         if(prepare && out->queried && !out->error && !out->refused && matched_air(&out->rev))
             prepare_radio(&unit,core,iface);
         step(13,"Detaching the driver");
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+        out->detach_started=true;
+#endif
         out->pending=wlc_detach(core);
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+        out->detach_returned=true;
+#endif
     }
     while(timers) {
         wl_free_timer(&unit,timers);
@@ -1819,7 +1825,9 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     return out->ring_count==out->ring_frees && out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
         !out->active && !out->packets && !out->error && !out->down_pending &&
 #ifdef SRVROS_PRO112_ATTACH_MODEL
-        model_revision(&out->rev) &&
+        /* Hosted return reports the transaction only. The owner must
+         * classify the revision separately after retiring the fixture. */
+        out->attached && out->detach_returned && !out->timed_out &&
 #else
         matched_air(&out->rev) &&
 #endif
@@ -1838,7 +1846,9 @@ bool sta_attach(const struct sta_bus *ops,struct sta_result *out) {
     osl_memset(rings,0,sizeof rings);
     osl_memset(buffers,0,sizeof buffers);
     osl_memset(outer_escape,0,sizeof outer_escape);
-    return ok;
+    if(!ok)return false;
+    out->transaction_clean=true;
+    return model_revision(&out->rev);
 #else
     return session(ops,out,false);
 #endif
