@@ -10,6 +10,12 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### WLAN SMC voltage audit scope · 21 December 2026
+
+From 17e3a1675 with main ed685b4dd reviewed. Compare applesmc key
+metadata and the WLAN voltage-monitor net against published mappings.
+No SMC key changes, Wi-Fi device operations or DMA trial.
+
 ### Wi-Fi power and reset witnesses · 21 December 2026
 
 From 7529bb178 with main ed685b4dd reviewed. **No independent endpoint
