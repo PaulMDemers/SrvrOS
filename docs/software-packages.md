@@ -360,8 +360,8 @@ in place. A successful CA update remains active even if the application
 catalog fails later. Explicit CA profiles and offline searches skip this
 channel. The boot bundle and other programs' trust files remain unchanged.
 
-This is an update-time check, with no background service. Expired metadata
-can establish the last generation during refresh. Package downloads require
+Expired metadata can establish the last generation during refresh.
+Package downloads require
 a current record. Loss or restoration of the writable volume can lose the
 local rollback history. The minimum in the image remains in force. A
 damaged record or expired signing root requires administrator recovery.
@@ -371,6 +371,40 @@ online TUF root rotation.
 
 Run `make vm-auto-ca` in the paired SrvrAppRepo checkout to exercise two
 generations with disposable policy and signing keys.
+
+### Background trust refresh
+
+On a fresh standard system disk, the build enables `ca-refresh` when
+`initramfs/etc/ssl/ca-update.conf` is present. Otherwise the service starts
+disabled. Existing disks retain their service configuration. After provisioning
+the image policy, use the following Terminal commands to inspect or change it.
+
+```sh
+service ca-refresh check-config
+service enable ca-refresh
+service ca-refresh status
+service ca-refresh tail 20
+service disable ca-refresh
+```
+
+The boot supervisor `svscan` runs `/fat/bin/ca-refresh` independently of
+login. The worker checks for an initialized interface, an IPv4 address
+and no known link outage every 15 seconds while offline. It can use
+outbound-only links. Once online it checks the pinned CA origin immediately.
+After success it sleeps for six hours. Failures, including contention for
+the shared writer lock, retry after 15 seconds, doubling to a one-hour
+maximum. A successful check resets the delay. Restarting the service
+or rebooting starts a new schedule. The supervisor rotates
+`/fat/var/log/ca-refresh.log` at 16 KiB.
+
+The worker only refreshes the shared CA record. It has no profile or app
+catalog to update. Disabling it leaves foreground `srvpkg update` checks
+in place. The scheduler cannot renew expired publisher metadata. The
+publisher must continue issuing signed snapshots on time.
+
+Run `make test-srvpkg` to simulate link changes, interrupted sleep and
+retry timing. Run `make vm-background-ca` in SrvrAppRepo for the boot,
+temporary outage, recovery and disable flow.
 
 ## System installation
 

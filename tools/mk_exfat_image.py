@@ -165,7 +165,7 @@ def bundle_files(root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--air61-home|--air62-home|--trackpad-desktop|--probe-userspace] [--work-disk|--work-disk-1g] [--sdk=DIR [--kernel-src=DIR] [--system-src=DIR]] [--wallpapers=DIR] [--schedule-ca] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
@@ -204,6 +204,7 @@ def main():
     default_names = ["hello", "cat", "webd", "httpget", "udpdns", "udpecho", "netstat", "ifconfig", "route",
                      "arp", "ping", "host", "netcheck", "netabi", "tcpstress", "sysabi", "spin", "ui", "desktop", "displayd", "gui", "surfacedemo", "gui2demo", "calc", "notes", "textedit",
                      "paint"]
+    schedule_ca = False
     app_names = []
     app_data = {}
     sdk = None
@@ -212,6 +213,9 @@ def main():
     air62_checklist = False
     ssd_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+        if arg == "--schedule-ca":
+            schedule_ca = True
+            continue
         if arg=="--air62-ssd-checklist" and profile=="--compact-desktop":
             ssd_checklist=True
             continue
@@ -357,6 +361,15 @@ def main():
             b"restart=always\n"
             b"max_log=16384\n"),
     ]
+    if "ca-refresh" in app_data:
+        enabled = "true" if schedule_ca else "false"
+        service_files.append(("ca-refresh.svc", (
+            "command=/fat/bin/ca-refresh\n"
+            "process=ca-refresh\n"
+            "log=/fat/var/log/ca-refresh.log\n"
+            f"enabled={enabled}\n"
+            "restart=always\n"
+            "max_log=16384\n").encode("ascii")))
     help_files = [
         ("daily112.txt", b"Ten-minute desktop trial - RAM only. Keep AC and USB.\n"
          b"Speed 3, acceleration on. Use disposable notes. No sleep.\n\n"
