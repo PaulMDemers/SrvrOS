@@ -10,6 +10,14 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### ChipControl and attach cleanup scope · 21 December 2026
+
+From 7bfedf405 with main ed685b4dd reviewed. Compare Air attach
+permissions with Pro ChipControl requests, then test isolated RAM
+replay and failure retirement in the hosted STA adapter and Pro harness.
+Keep the private pin, Air behavior and physical write restrictions.
+No hardware access, native attachment or DMA.
+
 ### Air attach audit and Pro admission · 21 December 2026
 
 **Hosted replay only.** [Air6,1](macbookair6-1.md#internal-bcm4360-attach)
