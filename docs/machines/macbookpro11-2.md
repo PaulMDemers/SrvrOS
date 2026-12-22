@@ -10,12 +10,35 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Wrapper propagation and native trial scope · 21 December 2026
+### D11 propagation and reset reassertion · 21 December 2026
 
-From 091256d45 with main ed685b4dd reviewed. Separate visible reset
-state from core transitions in the offline hold fixture, sweep reassertion
-timing and document native trial entry, stop and recovery criteria.
-No hardware operations, driver attachment or DMA.
+**Native trial remains blocked.** See the [trial criteria and recovery
+requirements](macbookpro11-2-bcm4360-reset-trial.md). A forced-clock
+stop requires a qualified exit even if the proposal never runs the MAC.
+
+Run `make test-pro112-preserve`. Both phases are isolated fixtures.
+With 30,012 release schedules the model compared internal delay, feedback
+delay and a command latch. The first two produced identical monotone
+observations at equal delay. A latch could report two lows even for
+a stuck core. No CPU cache fault is required for that hypothetical case.
+
+The 462 initially released assertion schedules vary wrapper delivery
+0–20 µs and internal delay 0–21 µs. A command latch can hide 189 core
+holds shorter than the modeled 10 µs. In 197 other schedules release
+was issued at or before core assertion, so command ordering is unresolved.
+
+The 16,368 rebound schedules use 0 or 10 µs feedback lag, 0–10 µs from
+the last read to decision, onset 1–31 µs after core release and widths
+1–11 µs or persistent. Of these, 3,300 were detected at confirmation,
+7,260 began by the decision without detection (2,770 still asserted),
+and 5,808 began later. With instantaneous feedback, truthful lows at
+0 and 10 µs can precede reassertion at 11 µs. The trace-only branch
+would issue the run store. Containment blocked it in every case.
+
+These counts describe synthetic schedules only. No silicon timing or
+failure rate was measured. ASan, UBSan, 148 Python tests, the exact
+kernel audit and the 12-session archive replay passed. No hardware
+access, driver attachment, DMA, installation or boot change.
 
 ### BCM4360 MMIO freshness audit · 21 December 2026
 

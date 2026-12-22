@@ -12404,7 +12404,7 @@ build/tests/pro112-pciepi$(HOST_EXE): tools/test_pro112_fence.c tools/test_pro11
 test-pro112-preserve: build/tests/pro112-preserve$(HOST_EXE)
 	$<
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_inherited.py
-build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_completion.inc tools/test_pro112_omit.inc tools/test_pro112_reset_timing.inc tools/test_pro112_hold.inc tools/test_pro112_containment.inc
+build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_completion.inc tools/test_pro112_omit.inc tools/test_pro112_reset_timing.inc tools/test_pro112_hold.inc tools/test_pro112_containment.inc tools/test_pro112_propagation.inc tools/test_pro112_reassert.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 

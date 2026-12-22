@@ -4,10 +4,11 @@
 enum { HOLD_US=10, POLL_US=10, RELEASE_LIMIT=5000 };
 struct hold_fault {
     unsigned assertion_lag, release_lag, oversleep;
+    struct propagation path;
     bool drop_assert, drop_clear, glitch;
     unsigned stale_high, stale_low, old_ticket, corrupt, invert;
     unsigned repeat_last_reset;
-    bool rebound_after_low;
+    bool repeat_after_low;
 };
 enum release_policy { REQUIRE_INDEPENDENT, TRACE_ONLY };
 struct hold_result {
@@ -79,13 +80,13 @@ static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out,
             unsigned lows=0;
             for(;;) {
                 uint64_t elapsed=g.now-out->clear_issue;
-                if(!f.drop_clear && elapsed>=f.release_lag)ram.reset=0;
+                if(!f.drop_clear && elapsed>=f.release_lag)
+                    ram.reset=wrapper_reset_at(&f.path,elapsed-f.release_lag);
                 out->polls++;
-                if(f.rebound_after_low && lows)ram.reset=1;
                 value=out->polls<=f.stale_low?0:ram.reset;
                 /* Replay the previous RESETCTRL observation specifically.
                  * The intervening RESETSTATUS read is a different address. */
-                if(f.repeat_last_reset && out->polls>f.stale_low && (!f.rebound_after_low || lows)) {
+                if(f.repeat_last_reset && out->polls>f.stale_low && (!f.repeat_after_low || lows)) {
                     assert(out->reads>=2);
                     value=out->levels[out->reads-1];
                     f.repeat_last_reset--;
@@ -102,12 +103,18 @@ static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out,
             if(!d11_check(&g,CLK_RESET,4,false,value,false))goto stop;
             continue;
         }
+        if(g.stage==D11_RUN) {
+            if(!d11_advance(&g,f.path.decision_gap_us))goto stop;
+            /* Hidden truth is only for assertions about the outcome. */
+            uint64_t elapsed=g.now-out->clear_issue;
+            out->reset_at_decision=f.drop_clear || elapsed<f.release_lag ||
+                core_reset_at(&f.path,elapsed-f.release_lag);
+        }
         if(g.stage==D11_RUN && policy!=TRACE_ONLY) {
             /* No independent completion source exists in this fixture.
              * Stop before issuing even a local ticket for IOCTL=5. */
             out->decision=g.now;
             out->unconfirmed=true;
-            out->reset_at_decision=ram.reset!=0;
             d11_stop(&g,D11_DENIED);
             goto stop;
         }
@@ -132,7 +139,7 @@ static bool hold_replay(bool second,struct hold_fault f,struct hold_result *out,
             *cell=value;
             if(value==5) {
                 out->run_stores++;
-                out->running_in_reset=ram.reset!=0;
+                out->running_in_reset=out->reset_at_decision;
             }
         }
     }
@@ -249,7 +256,7 @@ static void last_reset_tests(void) {
          * followed by reset reassertion can also be hidden by one repeat. */
         struct hold_fault old={.drop_clear=true,.stale_low=1,.repeat_last_reset=1};
         assert(hold_case(phase,old,true,4).running_in_reset);
-        struct hold_fault bounce={.rebound_after_low=true};
+        struct hold_fault bounce={.path={.reassert_us=1},.repeat_after_low=true};
         hold_case(phase,bounce,false,3);
         /* Inject a repeat only after the first truthful low. */
         bounce.repeat_last_reset=1;
