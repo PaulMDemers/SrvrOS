@@ -2,6 +2,24 @@
 
 ## Self-hosted developer tools
 
+### Merged Git streaming validation
+
+On December 22 the Q35 KVM guest cloned SrvrOS `0b5f15296`, SrvrApps
+`6815962d`, SrvrUI `29001462`, SrvrPorts `88f7a4c4` and the three
+required upstream submodules from GitHub. All 11,304 files matched
+their Git blobs. The same session rebuilt and exported a 208 MiB UEFI
+USB image. A second VM booted it with no network or source disks,
+compiled and ran C and opened Sketch with its welcome resource. See
+[the verified workspace](../git-https.md#verified-workspace) for
+the digest and launch command. Evidence is in
+`.local/devkit/validated-0b5f15296`. Physical USB boot remains unverified.
+
+After the CA and catalog refresh changes landed, the checkout pin
+advanced to `56bd10431` to include `repo_ca.c` and `refresh_schedule.h`.
+Host checks reconstructed all 1,706 checkout inputs and ran all 113
+userspace commands with the TinyCC port and rebuilt bootstrap runtime.
+The offline boot above covers the earlier revision.
+
 ### Git streaming integration
 
 The December 22 Q35 KVM run used merged SrvrOS `3f191f990`, SrvrApps
@@ -12,7 +30,7 @@ large archives. It prepared 1,699 inputs, rebuilt the system and exported
 a 208 MiB UEFI USB image. Both filesystems passed their checks and all
 11,296 working files matched the committed blobs. An independent offline
 boot compiled and ran C and loaded the Sketch welcome resource. See
-[Git HTTPS](../git-https.md#verified-workspace) for the image digest
+[Git HTTPS](../git-https.md#previous-seed) for the image digest
 and launch command. Evidence is in `.local/devkit/merged-sources`.
 Physical USB validation remains open.
 
