@@ -498,6 +498,19 @@ existing peer hold, no downstream access on wake and no DMA restart.
 The matched pins, integration point ed685b4dd and separate scope of
 PRs #681 and #590 are unchanged.
 
+**Two preparation refusals before S3.** Revision 15 f9386e73425a0025
+from 5b5cff8a5 produced session-0006632f25b04a20-00 and
+session-0006632f27000b09-00 on port 13. Verified all seven hashes,
+the installed image, recovery and both startup and exit snapshots.
+Both passed USB ownership, stopped before the first bridge receipt with
+signal=0 and kept USB online. The rapid automatic returns give no wake
+result. The exact failed register is unknown.
+
+Next scope covers validation of disabled 64-bit bridge windows, stable
+identity and field-specific preparation diagnostics. Keep all other
+device and activity gates. No change to the matched pins, integration
+point ed685b4dd or the scope of PRs #681 and #590.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
