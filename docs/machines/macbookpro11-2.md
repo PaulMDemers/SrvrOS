@@ -10,6 +10,15 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 pre-attach PCI comparison · 21 December 2026
+
+Based on f6eb8f468 with main ed685b4dd and open PRs reviewed. Use the
+standalone Pro11,2 WLAN diagnostic to sample 0x88 and 0xd4 twice per
+pass on 02:00.0 before attachment. Compare stable native dwords with
+the Ubuntu capture. Keep the peer and fence profiles unchanged. No
+WLAN writes, BAR access, DMA grant or driver attachment. Native values
+remain unknown until the matching USB session passes verification.
+
 ### Ubuntu PCI pair comparison · 21 December 2026
 
 **Clean hosted attach, GET_REVINFO and detach with the operator's
