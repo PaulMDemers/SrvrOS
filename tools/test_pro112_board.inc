@@ -41,13 +41,35 @@ static void board_case(unsigned sprom,unsigned d4,uint32_t pci,uint16_t product,
     assert(!memcmp(cfg,baseline,sizeof cfg));
 }
 
-static void board_cases(const char *path) {
+/* Compare after the reference replay, before any altered input. The live
+ * response is evidence only. It must never seed the simulated replies. */
+static void compare_ubuntu_sta(const char *path) {
+    const struct sta_revision *r=&report.rev;
+    char expected[256],line[sizeof expected];
+    assert(report.queried && report.detach_returned && !report.pending && !report.allocated);
+    int n=snprintf(expected,sizeof expected,
+        "pro112sta v1 pci=0000:02:00.0 ioctl=98 rc=0 device=%04x:%04x "
+        "board=%04x:%04x rev=%04x chip=%04x chiprev=%u core=%u "
+        "phy=%u phyrev=%u analog=%u radio=%08x bus=%u nvram=%u pending=0 bytes=0\n",
+        r->vendor,r->device,r->board_vendor,r->board,r->boardrev,r->chip,r->chiprev,
+        r->core,r->phy,r->phyrev,r->analog,r->radio,r->bus,r->nvram);
+    assert(n>0 && (size_t)n<sizeof expected);
+    FILE *f=fopen(path,"rb");
+    assert(f && fread(line,1,sizeof line,f)==(size_t)n && feof(f) && !ferror(f));
+    assert(!memcmp(line,expected,(size_t)n));
+    fclose(f);
+    printf("PASS hosted GET_REVINFO matches Ubuntu STA board %04x:%04x rev %04x and radio %08x\n",
+           r->board_vendor,r->board,r->boardrev,r->radio);
+}
+
+static void board_cases(const char *path,const char *receipt) {
     unsigned sprom,d4;
     read_ubuntu_pair(path,&sprom,&d4);
     /* Reference, then isolated changes to PCI product, PCI vendor, R11
      * product, R11 vendor and R11 revision. Zero tests the fallback. */
     board_case(sprom,d4,0x0134106b,0x112,0x106b,0x2420,0x134);
     assert(retirement.source==PRO112_PCI_ID);
+    if(receipt)compare_ubuntu_sta(receipt);
     board_case(sprom,d4,0x0132106b,0x112,0x106b,0x2420,0x132);
     board_case(sprom,d4,0x0134106a,0x112,0x106b,0x2420,0x112);
     board_case(sprom,d4,0x0134106b,0x113,0x106b,0x2420,0x113);

@@ -1521,7 +1521,10 @@ int main(int argc,char **argv) {
         phy_cases(argv[2]);
         return 0;
     }
-    if(argc==3 && !strcmp(argv[1],"--board-source")) { board_cases(argv[2]);return 0; }
+    if((argc==3 || argc==4) && !strcmp(argv[1],"--board-source")) {
+        board_cases(argv[2],argc==4?argv[3]:NULL);
+        return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"--descriptors")) { descriptor_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }
     assert(argc==1);

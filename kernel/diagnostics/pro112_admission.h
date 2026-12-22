@@ -49,8 +49,8 @@ static inline bool pro112_shadow_matches(const struct r11_result *r) {
     return r && r->verdict==R11_VALID && r->guards==4 && r->passes==2 && r->loads==468;
 }
 
-/* No measured Pro STA identity yet. Record what a completed GET_REVINFO
- * resembles without turning the first observation into an allowlist. */
+/* The Ubuntu STA sample matched the PCI product and shadow revision.
+ * Classify the product only. This observation grants no native access. */
 enum pro112_rev_source { PRO112_UNKNOWN, PRO112_PCI_ID, PRO112_SHADOW_ID };
 static inline enum pro112_rev_source pro112_classify_revision(const struct sta_revision *r) {
     if(!r || r->vendor!=0x14e4 || r->device!=0x43a0 || r->bus!=1 ||

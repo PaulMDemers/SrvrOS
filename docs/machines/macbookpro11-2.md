@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-21. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-22. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,51 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### BCM4360 STA board measured under Ubuntu · 22 December 2026
+
+**The live STA query returned Apple 106b:0134 revision 0x2420.**
+This matches the prediction recorded before the query. The R11
+product differs as expected from the earlier board selection study.
+
+| Source | Vendor and product | Board revision |
+| --- | --- | --- |
+| PCI subsystem at +0x2c | 106b:0134 | Not encoded there |
+| R11 shadow, two identical CRC-verified passes | 106b:0112 | 0x2420 |
+| Hosted STA on reference inputs | 106b:0134 | 0x2420 |
+| [Ubuntu STA GET_REVINFO](../../tools/fixtures/pro112-ubuntu-sta.txt) | 106b:0134 | 0x2420 |
+
+Based on 796b6c950 with main 86cca508e and open PRs reviewed. At
+00:21 EST the operator ran one temporary Ubuntu 7.0.0-48-generic
+probe on 0000:02:00.0. A local Linux wrapper used the same unmodified
+Broadcom STA 6.30.223.271 amd64 object as the simulation. The launcher released
+the bridge. The driver attached to the actual card, obtained the
+68-byte command 98 response before network registration and detached.
+The saved line and same-boot kernel journal agree. This checks real
+hardware inputs using the same driver implementation.
+
+The query returned 0, with BCM4360 rev 3, core 42, PHY 11 rev 1 and
+radio 0x42069000. STA analog 0 agrees with the driver's fixed output.
+The independently observed raw PHY word remains 0xcb01. The detach
+reported no pending callbacks and the wrapper counted zero outstanding
+bytes. The module unloaded. Linux restored bcma-pci-bridge and
+enumerated the D11 child as bcma1:1. Stock b43 again stopped at the
+unsupported PHY with error -95. The child remained unbound. Selected
+PCI fields and endpoint AER counters matched before and after.
+
+**Kernel warning during module initialization.** Before PCI driver
+registration, Ubuntu logged an unpatched return thunk in the wl
+getvar path and disabled lock debugging following the kernel taint.
+The [taint flags](https://docs.kernel.org/admin-guide/tainted-kernels.html)
+changed from 12288 to 12801, adding proprietary module and warning
+to the existing external and unsigned module flags. These persist
+until reboot. Preserve the observation and avoid repeating the probe.
+
+The host-only `make test-pro112-attach-local` board sweep now compares
+the reference response to the complete captured line after the replay.
+The Ubuntu, warm and cold PCI inputs all matched. This is one Ubuntu
+measurement. SrvrOS native attach, reset recovery and DMA requirements
+remain unchanged.
 
 ### BCM4360 radio measured under Ubuntu · 21 December 2026
 

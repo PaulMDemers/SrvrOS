@@ -12438,7 +12438,7 @@ endif
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --access-policy | build/tests/pro112-air-access$(HOST_EXE) --compare
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --ubuntu-pair tools/fixtures/pro112-ubuntu-pci-pair.txt | build/tests/pro112-air-access$(HOST_EXE) --ubuntu-pair
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --phy-source tools/fixtures/pro112-ubuntu-pci-pair.txt tools/fixtures/pro112-ubuntu-radio.txt | build/tests/pro112-air-access$(HOST_EXE) --phy-source
-	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --board-source tools/fixtures/pro112-ubuntu-pci-pair.txt
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --board-source tools/fixtures/pro112-ubuntu-pci-pair.txt tools/fixtures/pro112-ubuntu-sta.txt
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112"
 
 # Synthetic, host-only shadow checks. No firmware, device or STA dependency.

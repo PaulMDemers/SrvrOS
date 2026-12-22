@@ -88,3 +88,12 @@ Word 0 is the full radio revision and word 1 is the radio ID.
 The host test checks the whole line because the STA query preserves
 only four revision bits. See the [unit record](../../docs/machines/macbookpro11-2.md#current-handoff)
 for capture conditions. No native permissions follow from this fixture.
+
+`pro112-ubuntu-sta.txt` records one live GET_REVINFO result on the
+MacBookPro11,2 internal BCM4360 on 2026-12-22. The temporary Ubuntu
+diagnostic queried Broadcom STA before network registration. The
+hosted board test compares the output of the reference case to this
+line before changing any simulated input. The line includes the
+driver's board ID, revision and detach counters. See the
+[unit record](../../docs/machines/macbookpro11-2.md#current-handoff)
+for the separate R11 product, kernel warning and recovery checks.
