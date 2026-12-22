@@ -304,6 +304,8 @@ struct process {
     uint64_t mapping_count;
     struct process_mmap_region mmap_regions[PROCESS_MAX_MMAP_REGIONS];
     uint64_t mmap_next;
+    uint64_t rollback_base, rollback_end;
+    bool retirement_mismatch;
     struct process_user_thread user_threads[PROCESS_MAX_USER_THREADS];
     uint64_t next_thread_id;
     struct scheduler_wait_queue thread_wait_queue;
@@ -2071,7 +2073,7 @@ static bool validate_elf(const uint8_t *data, uint64_t size, const struct elf64_
 }
 
 static bool map_process_page_mode(struct process *process, uint64_t virtual_page, uint64_t flags,bool service) {
-    if (process == NULL || process->mapping_count >= PROCESS_MAX_MAPPINGS ||
+    if (process == NULL || process->retirement_mismatch || process->mapping_count >= PROCESS_MAX_MAPPINGS ||
         (process->mapping_count && !process->mappings)) {
         if(service && (!process || !process->private_build))console_printf("run: map page rejected process=%x count=%u limit=%u virt=%x\n",
             (uint64_t)process,
@@ -2147,69 +2149,123 @@ static int64_t process_mapping_index(struct process *process, uint64_t virtual_p
     return -1;
 }
 
-static void process_unmap_mapping_at(struct process *process, uint64_t index) {
+static enum vmm_retirement process_unmap_mapping_at(struct process *process, uint64_t index) {
     uint64_t irq = process_irq_save();
-    process_futex_invalidate_page(process, process->mappings[index].virtual_address);
-    uint64_t physical = 0;
-    if (vmm_unmap_page_in_space(process->address_space,
-            process->mappings[index].virtual_address, &physical)) {
-        pmm_free_frame(physical);
-    } else if (process->mappings[index].physical_address != 0) {
-        pmm_free_frame(process->mappings[index].physical_address);
+    if (process->retirement_mismatch || index >= process->mapping_count) {
+        process_irq_restore(irq);
+        return VMM_RETIRE_MISMATCH;
     }
-    process->mappings[index] = process->mappings[--process->mapping_count];
+    uint64_t page = process->mappings[index].virtual_address;
+    uint64_t physical = process->mappings[index].physical_address;
+    enum vmm_retirement result = vmm_try_unmap_user_page(process->address_space, page, physical);
+    /* An inconsistent live image must never be retried against a later
+     * coincidental match. Quarantine the whole remaining ownership set. */
+    if (result == VMM_RETIRE_MISMATCH) process->retirement_mismatch=true;
+    if (result == VMM_RETIRED) {
+        process_futex_invalidate_page(process, page);
+        pmm_free_frame(physical);
+        process->mappings[index] = process->mappings[--process->mapping_count];
+    }
     process_irq_restore(irq);
+    return result;
 }
 
 static bool process_unmap_tracked_page(struct process *process, uint64_t virtual_page) {
     int64_t index = process_mapping_index(process, virtual_page);
-    if (index < 0) return false;
-    process_unmap_mapping_at(process, (uint64_t)index);
-    return true;
+    return index >= 0 && process_unmap_mapping_at(process, (uint64_t)index) == VMM_RETIRED;
 }
 
-static bool process_unmap_tracked_page_checked(struct process *process,uint64_t page) {
-    int64_t i=process_mapping_index(process,page);uint64_t physical=0;
-    if(i<0 || !vmm_virt_to_phys_in_space(process->address_space,page,&physical) ||
-       physical!=process->mappings[i].physical_address)return false;
-#ifndef SRVROS_PRO121_PROCESS_VM
-    process_futex_invalidate_page(process,page);
-#endif
-    uint64_t removed=0;
-    if(!vmm_unmap_page_in_space(process->address_space,page,&removed) || removed!=physical)return false;
-#ifdef SRVROS_PRO121_PROCESS_VM
-    /* The VM retries denied retirement with the original futex intact. */
-    process_futex_invalidate_page(process,page);
-#endif
-    pmm_free_frame(physical);process->mappings[i]=process->mappings[--process->mapping_count];return true;
-}
-
-static void cleanup_process_mappings(struct process *process) {
-    if (process == NULL) {
-        return;
-    }
-
-    /* Publish each removed mapping before a service window. No freed frame
-     * remains in the live tracking prefix, including failure/rollback cleanup. */
+static enum vmm_retirement cleanup_process_mappings(struct process *process) {
+    if (process->retirement_mismatch || process->mapping_count>PROCESS_MAX_MAPPINGS ||
+        (process->mapping_count && !process->mappings)) return VMM_RETIRE_MISMATCH;
     unsigned batch=0;
-    while(process->mapping_count) {
-        if(process->private_retiring) {
-            uint64_t page=process->mappings[process->mapping_count-1].virtual_address;
-            if(!process_unmap_tracked_page_checked(process,page))for(;;)PROCESS_ARCH_HALT();
-        } else process_unmap_mapping_at(process,process->mapping_count-1);
-        if(!(++batch&31))process_service_checkpoint();
+    while (process->mapping_count) {
+        enum vmm_retirement result=process_unmap_mapping_at(process,process->mapping_count-1);
+        if (result != VMM_RETIRED) return result;
+        if (!(++batch&31)) process_service_checkpoint();
     }
     struct process_mapping *retired=process->mappings;
     process->mappings=NULL;
-    if(retired) kfree(retired);
-    for (uint64_t i = 0; i < PROCESS_MAX_MMAP_REGIONS; i++) {
-        process->mmap_regions[i].used = false;
+    if (retired) kfree(retired);
+    return VMM_RETIRED;
+}
+
+/* A dying image may outlive its process slot (including exec and failed
+ * loads). Each registered root can own at most one slot. No allocation
+ * is needed on the failure path. No process or futex pointers escape. */
+struct retired_image {
+    uint64_t root, count;
+    struct process_mapping *mappings;
+    bool claimed, quarantined;
+};
+static struct retired_image retired_images[VMM_MAX_ADDRESS_SPACES];
+
+static void retire_process_storage(struct process *process) {
+    enum vmm_retirement result=cleanup_process_mappings(process);
+    uint64_t irq=process_irq_save();
+    if (result==VMM_RETIRED && process->address_space)
+        result=vmm_try_destroy_address_space(process->address_space);
+    if (result!=VMM_RETIRED) {
+        /* Losing an owner here would allow stale aliases or duplicate frees. */
+        if (!process->address_space) __builtin_trap();
+        struct retired_image *slot=NULL;
+        for (unsigned i=0;i<VMM_MAX_ADDRESS_SPACES;i++) {
+            if (retired_images[i].root==process->address_space) __builtin_trap();
+            if (!slot && !retired_images[i].root) slot=&retired_images[i];
+        }
+        if (!slot) __builtin_trap();
+        *slot=(struct retired_image){.root=process->address_space,.count=process->mapping_count,
+            .mappings=process->mappings,.quarantined=result==VMM_RETIRE_MISMATCH};
     }
-    process->mmap_next = USER_MMAP_BASE;
+    process->address_space=0;
+    process->mapping_count=0;
+    process->mappings=NULL;
+    process->retirement_mismatch=false;
+    process->rollback_base=process->rollback_end=0;
+    for (uint64_t i=0;i<PROCESS_MAX_MMAP_REGIONS;i++) process->mmap_regions[i].used=false;
+    process->mmap_next=USER_MMAP_BASE;
+    process_irq_restore(irq);
+}
+
+/* Retry before allocating another root. A claimed slot stays private
+ * across service windows. Stop on the first refusal for each image. */
+static void retry_retired_images(void) {
+    for (unsigned i=0;i<VMM_MAX_ADDRESS_SPACES;i++) {
+        struct retired_image *slot=&retired_images[i];
+        uint64_t irq=process_irq_save();
+        if (!slot->root || slot->claimed || slot->quarantined) {
+            process_irq_restore(irq);
+            continue;
+        }
+        slot->claimed=true;
+        enum vmm_retirement result=VMM_RETIRED;
+        unsigned batch=0;
+        while (slot->count) {
+            struct process_mapping *m=&slot->mappings[slot->count-1];
+            result=vmm_try_unmap_user_page(slot->root,m->virtual_address,m->physical_address);
+            if (result!=VMM_RETIRED) break;
+            pmm_free_frame(m->physical_address);
+            slot->count--;
+            process_irq_restore(irq);
+            if (!(++batch&31)) process_service_checkpoint();
+            irq=process_irq_save();
+        }
+        if (result==VMM_RETIRED) result=vmm_try_destroy_address_space(slot->root);
+        struct process_mapping *released=NULL;
+        if (result==VMM_RETIRED) {
+            released=slot->mappings;
+            *slot=(struct retired_image){0};
+        } else {
+            slot->quarantined=result==VMM_RETIRE_MISMATCH;
+            slot->claimed=false;
+        }
+        process_irq_restore(irq);
+        if (released) kfree(released);
+    }
 }
 
 void process_refresh_mappings(struct process *process) {
-    if (process == NULL || process->address_space == 0) {
+    if (process == NULL || process->retirement_mismatch || process->address_space == 0) {
         return;
     }
 
@@ -2420,8 +2476,7 @@ static bool process_setup_tls_block_mode(struct process *process, unsigned slot,
     for (; mapped < mapped_length; mapped += PAGE_SIZE) {
         if (!map_process_page_mode(process, base + mapped, VMM_PAGE_USER | VMM_PAGE_WRITABLE | VMM_PAGE_NO_EXECUTE,service)) {
             for (uint64_t rollback = 0; rollback < mapped; rollback += PAGE_SIZE) {
-                if(service)(void)process_unmap_tracked_page(process,base+rollback);
-                else (void)process_unmap_tracked_page_checked(process,base+rollback);
+                (void)process_unmap_tracked_page(process,base+rollback);
             }
             return false;
         }
@@ -2429,15 +2484,13 @@ static bool process_setup_tls_block_mode(struct process *process, unsigned slot,
     if (process->tls_filesz != 0 &&
         !user_space_write_mode(process, base, process->tls_template, process->tls_filesz,service)) {
         for (uint64_t rollback = 0; rollback < mapped_length; rollback += PAGE_SIZE) {
-            if(service)(void)process_unmap_tracked_page(process,base+rollback);
-                else (void)process_unmap_tracked_page_checked(process,base+rollback);
+            (void)process_unmap_tracked_page(process,base+rollback);
         }
         return false;
     }
     if (!user_space_write_mode(process, thread_pointer, &thread_pointer, sizeof(thread_pointer),service)) {
         for (uint64_t rollback = 0; rollback < mapped_length; rollback += PAGE_SIZE) {
-            if(service)(void)process_unmap_tracked_page(process,base+rollback);
-                else (void)process_unmap_tracked_page_checked(process,base+rollback);
+            (void)process_unmap_tracked_page(process,base+rollback);
         }
         return false;
     }
@@ -2469,6 +2522,7 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     if (process == NULL || process->address_space != 0) {
         return SRV_ERR_NOMEM;
     }
+    retry_retired_images();
     if (!vmm_create_address_space(&process->address_space)) {
         if(!view)console_write("run: failed to create address space\n");
         return SRV_ERR_NOMEM;
@@ -2487,16 +2541,14 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     if(!error && view)vfs_note_read(node);
 #endif
     if (error) {
-        vmm_destroy_address_space(process->address_space);
-        process->address_space = 0;
+        retire_process_storage(process);
         return error;
     }
 
     if (!validate_elf(data, size, &header)) {
         if(!view)console_printf("run: invalid executable: %s\n", path);
         if(!view)vfs_release_data(node, data);
-        vmm_destroy_address_space(process->address_space);
-        process->address_space = 0;
+        retire_process_storage(process);
         return SRV_ERR_NOEXEC;
     }
 
@@ -2518,8 +2570,7 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
 
     if (!choose_process_stack_top(image_end, stack_top, &stack_top,view!=NULL)) {
         if(!view)vfs_release_data(node, data);
-        vmm_destroy_address_space(process->address_space);
-        process->address_space = 0;
+        retire_process_storage(process);
         return SRV_ERR_NOMEM;
     }
 
@@ -2527,9 +2578,7 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
         if (programs[i].type == PT_LOAD && !load_segment(process, data, size, &programs[i])) {
             if(!view)console_printf("run: failed to load segment %u\n", i);
             if(!view)vfs_release_data(node, data);
-            cleanup_process_mappings(process);
-            vmm_destroy_address_space(process->address_space);
-            process->address_space = 0;
+            retire_process_storage(process);
             return SRV_ERR_NOMEM;
         }
     }
@@ -2537,27 +2586,21 @@ static int64_t load_elf_image_source(const char *path, struct process *process, 
     if (tls_program != UINT64_MAX &&
         !process_capture_tls_template(process, data, size, &programs[tls_program])) {
         if(!view)vfs_release_data(node, data);
-        cleanup_process_mappings(process);
-        vmm_destroy_address_space(process->address_space);
-        process->address_space = 0;
+        retire_process_storage(process);
         return SRV_ERR_NOMEM;
     }
 
     if (!process_setup_tls_block(process, 0, &process->tls_base, &process->tls_thread_pointer)) {
         if(!view)console_write("run: failed to map TLS block\n");
         if(!view)vfs_release_data(node, data);
-        cleanup_process_mappings(process);
-        vmm_destroy_address_space(process->address_space);
-        process->address_space = 0;
+        retire_process_storage(process);
         return SRV_ERR_NOMEM;
     }
 
     if (!map_user_stack(process, stack_top)) {
         if(!view)console_write("run: failed to map user stack\n");
         if(!view)vfs_release_data(node, data);
-        cleanup_process_mappings(process);
-        vmm_destroy_address_space(process->address_space);
-        process->address_space = 0;
+        retire_process_storage(process);
         return SRV_ERR_NOMEM;
     }
 
@@ -2680,11 +2723,7 @@ static void cleanup_process_address_space(struct process *process) {
     process_irq_restore(irq);
     struct process_latency_span span=process_latency_begin();
     struct process_service_scope scope=process_service_begin();
-    cleanup_process_mappings(process);
-    if (process->address_space != 0) {
-        vmm_destroy_address_space(process->address_space);
-        process->address_space = 0;
-    }
+    retire_process_storage(process);
     process_service_end(scope);
     process_latency_end(LATENCY_PROCESS_MEMORY,span);
 }
@@ -3209,6 +3248,8 @@ static void background_process_thread(void *arg) {
 /* Eager cloning is intentional for the first CLI fork profile. There is no
  * shared writable page or COW ownership to retire on a failed reservation. */
 static bool process_clone_address_space_impl(struct process *child,const struct process *parent) {
+    if (parent->rollback_end || parent->retirement_mismatch) return false;
+    retry_retired_images();
     if(!vmm_create_address_space(&child->address_space)) return false;
     for(uint64_t i=0;i<parent->mapping_count;i++) {
         const struct process_mapping *source=&parent->mappings[i];
@@ -4609,7 +4650,7 @@ static int64_t process_thread_create_impl(uint64_t entry, uint64_t arg, uint64_t
         else if(thread->tls_base) {
             uint64_t size=page_up(align_up_u64(process->tls_memsz,process->tls_align)+USER_TLS_TCB_SIZE);
             for(uint64_t page=0;page<size;page+=PAGE_SIZE)
-                (void)process_unmap_tracked_page_checked(process,thread->tls_base+page);
+                (void)process_unmap_tracked_page(process,thread->tls_base+page);
         }
         thread->used = false;
         thread->active = false;
@@ -9086,18 +9127,19 @@ static bool mmap_apply_protection(struct process *process,
 static void mmap_rollback_pages(struct process *process,uint64_t original_count) {
     unsigned retired=0;
     while(process->mapping_count>original_count) {
+        if (process_unmap_mapping_at(process,process->mapping_count-1)!=VMM_RETIRED) {
 #ifdef SRVROS_PRO121_PROCESS_VM
-        /* The syscall continuation owns the unpublished suffix. Resume
-         * at the same tail on refusal, without freeing a live frame. */
-        uint64_t va=process->mappings[process->mapping_count-1].virtual_address;
-        if(!process_unmap_tracked_page_checked(process,va)){
             extern void window_retry_rollback(struct process *,uint64_t);
             window_retry_rollback(process,original_count);
             continue;
-        }
 #else
-        process_unmap_mapping_at(process,process->mapping_count-1);
+            /* The unpublished suffix is contiguous at failure. Track its
+             * addresses since unrelated munmap can reorder the records. */
+            process->rollback_base=process->mappings[original_count].virtual_address;
+            process->rollback_end=process->mappings[process->mapping_count-1].virtual_address+PAGE_SIZE;
+            return;
 #endif
+        }
         if(!(++retired&31))process_service_checkpoint();
     }
 }
@@ -9111,6 +9153,17 @@ static int64_t process_mmap_impl(struct process *process,
     int64_t offset) {
     if (process == NULL || process->address_space == 0 || length == 0) {
         return -1;
+    }
+    if (process->retirement_mismatch) return -1;
+    if (process->rollback_end) {
+        unsigned scanned=0;
+        for (uint64_t i=0;i<process->mapping_count;) {
+            uint64_t page=process->mappings[i].virtual_address;
+            if (page<process->rollback_base || page>=process->rollback_end) i++;
+            else if (process_unmap_mapping_at(process,i)!=VMM_RETIRED) return -1;
+            if (!(++scanned&31)) process_service_checkpoint();
+        }
+        process->rollback_base=process->rollback_end=0;
     }
     if ((flags & ~(SRV_MAP_ANONYMOUS | SRV_MAP_PRIVATE | SRV_MAP_SHARED | SRV_MAP_FIXED)) != 0 ||
         (flags & SRV_MAP_PRIVATE) == 0 ||
@@ -9193,7 +9246,7 @@ static int64_t process_mmap_impl(struct process *process,
 }
 
 bool process_try_mmap_private(struct process *p,uint64_t address,uint64_t length,uint64_t protection,uint64_t flags,int64_t fd,int64_t offset,int64_t *result) {
-    if(!result || !p || address || !length || length>2u*1024u*1024u ||
+    if(!result || !p || p->rollback_end || p->retirement_mismatch || address || !length || length>2u*1024u*1024u ||
        protection!=(SRV_PROT_READ|SRV_PROT_WRITE) || flags!=(SRV_MAP_PRIVATE|SRV_MAP_ANONYMOUS) || fd!=-1 || offset)return false;
     uint64_t irq=process_irq_save(),mapped=page_up(length);
     if(!p->allocated || !p->active || p->killed || p->exiting || p->mapping_count>4096-mapped/PAGE_SIZE ||
@@ -9256,15 +9309,9 @@ bool process_try_munmap_private(struct process *process,uint64_t address,uint64_
     for(uint64_t i=0;i<process->mapping_count;) {
         struct process_mapping *m=&process->mappings[i];
         if(m->virtual_address<address || m->virtual_address>=address+mapped) {i++;continue;}
-        process_futex_invalidate_page(process,m->virtual_address);
-        uint64_t physical=0;
-        if(!vmm_unmap_page_in_space(process->address_space,m->virtual_address,&physical) || physical!=m->physical_address) {
-            /* Never free a frame on a refused/unexpected unmap. Keep the
-             * remaining region and tracking entries for retry or final exit. */
+        if (process_unmap_mapping_at(process,i)!=VMM_RETIRED) {
             *result=-1;process_irq_restore(irq);return true;
         }
-        pmm_free_frame(physical);
-        process->mappings[i]=process->mappings[--process->mapping_count];
     }
     region->used=false;
     if(address<process->mmap_next)process->mmap_next=address;
@@ -9294,7 +9341,7 @@ static int64_t process_munmap_impl(struct process *process, uint64_t address, ui
         if(!(++scanned&31))process_service_checkpoint();
         uint64_t page = process->mappings[index].virtual_address;
         if (page >= address && page < address + mapped_length) {
-            process_unmap_mapping_at(process, index);
+            if (process_unmap_mapping_at(process,index)!=VMM_RETIRED) return -1;
         } else {
             index++;
         }
@@ -9310,7 +9357,7 @@ static int64_t process_mprotect_impl(struct process *process,
     uint64_t address,
     uint64_t length,
     uint64_t protection) {
-    if (process == NULL || process->address_space == 0 || length == 0 ||
+    if (process == NULL || process->retirement_mismatch || process->address_space == 0 || length == 0 ||
         (address % PAGE_SIZE) != 0 ||
         !mmap_protection_valid(protection)) {
         return -1;

@@ -37,6 +37,7 @@ bool vmm_unmap_page_in_space(uint64_t root,uint64_t page,uint64_t *physical){
  unmapped++;if(unmap_fail)return false;*physical=mappings[i].physical_address;return true;
 }
 void pmm_free_frame(uint64_t frame){assert(frame && frame%4096==0);freed++;}
+void vmm_destroy_address_space(uint64_t root){(void)root;assert(0);}
 void kfree(void *ptr){assert(ptr==mappings);}
 void scheduler_wake_all(struct scheduler_wait_queue *queue){(void)queue;}
 static void process_private_test_halt(void){longjmp(stopped,1);}
@@ -54,10 +55,19 @@ static void reset(void){
 int main(void){
  reset();assert(process_private_exit_admit() && p.private_retiring);
  cleanup_process_mappings(&p);assert(freed==3 && unmapped==3 && !p.mapping_count && !p.mappings);
- /* A post-proof unmap failure retains the frame and mapping and fail-stops. */
+ /* A post-proof unmap failure retains the frame and mapping for retry. */
  reset();assert(process_private_exit_admit());unmap_fail=true;
- if(!setjmp(stopped)){cleanup_process_mappings(&p);assert(0);}
+ assert(cleanup_process_mappings(&p)==VMM_RETIRE_BUSY);
  assert(!freed && p.mapping_count==3 && p.mappings==mappings && unmapped==1);
+ unmap_fail=false;bad_pte=true;
+ assert(cleanup_process_mappings(&p)==VMM_RETIRE_MISMATCH && !freed && unmapped==1);
+ bad_pte=false;assert(cleanup_process_mappings(&p)==VMM_RETIRE_MISMATCH && !freed && unmapped==1);
+ retire_process_storage(&p);
+ retry_retired_images();
+ assert(!p.address_space && !p.mappings && !freed && unmapped==1);
+ struct retired_image *q=&retired_images[0];
+ assert(q->root==0x2000 && q->quarantined && q->count==3 && q->mappings==mappings);
+ *q=(struct retired_image){0}; /* Reset the simulated machine. */
  for(unsigned reason=0;reason<15;reason++){
   reset();switch(reason){
    case 0:atomic=false;break;case 1:stream_owned=true;break;case 2:network_owned=true;break;
@@ -95,8 +105,10 @@ int main(void){
  unmap_fail=true;assert(!process_private_thread_retire() && !freed && t->tls_base);unmap_fail=false;
  assert(process_private_thread_retire() && freed==1 && p.mapping_count==2 && !t->tls_base && !t->tls_thread_pointer);
  assert(!begin_calls && !end_calls && !wait_calls);
- puts("private-lifecycle: PASS foreign owner retained, callback resources refuse, checked PTE/TLS retirement, unexpected unmap retains frame and fail-stops");
+ puts("private-lifecycle: PASS foreign owner retained, callback resources refuse, checked PTE/TLS retirement, refusal retains frames and mismatch quarantines the image");
 }
 
 uint64_t scheduler_io_process_atomic_reason(void *p){return scheduler_io_process_atomic(p)?LAUNCH_ATOMIC_OK:LAUNCH_ATOMIC_CALLER;}
 void scheduler_launch_trace_exec(uint64_t r,uint64_t q,uint64_t m,uint64_t a,uint64_t d){(void)r;(void)q;(void)m;(void)a;(void)d;}
+
+#include "test_process_retirement_stubs.inc"

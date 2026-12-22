@@ -406,3 +406,5 @@ int main(void) {
     fork_publish_expected=false;cleanup_process_address_space(published_fork);release_process(published_fork);
     puts("process-image-lifecycle: constructor failure/exhaustion, exec rollback/commit, main atexit and worker TLS retirement PASS");
 }
+
+#include "test_process_retirement_stubs.inc"

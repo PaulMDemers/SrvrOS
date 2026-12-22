@@ -70,3 +70,5 @@ int main(void) {
  assert(frees==3);cleanup_process_mappings(&image);assert(frees==3);
  puts("process-mapping-storage PASS: deferred full capacity, private zeroing, failure before page publication, 65536 entries, atomic exec transfer, cleanup and reuse");
 }
+
+#include "test_process_retirement_stubs.inc"

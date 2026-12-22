@@ -253,3 +253,5 @@ int main(int argc, char **argv) {
     clone_lifecycle();
     puts("process-loader: PASS reserved process slots, publication/release interleaving, executable segment and stack ownership");
 }
+
+#include "test_process_retirement_stubs.inc"

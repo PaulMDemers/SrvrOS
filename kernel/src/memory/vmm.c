@@ -9,7 +9,6 @@
 #define PAGE_1G_MASK 0x000fffffc0000000ull
 #define PAGE_LARGE (1ull << 7)
 #define PAGE_SIZE 4096
-#define VMM_MAX_ADDRESS_SPACES 64
 #define VMM_MAX_KERNEL_MAPPINGS 128
 #define VMM_MAX_TRACKED_TABLES 256
 #define VMM_PAGE_TABLE_MIN_PHYSICAL 0x2000000ull
@@ -1153,32 +1152,74 @@ void vmm_refresh_kernel_mappings(uint64_t address_space) {
  reserved_mutation_leave();
 }
 
-static void vmm_destroy_address_space_impl(uint64_t address_space) {
-    if (address_space == 0 || address_space == kernel_cr3) {
-        return;
-    }
+static bool retirement_masked(void) {
+#ifdef SRVROS_VMM_HOST_TEST
+    return !(vmm_test_rflags() & 512);
+#else
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory");
+    return !(flags & 512);
+#endif
+}
 
-    uint64_t current = read_cr3() & PAGE_MASK;
-    if (current == address_space) {
-        vmm_switch_address_space(kernel_cr3);
-    }
+/* The process caller keeps IF clear through futex invalidation, release
+ * and tracking removal. A PROT_NONE leaf can have its user bit clear. */
+enum vmm_retirement vmm_try_unmap_user_page(uint64_t root,uint64_t va,uint64_t expected) {
+    if (!retirement_masked()) return VMM_RETIRE_BUSY;
+    if (!root || root==kernel_cr3 || !find_address_space_record(root) ||
+        va >= (1ull<<47) || (va & (PAGE_SIZE-1)) || !expected || (expected & ~PAGE_MASK))
+        return VMM_RETIRE_MISMATCH;
+    if (!reserved_mutation_enter(RESERVED_REMOVE,root,va,0,0)) return VMM_RETIRE_BUSY;
+    uint64_t entry,size;
+    enum vmm_retirement result=VMM_RETIRE_MISMATCH;
+    if (vmm_entry_for_address(root,va,&entry,&size) && size==PAGE_SIZE &&
+        (entry&PAGE_MASK)==expected && pmm_frame_has_tag(expected,PMM_FRAME_USER) &&
+        vmm_unmap_page_in_space_impl(root,va,NULL)) result=VMM_RETIRED;
+    reserved_mutation_leave();
+    return result;
+}
 
-    struct address_space_record *record = find_address_space_record(address_space);
-    if (record != NULL) {
-        for (uint64_t i = record->table_count; i > 0; i--) {
-            pmm_free_frame(record->tables[i - 1]);
+static enum vmm_retirement retire_root_impl(uint64_t root,bool switch_away) {
+    if (!root || root==kernel_cr3 || !kernel_cr3) return VMM_RETIRE_MISMATCH;
+    struct address_space_record *record=find_address_space_record(root);
+    if (!record || record->table_count>VMM_MAX_TRACKED_TABLES) return VMM_RETIRE_MISMATCH;
+#ifdef SRVROS_PRO121_SCHEDULE_VM
+    if (window_pinned(root)) return VMM_RETIRE_BUSY;
+#endif
+    if (!reserved_mutation_enter(RESERVED_ROOT,root,0,0,0)) return VMM_RETIRE_BUSY;
+    if ((read_cr3()&PAGE_MASK)==root) {
+        if (switch_away) vmm_switch_address_space(kernel_cr3);
+        if ((read_cr3()&PAGE_MASK)==root) {
+            reserved_mutation_leave();
+            return VMM_RETIRE_BUSY;
         }
     }
-    unregister_address_space(address_space);
-    pmm_free_frame(address_space);
+    for (uint64_t i=record->table_count;i>0;--i) pmm_free_frame(record->tables[i-1]);
+    unregister_address_space(root);
+    pmm_free_frame(root);
+    reserved_mutation_leave();
+    return VMM_RETIRED;
 }
-void vmm_destroy_address_space(uint64_t address_space) {
-#ifdef SRVROS_PRO121_SCHEDULE_VM
- if(window_pinned(address_space))return;
+
+enum vmm_retirement vmm_try_destroy_address_space(uint64_t root) {
+    if (!retirement_masked()) return VMM_RETIRE_BUSY;
+    return retire_root_impl(root,false);
+}
+
+/* Preserve the legacy switch-away contract for non-process callers. */
+void vmm_destroy_address_space(uint64_t root) {
+#ifdef SRVROS_VMM_HOST_TEST
+    uint64_t flags=vmm_test_irq_save();
+#else
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
 #endif
- if(!reserved_mutation_enter(RESERVED_ROOT,address_space,0,0,0))return ;
- vmm_destroy_address_space_impl(address_space);
- reserved_mutation_leave();
+    (void)retire_root_impl(root,true);
+#ifdef SRVROS_VMM_HOST_TEST
+    vmm_test_irq_restore(flags);
+#else
+    if (flags&512) __asm__ volatile("sti":::"memory");
+#endif
 }
 
 /* Private CPU0 signal-frame copy policy. No page tables are read here. */

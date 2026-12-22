@@ -34,7 +34,7 @@ def main():
     assert text.count('#define PROCESS_ARCH_STI() __builtin_trap()') == 1
     boundary = '#define PROCESS_ARCH_STI() host_enable_interrupts()\n'
     helpers = ''
-    for begin, end in [('static void process_unmap_mapping_at(', 'static bool process_unmap_tracked_page('),
+    for begin, end in [('static enum vmm_retirement process_unmap_mapping_at(', 'static bool process_unmap_tracked_page('),
                        ('static bool mmap_apply_protection(', '/* Failed mmap allocations')]:
         helpers += text[text.index(begin):text.index(end)]
     (out / 'futex-under-test.h').write_text(declaration + '\nstatic struct process_futex futexes[PROCESS_MAX_FUTEXES];\n' + boundary + body + helpers + '\n#undef PROCESS_ARCH_STI\n')

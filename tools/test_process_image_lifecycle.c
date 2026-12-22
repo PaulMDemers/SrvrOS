@@ -123,7 +123,8 @@ void pmm_free_frame(uint64_t p) {
     assert(p && p%4096==0 && p/4096<=allocated && !freed_page[p/4096]);freed_page[p/4096]=true;freed++;
 }
 void pmm_free_frame_range(uint64_t p,uint64_t n) { assert(p==0x1000000 && n==PROCESS_KERNEL_STACK_SIZE/4096);stack_frees++; }
-static bool image_prepare_ok;
+static bool image_prepare_ok,exec_busy;
+#define TEST_RETIRE_BUSY exec_busy
 static unsigned image_prepare_calls;
 bool vmm_prepare_user_kernel_mappings(uint64_t root) { assert(root==3);image_prepare_calls++;return image_prepare_ok; }
 static struct process *mapped_image;
@@ -285,9 +286,12 @@ int main(void) {
         parent->pending_signals=(fatal?(usr1|usr2):0)|ignored|blocked|retained_ignore;
     }
     memcpy(&parent_snapshot,parent,sizeof(*parent));
+    exec_busy=true;
     result=process_exec_replace("/fat/bin/echo",1,(const char *const *)argv,0,NULL,1,500,-1,0,0,0);
     assert(result==SRV_ERR_BADF && next_image_generation==42 && image_prepare_calls==3);
     assert(!binding_calls && current==parent && !memcmp(parent,&parent_snapshot,sizeof(*parent)));
+    retry_retired_images();assert(destroyed==3);
+    exec_busy=false;retry_retired_images();retry_retired_images();
     assert(elf_reads==4 && destroyed==4 && stack_frees==3);
     /* Failed image and vector setup must also leave the old image/association
      * intact, independently of the later preflight and stdio failures. */
@@ -404,3 +408,5 @@ int main(void) {
     fork_publish_expected=false;cleanup_process_address_space(published_fork);release_process(published_fork);
     puts("process-image-lifecycle: constructor failure/exhaustion, exec rollback/commit, main atexit and worker TLS retirement PASS");
 }
+
+#include "test_process_retirement_stubs.inc"

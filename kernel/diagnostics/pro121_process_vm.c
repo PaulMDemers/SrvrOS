@@ -48,6 +48,9 @@ bool image_create(uint64_t root){
         if(!map_process_page(image,pages[i],flags))return false;
         original[i]=(struct private_page){pages[i],image->mappings[i].physical_address,flags};
     }
+    uint64_t actual=0;
+    if (vmm_try_unmap_user_page(root,pages[0],original[1].pa)!=VMM_RETIRE_MISMATCH ||
+        !vmm_virt_to_phys_in_space(root,pages[0],&actual) || actual!=original[0].pa) return false;
     image->mmap_regions[0]=(struct process_mmap_region){true,true,pages[0],8192};
     image->mmap_next=pages[0]+8192;
     storage=image->mappings;
@@ -89,7 +92,7 @@ bool image_touch(unsigned turn){
 bool image_denied(void){
     uint64_t before=pmm_free_frames(),pa=0;
     unsigned n=image->mapping_count;
-    if(n<4 || process_unmap_tracked_page_checked(image,pages[3]))return false;
+    if(n<4 || process_unmap_tracked_page(image,pages[3]))return false;
     /* A denied new mapping must also return the unpublished frame. */
     if(image->active && map_process_page_mode(image,0x402000,VMM_PAGE_USER|VMM_PAGE_NO_EXECUTE,false))
         return false;
@@ -115,7 +118,7 @@ bool image_step(void){
     bool ok=i<PRIVATE_PAGES && image->mappings==storage &&
         storage[i].physical_address==original[i].pa && storage[i].virtual_address==pages[i] &&
         pmm_frame_has_tag(original[i].pa,PMM_FRAME_USER) &&
-        process_unmap_tracked_page_checked(image,pages[i]) && image->mapping_count==i &&
+        process_unmap_tracked_page(image,pages[i]) && image->mapping_count==i &&
         pmm_frame_has_tag(original[i].pa,PMM_FRAME_FREE) &&
         !vmm_virt_to_phys_in_space(image->address_space,pages[i],&physical) &&
         watch->invalidated==(i<=3);
@@ -129,7 +132,18 @@ bool image_finish(void){
        !image->exiting || image->active || heap_used_bytes()!=heap_live ||
        !window_release_ready(image->address_space))return false;
     process_futex_cleanup_process(image);
+    /* Hold the empty root active through terminal cleanup. The process
+     * slot can be detached while the queue retains the registered root. */
+    uint64_t root=image->address_space;
+    vmm_switch_address_space(root);
+    if (vmm_current_address_space()!=root) return false;
     cleanup_process_address_space(image);
+    retry_retired_images();
+    if (vmm_current_address_space()!=root || !pmm_frame_has_tag(root,PMM_FRAME_PAGE_TABLE)) return false;
+    vmm_switch_address_space(vmm_kernel_address_space());
+    retry_retired_images();
+    retry_retired_images();
+    if (!pmm_frame_has_tag(root,PMM_FRAME_FREE)) return false;
     if(image->address_space || image->mappings || image->image_generation || watch->used ||
        image->mmap_regions[0].used || image->mmap_next!=USER_MMAP_BASE)return false;
     release_process(image);

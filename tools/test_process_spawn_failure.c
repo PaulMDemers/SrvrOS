@@ -99,3 +99,5 @@ int main(void) {
 void net_process_wake(struct process *p) { (void)p;assert(!"No live scope in failed-spawn fixture"); }
 void keyboard_wake_waiters(void) { assert(!"No live scope in failed-spawn fixture"); }
 void pty_wake(void) { assert(!"No live scope in failed-spawn fixture"); }
+
+#include "test_process_retirement_stubs.inc"

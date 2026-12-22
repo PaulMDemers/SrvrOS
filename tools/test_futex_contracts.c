@@ -8,7 +8,7 @@
 #define PAGE_SIZE 4096
 #define VMM_PAGE_USER 4
 struct mapping { uint64_t virtual_address,physical_address,flags; };
-struct process { int id; uint64_t address_space,mapping_count;struct mapping mappings[2]; };
+struct process { int id;bool retirement_mismatch; uint64_t address_space,mapping_count;struct mapping mappings[2]; };
 struct scheduler_wait_queue { uint64_t waiters; };
 typedef bool (*scheduler_wait_condition_fn)(void *);
 static struct process a={.id=1},b={.id=2},*current=&a;
@@ -35,9 +35,13 @@ static bool protect_fails;
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) {
     assert(masked && address && length==4 && !writable);return mapped;
 }
-static bool vmm_unmap_page_in_space(uint64_t space,uint64_t page,uint64_t *physical) {
+enum vmm_retirement {VMM_RETIRED,VMM_RETIRE_BUSY,VMM_RETIRE_MISMATCH};
+static bool refuse;
+static enum vmm_retirement vmm_try_unmap_user_page(uint64_t space,uint64_t page,uint64_t expected) {
     assert(masked && space==1 && page==a.mappings[0].virtual_address);
-    mapped=false;*physical=123;return true;
+    assert(expected==123);
+    if(refuse)return VMM_RETIRE_BUSY;
+    mapped=false;return VMM_RETIRED;
 }
 static bool vmm_protect_page_in_space(uint64_t space,uint64_t page,uint64_t flags) {
     assert(masked && space==1 && page==a.mappings[0].virtual_address);
@@ -76,7 +80,12 @@ static bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait
     assert(++waits<10);
     uint64_t flags=process_irq_save();
     /* Inject change/signal between the outer checks and atomic enqueue check. */
-    if(mode==12) { process_unmap_mapping_at(&a,0);assert(ready(arg)); }
+    if(mode==12) {
+        refuse=true;
+        assert(process_unmap_mapping_at(&a,0)==VMM_RETIRE_BUSY && mapped && a.mapping_count==1 && !ready(arg));
+        refuse=false;
+        assert(process_unmap_mapping_at(&a,0)==VMM_RETIRED && ready(arg));
+    }
     if(mode==1) word=1;
     if(mode==2) signaled=true;
     if(ready(arg)) { process_irq_restore(flags);return true; }

@@ -1,5 +1,7 @@
 /* Deterministic CPU0 schedule model around real process_exit and file cleanup.
  * The scheduler/device callbacks enforce the ordering, not timing or sleeps. */
+static bool teardown_busy;
+#define TEST_RETIRE_BUSY teardown_busy
 static bool teardown_running, teardown_irq=true, teardown_safe, teardown_foreign;
 static bool teardown_workers_killed;
 static unsigned teardown_expected_clears;
@@ -77,7 +79,7 @@ void vmm_destroy_address_space(uint64_t root) {
 }
 void process_context_restore(struct process_context *context,uint64_t result) {
     assert(context==&teardown_target->context && result==1 && !teardown_irq);
-    assert(!teardown_target->active && !teardown_target->address_space && teardown_spaces==1);
+    assert(!teardown_target->active && !teardown_target->address_space && teardown_spaces==(teardown_busy?0u:1u));
     longjmp(teardown_return,2);
 }
 void test_process_teardown_fault(void);
@@ -111,7 +113,12 @@ static void teardown_case(bool survivor,unsigned failure,bool fatal) {
      * The initial continuation starts with IRQs enabled, like pthread_exit. */
     write_files[0].content->dirty=true;teardown_foreign=true;
     current_subject=&subject;current_worker=NULL;teardown_irq=true;
+    teardown_busy=fatal || failure;
     if(!setjmp(teardown_return))process_exit(fatal?process_current_kill_status():0);
+    if(teardown_busy) {
+        retry_retired_images();assert(!teardown_spaces && teardown_frames==1);
+        teardown_busy=false;retry_retired_images();retry_retired_images();
+    }
     assert(teardown_workers_killed && teardown_spaces==1 && !subject.user_threads[0].used);
     assert(!subject.image_generation && teardown_invalidates==(fatal?2U:1U));
     assert(subject.exit_status==(fatal?128+SRV_SIGNAL_ILL:(failure?1:0)) && teardown_waits==(fatal?3U:1U));
@@ -134,3 +141,5 @@ static void teardown_regression(void) {
             for(unsigned fatal=0;fatal<2;fatal++)teardown_case(survivor,failure,fatal);
     puts("process-teardown: PASS 12 schedules: foreign writeback, worker fault, initial continuation, inherited descriptions, clean/sticky errors, retirement order");
 }
+
+#include "test_process_retirement_stubs.inc"

@@ -221,7 +221,10 @@ int main(void) {
     address_space_set_occupied(0,true);address_space_records[0]=(struct address_space_record){.root=root,
         .tables={0x9000,0xa000},.table_count=2};
     test_cr3=root;
+    test_rflags=0;
+    assert(vmm_try_destroy_address_space(root)==VMM_RETIRE_BUSY && !switches && !retire_count);
     vmm_destroy_address_space(root);
+    assert(vmm_try_destroy_address_space(root)==VMM_RETIRE_MISMATCH);
     assert(switches==1 && retire_count==3);
     assert(retired[0]==0xa000 && retired[1]==0x9000 && retired[2]==root);
     assert(!address_space_count && !find_address_space_record(root));

@@ -193,6 +193,26 @@ bool vmm_virt_to_phys_in_space(uint64_t space,uint64_t address,uint64_t *physica
     int64_t i=process_mapping_index(observed,address&~4095ull);if(i<0)return false;
     *physical=observed->mappings[i].physical_address+(address&4095)+(bad_translation?4096:0);return true;
 }
+static bool deferred,root_busy;
+static unsigned pending;
+enum vmm_retirement vmm_try_unmap_user_page(uint64_t root,uint64_t page,uint64_t expected) {
+    uint64_t pa;
+    if (deferred) {
+        assert(root==0x1000 && pending && page==0x600000+(pending-1)*4096 && expected==pending*4096);
+        if (fail_unmap) return VMM_RETIRE_BUSY;
+        pending--;
+    } else {
+        if (!vmm_virt_to_phys_in_space(root,page,&pa) || pa!=expected) return VMM_RETIRE_MISMATCH;
+        if (!vmm_unmap_page_in_space(root,page,&pa)) return VMM_RETIRE_BUSY;
+        assert(pa==expected);
+    }
+    return VMM_RETIRED;
+}
+enum vmm_retirement vmm_try_destroy_address_space(uint64_t root) {
+    if (root_busy) return VMM_RETIRE_BUSY;
+    vmm_destroy_address_space(root);
+    return VMM_RETIRED;
+}
 static void private_scope_contract(void) {
     struct process *parent=calloc(1,sizeof(*parent)),*child=calloc(1,sizeof(*child));assert(parent && child);
     parent->pid=42;child->parent_pid=42;child->allocated=child->active=true;
@@ -392,7 +412,7 @@ static void startup_thread_contract(void) {
             assert(result==-1 && !p->user_threads[0].used && !p->user_threads[0].active);
             if(failure==3) {
                 assert(p->mapping_count==3 && freed==1); /* Failed leaf remains tracked/owned. */
-                fail_at_unmap=0;assert(process_unmap_tracked_page_checked(p,p->mappings[2].virtual_address));
+                fail_at_unmap=0;assert(process_unmap_tracked_page(p,p->mappings[2].virtual_address));
             } else assert(p->mapping_count==2 && freed==(failure==1?1:2));
         }
         for(uint64_t i=0;i<p->mapping_count;i++)assert(!released[p->mappings[i].physical_address/4096]);
@@ -515,6 +535,20 @@ static void protection_contract(void) {
     assert(p->mapping_count==2 && freed==65 && rollback_checks>=2 && !depth);
     assert(p->mappings[0].virtual_address==0x400000 && p->mappings[1].virtual_address==0x401000);
     cleanup_process_address_space(p);assert(!p->mappings);assert(freed==67);free(p->mappings);free(p);observed=NULL;
+    reset();p=calloc(1,sizeof(*p));assert(p);observed=p;p->address_space=0x1000;
+    const uint64_t flags=SRV_MAP_PRIVATE|SRV_MAP_ANONYMOUS;
+    fail_alloc_at=4;fail_unmap=true;
+    assert(process_mmap(p,0,4*4096,SRV_PROT_READ,flags,-1,0)==-1);
+    assert(p->mapping_count==3 && p->rollback_end && !freed);
+    assert(process_mmap(p,0,4096,SRV_PROT_READ,flags,-1,0)==-1 && !freed && alloc_calls==4);
+    fail_unmap=false;
+    assert(process_mmap(p,0,4096,SRV_PROT_READ,flags,-1,0)==USER_MMAP_BASE);
+    assert(!p->rollback_end && freed==3 && p->mapping_count==1);
+    fail_unmap=true;
+    assert(process_munmap(p,USER_MMAP_BASE,4096)==-1 && freed==3 && p->mmap_regions[0].used);
+    fail_unmap=false;
+    assert(!process_munmap(p,USER_MMAP_BASE,4096) && freed==4 && !p->mapping_count);
+    cleanup_process_address_space(p);free(p);observed=NULL;
     puts("mapping-protection: PASS service windows, inherited owner and coherent PTE/tracking publication");
 }
 
@@ -848,13 +882,21 @@ int main(void) {
     assert(wakes==1 && futexes[0].invalidated && !futexes[0].wait_queue.waiters);
     assert(depth==1 && p->address_space==0 && !p->mapping_count && freed==65 && destroyed==1 && yields>=before+2);
     process_service_end(outer);assert(!depth && begins==ends);
-    /* Unmap refusal preserves the original tracked-frame fallback and yields
-     * only after removing that frame from the live prefix. */
+    /* Refusal transfers the entire remaining prefix to a detached owner. */
     reset();p->address_space=0x1000;fail_unmap=true;
     outer=process_service_begin();
     for(unsigned i=0;i<33;i++)assert(map_process_page(p,0x600000+i*4096,VMM_PAGE_USER));
     process_service_end(outer);cleanup_process_address_space(p);assert(!p->mappings);
-    assert(freed==33 && destroyed==1 && !depth && begins==ends);fail_unmap=false;
+    assert(!freed && !destroyed && !p->address_space && !p->mapping_count);
+    p->address_space=0x3000;
+    pending=33;deferred=true;retry_retired_images();
+    assert(!freed && !destroyed && pending==33);
+    fail_unmap=false;root_busy=true;outer=process_service_begin();retry_retired_images();process_service_end(outer);
+    assert(freed==33 && !destroyed && !pending && p->address_space==0x3000);
+    retry_retired_images();assert(!destroyed);
+    root_busy=false;retry_retired_images();retry_retired_images();
+    assert(freed==33 && destroyed==1 && !depth && begins==ends);
+    deferred=false;
     /* Early boot/unavailable gate retains bounded synchronous fallback, and
      * must not end an ownership scope it never acquired. */
     reset();available=false;observed=NULL;clear_process(p);assert(!depth && !ends && !yields && begins==1);

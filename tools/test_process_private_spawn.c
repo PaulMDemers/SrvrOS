@@ -185,3 +185,5 @@ int main(void){
 
 uint64_t scheduler_io_process_atomic_reason(void *p){return scheduler_io_process_atomic(p)?LAUNCH_ATOMIC_OK:LAUNCH_ATOMIC_CALLER;}
 void scheduler_launch_trace_exec(uint64_t r,uint64_t q,uint64_t m,uint64_t a,uint64_t d){assert(!irq && !q);trace_reason=r;trace_maps=m;trace_atomic=a;trace_detail=d;}
+
+#include "test_process_retirement_stubs.inc"

@@ -266,6 +266,12 @@ void vmm_switch_address_space(uint64_t address_space);
  * under saved IRQ exclusion. Failure returns output zero and frees only that
  * fresh root after unregistering it. Preserves the caller's IRQ state. */
 bool vmm_create_address_space(uint64_t *address_space_out);
+#define VMM_MAX_ADDRESS_SPACES 64
+/* CPU0 with IRQs masked. On refusal the caller retains ownership.
+ * Checked root retirement never changes CR3. */
+enum vmm_retirement { VMM_RETIRED, VMM_RETIRE_BUSY, VMM_RETIRE_MISMATCH };
+enum vmm_retirement vmm_try_destroy_address_space(uint64_t root);
+enum vmm_retirement vmm_try_unmap_user_page(uint64_t root,uint64_t va,uint64_t expected);
 void vmm_destroy_address_space(uint64_t address_space);
 void vmm_refresh_kernel_mappings(uint64_t address_space);
 /* CPU0, IRQs already masked. Validate registry against the kernel root, then

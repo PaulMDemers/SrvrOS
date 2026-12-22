@@ -94,6 +94,32 @@ static void reset_mapping(void)
     address_space_set_occupied(0,true);address_space_records[0]=(struct address_space_record){.root=root(),.tables={0x123000},.table_count=1};
     address_spaces[0]=root();address_space_count=1;
 }
+static bool user_owned;
+bool pmm_frame_has_tag(uint64_t frame,enum pmm_frame_tag tag) {
+    assert(frame==0x2000 && tag==PMM_FRAME_USER);
+    return user_owned;
+}
+static void removal_tests(void) {
+    reset_mapping();
+    tables[0][256]=0;
+    tables[4][0]=(uint64_t)tables[1]|VMM_PAGE_PRESENT|VMM_PAGE_USER;
+    uint64_t old=tables[3][1];
+    test_flags=0x246;
+    assert(vmm_try_unmap_user_page(root(),4096,0x2000)==VMM_RETIRE_BUSY);
+    test_flags=0x46;
+    assert(vmm_try_unmap_user_page(root(),4096,0x2000)==VMM_RETIRE_MISMATCH);
+    user_owned=true;
+    assert(vmm_try_unmap_user_page(root(),4096,0x3000)==VMM_RETIRE_MISMATCH);
+    assert(vmm_try_unmap_user_page(root(),4097,0x2000)==VMM_RETIRE_MISMATCH);
+    assert(vmm_try_unmap_user_page(kernel_cr3,4096,0x2000)==VMM_RETIRE_MISMATCH);
+    tables[2][0]|=PAGE_LARGE;
+    assert(vmm_try_unmap_user_page(root(),4096,0x2000)==VMM_RETIRE_MISMATCH);
+    tables[2][0]&=~PAGE_LARGE;
+    assert(tables[3][1]==old && !reserved_mutations);
+    assert(vmm_try_unmap_user_page(root(),4096,0x2000)==VMM_RETIRED);
+    assert(!tables[3][1] && vmm_try_unmap_user_page(root(),4096,0x2000)==VMM_RETIRE_MISMATCH);
+    assert(!reserved_mutations && test_cr3==kernel_cr3 && test_flags==0x46);
+}
 static void create_tests(void)
 {
     uint64_t kernel_snapshot[4][512];
@@ -222,7 +248,7 @@ int main(void)
     }
     assert(!address_space_count && !address_space_occupancy && vmm_diagnostic_sole_kernel_root(kernel_cr3));
     reset_mapping();check(root(),true); /* Inactive differing target copies. */
-    create_tests();reset_mapping();check(root(),true);
+    removal_tests();create_tests();reset_mapping();check(root(),true);
     test_cr3=root()|5;
     /* The active identical root is mapped read-only: even idempotent stores
      * must fault, establishing that success performs no target writes. */

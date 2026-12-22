@@ -29,7 +29,7 @@ static bool process_private_thread_retire(void) {
         if(t->tls_base!=USER_TLS_BASE+(slot+1)*size || t->tls_thread_pointer!=t->tls_base+align_up_u64(p->tls_memsz,p->tls_align))goto refused;
         for(uint64_t at=0;at<size;at+=PAGE_SIZE)if(process_mapping_index(p,t->tls_base+at)<0)goto refused;
         for(uint64_t at=0;at<size;at+=PAGE_SIZE)
-            if(!process_unmap_tracked_page_checked(p,t->tls_base+at))goto refused;
+            if(!process_unmap_tracked_page(p,t->tls_base+at))goto refused;
         t->tls_base=0;t->tls_thread_pointer=0;
     } else if(t->tls_thread_pointer || p->tls_memsz)goto refused;
     /* Keep IF0 through the worker's DEAD publication. No kernel continuation

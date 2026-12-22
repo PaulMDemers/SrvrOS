@@ -8908,3 +8908,73 @@ make -j1 test-pmm test-vmm-prepare test-vmm-user-range test-vmm-user-frame-copy 
 
 The temporary refusal experiment above is separate from these passing
 targets. Add it as a permanent regression with the checked cleanup patch.
+
+### Checked CPU0 mapping cleanup and root retirement · 21 December 2026
+
+This change starts from device branch 541164b33 with the pins above.
+It addresses the ordinary cleanup finding in the readiness review.
+Integration with main and its other device changes remains outstanding.
+
+The checked VMM entry points require interrupts masked. Removal checks
+registry membership, alignment, a present 4 KiB leaf, the expected frame
+and its PMM user tag before clearing the PTE. The process keeps interrupts
+masked through futex invalidation, frame release and tracking removal.
+An unmap refusal leaves the affected page and its wait key intact. An
+ordinary multi-page unmap can have made partial progress. Its region
+remains registered until cleanup succeeds. Failed ordinary mmap rollback
+retains the unpublished range for retry before the next ordinary mmap.
+Private allocation and fork cannot bypass that pending rollback.
+
+The checked destructor refuses the current CR3 and never switches roots.
+On terminal cleanup, including failed ELF loads and image replacement,
+a busy result transfers the remaining mapping array and registered root
+to a fixed queue with one slot per possible VMM root. Exit still drains
+waiters before detaching the process. No queue entry borrows the process
+slot. Before another ELF load or address-space clone allocates a root, it
+tries each available queue entry once. The first busy page stops that
+entry for this pass. A claim covers service checkpoints during progress.
+There is no periodic reaper. Without another creation attempt, retained
+memory can remain allocated. A detected ownership mismatch quarantines
+the remaining image even if a subsequent translation would match. There
+is no automatic release from quarantine.
+
+This is a single-CPU ownership contract for existing process paths.
+It assumes unique frame ownership, a valid root registry and the existing
+scheduler detach order. Production saved-context pins, root generations,
+cross-CPU invalidation and concurrent PMM writers remain separate work.
+The legacy destructor retains switch-away behavior for non-process users.
+No GPU reset, retirement, VT-d activation, USB timing change, SSD operation
+or Wi-Fi enablement is part of this trial.
+
+#### Validation on the device branch
+
+The normal kernel linked. Host tests covered mismatched frames, wrong PMM
+tags, large leaves, masked entry, repeated removal, active roots, ordinary
+and private cleanup, a blocked futex, failed allocation followed by busy
+rollback, process slot reuse, failed exec, and 12 exit and worker fault
+schedules. The 33-page detached image remained intact through refusal,
+drained once, survived a second refusal at root destruction and completed
+without a duplicate free. The six reserved guard tests passed, including
+21,676 guard cases. The process writeback integration test passed.
+
+Two runs of the single-vCPU Q35 schedule harness passed. The fixture now
+also checks an incorrect expected frame against a real PTE and keeps the
+empty user CR3 active during terminal cleanup. It verifies the page-table
+tag after a denied retry, switches to the kernel, retries twice and checks
+the free tag, registry and heap baseline. Ring 3 exit and cancellation
+still use diagnostic scheduling hooks. Both negative controls refused
+as expected (CPU count and changed digest). No physical boot was run.
+
+```sh
+make -j1 test-vmm-user-range test-vmm-prepare test-process-private-lifecycle \
+  test-process-mapping-storage test-process-service test-process-loader \
+  test-process-image-lifecycle test-process-private-spawn test-process-spawn-failure \
+  test-process-thread-ids test-process-output test-futex-contracts \
+  test-syscall-cancel test-process-lifetime build/kernel/srvros.elf vm-pro121-schedule
+make -j1 test-vmm-reserved-guard test-process-writeback build/tests/process-pipe-handoff-host
+build/tests/process-pipe-handoff-host
+```
+
+The separate pipe handoff executable passed all six groups. The broader
+`test-http-child` target failed to link the unrelated Wi-Fi HTTP mock
+because `srv_getaddrinfo_trace` was unresolved. That fixture remains unchanged.

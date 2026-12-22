@@ -170,6 +170,7 @@ static void schedule_finish(void) {
     /* Even after close, a continuation still pins the root. */
     exiting=true;
     CHECK(window_pinned(peer_root) && !image_step());
+    CHECK(vmm_try_destroy_address_space(peer_root)==VMM_RETIRE_BUSY);
     vmm_destroy_address_space(peer_root);
     CHECK(twin());
     scheduler_yield();
