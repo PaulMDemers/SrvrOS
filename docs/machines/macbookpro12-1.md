@@ -9896,3 +9896,22 @@ rejected deletion or corruption at every row and at the summary.
 The synthetic VM exercises the shared register decoder and the return
 path. The separate staged EFI VM must refuse the foreign machine and
 consume the one-shot entry. Neither qualifies the physical observations.
+
+### Physical PSR read-only result
+
+Release `b2b455c25ea517ed` from `537b3c869` produced exactly one
+new USB session, `session-0006633178ac8527-00`. All three snapshots
+retained the same 112 ordered register reads. All 112 windows closed.
+The four IRQ samples and paired reader observations matched the prior
+quiet baseline. The source mask stayed at 0x03030307 when sampled,
+with no pending bits, status 0x04000000 and zero residency count.
+No mask writes or ownership grants occurred.
+
+Both AHCI samples showed the list and receive engines running with no
+issued or active command. Translation stayed off and Wi-Fi stayed fenced.
+The current and recovery releases verified. Ubuntu's boot ID changed
+and GRUB next_entry was empty. These checks alone cannot distinguish
+an automatic return from an assisted reboot. The archive and checksums
+are under `hardware-macbookpro12-1/psr-dry-b2b455c25ea517ed` beside
+the checkout. This qualifies the read path only. Masked events between
+reads, exclusive ownership and physical restoration remain unverified.
