@@ -65,6 +65,20 @@ PRESENT_KEYS = ("plane_writes flips copies draws slowest_us initial final starte
                 "elapsed tiles partial damage checks late worst gap first last return_latch return_last surface")
 
 
+SERVICE_KEYS = "usb_wait usb_scan usb_upload usb_blocked usb_served usb_pairs usb_during_wait usb_rearmed usb_max"
+
+
+def check_service(m):
+    attempts = m["usb_wait"] + m["usb_scan"] + m["usb_upload"]
+    if (m["usb_wait"] > 32*m["draws"] or m["usb_max"] > m["elapsed"]
+            or m["usb_during_wait"] > min(m["usb_wait"], m["usb_served"])
+            or m["usb_served"]-m["usb_during_wait"] > m["usb_scan"]+m["usb_upload"]
+            or attempts > 2**32 or m["usb_blocked"]+m["usb_served"] > attempts
+            or max(m["usb_pairs"], m["usb_rearmed"]) > m["usb_served"]
+            or (not m["started"] and any(m[k] for k in SERVICE_KEYS.split()))):
+        raise ValueError("Invalid continuous service evidence")
+
+
 PHASES = ("queue", "compose", "pack", "checks", "latch")
 MODES = ("free", "drag")
 LATENCY_KEYS = "unmatched " + " ".join(
@@ -121,7 +135,7 @@ def check_present(m):
         raise ValueError("Invalid desktop frame evidence")
 
 
-def parse(data, release, require_v2=False, flip=False, motion=False, present=False, require_latency=False):
+def parse(data, release, require_v2=False, flip=False, motion=False, present=False, require_latency=False, require_service=False):
     if len(data) >= 12288 or not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("Invalid mapping receipt size or release")
     header, _, body = data.partition(b"\n")
@@ -135,18 +149,22 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     name = "air62-flip-v1" if flip else f"air62-map-v{version}"
     if motion:
         name = "air62-motion-v1"
-    latency = present and header.startswith(b"air62-present-v2 ")
+    service = present and header.startswith(b"air62-present-v3 ")
+    if require_service and not service:
+        raise ValueError("Missing continuous input evidence")
+    latency = service or (present and header.startswith(b"air62-present-v2 "))
     if require_latency and not latency:
         raise ValueError("Missing pointer timing")
     if present:
-        name = "air62-present-v2" if latency else "air62-present-v1"
+        name = "air62-present-v3" if service else "air62-present-v2" if latency else "air62-present-v1"
     if flip or pair:
         stages += "|frame"
     suffix = fields(FLIP_KEYS) if flip else " plane_writes=0 flips=0"
     if motion:
         suffix = fields(MOTION_KEYS)
     if present:
-        suffix = fields(PRESENT_KEYS + (" " + LATENCY_KEYS if latency else ""))
+        suffix = fields(PRESENT_KEYS + (" " + SERVICE_KEYS if service else "")
+                        + (" " + LATENCY_KEYS if latency else ""))
     match = re.fullmatch(rf"{name} release={release} stage=({stages})" + fields(schema)
                          + suffix, header.decode("ascii"))
     if not match:
@@ -176,6 +194,8 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     m.update(stage=match[1], engines=rows)
     if present:
         check_present(m)
+        if service:
+            check_service(m)
     elif motion:
         check_motion(m, trace)
     elif flip:
@@ -225,6 +245,9 @@ def parse(data, release, require_v2=False, flip=False, motion=False, present=Fal
     # The backing subreport correctly refused empty-slot admission.
     # The separate cooperative rehearsal accounts for the alias restore.
     report["review"] = []
+    if service and (not all(m[k] for k in ("usb_wait", "usb_scan", "usb_upload", "usb_during_wait"))
+                    or m["usb_rearmed"] != m["usb_served"]):
+        report["review"].append("incomplete continuous input service")
     if latency:
         report["pointer"] = pointer_timing(m)
         if len(report["pointer"]) != 2:
@@ -248,6 +271,7 @@ if __name__ == "__main__":
     kind.add_argument("--motion", action="store_true", help="verify all 181 motion transitions")
     kind.add_argument("--flip", action="store_true", help="require an identical-frame trial receipt")
     parser.add_argument("--require-latency", action="store_true", help="require a v2 desktop receipt")
+    parser.add_argument("--require-service", action="store_true", help="require a v3 input service receipt")
     args = parser.parse_args()
     with args.report.open("rb") as stream:
-        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip, args.motion, args.present, args.require_latency), indent=2))
+        print(json.dumps(parse(stream.read(12288), args.release, args.require_v2, args.flip, args.motion, args.present, args.require_latency, args.require_service), indent=2))

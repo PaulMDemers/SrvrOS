@@ -2791,3 +2791,40 @@ Use the observed 05ac:0291 revision 0171 on root port 5, Type 3 DCI 7,
 and 0a5c:4500 three-port hub on root port 3. Both match Ubuntu sysfs.
 Preserve the original renderer after handback, the normal USB worker,
 all ownership guards, acceleration, Home and internal disk policy.
+
+### Continuous input service trial
+
+The presentation-only kernel checks the xHCI event head at mouse scans
+and upload chunks in both desktop sessions. During the first desktop's
+live non-restoring flip, it also checks every fifth 100 us poll for at
+most 32 probes. Wake, mapping, plane and counter checks still run on
+each iteration. The callback does not yield or switch address spaces,
+and the two stable scheduler service windows remain. Stop service before
+restoration, including on abnormal client exit. Ordinary Home reopens
+after handback with the original framebuffer. Its trial selector polls
+again after painting and uses GUI input waits when quiet. The normal
+USB worker remains responsible for idle service.
+
+Each probe accepts one matching Type 3 completion at the head, optionally
+preceded by one completed quiet internal hub status. The hub predicate
+is shared with Pro11,2 using each machine's own port. Keep ring order and
+use the normal acknowledgement, dispatch and rearm routines. Reject
+changed ports, unknown or failed transfers, stale addresses and ownership
+conflicts. No runtime SSD, acceleration or settings policy changes.
+
+Decode the first session with tools/air62_map.py --present --require-service.
+The v3 receipt retains v2 pointer timings and adds USB probe counts, reports
+served during waits, total served, hub pairs, rearms and maximum service
+time. Require evidence of service during a wait and matching rearms for a
+clean review. The second session prints air62-input counters on console
+exit. Its direct framebuffer has no confirmed latch timing. Compare free
+motion and dragging separately in each session. A clean return does not
+by itself establish responsiveness.
+
+With Apps 5f574c75, widgets 4c05fc09 and Ports d1868d11, both ring
+fixtures passed including the Air Type 3 path and Pro Type 2 regression.
+Pointer, presentation, mapping, flip, motion and refusal fixtures passed,
+as did 481 Python tests and byte-identical v1 and v2 receipt replay.
+QEMU covered the timed desktop and supervised reopen on VirtIO, a separate
+unfenced motion/save/exit run, USB Home persistence and RAM fallback.
+The physical USB path and perceived latency remain to be verified.

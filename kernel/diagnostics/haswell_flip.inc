@@ -7,6 +7,7 @@ _Static_assert(!(FLIP_PRIVATE & 0x3ffff) && HSW_SLOT_PAGES==RH_PAGES+128 &&
                HSW_SLOT_PAGES<=2048,"Haswell primary prefetch coverage");
 static uint64_t flip_arms,flip_latches;
 #ifdef SRVROS_AIR62_PRESENT
+#include "../src/drivers/air62_input.h"
 static uint64_t desk_arm_us,desk_latch_us;
 #endif
 #ifdef SRVROS_AIR61_DESKTOP
@@ -130,6 +131,11 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
 #endif
   }
   if(!latched && frame-first>4)return false;
+#ifdef SRVROS_AIR62_PRESENT
+  /* No scheduler checkpoint or change of root. The next iteration
+   * rechecks wake, mapping and plane state. Never service handback. */
+  if(!restore && !latched && poll<160 && poll%5==0)air62_input_poll(AIR62_WAIT);
+#endif
   if(latched) {
    if(live!=to || delta!=1 || frame-first<flip_latch[n%FLIP_N]-first)return false;
    if(frame-flip_latch[n%FLIP_N]>=hold) {

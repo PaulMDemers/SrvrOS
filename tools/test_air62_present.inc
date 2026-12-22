@@ -60,3 +60,22 @@ static bool desk_client(void){
     irq_off=true;root_now=1;client_root=scenario("leak");
     return ok&&!scenario("client-error");
 }
+
+static bool running_input;
+static struct air62_counts counts;
+void air62_input_begin(void) {
+    assert(!running_input);
+    running_input=true;
+}
+void air62_input_poll(enum air62_site site) {
+    assert(site==AIR62_WAIT && running_input && held && root_now==1 && irq_off &&
+           broker_callback && flip_arms==flip_latches+1 && surface);
+    counts.waits++;
+}
+struct air62_counts air62_input_end(void) {
+    assert(running_input);
+    running_input=false;
+    counts.scans=counts.uploads=motion_draws;
+    counts.during_wait=counts.served=counts.rearmed=motion_draws;
+    return counts;
+}

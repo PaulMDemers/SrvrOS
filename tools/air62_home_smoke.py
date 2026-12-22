@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
@@ -72,6 +73,8 @@ def run(tmp, evidence, phase, disk, iso):
                 option = "--air62-home-trial" if phase == "restore" else "--air62-home"
                 if phase == "present":
                     option = "--air62-present"
+                elif phase == "input":
+                    option = "--air62-input"
                 serial.sendall(f"run /fat/bin/deskd {option}\n".encode())
                 wait(b"air62-home: location=/work/srvros-work preferences=/work/srvros-work/desktop.conf")
                 if phase == "present":
@@ -83,6 +86,11 @@ def run(tmp, evidence, phase, disk, iso):
                         qmp.mouse(35, 20)
                         time.sleep(.12)
                     wait(b"deskd: gfx-present end", 90)
+                elif phase == "input":
+                    wait(b"air62-home: first-frame")
+                    for _ in range(6):
+                        qmp.mouse(25, 15)
+                        time.sleep(.12)
                 elif phase == "diagnostics":
                     wait(b"air62-home: first-frame")
                     for name in ("f10", "home", "down", "down", "ret"):
@@ -151,6 +159,16 @@ def run(tmp, evidence, phase, disk, iso):
                             key(name)
                     wait(b"air62-home: preferences=saved", 30)
                 require(b"exited status=0" in wait(b"srv> "), "Desktop did not return normally")
+                if phase == "present":
+                    serial.sendall(b"run /fat/bin/deskd --air62-input\n")
+                    wait(b"air62-home: first-frame")
+                    for _ in range(6):
+                        qmp.mouse(25, 15)
+                        time.sleep(.12)
+                    for name in ("f10", "end", "ret"):
+                        key(name)
+                    wait(b"air62-home: preferences=saved", 30)
+                    require(b"exited status=0" in wait(b"srv> "), "Direct desktop exit failed")
                 serial.sendall(b"workspace unmount\n")
                 wait(b"workspace: unmounted")
                 wait(b"srv> ")
@@ -179,6 +197,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--present", action="store_true", help="exercise timed compositor handback on VirtIO")
+    mode.add_argument("--input", action="store_true", help="exercise the unfenced input loop")
     mode.add_argument("--diagnostics", action="store_true")
     mode.add_argument("--air61", action="store_true",
                         help="exercise the shared USB Home path with the Air6,1 RAM archive")
@@ -210,6 +229,16 @@ def main():
                         kernel_path=build / "kernel/srvros.elf",
                         initramfs_path=build / ("air61-home/initramfs.tar" if air61 else "air62-home-image/initramfs.tar"),
                         cmdline=f"srvros.storage=ram srvros.workspace-volume={uuid}{extra}")
+        if args.input:
+            run(tmp, evidence, "input", disk, iso)
+            volume.write_bytes(disk.read_bytes()[2048*512:])
+            check_clean_image(volume)
+            log = (evidence / "input.log").read_bytes()
+            require(b"cursor-wait: policy=direct-or-input" in log and b"deskd: gfx-present begin" not in log,
+                    "Missing unfenced input path")
+            require(re.search(rb"consume-to-final-blit count=[1-9]", log), "No pointer motion")
+            print("PASS direct USB Home input, save and exit")
+            return
         if args.present:
             run(tmp, evidence, "present", disk, iso)
             volume.write_bytes(disk.read_bytes()[2048*512:])
@@ -218,6 +247,7 @@ def main():
             require(b"deskd: opened pid=" in log and b"gfx-present frame failed" not in log,
                     "No window or presentation failure")
             require(b"cursor-wait: policy=present-or-input" in log, "Unexpected post-present sleep policy")
+            require(b"cursor-wait: policy=direct-or-input" in log, "Reopened Home did not use input waits")
             print("PASS USB Home timed presentation, application launch and handback")
             return
         if args.diagnostics:

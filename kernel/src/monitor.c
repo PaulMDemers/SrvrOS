@@ -1,3 +1,6 @@
+#ifdef SRVROS_AIR62_PRESENT
+#include "drivers/air62_input.h"
+#endif
 #include <srvros/filesystem.h>
 #include <srvros/ahci.h>
 #include <srvros/air62_ext4.h>
@@ -1649,7 +1652,21 @@ static void home62_desktop(const char *mode) {
         const char *args = temporary ? "--air62-ram" :
             home62.trial ? "--air62-home-trial" : "--air62-home";
         uint64_t start=timer_monotonic_us();
+#ifdef SRVROS_AIR62_PRESENT
+        bool direct=!temporary && !home62.trial && !home62.attempted;
+        if(direct) {
+            args="--air62-input";
+            air62_input_begin();
+        }
+#endif
         bool ok=process_run_elf_args_status("/fat/bin/deskd",args,&status) && !status;
+#ifdef SRVROS_AIR62_PRESENT
+        if(direct) {
+            struct air62_counts c=air62_input_end();
+            console_printf("air62-input: scans=%u uploads=%u blocked=%u served=%u pairs=%u rearmed=%u max_us=%u\n",
+                c.scans,c.uploads,c.blocked,c.served,c.pairs,c.rearmed,c.longest);
+        }
+#endif
         console_printf("air62-home: desktop=%s storage=%s elapsed_us=%u\n",
             ok?"closed":"FAILED",temporary?"temporary":"workspace",timer_monotonic_us()-start);
         if (ok && !temporary) home62.trial=false;

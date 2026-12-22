@@ -239,7 +239,7 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     report.used=0;
 #ifdef SRVROS_AIR62_REHEARSE
 #ifdef SRVROS_AIR62_PRESENT
-    put("air62-present-v2 release=");
+    put("air62-present-v3 release=");
 #elif defined(SRVROS_AIR62_MOTION)
     put("air62-motion-v1 release=");
 #elif defined(SRVROS_AIR62_FLIP)
@@ -277,6 +277,11 @@ bool air62_scanout_observe(const char release[16],bool panel_bound,bool backing,
     field("first",flip_latch[0]);field("last",motion_draws?flip_latch[motion_draws-1]:0);
     field("return_latch",flip_latch[motion_draws]);field("return_last",flip_last[motion_draws]);
     field("surface",confirmed_live[motion_draws]);
+    field("usb_wait",input_counts.waits);field("usb_scan",input_counts.scans);
+    field("usb_upload",input_counts.uploads);field("usb_blocked",input_counts.blocked);
+    field("usb_served",input_counts.served);field("usb_pairs",input_counts.pairs);
+    field("usb_during_wait",input_counts.during_wait);
+    field("usb_rearmed",input_counts.rearmed);field("usb_max",input_counts.longest);
     field("unmatched",unmatched);
     for(unsigned i=0;i<2;i++) {
         const struct pointer_timing *t=&motion_time[i];

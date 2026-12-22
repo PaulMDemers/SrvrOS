@@ -3215,7 +3215,8 @@ int main(int argc,char **argv) {
     bool air62_present=argc==2 && !strcmp(argv[1],"--air62-present");
     /* The kernel owns the entire bounded process tree for this session. */
     if(air62_present)supervised_desktop=0;
-    bool usb_home=air62_present || home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
+    bool air62_input=argc==2 && !strcmp(argv[1],"--air62-input");
+    bool usb_home=air62_input || air62_present || home_checklist || (argc==2 && !strcmp(argv[1],"--air62-home"));
     bool temporary_home=argc==2 && !strcmp(argv[1],"--air62-ram");
     if(usb_home && (access(DESK_WORKSPACE_HOME "/.workspace",R_OK) || access(DESK_WORKSPACE_HOME,W_OK))) {
         srv_puts("deskd: prepared USB Home unavailable\n");return 1;
@@ -3780,7 +3781,7 @@ int main(int argc,char **argv) {
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
     int paced=retina_broker || air_sweep || pro81_present || presentation_trial || (fenced_present && (air62_present || ordinary_desktop || regular_lid_trial || ordinary_home));
-    int timed=hardware_trial || paced || home_check;
+    int timed=hardware_trial || paced || home_check || air62_input;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
     static struct drag_wait drag_waits[AIR61_STALLS];
@@ -5518,8 +5519,9 @@ int main(int argc,char **argv) {
             quit || painted || buttons || drag>=0 || resize>=0 || pending_key || !session_quiescent(&s);
         /* A successful synchronous present already waited for the panel.
          * Poll input immediately after it. Idle iterations still sleep. */
-        if(paced && painted && fenced_present && !quit) sleep=0;
-        else if(!sleep || (paced && fenced_present && !quit)) {
+        bool quick_input=air62_input || (paced && fenced_present);
+        if(quick_input && painted && !quit) sleep=0;
+        else if(!sleep || (quick_input && !quit)) {
             /* While dragging, wake on fresh pointer, key or client input
              * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
@@ -5638,7 +5640,7 @@ int main(int argc,char **argv) {
     }
     if(timed) {
         desk_log("cursor-timing: software-only; excludes USB arrival and display scanout; percentile bounds are histogram buckets\n");
-        desk_log("cursor-wait: policy=%s\n",paced?"present-or-input":"fixed-one-tick");
+        desk_log("cursor-wait: policy=%s\n",air62_input?"direct-or-input":paced?"present-or-input":"fixed-one-tick");
         timing_print("poll-gap",&timing.poll_gap);timing_print("consecutive-motion-gap",&timing.active_gap);
         timing_print("consume-to-final-blit",&timing.consume_to_blit);timing_print("draw-blit",&timing.draw_blit);
     }

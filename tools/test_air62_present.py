@@ -38,10 +38,26 @@ class Present(unittest.TestCase):
             self.assertEqual(skipped["pointer"], {})
             self.assertEqual(skipped["mapping"]["unmatched"], unmatched)
         header, body = self.data.split(b"\n", 1)
-        old = header.split(b" unmatched=")[0].replace(b"present-v2", b"present-v1")+b"\n"+body
+        prefix = header.split(b" usb_wait=")[0]
+        prior = prefix.replace(b"present-v3", b"present-v2")+b" unmatched="+self.data.split(b" unmatched=")[1]
+        parse(prior, ID, present=True, require_latency=True)
+        with self.assertRaises(ValueError):
+            parse(prior, ID, present=True, require_service=True)
+        old = prefix.replace(b"present-v3", b"present-v1")+b"\n"+body
         self.assertNotIn("pointer", parse(old, ID, present=True))
         with self.assertRaises(ValueError):
             parse(old, ID, present=True, require_latency=True)
+
+    def test_service(self):
+        m = parse(self.data, ID, present=True, require_service=True)["mapping"]
+        self.assertTrue(0 < m["usb_wait"] <= 32*m["draws"])
+        self.assertEqual(m["usb_rearmed"], 6)
+        for key in ("usb_wait", "usb_blocked", "usb_pairs", "usb_during_wait", "usb_served", "usb_max"):
+            start = self.data.index(b" "+key.encode()+b"=")+len(key)+2
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                parse(self.data[:start]+b"ffffffffffffffff"+self.data[start+16:], ID, present=True)
+        missing = self.data.replace(b"usb_rearmed=0000000000000006", b"usb_rearmed=0000000000000000")
+        self.assertTrue(parse(missing, ID, present=True)["review"])
 
     def test_refuse(self):
         for mode in ("owner", "changed", "wrap", "second", "busy", "no-staging", "client-error", "late"):

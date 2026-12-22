@@ -11,7 +11,7 @@ static struct {
     const struct hsw_wake_io *io;
     void (*service)(void *);
     void *arg;
-    bool started,active,failed,ended,exited,clean;
+    bool started,active,failed,ended,exited,clean,servicing;
     unsigned tiles,partial,checkpoints,damage;
     uint64_t begin,elapsed;
     uint8_t dirty[TILE_PAGES];
@@ -22,6 +22,7 @@ struct pointer_timing {
 };
 static struct pointer_timing motion_time[2];
 static unsigned unmatched;
+static struct air62_counts input_counts;
 
 /* Associate the most recent motion with the next successful submission.
  * This measures software delivery to confirmed latch, not panel scanout.
@@ -55,6 +56,8 @@ static bool desk_begin(void) {
     if(!desk_ready() || desk.started || !display_access_pinned(&trial.s->token))return false;
     for(unsigned i=0;i<TILE_PAGES;i++)desk.dirty[i]=3;
     (void)air62_pointer_take();
+    air62_input_begin();
+    desk.servicing=true;
     desk.started=desk.active=true;
     return true;
 }
@@ -131,6 +134,8 @@ static bool desk_frame(const void *pixels,uint64_t pitch) {
 static bool desk_end(void) {
     if(!desk_ready() || !desk.active)return false;
     broker_callback=true;
+    input_counts=air62_input_end();
+    desk.servicing=false;
     bool ok=motion_draws?flip_one(desk.wake,desk.io,motion_draws,true):flip_check(desk.wake,desk.io,0);
     broker_callback=false;
     if(!ok){desk.failed=true;return false;}
@@ -176,6 +181,7 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
         r->desktop_begin=desk.begin;
         broker_open=true;
         desk.exited=desk_client();
+        if(desk.servicing){input_counts=air62_input_end();desk.servicing=false;}
         broker_open=false;
         desk.elapsed=io->now()-desk.begin;
         r->desktop_us=desk.elapsed;
