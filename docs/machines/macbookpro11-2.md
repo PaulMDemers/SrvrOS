@@ -10,11 +10,48 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### WLAN SMC voltage audit scope · 21 December 2026
+### WLAN voltage and SMC evidence · 21 December 2026
 
-From 17e3a1675 with main ed685b4dd reviewed. Compare applesmc key
-metadata and the WLAN voltage-monitor net against published mappings.
-No SMC key changes, Wi-Fi device operations or DMA trial.
+From 17e3a1675 with main ed685b4dd reviewed. **No validated SMC
+voltage key for P3V3WLAN_VMON on this unit.** Retain the [reset
+gate](macbookpro11-2-bcm4360-reset-trial.md).
+
+The [820-3662-03 reference, page 34](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=34)
+places P3V3WLAN_VMON at the R3554/R3555 divider feeding U3540,
+the reset supervisor. That label appears only on this page. Pages
+41, 43 and [47](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=47)
+show a separate AirPort current path through SMC_X29_ISENSE to ADC22
+(IAPC). The current circuit has SENSOR_NONPROD markings. Component
+population and the exact physical board revision remain unverified.
+
+On Ubuntu, forward and reverse scans of 601 unique applesmc names,
+types and lengths agreed. A separate capture read six two-byte sensor
+keys 12 times about one second apart. The Linux software index returned
+to zero. Ubuntu reported 02:00.0 active in D0 with bcma-pci-bridge
+after sampling. No Wi-Fi operations, SMC key writes or DMA experiments.
+
+| Key | Type | Range | Interpretation |
+| --- | --- | --- | --- |
+| VC0C | sp2d | 1.790–1.797 V | CPU package supply |
+| VD0R | sp5a | 20.160–20.261 V | DC input |
+| VP0R | sp4b | 12.935–12.960 V | Main bus |
+| VTPC | sp69 | 1.123–1.143 V | T101 actuator in public key lists, unit mapping unverified |
+| IAPC | sp4b | 0 A | AirPort current |
+| PAPC | sp78 | 0 W | AirPort power |
+
+The [VirtualSMC key catalog](https://github.com/acidanthera/VirtualSMC/blob/master/Docs/SMCSensorKeys.txt)
+includes PAPC implementations calculated from IAPC and nominal 3.3 V.
+Neither zero reading establishes an unpowered card or an absent sensor.
+The remaining V/v names are four ui16 variants and three float variants
+without independent WLAN attribution. Undocumented telemetry cannot be
+excluded. Even a valid instantaneous reading lacks a shutdown history.
+
+Replay locally with `python3 -B tools/pro112_wlan_smc.py KEYS_JSON SAMPLES_JSON`.
+The pinned directory and all 72 readings passed. All 158 Pro Python
+tests and the hosted attach and preservation checks passed. For a
+physical supply witness, first verify the board revision and card-side
+supply path, then establish independent time-resolved rail and reset
+evidence through shutdown. No native authorization follows.
 
 ### Wi-Fi power and reset witnesses · 21 December 2026
 
