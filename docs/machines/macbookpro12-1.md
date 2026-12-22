@@ -9723,4 +9723,4 @@ display mode matched at all three stages. SSD reservations remained
 installed with both AHCI engines running and no active commands in either
 sample. Wi-Fi remained fenced and translation off. The standard desktop
 and recovery releases verified. Ubuntu boot ID changed and next_entry
-was empty. Automatic return awaits operator confirmation.
+was empty. The operator confirmed automatic return to Ubuntu.
