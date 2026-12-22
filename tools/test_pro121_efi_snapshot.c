@@ -358,7 +358,70 @@ static void aux_cases(struct pro121_reader reader,struct pro121_efi_expected *x)
            PRO121_AUX_MAPS,3*PRO121_AUX_MAPS);
 }
 #endif
+#ifdef PRO121_ROUTING
+static struct srv_acpi_mcfg_allocation allocation={.present=true,.base_address=0xe0000000};
+static struct pci_device devices[8];
+static unsigned device_total;
+static const char *backend;
+uint64_t acpi_mcfg_allocation_count(void) { return 1; }
+const struct srv_acpi_mcfg_allocation *acpi_mcfg_allocation_at(uint64_t i) {
+    assert(!i);
+    return &allocation;
+}
+const char *pci_config_backend_name(void) { return backend; }
+uint64_t pci_device_count(void) { return device_total; }
+const struct pci_device *pci_device_at(uint64_t i) {
+    assert(i<device_total);
+    return &devices[i];
+}
+static unsigned words_read,fail_word;
+static uint32_t fake_route(unsigned i,unsigned off) {
+    assert(i<7 && !(off&3));
+    if (++words_read==fail_word) return UINT32_MAX;
+    if (!off) return (uint32_t)route_specs[i].id<<16 | 0x8086;
+    if (off==8) return (uint32_t)route_specs[i].cls<<16;
+    if (off==12 && i>=2) return 1u<<16;
+    return 0;
+}
+static void route_cases(void) {
+    gpu=&devices[1];
+    for (unsigned i=0;i<7;i++) {
+        devices[i]=(struct pci_device){.device=route_specs[i].devfn>>3,
+            .function=route_specs[i].devfn&7,.vendor_id=0x8086,.device_id=route_specs[i].id};
+    }
+    for (unsigned n=0;n<7;n++) {
+        memset(route_devices,0,sizeof(route_devices));
+        device_total=7;
+        backend="ecam";
+        allocation.start_bus=0;
+        if (n==1) backend="legacy-cf8";
+        if (n==2) allocation.start_bus=1;
+        if (n==3) device_total=6;
+        if (n==4) { device_total=8; devices[7]=devices[0]; }
+        if (n==5) {
+            device_total=8;
+            devices[7]=(struct pci_device){.device=1,.class_code=6,.subclass=4};
+        }
+        if (n==6) devices[2].device_id^=1;
+        assert(route_bind()==(n==0));
+    }
+    for (unsigned n=0;n<7;n++) for (unsigned j=0;j<4;j++) {
+        struct route_snapshot s={0};
+        words_read=0;
+        fail_word=j+1;
+        for (unsigned k=0;k<n;k++) fail_word+=route_specs[k].count;
+        assert(!route_sample(&s,fake_route) && s.reads==fail_word && !s.end);
+    }
+    struct route_snapshot s={0};
+    words_read=fail_word=0;
+    assert(route_sample(&s,fake_route) && s.reads==81 && !route_sample(&s,fake_route));
+    puts("PASS route binding refusals=6 identity faults=28 reads=81 hardware=0");
+}
+#endif
 int main(void) {
+#ifdef PRO121_ROUTING
+    route_cases();
+#endif
     return_inputs();
     root=4096;
     gpu=&fake;

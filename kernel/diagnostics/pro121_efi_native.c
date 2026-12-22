@@ -217,6 +217,42 @@ static bool psr_safe(void) {
 }
 #endif
 
+#ifdef PRO121_ROUTING
+#include "pro121_efi_routing.h"
+static const struct pci_device *route_devices[ROUTE_DEVICES];
+static bool route_bind(void) {
+    const struct srv_acpi_mcfg_allocation *m=acpi_mcfg_allocation_at(0);
+    const char *backend=pci_config_backend_name();
+    if (acpi_mcfg_allocation_count()!=1 || !m || !m->present || m->pci_segment ||
+        m->start_bus || m->base_address!=0xe0000000 ||
+        !backend || backend[0]!='e' || backend[1]!='c' || backend[2]!='a' ||
+        backend[3]!='m' || backend[4]) return false;
+    for (uint64_t k=0;k<pci_device_count();k++) {
+        const struct pci_device *p=pci_device_at(k);
+        if (!p || p->function>7 || p->device>31) return false;
+        if (p->bus) continue;
+        unsigned i=0;
+        while (i<ROUTE_DEVICES && route_specs[i].devfn!=8u*p->device+p->function) i++;
+        if (i==ROUTE_DEVICES) {
+            if (p->class_code==6 && p->subclass==4) return false;
+            continue;
+        }
+        if (route_devices[i] || p->vendor_id!=0x8086 || p->device_id!=route_specs[i].id)
+            return false;
+        route_devices[i]=p;
+    }
+    for (unsigned i=0;i<ROUTE_DEVICES;i++) if (!route_devices[i]) return false;
+    return route_devices[1]==gpu;
+}
+static uint32_t route_config(unsigned i,unsigned off) {
+    return pci_read_config32(route_devices[i],(uint8_t)off);
+}
+static bool route_guard(const struct pro121_efi_expected *x) {
+    uint32_t id,smi;
+    return platform_safe(false) && cpu(&id,&smi) && x->cpu==id && x->smi==smi;
+}
+#endif
+
 static bool return_safe(bool usb) {
 #ifdef PRO121_CPU_PARK
     if (!pro121_cpu_safe()) return false;
@@ -290,11 +326,21 @@ _Noreturn void pro121_efi_native_start(void) {
 #ifdef PRO121_AUX
     if (result==PRO121_EFI_CONSISTENT && surveyed) {
         struct pro121_aux a={0};
+#ifdef PRO121_ROUTING
+        static struct route_snapshot pair[2];
+        bool routed=route_guard(&x) && route_bind() && route_sample(&pair[0],route_config) &&
+                    route_guard(&x);
+#endif
         bool complete=x.loader.base==0xb0000000 && x.loader.width==2560 &&
             x.loader.height==1600 && x.loader.pitch==10240 && platform_safe(false) &&
             pro121_aux_collect(&hardware,&x,&a) && opened-survey_maps==PRO121_AUX_MAPS &&
             closed==opened && platform_safe(false) &&
             pro121_efi_import(&x,pro121_ticks())==PRO121_EFI_CONSISTENT;
+#ifdef PRO121_ROUTING
+        routed=routed && complete && route_guard(&x) && route_sample(&pair[1],route_config) &&
+               route_guard(&x) && pro121_efi_import(&x,pro121_ticks())==PRO121_EFI_CONSISTENT;
+        route_log(pair,routed,false);
+#endif
         pro121_aux_log(&x,&a,opened-survey_maps,closed-survey_unmaps,complete);
 #ifdef PRO121_PSR_DRY
         static struct psr_trace trace;

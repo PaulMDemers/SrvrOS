@@ -16,7 +16,7 @@ if [[ ${1:-} == --psr-source ]]; then
     out=build/pro121-psr-source
     set -- --mapping
 fi
-if [[ ${1:-} == --readers || ${1:-} == --reader-irq ]]; then
+if [[ ${1:-} == --readers || ${1:-} == --reader-irq || ${1:-} == --routing ]]; then
     readers=${1#--}
     out=build/pro121-$readers
     set -- --mapping

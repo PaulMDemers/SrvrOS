@@ -5866,12 +5866,20 @@ P121_AUX_MODE := readers
 ifeq ($(P121_IRQ),1)
 P121_AUX_FLAGS += -DPRO121_IRQ
 P121_AUX_MODE := reader-irq
+ifeq ($(P121_ROUTING),1)
+P121_AUX_FLAGS += -DPRO121_ROUTING
+P121_AUX_MODE := routing
+endif
 ifeq ($(P121_PSR_DRY),1)
 P121_AUX_FLAGS += -DPRO121_PSR_DRY
 P121_AUX_MODE := psr-dry
 endif
 endif
 P121_AUX := build/pro121-$(P121_AUX_MODE)
+.PHONY: vm-pro121-routing
+vm-pro121-routing:
+	$(PYTHON) tools/test_pro121_routing_report.py
+	$(MAKE) P121_IRQ=1 P121_ROUTING=1 vm-pro121-readers
 .PHONY: vm-pro121-reader-irq
 vm-pro121-reader-irq:
 	$(MAKE) P121_IRQ=1 vm-pro121-readers

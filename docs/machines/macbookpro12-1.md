@@ -10098,3 +10098,30 @@ python3 tools/pro121_psr_exclusion.py build/hardware/20261214-195441 \
 The report describes two separate captures. Every result keeps grants
 at zero. The 112 native rows revalidated, with no new boot or hardware
 changes.
+
+### Preparing the native PCI routing observation · 22 December 2026
+
+The dedicated `srvros.pro121-readers=routing` image brackets the existing
+89 display-reader windows with two 81-DWORD PCI configuration samples.
+It requires the Pro EFI import, the expected bus-zero ECAM mapping and
+seven enumerated functions. The new reader uses aligned configuration
+loads only. It never sizes a BAR, accesses graphics index/data ports,
+writes PCI configuration or traverses downstream endpoints.
+
+* Host 00:00.0 supplies GGC, DEVEN, PCIEXBAR, BDSM, BGSM, TSEGMB and
+  TOLUD. See [Intel 330835-003, pp. 42–43](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=42).
+* GPU 00:02.0 supplies both halves of the MMIO and aperture BARs and
+  the I/O BAR at 0x20. Command and status accompany each function.
+* Root ports 00:1c.{0,1,2,4,5} supply bus numbering, I/O and memory
+  windows including upper words, and bridge control. Decoding separates
+  geometric overlap from command enable. Downstream placement cannot
+  establish upstream exclusion. All grants remain zero.
+
+Run `make -j2 vm-pro121-routing`. The RAM fixture intentionally retains
+a pending interrupt. QEMU/KVM session `session-00066332be6edd46-00`
+verified both routing brackets, the reader and IRQ evidence, USB save,
+default return and both refusal controls. Host fixtures rejected six
+binding failures and 28 identity/header/command faults. Replay tests
+cover missing rows, swapped profile, BAR drift, disabled and wide
+windows and address overlap. Native evidence requires a separate
+one-shot boot and replay with `irq=True, routing=True`.

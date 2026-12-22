@@ -19,6 +19,36 @@
 #endif
 #include <srvros/vmm.h>
 
+#ifdef PRO121_ROUTING
+#include "pro121_efi_routing.h"
+static uint32_t route_fixture(unsigned i,unsigned off) {
+    if (!off) return ((uint32_t)route_specs[i].id<<16)|0x8086;
+    if (off==8) return (uint32_t)route_specs[i].cls<<16;
+    if (off==12) return i>=2 ? 0x10000 : 0;
+    if (off==4) return i==1 ? 0x100007 : 7;
+    if (!i) {
+        switch (off) {
+        case 0x50:return 0x2c1;
+        case 0x54:return 0x11;
+        case 0x60:return 0xe0000001;
+        case 0xb0:return 0x90000001;
+        case 0xb4:return 0x8fe00001;
+        case 0xb8:return 0x8f600001;
+        case 0xbc:return 0x94000001;
+        default:return 0;
+        }
+    }
+    if (i==1) return off==0x20 ? 0x3001 : model_config(off);
+    switch (off) {
+    case 0x18:return (i-1)*0x10100;
+    case 0x1c:return i==5 ? 0x6040 : 0xf0;
+    case 0x20:return i==2 ? 0xfff0 : 0xc100c100+(i-3)*0x100010;
+    case 0x24:return i==5 ? 0xd991cda1 : 0xfff0;
+    default:return 0;
+    }
+}
+#endif
+
 extern volatile struct limine_rsdp_request rsdp_request;
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 extern volatile uint64_t limine_base_revision[];
@@ -116,9 +146,17 @@ _Noreturn void pro121_efi_vm_start(void) {
 #endif
 #endif
 #ifdef PRO121_AUX
+#ifdef PRO121_ROUTING
+    static struct route_snapshot pair[2];
+    if (!route_sample(&pair[0],route_fixture)) finish("routing precheck failed\n");
+#endif
     struct pro121_aux aux;
     if (!pro121_aux_collect(&model,&expected,&aux) || aux.samples!=2 || aux.guards!=3)
         finish("reader sampling refused\n");
+#ifdef PRO121_ROUTING
+    if (!route_sample(&pair[1],route_fixture)) finish("routing postcheck failed\n");
+    route_log(pair,true,true);
+#endif
     pro121_aux_log(&expected,&aux,0,0,true);
 #ifdef PRO121_PSR_SOURCE_VM
     bool pro121_psr_vm(const struct pro121_aux *,void (*)(const char *));

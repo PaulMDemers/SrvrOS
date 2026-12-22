@@ -68,12 +68,16 @@ def verify_psr(rows, result):
     return dict(reads=len(expected), maps=112, unmaps=112, writes=0, grants=0)
 
 
-def replay(session, logs, release, fixture=False, *, irq=False, psr=False):
+def replay(session, logs, release, fixture=False, *, irq=False, psr=False, routing=False):
     profile = 'irq' if irq else True
     if psr:
         if fixture or not irq:
             raise ValueError('PSR requires the native IRQ observation')
         profile = 'psr-dry'
+    if routing:
+        if not irq or psr:
+            raise ValueError('routing requires IRQ brackets only')
+        profile = 'routing'
     stages = mapping(session, logs, release, fixture, readers=False if fixture else profile)
     boot = logs['boot.log'].decode()
 
@@ -115,14 +119,31 @@ def replay(session, logs, release, fixture=False, *, irq=False, psr=False):
         result['psr'] = verify_psr(trace, result)
     elif trace:
         raise ValueError('unexpected PSR evidence')
+    routes = [s for s in boot.splitlines() if s.startswith('pro121-route')]
+    if any([s for s in logs[name].decode().splitlines() if s.startswith('pro121-route')] != routes
+           for name in FILES):
+        raise ValueError('late routing records')
+    if routing:
+        from pro121_routing_report import decode as decode_routing
+        result['routing'] = decode_routing(routes, observed, result['irq']['snapshots'], fixture)
+    elif routes:
+        raise ValueError('routing data outside profile')
     return result
 
 
 if __name__ == '__main__':
     root = Path(sys.argv[1])
     logs = {n: (root/n).read_bytes() for n in FILES}
-    irq = sys.argv[2:] == ['reader-irq']
-    result = replay((root/'first').read_text(), logs, '0000000000000001', True, irq=irq)
+    routing = sys.argv[2:] == ['routing']
+    irq = routing or sys.argv[2:] == ['reader-irq']
+    result = replay((root/'first').read_text(), logs, '0000000000000001', True, irq=irq, routing=routing)
+    if routing:
+        route = result['routing']
+        first = route['snapshots'][0]
+        if (route['changed'] or first['index_port'] != 0x3000 or first['tolud'] != 0x94000000
+                or len(first['ports']) != 5 or first['ports']['00:1c.4']['windows']['io']['limit'] != 0x6fff):
+            raise ValueError('wrong routing fixture')
+        print('PASS routing brackets=2 words=162 ports=5 grants=0')
     if irq:
         expected = [0x03030302, 1, 1 << 19, 0xfff7ffff, 1 << 19, 1 << 19,
                     0x80400000, 0x04000000, 37, 0x100007, 0x100, 0xd005]
