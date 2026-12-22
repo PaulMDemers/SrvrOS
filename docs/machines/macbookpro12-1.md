@@ -10394,3 +10394,33 @@ timer is armed. CPU ordering cannot establish panel visibility.
 
 Keep PSR unchanged, GPU reset, retirement and VT-d blocked, Wi-Fi fenced,
 SSD undisturbed, production scheduling and USB timing unchanged.
+
+#### Combined-copy VM result and native handoff
+
+23 Python tests passed. The first Q35 release `a6a974e7f6adeeb4`
+overflowed the 64-slot UI report queue by 65 messages. It failed
+desktop status and was never armed. Release `ee8dc54485373460` at
+`5f7a09d17` drains up to four records per subsequent loop after all
+measurements. The C fixture verified 512 blits, 384 probes, backpressure
+and refusal of incompatible surfaces. Q35 saved all 128 rows and
+the footer, refused all hardware samples, dropped zero messages,
+returned status zero, unmounted cleanly and reset. VM exit SHA-256
+`9458a2a934e94dccab61efa2248c246433c38cfdcc4eec9bcd824a5b8842bac7`.
+
+Prepared `../hardware-macbookpro12-1/burst-ee8dc54485373460`.
+Ubuntu boot `4bb31622-e847-4824-ae96-b0d8a00c2bb7`, EFI `8021-69D8`,
+USB `8ADF-57E0` with 435 matching files, current `67797f99737744c2`
+and recovery `f9cbab44a38847a8` verified. GRUB emitted disk lookup
+warnings, next_entry empty. Unprivileged validation passed. The
+launcher requires a privileged Terminal for separate EFI staging and
+one-shot selection. No physical results yet. Save work, leave AC and
+USB attached and let the automatic Help trial finish without input.
+After Ubuntu returns check launch.json, changed boot ID, default and
+recovery, then run `python3 -I collect.py` in that directory. Confirm
+automatic return with the operator. Never rearm on a partial receipt.
+
+```sh
+cc -Wall -Wextra -Werror -Ishared/include tools/test_pro121_burst_trace.c -o build/check-burst
+build/check-burst >build/check-burst.log
+PYTHONPATH=tools python3 -m unittest test_pro121_burst_trace test_pro121_coherent test_pro121_burst test_pro121_presenter test_pro121_band_trace test_pro121_phase
+```
