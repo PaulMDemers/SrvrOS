@@ -10,6 +10,21 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Independent wireless supply observation · 22 December 2026
+
+**Bench access appears feasible on the reference drawing. Actual
+discharge times and residual voltages remain unmeasured.** The
+[signal map and capture plan](macbookpro11-2-bcm4360-rails.md)
+identify the wake enable at R5190 and U8170 and both connector-side
+supplies at J3501. The drawing does not establish accessible pads on
+this unit. No onboard source supplied retained waveform history.
+
+On f0a61f3b8 with main 4ff0f466b reviewed. The offline CSV reader
+reports first falls, residual ranges and optional simultaneous low
+spans. Seven synthetic tests passed within 167 Pro Python tests.
+No hardware action or boot change. Keep STA, reset and DMA blocked
+pending independently measured power loss and the remaining gates.
+
 ### Forced shutdown and card supplies · 22 December 2026
 
 **Both supplies should switch off in the reference board's deep S5 state.

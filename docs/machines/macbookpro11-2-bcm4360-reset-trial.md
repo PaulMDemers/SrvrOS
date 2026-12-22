@@ -208,7 +208,8 @@ Ten recorded shutdowns in nine trial directories reached Ubuntu's
 exit snapshots and two had no matching session. None measured forced
 power loss. The six paired comparisons overlap these records.
 
-**Decisive observation.** With the exact board and module confirmed,
+**Decisive observation.** See the [signal map and offline trace analysis](macbookpro11-2-bcm4360-rails.md).
+With the exact board and module confirmed,
 the discriminating signals are PM_PWRBTN_L, PM_SLP_S5_L and
 SMC_S4_WAKESRC_EN, followed by S4_PWR_EN and PM_WLAN_EN. Correlate
 these with independent records of both connector supplies and
