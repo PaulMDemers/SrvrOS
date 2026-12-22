@@ -562,6 +562,21 @@ Home. Shared scope is xHCI, USB storage, the S3 fixture and reports.
 No pin changes. Main 86cca508e adds the independent Air6,2 input
 include. PRs #681 and #590 remain separate.
 
+**First physical workspace sector matched after S3.** Release
+0f10c679f85843ab from cd478dfbc saved session-00066330d27e1ded-00.
+All four hashes, the installed payload, port 13 at SuperSpeed and
+recovery verified. The operator's 4–4 confirms private enumeration,
+matching identity, geometry and sector zero, controller halt and DMA
+withdrawal. No repeat or reset method was reported. The startup log
+does not cover wake. No partition or filesystem was opened on wake.
+
+Next scope covers temporary read-only exFAT admission of the parked
+workspace, fresh UUID and marker reads, unmount and transport retirement.
+Keep CPU0 parked and the screen dark. Test the same check before normal
+reopen on disposable Q35 media. Shared scope includes the scheduler I/O
+gate, xHCI, storage, workspace, exFAT and return checks. No ordinary
+Home or pin changes. Main 86cca508e, #681 and #590 remain independent.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**
