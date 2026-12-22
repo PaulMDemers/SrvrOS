@@ -10,6 +10,21 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro ChipControl evidence · 22 December 2026
+
+**ChipCommon +0x28 read 0x00000000 twice on Ubuntu.** The hosted
+baseline uses 0x12340000. Only read 96 and its echo at access 331
+differed across 820 register operations. Both runs returned the same
+board and radio identity and detached cleanly in RAM. See the
+[Ubuntu comparison](macbookpro11-2-bcm4360-query.md#ubuntu-chipcontrol-comparison).
+
+Based on 3bf0a24b2 with main ba5945d0f and open PRs reviewed. The
+read-only check used fixed BAR0 +0x3028 after the earlier Ubuntu STA
+query and BCMA restoration. No selector or register writes, driver
+change or live attachment during this check. The freestanding owner
+still stops before the load. Next compare warm and cold SrvrOS
+pre-attachment samples with Ubuntu. No boot or DMA policy change.
+
 ### Pro STA stop before ChipControl · 22 December 2026
 
 **The pinned driver selected D11 at requests 23–24 and returned to

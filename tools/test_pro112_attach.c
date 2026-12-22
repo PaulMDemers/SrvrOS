@@ -152,6 +152,10 @@ static struct phy_trial *exchange;
 #include "test_pro112_policy.inc"
 static struct query_dma *query;
 static unsigned query_cut;
+/* The Ubuntu observation is a separate host control. Never pass it to
+ * the freestanding owner as a pre-attachment sample. */
+static bool query_ubuntu_chipcontrol;
+static uint32_t query_chipcontrol_read=UINT32_MAX;
 static bool intercepting;
 static uint32_t query_reply;
 static unsigned query_cc,query_d11,query_clock,query_cr4,query_detach;
@@ -207,7 +211,13 @@ static uint32_t isolate_probe(volatile uint32_t *p,bool write,uint32_t value) {
 }
 uint32_t osl_readl(volatile uint32_t *p) {
     if(dma_register((uintptr_t)p))return isolate_probe(p,false,0);
-    return checked_readl(p);
+    uint32_t value=checked_readl(p);
+    if(query && cfg[32]==CC && (uintptr_t)p==(uintptr_t)regs+0x28) {
+        assert(cfg[28]==WRAP && result->step==2 && result->reads==96 && !result->writes);
+        assert(value==(query_ubuntu_chipcontrol?0:0x12340000));
+        query_chipcontrol_read=value;
+    }
+    return value;
 }
 #include "test_pro112_descriptors.inc"
 #include "test_pro112_base_probe.inc"
@@ -500,6 +510,12 @@ void osl_writel(uint32_t value,volatile uint32_t *p) {
         assert(cc_writes<3 && reads==cc_writes+1);
         assert(shadow_reads==boundary[reads]);
         assert(value==(ctl_model?ctl_input[cc_writes]:UINT32_MAX));
+#ifdef PRO112_PRIVATE
+        if(query) {
+            assert(cfg[28]==WRAP && result->step==2 && result->reads==330 && !result->writes);
+            assert(shadow_reads==WORDS && value==query_chipcontrol_read);
+        }
+#endif
         ctl_matches++;
     }
     checked_writel(value,p);
@@ -1275,7 +1291,7 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     synthetic_shadow(FULL_OK,false,0x0634,true);
     pi_model=ctl_model=tracing=true;
     pi_word=0x3801;
-    ctl_input[0]=0x12340000;
+    ctl_input[0]=query_ubuntu_chipcontrol?0:0x12340000;
     pmu_input=UINT32_MAX;
     echo_mode=scripted();
     struct pattern_trial t={.words={1,2},.original={1,2},.control=CONTROL};
@@ -1612,7 +1628,8 @@ int main(int argc,char **argv) {
     assert(fread(rom,1,sizeof rom,stdin)==sizeof rom && getchar()==EOF);
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
     if((argc==5 || argc==6) && !strcmp(argv[1],"--query-only")) {
-        if(argc==6) {
+        if(argc==6 && !strcmp(argv[5],"--chipcontrol-zero"))query_ubuntu_chipcontrol=true;
+        else if(argc==6) {
             char extra;
             assert(sscanf(argv[5],"%u%c",&query_cut,&extra)==1 && query_cut && query_cut<=QUERY_OPS);
         }
@@ -1623,6 +1640,9 @@ int main(int argc,char **argv) {
         query=&isolated;
         phy_case(sprom,d4,PRO_PHY_VERSION,PRO_RADIO_REV,false);
         assert(query_complete(query) && !intercepting && !ops.master);
+        assert(ctl_reads==1 && ctl_matches==1 && cc_writes==1 && echoes==1);
+        printf("PASS RAM ChipControl +0x28 read 96 and echo 331 = %08x (%s)\n",
+               query_chipcontrol_read,query_ubuntu_chipcontrol?"Ubuntu runtime":"synthetic");
         assert(query_cc==118 && query_d11==71 && query_clock==19 && query_cr4==5 && query_detach==3);
         assert(report.reads==548 && report.writes==213 && !report.refusals);
         assert(retirement.observed && retirement.quarantined && !attach_and_retire());

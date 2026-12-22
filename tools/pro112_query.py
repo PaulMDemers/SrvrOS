@@ -33,6 +33,14 @@ def replay(args):
         print("PASS 59 private STA interruptions, no query, detach, DMA grant or retry")
     else:
         subprocess.run(command, input=rom, timeout=30, check=True)
+        if args.compare_chipcontrol:
+            # Pin both replies and their fixed-page identity guards. Zero is
+            # meaningful only with a successful capture on this device.
+            require((fixtures / "pro112-ubuntu-chipcontrol.txt").read_bytes() == (
+                b"pro112chip v1 pci=0000:02:00.0 device=14e4:43a0 sub=106b:0134 "
+                b"chip=15034360 erom=1810a000 bar0=3028 width=4 a=00000000 b=00000000 "
+                b"win=18001000 wrap=18101000 writes=0\n"), "unexpected Ubuntu ChipControl receipt")
+            subprocess.run([*command, "--chipcontrol-zero"], input=rom, timeout=30, check=True)
 
 
 if __name__ == "__main__":
@@ -40,5 +48,8 @@ if __name__ == "__main__":
     parser.add_argument("program", type=Path)
     parser.add_argument("erom", type=Path)
     parser.add_argument("clock", type=Path)
-    parser.add_argument("--cuts", action="store_true", help="inject a bad width at each probe")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare-chipcontrol", action="store_true",
+                      help="repeat in a fresh process with the Ubuntu runtime ChipControl word")
+    mode.add_argument("--cuts", action="store_true", help="inject a bad width at each probe")
     replay(parser.parse_args())

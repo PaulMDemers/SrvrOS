@@ -40,10 +40,11 @@ is 0x400. The latter affects the wrapper write at +0x1160. The driver's
 later request for 0x400 at +0xd4 is satisfied without a store. Six legacy
 +0xac wrapper requests use +0x70 in the model, preserving the real PCIe
 capability header. Counts below describe only the pinned hosted path.
-The R11 image, local MAC, chip control, most device replies and all DMA
-addresses are synthetic. The EROM and clock archives come from separate
-boots. For example, the SrvrOS D11 clock sample has reset asserted and
-IOCTL 0, while Ubuntu's later radio measurement has IOCTL 0x45.
+The R11 image, local MAC, most device replies and all DMA addresses
+are synthetic. A second run varies only [ChipControl](#ubuntu-chipcontrol-comparison).
+The EROM and clock archives come from separate boots. For example,
+the SrvrOS D11 clock sample has reset asserted and IOCTL 0, while
+Ubuntu's later radio measurement has IOCTL 0x45.
 
 ## What to reuse from the Air
 
@@ -76,7 +77,10 @@ pointing to a verified D11 clock capture. The [runner](../../tools/pro112_query.
 checks both via the existing archive validators. Neither can grant hardware
 access.
 
-- `make test-pro112-query-local` runs one isolated transaction.
+- `make test-pro112-query-local` runs one isolated transaction per process,
+  first with the synthetic ChipControl word and then with the captured
+  Ubuntu word. The runner checks the complete Ubuntu receipt before
+  starting the second process.
 - `make test-pro112-query-cuts-local` starts a fresh process per injected
   width fault. All 59 stopped in attach, skipped query and detach, preserved
   outstanding allocation counts, checked the restored config and scrubbed
@@ -339,7 +343,45 @@ was 0x00000023 at +0x190. The original PCI header at +0xac remained
 7,264-byte peak. The owner cleared and verified scratch storage and
 rechecked the simulated PCI state and BAR mapping exclusions.
 No hardware access, DMA grant, query, vendor detach or request 27
-occurred on this path. The actual Pro ChipControl value remains unknown.
+occurred on this path. Neither SrvrOS archive contains this read.
+
+## Ubuntu ChipControl comparison
+
+**Both [Ubuntu samples](../../tools/fixtures/pro112-ubuntu-chipcontrol.txt)
+returned 0x00000000.** The synthetic input in the full query was
+0x12340000. Linux [BCMA PCI access](https://github.com/torvalds/linux/blob/v7.0/drivers/bcma/host_pci.c)
+uses the fixed ChipCommon page at BAR0 +0x3000. The
+[direct ChipControl register](https://github.com/torvalds/linux/blob/v7.0/include/linux/bcma/bcma_driver_chipcommon.h)
+at +0x28 therefore maps to BAR0 +0x3028. PCI configuration +0x28 and the
+indexed PMU registers at +0x650 and +0x654 are separate locations.
+
+The reader mapped one page read-only. Each pass checked chip ID
+0x15034360 and EROM pointer 0x1810a000 on both sides of the 32-bit
+load. The passes were separated by a 50 ms sleep. The D11 selectors
+remained 0x18001000 and 0x18101000 at the checks. The BCMA bridge
+remained bound, its three children unbound, power D0 and AER counters
+unchanged. The reader issued no PCI or MMIO stores. It had no driver
+lock, so these checks describe the sample points only.
+
+This was the same Ubuntu boot as the **earlier** temporary STA attach,
+query, detach and BCMA restoration. Zero is a measured runtime value.
+Neither the word before Ubuntu attached nor its value before a warm
+or cold SrvrOS attachment follows from this observation.
+
+| Hosted access | Synthetic baseline | Ubuntu input |
+| --- | --- | --- |
+| 96 · 32-bit ChipControl read | 0x12340000 | 0x00000000 |
+| 97–330 · 234 halfword reads | +0x3800 through +0x39d2 | Same addresses and data |
+| 331 · first store, ChipControl in RAM | 0x12340000 | 0x00000000 |
+
+A local trace comparison with each RP03 archive check found the other
+818 of 820 register operations identical in phase, selectors, direction,
+width, offset and data. The clock archives validate the entry conditions
+for replay. Neither supplies the Ubuntu word. Both inputs produced the
+same GET_REVINFO response for the compared fields, 59 isolated probes,
+ten rings freed out of ten and zero packet mappings. The hosted test
+checks read 96 and the matching echo at 331 on every complete query.
+The hardware effects of writing this word remain untested.
 
 ## Verification
 
@@ -416,7 +458,7 @@ that fence on entry and has no way to grant DMA.
    A physical owner needs verified exclusion of other owners, interrupts
    and old work. A software probe filter alone cannot isolate a PCI requester.
 2. **Partial initialization.** The first BAR store at access 331 echoes
-   a synthetic ChipCommon +0x28 value. By the first DMA probe at 677,
+   the supplied ChipCommon +0x28 word. By the first DMA probe at 677,
    the script has already touched power control, D11 reset, object memory
    and the PHY. Detach has no demonstrated rollback for these effects.
    A callback deadline can stop a returning path. It cannot interrupt a
@@ -428,9 +470,9 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The fixed-window diagnostic did not sample ChipControl +0x28. The
-complete hosted model uses a synthetic input there. Establish independent
-evidence for the register value and the state in which it was sampled
-before treating any input as representative of this Pro. The
+The next independent check is a read-only sample at fixed BAR0 +0x3028
+under the existing SrvrOS pre-attachment fence. Compare warm and cold
+starts with Ubuntu before choosing an input for the freestanding owner.
+Keep the stop before read 96 until then. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

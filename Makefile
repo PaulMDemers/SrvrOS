@@ -12468,7 +12468,7 @@ pro112-build-replay: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC)
 
 .PHONY: test-pro112-query-cuts-local
 test-pro112-query-local test-pro112-query-cuts-local: pro112-build-replay
-	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" $(if $(findstring -cuts-,$@),--cuts)
+	ulimit -c 0; $(PYTHON) -B tools/pro112_query.py "$(BCM4360_DIR)/test-pro112" "$(PRO112_SESSION)" "$(PRO112_CLOCK_SESSION)" $(if $(findstring -cuts-,$@),--cuts,--compare-chipcontrol)
 
 test-pro112-attach-local: pro112-build-replay build/tests/pro112-air-access$(HOST_EXE) tools/fixtures/pro112-ubuntu-pci-pair.txt
 ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
