@@ -1,6 +1,6 @@
 import unittest
 
-from pro121_routing_report import decode, windows, LAYOUT
+from pro121_routing_report import decode, windows, LAYOUT, aperture_candidates
 
 
 class Routing(unittest.TestCase):
@@ -31,7 +31,7 @@ class Routing(unittest.TestCase):
                 row = {0: (0x9c90 + 2*(dev-224)) << 16 | 0x8086, 8: 0x06040000,
                        12: 65536, 4: 7, 28: 0xf0, 32: 0xfff0, 36: 0xfff0}
                 if dev == 0:
-                    row = {0: 0x16048086, 8: 0x06000009, 0xbc: 0x94000001, 0x54: 0x11}
+                    row = {0: 0x16048086, 8: 0x06000009, 0xbc: 0x94000001, 0x54: 0x11, 0x60: 0xe0000001}
                 if dev == 16:
                     row = {0: 0x162b8086, 8: 0x03000009, 4: 7, 16: 0xc0000004,
                            24: 0xb000000c, 32: 0x3001}
@@ -44,7 +44,31 @@ class Routing(unittest.TestCase):
         self.assertFalse(result['changed'] or result['upstream_verified'] or result['grants'])
         self.assertEqual(result['snapshots'][0]['data_port'], 0x3004)
         self.lines[103] = self.lines[103].replace('12289', '16385')
-        self.assertEqual(decode(self.lines, 9, self.irq, False)['changed'], [(16, 32)])
+        drift = decode(self.lines, 9, self.irq, False)
+        self.assertEqual(drift['changed'], [(16, 32)])
+        self.assertFalse(drift['upstream']['dmi_address_conditions_match'])
+
+    def test_upstream(self):
+        self.assertEqual(aperture_candidates(0xb0000000), [128, 256])
+        self.assertEqual(aperture_candidates(0x88000000), [128])
+        self.assertEqual(aperture_candidates(0x80000000), [128, 256, 512, 1024, 2048])
+        self.assertFalse(aperture_candidates(0))
+        self.assertFalse(aperture_candidates(1 << 39))
+        report = decode(self.lines, 9, self.irq, False)['upstream']
+        self.assertTrue(report['dmi_address_conditions_match'])
+        self.assertEqual(report['candidate_ends'], [0xb8000000, 0xc0000000])
+        self.assertEqual(report['psr_bytes'], [0xc0064834, 0xc006483c])
+        self.assertEqual(report['index_data_bytes'], [0x3000, 0x3008])
+        for key in ('msac_observed', 'firmware_excluded', 'internal_agents_excluded', 'grants'):
+            self.assertFalse(report[key])
+        for dev, off, value in [(0, 0xbc, 0x94000000), (0, 0xbc, 0xd0000001),
+                                (0, 0x54, 0x19), (0, 0x60, 0xc0000001),
+                                (224, 32, 0xc000c000), (224, 28, 0x3030)]:
+            prefix = f'pro121-route-word: devfn={dev} off={off} value='
+            altered = [prefix + str(value) if s.startswith(prefix) else s for s in self.lines]
+            self.assertFalse(decode(altered, 9, self.irq, False)['upstream']['dmi_address_conditions_match'])
+        self.lines[-1] = self.lines[-1].replace('fixture=0', 'fixture=1')
+        self.assertFalse(decode(self.lines, 9, self.irq, True)['upstream']['dmi_address_conditions_match'])
 
     def test_refusals(self):
         for i in range(len(self.lines)):

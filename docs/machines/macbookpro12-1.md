@@ -10154,3 +10154,82 @@ receive engines with no active command. The current and recovery
 payloads verified. Ubuntu boot ID changed and GRUB next_entry was empty.
 The archive is in `hardware-macbookpro12-1/routing-6224165b7a2c4cc1`
 beside the checkout.
+
+### Upstream OPI and firmware review · 22 December 2026
+
+The operator confirmed automatic Ubuntu return for release
+`6224165b7a2c4cc1`, session `session-00066332ca18ab44-00`. The saved
+checksums verified. This review used the archived logs and ACPI tables
+only. It did not rearm a boot or exercise any port or register.
+
+**Decision.** The measured addresses match Intel's rejection rules for
+ordinary upstream DMI memory writes to the two source words. This
+narrows the peripheral question. It does not establish continuous
+exclusion or justify a physical mask change.
+
+#### Applying the processor decode rules
+
+[Intel 330834, pp. 10 and 16](https://cdrdv2-public.intel.com/330834/5th-gen-core-family-datasheet-vol-1.pdf#page=16)
+covers the i5-5257U and identifies 330837 as its I/O companion.
+The available [330837-002 §5.1](https://www.intel.co.uk/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf#page=125)
+uses OPI for on-package DMI. That revision is Core M branded. It
+supports the terminology, without providing a per-requester guarantee
+for this U-series board. The applicable processor-side rules are
+[Intel 330835-003 §§2.13–2.14 and Figure 7](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=34).
+
+* Both words lie in [0xc0064834, 0xc006483c), above locked TOLUD
+  0x90000000 and below 4 GiB. The CPU PEG function enables were clear.
+  The PCH bridge windows are a separate consistency check. They do
+  not supply a filter on inbound traffic.
+* The native GMADR BAR read 0xb000000c with high word zero. MSAC was
+  not sampled. [§3.2.24](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=83)
+  requires bit 28 of the base to read zero for 512 MiB and wider
+  apertures. It read one. The compatible sizes are 128 and 256 MiB.
+  Their exclusive ends are 0xb8000000 and 0xc0000000. Neither includes
+  the mask or identity DWORD. This uses the native BAR alignment alone.
+* For ordinary VC0 writes the aperture exception therefore does not
+  cover these MMIO words. The documented above-TOLUD rule predicts
+  master abort outside the PCIe and aperture ranges. VCp and VC1
+  restrict peer writes. VCm targets ME stolen memory. Upstream I/O
+  and configuration cycles are unsupported, including attempts to
+  access the index/data pair as I/O. A memory transaction at 0x3000
+  is a different address space. No invalid transaction was attempted.
+* This conclusion applies only while decode is unchanged and to
+  requests traversing that decoder. It does not prove requester paths,
+  special message handling, exclusion of on-die agents, or protection
+  of framebuffer contents through the aperture. In particular the
+  aperture write exception still matters for page flipping.
+
+#### Firmware and local writers
+
+[UEFI ExitBootServices](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-exitbootservices)
+ends boot services. Its memory handoff does not document a reservation
+of either PSR word against SMM. CPU-originated graphics MMIO and indexed
+I/O remain distinct from incoming OPI requests.
+
+The captured Pro DSDT has a PCI host bridge UUID in PCI0._OSC.
+The Darwin OSYS path gates negotiation on NEXP and calls empty NHPG
+and NPME methods for the corresponding control bits. No register
+ownership exchange appeared. IGPU._DOS stores the low three bits
+in DSEN and can call an optional HDOS. [ACPI Appendix B.4.1](https://uefi.org/specs/ACPI/6.6/Apx_B_Video_Extensions.html)
+covers output switching and brightness policy. GSCI can process and
+clear mailbox requests. Neither that handshake nor driver readiness
+binds SMM or an independent event consumer to the SrvrOS ticket.
+The optional HDOS and HNOT implementations remain unresolved. No
+firmware write was observed or inferred from these paths.
+
+Keep the native setter absent. Another routing snapshot or a direct
+MSAC read cannot settle the firmware question. Reopen physical writes
+only with a documented exclusion mechanism or cooperative owner covering
+both CPU paths and the GPU, including pending events and restoration.
+Until then, prefer presentation work that needs no PSR writes.
+
+```sh
+python3 tools/pro121_routing_report.py ../hardware-macbookpro12-1/routing-6224165b7a2c4cc1
+python3 tools/test_pro121_routing_report.py
+```
+
+The offline report checks the archive, replays both native samples,
+and keeps ownership grants at zero. Synthetic evidence, drift, a
+conflicting window, enabled PEG, an unexpected ECAM base or a failed
+low-memory boundary check prevent a positive address match.

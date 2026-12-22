@@ -32,6 +32,46 @@ def windows(row, io):
     return ranges
 
 
+def aperture_candidates(base):
+    """Intel 330835 §3.2.24. Wider MSAC modes hardwire more low bits to zero."""
+    return [size for size in (128, 256, 512, 1024, 2048, 4096)
+            if base and base % (size << 20) == 0 and base + (size << 20) <= 1 << 39]
+
+
+def upstream(snapshots, changed, fixture):
+    """Classify address placement for ordinary DMI transactions only.
+
+    Called after decode has verified both Pro MMIO and GMADR BAR pairs.
+    The PCIe windows are a consistency check, never an upstream firewall.
+    """
+    first = snapshots[0]
+    gpu = first['raw'][16]
+    mmio = gpu[20] << 32 | (gpu[16] & ~15)
+    base = gpu[28] << 32 | (gpu[24] & ~15)
+    sizes = aperture_candidates(base)
+    lo, end = mmio + 0x64834, mmio + 0x6483c
+    blockers = []
+    if fixture:
+        blockers.append('synthetic')
+    if changed:
+        blockers.append('configuration drift')
+    if not first['tolud_locked'] or first['tolud'] > lo or end > 1 << 32:
+        blockers.append('low DRAM boundary')
+    if first['peg_enable_bits']:
+        blockers.append('PEG enabled')
+    if not sizes or any(base < end and lo < base + (size << 20) for size in sizes):
+        blockers.append('possible GMADR alias')
+    if any(w['overlaps'] for port in first['ports'].values() for w in port['windows'].values()):
+        blockers.append('conflicting bridge decode')
+    if first['pciexbar'] != 0xe0000001:
+        blockers.append('unexpected ECAM decode')
+    return dict(psr_bytes=[lo, end], msac_observed=False, possible_aperture_mib=sizes,
+                candidate_ends=[base + (size << 20) for size in sizes],
+                index_data_bytes=[first['index_port'], first['data_port'] + 4],
+                blockers=blockers, dmi_address_conditions_match=not blockers,
+                firmware_excluded=False, internal_agents_excluded=False, grants=0)
+
+
 def decode(rows, observed, irq, fixture):
     if len(rows) != 165 or rows[-1] != (
             f'pro121-route: v=1 fixture={int(fixture)} complete=1 writes=0 grants=0'):
@@ -81,4 +121,42 @@ def decode(rows, observed, irq, fixture):
             tseg_base=host[0xb8] & 0xfff00000, index_port=io, data_port=io+4, ports=ports))
     changed = [(dev, off) for dev, offsets in LAYOUT.items() for off in offsets
                if snapshots[0]['raw'][dev][off] != snapshots[1]['raw'][dev][off]]
-    return dict(snapshots=snapshots, changed=changed, upstream_verified=False, grants=0)
+    return dict(snapshots=snapshots, changed=changed, upstream_verified=False,
+                upstream=upstream(snapshots, changed, fixture), grants=0)
+
+
+if __name__ == '__main__':
+    import argparse
+    import hashlib
+    import json
+    from pathlib import Path
+
+    from pro121_reader_report import FILES, replay
+
+    parser = argparse.ArgumentParser(description='Recheck a saved native Pro routing trial offline')
+    parser.add_argument('run', type=Path)
+    run = parser.parse_args().run
+    checks = {}
+    for line in (run/'return.sha256').read_text().splitlines():
+        digest, name = line.split('  ', 1)
+        if name in checks:
+            raise ValueError('duplicate evidence')
+        checks[name] = digest
+
+    def saved(name):
+        data = (run/name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != checks[name]:
+            raise ValueError('changed evidence ' + name)
+        return data
+
+    launch = json.loads(saved('launch.json'))
+    receipt = json.loads(saved('return.json'))
+    session = receipt['session']
+    if (launch['model'] != 'MacBookPro12,1' or launch['workspace'] != '8adf57e0'
+            or launch['release'] != receipt['release'] or launch['boot_id'] == receipt['boot_id']
+            or not re.fullmatch('session-[0-9a-f]{16}-[0-9a-f]{2}', session)):
+        raise ValueError('unexpected routing trial')
+    logs = {n: saved(f'evidence/{session}/{n}') for n in FILES}
+    result = replay(session, logs, launch['release'], irq=True, routing=True)
+    print(json.dumps(dict(session=session, release=launch['release'],
+                          **result['routing']['upstream']), indent=2))
