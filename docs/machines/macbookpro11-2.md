@@ -12,16 +12,24 @@ Dated sections retain the bring-up history.
 
 ### BCM4360 pre-attach PCI comparison · 21 December 2026
 
-**Both pre-attach dwords matched Ubuntu on this warm reboot.** Run
-`retina-epltqewt` produced one matching USB session,
-`session-000663309e86aebd-00`. The live and archived snapshots agreed.
-Both passes identified 0000:02:00.0 as 14e4:43a0, Apple 106b:0134.
-The two reads of each field per pass were stable in both systems.
+**Both pre-attach dwords matched Ubuntu on warm and cold starts.**
+Warm run `retina-epltqewt` produced `session-000663309e86aebd-00`.
+Ubuntu then reached poweroff.target before the cold run
+`retina-99812atk`, which produced `session-00066330cb5f17e3-00`.
+The live and archived snapshots agreed for each run. Both passes
+identified 0000:02:00.0 as 14e4:43a0, Apple 106b:0134. All four reads
+per offset agreed in each native run and in both pre-boot Ubuntu captures.
 
-| Offset | SrvrOS before attachment | Ubuntu before reboot | XOR |
+| Offset | Ubuntu | SrvrOS warm | SrvrOS cold |
 | --- | --- | --- | --- |
 | 0x88 | 0x00000000 | 0x00000000 | 0x00000000 |
-| 0xd4 | 0x00000400 | 0x00000400 | 0x00000000 |
+| 0xd4 | 0x00000400 | 0x00000400 | 0x00000400 |
+
+All 52 endpoint reads matched across boots. Of the 80 configuration
+reads per run, only RP03 (00:1c.2) +0x48 differed in both passes.
+The dword was 0x0011000e warm and 0x0010000e cold. Device Status
+changed by bit 0. The shutdown record establishes a power-off start.
+Electrical loss of the WLAN supply remains unverified.
 
 Release `07a8f3766062c575` from 376551a58 passed both exact Retina
 VM cases with the workspace present and missing. The standalone
@@ -42,11 +50,10 @@ The native diagnostic found both BARs unmapped (520 pages). It made
 no WLAN configuration writes, BAR accesses, DMA grants or driver
 attachment. Bus mastering was already enabled. Endpoint AER UE 0x8000
 and CE 0x2000 were unchanged across enumeration. Two USB hub children
-failed enumeration as on the prior boot. All 400 prior files survived
-unchanged. The workspace was clean and unmounted after collection.
-Ubuntu binding, default boot and recovery `b9104e58fb899f42` verified,
-with no one-shot selection pending. This establishes the pair on one
-warm boot. Cold-start values remain unmeasured.
+failed enumeration on each boot. All prior files survived unchanged
+(400 warm, 402 cold). The workspace was clean and unmounted after
+collection. Ubuntu binding, default boot and recovery `b9104e58fb899f42`
+verified on both returns, with no one-shot selection pending.
 
 ### Ubuntu PCI pair comparison · 21 December 2026
 
@@ -80,8 +87,8 @@ timer cleanup, selector restoration, arena erasure and blocked reentry.
 Changing OBFF or introducing drift with LTR set still refused +d4.
 The synthetic board and radio revision remains unapproved.
 
-These Ubuntu observations followed driver binding. The later warm
-pre-attach capture above independently confirmed both fields.
+These Ubuntu observations followed driver binding. The subsequent
+warm and cold pre-attach captures independently confirmed both fields.
 No native policy change, BAR access, device writes or DMA grant.
 
 ### Clean simulated BCM4360 transaction · 21 December 2026
