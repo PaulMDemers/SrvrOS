@@ -37,8 +37,12 @@ def stage(pass_kernel=None):
             raise ValueError('wrong scan kernel or desktop')
         if pass_kernel:
             from pro121_pass import DESKTOP
+            # The compiler may inline each short log tag into several stores.
+            symbols = subprocess.check_output(['nm','--defined-only',target/'srvros.elf'],text=True)
+            hooks = {row.split()[-1] for row in symbols.splitlines() if ' T ' in row}
+            required = {'pro121_pass_command','pro121_pass_write','pro121_pass_done','pro121_pass_report'}
             if (DESKTOP.encode() not in (target/'initramfs.tar').read_bytes() or
-                    b'pro121-write:' not in (target/'srvros.elf').read_bytes()):
+                    not required.issubset(hooks)):
                 raise ValueError('wrong pass kernel or desktop')
         release = boot.release_id(hashes, VERSION)
         for name in ('limine.conf', 'loader/limine.conf'):
