@@ -1,5 +1,14 @@
 /* Real worker dispatch and Type 3 rearm with fake controller registers. */
+#ifdef SRVROS_AIR71_INPUT
+#define TOPCASE 0x0290
+#define OTHER_TOPCASE 0x0291
+#define CAPTURE "tools/fixtures/apple-05ac-0290-config.bin"
+#else
 #define SRVROS_AIR62_PRESENT
+#define TOPCASE 0x0291
+#define OTHER_TOPCASE 0x0290
+#define CAPTURE "tools/fixtures/apple-05ac-0291-config.bin"
+#endif
 #define main xhci_suite_main
 #include "test_xhci.c"
 #undef main
@@ -18,13 +27,13 @@ int main(void) {
     /* Interface zero is generic HID. Let the production parsers select
      * the keyboard and trackpad independently from the captured topcase. */
     uint8_t descriptor[84],config=0;
-    FILE *file=fopen("tools/fixtures/apple-05ac-0291-config.bin","rb");
+    FILE *file=fopen(CAPTURE,"rb");
     assert(file && fread(descriptor,1,sizeof descriptor,file)==sizeof descriptor);
     assert(fgetc(file)==EOF && !ferror(file));
     fclose(file);
     struct xhci_device *d=xhci.devices;
     *d=(struct xhci_device){.present=true,.addressed=true,.configured=true,.port_id=5,
-        .slot_id=7,.vendor_id=0x05ac,.product_id=0x0291,.device_bcd=0x0171,.speed=1,
+        .slot_id=7,.vendor_id=0x05ac,.product_id=TOPCASE,.device_bcd=0x0171,.speed=1,
         .descriptor_buffer=descriptor,.interrupt_ready=true};
     assert(parse_hid_input_config(d,sizeof descriptor,&config));
     assert(d->hid_keyboard && d->interface_number==1 && d->interrupt_dci==5);
@@ -50,7 +59,7 @@ int main(void) {
     REFUSE(events[0].status,(13u<<24)|0xffff);
     REFUSE(d->interrupt_dci,3);
     REFUSE(d->port_id,12);
-    REFUSE(d->product_id,0x0290);
+    REFUSE(d->product_id,OTHER_TOPCASE);
     REFUSE(d->device_bcd,0);
     REFUSE(d->trackpad.report_type,2);
     REFUSE(d->trackpad.pending,false);
@@ -90,5 +99,5 @@ int main(void) {
     assert(!hub->hub_status_pending && !hub->control_pending && hub->hub_poll_port==2);
     a=air62_input_end();
     assert(!a.waits && !a.during_wait && a.scans==4 && a.uploads==1 && a.pairs==1 && a.rearmed==1 && a.served==1);
-    puts("Air6,2 bounded FIFO service, refusal, paired wrap and Type 3 rearm passed");
+    printf("Apple %04x bounded FIFO service, refusal, paired wrap and Type 3 rearm passed\n",TOPCASE);
 }

@@ -3,6 +3,57 @@
 Updated 2026-12-22. Linux inventory complete. Console and diagnostic VM
 rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
+## Saved Home trackpad timing
+
+Release `18fa2a5ff5669a6e` passed battery preflight and recorded 1,169
+trackpad reports without errors or malformed packets. Contact dispatch
+gaps averaged 11.607 ms and peaked at 38.681 ms. The oldest queued
+input waited up to 50.561 ms. Cursor consumption to final blit averaged
+16.346 ms with a 77.305 ms maximum. These software intervals overlap
+and exclude physical arrival and panel scanout. There were no drag
+frames in this baseline.
+
+The saved Home build now uses the Air6,2 bounded FIFO service with
+the Air7,1 product ID (05ac:0290, revision 0171, port 5). It checks
+during mouse scans, uploads and up to 16 times per ordinary Broadwell
+flip. It skips initial presentation and firmware handback. Pointer
+gain, gestures and presentation policy are unchanged.
+
+Native release `7d205a635fa64b5c` at `eca62d8ff` passed the operator's
+responsiveness check. All 1,827 reports were free of errors and malformed
+packets. The extra service rearmed all 1,310 reports it handled, including
+965 during display waits. The mean contact dispatch gap fell to 8.558 ms.
+The display released without fault, battery monitoring ran and the verified
+exit replayed with all 432 prior workspace files unchanged.
+
+This was a functional check. The two short drags produced 148 frames.
+Seven of 142 measured intervals exceeded 25 ms. The longest took
+280.203 ms, including 277.318 ms after submission. Cursor consumption
+to final blit averaged 18.829 ms. The workloads differed and these
+results do not establish a whole-session latency bound.
+
+## Ordinary Home battery preflight
+
+Release `8cbb61c8dc5fc04d` at `4ff0f466b` returned with zero battery
+reads. Native preflight rejected SSDT fingerprint `27434baee218e6f7`
+before taking ownership. The desktop lifetime drained and the exit
+snapshot verified. All 426 prior workspace files were unchanged.
+The subsequent Ubuntu DSDT and eight SSDTs match the working baseline
+byte for byte. The failed boot has no table identity or checksum in its
+log. The original admission rules remain in force.
+
+**Instrumented Home passed.** Release `18fa2a5ff5669a6e` at `6a76c9771`
+matched the baseline for all eight SSDTs at discovery, before battery
+startup and after Home retired. All checksums were valid and both the
+full table and AML fingerprints were stable. Home read the battery cache
+67 times on AC, advancing from generation 3 to 27. The service recorded
+26 attempts, no rejections, errors or denied operations, and a clean
+detach. The operator reported normal operation. Live and archived exit
+evidence agree. One profile save accounted for the only change among
+429 existing workspace files. Ubuntu remains the default with no pending
+request. The earlier refusal did not recur, so its cause remains open.
+Retain the read-only checkpoints for any recurrence.
+
 ## Saved Wi-Fi in Home
 
 [Saved Home](../testing.md#air71-saved-home) extends daily Home with

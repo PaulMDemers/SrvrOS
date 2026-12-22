@@ -354,6 +354,11 @@ bool intel_air_desktop_recent_frame(void)
 
 void intel_air_desktop_report(void)
 {
+#ifdef SRVROS_AIR71_INPUT
+    console_printf("air71-input: waits=%u scans=%u uploads=%u blocked=%u served=%u during_wait=%u pairs=%u rearmed=%u longest_us=%u\n",
+        desk_input.waits,desk_input.scans,desk_input.uploads,desk_input.blocked,desk_input.served,
+        desk_input.during_wait,desk_input.pairs,desk_input.rearmed,desk_input.longest);
+#endif
 #if defined(SRVROS_AIR72_DIM) || defined(SRVROS_AIR71_SERVICES)
 #ifdef SRVROS_AIR71_SERVICES
     console_printf("air71-brightness: "

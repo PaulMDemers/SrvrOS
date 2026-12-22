@@ -96,7 +96,13 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
         if(bcm_state()==BCM_OPEN_HOME) {
             bcm_job.started=bcm_desktop_start();
 #ifdef SRVROS_AIR71_CONNECTED
+#ifdef SRVROS_AIR71_SAVED
+            if(bcm_job.started)air71_battery_tables("preflight");
+#endif
             air71_connected_foreground();
+#ifdef SRVROS_AIR71_SAVED
+            air71_battery_tables("retired");
+#endif
 #else
             bcm_notify(&bcm_job.radio,BCM_RUNNING);
 #endif

@@ -1,4 +1,4 @@
-/* Dedicated Air6,2 desktop only. Never yield, dequeue past an unrelated
+/* Dedicated Air6,2 and Air7,1 desktops only. Never yield, dequeue past an unrelated
  * event, or submit control traffic from a presentation callback. */
 #include "../src/drivers/air62_input.h"
 #include "pointer_hub.inc"
@@ -25,12 +25,17 @@ static bool air62_connected(unsigned port) {
     return (state&(XHCI_PORTSC_CCS|XHCI_PORTSC_CSC))==XHCI_PORTSC_CCS;
 }
 static struct xhci_trackpad_endpoint *air62_pad(const struct xhci_trb *e) {
+#ifdef SRVROS_AIR71_INPUT
+    const uint16_t product=0x0290;
+#else
+    const uint16_t product=0x0291;
+#endif
     unsigned cc=e->status>>24;
     if(((e->control>>10)&63)!=XHCI_TRB_TYPE_TRANSFER_EVENT || (e->control&4) ||
        ((e->control>>16)&31)!=7 || (cc!=1 && cc!=13) ||
        (e->status&0xffffff)>apple_trackpad_request_bytes(3))return NULL;
     struct xhci_device *d=device_by_slot(e->control>>24);
-    if(!d || !d->present || d->vendor_id!=0x05ac || d->product_id!=0x0291 ||
+    if(!d || !d->present || d->vendor_id!=0x05ac || d->product_id!=product ||
        d->device_bcd!=0x0171 || d->speed!=1 || d->port_id!=5 || d->parent_slot_id ||
        d->route_string || !d->addressed || !d->configured || d->removed || d->retiring ||
        d->slot_disabled || d->ep0_quarantined || d->control_failed || d->control_pending ||
