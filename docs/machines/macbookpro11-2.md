@@ -10,6 +10,14 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 board selection study · 21 December 2026
+
+At 1b95f27a1, main 86cca508e and open PRs reviewed. Trace the private
+hosted STA object's PCI subsystem and R11 identity inputs through
+GET_REVINFO. Compare independent synthetic changes with the measured
+PCI pair and the recorded EROM. Keep the Pro inventory, two-pass shadow
+checks and rejection of every private revision unchanged. Host RAM only.
+
 ### BCM4360 pre-attach PCI comparison · 21 December 2026
 
 **Both pre-attach dwords matched Ubuntu on warm and cold starts.**
