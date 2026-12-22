@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Offline release evidence and containment scope · 21 December 2026
+
+From 03ec13906 with main ed685b4dd reviewed. Audit saved wrapper
+observations and driver references for independent release evidence. Test
+containment before IOCTL 5 using the host hold and recovery fixtures only.
+No native operations, driver attachment or DMA.
+
 ### Post-readback hold results · 21 December 2026
 
 **Keep native reset blocked.** The host-only experiment retains the 10 µs
