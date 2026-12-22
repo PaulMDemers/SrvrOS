@@ -10,7 +10,7 @@ enum air72_cleanup {
     AIR72_FIXED = 43
 };
 
-/* Revision 15. Only row 4 confirms all root resources read back.
+/* Revision 16. Only row 4 confirms all root resources read back.
  * The suffix identifies the classes that required writes. */
 enum air72_pci_signal {
     AIR_WAKE_INCOMPLETE = 11, AIR_USB_IDENTITY = 12, AIR_USB_COMMAND = 12, AIR_USB_ADDRESS = 12,

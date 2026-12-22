@@ -88,10 +88,18 @@ static unsigned air_endpoint_window(const struct air_root_resource *r,const uint
     return air_usb_overlap(base,base+bytes-1) ? AIR_ROOT_ENDPOINT : 0;
 }
 
+/* A disabled 64-bit prefetch window can have a base of
+ * 0xfffffffffff00000 and a limit of 0x00000000000fffff. All ones
+ * are only data at 0x28 in this complete, closed encoding. */
+static bool air_prefetch_words(uint32_t low,uint32_t base_hi,uint32_t limit_hi) {
+    if (low==UINT32_MAX || limit_hi==UINT32_MAX) return false;
+    return base_hi!=UINT32_MAX || (low==0x0001fff1 && !limit_hi);
+}
+
 /* Type 1 memory limits include the last MiB. Base above limit means
  * the window is disabled. Decode both halves of 64-bit prefetch ranges. */
 static bool air_bridge_clear(uint32_t memory,uint32_t pref,uint32_t high_base,uint32_t high_limit) {
-    if (memory&0x000f000f) return false;
+    if ((memory&0x000f000f) || !air_prefetch_words(pref,high_base,high_limit)) return false;
     uint64_t base=(uint64_t)(memory&0xfff0)<<16;
     uint64_t limit=(memory&0xfff00000u)|0xfffffu;
     if (air_usb_overlap(base,limit)) return false;
@@ -186,6 +194,24 @@ static bool air_root_bridge(unsigned i) {
     return i>=AIR_FIRST_BRIDGE && i<AIR_FIRST_BRIDGE+AIR_ROOT_BRIDGES;
 }
 
+/* Check a complete sample, including the other half of a possible
+ * all-ones upper base. Return the offending config offset, or zero. */
+static unsigned air_window_error(const uint32_t *w) {
+    for (unsigned k=0;k<7;k++) {
+        if (k==4 && air_prefetch_words(w[3],w[4],w[5])) continue;
+        if (w[k]==UINT32_MAX || (k==1 && w[k]==UINT16_MAX)) return 0x18+4*k;
+    }
+    return 0;
+}
+
+static bool air_bridge_identity(const struct pci_device *p,unsigned i) {
+    return p && air_root_bridge(i) && !p->bus && p->device==28 &&
+        p->function==(air_root[i].devfn&7) && p->vendor_id==0x8086 &&
+        p->device_id==air_root[i].id && (p->header_type&127)==1 &&
+        pci_read_config32(p,0)==((uint32_t)air_root[i].id<<16|0x8086) &&
+        pci_read_config32(p,8)==air_root[i].class_rev && pci_read_config8(p,0xe)==p->header_type;
+}
+
 static uint32_t air_saved_word(const struct air_routes *s,unsigned i,unsigned k) {
     if (air_root_bridge(i) && k>=2) return s->window[i-AIR_FIRST_BRIDGE][k-2];
     return pci_device_at(i)->bar[k];
@@ -204,9 +230,12 @@ static bool air_root_image_check(const struct air_routes *s,struct air_root_imag
         for (unsigned k=0;k<(air_root_bridge(i)?9u:6u);k++) {
             uint32_t value=pci_read_config32(p,0x10+4*k);
             if (air_root_bridge(i) && k==3) value&=0xffff;
-            if (value==UINT32_MAX || (!capture && value!=image[i].word[k])) return false;
+            if (value==UINT32_MAX && !(air_root_bridge(i) && k==6)) return false;
+            if (!capture && value!=image[i].word[k]) return false;
             if (capture) image[i].word[k]=value;
         }
+        if (air_root_bridge(i) && (air_window_error(image[i].word+2) ||
+            !air_bridge_identity(p,i))) return false;
         if (pci_read_config16(p,4)!=command) return false;
     }
     return air_usb_selected(pci_device_at(AIR_USB_INDEX),usb_command,AIR_USB_BAR);
@@ -299,7 +328,7 @@ static unsigned air_bridge_target(const struct air_routes *s,unsigned i,const st
     if (v[0] || v[1] || pci_device_at(i)->bar[0] || pci_device_at(i)->bar[1]) return AIR_ROOT_BUS;
     if (!air_io_layout(w[1],w[6]) || !air_io_layout(v[3],v[8]) ||
         ((v[3]^w[1])&0x0f0f) || ((v[4]|w[2])&0x000f000f)) return AIR_BRIDGE_HELD;
-    if (!air_bridge_clear(w[2],w[3],w[4],w[5])) return AIR_PREF_HELD;
+    if (air_window_error(w) || !air_bridge_clear(w[2],w[3],w[4],w[5])) return AIR_PREF_HELD;
     unsigned type=v[5]&0x000f000f;
     if (type!=0x00010001 && (type || v[6] || v[7])) return AIR_PREF_HELD;
     if (type!=(w[3]&0x000f000f) && (type || (v[5] && v[5]!=0xfff0))) return AIR_PREF_HELD;
@@ -345,7 +374,12 @@ static unsigned air_restore_windows(const struct air_routes *s,struct air_root_i
     const uint32_t *live=image[i].word;
     /* Re-establish a reset width before using the upper registers.
      * Every step still requires the exact fenced command and image. */
-    if (((live[5]^w[3])&0x000f000f) &&
+    /* Do not create a transient unrecognized all-ones encoding. Leave
+     * the closed form by changing its high base first. Enter it only
+     * after its low word and high limit are in place. */
+    if (live[6]==UINT32_MAX && w[4]!=UINT32_MAX &&
+        !air_root_write(s,image,usb_command,i,6,w[4])) return AIR_PREF_HELD;
+    if ((((live[5]^w[3])&0x000f000f) || (w[4]==UINT32_MAX && live[5]!=w[3])) &&
         !air_root_write(s,image,usb_command,i,5,w[3])) return AIR_PREF_HELD;
     if ((w[3]&0x000f000f)==0x00010001) {
         if (!air_root_write(s,image,usb_command,i,7,w[5]) ||

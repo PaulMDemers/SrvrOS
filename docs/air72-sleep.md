@@ -156,7 +156,7 @@ and all three register snapshots in order.
 
 Release `e65f2ee69276e999` passed on the reference Air. The PIC mask was
 `0xffff` and the I/O APIC entry was `0x10000` with zero high word.
-GPE enable bytes 0 through 7 were clear. Bytes 8 through 15 packed
+GPE enable bytes 0 through 7 were clear. Bytes 8 through 16 packed
 little-endian were `0x0004004000000000`. The controller reported
 an open lid, AC present and EWLO clear. The power button enable
 survived ACPI exit and SrvrOS restored its original clear state.
@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 15 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 16 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -991,7 +991,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 15 can recover the
+to the display after requesting sleep. Revisions 6 through 16 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1511,10 +1511,35 @@ sequence immediately. Only row 4 confirms complete root resource
 readback. Interrupts, USB transfers and Home resume remain untested
 by this trial.
 
+### Revision 16 disabled prefetch windows
+
+Both revision 15 starts on f9386e73425a0025 ended before the first bridge
+receipt. USB ownership passed, preparation refused with signal=0 and
+both runs saved exit snapshots. No sleep request or wake result. The
+failed register cannot be determined from those logs.
+
+Read the seven address words twice with command and device identity
+checks on either side. For a 64-bit prefetch window, a low register
+of 0x0001fff1, upper base 0xffffffff and upper limit zero encode a
+base of 0xfffffffffff00000 and a limit of 0xfffff. This range is
+closed. See the [bridge field definitions](https://codebrowser.dev/linux/linux/include/uapi/linux/pci_regs.h.html#149).
+Revision 15 rejected this encoding in simulation. Accept the all-ones
+word only at 0x28 in this exact combination, including on readback.
+Keep rejecting all-ones identity, command, endpoint BARs and other
+window fields. When entering this form, establish the low register
+and zero upper limit before writing the upper base. When leaving it,
+change the upper base first. Preserve the complete register readback
+and the independent final comparison.
+
+A bridge baseline refusal now records air72-window-stop with function,
+offset, reason and both samples. Review boot.log and exit.log before
+assigning a wake result. There is no flash code for a failed baseline.
+Revision 16 uses the same flash pairs as revision 15.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 15 repeat that option for the second count.
-On revisions 12 through 15 include two further counts if both copies were observed.
+For revisions 4 through 16 repeat that option for the second count.
+On revisions 12 through 16 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot

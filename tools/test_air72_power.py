@@ -362,7 +362,26 @@ class ConnectedPower(unittest.TestCase):
                 self.assertEqual(wake_observation(15, a, b, a, b), dict(once, repeat_confirmed=True))
                 if a != 3:
                     self.assertEqual(once, wake_observation(14, a, b))
-        for bad_pattern in ((15, 2), (15, 3, 2, 3, 3), (15, 2, 3, 2),
+        disabled = windows.replace("revision=15", "revision=16").replace(
+            high, " pref_base_hi=0x00000000ffffffff pref_limit_hi=0x0000000000000000 io_hi=0x0000000000000000", 1)
+        self.assertEqual(verify_entry_start(disabled), dict(start, revision=16))
+        for bad in (disabled.replace("revision=16", "revision=15"),
+                    disabled.replace("pref_limit_hi=0x0000000000000000", "pref_limit_hi=0x0000000000000001"),
+                    disabled.replace("0001fff1", "0000fff0"), disabled.replace("00000000ffffffff", "00000001ffffffff"),
+                    disabled.replace("io_hi=0x0000000000000000", "io_hi=0x00000000ffffffff")):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
+        stop = ("air72-window-stop: fn=0 offset=0x0000000000000028 reason=unstable "
+                "first=0x00000000ffffffff last=0x0000000000000000 sleep=0\n")
+        with self.assertRaisesRegex(ValueError, "offset=.*0028 reason=unstable"):
+            verify_entry_start(stop + disabled)
+        with self.assertRaisesRegex(ValueError, "Malformed or repeated"):
+            verify_entry_start(stop + stop + disabled)
+        for a in range(1, 5):
+            for b in range(1, 5):
+                self.assertEqual(wake_observation(16, a, b, a, b), wake_observation(15, a, b, a, b))
+        for bad_pattern in ((16, 2), (16, 1, 3, 2, 3), (16, 2, 3, 2),
+                            (15, 2), (15, 3, 2, 3, 3), (15, 2, 3, 2),
                             (14, 2), (14, 2, 3, 2, 4), (14, 2, 3, 2),
                             (13, 2, 3, 2, 4), (13, 2, 3, 2), (13, 4), (12, 4), (12, 1, 2, 1), (12, 1, 2, 2, 1), (11, 4, 4, 4, 4),
                             (12, 0, 2), (12, 3, 5), (11, 4), (11, 1, 0), (11, 2, 5), (11, 5, 3), (10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
@@ -371,7 +390,7 @@ class ConnectedPower(unittest.TestCase):
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=16"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=17"),
                     entry+"air72-source-stop: sample=15 reason=clock value=0x0 sleep=0\n",
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",
