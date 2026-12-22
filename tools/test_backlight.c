@@ -148,6 +148,13 @@ int main(void) {
     regs[2]=(1953u<<16)|1228;assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},BACKLIGHT_AIR6_1));
     assert(writes==before);
     profile=BACKLIGHT_AIR6_2;exercise();ready();
+    assert(display_access_acquire(0x4169723632ull,&t));
+    assert(backlight_air62_percent(&t,40)==-1 && display_access_pin(&t));
+    assert(backlight_percent(0)==-1 && backlight_air62_percent(&t,0)==14);
+    assert(backlight_air62_percent(&t,4)==-1 && backlight_air62_percent(&t,40)==40);
+    assert(display_access_unpin(&t) && display_access_release(&t,true));
+    assert(backlight_air62_percent(&t,50)==-1);
+    ready();
     unsigned start=writes;
     assert(backlight_percent(0)==14 && writes==start);
     assert(backlight_percent(19)==19 && backlight_percent(14)==14);

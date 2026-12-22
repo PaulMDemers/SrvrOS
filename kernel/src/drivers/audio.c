@@ -366,7 +366,7 @@ void audio_init_air72(void) {
  * current command and perform a final synchronous mute and stream stop. */
 bool audio_home_finish(void) {
     uint64_t f=lock();
-    if((!air72_home && !pro112_home) || !worker_started) {unlock(f);return !controller.playing;}
+    if((!air72_home && !pro112_home && !air62_speakers) || !worker_started) {unlock(f);return !controller.playing;}
     if(!home_closing) {
         home_closing=true;
         pending_op=SRV_AUDIO_STOP;

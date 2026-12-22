@@ -2,6 +2,38 @@
 
 2026-12-15. Native console boot, USB persistence, raw trackpad capture desktop pointer event delivery, trial brightness controls and menu exit with automatic reporting verified.
 
+## Regular desktop (2026-12-22)
+
+Build the Air6,2 presentation kernel and Home image with
+`make -j3 build/air62-present/srvros.elf build/air62-home-image/initramfs.tar`.
+With the hardware boot prerequisites built, stage with
+`python3 tools/hardware_boot.py stage --air62-desktop-volume UUID`, replacing
+UUID with the prepared workspace volume ID. This selects synchronized Home
+(v27). The explicit `--air62-home-volume UUID` retains direct framebuffer
+recovery.
+
+Home starts once with continuous trackpad servicing and no session time
+limit. The progress watchdog remains active. Exit from the top menu to
+Console. Use `desktop` to reopen USB Home, `desktop ram` for a temporary
+session with the prepared workspace attached, or `reboot` to leave.
+Only `desktop ssd` requests internal read-only access. The previous SSD
+shutdown interrupt-status refusal remains under investigation. Keep the
+USB attached on any refusal and follow the console recovery instructions.
+
+Each synchronized session owns a separate system init and desktop process
+tree. Kernel services start before the first launch and survive reopening.
+The v6 report records fresh battery and AC status, CPU, fan, speaker,
+keyboard light and panel availability on exit. An AC flag of zero with
+no fresh battery sample means unknown. A repeat boot of the same release
+uses a new report suffix such as `-b0002`. Additional launches append a
+session number. Preserve the reports for diagnostics.
+
+The preceding sustained build completed three operator-accepted sessions
+with 1,505 flips, no late latches and all 2,712 mappings restored each time.
+The operator waived the extended duration check. The longest recorded
+session was 21.6 seconds. The integrated service startup and battery
+indicator still need physical confirmation on the synchronized profile.
+
 ## Scope and coordination
 
 Branch `device/macbookair6-2/bringup` starts at `ef378a198` on main.
@@ -2675,12 +2707,12 @@ the scoped desktop process tree is present. CPU staging is private
 to the broker. Never publish its physical pages. Require the sole
 kernel root before registration and again before retiring the backend.
 
-The first USB Home runs deskd with Files open and requests normal exit
-after 30 seconds. Drag Files, scroll and move the cursor. Avoid edits.
+The original timed v27 trial opened Files and requested normal exit
+after 30 seconds. For current v5 receipts use the sustained procedure below. Drag Files, scroll and move the cursor. Avoid edits.
 The two private X-tiled surfaces each track their outstanding damage.
 Copy and flush changed tiles into the inactive surface. Service input
 only at stable boundaries, recheck both PTE vectors, and require the
-live address and counter before reuse. The client has a 55-second budget
+live address and counter before reuse. The original client had a 55-second budget
 checked on hardware access and handback. Setup and retirement share
 the prior eight-second limit. No automatic recovery store on an
 uncertain latch. A failed retirement keeps the display excluded.
@@ -2983,3 +3015,89 @@ Files, settings save and handback. SrvrApps PR #42 contains the pinned
 diagnostics revision. Use the opt-in v27 image for physical verification.
 The daily profile remains v20 pending repeated launches, sustained display
 qualification and separate read-only SSD retirement confirmation.
+
+### USB Home reopen return 55f0c1e8d49bc306
+
+The operator reported success. The initial desktop and automatic reopen
+both completed on merged main 86cca508e. The second session resumed the
+switch counter at 832 and finished at 1694 with the same parked engine
+and a fresh display epoch. The two sessions recorded 828 and 862 flips
+with no late latches. Each restored 2712 entries. All 2798 serviced input
+transfers were rearmed, with zero blocked. Mean newest motion enqueue to
+latch was approximately 20 ms in both free movement and dragging.
+These measurements do not include physical touch or panel response.
+
+Only workspace metadata and two display reports changed. Ubuntu and
+recovery f70946c32098ef3f verified. No new SSD receipt. The automatic
+reopen fix passes physical verification. The series remains REVIEW because
+a third manual launch has no receipt. Sustained operation and the prior
+SSD retirement refusal remain separate qualification items.
+
+### Sustained synchronized USB Home scope
+
+From main 86cca508e with Apps 5f574c7, UI 4c05fc0 and Ports d1868d1,
+replace the v27 client timer with explicit Console exit and a renewable
+55-second progress check. Only a verified frame can renew it. Keep setup,
+retirement, wake, root, latch and hardware counter checks. Bound the
+history storage and accumulate full-session diagnostics. Scope is the
+Air6,2 presenter, gated Haswell code, deskd, verifier and host/VM tests.
+Keep the daily image, SSD policy and recovery release unchanged. Next
+checkpoint is a sustained physical USB Home launch and manual reopen.
+
+### Sustained v27 procedure (presentation receipt v5)
+
+Use the same dedicated presentation selector. Home now waits for a menu
+exit in every session. The first exit starts the second desktop. Later
+exits return to Console. During idle time deskd requests a small repaint
+after five seconds without a frame. Only a confirmed latch followed by
+the post-submit ownership, surface and counter checks renews progress.
+The kernel checks the 55-second progress limit on hardware access and
+at handback. It does not interrupt a hung client asynchronously. Setup
+and retirement still share eight seconds, and both process lifetimes
+must retire under their existing two-second deadline.
+
+Trace slots can be reused after verification. Counts and timing summaries
+span the session, including late latches before the history rolls over.
+Hardware counter wrap remains prohibited. The v5 report includes
+`max_progress_us`, the longest interval between startup, confirmed frames
+and retirement. Older receipts retain their original acceptance limits.
+
+Keep AC and the prepared USB connected with no external display. Exercise
+free cursor movement, Files dragging and scrolling for at least two minutes
+total, including a minute idle. Check input again and exit via the top
+menu. Check saved settings in the automatic reopen. Exit and run `desktop`
+at Console for the manual reopen. Repeat motion tests on each launch, then
+return to Console and `reboot`. Leave SSD access unselected. Photograph
+a refusal or stall. If instructed to power off or unresponsive for a full
+minute, power off fully. Collect all three reports and verify continuity.
+
+Local evidence includes 484 host checks, Air6,1 desktop and park tests,
+input, display and process lifetime tests, and documentation checks.
+The sanitized controller simulation ran 4102 draws over 243 simulated
+seconds, preserved one deliberately late early latch through history
+rollover and restored 2712 entries. A separate mid-session stall was
+refused. VirtIO passed 60 seconds, explicit exit, preference saving and
+reopen. Physical sustained operation is pending.
+
+### Physical Home return f485a6abd9575e4c
+
+The operator accepted the three launches and waived the two-minute
+physical duration check. Preserve the collector's REVIEW result for that
+duration. The sessions lasted 21.6, 11.9 and 7.0 seconds with 788, 426
+and 291 flips. Each had zero late latches, matching service and rearm
+counts and all 2712 entries restored. Both automatic and manual reopens
+worked. The USB changes were metadata and three display reports. Ubuntu
+and recovery verified. There was no SSD test. The operator suspected
+missing battery indication. The synchronized path bypassed initialization
+of SMC, CPU temperature and speaker audio.
+
+### Regular synchronized Home integration
+
+On 5ea957e72, main 86cca508e, same companion pins. Promote the verified
+presenter to regular desktop staging. Start the Air6,2 hardware services
+before Home, scope init on every launch, route panel controls through the
+owned presenter, return directly to Console on exit and preserve prior
+display reports on later boots. Keep USB Home, read-only opt-in SSD,
+legacy profiles and the display and shutdown refusal paths. Record
+provider readiness in session evidence. Physical provider confirmation
+is distinct from the waived duration check.

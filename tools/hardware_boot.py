@@ -2299,6 +2299,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         raise ValueError("SSD-first requires the Air6,2 desktop volume")
     if air62_home_trial and air62_home_volume is None:
         raise ValueError("Air6,2 Home trial requires a workspace")
+    # Regular Air6,2 desktop uses the synchronized kernel. Keep the
+    # explicit Home-only selector for direct-framebuffer recovery.
+    if air62_desktop_volume is not None and not any((air62_ssd_first, air62_scanout, air62_backing,
+                                                     air62_ggtt, air62_map, air62_flip, air62_motion)):
+        air62_present = True
     if air62_home_volume is not None:
         if air62_desktop_volume is not None:
             raise ValueError("Choose one Air6,2 profile")
@@ -3880,9 +3885,9 @@ def main():
                         help="Air6,2 persistent USB Home with optional read-only SSD")
     parser.add_argument("--air62-home-trial", action="store_true", help="open the Home acceptance checklist")
     parser.add_argument("--air62-desktop-volume", type=compact_volume_uuid, metavar="UUID",
-                        help="stage the regular Air6,2 desktop with persistent USB Home and optional read-only SSD")
+                        help="stage synchronized Air6,2 USB Home with laptop services and optional read-only SSD")
     parser.add_argument("--air62-present", action="store_true",
-                        help="Air6,2 dedicated timed synchronized Home compositor trial")
+                        help="explicitly select the standard synchronized Air6,2 Home compositor")
     parser.add_argument("--air62-motion", action="store_true",
                         help="Air6,2 dedicated 180-frame double-buffer trial before Home")
     parser.add_argument("--air62-flip", action="store_true",

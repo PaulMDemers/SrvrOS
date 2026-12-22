@@ -66,6 +66,7 @@ void gui_light_air72(void);
 void gui_light_pro112(void);
 void gui_light_start(void);
 void gui_light_desktop(bool power_trial);
+void gui_light_air62_present(void);
 void gui_light_sensors(void);
 void gui_light_keyboard(void);
 void gui_light_range(void);

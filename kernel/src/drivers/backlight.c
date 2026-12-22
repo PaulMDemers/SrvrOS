@@ -103,6 +103,10 @@ struct backlight_trial backlight_pro81_finish(void) {
     return cpu_pwm?finish():(struct backlight_trial){0};
 }
 
+int backlight_air62_percent(const struct display_access_token *owner,unsigned value) {
+    if(!air62_pwm || !owner || owner->owner!=0x4169723632ull || !display_access_pinned(owner))return -1;
+    return backlight_percent_inner(value);
+}
 int backlight_pro112_percent(const struct display_access_token *owner,unsigned value) {
     if(!pro112 || !owner || owner->owner!=0x112 || !display_access_pinned(owner)) return -1;
     return backlight_percent_inner(value);

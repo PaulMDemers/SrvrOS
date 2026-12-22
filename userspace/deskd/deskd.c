@@ -3579,9 +3579,7 @@ int main(int argc,char **argv) {
             !access("/ssd",R_OK)?"Home on USB. Internal SSD is read-only in Files.":"Home on USB. Keep the drive connected.");
         desk_log("air62-home: location=%s preferences=%s supervised=%u\n",s.home,s.preferences.path,session_child);
         if(air62_present) {
-            strcpy(s.scene.notice,air62_ram?"Temporary RAM Home. Test motion. Console in 30 seconds.":
-                air62_reopen?"Synchronized Home. Drag Files and scroll. Console in 30 seconds.":
-                "30s display test. Drag Files, move the cursor and scroll. Home will reopen.");
+            /* Keep the ordinary Home notice, including read-only SSD status. */
             spawn_app(&s,DESK_APP_FILES,"");
         }
         if(home_checklist)spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/home62.txt");
@@ -3775,7 +3773,8 @@ int main(int argc,char **argv) {
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
     uint64_t cursor_frames=0,drag_frames=0;
     uint64_t air62_start=air62_present?(uint64_t)srv_monotonic_us():0;
-    bool air62_closing=false;
+    uint64_t air62_last_frame=air62_start;
+    bool air62_sustained=false;
     int fenced_present=0,present_lease=0;
     if(presentation_trial && !(info.flags&GFX_FLAG_FENCED_PRESENT)) {
         ui_puts("deskd: hardware presentation unavailable\n");quit=failed=1;
@@ -3861,10 +3860,9 @@ int main(int argc,char **argv) {
             }
         }
         uint64_t loop_now=(uint64_t)srv_monotonic_us();
-        if(air62_present && !air62_closing && !s.exiting && loop_now-air62_start>=30000000) {
-            air62_closing=true;
-            global_menu_action(&s,GLOBAL_EXIT);
-        }
+        /* An idle desktop still needs a real, checked presentation. */
+        if(air62_present && !s.exiting && loop_now-air62_last_frame>=5000000)
+            desk_damage_add(&s.damage,(struct desk_rect){0,0,1,1});
         if(ssd_auto && ssd_trial_tick(&s,&ssd,loop_now)) {failed=1;break;}
         if(s.account_session && ordinary_lid_poll && !s.parked && !s.exiting && loop_now>=ehci_lid_next) {
             ehci_lid_next=loop_now+250000;
@@ -5066,6 +5064,13 @@ int main(int argc,char **argv) {
         }
         if(measuring && srv_sched_trace(SRV_SCHED_TRACE_END,&submit_trace))measuring=0;
         if(paced && !failed && fenced_present && s.damage.count) {
+            if(air62_present) {
+                air62_last_frame=(uint64_t)srv_monotonic_us();
+                if(!air62_sustained && air62_last_frame-air62_start>=60000000) {
+                    air62_sustained=true;
+                    desk_log("air62-home: sustained frame after 60s\n");
+                }
+            }
             cursor_frames+=cursor_changed;
             drag_frames+=window_moved;
         }

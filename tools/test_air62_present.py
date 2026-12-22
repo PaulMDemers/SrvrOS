@@ -38,7 +38,12 @@ class Present(unittest.TestCase):
             self.assertEqual(skipped["pointer"], {})
             self.assertEqual(skipped["mapping"]["unmatched"], unmatched)
         header, body = self.data.split(b"\n", 1)
-        prefix = header.split(b" session=")[0].replace(b"present-v4", b"present-v3")
+        v5 = header.split(b" boot=")[0].replace(b"present-v6", b"present-v5")+b" usb_wait="+self.data.split(b" usb_wait=")[1]
+        parse(v5, ID, present=True, require_service=True)
+        header = v5.split(b"\n")[0]
+        v4 = header.split(b" max_progress_us=")[0].replace(b"present-v5", b"present-v4")+b" usb_wait="+self.data.split(b" usb_wait=")[1]
+        parse(v4, ID, present=True, require_service=True)
+        prefix = header.split(b" session=")[0].replace(b"present-v5", b"present-v3")
         v3 = prefix+b" usb_wait="+self.data.split(b" usb_wait=")[1]
         parse(v3, ID, present=True, require_service=True)
         prior = prefix.replace(b"present-v3", b"present-v2")+b" unmatched="+self.data.split(b" unmatched=")[1]
@@ -49,6 +54,33 @@ class Present(unittest.TestCase):
         self.assertNotIn("pointer", parse(old, ID, present=True))
         with self.assertRaises(ValueError):
             parse(old, ID, present=True, require_latency=True)
+
+    def test_daily(self):
+        m = parse(self.data, ID, present=True)["mapping"]
+        self.assertTrue(all(m[k]==1 for k in "boot battery ac fan cpu audio keyboard panel".split()))
+        report = parse(run("stale-power"), ID, present=True)
+        self.assertEqual(report["mapping"]["ac"], 0)
+        self.assertIn("unavailable battery", report["review"])
+        self.assertEqual(parse(run("repeat-boot"), ID, present=True)["mapping"]["boot"], 2)
+        with self.assertRaises(ValueError):
+            parse(self.data.replace(b" battery=0000000000000001", b" battery=0000000000000000"), ID, present=True)
+
+    def test_sustained(self):
+        for mode, frames in (("renew", 6), ("sustain", 4102)):
+            raw = run(mode)
+            m = parse(raw, ID, present=True, require_service=True)["mapping"]
+            self.assertEqual(m["draws"], frames)
+            # A late third frame must survive reuse of its trace slot.
+            self.assertEqual(m["late"], int(mode == "sustain"))
+            self.assertEqual(m["final"] - m["initial"], frames + 1)
+            self.assertGreater(m["elapsed"], 55000000)
+            self.assertLessEqual(m["max_progress_us"], 55000000)
+            self.assertEqual(m["restored"], 2712)
+            start = raw.index(b" max_progress_us=")+len(b" max_progress_us=")
+            for bad in (0, 55000001):
+                with self.assertRaises(ValueError):
+                    parse(raw[:start]+f"{bad:016x}".encode()+raw[start+16:], ID, present=True)
+        self.assertEqual(run("stalled"), b"")
 
     def test_reopen(self):
         data = run("again").split(b"end\n")
@@ -61,7 +93,7 @@ class Present(unittest.TestCase):
         for rows in (reports[:1], reports[::-1], [reports[0]]*2):
             with self.assertRaises(ValueError):
                 verify_sessions(rows)
-        for key in ("epoch", "initial", "pin", "asls"):
+        for key in ("boot", "epoch", "initial", "pin", "asls"):
             m = reports[1]["mapping"]
             value = m[key]
             m[key] = 0
