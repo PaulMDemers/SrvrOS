@@ -15,8 +15,22 @@ Home disconnected on exit, removed keys, cleared the lease and retired
 all 8,119 DMA mappings. Audio and display closed cleanly. One session
 matched and the archived replay agreed. All 407 prior files matched.
 Offline checks passed and Ubuntu Wi-Fi recovered. The used request was
-cleared and Ubuntu remains the default. Repeat the installed image to
-test explicit Disconnect and the second connection.
+cleared and Ubuntu remains the default.
+
+The unchanged repeat passed explicit Disconnect in Settings and a fresh
+channel 161 join. Both connections used 161, so switching bands within
+one Home visit remains untested. The first lookup and HTTP GET succeeded
+in 1.682 seconds. Settings issued one successful Disconnect at generation
+1 and Home verified idle network state before generation 2. Five more
+DNS and HTTP 200 checks completed over 125.681 seconds on the second
+lease. All six returned TCP to idle. The same worker served both joins.
+
+Exiting connected released the second association. Both leases cleared,
+keys were removed, the pool was scrubbed three times and the driver
+retired 1,932 and 40,154 DMA mappings respectively. Audio and display
+closed cleanly. One session matched and archived replay agreed. All 410
+prior files matched. USB checks and Ubuntu Wi-Fi recovery passed. The
+used request was cleared and recovery verified.
 
 The separate profile keeps channel 161 selectable alongside
 another channel with the same network name. Settings owns both joins and
