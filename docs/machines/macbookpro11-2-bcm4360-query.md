@@ -428,6 +428,35 @@ ChipControl reader and boot entry objects are unchanged. The D11
 register reader is absent. Run `make test-pro112-chipword` to check
 both port states, refusal on drift, read order and cleanup.
 
+## Cold pre-attachment ChipControl
+
+After Ubuntu reached poweroff.target, release 818a8b4f230bd8c9
+from 3d5e806cb saved session 0006633efbc079f6-00. Both guarded
+reads at fixed BAR0 +0x3028 returned **0x00000000**. The four
+saved logs matched their archive copies and the exit check passed.
+
+| Observation | RP03 +0x48 | ChipControl +0x28 |
+| --- | --- | --- |
+| Ubuntu after BCMA restoration | Outside this capture | 0x00000000 twice |
+| Warm SrvrOS, 3a669cbde85ee8a2 | 0x0011000e | 0x00000000 twice |
+| First cold attempt, 3a669cbde85ee8a2 | 0x0010000e | No read |
+| Cold SrvrOS, 818a8b4f230bd8c9 | 0x0010000e | 0x00000000 twice |
+| Hosted synthetic baseline | Outside this comparison | 0x12340000 |
+
+The successful SrvrOS runs used different releases. The boot entry
+and BAR reader objects had identical hashes. The revised fence held
+the cold RP03 profile stable and checked the same D11 selectors as
+the warm run. The PCI command changed once from 0x0006 to 0x0402.
+The probe used ten 32-bit loads, removed both BAR mappings and freed
+three page-table frames. There were no MMIO or selector writes.
+VT-d translation was off at the samples. Engine idle remains unproven.
+
+Use zero as the measured input for a RAM replay. Repeating the hosted
+query with zero preserved board 106b:0134 revision 0x2420, radio
+0x42069000, ten rings freed and zero packet mappings. The trace
+comparison still differs only at read 96 and the echo at access 331.
+The pre-attachment probe did not execute the echo.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -515,10 +544,9 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-Repeat the shutdown and power-on measurement with the revised image.
-Require a distinct session, verified power-off transition, held fence
-and two guarded replies. Retain the earlier refusal separately. Label
-the image revision for each observation and keep the freestanding stop
-before read 96. The
+The next software check is to supply the verified zero at read 96
+in the freestanding owner's RAM test. Stop before request 27, the
+D11 primary selector at PCI +0x80. Keep the current refusal as a
+separate test. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

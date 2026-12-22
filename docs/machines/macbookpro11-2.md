@@ -10,6 +10,25 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Cold pre-attachment ChipControl result · 22 December 2026
+
+**ChipCommon +0x28 returned 0x00000000 twice on cold power-on.**
+This agrees with both warm SrvrOS reads and both Ubuntu runtime reads.
+The synthetic input 0x12340000 differs. See the
+[comparison and limits](macbookpro11-2-bcm4360-query.md#cold-pre-attachment-chipcontrol).
+
+Release 818a8b4f230bd8c9 from 3d5e806cb used the revised RP03 fence.
+The earlier warm image was 3a669cbde85ee8a2. The reader was unchanged.
+The earlier cold refusal remains separate. The command fence held to
+exit, the BAR mappings were removed and Ubuntu recovered. Two hub
+children failed enumeration. All four logs were saved and all 412
+previous files remained intact. No selector or MMIO writes, DMA grant
+or STA attachment occurred in the native probe.
+
+The hosted query passed with both inputs. Next supply the measured
+word at read 96 in the separate RAM owner and stop before selector 27.
+The current owner still withholds read 96.
+
 ### Cold ChipControl refusal · 22 December 2026
 
 **The cold start yielded no ChipControl value.** Ubuntu reached
