@@ -110,7 +110,106 @@ reset or a safe terminal state on this unit.
    recheck identity, link, ownership, selectors and error state, and verify
    Ubuntu recovery. An incomplete record remains a failed qualification.
 
-The following 21 December proposal remains blocked independently of STA.
+## Recovery during a stalled MMIO access
+
+**22 December 2026 — the Pro has a plausible independent way to shut
+down the host. No available evidence establishes that the entire BCM4360
+loses power or resets.** A successful escape needs both a bounded trigger
+that survives the stall and a record of its effect at the card. The trigger
+and recorder must work even if the last SrvrOS checkpoint never arrives.
+
+### Power button
+
+[Apple describes forced shutdown](https://support.apple.com/guide/mac-help/shut-down-or-restart-your-mac-mchlp2522/mac)
+for an unresponsive Mac. The installed HM87 LPC controller is
+8086:8c4b rev 05. In S0 the [Intel override logic, table 5-32](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=167)
+can take the platform to G2/S5 after four consecutive seconds of active
+PWRBTN# at the chipset without waiting for a processor response. This is
+a chipset condition. It gives no bound from a physical key press or the
+onset of a hang. Sleep transitions have additional timing rules.
+
+The 820-3662-03 drawing is a reference. We have not verified this unit's
+board revision, component population or card revision electrically.
+
+- [Keyboard input](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=39)
+  reaches SMC_ONOFF_L. [SMC U5000](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=41)
+  receives that signal at L6 and separately drives PM_PWRBTN_L at J3
+  toward the [PCH](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=12). The drawing cannot establish the SMC's
+  response time during an LPC or PCIe stall. The two-input manual reset
+  at [U5110](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=42) targets the SMC. It supplies no card reset guarantee.
+- [Sheet 66](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=66) shows the S4 supply enable depends on both
+  PM_SLP_S5_L and the SMC wake-source control. The drawing predicts both
+  low in deep S5. A PCH override alone does not establish both levels.
+  On AC the wake-source path could retain the S4 supply. The
+  [card circuit](https://www.informaticanapoli.it/download/SCHEMIELETTRICI/APPLE/820-3662-820-3547-A1398/MacBook-Pro-A13981J45-DVT-MLB-820-3662-03-051-0456.pdf#page=34) has separate WLAN and Bluetooth feeds and
+  a reset supervisor. Its delay describes the supervisor, not the time
+  needed to clear retained state in the module.
+- [PM1_STS bit 11](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=439) can reflect several causes, including
+  thermal events, and firmware can clear it. Either bit value is
+  inconclusive. The [SMC samples](macbookpro11-2.md#wlan-voltage-and-smc-evidence--21-december-2026)
+  already showed zero AirPort current and power with the device in D0.
+
+### Watchdog and software reset
+
+The saved FADT advertises a byte reset at SystemIO 0xcf9 with value
+0x06. This encodes a hard reset with [FULL_RST clear](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=427).
+It requires software to issue the operation. The value describes a
+firmware recipe and says nothing about the current register setting.
+The [Air timer escape](../../kernel/diagnostics/bcm4360_watch.c) needs
+IRQ0 delivery and a saved instruction pointer inside the guarded code.
+Its self-test interrupts a spin loop.
+Neither can guarantee recovery from a load that never retires.
+
+An Intel TCO watchdog started before exposure is a second candidate.
+[Second timeout](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=456) can cause a reset if reboot is enabled.
+[Intel section 5.14.12 and table 5-39](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=177) distinguish a
+host reset from escalation to a global reset with power cycling after
+four seconds without a processor acknowledgement. That interval starts
+with reset handling. An MMIO stall does not prove acknowledgement will
+fail. The host may reset without cycling power, and even a platform
+power cycle leaves the card's actual voltage and dwell unknown.
+
+The two saved boot inventories and 18 static tables show no WDAT or WDRT.
+Ubuntu 7.0.0-48-generic registered an iTCO_wdt platform child under
+00:1f.0. At inspection it had no bound driver and the watchdog class
+was empty. Neither observation determines whether the timer is running.
+There is no verified timer owner, expiry bound, reboot policy or evidence
+that an automatic restart would keep DMA contained through firmware.
+
+The FADT places PM1a events at 0x400 and the PM timer at 0x408. Ubuntu
+records the same timer and reserves 0x400–0x47f. The
+[Linux LPC resource layout](https://github.com/torvalds/linux/blob/v7.0/drivers/mfd/lpc_ich.c#L1130-L1150)
+implies TCO at 0x460 for that base. Actual port numbers were masked in
+the unprivileged resource listing. The DSDT's TCOI region at 0x1860
+only exposes SCIS, assigned in two graphics interrupt paths. Its offset
+and bit match the [DMI SCI status layout](https://www.intel.com/content/dam/www/public/us/en/documents/datasheets/8-series-chipset-pch-datasheet.pdf#page=456). Do not use
+the AML name as an address or as evidence of a working watchdog.
+
+### Evidence needed to change the decision
+
+1. Identify the actual board and module and obtain their reset scope,
+   supply limits, minimum simultaneous off time and restart sequencing.
+   Without those limits there is no defensible pass threshold.
+2. Establish an independent time base, power source and recorder. Capture
+   the trigger, chipset response, card-side WLAN and Bluetooth supplies,
+   reset and any other sustaining feed through restart. Account for
+   backfeed, voltage uncertainty, gaps and rebound. Count only the
+   overlapping interval below all required limits. A reset-only route
+   requires documented full-chip scope and independent completion.
+3. Qualify the trigger separately from the card. A future controlled
+   test would first compare ordinary shutdown and forced shutdown during
+   a simulated loss of CPU progress with the device untouched. Record a
+   deadline from the last independently witnessed progress, including
+   detection and actuation time. A manual response has no automatic bound.
+   Establish coverage of a stuck transaction separately. A CPU loop
+   cannot reproduce a blocked interconnect.
+4. Require independent evidence for each exposed attempt and the actual
+   AC or battery condition. Reject missing records and premature restart.
+   Even verified power loss cannot undo earlier DMA or establish that
+   firmware retained the fence. Keep all other admission gates closed.
+
+No forced shutdown, watchdog activation, physical stall or device action
+was performed. The following 21 December proposal remains blocked.
 
 ## What the experiment could establish
 

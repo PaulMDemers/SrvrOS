@@ -10,6 +10,26 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### BCM4360 recovery during a host stall · 22 December 2026
+
+**No verified independent card reset or supply loss.** The
+[recovery investigation](macbookpro11-2-bcm4360-reset-trial.md#recovery-during-a-stalled-mmio-access)
+covers 7d7779684 with main 86cca508e. The HM87 power-button override
+can act without a processor reply. The SMC controls the signal reaching
+the chipset and participates in card power sequencing. Neither path has
+a verified time history on this unit. Ubuntu listed an unbound TCO
+watchdog child. Timer state and reset policy are unknown.
+
+Keep STA, reset and DMA blocked. First establish the physical board and
+module revisions, power-loss specifications and an independent way to
+record both card supplies and reset through a forced shutdown. A normal
+shutdown cannot establish that result. No hardware trial was performed.
+
+Replayed two boot inventories, 18 static tables, six boot pairs, the
+SMC samples and 256 AML cases. Fifteen altered FADTs were rejected.
+The fence, preservation and attach host checks and 160 Pro Python tests
+passed. No change to the driver, boot configuration or recovery policy.
+
 ### BCM4360 native attachment review · 22 December 2026
 
 **Keep native reset, STA attachment and DMA blocked.** The
