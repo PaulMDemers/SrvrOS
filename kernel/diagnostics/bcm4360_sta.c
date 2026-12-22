@@ -1826,5 +1826,21 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         (!prepare || !ops->master || out->received) &&
         (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));
 }
-bool sta_attach(const struct sta_bus *ops,struct sta_result *out) { return session(ops,out,false); }
+bool sta_attach(const struct sta_bus *ops,struct sta_result *out) {
+#ifdef SRVROS_PRO112_ATTACH_MODEL
+    /* The hosted owner retires its entire arena. Never detach twice or
+     * manufacture frees after longjmp. Preserve counts in the receipt. */
+    if(bus)return false;
+    bool ok=session(ops,out,false);
+    used=packets=cached=window=0;
+    began=0;
+    osl_memset(cache,0,sizeof cache);
+    osl_memset(rings,0,sizeof rings);
+    osl_memset(buffers,0,sizeof buffers);
+    osl_memset(outer_escape,0,sizeof outer_escape);
+    return ok;
+#else
+    return session(ops,out,false);
+#endif
+}
 bool sta_prepare(const struct sta_bus *ops,struct sta_result *out) { return session(ops,out,true); }

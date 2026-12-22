@@ -55,8 +55,16 @@ static unsigned shadow_reads;
 /* Script three independent read results. Never feed a write back. */
 static bool ctl_model;
 static uint32_t ctl_input[3];
-static unsigned ctl_reads,ctl_matches;
+static unsigned ctl_reads,ctl_matches,echoes;
+static bool echo_mode;
 static const unsigned boundary[]={0,234,454,518};
+/* A model of a same-value store only. The next read remains independent. */
+static bool echo_allowed(uintptr_t p,unsigned n,uint32_t value) {
+    return echo_mode && !missing && ctl_model && board_model && pi_model && pi_word==0x3801 &&
+        cfg[1]==baseline[1] && cfg[0x80/4]==CC && p==(uintptr_t)regs+0x28 && n==4 &&
+        cc_writes<3 && ctl_reads==cc_writes+1 && shadow_reads==boundary[ctl_reads] &&
+        value==ctl_input[cc_writes] && !memcmp(regs+0x28,&value,4);
+}
 #ifdef PRO112_PRIVATE
 /* Replay the denied-read stream first. Compare every later BAR request
  * against it, including both selectors and all 16/32-bit write values.
@@ -104,6 +112,7 @@ static const uint16_t phy_addresses[]={
 enum { PHY_PAIRS=sizeof phy_addresses/sizeof *phy_addresses };
 struct phy_trial {
     void *block;
+    bool obtained;
     unsigned bytes,requests,frees,step,deny_mask,required;
     uint16_t data[PHY_PAIRS];
 };
@@ -120,6 +129,7 @@ struct wrapper_trial {
     uint32_t status[2];
     unsigned capacity,supplied,samples,requests;
     void *block;
+    bool obtained;
 };
 static struct wrapper_trial *wrapper;
 static struct phy_trial *exchange;
@@ -134,6 +144,7 @@ void *osl_malloc(void *os,unsigned n) {
             assert(used==CLIENT_PEAK && block==pool+PHY_PEAK+16);
             for(unsigned i=0;i<n;i++)assert(!((uint8_t *)block)[i]);
         } else assert(used==PHY_PEAK);
+        wrapper->obtained=block!=NULL;
         wrapper->block=block;
         return block;
     }
@@ -146,6 +157,7 @@ void *osl_malloc(void *os,unsigned n) {
         exchange->required=((prior+31u)&~15u)+n;
         assert((ptr!=NULL)==(exchange->required<=bus->capacity));
         exchange->bytes=n;
+        exchange->obtained=ptr!=NULL;
         exchange->block=ptr;
     }
     return ptr;
@@ -430,6 +442,10 @@ static bool write_cfg(unsigned off,unsigned value) {
         if(pi_model && value==CC+0x3000)memcpy(regs+0x800,&pi_word,2);
         if(value==ROM)memcpy(regs,rom,sizeof rom);
         if(value==CC) {
+            /* Reselecting the aperture repopulates its backing page.
+             * Keep only this pass's pending ChipControl sample. */
+            if(ctl_model && ctl_reads==cc_writes+1 && ctl_reads<=3)
+                memcpy(regs+0x28,&ctl_input[cc_writes],4);
             unsigned id=ID,ptr=ROM;
             memcpy(regs,&id,4);
             memcpy(regs+0xfc,&ptr,4);
@@ -604,6 +620,13 @@ static bool model_allowed(uintptr_t p,unsigned n,bool write) {
     return allowed;
 }
 static bool model_register(uintptr_t p,unsigned n,bool write) {
+#ifdef PRO112_PRIVATE
+    if(write && echo_allowed(p,n,offered)) {
+        echoes++;
+        cc_writes++;
+        return true; /* ACCESS writes only the hosted register array. */
+    }
+#endif
     if(model_allowed(p,n,write))return true;
     if(ctl_model && !next_bank &&
        !(write && cfg[0x80/4]==CC && p==(uintptr_t)regs+0x28 && n==4)) {
@@ -641,7 +664,13 @@ static struct sta_bus ops={
     .read=read_cfg,.write=write_cfg,.now=clock_us,.delay=delay_us
 };
 #include "test_pro112_admission.inc"
+static struct {
+    unsigned outstanding,timers,packets;
+    bool restored,scrubbed,quarantined;
+} retirement;
 static void reset_fixture(void) {
+    /* Start an independent synthetic device lifetime. */
+    memset(&retirement,0,sizeof retirement);
     inventory=observed;
     initial_status=inventory.port_device;
 #ifdef PRO112_PRIVATE
@@ -658,7 +687,8 @@ static void reset_fixture(void) {
     pcie_writes=cc_writes=0;
     memcpy(values,measured,sizeof values);
     ctl_model=false;
-    ctl_reads=ctl_matches=0;
+    ctl_reads=ctl_matches=echoes=0;
+    echo_mode=false;
     next_bank=next_offset=next_width=next_after=0;
     next_write=false;
     pi_reads=0;
@@ -685,18 +715,31 @@ static bool attach_and_retire(void) {
         restores++;
     }
 #ifdef PRO112_PRIVATE
-    if(exchange)inspect_allocation();
+    if(exchange) {
+        inspect_allocation();
+        exchange->block=NULL;
+    }
+    if(wrapper)wrapper->block=NULL;
 #endif
-    bool retired=pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
+    assert(!used && !packets && !cached && !window && !data_buffer && !returned_data);
+    for(unsigned i=0;i<5;i++)assert(!outer_escape[i]);
+    retirement.outstanding=report.allocated;
+    retirement.timers=report.timers;
+    retirement.packets=report.packets;
+    retirement.restored=pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
         !report.ring_count && !report.map_count && !report.rx_maps && !report.tx_maps && !report.active &&
-        !report.up && !report.powered && !report.writes;
+        !report.up && !report.powered && report.writes==echoes;
     memset(pool,0,sizeof pool);
     memset(regs,0,sizeof regs);
     memset(ram,0,sizeof ram);
-    return ok && retired;
+    static const uint8_t blank[sizeof pool];
+    retirement.scrubbed=!memcmp(pool,blank,sizeof pool);
+    retirement.quarantined=!ok || !retirement.restored || !retirement.scrubbed;
+    assert(retirement.scrubbed);
+    return !retirement.quarantined;
 }
 static bool run(unsigned bdf) {
-    if(bdf!=inventory.endpoint_bdf || !pci_profile() || memcmp(cfg,baseline,sizeof cfg) ||
+    if(retirement.quarantined || bdf!=inventory.endpoint_bdf || !pci_profile() || memcmp(cfg,baseline,sizeof cfg) ||
        !board_admitted())return false;
     return attach_and_retire();
 }
@@ -707,7 +750,7 @@ enum scenario { GOOD, AIR_BOARD, WRONG_BOARD, WRONG_VENDOR, WRONG_REV, WRONG_COR
     BAD_ALIGN, BAD_CAP, MASTER_WRITE, OTHER_WINDOW, BAD_SIZE, BAD_MAP_END, BAD_RAM_END,
     MISALIGNED, ROM_END, ROM_WRITE, RAM_READ, UNLISTED, RESTORE_FAIL };
 static enum scenario scenario;
-static unsigned detaches;
+static unsigned detaches,orphan_bytes;
 enum { FAKE_REV=0x7a01 };
 bool wlc_chipmatch(uint16_t vendor,uint16_t device) { return vendor==0x14e4 && device==0x43a0; }
 void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned unit,bool pio,void *os,
@@ -730,7 +773,14 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned unit,bool pio,voi
     if(scenario!=LEAK)osl_pktfree(os,pkt,false);
     switch(scenario) {
     case STALL: stall=true;osl_delay(1);assert(false);break;
-    case ATTACH_FAIL: *err=9;return NULL;
+    case ATTACH_FAIL:
+        if(orphan_bytes) {
+            void *block=osl_malloc(os,orphan_bytes);
+            assert(block);
+            memset(block,0xa5,orphan_bytes);
+            *err=17;
+        } else *err=9;
+        return NULL;
     case BAD_PRIMARY: osl_pci_write_config(os,0x80,4,CC+5*4096);break;
     case BAD_WRAP: osl_pci_write_config(os,0xac,4,WRAP+8*4096);break;
     case BAD_ALIGN: osl_pci_write_config(os,0x80,4,CC+1);break;
@@ -844,7 +894,25 @@ int main(int argc,char **argv) {
     assert(!readable(ctl,4,false));
     cfg[1]=baseline[1];
     assert(!ctl_reads && readable(ctl,4,false) && !memcmp(regs+0x28,ctl_input,4));
-    ctl_model=false;
+    echo_mode=pi_model=true;
+    pi_word=0x3801;
+    shadow_reads=234;
+    assert(echo_allowed(ctl,4,ctl_input[0]));
+    regs[0x28]^=1;
+    assert(!echo_allowed(ctl,4,ctl_input[0]));
+    assert(write_cfg(0x80,CC+4096) && !echo_allowed(ctl,4,ctl_input[0]));
+    assert(write_cfg(0x80,CC) && echo_allowed(ctl,4,ctl_input[0]));
+    for(unsigned i=0;i<32;i++)assert(!echo_allowed(ctl,4,ctl_input[0]^(UINT32_C(1)<<i)));
+    assert(!echo_allowed(ctl,2,ctl_input[0]) && !echo_allowed(ctl+4,4,ctl_input[0]));
+    cfg[1]|=4;
+    assert(!echo_allowed(ctl,4,ctl_input[0]));
+    cfg[1]=baseline[1];
+    shadow_reads--;
+    assert(!echo_allowed(ctl,4,ctl_input[0]));
+    shadow_reads++;
+    cc_writes++;
+    assert(!echo_allowed(ctl,4,ctl_input[0]));
+    echo_mode=ctl_model=false;
     values[2]=0x40;
     assert(!readable((uintptr_t)regs+0x604,4,false));
     values[2]=measured[2];
@@ -880,6 +948,18 @@ int main(int argc,char **argv) {
         fail_restore=scenario==RESTORE_FAIL;
         detaches=0;
         assert(run(0x200)==(scenario==GOOD));
+        assert(retirement.quarantined==(scenario!=GOOD));
+        assert(retirement.outstanding==report.allocated && retirement.timers==report.timers &&
+               retirement.packets==report.packets && retirement.scrubbed);
+        if(scenario!=GOOD) {
+            unsigned callbacks=report.callbacks;
+            /* Rebuild even the identity bytes erased on retirement. */
+            memcpy(regs+0x3000,&observed.chip_id,4);
+            memcpy(regs+0x30fc,&observed.erom,4);
+            synthetic_shadow(FULL_OK,false,0x0634,true);
+            if(retirement.restored)assert(pci_profile() && board_admitted());
+            assert(!run(0x200) && callbacks==report.callbacks);
+        }
         assert(detaches==(scenario!=STALL && scenario!=ATTACH_FAIL));
         assert(restores==2 && !report.writes && report.reads==80);
         assert((memcmp(cfg,baseline,sizeof cfg)!=0)==fail_restore);
@@ -893,6 +973,23 @@ int main(int argc,char **argv) {
         if(scenario>=MISALIGNED && scenario<=UNLISTED)assert(report.refused==BAD_REG);
         for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
     }
+    /* Simulate the normal error 17 returns observed with three PHY sizes.
+     * Leave the allocation outstanding in the driver receipt. */
+    const unsigned sizes[]={1536,2336,3296};
+    for(unsigned i=0;i<3;i++) {
+        reset_fixture();
+        synthetic_shadow(FULL_OK,false,0x0634,true);
+        detaches=0;
+        scenario=ATTACH_FAIL;
+        orphan_bytes=sizes[i];
+        pool[sizeof pool-1]=0xa5;
+        assert(!run(0x200) && !detaches && report.error==17);
+        assert(report.reclaimed==1 && !report.timers && report.allocated==orphan_bytes);
+        assert(retirement.outstanding==orphan_bytes && retirement.restored &&
+               retirement.scrubbed && retirement.quarantined && !pool[sizeof pool-1]);
+    }
+    orphan_bytes=0;
+    puts("PASS error 17: 1536/2336/3296 bytes retained in receipts, full arena verified blank");
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     scenario=GOOD;
@@ -945,12 +1042,12 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
     assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
     unsigned type=(phy>>8)&15;
     bool progressed=type==2 || (type>=4 && type<=7) || type==9 || type==11;
-    if(exchange && !exchange->block)progressed=false;
+    if(exchange && !exchange->obtained)progressed=false;
     if(wrapper) {
         assert(progressed && polling->d11_step==D11_STEPS && radio_matches(polling->radio));
         assert(!report.ring_count && !report.map_count && !report.active && !report.staged);
         assert(!report.ring_frees && !report.unmaps && !restores);
-        if(wrapper->block) {
+        if(wrapper->obtained) {
             assert(wrapper->samples==2 && probe.stopped && report.timed_out);
             assert(!report.error && report.allocated==28713 && report.timers==2);
         } else {
@@ -973,7 +1070,7 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
             /* Two synthetic types return normally with outstanding bytes.
              * Preserve this evidence rather than treating the scrub as a free. */
             unsigned outstanding=type==8?1536:type==10?3296:0;
-            if(exchange && !exchange->block)outstanding=0;
+            if(exchange && !exchange->obtained)outstanding=0;
             assert(report.error==17 && !report.timers && report.allocated==outstanding);
         }
     }
@@ -996,7 +1093,7 @@ static void exchange_case(unsigned phy,unsigned capacity,unsigned mask,uint16_t 
     bool reached=fit && ((phy>>8)&15)==11;
     assert(trial.step==(reached?2*PHY_PAIRS:0));
     bool normal_return=polling && polling->return_d11 && !radio_matches(polling->radio);
-    if(wrapper)normal_return=!wrapper->block;
+    if(wrapper)normal_return=!wrapper->obtained;
     assert(report.timed_out==(reached && !normal_return));
     /* 337 reads through the control check, plus capability, version,
      * four poll completions and two reset-control replies. */
@@ -1286,7 +1383,35 @@ int main(void) {
         assert(!report.attached && !report.queried && !report.allocated && !report.timers &&
                !report.packets && !report.pending && !report.timed_out && !ops.master);
         assert(!memcmp(cfg,baseline,sizeof cfg));
+        /* Same inputs, only the three equal-value writes change policy.
+         * This deliberately malformed image remains a negative fixture. */
+        reset_fixture();
+        fixture_board();
+        pi_model=ctl_model=echo_mode=true;
+        pi_word=0x3801;
+        for(unsigned j=0;j<3;j++)ctl_input[j]=patterns[i<68?(i+j)%68:i-68];
+        replay_failure();
+        assert(echoes==3 && report.writes==3 && !report.refused && !denied_writes);
+        assert(report.reads==616 && shadow_reads==518 && ctl_matches==3 && !next_bank);
+        assert(report.error==1 && !report.attached && !report.queried && !report.timed_out);
+        assert(!report.allocated && !report.timers && retirement.restored && retirement.quarantined);
     }
+    /* Valid synthetic R11 stops the search after the first writeback. */
+    for(unsigned i=0;i<68;i++)for(unsigned allow=0;allow<2;allow++) {
+        reset_fixture();
+        synthetic_shadow(FULL_OK,false,0x0634,true);
+        pi_model=ctl_model=true;
+        echo_mode=allow;
+        pi_word=0x3801;
+        ctl_input[0]=patterns[i];
+        assert(!run(0x200));
+        assert(echoes==allow && report.writes==allow && shadow_reads==234 && ctl_matches==1);
+        assert(next_after==1 && next_bank==CC && next_offset==0x58 && next_width==4 && next_write);
+        assert(report.refused==BAD_REG && report.detail==(allow?0x58:0x28) && report.error==14);
+        assert(!report.attached && !report.allocated && !report.timers && !report.timed_out);
+        assert(retirement.scrubbed && retirement.restored && retirement.quarantined);
+    }
+    puts("PASS ChipControl RAM stores: 216 fallback echoes retain error 1, 68 R11 echoes reach +58 and error 14");
     puts("PASS ChipControl 72 replays, 234/220/64 words, 216 matching writes denied");
     /* Plain R11 pair, then all eight combinations of nested CRCs for
      * each signature and first-word state. Keep all write denials. */

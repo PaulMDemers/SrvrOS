@@ -10,13 +10,47 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### ChipControl and attach cleanup scope · 21 December 2026
+### ChipControl comparison and failure cleanup · 21 December 2026
 
-From 7bfedf405 with main ed685b4dd reviewed. Compare Air attach
-permissions with Pro ChipControl requests, then test isolated RAM
-replay and failure retirement in the hosted STA adapter and Pro harness.
-Keep the private pin, Air behavior and physical write restrictions.
-No hardware access, native attachment or DMA.
+From 7bfedf405 with main ed685b4dd reviewed. Hosted tests only. The
+[Air accessor test](../../tools/test_pro112_air_access.c) exercised
+both the PR 676 source at ea36ed2a8 and the current source in RAM.
+During attach, the Air STA accessors accept aligned equal-value and
+changed-value stores at ChipCommon +0x28 and +0x58 within BAR0. They
+reject misalignment and outside addresses. Accessor permission cannot
+tell us which writes the Air made on hardware or authorize a Pro store.
+
+The [Pro harness](../../tools/test_pro112_attach.c) keeps the deny
+policy as the control. One private comparison allows only a matching
+32-bit +0x28 write to the array after the corresponding scan. Rebuilding
+the synthetic aperture on window selection now restores the pending
+ChipControl sample. Each subsequent read still has independent input.
+
+| Synthetic shadow | Matched pairs | Result with matching stores denied or allowed in RAM |
+| --- | ---: | --- |
+| Invalid fallback | 72 | Same 234, 220 and 64-word scans and error 1. Allowing all 216 stores removes the refusal. |
+| Valid R11 | 68 | Same single 234-word scan, next write +0x58 and error 14. First refusal moves from +0x28 to +0x58. |
+
+Changing the +0x28 policy alone did not change either driver result.
+No write side effects are simulated beyond the local array. Retain
+physical denial, including for a repeated value.
+
+The hosted STA path drops stale allocator, packet cache, mapping and
+saved jump state after unwind. The owner checks selector restoration,
+preserves outstanding counts, verifies the entire 4 MiB arena blank
+and blocks another attempt in a failed lifetime. A NULL attach result
+or interruption never gets a synthetic detach. Error 17 cleanup tests
+retain 1,536, 2,336 and 3,296 outstanding bytes respectively in the
+driver report even after erasure. This contains the leak in the host
+owner without claiming that the private driver freed those objects.
+
+Passed `make test-pro112-attach test-pro112-fullrom test-pro112-preserve`,
+Air `air61attach`, the pinned private replay, 148 Pro Python tests and
+public ASan/UBSan checks. Private inputs remain external. No native
+attachment, physical register writes, bus-master enable or DMA.
+Next compare the paired +0x28 results through the existing +0x58,
+PMU and D11 pattern replay with failure injection at each boundary.
+Keep the [native reset gate](macbookpro11-2-bcm4360-reset-trial.md) closed.
 
 ### Air attach audit and Pro admission · 21 December 2026
 
