@@ -18,6 +18,7 @@
 #endif
 #define osl_writel checked_writel
 #include "../kernel/diagnostics/bcm4360_sta.c"
+#include "../kernel/diagnostics/pro112_admission.h"
 #include "test_pro112_d11_guard.h"
 #include "test_pro112_d11_recovery.h"
 #ifndef PRO112_PRIVATE
@@ -32,8 +33,8 @@
 
 enum { CC=0x18000000, WRAP=0x18100000, ROM=0x1810a000, ID=0x15034360 };
 static const unsigned baseline[64]={
-    [0]=0x43a014e4,[1]=0x08100402,[2]=0x02800003,[4]=0xa0600004,[6]=0xa0400004,
-    [11]=0x0134106b,[13]=0x48,[0x48/4]=0xfe035801,[0x4c/4]=0x4108,
+    [0]=0x43a014e4,[1]=0x08100402,[2]=0x02800003,[3]=0x40,[4]=0xa0600004,[6]=0xa0400004,
+    [11]=0x0134106b,[13]=0x48,[15]=0x100,[0x48/4]=0xfe035801,[0x4c/4]=0x4108,
     [0x58/4]=0x806805,[0x68/4]=0x44ac09,[0x70/4]=WRAP+4096,[0x80/4]=CC+4096,
     [0xac/4]=0x20010,[0xb4/4]=0x00123c10,[0xbc/4]=0x10110143
 };
@@ -624,10 +625,8 @@ static bool model_register(uintptr_t p,unsigned n,bool write) {
 static bool model_revision(const struct sta_revision *r) {
     /* Only a test fixture supplies a revision. PCI subsystem is a candidate,
      * never proof of STA board identity. PHY and radio are Air hypotheses. */
-    return expected_revision && r->boardrev==expected_revision &&
-        r->board_vendor==0x106b && r->board==0x134 && r->vendor==0x14e4 &&
-        r->device==0x43a0 && r->chip==0x4360 && r->chiprev==3 && r->bus==PCI &&
-        r->core==42 && r->phy==11 && r->phyrev==1 && r->radio==0x42069000;
+    return pro112_classify_revision(r)==PRO112_PCI_ID && expected_revision &&
+        r->boardrev==expected_revision && r->phy==11 && r->phyrev==1 && r->radio==0x42069000;
 }
 static uint64_t clock_us(void) { static uint64_t t;return t+=50; }
 static bool delay_us(uint64_t us) {
@@ -641,7 +640,10 @@ static struct sta_bus ops={
     .pool=pool,.physical=0x1000000,.capacity=sizeof pool,
     .read=read_cfg,.write=write_cfg,.now=clock_us,.delay=delay_us
 };
+#include "test_pro112_admission.inc"
 static void reset_fixture(void) {
+    inventory=observed;
+    initial_status=inventory.port_device;
 #ifdef PRO112_PRIVATE
     tracing=inject_pmu=false;
     cursor=poll_runs=poll_length=clear_at=0;
@@ -669,9 +671,10 @@ static void reset_fixture(void) {
     expected_revision=0;
     memset(&report,0,sizeof report);
 }
-static bool run(unsigned bdf) {
-    if(bdf!=0x200 || memcmp(cfg,baseline,sizeof cfg))return false;
+static bool attach_and_retire(void) {
+    authorized=true;
     bool ok=sta_attach(&ops,&report);
+    assert(!authorized);
     assert(!bus && !result && !session_os && !timers && !controller && !held_buffer);
     if(cfg[0x70/4]!=baseline[0x70/4]) {
         if(!fail_restore && !write_cfg(0xac,baseline[0x70/4]))ok=false;
@@ -684,14 +687,22 @@ static bool run(unsigned bdf) {
 #ifdef PRO112_PRIVATE
     if(exchange)inspect_allocation();
 #endif
+    bool retired=pci_profile() && !memcmp(cfg,baseline,sizeof cfg) &&
+        !report.ring_count && !report.map_count && !report.rx_maps && !report.tx_maps && !report.active &&
+        !report.up && !report.powered && !report.writes;
     memset(pool,0,sizeof pool);
     memset(regs,0,sizeof regs);
     memset(ram,0,sizeof ram);
-    return ok && !memcmp(cfg,baseline,sizeof cfg);
+    return ok && retired;
+}
+static bool run(unsigned bdf) {
+    if(bdf!=inventory.endpoint_bdf || !pci_profile() || memcmp(cfg,baseline,sizeof cfg) ||
+       !board_admitted())return false;
+    return attach_and_retire();
 }
 
 #ifndef PRO112_PRIVATE
-enum scenario { GOOD, AIR_BOARD, WRONG_BOARD, WRONG_VENDOR, WRONG_REV, WRONG_CORE, WRONG_PHY,
+enum scenario { GOOD, AIR_BOARD, WRONG_BOARD, WRONG_VENDOR, WRONG_REV, WRONG_CORE, WRONG_PHY, WRONG_RADIO, SHADOW_ID, PCI_ID, PORT_DRIFT, AER_DRIFT,
     QUERY_FAIL, NO_IFACE, ATTACH_FAIL, PENDING, LEAK, STALL, BAD_PRIMARY, BAD_WRAP,
     BAD_ALIGN, BAD_CAP, MASTER_WRITE, OTHER_WINDOW, BAD_SIZE, BAD_MAP_END, BAD_RAM_END,
     MISALIGNED, ROM_END, ROM_WRITE, RAM_READ, UNLISTED, RESTORE_FAIL };
@@ -751,15 +762,34 @@ int wlc_ioctl(void *core,int cmd,void *buf,int n,void *iface) {
     if(scenario==WRONG_REV)r.boardrev++;
     if(scenario==WRONG_CORE)r.core++;
     if(scenario==WRONG_PHY)r.phy++;
+    if(scenario==WRONG_RADIO)r.radio++;
+    if(scenario==SHADOW_ID || scenario==PCI_ID) {
+        r.board=scenario==SHADOW_ID?0x112:0x134;
+        r.boardrev=0x2420;
+    }
     memcpy(buf,&r,sizeof r);
     return scenario==QUERY_FAIL;
 }
-unsigned wlc_detach(void *core) { detaches++;return scenario==PENDING; }
+unsigned wlc_detach(void *core) {
+    if(scenario==PORT_DRIFT)inventory.port_device=0x10000e;
+    if(scenario==AER_DRIFT)inventory.aer[1]^=1;
+    detaches++;
+    return scenario==PENDING;
+}
 static bool never_master(bool enable) { assert(false);return false; }
-int main(void) {
+int main(int argc,char **argv) {
+    if(argc==2 && !strcmp(argv[1],"--inventory")) {
+        /* Composite archive comparison only. Never enter the adapter. */
+        _Static_assert(sizeof inventory==28*4 && sizeof cfg==64*4,"archive layout");
+        if(fread(&inventory,sizeof inventory,1,stdin)!=1 ||
+           fread(cfg,sizeof cfg,1,stdin)!=1 || getchar()!=EOF || ferror(stdin))return 2;
+        return !pro112_inventory_matches(&inventory,cfg,64,inventory.port_device);
+    }
+    if(argc!=1)return 2;
     d11_guard_tests();
     recovery_tests();
     rp_tests();
+    admission_tests();
     reset_fixture();
     synthetic_shadow(FULL_OK,false,0x0634,true);
     assert(regs[SHADOW+467]==0xd5);
@@ -820,20 +850,32 @@ int main(void) {
     values[2]=measured[2];
     for(unsigned i=0;i<76;i++)rom[i]=0xfeed0000+i;
     reset_fixture();
+    assert(!run(0x200) && !report.callbacks && !switches);
+    synthetic_shadow(FULL_OK,false,0x0634,true);
+    assert(board_admitted());
+    regs[SHADOW+1]^=1;
+    assert(!run(0x200) && !report.callbacks && !switches);
+    regs[SHADOW+1]^=1;
     assert(!run(0x300) && !sta_prepare(&ops,&report));
     ops.master=never_master;
     assert(!sta_attach(&ops,&report));
     ops.master=NULL;
+    assert(!sta_attach(&ops,&report) && !report.callbacks);
+    regs[0x3000]^=1;
+    assert(!run(0x200) && !report.callbacks);
     const unsigned changed[]={0,1,2,4,5,6,7,11,0x70/4,0x80/4,0xac/4,0xb4/4};
     for(unsigned i=0;i<sizeof changed/sizeof *changed;i++) {
         reset_fixture();
+        synthetic_shadow(FULL_OK,false,0x0634,true);
         cfg[changed[i]]^=4;
         assert(!run(0x200) && !report.callbacks);
     }
     reset_fixture();
+    synthetic_shadow(FULL_OK,false,0x0634,true);
     assert(!run(0x200) && report.queried && detaches==1);
     for(scenario=GOOD;scenario<=RESTORE_FAIL;scenario++) {
         reset_fixture();
+        synthetic_shadow(FULL_OK,false,0x0634,true);
         expected_revision=FAKE_REV;
         fail_restore=scenario==RESTORE_FAIL;
         detaches=0;
@@ -852,12 +894,27 @@ int main(void) {
         for(unsigned i=0;i<sizeof pool;i++)assert(!pool[i]);
     }
     reset_fixture();
+    synthetic_shadow(FULL_OK,false,0x0634,true);
     scenario=GOOD;
     expected_revision=FAKE_REV;
     assert(run(0x200));
     printf("PASS Pro11,2 synthetic admission, unknown revision rejection, %u attach cases and retry\n",RESTORE_FAIL+1);
 }
 #else
+/* Legacy private negative scripts intentionally present missing devices
+ * and malformed ROMs to the RAM adapter. Never return success on this path. */
+static unsigned qualified_failures,invalid_fixtures;
+static void replay_failure(void) {
+    if(!missing && pci_profile() && board_admitted()) {
+        assert(!run(0x200) && !report.attached && !report.queried);
+        qualified_failures++;
+        return;
+    }
+    assert(!run(0x200) && !report.callbacks);
+    assert(!ops.master && !memcmp(cfg,baseline,sizeof cfg) && (missing || pci_profile()));
+    assert(!attach_and_retire());
+    invalid_fixtures++;
+}
 #include "test_pro112_d11_replay.inc"
 
 static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsigned clear_at) {
@@ -875,7 +932,7 @@ static void version_case(unsigned cap,unsigned phy,enum reset_reply reply,unsign
                               .limit=16+4*retries};
     pattern=&t;
     reset_test=&probe;
-    assert(!run(0x200));
+    replay_failure();
     reset_test=NULL;
     pattern=NULL;
     assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
@@ -1136,7 +1193,7 @@ static void pattern_case(uint32_t seed,unsigned fault,bool drop,uint32_t control
     memcpy(t.original,&seed,sizeof seed);
     memcpy(t.words,t.original,sizeof t.words);
     pattern=&t;
-    assert(!run(0x200));
+    replay_failure();
     pattern=NULL;
     assert(cursor==PATTERN_START && poll_runs==20 && !poll_length);
     assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
@@ -1172,7 +1229,7 @@ int main(void) {
         }
         if(i>=3)fixture_board();
         missing=i==0;
-        assert(!run(0x200));
+        replay_failure();
         printf("private missing=%d error=%u peak=%u reads=%u writes=%u refused=%u detail=%x switches=%u restores=%u\n",
             missing,report.error,report.peak,report.reads,report.writes,report.refused,report.detail,switches,restores);
         if(missing)assert(!report.reads && !switches && !restores);
@@ -1221,7 +1278,7 @@ int main(void) {
         pi_word=0x3801;
         ctl_model=true;
         for(unsigned j=0;j<3;j++)ctl_input[j]=patterns[i<68?(i+j)%68:i-68];
-        assert(!run(0x200));
+        replay_failure();
         assert(ctl_matches==3 && ctl_reads==3 && cc_writes==3 && denied_writes==3 && !denied_reads);
         assert(shadow_reads==518 && pi_reads==1 && !pcie_writes && !restores);
         assert(report.reads==616 && !report.writes && report.error==1);
@@ -1243,7 +1300,7 @@ int main(void) {
         pi_model=ctl_model=true;
         pi_word=0x3801;
         for(unsigned j=0;j<3;j++)ctl_input[j]=0x12340000+j;
-        assert(!run(0x200));
+        replay_failure();
         unsigned passes=3;
         if(!erased && (mask&FULL_OK))passes=1;
         else if(!erased && (mask&MEDIUM_OK))passes=2;
@@ -1273,7 +1330,7 @@ int main(void) {
         inject_pmu=i>0 && i<=68;
         pmu_input=inject_pmu?patterns[i-1]:UINT32_MAX;
         if(i>=69)clear_at=clear_samples[i-69];
-        assert(!run(0x200));
+        replay_failure();
         assert(cursor==REQUESTS && poll_runs==20 && !poll_length);
         assert(shadow_reads==WORDS && ctl_matches==1 && cc_writes==1 && !pcie_writes);
         assert(report.reads==330u+inject_pmu+(clear_at?20:0));
@@ -1421,5 +1478,8 @@ int main(void) {
     assert(stopped_reads==142 && stopped_writes==154 && allocation_failures==16);
     printf("PASS wrapper: %u reads and %u writes stopped, %u allocation failures and clean retry\n",
            stopped_reads,stopped_writes,allocation_failures);
+    assert(qualified_failures && invalid_fixtures);
+    printf("PASS private negative scripts: %u qualified failures, %u isolated invalid fixtures\n",
+           qualified_failures,invalid_fixtures);
 }
 #endif

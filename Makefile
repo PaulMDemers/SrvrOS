@@ -12411,7 +12411,7 @@ build/tests/pro112-preserve$(HOST_EXE): tools/test_pro112_preserve.c tools/test_
 # Hosted attach only. The local variant streams a verified session into the
 # model. Keep BCM4360_DIR outside the checkout for the private object and ELF.
 .PHONY: test-pro112-attach test-pro112-attach-local
-PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h
+PRO112_ATTACH_SRC := tools/test_pro112_attach.c tools/test_pro112_d11_replay.inc tools/test_pro112_d11_guard.h tools/test_pro112_d11_recovery.h tools/test_pro112_rp03.inc kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h tools/test_pro112_admission.inc kernel/diagnostics/pro112_admission.h kernel/diagnostics/pro112_r11.h
 PRO112_ATTACH_CC := $(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -ffunction-sections -Wl,--gc-sections
 test-pro112-attach: build/tests/pro112-attach$(HOST_EXE)
 	$<

@@ -237,6 +237,7 @@ void osl_delay(unsigned us) {
 #error Pro11,2 STA model requires a hosted test
 #endif
 static bool model_register(uintptr_t p,unsigned n,bool write);
+static bool model_authorized(const struct sta_bus *ops);
 static bool model_revision(const struct sta_revision *r);
 unsigned osl_pci_bus(void *os) { (void)os;return 2; }
 #else
@@ -1763,7 +1764,7 @@ static void prepare_radio(void *wl,void *core,void *iface) {
 }
 static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepare) {
 #ifdef SRVROS_PRO112_ATTACH_MODEL
-    if(prepare || !ops || ops->master)return false;
+    if(prepare || !ops || ops->master || !model_authorized(ops))return false;
 #endif
     if(bus || !ops || !out || !ops->regs || !ops->ram || !ops->pool || !ops->physical ||
        !ops->capacity || ops->capacity>UINT32_MAX-ops->physical ||

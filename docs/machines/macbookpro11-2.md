@@ -10,12 +10,63 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
-### Air attach audit and Pro admission scope · 21 December 2026
+### Air attach audit and Pro admission · 21 December 2026
 
-From d8dff9fff with main ed685b4dd reviewed. Audit the Air6,1 attach
-implementation in PR 676 and adapt PCI, ROM and revision admission for
-the Pro11,2 in the hosted attach path. No native grant, radio or DMA.
-Preserve Air admission and the private dependency pin.
+**Hosted replay only.** [Air6,1](macbookair6-1.md#internal-bcm4360-attach)
+records a 30,710 µs attach on release `00c08199bce266f9`. The recorded
+`3dc0d8d42` was unavailable. The PCI owner and STA adapter sources
+(`air_bcm4360.c`, `bcm4360_sta.c` and its header) match byte for byte
+between PR 676's pre-rebase `96a2d67c5` and `ea36ed2a8`. This verifies
+the implementation lineage only.
+
+The Air owner checks platform, unique endpoint, D0, timer and sole kernel
+root. It disables bus mastering, masks INTx, checks pending transactions,
+maps 520 pages, verifies chip and EROM, and gives attach a private arena
+without a master callback. The adapter translates legacy wrapper requests
+at ac to Gen2 selector 70. Attach queries GET_REVINFO and detaches.
+The owner restores selectors, unmaps and rechecks the fence. The Air
+reclaimed one timer with no outstanding allocations or callbacks. Its
+later radio preparation and packet paths are outside this comparison.
+
+| Check | Air6,1 | Pro11,2 |
+| --- | --- | --- |
+| Board | Mac-35C1E88140C3E6CF | Mac-3CBD00234E554E41 |
+| PCI | 03:00.0, 106b:0117 | 00:1c.2 → 02:00.0, 106b:0134 |
+| BAR0 / BAR2 | b0600000 / b0400000 | a0600000 / a0400000 |
+| Independent R11 check | No Pro requirement | 106b:0112 rev 2420, two identical 234-word images with CRC |
+| STA board and radio | 0117 rev 2205, PHY 11 rev 1, radio 42069000 | Unmeasured |
+
+Both have 14e4:43a0 rev 3 and D11 rev 42. The
+[Pro predicates](../../kernel/diagnostics/pro112_admission.h) require
+the fenced command, BARs, selectors, PCIe and inherited AER fields.
+RP03 device status may start at 10000e or 11000e and must remain
+unchanged. The host supplies a platform-match fixture. The hosted
+owner verifies the R11 scratch wipe and grants one adapter entry.
+It checks the PCI profile again after selector restoration and rejects
+DMA, power-up and writes. Public mock success uses an invented revision.
+Neither measured ID, the Air tuple nor the first driver reply can grant
+Pro acceptance. The existing private negative tests can still present
+invalid data directly to the isolated RAM adapter and must fail.
+
+`make test-pro112-attach test-pro112-fullrom test-pro112-preserve`,
+the Air `air61attach` host case, 148 Pro Python tests and the public
+ASan/UBSan run passed. Both RP03 variants rejected all 3,264 single-bit
+mutations in total. The 33 mock cases cover revision mismatch, detach
+drift, selector recovery, timeouts and leaks. The pinned private replay
+passed its expected failure checks, including 1,916 qualified negative
+cases and 138 invalid fixtures counted by the negative script helper.
+
+Run `python3 -B tools/pro112_admission.py build/tests/pro112-attach EROM_SESSION R11_SESSION RUN_PAIRS...`
+with the six ordered reboot/poweroff pairs used by `pro112_inherited.py`.
+All 12 PCI inventories matched when combined with separate EROM and R11
+receipts. This comparison reuses the verified selector snapshot and
+post-fence Command. It cannot establish simultaneous live state or
+reconstruct raw board data.
+
+Next compare the Air's actual register permissions and attach failure
+cleanup against the Pro's first refused ChipControl operation in RAM.
+Keep the [native reset gate](macbookpro11-2-bcm4360-reset-trial.md)
+closed. No hardware operations, AER clears, native attach or DMA.
 
 ### D11 propagation and reset reassertion · 21 December 2026
 
