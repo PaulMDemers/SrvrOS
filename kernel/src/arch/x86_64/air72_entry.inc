@@ -74,10 +74,16 @@ static bool air_sleep_entry(struct air72_interval *interval, struct wake_page *w
                     enum s3_probe_result result=S3_PROBE_GUARD;
                     if (clock && interval->timer.parked && interval->timer.stopped && interval->timer.changed)
                         result=s3_interrupts_probe(&interval->timer.saved);
-                    signal=result==S3_PROBE_OK ? air_command_probe(&interval->routes) : 22;
-                    if (!signal) {
-                        if (air_resume_dispatch(interval,&cpu)) return true;
-                        signal=22;
+                    signal=22;
+                    if (result==S3_PROBE_OK) {
+                        /* The isolated probe is sufficient for a parked
+                         * receipt, never for releasing the scheduler. */
+                        bool ready=air_prepare_dispatch(interval,&cpu);
+                        signal=air_command_probe(&interval->routes);
+                        if (!signal) {
+                            if (ready && air_resume_dispatch(interval)) return true;
+                            signal=ready ? 44 : 22;
+                        }
                     }
                 } else if (signal>=21) signal=21;
             }

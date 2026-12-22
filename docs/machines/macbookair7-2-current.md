@@ -631,7 +631,13 @@ unverified. The last Air result is revision 20.
 
 The first revision 23 boot returned before S3 because a repeated
 console mute released the presenter. [Revision 24](../air72-sleep.md#revision-24-preserves-the-home-display-lease)
-keeps Home's display lease through the workspace handoff. Physical
+kept Home's display lease through the workspace handoff. Two physical
+boots saved power-button wake receipts with the workspace restored.
+Neither reached normal dispatch. [Revision 25](../air72-sleep.md#revision-25-restores-the-interrupt-route-and-records-the-cpu-handoff)
+uses the Pro8,1 masked SCI restore helper, checks normal timer delivery
+before and after USB recovery and records the first check on disk.
+Scope covers the Air wake path, shared Q35 CPU recovery fixture and
+report verifier. No companion pin or Pro8,1 behavior changes. Physical
 resume to Home, Wi-Fi and audio still need confirmation on this Air.
 
 ## Unified Home on Air7,2

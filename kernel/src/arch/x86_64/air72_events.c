@@ -424,8 +424,22 @@ enum air72_cleanup air72_wake_restore(const struct air72_sources *s) {
  * new owner. The old EC transport and pre-sleep snapshots are now stale. */
 bool air72_resume_sources(const struct air72_sources *s) {
     struct snapshot now={0};
-    if (!s || !s->runtime || !s->controller || !s->controller->unsafe || s->controller->resumed ||
-        !snapshot(&now) || !same_routes(s->runtime,&now) || now.fixed!=POWER_BUTTON ||
+    if (!s || !s->runtime || !s->controller || !s->controller->unsafe || s->controller->resumed)
+        return false;
+    const struct snapshot *saved=s->runtime;
+    bool quiet=snapshot(&now) && now.pic==UINT16_MAX && saved->pic==now.pic &&
+        now.fixed==POWER_BUTTON && wake_gpes_quiet(s,false) && pads_match(s->controller,0);
+    /* Like Pro8,1, restore the saved SCI redirection entry after S3.
+     * Both routes must be masked with no delivery or remote IRR pending.
+     * Never enable an interrupt or replay the firmware GPE subscriptions. */
+    bool changed=quiet && !same_routes(saved,&now);
+    bool route=quiet && (!changed || (saved->low==0x10000 && !saved->high &&
+        !(now.low & ~0x1ffffu) && !(now.high & 0xffffffu) &&
+        ioapic_restore_masked_gsi(9,saved->low,saved->high)));
+    console_printf("air72-sci: quiet=%u changed=%u route=%u pic=%x low=%x high=%x fixed=%x control=%x\n",
+        (uint64_t)quiet,(uint64_t)changed,(uint64_t)route,(uint64_t)now.pic,
+        (uint64_t)now.low,(uint64_t)now.high,(uint64_t)now.fixed,(uint64_t)now.control);
+    if (!route || !snapshot(&now) || !same_routes(saved,&now) || now.fixed!=POWER_BUTTON ||
         !wake_gpes_quiet(s,false) || !pads_match(s->controller,0) || inw(PM_ENABLE)!=POWER_BUTTON)
         return false;
     outw(PM_ENABLE,0);

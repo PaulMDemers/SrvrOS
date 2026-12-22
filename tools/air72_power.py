@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-4]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-9]|2[0-5]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -348,7 +348,7 @@ def verify_wake_receipt(startup, report, session):
     """The parked receipt alone cannot prove normal task dispatch."""
     header = startup.decode(errors="replace")
     revision = verify_entry_start(header)["revision"]
-    if revision not in (21, 22, 23, 24) or not report.startswith(startup):
+    if revision not in (21, 22, 23, 24, 25) or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -382,15 +382,44 @@ def verify_wake_receipt(startup, report, session):
         if (not claim or display != [f"air72-display-park: pid={claim[1]} owner=1 disk=1 blank=1 retained=1"]
                 or not rows.index(owners[0]) < rows.index(order[0]) < rows.index(display[0]) < rows.index(steps[0])):
             raise ValueError("Missing or inconsistent Home display lease before USB halt")
-    return dict(session=session, pm1=hex(pm1), lid=hex(lid), wake_verified=True,
-                workspace_reopened=True, receipt_bytes=len(report))
+    result = dict(session=session, pm1=hex(pm1), lid=hex(lid), wake_verified=True,
+                  workspace_reopened=True, receipt_bytes=len(report))
+    if revision >= 25:
+        def marker(prefix, pattern):
+            found = [row for row in rows if row.startswith(prefix)]
+            m = re.fullmatch(pattern, found[0][len(prefix):]) if len(found)==1 else None
+            if not m or not rows.index(steps[-1]) < rows.index(found[0]) < rows.index(wake[0]):
+                raise ValueError("Missing or conflicting wake evidence at " + prefix)
+            return m, rows.index(found[0])
+
+        sci, route_at = marker("air72-sci: ", r"quiet=([01]) changed=([01]) route=([01])"
+                               + r" pic=(0x[0-9a-f]{16}) low=(0x[0-9a-f]{16}) high=(0x[0-9a-f]{16})"
+                               + r" fixed=(0x[0-9a-f]{16}) control=(0x[0-9a-f]{16})")
+        state, parked_at = marker("air72-dispatch: ", r"sources=([01]) cpu=([01]) paused=1 parked=1")
+        quiet, changed, route = map(int, sci.groups()[:3])
+        pic, low, high, fixed, control = (int(value,16) for value in sci.groups()[3:])
+        sources, ready = map(int, state.groups())
+        if (route_at >= parked_at or not ready <= sources <= route <= quiet or changed > quiet or
+                (quiet and (pic != 0xffff or fixed != 0x100 or control != 1 or low & 0x15000 != 0x10000 or
+                            changed != int((low, high) != (0x10000, 0))))):
+            raise ValueError("Conflicting SCI or CPU evidence")
+        result.update(sci_changed=bool(changed), sci_route=bool(route),
+                      sources_restored=bool(sources), cpu_ready=bool(ready))
+        if ready:
+            _, tick_at = marker("s3-interrupts: timer_delivered=", r"1 ticks=(?:[2-9]|[1-9][0-9]+)")
+            _, clock_at = marker("s3-runtime: ", r"clock=1 interrupts=1 ticks=1")
+            if not route_at < tick_at < clock_at < parked_at:
+                raise ValueError("Runtime clock out of sequence")
+    return result
 
 
 def verify_kernel_return(startup, receipt, final, session):
     """Bind normal execution to the exact parked image from this boot."""
-    verify_wake_receipt(startup, receipt, session)
+    proof = verify_wake_receipt(startup, receipt, session)
+    if not proof.get("cpu_ready", True):
+        raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if revision not in (22, 23, 24) or not final.startswith(receipt):
+    if revision not in (22, 23, 24, 25) or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -401,7 +430,7 @@ def verify_kernel_return(startup, receipt, final, session):
     if (len(ticks) != 1 or not re.fullmatch(r"s3-interrupts: timer_delivered=1 ticks=(?:[2-9]|[1-9][0-9]+)", ticks[0])
             or [r for r in rows if r in required or r.startswith(("s3-workspace:", "air72-s3:", "air72-input:", "s3-interrupts: timer_delivered="))] != ticks + required
             or not rows[-1].startswith("workspace-log: snapshot=exit.log ") or not tail.endswith("\n")
-            or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-wake:", "s3-receipt:", "air72-step:", "exception:", "xhci-sleep: failed="))):
+            or any(s in tail for s in ("air72-home-park:", "air72-display-park:", "air72-sci:", "air72-dispatch:", "s3-runtime:", "air72-wake:", "s3-receipt:", "air72-step:", "exception:", "xhci-sleep: failed="))):
         raise ValueError("Missing or conflicting Air kernel continuation")
     result = dict(session=session, timer=True, scheduler=True, workspace=True, keyboard_trackpad_queued=True, desktop=False)
     if revision >= 23:
@@ -446,9 +475,9 @@ def verify_home_return(before, rows):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 24 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 25 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 24:
+    if 4 <= revision <= 25:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -554,7 +583,10 @@ def wake_observation(revision, count, second=None, *repeat):
                          "read-only workspace or session mismatch",
                          "wake receipt read back, unmounted and USB halted")
         if revision >= 22:
+            groups[2] = (groups[2][0], "timer or kernel dispatch failed", *groups[2][2:])
             groups[4] = groups[4][:3]  # no success signal after normal dispatch
+        if revision >= 25:
+            groups[4] += ("disk adoption or final timer handoff failed",)
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         result = dict(short=(count, second), long_end=True, meaning=groups[count][second-1])

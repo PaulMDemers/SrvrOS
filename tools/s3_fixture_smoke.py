@@ -177,7 +177,8 @@ def main():
                     assert len(status)==1 and 0x8000 <= int(status[0],16) < 0xffff
                     assert "s3-fixture: retained_root=1 runtime_clock=1" in final
                     assert "s3-interrupts: pic_restored=1 lapic_restored=1 timer_restored=1 debug_restored=1" in final
-                    assert final.count("s3-interrupts: timer_delivered=1") == 2
+                    assert final.count("s3-interrupts: timer_delivered=1") == 3
+                    assert final.count("s3-runtime: clock=1 interrupts=1 ticks=1") == 1
                     assert final.count("usb-storage: usb0 ") == 1
                     assert "s3-fixture: rtc_stack_marker=1 rtc_alarm_restored=1" in final
                     assert "s3-fixture: rtc_post_group=1" in final

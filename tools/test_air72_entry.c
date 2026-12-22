@@ -107,9 +107,13 @@ static unsigned air_command_probe(unsigned *routes) {
 }
 struct suspended_cpu { bool saved; };
 static void suspend_cpu(struct suspended_cpu *cpu) { cpu->saved=true; }
-static bool air_resume_dispatch(struct air72_interval *i,struct suspended_cpu *cpu) {
+static bool air_prepare_dispatch(struct air72_interval *i,struct suspended_cpu *cpu) {
     assert(cpu->saved && i->routes==1 && disarmed && retired && samples && !flashes && !writes);
-    return fault!=44 && fault!=26;
+    return fault!=26 && fault!=45;
+}
+static bool air_resume_dispatch(struct air72_interval *i) {
+    assert(i->routes==1 && fault!=26 && fault!=45 && samples && !flashes && !writes);
+    return fault!=44;
 }
 static void outb(uint16_t port,uint8_t v) {
     assert(commits==1 && port==0xcf9 && writes==waits && writes<2);
@@ -151,8 +155,8 @@ static void run(void) {
         assert(flashes==(fault==14 || fault==18 || fault==19 || fault==20?0:
                          fault==15 || fault==16 || fault==17 || fault==27 || fault==28 ? 11 :
                          fault==29 || fault==30 || fault==33 ? 11 : fault==31 ? 21 :
-                         fault>=41 && fault<44 ? fault : 22));
-        assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37 || fault==44 || fault==26));
+                         fault>=41 && fault<=44 ? fault : 22));
+        assert(samples==(flashes>=41 || fault==35 || fault==36 || fault==37 || fault==44 || fault==26 || fault==45));
         assert(retired==(disarmed || fault==28));
     }
 }
@@ -166,7 +170,7 @@ int main(void) {
         assert(!air_entry_resources(fadt,244));
         fadt[offset]^=1;
     }
-    for(fault=0;fault<=44;fault++)run();
+    for(fault=0;fault<=45;fault++)run();
     assert(air_wake_code(true,false,0x8101,0)==1 && air_wake_code(true,true,0xffff,0)==1);
     puts("air72-entry: PASS split sleep writes, last-minute refusals, wake provenance, cleanup levels, live return, low page refusal and failure reset");
 }

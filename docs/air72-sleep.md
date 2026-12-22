@@ -1896,9 +1896,45 @@ blank=1 retained=1` before the first USB step. A zero identifies where
 preparation stopped. The three-file verifier requires this row for
 revision 24. A successful park alone does not establish S3 or recovery.
 
+### Revision 25 restores the interrupt route and records the CPU handoff
+
+Both boots of revision 24 (`8b544aa270c3f8f2`) preserved PID 2 and
+its staging address through display park. Both sessions saved a valid
+`wake.log` with PM1 status `0x8100`, lid status zero, the wake vector
+retired and a fresh USB workspace. Neither saved `exit.log`. The reported
+2–2 signal with that receipt narrows the refusal to the handoff after
+USB readback and before normal scheduling. It does not distinguish SCI
+routing, CPU state, timer delivery or a changed ownership check.
+
+The [Pro8,1 implementation](machines/macbookpro8-1.md) restores its
+masked SCI entry and leaves recovery reports between device stages.
+The Air now uses the same `ioapic_restore_masked_gsi` helper for GSI 9
+when the live masked route differs from the captured zero-destination
+masked entry. It refuses open or pending routes, a changed PIC mask,
+unexpected enables and failed readback. Firmware GPEs stay disabled.
+A changed SCI route reproduced a refusal in the host model. No revision
+24 receipt contains that register sample.
+
+After the isolated interrupt probe the Air restores the original CPU
+state and verifies normal timer delivery with scheduling still blocked.
+It continues the PM counter already reanchored on wake. The periodic
+timer stops again for the polled xHCI handoff. The original disk checks
+still apply. The receipt now includes `air72-sci`, `s3-runtime` when
+reached and `air72-dispatch`. A negative CPU result can be saved while
+parked but never authorizes dispatch. Once the disk is adopted, the
+timer must deliver again before releasing the scheduler. Home stays
+frozen until its display and services are ready.
+
+For revision 25, 2–2 identifies the isolated timer or preparation stage.
+4–4 indicates a refusal after the USB command completed during the
+final ownership and timer checks. Neither signal means success. Read
+the receipt and the exit log from the same session before accepting
+desktop resume. The Q35 fixture exercises both normal timer checks,
+including the intervening stop and restart.
+
 ## Remaining sleep work
 
-Validate revision 24 on the Air. It targets one transition during startup.
+Validate revision 25 on the Air. It targets one transition during startup.
 Ordinary lid closure still uses connected idle. Suspending a busy session
 requires quiescing active input, removable devices, audio, SMC sampling
 and the associated radio, then supporting repeated cycles and lid wake.

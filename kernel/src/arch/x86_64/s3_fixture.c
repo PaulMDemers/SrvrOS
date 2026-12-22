@@ -722,7 +722,7 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && air_nhi_baseline() &&
             air_command_reserve() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=24 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=25 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }
@@ -1022,13 +1022,48 @@ static bool resume_cpu(struct suspended_cpu *cpu,const struct s3_interrupt_state
     }
     fpu_restore(&cpu->fpu);
     uint64_t now=timer_monotonic_us();
-    return now>=cpu->time && timer_reference_resume(now) && timer_monotonic_us()>=now &&
-        s3_interrupts_restore(irq) && s3_interrupts_check_timer() && scheduler_s3_parked();
+    /* The isolated probe already reanchored the original PM clock.
+     * Keep that counter live instead of resetting it from firmware tables. */
+    bool clock=now>=cpu->time && timer_reference_ready() && timer_delay_us(1) &&
+        timer_monotonic_us()>now;
+    bool irq_ready=clock && s3_interrupts_restore(irq);
+    bool ticks=irq_ready && s3_interrupts_check_timer() && scheduler_s3_parked();
+    console_printf("s3-runtime: clock=%u interrupts=%u ticks=%u\n",
+        (uint64_t)clock,(uint64_t)irq_ready,(uint64_t)ticks);
+    return ticks;
 }
 
-static bool air_resume_dispatch(struct air72_interval *interval,struct suspended_cpu *cpu) {
+/* As on Pro8,1, recover the normal interrupt path before storage.
+ * Stop the periodic source again for the polled xHCI handoff. No
+ * worker may run until the new disk generation passes readback. */
+static bool resume_parked_cpu(struct suspended_cpu *cpu,const struct s3_interrupt_state *irq) {
+    bool restored=resume_cpu(cpu,irq);
+    bool changed=false;
+    bool stopped=lapic_periodic_timer_paused() ||
+        (lapic_pause_periodic_timer(&changed) && changed && lapic_periodic_timer_paused());
+    return restored && stopped && scheduler_s3_parked();
+}
+
+static bool resume_dispatch_timer(void) {
+    return scheduler_s3_parked() && lapic_periodic_timer_paused() && lapic_resume_timer() &&
+        s3_interrupts_check_timer() && scheduler_s3_parked();
+}
+
+static bool air_prepare_dispatch(struct air72_interval *interval,struct suspended_cpu *cpu) {
+    console_set_serial_output(false);
+    if (!scheduler_s3_parked() || !lapic_periodic_timer_paused() || !air_dma_ready() ||
+        !console_framebuffer_muted() || !s3_air72_hold_display(air_display_pid)) return false;
+    bool sources=air72_resume_sources(interval->sources);
+    bool ready=sources && resume_parked_cpu(cpu,&interval->timer.saved);
+    console_printf("air72-dispatch: sources=%u cpu=%u paused=%u parked=%u\n",
+        (uint64_t)sources,(uint64_t)ready,(uint64_t)lapic_periodic_timer_paused(),
+        (uint64_t)scheduler_s3_parked());
+    return ready;
+}
+
+static bool air_resume_dispatch(struct air72_interval *interval) {
     if (!air_dma_ready() || !workspace_sleep_parked(air_saved_ticket) ||
-        !air72_resume_sources(interval->sources) || !resume_cpu(cpu,&interval->timer.saved) ||
+        !s3_air72_hold_display(air_display_pid) || !resume_dispatch_timer() ||
         !air_dma_ready() || !workspace_sleep_parked(air_saved_ticket)) return false;
     if (interval->peers->wlan_parked) air_home_routes=interval->routes;
     scheduler_s3_unpark();
@@ -1353,7 +1388,8 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     console_printf("s3-isolated: anchored=%u result=%u parked=%u paused=%u\n",
         (uint64_t)anchored, (uint64_t)sample, (uint64_t)scheduler_s3_parked(),
         (uint64_t)lapic_periodic_timer_paused());
-    bool clock = sample == S3_PROBE_OK && resume_cpu(&cpu,&interrupts);
+    bool clock = sample == S3_PROBE_OK && resume_parked_cpu(&cpu,&interrupts) &&
+        resume_dispatch_timer();
     if (parked) scheduler_s3_unpark();
     vmm_destroy_address_space(retained_root);
     pmm_free_frame(frame);

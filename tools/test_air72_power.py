@@ -468,6 +468,25 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         wake24 = wake23.replace(b"revision=23", b"revision=24").replace(first, display+first)
         end24 = wake24 + end23[len(wake23):]
         self.assertTrue(verify_kernel_return(start24, wake24, end24, session)["desktop"])
+        start25 = start24.replace(b"revision=24", b"revision=25")
+        sci = (b"air72-sci: quiet=1 changed=1 route=1 pic=0x000000000000ffff low=0x0000000000018029 "
+               b"high=0x0000000000000000 fixed=0x0000000000000100 control=0x0000000000000001\n")
+        ticks = b"s3-interrupts: timer_delivered=1 ticks=2\ns3-runtime: clock=1 interrupts=1 ticks=1\n"
+        dispatch = b"air72-dispatch: sources=1 cpu=1 paused=1 parked=1\n"
+        wake25 = wake24.replace(b"revision=24", b"revision=25").replace(b"air72-wake:", sci+ticks+dispatch+b"air72-wake:")
+        end25 = wake25 + end24[len(wake24):]
+        self.assertTrue(verify_kernel_return(start25, wake25, end25, session)["desktop"])
+        self.assertTrue(verify_wake_receipt(start25, wake25, session)["sci_changed"])
+        stopped = wake25.replace(ticks,b"").replace(b"cpu=1 paused=", b"cpu=0 paused=")
+        self.assertFalse(verify_wake_receipt(start25, stopped, session)["cpu_ready"])
+        with self.assertRaises(ValueError):
+            verify_kernel_return(start25, stopped, stopped+end25[len(wake25):], session)
+        for broken in (wake25.replace(sci,b""),wake25.replace(sci,sci+sci),wake25.replace(ticks,b""),
+                       wake25.replace(b"changed=1 route",b"changed=0 route"),wake25.replace(b"18029",b"1c029"),
+                       wake25.replace(b"route=1 pic=",b"route=0 pic="),wake25.replace(ticks+dispatch,dispatch+ticks)):
+            with self.assertRaises(ValueError):
+                verify_wake_receipt(start25,broken,session)
+        self.assertIn("final timer",wake_observation(25,4,4)["meaning"])
         for broken in (wake24.replace(display, b""), wake24.replace(display, display+display),
                        wake24.replace(b"pid=9 owner=", b"pid=8 owner="), wake24.replace(b"retained=1\n"+first, b"retained=0\n"+first),
                        wake24.replace(display+first, first+b"\n"+display)):
