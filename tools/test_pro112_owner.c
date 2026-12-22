@@ -45,6 +45,18 @@ static uint32_t cc_sample[PRO112_CC_WITH_CHIPCONTROL];
 static uint32_t words[PRO112_ROM_WORDS];
 static uint32_t chip_sample,erom_sample;
 
+/* Only words 2 and 3 are captured. Check the count independently because
+ * an untouched receipt slot and a synthetic zero have the same value. */
+static const uint16_t expected_shadow[]={0x0001,0x0000,0x0112,0x106b,0x0000,0x0000,0x0000,0x0000};
+enum { SHADOW_COUNT=sizeof expected_shadow/sizeof expected_shadow[0] };
+
+static void check_shadow_receipt(const struct pro112_stop_receipt *r,unsigned returned) {
+    _Static_assert(sizeof expected_shadow==sizeof r->shadow_words,"shadow fixture size");
+    assert(returned<=SHADOW_COUNT && r->shadow_reads==returned);
+    for(unsigned i=0;i<SHADOW_COUNT;i++)
+        assert(r->shadow_words[i]==(i<returned?expected_shadow[i]:0));
+}
+
 /* Both host harnesses select the same one-shot owner by reply count. */
 static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_response *map,
         uint32_t chip,uint32_t erom,unsigned count,uint16_t product,uint16_t vendor) {
@@ -58,12 +70,13 @@ static const struct pro112_stop_receipt *shadow_case(const struct limine_memmap_
     case 5:return pro112_synthetic_word4_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 6:return pro112_synthetic_word5_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     case 7:return pro112_synthetic_word6_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
+    case 8:return pro112_synthetic_word7_once(map,chip,erom,words,n,cc_sample,cc,pi_sample,product,vendor);
     default:abort();
     }
 }
 
 static void check_shadow_retries(const struct limine_memmap_response *map,uint32_t chip,uint32_t erom) {
-    for(unsigned n=0;n<=7;n++)
+    for(unsigned n=0;n<=SHADOW_COUNT;n++)
         assert(!shadow_case(map,chip,erom,n,product_sample,vendor_sample));
 }
 
@@ -338,12 +351,7 @@ static void run_case(enum fault f,bool archived) {
         assert(r->callbacks==(d11pair?147u+shadow_words:chipreply?146u:chipstop?144u:srom?141u:gen2?134u:
                               returning?111u:enumerating?105u:common?17u:3u));
 #endif
-        assert(r->shadow_reads==shadow_words);
-        assert(r->shadow_words[0]==(shadow_words?0x0001u:0u));
-        assert(r->shadow_words[1]==0x0000);
-        assert(r->shadow_words[2]==(shadow_words>=3?0x0112u:0u));
-        assert(r->shadow_words[3]==(shadow_words>=4?0x106bu:0u));
-        assert(r->shadow_words[4]==0x0000 && r->shadow_words[5]==0x0000 && r->shadow_words[6]==0x0000);
+        check_shadow_receipt(r,shadow_words);
         if(shadow_words>=4)assert(r->shadow_words[3]==vendor_sample && ep[0]==0x43a014e4);
         if(shadow_words>=3)assert(r->shadow_words[2]==product_sample && ep[0x2c/4]==0x0134106b);
         if(common)assert(r->replies==2 && r->chip==0x15034360 && r->erom==0x1810a000);
@@ -447,6 +455,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--synthetic-word4"))shadow_words=5;
     if(argc==2 && !strcmp(argv[1],"--synthetic-word5"))shadow_words=6;
     if(argc==2 && !strcmp(argv[1],"--synthetic-word6"))shadow_words=7;
+    if(argc==2 && !strcmp(argv[1],"--synthetic-word7"))shadow_words=8;
     d11pair=shadow_words || (argc==2 && !strcmp(argv[1],"--d11-pair"));
     chipreply=d11pair || (argc==2 && !strcmp(argv[1],"--chipcontrol-archive"));
     srom=chipstop || chipreply || (argc==2 && !strcmp(argv[1],"--srom-archive"));
@@ -472,6 +481,7 @@ int main(int argc,char **argv) {
             for(unsigned f=EXIT_MASTER;f<=EXIT_PAIR;f++)isolated_case(f,true);
             if(returning)isolated_case(EXIT_HEADER,true);
             printf("PASS %s exit changes rejected after the intentional stop\n",
+                   shadow_words==8?"eleven synthetic word 7":
                    shadow_words==7?"eleven synthetic word 6":shadow_words==6?"eleven synthetic word 5":
                    shadow_words==5?"eleven synthetic word 4":shadow_words==4?"eleven shadow vendor":
                    shadow_words==3?"eleven shadow product":shadow_words==2?"eleven synthetic pair":
@@ -481,7 +491,8 @@ int main(int argc,char **argv) {
         }
 #endif
         run_case(WARM,true);
-        puts(shadow_words==7?"PASS Pro owner stop with synthetic R11 word 6":
+        puts(shadow_words==8?"PASS Pro owner stop with synthetic R11 word 7":
+             shadow_words==7?"PASS Pro owner stop with synthetic R11 word 6":
              shadow_words==6?"PASS Pro owner stop with synthetic R11 word 5":
              shadow_words==5?"PASS Pro owner stop with synthetic R11 word 4":
              shadow_words==4?"PASS Pro owner stop with captured R11 product and vendor":
