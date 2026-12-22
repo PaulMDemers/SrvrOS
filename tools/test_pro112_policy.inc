@@ -1,7 +1,7 @@
-/* Private host only. The archived endpoint inventory does not supply
- * +88 or +d4. Never infer that a missing configuration dword is zero. */
+/* Private host only. The native inventory does not supply +88 or +d4.
+ * Ubuntu samples belong to a different boot phase. */
 struct access_trial {
-    unsigned d4,current_d4,reads88,reads_d4,requests_d4,denied_cfg,unchanged;
+    unsigned sprom,d4,current_d4,reads88,reads_d4,requests_d4,denied_cfg,unchanged;
     unsigned prefix,reads,writes,reset_reads,cfg_reads,cfg_writes;
     bool scripted,known,trace;
 };
@@ -22,8 +22,8 @@ static unsigned policy_read(unsigned off) {
     a->cfg_reads++;
     if(off==0x88) {
         assert(!a->reads88);
-        a->reads88++; /* Explicit synthetic input. */
-        return 0;
+        a->reads88++;
+        return a->sprom;
     }
     if(off==0xd4) {
         assert(a->reads_d4<3 && a->requests_d4==(a->reads_d4==2));
@@ -87,10 +87,13 @@ enum { PREFIX_OPS=sizeof prefix_ops/sizeof *prefix_ops };
 static bool policy_prefix(uintptr_t p,unsigned n,bool write) {
     unsigned i=access_test->prefix++;
     assert(i<PREFIX_OPS && n==4);
-    /* The all-ones negative control changes the earlier wrapper request
-     * before the attempted PCI write. No other deviation is expected. */
+    /* The first +d4 read affects this wrapper store before the driver
+     * asks to clear OBFF. Toggle only LTR (bit 10) in the paired test. */
     struct policy_op expected=prefix_ops[i];
-    if(access_test->d4==UINT32_MAX && expected.write && expected.off==0x1160)expected.value=0x02838280;
+    if(expected.write && expected.off==0x1160) {
+        assert(access_test->reads_d4==1 && !access_test->requests_d4);
+        if(access_test->d4&0x400)expected.value=0x02838280;
+    }
     unsigned bank=i<37?0:4096; /* first D11 event is the +3088 read */
     assert(cfg[32]==CC+bank && cfg[28]==WRAP+bank);
     assert(p==(uintptr_t)regs+expected.off && write==expected.write);

@@ -71,3 +71,11 @@ projected from the pinned Linux v7.0 `mt76x0_frequency_plan` and PHY operation
 order; channel1 equals the existing accepted synthesizer helper. It contains
 no firmware or device identifiers. This is a host fixture, not native tuning
 acceptance. See [the channel planner](../../kernel/include/srvros/mt76_channel_plan.h).
+
+`pro112-ubuntu-pci-pair.txt` is the operator-provided output on
+MacBookPro11,2, 2026-12-21, from two read-only Ubuntu passes one second
+apart. Each pass used `setpci -s 0000:02:00.0 00.l 2c.l 88.l d4.l d4.l 88.l 00.l`.
+The first and last dwords bracket the endpoint ID. The second identifies
+the Apple subsystem. The middle four give both fields in reverse order
+on the second read. This supplies only the two additional inputs to the
+hosted BCM4360 comparison. It establishes no firmware or SrvrOS boot value.

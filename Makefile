@@ -12423,7 +12423,7 @@ build/tests/pro112-attach$(HOST_EXE): $(PRO112_ATTACH_SRC) Makefile
 	@mkdir -p $(@D)
 	$(PRO112_ATTACH_CC) $< -o $@
 
-test-pro112-attach-local: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC) build/tests/pro112-air-access$(HOST_EXE)
+test-pro112-attach-local: $(BCM4360_DIR)/sta.o $(PRO112_ATTACH_SRC) build/tests/pro112-air-access$(HOST_EXE) tools/fixtures/pro112-ubuntu-pci-pair.txt
 ifneq ($(strip $(PRO112_CLOCK_SESSION)),)
 	$(PYTHON) -B tools/pro112_d11clock.py "$(PRO112_CLOCK_SESSION)" --replay-profile >/dev/null
 endif
@@ -12433,6 +12433,7 @@ endif
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --base-probe
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --descriptors
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --access-policy | build/tests/pro112-air-access$(HOST_EXE) --compare
+	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112" --ubuntu-pair tools/fixtures/pro112-ubuntu-pci-pair.txt | build/tests/pro112-air-access$(HOST_EXE) --ubuntu-pair
 	ulimit -c 0; $(PYTHON) -B tools/pro112_erom.py "$(PRO112_SESSION)" --attach-replay | timeout 30 "$(BCM4360_DIR)/test-pro112"
 
 # Synthetic, host-only shadow checks. No firmware, device or STA dependency.

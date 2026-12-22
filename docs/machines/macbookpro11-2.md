@@ -10,6 +10,43 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Ubuntu PCI pair comparison · 21 December 2026
+
+**Clean hosted attach, GET_REVINFO and detach with the operator's
+Ubuntu PCI inputs.** Two [setpci passes](../../tools/fixtures/pro112-ubuntu-pci-pair.txt)
+at 0000:02:00.0 agreed, including both reads per field within each pass.
+The endpoint was 14e4:43a0, Apple 106b:0134. Linux had the
+bcma-pci-bridge driver bound. Based on 4da70e5c3, main ed685b4dd and
+open PRs reviewed.
+
+| PCI offset | Ubuntu dword | Effect on the RAM replay |
+| --- | --- | --- |
+| 0x88 | 0x00000000 | Matches the synthetic SPROM control input. One read. |
+| 0xd4 | 0x00000400 | Three reads. One request to clear 0x6000, already clear. The equality check issued no store. |
+
+The PCIe capability at 0xac puts Device Control 2 at 0xd4. The low
+halfword has LTR enabled (0x0400) and OBFF disabled (0x6000 mask).
+The first read affects a wrapper store **before** the equality check.
+Changing just bit 10 in the input changed request 377 from 0x02848180
+to 0x02838280 at aperture +0x1160, width four, primary 0x18001000,
+wrapper 0x18101000. The other 819 register requests matched in order,
+selectors, direction, width, offset and requested store data. The
+[Air comparison](../../tools/test_pro112_air_access.c) requires exactly
+that one difference. Scripted read values remain independent.
+
+The private test-pro112-attach-local target now runs --ubuntu-pair
+with the [pinned pair and controls](../../tools/test_pro112_base_cases.inc).
+Both full cases checked 34 PCI reads, 131 PCI write requests, 590 register
+reads, 230 register stores in RAM, zero refusals, all ten buffers freed,
+timer cleanup, selector restoration, arena erasure and blocked reentry.
+Changing OBFF or introducing drift with LTR set still refused +d4.
+The synthetic board and radio revision remains unapproved.
+
+These are Ubuntu observations after driver binding. The native inventory
+did not sample these two fields. An independent capture during the
+SrvrOS pre-attach phase would be needed to establish equivalence.
+No native policy change, BAR access, device writes or DMA grant.
+
 ### Clean simulated BCM4360 transaction · 21 December 2026
 
 **The pinned STA object attached, answered GET_REVINFO and detached

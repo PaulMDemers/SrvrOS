@@ -91,11 +91,11 @@ static void descriptor_cases(void) {
 }
 
 enum d4_expectation { ORIGINAL_DENIALS, EQUAL_VALUE, CHANGED_VALUE, UNKNOWN_VALUE, DRIFTED_VALUE };
-static void access_case(unsigned d4,enum d4_expectation expected) {
+static void access_pair(unsigned sprom,unsigned d4,enum d4_expectation expected,bool trace) {
     bool known=expected!=UNKNOWN_VALUE,compare=expected==ORIGINAL_DENIALS,equal=expected==EQUAL_VALUE;
     struct access_trial a={
-        .d4=d4,.current_d4=expected==DRIFTED_VALUE?d4^1u:d4,
-        .known=known,.trace=compare || (equal && !d4),.scripted=!compare
+        .sprom=sprom,.d4=d4,.current_d4=expected==DRIFTED_VALUE?d4^1u:d4,
+        .known=known,.trace=trace,.scripted=!compare
     };
     access_test=&a;
     descriptor_case(0,false);
@@ -116,6 +116,39 @@ static void access_case(unsigned d4,enum d4_expectation expected) {
         fprintf(stderr,"PASS clean hosted attach, GET_REVINFO and detach: d4=%x, %u reads, %u writes, identity unapproved\n",
                 d4,report.reads,report.writes);
     }
+}
+static void access_case(unsigned d4,enum d4_expectation expected) {
+    access_pair(0,d4,expected,expected==ORIGINAL_DENIALS || (expected==EQUAL_VALUE && !d4));
+}
+
+/* Two operator-supplied Ubuntu passes. Keep the exact endpoint, subsystem
+ * and measured pair pinned. Never feed an arbitrary transcript to STA. */
+static void ubuntu_pair(const char *path) {
+    FILE *f=fopen(path,"rb");
+    assert(f);
+    unsigned pass[2][7];
+    for(unsigned i=0;i<2;i++) {
+        for(unsigned j=0;j<7;j++) {
+            char line[10];
+            assert(fgets(line,sizeof line,f) && strlen(line)==9 && line[8]=='\n');
+            assert(strspn(line,"0123456789abcdef")==8 && sscanf(line,"%8x",&pass[i][j])==1);
+        }
+        const unsigned *r=pass[i];
+        assert(r[0]==baseline[0] && r[1]==baseline[0x2c/4] && r[6]==r[0]);
+        assert(r[2]==r[5] && r[3]==r[4]);
+    }
+    assert(fgetc(f)==EOF && !ferror(f));
+    fclose(f);
+    assert(!memcmp(pass[0],pass[1],sizeof pass[0]));
+    unsigned sprom=pass[0][2],d4=pass[0][3];
+    assert(sprom==0 && d4==0x400);
+    access_pair(0,0,EQUAL_VALUE,true);
+    access_pair(sprom,d4,EQUAL_VALUE,true);
+    /* Keep LTR set in both controls. A real change or drift still fails. */
+    access_pair(sprom,d4|0x6000,CHANGED_VALUE,false);
+    access_pair(sprom,d4,DRIFTED_VALUE,false);
+    fprintf(stderr,"PASS Ubuntu +88=%08x +d4=%08x unchanged, OBFF change and drift refused\n",sprom,d4);
+    puts("complete");
 }
 static void access_cases(void) {
     probe_baseline();

@@ -1503,6 +1503,7 @@ int main(int argc,char **argv) {
     assert(sta_matches(0x14e4,0x43a0) && !sta_matches(0x14e4,0x43ba));
     if(argc==2 && !strcmp(argv[1],"--stages")) { stage_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--access-policy")) { access_cases();return 0; }
+    if(argc==3 && !strcmp(argv[1],"--ubuntu-pair")) { ubuntu_pair(argv[2]);return 0; }
     if(argc==2 && !strcmp(argv[1],"--descriptors")) { descriptor_cases();return 0; }
     if(argc==2 && !strcmp(argv[1],"--base-probe")) { base_cases();return 0; }
     assert(argc==1);
