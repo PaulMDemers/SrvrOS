@@ -1,6 +1,6 @@
 import unittest
 
-from pro121_reader_report import decode
+from pro121_reader_report import decode, verify_psr
 from pro121_irq_report import decode_irq
 
 
@@ -70,6 +70,28 @@ class Readers(unittest.TestCase):
         self.assertEqual(d['pending'], [])
         self.assertTrue(d['msi_enabled'])
         self.assertEqual(report['changed'], ['imr', 'iir', 'misc_imr', 'status', 'perf', 'msi'])
+
+    def test_psr_trace(self):
+        raw = dict(imr=50529031, iir=0, isr=0, misc_imr=3153625088, misc_iir=0,
+                   ier=0, master=0, status=67108864, perf=0, cmd=9437191, pin=256, msi=53253)
+        result = dict(blockers=0, irq=dict(snapshots=[dict(raw=raw)] * 4))
+        values = {279652: 3153625088, 411700: 50529031, 456768: 67108864}
+        rows = []
+        for offset in [411700, 411704, 279656, 279648, 456768, 456772, 411700, 411704] * 2:
+            for off in (279652, 279660, 279040, offset, 279652, 279660, 279040):
+                rows.append(f'pro121-psr-read: n={len(rows)} offset={off} value={values.get(off, 0)}')
+        rows.append('pro121-psr: baseline=1 quiet=1 maps=112 unmaps=112 writes=0 grants=0')
+        self.assertEqual(verify_psr(rows, result)['reads'], 112)
+        for i in range(len(rows)):
+            bad = rows.copy()
+            bad[i] += '1'
+            with self.assertRaises(ValueError):
+                verify_psr(bad, result)
+            with self.assertRaises(ValueError):
+                verify_psr(rows[:i] + rows[i+1:], result)
+        raw['iir'] = 1
+        with self.assertRaises(ValueError):
+            verify_psr(rows, result)
 
     def test_irq_refusals(self):
         rows = self.irq_rows()

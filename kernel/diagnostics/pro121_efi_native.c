@@ -296,13 +296,17 @@ _Noreturn void pro121_efi_native_start(void) {
             pro121_efi_import(&x,pro121_ticks())==PRO121_EFI_CONSISTENT;
         pro121_aux_log(&x,&a,opened-survey_maps,closed-survey_unmaps,complete);
 #ifdef PRO121_PSR_DRY
-        struct psr_observer observer={&hardware,&x,psr_safe};
+        static struct psr_trace trace;
+        struct psr_observer observer={&hardware,&x,psr_safe,&trace};
         unsigned before=opened,prior_closed=closed;
         bool baseline=psr_baseline(&a,x.observed,opened-survey_maps,
                                    closed-survey_unmaps,complete);
-        bool quiet=baseline && psr_observe(&observer) && opened-before==112 &&
+        bool quiet=baseline && psr_observe(&observer) && opened-before==PSR_OBSERVATIONS &&
             closed==opened && platform_safe(false) &&
             pro121_efi_import(&x,pro121_ticks())==PRO121_EFI_CONSISTENT;
+        for (unsigned i=0;i<trace.count;i++)
+            console_printf("pro121-psr-read: n=%u offset=%u value=%u\n",
+                           (uint64_t)i,(uint64_t)trace.row[i].offset,(uint64_t)trace.row[i].value);
         console_printf("pro121-psr: baseline=%u quiet=%u maps=%u unmaps=%u writes=0 grants=0\n",
                        (uint64_t)baseline,(uint64_t)quiet,(uint64_t)(opened-before),
                        (uint64_t)(closed-prior_closed));

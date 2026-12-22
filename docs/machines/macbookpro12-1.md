@@ -9879,3 +9879,20 @@ No physical trial was run. The observer cannot exclude transient
 firmware interference or establish physical posted-write ordering.
 GPU reset, retirement, VT-d and flips remain blocked. USB timing, the
 SSD and Wi-Fi fencing are unchanged.
+
+### Preparing the read-only PSR trial
+
+The dry observer now buffers each completed offset and value in RAM.
+It prints the numbered rows after sampling, before the existing USB
+checkpoint. No extra MMIO loads or console output are added between
+samples. The native profile has no mask setter. Its dedicated replay
+requires the exact boot command, matching mapping and reader evidence,
+four quiet IRQ brackets, two ordered groups of 56 loads, 112 matching
+unmaps and zero writes or grants. All three USB snapshots must retain
+the same trace. Short or changed traces remain diagnostic evidence only.
+
+The RAM-backed native window emitted 112 matching rows. The parser
+rejected deletion or corruption at every row and at the summary.
+The synthetic VM exercises the shared register decoder and the return
+path. The separate staged EFI VM must refuse the foreign machine and
+consume the one-shot entry. Neither qualifies the physical observations.

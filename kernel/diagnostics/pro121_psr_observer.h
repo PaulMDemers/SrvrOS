@@ -6,10 +6,17 @@
 #include "pro121_psr_port.h"
 #include "pro121_aux.h"
 
+enum { PSR_OBSERVATIONS=112 };
+struct psr_trace {
+    unsigned count;
+    struct { unsigned offset; uint32_t value; } row[PSR_OBSERVATIONS];
+};
+
 struct psr_observer {
     const struct pro121_reader *reader;
     const struct pro121_efi_expected *boot;
     bool (*safe)(void);
+    struct psr_trace *trace;
 };
 
 static bool observer_bound(void *ctx,uint64_t ticket) {
@@ -24,7 +31,11 @@ static bool observer_bound(void *ctx,uint64_t ticket) {
 }
 static bool observer_load(void *ctx,unsigned off,uint32_t *v) {
     const struct psr_observer *o=ctx;
-    return o->reader->words(off,1,v);
+    struct psr_trace *t=o->trace;
+    if (!t || t->count>=PSR_OBSERVATIONS || !o->reader->words(off,1,v)) return false;
+    t->row[t->count].offset=off;
+    t->row[t->count++].value=*v;
+    return true;
 }
 
 /* Require the complete prior observation, including both sides of each
@@ -57,7 +68,10 @@ static bool psr_observe(struct psr_observer *o) {
                        .bound=observer_bound,.load=observer_load};
     struct psr_source s={.identity=&s,.ticket=p.ticket,.io=port_io(&p)};
     uint32_t mask;
+    if (!o->trace) return false;
+    o->trace->count=0;
     return !s.io.set_masked && psr_snapshot(&s,&mask) && mask==PSR_INHERITED &&
-           !s.revoked && psr_snapshot(&s,&mask) && mask==PSR_INHERITED && !s.revoked;
+           !s.revoked && psr_snapshot(&s,&mask) && mask==PSR_INHERITED && !s.revoked &&
+           o->trace->count==PSR_OBSERVATIONS;
 }
 #endif

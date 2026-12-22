@@ -48,8 +48,32 @@ def decode(rows, observed, fixture, irq=False):
                 profile_match=not blockers, version=int(summary[1]), grants=0)
 
 
-def replay(session, logs, release, fixture=False, *, irq=False):
+def verify_psr(rows, result):
+    quiet = dict(imr=0x03030307, iir=0, isr=0, misc_imr=0xbbf88000, misc_iir=0,
+                 ier=0, master=0, status=0x04000000, perf=0, cmd=0x00900007,
+                 pin=0x100, msi=0xd005)
+    samples = result['irq']['snapshots']
+    if result['blockers'] or len(samples) != 4 or any(s['raw'] != quiet for s in samples):
+        raise ValueError('PSR reader or interrupt baseline changed')
+    route = [(0x44464, quiet['misc_imr']), (0x4446c, 0), (0x44200, 0)]
+    reads = [(0x64834, quiet['imr']), (0x64838, 0), (0x44468, 0), (0x44460, 0),
+             (0x6f840, quiet['status']), (0x6f844, 0), (0x64834, quiet['imr']), (0x64838, 0)]
+    expected = [pair for read in reads * 2 for pair in route + [read] + route]
+    if len(rows) != 113 or rows[-1] != (
+            'pro121-psr: baseline=1 quiet=1 maps=112 unmaps=112 writes=0 grants=0'):
+        raise ValueError('incomplete or refused PSR observation')
+    for n, (offset, value) in enumerate(expected):
+        if rows[n] != f'pro121-psr-read: n={n} offset={offset} value={value}':
+            raise ValueError(f'unexpected PSR observation {n}')
+    return dict(reads=len(expected), maps=112, unmaps=112, writes=0, grants=0)
+
+
+def replay(session, logs, release, fixture=False, *, irq=False, psr=False):
     profile = 'irq' if irq else True
+    if psr:
+        if fixture or not irq:
+            raise ValueError('PSR requires the native IRQ observation')
+        profile = 'psr-dry'
     stages = mapping(session, logs, release, fixture, readers=False if fixture else profile)
     boot = logs['boot.log'].decode()
 
@@ -83,6 +107,14 @@ def replay(session, logs, release, fixture=False, *, irq=False):
         result['irq'] = decode_irq(records, observed, result['samples'])
     elif records:
         raise ValueError('interrupt data outside profile')
+    trace = [s for s in boot.splitlines() if s.startswith('pro121-psr')]
+    for name in FILES:
+        if [s for s in logs[name].decode().splitlines() if s.startswith('pro121-psr')] != trace:
+            raise ValueError('late PSR observation')
+    if psr:
+        result['psr'] = verify_psr(trace, result)
+    elif trace:
+        raise ValueError('unexpected PSR evidence')
     return result
 
 

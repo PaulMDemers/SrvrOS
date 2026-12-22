@@ -247,9 +247,13 @@ static void port_cases(struct pro121_reader reader,struct pro121_efi_expected *x
         assert(!psr_baseline(a,x->observed,n,n,true));
         q->end=saved;
     }
-    struct psr_observer observer={&reader,x,fixture_safe};
+    struct psr_trace trace={0};
+    struct psr_observer observer={&reader,x,fixture_safe,&trace};
     unsigned start=opened;
     assert(psr_observe(&observer) && opened-start==112 && fixture_safe());
+    assert(trace.count==112);
+    for (unsigned i=0;i<trace.count;i++)
+        printf("pro121-psr-read: n=%u offset=%u value=%u\n",i,trace.row[i].offset,trace.row[i].value);
     struct psr_port p={.self=&p,.ctx=&observer,.ticket=x->nonce,
                        .bound=observer_bound,.load=observer_load};
     struct psr_source s={0};
