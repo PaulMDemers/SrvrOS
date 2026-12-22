@@ -6,6 +6,7 @@
 #include <srvros/pmm.h>
 #include <srvros/console.h>
 #include <srvros/vmm.h>
+#include "../root_scope.h"
 #include <stddef.h>
 
 /* VirtIO 1.2 sections 5.1.6 and 5.1.6.4: modern headers include
@@ -30,30 +31,29 @@ static bool lock, polling, has_status;
 
 /* The transport and its DMA mappings are visible in kernel CR3. Keep the
  * caller address space and IRQ state across every bounded hardware access. */
-struct access_scope { uint64_t flags, space; };
+struct access_scope { uint64_t flags; struct root_scope root; };
 #ifdef SRVROS_VIRTIO_NET_HOST_TEST
 uint64_t virtio_net_test_irq_save(void);
 void virtio_net_test_irq_restore(uint64_t flags);
 #endif
-static struct access_scope access_begin(void) {
-    struct access_scope s;
+static void access_end(struct access_scope *s) {
+    if (s->root.caller) root_scope_end(&s->root);
 #ifdef SRVROS_VIRTIO_NET_HOST_TEST
-    s.flags=virtio_net_test_irq_save();
+    virtio_net_test_irq_restore(s->flags);
 #else
-    __asm__ volatile("pushfq; popq %0; cli":"=r"(s.flags)::"memory");
+    if(s->flags & (1ull<<9)) __asm__ volatile("sti":::"memory");
 #endif
-    s.space=vmm_current_address_space();
-    uint64_t kernel=vmm_kernel_address_space();
-    if(s.space!=kernel) vmm_switch_address_space(kernel);
-    return s;
 }
-static void access_end(struct access_scope s) {
-    if(vmm_current_address_space()!=s.space) vmm_switch_address_space(s.space);
+static bool access_begin(struct access_scope *s) {
+    *s=(struct access_scope){0};
 #ifdef SRVROS_VIRTIO_NET_HOST_TEST
-    virtio_net_test_irq_restore(s.flags);
+    s->flags=virtio_net_test_irq_save();
 #else
-    if(s.flags & (1ull<<9)) __asm__ volatile("sti":::"memory");
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(s->flags)::"memory");
 #endif
+    if (root_scope_begin(&s->root)) return true;
+    access_end(s);
+    return false;
 }
 static uint64_t received, transmitted, dropped;
 
@@ -103,14 +103,15 @@ static uint64_t provider_poll(void *context,uint64_t budget,bool verbose) {
 }
 static bool provider_link(void *context,struct net_device_link *out) {
     (void)context; if(!out) return false;
-    struct access_scope scope=access_begin();
-    if(!acquire()) { access_end(scope); return false; }
+    struct access_scope scope;
+    if (!access_begin(&scope)) return false;
+    if(!acquire()) { access_end(&scope); return false; }
     bool ok=ready; uint16_t status=1;
     if(ok && has_status && !virtio_pci_config_read16(device,6,&status)) {
         fail(); ok=false;
     }
     if(ok) *out=(struct net_device_link){.up=(status&1)!=0};
-    release(); access_end(scope); return ok;
+    release(); access_end(&scope); return ok;
 }
 bool virtio_net_init(void) {
     if(attempted) return ready;
@@ -150,8 +151,9 @@ bool virtio_net_send_frame(const uint8_t *frame,uint16_t length) {
     /* The caller buffer may exist only in its address space. */
     uint8_t packet[NET_DEVICE_FRAME_MAX];
     for(unsigned i=0;i<length;i++) packet[i]=frame[i];
-    struct access_scope scope=access_begin();
-    if(!acquire()) { access_end(scope); return false; }
+    struct access_scope scope;
+    if (!access_begin(&scope)) return false;
+    if(!acquire()) { access_end(&scope); return false; }
     bool sent=false;
     if(!ready) goto out;
     if(!reap_tx()) { fail(); goto out; }
@@ -169,7 +171,7 @@ bool virtio_net_send_frame(const uint8_t *frame,uint16_t length) {
     }
     s->pending=true; transmitted++; sent=true;
 out:
-    release(); access_end(scope); return sent;
+    release(); access_end(&scope); return sent;
 }
 uint64_t virtio_net_poll(uint64_t budget,bool verbose) {
     (void)verbose;
@@ -178,16 +180,17 @@ uint64_t virtio_net_poll(uint64_t budget,bool verbose) {
     uint64_t count=0;
     while(count<budget) {
         uint8_t packet[NET_DEVICE_FRAME_MAX]; uint16_t length=0;
-        struct access_scope scope=access_begin();
-        if(!acquire()) { access_end(scope); break; }
-        if(!ready) { release(); access_end(scope); break; }
-        if(!reap_tx()) { fail(); release(); access_end(scope); break; }
+        struct access_scope scope;
+        if (!access_begin(&scope)) break;
+        if(!acquire()) { access_end(&scope); break; }
+        if(!ready) { release(); access_end(&scope); break; }
+        if(!reap_tx()) { fail(); release(); access_end(&scope); break; }
         struct virtio_pci_completion c;
         int result=virtio_pci_poll(device,RX_QUEUE,&c);
-        if(result<0) { fail(); release(); access_end(scope); break; }
-        if(!result) { release(); access_end(scope); break; }
+        if(result<0) { fail(); release(); access_end(&scope); break; }
+        if(!result) { release(); access_end(&scope); break; }
         struct slot *s=find_token(rx,c.token);
-        if(!s) { fail(); release(); access_end(scope); break; }
+        if(!s) { fail(); release(); access_end(&scope); break; }
         s->pending=false;
         if(c.length>=HEADER_SIZE+14 && c.length<=BUFFER_SIZE &&
            s->data[0]==0 && s->data[1]==0 && s->data[10]<=1 && s->data[11]==0) {
@@ -195,8 +198,8 @@ uint64_t virtio_net_poll(uint64_t budget,bool verbose) {
             for(unsigned i=0;i<length;i++) packet[i]=s->data[HEADER_SIZE+i];
             received++;
         } else dropped++;
-        if(!post_rx(s)) { fail(); release(); access_end(scope); break; }
-        release(); access_end(scope);
+        if(!post_rx(s)) { fail(); release(); access_end(&scope); break; }
+        release(); access_end(&scope);
         count++;
         if(length) net_handle_ethernet_frame(packet,length);
     }

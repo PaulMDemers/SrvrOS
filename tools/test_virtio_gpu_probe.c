@@ -100,6 +100,7 @@ void pci_write_config32(const struct pci_device *p, uint8_t at, uint32_t v) { co
 uint64_t vmm_kernel_address_space(void) { return 0x1000; }
 uint64_t vmm_current_address_space(void) { return current_cr3; }
 void vmm_switch_address_space(uint64_t cr3) { current_cr3 = cr3; }
+#include "test_root_scope.inc"
 bool vmm_virt_to_phys_in_space(uint64_t cr3, uint64_t virtual, uint64_t *physical) {
     assert(cr3 == 0x1000 && virtual >= VGPU_VIRTUAL);
     if (collision) { *physical = 0xabc000; return true; }

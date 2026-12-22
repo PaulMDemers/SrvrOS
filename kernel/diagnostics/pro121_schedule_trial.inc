@@ -1,3 +1,4 @@
+#include "../src/root_scope.h"
 /* The bootstrap inspector schedules one worker and at most one sibling.
  * No switch is legal during a borrow, even between same-root contexts. */
 extern uint64_t window_spawn(scheduler_thread_fn,uint64_t),window_switches(void);
@@ -66,9 +67,18 @@ static void peer(void *arg) {
         CHECK(twin());
         /* Suspend twice in the kernel CR3 despite the worker binding. */
         bool temporary=i==2 || i==5;
+        struct root_scope scope={0};
         if(temporary){
             CHECK(window_select(worker,kernel_cr3));
-            vmm_switch_address_space(kernel_cr3);
+            CHECK(root_scope_begin(&scope) && find_address_space_record(peer_root)->pins==2);
+            struct root_scope nested={0};
+            CHECK(root_scope_begin(&nested) && !root_scope_move(&scope,false,true));
+            root_scope_end(&nested);
+            struct root_scope copy=scope;
+            CHECK(!root_scope_move(&copy,false,true));
+            scope.generation++;
+            CHECK(!root_scope_move(&scope,false,true) && read_cr3()==kernel_cr3);
+            scope.generation--;
             CHECK(read_cr3()==kernel_cr3 && !inspect(request(0)));
             CHECK(!vmm_reserved_guard_close(&guard,&inventory,&detail));
         }
@@ -78,7 +88,9 @@ static void peer(void *arg) {
         CHECK(read_cr3()==(temporary?kernel_cr3:peer_root));
         if(temporary){
             CHECK(window_select(worker,peer_root));
-            vmm_switch_address_space(peer_root);
+            root_scope_end(&scope);
+            CHECK(read_cr3()==peer_root && find_address_space_record(peer_root)->pins==1);
+            CHECK(!root_scope_move(&scope,false,true));
         }
     }
     CHECK(exiting && !reserved_guard.owner && read_cr3()==peer_root);
@@ -89,6 +101,7 @@ static void handoff(void) {
     if(n%2)window_quantum();else scheduler_yield();
     CHECK(window_switches()==before+2 && turns==n+1 && window_owner() && !permit);
     CHECK(read_cr3()==kernel_cr3 && twin() && empty_slot(0) && window_pinned(peer_root));
+    CHECK(find_address_space_record(peer_root)->pins==((n==2 || n==5)?2u:1u));
     CHECK(*(volatile uint64_t *)pmm_phys_to_virt(frames[3])==100+n);
     CHECK(pro121_window_read(OTHER)==1 && pro121_window_read(SLOT)==1);
     vmm_destroy_address_space(peer_root);
@@ -141,6 +154,18 @@ static void replacement(void *arg) {
     (void)arg;
     CHECK(read_cr3()==peer_root && scheduler_current_thread_id()==worker);
     CHECK(pro121_window_read(SLOT)==1 && image_touch(0));
+    /* The abandoned stack cannot perform either release itself. */
+    struct root_scope outer={0},inner={0};
+    CHECK(root_scope_begin(&outer));
+    root_scope_caller(&outer);
+    CHECK(root_scope_begin(&inner) && find_address_space_record(peer_root)->pins==3);
+    CHECK(vmm_root_drain(peer_root,outer.generation)==VMM_RETIRE_BUSY);
+    root_scope_caller(&inner);
+    struct root_scope denied={0};
+    CHECK(!root_scope_begin(&denied) && read_cr3()==peer_root);
+    root_scope_kernel(&inner);
+    scheduler_exit_current();
+    CHECK(false);
 }
 /* With one CPU, IRQs masked and I/O services disabled, no writer or
  * new scheduler pin can intervene between admission and destruction. */
@@ -187,7 +212,8 @@ static void schedule_finish(void) {
     worker=window_spawn(replacement,peer_root);
     CHECK(worker>stale && !window_select(stale,peer_root));
     scheduler_yield();
-    CHECK(window_switches()==20 && window_owner());
+    CHECK(window_switches()==20 && window_owner() && !find_address_space_record(peer_root)->pins);
+    trace("PASS scoped CR3 suspension, nested refusal, drain and cancelled stack pin recovery\n");
     retire();
     trace("PASS 2 process lifetimes, 10 pages, guarded retry, futex and heap cleanup\n");
     trace("PASS 20 switches, 4 injected quanta, 2 kernel CR3 resumptions, 2 lifetimes, stale ID refused\n");

@@ -7,6 +7,7 @@
 #include <srvros/pmm.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
+#include "../root_scope.h"
 
 #define VGPU_VIRTUAL 0xffffc003ff000000ull
 #define VGPU_MAX_PAGES 3
@@ -70,7 +71,7 @@ static void barrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 static void checkpoint(struct transport *t) {
     if (!t->cooperative) return;
     presentation_checkpoint();
-    if (vmm_current_address_space() != t->cr3) vmm_switch_address_space(t->cr3);
+    if (!root_scope_return_kernel(t->cr3)) __builtin_trap();
 }
 /* The reference clock runs without timer IRQs. Keep a finite iteration limit
  * too, so a missing/stopped reference cannot turn a diagnostic into a hang. */

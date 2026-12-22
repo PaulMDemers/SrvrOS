@@ -61,6 +61,7 @@ void scheduler_io_checkpoint(void) { assert(false); }
 uint64_t vmm_current_address_space(void) { return 4096; }
 void vmm_switch_address_space(uint64_t root) { assert(root == 4096); }
 #endif
+#include "test_root_scope.inc"
 bool vmm_virt_to_phys(uint64_t addr, uint64_t *pa) { return vmm_virt_to_phys_in_space(4096, addr, pa); }
 void console_set_graphics_framebuffer(struct limine_framebuffer *image) { (void)image; assert(false); }
 

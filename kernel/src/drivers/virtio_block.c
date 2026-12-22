@@ -7,6 +7,7 @@
 #include <srvros/console.h>
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
+#include "../root_scope.h"
 #include <srvros/timer.h>
 #include <srvros/service_window.h>
 
@@ -30,7 +31,7 @@ struct virtio_disk {
     bool used, failed, busy, writable, flush, quarantined;
     char name[8];
 };
-struct request_owner { struct service_window service; uint64_t original_cr3, kernel_cr3; };
+struct request_owner { struct service_window service; };
 static struct virtio_disk disks[VBLK_MAX_DISKS];
 static bool attempted;
 static unsigned disk_count;
@@ -47,14 +48,9 @@ static void copy(void *dst, const void *src, uint64_t length) {
 static void zero(void *dst, unsigned length) {
     uint8_t *d = dst; for (unsigned i = 0; i < length; ++i) d[i] = 0;
 }
-static void address_space(uint64_t cr3) {
-    if (vmm_current_address_space() != cr3) vmm_switch_address_space(cr3);
-}
 static bool begin(struct virtio_disk *d, struct request_owner *owner) {
     owner->service = service_window_begin();
-    owner->original_cr3 = vmm_current_address_space();
-    owner->kernel_cr3 = vmm_kernel_address_space();
-    if (!d || !d->used || d->failed || d->busy || !owner->kernel_cr3 ||
+    if (!d || !d->used || d->failed || d->busy || !vmm_kernel_address_space() ||
         (!owner->service.held && scheduler_io_active())) {
         service_window_end(owner->service); return false;
     }
@@ -62,12 +58,10 @@ static bool begin(struct virtio_disk *d, struct request_owner *owner) {
     return true;
 }
 static void end(struct virtio_disk *d, struct request_owner owner) {
-    address_space(owner.original_cr3);
     d->busy = false;
     service_window_end(owner.service);
 }
 static void checkpoint(struct virtio_disk *d, struct request_owner *owner) {
-    address_space(owner->original_cr3);
     if (owner->service.held) ++d->service_windows;
     service_window_checkpoint(&owner->service);
 }
@@ -86,7 +80,8 @@ static void retire(struct virtio_disk *d) {
 
 static bool transact(struct virtio_disk *d, struct request_owner *owner,
     uint32_t type, uint64_t sector, uint32_t length) {
-    address_space(owner->kernel_cr3);
+    struct root_scope scope={0};
+    if (!root_scope_begin(&scope)) return false;
     /* Device resizing is an identity change for a mounted view. Do not silently
      * continue against either a smaller or a larger medium. */
     uint64_t capacity;
@@ -105,11 +100,11 @@ static bool transact(struct virtio_disk *d, struct request_owner *owner,
     if (type == VBLK_IN) ++d->reads;
     else if (type == VBLK_OUT) ++d->writes;
     else ++d->flushes;
-    address_space(owner->original_cr3);
+    root_scope_caller(&scope);
     bool timed = timer_reference_ready();
     uint64_t started = timed ? timer_monotonic_us() : 0;
     for (unsigned iteration = 0; iteration < VBLK_POLL_LIMIT;) {
-        address_space(owner->kernel_cr3);
+        root_scope_kernel(&scope);
         for (unsigned batch = 0; batch < VBLK_POLL_BATCH && iteration < VBLK_POLL_LIMIT; ++batch, ++iteration) {
             struct virtio_pci_completion completion;
             int result = virtio_pci_poll(d->transport, 0, &completion);
@@ -117,20 +112,20 @@ static bool transact(struct virtio_disk *d, struct request_owner *owner,
             if (result > 0) {
                 uint32_t expected = type == VBLK_IN ? length + 1 : 1;
                 if (completion.token != token || completion.length != expected || *status != 0) goto failed;
-                address_space(owner->original_cr3);
+                root_scope_end(&scope);
                 return true;
             }
             block_pause();
         }
-        address_space(owner->original_cr3);
+        root_scope_caller(&scope);
         if (timed && timer_monotonic_us() - started >= VBLK_TIMEOUT_US) break;
         checkpoint(d, owner);
     }
 failed:
-    address_space(owner->kernel_cr3);
+    root_scope_kernel(&scope);
     ++d->failures;
     retire(d);
-    address_space(owner->original_cr3);
+    root_scope_end(&scope);
     return false;
 }
 

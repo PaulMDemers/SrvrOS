@@ -126,11 +126,19 @@ uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t vmm_current_address_space(void) { return actual_space; }
 uint64_t vmm_kernel_address_space(void) { return kernel_space; }
 static bool deny_switch;
-static uint64_t fixture_generation;
+static uint64_t fixture_generation,fixture_scope_pins;
 uint64_t vmm_root_generation(uint64_t root) { return root==kernel_space ? 0 : fixture_generation; }
 bool vmm_root_pinned(uint64_t root,uint64_t gen) { return root && gen==vmm_root_generation(root); }
-bool vmm_root_pin(uint64_t root,uint64_t gen) { return vmm_root_pinned(root,gen); }
-bool vmm_root_unpin(uint64_t root,uint64_t gen) { return vmm_root_pinned(root,gen); }
+bool vmm_root_pin(uint64_t root,uint64_t gen) {
+    if (!vmm_root_pinned(root,gen)) return false;
+    if (gen) fixture_scope_pins++;
+    return true;
+}
+bool vmm_root_unpin(uint64_t root,uint64_t gen) {
+    if (!vmm_root_pinned(root,gen)) return false;
+    if (gen) {assert(fixture_scope_pins);fixture_scope_pins--;}
+    return true;
+}
 bool vmm_switch_pinned(uint64_t space,uint64_t gen) {
     if (deny_switch || !vmm_root_pinned(space,gen)) return false;
     actual_space=space;return true;
@@ -534,6 +542,46 @@ static void test_cpu_accounting(void) {
     check_accounting=false;memset(threads,0,sizeof(threads));initialized=false;clock_us=0;
     puts("cpu-accounting: PASS user/kernel intervals, blocked-time exclusion, monotonic guard");
 }
+static void test_temporary_roots(void) {
+    uint64_t saved_flags=fixture_irq_flags;
+    initialized=true;current_thread=1;fixture_generation=91;actual_space=2;
+    threads[1]=(struct thread){.state=THREAD_RUNNING,.identity=19,.address_space=2,
+        .root_generation=91,.user_context=(void *)7,.user_thread_context=(void *)8};
+    fixture_scope_pins=1;
+    struct root_scope a={0},b={0};
+    for (unsigned i=0;i<2;i++) {
+        uint64_t flags=fixture_irq_flags=i?512:0;
+        deny_switch=true;
+        assert(!root_scope_begin(&a) && !a.caller && fixture_scope_pins==1 && actual_space==2);
+        deny_switch=false;
+        assert(root_scope_begin(&a) && actual_space==1 && fixture_scope_pins==2);
+        assert(root_scope_begin(&b) && fixture_scope_pins==2 && !root_scope_move(&a,false,true));
+        root_scope_end(&b);
+        deny_switch=true;
+        assert(!root_scope_move(&a,false,true) && actual_space==1 && fixture_scope_pins==2);
+        deny_switch=false;
+        fixture_generation++;
+        assert(!root_scope_move(&a,false,true) && actual_space==1 && fixture_scope_pins==2);
+        fixture_generation--;
+        current_thread=0;
+        assert(!root_scope_move(&a,false,true) && actual_space==1);
+        current_thread=1;
+        root_scope_end(&a);
+        assert(!root_scope_move(&a,false,true) && actual_space==2 && fixture_scope_pins==1);
+        assert(fixture_irq_flags==flags);
+    }
+    assert(root_scope_begin(&a));
+    root_scope_caller(&a);
+    assert(root_scope_begin(&b) && fixture_scope_pins==3);
+    current_thread=0;threads[1].state=THREAD_BLOCKED;
+    scheduler_kill_user_threads((void *)7,NULL);
+    assert(!fixture_scope_pins && !threads[1].temporary.top && threads[1].state==THREAD_DEAD);
+    assert(!root_scope_move(&b,false,true) && !root_scope_move(&a,false,true));
+    fixture_irq_flags=saved_flags;fixture_generation=0;initialized=false;
+    memset(threads,0,sizeof(threads));
+    puts("temporary-roots: PASS refusal, retry, stale generation, foreign thread, IRQ state and cancelled pins");
+}
+
 static void test_resume_address_space(void) {
     memset(threads,0,sizeof(threads));initialized=true;current_thread=0;actual_space=1;
     threads[0]=(struct thread){.state=THREAD_RUNNING,.address_space=2};
@@ -1989,6 +2037,7 @@ int main(void) {
     test_wait_trace();
     test_cpu_accounting();
     test_resume_address_space();
+    test_temporary_roots();
     _Alignas(16) uint8_t stack[64];
     uint64_t rsp=initial_thread_stack((uint64_t)stack+sizeof(stack));
     assert((rsp&15)==8 && rsp==(uint64_t)stack+56 && *(uint64_t *)rsp==0);

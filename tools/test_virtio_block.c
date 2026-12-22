@@ -30,6 +30,7 @@ static uint8_t device_status;
 uint64_t vmm_kernel_address_space(void) { return 0x1000; }
 uint64_t vmm_current_address_space(void) { return cr3; }
 void vmm_switch_address_space(uint64_t value) { assert(!irqs && value); cr3 = value; }
+#include "test_root_scope.inc"
 uint64_t service_window_test_irq_save(void) { uint64_t flags = irqs ? 512 : 0; irqs = false; return flags; }
 void service_window_test_irq_restore(uint64_t flags) { irqs = (flags & 512) != 0; }
 bool scheduler_io_begin(void) {
@@ -185,7 +186,7 @@ static struct block_device *start(void) {
     cr3 = expected_cr3 = 0x2000;
     return &blocks[0];
 }
-static void owner_restored(void) { assert(cr3 == expected_cr3 && irqs && !io_depth && !disks[0].busy); }
+static void owner_restored(void) { assert(!scope_refs && !test_scopes.top && cr3 == expected_cr3 && irqs && !io_depth && !disks[0].busy); }
 static void test_io(void) {
     fixture(); struct block_device *b = start();
     uint8_t data[VBLK_BYTES * 2], original[DISK_BYTES]; memcpy(original, media[0], sizeof(original));

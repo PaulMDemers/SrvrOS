@@ -5,6 +5,7 @@
 #include <srvros/console.h>
 #include <srvros/service_window.h>
 #include <srvros/vmm.h>
+#include "root_scope.h"
 #include <srvros/pmm.h>
 #include <limine.h>
 
@@ -134,12 +135,12 @@ bool display_present_can_write(uint64_t pid) {
 /* The scheduler I/O gate prevents owner cancellation during backend work. Every
  * checkpoint restores the scheduler-recorded CR3; reentrant display operations
  * and all staging writes are refused while the transaction is in progress. */
-struct present_service { struct service_window window; uint64_t previous, kernel; };
+struct present_service { struct service_window window; struct root_scope root; };
 static void checkpoint(void *opaque) {
     struct present_service *service = opaque;
-    if (service->previous != service->kernel) vmm_switch_address_space(service->previous);
+    root_scope_caller(&service->root);
     service_window_checkpoint(&service->window);
-    if (service->previous != service->kernel) vmm_switch_address_space(service->kernel);
+    root_scope_kernel(&service->root);
 }
 static bool allocate_staging(struct present_service *service,
     struct limine_framebuffer *next, uint64_t *physical, uint64_t *frames,
@@ -178,16 +179,13 @@ static bool operation_inner(uint64_t pid, enum present_operation op, bool termin
     bool ok = false;
     if (terminal && (op != PRESENT_END || (service.window.flags & (1u<<9)))) goto done;
     if (!pid || !staging || busy || poisoned || (op == PRESENT_BEGIN ? owner != 0 : owner != pid)) goto done;
-    service.previous = vmm_current_address_space();
-    service.kernel = vmm_kernel_address_space();
-    if (!service.kernel) goto done;
+    if (!root_scope_begin(&service.root)) goto done;
     if (session_token && op == PRESENT_BEGIN) {
         if (inherited_exclusion.epoch || !display_access_acquire(session_owner, session_token)) goto done;
         inherited_exclusion = *session_token;
         if (!display_access_pin(session_token)) { poisoned = true; goto done; }
     }
     busy = true;
-    if (service.previous != service.kernel) vmm_switch_address_space(service.kernel);
     /* A normal checkpoint may enable interrupts and run USB services.
      * Terminal handback must leave any quarantined controller alone. */
     if (backend->set_checkpoint) {
@@ -233,7 +231,7 @@ static bool operation_inner(uint64_t pid, enum present_operation op, bool termin
     }
     if (!backend_scope_live()) { poisoned = true; ok = false; }
     if (backend->set_checkpoint) backend->set_checkpoint(NULL, NULL);
-    if (service.previous != service.kernel) vmm_switch_address_space(service.previous);
+    root_scope_end(&service.root);
     /* Allocation failure can return the unopened lease. Hardware failure
      * with uncertain scanout keeps the console excluded until reset. */
     if (session_token && !owner && !poisoned) {
@@ -243,6 +241,7 @@ static bool operation_inner(uint64_t pid, enum present_operation op, bool termin
     }
     busy = false;
 done:
+    if (service.root.caller) root_scope_end(&service.root);
     service_window_end(service.window);
     return ok;
 }
@@ -258,10 +257,8 @@ static bool display_mode_set_inner(uint64_t pid, uint64_t index) {
         ok = backend->active();
         goto done;
     }
-    service.previous=vmm_current_address_space(); service.kernel=vmm_kernel_address_space();
-    if (!service.kernel) goto done;
+    if (!root_scope_begin(&service.root)) goto done;
     busy=true;
-    if (service.previous != service.kernel) vmm_switch_address_space(service.kernel);
     if (backend->set_checkpoint) backend->set_checkpoint(checkpoint, &service);
     struct limine_framebuffer next = *inherited;
     if ((index != 0 || !backend->use_inherited_staging) &&
@@ -284,7 +281,7 @@ static bool display_mode_set_inner(uint64_t pid, uint64_t index) {
 finish:
     if (physical) pmm_free_frame_range(physical,frames);
     if (backend->set_checkpoint) backend->set_checkpoint(NULL, NULL);
-    if (service.previous != service.kernel) vmm_switch_address_space(service.previous);
+    root_scope_end(&service.root);
     busy=false;
 done:
     service_window_end(service.window);

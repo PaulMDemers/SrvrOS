@@ -59,6 +59,7 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#include "../../root_scope.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -2762,28 +2763,18 @@ static int64_t syscall_console_info(struct syscall_console_info *info) {
 }
 
 static int64_t syscall_console_clear(void) {
-    uint64_t previous = vmm_current_address_space();
-    uint64_t kernel = vmm_kernel_address_space();
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(kernel);
-    }
+    struct root_scope scope={0};
+    if (!root_scope_begin(&scope)) return -1;
     console_clear();
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(previous);
-    }
+    root_scope_end(&scope);
     return 0;
 }
 
 static int64_t syscall_console_gotoxy(uint64_t x, uint64_t y) {
-    uint64_t previous = vmm_current_address_space();
-    uint64_t kernel = vmm_kernel_address_space();
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(kernel);
-    }
+    struct root_scope scope={0};
+    if (!root_scope_begin(&scope)) return -1;
     console_set_cursor(x, y);
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(previous);
-    }
+    root_scope_end(&scope);
     return 0;
 }
 
@@ -2880,32 +2871,22 @@ static int64_t syscall_gfx_present(unsigned operation) {
 static int64_t syscall_gfx_put_pixel(uint64_t x, uint64_t y, uint32_t rgb) {
     uint64_t pid;
     if (!gfx_writer_pid(&pid)) return -1;
-    uint64_t previous = vmm_current_address_space();
-    uint64_t kernel = vmm_kernel_address_space();
+    struct root_scope scope={0};
     bool ok;
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(kernel);
-    }
+    if (!root_scope_begin(&scope)) return -1;
     ok = console_put_pixel_for(pid, x, y, rgb);
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(previous);
-    }
+    root_scope_end(&scope);
     return ok ? 0 : -1;
 }
 
 static int64_t syscall_gfx_fill_rect(uint64_t x, uint64_t y, uint64_t width, uint64_t height, uint32_t rgb) {
     uint64_t pid;
     if (!gfx_writer_pid(&pid)) return -1;
-    uint64_t previous = vmm_current_address_space();
-    uint64_t kernel = vmm_kernel_address_space();
+    struct root_scope scope={0};
     bool ok;
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(kernel);
-    }
+    if (!root_scope_begin(&scope)) return -1;
     ok = console_fill_rectangle_for(pid, x, y, width, height, rgb);
-    if (kernel != 0 && previous != kernel) {
-        vmm_switch_address_space(previous);
-    }
+    root_scope_end(&scope);
     return ok ? 0 : -1;
 }
 
@@ -2973,12 +2954,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
             }
         }
 
-        uint64_t previous = vmm_current_address_space();
-        uint64_t kernel = vmm_kernel_address_space();
+        struct root_scope scope={0};
         bool ok;
-        if (kernel != 0 && previous != kernel) {
-            vmm_switch_address_space(kernel);
-        }
+        if (!root_scope_begin(&scope)) { kfree(copy); return -1; }
 #if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
 #endif
@@ -2992,9 +2970,7 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #if defined(SRVROS_PRO121_UPLOAD) && !defined(SRVROS_PRO121_SCAN_PRESENT)
         if(ok && row+rows==height)pro121_upload_end(upload_token);
 #endif
-        if (kernel != 0 && previous != kernel) {
-            vmm_switch_address_space(previous);
-        }
+        root_scope_end(&scope);
         if (!ok) {
             kfree(copy);
             return -1;
@@ -3029,12 +3005,13 @@ static int64_t syscall_gfx_blit_rect(const struct srv_gfx_blit_rect *user_reques
      * request. Return only a line number, never an address or mapping. */
     if(request.x==0x44534c31 && !request.y && !request.width && !request.height &&
        !request.pixels && !request.stride) {
-        uint64_t pid,previous=vmm_current_address_space(),kernel=vmm_kernel_address_space();
-        if(!previous || !kernel || !gfx_writer_pid(&pid) || !gui_server_is_owner(pid) ||
+        uint64_t pid;
+        struct root_scope scope={0};
+        if(!gfx_writer_pid(&pid) || !gui_server_is_owner(pid) ||
            !console_framebuffer_muted_by(pid))return -1;
-        if(previous!=kernel)vmm_switch_address_space(kernel);
+        if(!root_scope_begin(&scope))return -1;
         int line=pro121_current_line();
-        if(previous!=kernel)vmm_switch_address_space(previous);
+        root_scope_end(&scope);
         return line;
     }
 #endif

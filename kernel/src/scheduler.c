@@ -22,6 +22,7 @@ struct tick_observation air71_tick;
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 #include "root_lifetime.h"
+#include "root_scope.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -52,7 +53,13 @@ struct scheduler_context {
     uint64_t rip;
 };
 
+struct scope_owner {
+    struct root_scope *top;
+    uint64_t pins;
+};
+
 struct thread {
+    struct scope_owner temporary;
     enum thread_state state;
     const char *name;
     uint64_t identity;
@@ -583,7 +590,31 @@ static bool thread_root_valid(const struct thread *t) {
     return vmm_root_pinned(t->address_space,t->root_generation);
 }
 
+static struct scope_owner *scope_binding(uint64_t caller,uint64_t kernel,uint64_t *generation) {
+    if (switching || current_thread>=thread_capacity) return NULL;
+    struct thread *t=thread_at(current_thread);
+    if (caller!=kernel) {
+        if (!initialized || !caller || t->address_space!=caller || !t->root_generation ||
+            !thread_root_valid(t)) return NULL;
+        *generation=t->root_generation;
+    }
+    return &t->temporary;
+}
+#define scope_irq_save irq_save
+#define scope_irq_restore irq_restore
+#include "root_scope.inc"
+#undef scope_irq_save
+#undef scope_irq_restore
+
 static void release_thread_root(struct thread *t) {
+    /* A cancelled continuation will never run its stack cleanup. Never
+     * dereference the discarded stack or unpin another thread's root. */
+    if (t->temporary.top && t->state!=THREAD_DEAD) __builtin_trap();
+    while (t->temporary.pins) {
+        if (!vmm_root_unpin(t->address_space,t->root_generation)) __builtin_trap();
+        t->temporary.pins--;
+    }
+    t->temporary.top=NULL;
     if (t->root_generation && !vmm_root_unpin(t->address_space,t->root_generation))
         __builtin_trap();
     t->root_generation=t->resume_generation=0;
@@ -1364,7 +1395,7 @@ static bool quarantine_pair(uint64_t caller,uint64_t peer,bool external) {
        (io_depth && (io_owner==a || io_owner==b)))return false;
     for(unsigned j=0;j<2;j++) {
         struct thread *t=thread_at(j?b:a);
-        if(t->user_context || t->user_thread_context || t->address_space ||
+        if(t->temporary.top || t->user_context || t->user_thread_context || t->address_space ||
            !t->stack || !t->stack_physical || !t->io_eligible)return false;
     }
     for(unsigned j=0;j<2;j++) {
@@ -1525,10 +1556,10 @@ void scheduler_kill_user_threads(void *process, void *except_user_thread_context
         thread->user_fpu = NULL;
         thread->user_fs_base = 0;
         /* The running stack still needs its pin until switch-out. */
+        thread->state = THREAD_DEAD;
         if (i!=current_thread) release_thread_root(thread);
         thread->image_generation = 0;
         thread->kernel_stack_top = 0;
-        thread->state = THREAD_DEAD;
     }
     irq_restore(flags);
 }
@@ -1739,7 +1770,7 @@ static void bind_user_context(void *process,uint64_t address_space,uint64_t kern
        !process_resolve_user_binding(process,NULL,generation,address_space,&binding) ||
        !binding.user_fpu || (require_fpu && (!explicit_fpu || explicit_fpu!=binding.user_fpu)) ||
        !kernel_stack_top || binding.kernel_stack_top!=kernel_stack_top ||
-       !vmm_prepare_user_kernel_mappings(address_space) || !thread_root_valid(thread)) invalid_user_binding();
+       thread->temporary.top || !vmm_prepare_user_kernel_mappings(address_space) || !thread_root_valid(thread)) invalid_user_binding();
     uint64_t pin=vmm_root_generation(address_space);
     if (!vmm_root_pin(address_space,pin)) invalid_user_binding();
     if (!vmm_switch_pinned(address_space,pin)) {
@@ -1806,7 +1837,7 @@ static void clear_user_context(bool atomic) {
 #endif
     if(thread->state!=THREAD_RUNNING || !thread->identity || !kernel_address_space ||
        (kernel_address_space & ~0x000ffffffffff000ull) || !default_stack || (default_stack&15) ||
-       (default_view >> 47)!=0x1ffff || (default_view&15) || !thread_root_valid(thread) ||
+       (default_view >> 47)!=0x1ffff || (default_view&15) || thread->temporary.top || !thread_root_valid(thread) ||
        !vmm_switch_pinned(kernel_address_space,0)) invalid_user_binding();
     release_thread_root(thread);
     fpu_invalidate_user_trap(&thread->kernel_fpu);

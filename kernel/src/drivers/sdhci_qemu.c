@@ -5,6 +5,7 @@
 #include <srvros/pci.h>
 #include <srvros/sha256.h>
 #include <srvros/vmm.h>
+#include "../root_scope.h"
 
 /* QEMU's dedicated 256-byte PCI SDHCI BAR. Native reader identities and
  * resource policies are qualified separately. CPU0; callers use IRQ exclusion. */
@@ -127,9 +128,8 @@ static bool acquire_owner(void) {
 /* The caller's output may be mapped only in its CR3. Return there before copy. */
 static bool read_sector(uint64_t lba, uint8_t *out) {
     uint8_t data[512];
-    uint64_t original=vmm_current_address_space(), kernel=vmm_kernel_address_space();
-    if (!kernel) return false;
-    if (original!=kernel) vmm_switch_address_space(kernel);
+    struct root_scope scope={0};
+    if (!root_scope_begin(&scope)) return false;
     bool ok=sdhci_pio_read_block(&volume.pio,lba,data);
     if (!ok) {
         block_invalidate(disk);
@@ -139,7 +139,7 @@ static bool read_sector(uint64_t lba, uint8_t *out) {
         console_printf("sdhci: read fault lba=%u offline=1 retired=%u\n",
             lba,(uint64_t)retired);
     }
-    if (original!=kernel) vmm_switch_address_space(original);
+    root_scope_end(&scope);
     if (ok) for (unsigned i=0;i<512;i++) out[i]=data[i];
     return ok;
 }

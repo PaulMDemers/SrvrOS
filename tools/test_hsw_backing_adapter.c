@@ -42,6 +42,7 @@ void scheduler_io_checkpoint(void) {
  if(flip_fault==13 && flip_arms==1)sim_live=0;
 }
 void vmm_switch_address_space(uint64_t space) {hsw_test_space=space;}
+#include "test_root_scope.inc"
 void console_set_graphics_framebuffer(struct limine_framebuffer *f) {(void)f;assert(false);}
 struct limine_framebuffer *air61_desktop_fb(void) {return &fb;}
 bool air61_desktop_client(void) {

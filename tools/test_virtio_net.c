@@ -23,6 +23,7 @@ static void check_access(void) { if(runtime) assert(space==1 && irq==0); }
 uint64_t vmm_current_address_space(void) { return space; }
 uint64_t vmm_kernel_address_space(void) { return 1; }
 void vmm_switch_address_space(uint64_t new_space) { assert(!irq); space=new_space; }
+#include "test_root_scope.inc"
 uint64_t virtio_net_test_irq_save(void) { uint64_t old=irq; irq=0; return old; }
 void virtio_net_test_irq_restore(uint64_t old) { irq=old; }
 uint64_t virtio_pci_features(const struct virtio_pci_device *d) { (void)d; return NET_F_MAC|(status_feature?NET_F_STATUS:0); }
@@ -95,7 +96,12 @@ int main(void) {
     space=2; runtime=true;
     struct net_device_link link={0}; assert(registered.link(NULL,&link) && link.up && space==2 && irq==0x200);
     link_status=0; assert(registered.link(NULL,&link) && !link.up && space==2 && irq==0x200);
-    uint8_t frame[60]={42}; assert(virtio_net_send_frame(frame,60));
+    uint8_t frame[60]={42};
+    scope_refuse_pin=true;
+    assert(!virtio_net_send_frame(frame,60) && !virtio_net_poll(1,false) && !polling);
+    assert(!scope_refs && !test_scopes.top && space==2 && irq==0x200 && !tx[0].pending);
+    scope_refuse_pin=false;
+    assert(virtio_net_send_frame(frame,60));
     assert(space==2 && irq==0x200);
     assert(tx[0].pending && tx[0].data[0]==0 && tx[0].data[10]==0 && tx[0].data[12]==42);
     complete(TX_QUEUE,tx[0].token,0);

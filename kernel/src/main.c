@@ -115,6 +115,7 @@
 #include <srvros/vfs.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/vmm.h>
+#include "root_scope.h"
 #include <srvros/workqueue.h>
 #include <srvros/xhci.h>
 #include <srvros/mt76_probe.h>
@@ -2018,8 +2019,12 @@ static int desktop_lid_transition(bool regular, bool *did_wake) {
     uint64_t pat = desktop_lid_read_msr(0x277);
     struct fpu_state fpu = {0};
     fpu_save(&fpu);
-    uint64_t user_root = vmm_current_address_space();
-    vmm_switch_address_space(vmm_kernel_address_space());
+    struct root_scope lid_root={0};
+    if (!root_scope_begin(&lid_root)) {
+        scheduler_s3_unpark();
+        desktop_lid_resume_network(network,false);
+        return -1;
+    }
 
     bool had_workspace = workspace_active();
     desktop_lid.checkpoint.retired = false;
@@ -2100,7 +2105,7 @@ static int desktop_lid_transition(bool regular, bool *did_wake) {
     }
     if (reopened) desktop_lid_wake_report("desktop-handoff");
     if (regular) s3_pro81_lid_rtc_finish();
-    vmm_switch_address_space(user_root);
+    root_scope_end(&lid_root);
     scheduler_s3_unpark();
     if (regular && input && workspace_ready && !slept) return 2;
     return desktop_lid.resumed ? 1 : -1;

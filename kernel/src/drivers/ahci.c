@@ -5,6 +5,7 @@
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/vmm.h>
+#include "../root_scope.h"
 #include <srvros/timer.h>
 #include <srvros/scheduler.h>
 #include <srvros/sha256.h>
@@ -357,15 +358,15 @@ static void end_request(struct ahci_disk *disk, const struct ahci_request *reque
     irq_restore(request->flags);
 }
 
-static bool service_wait(const struct ahci_request *request, uint64_t caller_space) {
+static bool service_wait(const struct ahci_request *request, struct root_scope *scope) {
     if (!request->services) return false;
     /* Never context-switch with a temporary CR3: the scheduler records the
      * caller's normal address space, and restores that space when it resumes. */
     latency_leave(LATENCY_AHCI);
-    vmm_switch_address_space(caller_space);
+    root_scope_caller(scope);
     bool yielded = scheduler_io_yield();
     if (yielded) service_windows++;
-    vmm_switch_address_space(vmm_kernel_address_space());
+    root_scope_kernel(scope);
     last_service_us = timer_monotonic_us();
     latency_enter(LATENCY_AHCI);
     return yielded;
@@ -391,16 +392,12 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
         }
     }
     latency_enter(LATENCY_AHCI);
-    uint64_t previous_address_space = vmm_current_address_space();
-    uint64_t kernel_address_space = vmm_kernel_address_space();
-    bool switched_address_space = previous_address_space != kernel_address_space;
+    struct root_scope scope={0};
     bool success = false;
     const char *phase = "ready", *reason = "task-file";
     uint64_t elapsed_us = 0;
 
-    if (switched_address_space) {
-        vmm_switch_address_space(kernel_address_space);
-    }
+    if (!root_scope_begin(&scope)) { latency_leave(LATENCY_AHCI); return false; }
     if (!ensure_mmio_mapping()) {
         goto out;
     }
@@ -451,7 +448,7 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
         }
         /* Bound consecutive service turns without clock progress, without
          * shortening the normal deadline when a healthy clock advances. */
-        if ((spins & 63) == 0 && service_wait(request, previous_address_space)) {
+        if ((spins & 63) == 0 && service_wait(request, &scope)) {
             if (last_service_us != window_progress_us) {
                 window_progress_us = last_service_us;
                 windows = 0;
@@ -487,7 +484,7 @@ ready_bound:
         }
         /* Bound consecutive service turns without clock progress, without
          * shortening the normal deadline when a healthy clock advances. */
-        if ((spins & 63) == 0 && service_wait(request, previous_address_space)) {
+        if ((spins & 63) == 0 && service_wait(request, &scope)) {
             if (last_service_us != window_progress_us) {
                 window_progress_us = last_service_us;
                 windows = 0;
@@ -506,7 +503,7 @@ completion_bound:
     /* A chain of fast commands must also admit services. This bound spans
      * requests; the command-count fallback works without a reference clock. */
     if (request->services && (timer_monotonic_us() - last_service_us >= 1000 ||
-        (commands_issued & 31) == 0)) service_wait(request, previous_address_space);
+        (commands_issued & 31) == 0)) service_wait(request, &scope);
     success = true;
     goto out;
 failed:
@@ -522,9 +519,7 @@ failed:
         (uint64_t)port->tfd, (uint64_t)port->serr);
 
 out:
-    if (switched_address_space) {
-        vmm_switch_address_space(previous_address_space);
-    }
+    root_scope_end(&scope);
     latency_leave(LATENCY_AHCI);
     return success;
 }

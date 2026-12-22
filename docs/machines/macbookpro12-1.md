@@ -9051,3 +9051,67 @@ make -j2 test-process-image-lifecycle test-process-service \
   test-process-lifetime test-syscall-cancel test-futex-contracts
 make -j2 test-reserved-append
 ```
+
+### Temporary address-space ownership on CPU0 · 21 December 2026
+
+Starting at f047c235a, temporary address-space changes in the console and
+graphics syscalls, presentation broker, AHCI, QEMU SDHCI, VirtIO block and
+network paths, and the Pro11,2 lid path use a scheduler-owned scope. The
+VirtIO GPU checkpoint checks the return to kernel CR3 against the current
+binding. The only remaining direct calls to the legacy switch function
+under kernel/src are internal to the VMM.
+
+A user-origin scope must match the current thread's registered generation
+and physical root. It takes a separate pin before entering the kernel.
+An entry refusal unwinds that pin without publishing the scope. A scope
+starting in kernel CR3 requires no additional user pin. Each transition
+checks the owning thread's top stack object, the expected current CR3 and
+the saved generation with interrupts masked. The helper preserves the
+caller's IRQ state. A checkpoint can return to the caller and reenter
+the kernel while retaining the same pin. The last return restores the
+caller before dropping the pin. A failed mandatory restoration traps
+with the reference retained, since continuing could access a caller
+buffer or device mapping from the wrong address space.
+
+The scheduler refuses rebinding, clearing or quarantining a thread with a
+live scope. Cancelling a noncurrent worker releases its temporary pins
+before its binding pin. A dying current worker keeps both until successful
+switch-out. Cancellation uses a per-thread count without reading the
+discarded stack. This only handles CR3 ownership. Device request and DMA
+lifetimes remain governed by their existing driver contracts.
+
+#### Evidence
+
+The kernel linked. Host driver fixtures used simulated devices and the
+same scope transition code. They covered early pin and switch refusal,
+normal and failed graphics uploads, service checkpoints, storage errors,
+network reentrancy and quarantine. The single-CPU Q35 scheduler guest
+checked stack identity, refused stale and out-of-order returns, suspended
+twice in kernel CR3, and discarded a worker stack holding two extra pins.
+Drain refused a fresh pin and the guest recovered all three references,
+heap and physical frame baselines. The CPU count and digest negative
+controls rejected their inputs. The synthetic guest granted no hardware
+rights. No native boot, SSD commands or changes to USB timing, Wi-Fi
+fencing, GPU reset, GPU retirement or VT-d activation were made.
+
+Both scheduler host variants verified refusal and retry, generation
+mismatch, cross-thread rejection, interrupted and masked caller state,
+and cancellation of a blocked worker. The Pro and Air Broadwell desktop
+models passed, together with the Air6,1 desktop suite and Pro8,1 motion
+and desktop fixtures. The QEMU SDHCI wrapper was compiled into the kernel.
+Only its underlying PIO and card tests ran separately. The Pro8,1 lid
+suspend path was not exercised on physical hardware.
+
+```sh
+make -j2 build/kernel/srvros.elf
+make -j2 test-storage test-virtio-block test-virtio-net test-virtio-gpu-probe \
+  test-display-present test-graphics-service test-gfx-blit test-air61-present \
+  test-io-scheduler test-scanout-transfer build/tests/sdhci-pio build/tests/sdhci-card
+make -j2 vm-pro121-schedule
+make -j2 test-pro121-private-desktop test-intel-gt-air71-desktop test-intel-gt-desktop
+make -j2 test-air61-desktop build/tests/pro81-motion build/tests/pro81-desktop
+build/tests/sdhci-pio
+build/tests/sdhci-card
+build/tests/pro81-motion
+build/tests/pro81-desktop
+```

@@ -20,6 +20,7 @@ void scheduler_io_checkpoint(void) { abort(); }
 uint64_t vmm_current_address_space(void) { return root; }
 uint64_t vmm_kernel_address_space(void) { return 11; }
 void vmm_switch_address_space(uint64_t r) { assert(!irq); root=r; }
+#include "test_root_scope.inc"
 bool vmm_virt_to_phys(uint64_t v,uint64_t *p) {
     assert(v==(uintptr_t)console_pixels); *p=0xa0000000; return true;
 }

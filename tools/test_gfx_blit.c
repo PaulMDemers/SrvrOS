@@ -35,6 +35,7 @@ void kfree(void *ptr) { free(ptr); }
 uint64_t vmm_current_address_space(void) { return address_space; }
 uint64_t vmm_kernel_address_space(void) { return 11; }
 void vmm_switch_address_space(uint64_t space) { address_space=space; }
+#include "test_root_scope.inc"
 bool console_blit_rgb_scaled_for(uint64_t pid,uint64_t x,uint64_t y,uint64_t w,uint64_t h,const uint32_t *copy,uint64_t stride,uint64_t scale) {
     assert(pid == (have_process ? 7 : 0));
     assert(address_space==11 && x==request.source.x && y==request.source.y+rows_done*scale);
@@ -76,6 +77,8 @@ static void retina(void) {
     }
 }
 int main(void) {
+    setup();scope_refuse_switch=true;rejected();scope_refuse_switch=false;
+    assert(!scope_refs && !test_scopes.top && !service_depth);
     for(unsigned i=0;i<sizeof(pixels)/sizeof(*pixels);i++) pixels[i]=i;
     retina();
     setup();assert(!syscall_gfx_blit_scaled_rect(&request));assert(calls==5 && rows_done==20 && address_space==7);

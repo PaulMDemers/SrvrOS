@@ -76,6 +76,7 @@ void console_write(const char *s) { (void)s; }
 uint64_t vmm_current_address_space(void) { return current_space; }
 uint64_t vmm_kernel_address_space(void) { return 1; }
 void vmm_switch_address_space(uint64_t s) { current_space=s; }
+#include "test_root_scope.inc"
 bool vmm_virt_to_phys(uint64_t v, uint64_t *p) { *p=v; return true; }
 bool vmm_map_page(uint64_t v, uint64_t p, uint64_t f) { (void)v;(void)p;(void)f; return true; }
 bool timer_reference_ready(void) { return true; }
@@ -598,6 +599,10 @@ int main(void) {
     air61_reset_contract();
     air61_normal_init_contract();
     struct ahci_disk disk=setup(0);
+    scope_refuse_switch=true;
+    assert(!issue_command(&disk,ATA_CMD_IDENTIFY,0,0,false));
+    assert(!scope_refs && !test_scopes.top && !issued_polls && !disk.busy && !profile_depth && current_space==2);
+    scope_refuse_switch=false;
     assert(issue_command(&disk,ATA_CMD_IDENTIFY,0,0,false));
     assert(header.prdt_length==1 && (table.prdt[0].dbc_i&0x3fffff)==511 && current_space==2);
     assert(issue_command(&disk,ATA_CMD_WRITE_DMA_EXT,0x123456789aull,1,true));

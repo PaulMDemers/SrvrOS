@@ -73,6 +73,7 @@ void console_set_graphics_framebuffer(struct limine_framebuffer *fb) { (void)fb;
 uint64_t vmm_current_address_space(void) { return root; }
 uint64_t vmm_kernel_address_space(void) { return 0x1000; }
 void vmm_switch_address_space(uint64_t r) { assert(!interrupts); root=r; }
+#include "test_root_scope.inc"
 bool vmm_virt_to_phys(uint64_t a,uint64_t *p) { assert(a==(uintptr_t)recovery);*p=0xb0000000;return true; }
 uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag) {
     assert(tag==PMM_FRAME_GENERAL);return (uintptr_t)calloc(n,4096);

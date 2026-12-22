@@ -26,6 +26,7 @@ static uint32_t pixels[32 * 16];
 uint64_t vmm_current_address_space(void) { return cr3; }
 uint64_t vmm_kernel_address_space(void) { return 11; }
 void vmm_switch_address_space(uint64_t value) { assert(!interrupts); cr3 = value; }
+#include "test_root_scope.inc"
 bool vmm_virt_to_phys(uint64_t address, uint64_t *physical) { assert(address == (uint64_t)pixels); *physical = 0x80000000; return true; }
 bool virtio_gpu_present_prepare(uint64_t physical, uint32_t w, uint32_t h) {
     assert(physical == 0x80000000 && w == 32 && h == 16); available = true; return true;

@@ -1636,6 +1636,7 @@ void scheduler_io_checkpoint(void) {
 uint64_t vmm_current_address_space(void) { return desktop_root; }
 uint64_t vmm_kernel_address_space(void) { return 11; }
 void vmm_switch_address_space(uint64_t base) { assert(!desktop_irqs); desktop_root=base; }
+#include "test_root_scope.inc"
 bool vmm_virt_to_phys(uint64_t address,uint64_t *physical) {
     assert(address==(uintptr_t)&inherited_pixel);
     *physical=0xb0000000;
