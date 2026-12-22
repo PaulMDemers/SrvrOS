@@ -19,11 +19,18 @@ during mouse scans, uploads and up to 16 times per ordinary Broadwell
 flip. It skips initial presentation and firmware handback. Pointer
 gain, gestures and presentation policy are unchanged.
 
-Native comparison pending. Circle continuously for 15 seconds, drag
-Text for another 15, scroll, click and release. Compare `air71-input`
-service and rearm counts with `trackpad-capture`, `input-timing`,
-`cursor-timing` and `desktop-motion`. Check the display was released
-without a fault and record perceived lag separately from log timings.
+Native release `7d205a635fa64b5c` at `eca62d8ff` passed the operator's
+responsiveness check. All 1,827 reports were free of errors and malformed
+packets. The extra service rearmed all 1,310 reports it handled, including
+965 during display waits. The mean contact dispatch gap fell to 8.558 ms.
+The display released without fault, battery monitoring ran and the verified
+exit replayed with all 432 prior workspace files unchanged.
+
+This was a functional check. The two short drags produced 148 frames.
+Seven of 142 measured intervals exceeded 25 ms. The longest took
+280.203 ms, including 277.318 ms after submission. Cursor consumption
+to final blit averaged 18.829 ms. The workloads differed and these
+results do not establish a whole-session latency bound.
 
 ## Ordinary Home battery preflight
 
