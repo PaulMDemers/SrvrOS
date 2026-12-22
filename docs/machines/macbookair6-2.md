@@ -3184,3 +3184,13 @@ booted the rebuilt Home archive on an isolated Q35 network. The packaged
 Ping command received four replies from the virtual gateway. The DNS helper
 printed its usage and exited successfully. Live DNS and the corrected
 Network Utility on the physical laptop remain unverified.
+
+### Saved network integration scope
+
+On the Air6,2 Wi-Fi branch at d49f12400, keep v28 session-only. Add a
+separate private build with the shared saved-network controller, a local
+Air6,2 wrapping key, USB profile storage, and counters across connection
+generations. The first trial will exercise Save & join, the short gateway
+check, manual Ping and DNS lookup. A subsequent cold start is needed to
+confirm automatic connection on this unit. Keep the firmware recovery
+entry, read-only SSD policy, synchronized Home and radio retirement checks.
