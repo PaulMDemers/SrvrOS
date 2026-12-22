@@ -26,6 +26,10 @@ struct repo_documents {
     const char *origin, *root, *timestamp, *snapshot, *targets;
 };
 
+const char *repo_fetch(const char *origin, const struct repo_target *target, const char *home,
+                       struct package *pkg, const char *out);
+const char *repo_install(const char *origin, const struct repo_catalog *catalog,
+                         const struct repo_target *target, const char *home, int preview);
 int repo_origin_valid(const char *origin);
 size_t repo_get(const char *origin, const char *path, unsigned char *out, size_t limit);
 const char *repo_verify(const struct repo_documents *docs, struct repo_catalog *catalog, int fresh);

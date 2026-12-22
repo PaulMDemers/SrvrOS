@@ -17,6 +17,8 @@ static int usage(int error) {
           "       srvpkg verify FILE\n"
           "       srvpkg install FILE\n"
           "       srvpkg update [http://IPv4:PORT ROOT-FILE]\n"
+          "       srvpkg source\n"
+          "       srvpkg plan PACKAGE-ID\n"
           "       srvpkg search TEXT\n"
           "       srvpkg download PACKAGE-ID OUTPUT\n"
           "       srvpkg install --repo PACKAGE-ID\n"
@@ -84,7 +86,8 @@ int main(int argc, char **argv) {
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "review")) return package_review(argv[2], home);
 #endif
     if (((argc == 2 || argc == 4) && !strcmp(argv[1], "update")) ||
-        (argc == 3 && !strcmp(argv[1], "search")) ||
+        (argc == 2 && !strcmp(argv[1], "source")) ||
+        (argc == 3 && (!strcmp(argv[1], "search") || !strcmp(argv[1], "plan"))) ||
         (argc == 4 && (!strcmp(argv[1], "download") ||
                        (!strcmp(argv[1], "install") && !strcmp(argv[2], "--repo"))))) {
         if (!home) return fail("An active persistent profile is required.");
