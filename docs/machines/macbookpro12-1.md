@@ -10472,3 +10472,21 @@ losses and gains, launch hits, deadline overruns, and hypothetical
 supersession at the actual observed cadence. Replacing a pending move
 is safe in the model only because the fixed envelope covers every
 position. No interactive input backlog or panel visibility is measured.
+
+#### Moving Help VM and native handoff
+
+Release `b4b5250bce7dfa2f` from `93ac1428e` has the identical kernel
+hash to `ee8dc54485373460`. All 26 host tests passed. Q35 completed
+96 moves, refused all 288 line probes, dropped no messages, saved exit
+SHA-256 `fa624c94d37d29b01716d6d74d465111b7cb5c4098ad2871bdd671f32cb6451c`,
+unmounted and reset. No physical timing evidence yet.
+
+Prepared `../hardware-macbookpro12-1/glide-b4b5250bce7dfa2f` on Ubuntu
+boot `3917ce2d-d210-4129-8952-e654296796da`. EFI `8021-69D8`, Ubuntu
+loaders, current `67797f99737744c2`, recovery `f9cbab44a38847a8`,
+USB `8ADF-57E0` and prior menu verified. GRUB emitted disk lookup
+warnings with no one-shot pending. Privileged Terminal launch required.
+Leave AC and USB attached and allow Help to move without user input.
+On return check launch.json, boot ID and pending entry, then run
+`python3 -I collect.py` from that directory and confirm automatic
+return separately. Keep any failed receipt and do not rearm.
