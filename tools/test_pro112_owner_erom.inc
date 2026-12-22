@@ -34,6 +34,7 @@ uint32_t __wrap_osl_readl(volatile uint32_t *p) {
         assert(value==(i?erom_sample:chip_sample));
         return value;
     }
+    if(chipstop && i==94)chip_read(p);
     if(srom && i==93)return srom_load(p);
     if(returning && i>=89)return return_load(p,i-89);
     i-=2;

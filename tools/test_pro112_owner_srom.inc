@@ -8,7 +8,10 @@ enum srom_fault {
 };
 static enum srom_fault sr_cut;
 
+#include "test_pro112_owner_chipstop.inc"
+
 static void srom_select(void *os,unsigned off,unsigned n,unsigned value) {
+    if(chipstop && selectors>=22) { chip_select(os,off,n,value);return; }
     static const unsigned pages[]={4,1,0,1};
     unsigned i=selectors++-16;
     assert(i<=6 && n==4 && loads==(i==6?94u:93u) && halfwords==1 && caps==10);
@@ -44,7 +47,9 @@ static uint32_t srom_load(volatile uint32_t *p) {
     case SR_CHANGED:*p^=1;break;
     default:break;
     }
+    if(chipstop && ct_cut==CT_SKIP_SROM) { __real_osl_pci_write_config(NULL,0x80,4,0x18001000);abort(); }
     uint32_t control=__real_osl_readl(p);
+    if(chipstop && ct_cut==CT_CHANGED_SROM)*p^=1;
     assert(control==cc_sample[4] && control==0x23);
     if(sr_cut==SR_REPEAT) { (void)__real_osl_readl(p);abort(); }
     if(sr_cut==SR_RETIRED)*p^=1;

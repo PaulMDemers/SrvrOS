@@ -10,6 +10,21 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Pro STA stop before ChipControl · 22 December 2026
+
+**The pinned driver selected D11 at requests 23–24 and returned to
+ChipCommon at 25–26.** Both archived RP03 profiles stopped on the
+32-bit read request at +0x28. STA completed 95 register reads and
+received no ChipControl reply. The last completed read was 0x23 at
++0x190. See the [stop and fault checks](macbookpro11-2-bcm4360-query.md#stop-before-the-chipcontrol-read).
+
+Based on 15fdcb589 with main ba5945d0f and open PRs reviewed. The six
+earlier stops remain available. Both profiles rejected 31 faults and
+eleven exit changes, including in sanitizer builds of the open C code.
+No live access, DMA grant, boot change, query or detach on this path.
+The actual ChipControl value remains unknown. Keep the complete host
+model's synthetic reply separate from any future Pro measurement.
+
 ### Pro STA serial ROM control in RAM · 22 December 2026
 
 **Both RP03 replays followed requests 17–22 through the USB device,

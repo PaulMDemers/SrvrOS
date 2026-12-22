@@ -5,8 +5,9 @@ with all 59 D11 DMA probes handled in software.** The complete query is a
 host simulation. The separate [Pro PCI owner](../../kernel/diagnostics/pro112_owner.c)
 compiles for the kernel. Host tests now follow the driver through the
 enumeration ROM (EROM), PCIe Gen2 shadow word and ChipCommon serial
-ROM control read. The owner refuses selector request 23.
-All five earlier stops remain available.
+ROM control read. The owner accepts selectors 23 through 26 and stops
+at the ChipControl read before giving STA a value.
+All six earlier stops remain available.
 Neither path is in a Pro boot image.
 
 ## What ran on this card
@@ -311,6 +312,35 @@ window, cleared all scratch storage and verified the simulated exit
 state. Both physical BARs remained unmapped. This replay performed no
 hardware access, DMA allocation, bus-master grant, query or vendor detach.
 
+## Stop before the ChipControl read
+
+`pro112_chipcontrol_once` uses the same archive inputs as the serial
+ROM control test. It checks and clears the +0x190 reply before request
+23. The next two pairs match the Pro EROM and the complete hosted trace.
+
+| Requests | Core | Primary at +0x80 | Wrapper at +0x70 |
+| --- | --- | --- | --- |
+| 23–24 | D11 | 0x18001000 | 0x18101000 |
+| 25–26 | ChipCommon | 0x18000000 | 0x18100000 |
+
+**STA requested a 32-bit read at ChipCommon +0x28. It received no
+reply.** The owner checks the full pointer, width, direction, selector
+sequence and window pair. The [adapter](../../kernel/diagnostics/bcm4360_sta.c)
+unwinds before the load and before incrementing its completed-read
+counter. No ChipControl sample is passed to the owner. The receipt's
+last selector is the accepted +0x70 request for 0x18100000. The refusal
+detail is the separate register offset 0x28.
+
+Both RP03 profiles stopped with 95 completed register reads, 24 PCI
+reads, 26 accepted selectors, 144 budget callbacks and no timers.
+ChipControl would have been register read 96. The last completed read
+was 0x00000023 at +0x190. The original PCI header at +0xac remained
+0x00020010. Outstanding allocations stayed at 3,088 bytes from a
+7,264-byte peak. The owner cleared and verified scratch storage and
+rechecked the simulated PCI state and BAR mapping exclusions.
+No hardware access, DMA grant, query, vendor detach or request 27
+occurred on this path. The actual Pro ChipControl value remains unknown.
+
 ## Verification
 
 - `make pro112-owner-objects` compiles the freestanding x86-64 owner,
@@ -349,7 +379,7 @@ hardware access, DMA allocation, bus-master grant, query or vendor detach.
   before wrapper selection, wrong addresses and widths, writes, DMA,
   early reselection and changes after the last read.
 - Add PRO112_PCIEPI_SESSION to the clock and EROM inputs for the fifth
-  and sixth stops. The [Gen2 tests](../../tools/test_pro112_owner_pi.inc) independently
+  through seventh stops. The [Gen2 tests](../../tools/test_pro112_owner_pi.inc) independently
   check all twelve selectors, the ten PCI replies and the halfword
   returned to STA. Each profile rejected eleven exit-state changes and
   94 faults. Tests flip each bit of the input, change or interrupt every
@@ -361,9 +391,16 @@ hardware access, DMA allocation, bus-master grant, query or vendor detach.
   32 single-bit input changes, skipped or changed Gen2 data, wrong
   selectors, early or repeated reads, wrong addresses and widths, stores,
   DMA, changes after the read and a wrong final request.
+- The [ChipControl tests](../../tools/test_pro112_owner_chipstop.inc)
+  independently check the four selectors and fail if the final accessor
+  returns any value. Each profile rejected 31 faults and eleven changes
+  to the simulated exit state. Cases include a skipped or changed serial
+  ROM reply, early reads, wrong selectors, a different pointer with the
+  same low 32 bits, a halfword read, a store, a PCI request at +0x28,
+  DMA, an extra selector and a change to adjacent memory.
 - AddressSanitizer and UndefinedBehaviorSanitizer covered the open C
   code in a separate host build. The precompiled STA object was unchanged.
-  Preprocessed Air and complete hosted model code matched bd8f97b2c.
+  Preprocessed Air and complete hosted model code matched 15fdcb589.
 
 ## Decision before native testing
 
@@ -391,10 +428,9 @@ that fence on entry and has no way to grant DMA.
    recurrence. Do not import Air6,1's later acknowledgement procedure.
    No failure probability can be estimated from these replays.
 
-The next software checkpoint is to replay requests 23 through 26 in
-RAM and stop at the 32-bit ChipControl read at ChipCommon +0x28.
-The fixed-window diagnostic did not sample this register. The complete
-hosted model uses a synthetic value, so the owner should record the
-request before supplying any reply. The
+The fixed-window diagnostic did not sample ChipControl +0x28. The
+complete hosted model uses a synthetic input there. Establish independent
+evidence for the register value and the state in which it was sampled
+before treating any input as representative of this Pro. The
 [recovery and containment conditions](macbookpro11-2-bcm4360-reset-trial.md)
 for a live trial remain unresolved.

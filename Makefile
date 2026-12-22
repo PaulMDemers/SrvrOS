@@ -12440,7 +12440,7 @@ pro112-owner-objects: $(PRO112_OWNER_OBJ)
 
 PRO112_OWNER_CC := $(PRO112_ATTACH_CC) -no-pie -DSRVROS_PRO112_OWNER -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include
 PRO112_OWNER_TEST := tools/test_pro112_owner.c tools/test_pro112_owner_erom.inc tools/test_pro112_owner_return.inc tools/test_pro112_owner_pi.inc \
-                     tools/test_pro112_owner_srom.inc $(PRO112_OWNER_OBJ) kernel/diagnostics/pro112_fence.c
+                     tools/test_pro112_owner_srom.inc tools/test_pro112_owner_chipstop.inc $(PRO112_OWNER_OBJ) kernel/diagnostics/pro112_fence.c
 .PHONY: test-pro112-owner test-pro112-owner-local
 test-pro112-owner: $(PRO112_OWNER_TEST)
 	$(PRO112_OWNER_CC) $< $(PRO112_OWNER_OBJ) -o build/pro112-owner/test

@@ -122,8 +122,11 @@ if __name__ == "__main__":
             shadow = data + replies + pi_image(args.pciepi)
             cases.append((args.executable, "--pciepi-archive", shadow))
             cases.append((args.executable, "--srom-archive", shadow + control))
+            # No ChipControl reply is supplied for this stop.
+            cases.append((args.executable, "--chipcontrol-stop", shadow + control))
             if args.cuts:
                 cases.append((args.cuts, "--pciepi-archive", shadow))
                 cases.append((args.cuts, "--srom-archive", shadow + control))
+                cases.append((args.cuts, "--chipcontrol-stop", shadow + control))
     for binary, mode, data in cases:
         subprocess.run([binary.resolve(), mode], input=data, timeout=30, check=True)
