@@ -537,31 +537,39 @@ static bool air72_armed_vector(void *context, const struct air72_sources *source
 }
 
 /* The workspace log is sealed before USB parks. Keep the five actual
- * firmware route words in that receipt and bind them to the later
+ * firmware window sets in that receipt and bind them to the later
  * capture made under the peer hold. */
-static uint32_t air_boot_bus[AIR_ROOT_BRIDGES];
+static uint32_t air_boot_window[AIR_ROOT_BRIDGES][7];
 
 static bool air_bus_baseline(void) {
+    uint32_t buses[AIR_ROOT_BRIDGES];
     if (pci_device_count()!=AIR_FUNCTIONS) return false;
     for (unsigned n=0;n<AIR_ROOT_BRIDGES;n++) {
         unsigned i=AIR_FIRST_BRIDGE+n;
         const struct pci_device *p=pci_device_at(i);
         if (!p || p->bus || p->device!=28 || p->function!=(air_root[i].devfn&7) ||
             p->device_id!=air_root[i].id || (p->header_type&127)!=1) return false;
-        uint32_t route=pci_read_config32(p,0x18);
-        if (route!=pci_read_config32(p,0x18)) return false;
-        air_boot_bus[n]=route;
-        console_printf("air72-root-bus: fn=%u route=%x command=%x io=%x mem=%x pref=%x\n",
-            (uint64_t)p->function,(uint64_t)route,(uint64_t)pci_read_config16(p,4),
-            (uint64_t)pci_read_config16(p,0x1c),(uint64_t)pci_read_config32(p,0x20),
-            (uint64_t)pci_read_config32(p,0x24));
+        uint32_t *w=air_boot_window[n];
+        for (unsigned k=0;k<7;k++) {
+            uint32_t value=k==1 ? pci_read_config16(p,0x1c) : pci_read_config32(p,0x18+4*k);
+            if (value==UINT32_MAX || value!=(k==1 ? pci_read_config16(p,0x1c) :
+                pci_read_config32(p,0x18+4*k))) return false;
+            w[k]=value;
+        }
+        buses[n]=w[0];
+        console_printf("air72-root-bus: fn=%u route=%x command=%x io=%x mem=%x pref=%x"
+                       " pref_base_hi=%x pref_limit_hi=%x io_hi=%x\n",
+            (uint64_t)p->function,(uint64_t)w[0],(uint64_t)pci_read_config16(p,4),
+            (uint64_t)w[1],(uint64_t)w[2],(uint64_t)w[3],
+            (uint64_t)w[4],(uint64_t)w[5],(uint64_t)w[6]);
     }
-    return air_bus_ranges(air_boot_bus,true);
+    return air_bus_ranges(buses,true);
 }
 
 static bool air_bus_unchanged(const struct air_routes *routes) {
     for (unsigned i=0;i<AIR_ROOT_BRIDGES;i++)
-        if (air_boot_bus[i]!=routes->window[i][0]) return false;
+        for (unsigned k=0;k<7;k++)
+            if (air_boot_window[i][k]!=routes->window[i][k]) return false;
     return true;
 }
 
@@ -672,7 +680,7 @@ bool s3_air72_prepare(void *rsdp, struct limine_memmap_response *map, bool entry
                       "Each group ends with a LONG light. The pair repeats once after a pause.\n"
                       "If still dark after 60 seconds, hold power to turn off and restart.\n");
         air_entry_ready = reset && xhci_air72_baseline() && air_bus_baseline() && console_sync() && smc_air72_signal_start();
-        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=14 sleep=0\n",
+        console_printf("air72-entry: reset=%u signal=%u attended=1 revision=15 sleep=0\n",
             (uint64_t)reset, (uint64_t)air_entry_ready);
         air_prepared = air_entry_ready;
     }

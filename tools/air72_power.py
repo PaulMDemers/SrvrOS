@@ -230,7 +230,7 @@ AIR_STEPS = ("Stopping USB", "Checking memory and PCI", "Preparing wake sources"
 def verify_entry_start(log):
     """The terminal pilot intentionally has no post-S3 disk I/O."""
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-4]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|1[0-5]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -261,9 +261,11 @@ def verify_entry_start(log):
     elif legacy:
         raise ValueError("Unexpected Air USB legacy ownership")
     ports = [line for line in log.splitlines() if line.startswith("air72-root-bus")]
-    if revision in (13, 14):
-        pattern = "air72-root-bus: fn=([01245])" + "".join(
-            f" {key}=0x([0-9a-f]{{16}})" for key in ("route", "command", "io", "mem", "pref"))
+    if revision in (13, 14, 15):
+        fields = ("route", "command", "io", "mem", "pref")
+        if revision == 15:
+            fields += ("pref_base_hi", "pref_limit_hi", "io_hi")
+        pattern = "air72-root-bus: fn=([01245])" + "".join(f" {key}=0x([0-9a-f]{{16}})" for key in fields)
         covered = set()
         previous = log.index(legacy[0])
         if len(ports) != 5:
@@ -273,7 +275,9 @@ def verify_entry_start(log):
             if not port or port[1] != fn or not previous < log.index(line) < log.index(rows[0]):
                 raise ValueError("Unexpected or misplaced Air root port")
             previous = log.index(line)
-            route, command, io, mem, pref = (int(v, 16) for v in port.groups()[1:])
+            route, command, io, mem, pref, *upper = (int(v, 16) for v in port.groups()[1:])
+            if revision == 15 and max(route, mem, pref, *upper) >= 0xffffffff:
+                raise ValueError("Invalid Air bridge window")
             if max(route, mem, pref) > 0xffffffff or command >= 0xffff or io > 0xffff:
                 raise ValueError("Invalid Air bridge register")
             route &= 0xffffff  # Preserve the secondary latency timer separately.
@@ -303,9 +307,9 @@ def verify_entry_start(log):
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (revision not in (12, 13, 14) or repeat != (count, second)):
+    if repeat and (revision not in (12, 13, 14, 15) or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 14:
+    if 4 <= revision <= 15:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),
@@ -361,7 +365,7 @@ def wake_observation(revision, count, second=None, *repeat):
                 4: ("USB reset, root resources matched", "USB reset, endpoint BARs changed",
                     "USB reset, bridge resources changed", "USB reset, both resource classes changed"),
             }
-        if revision in (12, 13, 14):
+        if revision in (12, 13, 14, 15):
             groups = {
                 1: ("early wake or cleanup", "USB identity, power, command or BAR", "root routes", "USB fence or decode"),
                 2: ("halt or layout check", "USB handoff or reset", "unsafe root bus route", "root write or readback"),
@@ -370,19 +374,22 @@ def wake_observation(revision, count, second=None, *repeat):
                 4: ("root resources matched without repair", "restored endpoint BARs",
                     "restored bridge resources", "restored endpoint BARs and bridge resources"),
             }
-        if revision in (13, 14):
+        if revision in (13, 14, 15):
             groups[2] = ("USB layout, handoff or reset", "invalid bus plan or unsupported bridge BARs",
                          "changed nonempty route with unsupported command", "empty route with unsupported command")
             groups[3] = groups[3][:3] + ("root image, write or readback failed",)
-        if revision == 14:
+        if revision in (14, 15):
             groups[2] = groups[2][:2] + ("unsupported root command or active bus change",
                                          "root command withdrawal or readback failed")
             groups[3] = ("unsupported endpoint BAR layout", "unsupported bridge window layout",
                          "unsupported endpoint and bridge layouts", "root image, write or readback failed")
+        if revision == 15:
+            groups[3] = ("unsupported endpoint BAR layout", "unsupported bridge I/O or memory encoding",
+                         "bridge prefetch layout or replay failed", "root image, write or readback failed")
         if count not in groups or second is None or not 1 <= second <= len(groups[count]):
             raise ValueError(f"Expected two complete Air revision {revision} signal groups")
         result = dict(short=(count, second), long_end=True, meaning=groups[count][second-1])
-        if revision in (12, 13, 14):
+        if revision in (12, 13, 14, 15):
             result["repeat_confirmed"] = bool(repeat)
         return result
     if second is not None:
@@ -1320,7 +1327,7 @@ if __name__ == "__main__":
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     parser.add_argument("--short-before-long", type=int, metavar="N", action="append",
-                        help="one observed count per long ending, pass both groups on revisions 4 through 14 and optionally both copies on 12 through 14")
+                        help="one observed count per long ending, pass both groups on revisions 4 through 15 and optionally both copies on 12 through 15")
     args = parser.parse_args()
     if args.short_before_long is not None and not args.s3_entry:
         parser.error("--short-before-long requires --s3-entry")

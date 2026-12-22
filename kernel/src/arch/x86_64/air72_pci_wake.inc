@@ -284,15 +284,26 @@ static bool air_endpoint_target(unsigned i,const struct air_root_image *live) {
     return !air_endpoint_window(r,bar,1);
 }
 
-static bool air_bridge_target(const struct air_routes *s,unsigned i,const struct air_root_image *live) {
-    const uint32_t *w=s->window[i-AIR_FIRST_BRIDGE];
-    if (live->word[0] || live->word[1] || pci_device_at(i)->bar[0] || pci_device_at(i)->bar[1] ||
-        !air_bridge_clear(w[2],w[3],w[4],w[5]) || w[1]>0xffff) return false;
-    /* No upper address fields on the reference Air's root ports.
-     * Check I/O and prefetch width bits before touching either window. */
-    return !w[4] && !w[5] && !w[6] && !live->word[6] && !live->word[7] && !live->word[8] &&
-        !((live->word[3]^w[1])&0x0f0f) && !(live->word[4]&0x000f000f) &&
-        !((live->word[5]^w[3])&0x000f000f);
+/* Type 1 address registers at 0x1c..0x30. The two type nibbles
+ * must agree. Upper halves have meaning only at the wider setting.
+ * Allow an empty 32-bit reset image before replaying the saved 64-bit
+ * prefetch register. Do not access upper halves as writable until the
+ * low register reads back with both 64-bit type bits set. */
+static bool air_io_layout(uint32_t low,uint32_t high) {
+    unsigned type=low&0x0f0f;
+    return low<=0xffff && (type==0x0101 || (!type && !high));
+}
+
+static unsigned air_bridge_target(const struct air_routes *s,unsigned i,const struct air_root_image *live) {
+    const uint32_t *w=s->window[i-AIR_FIRST_BRIDGE],*v=live->word;
+    if (v[0] || v[1] || pci_device_at(i)->bar[0] || pci_device_at(i)->bar[1]) return AIR_ROOT_BUS;
+    if (!air_io_layout(w[1],w[6]) || !air_io_layout(v[3],v[8]) ||
+        ((v[3]^w[1])&0x0f0f) || ((v[4]|w[2])&0x000f000f)) return AIR_BRIDGE_HELD;
+    if (!air_bridge_clear(w[2],w[3],w[4],w[5])) return AIR_PREF_HELD;
+    unsigned type=v[5]&0x000f000f;
+    if (type!=0x00010001 && (type || v[6] || v[7])) return AIR_PREF_HELD;
+    if (type!=(w[3]&0x000f000f) && (type || (v[5] && v[5]!=0xfff0))) return AIR_PREF_HELD;
+    return 0;
 }
 
 /* Only withdraw permissions. Stop after any failed readback. Never
@@ -314,7 +325,10 @@ static bool air_root_fence(const struct air_routes *s,struct air_root_image *ima
  * a command register, acknowledge adjacent status or continue on drift. */
 static bool air_root_write(const struct air_routes *s,struct air_root_image *image,
                            uint16_t usb_command,unsigned i,unsigned k,uint32_t value) {
-    if (image[i].word[k]==value) return true;
+    /* Intel bridges can need the full prefetch triplet rewritten on
+     * S3 even when some of its words already read back correctly. */
+    bool prefetch=air_root_bridge(i) && k>=5 && k<=7;
+    if (!prefetch && image[i].word[k]==value) return true;
     const struct pci_device *p=pci_device_at(i);
     if (!p || i==AIR_USB_INDEX || !air_root_image_check(s,image,usb_command,false) ||
         (air_root[i].id==0x1626 && (pci_read_config8(p,0x62)&31)!=1) ||
@@ -323,6 +337,25 @@ static bool air_root_write(const struct air_routes *s,struct air_root_image *ima
     else pci_write_config32(p,0x10+4*k,value);
     image[i].word[k]=value;
     return air_root_image_check(s,image,usb_command,false);
+}
+
+static unsigned air_restore_windows(const struct air_routes *s,struct air_root_image *image,
+                                    uint16_t usb_command,unsigned i) {
+    const uint32_t *w=s->window[i-AIR_FIRST_BRIDGE];
+    const uint32_t *live=image[i].word;
+    /* Re-establish a reset width before using the upper registers.
+     * Every step still requires the exact fenced command and image. */
+    if (((live[5]^w[3])&0x000f000f) &&
+        !air_root_write(s,image,usb_command,i,5,w[3])) return AIR_PREF_HELD;
+    if ((w[3]&0x000f000f)==0x00010001) {
+        if (!air_root_write(s,image,usb_command,i,7,w[5]) ||
+            !air_root_write(s,image,usb_command,i,6,w[4])) return AIR_PREF_HELD;
+    }
+    if (!air_root_write(s,image,usb_command,i,5,w[3])) return AIR_PREF_HELD;
+    if (!air_root_write(s,image,usb_command,i,8,w[6]) ||
+        !air_root_write(s,image,usb_command,i,4,w[2]) ||
+        !air_root_write(s,image,usb_command,i,3,w[1])) return AIR_ROOT_WRITE;
+    return 0;
 }
 
 /* A bridge can route config cycles even with decoding disabled. Remove
@@ -344,9 +377,12 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
         for (unsigned k=0;k<(bridge?9u:6u);k++) {
             if (bridge && k==2) continue;
             if (image[i].word[k]==air_saved_word(s,i,k)) continue;
-            bool eligible=bridge ? air_bridge_target(s,i,&image[i]) : air_endpoint_target(i,&image[i]);
-            if (!eligible) held|=kind;
-            else {
+            unsigned problem=bridge ? air_bridge_target(s,i,&image[i]) :
+                (air_endpoint_target(i,&image[i]) ? 0 : AIR_ENDPOINT_HELD);
+            if (problem==AIR_ROOT_BUS) return problem;
+            if (problem) {
+                if (problem>held) held=problem; /* Prefer the more specific bridge result. */
+            } else {
                 /* Require a known command and no new permissions over
                  * the parked snapshot. Bus renumbering still requires
                  * a bridge that was already disabled at capture. */
@@ -373,8 +409,12 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
     }
     for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
         if (!(targets&(1u<<i))) continue;
+        if (air_root_bridge(i)) {
+            unsigned result=air_restore_windows(s,image,usb_command,i);
+            if (result) return result;
+            continue;
+        }
         for (unsigned k=6;k--;) {
-            if (air_root_bridge(i) && k==2) continue;
             if (!air_root_write(s,image,usb_command,i,k,air_saved_word(s,i,k))) return AIR_ROOT_WRITE;
         }
     }
@@ -384,7 +424,16 @@ static unsigned air_restore_root(const struct air_routes *s,uint16_t usb_command
         if (!air_root_write(s,image,usb_command,i,2,route)) return AIR_ROOT_WRITE;
     }
     if (!air_root_image_check(s,image,usb_command,false)) return AIR_ROOT_POST;
-    if (held) return held==AIR_BRIDGE?AIR_BRIDGE_HELD:held==AIR_ENDPOINT?AIR_ENDPOINT_HELD:AIR_BOTH_HELD;
+    if (held) return held;
+    /* Compare the final image to the pre-sleep assignments independently
+     * of the per-write expectations, excluding only secondary latency. */
+    for (unsigned i=0;i<AIR_ROOT_COUNT;i++) {
+        if (i==AIR_USB_INDEX) continue;
+        for (unsigned k=0;k<(air_root_bridge(i)?9u:6u);k++) {
+            uint32_t mask=air_root_bridge(i) && k==2 ? AIR_BUS_MASK : UINT32_MAX;
+            if ((image[i].word[k]^air_saved_word(s,i,k))&mask) return AIR_ROOT_POST;
+        }
+    }
     if (changed==AIR_BRIDGE) return AIR_BRIDGE_RESTORED;
     if (changed==AIR_ENDPOINT) return AIR_ENDPOINT_RESTORED;
     return changed?AIR_BOTH_RESTORED:AIR_ROOT_SAME;

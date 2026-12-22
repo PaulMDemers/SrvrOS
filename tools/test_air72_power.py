@@ -344,7 +344,26 @@ class ConnectedPower(unittest.TestCase):
                 self.assertEqual(wake_observation(14, a, b, a, b), dict(once, repeat_confirmed=True))
                 if a in (1, 4):
                     self.assertEqual(once, wake_observation(13, a, b))
-        for bad_pattern in ((14, 2), (14, 2, 3, 2, 4), (14, 2, 3, 2),
+        high = " pref_base_hi=0x0000000000000001 pref_limit_hi=0x0000000000000002 io_hi=0x0000000000000000"
+        windows = fenced.replace("revision=14", "revision=15").replace(
+            receipts, "\n".join(row+high for row in receipts.splitlines()))
+        self.assertEqual(verify_entry_start(windows), dict(start, revision=15))
+        for bad in (windows.replace(high, "", 1), windows.replace("revision=15", "revision=14"),
+                    windows.replace("pref_base_hi=0x0", "pref_base_hi=0x1"),
+                    windows.replace("io_hi=0x0000000000000000", "io_hi=0x00000000ffffffff")):
+            with self.assertRaises(ValueError):
+                verify_entry_start(bad)
+        self.assertEqual(wake_observation(14, 3, 2)["meaning"], "unsupported bridge window layout")
+        self.assertEqual(wake_observation(15, 3, 2)["meaning"], "unsupported bridge I/O or memory encoding")
+        self.assertEqual(wake_observation(15, 3, 3)["meaning"], "bridge prefetch layout or replay failed")
+        for a in range(1, 5):
+            for b in range(1, 5):
+                once = wake_observation(15, a, b)
+                self.assertEqual(wake_observation(15, a, b, a, b), dict(once, repeat_confirmed=True))
+                if a != 3:
+                    self.assertEqual(once, wake_observation(14, a, b))
+        for bad_pattern in ((15, 2), (15, 3, 2, 3, 3), (15, 2, 3, 2),
+                            (14, 2), (14, 2, 3, 2, 4), (14, 2, 3, 2),
                             (13, 2, 3, 2, 4), (13, 2, 3, 2), (13, 4), (12, 4), (12, 1, 2, 1), (12, 1, 2, 2, 1), (11, 4, 4, 4, 4),
                             (12, 0, 2), (12, 3, 5), (11, 4), (11, 1, 0), (11, 2, 5), (11, 5, 3), (10, 3), (10, 0, 1), (10, 1, 5), (10, 5, 2),
                             (9, 4), (9, 2, 0), (9, 2, 5), (9, 5, 3),
@@ -352,7 +371,7 @@ class ConnectedPower(unittest.TestCase):
                             (4, 2), (4, 4, 3), (4, 0, 2), (4, 1, 0)):
             with self.assertRaises(ValueError):
                 wake_observation(*bad_pattern)
-        for bad in (revised+entry, revised.replace("revision=2", "revision=15"),
+        for bad in (revised+entry, revised.replace("revision=2", "revision=16"),
                     entry+"air72-source-stop: sample=15 reason=clock value=0x0 sleep=0\n",
                     entry+entry,entry.replace("signal=1","signal=0"),entry.replace("reset=1","reset=0"),
                     entry.replace("RAM-only","disk"),entry+"air72-step: 1",entry+"workspace-log: snapshot=exit.log",

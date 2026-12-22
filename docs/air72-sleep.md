@@ -956,7 +956,7 @@ a manual power cycle.
 2. Once the screen goes dark after that prompt, wait 15 seconds. If it
    stays dark, tap power once briefly. Skip the tap if the wake pattern
    or reboot has already started.
-3. Revisions 4 through 14 send **two groups** of short keyboard flashes. Each ends
+3. Revisions 4 through 15 send **two groups** of short keyboard flashes. Each ends
    with a long light. Report the two short counts in order, whether a tap
    was needed and whether the machine restarted by itself. Report any
    partial pattern separately. The display may stay black during wake.
@@ -991,7 +991,7 @@ and halt. Do not retry a possibly delayed request.
 A firmware return through the low page restores the kernel root and
 stack. The early assembly samples PM1 and lid status. The terminal
 profile keeps interrupts masked, leaves storage offline and never draws
-to the display after requesting sleep. Revisions 6 through 14 can recover the
+to the display after requesting sleep. Revisions 6 through 15 can recover the
 integrated USB controller register window after wake. No RTC alarm is used.
 
 ### Revision 2 hardware result
@@ -1473,10 +1473,48 @@ Row 3 columns 1 through 3 identify unsupported layouts left unchanged.
 Row 4 confirms root resource readback only. It cannot certify a working
 device or a resumed session.
 
+### Revision 15 bridge address restoration
+
+The operator saw 3 then 2 and an automatic restart on revision 14
+(85fdf5319bdaf973). The endpoint comparison passed. The signal
+identified a bridge layout refusal without identifying the register
+or port. The five startup records included only the low address fields.
+
+Capture all seven route and window registers per port before the
+workspace closes. Exclude secondary status at 0x1e. Recheck against
+the held snapshot. Decode the [PCI bridge width bits](https://codebrowser.dev/linux/linux/include/uapi/linux/pci_regs.h.html#149)
+before using the upper halves. Allow a reset prefetch word of zero or
+0xfff0 with clear upper fields to recover the saved 64-bit setting.
+Require exact low register readback before any upper writes.
+
+After the bus and command checks, restore each eligible changed bridge
+window with mastering and decode off. Follow the [Linux Intel S3
+workaround](https://codebrowser.dev/linux/linux/drivers/pci/pci.c.html#1814)
+by writing the full 64-bit prefetch register set in descending order,
+including words that read back unchanged. Skip the upper halves on a
+32-bit window. Restore upper I/O only with matching wide I/O types.
+Keep the halfword write at 0x1c. Compare the final image against the
+saved assignments independently of each write's readback. No device
+is re-enabled. A port with only a changed bus number still uses the
+separate route repair.
+
+| First group | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| 1 | Early wake or cleanup | USB PCI target | Root route | USB fence or decode |
+| 2 | USB layout, halt, handoff or reset | Invalid ranges, missing coverage or unsupported bridge BARs | Unsupported command or active bus change | Command withdrawal or readback failed |
+| 3 | Endpoint layout | Bridge I/O or memory encoding | Prefetch layout or replay failed | Other root image, write or readback failure |
+| 4 | Matched without repair | Endpoint BARs restored | Bridge resources restored | Both restored |
+
+If several layouts fail, the prefetch result has priority over the I/O
+and memory result, then the endpoint result. A failed write stops the
+sequence immediately. Only row 4 confirms complete root resource
+readback. Interrupts, USB transfers and Home resume remain untested
+by this trial.
+
 Use `python3 tools/air72_power.py --s3-entry BOOT_LOG` for startup.
 Include `--short-before-long N` only with a complete observed pattern.
-For revisions 4 through 14 repeat that option for the second count.
-On revisions 12 through 14 include two further counts if both copies were observed.
+For revisions 4 through 15 repeat that option for the second count.
+On revisions 12 through 15 include two further counts if both copies were observed.
 Mismatched copies or a partial repeat require review. Never infer
 a second count from a reboot. Earlier signals retain their own meanings.
 The tool reports this separately from the captured log. A reboot
