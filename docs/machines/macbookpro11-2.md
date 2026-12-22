@@ -10,6 +10,13 @@ Dated sections retain the bring-up history.
 
 ## Current handoff
 
+### Offline initial D11 assertion scope · 21 December 2026
+
+From 37d0d1e07 with main ed685b4dd reviewed. Compare retaining and omitting
+the first RESET=1 under competing device semantics in public host tests.
+Use the existing wrapper fixture and archived evidence. Keep the production
+sequence and shared guard unchanged. No physical writes, attachment or DMA.
+
 ### BCM4360 transaction completion limits · 21 December 2026
 
 Replayed the same 12 archived sessions with `tools/pro112_inherited.py`.
