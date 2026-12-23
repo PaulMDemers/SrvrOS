@@ -297,8 +297,8 @@ static const char *record_upgrade(int dir, const struct srv_package_listing *ite
     }
     printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
     if (!app_policy(dir, item, mode)) return "Updated, but could not renew automatic updates.";
-    /* Only an independent upgrade may be reversed by a single launch.
-     * Manual installs and update enrollment alone never create this record. */
+    /* Only independent upgrades get individual recovery records. The
+     * caller records a coordinated set once all enrollments are saved. */
     if (independent) {
         char name[SRV_BUNDLE_ID + 10], record[SRV_PACKAGE_RECOVERY_BYTES];
         snprintf(name, sizeof(name), "rollback-%s", item->application);
@@ -306,6 +306,31 @@ static const char *record_upgrade(int dir, const struct srv_package_listing *ite
                          item->package.id, item->signer, item->current, item->previous);
         if (n < 0 || (size_t)n >= sizeof(record) || !save_record(dir, name, record, (size_t)n, 0600))
             return "Updated, but could not record the rollback target.";
+    }
+    return NULL;
+}
+
+/* Record the actual transaction, never a group inferred later from the
+ * current graph. A first installation has no generation to restore. */
+static const char *record_recovery_group(int dir, const struct srv_package_change *group, unsigned count) {
+    struct srv_package_recovery_group record = {.count = count};
+    for (unsigned i = 0; i < count; i++) {
+        const struct srv_package_listing *item = group[i].active;
+        if (!*item->previous) return NULL;
+        struct srv_package_listing *copy = record.members + i;
+        strcpy(copy->application, item->application);
+        strcpy(copy->package.id, item->package.id);
+        strcpy(copy->package.version, item->package.version);
+        copy->package.revision = item->package.revision;
+        strcpy(copy->signer, item->signer);
+        strcpy(copy->current, item->current);
+        strcpy(copy->previous, item->previous);
+    }
+    for (unsigned i = 0; i < count; i++) {
+        char name[SRV_BUNDLE_ID + 10];
+        snprintf(name, sizeof(name), "rollback-%s", record.members[i].application);
+        if (!save_record(dir, name, (const char *)&record, sizeof(record), 0600))
+            return "Updated, but could not record coordinated rollback targets.";
     }
     return NULL;
 }
@@ -345,6 +370,7 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
             const char *warning = record_upgrade(dir, group[j].active, modes[j], count == 1);
             if (warning) error = warning;
         }
+        if (!error && count > 1) error = record_recovery_group(dir, group, count);
         if (error) {
             fprintf(stderr, "%s: %s\n", group[0].active->package.id, error);
             failure = "One or more automatic updates failed.";
@@ -625,20 +651,24 @@ const char *package_clean(const char *home, int preview, int automatic) {
 /* Local maintenance is independent of catalog availability and trust. Each
  * policy has its own consent record, checked while holding the repo lock. */
 static const char *maintenance_settings(int dir, const char *home, const char *name, const char *action,
-                                        int on_crash) {
+                                        int on_crash, int coordinated) {
     static const char consent[] = "enabled\n";
-    char record[sizeof(SRV_PACKAGE_CRASH_POLICY)];
+    char record[sizeof(SRV_PACKAGE_GROUP_CRASH_POLICY)];
     int rollback = !strcmp(name, "auto-rollback");
     int cleanup = !strcmp(name, "auto-clean");
     const char *label = cleanup ? "package cleanup" :
         rollback ? "launch rollback" : "dependency removal";
     int saved = package_read_record(dir, name, record, sizeof(record));
-    int crashes = rollback && saved && !strcmp(record, SRV_PACKAGE_CRASH_POLICY);
-    int enabled = crashes || (saved && !strcmp(record, consent));
+    int both = rollback && saved && !strcmp(record, SRV_PACKAGE_GROUP_CRASH_POLICY);
+    int groups = both || (rollback && saved && !strcmp(record, SRV_PACKAGE_GROUP_POLICY));
+    int crashes = both || (rollback && saved && !strcmp(record, SRV_PACKAGE_CRASH_POLICY));
+    int enabled = groups || crashes || (saved && !strcmp(record, consent));
     int preview = !strcmp(action, "plan"), sweep = !strcmp(action, "sweep");
     if (!strcmp(action, "enable")) {
         crashes = rollback && on_crash;
-        const char *value = crashes ? SRV_PACKAGE_CRASH_POLICY : consent;
+        groups = rollback && coordinated;
+        const char *value = groups ? (crashes ? SRV_PACKAGE_GROUP_CRASH_POLICY : SRV_PACKAGE_GROUP_POLICY) :
+            (crashes ? SRV_PACKAGE_CRASH_POLICY : consent);
         if (!save_record(dir, name, value, strlen(value), 0600))
             return "Cannot enable automatic maintenance.";
         enabled = 1;
@@ -664,6 +694,7 @@ static const char *maintenance_settings(int dir, const char *home, const char *n
         return error;
     }
     printf("Automatic %s %s.\n", label, enabled ? "enabled" : "disabled");
+    if (rollback) printf("Coordinated rollback %s.\n", enabled && groups ? "enabled" : "disabled");
     if (rollback) printf("Rollback after a crash %s.\n", enabled && crashes ? "enabled" : "disabled");
     return NULL;
 }
@@ -682,11 +713,13 @@ const char *package_repository(const char *home, int argc, char **argv) {
         !strcmp(argv[2], "check");
     if (fd >= 0 && !fcntl(fd, automatic || sweep ? F_SETLK : F_SETLKW, &lock)) {
         if (maintenance) {
-            error = maintenance_settings(dir, home, argv[1], argv[2], argc == 4);
+            int crashes = argc == 5 || (argc == 4 && !strcmp(argv[3], "--on-crash"));
+            int groups = argc == 5 || (argc == 4 && !strcmp(argv[3], "--coordinated"));
+            error = maintenance_settings(dir, home, argv[1], argv[2], crashes, groups);
             /* Deactivate first, then reclaim files even if removal was off.
              * A cleanup failure cannot undo an already completed removal. */
             if (!error && removal && (sweep || !strcmp(argv[2], "check"))) {
-                const char *warning = maintenance_settings(dir, home, "auto-clean", "sweep", 0);
+                const char *warning = maintenance_settings(dir, home, "auto-clean", "sweep", 0, 0);
                 if (warning) fprintf(stderr, "Automatic package cleanup deferred. %s\n", warning);
             }
         } else {

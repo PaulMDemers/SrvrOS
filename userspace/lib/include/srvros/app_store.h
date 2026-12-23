@@ -97,6 +97,13 @@ int srv_package_recover_launch(const char *home, const char *application, int lo
 /* Capture the exact profile generation under the launch lock. Finish only
  * after reaping this child, with a POSIX wait status, never a shell code. */
 #define SRV_PACKAGE_CRASH_POLICY "enabled\non-crash\n"
+#define SRV_PACKAGE_GROUP_POLICY "enabled\ncoordinated\n"
+#define SRV_PACKAGE_GROUP_CRASH_POLICY "enabled\non-crash\ncoordinated\n"
+/* Every member must have the same complete automatic upgrade record. */
+struct srv_package_recovery_group {
+    uint32_t count;
+    struct srv_package_listing members[SRV_PACKAGE_GROUP_MAX];
+};
 struct srv_package_watch {
     char home[SRV_BUNDLE_PATH], application[SRV_BUNDLE_ID];
     char current[SRV_PACKAGE_GENERATION], previous[SRV_PACKAGE_GENERATION];
