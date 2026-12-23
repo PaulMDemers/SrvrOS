@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-22. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-23. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, battery monitoring and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,24 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### Synthetic R11 word 22 replay · 23 December 2026
+
+**Read 119 returned synthetic 0x0000 once at BAR0 +0x382c.** STA
+requested the next halfword at +0x382e. The owner stopped before that
+load. The [word 22 replay](macbookpro11-2-bcm4360-query.md#synthetic-r11-word-22)
+keeps the captured R11 product and vendor at words 2 and 3. The
+hardware value of word 22 remains unknown.
+
+Host-only change `d3543af38` follows `576afddfb` on the same pins. Main
+`f27de946c` and open PRs were reviewed. Both RP03 profiles matched
+the archived request order and all twenty-three earlier stops. Each rejected
+1,048 faults and eleven exit-state changes. Normal and sanitized results
+agreed. All 181 Pro Python tests and the hosted query regression passed.
+No hardware access, DMA grant or boot changes.
+
+**Next RAM-only question.** Can STA accept synthetic 0x0000 at word 23
+and stop before +0x3830? Preserve the refusal at +0x382e as a control.
 
 ### Synthetic R11 word 21 replay · 22 December 2026
 
@@ -25,7 +43,7 @@ the archived request order and all twenty-two earlier stops. Each rejected
 agreed. All 181 Pro Python tests and the hosted query regression passed.
 No hardware access, DMA grant or boot changes.
 
-**Next RAM-only question.** Can STA accept synthetic 0x0000 at word 22
+**Question after word 21.** Can STA accept synthetic 0x0000 at word 22
 and stop before +0x382e? Preserve the refusal at +0x382c as a control.
 
 ### Synthetic R11 word 20 replay · 22 December 2026
