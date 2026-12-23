@@ -13434,3 +13434,13 @@ build/tests/vmm-reserved-guard
 PYTHONPATH=tools python3 -B -m unittest test_pro121_cache_trial test_pro121_flip_evidence test_pro121_exclusion test_pro121_vtd test_pro121_ssd_firmware test_bcm43602_inventory
 python3 -B tools/pro121_flip_evidence.py ../hardware-macbookpro12-1
 ```
+
+### 2026-12-23 · Guest CPU exclusion scope
+
+Starting from 963491b1f with origin/main at 153305221 and open work
+inspected. Scope is a dedicated single-vCPU QEMU diagnostic, guest
+page-fault probes, test harness, build dependencies and evidence notes.
+Verify invalidation, absent private RAM and table access, neighboring
+translations, restoration and retention on uncertainty with synthetic
+graphics only. No production scheduling, USB, physical display, GPU
+reset, retirement, PSR, VT-d, SSD, Wi-Fi or native boot changes.
