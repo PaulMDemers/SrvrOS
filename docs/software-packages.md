@@ -316,9 +316,9 @@ application ID, signing key and installed generation. The client downloads
 only newer releases. It verifies the archive against the signed catalog
 and requires the installed publisher's key to remain trusted. It checks
 consent and catalog freshness again after download. The store rechecks
-the activation and exact dependencies under its writer lock. Missing
-dependencies and changes that would break another app require manual
-resolution unless compatible updates are available for all affected apps.
+the activation and exact dependencies under its writer lock. Changes
+that would break another app require compatible updates for all affected
+apps. Installing a missing package requires separate consent.
 
 Independent upgrades commit separately and keep the previous release available
 for `srvpkg rollback`. A failed upgrade leaves that app's active release
@@ -345,8 +345,8 @@ If the catalog offers Hello revision 2 and a new Postcard requiring it,
 the updater verifies both archives, checks the proposed releases against
 all installed packages and stages the pair under the store lock. It
 rejects cycles and conflicting pins. A third app that still requires
-Hello revision 1 blocks the upgrade. New installations and packages with
-automatic updates disabled remain under manual control.
+Hello revision 1 blocks the upgrade. Already installed packages need their
+own update opt-in to change releases.
 
 One activation record publishes each coordinated set. Readers follow it
 until the individual app markers agree. If the worker exits during that
@@ -363,6 +363,40 @@ srvpkg list
 
 Check the opt-in state after rollback. Run `make vm-dependency-updates`
 in SrvrAppRepo to exercise this sequence on a disposable guest.
+
+### Install missing dependencies during an automatic update
+
+By default, automatic updates can use installed packages only. To allow
+an enrolled app to bring in new dependencies, enable the option for that
+app in its persistent profile.
+
+```sh
+srvpkg auto-update enable example.postcard --install-missing
+srvpkg auto-update status example.postcard
+srvpkg auto-update check
+```
+
+This permission follows successful automatic upgrades of the selected app.
+Use `srvpkg auto-update enable example.postcard` without the flag to keep
+upgrading Postcard while turning off new installations. Use
+`srvpkg auto-update disable example.postcard` to stop both.
+
+The updater follows exact requirements in verified package manifests,
+including transitive requirements. Each missing package must be available
+at the pinned release in the same HTTPS catalog and signed by the same
+trusted key as its requesting package. The 16-package and 64 MiB limits
+include new dependencies. An installed package at the wrong release
+still requires its own update authorization.
+
+New dependencies activate with their requesting app. If verification,
+consent or staging fails, that group stays on its previous releases.
+Newly installed dependencies start with automatic updates disabled.
+Rolling back the requesting app leaves those packages installed. Use
+`srvpkg remove PACKAGE-ID` to remove an unused dependency. The store
+rejects removal while any active app requires it.
+
+Run `make vm-missing-dependencies` in SrvrAppRepo to upgrade a standalone
+Postcard to a release that needs Hello and exercise rollback.
 
 ### Plan a repository install
 

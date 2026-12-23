@@ -29,6 +29,7 @@ static int usage(int error) {
           "       srvpkg update http://IPv4:PORT ROOT-FILE\n"
           "       srvpkg auto-refresh enable|disable|status|check\n"
           "       srvpkg auto-update enable|disable|status PACKAGE-ID\n"
+          "       srvpkg auto-update enable PACKAGE-ID --install-missing\n"
           "       srvpkg auto-update check\n"
           "       srvpkg source\n"
           "       srvpkg plan PACKAGE-ID\n"
@@ -128,6 +129,8 @@ int main(int argc, char **argv) {
         (argc == 3 && !strcmp(argv[1], "auto-refresh") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") ||
           !strcmp(argv[2], "status") || !strcmp(argv[2], "check"))) ||
+        (argc == 5 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "enable") &&
+         !strcmp(argv[4], "--install-missing")) ||
         (argc == 4 && !strcmp(argv[1], "auto-update") &&
          (!strcmp(argv[2], "enable") || !strcmp(argv[2], "disable") || !strcmp(argv[2], "status"))) ||
         (argc == 3 && !strcmp(argv[1], "auto-update") && !strcmp(argv[2], "check")) ||
