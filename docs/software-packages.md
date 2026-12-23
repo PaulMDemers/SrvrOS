@@ -1198,15 +1198,27 @@ and digest seen for each ID. Ordinary installs reject downgrades and
 changed bytes at the same release even after removal. `clean` discards
 archives outside the active and rollback selections.
 
-The installer locks the store, records a pending selection, replaces files
-individually, publishes app manifests last and then commits the catalog.
-Changes across paths are visible in stages. After an interruption run
-`srvpkg system recover` before launching software, followed by
-`srvpkg system check`. Recovery verifies the signed archives and restores
-the last committed selection. Unexpected contents block recovery. Preserve
-the volume for investigation in that case. This mechanism assumes an
-intact filesystem and trusted boot image. It does not provide power-loss
-atomicity or boot-slot recovery.
+The installer locks the store and saves signed archives before changing
+live files. A checksummed `pending` journal retains both catalogs, including
+the rollback selection and release floors. The installer replaces files
+individually, publishes app manifests last and checks the installed files.
+It then publishes a separate checksummed `active` catalog and retires the
+journal. Changes across paths are visible in stages. Older catalogs and
+pending transactions remain readable. Use the updated installer for recovery.
+
+After an interruption run `srvpkg system recover` before launching software,
+then `srvpkg system check`. A valid journal with the old, missing or torn
+active catalog restores the old selection, including an empty first install.
+An exact match with the new catalog retains the new release after checking
+its signed archives and installed files. Recovery can itself be interrupted
+and retried. Conflicting catalogs, damaged journals, unreadable records or
+unexpected file contents block recovery. Preserve the volume for investigation
+if this happens.
+
+This covers abrupt shutdown between completed filesystem operations on a
+writable, consistent volume with a trusted boot image. It cannot repair a
+dirty or quarantined exFAT volume, lost device writes or boot slots. The
+checksums detect damage. They do not replace publisher authentication.
 
 Live limits are 16 active packages, 64 historical IDs, 258 entries per
 archive, 16 MiB per archive and file, 32 MiB unpacked per package, 64 MiB
