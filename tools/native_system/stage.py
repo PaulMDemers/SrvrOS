@@ -8,7 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_system_ca
-from mk_exfat_image import ca_refresh_service
+from mk_exfat_image import ca_refresh_service, system_update_service
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--source-boot", action="store_true")
@@ -132,6 +132,8 @@ def system_trust():
         stage(policy)
     (out/"ca-refresh.svc").write_bytes(ca_refresh_service(policy.exists()))
     files.append(("ca-refresh.svc", "etc/services/ca-refresh.svc"))
+    (out/"system-update.svc").write_bytes(system_update_service())
+    files.append(("system-update.svc", "etc/services/system-update.svc"))
 
 
 # Keep command-line tools free of the full graphical widget/font payload.
@@ -182,14 +184,15 @@ for name in ["init"] + base + gui:
         if source_boot:
             system_trust()
             flags += " -DSRVPKG_TLS -Imbedtls/include"
-            # Both programs use the repository verifier and TLS client. Keep
-            # the GUI and its entry point out of the background worker.
+            # Share the repository verifier and TLS client. Keep the GUI
+            # and its entry point out of the background workers.
             frontend = ["userspace/srvpkg/main.c", "userspace/srvpkg/review.c", "userspace/srvpkg/browser.c"]
             extra += groups("repo", [p for p in paths if p not in frontend], flags)
             extra += package_tls()
-            worker = stage(Path("userspace/ca-refresh/main.c"))
-            commands.append(f"{flags} -o bin/ca-refresh {worker} " + " ".join(extra))
-            files.append(("bin/ca-refresh", "bin/ca-refresh"))
+            for program in ("ca-refresh", "system-update"):
+                worker = stage(Path("userspace")/program/"main.c")
+                commands.append(f"{flags} -o bin/{program} {worker} " + " ".join(extra))
+                files.append((f"bin/{program}", f"bin/{program}"))
             paths = frontend
     if not paths:
         raise ValueError(name)

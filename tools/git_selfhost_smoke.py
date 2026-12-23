@@ -175,12 +175,13 @@ def verify_refresh_image(image, output, reference=None):
                 raise RuntimeError("system CA files differ from the checkout")
             live = ExfatFixture(archive.extractfile("./srvros.exfat").read())
             tree = ExfatFixture(archive.extractfile("./build.exfat.prefix").read())
-    if live.read("etc/services/ca-refresh.svc") != tree.read("sdk/system/ca-refresh.svc"):
-        raise RuntimeError("wrong CA refresh service policy")
+    for service in ("ca-refresh", "system-update"):
+        if live.read(f"etc/services/{service}.svc") != tree.read(f"sdk/system/{service}.svc"):
+            raise RuntimeError(f"wrong {service} service policy")
     if (b"/etc/ssl/certs/ca-certificates.crt" not in live.read("bin/git") or
             b"SELFHOST_GIT_HTTPS" not in output.splitlines()):
         raise RuntimeError("missing onboard Git HTTPS build or system trust path")
-    for program in ("bin/srvpkg", "bin/ca-refresh"):
+    for program in ("bin/srvpkg", "bin/ca-refresh", "bin/system-update"):
         if b"TLS handshake or certificate verification failed" not in live.read(program):
             raise RuntimeError("missing HTTPS client in "+program)
     inputs = tree.read("sdk/system/inputs").decode().splitlines()
@@ -220,6 +221,7 @@ def refresh_smoke(serial, wait):
     for line, marker in (
         ("/fat/bin/git --version", b"git version 2.56.1.srvros"),
         ("service ca-refresh check-config", b"ca-refresh config ok"),
+        ("service system-update check-config", b"system-update config ok"),
         ("cat /etc/ssl/NOTICE", digest),
         ("srvpkg auto-refresh status", b"An active persistent profile is required."),
         ("export HOME=/fat/home/refresh-test", None),

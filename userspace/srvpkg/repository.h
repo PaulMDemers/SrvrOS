@@ -93,6 +93,7 @@ struct live_source {
     struct repo_catalog catalog;
     char *ca;
     char root[REPO_ROOT + 1];
+    char binding[65];
     char policy[REPO_ORIGIN + REPO_ROOT + 16];
     char cached[REPO_ROOT + 2 * REPO_META + REPO_INDEX + 80];
 };
