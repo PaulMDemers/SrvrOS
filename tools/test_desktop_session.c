@@ -856,6 +856,33 @@ static void sleep_menu_policy(void) {
     global_menu_action(&s,GLOBAL_SLEEP);
     global_menu_action(&s,GLOBAL_SLEEP);
     assert(sleep_requests==2 && !sleep_visible(&s) && !s.exiting && !s.end_action);
+    struct sleep_check check={.start=1};
+    wifi_mock=(struct srv_wifi_snapshot){.owner=2,.generation=1,.count=1,.flags=SRV_WIFI_CONNECTED};
+    wifi_update(&s);
+    sleep_check_tick(&s,&check,1);
+    sleep_result=SRV_ERR_BUSY;
+    sleep_check_tick(&s,&check,5000001);
+    assert(!check.requested && !s.exiting);
+    sleep_result=0;
+    sleep_check_tick(&s,&check,6000001);
+    sleep_check_tick(&s,&check,11000001);
+    assert(check.requested && !s.exiting && sleep_requests==4);
+    sleep_check_tick(&s,&check,18000001);
+    assert(!check.since && !s.exiting);
+    wifi_mock.generation=2;
+    wifi_mock.owner++;
+    sleep_check_tick(&s,&check,20000001);
+    assert(!check.since);
+    wifi_mock.owner--;
+    sleep_check_tick(&s,&check,21000001);
+    sleep_check_tick(&s,&check,26000001);
+    assert(check.done && s.exiting && sleep_requests==4);
+    s.exiting=false;
+    check=(struct sleep_check){.start=1};
+    sleep_check_tick(&s,&check,90000001);
+    assert(s.exiting && !check.requested && check.done && sleep_requests==4);
+    wifi_mock=(struct srv_wifi_snapshot){0};
+    puts("desktop-sleep: PASS bounded automatic menu request, busy retry, same owner and next lease before exit");
     puts("desktop-sleep: PASS hidden, busy, exiting, refused and queued once without closing Home");
 }
 static void supervised_shutdown_policy(void) {

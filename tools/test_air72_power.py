@@ -595,7 +595,7 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         cost = (b"air72-cost: phase=before cache=1 sample=1 cr0=0x80010033 pat=0x10500070406 def=0xc06 "
                 b"target=0x1500 status=0x1500 modulation=0x0 smi=0 delta=0 math_us=47 memory_us=3 clock_us=37\n")
         after_cost = cost.replace(b"before", b"wake")
-        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None, wifi=None, menu=False, usb=None, light=None):
+        def check_cache(row, linked=False, services=True, after=after_cost, pointer=None, late=False, audio=None, smc=False, keys=None, active=None, wifi=None, menu=False, usb=None, light=None, auto=None):
             def updated(data):
                 version = b"revision=34" if pointer is None else b"revision=35"
                 if audio is not None:
@@ -623,6 +623,12 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 if light is not None:
                     version = b"revision=43"
                     data = data.replace(quiet, light[0]+quiet).replace(fresh, fresh+light[1])
+                if auto is not None:
+                    version = b"revision=44"
+                    data = data.replace(b"air72-home-park:", auto[0]+b"air72-home-park:")
+                    data = data.replace(b"air72-devices:", auto[1]+b"air72-devices:")
+                    data = data.replace(hid, auto[2]+hid)
+                    data = data.replace(b"air72-home-shutdown:",auto[3]+b"air72-home-shutdown:")
                 return (data.replace(b"revision=27", version).replace(step, notice+watch+begin+step)
                         .replace(first, cost+first).replace(actual, actual+row if late else row+actual)
                         .replace(b"air72-panel:", after+pwm+link+b"air72-panel:"))
@@ -638,6 +644,8 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                 files["link.log"] = final[:at]+extra
                 final = files["link.log"]+final[at:]
             result = verify_kernel_return(updated(start27),updated(wake27),final,session,files)
+            if auto is not None:
+                return result["pci_delta"]
             if light is not None:
                 return result["keyboard_level"]
             if wifi is not None:
@@ -700,10 +708,10 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
         profiles = (b"air-bcm4360: profiles=1 saves=0 forgets=0 scans=1 auto=2 losses=0 error=0\n"
                     b"air-bcm4360: reconnect_first=1 epoch=2 complete=1 same_worker=1\n")
         complete = b"air-bcm4360-result: match=1 phase=home-complete retired=1 ready=1\n"
-        def wifi_check(before=before_wifi, after=after_wifi, saved=profiles, end=complete, linked=True, menu=False, usb=None, light=None):
+        def wifi_check(before=before_wifi, after=after_wifi, saved=profiles, end=complete, linked=True, menu=False, usb=None, light=None, auto=None):
             return check_cache(mtrr, linked, pointer=capture+pad, audio=(parked+quiet, retained+fresh),
                                smc=True, keys=(profile+enabled, b""), active=(attach, stop),
-                               wifi=(before, after, saved, end), menu=menu, usb=usb, light=light)
+                               wifi=(before, after, saved, end), menu=menu, usb=usb, light=light, auto=auto)
         self.assertTrue(wifi_check())
         request = b"air72-sleep-request: source=menu epoch=1\n"
         self.assertTrue(wifi_check(before=request+before_wifi, menu=True))
@@ -726,6 +734,21 @@ air72-home-exit: pid=9 before=7 after=15 clean=1
                     (pre.replace(b"dark=1", b"dark=0"), post), (pre, post.replace(b"restored=1", b"restored=0"))):
             with self.assertRaises(ValueError):
                 keyboard(*bad)
+        def automatic(records):
+            return wifi_check(before=request+before_wifi, menu=True, usb=(lan, five),
+                              light=(pre, post), auto=records)
+        auto = [b"air72-check: sleep requested\n",
+                b"air72-resume-pci: missing=0x2000000 bars=0x10000 windows=0x0 commands=0x2\n",
+                b"air72-resume-usb: slots=2 disk=13 input=5 connected=0x3814 enabled=0x1010\n",
+                b"air72-check: reconnected generation=2\n"]
+        self.assertEqual(automatic(auto)["missing"], 1 << 25)
+        for index in range(len(auto)):
+            for bad in (b"",auto[index]*2):
+                with self.assertRaises(ValueError):
+                    automatic(auto[:index]+[bad]+auto[index+1:])
+        for original,wrong in ((b"disk=13",b"disk=12"), (b"0x1010",b"0x1000"), (b"0x3814",b"0x1814a")):
+            with self.assertRaises(ValueError):
+                automatic(auto[:2]+[auto[2].replace(original,wrong),auto[3]])
         for bad in ((lan, four), (none, five), (lan*2, five), (lan, b""), (b"", four),
                     (lan, five*2), (lan.replace(b"12", b"13"), five), (lan, five.replace(b"7", b"6"))):
             with self.assertRaises(ValueError):

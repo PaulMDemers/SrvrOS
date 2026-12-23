@@ -243,7 +243,7 @@ def verify_entry_start(log):
     """Verify pre-entry evidence independently of any post-wake report."""
     check_window_stop(log)
     rows = [s for s in log.splitlines() if s.startswith("air72-entry")]
-    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-3]))? sleep=0"
+    pattern = r"air72-entry: reset=1 signal=1 attended=1(?: revision=([2-9]|[12][0-9]|3[0-9]|4[0-4]))? sleep=0"
     match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
     if not match:
         raise ValueError("Missing attended Air S3 readiness")
@@ -380,7 +380,7 @@ def verify_wake_receipt(startup, report, session):
     header = startup.decode(errors="replace")
     entry = verify_entry_start(header)
     revision = entry["revision"]
-    if not 21 <= revision <= 43 or not report.startswith(startup):
+    if not 21 <= revision <= 44 or not report.startswith(startup):
         raise ValueError("Wake receipt does not continue this boot")
     directory = f"workspace-log: directory=/work/srvros-work/Logs/{session} periodic_seconds=10"
     if (not re.fullmatch(r"session-[0-9a-f]{16}-[0-9a-f]{2}", session) or
@@ -433,6 +433,11 @@ def verify_wake_receipt(startup, report, session):
             raise ValueError("Missing or late Air Home hotkey setup")
     result = dict(session=session, pm1=hex(pm1), lid=hex(lid), wake_verified=True,
                   workspace_reopened=True, receipt_bytes=len(report))
+    if revision >= 44:
+        if ([r for r in rows if r.startswith("air72-check:")] != ["air72-check: sleep requested"] or
+                rows.index("air72-check: sleep requested") >= rows.index(owners[0])):
+            raise ValueError("Missing automatic Home sleep request")
+        result["workspace_port"] = entry["workspace_port"]
     if revision >= 43:
         levels = [r for r in rows if r.startswith("air72-keyboard-")]
         match = re.fullmatch(r"air72-keyboard-park: level=(-2|0|[1-9]\d{0,2}) dark=1", levels[0]) if len(levels)==1 else None
@@ -551,7 +556,7 @@ def verify_home_progress(receipt, stages, final=None):
             rb"air72-home-resume: pid=[1-9][0-9]* smc=[01] audio=[0-9]+ codec=0x[0-9a-f]+ subsystem=0x[0-9a-f]+ radio_waiting=[01]",
             rb"air72-link: worker=1 connected=1")
     if (set(stages) != set(HOME_STAGES[:len(stages)]) or
-            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[0-3]) ", receipt, re.M))):
+            (len(stages) > 4 and not re.search(rb"^air72-wake: revision=(?:3[4-9]|4[0-4]) ", receipt, re.M))):
         raise ValueError("Gap in Home recovery checkpoints")
     previous = receipt
     markers = []
@@ -581,7 +586,7 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
     if not proof.get("cpu_ready", True):
         raise ValueError("Cannot resume Home after a failed CPU handoff")
     revision = verify_entry_start(startup.decode(errors="replace"))["revision"]
-    if not 22 <= revision <= 43 or not final.startswith(receipt):
+    if not 22 <= revision <= 44 or not final.startswith(receipt):
         raise ValueError("Kernel return does not continue the suspended session")
     tail = final[len(receipt):].decode(errors="replace")
     rows = tail.splitlines()
@@ -603,10 +608,39 @@ def verify_kernel_return(startup, receipt, final, session, stages=None):
         if any(r.startswith(("xhci-air72:", "xhci-state: ports=")) for r in rows):
             raise ValueError("Unexpected Air topology replay after wake")
         result["ethernet_deferred"] = proof["ethernet_deferred"]
+    if revision >= 44:
+        result.update(verify_resumed_hardware(rows, proof["workspace_port"]))
     if revision >= 23:
         result.update(verify_home_return(receipt[len(startup):].decode(errors="replace"), rows, revision,
                                          proof.get("input_before"), proof.get("keyboard_level")))
     return result
+
+
+def verify_resumed_hardware(rows, disk):
+    """Report missing peers separately from the status of the resumed desktop."""
+    def read(prefix, pattern):
+        matches = [r for r in rows if r.startswith(prefix)]
+        match = re.fullmatch(pattern, matches[0][len(prefix):]) if len(matches) == 1 else None
+        if not match:
+            raise ValueError("Missing or ambiguous Air resume record at " + prefix)
+        return rows.index(matches[0]), [int(v, 16) for v in match.groups()]
+
+    pci, values = read("air72-resume-pci: ", r"missing=0x([a-f0-9]+) bars=0x([a-f0-9]+) "
+                       r"windows=0x([a-f0-9]+) commands=0x([a-f0-9]+)")
+    usb, (connected, enabled) = read("air72-resume-usb: ", f"slots=2 disk={disk} input=5 " +
+                                     r"connected=0x([a-f0-9]+) enabled=0x([a-f0-9]+)")
+    ack = "air72-check: reconnected generation=2"
+    if ([r for r in rows if r.startswith("air72-check:")] != [ack] or
+            not rows.index("air72-s3: kernel_resumed=1 scheduler=1 workspace=1") < pci <
+            rows.index("air72-pci-return: ready=1") < usb < rows.index("air72-input: keyboard_trackpad=1") <
+            rows.index("air72-link: worker=1 connected=1") < rows.index(ack)):
+        raise ValueError("Misordered resumed devices or automatic exit")
+    required = 1 << (disk-1) | 1 << 4
+    if (any(mask >> 26 for mask in values) or (connected | enabled) >> 15 or
+            connected & enabled & required != required):
+        raise ValueError("Invalid resumed USB slots or PCI mask")
+    return dict(automatic=True, pci_delta=dict(zip(("missing", "bars", "windows", "commands"),values)),
+                usb_connected=hex(connected), usb_enabled=hex(enabled))
 
 
 def verify_home_return(before, rows, revision, input_before=None, keyboard_level=None):
@@ -779,9 +813,9 @@ def verify_home_return(before, rows, revision, input_before=None, keyboard_level
 
 def wake_observation(revision, count, second=None, *repeat):
     """Interpret a complete operator-reported pattern separately from the log."""
-    if repeat and (not 12 <= revision <= 43 or repeat != (count, second)):
+    if repeat and (not 12 <= revision <= 44 or repeat != (count, second)):
         raise ValueError("Incomplete or conflicting Air signal repeat")
-    if 4 <= revision <= 43:
+    if 4 <= revision <= 44:
         groups = {
             1: ("context or source ownership", "unexpected PM1 control", "SCI enable readback", "lid enable"),
             2: ("EC busy", "EC initial read", "EC sleep state", "EC wake byte"),

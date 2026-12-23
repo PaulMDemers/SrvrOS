@@ -47,6 +47,55 @@ static bool air_wlan_recover(const struct air_routes *s) {
         air_peer_idle(&hold,1,p,0x402,false);
 }
 
+/* The first wake restores the root windows and WLAN. Other downstream
+ * functions can lose their BARs or disappear behind an unconfigured
+ * bridge. Compare against the saved routes without restoring DMA or
+ * treating an inaccessible function as an idle device. */
+struct air_route_delta {
+    uint32_t missing,bars,windows,commands;
+};
+
+static struct air_route_delta air_compare_routes(const struct air_routes *s) {
+    struct air_route_delta delta={0};
+    unsigned bridge=0;
+    for (unsigned i=0;i<AIR_FUNCTIONS;i++) {
+        const struct pci_device *p=pci_device_at(i);
+        uint32_t bit=1u<<i;
+        bool bridged=p && p->class_code==6 && p->subclass==4;
+        unsigned window=bridge;
+        if (bridged) ++bridge;
+        if (!p || pci_read_config32(p,0)!=((uint32_t)p->device_id<<16|p->vendor_id) ||
+            pci_read_config8(p,14)!=p->header_type) {
+            delta.missing|=bit;
+            continue;
+        }
+        uint16_t command=pci_read_config16(p,4);
+        if (command!=s->command[i])delta.commands|=bit;
+        for (unsigned k=0;k<(bridged?2u:6u);k++)
+            if (pci_read_config32(p,16+4*k)!=p->bar[k])delta.bars|=bit;
+        if (bridged)for (unsigned k=0;k<7;k++) {
+            uint32_t word=k==1?pci_read_config16(p,0x1c):pci_read_config32(p,0x18+4*k);
+            if (window>=AIR_BRIDGES || word!=s->window[window][k])delta.windows|=bit;
+        }
+        if (command==UINT16_MAX || pci_read_config16(p,4)!=command)delta.missing|=bit;
+    }
+    return delta;
+}
+
+static void air_report_routes(const struct air_routes *s) {
+    struct air_route_delta delta=air_compare_routes(s);
+    console_printf("air72-resume-pci: missing=%x bars=%x windows=%x commands=%x\n",
+        (uint64_t)delta.missing,(uint64_t)delta.bars,(uint64_t)delta.windows,(uint64_t)delta.commands);
+    for (unsigned i=0;i<AIR_FUNCTIONS;i++) {
+        uint32_t bit=1u<<i;
+        if ((delta.missing&bit) || !((delta.commands|delta.bars|delta.windows)&bit)) continue;
+        const struct pci_device *p=pci_device_at(i);
+        if (!p || pci_read_config32(p,0)!=((uint32_t)p->device_id<<16|p->vendor_id)) continue;
+        console_printf("air72-resume-device: index=%u held=%x live=%x\n",
+            (uint64_t)i,(uint64_t)s->command[i],(uint64_t)pci_read_config16(p,4));
+    }
+}
+
 bool s3_air72_home_devices(void) {
     const struct air_routes *s=&air_home_routes;
     if (!air_online || !s->captured || !scheduler_home_held() || !console_framebuffer_muted() ||
@@ -66,6 +115,7 @@ bool s3_air72_home_devices(void) {
     bool stable=air_dma_ready() && air_usb_recheck(s,usb);
     console_printf("air72-devices: routes=%u graphics=%u wlan=%u hda=%u\n",
         (uint64_t)stable,(uint64_t)display,(uint64_t)wireless,(uint64_t)hda);
+    if (stable && display && wireless && hda)air_report_routes(s);
     air_home_routes.captured=false;
     return stable && display && wireless && hda;
 }

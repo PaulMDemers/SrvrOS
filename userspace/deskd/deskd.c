@@ -1779,6 +1779,52 @@ static void global_menu_action(struct session *s,uint32_t id) {
     else if(id>=GLOBAL_WINDOW)for(int i=0;i<session_capacity(s);i++)
         if(session_client(s,i)->pid && !session_client(s,i)->closing && session_client(s,i)->identity==id-GLOBAL_WINDOW) { focus(s,i);break; }
 }
+/* Attended Air image only. Exercise the normal menu action, then
+ * require a fresh connected generation before requesting normal exit. */
+struct sleep_check {
+    uint64_t start, next, since, owner;
+    bool requested, done;
+};
+
+static void sleep_check_tick(struct session *s,struct sleep_check *check,uint64_t now) {
+    if(check->done || s->exiting || now<check->next)return;
+    check->next=now+250000;
+    if(now-check->start>=90000000) {
+        check->done=true;
+        desk_log("air72-check: timeout requested=%u\n",(unsigned)check->requested);
+        global_menu_action(s,GLOBAL_EXIT);
+        return;
+    }
+    struct srv_wifi_snapshot view;
+    if(srv_wifi_snapshot(0,&view)!=SRV_WIFI_OK || !(view.flags&SRV_WIFI_CONNECTED) ||
+       !view.owner || view.generation!=(check->requested?2u:1u) ||
+       (check->requested ? view.owner!=check->owner : !s->sleep_available)) {
+        check->since=0;
+        return;
+    }
+    if(!check->since) {
+        check->since=now;
+        check->owner=view.owner;
+        strcpy(s->scene.notice,check->requested?"Wi-Fi reconnected. Returning to Ubuntu shortly.":
+            "Sleep check. After 15 seconds of darkness, tap power once.");
+        desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,s->damage.height});
+        return;
+    }
+    if(now-check->since<5000000)return;
+    if(!check->requested) {
+        global_menu_action(s,GLOBAL_SLEEP);
+        check->since=0;
+        if(!s->sleep_available) {
+            check->requested=true;
+            desk_log("air72-check: sleep requested\n");
+        }
+        return;
+    }
+    check->done=true;
+    desk_log("air72-check: reconnected generation=2\n");
+    global_menu_action(s,GLOBAL_EXIT);
+}
+
 static void global_menu_result(struct session *s,struct desk_menu_result result) {
     if(result.redraw) global_menu_damage(s);
     global_menu_action(s,result.action);
@@ -3457,7 +3503,8 @@ int main(int argc,char **argv) {
     bool daily_home=saved_check || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-daily"));
     bool connected_trial=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-connected");
     bool reconnect=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-reconnect");
-    bool ready_home=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool sleep_trial=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--air72-sleep-check");
+    bool ready_home=sleep_trial || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
     bool wifi_ready=daily_home || connected_trial || reconnect || ready_home;
     if(ready_home)ordinary_lid_poll=true;
     bool home_notify=connected_power || wifi_ready;
@@ -3624,6 +3671,10 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,"Offline. Edimax startup failed. Shut down and disconnect the adapter for 10 seconds.");
     else if(wifi_discovery_failed)
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
+    else if(sleep_trial) {
+        s.scene.automatic_test=1;
+        strcpy(s.scene.notice,"Automatic sleep check. Keep the lid open. Waiting for saved Wi-Fi.");
+    }
     else if(connected_trial) {
         spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
         connected_notice(&s,"Connect to Wi-Fi on channel 161. Keep AC and USB attached. Automatic exit.");
@@ -3847,6 +3898,8 @@ int main(int argc,char **argv) {
     uint8_t buttons=0;
     bool resume_frame=false;
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
+    struct sleep_check sleep_check={0};
+    if(sleep_trial)sleep_check.start=(uint64_t)srv_monotonic_us();
     uint64_t home_begin=(bounded_apps || interactive)?(uint64_t)srv_monotonic_us():0;
     unsigned home_moves=0,home_drops=0;
     bool home_ready=false,pair_ready=false;
@@ -3910,6 +3963,7 @@ int main(int argc,char **argv) {
         /* An idle desktop still needs a real, checked presentation. */
         if(air62_present && !s.exiting && loop_now-air62_last_frame>=5000000)
             desk_damage_add(&s.damage,(struct desk_rect){0,0,1,1});
+        if(sleep_trial)sleep_check_tick(&s,&sleep_check,loop_now);
         if(ssd_auto && ssd_trial_tick(&s,&ssd,loop_now)) {failed=1;break;}
         if(s.account_session && ordinary_lid_poll && !s.parked && !s.exiting && loop_now>=ehci_lid_next) {
             ehci_lid_next=loop_now+250000;

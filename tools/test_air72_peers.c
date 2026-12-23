@@ -375,6 +375,13 @@ static void test_home_devices(void) {
             assert(cfg[17][1]==0x100402 && cfg[7][1]==0x402 && cfg[1][1]==2);
             assert(cfg[17][4]==0xc1200004 && cfg[17][6]==0xc1000004 && cfg[10][1]==7);
             assert(!s3_air72_home_devices());
+            struct air_route_delta delta=air_compare_routes(&air_home_routes);
+            assert(!delta.missing && !delta.bars && !delta.windows && (delta.commands&2));
+            cfg[16][4]^=4096;
+            cfg[19][8]^=4096;
+            cfg[25][0]=UINT32_MAX;
+            delta=air_compare_routes(&air_home_routes);
+            assert(delta.missing==(1u<<25) && delta.bars==(1u<<16) && delta.windows==(1u<<19));
         }
     }
     home_test=false;

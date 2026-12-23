@@ -146,6 +146,42 @@ static bool resume_keyboard(struct xhci_device **out,bool air,struct block_devic
     return true;
 }
 
+/* Only the fresh disk and top case have slots after HCRST. Do not
+ * reuse any old device record to account for unaddressed root links. */
+static bool air_adopt_input(struct xhci_device *d) {
+    struct xhci_device *disk=sleep_input.disk;
+    if(!workspace_only || !sleep_input.attempted || !disk || disk==d || !disk->present ||
+       !disk->addressed || !disk->storage.block || disk->slot_disabled || disk->removed ||
+       !d || !d->present || !d->addressed || !d->configured || d->removed || d->slot_disabled ||
+       d->port_id!=5 || d->speed!=1 || d->parent_slot_id || d->vendor_id!=0x05ac ||
+       d->product_id!=0x0291 || !d->hid_keyboard || !d->interrupt_pending || !d->trackpad.pending ||
+       d->interrupt_dci!=5 || d->trackpad.dci!=7 || xhci.port_count!=15 ||
+       xhci.addressed_devices!=2 || xhci.configured_devices!=2 || xhci.enable_slot_completions!=2 ||
+       air_input.device || air_input.deferred_lan || air_input.retire || air_input.stopping ||
+       air_input.parked || xhci_poll_worker_started || !xhci.dcbaa ||
+       !d->slot_id || d->slot_id>xhci.max_slots || !disk->slot_id || disk->slot_id>xhci.max_slots ||
+       disk->slot_id==d->slot_id || !d->output_context_phys || !disk->output_context_phys ||
+       xhci.dcbaa[d->slot_id]!=d->output_context_phys ||
+       xhci.dcbaa[disk->slot_id]!=disk->output_context_phys)return false;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
+        if(xhci.devices[i].present && &xhci.devices[i]!=disk && &xhci.devices[i]!=d)return false;
+    air_input.device=d;
+    return true;
+}
+
+static void air_report_links(void) {
+    uint32_t connected=0,enabled=0;
+    for(unsigned i=0;i<xhci.port_count;i++) {
+        uint32_t state=op_read32(port_offset(i));
+        if(state&XHCI_PORTSC_CCS)connected|=1u<<i;
+        if(state&XHCI_PORTSC_PED)enabled|=1u<<i;
+        if((state&XHCI_PORTSC_CCS) || i==2 || i==11 || i==13)
+            console_printf("air72-resume-port: port=%u state=%x\n",(uint64_t)i+1,(uint64_t)state);
+    }
+    console_printf("air72-resume-usb: slots=2 disk=%u input=5 connected=%x enabled=%x\n",
+        (uint64_t)sleep_input.disk->port_id,(uint64_t)connected,(uint64_t)enabled);
+}
+
 static bool resume_input(struct block_device *mounted) {
     uint64_t flags=event_irq_save();
     bool air=xhci.pci && xhci.pci->vendor_id==0x8086;
@@ -153,6 +189,10 @@ static bool resume_input(struct block_device *mounted) {
     bool owner=air ? (trackpad_pointer_enabled && air_arena && air72_usb_owner(xhci.pci,true) && sleep_input.length) :
         (xhci.pci && xhci.pci->vendor_id==0x1b36 && xhci.pci->device_id==0xd);
     bool ok=owner && resume_keyboard(&input,air,mounted);
+    if(ok && air) {
+        ok=air_adopt_input(input);
+        if(ok)air_report_links();
+    }
     if(ok) {
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid",xhci_poll_worker,0,xhci_io_service_ready);
         ok=xhci_poll_worker_started;

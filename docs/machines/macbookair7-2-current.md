@@ -33,11 +33,21 @@ again. Home PID 2 presented 786 more frames, reconnected to saved Wi-Fi
 and exited cleanly. The operator confirmed that unsaved Text content
 survived, typing continued and the Settings tone sounded normal.
 
-The next [attended test](../air72-sleep.md#revision-43-preserves-keyboard-illumination)
-starts with the keyboard illuminated. Press F5 once and raise with F6.
-Use the SrvrOS menu on the first automatic Wi-Fi connection. Check the
-restored level and both keys after waking. One S3 cycle per boot is
-enabled. Ordinary lid closure still uses connected idle.
+Revision 43, release `4e7764601c008a36` from `ba233fa64`, resumed in
+session `00066352fe03ad29-00`. The 12 verified records show level 112
+before and after S3, four F5 and five F6 changes after wake and zero
+light errors. LKSB is write-only. Visual brightness is unconfirmed.
+Home PID 2 drew 95 new frames, rejoined Wi-Fi and exited cleanly. Ubuntu
+recognized Ethernet and Wi-Fi.
+
+The [next Air trial](../air72-sleep.md#revision-44-automates-home-sleep-and-return)
+automates Sleep and Exit Home. Keep the workspace on port 13 and the
+optional AX88179 on port 12. Tap power once after 15 seconds of darkness.
+This branch owns changes to the Air S3 event controller, post-reset
+xHCI input, PCI comparison and Home automation. The shared BCM4360
+controller supports a second sleep only after an explicit allowance
+and a durable link checkpoint. Physical entry is limited to one cycle.
+Ordinary lid closure still uses connected idle.
 
 Follow the [device bringup standard](../device-bringup.md) and use the
 Air7,2 S3 entry profile with AC and the workspace attached. Reserve

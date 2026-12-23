@@ -139,6 +139,9 @@ static bool bcm_desktop_start(void) {
 #ifdef SRVROS_AIR71_RECONNECT
                     "--home-apps --wifi-reconnect");
 #else
+#ifdef SRVROS_AIR72_S3_HOME
+                    home_sleep_requested?"--home-apps --air72-sleep-check":
+#endif
                     bcm_discharge?"--home-apps --wifi-discharge":
                     bcm_power?"--home-apps --wifi-power":"--home-apps --wifi-ready");
 #endif

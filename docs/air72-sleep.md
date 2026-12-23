@@ -2489,6 +2489,41 @@ once and release, skipping the tap if wake or reboot has started. Check
 the brightness before pressing another key. Try F5 and F6, wait for Wi-Fi
 to reconnect and exit Home while connected.
 
+Release `4e7764601c008a36` from `ba233fa64` completed session
+`00066352fe03ad29-00` on the Air. All 12 hashes verified. The SMC
+accepted level 112 again after epoch 2 began. Four F5 and five F6
+changes followed, peaking at 128. Shutdown switched the light off
+with zero errors. Physical brightness still needs visual confirmation.
+Home PID 2 advanced from 146 to 241 frames. Wi-Fi reconnected, the
+desktop exited cleanly and Ubuntu recognized both network interfaces.
+
+### Revision 44 automates Home sleep and return
+
+Only the Air S3 entry image starts Home with `--air72-sleep-check`.
+After five seconds of a saved connection and menu availability, the
+desktop invokes the usual Sleep action. A refusal permits another try.
+After the same Wi-Fi owner publishes connected generation 2 for five
+seconds Home requests normal exit. A 90-second active-time limit
+requests exit without claiming success. The return checker requires
+the automated request, both leases, the checkpoint sequence and
+confirmed reconnection. The timer cannot recover a frozen kernel.
+
+Save work, keep AC and the workspace attached, leave the lid open
+and leave the SD slot empty. The optional AX88179 can remain attached.
+Wait for Home to go dark. After 15 seconds of darkness tap power once
+and release. Skip the tap if wake or restart has begun. Let Home exit
+on its own. If it stays open for two minutes, exit normally.
+
+During the first wake the PCI owner compares the 26 original functions
+with the saved suspended configuration after root and radio repair,
+before restoring display and audio bus mastering. Bit N in each delta
+mask means PCI inventory index N. A different command can be intentional.
+Missing identities and BAR or bridge changes require separate handling.
+The check performs no PCI writes. xHCI assigns the recovered input slot
+to the new owner only after checking the disk and top case against both
+live context pointers and excluding stale device records. USB masks use
+bit N for root port N+1. An unaddressed port can still report a link.
+
 ### Repeat sleep preparation
 
 The workspace logger keeps the original first-cycle filenames. After a
@@ -2497,10 +2532,23 @@ and use separate files such as `00000002-wake.log`. The host test runs
 three cycles, rejects a changed or truncated link checkpoint and refuses
 an existing next target. The SMC host test exercises two retained epochs.
 
+The radio host model runs two S3 handoffs in one foreground session
+with three saved-network leases. Each retired epoch must have stopped
+the worker, cleared its state, released DMA and scrubbed the pool.
+The second request requires a committed first link checkpoint. Test
+`homesleepnolink` covers a lost checkpoint and normal exit. The event
+model starts the second sleep with SCI enabled, a masked route and
+empty GPE enables. It borrows only the power button and lid bits and
+never switches back to firmware mode. It verifies refusal and rollback
+as well as successful wake. Run `make test-air72-bcm4360 test-air72-events
+test-air72-peers test-air72-power-report` and
+`build/tests/xhci-host --integration-lifecycle` after building the host.
+
 ## Remaining sleep work
 
-Only one physical S3 transition is enabled. A second needs a new USB
-controller and input handoff from the reduced post-wake topology, fresh
-PCI and display state, another radio lease and matching wake records.
-Ordinary lid closure still uses connected idle. Busy audio streams,
-other removable devices, battery operation and S3 lid wake remain open.
+One physical S3 transition is enabled. Check the recovered PCI and USB
+state before admitting another controller reset. A new transition also
+needs separate pinned DMA storage, a fresh panel baseline, a new wake
+ticket and collection of the second set of receipts. Ordinary lid
+closure still uses connected idle. Busy audio streams, other removable
+devices, battery operation and S3 lid wake remain open.

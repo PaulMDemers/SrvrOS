@@ -10582,7 +10582,21 @@ static void test_sleep_active_input(void) {
         d->trackpad.candidate=d->trackpad.ready=d->trackpad.pending=true;
         d->interrupt_dci=5;d->trackpad.dci=7;
         xhci.configured_devices=2;xhci.hid_keyboards=1;
-        air_input.device=d;
+        if(!fault) {
+            sleep_input.disk=&xhci.devices[0];
+            sleep_input.attempted=true;
+            assert(!air_adopt_input(d));
+            xhci.devices[1].present=xhci.devices[3].present=false;
+            xhci.addressed_devices=xhci.enable_slot_completions=2;
+            xhci.dcbaa[d->slot_id]=0;
+            assert(!air_adopt_input(d));
+            xhci.dcbaa[d->slot_id]=d->output_context_phys;
+            xhci.devices[3].present=true;
+            assert(!air_adopt_input(d));
+            xhci.devices[3].present=false;
+            assert(air_adopt_input(d) && !air_adopt_input(d));
+            memset(&sleep_input,0,sizeof sleep_input);
+        } else air_input.device=d;
         sleep_hid_stops=0;
         xhci_poll_worker_started=true;
         assert(!retire_poll_worker() && !sleep_idle(disk));
