@@ -59,6 +59,7 @@ const char *package_repository(const char *home, int argc, char **argv);
 const char *package_manifest(struct package *pkg, const char *json);
 int package_signatures(struct package *pkg, const char *json);
 void package_release(struct package *pkg);
+const char *package_read_fd(struct package *pkg, int fd, size_t expected, const char *home);
 const char *package_read(struct package *pkg, const char *path, const char *home);
 const char *package_trust(const char *home, const char *path, const char *publisher, char fingerprint[65]);
 const char *package_ready(struct package *pkg, const char *home);

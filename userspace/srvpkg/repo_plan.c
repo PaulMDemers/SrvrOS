@@ -23,6 +23,7 @@ struct plan {
     struct node *order[REPO_ITEMS + SRV_BUNDLE_LOOKUP_MAX];
     unsigned count, ordered, downloads;
     size_t bytes;
+    int cache, offline;
 };
 
 static struct node *lookup(struct plan *plan, const char *id) {
@@ -73,7 +74,9 @@ static const char *resolve(struct plan *plan, const struct srv_package_receipt *
     plan->downloads++;
     struct package *pkg = node->pkg = calloc(1, sizeof(*pkg));
     if (!pkg) return "Cannot allocate package.";
-    const char *error = repo_fetch(plan->source, requested, plan->home, pkg, NULL);
+    const char *error = plan->cache >= 0 ?
+        repo_cache_fetch(plan->cache, plan->offline, plan->source, requested, plan->home, pkg) :
+        repo_fetch(plan->source, requested, plan->home, pkg, NULL);
     if (error) return error;
     if (pkg->tar_size > PLAN_BYTES - plan->bytes) return "Plan exceeds 64 MiB of expanded archives.";
     plan->bytes += pkg->tar_size;
@@ -128,10 +131,12 @@ static const char *apply(struct plan *plan, int preview) {
 }
 
 const char *repo_install(const struct repo_documents *source, const struct repo_catalog *catalog,
-                         const struct repo_target *target, const char *home, int preview) {
+                         const struct repo_target *target, const char *home, int preview, int cache, int offline) {
     struct plan *plan = calloc(1, sizeof(*plan));
     if (!plan) return "Cannot allocate installation plan.";
     plan->source = source;
+    plan->cache = cache;
+    plan->offline = offline;
     plan->home = home;
     plan->catalog = catalog;
     const char *error = srv_package_store_error(srv_package_list(home, &plan->active));
