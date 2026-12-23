@@ -16,7 +16,87 @@
  * Original HTTP-only records end immediately after the targets line. */
 #define SYSTEM_CA_MARKER "system-ca\n"
 #define CACHE_BYTES (REPO_ORIGIN + REPO_ROOT + 2 * REPO_META + REPO_INDEX + REPO_CA + 6)
+/* The unnamed layout is the original profile repository. All sources share
+ * the profile lock, installation records and one enrollment per package. */
+struct channel {
+    int dir;
+    char active[PACKAGE_SOURCE_LENGTH + 8], refresh[PACKAGE_SOURCE_LENGTH + 14];
+    char prefix[PACKAGE_SOURCE_LENGTH + 2];
+};
+
+static int source_valid(const char *name) {
+    if (*name < 'a' || *name > 'z' || strlen(name) >= PACKAGE_SOURCE_LENGTH) return 0;
+    for (const char *p = name; *p; ++p)
+        if ((*p < 'a' || *p > 'z') && (*p < '0' || *p > '9') && *p != '-') return 0;
+    return 1;
+}
+
+static void select_channel(struct channel *ch, int dir, const char *name) {
+    ch->dir = dir;
+    if (!strcmp(name, "default")) {
+        strcpy(ch->active, "active");
+        strcpy(ch->refresh, "auto-refresh");
+        ch->prefix[0] = 0;
+    } else {
+        snprintf(ch->active, sizeof(ch->active), "active-%s", name);
+        snprintf(ch->refresh, sizeof(ch->refresh), "auto-refresh-%s", name);
+        snprintf(ch->prefix, sizeof(ch->prefix), "@%s\n", name);
+    }
+}
+
+static int compare_sources(const void *a, const void *b) {
+    return strcmp(a, b);
+}
+
+static const char *scan_sources(int dir, struct package_sources *list, int automatic) {
+    int fd = openat(dir, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    DIR *stream = fd >= 0 ? fdopendir(fd) : NULL;
+    if (!stream) {
+        if (fd >= 0) close(fd);
+        return "Cannot list repositories.";
+    }
+    const char *error = NULL;
+    for (;;) {
+        errno = 0;
+        struct dirent *item = readdir(stream);
+        if (!item) {
+            if (errno) error = "Cannot list repositories.";
+            break;
+        }
+        const char *name = "default";
+        if (strcmp(item->d_name, "active")) {
+            if (strncmp(item->d_name, "active-", 7)) continue;
+            name = item->d_name + 7;
+            if (!source_valid(name) || !strcmp(name, "default")) continue;
+        }
+        if (automatic) {
+            struct channel ch;
+            struct stat st;
+            select_channel(&ch, dir, name);
+            if (fstatat(dir, ch.refresh, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode)) continue;
+        }
+        if (list->count == PACKAGE_SOURCE_LIMIT) {
+            error = "Too many repository sources.";
+            break;
+        }
+        strcpy(list->names[list->count++], name);
+    }
+    if (closedir(stream)) error = "Cannot list repositories.";
+    qsort(list->names, list->count, sizeof(list->names[0]), compare_sources);
+    return error;
+}
+
+const char *package_sources(const char *home, struct package_sources *list, int automatic) {
+    list->count = 0;
+    int dir = srv_package_repository_directory(home, 0);
+    if (dir < 0) return errno == ENOENT ? NULL : "Cannot open repositories.";
+    const char *error = scan_sources(dir, list, automatic);
+    close(dir);
+    return error;
+}
+
 struct state {
+    struct channel channel;
     char saved[CACHE_BYTES], next[CACHE_BYTES], ca[REPO_CA + 1];
     char *system_ca;
     struct repo_catalog catalog;
@@ -85,16 +165,17 @@ int repo_save(int dir, const char *data, size_t length, mode_t mode) {
 }
 
 /* Consent covers one HTTPS origin, pinned root and TLS trust choice. */
-#define POLICY_BYTES (REPO_ORIGIN + 132)
-static int policy(int dir, const struct repo_documents *old, int enable) {
+#define POLICY_BYTES (REPO_ORIGIN + 134 + PACKAGE_SOURCE_LENGTH)
+static int policy(const struct channel *ch, const struct repo_documents *old, int enable) {
+    int dir = ch->dir;
     char root[65], ca[65], expected[POLICY_BYTES], saved[POLICY_BYTES];
     if (!old->ca) return 0;
     package_digest((const unsigned char *)old->root, strlen(old->root), root);
     package_digest((const unsigned char *)old->ca, strlen(old->ca), ca);
-    int n = snprintf(expected, sizeof(expected), "%s\n%s\n%s\n", old->origin, root, ca);
+    int n = snprintf(expected, sizeof(expected), "%s%s\n%s\n%s\n", ch->prefix, old->origin, root, ca);
     if (n < 0 || (size_t)n >= sizeof(expected)) return 0;
-    if (enable) return save_record(dir, "auto-refresh", expected, (size_t)n, 0600);
-    return package_read_record(dir, "auto-refresh", saved, sizeof(saved)) && !strcmp(expected, saved);
+    if (enable) return save_record(dir, ch->refresh, expected, (size_t)n, 0600);
+    return package_read_record(dir, ch->refresh, saved, sizeof(saved)) && !strcmp(expected, saved);
 }
 
 static int set_lock(int fd, int type) {
@@ -104,9 +185,10 @@ static int set_lock(int fd, int type) {
 
 static const char *update(int dir, struct state *state, struct repo_documents *old, int argc, char **argv,
                           int background_fd, const char *baseline) {
+    const struct channel *ch = &state->channel;
     int automatic = background_fd >= 0;
     if (automatic) {
-        if (!policy(dir, old, 0)) return "Automatic catalog refresh is disabled for this source.";
+        if (!policy(ch, old, 0)) return "Automatic catalog refresh is disabled for this source.";
         /* Do not hold the profile lock across a slow network request. */
         if (!set_lock(background_fd, F_UNLCK)) return "Could not release repository lock.";
     }
@@ -168,14 +250,14 @@ static const char *update(int dir, struct state *state, struct repo_documents *o
         /* The foreground may have updated or disabled this source meanwhile.
          * All fields needed from old have been copied into next at this point. */
         char current[65];
-        if (!set_lock(background_fd, F_WRLCK) || !policy(dir, old, 0) ||
-            !package_read_record(dir, "active", state->saved, sizeof(state->saved)))
+        if (!set_lock(background_fd, F_WRLCK) || !policy(ch, old, 0) ||
+            !package_read_record(dir, ch->active, state->saved, sizeof(state->saved)))
             return "Catalog refresh canceled. Repository busy or settings changed.";
         package_digest((const unsigned char *)state->saved, strlen(state->saved), current);
         if (strcmp(current, baseline)) return "Catalog changed during automatic refresh.";
         if (version == floor) return NULL;
     }
-    if (!repo_save(dir, next, (size_t)(cursor - next), 0600)) return "Cannot save repository state.";
+    if (!save_record(dir, ch->active, next, (size_t)(cursor - next), 0600)) return "Cannot save repository state.";
     printf("Repository generation %u: %u package(s).\n", version, state->catalog.count);
     return NULL;
 }
@@ -228,10 +310,11 @@ static void clear_rejection(int dir, const char *id) {
     unlinkat(dir, name, 0);
 }
 
-static int app_policy(int dir, const struct srv_package_listing *item, int enable, int suspended) {
+static int app_policy(const struct channel *ch, const struct srv_package_listing *item, int enable, int suspended) {
+    int dir = ch->dir;
     char name[APP_POLICY_NAME], source[POLICY_BYTES], expected[1024], saved[1024];
     snprintf(name, sizeof(name), "update-%s", item->package.id);
-    if (!package_read_record(dir, "auto-refresh", source, sizeof(source))) return 0;
+    if (!package_read_record(dir, ch->refresh, source, sizeof(source))) return 0;
     int n = snprintf(expected, sizeof(expected), "%s%s\n%s\n%s\n%s\n%s\n", source,
         item->package.id, item->application, item->signer, item->current, item->previous);
     if (n < 0 || (size_t)n >= sizeof(expected)) return 0;
@@ -263,10 +346,11 @@ static int app_policy(int dir, const struct srv_package_listing *item, int enabl
     return !strcmp(saved + n, extra) ? INSTALL_MISSING : UPDATES_OFF;
 }
 
-static int suspended_policy(int dir, const struct srv_package_listing *item,
+static int suspended_policy(const struct channel *ch, const struct srv_package_listing *item,
                             struct srv_package_listing *rejected) {
+    int dir = ch->dir;
     return srv_package_rejected_upgrade(dir, item, rejected) ?
-        app_policy(dir, rejected, 0, 1) : UPDATES_OFF;
+        app_policy(ch, rejected, 0, 1) : UPDATES_OFF;
 }
 
 struct enrollment {
@@ -274,12 +358,13 @@ struct enrollment {
     struct srv_package_identity rejected;
 };
 
-static struct enrollment enrollment_for(int dir, const struct srv_package_listing *item) {
-    struct enrollment entry = {.mode = app_policy(dir, item, 0, 0),
+static struct enrollment enrollment_for(const struct channel *ch, const struct srv_package_listing *item) {
+    int dir = ch->dir;
+    struct enrollment entry = {.mode = app_policy(ch, item, 0, 0),
                                .held = srv_package_held(dir, item->package.id)};
     if (!entry.mode) {
         struct srv_package_listing rejected;
-        entry.mode = suspended_policy(dir, item, &rejected);
+        entry.mode = suspended_policy(ch, item, &rejected);
         if (entry.mode) entry.rejected = rejected.package;
     }
     return entry;
@@ -294,9 +379,9 @@ static int candidate_mode(const struct enrollment *entry, const struct srv_packa
     return entry->mode;
 }
 
-static int update_mode_for(int dir, const struct srv_package_listing *item,
+static int update_mode_for(const struct channel *ch, const struct srv_package_listing *item,
                            const struct srv_package_identity *candidate) {
-    struct enrollment entry = enrollment_for(dir, item);
+    struct enrollment entry = enrollment_for(ch, item);
     return candidate_mode(&entry, candidate);
 }
 
@@ -308,9 +393,10 @@ static const struct repo_target *find_target(const struct repo_catalog *catalog,
 
 /* Metadata only. The catalog has no publisher or dependency receipts.
  * Only an online check can decide whether a candidate can activate. */
-static const char *update_plan(int dir, const struct repo_documents *docs, const struct repo_catalog *catalog,
+static const char *update_plan(const struct channel *ch, const struct repo_documents *docs, const struct repo_catalog *catalog,
                                const struct srv_package_inventory *inventory, const char *id) {
-    int allowed = policy(dir, docs, 0);
+    int dir = ch->dir;
+    int allowed = policy(ch, docs, 0);
     unsigned shown = 0, candidates = 0;
     for (unsigned i = 0; i < inventory->count; i++) {
         const struct srv_package_listing *item = inventory->items + i;
@@ -318,7 +404,7 @@ static const char *update_plan(int dir, const struct repo_documents *docs, const
         if (id && strcmp(active->id, id)) continue;
         const struct repo_target *target = find_target(catalog, active->id);
         struct enrollment entry = {0};
-        if (allowed) entry = enrollment_for(dir, item);
+        if (allowed) entry = enrollment_for(ch, item);
         else entry.held = srv_package_held(dir, active->id);
         if (!shown++) {
             printf("Cached catalog generation %u. Archive and dependency checks pending.\n", catalog->version);
@@ -346,22 +432,22 @@ static const char *update_plan(int dir, const struct repo_documents *docs, const
     return NULL;
 }
 
-static const char *app_settings(int dir, const struct repo_documents *docs, const struct repo_catalog *catalog,
+static const char *app_settings(const struct channel *ch, const struct repo_documents *docs, const struct repo_catalog *catalog,
                                 struct srv_package_inventory *inventory, const char *action, const char *id,
                                 int install_missing) {
     int enable = !strcmp(action, "enable") ? (install_missing ? INSTALL_MISSING : UPDATES_ONLY) : UPDATES_OFF;
-    int allowed = policy(dir, docs, 0);
+    int allowed = policy(ch, docs, 0);
     if (enable && !allowed) return "Enable automatic catalog refresh for this HTTPS source first.";
     struct srv_package_listing *item = NULL;
     for (unsigned i = 0; i < inventory->count; ++i)
         if (!strcmp(inventory->items[i].package.id, id)) item = inventory->items + i;
     if (enable && !item) return "Package is not active in this profile.";
     if (enable && !find_target(catalog, id)) return "Package is not in this catalog.";
-    int enabled = allowed && item ? app_policy(dir, item, enable, 0) : UPDATES_OFF;
+    int enabled = allowed && item ? app_policy(ch, item, enable, 0) : UPDATES_OFF;
     if (enable && !enabled) return "Cannot enable automatic app updates.";
-    if (srv_package_held(dir, id)) printf("Automatic changes for %s are held.\n", id);
+    if (srv_package_held(ch->dir, id)) printf("Automatic changes for %s are held.\n", id);
     struct srv_package_listing rejected;
-    if (!enabled && allowed && item && suspended_policy(dir, item, &rejected)) {
+    if (!enabled && allowed && item && suspended_policy(ch, item, &rejected)) {
         printf("Automatic updates for %s suspended until a release newer than %s-%u.\n",
                id, rejected.package.version, rejected.package.revision);
         return NULL;
@@ -388,8 +474,9 @@ static int requires(const struct srv_package_receipt *a, const struct srv_packag
     return 0;
 }
 
-static const char *record_upgrade(const char *home, int dir, const struct srv_package_listing *item,
+static const char *record_upgrade(const char *home, const struct channel *ch, const struct srv_package_listing *item,
                                   int mode, int independent, int resumed) {
+    int dir = ch->dir;
     const char *action = !mode ? "install-dependency" : resumed ? "resume" : "auto-update";
     srv_package_log(home, action, NULL, &item->package, NULL, independent ? NULL : "group");
     if (!mode) {
@@ -397,7 +484,7 @@ static const char *record_upgrade(const char *home, int dir, const struct srv_pa
         return NULL;
     }
     printf("Updated %s %s-%u.\n", item->package.id, item->package.version, item->package.revision);
-    if (!app_policy(dir, item, mode, 0)) return "Updated, but could not renew automatic updates.";
+    if (!app_policy(ch, item, mode, 0)) return "Updated, but could not renew automatic updates.";
     /* Only independent upgrades get individual recovery records. The
      * caller records a coordinated set once all enrollments are saved. */
     if (independent) {
@@ -437,7 +524,8 @@ static const char *record_recovery_group(int dir, const struct srv_package_chang
 
 /* Group connected pins, including multiple apps sharing one dependency.
  * A broken group must not prevent unrelated groups from activating. */
-static const char *apply_deferred(int dir, const char *home, const struct deferred *pending) {
+static const char *apply_deferred(const struct channel *ch, const char *home, const struct deferred *pending) {
+    int dir = ch->dir;
     unsigned used = 0;
     const char *failure = NULL;
     for (unsigned i = 0; i < pending->count; i++) {
@@ -463,7 +551,7 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
                     error = "Missing dependency held during download.";
                 continue;
             }
-            struct enrollment entry = enrollment_for(dir, group[j].active);
+            struct enrollment entry = enrollment_for(ch, group[j].active);
             modes[j] = candidate_mode(&entry, &group[j].receipt->package);
             resumed[j] = *entry.rejected.id != 0;
             if (entry.held) error = "Package held during download.";
@@ -474,7 +562,7 @@ static const char *apply_deferred(int dir, const char *home, const struct deferr
         }
         if (!error) error = package_upgrade_set(home, group, count, 0);
         if (!error) for (unsigned j = 0; j < count; j++) {
-            const char *warning = record_upgrade(home, dir, group[j].active, modes[j], count == 1, resumed[j]);
+            const char *warning = record_upgrade(home, ch, group[j].active, modes[j], count == 1, resumed[j]);
             if (warning) error = warning;
         }
         if (!error && count > 1) error = record_recovery_group(dir, group, count);
@@ -504,8 +592,8 @@ static const char *fetch_update(struct update_source *u, const struct repo_targe
     if (!set_lock(u->fd, F_UNLCK)) return "Could not release repository lock.";
     *error = repo_fetch(&u->source, target, u->home, pkg, NULL);
     struct state *state = u->state;
-    if (!set_lock(u->fd, F_WRLCK) || (!u->manual && !policy(u->dir, u->docs, 0)) ||
-        !package_read_record(u->dir, "active", state->next, sizeof(state->next)))
+    if (!set_lock(u->fd, F_WRLCK) || (!u->manual && !policy(&u->state->channel, u->docs, 0)) ||
+        !package_read_record(u->dir, state->channel.active, state->next, sizeof(state->next)))
         return "App update canceled. Repository busy or settings changed.";
     char current[65];
     package_digest((const unsigned char *)state->next, strlen(state->next), current);
@@ -527,7 +615,7 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
         if (!release) return "Missing automatic update target.";
         const struct srv_package_receipt *parent = plan->items[i].receipt;
         for (unsigned j = 0; j < parent->dependencies; j++) {
-            if (update_mode_for(u->dir, root, &release->package) != INSTALL_MISSING) break;
+            if (update_mode_for(&u->state->channel, root, &release->package) != INSTALL_MISSING) break;
             const struct srv_package_identity *pin = parent->requires + j;
             int known = 0;
             for (unsigned k = 0; k < inventory->count; k++)
@@ -551,7 +639,7 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
                 package_release(pkg);
                 return fatal;
             }
-            if (update_mode_for(u->dir, root, &release->package) != INSTALL_MISSING) error = "Dependency installation disabled during download.";
+            if (update_mode_for(&u->state->channel, root, &release->package) != INSTALL_MISSING) error = "Dependency installation disabled during download.";
             if (!error && srv_package_held(u->dir, pin->id)) error = "Dependency held during download.";
             if (!error && strcmp(pkg->receipt.signer, parent->signer)) error = "Dependency publisher differs.";
             if (!error && pkg->tar_size > (64u << 20) - plan->bytes) error = "Dependency plan exceeds 64 MiB.";
@@ -577,15 +665,15 @@ static const char *collect_missing(struct deferred *plan, struct update_source *
 
 static const char *collect_apps(struct deferred *pending, struct update_source *u,
                                 struct srv_package_inventory *inventory) {
-    int dir = u->dir;
+    const struct channel *ch = &u->state->channel;
     const char *home = u->home;
-    if (!policy(dir, u->docs, 0)) return "Automatic catalog refresh is disabled for this source.";
+    if (!policy(ch, u->docs, 0)) return "Automatic catalog refresh is disabled for this source.";
     const char *failure = NULL;
     for (unsigned i = 0; i < inventory->count; ++i) {
         struct srv_package_listing *item = inventory->items + i;
         const struct repo_target *target = find_target(&u->state->catalog, item->package.id);
         if (!target || srv_package_compare_release(&target->package, &item->package) <= 0 ||
-            !update_mode_for(dir, item, &target->package)) continue;
+            !update_mode_for(ch, item, &target->package)) continue;
         if (!u->state->system_ca) {
             const char *error = resolve_trust(u->state, &u->source, CA_READ);
             if (error) return error;
@@ -599,7 +687,7 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
             package_release(pkg);
             return fatal;
         }
-        struct enrollment entry = enrollment_for(dir, item);
+        struct enrollment entry = enrollment_for(ch, item);
         int mode = candidate_mode(&entry, &target->package);
         int resumed = *entry.rejected.id != 0;
         if (entry.held) error = "Package held during download.";
@@ -618,7 +706,7 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
         }
         if (!error) error = package_upgrade(pkg, home, item);
         package_release(pkg);
-        if (!error) error = record_upgrade(home, dir, item, mode, 1, resumed);
+        if (!error) error = record_upgrade(home, ch, item, mode, 1, resumed);
         if (error) {
             srv_package_log(home, "auto-update", NULL, &target->package, error, NULL);
             fprintf(stderr, "%s: %s\n", item->package.id, error);
@@ -626,7 +714,7 @@ static const char *collect_apps(struct deferred *pending, struct update_source *
         }
     }
     const char *error = collect_missing(pending, u, inventory);
-    if (!error) error = apply_deferred(dir, home, pending);
+    if (!error) error = apply_deferred(ch, home, pending);
     return error ? error : failure;
 }
 
@@ -720,6 +808,7 @@ static const char *manual_upgrade(struct update_source *u, struct srv_package_in
 }
 
 static const char *command(int dir, int fd, struct state *state, const char *home, int argc, char **argv) {
+    const struct channel *ch = &state->channel;
     int manual = !strcmp(argv[1], "upgrade");
     int upgradable = !strcmp(argv[1], "list");
     int apps = !strcmp(argv[1], "auto-update");
@@ -731,6 +820,10 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         if (!strcmp(argv[2], "disable")) {
             char name[APP_POLICY_NAME];
             snprintf(name, sizeof(name), "update-%s", argv[3]);
+            char saved[1024];
+            if (package_read_record(dir, name, saved, sizeof(saved)) &&
+                (*ch->prefix ? strncmp(saved, ch->prefix, strlen(ch->prefix)) != 0 : *saved == '@'))
+                return "Automatic updates belong to another source.";
             if (unlinkat(dir, name, 0) && errno != ENOENT) return "Cannot disable automatic updates.";
             clear_rejection(dir, argv[3]);
             printf("Automatic updates for %s disabled.\n", argv[3]);
@@ -742,15 +835,15 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     int refresh = !strcmp(argv[1], "update");
     char baseline[65] = {0};
     if (settings && !strcmp(argv[2], "disable")) {
-        if (unlinkat(dir, "auto-refresh", 0) && errno != ENOENT)
+        if (unlinkat(dir, ch->refresh, 0) && errno != ENOENT)
             return "Cannot disable automatic catalog refresh.";
         puts("Automatic catalog refresh disabled.");
         return NULL;
     }
     struct repo_documents old = {0};
     struct stat st;
-    if (!fstatat(dir, "active", &st, AT_SYMLINK_NOFOLLOW)) {
-        if (!package_read_record(dir, "active", state->saved, sizeof(state->saved)))
+    if (!fstatat(dir, ch->active, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!package_read_record(dir, ch->active, state->saved, sizeof(state->saved)))
             return "Cannot read the repository cache.";
         if (automatic || upgrade || manual) package_digest((const unsigned char *)state->saved, strlen(state->saved), baseline);
         if (!split(state->saved, &old)) return "Cannot read the repository cache.";
@@ -758,6 +851,11 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
         if (error) return error;
     } else if (errno != ENOENT || !refresh || argc < 4) {
         return "Initialize with srvpkg update https://HOST[:PORT] ROOT-FILE [CA.pem|--system-ca].";
+    } else {
+        struct package_sources list = {0};
+        const char *error = scan_sources(dir, &list, 0);
+        if (error) return error;
+        if (list.count >= PACKAGE_SOURCE_LIMIT) return "Too many repository sources.";
     }
     if (apps || manual || upgradable) {
         struct srv_package_inventory *inventory = malloc(sizeof(*inventory));
@@ -769,9 +867,9 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
                 int start = argc == 3 ? 2 : 3;
                 struct update_source source = {dir, fd, state, &old, old, home, baseline, 1};
                 error = manual_upgrade(&source, inventory, argc - start, argv + start, !strcmp(argv[2], "--plan"));
-            } else if (plan) error = update_plan(dir, &old, &state->catalog, inventory, argc == 4 ? argv[3] : NULL);
+            } else if (plan) error = update_plan(ch, &old, &state->catalog, inventory, argc == 4 ? argv[3] : NULL);
             else if (upgrade) error = upgrade_apps(dir, fd, state, &old, home, inventory, baseline);
-            else error = app_settings(dir, &old, &state->catalog, inventory, argv[2], argv[3], argc == 5);
+            else error = app_settings(ch, &old, &state->catalog, inventory, argv[2], argv[3], argc == 5);
         }
         free(inventory);
         return error;
@@ -780,7 +878,7 @@ static const char *command(int dir, int fd, struct state *state, const char *hom
     if (settings) {
         int enable = !strcmp(argv[2], "enable");
         if (enable && !old.ca) return "Automatic catalog refresh requires HTTPS.";
-        int enabled = policy(dir, &old, enable);
+        int enabled = policy(ch, &old, enable);
         if (enable && !enabled) return "Cannot enable automatic catalog refresh.";
         printf("Automatic catalog refresh %s.\n", enabled ? "enabled" : "disabled");
         return NULL;
@@ -921,6 +1019,11 @@ static const char *change_hold(int dir, const char *home, const char *action, co
 }
 
 const char *package_repository(const char *home, int argc, char **argv) {
+    return package_repository_for(home, argc, argv, "default");
+}
+
+const char *package_repository_for(const char *home, int argc, char **argv, const char *name) {
+    if (!source_valid(name)) return "Invalid repository source name.";
     int change = !strcmp(argv[1], "hold") || !strcmp(argv[1], "unhold");
     int holds = !strcmp(argv[1], "holds");
     if (change && !srv_bundle_id_valid(argv[2])) return "Invalid package ID.";
@@ -955,6 +1058,7 @@ const char *package_repository(const char *home, int argc, char **argv) {
             }
         } else {
             struct state *state = calloc(1, sizeof(*state));
+            if (state) select_channel(&state->channel, dir, name);
             error = state ? command(dir, fd, state, home, argc, argv) : "Cannot allocate repository cache.";
             if (state) free(state->system_ca);
             free(state);
